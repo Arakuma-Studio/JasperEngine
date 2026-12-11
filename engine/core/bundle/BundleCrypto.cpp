@@ -1,6 +1,9 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "BundleSwitch.h"
+#if JASPERENGINE_BUNDLES_ENABLED
+
 #include "BundleCrypto.h"
 
 #include "util/Sha256.h"
@@ -101,3 +104,5 @@ bundle::CipherNonce bundle::deriveNonce(const bundle::CipherKey& key, std::strin
 void bundle::wipe(std::span<uint8_t> secret) {
     crypto_wipe(secret.data(), secret.size());
 }
+
+#endif  // JASPERENGINE_BUNDLES_ENABLED

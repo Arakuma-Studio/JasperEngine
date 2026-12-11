@@ -1671,6 +1671,8 @@ namespace jasperengine::editor{
         void copyEngineApiToProject();
 
         void registerSceneManager();
+        // one scene of the project, as Play's SceneManager knows it (registerSceneManager)
+        void registerPlayScene(SceneProject& sceneProject);
         SceneResources collectPlaySceneResources(uint32_t sceneId);
         void registerPrefabManager();
 
@@ -3993,6 +3995,9 @@ namespace jasperengine::editor{
 
         // Main scene of the active play session, or NULL_PROJECT_SCENE
         uint32_t getPlaySessionSceneId() const;
+        // While Play runs: these scenes become loadable by the game (a bundle the game mounted,
+        // content bundles R40)
+        void registerPlayScenes(const std::vector<uint32_t>& sceneIds);
         // Camera the game draws the display through: the main camera, else a 2D or UI scene's
         // default camera, else the scene's default UI camera (Scene::resolveDisplayCamera)
         Entity getGameCamera(uint32_t sceneId) const;

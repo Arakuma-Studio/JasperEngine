@@ -8,30 +8,44 @@
 
 #include <gtest/gtest.h>
 
+#include "Engine.h"
+#include "Scene.h"
 #include "asset/AssetMap.h"
 #include "audio/AudioImport.h"
 #include "bundle/BundleCatalog.h"
 #include "bundle/BundleCatalogFile.h"
 #include "bundle/BundleRuntime.h"
+#include "bundle/BundleSources.h"
 #include "bundle/BundleState.h"
 #include "bundle/Bundles.h"
 #include "io/ContentFiles.h"
+#include "io/File.h"
+#include "io/JPak.h"
 #include "io/ResourcePack.h"
+#include "io/watch/FileWatcher.h"
+#include "jobs/JobSystem.h"
 #include "localization/Localization.h"
+#include "manager/SceneManager.h"
 #include "script/DataAsset.h"
 #include "script/LuaContentViews.h"
+#include "support/AllocationCounter.h"
 #include "texture/CookedTextures.h"
 #include "thread/MainThreadQueue.h"
+#include "thread/ResourceProgress.h"
 
 #include "TempDir.h"
+#include "TestSystem.h"
 #include "TestBundle.h"
 #include "TestPack.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -52,6 +66,11 @@ namespace {
         Ed25519Seed seed = testsupport::testSeed(7);
         std::vector<player::GameScene> registeredScenes;
         std::vector<player::GamePrefab> registeredPrefabs;
+        std::vector<uint32_t> unregisteredScenes;
+        // R19 When Mounted: the settings the runtime handed over, and what the game says of them
+        std::vector<nlohmann::json> appliedSettings;
+        LiveSettings liveSettings;
+        double applyWaitSeconds = 20.0;
 
         std::filesystem::path folder() const { return dir.path() / "bundles"; }
 
@@ -108,6 +127,14 @@ namespace {
                 registeredScenes.insert(registeredScenes.end(), scenes.begin(), scenes.end());
                 registeredPrefabs.insert(registeredPrefabs.end(), prefabs.begin(), prefabs.end());
             };
+            options.unregisterScenes = [this](const std::vector<uint32_t>& scenes) {
+                unregisteredScenes.insert(unregisteredScenes.end(), scenes.begin(), scenes.end());
+            };
+            options.applySettings = [this](const nlohmann::json& settings, const std::vector<std::string>&) {
+                appliedSettings.push_back(settings);
+                return liveSettings;
+            };
+            options.applyWaitSeconds = applyWaitSeconds;
             return BundleRuntime::start(options);
         }
 
@@ -165,6 +192,63 @@ namespace {
         return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     }
 
+    // the frames of a running game, as far as a mount sees them: what jobs::postToMain queued (the
+    // start of a frame), then MainThreadQueue (before onUpdate); false when `done` never held
+    bool pumpUntil(const std::function<bool()>& done) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!done()) {
+            if (std::chrono::steady_clock::now() > deadline) return false;
+            jobs::drainMainQueue();
+            MainThreadQueue::drain();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return true;
+    }
+
+    BundleMountOptions whenMountedOption() {
+        BundleMountOptions options;
+        options.apply = "when_mounted";
+        return options;
+    }
+
+    LuaFile luaModule(std::vector<std::string> exports, bool singleCopy) {
+        LuaFile file;
+        file.exportsOpen = false;
+        file.exports = std::move(exports);
+        file.singleCopy = singleCopy;
+        return file;
+    }
+
+    // a scene on screen while it lives, as Engine and SceneManager know one
+    struct RunningScene {
+        Scene scene;
+        uint32_t id;
+        explicit RunningScene(uint32_t sceneId): id(sceneId) {
+            Engine::addSceneLayer(&scene);
+            SceneManager::setScenePtr(id, &scene);
+        }
+        ~RunningScene() {
+            Engine::removeAllScenes();
+            SceneManager::setScenePtr(id, nullptr);
+        }
+        RunningScene(const RunningScene&) = delete;
+        RunningScene& operator=(const RunningScene&) = delete;
+    };
+
+    // a bundle's own key as the game gives it: 64 hex digits
+    std::string ownKeyText(const CipherKey& key) {
+        static const char digits[] = "0123456789abcdef";
+        std::string out;
+        for (uint8_t byte : key) {
+            out += digits[byte >> 4];
+            out += digits[byte & 15];
+        }
+        return out;
+    }
+
+    constexpr const char* kCoin = "0123456789abcdef0123456789abcdef";
+    constexpr const char* kEconomy = "lua/shared/Economy.lua";
+
 }
 
 // R34: a build without bundles/index.json runs no bundle code: no folder is read, no state is
@@ -173,10 +257,12 @@ TEST_F(BundleRuntimeTest, ABuildWithoutABundleIndexDoesNothing) {
     testsupport::ScopedContentPack plain(testsupport::ScopedContentPack::Files{{"assets/menu.txt", "build"}});
     writeBundle("alpha.jbundle", spec("alpha", 200, {{"assets/menu.txt", "bundle"}}));
     const uint64_t generation = ContentFiles::generation();
+    test::TestSystem::get().backupExclusions.clear();
 
     const BundleStart started = startBundles();
 
     EXPECT_FALSE(started.active);
+    EXPECT_TRUE(test::TestSystem::get().backupExclusions.empty()) << "no folder is touched for the backups";
     EXPECT_FALSE(Bundles::enabled());
     EXPECT_FALSE(BundleRuntime::active());
     EXPECT_EQ(ResourcePack::contentLayer(), nullptr);
@@ -234,6 +320,20 @@ TEST_F(BundleRuntimeTest, FilesAreVerifiedAtEveryStart) {
     EXPECT_EQ(statusOf("alpha"), "bad_signature");
     EXPECT_EQ(content("asset://alpha.txt"), "<unreadable>");
     (void)tampered;
+}
+
+// R32: a game with bundles keeps data://bundles/ out of the device's backups (Apple's storage
+// guidelines: content the game can download again is not backed up), at every start, before a
+// file of it is there
+TEST_F(BundleRuntimeTest, TheBundlesFolderIsKeptOutOfBackups) {
+    makeBuild({{"assets/menu.txt", "embedded"}});
+    test::TestSystem::get().backupExclusions.clear();
+
+    ASSERT_TRUE(startBundles().active);
+    restart();
+
+    const std::vector<std::string> expected(2, watch::pathToUtf8(folder()));
+    EXPECT_EQ(test::TestSystem::get().backupExclusions, expected);
 }
 
 // R16: the copy of the newer build serves a path, whatever order the files come in
@@ -439,9 +539,13 @@ TEST_F(BundleRuntimeTest, MountingAddsANewBundleNowAndANewerBuildAtTheNextStart)
 
     EXPECT_EQ(Bundles::mountNow("data://other/minigame.jbundle", {}).error.code, "not_in_bundle_directory");
     EXPECT_EQ(Bundles::mountNow("data://bundles/../minigame.jbundle", {}).error.code, "not_in_bundle_directory");
+    // When Mounted: the build already active again changes nothing
     BundleMountOptions whenMounted;
     whenMounted.apply = "when_mounted";
-    EXPECT_EQ(Bundles::mountNow("data://bundles/minigame.jbundle", whenMounted).error.code, "not_available");
+    const BundleMountResult again = Bundles::mountNow("data://bundles/minigame.jbundle", whenMounted);
+    EXPECT_FALSE(again.error) << again.error.message;
+    EXPECT_EQ(again.status, "active");
+    EXPECT_TRUE(again.activated.empty());
 }
 
 // R19, R36: Bundles.mount verifies on a job and calls back on the main thread
@@ -641,6 +745,10 @@ TEST_F(BundleRuntimeTest, StartupProtectionDisablesABundleThatFailsTwoStarts) {
 TEST_F(BundleRuntimeTest, CompareReadsASignedCatalogAgainstWhatIsInstalled) {
     makeBuild({{"assets/menu.txt", "embedded"}});
     writeBundle("mini.jbundle", spec("mini", 300, {{"assets/mini.txt", "mini"}}));
+    // the catalog's build of gamma is on the device and refused there: not to be downloaded again
+    TestBundleSpec gamma = spec("gamma", 400, {{"assets/gamma.txt", "gamma"}});
+    gamma.manifest.platform = "android";
+    writeBundle("gamma-400.jbundle", gamma);
     startBundles();
 
     BundleCatalog catalog;
@@ -654,7 +762,8 @@ TEST_F(BundleRuntimeTest, CompareReadsASignedCatalogAgainstWhatIsInstalled) {
         out.contentFormat = format;
         return out;
     };
-    catalog.entries = {entry("base", 500, "1.15"), entry("mini", 300, "1.15"), entry("next", 900, "2.0"), entry("other", 100, "1.15")};
+    catalog.entries = {entry("base", 500, "1.15"), entry("mini", 300, "1.15"), entry("next", 900, "2.0"), entry("other", 100, "1.15"),
+                       entry("gamma", 400, "1.15")};
     const std::string text = catalog.toJson();
     std::vector<uint8_t> file = encodeCatalogFile(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()), 0, CipherNonce{});
     const std::vector<uint8_t> unsignedFile = file;
@@ -669,12 +778,461 @@ TEST_F(BundleRuntimeTest, CompareReadsASignedCatalogAgainstWhatIsInstalled) {
     EXPECT_EQ(status, (std::map<std::string, std::string>{{"base", "update_available"},
                                                            {"mini", "up_to_date"},
                                                            {"next", "incompatible:needs_app_update"},
-                                                           {"other", "not_installed"}}));
+                                                           {"other", "not_installed"},
+                                                           {"gamma", "installed_unusable:wrong_platform"}}));
+    for (const BundleCompareRow& row : rows) {
+        // one download target per build, beside the file in use (R31)
+        EXPECT_EQ(row.path, "data://bundles/" + row.name + "-" + std::to_string(row.catalogStamp) + ".jbundle");
+        if (row.name == "mini") {
+            EXPECT_EQ(row.installedStatus, "active");
+        }
+        if (row.name == "gamma") {
+            EXPECT_EQ(row.installedStatus, "wrong_platform");
+        }
+        if (row.name == "other") {
+            EXPECT_EQ(row.installedStatus, "");
+        }
+    }
 
     EXPECT_EQ(Bundles::compare(unsignedFile, rows).code, "bad_signature");
     ASSERT_TRUE(testsupport::writeTestFile(dir.path() / "catalog.jcatalog", file));
     EXPECT_FALSE(Bundles::compareFile("data://catalog.jcatalog", rows));
-    EXPECT_EQ(rows.size(), 4u);
+    EXPECT_EQ(rows.size(), 5u);
+}
+
+// R19 When Mounted: a newer base mounted while the game runs serves its copies at once (the
+// content generation moves), its new and replaced scenes and prefabs register, a scene it dropped
+// stops loading, the settings that now apply go to the game, and what only the build's older base
+// held is no longer read
+TEST_F(BundleRuntimeTest, WhenMountedBringsTheRunningGameToTheNewTable) {
+    SceneManager::clearAll();
+    BundleManifest base = baseManifest();
+    base.scenes.push_back({2, "Shop", "scenes/2.jscn", {2}, {2}});
+    base.prefabs.push_back({kCoin, "prefabs/Coin", "prefabs/coin.jpfb"});
+    makeBuild({{"assets/menu.txt", "embedded"}, {"assets/old.txt", "old"}, {"assets/same.txt", "same"}, {"scenes/1.jscn", "menu scene"},
+               {"scenes/2.jscn", "shop scene"}, {"prefabs/coin.jpfb", "coin"}},
+              base);
+    startBundles();
+    liveSettings.applied = {"tags"};
+    liveSettings.waitsForRestart = {"physics3D"};
+    liveSettings.localization = "l10n/manifest.json";
+
+    TestBundleSpec newer = spec("base", 500, {{"assets/menu.txt", "newer", true}, {"assets/same.txt", "same"}, {"assets/added.txt", "added"},
+                                              {"scenes/1.jscn", "newer menu scene"}, {"scenes/3.jscn", "arena scene"},
+                                              {"prefabs/coin.jpfb", "newer coin"}});
+    newer.manifest = baseManifest(500);
+    newer.manifest.scenes.push_back({3, "Arena", "scenes/3.jscn", {3}, {3}});
+    newer.manifest.prefabs.push_back({kCoin, "prefabs/Coin", "prefabs/coin.jpfb"});
+    newer.manifest.settings = nlohmann::json{{"tags", {"Bonus"}}};
+    writeBundle("base.jbundle", newer);
+    ASSERT_EQ(BundleRuntime::loadInFlight(), "");
+    const uint64_t generation = ContentFiles::generation();
+
+    const BundleMountResult mounted = Bundles::mountNow("data://bundles/base.jbundle", whenMountedOption());
+    ASSERT_FALSE(mounted.error) << mounted.error.message;
+    EXPECT_EQ(mounted.status, "active");
+    EXPECT_EQ(mounted.activated, (std::vector<std::string>{"base"}));
+    EXPECT_NE(ContentFiles::generation(), generation);
+    EXPECT_EQ(content("asset://menu.txt"), "newer");
+    EXPECT_EQ(content("asset://added.txt"), "added");
+    EXPECT_EQ(content("content://scenes/1.jscn"), "newer menu scene");
+    EXPECT_EQ(content("asset://old.txt"), "<unreadable>") << "only the build's base, superseded now, held it";
+    EXPECT_EQ(fileStatus("base", 500), "active");
+
+    std::vector<uint32_t> ids;
+    for (const player::GameScene& scene : registeredScenes) ids.push_back(scene.id);
+    std::sort(ids.begin(), ids.end());
+    EXPECT_EQ(ids, (std::vector<uint32_t>{1, 3})) << "the replaced menu and the new arena";
+    EXPECT_EQ(mounted.scenes, (std::vector<std::string>{"Arena"}));
+    ASSERT_EQ(registeredPrefabs.size(), 1u);
+    EXPECT_EQ(registeredPrefabs[0].guid, kCoin);
+    EXPECT_EQ(unregisteredScenes, (std::vector<uint32_t>{2})) << "no active bundle serves the shop now";
+    ASSERT_EQ(appliedSettings.size(), 1u);
+    EXPECT_EQ(appliedSettings[0], newer.manifest.settings);
+    EXPECT_EQ(mounted.settingsWaitingForRestart, (std::vector<std::string>{"physics3D"}));
+    EXPECT_TRUE(mounted.stopped.empty());
+    EXPECT_TRUE(mounted.kept.empty());
+}
+
+// R19 When Mounted: the apply waits for a frame with no load in flight, then runs (Bundles.mount)
+TEST_F(BundleRuntimeTest, WhenMountedWaitsUntilNoLoadIsInFlight) {
+    SceneManager::clearAll();
+    makeBuild({{"assets/menu.txt", "embedded"}});
+    startBundles();
+    TestBundleSpec newer = spec("base", 500, {{"assets/menu.txt", "newer"}});
+    newer.manifest = baseManifest(500);
+    writeBundle("base.jbundle", newer);
+    constexpr uint64_t kBuild = 0xB0D1E5;
+    ResourceProgress::startBuild(kBuild, ResourceType::Texture, "art/big.png");
+    EXPECT_NE(BundleRuntime::loadInFlight().find("art/big.png"), std::string::npos) << BundleRuntime::loadInFlight();
+
+    bool called = false;
+    BundleMountResult got;
+    Bundles::mount("data://bundles/base.jbundle", whenMountedOption(), [&](const BundleMountResult& result) {
+        called = true;
+        got = result;
+    });
+    // verified, then asked again at the start of each frame while the texture loads
+    int waitingFrames = 0;
+    EXPECT_TRUE(pumpUntil([&]() {
+        if (jobs::mainQueueSize() > 0) waitingFrames++;
+        return called || waitingFrames >= 20;
+    }));
+    EXPECT_FALSE(called);
+    EXPECT_EQ(content("asset://menu.txt"), "embedded");
+
+    ResourceProgress::completeBuild(kBuild);
+    ASSERT_TRUE(pumpUntil([&]() { return called; }));
+    EXPECT_FALSE(got.error) << got.error.message;
+    EXPECT_EQ(got.status, "active");
+    EXPECT_EQ(content("asset://menu.txt"), "newer");
+}
+
+// R19 When Mounted: a load that never ends past the wait: the file is mounted At Next Start and
+// the error names what was in flight
+TEST_F(BundleRuntimeTest, WhenMountedFallsBackToTheNextStartWhenALoadDoesNotEnd) {
+    SceneManager::clearAll();
+    makeBuild({{"assets/menu.txt", "embedded"}});
+    applyWaitSeconds = 0.05;
+    startBundles();
+    TestBundleSpec newer = spec("base", 500, {{"assets/menu.txt", "newer"}});
+    newer.manifest = baseManifest(500);
+    writeBundle("base.jbundle", newer);
+    constexpr uint64_t kBuild = 0xB0D1E6;
+    ResourceProgress::startBuild(kBuild, ResourceType::Model, "models/huge.glb");
+
+    bool called = false;
+    BundleMountResult got;
+    Bundles::mount("data://bundles/base.jbundle", whenMountedOption(), [&](const BundleMountResult& result) {
+        called = true;
+        got = result;
+    });
+    const bool answered = pumpUntil([&]() { return called; });
+    ResourceProgress::completeBuild(kBuild);
+    ASSERT_TRUE(answered);
+    EXPECT_EQ(got.error.code, "restart_required");
+    EXPECT_NE(got.error.message.find("models/huge.glb"), std::string::npos) << got.error.message;
+    EXPECT_EQ(got.status, "pending_restart");
+    EXPECT_EQ(content("asset://menu.txt"), "embedded");
+    EXPECT_EQ(fileStatus("base", 500), "pending_restart");
+}
+
+// R19, R22 and the base rule: a newer base whose single-copy module the running minigame breaks
+// refuses the minigame at once; its paths are no longer served and its scene no longer loads, the
+// scene running now keeps running and is reported
+TEST_F(BundleRuntimeTest, WhenMountedANewerBaseStopsTheBundleItRefusesAndItsRunningSceneStays) {
+    SceneManager::clearAll();
+    BundleManifest base = baseManifest();
+    base.lua[kEconomy] = luaModule({"earn"}, true);
+    base.lua["lua/menu/Main.lua"].uses[kEconomy] = {"earn"};
+    makeBuild({{kEconomy, "return {earn = 1}"}, {"lua/menu/Main.lua", "menu"}, {"scenes/1.jscn", "menu scene"}}, base);
+    TestBundleSpec puzzle = spec("puzzle", 500, {{kEconomy, "return {earn = 5}"}, {"lua/puzzle/Main.lua", "puzzle"},
+                                                 {"scenes/2.jscn", "puzzle scene"}, {"assets/puzzle.txt", "puzzle"}});
+    puzzle.manifest.scenes.push_back({2, "Puzzle", "scenes/2.jscn", {2}, {2}});
+    puzzle.manifest.lua[kEconomy] = luaModule({"earn"}, true);
+    puzzle.manifest.lua["lua/puzzle/Main.lua"].uses[kEconomy] = {"earn"};
+    writeBundle("puzzle.jbundle", puzzle);
+    startBundles();
+    ASSERT_EQ(statusOf("puzzle"), "active");
+    ASSERT_EQ(content("lua://shared/Economy.lua"), "return {earn = 5}");
+
+    // base 400 reads Economy.bonus, which the newest copy (puzzle 500's) lacks
+    TestBundleSpec newer = spec("base", 400, {{kEconomy, "return {earn = 4, bonus = 4}"}, {"lua/menu/Main.lua", "menu"},
+                                              {"scenes/1.jscn", "menu scene 400"}});
+    newer.manifest = baseManifest(400);
+    newer.manifest.lua[kEconomy] = luaModule({"earn", "bonus"}, true);
+    newer.manifest.lua["lua/menu/Main.lua"].uses[kEconomy] = {"earn", "bonus"};
+    writeBundle("base.jbundle", newer);
+    BundleMountResult mounted;
+    {
+        const RunningScene running(2);
+        mounted = Bundles::mountNow("data://bundles/base.jbundle", whenMountedOption());
+    }
+    EXPECT_FALSE(mounted.error) << mounted.error.message;
+    EXPECT_EQ(mounted.status, "active");
+    ASSERT_EQ(mounted.stopped.size(), 1u);
+    EXPECT_EQ(mounted.stopped[0].name, "puzzle");
+    EXPECT_EQ(mounted.stopped[0].stamp, 500);
+    EXPECT_NE(mounted.stopped[0].reason.find("'base'"), std::string::npos) << mounted.stopped[0].reason;
+    EXPECT_EQ(mounted.stopped[0].runningScenes, (std::vector<std::string>{"Puzzle"}));
+    EXPECT_EQ(statusOf("puzzle"), "needs_update");
+    EXPECT_EQ(unregisteredScenes, (std::vector<uint32_t>{2}));
+    EXPECT_EQ(content("asset://puzzle.txt"), "<unreadable>");
+    EXPECT_EQ(content("lua://shared/Economy.lua"), "return {earn = 4, bonus = 4}");
+    EXPECT_EQ(content("content://scenes/1.jscn"), "menu scene 400");
+}
+
+// R19: an active bundle the new table would refuse runs as it was for this session (kept)
+TEST_F(BundleRuntimeTest, WhenMountedKeepsARunningBundleTheNewTableWouldRefuse) {
+    SceneManager::clearAll();
+    makeBuild({{"assets/menu.txt", "embedded"}});
+    TestBundleSpec old = spec("old", 150, {{kEconomy, "return {earn = 1, spend = 1}"}, {"lua/old/Main.lua", "old"}});
+    old.manifest.lua[kEconomy] = luaModule({"earn", "spend"}, true);
+    old.manifest.lua["lua/old/Main.lua"].uses[kEconomy] = {"spend"};
+    writeBundle("old.jbundle", old);
+    startBundles();
+    TestBundleSpec next = spec("next", 250, {{kEconomy, "return {earn = 2}"}});
+    next.manifest.lua[kEconomy] = luaModule({"earn"}, true);
+    writeBundle("next.jbundle", next);
+
+    const BundleMountResult mounted = Bundles::mountNow("data://bundles/next.jbundle", whenMountedOption());
+    EXPECT_FALSE(mounted.error) << mounted.error.message;
+    ASSERT_EQ(mounted.kept.size(), 1u);
+    EXPECT_EQ(mounted.kept[0].name, "old");
+    EXPECT_NE(mounted.kept[0].reason.find("next start"), std::string::npos) << mounted.kept[0].reason;
+    EXPECT_TRUE(mounted.stopped.empty());
+    EXPECT_EQ(statusOf("old"), "active");
+    EXPECT_EQ(statusOf("next"), "active");
+}
+
+// R30: a file mounted When Mounted is not on probation in the session that mounted it (a healthy
+// start does not clear it); the next start puts it on probation like any new file
+TEST_F(BundleRuntimeTest, ABundleMountedWhenMountedIsOnProbationAtTheNextStart) {
+    SceneManager::clearAll();
+    makeBuild({{"assets/menu.txt", "embedded"}});
+    writeBundle("extra.jbundle", spec("extra", 200, {{"assets/extra.txt", "extra"}}));
+    startBundles();
+    TestBundleSpec newer = spec("base", 500, {{"assets/menu.txt", "newer"}});
+    newer.manifest = baseManifest(500);
+    writeBundle("base.jbundle", newer);
+    ASSERT_FALSE(Bundles::mountNow("data://bundles/base.jbundle", whenMountedOption()).error);
+    const BundleFileId mountedId{"base", 500, std::filesystem::file_size(folder() / "base.jbundle")};
+    const BundleFileId extraId{"extra", 200, std::filesystem::file_size(folder() / "extra.jbundle")};
+    // what the startup protection state file says
+    auto probation = [&](const BundleFileId& id) {
+        BundleState state;
+        state.load(folder() / kStateFileName);
+        return state.status(id);
+    };
+    EXPECT_EQ(probation(extraId), Probation::OnProbation);
+    EXPECT_EQ(probation(mountedId), Probation::Unseen);
+
+    EXPECT_TRUE(Bundles::markHealthy());
+    EXPECT_EQ(probation(extraId), Probation::Healthy);
+    EXPECT_EQ(probation(mountedId), Probation::Unseen) << "this session's health is not the mounted file's";
+
+    restart();
+    EXPECT_EQ(content("asset://menu.txt"), "newer");
+    EXPECT_EQ(probation(mountedId), Probation::OnProbation);
+}
+
+// R15, R16: what only the build's superseded copy of a bundle holds is not read, opened, counted
+// as existing or listed; the active build's files are
+TEST_F(BundleRuntimeTest, PathsOnlyASupersededEmbeddedBundleHoldsAreNotServed) {
+    makeBuild({{"assets/menu.txt", "embedded"}, {"assets/dir/old.txt", "old"}, {"assets/dir/kept.txt", "kept"}});
+    TestBundleSpec newer = spec("base", 500, {{"assets/menu.txt", "newer"}, {"assets/dir/kept.txt", "kept"}});
+    newer.manifest = baseManifest(500);
+    writeBundle("base.jbundle", newer);
+    startBundles();
+    EXPECT_EQ(content("asset://dir/old.txt"), "<unreadable>");
+    EXPECT_FALSE(ContentFiles::exists("asset://dir/old.txt"));
+    uint64_t size = 0;
+    EXPECT_FALSE(ContentFiles::size("asset://dir/old.txt", size));
+    File file;
+    EXPECT_NE(file.open("asset://dir/old.txt"), static_cast<unsigned int>(FILEDATA_OK));
+    std::vector<ContentFiles::Entry> entries;
+    ASSERT_TRUE(ContentFiles::list("asset://dir", entries));
+    std::vector<std::string> names;
+    for (const ContentFiles::Entry& entry : entries) names.push_back(entry.name);
+    EXPECT_EQ(names, (std::vector<std::string>{"kept.txt"}));
+    EXPECT_EQ(content("asset://dir/kept.txt"), "kept");
+
+    // the embedded build active again: its file is
+    std::filesystem::remove(folder() / "base.jbundle");
+    restart();
+    EXPECT_EQ(content("asset://dir/old.txt"), "old");
+    EXPECT_TRUE(ContentFiles::exists("asset://dir/old.txt"));
+}
+
+// R31: Bundles.remove deletes the builds that are there when it is called: a mounted one stays
+// readable until the game ends, and a file downloaded to the same path afterwards is kept
+TEST_F(BundleRuntimeTest, RemoveDeletesTheBuildsThatWereThereNotALaterDownloadToTheSamePath) {
+    makeBuild({{"assets/menu.txt", "embedded"}});
+    writeBundle("alpha.jbundle", spec("alpha", 200, {{"assets/alpha.txt", "alpha 200"}}));
+    startBundles();
+    ASSERT_EQ(statusOf("alpha"), "active");
+    EXPECT_FALSE(Bundles::remove("alpha"));
+    EXPECT_EQ(content("asset://alpha.txt"), "alpha 200") << "a mounted bundle stays until the game ends";
+
+#if defined(_WIN32)
+    // Windows deletes no open file: the removed build goes once nothing holds it
+    EXPECT_TRUE(std::filesystem::exists(folder() / "alpha.jbundle"));
+    restart();
+    EXPECT_FALSE(std::filesystem::exists(folder() / "alpha.jbundle"));
+#else
+    // deleted at once; the game downloads a newer build to the same path in the same session
+    EXPECT_FALSE(std::filesystem::exists(folder() / "alpha.jbundle"));
+    writeBundle("alpha.jbundle", spec("alpha", 300, {{"assets/alpha.txt", "alpha 300"}}));
+    BundleRuntime::end();
+    EXPECT_TRUE(std::filesystem::exists(folder() / "alpha.jbundle")) << "the file downloaded after remove is not the one removed";
+    startBundles();
+    EXPECT_EQ(fileStatus("alpha", 300), "active");
+    EXPECT_EQ(content("asset://alpha.txt"), "alpha 300");
+#endif
+}
+
+// R54, R19: a locked bundle unlocked When Mounted makes its own new files readable at once, and
+// at the next safe point serves its newer copies of files an active bundle served, and says so; At
+// Next Start nothing already resolved changes
+TEST_F(BundleRuntimeTest, UnlockingWhenMountedAppliesTheCopiesItReplacesAtTheNextSafePoint) {
+    SceneManager::clearAll();
+    makeBuild({{"assets/menu.txt", "embedded"}, {"assets/shared.txt", "embedded"}});
+    CipherKey key{};
+    for (size_t i = 0; i < key.size(); i++) key[i] = static_cast<uint8_t>(i * 7 + 3);
+    TestBundleSpec vip = spec("vip", 300, {{"assets/shared.txt", "vip", true}, {"assets/vip.txt", "vip only"}});
+    vip.ownKey = key;
+    writeBundle("vip.jbundle", vip);
+    startBundles();
+    ASSERT_EQ(statusOf("vip"), "locked");
+    bool called = false;
+    BundleMountResult got;
+    auto callback = [&](const BundleMountResult& result) {
+        called = true;
+        got = result;
+    };
+
+    // At Next Start: its new file now, the file already served stays as it was
+    BundleUnlockOptions nextStart;
+    nextStart.apply = "next_start";
+    BundleMountResult now = Bundles::unlock("vip", ownKeyText(key), nextStart, callback);
+    EXPECT_FALSE(now.error) << now.error.message;
+    EXPECT_TRUE(now.applies.empty());
+    EXPECT_EQ(content("asset://vip.txt"), "vip only");
+    ASSERT_TRUE(pumpUntil([&]() { return called; }));
+    EXPECT_TRUE(got.replaced.empty());
+    EXPECT_EQ(content("asset://shared.txt"), "embedded");
+
+    // When Mounted: the rest at the next safe point, through the mount's apply
+    restart();
+    ASSERT_EQ(statusOf("vip"), "locked");
+    BundleUnlockOptions whenMounted;
+    whenMounted.apply = "when_mounted";
+    called = false;
+    now = Bundles::unlock("vip", ownKeyText(key), whenMounted, callback);
+    EXPECT_FALSE(now.error) << now.error.message;
+    EXPECT_EQ(now.applies, "next_frame");
+    EXPECT_EQ(content("asset://vip.txt"), "vip only");
+    EXPECT_EQ(content("asset://shared.txt"), "embedded") << "replacing what is served waits for the safe point";
+    ASSERT_TRUE(pumpUntil([&]() { return called; }));
+    EXPECT_FALSE(got.error) << got.error.message;
+    EXPECT_EQ(got.status, "active");
+    EXPECT_EQ(got.replaced, (std::vector<std::string>{"assets/shared.txt"}));
+    EXPECT_EQ(content("asset://shared.txt"), "vip");
+
+    // a wrong key answers at once
+    restart();
+    std::string wrong = ownKeyText(key);
+    wrong[0] = wrong[0] == '0' ? '1' : '0';
+    EXPECT_EQ(Bundles::unlock("vip", wrong, whenMounted, nullptr).error.code, "bad_key");
+    EXPECT_EQ(jobs::mainQueueSize(), 0u);
+}
+
+class BundleRuntimeBench : public BundleRuntimeTest {};
+
+// R36, AC14: verifying a bundle file at start is one signature check and the hash of one
+// manifest: under 2 ms a bundle on the Linux CI runner, enforced where perfSlack() asks for it
+TEST_F(BundleRuntimeBench, VerifyingBundlesAtStart) {
+    constexpr int kBundles = 20;
+    constexpr int kFiles = 400;
+    makeBuild({{"assets/menu.txt", "embedded"}});
+    for (int b = 0; b < kBundles; b++) {
+        std::vector<TestBundleFile> files;
+        for (int i = 0; i < kFiles; i++)
+            files.push_back({"assets/b" + std::to_string(b) + "/file" + std::to_string(i) + ".txt", "content of file " + std::to_string(i)});
+        writeBundle("b" + std::to_string(b) + ".jbundle", spec("bundle-" + std::to_string(b), 200 + uint64_t(b), std::move(files)));
+    }
+    BundleVerifyOptions verify;
+    verify.publicKeys = {ed25519PublicKey(seed)};
+    const std::vector<std::filesystem::path> paths = listBundleFiles(folder());
+    ASSERT_EQ(paths.size(), size_t(kBundles));
+    std::vector<double> perBundle;
+    for (int round = 0; round < 5; round++) {
+        const auto start = std::chrono::steady_clock::now();
+        for (const std::filesystem::path& path : paths) {
+            const BundleFileCheck check = checkBundleFile(path, verify);
+            ASSERT_TRUE(check.ok()) << check.reason;
+        }
+        perBundle.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / kBundles);
+    }
+    std::sort(perBundle.begin(), perBundle.end());
+    const double verifyMs = perBundle[perBundle.size() / 2];
+    // the whole start too (the table, the layer, the startup protection state written), reported
+    const auto start = std::chrono::steady_clock::now();
+    ASSERT_TRUE(startBundles().active);
+    const double startMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    EXPECT_EQ(statusOf("bundle-0"), "active");
+    std::printf("[bench] Bundle verification at start, %d files of %d entries: %.3f ms a bundle (median of 5); whole start %.3f ms, %.3f ms a "
+                "bundle\n",
+                kBundles, kFiles, verifyMs, startMs, startMs / kBundles);
+    if (const double slack = testsupport::perfSlack(); slack > 0.0) {
+        EXPECT_LT(verifyMs, 2.0 * slack);
+    }
+}
+
+// R36, AC14: checking and unpacking a file of a bundle on read adds no more than 20% to reading it
+// from an uncompressed, FNV-checked pack (a few MB of mixed entries), enforced where perfSlack()
+// asks for it
+TEST_F(BundleRuntimeBench, ReadingABundleEntryAgainstAnFnvCheckedPack) {
+    std::mt19937 random(36);
+    std::vector<std::pair<std::string, std::string>> plain;
+    std::vector<TestBundleFile> stored;
+    size_t bytes = 0;
+    for (int i = 0; i < 24; i++) {
+        // scripts, scenes and JSON: text, stored compressed (R49)
+        std::string text;
+        while (text.size() < 48 * 1024)
+            text += "local value" + std::to_string(random() % 1000) + " = function(x) return x * " + std::to_string(random() % 97) + " end\n";
+        // cooked textures, audio: already compressed, stored as they are
+        std::string binary(64 * 1024, '\0');
+        for (char& c : binary) c = static_cast<char>(random() & 0xFF);
+        const std::string textKey = "assets/text" + std::to_string(i) + ".lua";
+        const std::string binaryKey = "assets/binary" + std::to_string(i) + ".ktx2";
+        plain.emplace_back(textKey, text);
+        plain.emplace_back(binaryKey, binary);
+        stored.push_back({textKey, text, true});
+        stored.push_back({binaryKey, binary, false});
+        bytes += text.size() + binary.size();
+    }
+    std::sort(plain.begin(), plain.end());
+    ASSERT_TRUE(testsupport::writeTestFile(dir.path() / "content.jpak", testsupport::makeTestJPak(plain)));
+    writeBundle("bench.jbundle", spec("bench", 200, stored));
+    JPak jpak;
+    std::string error;
+    ASSERT_TRUE(jpak.openFile(dir.path() / "content.jpak", &error)) << error;
+    BundlePack pack;
+    ASSERT_EQ(pack.openFile(folder() / "bench.jbundle", &error), PackStatus::Ok) << error;
+
+    auto timeRounds = [&](const std::function<void()>& readAll) {
+        std::vector<double> times;
+        for (int round = 0; round < 9; round++) {
+            const auto start = std::chrono::steady_clock::now();
+            readAll();
+            times.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        }
+        std::sort(times.begin(), times.end());
+        return times[times.size() / 2];
+    };
+    std::vector<uint8_t> out;
+    size_t read = 0;
+    const double jpakMs = timeRounds([&]() {
+        for (const auto& [key, data] : plain) {
+            ASSERT_TRUE(jpak.read(key, out, &error)) << error;
+            read += out.size();
+        }
+    });
+    const double bundleMs = timeRounds([&]() {
+        for (const auto& [key, data] : plain) {
+            ASSERT_TRUE(pack.read(key, out, &error)) << error;
+            read += out.size();
+        }
+    });
+    EXPECT_EQ(read, bytes * 9 * 2);
+    std::printf("[bench] Bundle entry read, %.2f MB of %zu entries (half zstd): .jpak v1 with FNV %.3f ms, bundle with SHA-256 and unpacking "
+                "%.3f ms (%+.1f%%)\n",
+                double(bytes) / (1024.0 * 1024.0), plain.size(), jpakMs, bundleMs, (bundleMs / jpakMs - 1.0) * 100.0);
+    if (const double slack = testsupport::perfSlack(); slack > 0.0) {
+        EXPECT_LT(bundleMs, jpakMs * (1.0 + 0.2 * slack));
+    }
 }
 
 }  // namespace BundleRuntimeTest_cpp

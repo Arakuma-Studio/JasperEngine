@@ -1,6 +1,9 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "BundleSwitch.h"
+#if JASPERENGINE_BUNDLES_ENABLED
+
 #include "BundleSources.h"
 
 #include "BundleContentCipher.h"
@@ -261,3 +264,5 @@ std::vector<std::filesystem::path> listBundleFiles(const std::filesystem::path& 
 }
 
 }  // namespace jasperengine::bundle
+
+#endif  // JASPERENGINE_BUNDLES_ENABLED

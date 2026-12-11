@@ -27,6 +27,7 @@ void jobs::detail::destroyStrand(StrandState* strand){
 }
 
 void jobs::detail::strandPush(StrandState* strand, TaskState* task){
+    markSubmitted(task);
     strand->scheduler->strandPush(strand, task);
 }
 
@@ -88,6 +89,7 @@ void jobs::detail::destroyChannel(ChannelState* channel){
 }
 
 void jobs::detail::channelSubmit(ChannelState* channel, TaskState* task){
+    markSubmitted(task);
     channel->scheduler->channelSubmit(channel, task);
 }
 

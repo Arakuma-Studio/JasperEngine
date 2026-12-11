@@ -5465,6 +5465,19 @@
 		4A534E4762EBB3E47E2A62B9 /* BundleSources.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47D06DBF657CCAA104 /* BundleSources.h */; };
 		4A534E477C411CEF6E9314F1 /* Bundles.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E477F5595616BB91F2D /* Bundles.h */; };
 		4A534E472F9B84B6926B8F81 /* LuaContentViews.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4723E03F948CCFE23B /* LuaContentViews.h */; };
+		4A534E53D433D225AD59C037 /* ContentKeyVault.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E537A82988B11B0E20D /* ContentKeyVault.cpp */; };
+		4A534E5345DDC3AC280F6A44 /* ContentKeyVault.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E537A82988B11B0E20D /* ContentKeyVault.cpp */; };
+		4A534E47E4DD049721C0C4DA /* ContentKeyVault.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4751B3616386E2F603 /* ContentKeyVault.h */; };
+		4A534E53F27B2AE21FC101D0 /* BundlePlayHost.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53494D0D8F167F653A /* BundlePlayHost.cpp */; };
+		4A534E53DEDC76C344A0FFA9 /* ContentReads.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E535F7619CC35A53A4A /* ContentReads.cpp */; };
+		4A534E534963F709CBDF41E5 /* BundlePlayHost.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53494D0D8F167F653A /* BundlePlayHost.cpp */; };
+		4A534E533FEA288479FE1EDD /* ContentReads.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E535F7619CC35A53A4A /* ContentReads.cpp */; };
+		4A534E47269D60AD3FBA8486 /* BundlePlayHost.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47B94EA0BF470B3FF0 /* BundlePlayHost.h */; };
+		4A534E47F65D50D30ADE9E3C /* ContentReads.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E478ADF3D3EB5019AFD /* ContentReads.h */; };
+		4A534E47A66017ABD52417D9 /* ContentKeyRoutine.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E473BA2BA5B68DBCD19 /* ContentKeyRoutine.h */; };
+		4A534E53590AA1675AAA760D /* BundlesOff.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E530519E5549E66F6FC /* BundlesOff.cpp */; };
+		4A534E53E592BE35A873D306 /* BundlesOff.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E530519E5549E66F6FC /* BundlesOff.cpp */; };
+		4A534E476F1710501EE8EAF6 /* BundleSwitch.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E471F8B8FBF2735C827 /* BundleSwitch.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10384,6 +10397,15 @@
 		4A534E47D06DBF657CCAA104 /* BundleSources.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = BundleSources.h; sourceTree = "<group>"; };
 		4A534E477F5595616BB91F2D /* Bundles.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Bundles.h; sourceTree = "<group>"; };
 		4A534E4723E03F948CCFE23B /* LuaContentViews.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LuaContentViews.h; sourceTree = "<group>"; };
+		4A534E537A82988B11B0E20D /* ContentKeyVault.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ContentKeyVault.cpp; sourceTree = "<group>"; };
+		4A534E4751B3616386E2F603 /* ContentKeyVault.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ContentKeyVault.h; sourceTree = "<group>"; };
+		4A534E53494D0D8F167F653A /* BundlePlayHost.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = BundlePlayHost.cpp; sourceTree = "<group>"; };
+		4A534E535F7619CC35A53A4A /* ContentReads.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ContentReads.cpp; sourceTree = "<group>"; };
+		4A534E47B94EA0BF470B3FF0 /* BundlePlayHost.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = BundlePlayHost.h; sourceTree = "<group>"; };
+		4A534E478ADF3D3EB5019AFD /* ContentReads.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ContentReads.h; sourceTree = "<group>"; };
+		4A534E473BA2BA5B68DBCD19 /* ContentKeyRoutine.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ContentKeyRoutine.h; sourceTree = "<group>"; };
+		4A534E530519E5549E66F6FC /* BundlesOff.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = BundlesOff.cpp; sourceTree = "<group>"; };
+		4A534E471F8B8FBF2735C827 /* BundleSwitch.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = BundleSwitch.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -12851,6 +12873,8 @@
 				4A534E47F5FD5DD2D6D5C8E8 /* UserDataOverride.h */,
 				4A534E532EBABEA85C75B02F /* ContentFiles.cpp */,
 				4A534E4716347EF730909498 /* ContentFiles.h */,
+				4A534E535F7619CC35A53A4A /* ContentReads.cpp */,
+				4A534E478ADF3D3EB5019AFD /* ContentReads.h */,
 			);
 			path = io;
 			sourceTree = "<group>";
@@ -17238,6 +17262,13 @@
 				4A534E47ECB9CDBD18A4B3D1 /* BundleSession.h */,
 				4A534E47D06DBF657CCAA104 /* BundleSources.h */,
 				4A534E477F5595616BB91F2D /* Bundles.h */,
+				4A534E537A82988B11B0E20D /* ContentKeyVault.cpp */,
+				4A534E4751B3616386E2F603 /* ContentKeyVault.h */,
+				4A534E53494D0D8F167F653A /* BundlePlayHost.cpp */,
+				4A534E47B94EA0BF470B3FF0 /* BundlePlayHost.h */,
+				4A534E473BA2BA5B68DBCD19 /* ContentKeyRoutine.h */,
+				4A534E530519E5549E66F6FC /* BundlesOff.cpp */,
+				4A534E471F8B8FBF2735C827 /* BundleSwitch.h */,
 			);
 			path = bundle;
 			sourceTree = "<group>";
@@ -18313,6 +18344,11 @@
 				4A534E4762EBB3E47E2A62B9 /* BundleSources.h in Headers */,
 				4A534E477C411CEF6E9314F1 /* Bundles.h in Headers */,
 				4A534E472F9B84B6926B8F81 /* LuaContentViews.h in Headers */,
+				4A534E47E4DD049721C0C4DA /* ContentKeyVault.h in Headers */,
+				4A534E47269D60AD3FBA8486 /* BundlePlayHost.h in Headers */,
+				4A534E47F65D50D30ADE9E3C /* ContentReads.h in Headers */,
+				4A534E47A66017ABD52417D9 /* ContentKeyRoutine.h in Headers */,
+				4A534E476F1710501EE8EAF6 /* BundleSwitch.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21188,6 +21224,10 @@
 				4A534E53A5E346722FB7FF74 /* BundleSources.cpp in Sources */,
 				4A534E53A3CB269751110BFC /* Bundles.cpp in Sources */,
 				4A534E53B7448E02F29533DC /* BundleClassesLua.cpp in Sources */,
+				4A534E5345DDC3AC280F6A44 /* ContentKeyVault.cpp in Sources */,
+				4A534E534963F709CBDF41E5 /* BundlePlayHost.cpp in Sources */,
+				4A534E533FEA288479FE1EDD /* ContentReads.cpp in Sources */,
+				4A534E53E592BE35A873D306 /* BundlesOff.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22354,6 +22394,10 @@
 				4A534E53C3C1761E7DE054B5 /* BundleSources.cpp in Sources */,
 				4A534E534B492B2499037EC4 /* Bundles.cpp in Sources */,
 				4A534E53B0214DB26BCF9CCC /* BundleClassesLua.cpp in Sources */,
+				4A534E53D433D225AD59C037 /* ContentKeyVault.cpp in Sources */,
+				4A534E53F27B2AE21FC101D0 /* BundlePlayHost.cpp in Sources */,
+				4A534E53DEDC76C344A0FFA9 /* ContentReads.cpp in Sources */,
+				4A534E53590AA1675AAA760D /* BundlesOff.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

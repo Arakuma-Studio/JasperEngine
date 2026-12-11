@@ -9,6 +9,7 @@
 
 #include "JasperEngine.h"
 
+#include "Log.h"
 #include "PlatformConfig.h"
 #include "io/Data.h"
 #include "io/FileData.h"
@@ -23,6 +24,7 @@
 #include "util/Sha256.h"
 
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 
 #if defined(__APPLE__)
@@ -223,15 +225,39 @@ namespace {
         const std::string packagedRoot = platform.contentRoot;
         bool developmentContent = selectDevelopmentContent(platform, !options.content.empty());
 
-        // a packed build's content.jpak (the web mounted its fetched one already)
-        if (!ResourcePack::contentPack()) {
+        // a packed build's content.jpak (the web mounted its fetched one already); a protected
+        // build's is a pack only this build's content key opens (content-bundles R50, R59, R61)
+        if (!ResourcePack::contentPack() && !ResourcePack::hasProtectedContent() && ResourcePack::protectedContentError().empty()) {
             const std::filesystem::path pack = std::filesystem::path(platform.contentRoot) / "content.jpak";
             std::error_code ec;
             if (std::filesystem::is_regular_file(pack, ec)) {
                 std::string error;
-                if (!ResourcePack::mountContentPack(pack, &error)) return failContent("content.jpak: " + error);
+                if (!ResourcePack::mountContentPack(pack, &error) && ResourcePack::protectedContentError().empty())
+                    return failContent("content.jpak: " + error);
             }
         }
+        // an APK's content is assets the file system does not see: its protected pack is found through them
+        if (!ResourcePack::contentPack() && !ResourcePack::hasProtectedContent() && ResourcePack::protectedContentError().empty() &&
+            System::hasInstance()) {
+            const std::string asset = platform.contentRoot + "/content.jpak";
+            if (FILE* probe = System::instance().platformFopen(asset.c_str(), "rb")) {
+                unsigned char head[12] = {};
+                const bool version2 = std::fread(head, 1, sizeof(head), probe) == sizeof(head) && std::memcmp(head, "JPAK\0\0\0\0", 8) == 0 &&
+                                      head[8] == 2 && head[9] == 0 && head[10] == 0 && head[11] == 0;
+                std::fclose(probe);
+                std::string error;
+                if (version2) ResourcePack::mountContentPack(std::filesystem::path(asset), &error);
+            }
+        }
+        if (!ResourcePack::protectedContentError().empty()) {
+            // a wrong key: a re-signed APK, content moved to another player, a damaged pack
+            report("This copy of the game has been modified: " + ResourcePack::protectedContentError() + ". Install the game again.");
+            return EXIT_CONTENT_MISMATCH;
+        }
+        // --verify-content and Patch And Run are Development Build tools, on unprotected content
+        if (ResourcePack::hasProtectedContent() && options.verifyContent)
+            return failContent("--verify-content checks the files of an unprotected build: this build's content is protected (Protect "
+                               "Content); check a Development Build instead");
 
         std::string text;
         ContentManifest manifest;
@@ -265,7 +291,8 @@ namespace {
 
         if (!readContent("game.json", text)) return failContent("game.json is missing");
         if (!PlayerConfig::parse(text, game, error)) return failContent(error);
-        if (!options.scene.empty() && !game.findScene(options.scene)) {
+        // with content bundles a bundle file may hold the scene: runGame checks once they started
+        if (!options.scene.empty() && !game.findScene(options.scene) && !contentExists("bundles/index.json")) {
             std::fprintf(stderr, "--scene %s: no scene of that name or id; the game has", options.scene.c_str());
             for (const GameScene& scene : game.scenes) std::fprintf(stderr, " \"%s\" (%u)", scene.name.c_str(), scene.id);
             std::fprintf(stderr, "\n");
@@ -303,5 +330,8 @@ namespace {
 }
 
 JASPERENGINE_INIT void init() {
+    // content-bundles R62: a Development Build is never protected, and says so
+    if constexpr (DEVELOPMENT_CONTENT_CHECKED)
+        Log::print("Development Build: content protection is off (Protect Content applies to release builds), so tools can attach and read its content");
     runGame(game);
 }

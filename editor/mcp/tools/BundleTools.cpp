@@ -3,7 +3,8 @@
 
 // edit_bundle (docs/specs/content-bundles.md R44): the project's bundle definitions, each change
 // one project undo step (EditBundleCmd, bundle/BundleEdits.h), refused with its fix when it would
-// leave the bundle unable to export.
+// leave the bundle unable to export; and this user's Simulate Not Installed of a bundle (R40), which
+// is no project edit.
 
 #include "McpTools.h"
 
@@ -16,11 +17,13 @@
 #include "asset/Guid.h"
 #include "bundle/BundleDefinition.h"
 #include "bundle/BundleEdits.h"
+#include "bundle/BundlePlay.h"
 #include "util/AssetDatabase.h"
 #include "util/FileUtils.h"
 
 #include <filesystem>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -162,6 +165,8 @@ void editBundleTool(const CallPtr& call) {
     const BundleRegistry registry(*project);
     std::string error;
 
+    const std::set<std::string> simulated = bundleplay::simulatedNotInstalled(projectPath);
+
     if (action == "list") {
         Json list = Json::array();
         list.push_back({{"name", BundleDefinition::BASE}, {"implicit", true}, {"scenes", baseScenesJson(project, registry)}, {"include_in_build", true}});
@@ -171,6 +176,7 @@ void editBundleTool(const CallPtr& call) {
                 item["scenes"] = entry.definition.scenes.size();
                 item["include_in_build"] = entry.definition.includeInBuild;
                 item["key"] = bundles::keyName(entry.definition.key);
+                item["simulate_not_installed"] = simulated.count(entry.name) != 0;
             } else {
                 item["error"] = entry.error;
             }
@@ -207,8 +213,41 @@ void editBundleTool(const CallPtr& call) {
                  Json{{"name", entry->name},
                       {"file", FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(entry->file))},
                       {"values", bundleValuesJson(registry, entry->definition)},
+                      {"simulate_not_installed", simulated.count(entry->name) != 0},
                       {"findings", bundleFindingsJson(findings)}});
         return;
+    }
+
+    // R40: this user's toggle, no project edit (no undo step); with values, the edit goes on below
+    std::string toggled;
+    if (args.contains("simulate_not_installed")) {
+        const Json& simulate = args["simulate_not_installed"];
+        if (action != "set" || !simulate.is_boolean()) {
+            call->fail("simulate_not_installed is true or false, with action set.");
+            return;
+        }
+        if (name == BundleDefinition::BASE || !entry || !entry->readable) {
+            call->fail(name == BundleDefinition::BASE ? std::string("base is always installed: Simulate Not Installed is for the other bundles.")
+                                                      : "No bundle '" + name + "' (edit_bundle action list names them).");
+            return;
+        }
+        const bool on = simulate.get<bool>();
+        if (!dryRun) {
+            const io::WriteResult written = bundleplay::setSimulatedNotInstalled(projectPath, entry->name, on);
+            if (!written.ok()) {
+                call->fail("Simulate Not Installed was not saved: " + written.message + ".");
+                return;
+            }
+        }
+        toggled = "Simulate Not Installed " + std::string(on ? "on" : "off") + " for '" + entry->name + "' (yours, not the project's)";
+        if (!args.contains("values")) {
+            Json data = {{"simulate_not_installed", on}};
+            if (on)
+                data["next"] = "in Play its scenes fail to load and its files do not open until the game mounts its .jbundle from "
+                               "data://bundles/ (build_project bundle makes one)";
+            call->ok(toggled + ".", data);
+            return;
+        }
     }
 
     std::unique_ptr<EditBundleCmd> step;
@@ -272,6 +311,7 @@ void editBundleTool(const CallPtr& call) {
                            "build_project {\"bundle\": \"" + saved->name + "\"} exports it";
         }
     }
+    if (!toggled.empty()) done += "; " + toggled;
     call->ok(done + ".", data);
 }
 
@@ -297,6 +337,7 @@ void registerBundleTools(McpRegistry& registry) {
             {"data", array(object({{"key", string("")}, {"value", string("")}}, {"key", "value"}), "")},
             {"key", stringEnum("", {"project", "own"})}
         })},
+        {"simulate_not_installed", boolean("With set: Play runs without it until the game mounts its file. Yours alone.")},
         {"dry_run", withDefault(boolean(""), false)}
     }, {"action"});
     tool.group = "shipping";

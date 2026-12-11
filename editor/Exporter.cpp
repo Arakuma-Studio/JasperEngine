@@ -11,6 +11,10 @@
 #include "component/RigidbodyComponent.h"
 #include "component/ScriptComponent.h"
 #include "Exporter.h"
+
+#include "bundle/BundleContentCipher.h"
+#include "bundle/ContentKeyVaultWriter.h"
+#include "bundle/ContentProtection.h"
 #include "bundle/BundleExport.h"
 #include "bundle/LuaApiScan.h"
 #include "test/GameTests.h"
@@ -1253,6 +1257,11 @@ bool editor::Exporter::prepareNativePlugins() {
     return true;
 }
 
+std::string editor::Exporter::desktopDataIdentifier(const Project& settings, const std::string& projectName) {
+    const std::string identifier = settings.getApplicationIdentifier();
+    return toStorageId(identifier != ApplicationSettings{}.identifier ? identifier : projectName);
+}
+
 bool editor::Exporter::prepareBuildProfileSettings() {
     settingsHolder.reset();
     settings = project;
@@ -1391,6 +1400,8 @@ void editor::Exporter::runExport() {
     } generatedGuard(project);
     // an export of this Exporter before (a bundle's) restricts nothing of this one
     bundleCook.reset();
+    // nor does a protection a player build decided, unless this is that build's compile (R50)
+    if (!holdFinish) protection.reset();
 
     if (project && !checkRootsPinned()) return;
 
@@ -1428,6 +1439,14 @@ void editor::Exporter::runExport() {
     // Build Settings > Development Build, whichever front end exports
     if (project)
         config.developmentBuild = config.developmentBuild || settings->isDevelopmentBuild();
+    // content-bundles R50: protection is a player build's (Build Settings > Build, build_project mode
+    // player); this export would ship the content readable, so it is refused rather than made
+    if (project && !holdFinish && (config.mode == ExportMode::Desktop || config.mode == ExportMode::Web) &&
+        protectionLevel(settings->isProtectContent(), config.developmentBuild || config.buildType == "Debug", BuildMethod::Compile) != ProtectionLevel::None) {
+        setError("This project has Protect Content, which a player build applies: build it from Build Settings > Build (build_project mode "
+                 "player), make a Development Build, or turn Protect Content off (Project Settings > Player > Build)");
+        return;
+    }
     const bool buildMode = !shaderGenerationOnly && config.mode != ExportMode::SourceCode;
 
     // The cooked scenes describe the FBX imports that ship, so none may change mid-export
@@ -1569,6 +1588,24 @@ void editor::Exporter::runExport() {
     if (config.mode == ExportMode::SourceCode) {
         if (isCancelled()) { setError("Build cancelled"); return; }
         if (!collectSourceResourcePack()) return;
+    }
+
+    // content-bundles R50: a protected web Compile build preloads one encrypted pack instead of its
+    // content trees (engine/CMakeLists.txt: protected/content.jpak); none is left from an earlier build
+    if (buildMode && config.mode == ExportMode::Web) {
+        std::error_code ec;
+        removeAllNoFollow(getExportProjectRoot() / "protected", ec);
+        if (protection) {
+            if (isCancelled()) { setError("Build cancelled"); return; }
+            const fs::path layout = config.targetDir / "web-protected";
+            removeAllNoFollow(layout, ec);
+            contentDir = layout;
+            fs::create_directories(getExportProjectRoot() / "protected", ec);
+            if (!stageProtectedLayout(layout, {"je-cooked/desktop", "je-cooked/mobile", "je-cooked/android_etc2"}) ||
+                !protectCompiledContent(getExportProjectRoot() / "protected" / "content.jpak", true))
+                return;
+            for (const char* tree : {"assets", "lua", "content"}) removeAllNoFollow(getExportProjectRoot() / tree, ec);
+        }
     }
 
     if (buildMode && androidCompile) {
@@ -1883,7 +1920,7 @@ std::vector<std::string> editor::Exporter::compiledModules() const {
 std::vector<std::string> editor::Exporter::settingsModules(const Project& settings, const Project& project) {
     // what Project Settings allow (the HTML UI, its video, the sound layer and Terrain Worlds have no
     // switch of their own)
-    std::vector<std::string> modules = {"htmlui", "video", "soundlayer", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx"};
+    std::vector<std::string> modules = {"htmlui", "video", "soundlayer", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx", "bundles"};
     if (settings.isRuntimeShadersEnabled()) modules.push_back("runtimeshaders");
     if (project.isPhysics3DEnabled()) modules.push_back("physics3d");
     if (project.isPhysics2DEnabled()) modules.push_back("physics2d");
@@ -3406,6 +3443,19 @@ bool editor::Exporter::copyGenerated() {
     // the C++ scripts' entry points, from the scripts of the scenes as they were cooked
     if (!writeOrFail(generatedDst / "scene_scripts.cpp", Generator::sceneScriptsSource(project->getProjectPath(), buildCppScripts))) return false;
     cppExportedPaths.insert("scene_scripts.cpp");
+    // content-bundles R59: a protected Compile build's own key routine, generated for this build
+    // (its stamp and keys); a build without Protect Content compiles none, from an earlier build or not
+    if (protection && protection->level == ProtectionLevel::Stronger) {
+        jasperengine::bundle::VaultContext context;
+        context.stamp = protection->stamp;
+        context.packKeyId = jasperengine::bundle::ownKeyId(protection->keys.front().key);
+        const vaultwriter::KeyRoutine routine = vaultwriter::generateKeyRoutine(context, protection->keys, protection->certificates);
+        if (!writeOrFail(generatedDst / "content_keys.cpp", vaultwriter::keyRoutineSource(routine))) return false;
+        cppExportedPaths.insert("content_keys.cpp");
+    } else {
+        std::error_code ec;
+        fs::remove(generatedDst / "content_keys.cpp", ec);
+    }
     return true;
 }
 
@@ -4460,7 +4510,9 @@ bool editor::Exporter::writeBuildReport(const fs::path& outputDir, const std::st
     // S99 R11: the family's Download Budget; a build over it succeeds with the warning
     ModelFamily family;
     const uint64_t budget = BuildReport::budgetFamilyOf(buildReport.platform, family) ? BuildReport::budgetBytesOf(project->getDownloadBudgetMB(family)) : 0;
-    const fs::path file = outputDir / BuildReport::kFileName;
+    // content-bundles R50: a protected build's report (every shipped path) stays in the build cache,
+    // out of the folder that ships
+    const fs::path file = (protection ? config.targetDir : outputDir) / BuildReport::kFileName;
     const std::string text = buildReport.toText();
     io::AtomicWriteOptions options;
     options.durability = io::Durability::Cache;
@@ -5925,12 +5977,11 @@ bool editor::Exporter::copyEngine() {
         projectSettings += indent + "set(JASPERENGINE_WINDOW_MODE " + std::to_string(static_cast<int>(window.mode)) + ")";
         projectSettings += indent + std::string("set(JASPERENGINE_WINDOW_RESIZABLE ") + (window.resizable ? "ON" : "OFF") + ")";
         projectSettings += indent + "set(JASPERENGINE_WINDOW_TITLE \"" + cmakeTitle + "\")";
-        // Web saves use the identifier, unless it is the default every project shares
-        const std::string identifier = settings->getApplicationIdentifier();
-        const std::string storageId = (identifier != ApplicationSettings{}.identifier) ? identifier : project->getName();
-        projectSettings += indent + "set(JASPERENGINE_STORAGE_ID \"" + toStorageId(storageId) + "\")";
-        // Desktop saves (data://) go to a per-user folder named after it (System::getUserDataPath)
-        projectSettings += indent + "set(JASPERENGINE_APP_IDENTIFIER \"" + toStorageId(storageId) + "\")";
+        // Web saves use the identifier, unless it is the default every project shares; desktop
+        // saves (data://) go to a per-user folder named after it (System::getUserDataPath)
+        const std::string storageId = desktopDataIdentifier(*settings, project->getName());
+        projectSettings += indent + "set(JASPERENGINE_STORAGE_ID \"" + storageId + "\")";
+        projectSettings += indent + "set(JASPERENGINE_APP_IDENTIFIER \"" + storageId + "\")";
         if (iconGenerated) {
             projectSettings += indent + "set(JASPERENGINE_WINDOW_ICON ON)";
         }
@@ -5956,6 +6007,7 @@ bool editor::Exporter::copyEngine() {
         moduleSwitch("JASPERENGINE_DIALOGUE", "dialogue");
         moduleSwitch("JASPERENGINE_INPUT_SCRIPTS", "inputscripts");
         moduleSwitch("JASPERENGINE_VFX", "vfx");
+        moduleSwitch("JASPERENGINE_BUNDLES", "bundles");
         // S81 R51: the sub-options, off when no shipped Realtime title needs them (ModuleUsage)
         {
             const bool titleArt = std::find(modules.begin(), modules.end(), "titleart") != modules.end();
@@ -7063,6 +7115,12 @@ bool editor::Exporter::writeAppleProjectSettings() {
     // without it; a Development Build keeps it (compiledModules)
     if (moduleUsageKnown && !moduleUsage.needs("inputscripts") && !config.developmentBuild) {
         replaceAll(xcodeProject, "\t\t\t\t\tRMLUI_STATIC_LIB,\n", "\t\t\t\t\t\"JASPERENGINE_INPUT_SCRIPTS=0\",\n\t\t\t\t\tRMLUI_STATIC_LIB,\n");
+    }
+
+    // The bundles module (bundle/BundleSwitch.h): its sources compile to nothing without it, and
+    // Monocypher's are not linked
+    if (moduleUsageKnown && !moduleUsage.needs("bundles")) {
+        replaceAll(xcodeProject, "\t\t\t\t\tRMLUI_STATIC_LIB,\n", "\t\t\t\t\t\"JASPERENGINE_BUNDLES=0\",\n\t\t\t\t\tRMLUI_STATIC_LIB,\n");
     }
 
     // Navigation off (Project Settings > Navigation > Include in Builds): Recast/Detour and the

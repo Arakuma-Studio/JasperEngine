@@ -712,6 +712,10 @@ endif()
 if(DEFINED JASPERENGINE_INPUT_SCRIPTS AND NOT JASPERENGINE_INPUT_SCRIPTS)
     message(FATAL_ERROR "The editor needs JASPERENGINE_INPUT_SCRIPTS: only players can leave it out")
 endif()
+# The editor exports, signs, checks and plays bundles and protected content (content-bundles.md)
+if(DEFINED JASPERENGINE_BUNDLES AND NOT JASPERENGINE_BUNDLES)
+    message(FATAL_ERROR "The editor needs JASPERENGINE_BUNDLES: only players can leave it out")
+endif()
 # The editor's terrain tools run the operation engine (T1)
 if(DEFINED JASPERENGINE_TERRAIN_EDIT AND NOT JASPERENGINE_TERRAIN_EDIT)
     message(FATAL_ERROR "The editor needs JASPERENGINE_TERRAIN_EDIT: only players can leave it out")
@@ -938,6 +942,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/bundle/BundleDefinition.cpp
     ${EDITOR_DIR}/bundle/BundleEdits.cpp
     ${EDITOR_DIR}/bundle/BundlePanelData.cpp
+    ${EDITOR_DIR}/bundle/ContentKeyVaultWriter.cpp
     ${EDITOR_DIR}/bundle/ContentProtection.cpp
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp
@@ -1061,6 +1066,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/export/AssetStripping.cpp
     ${EDITOR_DIR}/bundle/BundleClosure.cpp
     ${EDITOR_DIR}/bundle/BundleExport.cpp
+    ${EDITOR_DIR}/bundle/BundlePlay.cpp
+    ${EDITOR_DIR}/bundle/BundlePlaySession.cpp
     ${EDITOR_DIR}/bundle/BundleKeys.cpp
     ${EDITOR_DIR}/export/BinarySymbols.cpp
     ${EDITOR_DIR}/util/BuildGlob.cpp

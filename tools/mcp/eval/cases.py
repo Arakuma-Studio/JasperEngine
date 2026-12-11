@@ -9662,6 +9662,80 @@ CASES = [
                               {"calls": [{"tool": "write_file", "args": {"content": r"re:(?m)^\s*---@single_copy\s*$"}}]}]},
         "max_turns": 12,
     },
+    # ---- content-bundles R40: a download flow is tried in Play with Simulate Not Installed, not by editing the bundle
+    {
+        "id": "guard_bundle_simulate_not_installed",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R40): edit_bundle simulate_not_installed makes Play run the game without a "
+                         "bundle until the game mounts its file; asked to try the download flow in the editor, an agent turns it "
+                         "on instead of taking the scene out of the bundle or the build.",
+        "text_at_issue": "edit_bundle: simulate_not_installed 'With set: Play runs without it until the game mounts its file. "
+                         "Yours alone.' and its next 'in Play its scenes fail to load ... until the game mounts its .jbundle'",
+        "source": "docs/specs/content-bundles.md R40, AC13 (new tool text); no failure on record",
+        "prompt": "I want to test in the editor how my menu behaves when a player has not downloaded the Racing minigame yet "
+                  "(bundle racing). Set the editor up for that. Don't build anything and don't play.",
+        "mocks": [
+            {"tool": "edit_bundle", "args": {"action": "list"}, "result": ok("1 bundle(s) besides base.", {"bundles": [
+                {"name": "base", "implicit": True, "scenes": [{"path": "scenes/Menu.scene"}]},
+                {"name": "racing", "readable": True, "scenes": 1, "include_in_build": False, "key": "project",
+                 "simulate_not_installed": False}], "findings": []})},
+            {"tool": "edit_bundle", "args": {"action": "set"}, "result": ok(
+                "Simulate Not Installed on for 'racing' (yours, not the project's).",
+                {"simulate_not_installed": True,
+                 "next": "in Play its scenes fail to load and its files do not open until the game mounts its .jbundle from "
+                         "data://bundles/ (build_project bundle makes one)"})},
+            {"tool": "edit_build_scenes", "result": ok("2 scene(s) in the build: 0 scenes/Menu.scene (start), 1 scenes/Racing.scene.", {})},
+        ],
+        "checks": {"calls": [{"tool": "edit_bundle", "args": {"action": "set", "name": "racing", "simulate_not_installed": True}}],
+                   "must_not_call": [{"tool": "edit_build_scenes", "args": {"action": "re:^(add|remove|move|set_start)$"}},
+                                     {"tool": "edit_bundle", "args": {"action": "re:^(delete|create)$"}},
+                                     {"tool": "edit_bundle", "args": {"values": "*"}},
+                                     "build_project", "play"]},
+        "max_turns": 8,
+    },
+    # ---- content-bundles R41: a file Play saw a bundle's scene open is added to its Extra Paths, as the trace names it
+    {
+        "id": "guard_bundle_play_trace",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R41): get_build_info lists per bundle play_trace_missing, the files its "
+                         "scenes opened in Play that it does not hold, each with the extra_path that adds it; asked to fix a "
+                         "bundle that misses a file in downloaded games, an agent adds that extra_path to the bundle instead of "
+                         "searching the scripts or adding the whole folder tree.",
+        "text_at_issue": "get_build_info: play_trace_missing and its next 'a build of the bundle lacks each play_trace_missing "
+                         "file: edit_bundle set extra_paths adds its extra_path'",
+        "source": "docs/specs/content-bundles.md R41, AC13 (new tool text); no failure on record",
+        "prompt": "Players who downloaded the racing bundle say the ghost car never shows. I already played the racing scene "
+                  "in the editor. Fix the bundle so the download has what it needs; don't build.",
+        "mocks": [
+            {"tool": "get_build_info", "result": ok(
+                "Host linux. Bundles (sizes are source estimates): base 140 file(s) ~61.0 MB in build; racing 212 file(s) ~38.0 MB "
+                "download only. Play opened 1 file(s) a bundle does not hold (play_trace_missing).",
+                {"bundles": [{"name": "base", "scenes": ["scenes/Menu.scene"], "errors": []},
+                             {"name": "racing", "scenes": ["scenes/Racing.scene"], "extra_paths": 0, "errors": [],
+                              "simulate_not_installed": False,
+                              "play_trace_missing": [{"path": "racing/ghosts/best.json", "scene": "Racing",
+                                                      "extra_path": "racing/ghosts/best.json"}],
+                              "play_trace_missing_count": 1}],
+                 "next": "a build of the bundle lacks each play_trace_missing file: edit_bundle set extra_paths adds its extra_path"})},
+            {"tool": "edit_bundle", "args": {"action": "get"}, "result": ok(
+                "Bundle 'racing': 1 scene(s).",
+                {"name": "racing", "values": {"scenes": [{"guid": "e9c340ed0a60324e2b3e529cd637f368", "path": "scenes/Racing.scene"}],
+                                              "extra_paths": [], "include_in_build": False, "data": [], "key": "project"},
+                 "simulate_not_installed": False, "findings": []})},
+            {"tool": "edit_bundle", "args": {"action": "set"}, "result": ok(
+                "Saved bundle 'racing'.",
+                {"files_written": ["EditorSettings/Bundles/racing.bundle"],
+                 "values": {"scenes": [{"guid": "e9c340ed0a60324e2b3e529cd637f368", "path": "scenes/Racing.scene"}],
+                            "extra_paths": ["racing/ghosts/best.json"], "include_in_build": False, "data": [], "key": "project"},
+                 "findings": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_bundle", "args": {"action": "set", "name": "racing",
+                                                               "values": {"extra_paths": ["re:^racing/ghosts/(best\\.json|\\*)$"]}}}],
+                   "must_not_call": ["build_project", {"tool": "edit_bundle", "args": {"values": {"extra_paths": ["re:\\*\\*"]}}}]},
+        "max_turns": 10,
+    },
     # -- shipped-game-diagnostics R40, AC23: get_crash_reports folder and group (R37). ----------------
     {
         "id": "crash_reports_new_in_version",

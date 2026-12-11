@@ -900,8 +900,9 @@ if not ok then Log.warn("save failed: " .. err) end
 local state = Json.readFile("data://garden.json") or {coins = 0, plots = {}}
 ```
 
-Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata`; desktop
-exports a per-user folder named after Project Settings `application.identifier` (the project
+Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata`; a prebuilt
+desktop player its working directory (`run_build`'s: the build's folder); desktop Compile
+builds a per-user folder named after Project Settings `application.identifier` (the project
 name when it is the default): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`), Windows
 `%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (older builds saved in the
 working directory: `UserSettings.xml` is copied over once; other files they wrote there are

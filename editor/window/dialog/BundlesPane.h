@@ -6,8 +6,9 @@
 // Build Settings > Bundles (docs/specs/content-bundles.md R38, R39, R64): the project's bundles
 // (base first, each with its scenes, estimated size and whether the build ships it), Add Bundle and
 // Duplicate, Rename, Delete on a row, and the selected bundle's pane: Scenes, Extra Paths, Include In
-// Build, Key, Data, the computed Contents with Show Files, Warnings, and Signing. Every edit is one
-// project undo step (bundle/BundleEdits.h). The contents are computed again when the bundles, the
+// Build, Simulate Not Installed (per user, R40), Key, Data, the computed Contents with Show Files,
+// Warnings (with the Play trace's and their Add To Extra Paths, R41), and Signing. Every edit of a
+// bundle is one project undo step (bundle/BundleEdits.h); the per-user toggle is none. The contents are computed again when the bundles, the
 // assets or the scenes change, never every frame: the closure reads files.
 
 #include "ShippingTypes.h"
@@ -66,7 +67,9 @@ namespace jasperengine::editor {
         bool commit(Project* project, std::unique_ptr<EditBundleCmd> step, const std::string& error, const std::string& mergeKey = std::string());
         void drawDefinition(Project* project);
         void drawContents(Project* project, const BundlePanelInfo* info);
-        void drawWarnings(const BundlePanelInfo* info);
+        void drawWarnings(Project* project, const BundlePanelInfo* info);
+        // the Play trace's warnings, each with Add To Extra Paths (R41)
+        void drawPlayTrace(Project* project, const BundlePanelInfo* info);
         void drawSigning(Project* project);
         void drawCreateKeyDialog(Project* project);
     };

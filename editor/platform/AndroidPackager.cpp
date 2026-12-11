@@ -12,6 +12,7 @@
 #include "io/AtomicFile.h"
 #include "platform/AndroidTools.h"
 #include "util/FileUtils.h"
+#include "util/Sha256.h"
 #include "util/ZipArchive.h"
 
 #include "json.hpp"
@@ -20,6 +21,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <utility>
 
@@ -175,6 +177,40 @@ namespace {
 
 }
 
+bool androidSigningCertificate(const AndroidPackage& package, CommandRunner& runner, std::vector<BuildWarning>& warnings,
+                               std::array<uint8_t, 32>& digest, bool& bound, std::string& error) {
+    bound = false;
+    if (package.keystore.empty()) return true;
+    const AndroidToolchain tools = AndroidTools::discover(package.settings.targetSdk);
+    if (tools.keytool.path.empty()) {
+        error = "keytool is needed to read the keystore's certificate (Protect Content binds the build to it): install a JDK";
+        return false;
+    }
+    std::error_code ec;
+    fs::create_directories(package.workDir, ec);
+    SigningKey key;
+    if (!prepareSigningKey(package, tools, runner, warnings, key, error)) return false;
+    const fs::path certificate = package.workDir / ".signing-certificate.der";
+    std::string output;
+    int code = -1;
+    runner.runArgs({tools.keytool.path.string(), "-J-Duser.language=en", "-exportcert", "-keystore", key.keystore.string(), "-alias", key.alias,
+                    "-storepass:file", key.storeSecret.path.string(), "-file", certificate.string()},
+                   package.workDir, [&output](const std::string& line) { output += line + "\n"; }, &code);
+    std::ifstream in(certificate, std::ios::binary);
+    const std::string der = in ? std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()) : std::string();
+    in.close();
+    fs::remove(certificate, ec);
+    if (code != 0 || der.empty()) {
+        error = "keytool cannot export the certificate of key " + key.alias + " in " + key.keystore.string() + " (exit " + std::to_string(code) + "):\n" + output;
+        return false;
+    }
+    Sha256 hash;
+    hash.update(der.data(), der.size());
+    digest = hash.finish();
+    bound = true;
+    return true;
+}
+
 const char* const kAndroidIgnoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~";
 const char* const kAndroidContentPack = "game_content";
 
@@ -214,6 +250,14 @@ std::string describeKeystoreFailure(const std::string& output, const fs::path& k
     if (says("keystore format") || says("Unrecognized") || says("not a keystore") || says("Illegal") || says("toDerInputStream"))
         return keystore.string() + " is not a keystore (Project Settings > Android > Keystore)";
     return "";
+}
+
+std::string androidBackupRulesAttributes(bool allowBackup, unsigned int targetSdk) {
+    if (!allowBackup) return "";
+    std::string attributes;
+    if (targetSdk >= 23) attributes += "\n        android:fullBackupContent=\"@xml/jasperengine_backup_rules\"";
+    if (targetSdk >= 31) attributes += "\n        android:dataExtractionRules=\"@xml/jasperengine_data_extraction_rules\"";
+    return attributes;
 }
 
 bool writeAndroidManifest(const AndroidPackage& package, const std::string& templateText, std::string& manifest, std::string& error) {
@@ -278,6 +322,8 @@ bool writeAndroidManifest(const AndroidPackage& package, const std::string& temp
     replaceAll(manifest, "{{LABEL}}", Exporter::escapeXml(package.label));
     replaceAll(manifest, "{{PERMISSIONS}}", permissions);
     replaceAll(manifest, "{{ALLOW_BACKUP}}", package.settings.allowBackup ? "true" : "false");
+    // (a runtime of an older editor has no marker, and no rule files)
+    replaceAll(manifest, "{{BACKUP_RULES}}", androidBackupRulesAttributes(package.settings.allowBackup, package.settings.targetSdk));
     // the game's icons (writeAndroidLauncherIcons ic_launcher_game), the round one an attribute of
     // its own after the marker's (a runtime's template has no marker for it)
     replaceAll(manifest, "{{ICON}}", hasIcon ? "@mipmap/ic_launcher_game\"\n        android:roundIcon=\"@mipmap/ic_launcher_game_round" : "@mipmap/ic_launcher");

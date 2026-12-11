@@ -552,6 +552,27 @@ void SceneManager::cancelPreload(uint32_t id) {
     }
 }
 
+bool SceneManager::isPreloading() {
+    for (const Preload& preload : preloads) {
+        if (!preload.started && !preload.cancelled) return true;
+        const SceneResources& pending = preload.pending;
+        if (!pending.textures.empty() || !pending.sounds.empty() || !pending.models.empty() || !pending.clips.empty() || !pending.vats.empty() ||
+            !pending.masks.empty() || !pending.controllers.empty() || !pending.bitmapFonts.empty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SceneManager::unregisterScene(uint32_t id) {
+    auto it = std::find_if(entries.begin(), entries.end(), [id](const SceneEntry& entry) { return entry.id == id; });
+    if (it == entries.end()) return false;
+    if (findPreload(id)) cancelPreload(id);
+    if (loadingSceneId == id) loadingSceneId = 0;
+    entries.erase(it);
+    return true;
+}
+
 void SceneManager::startPreload(uint32_t id) {
     SceneEntry* entry = findEntry(id);
     Preload* preload = findPreload(id);

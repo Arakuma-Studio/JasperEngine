@@ -6,6 +6,7 @@
 #include "Project.h"
 #include "asset/Guid.h"
 #include "bundle/BundleCatalogFile.h"
+#include "bundle/BundleContentCipher.h"
 #include "bundle/BundleSigning.h"
 #include "bundle/LuaApiScan.h"
 #include "bundle/LuaPathPatterns.h"
@@ -274,10 +275,20 @@ jasperengine::bundle::BundleManifest bundles::buildManifest(const BundleManifest
     return manifest;
 }
 
-std::vector<uint8_t> bundles::encodeSignedCatalog(const jasperengine::bundle::BundleCatalog& catalog, const BundleSigningKey& key) {
+std::vector<uint8_t> bundles::encodeSignedCatalog(const jasperengine::bundle::BundleCatalog& catalog, const BundleSigningKey& key,
+                                                  const jasperengine::bundle::CipherKey* contentKey) {
     const std::string text = catalog.toJson() + "\n";
-    std::vector<uint8_t> file = jasperengine::bundle::encodeCatalogFile(
-        std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()), 0, jasperengine::bundle::CipherNonce{});
+    std::vector<uint8_t> payload(text.begin(), text.end());
+    jasperengine::bundle::CipherNonce nonce{};
+    uint32_t flags = 0;
+    if (contentKey) {
+        Sha256 hasher;
+        hasher.update(payload.data(), payload.size());
+        nonce = jasperengine::bundle::contentNonce(*contentKey, "", hasher.finish());
+        jasperengine::bundle::makeContentCipher(*contentKey)->apply(nonce, 0, payload);
+        flags = jasperengine::bundle::CatalogFileLayout::FLAG_ENCRYPTED;
+    }
+    std::vector<uint8_t> file = jasperengine::bundle::encodeCatalogFile(payload, flags, nonce);
     // the signer's id is part of what the signature covers: it is written first
     jasperengine::bundle::setCatalogSignature(file, jasperengine::bundle::keyId(key.publicKey), jasperengine::bundle::Ed25519Signature{});
     const Sha256::Digest digest = jasperengine::bundle::catalogSignedDigest(file);
@@ -288,8 +299,8 @@ std::vector<uint8_t> bundles::encodeSignedCatalog(const jasperengine::bundle::Bu
 }
 
 bool bundles::updateCatalog(const fs::path& file, const jasperengine::bundle::BundleCatalog& target, const jasperengine::bundle::CatalogEntry& entry,
-                            const BundleSigningKey& key, const std::vector<jasperengine::bundle::Ed25519PublicKey>& publicKeys, std::string& warning,
-                            std::string& error) {
+                            const BundleSigningKey& key, const std::vector<jasperengine::bundle::Ed25519PublicKey>& publicKeys,
+                            const jasperengine::bundle::CipherKey* contentKey, std::string& warning, std::string& error) {
     jasperengine::bundle::BundleCatalog catalog = target;
     catalog.entries.clear();
     std::error_code ec;
@@ -297,6 +308,9 @@ bool bundles::updateCatalog(const fs::path& file, const jasperengine::bundle::Bu
         std::vector<uint8_t> bytes;
         jasperengine::bundle::CatalogReadOptions options;
         options.publicKeys = publicKeys;
+        const std::shared_ptr<const jasperengine::bundle::PackCipher> cipher =
+            contentKey ? jasperengine::bundle::makeContentCipher(*contentKey) : nullptr;
+        options.cipher = cipher.get();
         jasperengine::bundle::CatalogReadResult read;
         if (!exportReadBytes(file, bytes)) {
             read.error = "it cannot be read";
@@ -315,7 +329,7 @@ bool bundles::updateCatalog(const fs::path& file, const jasperengine::bundle::Bu
         }
     }
     jasperengine::bundle::mergeEntry(catalog, entry);
-    const std::vector<uint8_t> bytes = encodeSignedCatalog(catalog, key);
+    const std::vector<uint8_t> bytes = encodeSignedCatalog(catalog, key, contentKey);
     const io::WriteResult written = io::writeFileAtomic(file, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
     if (!written.ok()) {
         error = "the bundle catalog " + FileUtils::pathToGenericUtf8(file) + ": " + io::describeWriteError(written);

@@ -72,6 +72,7 @@ namespace jasperengine::editor {
     struct BundlePlan;
     struct CookedBundle;
     struct BundleSigningKey;
+    struct BuildProtection;
     struct EngineLibraryRequest;
     struct EngineLibrarySelection;
     struct EngineLibraryEnvironment;
@@ -256,6 +257,9 @@ namespace jasperengine::editor {
         // player build shipped (base and the Include In Build ones; empty without a signing key)
         std::vector<ExportedBundle> bundles;
         std::vector<std::string> embeddedBundles;
+        // content-bundles R44, R58: the protection the build applied ("none", "basic", "stronger"),
+        // from what it did; "" for a bundle export or a source export
+        std::string protection;
     };
 
     struct ExportProgress {
@@ -420,6 +424,24 @@ namespace jasperengine::editor {
         // manifest, then the build's cook restricted to their union
         bool prepareEmbeddedBundles(std::vector<CookedBundle>& embedded, uint64_t& stamp);
         bool writeEmbeddedBundles(const std::vector<CookedBundle>& embedded, uint64_t stamp);
+        // content-bundles R50 to R62: what Protect Content gives this build or bundle export (null:
+        // none, so every step runs as it did before the feature, R57)
+        std::shared_ptr<const BuildProtection> protection;
+        // decides it at a build's start: a release build of a project with Protect Content loads the
+        // content keys (R53) and, on Android, the certificates it binds to (R61); false with the error set
+        bool prepareProtection(BuildMethod method);
+        // a protected Compile build's content (contentDir): Lua as bytecode, its manifest, then one
+        // encrypted pack at `packPath` (R50, R55); `packRootFiles` false leaves the files at the root
+        // but game.json and the icon loose (a desktop build's executable and libraries)
+        bool protectCompiledContent(const fs::path& packPath, bool packRootFiles);
+        // the export tree's content in a content root's layout (assets/, lua/, the cooked content at
+        // the root), the texture families `skip` names left out: what a protected Compile build packs
+        bool stageProtectedLayout(const fs::path& dir, const std::vector<std::string>& skip);
+        // R50: every file below `dir` but `exclude` (paths below it) into one pack of format version
+        // 2 at `output`, encrypted with the current content key; with the key block of a prebuilt
+        // player of `playerId` in its clear part (R59: a Compile build has its generated routine instead)
+        bool writeProtectedPack(const fs::path& dir, const fs::path& output, const std::vector<std::string>& exclude, const std::string& playerId,
+                                bool withKeyBlock, uint64_t& files, std::string& error);
         // the Build Profile's Scene List as scene ids and the scenes they involve (absent: no list)
         std::optional<std::vector<uint32_t>> profileSceneIds() const;
         // game.json as writeGameConfig writes it, without copying the icon
@@ -594,6 +616,10 @@ namespace jasperengine::editor {
         std::string applicationId() const;
     public:
         static std::string applicationIdOf(const Project& project, BuildPlatform platform, const std::string& appName);
+        // What a Compile build names its per-user data folder after (JASPERENGINE_APP_IDENTIFIER,
+        // System::getUserDataPath; the web's storage prefix): the build settings' Application
+        // Identifier, else the project's name when the identifier is the default every project shares
+        static std::string desktopDataIdentifier(const Project& settings, const std::string& projectName);
     private:
         fs::path getBuildCacheDir() const;
         // The compile tree every project with this build's kit and engine settings shares (the

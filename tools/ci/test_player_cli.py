@@ -4,7 +4,7 @@ image of docker/runtime.Dockerfile:
 
     tools/build.sh linux                      # the editor install (build/linux/editor-install)
     tools/build.sh players                    # Linux runtimes; PLAYER_PLATFORM=web for the web ones
-    tools/build.sh exec runtime python3 tools/ci/test_player_cli.py [--only linux,audio,components,variants,web,model-capacity,fallback]
+    tools/build.sh exec runtime python3 tools/ci/test_player_cli.py [--only linux,audio,components,variants,web,bundles-web,bundles-off,model-capacity,fallback]
 
 - linux (AC1): `jasperengine-editor build --platform linux` of tools/fixtures/unified-lighting
   with each Linux backend whose runtime is installed (--backends), timed (R28: <= 20 s with a warm
@@ -40,6 +40,17 @@ image of docker/runtime.Dockerfile:
   script has of a loading thread): every node and material in the Linux players, each frame as the
   other's (pngdiff --tolerance 24 --max-fraction 0.01), and in the web players (pthreads and
   single-thread), by the browser gate.
+- bundles-web (docs/specs/content-bundles.md AC12, R32): tools/fixtures/bundles (a menu and a
+  download-only minigame bundle), signed with a key made here, built for the web (the pthreads
+  player) with base only, and
+  its minigame exported for the web; in the browser gate (tools/web/gates/prebuilt-bundles.json) the
+  game downloads the bundle with Http.download from another origin (CORS, as a game's server) into
+  data://bundles/ (IndexedDB), mounts it and plays its scene, and after a reload finds it there at
+  start. With a 4 MiB file in the bundle, the page's memory (measureUserAgentSpecificMemory) and its
+  site's storage are printed beside a build that downloads nothing: what a downloaded bundle costs.
+- bundles-off (content-bundles.md, Deviations: the S34 module bundles): tools/fixtures/bundles
+  without its signing key and bundle definitions, built with the lite release player, which leaves the
+  module out; the game runs and its Bundles.list() and Bundles.info() answer not_available.
 - fallback (AC3): tools/fixtures/prefab-runtime (C++ scripts) reports `method: compile` and
   `compile_reason: C++ scripts (...)`, and here fails with `needs a C++ toolchain`; with
   --method prebuilt it fails listing the reasons.
@@ -51,7 +62,9 @@ first failure, with the log. Standard library only.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
+import http.server
 import json
 import os
 import re
@@ -59,6 +72,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -265,6 +279,44 @@ def check_components(args, players: Path, out: Path) -> None:
     print(f"ok: every component type of {project.name} loaded by the {backend} release player")
 
 
+BUNDLES_OFF_PROBE = """local Menu = {}
+function Menu:start()
+    local list, err = Bundles.list()
+    print("[bundles-off] list " .. #list .. " " .. tostring(err and err.code) .. ": " .. tostring(err and err.message))
+    local file, why = Bundles.info(Bundles.directory .. "none.jbundle")
+    print("[bundles-off] info " .. tostring(file) .. " " .. tostring(why and why.code))
+end
+return Menu
+"""
+
+
+def check_bundles_off(args, players: Path, out: Path) -> None:
+    """content-bundles.md, Deviations (the S34 module bundles): a project with no bundle signing key and
+    no Protect Content is built with the smallest installed Linux release player, which leaves the
+    module out; the game runs, and its Bundles calls answer not_available instead of failing."""
+    project = fresh_copy(FIXTURES / "bundles", out / "bundles-off-project")
+    shutil.rmtree(project / "EditorSettings", ignore_errors=True)
+    (project / "Menu.lua").write_text(BUNDLES_OFF_PROBE)
+    installed = {p.name for p in players.iterdir()} if players.is_dir() else set()
+    backend = next((b for b in args.backends.split(",") if f"linux-x64-{b}-release-lite2d" in installed or f"linux-x64-{b}-release-lite3d" in installed), None)
+    if not backend:
+        raise Failure(f"no Linux lite release player runtime in {players}: PLAYER_VARIANTS='full lite2d' tools/build.sh players")
+    with Xvfb():
+        result = build(args.editor, players, project, out / "bundles-off", "linux", "--backend", backend, "--method", "prebuilt")
+        player = lines(result, "player")
+        if "bundles" in " ".join(lines(result, "modules")) or not any("lite" in p for p in player):
+            raise Failure(f"bundles-off: the build did not take a player without the bundles module:\n{result.stdout[-3000:]}")
+        exe = Path(lines(result, "executable")[0])
+        game = run([exe, "--headless", "--after-ready", "--quit-after", "30", "--fixed-fps", "60"], cwd=exe.parent, timeout=600, check=False)
+    log = game.stdout + game.stderr
+    for needle in ("[bundles-off] list 0 not_available: this player was built without the bundles module", "[bundles-off] info nil not_available"):
+        if needle not in log:
+            raise Failure(f"bundles-off: the game did not log {needle!r} (exit {game.returncode}):\n{log[-3000:]}")
+    if game.returncode != 0:
+        raise Failure(f"bundles-off: the player exited {game.returncode}:\n{log[-3000:]}")
+    print(f"ok: bundles-off: {player[0] if player else '?'} has no bundles module; Bundles.list() answers not_available")
+
+
 def set_web_threads(project: Path, on: bool) -> None:
     text = (project / "project.yaml").read_text()
     text = re.sub(r"\n\s*webMultithreaded:.*", "", text)
@@ -396,6 +448,93 @@ def check_variants(args, players: Path, out: Path) -> None:
                 run([sys.executable, REPO / "tools/mcp/pngdiff.py", shot, full_shot, "--tolerance", "0", "--max-fraction", "0",
                      "--diff", out / f"variant-{fixture}-{variant}-diff.png"])
                 print(f"ok: {fixture}: {variant_id} and {full_id} draw the same frame")
+
+
+class CorsHandler(http.server.SimpleHTTPRequestHandler):
+    """A game's own server on another origin: the page fetches with CORS"""
+
+    def end_headers(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        super().end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+# what the page holds: its memory (JavaScript and WebAssembly; cross-origin isolated pages only) and
+# its site's storage (IndexedDB), as a JSON text (each part's error in its place when it has none)
+MEMORY_EVAL = ("(async () => { const out = {};"
+               " try { out.bytes = (await performance.measureUserAgentSpecificMemory()).bytes; } catch (e) { out.bytesError = String(e); }"
+               " try { out.heap = performance.memory.usedJSHeapSize; } catch (e) { out.heapError = String(e); }"
+               " try { out.storage = (await navigator.storage.estimate()).usage; } catch (e) { out.storageError = String(e); }"
+               " return JSON.stringify(out); })()")
+
+
+def page_memory(output: str) -> dict:
+    found = re.search(r"^browser_gate: eval .* = (\".*\")$", output, re.MULTILINE)
+    try:
+        return json.loads(json.loads(found.group(1))) if found else {}
+    except (ValueError, TypeError):
+        return {}
+
+
+def check_bundles_web(args, players: Path, out: Path) -> None:
+    secret = out / "bundles-web-key" / "game.jbkey"
+    shutil.rmtree(secret.parent, ignore_errors=True)
+    served = out / "bundles-web-served"
+    shutil.rmtree(served, ignore_errors=True)
+    served.mkdir(parents=True)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(CorsHandler, directory=str(served)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        env = {**editor_env(players), "JASPER_BUNDLE_SIGNING_KEY": str(secret), "SOURCE_DATE_EPOCH": "1000"}
+        builds = {}
+        for name, url in (("bundles-web", f"http://127.0.0.1:{server.server_address[1]}/minigame.jbundle"), ("bundles-web-none", "none")):
+            project = fresh_copy(FIXTURES / "bundles", out / f"{name}-project")
+            # the pthreads player: bundle reads on worker threads go through the main thread's file system
+            set_web_threads(project, True)
+            (project / "data" / "bundle-url.txt").write_text(url + "\n")
+            # incompressible: the bundle's download is about this size
+            (project / "data" / "blob.bin").write_bytes(hashlib.shake_256(b"bundles-web").digest(4 * 1024 * 1024))
+            if not secret.is_file():
+                run(["dbus-run-session", "--", args.editor, "bundle", "create-key", "--project", project, "--secret", secret], env=env)
+            else:
+                shutil.copy2(out / "bundles-web-project" / "EditorSettings" / "BundleSigning.yaml", project / "EditorSettings" / "BundleSigning.yaml")
+            target = out / name
+            result = run(["dbus-run-session", "--", args.editor, "build", "--project", project, "--platform", "web", "--out", target], env=env)
+            if lines(result, "method") != ["prebuilt"]:
+                raise Failure(f"{name}: not built with the prebuilt player:\n{result.stdout}")
+            builds[name] = (project, target)
+        project, target = builds["bundles-web"]
+        exported = out / "bundles-web-export"
+        shutil.rmtree(exported, ignore_errors=True)
+        run(["dbus-run-session", "--", args.editor, "build", "--project", project, "--platform", "web", "--bundle", "minigame", "--stamp", "2000",
+             "--out", exported], env=env)
+        files = sorted(exported.glob("minigame-web*.jbundle"))
+        if len(files) != 1:
+            raise Failure(f"bundles-web: one minigame bundle in {exported}: {sorted(p.name for p in exported.iterdir())}")
+        shutil.copyfile(files[0], served / "minigame.jbundle")
+        size = files[0].stat().st_size
+        print(f"ok: bundles-web: base built for the web, the minigame exported ({size} bytes)")
+
+        memory = {}
+        for name, baseline in (("bundles-web", ["--baseline", REPO / "tools/web/gates/prebuilt-bundles.json"]),
+                               ("bundles-web-none", ["--expect", "Bundles: 1 embedded, 0 files in /datafs/bundles", "--seconds", "8"])):
+            result = run([sys.executable, REPO / "tools/web/browser_gate.py", "--root", builds[name][1], "--page", "index.html", "--until-ready",
+                          *baseline, "--eval", MEMORY_EVAL, "--chrome-flag=--enable-blink-features=ForceEagerMeasureMemory",
+                          "--chrome-flag=--enable-precise-memory-info", "--transcript", out / f"{name}.log"], timeout=600, check=False)
+            (out / f"{name}.gate.txt").write_text(result.stdout + result.stderr)
+            if result.returncode != 0:
+                raise Failure(f"{name}: the browser gate failed:\n{result.stdout[-5000:]}\n{result.stderr[-2000:]}")
+            memory[name] = page_memory(result.stdout)
+        print("ok: bundles-web: downloaded into data://bundles/ (IndexedDB), mounted, its scene played; found there at the next start")
+        mounted, none = memory["bundles-web"], memory["bundles-web-none"]
+        print(f"bundles-web page after the mount and a restart: {mounted}; a build that downloads nothing: {none}")
+        for key in ("bytes", "heap", "storage"):
+            if isinstance(mounted.get(key), int) and isinstance(none.get(key), int):
+                print(f"bundles-web {key}: {mounted[key] - none[key]:+d} bytes with the {size}-byte bundle in data://bundles/")
+    finally:
+        server.shutdown()
 
 
 def check_fallback(args, players: Path, out: Path) -> None:
@@ -628,7 +767,7 @@ def main() -> int:
     parser.add_argument("--players", type=Path, default=REPO / "build/players")
     parser.add_argument("--out", type=Path, default=REPO / "build/player-cli")
     parser.add_argument("--backends", default="glcore,gles3,vulkan")
-    parser.add_argument("--only", default="linux,audio,components,variants,web,model-capacity,fallback")
+    parser.add_argument("--only", default="linux,audio,components,variants,web,bundles-web,bundles-off,model-capacity,fallback")
     parser.add_argument("--skip", default="", help="checks of --only left out (audio without a development player)")
     parser.add_argument("--write-goldens", action="store_true")
     parser.add_argument("--titleart-off-build", type=Path, default=REPO / "build/linux/engine-titleart-off",
@@ -639,7 +778,7 @@ def main() -> int:
         return 1
     args.out.mkdir(parents=True, exist_ok=True)
     checks = {"linux": check_linux, "audio": check_audio, "components": check_components, "variants": check_variants, "web": check_web,
-              "model-capacity": check_model_capacity, "fallback": check_fallback, "titleart-off": check_titleart_off}
+              "bundles-web": check_bundles_web, "bundles-off": check_bundles_off, "model-capacity": check_model_capacity, "fallback": check_fallback, "titleart-off": check_titleart_off}
     try:
         skipped = [name for name in args.skip.split(",") if name]
         for name in (*args.only.split(","), *skipped):

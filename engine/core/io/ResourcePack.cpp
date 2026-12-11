@@ -7,6 +7,8 @@
 #include "JPak.h"
 #include "Log.h"
 #include "System.h"
+#include "bundle/ContentKeyVault.h"
+#include "io/watch/FileWatcher.h"
 
 #include <algorithm>
 #include <atomic>
@@ -52,6 +54,9 @@ namespace {
         // the .jpak content pack (mounted, or found next to the executable); shared with the
         // RangeReaders open on it
         std::shared_ptr<const JPak> content;
+        // a protected build's content pack (version 2, encrypted): set once, before anything reads
+        std::shared_ptr<const ResourcePack::ContentLayer> protectedContent;
+        std::string protectedError;
     };
 
     // Same static-destruction guard as TextureDataPool::getMap()
@@ -178,6 +183,34 @@ namespace {
         return seekFile(file, 0);
     }
 
+    // a pack of format version 2 (bundle/BundlePack.h) by its first 12 bytes: what a protected
+    // build ships as its content pack; asked only once the .jpak reader refused the file
+    bool isVersion2Pack(const unsigned char* head, size_t size) {
+        static const unsigned char magic[8] = {'J', 'P', 'A', 'K', 0, 0, 0, 0};
+        return size >= 12 && std::equal(magic, magic + 8, head) && head[8] == 2 && head[9] == 0 && head[10] == 0 && head[11] == 0;
+    }
+
+    bool isVersion2PackFile(const std::string& filename) {
+        FILE* file = System::instance().platformFopen(filename.c_str(), "rb");
+        if (!file) return false;
+        unsigned char head[12];
+        const bool read = readExact(file, head, sizeof(head));
+        std::fclose(file);
+        return read && isVersion2Pack(head, sizeof(head));
+    }
+
+    // R50: the protected content pack, opened by the vault (it unlocks only with this build's key)
+    bool mountProtected(std::shared_ptr<const ResourcePack::ContentLayer> layer, const std::string& error) {
+        if (!layer) {
+            state().protectedError = error;
+            return false;
+        }
+        state().protectedContent = std::move(layer);
+        state().protectedError.clear();
+        contentGenerationValue.fetch_add(1, std::memory_order_acq_rel);
+        return true;
+    }
+
     // (games only: the editor reads the project's files, loadPackOnce)
     [[maybe_unused]] bool loadPack(const std::string& filename) {
         FILE* file = System::instance().platformFopen(filename.c_str(), "rb");
@@ -239,7 +272,7 @@ namespace {
         if (!System::hasInstance()) return;
         // a content pack beside the executable (desktop) or at the asset root (an APK), unless
         // the player mounted its own
-        if (!state().content) {
+        if (!state().content && !state().protectedContent) {
             for (const std::string& candidate : {std::string(CONTENT_PACK_FILENAME),
                                                  System::instance().getAssetPath() + "/../" + CONTENT_PACK_FILENAME}) {
                 FILE* probe = System::instance().platformFopen(candidate.c_str(), "rb");
@@ -249,6 +282,9 @@ namespace {
                 std::string error;
                 if (pack->openFile(candidate, &error)) {
                     state().content = std::move(pack);
+                } else if (isVersion2PackFile(candidate)) {
+                    std::string why;
+                    if (!mountProtected(bundle::openProtectedContent(watch::pathFromUtf8(candidate), why), why)) Log::error("Content pack %s: %s", candidate.c_str(), why.c_str());
                 } else {
                     Log::error("Content pack %s: %s", candidate.c_str(), error.c_str());
                 }
@@ -265,6 +301,11 @@ namespace {
             loadPack(assetRoot + "/" + PACK_FILENAME);
         }
 #endif
+    }
+
+    // the protected content pack, once mounted (null in every other build)
+    const ResourcePack::ContentLayer* protectedLayer() {
+        return state().protectedContent.get();
     }
 
     const PackEntry* findEntry(const std::string& path) {
@@ -362,14 +403,34 @@ namespace {
 
 bool ResourcePack::mountContentPack(const std::filesystem::path& path, std::string* error) {
     auto pack = std::make_shared<JPak>();
-    if (!pack->openFile(path, error)) return false;
-    return mountPack(std::move(pack));
+    if (pack->openFile(path, error)) return mountPack(std::move(pack));
+    if (!System::hasInstance() || !isVersion2PackFile(watch::pathToUtf8(path))) return false;
+    std::call_once(loadFlag, loadPackOnce);
+    std::string why;
+    if (mountProtected(bundle::openProtectedContent(path, why), why)) return true;
+    if (error) *error = why;
+    return false;
 }
 
 bool ResourcePack::mountContentPack(std::span<const uint8_t> bytes, std::string* error) {
     auto pack = std::make_shared<JPak>();
-    if (!pack->openMemory(bytes, error)) return false;
-    return mountPack(std::move(pack));
+    if (pack->openMemory(bytes, error)) return mountPack(std::move(pack));
+    if (!isVersion2Pack(bytes.data(), bytes.size())) return false;
+    std::call_once(loadFlag, loadPackOnce);
+    std::string why;
+    if (mountProtected(bundle::openProtectedContent(bytes, why), why)) return true;
+    if (error) *error = why;
+    return false;
+}
+
+bool ResourcePack::hasProtectedContent() {
+    std::call_once(loadFlag, loadPackOnce);
+    return state().protectedContent != nullptr;
+}
+
+std::string ResourcePack::protectedContentError() {
+    std::call_once(loadFlag, loadPackOnce);
+    return state().protectedError;
 }
 
 void ResourcePack::unmountContentPack() {
@@ -389,8 +450,21 @@ const ResourcePack::ContentLayer* ResourcePack::contentLayer() {
     return activeLayer();
 }
 
+bool ResourcePack::hidden(std::string_view path) {
+    const ContentLayer* layer = activeLayer();
+    if (!layer) return false;
+    const std::string key = getPackKey(std::string(path));
+    return !key.empty() && layer->hides(key);
+}
+
 bool ResourcePack::readBuild(const std::string& path, std::vector<unsigned char>& out) {
     std::string key;
+    std::call_once(loadFlag, loadPackOnce);
+    if (const ContentLayer* pack = protectedLayer()) {
+        key = getPackKey(path);
+        const ContentLayer::Hit hit = key.empty() ? ContentLayer::Hit::Build : pack->read(key, out);
+        if (hit != ContentLayer::Hit::Build) return hit == ContentLayer::Hit::Served;
+    }
     if (const JPak* pack = contentEntryPack(path, key)) {
         std::string error;
         if (pack->read(key, out, &error)) return true;
@@ -420,13 +494,15 @@ std::string ResourcePack::packKey(const std::string& path) {
 bool ResourcePack::contains(std::string_view path) {
     std::call_once(loadFlag, loadPackOnce);
     const ContentLayer* layer = activeLayer();
-    if (!layer && !state().content && state().entries.empty()) return false;
+    const ContentLayer* protectedPack = protectedLayer();
+    if (!layer && !protectedPack && !state().content && state().entries.empty()) return false;
     const std::string text(path);
     std::string key;
     if (layer) {
         const ContentLayer::Hit hit = layerContains(layer, text, key);
         if (hit != ContentLayer::Hit::Build) return hit == ContentLayer::Hit::Served;
     }
+    if (protectedPack && layerContains(protectedPack, text, key) == ContentLayer::Hit::Served) return true;
     return contentEntryPack(text, key) != nullptr || findEntry(text) != nullptr;
 }
 
@@ -435,6 +511,12 @@ bool ResourcePack::size(const std::string& path, uint64_t& outSize) {
     if (const ContentLayer* layer = activeLayer()) {
         key = getPackKey(path);
         const ContentLayer::Hit hit = key.empty() ? ContentLayer::Hit::Build : layer->size(key, outSize);
+        if (hit != ContentLayer::Hit::Build) return hit == ContentLayer::Hit::Served;
+    }
+    std::call_once(loadFlag, loadPackOnce);
+    if (const ContentLayer* pack = protectedLayer()) {
+        key = getPackKey(path);
+        const ContentLayer::Hit hit = key.empty() ? ContentLayer::Hit::Build : pack->size(key, outSize);
         if (hit != ContentLayer::Hit::Build) return hit == ContentLayer::Hit::Served;
     }
     if (const JPak* pack = contentEntryPack(path, key)) {
@@ -451,15 +533,17 @@ bool ResourcePack::list(const std::string& dir, std::vector<DirEntry>& out) {
     std::call_once(loadFlag, loadPackOnce);
     const PackState& packs = state();
     const ContentLayer* layer = activeLayer();
-    if (!layer && !packs.content && packs.entries.empty()) return false;
+    if (!layer && !packs.protectedContent && !packs.content && packs.entries.empty()) return false;
     std::string prefix;
     if (!packFolderKey(dir, prefix)) return false;
 
     std::vector<DirEntry> found;
     // the mounted bundles' files under it, merged with the build's below (each name once)
     if (layer) layer->list(prefix, found);
+    if (packs.protectedContent) packs.protectedContent->list(prefix, found);
     if (packs.content) {
-        for (const JPak::Entry& entry : packs.content->entries()) addPackChild(entry.path, prefix, found);
+        for (const JPak::Entry& entry : packs.content->entries())
+            if (!layer || !layer->hides(entry.path)) addPackChild(entry.path, prefix, found);
     }
     for (auto it = packs.entries.lower_bound(prefix); it != packs.entries.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it) {
         addPackChild(it->first, prefix, found);
@@ -484,6 +568,12 @@ bool ResourcePack::view(const std::string& path, std::span<const uint8_t>& out) 
         const ContentLayer::Hit hit = key.empty() ? ContentLayer::Hit::Build : layer->view(key, out);
         if (hit != ContentLayer::Hit::Build) return hit == ContentLayer::Hit::Served;
     }
+    std::call_once(loadFlag, loadPackOnce);
+    if (const ContentLayer* protectedPack = protectedLayer()) {
+        key = getPackKey(path);
+        const ContentLayer::Hit hit = key.empty() ? ContentLayer::Hit::Build : protectedPack->view(key, out);
+        if (hit != ContentLayer::Hit::Build) return hit == ContentLayer::Hit::Served;
+    }
     const JPak* pack = contentEntryPack(path, key);
     return pack && pack->view(key, out, nullptr);
 }
@@ -493,6 +583,12 @@ bool ResourcePack::read(const std::string& path, std::vector<unsigned char>& out
     if (const ContentLayer* layer = activeLayer()) {
         key = getPackKey(path);
         const ContentLayer::Hit hit = key.empty() ? ContentLayer::Hit::Build : layer->read(key, outData);
+        if (hit != ContentLayer::Hit::Build) return hit == ContentLayer::Hit::Served;
+    }
+    std::call_once(loadFlag, loadPackOnce);
+    if (const ContentLayer* protectedPack = protectedLayer()) {
+        key = getPackKey(path);
+        const ContentLayer::Hit hit = key.empty() ? ContentLayer::Hit::Build : protectedPack->read(key, outData);
         if (hit != ContentLayer::Hit::Build) return hit == ContentLayer::Hit::Served;
     }
     if (const JPak* pack = contentEntryPack(path, key)) {
@@ -517,6 +613,25 @@ bool ResourcePack::RangeReader::open(const std::string& path) {
         entryKey = getPackKey(path);
         std::shared_ptr<const ContentRange> range;
         const ContentLayer::Hit hit = entryKey.empty() ? ContentLayer::Hit::Build : layer->openRange(entryKey, range);
+        if (hit == ContentLayer::Hit::Failed) {
+            layerRefused = true;
+            return false;
+        }
+        if (hit == ContentLayer::Hit::Served) {
+            if (file) std::fclose(static_cast<FILE*>(file));
+            file = nullptr;
+            pack.reset();
+            packEntry = nullptr;
+            layerRange = std::move(range);
+            entrySize = layerRange->size();
+            return true;
+        }
+    }
+    std::call_once(loadFlag, loadPackOnce);
+    if (const ContentLayer* protectedPack = protectedLayer()) {
+        entryKey = getPackKey(path);
+        std::shared_ptr<const ContentRange> range;
+        const ContentLayer::Hit hit = entryKey.empty() ? ContentLayer::Hit::Build : protectedPack->openRange(entryKey, range);
         if (hit == ContentLayer::Hit::Failed) {
             layerRefused = true;
             return false;
@@ -580,6 +695,13 @@ bool ResourcePack::readOwned(const std::string& path, std::unique_ptr<unsigned c
     if (const ContentLayer* layer = activeLayer()) {
         key = getPackKey(path);
         const ContentLayer::Hit hit = key.empty() ? ContentLayer::Hit::Build : layer->readOwned(key, outData, outSize);
+        if (hit == ContentLayer::Hit::Failed && refused) *refused = true;
+        if (hit != ContentLayer::Hit::Build) return hit == ContentLayer::Hit::Served;
+    }
+    std::call_once(loadFlag, loadPackOnce);
+    if (const ContentLayer* protectedPack = protectedLayer()) {
+        key = getPackKey(path);
+        const ContentLayer::Hit hit = key.empty() ? ContentLayer::Hit::Build : protectedPack->readOwned(key, outData, outSize);
         if (hit == ContentLayer::Hit::Failed && refused) *refused = true;
         if (hit != ContentLayer::Hit::Build) return hit == ContentLayer::Hit::Served;
     }
