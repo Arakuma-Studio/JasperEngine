@@ -1330,12 +1330,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # NASM: dav1d's x86-64 asm (the x86_64 slices of universal and simulator builds); Subversion:
       # the version control tests' svn and svnadmin (the Linux image has them); ccache: ccache-restore's.
-      # One brew call: 10 s against 19 s for one each (Namespace 8x14, NS probe run 46478579543)
+      # One brew call: 10 s against 19 s for one each (Namespace 8x14, NS probe run 46478579543). `brew update`
+      # first (24 s): the image's Homebrew 5.0.16 reads the live formula API, and pouring ca-certificates' current
+      # `all` bottle (a dependency of subversion and ccache) fails there with "undefined method '[]' for nil"
+      # (its tab has no built_on); Homebrew 7 pours it
       - name: Ninja, NASM, Subversion and ccache
         run: |
           missing=()
           for tool in ninja nasm svnadmin:subversion ccache; do command -v "${tool%%:*}" > /dev/null || missing+=("${tool#*:}"); done
-          if (( ${#missing[@]} )); then tools/ci/retry.sh brew install "${missing[@]}"; fi
+          if (( ${#missing[@]} )); then tools/ci/retry.sh brew update; tools/ci/retry.sh brew install "${missing[@]}"; fi
       - uses: ./.github/actions/ccache-restore
         with:
           lane: macos
