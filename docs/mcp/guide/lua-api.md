@@ -922,6 +922,21 @@ Object keys are written sorted. Options: encode `pretty` (indent 2), `indent` (0
 `invalidUtf8` (`"error"`/`"replace"`/`"ignore"`), `emptyTable` (`"array"`/`"object"`);
 decode `null` (`"sentinel"`/`"nil"`), `allowComments`. Unknown option names raise (typos).
 
+### 2.4.1.1 Base64 (static)
+
+`Base64.encode(bytes)` -> string: RFC 4648 Base64 of a Lua string's bytes (zeros included),
+alphabet `A-Z a-z 0-9 + /`, padded with `=` (`Convert.ToBase64String`); a non-string raises.
+`Base64.decode(text)` -> the bytes as a string, or `nil, message`, never a raise, for text
+from a save (`Convert.FromBase64String`). Padding may be left out, and where it is used it must
+be right. Whitespace or line breaks, the URL-safe `-` `_`, and any other character give `nil` and
+the byte where the problem is.
+
+```lua run
+local text = Base64.encode("id=7,count=3")      -- "aWQ9Nyxjb3VudD0z"
+local bytes, err = Base64.decode(text)          -- "id=7,count=3", nil
+local none, why = Base64.decode("aWQ9 Nyxj")    -- nil, "invalid character ' ' at byte 5 ..."
+```
+
 ### 2.4.2 Files and saves (File.*, data://)
 
 | Function | Returns |

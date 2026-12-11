@@ -722,6 +722,85 @@ namespace je_lua_timer {
 
 }
 
+// ------------------------------------------------------------ Base64
+//
+// Base64.encode / decode over Lua strings (bytes, embedded zeros included), RFC 4648's standard
+// alphabet. The text decode takes usually comes from a save file, so malformed text is a nil and
+// a message, not an error; the C++ helper would stop at the first bad character and return
+// what came before, so the text is checked here first.
+
+namespace je_lua_base64 {
+
+    bool isAlphabet(unsigned char c){
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/';
+    }
+
+    // "" when text is standard Base64 (padding optional, but right when present), else why not
+    std::string invalidReason(const char* text, size_t size){
+        size_t padding = 0;
+        for (size_t i = 0; i < size; i++){
+            const unsigned char c = static_cast<unsigned char>(text[i]);
+            if (c == '='){
+                padding++;
+                continue;
+            }
+            char where[96];
+            if (padding > 0){
+                std::snprintf(where, sizeof(where), "'=' padding before more text at byte %zu", i + 1 - padding);
+                return where;
+            }
+            if (isAlphabet(c)) continue;
+            const char* hint = (c == ' ' || c == '\t' || c == '\r' || c == '\n') ? " (whitespace is not accepted)"
+                             : (c == '-' || c == '_') ? " (the URL-safe alphabet is not accepted: use + and /)" : "";
+            if (c >= 0x20 && c < 0x7f)
+                std::snprintf(where, sizeof(where), "invalid character '%c' at byte %zu%s", static_cast<char>(c), i + 1, hint);
+            else
+                std::snprintf(where, sizeof(where), "invalid byte 0x%02X at byte %zu%s", static_cast<unsigned int>(c), i + 1, hint);
+            return where;
+        }
+        if (padding > 2) return "more than two '=' padding characters";
+        if (padding > 0 && size % 4 != 0) return "wrong padding: padded text is a multiple of 4 characters long";
+        if (padding == 0 && size % 4 == 1) return "truncated: one character too many or missing";
+        return std::string();
+    }
+
+    int luaBase64Encode(lua_State* L){
+        if (lua_type(L, 1) != LUA_TSTRING){
+            lua_pushfstring(L, "Base64.encode: bytes must be a string, got %s", luaL_typename(L, 1));
+            return lua_error(L);
+        }
+        size_t size = 0;
+        const char* bytes = lua_tolstring(L, 1, &size);
+        {
+            const std::string text = Base64::encode(reinterpret_cast<const unsigned char*>(bytes), size);
+            lua_pushlstring(L, text.data(), text.size());
+        }
+        return 1;
+    }
+
+    int luaBase64Decode(lua_State* L){
+        if (lua_type(L, 1) != LUA_TSTRING){
+            lua_pushnil(L);
+            lua_pushfstring(L, "text must be a string, got %s", luaL_typename(L, 1));
+            return 2;
+        }
+        size_t size = 0;
+        const char* text = lua_tolstring(L, 1, &size);
+        {
+            const std::string reason = invalidReason(text, size);
+            if (!reason.empty()){
+                lua_pushnil(L);
+                lua_pushlstring(L, reason.data(), reason.size());
+                return 2;
+            }
+            const std::vector<unsigned char> bytes = Base64::decode(std::string(text, size));
+            lua_pushlstring(L, reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        }
+        return 1;
+    }
+
+}
+
 void LuaBinding::registerUtilClasses(lua_State *L){
 #ifndef DISABLE_LUA_BINDINGS
 
@@ -738,8 +817,12 @@ void LuaBinding::registerUtilClasses(lua_State *L){
         .addStaticFunction("degToRad", &Angle::degToRad)
         .endClass();
 
+    // Lua strings are byte strings: encode takes any bytes, decode gives them back (rules:
+    // docs/mcp/guide/lua-api.md, "Base64")
     luabridge::getGlobalNamespace(L)
         .beginClass<Base64>("Base64")
+        .addStaticFunction("encode", &je_lua_base64::luaBase64Encode)
+        .addStaticFunction("decode", &je_lua_base64::luaBase64Decode)
         .endClass();
 
     luabridge::getGlobalNamespace(L)
