@@ -414,6 +414,7 @@ async def test_protected_content_in_a_real_player(ed: Editor):
         r = await real.call("build_project", output_dir=str(out), mode="player", platform="linux", timeout_seconds=1200)
         real.check_eq(r["status"], "succeeded", f"{r}")
         real.check_eq(r["result"].get("protection"), "basic", f"{r}")
+        protected_build = r
         shipped = _shipped_files(out)
         # (the scratch folder's own path holds no marker, so a name found is a shipped file's)
         real.check_eq(_markers_in(shipped), {}, "AC19: no marker in any shipped file of the protected build")
@@ -511,6 +512,9 @@ async def test_protected_content_in_a_real_player(ed: Editor):
         real.check_eq(bytes(data[block_at:block_at + 8]), b"JPAKCLR\x00", "the key block follows the envelope")
         data[block_at + 12 + 8 + 16] ^= 0x01
         (tampered / "content.jpak").write_bytes(bytes(data))
-        run = await real.call("run_build", path=str(tampered), headless=True, quit_after=60, log_lines=200)
-        text = json.dumps(run)
-        real.check("This copy of the game has been modified" in text, f"the changed key block stops the game: {text[-2000:]}")
+        # (run directly: run_build runs only the build it recorded; the check comes before any window)
+        executable = tampered / Path(protected_build["result"]["executable"]).name
+        stopped = await asyncio.to_thread(subprocess.run, [str(executable)], cwd=str(tampered),
+                                          capture_output=True, text=True, timeout=120, env={k: v for k, v in os.environ.items() if k != "DISPLAY"})
+        real.check_eq(stopped.returncode, 5, f"EXIT_CONTENT_MISMATCH: {stopped.stdout[-1500:]} {stopped.stderr[-1500:]}")
+        real.check("This copy of the game has been modified" in stopped.stderr, f"the changed key block stops the game: {stopped.stderr[-2000:]}")
