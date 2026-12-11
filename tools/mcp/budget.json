@@ -96,7 +96,7 @@
         "tilemaps": {
             "chars": 4000,
             "tools": 4,
-            "spec": "S50's edit_tileset and import_tilemap, S106's edit_tile_rules and check_level (S106 §6.1: under 12 tools and 15,000 characters); 4000 chars: 3873 measured on the S106 gate (branch s104/gateb, with the importer's levels, auto_layers, prefabs and upgrade), up to the next 500"
+            "spec": "S50's edit_tileset and import_tilemap, S106's edit_tile_rules (S106 §6.1: under 12 tools and 15,000 characters; its check_level moved to core, scene-check-presets-build-content R18); 4000 chars: 3873 measured on the S106 gate (branch s104/gateb, with the importer's levels, auto_layers, prefabs and upgrade), up to the next 500"
         }
     },
     "exceptions": {
@@ -205,13 +205,20 @@
             "reason": "upstream round 3 (Vertex Animation Textures): one tool for bake, rebake, import and placement (preview, then the same arguments with output), its detail in jasper://docs/vertex-animation; upstream capped it at 2000 (1977 measured); 2075 with S31's schema conventions (place.crowd's nested objects say additionalProperties false). In the animation group, outside the default listing; lowered to the 1525 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
         },
         "check_level": {
-            "limit": 900,
-            "reason": "S106 §6.1's cap for check_level; 860 measured on the S106 gate (branch s104/gateb)"
+            "limit": 1112,
+            "reason": "S106 §6.1's cap for check_level (860 measured on the S106 gate); scene-check-presets-build-content R18 moved it to core with its scopes and fixes (only, epsilon, fix, output) and the scene rules: 1112 measured"
         },
         "bake_lighting": {
             "limit": 1621,
             "reason": "baked-probes-and-indirect R54: Baked Indirect, light probes and Baked Reflection Probes as eight settings keys, mode reflection_probes and reflection_probes on the one bake tool rather than tools of their own (ranges left to the handler); 1621 measured"
         }
     },
-    "core_trades": []
+    "core_trades": [
+        {
+            "tool": "check_level",
+            "spec": "scene-check-presets-build-content R18",
+            "chars": 1112,
+            "trimmed": "result-field lists and examples out of core descriptions (docs/mcp/conventions.md: descriptions hold no result field lists or examples): get_asset_info, get_animation, get_prefab_info, get_play_state, get_scene_settings, list_shaders, prefab_overrides, import_files, write_file, wait, eval_lua, preview_animation, set_scene_settings, screenshot; about 1,480 characters, which also pays copy_component's save_preset/exclude and paste_component's preset/exclude"
+        }
+    ]
 }

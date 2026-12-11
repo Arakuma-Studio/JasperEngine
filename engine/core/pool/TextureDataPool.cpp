@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "TextureDataPool.h"
+#include "io/StrippedAssets.h"
 
 #include "Engine.h"
 #include "Log.h"
@@ -357,6 +358,9 @@ std::shared_ptr<std::array<TextureData,6>> TextureDataPool::get(const std::strin
     auto it = map.find(id);
 
     if (it != map.end() && it->second){
+        // a pooled texture the game takes again is a load a build must serve too (editor Play's
+        // build content check, StrippedAssets)
+        StrippedAssets::noteLoad(id);
         return it->second;
     }
 

@@ -2184,10 +2184,8 @@ void registerPrefabTools(McpRegistry& registry) {
         tool.name = "get_prefab_info";
         tool.title = "Get Prefab Info";
         tool.description =
-            "Prefab status of a GameObject or a .prefab. entity: missing_prefab, owner, nesting (outermost "
-            "first), instance_root, prefab, apply_targets (innermost first), the outermost instance's overrides "
-            "(pass entries to prefab_overrides as is). prefab: path, guid, variant chain, variants, nested, "
-            "standalone, open_in_prefab_mode, usage, contents.";
+            "Prefab status of a GameObject (its prefab, nesting, apply_targets, the outermost instance's overrides: pass "
+            "entries to prefab_overrides as is) or of a .prefab (variants, nesting, usage, contents).";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"entity", entityRef()},
@@ -2214,9 +2212,8 @@ void registerPrefabTools(McpRegistry& registry) {
         tool.description =
             "Apply (into the asset; instances follow) or revert instance overrides, chosen by all=true + entity "
             "(Apply/Revert All of its outermost instance), entity [+ kind, component, properties, state], or "
-            "overrides (get_prefab_info.overrides entries; removed GameObjects by name or registry_entity). "
-            "target: one of the entry's apply_targets (default the innermost; an outer one applies it as an "
-            "override there). Written when a scene using the prefab is saved.";
+            "overrides (get_prefab_info.overrides entries). target: one of the entry's apply_targets (default the "
+            "innermost). Written when a scene using the prefab is saved.";
         tool.inputSchema = object({
             {"allow_data_loss", boolean("")},
             {"action", stringEnum("", {"apply", "revert"})},
