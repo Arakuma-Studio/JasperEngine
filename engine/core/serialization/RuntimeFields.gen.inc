@@ -2775,6 +2775,11 @@ const FieldEntry kBody_CameraFollowComponent_fields[] = {
     JE_RF(CameraFollowComponent, boundsMin, 0x87bf6d7eu, Vector3),
     JE_RF(CameraFollowComponent, boundsMax, 0x99ac021cu, Vector3),
     JE_RF(CameraFollowComponent, unscaledTime, 0x9618f0d3u, Bool),
+    JE_RF(CameraFollowComponent, avoidObstacles, 0x98f89e32u, Bool),
+    JE_RF(CameraFollowComponent, obstacleRadius, 0x17c4844cu, Float),
+    JE_RF(CameraFollowComponent, obstacleLayers, 0xcdb8ecc0u, LayerMask),
+    JE_RF(CameraFollowComponent, obstacleMinDistance, 0x40af4211u, Float),
+    JE_RF(CameraFollowComponent, obstacleRecoverTime, 0x2c10adbbu, Float),
 };
 const StructTable kBody_CameraFollowComponent{"camerafollow", kBody_CameraFollowComponent_fields, std::size(kBody_CameraFollowComponent_fields)};
 
@@ -3228,6 +3233,22 @@ const FieldEntry kBody_LightProbeGroupComponent_fields[] = {
 };
 const StructTable kBody_LightProbeGroupComponent{"lightprobegroup", kBody_LightProbeGroupComponent_fields, std::size(kBody_LightProbeGroupComponent_fields)};
 
+const FieldEntry kBody_WorldMarkerComponent_fields[] = {
+    JE_RF(WorldMarkerComponent, enabled, 0x7b4774f6u, Bool),
+    JE_RF_ENTITY(WorldMarkerComponent, target, 0xea267730u, Entity),
+    JE_RF(WorldMarkerComponent, targetPoint, 0x9acd68e6u, Vector3),
+    JE_RF(WorldMarkerComponent, worldOffset, 0x51ee8cc8u, Vector3),
+    JE_RF_ENTITY(WorldMarkerComponent, camera, 0x7c276386u, Entity),
+    JE_RF(WorldMarkerComponent, offscreen, 0x77eb584eu, Enum),
+    JE_RF(WorldMarkerComponent, padding, 0x8dd0962eu, Float),
+    JE_RF_ENTITY(WorldMarkerComponent, arrow, 0x43c21d4eu, Entity),
+    JE_RF(WorldMarkerComponent, fadeByDistance, 0xb13dabedu, Bool),
+    JE_RF(WorldMarkerComponent, fadeStart, 0x0f31f519u, Float),
+    JE_RF(WorldMarkerComponent, fadeEnd, 0x0e5a9ae8u, Float),
+    JE_RF(WorldMarkerComponent, lifetime, 0x1bb09a76u, Float),
+};
+const StructTable kBody_WorldMarkerComponent{"worldmarker", kBody_WorldMarkerComponent_fields, std::size(kBody_WorldMarkerComponent_fields)};
+
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
     JE_RF_COMPONENT(ScriptComponent, "script", 0x203e6faau),
@@ -3368,6 +3389,7 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(MapImportComponent, "mapimport", 0x76851128u),
     JE_RF_COMPONENT(VisualEffectComponent, "visualeffect", 0x0a70f310u),
     JE_RF_COMPONENT(LightProbeGroupComponent, "lightprobegroup", 0x93217782u),
+    JE_RF_COMPONENT(WorldMarkerComponent, "worldmarker", 0x3e48d6d1u),
     JE_RF_COMPONENTS_END
 };
 
