@@ -1354,3 +1354,180 @@ TEST_F(DebugOverlayTest, CommandFieldHiddenWhenCommandsOff){
     GpuEnvironment::drawFrames(1);
     EXPECT_FALSE(shown("commandbar"));
 }
+
+// console-variables-and-remote-console R12, R13: the Variables tab groups the variables by their
+// dotted prefix, names without a dot under General first, a control per type
+TEST_F(DebugOverlayTest, VariablesTabGroupsByPrefix){
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    console::VariableSpec jump;
+    jump.name = "player.jump";
+    jump.type = console::ArgType::Float;
+    jump.defaultValue = "4";
+    jump.min = 1;
+    jump.max = 20;
+    ASSERT_TRUE(console::addVariable(jump));
+    console::VariableSpec god;
+    god.name = "player.god";
+    god.type = console::ArgType::Bool;
+    ASSERT_TRUE(console::addVariable(god));
+    console::VariableSpec quality;
+    quality.name = "gfx.quality";
+    quality.type = console::ArgType::Enum;
+    quality.choices = {"low", "high"};
+    ASSERT_TRUE(console::addVariable(quality));
+    console::VariableSpec title;
+    title.name = "title";
+    title.type = console::ArgType::String;
+    title.defaultValue = "Hi";
+    ASSERT_TRUE(console::addVariable(title));
+    openWithCommands();
+    EXPECT_TRUE(shown("tab-variables"));
+    EXPECT_FALSE(shown("vars"));
+    click("tab-variables");
+    GpuEnvironment::drawFrames(1);
+    ASSERT_TRUE(shown("vars"));
+    EXPECT_FALSE(shown("toolbar")) << "the console's parts hide";
+    EXPECT_FALSE(shown("list-box"));
+    EXPECT_FALSE(shown("commandbar"));
+
+    Rml::Element* list = byId("vars-list");
+    ASSERT_NE(list, nullptr);
+    std::vector<std::string> order;
+    for (int i = 0; i < list->GetNumChildren(); i++){
+        Rml::Element* child = list->GetChild(i);
+        order.push_back(child->IsClassSet("var-group") ? "[" + child->GetInnerRML() + "]" : child->GetId());
+    }
+    EXPECT_EQ(order, (std::vector<std::string>{"[General]", "var-0", "[gfx]", "var-1", "[player]", "var-2", "var-3"}));
+    EXPECT_NE(byId("vartext-0"), nullptr) << "a string: a text field";
+    EXPECT_EQ(text("varenum-1"), "low");
+    EXPECT_EQ(text("varbool-2"), "Off") << "player.god before player.jump";
+    EXPECT_NE(byId("varrange-3"), nullptr) << "a float with a range: a slider";
+    EXPECT_EQ(text("varvalue-3"), "4");
+
+    // the filter on names and descriptions
+    auto* filter = rmlui_dynamic_cast<Rml::ElementFormControl*>(byId("vars-filter"));
+    ASSERT_NE(filter, nullptr);
+    filter->SetValue("play");
+    filter->DispatchEvent(Rml::EventId::Change, Rml::Dictionary());
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(byId("var-2"), nullptr);
+    EXPECT_NE(byId("var-1"), nullptr);
+
+    EXPECT_EQ(DebugOverlay::getConsoleTab(), DebugOverlay::ConsoleTab::Variables);
+    click("tab-console");
+    GpuEnvironment::drawFrames(1);
+    EXPECT_TRUE(shown("list-box"));
+    EXPECT_TRUE(shown("commandbar"));
+    EXPECT_FALSE(shown("vars"));
+    EXPECT_EQ(DebugOverlay::getConsoleTab(), DebugOverlay::ConsoleTab::Console);
+    // a game's own way there (DebugOverlay.consoleTab = "variables")
+    DebugOverlay::setConsoleTab(DebugOverlay::ConsoleTab::Variables);
+    GpuEnvironment::drawFrames(1);
+    EXPECT_TRUE(shown("vars"));
+    EXPECT_TRUE(byId("tab-variables")->IsClassSet("on"));
+    for (const char* name : {"player.jump", "player.god", "gfx.quality", "title"})
+        console::remove(name);
+}
+
+// R12: the controls run console lines (toggle, set, reset), the dot marks a changed value, the rows
+// follow a change made elsewhere
+TEST_F(DebugOverlayTest, VariablesTabEditsAndResets){
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    console::VariableSpec god;
+    god.name = "player.god";
+    god.type = console::ArgType::Bool;
+    ASSERT_TRUE(console::addVariable(god));
+    console::VariableSpec speed;
+    speed.name = "player.speed";
+    speed.type = console::ArgType::Int;
+    speed.defaultValue = "5";
+    ASSERT_TRUE(console::addVariable(speed));
+    console::VariableSpec at;
+    at.name = "spawn.at";
+    at.type = console::ArgType::Vector3;
+    ASSERT_TRUE(console::addVariable(at));
+    // a game's own reset and toggle commands (a level restart): the tab's buttons never run them
+    int gameCommands = 0;
+    for (const char* name : {"reset", "toggle"}){
+        console::CommandSpec shadow;
+        shadow.name = name;
+        shadow.run = [&gameCommands](console::Call&){ gameCommands++; };
+        ASSERT_TRUE(console::add(shadow));
+    }
+    openWithCommands();
+    click("tab-variables");
+    GpuEnvironment::drawFrames(1);
+    ASSERT_NE(byId("var-0"), nullptr);
+    EXPECT_FALSE(byId("var-0")->IsClassSet("changed"));
+
+    click("varbool-0");
+    GpuEnvironment::drawFrames(1);
+    EXPECT_TRUE(console::variable("player.god")->b);
+    EXPECT_EQ(text("varbool-0"), "On");
+    EXPECT_TRUE(byId("var-0")->IsClassSet("changed")) << "off its default: the dot";
+    EXPECT_TRUE(logged("> player.god true")) << "the variable's own line, as typed";
+
+    // an int without a range: a text field applied on Enter
+    auto* field = rmlui_dynamic_cast<Rml::ElementFormControl*>(byId("vartext-1"));
+    ASSERT_NE(field, nullptr);
+    field->SetValue("12");
+    Rml::Dictionary enter;
+    enter["linebreak"] = true;
+    field->DispatchEvent(Rml::EventId::Change, enter);
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(console::variable("player.speed")->i, 12);
+
+    console::setVariable("player.speed", "30");
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(rmlui_dynamic_cast<Rml::ElementFormControl*>(byId("vartext-1"))->GetValue(), "30") << "a change made elsewhere shows";
+
+    click("varreset-1");
+    EXPECT_EQ(console::variable("player.speed")->i, 5);
+    console::setVariable("player.speed", "8");
+    click("vars-reset-all");
+    GpuEnvironment::drawFrames(1);
+    EXPECT_FALSE(console::variable("player.god")->b);
+    EXPECT_EQ(console::variable("player.speed")->i, 5);
+    EXPECT_FALSE(byId("var-0")->IsClassSet("changed"));
+    EXPECT_EQ(gameCommands, 0) << "the game's reset and toggle commands did not run";
+
+    // a vector typed with spaces; a refused value says why in the tab
+    auto* vector = rmlui_dynamic_cast<Rml::ElementFormControl*>(byId("vartext-2"));
+    ASSERT_NE(vector, nullptr);
+    vector->SetValue("1, 2, 3");
+    vector->DispatchEvent(Rml::EventId::Change, enter);
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(console::variable("spawn.at")->v.y, 2.0f);
+    EXPECT_FALSE(shown("vars-msg"));
+    vector->SetValue("up");
+    vector->DispatchEvent(Rml::EventId::Change, enter);
+    GpuEnvironment::drawFrames(1);
+    EXPECT_TRUE(shown("vars-msg"));
+    EXPECT_NE(text("vars-msg").find("spawn.at: value must be x,y,z"), std::string::npos) << text("vars-msg");
+    for (const char* name : {"player.god", "player.speed", "spawn.at", "reset", "toggle"})
+        console::remove(name);
+}
+
+// R12: with Console Commands off the tab says so instead of rows
+TEST_F(DebugOverlayTest, VariablesTabOffWithCommands){
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    console::VariableSpec god;
+    god.name = "player.god";
+    god.type = console::ArgType::Bool;
+    ASSERT_TRUE(console::addVariable(god));
+    DebugOverlaySettings settings;
+    settings.commands = false;
+    enable(settings);
+    key(D_KEY_GRAVE_ACCENT);
+    GpuEnvironment::drawFrames(2);
+    click("tab-variables");
+    GpuEnvironment::drawFrames(1);
+    EXPECT_TRUE(shown("vars-off"));
+    EXPECT_FALSE(shown("vars-box"));
+    console::setCommandsEnabled(true);
+    GpuEnvironment::drawFrames(1);
+    EXPECT_FALSE(shown("vars-off"));
+    EXPECT_TRUE(shown("vars-box"));
+    EXPECT_NE(byId("varbool-0"), nullptr);
+    console::remove("player.god");
+}

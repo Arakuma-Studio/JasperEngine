@@ -160,8 +160,11 @@ namespace jasperengine { namespace particles {
             uint32_t i;
             f4 age, invLife, normAge;
             u4 spawn;
-            f4 speed;
+            // (set before they are read: the zeros keep GCC's flow analysis quiet once inlined)
+            f4 speed = B::zero();
             bool hasSpeed = false;
+            f4 pathDistance = B::zero();
+            bool hasPathDistance = false;
             Lane(const KernelContext& c, uint32_t index): ctx(c), i(index){
                 age = ld(c.ch[ChAge], index);
                 invLife = ld(c.ch[ChInvLife], index);
@@ -174,6 +177,15 @@ namespace jasperengine { namespace particles {
                     hasSpeed = true;
                 }
                 return speed;
+            }
+            // Distance to Path End (R11): from the particle to the path's end, simulation space
+            f4 getPathEndDistance(){
+                if (!hasPathDistance){
+                    pathDistance = length3(B::sub(ld(ctx.ch[ChPosX], i), k(ctx.pathEnd[0])), B::sub(ld(ctx.ch[ChPosY], i), k(ctx.pathEnd[1])),
+                                           B::sub(ld(ctx.ch[ChPosZ], i), k(ctx.pathEnd[2])));
+                    hasPathDistance = true;
+                }
+                return pathDistance;
             }
         };
 
@@ -230,6 +242,7 @@ namespace jasperengine { namespace particles {
                 case CurveDriver::Speed: raw = L.getSpeed(); break;
                 case CurveDriver::EmitterTime: raw = k(L.ctx.emitterTime); break;
                 case CurveDriver::Random: raw = rand01(L.ctx.seed ^ stream ^ 0x68e31da4u, L.spawn); break;
+                case CurveDriver::DistanceToPathEnd: raw = L.getPathEndDistance(); break;
                 case CurveDriver::NormalizedAge:
                 default: raw = L.normAge; break;
             }
@@ -430,6 +443,9 @@ namespace jasperengine { namespace particles {
                 f4 dx = B::zero(), dy = k(1.0f), dz = B::zero();
                 // the Path shape's place along the path (Follow Path's start; 0 for another shape)
                 f4 pathU = B::zero();
+                // the Skinned Mesh Renderer shape's births are on the posed surface, already in
+                // simulation space (R14): the shape's and the emitter's transforms are skipped
+                bool inSimulation = false;
                 // the arc's and the radius's 0..1 picks (where in the tick it spawns moves the phases)
                 f4 arcPick = rnd(1);
                 if (arcModed){
@@ -579,6 +595,14 @@ namespace jasperengine { namespace particles {
                         meshSample(ctx, p, spawn, key, px, py, pz, dx, dy, dz);
                         break;
                     }
+                    case SpawnShapeKind::SkinnedMesh: {
+                        // without a skinned target the particles start at the emitter's origin
+                        if (ctx.skin && ctx.skin->source && !ctx.skin->source->empty()){
+                            skinnedSample(ctx, p, spawn, key, i, end, px, py, pz, dx, dy, dz);
+                            inSimulation = true;
+                        }
+                        break;
+                    }
                     case SpawnShapeKind::Path: {
                         // along the bound path (VFX R11): the arc's mode picks where, a Loop or
                         // Ping-Pong phase being that of the birth in the emitter's cycle (path lengths
@@ -611,6 +635,9 @@ namespace jasperengine { namespace particles {
                 }
                 if (ctx.ch[ChPathU])
                     st(ctx.ch[ChPathU], i, pathU);
+                // a birth on no skinned surface follows no bone
+                if (ctx.ch[ChBone] && !inSimulation)
+                    stu(ctx.ch[ChBone], i, B::iset1(0xffffffffu));
                 if (p.randomizePosition > 0.0f){
                     f4 rx, ry, rz;
                     unitSphere(rnd(10), rnd(11), rx, ry, rz);
@@ -640,13 +667,15 @@ namespace jasperengine { namespace particles {
                     dz = safeDiv(dz, len);
                 }
                 // the shape's own transform, then the emitter's (blended to the spawn's moment)
-                f4 sx, sy, sz, tx, ty, tz;
-                xformPoint(p.transform, px, py, pz, sx, sy, sz);
-                xformDir(p.rotation, dx, dy, dz, tx, ty, tz);
-                const f4 f = ld(ctx.spawnFraction, i);
-                f4 wx, wy, wz, vx, vy, vz;
-                xformPointLerp(ctx.prevEmitterToSim, ctx.emitterToSim, f, sx, sy, sz, wx, wy, wz);
-                xformDirLerp(ctx.prevEmitterToSimDir, ctx.emitterToSimDir, f, tx, ty, tz, vx, vy, vz);
+                f4 wx = px, wy = py, wz = pz, vx = dx, vy = dy, vz = dz;
+                if (!inSimulation){
+                    f4 sx, sy, sz, tx, ty, tz;
+                    xformPoint(p.transform, px, py, pz, sx, sy, sz);
+                    xformDir(p.rotation, dx, dy, dz, tx, ty, tz);
+                    const f4 f = ld(ctx.spawnFraction, i);
+                    xformPointLerp(ctx.prevEmitterToSim, ctx.emitterToSim, f, sx, sy, sz, wx, wy, wz);
+                    xformDirLerp(ctx.prevEmitterToSimDir, ctx.emitterToSimDir, f, tx, ty, tz, vx, vy, vz);
+                }
                 st(ctx.ch[ChPosX], i, wx);
                 st(ctx.ch[ChPosY], i, wy);
                 st(ctx.ch[ChPosZ], i, wz);
@@ -710,6 +739,28 @@ namespace jasperengine { namespace particles {
             }
             px = B::loadu(outP[0]); py = B::loadu(outP[1]); pz = B::loadu(outP[2]);
             dx = B::loadu(outN[0]); dy = B::loadu(outN[1]); dz = B::loadu(outN[2]);
+        }
+
+        // the Skinned Mesh Renderer shape (R14): per lane, the scalar sampler of ParticleKernelContext.h;
+        // the joint each particle is born on goes to ChBone (Follow Bone)
+        static void skinnedSample(const KernelContext& ctx, const ShapeParams& p, u4 spawn, uint32_t key, uint32_t i, uint32_t end,
+                                  f4& px, f4& py, f4& pz, f4& dx, f4& dy, f4& dz){
+            alignas(16) float u[4], v[4], w[4], outP[3][4] = {}, outN[3][4] = {};
+            alignas(16) uint32_t bones[4] = {0, 0, 0, 0};
+            B::storeu(u, rand01(key ^ 0x3c6ef372u, spawn));
+            B::storeu(v, rand01(key ^ 0xa54ff53au, spawn));
+            B::storeu(w, rand01(key ^ 0x510e527fu, spawn));
+            // the lanes past the end are no births: nothing is skinned for them
+            const int lanes = end - i >= 4 ? 4 : (int)(end - i);
+            for (int l = 0; l < lanes; l++){
+                float pos[3], nrm[3];
+                bones[l] = sampleSkinned(*ctx.skin, p.emitFrom == ShapeEmitFrom::Vertex, u[l], v[l], w[l], pos, nrm);
+                for (int c = 0; c < 3; c++){ outP[c][l] = pos[c]; outN[c][l] = nrm[c]; }
+            }
+            px = B::loadu(outP[0]); py = B::loadu(outP[1]); pz = B::loadu(outP[2]);
+            dx = B::loadu(outN[0]); dy = B::loadu(outN[1]); dz = B::loadu(outN[2]);
+            if (ctx.ch[ChBone])
+                stu(ctx.ch[ChBone], i, B::loadu4(bones));
         }
 
         // ------------------------------------------------------------ spawn: velocity
@@ -1007,7 +1058,7 @@ namespace jasperengine { namespace particles {
                     }
                 }
                 if (p.replaceColor){
-                    f4 c[4];
+                    f4 c[4] = {B::zero(), B::zero(), B::zero(), B::zero()};
                     gradient(p.color, L, c);
                     st(ctx.ch[ChColorR], i, c[0]);
                     st(ctx.ch[ChColorG], i, c[1]);

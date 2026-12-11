@@ -156,8 +156,10 @@ TEST_F(AnimatorStateMachine, TriggerPersistsUntilUsed){
 }
 
 // #556: a trigger set with a max age that no transition takes in time is reset then (the latch
-// stays the default); a script asks whether the controller has a state
-TEST_F(AnimatorStateMachine, TriggerWithAMaxAgeExpiresUntaken){
+// stays the default); a script asks whether the controller has a state. Owner decision 2026-12-08
+// (#556): an age of 0 changed meaning, from no limit to the next update only (a negative age is no
+// limit now)
+TEST_F(AnimatorStateMachine, TriggerWithAMaxAgeExpiresUntakenAndZeroIsTheNextUpdateOnly){
     StateDef sa = state("A", a);
     sa.transitions.push_back(transition("B", {condition("T", AnimatorConditionMode::If), condition("Ready", AnimatorConditionMode::If)}));
     start(controller({parameter("T", AnimatorParameterType::Trigger), parameter("Ready", AnimatorParameterType::Bool)}, {sa, state("B", b)}));
@@ -174,7 +176,7 @@ TEST_F(AnimatorStateMachine, TriggerWithAMaxAgeExpiresUntaken){
     step(kAnimatorStateMachineDt);
     EXPECT_EQ(current(), "B");
     EXPECT_FALSE(object().getBool("T"));
-    // a plain setTrigger after one with an age latches again; an age of 0 is no age
+    // a plain setTrigger after one with an age latches again; a negative age is no age
     object().play("A");
     object().setBool("Ready", false);
     object().setTrigger("T", 0.1f);
@@ -182,9 +184,28 @@ TEST_F(AnimatorStateMachine, TriggerWithAMaxAgeExpiresUntaken){
     step(kAnimatorStateMachineDt, 30);
     EXPECT_TRUE(object().getBool("T"));
     object().resetTrigger("T");
-    object().setTrigger("T", 0.0f);
+    object().setTrigger("T", -1.0f);
     step(kAnimatorStateMachineDt, 30);
     EXPECT_TRUE(object().getBool("T"));
+    // an age of 0: no transition can take it in the next update, so it is gone after it and fires
+    // nothing later
+    object().resetTrigger("T");
+    object().setTrigger("T", 0.0f);
+    EXPECT_TRUE(object().getBool("T")) << "set until the next update";
+    step(kAnimatorStateMachineDt);
+    EXPECT_FALSE(object().getBool("T")) << "dropped by the update that could not take it";
+    object().setBool("Ready", true);
+    step(kAnimatorStateMachineDt, 3);
+    EXPECT_EQ(current(), "A") << "a dropped one-update trigger fires nothing later";
+    // a transition can take it in the next update: it fires, once
+    object().setTrigger("T", 0.0f);
+    step(kAnimatorStateMachineDt);
+    EXPECT_EQ(current(), "B");
+    EXPECT_FALSE(object().getBool("T")) << "consumed";
+    object().play("A");
+    step(kAnimatorStateMachineDt, 3);
+    EXPECT_EQ(current(), "A") << "consumed once: it does not fire again";
+    object().setBool("Ready", false);
 
     EXPECT_TRUE(object().hasState("B"));
     EXPECT_TRUE(object().hasState("Base Layer.B"));

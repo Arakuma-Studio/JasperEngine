@@ -138,6 +138,7 @@ namespace {
         &kObjectLayerDesc,
         &kMapImportDesc,
         &kVisualEffectDesc,
+        &kLightProbeGroupDesc,
     };
     static_assert(std::size(kAll) == static_cast<size_t>(LAST_COMPONENT_TYPE) + 1, "a ComponentType without a description");
 
@@ -264,6 +265,7 @@ namespace {
         &kObjectLayerDesc,
         &kMapImportDesc,
         &kVisualEffectDesc,
+        &kLightProbeGroupDesc,
     };
 
     // the order a GameObject lists its components in (Catalog::findComponents: the exported code)
@@ -388,6 +390,7 @@ namespace {
         &kObjectLayerDesc,
         &kMapImportDesc,
         &kVisualEffectDesc,
+        &kLightProbeGroupDesc,
     };
 
     constexpr const EnumDesc* kEnums[] = {
@@ -398,7 +401,7 @@ namespace {
         &enums::kEaseType, &enums::kFogColorMode, &enums::kFogType, &enums::kFogVolumeFalloff, &enums::kFogVolumeShape, &enums::kFogZoneShape,
         &enums::kFluidOutput, &enums::kForceFieldKind, &enums::kForceFieldShape, &enums::kWaterVolumeWaves, &enums::kWaterExcluderShape, &enums::kSimulationState, &enums::kSimulationCullReason, &enums::kJoint2DType, &enums::kJoint3DType, &enums::kLatticeInterpolation, &enums::kLatticeJiggleAnchor,
         &enums::kLatticeMaskChannel, &enums::kLatticeOutside, &enums::kLatticeStage, &enums::kLayoutGroupType, &enums::kLightShading,
-        &enums::kLightType, &enums::kLightUnit, &enums::kLightBakeMode, &enums::kLightEffect, &enums::kLightPattern, &enums::kLodFadeMode,
+        &enums::kLightType, &enums::kLightUnit, &enums::kLightBakeMode, &enums::kMaterialEmissionGI, &enums::kLightProbeUsage, &enums::kLightEffect, &enums::kLightPattern, &enums::kLodFadeMode,
         &enums::kMaterialAlphaMode, &enums::kMaterialBlendMode, &enums::kMaterialBlendFactor, &enums::kMaterialBlendOp, &enums::kMaterialCullMode, &enums::kMaterialDepthTest,
         &enums::kMaterialDepthWrite, &enums::kMaterialLighting, &enums::kVertexColorUse, &enums::kVertexColorTarget,
         &enums::kTerrainQualitySetting, &enums::kTerrainOffscreenShadows,

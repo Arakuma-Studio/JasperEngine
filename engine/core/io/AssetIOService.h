@@ -10,6 +10,7 @@
 #ifndef ASSETIOSERVICE_H
 #define ASSETIOSERVICE_H
 
+#include "StrippedAssets.h"
 #include "Export.h"
 #include "jobs/JobSystem.h"
 
@@ -235,6 +236,8 @@ namespace jasperengine {
         using G = std::decay_t<F>;
         using R = std::invoke_result_t<G&, std::vector<uint8_t>&&>;
         jobs::CancelToken token = request.cancel;
+        // editor Play: a read the game asks for that a build would leave out (StrippedAssets, R14)
+        StrippedAssets::noteLoad(request.path);
         jobs::SubmitOptions options;
         options.lane = jobs::Lane::Background;
         options.gate = request.gateClass;

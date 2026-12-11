@@ -413,6 +413,38 @@ TEST(StreamComponent, ParticleSystemFieldsRoundTrip){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// (docs/specs/particle-limits-paths-skinned-shape.md R28, AC13) the Path and the Skinned Mesh
+// Renderer: written only when set (an old scene reads and writes as it was), read back; absent
+// over a component that had them is their default again
+TEST(StreamComponent, ParticleSystemBindings){
+    ParticleSystemComponent plain{};
+    const YAML::Node plainNode = reflect::encodeValue(ComponentType::ParticleSystemComponent, &plain);
+    EXPECT_FALSE(plainNode["path"]) << "Authored: not written";
+    EXPECT_FALSE(plainNode["skinnedMeshRenderer"]);
+
+    ParticleSystemComponent bound{};
+    bound.path.mode = VisualEffectPathMode::Endpoints;
+    bound.path.fromObject = 7;
+    bound.path.from = Vector3(0.0f, 1.0f, 0.0f);
+    bound.path.to = Vector3(4.0f, 5.0f, 6.0f);
+    bound.skinnedMeshRenderer = 9;
+    ParticleSystemComponent decoded = streamComponentRoundTrip(ComponentType::ParticleSystemComponent, bound);
+    EXPECT_EQ(decoded.path, bound.path);
+    EXPECT_EQ(decoded.skinnedMeshRenderer, Entity(9));
+
+    ParticleSystemComponent spline{};
+    spline.path.mode = VisualEffectPathMode::Spline;
+    spline.path.spline = 11;
+    decoded = streamComponentRoundTrip(ComponentType::ParticleSystemComponent, spline);
+    EXPECT_EQ(decoded.path, spline.path);
+
+    // the old component decoded over: absent keys are the defaults again
+    const ParticleSystemComponent over = Stream::decodeParticleSystemComponent(plainNode, &bound);
+    EXPECT_EQ(over.path, VisualEffectPathBinding());
+    EXPECT_EQ(over.skinnedMeshRenderer, NULL_ENTITY);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // (ui-scaling-text) the GameObject's Unscaled Time: written only when on (a file from before it
 // reads and writes as it was), read back; absent over a component that had it is off
 TEST(StreamComponent, ParticleSystemUnscaledTimeOnlyWhenOn){

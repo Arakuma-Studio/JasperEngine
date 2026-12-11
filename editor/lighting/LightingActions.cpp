@@ -150,6 +150,23 @@ const std::vector<lightingui::BakeSettingRow>& lightingui::bakeSettingRows(){
         {"bake_bounce_samples", "Bounce Samples", "Rays per texel of the bounce gather (16 to 256): smoother bounce light, longer final "
                                                   "bakes.", false},
         {"bake_depth_tile_size", "Depth Tile Size", "Texels a side of each light's depth tile, the shadows moving objects take from it.", false},
+        // docs/specs/baked-probes-and-indirect.md R47
+        {"bake_indirect", "Baked Indirect", "Bake the light of the sky and of emissive materials (Emission > Global Illumination: Baked), "
+                                            "bounced in colour off the contributors, into the receivers: interiors darken, colour bleeds.",
+         false, 0.0f, 0.0f, true, nullptr, "Baked Indirect"},
+        {"bake_indirect_bounces", "Indirect Bounces", "How many times the indirect light reflects off surfaces (0 to 4).", false, 0.0f, 4.0f},
+        {"bake_sky_samples", "Sky Samples", "Paths a gather point and a probe trace (16 to 1024): smoother indirect light, longer bakes.",
+         false, 16.0f, 1024.0f},
+        {"bake_indirect_resolution", "Indirect Resolution", "Gather points a metre of the indirect light (0.5 to 32), smoothed between them.",
+         true, 0.5f, 32.0f},
+        {"bake_light_probes", "Light Probes", "Off; Groups: probes in the Light Probe Groups only; Auto: a sparse grid over the scene too. "
+                                              "Moving meshes take their ambient from them.",
+         false, 0.0f, 0.0f, false, "Off\0Groups\0Auto\0", "Light Probes"},
+        {"bake_probe_spacing", "Probe Spacing", "Metres between the automatic grid's probes (0.5 to 16).", true, 0.5f, 16.0f},
+        {"bake_max_probes", "Max Light Probes", "The most probes a bake places; the automatic grid spreads out to fit.", false, 64.0f, 16384.0f},
+        {"bake_reflection_bounces", "Reflection Bounces", "Passes of the Baked Reflection Probes: from 2, reflective surfaces show the "
+                                                          "previous pass's probes (1 to 3).",
+         false, 1.0f, 3.0f, false, nullptr, "Reflection Probes"},
     };
     return rows;
 }
@@ -157,6 +174,10 @@ const std::vector<lightingui::BakeSettingRow>& lightingui::bakeSettingRows(){
 std::vector<int> lightingui::allowedSettingValues(const std::string& property){
     std::vector<int> values;
     if (property == "bake_texels_per_meter" || property == "bake_bounce_samples") return values;
+    // docs/specs/baked-probes-and-indirect.md R47: ranges, a checkbox and a named setting
+    for (const BakeSettingRow& row : bakeSettingRows()){
+        if (property == row.property && (row.maximum > row.minimum || row.isBool || row.names)) return values;
+    }
     // every candidate settingProblem takes: counts in steps of 4 and the powers of two
     for (int value = 0; value <= 8192; value = value < 16 ? value + 4 : value * 2){
         if (bakedlighting::settingProblem(property, value).empty()) values.push_back(value);
@@ -174,6 +195,14 @@ double lightingui::bakeSetting(const Project* project, uint32_t sceneId, const s
     if (property == "bake_bounce_channels") return scene->getBakeBounceChannels();
     if (property == "bake_bounce_samples") return scene->getBakeBounceSamples();
     if (property == "bake_depth_tile_size") return scene->getBakeDepthTileSize();
+    if (property == "bake_indirect") return scene->getBakeIndirect() ? 1.0 : 0.0;
+    if (property == "bake_indirect_bounces") return scene->getBakeIndirectBounces();
+    if (property == "bake_sky_samples") return scene->getBakeSkySamples();
+    if (property == "bake_indirect_resolution") return scene->getBakeIndirectResolution();
+    if (property == "bake_light_probes") return scene->getBakeLightProbes();
+    if (property == "bake_probe_spacing") return scene->getBakeProbeSpacing();
+    if (property == "bake_max_probes") return scene->getBakeMaxProbes();
+    if (property == "bake_reflection_bounces") return scene->getBakeReflectionBounces();
     return 0.0;
 }
 
@@ -189,8 +218,11 @@ bool lightingui::setBakeSetting(Project* project, uint32_t sceneId, const std::s
         return false;
     }
     if (bakeSetting(project, sceneId, property) == value) return true;
-    Command* command = property == "bake_texels_per_meter"
+    const bool floatSetting = property == "bake_texels_per_meter" || property == "bake_indirect_resolution" || property == "bake_probe_spacing";
+    Command* command = floatSetting
         ? static_cast<Command*>(new ScenePropertyCmd<float>(project, sceneId, property, (float)value))
+        : property == "bake_indirect"
+        ? static_cast<Command*>(new ScenePropertyCmd<bool>(project, sceneId, property, value != 0.0))
         : static_cast<Command*>(new ScenePropertyCmd<int>(project, sceneId, property, (int)std::lround(value)));
     if (!CommandHandle::get(sceneId)->addCommandNoMerge(command)){
         laFail(error, "The setting could not be changed.");
@@ -307,6 +339,13 @@ bool lightingui::startBake(Project* project, uint32_t sceneId, LightBakeRunMode 
     return LightBakeEditor::get().start(project, sceneId, options);
 }
 
+bool lightingui::startReflectionBake(Project* project, uint32_t sceneId){
+    LightBakeEditor::StartOptions options;
+    options.mode = LightBakeRunMode::DIRTY;
+    options.reflectionProbesOnly = true;
+    return LightBakeEditor::get().start(project, sceneId, options);
+}
+
 const char* lightingui::bakePhaseLabel(LightBakePhase phase){
     switch (phase){
         case LightBakePhase::COLLECT: return "Collecting the scene";
@@ -315,6 +354,9 @@ const char* lightingui::bakePhaseLabel(LightBakePhase phase){
         case LightBakePhase::DEPTH_TILES: return "Depth tiles";
         case LightBakePhase::BOUNCE: return "Bounce light";
         case LightBakePhase::WRITE: return "Writing";
+        case LightBakePhase::INDIRECT: return "Indirect light";
+        case LightBakePhase::PROBES: return "Light probes";
+        case LightBakePhase::REFLECTION_PROBES: return "Reflection probes";
     }
     return "";
 }

@@ -1,11 +1,12 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// LuaBridge's local changes 7, 8 and 9 (engine/libs/luabridge3/PATCHES.md) on classes of their own:
+// LuaBridge's local changes 7, 8, 9, 10 and 11 (engine/libs/luabridge3/PATCHES.md) on classes of their own:
 // a NaN or infinite float crosses into Lua and back (it raised "can't fit inside a lua number"); a
 // class-typed member read from Lua (a data member, a member function returning a reference) holds
 // its object, so a kept `hit.point` no longer reads freed memory once the hit is collected; a class
-// may refuse an object as the object of a member call, before the call runs.
+// may refuse an object as the object of a member call, before the call runs; a pointer pushed with
+// a token is refused once its object is stale or deleted, without reading the object.
 
 #include "script/LuaBinding.h"
 
@@ -15,7 +16,10 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
 #include <limits>
+#include <memory>
 #include <string>
 
 namespace LuaBridgePatchesTest_cpp {
@@ -74,6 +78,62 @@ namespace patchtypes {
     int sidesOf(const Shape* shape) { return shape->getSides(); }
     void grow(Shape* shape) { shape->sides++; }
 
+    // change 11: a torn Ticket is refused as an argument, still usable as a member call's object
+    struct Ticket {
+        bool torn = false;
+        bool isTorn() const { return torn; }
+    };
+    struct Booth {
+        Ticket ticket;
+        Booth() = default;
+        explicit Booth(const Ticket& t) : ticket(t) {}
+    };
+    int punch(const Ticket& ticket) { return ticket.torn ? -1 : 1; }
+    int punchFor(const Ticket* ticket, std::string name) { return ticket ? static_cast<int>(name.size()) : 0; }
+    const char* luabridgeRefuseArgument(const Ticket* ticket) {
+        return ticket->torn ? "the ticket was torn" : nullptr;
+    }
+
+    // change 12: a Hall pushed as a pointer carries a token (its lifetime, its closings); its base
+    // Room is checked on a Hall's token and carries none of its own
+    struct Room {
+        int doors = 2;
+        int getDoors() const { return doors; }
+    };
+    struct Hall : Room {
+        std::shared_ptr<char> life = std::make_shared<char>(0);
+        std::uint32_t closings = 0;
+        int seats() const { return 9; }
+    };
+    const luabridge::detail::PointerTokenKind hallKind = {
+        [](const void* hall) { return static_cast<const Hall*>(hall)->closings; },
+        "the hall was closed", "the hall was pulled down", "a closed Hall", "a pulled-down Hall",
+    };
+    void luabridgePointerToken(const Hall* hall, luabridge::detail::PointerToken& token) {
+        token.life = hall->life;
+        token.kind = &hallKind;
+        token.stamp = hall->closings;
+    }
+    void luabridgePointerToken(const Room*, luabridge::detail::PointerToken&) {}
+    int seatsOf(const Hall* hall) { return hall->seats(); }
+    int hallExists(lua_State* L) {
+        lua_pushboolean(L, luabridge::detail::Userdata::pointerState(L, 1) == luabridge::detail::PointerState::Live);
+        return 1;
+    }
+
+    // every allocation of a state made by countingState
+    std::size_t luaAllocations = 0;
+    void* countingAlloc(void* ud, void* ptr, std::size_t osize, std::size_t nsize) {
+        (void)ud;
+        (void)osize;
+        if (nsize == 0) {
+            std::free(ptr);
+            return nullptr;
+        }
+        if (ptr == nullptr) luaAllocations++;
+        return std::realloc(ptr, nsize);
+    }
+
     bool luabridgeRefuseSelf(lua_State* L, const Gate* gate) {
         if (gate->open)
             return false;
@@ -111,6 +171,25 @@ namespace patchtypes {
             .beginClass<Other>("Other")
                 .addConstructor<void()>()
             .endClass()
+            .beginClass<Ticket>("Ticket")
+                .addConstructor<void()>()
+                .addFunction("isTorn", &Ticket::isTorn)
+            .endClass()
+            .beginClass<Booth>("Booth")
+                .addConstructor<void (*) (), void (*) (const Ticket&)>()
+                .addProperty("ticket", &Booth::ticket, &Booth::ticket)
+            .endClass()
+            .addFunction("punch", &punch)
+            .addFunction("punchFor", &punchFor)
+            .beginClass<Room>("Room")
+                .addFunction("getDoors", &Room::getDoors)
+            .endClass()
+            .deriveClass<Hall, Room>("Hall")
+                .addFunction("seats", &Hall::seats)
+                .addFunction("proxySeats", +[](const Hall* hall) { return hall->seats(); })
+                .addProperty("exists", &hallExists)
+            .endClass()
+            .addFunction("seatsOf", &seatsOf)
             .addFunction("sidesOf", &sidesOf)
             .addFunction("grow", &grow)
             .addFunction("makeHit", &makeHit)
@@ -119,8 +198,11 @@ namespace patchtypes {
     }
 
     struct LuaState {
-        lua_State* L = luaL_newstate();
-        LuaState() { luaL_openlibs(L); bind(L); }
+        lua_State* L;
+        explicit LuaState(bool counting = false) : L(counting ? lua_newstate(&countingAlloc, nullptr) : luaL_newstate()) {
+            luaL_openlibs(L);
+            bind(L);
+        }
         ~LuaState() { lua_close(L); }
         LuaState(const LuaState&) = delete;
         LuaState& operator=(const LuaState&) = delete;
@@ -241,6 +323,108 @@ TEST(LuaBridgePatches, ClassIdentityConfirmsOnlyTheExactClass) {
         assert(not ok, "a class table is no object: " .. tostring(message))
     )LUA"), "");
     EXPECT_EQ(constShape.sides, 5) << "the const object was not written";
+}
+
+// Change 11 (#417): a class refuses an object as an argument, in an in-place decode (raised at
+// once), a decode holding memory (raised once it is destroyed), a property's value and a
+// constructor's argument; the object is still a member call's object; nil still passes as a pointer
+TEST(LuaBridgePatches, RefusedArgumentRaisesAtTheDecode) {
+    LuaState state;
+    Ticket torn;
+    torn.torn = true;
+    luabridge::setGlobal(state.L, &torn, "torn");
+    EXPECT_EQ(state.run(R"LUA(
+        local good = Ticket()
+        assert(punch(good) == 1 and punchFor(good, "ada") == 3 and punchFor(nil, "ada") == 0, "a usable ticket")
+        local booth = Booth(good)
+        booth.ticket = good
+        for _, call in ipairs({ function() return punch(torn) end, function() return punchFor(torn, "ada") end,
+                                function() booth.ticket = torn end, function() return Booth(torn) end }) do
+            local ok, message = pcall(call)
+            assert(not ok and tostring(message):find("the ticket was torn", 1, true), tostring(message))
+        end
+        assert(torn:isTorn(), "still a member call's object")
+    )LUA"), "");
+}
+
+// Change 12: a pointer pushed with a token is refused as a member call's object (its own members,
+// its base class's, functions bound as members) and as an argument once its object is stale or
+// deleted, without reading the object; storing, comparing, a table key and tostring never raise;
+// the token's probe answers; a later push is live
+TEST(LuaBridgePatches, PointerTokenRefusesAStaleOrDeletedObject) {
+    LuaState state;
+    Hall hall;
+    luabridge::setGlobal(state.L, &hall, "kept");
+    luabridge::setGlobal(state.L, &hall, "again");
+    ASSERT_EQ(state.run(R"LUA(
+        assert(kept:seats() == 9 and kept:getDoors() == 2 and kept:proxySeats() == 9 and seatsOf(kept) == 9, "live")
+        assert(kept.exists, "exists")
+        -- two pushes are two objects, as for every class
+        assert(not rawequal(kept, again) and kept ~= again, "two pushes")
+        keys = {[kept] = 1}
+        assert(keys[again] == nil and keys[kept] == 1, "table keys")
+    )LUA"), "");
+
+    hall.closings++;
+    EXPECT_EQ(state.run(R"LUA(
+        for _, call in ipairs({ function() return kept:seats() end, function() return kept:getDoors() end,
+                                function() return kept:proxySeats() end }) do
+            local ok, message = pcall(call)
+            assert(not ok and tostring(message):find("the hall was closed", 1, true), tostring(message))
+        end
+        local ok, message = pcall(seatsOf, kept)
+        assert(not ok and tostring(message):find("Hall expected, got a closed Hall", 1, true), tostring(message))
+        assert(kept.exists == false, "exists")
+        -- kept, compared, a key, printed: no call
+        assert(kept == kept and keys[kept] == 1 and tostring(kept):find("Hall", 1, true), "no decode")
+    )LUA"), "");
+    luabridge::setGlobal(state.L, &hall, "fresh");
+    EXPECT_EQ(state.run("assert(fresh.exists and fresh:seats() == 9 and seatsOf(fresh) == 9)"), "");
+    // an engine read outside a call's arguments: no object, no error
+    lua_getglobal(state.L, "kept");
+    auto read = luabridge::get<Hall*>(state.L, -1);
+    EXPECT_TRUE(read && *read == nullptr);
+    lua_pop(state.L, 1);
+
+    // deleted: refused from the token, the object never read (an ASan run sees no use after free)
+    Hall* gone = new Hall();
+    luabridge::setGlobal(state.L, gone, "gone");
+    delete gone;
+    EXPECT_EQ(state.run(R"LUA(
+        local ok, message = pcall(function() return gone:seats() end)
+        assert(not ok and tostring(message):find("the hall was pulled down", 1, true), tostring(message))
+        ok, message = pcall(function() return gone:getDoors() end)
+        assert(not ok and tostring(message):find("the hall was pulled down", 1, true), tostring(message))
+        ok, message = pcall(seatsOf, gone)
+        assert(not ok and tostring(message):find("a pulled-down Hall", 1, true), tostring(message))
+        assert(gone.exists == false and tostring(gone) ~= nil)
+        gone, kept, again, fresh, keys = nil, nil, nil, nil, nil
+        collectgarbage()
+    )LUA"), "");
+}
+
+// Change 12 costs no allocation: a pointer pushed with a token is one userdata, as one without
+TEST(LuaBridgePatches, PointerTokenPushIsOneAllocation) {
+    LuaState state(true);
+    Hall hall;
+    Gate gate;
+    constexpr std::size_t pushes = 1000;
+    lua_gc(state.L, LUA_GCSTOP, 0);
+    luaAllocations = 0;
+    for (std::size_t i = 0; i < pushes; i++) {
+        ASSERT_TRUE(luabridge::push(state.L, &hall));
+        lua_pop(state.L, 1);
+    }
+    const std::size_t withToken = luaAllocations;
+    luaAllocations = 0;
+    for (std::size_t i = 0; i < pushes; i++) {
+        ASSERT_TRUE(luabridge::push(state.L, &gate));
+        lua_pop(state.L, 1);
+    }
+    const std::size_t without = luaAllocations;
+    lua_gc(state.L, LUA_GCRESTART, 0);
+    EXPECT_EQ(withToken, pushes);
+    EXPECT_EQ(without, pushes);
 }
 
 }  // namespace LuaBridgePatchesTest_cpp

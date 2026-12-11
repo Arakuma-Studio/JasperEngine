@@ -156,6 +156,18 @@
       "Front"
      ]
     ],
+    "lightProbeUsage": [
+     [
+      0,
+      "blend_probes",
+      "Blend Probes"
+     ],
+     [
+      1,
+      "off",
+      "Off"
+     ]
+    ],
     "lodFadeMode": [
      [
       0,
@@ -186,6 +198,7 @@
     "eBuffers",
     "enabled",
     "indices",
+    "lightProbeUsage",
     "lightmapScale",
     "lodAnimateCrossFading",
     "lodBias",
@@ -256,6 +269,11 @@
     ],
     "enabled": [
      0,
+     0,
+     true
+    ],
+    "lightProbeUsage": [
+     13,
      0,
      true
     ],
@@ -443,6 +461,11 @@
     ],
     "enabled": [
      0,
+     0,
+     true
+    ],
+    "lightProbeUsage": [
+     13,
      0,
      true
     ],
@@ -644,6 +667,11 @@
     "submeshes[].material.depthWrite": [
      13,
      8,
+     true
+    ],
+    "submeshes[].material.emissionGI": [
+     13,
+     0,
      true
     ],
     "submeshes[].material.emissiveFactor": [
@@ -10418,7 +10446,25 @@
   },
   {
    "display_name": "Particle System",
-   "enum_options": {},
+   "enum_options": {
+    "path.mode": [
+     [
+      0,
+      "authored",
+      "Authored"
+     ],
+     [
+      1,
+      "endpoints",
+      "Endpoints"
+     ],
+     [
+      2,
+      "spline",
+      "Spline"
+     ]
+    ]
+   },
    "has_enabled": true,
    "icon": "ef81ad",
    "key": "particlesystem",
@@ -10430,9 +10476,11 @@
     "exposedValues",
     "inlineEffect",
     "legacyFrom",
+    "path",
     "playOnAwake",
     "playbackSpeed",
     "seed",
+    "skinnedMeshRenderer",
     "sortingLayer",
     "sortingOrder",
     "useUnscaledTime"
@@ -10469,6 +10517,41 @@
      0,
      true
     ],
+    "path.from": [
+     5,
+     0,
+     true
+    ],
+    "path.fromObject": [
+     16,
+     0,
+     true
+    ],
+    "path.mode": [
+     13,
+     0,
+     true
+    ],
+    "path.path": [
+     1,
+     0,
+     true
+    ],
+    "path.spline": [
+     16,
+     0,
+     true
+    ],
+    "path.to": [
+     5,
+     0,
+     true
+    ],
+    "path.toObject": [
+     16,
+     0,
+     true
+    ],
     "playOnAwake": [
      0,
      0,
@@ -10482,6 +10565,11 @@
     "seed": [
      9,
      2199023255552,
+     true
+    ],
+    "skinnedMeshRenderer": [
+     16,
+     0,
      true
     ],
     "sortingLayer": [
@@ -10531,6 +10619,41 @@
      0,
      true
     ],
+    "path.from": [
+     5,
+     0,
+     true
+    ],
+    "path.fromObject": [
+     16,
+     0,
+     true
+    ],
+    "path.mode": [
+     13,
+     0,
+     true
+    ],
+    "path.path": [
+     1,
+     0,
+     true
+    ],
+    "path.spline": [
+     16,
+     0,
+     true
+    ],
+    "path.to": [
+     5,
+     0,
+     true
+    ],
+    "path.toObject": [
+     16,
+     0,
+     true
+    ],
     "playOnAwake": [
      0,
      0,
@@ -10544,6 +10667,11 @@
     "seed": [
      9,
      2199023255552,
+     true
+    ],
+    "skinnedMeshRenderer": [
+     16,
+     0,
      true
     ],
     "sortingLayer": [
@@ -13568,6 +13696,11 @@
       1,
       "dynamic",
       "Dynamic"
+     ],
+     [
+      2,
+      "baked",
+      "Baked"
      ]
     ],
     "updateMode": [
@@ -13597,6 +13730,7 @@
    "icon": "ef8692",
    "key": "reflectionprobe",
    "known_keys": [
+    "bakedTexture",
     "blendDistance",
     "boxOffset",
     "boxSize",
@@ -13614,6 +13748,11 @@
    ],
    "name": "ReflectionProbeComponent",
    "properties_of_default": {
+    "bakedTexture": [
+     11,
+     4294967296,
+     true
+    ],
     "blendDistance": [
      2,
      8589934592,
@@ -13686,6 +13825,11 @@
     ]
    },
    "properties_without_component": {
+    "bakedTexture": [
+     11,
+     4294967296,
+     true
+    ],
     "blendDistance": [
      2,
      8589934592,
@@ -27762,6 +27906,46 @@
    "type": 119,
    "type_of_key": 119,
    "type_of_name": 119
+  },
+  {
+   "display_name": "Light Probe Group",
+   "enum_options": {},
+   "has_enabled": false,
+   "icon": "ef8aa1",
+   "key": "lightprobegroup",
+   "known_keys": [
+    "size",
+    "spacing"
+   ],
+   "name": "LightProbeGroupComponent",
+   "properties_of_default": {
+    "size": [
+     5,
+     0,
+     true
+    ],
+    "spacing": [
+     2,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "size": [
+     5,
+     0,
+     true
+    ],
+    "spacing": [
+     2,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 120,
+   "type_of_key": 120,
+   "type_of_name": 120
   }
  ],
  "ease_options": [
@@ -31233,6 +31417,18 @@
     true
    ]
   },
+  "LightProbeGroupComponent": {
+   "size": [
+    5,
+    0,
+    true
+   ],
+   "spacing": [
+    2,
+    0,
+    true
+   ]
+  },
   "LineRendererComponent": {
    "alignment": [
     13,
@@ -31530,6 +31726,11 @@
     0,
     true
    ],
+   "lightProbeUsage": [
+    13,
+    0,
+    true
+   ],
    "lightmapScale": [
     2,
     0,
@@ -31728,6 +31929,11 @@
    "submeshes[N].material.depthWrite": [
     13,
     8,
+    true
+   ],
+   "submeshes[N].material.emissionGI": [
+    13,
+    0,
     true
    ],
    "submeshes[N].material.emissiveFactor": [
@@ -33497,6 +33703,41 @@
     0,
     true
    ],
+   "path.from": [
+    5,
+    0,
+    true
+   ],
+   "path.fromObject": [
+    16,
+    0,
+    true
+   ],
+   "path.mode": [
+    13,
+    0,
+    true
+   ],
+   "path.path": [
+    1,
+    0,
+    true
+   ],
+   "path.spline": [
+    16,
+    0,
+    true
+   ],
+   "path.to": [
+    5,
+    0,
+    true
+   ],
+   "path.toObject": [
+    16,
+    0,
+    true
+   ],
    "playOnAwake": [
     0,
     0,
@@ -33510,6 +33751,11 @@
    "seed": [
     9,
     2199023255552,
+    true
+   ],
+   "skinnedMeshRenderer": [
+    16,
+    0,
     true
    ],
    "sortingLayer": [
@@ -34007,6 +34253,11 @@
    ]
   },
   "ReflectionProbeComponent": {
+   "bakedTexture": [
+    11,
+    4294967296,
+    true
+   ],
    "blendDistance": [
     2,
     8589934592,
@@ -37514,6 +37765,11 @@
     0,
     true
    ],
+   "paths[N].fromObject": [
+    16,
+    0,
+    true
+   ],
    "paths[N].mode": [
     13,
     0,
@@ -37531,6 +37787,11 @@
    ],
    "paths[N].to": [
     5,
+    0,
+    true
+   ],
+   "paths[N].toObject": [
+    16,
     0,
     true
    ],

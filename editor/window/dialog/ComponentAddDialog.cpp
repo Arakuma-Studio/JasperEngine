@@ -90,6 +90,7 @@ ComponentAddDialog::ComponentAddDialog() {
             {ComponentType::FogComponent, "Distance or height fog, optionally volumetric"},
             {ComponentType::MirrorComponent, "Planar reflection surface"},
             {ComponentType::ReflectionProbeComponent, "Local environment reflection"},
+            {ComponentType::LightProbeGroupComponent, "A box where the scene's bake places more light probes for moving objects"},
             {ComponentType::Light2DComponent, "2D light with radius falloff"},
             {ComponentType::ShadowCaster2DComponent, "Casts shadows from 2D lights"},
         }},

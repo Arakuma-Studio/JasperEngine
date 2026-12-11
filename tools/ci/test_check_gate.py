@@ -204,6 +204,11 @@ class GateTest(unittest.TestCase):
             status, out = self.gate(needs_for(p), p, reports_for(p, ran={"htmlui": 0}), advisory=advisory)
             self.assertEqual(status, 1, out)
             self.assertRegex(out, r"(?m)^htmlui\s+success\s+FAIL: 0 tests ran$")
+            # an MCP shard is judged by its lane's name (mcp, blocking), not its own (mcp-1): one whose
+            # every planned test skipped ran nothing, and that fails (PR #957's shard of slow-build files)
+            status, out = self.gate(needs_for(p), p, reports_for(p, ran={"mcp-1": 0}), advisory=advisory)
+            self.assertEqual(status, 1, out)
+            self.assertRegex(out, r"(?m)^mcp-1\s+success\s+FAIL: 0 tests ran$")
             # asan stays advisory
             status, out = self.gate(needs_for(p, asan="failure"), p, reports_for(p), advisory=advisory)
             self.assertEqual(status, 0, out)

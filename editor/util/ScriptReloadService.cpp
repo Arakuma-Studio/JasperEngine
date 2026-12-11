@@ -19,6 +19,7 @@
 #include "util/Util.h"
 #include "util/EditorScripts.h"
 #include "util/SourceLocation.h"
+#include "lua.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -339,12 +340,21 @@ void ScriptReloadService::applyLua(Checked& checked){
         }
     }
 
+    // Shared Script Modules: the module an unloaded scene's instances made is kept for the scenes
+    // loaded later in this Play, so it takes the new code too
+    const fs::path luaRelative = checked.path.lexically_relative(project->getLuaPath().lexically_normal());
+    const bool inLuaDir = !luaRelative.empty() && *luaRelative.begin() != "..";
+    if (instances.empty() && inLuaDir && LuaBinding::pushSharedScriptModule(L, FileUtils::pathToGenericUtf8(luaRelative))) {
+        lua_pop(L, 1);
+        chunkPath = FileUtils::pathToGenericUtf8(luaRelative);
+    }
+
     bool keptOld = false;
     std::vector<std::string> warnings;
     // the chunks whose old callbacks this reload stopped: one chunk is retired once, or the
     // second reload would stop what the first one's new code made
     std::set<std::string> retired;
-    if (!instances.empty()) {
+    if (!chunkPath.empty()) {
         lua_reload::Report report = lua_reload::reloadScript(L, chunkPath, checked.code, instances, checked.properties);
         if (report.keptOld) {
             keptOld = true;
@@ -363,12 +373,14 @@ void ScriptReloadService::applyLua(Checked& checked){
 
     // a require()d module of the same file: patched in place
     std::vector<std::string> modules;
-    const fs::path luaRelative = checked.path.lexically_relative(project->getLuaPath().lexically_normal());
-    if (!keptOld && !luaRelative.empty() && *luaRelative.begin() != "..") {
+    if (!keptOld && inLuaDir) {
         const std::string luaRel = FileUtils::pathToGenericUtf8(luaRelative);
         for (const std::string& name : moduleNames(luaRel)) {
             if (!lua_reload::isModuleLoaded(L, name)) continue;
             const bool retire = retired.insert(lua_reload::chunkName(luaRel)).second;
+            // Shared Script Modules: every name holds the one module, which the script's reload or
+            // the first name's already patched (running the file again would run its top level twice)
+            if (!retire && LuaBinding::sharedScriptModules()) continue;
             lua_reload::Report report = lua_reload::reloadModule(L, name, luaRel, checked.code, retire);
             if (report.keptOld) {
                 keptOld = true;
@@ -390,7 +402,7 @@ void ScriptReloadService::applyLua(Checked& checked){
     // instance that is gone would run the old code); the swap above kept its own
     if (!keptOld) {
         for (const std::string& kept : LuaBinding::scriptChunkPaths()) {
-            if (!instances.empty() && kept == chunkPath) continue;
+            if (!chunkPath.empty() && kept == chunkPath) continue;
             if (project->resolveLuaPath(FileUtils::pathFromUtf8(kept)).lexically_normal() == checked.path) LuaBinding::invalidateScriptChunk(kept);
         }
     }

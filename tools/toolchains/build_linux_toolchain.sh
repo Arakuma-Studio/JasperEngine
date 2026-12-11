@@ -58,8 +58,18 @@ build() {
             rm -f /etc/apt/sources.list.d/*
             printf "deb $MIRROR %s main universe\n" jammy jammy-updates jammy-security > /etc/apt/sources.list
             insecure="-o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false -o Acquire::Retries=5"
-            apt-get $insecure update -qq
-            apt-get $insecure install -y -qq --no-install-recommends ca-certificates curl python3 zstd gpgv ubuntu-keyring >/dev/null
+            # snapshot.ubuntu.com answers 5xx for minutes at a time (nightlies 48219691706, 48463157475): apt
+            # retries each file 5 times within seconds, so the whole update and install are tried again after
+            # longer pauses before the build gives up
+            for pause in 60 180 300 0; do
+                if apt-get $insecure update -qq && apt-get $insecure install -y -qq --no-install-recommends \
+                        ca-certificates curl python3 zstd gpgv ubuntu-keyring >/dev/null; then
+                    break
+                fi
+                [[ $pause == 0 ]] && { echo "build_linux_toolchain: the snapshot mirror stayed unreachable" >&2; exit 1; }
+                echo "build_linux_toolchain: apt failed against the snapshot mirror; trying again in ${pause} s" >&2
+                sleep "$pause"
+            done
             python3 -I -c "
 import hashlib, sys, urllib.request
 data = urllib.request.urlopen(sys.argv[1], timeout=120).read()

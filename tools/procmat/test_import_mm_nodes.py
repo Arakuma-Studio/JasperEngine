@@ -400,6 +400,21 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(descriptor["instance"][0], "float $(name)_f(vec2 uv, float _seed_variation_, vec4 _controlled_variation_) {")
         self.assertEqual(descriptor["outputs"][0]["expr"], "$(name)_f($uv, _seed_variation_, _controlled_variation_)")
 
+    def test_a_default_outside_its_range_is_settled(self):
+        """#607: the node file's own value where the shader model's default is outside its range, else the range
+        grows to hold the model's default, listed; never a clamped default"""
+        node = shader(parameters=[{"name": "columns", "type": "float", "default": 0, "min": 2, "max": 32, "step": 1},
+                                  {"name": "apex", "type": "float", "default": -0.3, "min": 0.0, "max": 1.0, "step": 0.01},
+                                  {"name": "fine", "type": "float", "default": 0.5, "min": 0, "max": 1, "step": 0.01}])
+        node["parameters"] = {"columns": 4, "apex": -0.3, "fine": 0.25}
+        self.source.add("glyphs", node)
+        run = self.source.run(self.out)
+        params = {p["name"]: (p["default"], p["min"], p["max"]) for p in self.descriptor("glyphs")["parameters"]}
+        self.assertEqual(params, {"columns": (4, 2, 32), "apex": (-0.3, -0.3, 1.0), "fine": (0.5, 0, 1)},
+                         "a default inside its range is left as it is")
+        self.assertEqual(run.widened, ["glyphs.apex: default -0.3 is outside [0.0, 1.0] in Material Maker too, range widened to hold "
+                                       "the default (min -0.3)"])
+
     def test_two_runs_write_the_same_bytes_and_check_says_so(self):
         self.source.add("plain", shader())
         self.source.run(self.out)
@@ -437,6 +452,20 @@ class CommittedOutputTest(unittest.TestCase):
         self.assertEqual(flagged, listed)
         self.assertIn(("bricks3", "rows"), flagged)
         self.assertNotIn(("tiler", "scale"), flagged, "a Tiler's Rnd Scale is a fraction by design")
+
+    def test_every_default_lies_inside_its_range(self):
+        """#607: an added node holds its defaults, and the editor refuses a value outside the range"""
+        outside = []
+        for path in NODES.glob("*.json"):
+            if path.name.startswith("_"):
+                continue
+            descriptor = json.loads(path.read_text(encoding="utf-8"))
+            for p in descriptor.get("parameters", []):
+                low, high = (p.get("min"), p.get("max")) if "min" in p else (p.get("first"), p.get("last"))
+                value = p.get("default")
+                if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (low, high, value)) and not low <= value <= high:
+                    outside.append(f"{descriptor['id']}.{p['name']} = {value} outside [{low}, {high}]")
+        self.assertEqual(outside, [])
 
     def test_no_float_hash_survives(self):
         for path, text in self.texts().items():

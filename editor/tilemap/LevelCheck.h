@@ -21,6 +21,15 @@
 //   seams       neighbouring Levels whose touching edge cells disagree on `solid` (WARN)
 //   limits      more instances of a prefab in a Level (in the scene outside every Level) than its
 //               placement block's maxPerLevel (FAIL)
+// The Scene Check's rules (docs/specs/scene-check-presets-build-content.md R1), on any scene:
+//   missing_asset       a GameObject holding a reference the missing-asset tracker's rules call
+//                       missing (FAIL)
+//   stacked_duplicates  a later copy of a GameObject: same parent, components and values, transform
+//                       within epsilon (WARN)
+//   zero_scale          a zero axis of the local scale on something that draws, collides or has
+//                       children (FAIL)
+//   empty_objects       only when named: a childless GameObject with only a Transform, not a prefab
+//                       instance and not referenced by a script (WARN)
 //   reachable   only when asked for by name (§6.7): each target `start` cannot reach under
 //               `movement`, with the nearest cell it reaches (always WARN: the model is an
 //               approximation)
@@ -28,6 +37,10 @@
 // Determinism (R129): findings come in rule order, then in the scene's hierarchy order (cells in row
 // order from the bottom); a finding's id is made of its rule, kind and GameObject paths, so the same
 // problem keeps its id from run to run and while other findings come and go.
+//
+// Fixes (R2, R3): some findings can be fixed (a dead reference cleared, a number clamped, a later
+// copy or an empty object deleted, a zero scale axis set to 1); planFixes picks them by finding id,
+// rule id or "all" and applyFixes runs them through the editor's commands as one undo step.
 //
 // Main thread (ECS, the project's pools).
 
@@ -55,8 +68,10 @@ namespace jasperengine::editor::levelcheck {
     // "PASS", "WARN", "FAIL"
     const char* statusName(Status status);
 
-    // every rule id in run order; the default set is all of them but "reachable"
+    // every rule id in run order; the default set is all of them but "reachable" and "empty_objects"
     const std::vector<std::string>& ruleIds();
+    // whether a rule runs only when named
+    bool isOptInRule(const std::string& id);
     bool isRule(const std::string& id);
 
     // ---- §6.7: the reachable model on a grid of cells, pure
@@ -128,6 +143,13 @@ namespace jasperengine::editor::levelcheck {
         std::optional<CellCoord> nearest;  // reachable: the nearest cell reached
         std::string message;
         std::string fix;
+        // references and fields: the script property a fix edits (index in the ScriptComponent)
+        int scriptIndex = -1;
+        std::string scriptProperty;
+        int element = -1;
+        // R2: what Fix does ("" when it cannot fix it; `fix` then says what a person must do)
+        std::string fixAction;
+        bool fixable() const { return !fixAction.empty(); }
     };
 
     struct RuleSummary {
@@ -137,6 +159,11 @@ namespace jasperengine::editor::levelcheck {
     };
 
     enum class ScopeKind { Scene, LevelWorld, Level, Grid };
+    // R4: which GameObjects the findings may be about
+    enum class Only { Scene, Visible, Selection };
+    // "scene", "visible", "selection"
+    const char* onlyName(Only only);
+    bool onlyFromName(const std::string& name, Only& out);
     // "scene", "level_world", "level", "grid"
     const char* scopeKindName(ScopeKind kind);
 
@@ -150,6 +177,10 @@ namespace jasperengine::editor::levelcheck {
         Entity start = NULL_ENTITY;        // NULL_ENTITY: the object whose name or prefab is "Player"
         std::vector<Entity> targets;       // empty: every placed object of the start's Grid but the start
         size_t cellLimit = 64;             // cells listed per finding
+        // R4: whole scene, the GameObjects the Scene view shows, or the selection and its children
+        Only only = Only::Scene;
+        // stacked_duplicates: position and scale per axis, rotation in degrees x 0.01
+        float epsilon = 0.001f;
     };
 
     struct Result {
@@ -180,5 +211,25 @@ namespace jasperengine::editor::levelcheck {
     // The checks on a loaded scene of the project. Updates world transforms first (as a frame would)
     // so a scene edited this frame reads its current positions
     Result run(Project* project, uint32_t sceneId, const Options& options);
+
+    // ---- fixes (R2, R3)
+
+    struct FixAction {
+        std::string id;
+        std::string action;                // "Delete \"Crate (1)\""
+    };
+    struct FixPlan {
+        std::vector<FixAction> fixes;      // in the findings' order
+        std::vector<std::pair<std::string, std::string>> notFixable;   // id, what a person must do
+        std::vector<std::string> unknown;  // selectors that match no finding id or rule
+        size_t count() const { return fixes.size(); }
+    };
+    // `selectors`: finding ids, rule ids or "all"
+    FixPlan planFixes(const Result& result, const std::vector<std::string>& selectors);
+    // The step's name: "Scene Check: Fix <kind>" for one fix, "Scene Check: Fix N problems"
+    std::string fixStepName(const Result& result, const FixPlan& plan);
+    // Runs the planned fixes of `result` (a run of this scene, unchanged since) as one undo step on
+    // the scene's history; false with `error` when nothing could be applied (nothing changed then)
+    bool applyFixes(Project* project, uint32_t sceneId, const Result& result, const FixPlan& plan, std::string& error);
 
 }

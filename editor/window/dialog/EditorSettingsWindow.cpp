@@ -223,7 +223,7 @@ void EditorSettingsWindow::open(Project* project) {
     m_ffmpegOverride = AppSettings::getFfmpegPath();
     refreshFfmpegStatus();
     m_toolPaths.clear();
-    for (const char* tool : {"androidSdk", "jdk", "gradle", "linuxCompiler", "adb", "steamcmd", "rcodesign", pixelart::aseprite::kAsepriteToolKey})
+    for (const char* tool : {"androidSdk", "jdk", "gradle", "linuxCompiler", "adb", "steamcmd", "rcodesign", "signtool", "osslsigncode", pixelart::aseprite::kAsepriteToolKey})
         m_toolPaths[tool] = AppSettings::getExternalToolPath(tool);
     refreshPlayerRuntimes();
     m_editorVSyncEnabled = AppSettings::getEditorVSyncEnabled();
@@ -232,6 +232,7 @@ void EditorSettingsWindow::open(Project* project) {
     m_autosaveEnabled = AppSettings::isAutosaveEnabled();
     m_autosaveInterval = AppSettings::getAutosaveIntervalSeconds();
     m_networkOffline = AppSettings::isNetworkOffline();
+    m_checkForUpdates = AppSettings::getCheckForUpdates();
     m_uncompressedTexturePreviews = AppSettings::getUncompressedTexturePreviews();
     m_htmlUiAutoImport = AppSettings::getHtmlUiAutoImport();
     m_autoRefresh = AppSettings::getAutoRefresh();
@@ -545,6 +546,15 @@ void EditorSettingsWindow::drawGeneralSettings() {
                 m_networkOffline = false;
             }
             ImGui::Checkbox("##NetworkOffline", &m_networkOffline);
+        }
+        if (settingsui::beginRow("preferences.network.check_for_updates")) {
+            if (prefsBeginSettingsRow("Check for Updates",
+                                 "Once a day, a nightly editor asks GitHub for the newest nightly and says when a newer one is "
+                                 "out. Only the request is sent: nothing about you or your project.",
+                                 m_checkForUpdates != true)) {
+                m_checkForUpdates = true;
+            }
+            ImGui::Checkbox("##CheckForUpdates", &m_checkForUpdates);
         }
 
         sectionRow("Textures");
@@ -1004,6 +1014,10 @@ void EditorSettingsWindow::drawShippingSettings() {
          "platform-tools/adb, then PATH.", false},
         {"preferences.steamcmd_path", "steamcmd", "SteamCMD", "steamcmd for publish steam-upload. Empty means STEAMCMD_HOME, then PATH.", false},
         {"preferences.rcodesign_path", "rcodesign", "rcodesign", "rcodesign signs macOS builds on any computer (codesign does on a Mac). Empty means PATH.", false},
+        {"preferences.signtool_path", "signtool", "SignTool", "SignTool signs Windows builds on Windows (Build Settings > Windows > Code Signing). "
+         "Empty means PATH, then the newest Windows SDK.", false},
+        {"preferences.osslsigncode_path", "osslsigncode", "osslsigncode", "osslsigncode signs Windows builds on Linux and macOS with a .pfx "
+         "(Build Settings > Windows > Code Signing). Empty means PATH.", false},
     };
     for (const ToolRow& row : rows) {
         if (!settingsui::beginRow(row.key)) continue;
@@ -1718,6 +1732,7 @@ bool EditorSettingsWindow::applySettings() {
     AppSettings::setAutosaveEnabled(m_autosaveEnabled);
     AppSettings::setAutosaveIntervalSeconds(m_autosaveInterval);
     AppSettings::setNetworkOffline(m_networkOffline);
+    AppSettings::setCheckForUpdates(m_checkForUpdates);
     AppSettings::setUncompressedTexturePreviews(m_uncompressedTexturePreviews);
     AppSettings::setUiScale(m_uiScalePercent / 100.0f);
     const LatticeViewSettings previousLattice = AppSettings::getLatticeViewSettings();

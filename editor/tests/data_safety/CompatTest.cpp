@@ -147,6 +147,48 @@ namespace {
         return out;
     }
 
+    // Scene format 13 (#579): the input's rotations as a save writes them now, {x, y, z, w} by name
+    // for four numbers [w, x, y, z] (the keys of StreamMigrations.cpp's 12 -> 13; another key's four
+    // numbers, a shader uniform named rotation, stay)
+    std::string withNamedRotations(const std::string& text) {
+        static const std::vector<std::vector<std::string>> paths = {
+            {"transform", "rotation"}, {"transform", "billboardRotation"}, {"rigidbody", "inertiaTensorRotation"},
+            {"rigidbody", "colliders", "rotation"}, {"instancedmesh", "instances", "rotation"}, {"bone", "bindRotation"},
+            {"joint3d", "motorTargetRotation"}, {"joint3d", "targetRotation"}, {"rotationtween", "startRotation"},
+            {"rotationtween", "endRotation"}};
+        std::istringstream in(text);
+        std::string line, out;
+        std::vector<std::pair<size_t, std::string>> parents;
+        while (std::getline(in, line)) {
+            size_t indent = line.find_first_not_of(' ');
+            if (indent == std::string::npos || line[indent] == '#') {
+                out += line + "\n";
+                continue;
+            }
+            std::string rest = line.substr(indent);
+            const size_t prefix = rest.rfind("- ", 0) == 0 ? indent + 2 : indent;
+            if (prefix != indent) rest = rest.substr(2);
+            while (!parents.empty() && parents.back().first >= prefix) parents.pop_back();
+            const size_t colon = rest.find(": [");
+            if (colon != std::string::npos && rest.back() == ']') {
+                std::vector<std::string> below;
+                for (auto it = parents.rbegin(); it != parents.rend() && it->second != "components"; ++it) below.insert(below.begin(), it->second);
+                const bool inComponents = std::any_of(parents.begin(), parents.end(), [](const auto& p) { return p.second == "components"; });
+                below.push_back(rest.substr(0, colon));
+                std::vector<std::string> numbers;
+                std::stringstream list(rest.substr(colon + 3, rest.size() - colon - 4));
+                for (std::string number; std::getline(list, number, ',');) numbers.push_back(number.substr(number.find_first_not_of(' ')));
+                if (inComponents && numbers.size() == 4 && std::find(paths.begin(), paths.end(), below) != paths.end()) {
+                    line = line.substr(0, prefix) + below.back() + ": {x: " + numbers[1] + ", y: " + numbers[2] + ", z: " + numbers[3] +
+                           ", w: " + numbers[0] + "}";
+                }
+            }
+            if (rest.back() == ':') parents.emplace_back(prefix, rest.substr(0, rest.size() - 1));
+            out += line + "\n";
+        }
+        return out;
+    }
+
     // The input's lines without the transforms' derived values, which saves no longer write
     // (scene format 4, docs/specs/S29-version-control.md R20)
     std::string withoutDerivedTransform(const std::string& text) {
@@ -307,6 +349,14 @@ TEST(Compat, TheFilterHidesOnlyWhatASaveLeavesOut) {
     YAML::Node builtRoot = YAML::Load(entity("      terrain: {}\n      mesh:\n        submeshes: ~\n"));
     builtRoot["entities"][0]["components"]["mesh"]["submeshes"].push_back(YAML::Load(unbuilt));
     EXPECT_EQ(withoutComputedValues(YAML::Dump(builtRoot)), withoutComputedValues(entity("      terrain: {}\n      mesh:\n        submeshes: ~\n")));
+
+    // a rotation's four numbers are named as a save names them, a shader uniform's stay
+    EXPECT_EQ(withNamedRotations(entity("      transform:\n        rotation: [0.5, 0.1, 0.2, 0.3]\n")),
+              entity("      transform:\n        rotation: {x: 0.1, y: 0.2, z: 0.3, w: 0.5}\n"));
+    EXPECT_EQ(withNamedRotations(entity("      rigidbody:\n        colliders:\n          - type: box\n            rotation: [1, 0, 0, 0]\n")),
+              entity("      rigidbody:\n        colliders:\n          - type: box\n            rotation: {x: 0, y: 0, z: 0, w: 1}\n"));
+    const std::string uniform = entity("      skybox:\n        shaderUniforms:\n          rotation: [0.3, 0, 0, 0]\n");
+    EXPECT_EQ(withNamedRotations(uniform), uniform);
 }
 
 TEST(Compat, CorpusRoundTrip) {
@@ -341,7 +391,7 @@ TEST(Compat, CorpusRoundTrip) {
             const std::string difference =
                 compatFirstDifference(withoutComputedValues(withoutDerivedTransform(withoutShadowMigration(withoutShaderKeys(
                                           withoutHtmlUiRenderModeMigration(withoutMain2DCameraMigration(withoutVersionLine(first), original), original))))),
-                                withoutComputedValues(withoutDerivedTransform(withoutShadowMigration(withoutShaderKeys(withoutVersionLine(original))))));
+                                withoutComputedValues(withoutDerivedTransform(withoutShadowMigration(withoutShaderKeys(withNamedRotations(withoutVersionLine(original)))))));
             EXPECT_TRUE(difference.empty()) << "the save changed more than the version line, at " << difference;
             // an older scene keeps the camera pass its screen documents drew in
             if (StreamMigrations::readVersion(DocumentKind::Scene, YAML::Load(original)) < 10 && original.find("htmlUiRenderMode:") == std::string::npos){

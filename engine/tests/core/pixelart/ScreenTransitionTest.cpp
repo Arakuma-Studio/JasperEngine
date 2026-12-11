@@ -12,14 +12,18 @@
 #include "Scene.h"
 #include "component/CameraComponent.h"
 #include "component/Transform.h"
+#include "manager/SceneManager.h"
 #include "subsystem/RenderSystem.h"
 #include "script/LuaBinding.h"
 
 #include "lua.hpp"
 
+#include "LogCapture.h"
+
 #include <gtest/gtest.h>
 
 #include <string>
+#include <vector>
 
 // the tests in Pixel Art's namespace: a file-scope using-directive would reach the next source of a
 // unity unit (docs/testing.md, Unity build)
@@ -284,6 +288,80 @@ TEST(ScreenTransitionController, IrisCentreIsLatchedOnceItsSceneStops){
     delete scene;
     EXPECT_NEAR(centreX(), 75.0f, 1e-3f) << "the latched point after the scene is gone";
     Engine::removeScene(&next);
+}
+
+// A loadScene whose cover is held long past its length (a slow GPU creating the new scene's shaders
+// held one for two minutes, which looked like a black screen) logs once what it waits for after 5 s,
+// then every 30 s; a load that completes on time logs nothing
+namespace {
+    size_t heldCoverLines(const test::LogCapture& log, std::string* last = nullptr){
+        const std::vector<test::TestSystem::LogEntry> lines = log.entries(0, "[transition] cover held");
+        if (last && !lines.empty())
+            *last = lines.back().message;
+        return lines.size();
+    }
+
+    // a frame as the engine runs it: the deferred load (unless held back), the transition, the
+    // load's bookkeeping
+    void heldCoverFrame(double dt, bool applyLoad = true){
+        if (applyLoad)
+            SceneManager::applyPendingLoad();
+        ScreenTransition::update(dt);
+        SceneManager::updateLoading();
+    }
+}
+
+TEST(ScreenTransitionController, ACoverHeldPastItsLengthSaysWhatItWaitsFor){
+    ScreenTransition::reset();
+    SceneManager::clearAll();
+    SceneManager::setLoadingTimeout(600.0f);
+    Scene current;
+    Scene held;
+    Scene quick;
+    // before the scenes go, whatever an assertion skipped
+    struct Cleanup {
+        ~Cleanup(){
+            ScreenTransition::stop();
+            Engine::removeAllScenes();
+            SceneManager::clearAll();
+        }
+    } cleanup;
+    SceneManager::registerScene(57501, "HeldScene", [&held](){ Engine::setScene(&held); });
+    SceneManager::registerScene(57502, "QuickScene", [&quick](){ Engine::setScene(&quick); });
+    // a scene runs: a load is deferred to the next frame's applyPendingLoad, which the first
+    // case never runs, so its load waits for as long as the test likes
+    Engine::setScene(&current);
+
+    {
+        test::LogCapture log;
+        const TransitionHandle handle = ScreenTransition::loadScene("HeldScene", TransitionKind::FADE, 0.8f);
+        heldCoverFrame(0.4, false);
+        ASSERT_EQ(ScreenTransition::getPhase(), TransitionPhase::HOLD);
+        for (int i = 0; i < 9; i++)
+            heldCoverFrame(0.5, false);
+        EXPECT_EQ(heldCoverLines(log), 0u) << "4.5 s held";
+        heldCoverFrame(0.5, false);
+        std::string line;
+        EXPECT_EQ(heldCoverLines(log, &line), 1u) << "5 s held";
+        EXPECT_EQ(line.rfind("[transition] cover held 5.0 s past its 0.36 s: waiting for scene 'HeldScene' to load (0 %)", 0), 0u) << line;
+        for (int i = 0; i < 59; i++)
+            heldCoverFrame(0.5, false);
+        EXPECT_EQ(heldCoverLines(log), 1u) << "34.5 s held";
+        heldCoverFrame(0.5, false);
+        EXPECT_EQ(heldCoverLines(log, &line), 2u) << "35 s held";
+        EXPECT_EQ(line.rfind("[transition] cover held 35.0 s past", 0), 0u) << line;
+        EXPECT_FALSE(handle.isDone());
+        ScreenTransition::stop();
+    }
+
+    {
+        test::LogCapture log;
+        const TransitionHandle handle = ScreenTransition::loadScene("QuickScene", TransitionKind::FADE, 0.8f);
+        for (int i = 0; i < 40 && !handle.isDone(); i++)
+            heldCoverFrame(0.1);
+        EXPECT_TRUE(handle.isDone()) << "an empty scene loads at once";
+        EXPECT_EQ(heldCoverLines(log), 0u);
+    }
 }
 
 // Vulkan draws a transition through the composite target (Engine::beginCompositeFramebuffer):

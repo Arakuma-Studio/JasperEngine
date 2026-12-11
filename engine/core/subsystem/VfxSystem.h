@@ -166,6 +166,9 @@ namespace jasperengine{
             // a Spline binding's spline as last sent (its version, its GameObject's matrix)
             std::vector<uint64_t> splineVersions;
             std::vector<Matrix4> splineMatrices;
+            // an Endpoints binding's world points as last sent (with From / To Objects they move)
+            std::vector<Vector3> endpointFrom;
+            std::vector<Vector3> endpointTo;
             int loop = -1;
             int renderMode = -1;
         };

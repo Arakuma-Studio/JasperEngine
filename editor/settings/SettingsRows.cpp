@@ -7,6 +7,7 @@
 // keys then gets the page, section and label the windows show it under. The rest are the rows
 // the windows draw that MCP does not set (their get reads the value).
 
+#include "preset/Preset.h"
 #include "SettingsRegistry.h"
 #include "recorder/RecordInput.h"
 
@@ -59,6 +60,7 @@
 #include "util/FileUtils.h"
 #include "util/NativeExportAndroid.h"
 #include "util/NativePlugins.h"
+#include "platform/WindowsSigning.h"
 #include "util/SystemFonts.h"
 #include "window/ConsoleWindow.h"
 #include "vcs/VcsService.h"
@@ -1706,6 +1708,50 @@ std::vector<Setting> mcpSettingsTable() {
                           [](const std::string& v) { return isNumericVersion(v, 4, 65535); }, "1 to 4 numeric parts"));
         add(stringSetting("windows.product_version", "Windows product version override (1-4 numeric parts).", [](Project& p) -> std::string& { return p.getWindowsProjectSettings().productVersion; },
                           [](const std::string& v) { return isNumericVersion(v, 4, 65535); }, "1 to 4 numeric parts"));
+        // Build Settings > Windows > Code Signing: no secret is a setting (the password's variable is named)
+        auto signing = [](Project& p) -> WindowsCodeSigning& { return p.getWindowsProjectSettings().signing; };
+        add(boolField("windows.signing.enabled", "Sign the Windows build's .exe and .dll files (Authenticode).",
+                      [signing](Project& p) -> bool& { return signing(p).enabled; }));
+        nameChoice("windows.signing.method", "pfx: your certificate file; artifact_signing: Azure Artifact Signing (Windows hosts only).",
+                   {"pfx", "artifact_signing"}, [signing](Project& p) { return signing(p).method; },
+                   [signing](Project& p, const std::string& v) { signing(p).method = v; });
+        {
+            Setting s;
+            s.key = "windows.signing.certificate";
+            s.type = "path";
+            s.description = "The .pfx file, outside the project folder; \"\" clears it.";
+            s.get = [signing](SettingsContext& ctx) { return Json(FileUtils::pathToGenericUtf8(signing(*ctx.project()).certificate)); };
+            s.set = [signing](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                std::string text;
+                if (!readString(value, text, error)) return false;
+                const fs::path path = FileUtils::pathFromUtf8(FileUtils::portablePath(text)).lexically_normal();
+                const fs::path projectDir = ctx.project()->getProjectPath();
+                if (!text.empty()) error = platform::certificateRefusal(path.is_absolute() ? path : projectDir / path, projectDir);
+                if (!error.empty()) return false;
+                if (apply) signing(*ctx.project()).certificate = text.empty() ? fs::path() : path;
+                return true;
+            };
+            add(s);
+        }
+        add(stringSetting("windows.signing.password_env", "The environment variable holding the .pfx password (never the password).",
+                          [signing](Project& p) -> std::string& { return signing(p).passwordEnv; }, platform::isEnvironmentName,
+                          "letters, digits and _ (a variable name, never the password)"));
+        auto httpsUrl = [](const std::string& v) { return v.rfind("https://", 0) == 0; };
+        add(stringSetting("windows.signing.endpoint", "Artifact Signing: the account's regional endpoint (https://eus.codesigning.azure.net...).",
+                          [signing](Project& p) -> std::string& { return signing(p).endpoint; }, httpsUrl, "an https:// URL"));
+        add(stringSetting("windows.signing.account_name", "Artifact Signing: the account name.",
+                          [signing](Project& p) -> std::string& { return signing(p).accountName; }));
+        add(stringSetting("windows.signing.certificate_profile", "Artifact Signing: the certificate profile name.",
+                          [signing](Project& p) -> std::string& { return signing(p).certificateProfile; }));
+        add(stringSetting("windows.signing.timestamp_url", "RFC 3161 timestamp server; \"\" = the method's default, \"none\" = no timestamp.",
+                          [signing](Project& p) -> std::string& { return signing(p).timestampUrl; },
+                          [](const std::string& v) { return v == "none" || v.rfind("http://", 0) == 0 || v.rfind("https://", 0) == 0; },
+                          "an http(s) URL or none"));
+        add(stringSetting("windows.signing.description", "Optional program name in the signature.",
+                          [signing](Project& p) -> std::string& { return signing(p).description; }));
+        add(stringSetting("windows.signing.description_url", "Optional web page in the signature.",
+                          [signing](Project& p) -> std::string& { return signing(p).descriptionUrl; },
+                          [](const std::string& v) { return v.rfind("http://", 0) == 0 || v.rfind("https://", 0) == 0; }, "an http(s) URL"));
         add(stringSetting("macos.application_name", "macOS name override.", [](Project& p) -> std::string& { return p.getMacOSProjectSettings().applicationName; }));
         add(stringSetting("macos.bundle_identifier", "macOS bundle identifier override.", [](Project& p) -> std::string& { return p.getMacOSProjectSettings().bundleIdentifier; },
                           [](const std::string& v) { return isDottedIdentifier(v, appleIdPart); }, "dot-separated parts of letters, digits and hyphens"));
@@ -4220,6 +4266,22 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
+        {
+            Setting s;
+            s.key = "scripting.shared_script_modules";
+            s.type = "bool";
+            s.description = Project::sharedScriptModulesText;
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->isSharedScriptModules()); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                if (!value.is_boolean()) {
+                    error = "must be true or false";
+                    return false;
+                }
+                if (apply) ctx.project()->setSharedScriptModules(value.get<bool>());
+                return true;
+            };
+            add(s);
+        }
         for (const bool lua : {true, false}) {
             Setting s;
             s.key = lua ? "scripting.lua_dir" : "editor.assets_dir";
@@ -4287,6 +4349,22 @@ std::vector<Setting> mcpSettingsTable() {
             add(s);
         }
         // Excluded Folders (docs/specs/excluded-folders.md): folders no editor scan enters
+        // Project Settings > Preset Manager (scene-check-presets-build-content R10, R21)
+        {
+            Setting s;
+            s.key = "editor.preset_manager";
+            s.type = "list";
+            s.description = "Default presets: [{component, preset, filter}]; Add Component and add_component apply the first row of the "
+                            "component whose filter (a name glob, optional) matches the GameObject.";
+            s.get = [](SettingsContext& ctx) { return presets::managerJson(ctx.project()); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                std::vector<DefaultPreset> rows;
+                if (!presets::managerFromJson(ctx.project(), value, rows, error)) return false;
+                if (apply) ctx.project()->setPresetManager(rows);
+                return true;
+            };
+            add(s);
+        }
         {
             Setting s;
             s.key = "editor.excluded_folders";
@@ -4672,6 +4750,24 @@ std::vector<Setting> mcpSettingsTable() {
             add(s);
         }
         {
+            Setting s;
+            s.key = "preferences.network.check_for_updates";
+            s.type = "bool";
+            s.preference = true;
+            s.description = "General: a published nightly editor says when a newer nightly is out (editor_status update).";
+            s.get = [](SettingsContext&) { return Json(AppSettings::getCheckForUpdates()); };
+            s.set = [](SettingsContext&, const Json& value, bool apply, std::string& error) {
+                bool b;
+                if (!readBool(value, b, error)) return false;
+                if (apply) {
+                    AppSettings::setCheckForUpdates(b);
+                    AppSettings::saveSettings();
+                }
+                return true;
+            };
+            add(s);
+        }
+        {
             Setting s = boolSetting("preferences.simulate_touch", "Play acts as a touch device: the mouse is one finger and isTouchDevice() is true.",
                                     [](Project& p) { return p.isSimulateTouch(); }, [](Project& p, bool v) { p.setSimulateTouch(v); });
             s.preference = true;
@@ -4925,6 +5021,8 @@ std::vector<Setting> mcpSettingsTable() {
         toolPreference("preferences.adb_path", "adb", "External Tools: adb of Build And Run on Android devices (\"\" = the Android SDK's platform-tools, then PATH).");
         toolPreference("preferences.steamcmd_path", "steamcmd", "External Tools: SteamCMD for Steam uploads (\"\" = STEAMCMD_HOME / PATH).");
         toolPreference("preferences.rcodesign_path", "rcodesign", "External Tools: rcodesign, which signs macOS builds on any computer (\"\" = PATH).");
+        toolPreference("preferences.signtool_path", "signtool", "External Tools: SignTool, which signs Windows builds on Windows (\"\" = PATH, then the Windows SDK).");
+        toolPreference("preferences.osslsigncode_path", "osslsigncode", "External Tools: osslsigncode, which signs Windows builds elsewhere (\"\" = PATH).");
         // S44 §6.8: settings.yaml externalTools.aseprite.path
         toolPreference("preferences.aseprite_path", "aseprite.path", "External Tools: the Aseprite executable Open in Aseprite starts (\"\" = JASPER_ASEPRITE, then the usual install places and PATH).");
         stringPreference("preferences.ffmpeg_path", "External Tools: ffmpeg for video imports and Recorder movies (\"\" = JASPER_FFMPEG / PATH).",
@@ -5095,6 +5193,16 @@ const Placement placements[] = {
     {"windows.company_name", "Player", "Windows", "Company Name", "windows"},
     {"windows.file_version", "Player", "Windows", "File Version", "windows"},
     {"windows.product_version", "Player", "Windows", "Product Version", "windows"},
+    {"windows.signing.enabled", "Player", "Windows", "Code Signing", "windows code signing authenticode certificate smartscreen publisher signtool"},
+    {"windows.signing.method", "Player", "Windows", "Signing Method", "windows code signing pfx azure artifact trusted signing"},
+    {"windows.signing.certificate", "Player", "Windows", "Certificate", "windows code signing pfx p12 certificate"},
+    {"windows.signing.password_env", "Player", "Windows", "Password Variable", "windows code signing pfx password environment variable"},
+    {"windows.signing.endpoint", "Player", "Windows", "Endpoint", "windows code signing azure artifact signing endpoint region"},
+    {"windows.signing.account_name", "Player", "Windows", "Account Name", "windows code signing azure artifact signing account"},
+    {"windows.signing.certificate_profile", "Player", "Windows", "Certificate Profile", "windows code signing azure artifact signing profile"},
+    {"windows.signing.timestamp_url", "Player", "Windows", "Timestamp Server", "windows code signing timestamp rfc 3161"},
+    {"windows.signing.description", "Player", "Windows", "Description", "windows code signing description"},
+    {"windows.signing.description_url", "Player", "Windows", "Description URL", "windows code signing description url"},
     {"macos.application_name", "Player", "macOS", "App Name", "macos mac"},
     {"macos.bundle_identifier", "Player", "macOS", "Bundle Identifier", "macos mac"},
     {"macos.version_name", "Player", "macOS", "Version Name", "macos mac"},
@@ -5304,6 +5412,7 @@ const Placement placements[] = {
     {"scripting.script_dirs", "Scripting", "", "Script Directories", "c++ cpp"},
     {"scripting.cxx_standard", "Scripting", "", "C++ Standard", "cpp c++17 c++20 c++23"},
     {"scripting.changed_property_defaults", "Scripting", "", "Changed Property Defaults", "lua script property default keep follow serialized value"},
+    {"scripting.shared_script_modules", "Scripting", "", "Shared Script Modules", "lua require module chunk singleton local static shared state"},
     {"editor.version_control_files", "Editor", "Version Control", "Version Control Files", "git gitignore gitattributes vcs"},
     {"editor.vcs.provider", "Editor", "Version Control", "Provider", "git svn subversion vcs repository"},
     {"editor.vcs.lfs", "Editor", "Version Control", "Git LFS", "lfs large files lockable binaries"},
@@ -5318,6 +5427,7 @@ const Placement placements[] = {
     {"editor.vcs.code_editor_changes", "Version Control", "Code Editor", "Show Changes in Code Editor", "gutter markers diff lines"},
     {"editor.assets_dir", "Editor", "", "Assets Directory", "assets root"},
     {"editor.excluded_folders", "Editor", "", "Excluded Folders", "exclude ignore folders docs scan index meta watch"},
+    {"editor.preset_manager", "Preset Manager", "", "Default Presets", "presets default preset component values filter add component"},
     {"tags_and_layers.tags", "Tags and Layers", "Tags", "Tags", "tag"},
     {"tags_and_layers.layers", "Tags and Layers", "Layers", "Layers", "layer"},
     {"tags_and_layers.sorting_layers", "Tags and Layers", "Sorting Layers", "Sorting Layers", "sorting layer order 2d draw order"},
@@ -5347,6 +5457,7 @@ const Placement placements[] = {
     {"preferences.error_pause", "General", "Console", "Error Pause", "console"},
     {"preferences.simulate_touch", "General", "Game View", "Simulate Touch", "game view mouse finger"},
     {"preferences.network.offline", "General", "Network", "Offline", "network internet offline proxy lospec download http"},
+    {"preferences.network.check_for_updates", "General", "Network", "Check for Updates", "update updates new version nightly release download"},
     {"preferences.pixel_art.agent_edit_highlight", "Pixel Art", "", "Highlight Agent Edits", "sprite preview agent mcp outline changed pixels"},
     {"preferences.default_export_dir", "General", "", "Default Build Directory", "output export"},
     {"preferences.sound_browser_autoplay", "General", "Sound Browser", "Auto-play", "sound browser audition select play"},
@@ -5369,6 +5480,8 @@ const Placement placements[] = {
     {"preferences.adb_path", "External Tools", "Shipping", "adb", "android device emulator run device platform-tools"},
     {"preferences.steamcmd_path", "External Tools", "Shipping", "SteamCMD", "steam upload steampipe"},
     {"preferences.rcodesign_path", "External Tools", "Shipping", "rcodesign", "macos signing codesign"},
+    {"preferences.signtool_path", "External Tools", "Shipping", "SignTool", "windows code signing authenticode signtool smartscreen"},
+    {"preferences.osslsigncode_path", "External Tools", "Shipping", "osslsigncode", "windows code signing authenticode osslsigncode"},
     {"preferences.aseprite_path", "External Tools", "Aseprite", "Aseprite", "aseprite pixel art sprite editor executable"},
     {"preferences.logging.file_level", "Logging", "", "Log File Level", "editor log"},
     {"preferences.logging.backtrace_on_error", "Logging", "", "Capture Backtrace on Errors", "stack trace"},
@@ -5579,6 +5692,7 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
         {"Localization", SettingsScope::Project, 20, "localization localisation language languages locale translation"},
         {"Dialogue", SettingsScope::Project, 21, "dialogue conversation npc dialog lines choices handlers prefixes variables speakers"},
         {"Time", SettingsScope::Project, 22, "time fixed timestep step physics rate maximum delta"},
+        {"Preset Manager", SettingsScope::Project, 23, "presets default preset component values filter add component"},
         {"General", SettingsScope::Preference, 0, "editor auto save backup html ui"},
         {"Code Editor", SettingsScope::Preference, 1, "font"},
         {"Asset Pipeline", SettingsScope::Preference, 2, "refresh watcher hot reload"},

@@ -556,3 +556,9 @@ craftsman-end-motor (a port reconstructed from a retail binary). Nothing here is
   match no process. Stopping the `log stream` no longer warns "Failed to send
   SIGTERM to process group": the second SIGTERM of a stop found the process exited and not yet
   reaped, a group macOS refuses to signal (EPERM).
+- **A command channel comes in with `console-variables-and-remote-console.md`.** Section 2 left "a remote
+  Lua console or command channel" out; the owner asked for console lines into a running development build:
+  each runner gains a loopback channel with a per-run token (Android through `adb forward`), the web
+  server a `console` command kind and a token on its posts, the Console's strip a command field, and
+  `run_build device: "host"` runs this computer's player through the host runner. Remote Lua beyond the
+  console's `lua` command stays out.

@@ -7,7 +7,8 @@
 //   call created (Lua `ShakeInstance`).
 // - Global shakers: enabled, active in hierarchy, `global` set, in every scene of Engine's list
 //   (child scenes and layers too); each gets its own instance. No such shaker: an invalid handle
-//   and a warning (once per process). Shakers of a paused scene (the editor's Play paused, edit
+//   and a warning naming the call, on every call (shake, shakeAt, kick, addTrauma; owner decision
+//   2026-12-08, #586). Shakers of a paused scene (the editor's Play paused, edit
 //   mode) take nothing: the shake is dropped with its own warning (once).
 // - Presets: a built-in name (no extension), a .shake path (ShakePresetPool) or the values. An
 //   unknown name or an unreadable file logs one warning per name and shakes nothing. A shake made
@@ -116,7 +117,7 @@ namespace jasperengine{
         static void stopAll();
         static void stopAll(float fade);
         static std::vector<std::string> getPresetNames();
-        // The one-time warnings (an unknown preset, no global shaker) warn again: the editor
+        // The one-time warnings (an unknown preset, a paused game) warn again: the editor
         // calls it when Play starts, so each Play says what is missing. Main thread.
         static void resetWarnings();
 

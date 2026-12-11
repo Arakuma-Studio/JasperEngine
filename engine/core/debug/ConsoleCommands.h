@@ -7,7 +7,9 @@
 // The console's commands (docs/specs/dev-console-for-agents.md): typed arguments, usage, aliases,
 // a structured result, completion and a cheat flag. Plain C++ in every player, HTML UI or not: the
 // debug overlay's command field, the game's scripts (DebugOverlay.executeCommand), MCP's
-// eval_lua {command} and the player's --command all run lines through execute().
+// eval_lua {command}, the remote console and the player's --command all run lines through execute().
+// Console variables (docs/specs/console-variables-and-remote-console.md) are entries of the same
+// registry: typed runtime values read and set by their name, never saved.
 // Nothing is allocated until the first registration or execution, and nothing runs per frame.
 // Main thread only.
 
@@ -85,6 +87,8 @@ namespace jasperengine::console {
         bool ok() const { return status == Status::Ok; }
     };
 
+    struct VariableState;
+
     // a running command's view of its call
     class JASPERENGINE_API Call {
     public:
@@ -103,6 +107,7 @@ namespace jasperengine::console {
 
     private:
         friend struct Executor;
+        friend struct VariableOps;
         std::string commandName;
         std::vector<ArgValue> argValues;
         std::vector<std::string> wordValues;
@@ -126,6 +131,25 @@ namespace jasperengine::console {
         // the candidates for the word being typed at argIndex (0 = the first after the name)
         std::function<std::vector<std::string>(int argIndex, const std::string& prefix,
                                                const std::vector<std::string>& words)> complete;
+        // a console variable's value and rules (addVariable); null for a command
+        std::shared_ptr<VariableState> variable;
+    };
+
+    // A console variable (addVariable): a typed value the bare name prints and `name value` sets
+    struct VariableSpec {
+        std::string name;                          // the command name rule
+        std::string description;                   // one line
+        ArgType type = ArgType::Float;             // String, Int, Float, Bool, Enum or Vector3
+        std::string defaultValue;                  // typed text; "" = "", 0, false, the first choice, 0,0,0
+        double min = -std::numeric_limits<double>::infinity();   // Int, Float: a set is clamped
+        double max = std::numeric_limits<double>::infinity();
+        std::vector<std::string> choices;          // Enum
+        // a set that changes it counts as a cheat; it goes back to its default when Console
+        // Commands turns off and when the session ends
+        bool cheat = false;
+        std::string ownerTag;                      // as CommandSpec's
+        // after a change is stored: (the value, the one before)
+        std::function<void(const ArgValue& value, const ArgValue& previous)> onChanged;
     };
 
     struct Completion {
@@ -154,11 +178,41 @@ namespace jasperengine::console {
     JASPERENGINE_API nlohmann::json describe(const CommandSpec& spec);
 
     JASPERENGINE_API Result execute(const std::string& line, Source source = Source::Game);
+
+    // ---- console variables
+    // false (and the reason, logged as an error) for a bad spec or a name another command or
+    // variable holds as an alias. A game variable of the same name is replaced, keeping its value
+    // when that still fits the new rules (a script reloaded keeps what was tuned).
+    JASPERENGINE_API bool addVariable(VariableSpec spec, std::string* error = nullptr);
+    // the current value (null when no such variable)
+    JASPERENGINE_API const ArgValue* variable(const std::string& name);
+    // the game's own code sets a variable: parsed, clamped and called back like a typed line, but
+    // silent (no echo, no log line: a script may set it every frame) and never a cheat; the
+    // result has the line and value a typed set would have
+    JASPERENGINE_API Result setVariable(const std::string& name, const std::string& text);
+    JASPERENGINE_API const ArgValue* variableDefault(const std::string& name);
+    // the variables, sorted by name
+    JASPERENGINE_API std::vector<const CommandSpec*> variables();
+    // a value as the console prints it (4, 0.5, true, gold, 1,0,-2.5) and as JSON
+    JASPERENGINE_API std::string valueText(const ArgValue& value);
+    JASPERENGINE_API nlohmann::json valueJson(const ArgValue& value);
+    // the registry's entries changed / a variable's value changed: counters the overlay's
+    // Variables tab compares once a frame
+    JASPERENGINE_API uint64_t generation();
+    JASPERENGINE_API uint64_t valueGeneration();
+
+    // a result and a completion as MCP and the remote console send them: {name, status, ok, lines,
+    // log: [{level, message}], value, error?, usage?, cheat} and {replacement, candidates, start}
+    JASPERENGINE_API nlohmann::json resultJson(const Result& result);
+    JASPERENGINE_API nlohmann::json completionJson(const Completion& completion);
+    // a clamped variable set's hint for agents ("" when the result is not one)
+    JASPERENGINE_API std::string clampHint(const nlohmann::json& result);
     // cursor: the bytes of `line` before the cursor
     JASPERENGINE_API Completion complete(const std::string& line, size_t cursor);
 
     // Project Settings > Debug > Console Commands (DebugOverlay::configure): whether the overlay,
-    // agents and --command may run commands; the game's own calls always run
+    // agents and --command may run commands; the game's own calls always run. Turned off, the
+    // cheat variables go back to their defaults (main thread).
     JASPERENGINE_API void setCommandsEnabled(bool enabled);
     JASPERENGINE_API bool commandsEnabled();
     // the text a gated source gets
@@ -167,8 +221,8 @@ namespace jasperengine::console {
     JASPERENGINE_API bool cheatsUsed();
     JASPERENGINE_API void resetCheatsUsed();
 
-    // the end of a game session (Play stop, Engine::systemShutdown): owned commands go, the cheat
-    // flag and the shadow warnings reset
+    // the end of a game session (Play stop, Engine::systemShutdown): owned commands and variables
+    // go, the cheat variables go back to their defaults, the cheat flag and the shadow warnings reset
     JASPERENGINE_API void endSession();
     // test support: everything goes, the storage too (the next use builds it again)
     JASPERENGINE_API void reset();

@@ -353,6 +353,10 @@ namespace jasperengine::editor {
         void drawLocalizationSettings();
         void drawTimeSettings();
         void drawDialogueSettings();
+        // Preset Manager (scene-check-presets-build-content R25): its rows apply at once, each change
+        // one undo step of the project history
+        void drawPresetManagerSettings();
+        char m_presetFilterInput[128] = {};
         void draw2DSettings();
         void drawAnimationSettings();
         void drawPixelArtSettings();

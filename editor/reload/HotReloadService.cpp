@@ -12,12 +12,16 @@
 #include "AppSettings.h"
 #include "EditorHost.h"
 #include "Project.h"
+#include "graph/GraphRegistry.h"
+#include "project/ProjectFileList.h"
+#include "util/ProjectChecks.h"
 #include "model/ModelCookQueue.h"
 #include "texture/TextureCookQueue.h"
 #include "tilemap/import/TilemapImportApply.h"
 #include "log/Logger.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <fstream>
 
@@ -100,6 +104,13 @@ ChangeSet ChangeSet::fromPaths(const std::vector<fs::path>& paths) {
     return set;
 }
 
+// the project-open check of the graph files (#607): what its worker found
+struct HotReloadService::GraphScan {
+    std::atomic<bool> cancelled{false};
+    jobs::Task<void> task;
+    std::vector<reload::GraphFileFindings> found;
+};
+
 HotReloadService& HotReloadService::get() {
     static HotReloadService instance;
     return instance;
@@ -154,10 +165,21 @@ void HotReloadService::attach(Project& projectIn) {
     filter.directories = true;          // folder renames for the asset database and the Project window
     filter.deliverEditorWrites = true;  // the editor's writes fan out (R10)
     subscription = watcher.subscribe(filter, [this](std::span<const FileChange> batch) { onWatcherBatch(batch); });
+    // this project's open check: what it reads is counted from here
+    graphScanDue = true;
+    graphScanFiles = 0;
 }
 
 void HotReloadService::detach() {
     subscription.reset();
+    // the project-open graph check stops between two files: what it found goes with the project
+    if (graphScan) {
+        graphScan->cancelled = true;
+        graphScan->task.wait();
+        graphScan.reset();
+    }
+    graphScanDue = false;
+    reload::forgetLoggedGraphs();
     // a worker may still read what a job captured: let it finish before the project goes
     for (const std::shared_ptr<Job>& job : jobs) {
         job->task.wait();
@@ -609,8 +631,57 @@ void HotReloadService::startJob(const std::string& kind, const fs::path& path, W
     jobs.push_back(job);
 }
 
+void HotReloadService::updateGraphScan() {
+    if (graphScanDue) {
+        ProjectFileList* list = project->getProjectFileList();
+        // the list's first walk still runs: asking it now would wait for it on this thread
+        if (list && list->priming()) return;
+        graphScanDue = false;
+        const fs::path root = project->getProjectPath();
+        std::vector<fs::path> files;
+        if (list) {
+            for (const std::string& file : list->files(false)) {
+                if (graph::GraphRegistry::get().kindForFile(file)) files.push_back(root / watch::pathFromUtf8(file));
+            }
+            // a project without graph files: nothing to read, no job
+            if (files.empty()) return;
+        }
+        auto scan = std::make_shared<GraphScan>();
+        GraphScan* out = scan.get();
+        // (the task is waited for before the scan goes: adopted below, or detach)
+        scan->task = jobs::submit([out, root, files, walk = !list]() {
+            std::vector<fs::path> paths = files;
+            if (walk) {
+                std::vector<std::string> extensions;
+                for (const std::string& id : graph::GraphRegistry::get().kindIds()) {
+                    if (auto kind = graph::GraphRegistry::get().kind(id); kind && !kind->fileExtension.empty()) extensions.push_back(kind->fileExtension);
+                }
+                paths = ProjectChecks::findProjectFiles(root, extensions);
+            }
+            for (const fs::path& path : paths) {
+                if (out->cancelled) return;
+                out->found.push_back(reload::graphFileFindings(root, path));
+            }
+        }, {jobs::Lane::Background, jobs::GateClass::Default, "graph-file-check"});
+        graphScan = std::move(scan);
+    }
+    if (!graphScan || !graphScan->task.isReady()) return;
+    std::shared_ptr<GraphScan> done = std::move(graphScan);
+    graphScan.reset();
+    for (const reload::GraphFileFindings& found : done->found) {
+        if (found.relative.empty()) continue;
+        graphScanFiles++;
+        // its errors, for the next MCP call and once for the Console; its warnings wait for an edit or validate_graph
+        for (const Json& problem : found.problems) {
+            if (problem.value("severity", std::string()) == "error") addLateProblem(problem);
+        }
+        reload::logGraphFindings(found);
+    }
+}
+
 bool HotReloadService::update() {
     if (!project) return false;
+    updateGraphScan();
     const auto start = Clock::now();
     bool adopted = false;
     superseded.erase(std::remove_if(superseded.begin(), superseded.end(), [](const jobs::Task<AdoptFn>& task) {

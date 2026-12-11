@@ -52,6 +52,9 @@
 #include "util/FileUtils.h"
 #include "util/ProjectFileWrites.h"
 #include "reflect/Enums.h"
+#include "particles/ParticleCompiler.h"
+#include "subsystem/ParticleSubsystem.h"
+#include "vfx/VisualEffectReflect.h"
 #include "util/UIProbe.h"
 #include "util/EntityPayload.h"
 #include "util/ParticleEffectEdit.h"
@@ -77,6 +80,7 @@ namespace {
     // from the enum tables (editor/reflect/Enums.cpp)
     std::vector<editor::EnumEntry>& entriesForceFieldShape = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kForceFieldShape);
     std::vector<editor::EnumEntry>& entriesForceFieldKind = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kForceFieldKind);
+    std::vector<editor::EnumEntry>& entriesPathMode = *editor::InspectorWindow::enumEntries(editor::reflect::kVisualEffectPathMode);
 
     // What the rows of one frame did: a value changed (an undo step to push) and an edit ended
     // (the step stops merging: a drag released, a checkbox clicked)
@@ -1230,6 +1234,10 @@ void editor::InspectorWindow::drawParticleSystemComponent(ComponentType cpType, 
         drawDiagnostics(diagnostics);
         return;
     }
+    // an inline effect's Max Instances does nothing (docs/specs/particle-limits-paths-skinned-shape.md R2)
+    for (const particles::Diagnostic& d : ParticleSubsystem::bindingDiagnostics(scene, entities[0])) {
+        if (d.code == "instances_inline") diagnostics.push_back(d);
+    }
     drawDiagnostics(diagnostics);
 
     particles::ParticleEffectDocument edited = document;
@@ -1267,6 +1275,69 @@ void editor::InspectorWindow::drawParticleSystemComponent(ComponentType cpType, 
     drawParticleExposedValues(cpType, sceneProject, entities, edited);
     if (edited.collision.present && edited.collision.enabled && edited.collision.type == particles::CollisionType::Planes) {
         drawParticleCollisionPlanes(cpType, sceneProject, entities);
+    }
+    drawParticleBindings(cpType, sceneProject, entities, edited);
+}
+
+// The component's Path (Authored, Endpoints, Spline) when the effect reads one, and its Skinned
+// Mesh Renderer with that shape; each row an undoable property, the binding's warning under it
+void editor::InspectorWindow::drawParticleBindings(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities,
+                                                   const particles::ParticleEffectDocument& document) {
+    Scene* scene = sceneProject->scene;
+    const ParticleSystemComponent& first = scene->getComponent<ParticleSystemComponent>(entities[0]);
+    const bool shapeOn = document.shape.present && document.shape.enabled;
+    const bool readsPath = (shapeOn && document.shape.shape == particles::ShapeType::Path) || (document.followPath.present && document.followPath.enabled) ||
+                           particles::ParticleCompiler::usesDriver(document, particles::CurveDriver::DistanceToPathEnd);
+    const bool skinned = shapeOn && document.shape.shape == particles::ShapeType::SkinnedMeshRenderer;
+    if (!readsPath && !skinned && first.path == VisualEffectPathBinding() && first.skinnedMeshRenderer == NULL_ENTITY) return;
+    const std::vector<particles::Diagnostic> warnings = ParticleSubsystem::bindingDiagnostics(scene, entities[0]);
+    auto warn = [&](const char* code) {
+        for (const particles::Diagnostic& d : warnings) {
+            if (d.code == code) noteRow(d.message, true);
+        }
+    };
+
+    if (readsPath || first.path != VisualEffectPathBinding()) {
+        ImGui::SeparatorText("Path");
+        beginTable(cpType, getLabelSize("Simulation Speed X"), "particle_path");
+        RowSettings settingsMode;
+        settingsMode.enumEntries = &entriesPathMode;
+        settingsMode.help = "What the Path shape, Follow Path and Distance to Path End read. Authored: the effect's own (the unit segment "
+                            "along +X). Endpoints: a straight path between two points or GameObjects (a beam, a tether). Spline: a "
+                            "GameObject's Spline.";
+        propertyRow(RowPropertyType::Enum, cpType, "path.mode", "Mode", sceneProject, entities, settingsMode);
+        if (first.path.mode == VisualEffectPathMode::Endpoints) {
+            RowSettings settingsObject;
+            settingsObject.help = "The end follows this GameObject; From / To are then offsets in its space";
+            propertyRow(RowPropertyType::LocalEntity, cpType, "path.fromObject", "From Object", sceneProject, entities, settingsObject);
+            propertyRow(RowPropertyType::Vector3, cpType, "path.from", first.path.fromObject != NULL_ENTITY ? "From Offset" : "From", sceneProject, entities);
+            propertyRow(RowPropertyType::LocalEntity, cpType, "path.toObject", "To Object", sceneProject, entities, settingsObject);
+            propertyRow(RowPropertyType::Vector3, cpType, "path.to", first.path.toObject != NULL_ENTITY ? "To Offset" : "To", sceneProject, entities);
+        } else if (first.path.mode == VisualEffectPathMode::Spline) {
+            RowSettings settingsSpline;
+            settingsSpline.help = "A GameObject with a Spline: the path follows it as it moves";
+            propertyRow(RowPropertyType::LocalEntity, cpType, "path.spline", "Spline", sceneProject, entities, settingsSpline);
+        }
+        if (readsPath) warn("path_unbound");
+        else noteRow("The effect reads no path (no Path shape, Follow Path or Distance to Path End): this binding does nothing", false);
+        endTable();
+    }
+
+    if (skinned || first.skinnedMeshRenderer != NULL_ENTITY) {
+        ImGui::SeparatorText("Skinned Mesh Renderer");
+        beginTable(cpType, getLabelSize("Simulation Speed X"), "particle_skinned");
+        RowSettings settingsSkinned;
+        settingsSkinned.help = "The Skinned Mesh Renderer shape emits from this GameObject's skinned Mesh, or the first one in its children "
+                               "(a model's root); none: this GameObject";
+        propertyRow(RowPropertyType::LocalEntity, cpType, "skinnedMeshRenderer", "Skinned Mesh Renderer", sceneProject, entities, settingsSkinned);
+        if (skinned) {
+            warn("skinned_mesh_unbound");
+            if (document.simulationMode == particles::SimulationMode::Analytic)
+                noteRow("Analytic mode cannot skin a mesh: set Simulation Mode to Simulated", true);
+        } else {
+            noteRow("The Shape is not Skinned Mesh Renderer: this GameObject is not read", false);
+        }
+        endTable();
     }
 }
 

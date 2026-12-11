@@ -213,6 +213,13 @@ template<> struct Codec<PolygonPoint> {
 template<> struct TextureVisit<PolygonPoint> {
     static void visit(PolygonPoint& value, const TextureVisitor& f);
 };
+template<> struct Codec<VisualEffectPathBinding> {
+    static void write(Writer& w, const VisualEffectPathBinding& value);
+    static void read(Reader& r, VisualEffectPathBinding& value);
+};
+template<> struct TextureVisit<VisualEffectPathBinding> {
+    static void visit(VisualEffectPathBinding& value, const TextureVisitor& f);
+};
 template<> struct Codec<TileRectData> {
     static void write(Writer& w, const TileRectData& value);
     static void read(Reader& r, TileRectData& value);
@@ -367,13 +374,6 @@ template<> struct Codec<MapImportId> {
 };
 template<> struct TextureVisit<MapImportId> {
     static void visit(MapImportId& value, const TextureVisitor& f);
-};
-template<> struct Codec<VisualEffectPathBinding> {
-    static void write(Writer& w, const VisualEffectPathBinding& value);
-    static void read(Reader& r, VisualEffectPathBinding& value);
-};
-template<> struct TextureVisit<VisualEffectPathBinding> {
-    static void visit(VisualEffectPathBinding& value, const TextureVisitor& f);
 };
 template<> struct Codec<VisualEffectOverride> {
     static void write(Writer& w, const VisualEffectOverride& value);
@@ -641,6 +641,7 @@ const FieldEntry kStruct_Material_fields[] = {
     JE_RF(Material, colorWrite, 0x2d920d74u, Int),
     JE_RF(Material, extraPass, 0x872968e1u, Struct),
     JE_RF(Material, emissiveStrength, 0x86ae0918u, Float),
+    JE_RF(Material, emissionGI, 0x30bf0c31u, Enum),
     JE_RF(Material, uvTransform, 0xa3351b67u, Struct),
     JE_RF(Material, pbr, 0x96a2be22u, Struct),
 };
@@ -876,6 +877,20 @@ const StructTable kStruct_PolygonPoint{"PolygonPoint", kStruct_PolygonPoint_fiel
 void Codec<PolygonPoint>::write(Writer& w, const PolygonPoint& value) { writeStruct(w, kStruct_PolygonPoint, &value); }
 void Codec<PolygonPoint>::read(Reader& r, PolygonPoint& value) { readStruct(r, kStruct_PolygonPoint, &value); }
 void TextureVisit<PolygonPoint>::visit(PolygonPoint& value, const TextureVisitor& f) { visitStructTextures(kStruct_PolygonPoint, &value, f); }
+
+const FieldEntry kStruct_VisualEffectPathBinding_fields[] = {
+    JE_RF(VisualEffectPathBinding, path, 0x516f70e1u, String),
+    JE_RF(VisualEffectPathBinding, mode, 0x7739bc69u, Enum),
+    JE_RF(VisualEffectPathBinding, from, 0x417af106u, Vector3),
+    JE_RF(VisualEffectPathBinding, to, 0x99009057u, Vector3),
+    JE_RF_ENTITY(VisualEffectPathBinding, spline, 0xcb138533u, Entity),
+    JE_RF_ENTITY(VisualEffectPathBinding, fromObject, 0x2f2c4ec5u, Entity),
+    JE_RF_ENTITY(VisualEffectPathBinding, toObject, 0x96a7cef4u, Entity),
+};
+const StructTable kStruct_VisualEffectPathBinding{"VisualEffectPathBinding", kStruct_VisualEffectPathBinding_fields, std::size(kStruct_VisualEffectPathBinding_fields)};
+void Codec<VisualEffectPathBinding>::write(Writer& w, const VisualEffectPathBinding& value) { writeStruct(w, kStruct_VisualEffectPathBinding, &value); }
+void Codec<VisualEffectPathBinding>::read(Reader& r, VisualEffectPathBinding& value) { readStruct(r, kStruct_VisualEffectPathBinding, &value); }
+void TextureVisit<VisualEffectPathBinding>::visit(VisualEffectPathBinding& value, const TextureVisitor& f) { visitStructTextures(kStruct_VisualEffectPathBinding, &value, f); }
 
 const FieldEntry kStruct_TileRectData_fields[] = {
     JE_RF(TileRectData, name, 0x78aaef04u, String),
@@ -1157,18 +1172,6 @@ void Codec<MapImportId>::write(Writer& w, const MapImportId& value) { writeStruc
 void Codec<MapImportId>::read(Reader& r, MapImportId& value) { readStruct(r, kStruct_MapImportId, &value); }
 void TextureVisit<MapImportId>::visit(MapImportId& value, const TextureVisitor& f) { visitStructTextures(kStruct_MapImportId, &value, f); }
 
-const FieldEntry kStruct_VisualEffectPathBinding_fields[] = {
-    JE_RF(VisualEffectPathBinding, path, 0x516f70e1u, String),
-    JE_RF(VisualEffectPathBinding, mode, 0x7739bc69u, Enum),
-    JE_RF(VisualEffectPathBinding, from, 0x417af106u, Vector3),
-    JE_RF(VisualEffectPathBinding, to, 0x99009057u, Vector3),
-    JE_RF_ENTITY(VisualEffectPathBinding, spline, 0xcb138533u, Entity),
-};
-const StructTable kStruct_VisualEffectPathBinding{"VisualEffectPathBinding", kStruct_VisualEffectPathBinding_fields, std::size(kStruct_VisualEffectPathBinding_fields)};
-void Codec<VisualEffectPathBinding>::write(Writer& w, const VisualEffectPathBinding& value) { writeStruct(w, kStruct_VisualEffectPathBinding, &value); }
-void Codec<VisualEffectPathBinding>::read(Reader& r, VisualEffectPathBinding& value) { readStruct(r, kStruct_VisualEffectPathBinding, &value); }
-void TextureVisit<VisualEffectPathBinding>::visit(VisualEffectPathBinding& value, const TextureVisitor& f) { visitStructTextures(kStruct_VisualEffectPathBinding, &value, f); }
-
 const FieldEntry kStruct_VisualEffectOverride_fields[] = {
     JE_RF(VisualEffectOverride, name, 0xf72e38f1u, String),
     JE_RF(VisualEffectOverride, type, 0xfc36848au, String),
@@ -1219,6 +1222,7 @@ const FieldEntry kBody_MeshComponent_fields[] = {
     JE_RF(MeshComponent, renderInReflectionProbes, 0x189dfb8fu, Bool),
     JE_RF(MeshComponent, contributeBakedLighting, 0x32f1f888u, Bool),
     JE_RF(MeshComponent, lightmapScale, 0x0c906e1eu, Float),
+    JE_RF(MeshComponent, lightProbeUsage, 0x4f1f0a0bu, Enum),
     JE_RF(MeshComponent, transparent, 0xec94f958u, Bool),
     JE_RF(MeshComponent, autoTransparency, 0x70c3bb7bu, Bool),
     JE_RF(MeshComponent, cullingMode, 0x9693d699u, Enum),
@@ -1917,6 +1921,8 @@ const FieldEntry kBody_ParticleSystemComponent_fields[] = {
     JE_RF(ParticleSystemComponent, useUnscaledTime, 0x54d44b97u, Bool),
     JE_RF(ParticleSystemComponent, exposedValues, 0xfac14eb6u, Custom),
     JE_RF_ENTITIES(ParticleSystemComponent, collisionPlanes, 0x5027e34bu, Array),
+    JE_RF(ParticleSystemComponent, path, 0xafc7f8f7u, Struct),
+    JE_RF_ENTITY(ParticleSystemComponent, skinnedMeshRenderer, 0x037a8332u, Entity),
     JE_RF_ENTITY(ParticleSystemComponent, legacyFrom, 0x0c6e8893u, Entity),
 };
 const StructTable kBody_ParticleSystemComponent{"particlesystem", kBody_ParticleSystemComponent_fields, std::size(kBody_ParticleSystemComponent_fields)};
@@ -2142,6 +2148,7 @@ const FieldEntry kBody_ReflectionProbeComponent_fields[] = {
     JE_RF(ReflectionProbeComponent, includeSky, 0x6fb4bb71u, Bool),
     JE_RF(ReflectionProbeComponent, cullingMask, 0x01d0ee54u, LayerMask),
     JE_RF(ReflectionProbeComponent, texture, 0xfd8ca5d3u, Texture),
+    JE_RF(ReflectionProbeComponent, bakedTexture, 0xd1341042u, Texture),
 };
 const StructTable kBody_ReflectionProbeComponent{"reflectionprobe", kBody_ReflectionProbeComponent_fields, std::size(kBody_ReflectionProbeComponent_fields)};
 
@@ -3215,6 +3222,12 @@ const FieldEntry kBody_VisualEffectComponent_fields[] = {
 };
 const StructTable kBody_VisualEffectComponent{"visualeffect", kBody_VisualEffectComponent_fields, std::size(kBody_VisualEffectComponent_fields)};
 
+const FieldEntry kBody_LightProbeGroupComponent_fields[] = {
+    JE_RF(LightProbeGroupComponent, size, 0x71b60f7du, Vector3),
+    JE_RF(LightProbeGroupComponent, spacing, 0xabe44cfdu, Float),
+};
+const StructTable kBody_LightProbeGroupComponent{"lightprobegroup", kBody_LightProbeGroupComponent_fields, std::size(kBody_LightProbeGroupComponent_fields)};
+
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
     JE_RF_COMPONENT(ScriptComponent, "script", 0x203e6faau),
@@ -3354,6 +3367,7 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(ObjectLayerComponent, "objectlayer", 0x93a5cdb7u),
     JE_RF_COMPONENT(MapImportComponent, "mapimport", 0x76851128u),
     JE_RF_COMPONENT(VisualEffectComponent, "visualeffect", 0x0a70f310u),
+    JE_RF_COMPONENT(LightProbeGroupComponent, "lightprobegroup", 0x93217782u),
     JE_RF_COMPONENTS_END
 };
 

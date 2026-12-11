@@ -25,8 +25,9 @@ GRAPH = """{
   "formatVersion": 1,
   "kind": "procedural_material",
   "kindVersion": 1,
-  "nextId": 2,
-  "nodes": [{"id": "n1", "type": "perlin", "position": [0, 0]}],
+  "nextId": 4,
+  "nodes": [{"id": "n1", "type": "perlin", "position": [0, 0]}, {"id": "n2", "type": "material_output", "position": [300, 0]}],
+  "edges": [{"id": "e3", "from": {"node": "n1", "port": "output"}, "to": {"node": "n2", "port": "base_color"}}],
   "guid": "%s"
 }
 """ % GRAPH_GUID

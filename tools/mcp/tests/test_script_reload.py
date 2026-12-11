@@ -8,7 +8,8 @@ get_script_status lua error); fixing it reloads. With Reload After Stopping Play
 file watcher within the budget (save to new code <= 300 ms, from the [Script Reload] line).
 A script reloaded while no instance runs it reaches a scene loaded later in the same Play. The
 editor's Plays share one Lua state: a Play starts without the globals the last one set, and
-Stop collects the Play's Lua garbage.
+Stop collects the Play's Lua garbage. Shared Script Modules (#565) make require() of an attached
+script's file its class, reloaded once.
 """
 
 import asyncio
@@ -284,3 +285,70 @@ async def test_play_stop_collects_the_lua_garbage(ed: Editor):
     await ed.call("play", action="stop")
     after = (await edit_lua(ed, "return collectgarbage('count')"))[0]
     ed.check(after < base + 8 * 1024, f"Stop collected the Play's garbage: {base:.0f} KiB before Play, {after:.0f} KiB after Stop")
+
+
+SAVER = """saverRuns = (saverRuns or 0) + 1
+local SaveManager = {{ data = {{}} }}
+function SaveManager.get() return SaveManager end
+function SaveManager.version() return {v} end
+function SaveManager:init() SaveManager.data.coins = 5; saverSelf = self end
+return SaveManager
+"""
+
+
+async def test_shared_script_modules_make_require_the_attached_module(ed: Editor):
+    """#565: off (the default) require() of an attached script's file is a copy of its own; with
+    scripting.shared_script_modules on it is the attached instances' class, a hot reload runs the
+    file once and patches it, and the next Play starts from the file again."""
+    setting = "scripting.shared_script_modules"
+    got = await ed.call("get_project_settings", keys=[setting])
+    ed.check_eq(got["settings"][setting], False, "off in a new project")
+    scene = (await ed.call("create_scene", name="Shared", type="3D", path="scenes/Shared"))["scene"]["id"]
+    ent = await ed.call("create_entity", scene=scene, type="empty", name="Saver")
+    made = await ed.call("create_script", kind="lua", name="SaveManager", content=SAVER.format(v=1), scene=scene,
+                         entity=ent["entity_id"])
+    module = made["path"][:-len(".lua")].replace("/", ".")
+    await ed.call("save_scene", scene=scene, path="scenes/Shared.scene")
+    other = (await ed.call("create_scene", name="SharedOther", type="3D", path="scenes/SharedOther"))["scene"]["id"]
+    await ed.call("save_scene", scene=other, path="scenes/SharedOther.scene")
+    probe = (f"local m = require('{module}'); local s = assert(saverSelf, 'no SaveManager instance'); "
+             "return tostring(m.data.coins), rawequal(m.get, s.get), saverRuns, m.version()")
+
+    await ed.call("play", action="start", scene=scene)
+    try:
+        await ed.call("wait", frames=2)
+        ed.check_eq((await ed.call("eval_lua", code=probe))["values"], ["nil", False, 2, 1], "off: require runs the file again, a copy without the attached instance's data")
+    finally:
+        await ed.call("play", action="stop")
+
+    await ed.call("set_project_settings", values={setting: True})
+    await ed.call("play", action="start", scene=scene)
+    try:
+        await ed.call("wait", frames=2)
+        ed.check_eq((await ed.call("eval_lua", code=probe))["values"], ["5", True, 1, 1],
+                    "on: require returns the attached instance's class, the file ran once")
+        await ed.call("write_file", path=made["path"], content=SAVER.format(v=2))
+        await ed.call("reload_scripts", paths=[made["path"]], language="lua")
+        ed.check_eq((await ed.call("eval_lua", code=probe))["values"], ["5", True, 2, 2],
+                    "a reload runs the file once and patches the one module in place, its data kept")
+        # no instance runs it now: the module kept for later scenes takes the new code too
+        await ed.call("eval_lua", code="SceneManager.loadScene('SharedOther')")
+        await ed.call("wait", **{"until": "SceneManager.currentSceneName == 'SharedOther'", "timeout_seconds": 30})
+        await ed.call("write_file", path=made["path"], content=SAVER.format(v=3))
+        await ed.call("reload_scripts", paths=[made["path"]], language="lua")
+        await ed.call("eval_lua", code="saverSelf = nil; SceneManager.loadScene('Shared')")
+        await ed.call("wait", **{"until": "SceneManager.currentSceneName == 'Shared'", "timeout_seconds": 30})
+        await ed.call("wait", frames=2)
+        ed.check_eq((await ed.call("eval_lua", code=probe))["values"], ["5", True, 3, 3],
+                    "a scene loaded after the reload: its instance takes the patched module")
+    finally:
+        await ed.call("play", action="stop")
+
+    await ed.call("play", action="start", scene=scene)
+    try:
+        await ed.call("wait", frames=2)
+        ed.check_eq((await ed.call("eval_lua", code="return saverRuns, " + f"require('{module}').version()"))["values"], [1, 3],
+                    "the next Play makes the module again from the file")
+    finally:
+        await ed.call("play", action="stop")
+        await ed.call("set_project_settings", values={setting: False})

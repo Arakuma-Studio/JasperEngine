@@ -22,6 +22,7 @@
 #include "particles/ParticlePath.h"
 #include "particles/ParticleTrails.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -68,6 +69,9 @@ namespace jasperengine { namespace particles {
         uint32_t planeCount = 0;
         jobs::JobSystem* jobs = nullptr;   // null: the process job system
         uint32_t chunkSize = kChunkSize;   // particles per update unit (a multiple of 4)
+        // the Skinned Mesh Renderer shape's target this frame (null: none bound; docs/specs/
+        // particle-limits-paths-skinned-shape.md R14)
+        const SkinnedEmitInput* skin = nullptr;
     };
 
     struct SeekState {
@@ -241,6 +245,15 @@ namespace jasperengine { namespace particles {
         // back to the unit segment (the copy's storage is kept for the next bind)
         void clearPath();
         const ParticlePath& path() const { return boundPath ? *boundPath : defaultParticlePath(); }
+        // the bound path's end (u = 1) in simulation space at the last tick: what Distance to Path
+        // End measures from (docs/specs/particle-limits-paths-skinned-shape.md R11)
+        void pathEndSimulation(float out[3]) const;
+        // setPath / clearPath calls since the emitter was made (a still binding sends none)
+        uint64_t pathBinds() const { return pathBindCount; }
+
+        // ---- the Skinned Mesh Renderer shape (R14, R15): vertices skinned for births since the
+        // emitter was made (at most 3 a birth)
+        uint64_t skinnedVertexCount() const { return skinnedVertices; }
 
         // ---- Analytic simulation (S49 R15-R19): no channels and no ticks; the time and the
         // program the GPU evaluates (its seed's, its time set every frame and on seek)
@@ -354,6 +367,10 @@ namespace jasperengine { namespace particles {
         void particleRotation(uint32_t index, float q[4]) const;
         // Follow Parent: moves `child`'s particles with the particles of this emitter that spawned them
         void followStage(EmitterRuntime& child, const SubEmitterEntry& entry);
+        // the tick's pose of the skinned target in simulation space (skinFrame), from the input
+        void prepareSkin(const EmitterInput& input);
+        // Follow Bone: moves the particles with the joints they were born on (after the chunks)
+        void boneFollowStage();
         void continueSeekTicks(const EmitterInput& input, SeekState& seek, double budgetMs);
         static uint32_t childSeed(uint32_t parent, uint32_t index);
         void simToWorldPoint(const float in[3], float out[3]) const;
@@ -425,6 +442,17 @@ namespace jasperengine { namespace particles {
 
         // the bound path (setPath; the unit segment after clearPath); null: never bound, the unit segment
         std::unique_ptr<ParticlePath> boundPath;
+        uint64_t pathBindCount = 0;
+
+        // the skinned target this tick: its joints in simulation space, and at the last tick
+        // (Follow Bone's motion between them); skinBound when the frame has a surface
+        SkinnedEmitFrame skinFrame;
+        bool skinBound = false;
+        std::vector<std::array<float, 12>> skinJoints;
+        std::vector<std::array<float, 12>> skinJointsLast;
+        std::vector<std::array<float, 12>> boneMotion;
+        bool skinLastValid = false;
+        uint64_t skinnedVertices = 0;
 
         // Analytic: the program of this seed, the emitter time emission stopped at (1e30: on)
         std::unique_ptr<AnalyticProgram> analyticProgram;

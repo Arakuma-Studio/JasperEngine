@@ -106,3 +106,32 @@
 ---@field cheat boolean
 ---@field builtIn boolean
 ---@field args {name: string, type: string, optional: boolean, default?: string, min?: number, max?: number, choices?: string[]}[]
+---@field variable? {type: string, value: any, default: any, min?: number, max?: number, choices?: string[]} # variables only
+
+---A console variable (DebugOverlay.addVariable{...}); the name follows the command rule, dots group it in the overlay's Variables tab
+---@class ConsoleVariableSpec
+---@field name string
+---@field type? "string"|"int"|"float"|"bool"|"enum"|"vector3" # default: what `default` is (a number: float; with choices: enum)
+---@field default? number|boolean|string|Vector3 # default: 0, false, "", the first choice, 0,0,0
+---@field min? number # int, float: a set is clamped, and the console says so
+---@field max? number
+---@field choices? string[] # enum
+---@field description? string # one line; `find` searches it
+---@field cheat? boolean # a change counts as a cheat; back to the default when Console Commands turns off and at Play stop
+---@field onChanged? fun(value: any, previous: any) # after a change is stored
+---@field owner? table # default: the self of the calling script method
+
+---A console variable's handle (DebugOverlay.addVariable); reads nil once the variable is gone
+---@class ConsoleVariable
+---@field name string
+---@field value any # setting it is DebugOverlay.setVariable (a refused value raises)
+---@field default any
+---@field reset fun(self: ConsoleVariable) # back to the default
+---@field isDefault fun(self: ConsoleVariable): boolean
+
+---A variable off its default (DebugOverlay.differences)
+---@class ConsoleDifference
+---@field name string
+---@field value any
+---@field default any
+---@field cheat boolean

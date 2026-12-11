@@ -555,6 +555,16 @@ namespace jasperengine{
         int bakeBounceChannels = 4;         // 0, 4 or 8: bounce lights that may overlap at a texel
         int bakeBounceSamples = 32;         // 16..256
         int bakeDepthTileSize = 64;         // 32, 64 or 128
+        // docs/specs/baked-probes-and-indirect.md R1, R10, R23: Baked Indirect, Light Probes and the
+        // Baked Reflection Probes' passes, editor data like the rest (a player never bakes)
+        bool bakeIndirect = false;
+        int bakeIndirectBounces = 2;        // 0..4
+        int bakeSkySamples = 128;           // 16..1024
+        float bakeIndirectResolution = 4.0f;    // 0.5..32 gather points a metre
+        int bakeLightProbes = 0;            // LightProbeBakeMode: 0 off, 1 groups, 2 auto
+        float bakeProbeSpacing = 2.0f;      // 0.5..16 m
+        int bakeMaxProbes = 2048;           // 64..16384
+        int bakeReflectionBounces = 1;      // 1..3
 
         // lights evaluated per object (1..16); the rest of the lights reaching it are folded
         // into its spherical-harmonics ambient

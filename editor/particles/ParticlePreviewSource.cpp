@@ -7,8 +7,10 @@
 #include "Scene.h"
 #include "component/ParticleSystemComponent.h"
 #include "component/Transform.h"
+#include "particles/ParticleCompiler.h"
 #include "particles/ParticleEffectCodec.h"
 #include "particles/ParticleModules.h"
+#include "subsystem/ParticleSubsystem.h"
 #include "util/EntityPath.h"
 #include "util/ParticleEffectEdit.h"
 
@@ -82,6 +84,12 @@ bool ParticlePreviewSource::fromSubtree(Scene* scene, Entity root, std::vector<P
         const Transform* transform = scene->findComponent<Transform>(entity);
         system.transform = transform ? toRoot * transform->modelMatrix : Matrix4();
         system.seed = particles.seed;
+        // its Path as it is now, in its shape's space: the private system runs on it (R26)
+        if (particles.path.mode != VisualEffectPathMode::Authored && transform){
+            std::shared_ptr<particles::CompiledEffect> compiled = particles::ParticleCompiler::compile(system.document);
+            if (compiled->valid)
+                system.hasPath = ParticleSubsystem::bindingPath(scene, particles.path, transform->modelMatrix, compiled->program.pathEndTransform, system.path);
+        }
         out.push_back(std::move(system));
     }
     return true;
@@ -146,6 +154,28 @@ bool ParticlePreviewSource::applyArgs(const nlohmann::json& args, ParticlePrevie
     if (!text("background", "dark", {"dark", "light", "checker"}, request.background)) return false;
     if (!text("platform", "mobile", {"mobile", "web", "desktop"}, request.platform)) return false;
     request.overdrawMap = args.value("overdraw_map", false);
+    // the bindings a private scene lacks (docs/specs/particle-limits-paths-skinned-shape.md R26)
+    if (args.contains("path_endpoints")){
+        const nlohmann::json& ends = args["path_endpoints"];
+        auto point = [](const nlohmann::json& p, Vector3& out){
+            if (!p.is_array() || p.size() != 3) return false;
+            for (const nlohmann::json& c : p) if (!c.is_number()) return false;
+            out = Vector3(p[0].get<float>(), p[1].get<float>(), p[2].get<float>());
+            return true;
+        };
+        if (!ends.is_array() || ends.size() != 2 || !point(ends[0], request.pathFrom) || !point(ends[1], request.pathTo)){
+            error = "path_endpoints is two points, [[x, y, z], [x, y, z]], in the effect's space.";
+            return false;
+        }
+        request.hasPathEndpoints = true;
+    }
+    if (args.contains("skinned_model")){
+        if (!args["skinned_model"].is_string() || args["skinned_model"].get<std::string>().empty()){
+            error = "skinned_model is a model asset with a skin and an animation (.gltf, .glb).";
+            return false;
+        }
+        request.skinnedModel = args["skinned_model"].get<std::string>();
+    }
     return true;
 }
 

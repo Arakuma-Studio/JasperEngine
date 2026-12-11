@@ -733,7 +733,7 @@ Joint3DComponent editor::Stream::decodeJoint3DComponent(const YAML::Node& node, 
     if (node["maxDistance"]) joint.maxDistance = YamlNumbers::as<float>(node["maxDistance"]);
     if (node["coneHalfAngle"]) joint.coneHalfAngle = YamlNumbers::as<float>(node["coneHalfAngle"]);
     if (node["swingType"]) joint.swingType = node["swingType"].as<std::string>() == "pyramid" ? JointSwingType::PYRAMID : JointSwingType::CONE;
-    if (node["motorTargetRotation"]) joint.motorTargetRotation = decodeQuaternion(node["motorTargetRotation"]);
+    if (node["motorTargetRotation"]) joint.motorTargetRotation = decodeQuaternion(node["motorTargetRotation"], joint.motorTargetRotation);
     if (node["motorSpringFrequency"]) joint.motorSpringFrequency = YamlNumbers::as<float>(node["motorSpringFrequency"]);
     if (node["motorSpringDamping"]) joint.motorSpringDamping = YamlNumbers::as<float>(node["motorSpringDamping"]);
     if (node["xMotion"]) joint.xMotion = stringToJointMotion(node["xMotion"].as<std::string>());
@@ -754,7 +754,7 @@ Joint3DComponent editor::Stream::decodeJoint3DComponent(const YAML::Node& node, 
     joint.driveMaxForce = node["driveMaxForce"] ? YamlNumbers::as<float>(node["driveMaxForce"]) : std::numeric_limits<float>::infinity();
     joint.driveMaxTorque = node["driveMaxTorque"] ? YamlNumbers::as<float>(node["driveMaxTorque"]) : std::numeric_limits<float>::infinity();
     if (node["targetPosition"]) joint.targetPosition = decodeVector3(node["targetPosition"]);
-    if (node["targetRotation"]) joint.targetRotation = decodeQuaternion(node["targetRotation"]);
+    if (node["targetRotation"]) joint.targetRotation = decodeQuaternion(node["targetRotation"], joint.targetRotation);
     if (node["targetVelocity"]) joint.targetVelocity = decodeVector3(node["targetVelocity"]);
     if (node["targetAngularVelocity"]) joint.targetAngularVelocity = decodeVector3(node["targetAngularVelocity"]);
 

@@ -12,6 +12,7 @@
 // Builds never block the main thread: Exporter::startExport runs on its own thread (it hops to
 // the main thread to save scenes, which keeps running since tool handlers return at once) and a
 // watcher thread forwards its progress and log lines (Out) into the McpJob.
+#include "export/PlayContentCheck.h"
 #include "util/CppIdentifier.h"
 #include "McpTools.h"
 #include "util/BuildDiagnostics.h"
@@ -733,6 +734,9 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
                     break;
                 }
         if (!report.contentManifest.empty()) result["content_manifest"] = FileUtils::pathToGenericUtf8(report.contentManifest);
+        // Windows Code Signing (absent when it is off)
+        if (!report.signingTool.empty())
+            result["signed"] = {{"tool", report.signingTool}, {"files", report.signedFiles}, {"kept", report.signingKept}};
     }
     // S102 R12: a compiled build's engine library, why it is not the prebuilt one, and its fix
     if (!r.result.engineLibrary.empty()) {
@@ -758,8 +762,8 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
             result["stripped_bytes"] = r.result.strippedBytes;
             if (r.result.strippedCount > 0)
                 result["next"] = (result.contains("next") ? result["next"].get<std::string>() + "; " : std::string()) +
-                                 "build_report lists each asset left out and why; a script that builds a path at runtime needs its file in "
-                                 "player.always_include (set_project_settings)";
+                                 "build_report lists each asset left out and why; a path a script builds that no Lua string literal starts "
+                                 "(a scene name, C++, a path put together in another file) needs its file in player.always_include (set_project_settings)";
         }
         std::string message;
         if (r.mode == ExportMode::Player) {
@@ -1959,6 +1963,29 @@ void getBuildReportTool(const CallPtr& call) {
     Json data;
     std::string text, error;
     std::vector<std::string> next;
+    // Check Build Content in Play (scene-check-presets-build-content R22): the last Play session's
+    // left-out loads, without an export report
+    if (call->args().value("play_loads", false)) {
+        const PlayContentCheck& check = PlayContentCheck::get();
+        if (!check.ran()) {
+            call->fail("No Play session checked build content: it runs only when the project strips assets "
+                       "(player.asset_stripping referenced_only, player.exclude_from_build, or an active Build Profile's exclusions); "
+                       "play the game first (play {action: \"start\"}), then stop it.");
+            return;
+        }
+        const size_t count = check.count();
+        data = {{"play_loads", check.rowsJson(PlayContentCheck::kMaxLoads)}, {"play_loads_count", count}};
+        if (count > PlayContentCheck::kMaxLoads) data["play_loads_omitted"] = count - PlayContentCheck::kMaxLoads;
+        std::string summary = count == 0 ? "The last Play loaded nothing builds leave out."
+                                         : std::to_string(count) + " file(s) the last Play loaded are not in builds.";
+        const std::string nextText = check.next(*call->ctx().project());
+        if (!nextText.empty()) {
+            data["next"] = nextText;
+            summary += " " + nextText;
+        }
+        call->ok(summary, data);
+        return;
+    }
     if (!buildReportInfo(call->ctx().project(), call->args(), data, text, next, error)) {
         call->fail(error);
         return;
@@ -3050,7 +3077,8 @@ void registerBuildTools(McpRegistry& registry) {
         tool.inputSchema = object({
             {"report", string("last (default), a history id or a build-report.json path.")},
             {"compare_to", string("previous, a history id or a path.")},
-            {"referenced_by", array(Json{{"type", "string"}}, "Build or asset paths, at most 50.")}
+            {"referenced_by", array(Json{{"type", "string"}}, "Build or asset paths, at most 50.")},
+            {"play_loads", boolean("The last Play's loads of files builds leave out (no export needed).")}
         });
         tool.annotations.readOnly = true;
         tool.annotations.idempotent = true;

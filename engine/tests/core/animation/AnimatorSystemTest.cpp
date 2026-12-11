@@ -26,6 +26,10 @@
 #include "subsystem/RenderSystem.h"
 #include "subsystem/CullingSystem.h"
 #include "component/SimulationCullingComponent.h"
+#include "script/LuaBinding.h"
+
+#include "lua.hpp"
+#include "LuaBridge.h"
 
 #include <cmath>
 #include <cstring>
@@ -221,8 +225,10 @@ TEST_F(AnimatorSystemTest, LayerWeightsSetBeforeTheControllerAndAcrossAReload){
     EXPECT_NE(warnings[1].find("unknown layer \"Lower\""), std::string::npos) << warnings[1];
 }
 
-// #587: a script names a bone by humanoid slot, by path, or by a name no other bone of the rig has;
-// an unknown one is warned once with the names a bone can have
+// #587: a script names a bone by humanoid slot, by path, or by a name no other bone of the rig has.
+// Owner decision 2026-12-08 (#587): an unknown bone gives nil (it gave zero / identity), warned once
+// with the nearest names the rig has; before the rig is bound the getters give nil too, without a
+// warning; hasBone is the question and never warns
 TEST_F(AnimatorSystemTest, BoneQueriesTakeAUniqueBoneName){
     const Entity leftHand = node(spine, "Hand", Vector3(0.2f, 0, 0));
     const Entity rightHand = node(leg, "Hand", Vector3(-0.2f, 0, 0));
@@ -234,24 +240,71 @@ TEST_F(AnimatorSystemTest, BoneQueriesTakeAUniqueBoneName){
                    track("Hips/Spine/Hand", ClipChannel::Position, {key(0, {0.2f, 0, 0}), key(1, {0.2f, 0, 0})}),
                    track("Hips/Leg/Hand", ClipChannel::Position, {key(0, {-0.2f, 0, 0}), key(1, {-0.2f, 0, 0})})};
     animator(controllerFile("c", controller({}, {state("Pose", clip("pose", data))})));
+    Animator object(&scene, root);
+    animtest::takeWarnings();
+    // not bound yet (the model loading): nil, and nothing to warn about
+    EXPECT_FALSE(object.hasBone("Head"));
+    EXPECT_FALSE(object.getBonePosition("Head").has_value()) << "before the rig is bound";
+    EXPECT_FALSE(object.getBoneRotation("Head").has_value()) << "before the rig is bound";
+    EXPECT_TRUE(animtest::takeWarnings().empty());
     step(0.0);
     step(kAnimatorSystemDt);
-    Animator object(&scene, root);
     ASSERT_TRUE(object.isLoaded());
     EXPECT_TRUE(object.hasBone("Hips/Spine/Head"));
     EXPECT_TRUE(object.hasBone("Head")) << "one bone has the name";
-    const Vector3 byName = object.getBonePosition("Head");
-    const Vector3 byPath = object.getBonePosition("Hips/Spine/Head");
-    EXPECT_NEAR(byName.y, byPath.y, 1e-6f);
-    EXPECT_NEAR(byPath.y, 1.7f, 1e-5f);
+    const std::optional<Vector3> byName = object.getBonePosition("Head");
+    const std::optional<Vector3> byPath = object.getBonePosition("Hips/Spine/Head");
+    ASSERT_TRUE(byName.has_value());
+    ASSERT_TRUE(byPath.has_value());
+    EXPECT_NEAR(byName->y, byPath->y, 1e-6f);
+    EXPECT_NEAR(byPath->y, 1.7f, 1e-5f);
+    EXPECT_TRUE(object.getBoneRotation("Head").has_value());
     EXPECT_FALSE(object.hasBone("Hand")) << "two bones have the name: a path tells them apart";
+    EXPECT_FALSE(object.hasBone("Haed"));
     EXPECT_TRUE(object.hasBone("Hips/Leg/Hand"));
-    animtest::takeWarnings();
-    object.getBonePosition("Hand");
-    object.getBonePosition("Hand");
+    EXPECT_TRUE(animtest::takeWarnings().empty()) << "hasBone asks: no warning";
+    EXPECT_FALSE(object.getBonePosition("Hand").has_value());
+    EXPECT_FALSE(object.getBoneRotation("Hand").has_value());
+    EXPECT_FALSE(object.getBonePosition("haed").has_value());
     std::vector<std::string> warnings = animtest::takeWarnings();
-    ASSERT_EQ(warnings.size(), 1u);
-    EXPECT_NE(warnings[0].find("unknown bone \"Hand\": name a humanoid slot (snake_case"), std::string::npos) << warnings[0];
+    ASSERT_EQ(warnings.size(), 2u) << "once per bone";
+    EXPECT_NE(warnings[0].find("unknown bone \"Hand\", the result is nil"), std::string::npos) << warnings[0];
+    EXPECT_NE(warnings[0].find("a bone is a humanoid slot"), std::string::npos) << warnings[0];
+    EXPECT_NE(warnings[1].find("unknown bone \"haed\", the result is nil (nearest names this rig has: \"Head\""), std::string::npos)
+        << warnings[1];
+
+    // from Lua: nil, so arithmetic on it fails at the use
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_TRUE(L != nullptr);
+    luabridge::setGlobal(L, object, "boneAnimator");
+    ASSERT_EQ(luaL_dostring(L,
+        "boneResult = tostring(boneAnimator:getBonePosition('Hand')) .. '|' .. tostring(boneAnimator:getBoneRotation('Hand')) .. '|' ..\n"
+        "  tostring(boneAnimator:hasBone('Hand')) .. '|' .. tostring(boneAnimator:getBonePosition('Head') ~= nil)"), LUA_OK)
+        << lua_tostring(L, -1);
+    lua_getglobal(L, "boneResult");
+    const std::string result = lua_tostring(L, -1) ? lua_tostring(L, -1) : "";
+    lua_pop(L, 1);
+    EXPECT_EQ(result, "nil|nil|false|true");
+    luabridge::setGlobal(L, luabridge::LuaRef(L), "boneAnimator");
+}
+
+// #587: the nearest names of the warning: the spelling folded (case, '_'), then a word of the name
+TEST_F(AnimatorSystemTest, UnknownBoneNamesTheNearestOnesOfTheRig){
+    ClipData data;
+    data.tracks = {track("Hips/Spine/Head", ClipChannel::Position, {key(0, {0, 0.4f, 0})}),
+                   track("Hips/Leg", ClipChannel::Position, {key(0, {0.1f, -0.5f, 0})})};
+    animator(controllerFile("c", controller({}, {state("Pose", clip("pose", data))})));
+    step(0.0);
+    step(kAnimatorSystemDt);
+    anim::AnimatorInstance* instance = scene.getSystem<AnimatorSystem>()->instance(root);
+    ASSERT_TRUE(instance && instance->bound);
+    EXPECT_EQ(instance->nearestBoneNames("HEAD", 3).front(), "Head");
+    EXPECT_EQ(instance->nearestBoneNames("Spin", 3).front(), "Spine");
+    EXPECT_EQ(instance->nearestBoneNames("leg.L", 3).front(), "Leg");
+    // nothing near: the rig's names from the top, never an empty hint
+    const std::vector<std::string> none = instance->nearestBoneNames("zzzzzzzz", 3);
+    EXPECT_FALSE(none.empty());
+    EXPECT_LE(none.size(), 3u);
 }
 
 // anim-properties on S21: a state's clip property tracks are written by the Animator (the
@@ -559,7 +612,7 @@ TEST_F(AnimatorSystemTest, ExposedWritesOnlyListedBonesAndAttachments){
     EXPECT_NEAR(position(leg).x, 0.55f, 1e-6f) << "listed";
     (void)sword;
     // the evaluated pose is still there for scripts
-    EXPECT_GT(Animator(&scene, root).getBonePosition("Hips/Spine").x, 0.0f);
+    EXPECT_GT(Animator(&scene, root).getBonePosition("Hips/Spine").value_or(Vector3(0, 0, 0)).x, 0.0f);
 }
 
 // AC11: the Animator's skin matrices are what the render system computes from the bone transforms

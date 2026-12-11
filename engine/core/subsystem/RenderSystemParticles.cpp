@@ -1186,9 +1186,13 @@ uint32_t RenderSystem::drawParticleEmitter(const particles::ParticleSystemState&
                 ObjectRender& render = rd.quads;
                 BufferRender* pixelBuffer = nullptr;
                 size_t pixelOffset = 0;
-                if (pack.pixel && !appendParticleStream(particlePixelStream, pack.pixel, sizeof(particles::ParticlePixelInstance) * pack.count, pixelBuffer, pixelOffset))
-                    pixelBuffer = nullptr;
-                if (render.beginDraw(pipType)){
+                // Render Mode Pixel reads its record per instance (loadParticleEmitter): without the
+                // stream it would read pack.count records past the 64-byte placeholder, so a refused
+                // one (the frame's stream budget, a buffer not made) draws nothing, as the instances'
+                const bool pixelStreamed = !rp.pixel.needsStream() ||
+                    (pack.pixel && appendParticleStream(particlePixelStream, pack.pixel, sizeof(particles::ParticlePixelInstance) * pack.count,
+                                                        pixelBuffer, pixelOffset));
+                if (pixelStreamed && render.beginDraw(pipType)){
                     render.replaceVertexBuffer(&particleInstancePlaceholder, instanceBuffer, instanceOffset);
                     if (customBuffer)
                         render.replaceVertexBuffer(&particleCustomPlaceholder, customBuffer, customOffset);

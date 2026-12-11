@@ -309,6 +309,49 @@ int lua_reload::errorLine(const std::string& message, const std::string& path){
 
 // ------------------------------------------------------------------ scripts
 
+namespace {
+    // The table at `old` takes the code of the one at `fresh`, in place: functions replaced,
+    // added or removed, new data keys added, existing ones keep their values
+    void patchModuleTable(lua_State* L, int old, int fresh, std::vector<std::string>& added, std::vector<std::string>& removed) {
+        // removed functions first (the new table is read below)
+        std::vector<std::string> stale;
+        lua_pushnil(L);
+        while (lua_next(L, old) != 0) {
+            if (lua_type(L, -2) == LUA_TSTRING && lua_isfunction(L, -1)) {
+                lua_pushvalue(L, -2);
+                lua_rawget(L, fresh);
+                if (lua_isnil(L, -1)) stale.push_back(lua_tostring(L, -3));
+                lua_pop(L, 1);
+            }
+            lua_pop(L, 1);
+        }
+        for (const std::string& name : stale) {
+            lua_pushnil(L);
+            lua_setfield(L, old, name.c_str());
+            removed.push_back(name);
+        }
+
+        lua_pushnil(L);
+        while (lua_next(L, fresh) != 0) {
+            // key at -2, value at -1
+            const bool isFunction = lua_isfunction(L, -1);
+            lua_pushvalue(L, -2);
+            lua_rawget(L, old);
+            const bool existed = !lua_isnil(L, -1);
+            lua_pop(L, 1);
+            if (isFunction || !existed) {
+                if (!existed && lua_type(L, -2) == LUA_TSTRING) added.push_back(lua_tostring(L, -2));
+                lua_pushvalue(L, -2);
+                lua_pushvalue(L, -2);
+                lua_rawset(L, old);
+            }
+            lua_pop(L, 1);
+        }
+        std::sort(added.begin(), added.end());
+        std::sort(removed.begin(), removed.end());
+    }
+}
+
 lua_reload::Report lua_reload::reloadScript(lua_State* L, const std::string& path, std::string_view code,
                                             const std::vector<ScriptInstanceRef>& instances, const std::vector<ScriptProperty>& newProps){
     Report report;
@@ -320,6 +363,9 @@ lua_reload::Report lua_reload::reloadScript(lua_State* L, const std::string& pat
     }
     const int base = lua_gettop(L);
     const std::string source = chunkName(path);
+    // Shared Script Modules (#565): the instances share one module, patched in place below
+    const int sharedModule = LuaBinding::pushSharedScriptModule(L, path) && lua_istable(L, -1) ? lua_gettop(L) : 0;
+    if (!sharedModule) lua_settop(L, base);
 
     // 1. compile
     if (luaL_loadbuffer(L, code.data(), code.size(), source.c_str()) != LUA_OK) {
@@ -336,7 +382,7 @@ lua_reload::Report lua_reload::reloadScript(lua_State* L, const std::string& pat
     current = std::make_shared<ChunkGeneration>();
 
     // 2. one module table per instance (as at creation); the first run is the probe
-    const size_t runs = std::max<size_t>(instances.size(), 1);
+    const size_t runs = sharedModule ? 1 : std::max<size_t>(instances.size(), 1);
     for (size_t i = 0; i < runs; i++) {
         lua_pushvalue(L, chunk);
         if (LuaBinding::pcallWithTraceback(L, 0, 1) != LUA_OK) {
@@ -368,6 +414,12 @@ lua_reload::Report lua_reload::reloadScript(lua_State* L, const std::string& pat
     report.droppedCallbacks = oldGeneration->live.load(std::memory_order_relaxed);
     oldGeneration->dropped = true;
     LuaBinding::setScriptChunk(L, path, chunk);
+    if (sharedModule) {
+        // the module's own keys are not the script's properties: not reported
+        std::vector<std::string> added;
+        std::vector<std::string> removed;
+        patchModuleTable(L, sharedModule, firstModule, added, removed);
+    }
 
     std::set<std::string> missingWarned;
     for (size_t i = 0; i < instances.size(); i++) {
@@ -375,7 +427,7 @@ lua_reload::Report lua_reload::reloadScript(lua_State* L, const std::string& pat
         ScriptEntry* entry = instance.entry;
         if (!entry || !entry->instance) continue;
         const int ref = instanceRef(*entry);
-        const int module = firstModule + static_cast<int>(i);
+        const int module = sharedModule ? sharedModule : firstModule + static_cast<int>(i);
 
         lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
         const int self = lua_gettop(L);
@@ -593,42 +645,7 @@ lua_reload::Report lua_reload::reloadModule(lua_State* L, const std::string& mod
         return report;
     }
 
-    // removed functions first (the new table is read below)
-    std::vector<std::string> stale;
-    lua_pushnil(L);
-    while (lua_next(L, old) != 0) {
-        if (lua_type(L, -2) == LUA_TSTRING && lua_isfunction(L, -1)) {
-            lua_pushvalue(L, -2);
-            lua_rawget(L, fresh);
-            if (lua_isnil(L, -1)) stale.push_back(lua_tostring(L, -3));
-            lua_pop(L, 1);
-        }
-        lua_pop(L, 1);
-    }
-    for (const std::string& name : stale) {
-        lua_pushnil(L);
-        lua_setfield(L, old, name.c_str());
-        report.removed.push_back(name);
-    }
-
-    lua_pushnil(L);
-    while (lua_next(L, fresh) != 0) {
-        // key at -2, value at -1
-        const bool isFunction = lua_isfunction(L, -1);
-        lua_pushvalue(L, -2);
-        lua_rawget(L, old);
-        const bool existed = !lua_isnil(L, -1);
-        lua_pop(L, 1);
-        if (isFunction || !existed) {
-            if (!existed && lua_type(L, -2) == LUA_TSTRING) report.added.push_back(lua_tostring(L, -2));
-            lua_pushvalue(L, -2);
-            lua_pushvalue(L, -2);
-            lua_rawset(L, old);
-        }
-        lua_pop(L, 1);
-    }
-    std::sort(report.added.begin(), report.added.end());
-    std::sort(report.removed.begin(), report.removed.end());
+    patchModuleTable(L, old, fresh, report.added, report.removed);
 
     lua_settop(L, base);
     return report;

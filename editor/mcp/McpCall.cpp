@@ -123,6 +123,12 @@ SessionPtr McpCall::session() const {
     return parent ? parent->session() : nullptr;
 }
 
+std::string McpCall::declaredClient() const {
+    if (!declaredName.empty()) return declaredName;
+    const std::shared_ptr<McpCall> parent = parentCall.lock();
+    return parent ? parent->declaredClient() : std::string();
+}
+
 void McpCall::setNotifier(std::function<bool(const Json&)> fn) {
     std::lock_guard<std::mutex> lock(progressMutex);
     notifier = std::move(fn);

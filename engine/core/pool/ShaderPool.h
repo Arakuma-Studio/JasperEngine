@@ -131,6 +131,18 @@ namespace jasperengine{
         static size_t getPendingPipelineCount();
         // no shader, pipeline or GL warm draw is being created
         static bool isGpuCreationIdle();
+        // Shaders created in the current creation run, which starts when a shader or pipeline
+        // is pending and ends when none is (the last run's once idle; 0 before any). A loading
+        // screen's bar is getCreatedShaderCount() / getShaderCreationTotal()
+        static size_t getCreatedShaderCount();
+        // The current run's created shaders plus those pending now: it grows while scenes still
+        // ask for variants
+        static size_t getShaderCreationTotal();
+        // a creation run is in progress
+        static bool isShaderCreationRunning();
+        // once a frame (Engine::updateGpuCreation): the run's counts, and its progress logged
+        // when it is slow (render/ShaderCreationProgress.h)
+        static void updateCreationProgress(double nowSeconds);
         // nothing a draw waits for is being made: no variant compiling at runtime or building in
         // the shader builder, and the GPU creation idle. What a screenshot waits for (spec S32: a
         // captured frame never shows a stand-in)

@@ -36,6 +36,7 @@ namespace jasperengine { namespace particles {
     inline constexpr size_t kMaxExposed = 32;
     inline constexpr size_t kMaxTriggers = 16;
     inline constexpr int kMaxRingSegments = 256;
+    inline constexpr int kMaxEffectInstances = 255;
 
     enum class SimulationSpace : uint8_t { Local, World };
     enum class ScalingMode : uint8_t { Hierarchy, Local, Shape };
@@ -98,8 +99,10 @@ namespace jasperengine { namespace particles {
         int maxPerTick = 0;                                 // 0: no limit
     };
 
-    // Path (VFX R11): along the path the host binds to the emitter (EmitterRuntime::setPath)
-    enum class ShapeType : uint8_t { Sphere, Hemisphere, Cone, Box, Circle, Donut, Edge, Rectangle, Mesh, Path };
+    // Path (VFX R11): along the path the host binds to the emitter (EmitterRuntime::setPath).
+    // SkinnedMeshRenderer: on the animated surface of the Particle System's Skinned Mesh Renderer
+    // GameObject (the host hands it in, EmitterInput::skin; docs/specs/particle-limits-paths-skinned-shape.md R12)
+    enum class ShapeType : uint8_t { Sphere, Hemisphere, Cone, Box, Circle, Donut, Edge, Rectangle, Mesh, Path, SkinnedMeshRenderer };
     enum class ShapeEmitFrom : uint8_t { Volume, Shell, Edge, Base, Vertex, Triangle };
     enum class MeshSourceType : uint8_t { Primitive, Model, GameObject };
     enum class PrimitiveMesh : uint8_t { Quad, Cube, Sphere, Cylinder, Capsule, Torus, Plane };
@@ -150,6 +153,11 @@ namespace jasperengine { namespace particles {
         float randomizePosition = 0.0f;
         // particles start turned towards their direction (their up axis along it)
         bool alignToDirection = false;
+        // Skinned Mesh Renderer: each particle moves with the bone it was born on, by Strength
+        // times Over Lifetime (a curve over normalized age) of that bone's motion every tick (R15)
+        bool followBone = false;
+        float followBoneStrength = 1.0f;
+        MinMaxCurve followBoneOverLifetime = MinMaxCurve(1.0f);
     };
 
     struct StartVelocityModule {
@@ -623,6 +631,11 @@ namespace jasperengine { namespace particles {
         ExposedType type = ExposedType::Float;
     };
 
+    // What a system of an effect at its Max Instances does when it starts (Sound Events' steal,
+    // docs/specs/particle-limits-paths-skinned-shape.md R3): stays stopped, stops the instance
+    // admitted first, or plays the Fallback Effect
+    enum class WhenLimited : uint8_t { Skip, StealOldest, UseFallback };
+
     struct DistanceLod {
         bool enabled = false;
         // emission and the share of particles drawn over the camera distance (0 to maxDistance)
@@ -658,6 +671,12 @@ namespace jasperengine { namespace particles {
         SimulationMode simulationMode = SimulationMode::Simulated;
         // the project Pixels Per Unit a pixel preset was made for (0: none; S49 R20)
         float designPixelsPerUnit = 0.0f;
+        // live instances of this asset per scene (0: no limit), what a start past them does, and
+        // the cheaper effect Use Fallback plays (R1); an inline effect is never counted
+        int maxInstances = 0;
+        WhenLimited whenLimited = WhenLimited::StealOldest;
+        std::string fallbackEffect;
+        std::string fallbackEffectGuid;
 
         MainModule main;
         EmissionModule emission;

@@ -8,7 +8,11 @@
 #include "component/ParticleSystemComponent.h"
 #include "object/Camera.h"
 #include "object/Light.h"
+#include "object/Model.h"
 #include "object/ParticleSystem.h"
+#include "action/Animation.h"
+#include "render/CpuSkin.h"
+#include "subsystem/ActionSystem.h"
 #include "particles/AnalyticParticles.h"
 #include "particles/EmitterRuntime.h"
 #include "particles/ParticleCompiler.h"
@@ -207,6 +211,12 @@ namespace {
         Camera* camera = nullptr;
         Light* light = nullptr;
         std::vector<std::unique_ptr<ParticleSystem>> systems;
+        // skinned_model (docs/specs/particle-limits-paths-skinned-shape.md R26): the model, its
+        // first animation's entity and the time it was posed at
+        std::unique_ptr<Model> model;
+        Entity animation = NULL_ENTITY;
+        double posedAt = 0.0;
+        double finestTick = 0.0;
         std::vector<double> tick;          // each system's tick
         std::vector<uint64_t> done;        // ticks run
         std::vector<std::string> names;
@@ -220,6 +230,7 @@ namespace {
         PreviewScene& operator=(const PreviewScene&) = delete;
         ~PreviewScene(){
             systems.clear();
+            model.reset();
             delete light;
             delete camera;
             delete scene;
@@ -227,7 +238,7 @@ namespace {
         }
 
         void build(const ParticlePreviewRequest& request, const std::vector<ParticleEffectDocument>& documents, const std::vector<uint32_t>& seeds,
-                   bool drawn){
+                   bool drawn, bool drawModel = true){
             scene = new Scene(EntityPool::System);
             if (drawn){
                 camera = new Camera(scene);
@@ -239,18 +250,50 @@ namespace {
                 light->setIntensity(4.0f);
                 light->setShadows(false);
             }
+            if (!request.skinnedModel.empty()){
+                model = std::make_unique<Model>(scene);
+                if (model->loadModel(request.skinnedModel) && model->getAnimationCount() > 0){
+                    Animation clip = model->getAnimation(0);
+                    clip.setLoop(true);
+                    clip.start();
+                    animation = clip.getEntity();
+                }
+                // the meshes draw in the cells, not in the heat row (it counts the particles' layers)
+                if (!drawModel) model->setEnabled(false);
+            }
             for (size_t i = 0; i < request.systems.size(); i++){
                 auto system = std::make_unique<ParticleSystem>(scene);
                 system->setPlayOnAwake(false);
                 system->setSeed(seeds[i]);
                 system->setEffectDocument(documents[i]);
                 system->setLocalMatrix(request.systems[i].transform);
+                // the bindings the private scene has (R26): the request's endpoints, else the
+                // system's own path as it was; the model for the Skinned Mesh Renderer shape
+                if (request.hasPathEndpoints){
+                    system->setPathEndpoints(request.pathFrom, NULL_ENTITY, request.pathTo, NULL_ENTITY);
+                }else if (request.systems[i].hasPath){
+                    if (particles::ParticleSystemState* s = scene->getSystem<ParticleSubsystem>()->getState(system->getEntity()))
+                        s->runtime.setPath(request.systems[i].path);
+                }
+                if (model) system->setSkinnedMeshRenderer(model->getEntity());
                 systems.push_back(std::move(system));
                 tick.push_back(tickOf(documents[i]));
+                finestTick = i == 0 ? tick.back() : std::min(finestTick, tick.back());
                 done.push_back(0);
                 names.push_back(request.systems[i].name);
                 assets.push_back(request.systems[i].asset);
             }
+            pose(0.0);
+        }
+
+        // the model's animation at `time` and its joints' matrices with it
+        void pose(double time){
+            if (!model)
+                return;
+            if (animation != NULL_ENTITY && time > posedAt)
+                scene->getSystem<ActionSystem>()->updateAnimationPreview(time - posedAt, animation);
+            posedAt = std::max(posedAt, time);
+            cpuskin::updateTransforms(scene);
         }
 
         ParticleSubsystem& particles(){
@@ -261,8 +304,19 @@ namespace {
             return particles().getState(systems[i]->getEntity());
         }
 
-        // every system at `time`: the whole ticks that fit
+        // every system at `time`: the whole ticks that fit; with a model, tick by tick at its pose then
         void advanceTo(double time){
+            if (model && finestTick > 0.0){
+                while (posedAt + finestTick <= time + 1e-9){
+                    const double next = posedAt + finestTick;
+                    pose(next);
+                    advanceSystems(next);
+                }
+            }
+            advanceSystems(time);
+        }
+
+        void advanceSystems(double time){
             for (size_t i = 0; i < systems.size(); i++){
                 const uint64_t want = (uint64_t)std::floor(time / tick[i] + 1e-6);
                 if (want > done[i]){
@@ -646,6 +700,17 @@ bool ParticleEffectPreview::advance(double budgetMs, bool drawing){
         }
         measured.noise = false;
         for (const ParticleEffectDocument& doc : d.documents) measured.noise = measured.noise || (doc.noise.present && doc.noise.enabled);
+        // what the private scene bound for the systems that need it (R26)
+        for (size_t i = 0; i < n; i++){
+            const ParticleEffectDocument& doc = d.documents[i];
+            const bool shapeOn = doc.shape.present && doc.shape.enabled;
+            const bool readsPath = (shapeOn && doc.shape.shape == particles::ShapeType::Path) || (doc.followPath.present && doc.followPath.enabled) ||
+                                   particles::ParticleCompiler::usesDriver(doc, particles::CurveDriver::DistanceToPathEnd);
+            if (readsPath && measured.path != "unit_segment")
+                measured.path = request.hasPathEndpoints || request.systems[i].hasPath ? "bound" : "unit_segment";
+            if (shapeOn && doc.shape.shape == particles::ShapeType::SkinnedMeshRenderer && measured.skinnedMesh != "none")
+                measured.skinnedMesh = d.sim->model && ParticleSubsystem::hasSkinnedMesh(d.sim->scene, d.sim->model->getEntity()) ? "model" : "none";
+        }
         d.liveCurve.push_back(0);
     }
 
@@ -933,7 +998,7 @@ bool ParticleEffectPreview::advance(double budgetMs, bool drawing){
             std::vector<ParticleEffectDocument> heatDocs;
             for (const ParticleEffectDocument& doc : d.documents) heatDocs.push_back(heatDocument(doc));
             d.heat = std::make_unique<PreviewScene>();
-            d.heat->build(request, heatDocs, d.seeds, true);
+            d.heat->build(request, heatDocs, d.seeds, true, false);
         }
         d.tickIndex = 0;
         d.gridStride = std::max<uint64_t>(1, (d.totalTicks + MAX_GRID_TICKS - 1) / MAX_GRID_TICKS);

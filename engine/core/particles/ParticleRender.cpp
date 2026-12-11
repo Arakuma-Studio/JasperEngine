@@ -666,6 +666,8 @@ namespace {
         ctx.pool = reinterpret_cast<const unsigned char*>(prog->pool.data());
         ctx.seed = emitter.seedValue();
         ctx.emitterTime = prog->duration > 0.0f ? (float)std::clamp(emitter.emitterTime() / prog->duration, 0.0, 1.0) : 0.0f;
+        if (prog->usesPathEndDistance)
+            emitter.pathEndSimulation(ctx.pathEnd);
 
         const uint32_t chunk = kChunkSize;
         const uint32_t chunks = (count + chunk - 1) / chunk;

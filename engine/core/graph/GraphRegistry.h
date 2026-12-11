@@ -73,6 +73,9 @@ namespace jasperengine::graph {
         std::vector<PortTypeDesc> portTypes;
         // kind-specific issues, after the generic ones
         std::function<void(const Graph& graph, std::vector<Issue>& issues)> validate;
+        // what the kind's consumer (a bake) refuses that validate does not see, for validateFile only:
+        // an edit never runs it, so it may cost what an edit must not (a plan)
+        std::function<void(const Graph& graph, std::vector<Issue>& issues)> fileChecks;
     };
 
     // Thread-safe; descriptors are immutable once registered (looked up by shared pointer)
