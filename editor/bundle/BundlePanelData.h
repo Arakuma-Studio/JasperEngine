@@ -12,6 +12,7 @@
 #include "ShippingTypes.h"
 #include "bundle/BundleClosure.h"
 #include "bundle/BundleDefinition.h"
+#include "bundle/BundleKeys.h"
 
 #include <cstdint>
 #include <filesystem>
