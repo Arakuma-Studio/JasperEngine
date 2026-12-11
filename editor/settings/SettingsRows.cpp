@@ -59,6 +59,7 @@
 #include "util/FileUtils.h"
 #include "util/NativeExportAndroid.h"
 #include "util/NativePlugins.h"
+#include "platform/WindowsSigning.h"
 #include "util/SystemFonts.h"
 #include "window/ConsoleWindow.h"
 #include "vcs/VcsService.h"
@@ -1706,6 +1707,50 @@ std::vector<Setting> mcpSettingsTable() {
                           [](const std::string& v) { return isNumericVersion(v, 4, 65535); }, "1 to 4 numeric parts"));
         add(stringSetting("windows.product_version", "Windows product version override (1-4 numeric parts).", [](Project& p) -> std::string& { return p.getWindowsProjectSettings().productVersion; },
                           [](const std::string& v) { return isNumericVersion(v, 4, 65535); }, "1 to 4 numeric parts"));
+        // Build Settings > Windows > Code Signing: no secret is a setting (the password's variable is named)
+        auto signing = [](Project& p) -> WindowsCodeSigning& { return p.getWindowsProjectSettings().signing; };
+        add(boolField("windows.signing.enabled", "Sign the Windows build's .exe and .dll files (Authenticode).",
+                      [signing](Project& p) -> bool& { return signing(p).enabled; }));
+        nameChoice("windows.signing.method", "pfx: your certificate file; artifact_signing: Azure Artifact Signing (Windows hosts only).",
+                   {"pfx", "artifact_signing"}, [signing](Project& p) { return signing(p).method; },
+                   [signing](Project& p, const std::string& v) { signing(p).method = v; });
+        {
+            Setting s;
+            s.key = "windows.signing.certificate";
+            s.type = "path";
+            s.description = "The .pfx file, outside the project folder; \"\" clears it.";
+            s.get = [signing](SettingsContext& ctx) { return Json(FileUtils::pathToGenericUtf8(signing(*ctx.project()).certificate)); };
+            s.set = [signing](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                std::string text;
+                if (!readString(value, text, error)) return false;
+                const fs::path path = FileUtils::pathFromUtf8(FileUtils::portablePath(text)).lexically_normal();
+                const fs::path projectDir = ctx.project()->getProjectPath();
+                if (!text.empty()) error = platform::certificateRefusal(path.is_absolute() ? path : projectDir / path, projectDir);
+                if (!error.empty()) return false;
+                if (apply) signing(*ctx.project()).certificate = text.empty() ? fs::path() : path;
+                return true;
+            };
+            add(s);
+        }
+        add(stringSetting("windows.signing.password_env", "The environment variable holding the .pfx password (never the password).",
+                          [signing](Project& p) -> std::string& { return signing(p).passwordEnv; }, platform::isEnvironmentName,
+                          "letters, digits and _ (a variable name, never the password)"));
+        auto httpsUrl = [](const std::string& v) { return v.rfind("https://", 0) == 0; };
+        add(stringSetting("windows.signing.endpoint", "Artifact Signing: the account's regional endpoint (https://eus.codesigning.azure.net...).",
+                          [signing](Project& p) -> std::string& { return signing(p).endpoint; }, httpsUrl, "an https:// URL"));
+        add(stringSetting("windows.signing.account_name", "Artifact Signing: the account name.",
+                          [signing](Project& p) -> std::string& { return signing(p).accountName; }));
+        add(stringSetting("windows.signing.certificate_profile", "Artifact Signing: the certificate profile name.",
+                          [signing](Project& p) -> std::string& { return signing(p).certificateProfile; }));
+        add(stringSetting("windows.signing.timestamp_url", "RFC 3161 timestamp server; \"\" = the method's default, \"none\" = no timestamp.",
+                          [signing](Project& p) -> std::string& { return signing(p).timestampUrl; },
+                          [](const std::string& v) { return v == "none" || v.rfind("http://", 0) == 0 || v.rfind("https://", 0) == 0; },
+                          "an http(s) URL or none"));
+        add(stringSetting("windows.signing.description", "Optional program name in the signature.",
+                          [signing](Project& p) -> std::string& { return signing(p).description; }));
+        add(stringSetting("windows.signing.description_url", "Optional web page in the signature.",
+                          [signing](Project& p) -> std::string& { return signing(p).descriptionUrl; },
+                          [](const std::string& v) { return v.rfind("http://", 0) == 0 || v.rfind("https://", 0) == 0; }, "an http(s) URL"));
         add(stringSetting("macos.application_name", "macOS name override.", [](Project& p) -> std::string& { return p.getMacOSProjectSettings().applicationName; }));
         add(stringSetting("macos.bundle_identifier", "macOS bundle identifier override.", [](Project& p) -> std::string& { return p.getMacOSProjectSettings().bundleIdentifier; },
                           [](const std::string& v) { return isDottedIdentifier(v, appleIdPart); }, "dot-separated parts of letters, digits and hyphens"));
@@ -4959,6 +5004,8 @@ std::vector<Setting> mcpSettingsTable() {
         toolPreference("preferences.adb_path", "adb", "External Tools: adb of Build And Run on Android devices (\"\" = the Android SDK's platform-tools, then PATH).");
         toolPreference("preferences.steamcmd_path", "steamcmd", "External Tools: SteamCMD for Steam uploads (\"\" = STEAMCMD_HOME / PATH).");
         toolPreference("preferences.rcodesign_path", "rcodesign", "External Tools: rcodesign, which signs macOS builds on any computer (\"\" = PATH).");
+        toolPreference("preferences.signtool_path", "signtool", "External Tools: SignTool, which signs Windows builds on Windows (\"\" = PATH, then the Windows SDK).");
+        toolPreference("preferences.osslsigncode_path", "osslsigncode", "External Tools: osslsigncode, which signs Windows builds elsewhere (\"\" = PATH).");
         // S44 §6.8: settings.yaml externalTools.aseprite.path
         toolPreference("preferences.aseprite_path", "aseprite.path", "External Tools: the Aseprite executable Open in Aseprite starts (\"\" = JASPER_ASEPRITE, then the usual install places and PATH).");
         stringPreference("preferences.ffmpeg_path", "External Tools: ffmpeg for video imports and Recorder movies (\"\" = JASPER_FFMPEG / PATH).",
@@ -5129,6 +5176,16 @@ const Placement placements[] = {
     {"windows.company_name", "Player", "Windows", "Company Name", "windows"},
     {"windows.file_version", "Player", "Windows", "File Version", "windows"},
     {"windows.product_version", "Player", "Windows", "Product Version", "windows"},
+    {"windows.signing.enabled", "Player", "Windows", "Code Signing", "windows code signing authenticode certificate smartscreen publisher signtool"},
+    {"windows.signing.method", "Player", "Windows", "Signing Method", "windows code signing pfx azure artifact trusted signing"},
+    {"windows.signing.certificate", "Player", "Windows", "Certificate", "windows code signing pfx p12 certificate"},
+    {"windows.signing.password_env", "Player", "Windows", "Password Variable", "windows code signing pfx password environment variable"},
+    {"windows.signing.endpoint", "Player", "Windows", "Endpoint", "windows code signing azure artifact signing endpoint region"},
+    {"windows.signing.account_name", "Player", "Windows", "Account Name", "windows code signing azure artifact signing account"},
+    {"windows.signing.certificate_profile", "Player", "Windows", "Certificate Profile", "windows code signing azure artifact signing profile"},
+    {"windows.signing.timestamp_url", "Player", "Windows", "Timestamp Server", "windows code signing timestamp rfc 3161"},
+    {"windows.signing.description", "Player", "Windows", "Description", "windows code signing description"},
+    {"windows.signing.description_url", "Player", "Windows", "Description URL", "windows code signing description url"},
     {"macos.application_name", "Player", "macOS", "App Name", "macos mac"},
     {"macos.bundle_identifier", "Player", "macOS", "Bundle Identifier", "macos mac"},
     {"macos.version_name", "Player", "macOS", "Version Name", "macos mac"},
@@ -5405,6 +5462,8 @@ const Placement placements[] = {
     {"preferences.adb_path", "External Tools", "Shipping", "adb", "android device emulator run device platform-tools"},
     {"preferences.steamcmd_path", "External Tools", "Shipping", "SteamCMD", "steam upload steampipe"},
     {"preferences.rcodesign_path", "External Tools", "Shipping", "rcodesign", "macos signing codesign"},
+    {"preferences.signtool_path", "External Tools", "Shipping", "SignTool", "windows code signing authenticode signtool smartscreen"},
+    {"preferences.osslsigncode_path", "External Tools", "Shipping", "osslsigncode", "windows code signing authenticode osslsigncode"},
     {"preferences.aseprite_path", "External Tools", "Aseprite", "Aseprite", "aseprite pixel art sprite editor executable"},
     {"preferences.logging.file_level", "Logging", "", "Log File Level", "editor log"},
     {"preferences.logging.backtrace_on_error", "Logging", "", "Capture Backtrace on Errors", "stack trace"},

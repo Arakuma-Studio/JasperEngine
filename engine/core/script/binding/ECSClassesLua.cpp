@@ -40,6 +40,8 @@
 #include "component/InputFieldComponent.h"
 #include "component/OnScreenControlComponents.h"
 #include "object/GameObject.h"
+// complete where a binding takes it (LuaBridge change 12)
+#include "component/Transform.h"
 #include "PointerEventData.h"
 #include "UIEventData.h"
 #include "component/ParticleSystemComponent.h"

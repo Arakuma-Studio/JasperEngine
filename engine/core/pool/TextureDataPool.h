@@ -240,6 +240,8 @@ namespace jasperengine{
         // reads, a transcode waiting for the main thread). Readiness and screenshots wait for
         // none to be left; a finished load the next draw adopts is not counted.
         static size_t getLoadingCount();
+        // Whether a load getLoadingCount counts is the texture `id`'s (any thread)
+        static bool isLoading(const std::string& id);
         // "N texture load(s): <id> (<state>, <age> s), ..." naming at most `max`, what a wait that gives
         // up says so one occurrence tells a stuck load from a slow one; `log` also writes a line per
         // load to the log. Empty with none.

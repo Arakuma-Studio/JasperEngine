@@ -102,6 +102,16 @@ namespace jasperengine::editor {
         std::string name;           // its GameObject
     };
 
+    // Windows Code Signing: what signed the build and which of its files (absent when it was off)
+    struct BuildReportSigning {
+        std::string method;                 // "pfx", "artifact_signing"
+        std::string tool;                   // "signtool", "osslsigncode"
+        std::string timestamp;              // the RFC 3161 server ("" none)
+        std::vector<std::string> files;     // signed and verified, build paths
+        std::vector<std::string> kept;      // signed already (a vendor's DLL), left as they were
+        bool empty() const { return files.empty() && kept.empty(); }
+    };
+
     class BuildReport {
     public:
         static constexpr const char* kFileName = "build-report.json";
@@ -127,6 +137,7 @@ namespace jasperengine::editor {
         std::vector<BuildReportRuntimeKept> runtimeKept;
         // S105 R86 (absent when empty: a build without baked lighting writes the report it did)
         std::vector<BuildReportUnbakedLight> lightsWithoutBakedData;
+        BuildReportSigning signing;
         // a web build's download estimate (S99 R10: webDownloadGzipBytes); 0 for other builds
         uint64_t downloadBytesGzip = 0;
 

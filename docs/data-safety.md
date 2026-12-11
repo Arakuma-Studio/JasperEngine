@@ -25,7 +25,11 @@ goes wrong, and the rules code that writes files or adds serialized data follows
 - **One editor per project.** Opening a project another editor has open shows
   *"MyGame" is already open in another JasperEngine editor (PID 4242 on host "ws1", since 09:12).*
   with **Cancel** and **Open Anyway**. The lock is `.jasperengine/user/editor.lock`; the
-  operating system releases it when that editor exits or crashes, so a stale lock never blocks.
+  operating system releases it when that editor exits or crashes, so a stale lock never blocks:
+  the next editor takes over the file a crashed one left. An editor that closes the project
+  (quits, opens another one) deletes the file. The PID in the file is only for the message; a
+  lock still held after that PID ended (a process it started still has it) keeps the project
+  locked, and the message says so.
   On a network share without file locks the editor warns once and opens the project unlocked.
 - **Editor settings are shared safely.** Two editors saving the global `settings.yaml` merge
   their changes (each writes only the settings it changed; recent projects are merged). A
@@ -138,6 +142,12 @@ Data** lists what would go, with **Cancel** (default), **Save As…** (the origi
 data) and **Save Anyway**. Save All saves the clean documents and asks about each degraded one.
 Prefab Mode's Auto Save pauses for such a prefab. Play and Export save modified scenes first,
 so they stop and say why.
+
+An MCP client's Play start saves only the modified scenes that client alone changed (its undo
+steps since the last save); a scene another client or the editor's user changed, or one changed
+outside the undo history, plays from memory and stays modified, never written (`play` start's
+`not_saved`). The toolbar's Play saves every modified scene. Auto Save does not run in Play, so a
+crash during Play loses that scene's changes since its last Auto Save backup.
 
 Play and exported builds are made from the scene in memory, so kept unknown components are not
 in them: *Level1.scene: 2 components this editor does not know are kept in the file but not in
