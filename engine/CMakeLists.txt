@@ -1353,6 +1353,11 @@ else()
     set(JASPERENGINE_TEST_RUNNER_DEFAULT OFF)
 endif()
 option(JASPERENGINE_TEST_RUNNER "Compile the project test runner (--run-tests)" ${JASPERENGINE_TEST_RUNNER_DEFAULT})
+# The remote console (core/debug/RemoteConsole, docs/specs/console-variables-and-remote-console.md D6):
+# where the profiler is on by default (the editor, the unit tests, Debug and Development Builds); a
+# release player compiles none of it, and its sites to nothing
+option(JASPERENGINE_REMOTE_CONSOLE "Compile the remote console (console lines from the editor into a running development build)"
+    ${JASPERENGINE_PROFILER_DEFAULT})
 # Tracy remote profiling of a running development game (desktop and Android, libs/tracy)
 option(JASPERENGINE_TRACY "Send the profiler's zones, frames and plots to Tracy" OFF)
 if(JASPERENGINE_TRACY)
@@ -2364,6 +2369,9 @@ list(APPEND JASPERENGINE_SRCS core/object/voxel/GroundQuery.cpp)
 if(JASPERENGINE_TEST_RUNNER AND NOT JASPERENGINE_INPUT_SCRIPTS)
     message(FATAL_ERROR "JASPERENGINE_TEST_RUNNER needs JASPERENGINE_INPUT_SCRIPTS: replay cases run input scripts")
 endif()
+if(JASPERENGINE_REMOTE_CONSOLE)
+    list(APPEND JASPERENGINE_SRCS core/debug/RemoteConsole.cpp)
+endif()
 if(JASPERENGINE_TEST_RUNNER)
     list(APPEND JASPERENGINE_SRCS core/test/TestOptions.cpp core/test/TestResults.cpp core/test/TestRunner.cpp core/test/TestScan.cpp
                                   core/player/PlayerTests.cpp)
@@ -2638,6 +2646,7 @@ target_compile_definitions(jasperengine
         JASPERENGINE_BACKEND_TIME=$<OR:$<BOOL:${JASPERENGINE_TESTS}>,$<BOOL:${JASPERENGINE_HTMLUI_TESTS}>>
         JASPERENGINE_AUDIO_CAPTURE=$<BOOL:${JASPERENGINE_AUDIO_CAPTURE}>
         JASPERENGINE_DEVELOPMENT_BUILD=$<OR:$<BOOL:${JASPERENGINE_DEVELOPMENT_BUILD}>,$<CONFIG:Debug>>
+        JASPERENGINE_REMOTE_CONSOLE=$<BOOL:${JASPERENGINE_REMOTE_CONSOLE}>
         # missing-translation capture (game-ui-localization.md D8): where the profiler is on by default
         # (the editor, Development Builds, Debug, the unit tests) and in the HTML UI tests
         JASPERENGINE_L10N_CAPTURE=$<OR:$<BOOL:${JASPERENGINE_PROFILER_DEFAULT}>,$<BOOL:${JASPERENGINE_HTMLUI_TESTS}>>
@@ -2695,6 +2704,10 @@ if(WIN32)
     # mfplat.dll and mfreadwrite.dll are loaded at run time (Windows N editions lack them without
     # the Media Feature Pack, platform/win/MediaFoundationBackend.cpp); mfuuid is static GUIDs
     target_link_libraries(jasperengine PRIVATE winhttp iphlpapi mfuuid ole32)
+    # the remote console's loopback listener (Winsock)
+    if(JASPERENGINE_REMOTE_CONSOLE)
+        target_link_libraries(jasperengine PRIVATE ws2_32)
+    endif()
 elseif(APPLE)
     target_link_libraries(jasperengine PRIVATE "-framework Foundation" "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")

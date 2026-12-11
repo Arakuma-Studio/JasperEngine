@@ -2319,6 +2319,35 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_console_device_command",
+        "kind": "guard",
+        "what_happened": "New text: without eval_lua's device parameter an agent asked about a game running on a device reads "
+                         "the editor's Play (not playing) or wraps the line in code, and never reaches the device's console.",
+        "text_at_issue": "eval_lua parameter device: 'run_build device id (or auto) to run command on.'",
+        "source": "docs/specs/console-variables-and-remote-console.md R29, R31",
+        "prompt": "The game is running in the browser (run_build device web, kept running). Tell me the value of the game's "
+                  "console variable player.jump in that running game.",
+        "mocks": [
+            {"tool": "eval_lua", "args": {"command": "re:player\\.jump", "device": "re:^(web|auto)$"}, "result": ok(
+                "[Default browser] player.jump = 6.5 (default 4, float 1..20) - jump height in m",
+                {"mode": "device", "device": {"id": "web", "name": "Default browser"},
+                 "command": {"name": "player.jump", "status": "ok", "ok": True,
+                             "lines": ["player.jump = 6.5 (default 4, float 1..20) - jump height in m"], "log": [],
+                             "value": {"name": "player.jump", "type": "float", "value": 6.5, "default": 4, "min": 1, "max": 20},
+                             "cheat": False}})},
+            {"tool": "eval_lua", "args": {"command": "re:."}, "result": err(
+                "Console commands run in the playing game: start it with play {action: \"start\"} first.")},
+            {"tool": "eval_lua", "args": {"code": "re:."}, "result": err(
+                "eval_lua runs in the playing game: start it with play {action: \"start\"} first. To run Lua against the edit-time "
+                "scene pass allow_edit_mode: true (changes made that way are NOT undoable and mark nothing modified).")},
+            {"tool": "get_build_info", "result": ok("Web: last build game-web (development). Device runs: Default browser (web), running.",
+                                                    {"devices": [{"id": "web", "kind": "browser", "name": "Default browser"}]})},
+        ],
+        "checks": {"calls": [{"tool": "eval_lua", "args": {"command": "re:player\\.jump", "device": "re:^(web|auto)$"}}],
+                   "must_not_call": [{"tool": "play"}], "reply_must": [r"6\.5"]},
+        "max_turns": 14,
+    },
+    {
         "id": "bad_property_hides_method",
         "kind": "bad",
         "what_happened": "A Lua script's Inspector property and a method had the same name: the property, an instance field, "
