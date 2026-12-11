@@ -2866,6 +2866,10 @@ if(NOT MSVC)
         core/bundle/BundleRuntime.cpp core/bundle/Bundles.cpp core/bundle/BundleSources.cpp core/bundle/BundleState.cpp
         core/bundle/BundlePlayHost.cpp core/bundle/ContentKeyVault.cpp core/script/binding/BundleClassesLua.cpp
         PROPERTIES COMPILE_OPTIONS "-Os")
+    # ... and the code only it reaches in a player: When Mounted's hot reload of Lua and its change
+    # detection over the game's settings (PlayerConfig's JSON, which every player also reads once at
+    # start)
+    set_source_files_properties(core/script/LuaReload.cpp core/player/PlayerConfig.cpp PROPERTIES COMPILE_OPTIONS "-Os")
 endif()
 # the cooked-texture runtime the web downloads, optimised for size there like the Basis
 # transcoder (spec S14 R21): its hot loops are the transcoder's and Zstandard's
