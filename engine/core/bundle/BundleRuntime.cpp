@@ -550,6 +550,9 @@ BundleMountResult sessionMountWhenMounted(BundleSession& session, BundleFileChec
     for (const ServedScene& scene : before->scenes())
         if (!rebuild.table.findScene(scene.scene->id)) goneScenes.push_back(scene.scene->id);
 
+    result.replaced = diff.changedFiles;
+    result.replaced.insert(result.replaced.end(), diff.changedLua.begin(), diff.changedLua.end());
+    std::sort(result.replaced.begin(), result.replaced.end());
     sessionPublish(session, std::move(rebuild.table));
     const BundleTable& table = *session.table;
     for (const int bundle : diff.becameActive) result.activated.push_back(table.manifest(bundle).name);

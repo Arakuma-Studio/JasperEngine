@@ -449,59 +449,98 @@ BundleMountResult Bundles::mountNow(const std::string& path, const BundleMountOp
     return bundlesFinishMount(session->id, bundle::checkBundleFile(file, verify), options);
 }
 
-BundleMountResult Bundles::unlock(const std::string& name, const std::string& key, bool remember) {
-    BundleMountResult result;
-    result.name = name;
-    bundle::BundleSession* session = bundle::bundleSession();
-    if (!session) {
-        result.error = bundlesNoBundles();
-        return result;
-    }
-    bundle::CipherKey cipherKey{};
-    if (!bundle::parseOwnKey(key, cipherKey)) {
-        result.error = {bundle::kBadKey, "a bundle's own key is 64 hex digits, as the export wrote it beside the bundle"};
-        return result;
-    }
-    if (remember && !bundle::sessionHasProjectKey()) {
-        bundle::wipe(cipherKey);
-        std::string error;
-        std::string sealed;
-        bundle::sessionContentKeys().seal("", sealed, error);
-        result.error = {"not_available", error};
-        return result;
-    }
-    // the newest file of that name waiting for its key
-    bundle::SessionFile* waiting = nullptr;
-    for (bundle::SessionFile& file : session->files) {
-        if (file.removed || !file.check.ownKey || file.check.name() != name || file.check.ok()) continue;
-        if (file.check.status != bundle::kLocked && file.check.status != bundle::kBadKey) continue;
-        if (!waiting || file.check.stamp() > waiting->check.stamp()) waiting = &file;
-    }
-    if (!waiting) {
-        bundle::wipe(cipherKey);
-        if (const std::optional<BundleInfo> known = get(name); known && known->status == "active") {
-            result.status = known->status;
-            result.stamp = known->stamp;
+namespace {
+
+    BundleMountResult bundlesUnlockNow(const std::string& name, const std::string& key, const BundleUnlockOptions& options,
+                                       const Bundles::MountCallback& callback) {
+        const bool remember = options.remember;
+        BundleMountResult result;
+        result.name = name;
+        bundle::BundleSession* session = bundle::bundleSession();
+        if (!session) {
+            result.error = bundlesNoBundles();
             return result;
         }
-        result.error = {"not_in_bundle_directory", "no locked file of bundle '" + name + "' is in " + DIRECTORY +
-                                                       ": download it there, then Bundles.mount(path, {key = ...})"};
+        if (!options.apply.empty() && options.apply != "next_start" && options.apply != "when_mounted") {
+            result.error = {"not_available", "apply is \"next_start\" or \"when_mounted\", not \"" + options.apply + "\""};
+            return result;
+        }
+        const bool whenMounted = options.apply == "when_mounted" ||
+                                 (options.apply.empty() && session->options.applyUpdates == player::PlayerConfig::ApplyUpdates::WhenMounted);
+        bundle::CipherKey cipherKey{};
+        if (!bundle::parseOwnKey(key, cipherKey)) {
+            result.error = {bundle::kBadKey, "a bundle's own key is 64 hex digits, as the export wrote it beside the bundle"};
+            return result;
+        }
+        if (remember && !bundle::sessionHasProjectKey()) {
+            bundle::wipe(cipherKey);
+            std::string error;
+            std::string sealed;
+            bundle::sessionContentKeys().seal("", sealed, error);
+            result.error = {"not_available", error};
+            return result;
+        }
+        // the newest file of that name waiting for its key
+        bundle::SessionFile* waiting = nullptr;
+        for (bundle::SessionFile& file : session->files) {
+            if (file.removed || !file.check.ownKey || file.check.name() != name || file.check.ok()) continue;
+            if (file.check.status != bundle::kLocked && file.check.status != bundle::kBadKey) continue;
+            if (!waiting || file.check.stamp() > waiting->check.stamp()) waiting = &file;
+        }
+        if (!waiting) {
+            bundle::wipe(cipherKey);
+            if (const std::optional<BundleInfo> known = Bundles::get(name); known && known->status == "active") {
+                result.status = known->status;
+                result.stamp = known->stamp;
+                return result;
+            }
+            result.error = {"not_in_bundle_directory", "no locked file of bundle '" + name + "' is in " + Bundles::DIRECTORY +
+                                                           ": download it there, then Bundles.mount(path, {key = ...})"};
+            return result;
+        }
+        bundle::BundleFileCheck check = waiting->check;
+        const bool opened = bundle::unlockBundleFile(check, cipherKey);
+        bundle::wipe(cipherKey);
+        if (!opened) {
+            // R54: a wrong key gives bad_key, and the file stays locked for the right one
+            result.error = {check.status, check.reason};
+            result.status = check.status;
+            result.stamp = static_cast<int64_t>(check.stamp());
+            waiting->check.status = bundle::kBadKey;
+            waiting->check.reason = check.reason;
+            return result;
+        }
+        // R54: its own new paths are readable at once (At Next Start); under When Mounted the rest
+        // (the copies it replaces, Lua reloads, settings) is applied at the next safe point, as a
+        // mount's is: the call may come in the middle of a frame
+        auto scheduled = std::make_shared<bundle::BundleFileCheck>(check);
+        result = bundle::sessionMount(*session, std::move(check));
+        if (remember) bundlesRemember(*session, result, key);
+        if (whenMounted && !result.error) {
+            result.applies = "next_frame";
+            BundleMountOptions apply;
+            apply.apply = "when_mounted";
+            const uint64_t sessionId = session->id;
+            const auto since = std::chrono::steady_clock::now();
+            jobs::postToMain([sessionId, scheduled, apply, callback, since]() { bundlesApplyWhenSafe(sessionId, scheduled, apply, callback, since); });
+        }
         return result;
     }
-    bundle::BundleFileCheck check = waiting->check;
-    const bool opened = bundle::unlockBundleFile(check, cipherKey);
-    bundle::wipe(cipherKey);
-    if (!opened) {
-        // R54: a wrong key gives bad_key, and the file stays locked for the right one
-        result.error = {check.status, check.reason};
-        result.status = check.status;
-        result.stamp = static_cast<int64_t>(check.stamp());
-        waiting->check.status = bundle::kBadKey;
-        waiting->check.reason = check.reason;
-        return result;
+
+}
+
+BundleMountResult Bundles::unlock(const std::string& name, const std::string& key, bool remember) {
+    BundleUnlockOptions options;
+    options.remember = remember;
+    return unlock(name, key, options, nullptr);
+}
+
+BundleMountResult Bundles::unlock(const std::string& name, const std::string& key, const BundleUnlockOptions& options, MountCallback callback) {
+    BundleMountResult result = bundlesUnlockNow(name, key, options, callback);
+    // a callback is called once: with the When Mounted result when one is scheduled, else now's
+    if (callback && result.applies.empty()) {
+        MainThreadQueue::post([callback, result]() { callback(result); });
     }
-    result = bundle::sessionMount(*session, std::move(check));
-    if (remember) bundlesRemember(*session, result, key);
     return result;
 }
 
