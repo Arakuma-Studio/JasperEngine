@@ -89,6 +89,7 @@ namespace jasperengine::editor{
     class ApplyPaletteDialog;
     class PaletteWindow;
     class PixelArtCheckWindow;
+    class SceneCheckWindow;
     class PixelArtCleanupWindow;
     namespace tilemap {
         class TilePaletteWindow;
@@ -300,6 +301,7 @@ namespace jasperengine::editor{
         // S43: Window > 2D > Palette and the Apply Palette / Reduce Colours dialog
         PaletteWindow* paletteWindow = nullptr;
         PixelArtCheckWindow* pixelArtCheckWindow = nullptr;
+        SceneCheckWindow* sceneCheckWindow = nullptr;
         PixelArtCleanupWindow* pixelArtCleanupWindow = nullptr;
         tilemap::TilePaletteWindow* tilePaletteWindow = nullptr;
         tilemap::TilesetEditorWindow* tilesetEditorWindow = nullptr;
@@ -530,6 +532,8 @@ namespace jasperengine::editor{
         // "JasperEngine closed unexpectedly last time" under the menu bar, after the S03
         // recovery modal (Preferences > Diagnostics > Show Crash Notice On Startup)
         void showCrashNotice();
+        // "JasperEngine nightly-YYYYMMDD is available" under the menu bar (util/UpdateCheck.h)
+        void showUpdateNotice();
         // "The editor was not responding for 7.4 s (...)" above the footer for 8 s
         void showHangToast();
         void buildDockspace(bool resetLayout = false);
@@ -816,6 +820,7 @@ namespace jasperengine::editor{
         void openPaletteWindow(const std::string& palettePath, const std::string& texturePath) override;
         PaletteWindow* getPaletteWindow() const { return paletteWindow; }
         PixelArtCheckWindow* getPixelArtCheckWindow() const { return pixelArtCheckWindow; }
+        SceneCheckWindow* getSceneCheckWindow() const { return sceneCheckWindow; }
         PixelArtCleanupWindow* getPixelArtCleanupWindow() const { return pixelArtCleanupWindow; }
         tilemap::TilePaletteWindow* getTilePaletteWindow() const { return tilePaletteWindow; }
         tilemap::TilesetEditorWindow* getTilesetEditorWindow() const { return tilesetEditorWindow; }

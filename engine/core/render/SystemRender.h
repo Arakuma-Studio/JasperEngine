@@ -10,6 +10,7 @@
 #include "texture/TextureFormat.h"
 #include <stddef.h>
 #include <stdint.h>
+#include <atomic>
 #include <functional>
 #include <string>
 #include <vector>
@@ -50,6 +51,8 @@ namespace jasperengine{
         static void setup();
         // a new id each setup: a GPU handle made before means nothing after it
         static uint64_t getContextId();
+        // the counter getContextId reads (isCurrentRenderContext reads it inline)
+        static const std::atomic<uint64_t>& getContextCounter();
 
         // GPU objects of a kind alive now, and the most there can be
         static int getResourcesInUse(GpuResourceKind kind);
@@ -213,6 +216,9 @@ namespace jasperengine{
         static void updateGpuCreation();
         static GpuCreationStats getGpuCreationStats();
         static bool isGpuCreationIdle();
+        // the frames from now are hidden under a screen transition's cover: shaders and pipelines
+        // are published within this budget (ms; 0: visible, the Main Thread Budget)
+        static void setGpuCreationCoveredBudget(double ms);
         // updates until idle or the timeout (tests, the benchmark): true when idle
         static bool waitGpuCreationIdle(double timeoutMs);
         // the GPU is a software rasterizer (llvmpipe, softpipe, SwiftShader): what is drawn costs

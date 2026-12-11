@@ -10418,7 +10418,25 @@
   },
   {
    "display_name": "Particle System",
-   "enum_options": {},
+   "enum_options": {
+    "path.mode": [
+     [
+      0,
+      "authored",
+      "Authored"
+     ],
+     [
+      1,
+      "endpoints",
+      "Endpoints"
+     ],
+     [
+      2,
+      "spline",
+      "Spline"
+     ]
+    ]
+   },
    "has_enabled": true,
    "icon": "ef81ad",
    "key": "particlesystem",
@@ -10430,9 +10448,11 @@
     "exposedValues",
     "inlineEffect",
     "legacyFrom",
+    "path",
     "playOnAwake",
     "playbackSpeed",
     "seed",
+    "skinnedMeshRenderer",
     "sortingLayer",
     "sortingOrder",
     "useUnscaledTime"
@@ -10469,6 +10489,41 @@
      0,
      true
     ],
+    "path.from": [
+     5,
+     0,
+     true
+    ],
+    "path.fromObject": [
+     16,
+     0,
+     true
+    ],
+    "path.mode": [
+     13,
+     0,
+     true
+    ],
+    "path.path": [
+     1,
+     0,
+     true
+    ],
+    "path.spline": [
+     16,
+     0,
+     true
+    ],
+    "path.to": [
+     5,
+     0,
+     true
+    ],
+    "path.toObject": [
+     16,
+     0,
+     true
+    ],
     "playOnAwake": [
      0,
      0,
@@ -10482,6 +10537,11 @@
     "seed": [
      9,
      2199023255552,
+     true
+    ],
+    "skinnedMeshRenderer": [
+     16,
+     0,
      true
     ],
     "sortingLayer": [
@@ -10531,6 +10591,41 @@
      0,
      true
     ],
+    "path.from": [
+     5,
+     0,
+     true
+    ],
+    "path.fromObject": [
+     16,
+     0,
+     true
+    ],
+    "path.mode": [
+     13,
+     0,
+     true
+    ],
+    "path.path": [
+     1,
+     0,
+     true
+    ],
+    "path.spline": [
+     16,
+     0,
+     true
+    ],
+    "path.to": [
+     5,
+     0,
+     true
+    ],
+    "path.toObject": [
+     16,
+     0,
+     true
+    ],
     "playOnAwake": [
      0,
      0,
@@ -10544,6 +10639,11 @@
     "seed": [
      9,
      2199023255552,
+     true
+    ],
+    "skinnedMeshRenderer": [
+     16,
+     0,
      true
     ],
     "sortingLayer": [
@@ -33674,6 +33774,41 @@
     0,
     true
    ],
+   "path.from": [
+    5,
+    0,
+    true
+   ],
+   "path.fromObject": [
+    16,
+    0,
+    true
+   ],
+   "path.mode": [
+    13,
+    0,
+    true
+   ],
+   "path.path": [
+    1,
+    0,
+    true
+   ],
+   "path.spline": [
+    16,
+    0,
+    true
+   ],
+   "path.to": [
+    5,
+    0,
+    true
+   ],
+   "path.toObject": [
+    16,
+    0,
+    true
+   ],
    "playOnAwake": [
     0,
     0,
@@ -33687,6 +33822,11 @@
    "seed": [
     9,
     2199023255552,
+    true
+   ],
+   "skinnedMeshRenderer": [
+    16,
+    0,
     true
    ],
    "sortingLayer": [
@@ -37691,6 +37831,11 @@
     0,
     true
    ],
+   "paths[N].fromObject": [
+    16,
+    0,
+    true
+   ],
    "paths[N].mode": [
     13,
     0,
@@ -37708,6 +37853,11 @@
    ],
    "paths[N].to": [
     5,
+    0,
+    true
+   ],
+   "paths[N].toObject": [
+    16,
     0,
     true
    ],

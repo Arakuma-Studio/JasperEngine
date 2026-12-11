@@ -11,14 +11,18 @@
 #include "component/MeshComponent.h"
 #include "object/Camera.h"
 #include "object/Light.h"
+#include "object/Mesh.h"
 #include "object/Model.h"
 #include "object/Primitive.h"
 #include "render/ObjectRender.h"
 #include "render/SystemRender.h"
+#include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
+#include "texture/Material.h"
 
 #include "GpuEnvironment.h"
 #include "LogCapture.h"
+#include "Readback.h"
 #include "TempDir.h"
 
 #include <gtest/gtest.h>
@@ -26,6 +30,7 @@
 #include <array>
 #include <fstream>
 #include <string>
+#include <vector>
 
 namespace SkinPaletteGpuTest_cpp {
 
@@ -156,6 +161,64 @@ TEST(SkinPaletteGpu, SkinOverTheOldLimitLoads){
     ASSERT_NE(mesh, nullptr);
     EXPECT_EQ(mesh->bonesMatrix.stored(), 200u);
     EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// A mesh made with bone ids and no palette (no model gave it a skin) whose vertices name joint 5:
+// its palette gets identity rows up to that joint, so the skinned draw fetches inside it and the
+// plate draws at rest. With one row, joint 5 was fetched past the palette (texelFetch past a GLES
+// or GL texture is undefined; llvmpipe returns zeros, which collapse the plate to a point).
+TEST(SkinPaletteGpu, JointsPastThePaletteGetIdentityRows){
+    JASPER_REQUIRE_GPU();
+    const LogCapture log;
+    Scene scene;
+    scene.setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
+    Camera camera(&scene);
+    camera.setType(CameraType::CAMERA_PERSPECTIVE);
+    camera.setPosition(0.0f, 0.0f, 3.0f);
+    camera.setTarget(0.0f, 0.0f, 0.0f);
+    camera.activate();
+    Mesh plate(&scene);
+    {
+        MeshComponent& mesh = plate.getComponent<MeshComponent>();
+        mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
+        mesh.numSubmeshes = 1;
+        mesh.buffer.clear();
+        mesh.buffer.addAttribute(AttributeType::POSITION, 3);
+        mesh.buffer.addAttribute(AttributeType::BONEIDS, 4);
+        mesh.buffer.addAttribute(AttributeType::BONEWEIGHTS, 4);
+        Attribute* position = mesh.buffer.getAttribute(AttributeType::POSITION);
+        Attribute* ids = mesh.buffer.getAttribute(AttributeType::BONEIDS);
+        Attribute* weights = mesh.buffer.getAttribute(AttributeType::BONEWEIGHTS);
+        const float corners[4][2] = {{-1.0f, -1.0f}, {1.0f, -1.0f}, {1.0f, 1.0f}, {-1.0f, 1.0f}};
+        for (const auto& corner : corners){
+            mesh.buffer.addVector3(position, Vector3(corner[0], corner[1], 0.0f));
+            mesh.buffer.addVector4(ids, Vector4(5.0f, 0.0f, 0.0f, 0.0f));
+            mesh.buffer.addVector4(weights, Vector4(1.0f, 0.0f, 0.0f, 0.0f));
+        }
+        std::vector<uint16_t> indices = {0, 1, 2, 0, 2, 3};
+        mesh.indices.clear();
+        mesh.indices.setValues(0, mesh.indices.getAttribute(AttributeType::INDEX), indices.size(), (char*)&indices[0], sizeof(uint16_t));
+        scene.getSystem<MeshSystem>()->calculateMeshAABB(mesh);
+    }
+    plate.setMaterial(Material());
+    plate.setReceiveLights(false);
+    Engine::setScene(&scene);
+    Scene* current = &scene;
+    ASSERT_TRUE(GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
+    GpuEnvironment::drawFrames(2);
+
+    const MeshComponent& mesh = plate.getComponent<MeshComponent>();
+    EXPECT_TRUE(mesh.submeshes[0].hasSkinning);
+    EXPECT_GE(mesh.bonesMatrix.stored(), 6u) << "a row for joint 5";
+    EXPECT_GE(mesh.bonesUploadRows, 6u) << "the palette the draw fetches from holds joint 5";
+    Framebuffer& target = GpuEnvironment::target();
+    std::vector<uint8_t> rgba;
+    ASSERT_TRUE(readTexture(target.getRender().getColorTexture(), (int)target.getWidth(), (int)target.getHeight(), rgba));
+    const size_t centre = ((size_t)(target.getHeight() / 2) * target.getWidth() + target.getWidth() / 2) * 4;
+    ASSERT_LT(centre + 3, rgba.size());
+    EXPECT_GT((int)rgba[centre], 128) << "the plate draws at rest over the centre (white, unlit)";
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+    Engine::removeScene(&scene);
 }
 
 // A palette taller than the device's textures (2,048 rows at least on GLES3/WebGL2) fails the

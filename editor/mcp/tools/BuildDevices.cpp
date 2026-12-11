@@ -371,8 +371,11 @@ void builddevice::runBuildOnDevice(const CallPtr& call) {
         BuildPlatform platform = BuildPlatform::Android;
         std::vector<RunDevice> devices;
         std::error_code ec;
-        if (deviceId == "web" || (!path.empty() && (fs::is_directory(path, ec) ? fs::exists(path / "index.html", ec) && path.extension() != ".app"
-                                                                                : path.extension() == ".html"))) {
+        if (deviceId == "host") {
+            // this computer's player, through the host runner (its log in the Console, keep_running)
+            platform = hostBuildPlatform();
+        } else if (deviceId == "web" || (!path.empty() && (fs::is_directory(path, ec) ? fs::exists(path / "index.html", ec) && path.extension() != ".app"
+                                                                                       : path.extension() == ".html"))) {
             platform = BuildPlatform::Web;
         } else if (!path.empty() && path.extension() == ".app") {
             platform = BuildPlatform::IOS;
@@ -393,7 +396,9 @@ void builddevice::runBuildOnDevice(const CallPtr& call) {
         const RunDevice device = *picked;
         // R15: only the package this project built, unchanged
         fs::path package = path;
-        const fs::path recorded = builtplayers::recordedPath(internalDir, packageMode(platform));
+        fs::path recorded = builtplayers::recordedPath(internalDir, packageMode(platform));
+        // this computer: Build And Run's package, else the last desktop build's player
+        if (recorded.empty() && deviceId == "host") recorded = builtplayers::recordedPath(internalDir, "desktop");
         if (package.empty()) package = recorded;
         if (platform == BuildPlatform::Web && fs::is_directory(package, ec)) package /= "index.html";
         if (package.empty()) {

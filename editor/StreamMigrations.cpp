@@ -1001,6 +1001,171 @@ namespace {
         log.info("Main Camera: the default camera this 2D scene drew through, as a GameObject (scenes draw no world without a camera now)");
     }
 
+    // ---------------------------------------------------------------- rotations by name (#579)
+
+    // Where a scene of format 12 and a prefab of version 11 hold a rotation: a component's key and
+    // its key in that component, or in each element of one of its lists
+    struct StoredRotation {
+        const char* component;
+        const char* list;
+        const char* key;
+    };
+    const StoredRotation kStoredRotations[] = {
+        {"transform", nullptr, "rotation"},
+        {"transform", nullptr, "billboardRotation"},
+        // not written since scene 4 / prefab 6, but read when a file has it: a prefab of version 1
+        // or 2 still does (no step strips it there)
+        {"transform", nullptr, "worldRotation"},
+        {"rigidbody", nullptr, "inertiaTensorRotation"},
+        {"rigidbody", "colliders", "rotation"},
+        {"instancedmesh", "instances", "rotation"},
+        {"bone", nullptr, "bindRotation"},
+        {"joint3d", nullptr, "motorTargetRotation"},
+        {"joint3d", nullptr, "targetRotation"},
+        {"rotationtween", nullptr, "startRotation"},
+        {"rotationtween", nullptr, "endRotation"},
+    };
+
+    void nameRotation(YAML::Node owner, const char* key){
+        if (!owner.IsMap())
+            return;
+        YAML::Node value = owner[key];
+        Quaternion rotation;
+        // anything but four numbers is left for the decoder to report
+        if (value && editor::Stream::decodeQuaternionWXYZ(value, rotation))
+            owner[key] = editor::Stream::encodeQuaternion(rotation);
+    }
+
+    void nameComponentRotations(const std::string& component, YAML::Node value){
+        if (!value.IsMap())
+            return;
+        for (const StoredRotation& stored : kStoredRotations){
+            if (component != stored.component)
+                continue;
+            if (!stored.list){
+                nameRotation(value, stored.key);
+                continue;
+            }
+            YAML::Node list = value[stored.list];
+            if (list && list.IsSequence()){
+                for (YAML::Node element : list)
+                    nameRotation(element, stored.key);
+            }
+        }
+    }
+
+    // Every component map below node: a GameObject's, a prefab member's, a prefab instance's
+    // overrides, a clipboard's
+    void nameRotationsBelow(YAML::Node node){
+        if (node.IsMap()){
+            for (auto it = node.begin(); it != node.end(); ++it){
+                if (it->first.IsScalar() && it->first.Scalar() == "components" && it->second.IsMap()){
+                    for (auto component = it->second.begin(); component != it->second.end(); ++component){
+                        if (component->first.IsScalar())
+                            nameComponentRotations(component->first.Scalar(), component->second);
+                    }
+                }else{
+                    nameRotationsBelow(it->second);
+                }
+            }
+        }else if (node.IsSequence()){
+            for (YAML::Node child : node)
+                nameRotationsBelow(child);
+        }
+    }
+
+    // ---------------------------------------------------------------- unclipped stick knobs (#570)
+
+    // The GameObject nodes of a list (a scene's entities, a prefab's members) and their children, by id
+    void collectGameObjectNodes(const YAML::Node& list, std::map<uint64_t, YAML::Node>& out){
+        if (!list || !list.IsSequence())
+            return;
+        for (const YAML::Node& record : list){
+            if (!record.IsMap())
+                continue;
+            const YAML::Node id = record["entity"];
+            if (id && id.IsScalar()){
+                try {
+                    out[editor::YamlNumbers::as<uint64_t>(id)] = record;
+                } catch (const YAML::Exception&) {
+                }
+            }
+            collectGameObjectNodes(record["children"], out);
+        }
+    }
+
+    // An Image clips its children to its rect, so the knob of an On-Screen Stick made before the
+    // stick's Background and Handle ignored the scissor (#570's first fix, which set the flag only on
+    // new sticks) was cut at full tilt. The flag's default false of such a file cannot be told from
+    // one a user unticked since: both are set, as nobody wants a clipped knob
+    int unclipStickKnobsOf(const YAML::Node& list){
+        std::map<uint64_t, YAML::Node> nodes;
+        collectGameObjectNodes(list, nodes);
+        int set = 0;
+        for (const auto& [id, record] : nodes){
+            const YAML::Node components = record["components"];
+            const YAML::Node stick = components && components.IsMap() ? components["onscreenstick"] : YAML::Node();
+            if (!stick || !stick.IsMap())
+                continue;
+            for (const char* part : {"background", "handle"}){
+                const YAML::Node ref = stick[part];
+                if (!ref || !ref.IsScalar())
+                    continue;
+                uint64_t child = 0;
+                try {
+                    child = editor::YamlNumbers::as<uint64_t>(ref);
+                } catch (const YAML::Exception&) {
+                    continue;
+                }
+                const auto found = nodes.find(child);
+                if (child == 0 || found == nodes.end() || !found->second["components"] || !found->second["components"].IsMap())
+                    continue;
+                YAML::Node layout = found->second["components"]["recttransform"];
+                if (!layout || !layout.IsMap())
+                    continue;
+                const YAML::Node flag = layout["ignoreScissor"];
+                if (flag && flag.IsScalar() && flag.Scalar() == "true")
+                    continue;
+                layout["ignoreScissor"] = true;
+                set++;
+            }
+        }
+        return set;
+    }
+
+    void logStickKnobs(int set, MigrationLog& log){
+        if (set > 0){
+            log.info("On-Screen Stick: " + std::to_string(set) + (set == 1 ? " Background or Handle" : " Backgrounds and Handles") +
+                     " Ignore Scissor, so the knob at full tilt is no longer cut by the base");
+        }
+    }
+
+    // Scene 12 -> 13: a rotation was four numbers [w, x, y, z], which nothing outside the editor
+    // could tell from the tools' [x, y, z, w]; it is {x, y, z, w} by name now, as Unity writes it.
+    // And the On-Screen Sticks' knobs are no longer clipped (#570)
+    void sceneV12ToV13(YAML::Node& root, MigrationLog& log){
+        nameRotationsBelow(root["entities"]);
+        logStickKnobs(unclipStickKnobsOf(root["entities"]), log);
+    }
+
+    // Prefab 11 -> 12: the same for its members (and the instances nested in them)
+    void prefabV11ToV12(YAML::Node& root, MigrationLog& log){
+        nameRotationsBelow(root["members"]);
+        logStickKnobs(unclipStickKnobsOf(root["members"]), log);
+    }
+
+}
+
+void StreamMigrations::nameRotations(YAML::Node node){
+    nameRotationsBelow(node);
+}
+
+void StreamMigrations::nameRotations(const std::string& component, YAML::Node value){
+    nameComponentRotations(component, value);
+}
+
+int StreamMigrations::unclipStickKnobs(const YAML::Node& list){
+    return unclipStickKnobsOf(list);
 }
 
 const char* StreamMigrations::versionKey(DocumentKind kind){
@@ -1009,11 +1174,11 @@ const char* StreamMigrations::versionKey(DocumentKind kind){
 
 int StreamMigrations::currentVersion(DocumentKind kind){
     switch (kind){
-        case DocumentKind::Scene: return 12;
+        case DocumentKind::Scene: return 13;
         case DocumentKind::Project: return 2;
         case DocumentKind::Material: return 1;
         // Prefab::FILE_VERSION
-        case DocumentKind::Prefab: return 11;
+        case DocumentKind::Prefab: return 12;
     }
     return 0;
 }
@@ -1058,6 +1223,7 @@ const std::vector<Migration>& StreamMigrations::table(DocumentKind kind){
         {9, 10, "HTML UI render mode: older scenes keep Screen Space - Camera", sceneV9ToV10},
         {10, 11, "Text pivots to Text Anchor; Animators keep their root drift", sceneTextAnchorAndRootDrift},
         {11, 12, "a 2D scene without a camera gets a Main Camera (the default camera it drew through)", sceneMain2DCamera},
+        {12, 13, "rotations by name {x, y, z, w} (were [w, x, y, z]); On-Screen Stick knobs no longer clipped", sceneV12ToV13},
     };
     static const std::vector<Migration> project = {
         {0, 1, "stamp the project format version", projectV0ToV1},
@@ -1076,6 +1242,7 @@ const std::vector<Migration>& StreamMigrations::table(DocumentKind kind){
         {8, 9, "sprite sheets (identity: an older prefab has none)", sheetSpritesIdentity},
         {9, 10, "mesh assets; linked materials keep the embedded copies", prefabV9ToV10},
         {10, 11, "Text pivots to Text Anchor; Animators keep their root drift", prefabTextAnchorAndRootDrift},
+        {11, 12, "rotations by name {x, y, z, w} (were [w, x, y, z]); On-Screen Stick knobs no longer clipped", prefabV11ToV12},
     };
 
     switch (kind){
@@ -1093,6 +1260,13 @@ MigrationResult StreamMigrations::migrate(DocumentKind kind, YAML::Node& root){
     result.versionCurrent = currentVersion(kind);
     if (!root || !root.IsMap() || result.newer() || result.versionRead == result.versionCurrent)
         return result;
+    // A prefab of version 1 or 2 runs no step: Prefab::loadRegistry converts its layout, which it
+    // tells by that version, so the file keeps it. Its rotations are [w, x, y, z] all the same, and
+    // the decoder takes only named ones (#579)
+    if (kind == DocumentKind::Prefab && result.versionRead < table(kind).front().from){
+        nameRotationsBelow(root);
+        return result;
+    }
 
     int version = result.versionRead;
     for (const Migration& migration : table(kind)){
