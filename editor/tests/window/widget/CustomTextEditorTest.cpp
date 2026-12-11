@@ -416,6 +416,49 @@ TEST(CustomTextEditorDiff, KeysAndMarkerClick) {
     EXPECT_EQ(editor.GetDiffPeekChange(), -1);
 }
 
+// script-debugging R37 (AC16): a click in the breakpoint column calls back with its line (left to
+// toggle, right for the settings) and leaves the caret where it was; the column is shown only when
+// asked, and the change markers move right of it
+TEST(CustomTextEditor, BreakpointGutterClicksCallBackWithTheLine) {
+    EditorInput input;
+    Editor editor(SyntaxLanguage::Lua, "local a = 1\nlocal b = 2\nprint(a + b)\n");
+    editor.SetBreakpointGutter(true);
+    std::vector<std::pair<int, bool>> clicks;
+    editor.SetBreakpointCallback([&](int line, bool right) { clicks.emplace_back(line, right); });
+    editor.SetBreakpointMarkers({CustomTextEditor::BreakpointMarker{2, true, false, false, true}});
+    editor.SetCursorPosition(0, 3);
+    input.frame(editor);
+
+    const ImVec2 origin = input.textOrigin();
+    const ImVec2 metrics = input.fontMetrics();
+    const float lineHeight = std::round(metrics.y * 1.35f);
+    input.click(editor, ImVec2(origin.x + 2.0f, origin.y + lineHeight * 1.5f));
+    ASSERT_EQ(clicks.size(), 1u);
+    EXPECT_EQ(clicks[0].first, 1);
+    EXPECT_FALSE(clicks[0].second);
+    EXPECT_EQ(cursor(editor), "0:3") << "the click went to the gutter, not the text";
+    EXPECT_EQ(editor.BreakpointGutterLineAt(ImVec2(origin.x + 2.0f, origin.y + lineHeight * 2.5f)), 2);
+
+    // right button: the settings of the dot there
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(origin.x + 2.0f, origin.y + lineHeight * 2.5f);
+    input.frame(editor);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+    input.frame(editor);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+    input.frame(editor);
+    ASSERT_EQ(clicks.size(), 2u);
+    EXPECT_EQ(clicks[1].first, 2);
+    EXPECT_TRUE(clicks[1].second);
+
+    // no column: a click there is a click in the text
+    editor.SetBreakpointGutter(false);
+    input.frame(editor);
+    EXPECT_EQ(editor.BreakpointGutterLineAt(ImVec2(origin.x + 2.0f, origin.y + lineHeight * 1.5f)), -1);
+    input.click(editor, ImVec2(origin.x + 2.0f, origin.y + lineHeight * 1.5f));
+    EXPECT_EQ(clicks.size(), 2u);
+}
+
 namespace {
 
     bool suggests(SyntaxLanguage language, const std::string& text, const std::string& label) {
