@@ -189,8 +189,19 @@ namespace jasperengine {
 
         // For editor scripts use
         static std::string normalizePtrTypeName(std::string value);
-        template <typename T>
-        static bool pushEntityHandleTyped(lua_State* L, Scene* scene, Entity entity);
+
+        // A Lua wrapper class over a GameObject (lua-api.md 1.2, 4): `has` tells whether the
+        // GameObject has the wrapper's component (null: the wrapper is of the GameObject itself:
+        // EntityHandle, GameObject, Primitive); `push` pushes the wrapper (nil and false on failure)
+        struct LuaWrapperType {
+            const char* name;
+            bool (*has)(Scene* scene, Entity entity);
+            bool (*push)(lua_State* L, Scene* scene, Entity entity);
+        };
+        // every wrapper class this build binds (binding/ComponentWrappersLua.cpp)
+        static const std::vector<LuaWrapperType>& getWrapperTypes();
+        // by its exact name, or ignoring case; null when none
+        static const LuaWrapperType* findWrapperType(const std::string& name, bool ignoreCase = false);
 
         static bool createLuaScriptInstance(lua_State* L, Scene* scene, Entity entity, ScriptEntry& scriptEntry);
         static void resolveLuaScriptReferences(lua_State* L, Scene* scene, ScriptEntry& scriptEntry);

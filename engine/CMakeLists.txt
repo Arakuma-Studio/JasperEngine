@@ -2093,6 +2093,7 @@ set(JASPERENGINE_SRCS
     core/script/binding/HtmlUIAnimeLua.cpp
     core/script/binding/CoroutineClassesLua.cpp
     core/script/binding/ScriptClassesLua.cpp
+    core/script/binding/ComponentWrappersLua.cpp
     core/shader/RuntimeShaderCompiler.cpp
     core/shader/ShaderData.cpp
     core/shader/ShaderDataSerializer.cpp

@@ -1642,105 +1642,16 @@ std::string LuaBinding::normalizePtrTypeName(std::string value) {
     return value;
 }
 
-template <typename T>
-bool LuaBinding::pushEntityHandleTyped(lua_State* L, jasperengine::Scene* scene, jasperengine::Entity entity) {
-    T handle(scene, entity);
-    if (!luabridge::push<T>(L, handle)) {
-        lua_pushnil(L);
-        return false;
-    }
-    return true;
-}
-
 bool LuaBinding::pushEntityHandleByType(lua_State* L, jasperengine::Scene* scene, jasperengine::Entity entity, const std::string& ptrTypeName) {
     const std::string key = normalizePtrTypeName(ptrTypeName);
-
-    #define DISPATCH_TYPE(Type, KeyName) \
-        if (key == KeyName) return pushEntityHandleTyped<Type>(L, scene, entity)
-
-    DISPATCH_TYPE(Fog, "fog");
-    DISPATCH_TYPE(Skybox, "skybox");
-    DISPATCH_TYPE(ReflectionProbe, "reflectionprobe");
-    DISPATCH_TYPE(FluidSimulation, "fluidsimulation");
-    DISPATCH_TYPE(GameObject, "gameobject");
-    DISPATCH_TYPE(Camera, "camera");
-    DISPATCH_TYPE(Light, "light");
-    DISPATCH_TYPE(Light2D, "light2d");
-    DISPATCH_TYPE(ShadowCaster2D, "shadowcaster2d");
-    DISPATCH_TYPE(CapsuleShadowCaster, "capsuleshadowcaster");
-    DISPATCH_TYPE(Mesh, "mesh");
-    DISPATCH_TYPE(Primitive, "primitive");
-    DISPATCH_TYPE(Lattice, "lattice");
-    DISPATCH_TYPE(Mirror, "mirror");
-    DISPATCH_TYPE(Terrain, "terrain");
-    DISPATCH_TYPE(Tilemap, "tilemap");
-    DISPATCH_TYPE(TilemapLayer, "tilemaplayer");
-    DISPATCH_TYPE(Grid, "grid");
-    DISPATCH_TYPE(Model, "model");
-    DISPATCH_TYPE(Spline, "spline");
-#if JASPERENGINE_VOXEL
-    DISPATCH_TYPE(VoxelVolume, "voxelvolume");
-#endif
-    DISPATCH_TYPE(SplineExtrude, "splineextrude");
-    DISPATCH_TYPE(SplineInstantiate, "splineinstantiate");
-    DISPATCH_TYPE(SplineAnimate, "splineanimate");
-    DISPATCH_TYPE(MeshPolygon, "meshpolygon");
-    DISPATCH_TYPE(Points, "points");
-    DISPATCH_TYPE(LineRenderer, "linerenderer");
-    DISPATCH_TYPE(TrailRenderer, "trailrenderer");
-    DISPATCH_TYPE(Sprite, "sprite");
-    DISPATCH_TYPE(AudioSource, "audiosource");
-    DISPATCH_TYPE(RectTransform, "recttransform");
-    DISPATCH_TYPE(LayoutGroup, "layoutgroup");
-    DISPATCH_TYPE(CanvasGroup, "canvasgroup");
-    DISPATCH_TYPE(Polygon, "polygon");
-    DISPATCH_TYPE(Text, "text");
-    DISPATCH_TYPE(Image, "image");
-    DISPATCH_TYPE(Button, "button");
-    DISPATCH_TYPE(Panel, "panel");
-    DISPATCH_TYPE(Scrollbar, "scrollbar");
-    DISPATCH_TYPE(Progressbar, "progressbar");
-    DISPATCH_TYPE(InputField, "inputfield");
-    DISPATCH_TYPE(OnScreenStick, "onscreenstick");
-    DISPATCH_TYPE(OnScreenButton, "onscreenbutton");
-    DISPATCH_TYPE(TouchArea, "toucharea");
-#if JASPERENGINE_HTMLUI
-    DISPATCH_TYPE(UIDocument, "uidocument");
-#endif
-    DISPATCH_TYPE(Bone, "bone");
-#ifdef JASPERENGINE_PHYSICS_2D
-    DISPATCH_TYPE(Rigidbody2D, "rigidbody2d");
-    DISPATCH_TYPE(Joint2D, "joint2d");
-    DISPATCH_TYPE(CharacterController2D, "charactercontroller2d");
-#endif
-#ifdef JASPERENGINE_PHYSICS_3D
-    DISPATCH_TYPE(Rigidbody, "rigidbody");
-    DISPATCH_TYPE(Joint3D, "joint3d");
-    DISPATCH_TYPE(CharacterController, "charactercontroller");
-#endif
-    DISPATCH_TYPE(Action, "action");
-    DISPATCH_TYPE(Tween, "tween");
-    DISPATCH_TYPE(AlphaTween, "alphatween");
-    DISPATCH_TYPE(ColorTween, "colortween");
-    DISPATCH_TYPE(PositionTween, "positiontween");
-    DISPATCH_TYPE(RotationTween, "rotationtween");
-    DISPATCH_TYPE(ScaleTween, "scaletween");
-    DISPATCH_TYPE(Animation, "animation");
-    DISPATCH_TYPE(ParticleSystem, "particlesystem");
-    DISPATCH_TYPE(SpriteAnimation, "spriteanimation");
-    DISPATCH_TYPE(KeyframeTracks, "keyframetracks");
-    DISPATCH_TYPE(MorphTracks, "morphtracks");
-    DISPATCH_TYPE(LatticeTracks, "latticetracks");
-    DISPATCH_TYPE(RotateTracks, "rotatetracks");
-    DISPATCH_TYPE(ScaleTracks, "scaletracks");
-    DISPATCH_TYPE(TranslateTracks, "translatetracks");
-
-    #undef DISPATCH_TYPE
-
-    if (!key.empty() && key != "entityhandle") {
-        Log::warn("pushEntityHandleByType: unknown type '%s', falling back to EntityHandle", ptrTypeName.c_str());
+    const LuaWrapperType* type = findWrapperType(key, true);
+    if (!type) {
+        if (!key.empty()) {
+            Log::warn("pushEntityHandleByType: unknown type '%s', falling back to EntityHandle", ptrTypeName.c_str());
+        }
+        type = findWrapperType("EntityHandle");
     }
-    return pushEntityHandleTyped<EntityHandle>(L, scene, entity);
+    return type->push(L, scene, entity);
 }
 
 void LuaBinding::clearLoadedProjectModules() {
