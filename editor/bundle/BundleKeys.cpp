@@ -85,6 +85,26 @@ namespace {
         return true;
     }
 
+    // written empty first and made owner-only, then filled: the secret never sits in a file others
+    // can read (writeFileAtomic keeps an existing file's permission bits)
+    bool keysWriteSecret(const fs::path& path, const std::string& text, std::string& error) {
+        std::error_code ec;
+        if (!fs::exists(path, ec)) {
+            const io::WriteResult created = io::writeFileAtomic(path, std::string_view());
+            if (!created.ok()) {
+                error = io::describeWriteError(created);
+                return false;
+            }
+        }
+        fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);
+        const io::WriteResult written = io::writeFileAtomic(path, text);
+        if (!written.ok()) {
+            error = io::describeWriteError(written);
+            return false;
+        }
+        return true;
+    }
+
     // a new content key appended to the secret's "content" list; its id, or "" when the system's
     // generator failed
     std::string keysAppendContentKey(nlohmann::json& secret, const std::string& created) {
@@ -133,26 +153,6 @@ namespace {
         bundle::wipe(std::span<uint8_t>(reinterpret_cast<uint8_t*>(text.data()), text.size()));
         if (!stored) error = "the secret key file could not be written: " + why;
         return stored;
-    }
-
-    // written empty first and made owner-only, then filled: the secret never sits in a file others
-    // can read (writeFileAtomic keeps an existing file's permission bits)
-    bool keysWriteSecret(const fs::path& path, const std::string& text, std::string& error) {
-        std::error_code ec;
-        if (!fs::exists(path, ec)) {
-            const io::WriteResult created = io::writeFileAtomic(path, std::string_view());
-            if (!created.ok()) {
-                error = io::describeWriteError(created);
-                return false;
-            }
-        }
-        fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);
-        const io::WriteResult written = io::writeFileAtomic(path, text);
-        if (!written.ok()) {
-            error = io::describeWriteError(written);
-            return false;
-        }
-        return true;
     }
 
     std::string keysNoKeyFix(const fs::path& projectPath) {
