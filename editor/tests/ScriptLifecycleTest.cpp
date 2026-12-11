@@ -9,6 +9,7 @@
 #include "ScriptTestHarness.h"
 #include "support/EditorTestSupport.h"
 
+#include "script/LuaReload.h"
 #include "script/ScriptBase.h"
 #include "script/ScriptMessages.h"
 #include "component/CameraComponent.h"
@@ -1033,6 +1034,63 @@ TEST_F(ScriptLifecycleTest, EnabledMidFrameStartsBeforeItsFirstUpdate) {
     EXPECT_EQ(takeLog(), "startX2 updateX2");
 }
 
+// Owner decision 2026-12-08 (found reproducing #614): a script defining a function named like an
+// engine event without registering it ran nothing, silently. Once its start has ended (the next
+// frame on, or when a waiting start finishes) it is said at Info level (a strict console counting
+// warnings stays clean), once per script class and Play; a registration in init, by a base class
+// on the instance's behalf, late in start, a name that is no engine event and a by-name message
+// (onEnable) say nothing
+TEST_F(ScriptLifecycleTest, AnEngineEventNeverRegisteredIsToldOncePerScriptClass) {
+    writeScript("Forgot", "local M = {}\n"
+                          "function M:onUpdate() log[#log + 1] = 'ran' end\n"
+                          "function M:onHit() end\n"
+                          "function M:onEnable() end\n"
+                          "function M:helper() end\n"
+                          "return M\n");
+    writeScript("InInit", "local M = {}\n"
+                          "function M:init() RegisterEngineEvent(self, 'onUpdate') end\n"
+                          "function M:onUpdate() end\n"
+                          "return M\n");
+    writeScript("InStart", "local M = {}\n"
+                           "function M:start() RegisterEngineEvent(self, 'onFixedUpdate') end\n"
+                           "function M:onFixedUpdate() end\n"
+                           "return M\n");
+    // a base class registers for the instance (self is the derived instance)
+    writeScript("BaseRegisters", "local M = {}\n"
+                                 "function M:init() RegisterEngineEvent(self, 'onUpdate') end\n"
+                                 "function M:onUpdate() end\n"
+                                 "return M\n");
+    writeScript("Derived", "local Base = require('BaseRegisters')\n"
+                           "local M = setmetatable({}, {__index = Base})\n"
+                           "function M:onUpdate() end\n"
+                           "return M\n");
+    writeScript("AfterWait", "local M = {}\n"
+                             "function M:start() Coroutine.waitFrames(2); RegisterEngineEvent(self, 'onPostUpdate') end\n"
+                             "function M:onPostUpdate() end\n"
+                             "return M\n");
+    Scene* scene = newScene();
+    addScript(scene, entity(scene, "A"), "Forgot");
+    addScript(scene, entity(scene, "B"), "Forgot");
+    addScript(scene, entity(scene, "C"), "InInit");
+    addScript(scene, entity(scene, "D"), "InStart");
+    addScript(scene, entity(scene, "E"), "AfterWait");
+    addScript(scene, entity(scene, "F"), "Derived");
+    LuaBinding::initializeLuaScripts(scene);
+    auto count = [this](const std::string& part) {
+        ::jasperengine::Logger::flush();
+        return std::count_if(system.logLines.begin(), system.logLines.end(),
+                             [&](const std::string& line) { return line.find(part) != std::string::npos; });
+    };
+    frame();
+    EXPECT_EQ(count("but does not register it"), 0) << "not in the frame its start ran: a registration may still come";
+    for (int i = 0; i < 6; i++) frame();
+    EXPECT_EQ(count("Script 'Forgot.lua' defines onUpdate but does not register it: it runs only if something calls it. Call "
+                    "RegisterEngineEvent(self, \"onUpdate\") in its init to have the engine call it"), 1)
+        << "once for the class: not per instance, not per frame";
+    EXPECT_EQ(count("but does not register it"), 1) << "onHit, onEnable and helper are no engine events; the others registered";
+    EXPECT_EQ(takeLog(), "") << "the unregistered onUpdate never ran";
+}
+
 // A canvas change between a script's init and its start (the editor's Game view takes its Play
 // size in those frames) reaches its onCanvasChanged right after its start: its engine events were
 // held until then (#404). One delivery, only to the scripts that missed it.
@@ -1302,6 +1360,7 @@ TEST_F(ScriptLifecycleTest, CppOverridesLearnedWhenSent) {
 // S95 AC-7 (ledger S27, "a later instance read a stale class-table field"): fields a script sets
 // on its table at the top level are per instance, for two instances of the file and for one
 // GameObject.instantiate makes later, even after another instance changed its own
+// per instance in the default mode (Shared Script Modules off); SharedScriptModules* below pin the other
 TEST_F(ScriptLifecycleTest, TopLevelClassFieldsPerInstance) {
     writeScript("Limits",
         "local M = {}\n"
@@ -1328,6 +1387,131 @@ TEST_F(ScriptLifecycleTest, TopLevelClassFieldsPerInstance) {
     frame();
     EXPECT_EQ(takeLog(), "A(Clone):5,5,true,true") << "a copy made after A changed its fields starts from the file's values";
     EXPECT_EQ(lua("return GameObject(testScene, " + std::to_string(a) + "):getScript('Limits').LIMIT"), "6");
+}
+
+namespace {
+    // Shared Script Modules (#565) on for one test, off again whatever happens
+    struct SharedScriptModulesOn {
+        SharedScriptModulesOn() { LuaBinding::setSharedScriptModules(true); }
+        ~SharedScriptModulesOn() { LuaBinding::setSharedScriptModules(false); }
+        SharedScriptModulesOn(const SharedScriptModulesOn&) = delete;
+        SharedScriptModulesOn& operator=(const SharedScriptModulesOn&) = delete;
+    };
+
+    // a file in a subfolder: storeRuns counts its runs, `count` is a file-level local, LIMIT and
+    // cache are fields of the class table
+    const char* const SHARED_STORE =
+        "storeRuns = (storeRuns or 0) + 1\n"
+        "local count = 0\n"
+        "local Store = { LIMIT = 5, cache = {} }\n"
+        "function Store.bump() count = count + 1; return count end\n"
+        "function Store.kind() return 'old' end\n"
+        "function Store:init()\n"
+        "    log[#log + 1] = self.gameObject.name .. ':' .. Store.bump() .. ',' .. tostring(self.LIMIT) .. ',' ..\n"
+        "        tostring(rawequal(require('core.Store'), Store)) .. ',' .. tostring(rawequal(require('core/Store'), Store))\n"
+        "    Store.LIMIT = Store.LIMIT + 1\n"
+        "    self.cache[self.gameObject.name] = true\n"
+        "    self.hp = 100\n"
+        "end\n"
+        "return Store\n";
+
+    void addStoreScript(Scene* scene, Entity e, const std::string& path) {
+        ScriptEntry entry;
+        entry.type = ScriptType::LUA;
+        entry.path = path;
+        entry.className = "Store";
+        entry.enabled = true;
+        ScriptComponent component;
+        component.scripts.push_back(entry);
+        scene->addComponent<ScriptComponent>(e, component);
+    }
+}
+
+TEST_F(ScriptLifecycleTest, SharedScriptModulesOffEveryInstanceAndRequireHaveTheirOwn) {
+    std::filesystem::create_directories(dir / "core");
+    writeScript("core/Store", SHARED_STORE);
+    lua("storeRuns = nil");
+    Scene* scene = newScene();
+    addStoreScript(scene, entity(scene, "A"), "core/Store.lua");
+    addStoreScript(scene, entity(scene, "B"), "core/Store.lua");
+    LuaBinding::initializeLuaScripts(scene);
+    EXPECT_EQ(takeLog(), "A:1,5,false,false B:1,5,false,false") << "each instance runs the file, require makes copies of its own";
+}
+
+TEST_F(ScriptLifecycleTest, SharedScriptModulesOneModuleForInstancesAndRequire) {
+    SharedScriptModulesOn on;
+    std::filesystem::create_directories(dir / "core");
+    writeScript("core/Store", SHARED_STORE);
+    lua("storeRuns = nil");
+    Scene* scene = newScene();
+    const Entity a = entity(scene, "A");
+    const Entity b = entity(scene, "B");
+    addStoreScript(scene, a, "core/Store.lua");
+    addStoreScript(scene, b, "core/Store.lua");
+    addStoreScript(scene, entity(scene, "C"), "./core/../core/Store.lua");
+    setScene("testScene", scene);
+    LuaBinding::initializeLuaScripts(scene);
+    EXPECT_EQ(takeLog(), "A:1,5,true,true B:2,6,true,true C:3,7,true,true")
+        << "one run: the file-level local and the class fields are shared; require, by either spelling, returns the class";
+    EXPECT_EQ(lua("return storeRuns"), "1");
+    const std::string sa = "GameObject(testScene, " + std::to_string(a) + "):getScript('Store')";
+    const std::string sb = "GameObject(testScene, " + std::to_string(b) + "):getScript('Store')";
+    EXPECT_EQ(lua("local m = require('core.Store'); return m.LIMIT .. ' ' .. tostring(m.cache.A and m.cache.B and m.cache.C)"), "8 true");
+    EXPECT_EQ(lua("local x, y = " + sa + ", " + sb + "; x.hp = 1; return tostring(rawequal(x, y)) .. ' ' .. y.hp"), "false 100")
+        << "self fields stay per instance";
+    EXPECT_EQ(lua("return " + sa + ".gameObject.name .. " + sb + ".gameObject.name"), "AB");
+    EXPECT_EQ(lua("local m = require('core.Store'); return tostring(rawget(m, 'gameObject')) .. ' ' .. tostring(rawget(m, 'enabled'))"),
+              "nil nil") << "an instance's engine members are not in the module require() callers share";
+}
+
+TEST_F(ScriptLifecycleTest, SharedScriptModulesRequiredFirstAndResetBetweenPlays) {
+    SharedScriptModulesOn on;
+    std::filesystem::create_directories(dir / "core");
+    writeScript("core/Store", SHARED_STORE);
+    lua("storeRuns = nil");
+    EXPECT_EQ(lua("Pre = require('core.Store'); Pre.LIMIT = 50; return storeRuns"), "1");
+    Scene* first = newScene();
+    addStoreScript(first, entity(first, "A"), "core/Store.lua");
+    LuaBinding::initializeLuaScripts(first);
+    EXPECT_EQ(takeLog(), "A:1,50,true,true") << "the attached script takes the module require() made";
+    EXPECT_EQ(lua("return storeRuns"), "1");
+
+    // Play stops and starts again
+    LuaBinding::cleanupLuaScripts(first);
+    LuaBinding::clearLoadedProjectModules();
+    Scene* second = newScene();
+    addStoreScript(second, entity(second, "A"), "core/Store.lua");
+    LuaBinding::initializeLuaScripts(second);
+    EXPECT_EQ(takeLog(), "A:1,5,true,true") << "a new run starts from the file";
+    EXPECT_EQ(lua("return storeRuns .. ' ' .. tostring(rawequal(require('core.Store'), Pre))"), "2 false");
+    lua("Pre = nil");
+}
+
+TEST_F(ScriptLifecycleTest, SharedScriptModulesReloadRunsTheFileOnce) {
+    SharedScriptModulesOn on;
+    std::filesystem::create_directories(dir / "core");
+    writeScript("core/Store", SHARED_STORE);
+    lua("storeRuns = nil");
+    Scene* scene = newScene();
+    const Entity a = entity(scene, "A");
+    const Entity b = entity(scene, "B");
+    addStoreScript(scene, a, "core/Store.lua");
+    addStoreScript(scene, b, "core/Store.lua");
+    setScene("testScene", scene);
+    LuaBinding::initializeLuaScripts(scene);
+    takeLog();
+
+    std::string code = SHARED_STORE;
+    code.replace(code.find("return 'old'"), std::strlen("return 'old'"), "return 'new'");
+    const lua_reload::Report report = lua_reload::reloadScript(L(), "core/Store.lua", code,
+        {{scene, a, &scene->getComponent<ScriptComponent>(a).scripts[0]}, {scene, b, &scene->getComponent<ScriptComponent>(b).scripts[0]}}, {});
+    ASSERT_FALSE(report.keptOld) << report.error;
+    EXPECT_EQ(report.instances, 2);
+    EXPECT_EQ(lua("return storeRuns"), "2") << "the new code ran once for both instances";
+    const std::string sa = "GameObject(testScene, " + std::to_string(a) + "):getScript('Store')";
+    const std::string sb = "GameObject(testScene, " + std::to_string(b) + "):getScript('Store')";
+    EXPECT_EQ(lua("local m = require('core.Store'); return m.kind() .. " + sa + ".kind() .. " + sb + ".kind() .. ' ' .. m.LIMIT .. ' ' .. "
+                  "tostring(m.cache.A and m.cache.B)"), "newnewnew 7 true") << "the one table patched in place, its data kept";
 }
 
 }  // namespace ScriptLifecycleTest_cpp

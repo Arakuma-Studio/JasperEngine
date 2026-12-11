@@ -328,7 +328,22 @@ bool VfxSystem::splineToWorld(Entity splineEntity, spline::SplineData& out, uint
 }
 
 void VfxSystem::applyBindings(const std::vector<VisualEffectPathBinding>& paths, vfx::VfxInstance& instance, Bound& bound, bool force){
+    // an Endpoints binding's points: world points, or its From / To Objects' transforms applied to
+    // them (docs/specs/particle-limits-paths-skinned-shape.md R7)
+    auto endpoint = [this](Entity object, const Vector3& point){
+        if (object != NULL_ENTITY && scene->isEntityCreated(object)){
+            if (const Transform* t = scene->findComponent<Transform>(object))
+                return t->modelMatrix * point;
+        }
+        return point;
+    };
     bool changed = force || paths != bound.paths;
+    // one that follows a GameObject is sent again when the GameObject moved
+    for (size_t i = 0; i < paths.size() && !changed; i++){
+        if (paths[i].mode != VisualEffectPathMode::Endpoints || i >= bound.endpointFrom.size()) continue;
+        if (paths[i].fromObject == NULL_ENTITY && paths[i].toObject == NULL_ENTITY) continue;
+        changed = !(endpoint(paths[i].fromObject, paths[i].from) == bound.endpointFrom[i]) || !(endpoint(paths[i].toObject, paths[i].to) == bound.endpointTo[i]);
+    }
     // a Spline binding follows its spline: sent again when the spline or its GameObject moved
     if (!changed){
         for (size_t i = 0; i < paths.size() && !changed; i++){
@@ -347,13 +362,17 @@ void VfxSystem::applyBindings(const std::vector<VisualEffectPathBinding>& paths,
     bound.paths = paths;
     bound.splineVersions.assign(paths.size(), 0);
     bound.splineMatrices.assign(paths.size(), Matrix4());
+    bound.endpointFrom.assign(paths.size(), Vector3(0.0f, 0.0f, 0.0f));
+    bound.endpointTo.assign(paths.size(), Vector3(0.0f, 0.0f, 0.0f));
     for (size_t i = 0; i < paths.size(); i++){
         const VisualEffectPathBinding& binding = paths[i];
         switch (binding.mode){
             case VisualEffectPathMode::Authored:
                 break;
             case VisualEffectPathMode::Endpoints:
-                instance.setPathEndpoints(binding.path, binding.from, binding.to);
+                bound.endpointFrom[i] = endpoint(binding.fromObject, binding.from);
+                bound.endpointTo[i] = endpoint(binding.toObject, binding.to);
+                instance.setPathEndpoints(binding.path, bound.endpointFrom[i], bound.endpointTo[i]);
                 break;
             case VisualEffectPathMode::Spline:
                 if (splineToWorld(binding.spline, splineScratch, &bound.splineVersions[i], &bound.splineMatrices[i]))

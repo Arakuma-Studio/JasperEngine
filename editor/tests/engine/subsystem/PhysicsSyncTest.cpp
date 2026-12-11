@@ -753,6 +753,134 @@ TEST(PhysicsSync2D, AKinematicBodyTurnedFasterThanBox2DTurnsAStepIsTeleported) {
     EXPECT_NEAR(Rigidbody2D(&door.scene, door.leaf).getAngularVelocity(), 0.0f, 1e-5f);
 }
 
+namespace {
+
+    // A door's hinge: a kinematic body whose collider, the panel, is off its origin (its centre of
+    // mass with it), optionally the child of a turned frame. A script turns it about its origin
+    // (and with `slide` moves it) before each step, as onFixedUpdate or a coroutine writes it.
+    struct OffsetHinge {
+        Scene scene;
+        std::vector<Entity> entities;
+        Entity hinge = NULL_ENTITY;
+        bool twoD = false;
+        float unit = 1.0f;                  // 2D: points per metre
+        Vector3 framePosition;
+        Quaternion frameRotation;
+        Vector3 start;                      // the hinge's local position
+
+        OffsetHinge(bool twoD, bool parented, bool interpolation) : twoD(twoD), unit(twoD ? 32.0f : 1.0f) {
+            scene.setGravity3D(Vector3::ZERO);
+            scene.setPhysicsInterpolation(interpolation);
+            Entity parent = NULL_ENTITY;
+            if (parented) {
+                framePosition = Vector3(2, 0, twoD ? 0 : 1) * unit;
+                frameRotation = Quaternion(Angle::degToDefault(30.0f), axis());
+                parent = createEntity(scene, framePosition);
+                scene.getComponent<Transform>(parent).rotation = frameRotation;
+                entities.push_back(parent);
+            }
+            start = Vector3(-0.72f, 0, 0) * unit;
+            hinge = createEntity(scene, start, parent);
+            // the panel from 0.12 to 1.32 m along the hinge's x
+            if (twoD) {
+                Rigidbody2DComponent component;
+                component.type = BodyType::KINEMATIC;
+                scene.addComponent<Rigidbody2DComponent>(hinge, component);
+                Rigidbody2D(&scene, hinge).createCenteredBoxCollider(1.2f * unit, 0.1f * unit, Vector2(0.72f * unit, 0), 0);
+            } else {
+                RigidbodyComponent component;
+                component.type = BodyType::KINEMATIC;
+                scene.addComponent<RigidbodyComponent>(hinge, component);
+                Rigidbody(&scene, hinge).createBoxCollider(Vector3(0.72f, 0, 0), Quaternion(), 1.2f, 2, 0.1f);
+            }
+            entities.push_back(hinge);
+            updateTransforms(scene, entities);
+            scene.getSystem<PhysicsSystem>()->load();
+            frame(scene, entities, 1);
+        }
+
+        Vector3 axis() const { return twoD ? Vector3(0, 0, 1) : Vector3(0, 1, 0); }
+        Transform& transform() { return scene.getComponent<Transform>(hinge); }
+
+        void write(const Vector3& position, const Quaternion& rotation) {
+            transform().position = position;
+            transform().rotation = rotation;
+            transform().needUpdate = true;
+        }
+
+        // a point of the hinge's frame in the world
+        Vector3 world(const Vector3& local, const Vector3& position, const Quaternion& rotation) const {
+            return framePosition + frameRotation * (position + rotation * local);
+        }
+
+        Vector3 bodyOrigin() {
+            if (twoD) {
+                const Vector2 p = Rigidbody2D(&scene, hinge).getPosition();
+                return Vector3(p.x, p.y, 0);
+            }
+            return Rigidbody(&scene, hinge).getPosition();
+        }
+
+        // the body's pose against the written one, and which rays across the panel hit (a failure's message)
+        std::string describe(const Vector3& position, const Quaternion& rotation) {
+            std::string text = "body origin " + bodyOrigin().toString() + ", expected " + world(Vector3::ZERO, position, rotation).toString();
+            if (twoD) {
+                text += ", body angle " + std::to_string(Rigidbody2D(&scene, hinge).getAngle()) + " against roll " +
+                        std::to_string((frameRotation * rotation).getRoll());
+            } else {
+                text += ", body rotation " + Rigidbody(&scene, hinge).getRotation().toString() + " against " + (frameRotation * rotation).toString();
+            }
+            for (float along : {0.3f, 0.72f, 1.25f}) {
+                text += ", ray at " + std::to_string(along) + " m: " + (panelAt(position, rotation, along) ? "hit" : "miss");
+            }
+            return text;
+        }
+
+        // a ray across the panel near its far end, 1.25 m from the hinge
+        bool panelAt(const Vector3& position, const Quaternion& rotation, float along = 1.25f) {
+            const Vector3 tip = world(Vector3(along, 0, 0) * unit, position, rotation);
+            if (twoD) {
+                const Vector3 across = frameRotation * (rotation * Vector3(0, 1, 0)) * unit;
+                return Ray(tip - across, across * 2.0f).intersects(Rigidbody2D(&scene, hinge)).hit;
+            }
+            // the world query (a Rigidbody's own ray test is in its shape's space)
+            const RayReturn hit = Ray(tip + Vector3(0, 5, 0), Vector3(0, -10, 0)).intersects(&scene, RayFilter::BODY_3D);
+            return hit.hit && hit.body == hinge;
+        }
+    };
+
+}
+
+TEST(PhysicsSync, AKinematicBodyTurnedByItsTransformTurnsAboutItsOrigin) {
+    // a door's hinge, its panel off its origin, opened 100 degrees over a second by a script:
+    // the body turns about the GameObject's origin, the Transform's position stays what was written
+    for (bool twoD : {false, true}) {
+        for (bool parented : {false, true}) {
+            for (bool slide : {false, true}) {
+                for (bool interpolation : {false, true}) {
+                    SCOPED_TRACE(std::string(twoD ? "2D" : "3D") + (parented ? ", parented" : "") + (slide ? ", sliding" : "") +
+                                 (interpolation ? ", interpolated" : ""));
+                    OffsetHinge door(twoD, parented, interpolation);
+                    for (int i = 1; i <= 60; i++) {
+                        const Vector3 position = door.start + (slide ? Vector3(0.01f * i, 0, 0) * door.unit : Vector3::ZERO);
+                        const Quaternion rotation(Angle::degToDefault(-100.0f * i / 60), door.axis());
+                        door.write(position, rotation);
+                        frame(door.scene, door.entities, 1, 0.5);
+                        const Vector3 drift = door.transform().position - position;
+                        ASSERT_LT(drift.length(), 1e-3f * door.unit) << "step " << i << ": the Transform's position moved by " << drift.toString();
+                        ASSERT_LT((door.bodyOrigin() - door.world(Vector3::ZERO, position, rotation)).length(), 1e-3f * door.unit) << "step " << i;
+                        ASSERT_TRUE(door.panelAt(position, rotation)) << "step " << i << ": the panel is not where the hinge turned it (" << door.describe(position, rotation) << ")";
+                    }
+                    // and it rests there
+                    const Vector3 position = door.transform().position;
+                    for (int i = 0; i < 10; i++) frame(door.scene, door.entities, 1, 0.5);
+                    EXPECT_LT((door.transform().position - position).length(), 1e-3f * door.unit);
+                }
+            }
+        }
+    }
+}
+
 // ---- the same through Lua and the engine's frame (Engine::systemUpdate) -----------------------
 
 namespace {

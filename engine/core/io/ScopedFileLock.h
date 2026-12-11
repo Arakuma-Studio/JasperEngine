@@ -13,7 +13,13 @@ namespace jasperengine::io {
 
     // A cross-process advisory lock on a sidecar file, held for the object's lifetime
     // (flock on POSIX, LockFileEx on Windows). The operating system releases it when the
-    // process dies, so a crashed owner never leaves a stale lock behind.
+    // process dies, so a crashed owner never leaves a stale lock behind: the file it leaves
+    // is taken over by the next owner. The lock, never the file's existence or the pid in it,
+    // says who owns it.
+    //
+    // An owner that ends cleanly may delete the file (releaseAndRemove). A lock is only ever
+    // granted on the file the path names: one taken on a file deleted meanwhile is let go and
+    // taken again on the new one, so two processes never both hold "the" lock.
     //
     // The lock file may carry a short text about its owner (writeOwnerInfo); other processes
     // can read it while the lock is held (readOwnerInfo). On Windows the lock covers one byte
@@ -53,6 +59,10 @@ namespace jasperengine::io {
 
         // Releases the lock early (the destructor does it otherwise)
         void release();
+        // Deletes the lock file while still holding the lock, then releases it. The file is left
+        // when the path no longer names the locked file (another owner's now) or cannot be deleted
+        // (Windows: a reader has it open); the lock is released either way.
+        void releaseAndRemove();
 
     private:
         std::filesystem::path path;
