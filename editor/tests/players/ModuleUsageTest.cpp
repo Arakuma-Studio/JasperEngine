@@ -461,6 +461,28 @@ TEST(ModuleUsage, CppScriptsNeedEveryModule) {
     EXPECT_NE(usage.firstEvidence("htmlui").find("scripts/Player.cpp"), std::string::npos);
 }
 
+// content bundles (content-bundles.md, Deviations): a bundle signing key (the build has bundles: R7)
+// or Protect Content (its content pack only the module reads) needs the bundles module, named; a
+// script calling Bundles does not (the names stay as stubs that answer not_available)
+TEST(ModuleUsage, BundlesNeedASigningKeyOrProtectContent) {
+    EXPECT_FALSE(withLua("for _, b in ipairs(Bundles.list()) do print(b.name) end").needs("bundles"));
+    ModuleScan scan = empty();
+    scan.bundleSigningKey = true;
+    ModuleUsage usage = ModuleUsageDetector::analyze(scan);
+    EXPECT_EQ(modules(usage), "bundles");
+    EXPECT_EQ(usage.firstEvidence("bundles"), "Build Settings > Bundles: the project has a bundle signing key");
+    scan = empty();
+    scan.protectContent = true;
+    usage = ModuleUsageDetector::analyze(scan);
+    EXPECT_EQ(modules(usage), "bundles");
+    EXPECT_EQ(usage.firstEvidence("bundles"), "Project Settings > Player > Build: Protect Content");
+    // the full, ui and core variants carry it; the lite ones do not
+    for (const PlayerVariant& variant : PlayerRuntimes::variants()) {
+        const bool has = std::find(variant.modules.begin(), variant.modules.end(), "bundles") != variant.modules.end();
+        EXPECT_EQ(has, variant.name == "full" || variant.name == "ui" || variant.name == "core") << variant.name;
+    }
+}
+
 TEST(ModuleUsage, StripEngineCodeOffNeedsEveryModule) {
     ModuleScan scan = empty();
     scan.stripEngineCode = false;

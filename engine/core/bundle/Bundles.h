@@ -146,6 +146,10 @@ namespace jasperengine {
 
         // whether the game has bundles at all (its build embeds a bundle index)
         static bool enabled();
+        // not_available, naming the fix, when this player was built without the bundles module (S34
+        // module "bundles": a lite variant, a Compile build whose project has no signing key); no
+        // error otherwise. Every other call of a player without it answers that error too
+        static BundleError availability();
 
         // every bundle the game knows, by name, the newest build of a name first
         static std::vector<BundleInfo> list();

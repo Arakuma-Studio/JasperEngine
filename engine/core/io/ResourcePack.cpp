@@ -8,6 +8,7 @@
 #include "Log.h"
 #include "System.h"
 #include "bundle/ContentKeyVault.h"
+#include "io/watch/FileWatcher.h"
 
 #include <algorithm>
 #include <atomic>
@@ -283,7 +284,7 @@ namespace {
                     state().content = std::move(pack);
                 } else if (isVersion2PackFile(candidate)) {
                     std::string why;
-                    if (!mountProtected(bundle::openProtectedContent(candidate, why), why)) Log::error("Content pack %s: %s", candidate.c_str(), why.c_str());
+                    if (!mountProtected(bundle::openProtectedContent(watch::pathFromUtf8(candidate), why), why)) Log::error("Content pack %s: %s", candidate.c_str(), why.c_str());
                 } else {
                     Log::error("Content pack %s: %s", candidate.c_str(), error.c_str());
                 }
@@ -403,7 +404,7 @@ namespace {
 bool ResourcePack::mountContentPack(const std::filesystem::path& path, std::string* error) {
     auto pack = std::make_shared<JPak>();
     if (pack->openFile(path, error)) return mountPack(std::move(pack));
-    if (!System::hasInstance() || !isVersion2PackFile(path.string())) return false;
+    if (!System::hasInstance() || !isVersion2PackFile(watch::pathToUtf8(path))) return false;
     std::call_once(loadFlag, loadPackOnce);
     std::string why;
     if (mountProtected(bundle::openProtectedContent(path, why), why)) return true;

@@ -616,6 +616,10 @@ namespace jasperengine::editor {
         std::string applicationId() const;
     public:
         static std::string applicationIdOf(const Project& project, BuildPlatform platform, const std::string& appName);
+        // What a Compile build names its per-user data folder after (JASPERENGINE_APP_IDENTIFIER,
+        // System::getUserDataPath; the web's storage prefix): the build settings' Application
+        // Identifier, else the project's name when the identifier is the default every project shares
+        static std::string desktopDataIdentifier(const Project& settings, const std::string& projectName);
     private:
         fs::path getBuildCacheDir() const;
         // The compile tree every project with this build's kit and engine settings shares (the

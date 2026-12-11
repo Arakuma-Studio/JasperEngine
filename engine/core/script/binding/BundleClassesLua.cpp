@@ -63,6 +63,17 @@ namespace {
         return 2;
     }
 
+    // the value already pushed, then {code, message} when this player has no bundles module
+    // (Bundles::availability): a script that iterates the list still runs
+    int bundlesLuaWithAvailability(lua_State* L) {
+        const BundleError missing = Bundles::availability();
+        if (!missing) return 1;
+        lua_createtable(L, 0, 2);
+        bundlesLuaField(L, "code", missing.code);
+        bundlesLuaField(L, "message", missing.message);
+        return 2;
+    }
+
     void bundlesLuaInfo(lua_State* L, const BundleInfo& info) {
         lua_createtable(L, 0, 10);
         bundlesLuaField(L, "name", info.name);
@@ -150,14 +161,14 @@ namespace {
             bundlesLuaInfo(L, bundles[i]);
             lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
         }
-        return 1;
+        return bundlesLuaWithAvailability(L);
     }
 
     int bundlesLuaGet(lua_State* L) {
         const std::optional<BundleInfo> found = Bundles::get(luaL_checkstring(L, 1));
         if (!found) lua_pushnil(L);
         else bundlesLuaInfo(L, *found);
-        return 1;
+        return bundlesLuaWithAvailability(L);
     }
 
     int bundlesLuaFileInfo(lua_State* L) {
@@ -327,7 +338,7 @@ namespace {
 
     int bundlesLuaMarkHealthy(lua_State* L) {
         lua_pushboolean(L, Bundles::markHealthy());
-        return 1;
+        return bundlesLuaWithAvailability(L);
     }
 
 }

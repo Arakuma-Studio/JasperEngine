@@ -9,11 +9,11 @@
         "variants with as many modules, the later one is the smaller (the measurements of the S34 spec, M8)."
     ],
     "schemaVersion": 1,
-    "modules": ["htmlui", "video", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx"],
+    "modules": ["htmlui", "video", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx", "bundles"],
     "variants": [
-        {"name": "full", "suffix": "", "modules": ["htmlui", "video", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx"]},
-        {"name": "ui", "suffix": "ui", "modules": ["htmlui", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "vfx"]},
-        {"name": "core", "suffix": "core", "modules": ["runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "vfx"]},
+        {"name": "full", "suffix": "", "modules": ["htmlui", "video", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx", "bundles"]},
+        {"name": "ui", "suffix": "ui", "modules": ["htmlui", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "vfx", "bundles"]},
+        {"name": "core", "suffix": "core", "modules": ["runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "vfx", "bundles"]},
         {"name": "lite3d", "suffix": "lite3d", "modules": ["physics3d", "navigation", "soundlayer", "dialogue", "vfx"]},
         {"name": "lite2d", "suffix": "lite2d", "modules": ["physics2d", "navigation", "soundlayer", "dialogue", "vfx"]}
     ]

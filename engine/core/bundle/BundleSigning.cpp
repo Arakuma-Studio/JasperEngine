@@ -20,6 +20,8 @@
 #elif defined(__APPLE__)
 #include <sys/random.h>
 #include <unistd.h>
+#elif defined(__ANDROID__)
+#include <cstdlib>
 #else
 #include <unistd.h>
 #endif
@@ -66,6 +68,11 @@ bool bundle::randomBytes(std::span<uint8_t> out) {
         if (BCryptGenRandom(nullptr, at, take, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
             return false;
         }
+#elif defined(__ANDROID__)
+        // bionic's getentropy is API 28 and later (the players start at 21); arc4random_buf, which
+        // reads the kernel's generator, is in every version and cannot fail
+        const size_t take = left;
+        arc4random_buf(at, take);
 #else
         // getentropy gives at most 256 bytes a call
         const size_t take = left > 256 ? 256 : left;

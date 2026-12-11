@@ -1,6 +1,9 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "BundleSwitch.h"
+#if JASPERENGINE_BUNDLES_ENABLED
+
 #include "ContentKeyVault.h"
 
 #include "ApkSignature.h"
@@ -347,3 +350,5 @@ std::shared_ptr<const ResourcePack::ContentLayer> openProtectedContent(std::span
 }
 
 }  // namespace jasperengine::bundle
+
+#endif  // JASPERENGINE_BUNDLES_ENABLED

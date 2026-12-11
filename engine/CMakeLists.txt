@@ -78,6 +78,12 @@ option(JASPERENGINE_VFX "Compile the Visual Effect system that plays .vfx effect
 # A player leaves it out when its project uses none of them; its sources then compile to nothing
 # and core/input/InputScriptsOff.cpp answers the engine
 option(JASPERENGINE_INPUT_SCRIPTS "Compile input scripts, the input recorder and their Lua API" ON)
+# Content bundles and Protect Content (S34 module bundles; content-bundles.md, Deviations): the
+# bundle runtime, the pack version 2 reader, the content key vault, signatures and the cipher
+# (Monocypher). A player leaves it out when its project has no bundle signing key and no Protect
+# Content; its sources then compile to nothing and core/bundle/BundlesOff.cpp answers the engine
+# and Lua (not_available)
+option(JASPERENGINE_BUNDLES "Compile content bundles, Protect Content's reader and their Lua API" ON)
 option(JASPERENGINE_NOISE_ALL_BACKENDS "Build the noise kernels' Scalar back end beside Native (editor and tests)" OFF)
 # The HTML/CSS UI (UI Document components, their Lua API, anime, widgets, effects, the on-screen
 # controls: RmlUi, lexbor, ThorVG, msdfgen, the Lucide icons) and its <video> (dav1d, Opus,
@@ -1541,6 +1547,7 @@ set(JASPERENGINE_SRCS
     core/bundle/BundleSources.cpp
     core/bundle/BundleState.cpp
     core/bundle/BundleTable.cpp
+    core/bundle/BundlesOff.cpp
     core/bundle/ContentKeyVault.cpp
     core/player/ContentManifest.cpp
     core/player/DevelopmentContent.cpp
@@ -2381,6 +2388,9 @@ include(core/vertexcolor/VertexColorSources.cmake)
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_VERTEXCOLOR_SRCS})
 # always there: with the module off it is the plain terrain query (T6 R45)
 list(APPEND JASPERENGINE_SRCS core/object/voxel/GroundQuery.cpp)
+if(JASPERENGINE_TESTS AND NOT JASPERENGINE_BUNDLES)
+    message(FATAL_ERROR "JASPERENGINE_TESTS needs JASPERENGINE_BUNDLES: the core tests test the bundle runtime")
+endif()
 if(JASPERENGINE_TEST_RUNNER AND NOT JASPERENGINE_INPUT_SCRIPTS)
     message(FATAL_ERROR "JASPERENGINE_TEST_RUNNER needs JASPERENGINE_INPUT_SCRIPTS: replay cases run input scripts")
 endif()
@@ -2675,6 +2685,7 @@ target_compile_definitions(jasperengine
         JASPERENGINE_DIALOGUE=$<BOOL:${JASPERENGINE_DIALOGUE}>
         JASPERENGINE_VFX=$<BOOL:${JASPERENGINE_VFX}>
         JASPERENGINE_INPUT_SCRIPTS=$<BOOL:${JASPERENGINE_INPUT_SCRIPTS}>
+        JASPERENGINE_BUNDLES=$<BOOL:${JASPERENGINE_BUNDLES}>
         JASPERENGINE_NOISE=$<BOOL:${JASPERENGINE_NOISE}>
         JASPERENGINE_HTMLUI=$<BOOL:${JASPERENGINE_HTMLUI}>
         JASPERENGINE_VOXEL=$<BOOL:${JASPERENGINE_VOXEL}>
@@ -2845,6 +2856,20 @@ endif()
 # (R17): it is built for size. Its result does not depend on it: no fast-math, no contraction here.
 if(NOT MSVC)
     set_source_files_properties(core/audio/AudioEffects.cpp PROPERTIES COMPILE_OPTIONS "-Os")
+endif()
+# The bundles module's cold code (content-bundles.md, Deviations: what the module costs): what runs
+# at start, at a mount, a compare and a state write (the manifests', catalogs' and state's JSON, the
+# sources' checks, the API) is built for size. What a read runs stays at the build's level: the
+# table's lookups and build (R35), the content layer, the pack reader, the cipher, Monocypher
+if(NOT MSVC)
+    set_source_files_properties(core/bundle/BundleCatalog.cpp core/bundle/BundleCatalogFile.cpp core/bundle/BundleManifest.cpp
+        core/bundle/BundleRuntime.cpp core/bundle/Bundles.cpp core/bundle/BundleSources.cpp core/bundle/BundleState.cpp
+        core/bundle/BundlePlayHost.cpp core/bundle/ContentKeyVault.cpp core/script/binding/BundleClassesLua.cpp
+        PROPERTIES COMPILE_OPTIONS "-Os")
+    # ... and the code only it reaches in a player: When Mounted's hot reload of Lua and its change
+    # detection over the game's settings (PlayerConfig's JSON, which every player also reads once at
+    # start)
+    set_source_files_properties(core/script/LuaReload.cpp core/player/PlayerConfig.cpp PROPERTIES COMPILE_OPTIONS "-Os")
 endif()
 # the cooked-texture runtime the web downloads, optimised for size there like the Basis
 # transcoder (spec S14 R21): its hot loops are the transcoder's and Zstandard's

@@ -1,6 +1,9 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "BundleSwitch.h"
+#if JASPERENGINE_BUNDLES_ENABLED
+
 #include "BundleSession.h"
 
 #include "BundleContentCipher.h"
@@ -680,6 +683,9 @@ BundleStart BundleRuntime::start(const BundleStartOptions& options) {
     session.capabilities = options.capabilities ? *options.capabilities : runtimeCapabilities(options);
     session.backend = options.capabilities ? std::string() : runtimeBackendName();
     session.folder = options.folder.empty() ? runtimeDataRoot() / "bundles" : options.folder;
+    // what the game can download again stays out of the device's backups (iOS, macOS; Android's
+    // manifest rules)
+    if (System::hasInstance()) System::instance().excludeFromBackup(watch::pathToUtf8(session.folder));
 
     // R15, R28: every file, verified now (nothing is trusted from an earlier run)
     const BundleVerifyOptions verify = sessionVerifyOptions(session);
@@ -894,3 +900,5 @@ void BundleRuntime::resume() {
 }
 
 }  // namespace jasperengine::bundle
+
+#endif  // JASPERENGINE_BUNDLES_ENABLED

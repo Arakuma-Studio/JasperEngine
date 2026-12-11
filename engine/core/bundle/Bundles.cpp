@@ -1,6 +1,9 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "BundleSwitch.h"
+#if JASPERENGINE_BUNDLES_ENABLED
+
 #include "Bundles.h"
 
 #include "BundleCatalogFile.h"
@@ -560,6 +563,10 @@ BundleError Bundles::forget(const std::string& name) {
     return {};
 }
 
+BundleError Bundles::availability() {
+    return {};
+}
+
 BundleError Bundles::remove(const std::string& name) {
     bundle::BundleSession* session = bundle::bundleSession();
     if (!session) return bundle::bundlePlayHost() ? bundle::bundlePlayHost()->remove(name) : bundlesNoBundles();
@@ -592,3 +599,5 @@ bool Bundles::markHealthy() {
     bundle::sessionHealthy(*session, report);
     return !report.healthy.empty();
 }
+
+#endif  // JASPERENGINE_BUNDLES_ENABLED

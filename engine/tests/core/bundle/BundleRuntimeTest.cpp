@@ -22,6 +22,7 @@
 #include "io/File.h"
 #include "io/JPak.h"
 #include "io/ResourcePack.h"
+#include "io/watch/FileWatcher.h"
 #include "jobs/JobSystem.h"
 #include "localization/Localization.h"
 #include "manager/SceneManager.h"
@@ -33,6 +34,7 @@
 #include "thread/ResourceProgress.h"
 
 #include "TempDir.h"
+#include "TestSystem.h"
 #include "TestBundle.h"
 #include "TestPack.h"
 
@@ -255,10 +257,12 @@ TEST_F(BundleRuntimeTest, ABuildWithoutABundleIndexDoesNothing) {
     testsupport::ScopedContentPack plain(testsupport::ScopedContentPack::Files{{"assets/menu.txt", "build"}});
     writeBundle("alpha.jbundle", spec("alpha", 200, {{"assets/menu.txt", "bundle"}}));
     const uint64_t generation = ContentFiles::generation();
+    test::TestSystem::get().backupExclusions.clear();
 
     const BundleStart started = startBundles();
 
     EXPECT_FALSE(started.active);
+    EXPECT_TRUE(test::TestSystem::get().backupExclusions.empty()) << "no folder is touched for the backups";
     EXPECT_FALSE(Bundles::enabled());
     EXPECT_FALSE(BundleRuntime::active());
     EXPECT_EQ(ResourcePack::contentLayer(), nullptr);
@@ -316,6 +320,20 @@ TEST_F(BundleRuntimeTest, FilesAreVerifiedAtEveryStart) {
     EXPECT_EQ(statusOf("alpha"), "bad_signature");
     EXPECT_EQ(content("asset://alpha.txt"), "<unreadable>");
     (void)tampered;
+}
+
+// R32: a game with bundles keeps data://bundles/ out of the device's backups (Apple's storage
+// guidelines: content the game can download again is not backed up), at every start, before a
+// file of it is there
+TEST_F(BundleRuntimeTest, TheBundlesFolderIsKeptOutOfBackups) {
+    makeBuild({{"assets/menu.txt", "embedded"}});
+    test::TestSystem::get().backupExclusions.clear();
+
+    ASSERT_TRUE(startBundles().active);
+    restart();
+
+    const std::vector<std::string> expected(2, watch::pathToUtf8(folder()));
+    EXPECT_EQ(test::TestSystem::get().backupExclusions, expected);
 }
 
 // R16: the copy of the newer build serves a path, whatever order the files come in

@@ -1,17 +1,31 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "BundleSwitch.h"
+#if JASPERENGINE_BUNDLES_ENABLED
+
 #include "bundle/BundlePack.h"
 
 #include "System.h"
 #include "io/JPak.h"
+#include "io/watch/FileWatcher.h"
 
 #include "zstd.h"
 
 #include <algorithm>
 #include <cstring>
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+#else
 #include <unistd.h>
 #endif
 
@@ -52,6 +66,31 @@ namespace jasperengine::bundle {
             if (end < 0) return false;
             size = static_cast<uint64_t>(end);
             return packSeek(file, 0);
+        }
+
+        std::FILE* packOpenFile(const std::filesystem::path& path) {
+#ifdef _WIN32
+            // the wide path (path.string() is the ANSI code page, which a user folder in another
+            // script does not fit), and shared for deletion: Bundles.remove and the deletion of a
+            // superseded build delete a file a pack holds open, which then goes when it is closed,
+            // as on the other platforms (without it the deletion fails, and the file is mounted
+            // again at the next start)
+            const HANDLE handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (handle == INVALID_HANDLE_VALUE) return nullptr;
+            const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(handle), _O_RDONLY | _O_BINARY);
+            if (fd < 0) {
+                CloseHandle(handle);
+                return nullptr;
+            }
+            std::FILE* file = _fdopen(fd, "rb");
+            if (!file) _close(fd);
+            return file;
+#else
+            // the platform's open (UTF-8 paths)
+            if (System::hasInstance()) return System::instance().platformFopen(watch::pathToUtf8(path).c_str(), "rb");
+            return std::fopen(path.c_str(), "rb");
+#endif
         }
 
         PackStatus packFail(std::string* error, PackStatus status, const std::string& message) {
@@ -336,12 +375,12 @@ namespace jasperengine::bundle {
 
     PackStatus BundlePack::openFile(const std::filesystem::path& path, std::string* error) {
         close();
-        file = System::hasInstance() ? System::instance().platformFopen(path.string().c_str(), "rb") : std::fopen(path.string().c_str(), "rb");
-        if (!file) return packFail(error, PackStatus::IoError, "cannot open " + path.string());
+        file = packOpenFile(path);
+        if (!file) return packFail(error, PackStatus::IoError, "cannot open " + watch::pathToUtf8(path));
         uint64_t size = 0;
         if (!packFileSize(file, size)) {
             close();
-            return packFail(error, PackStatus::IoError, "cannot size " + path.string());
+            return packFail(error, PackStatus::IoError, "cannot size " + watch::pathToUtf8(path));
         }
         const PackStatus status = parse(size, error);
         if (status != PackStatus::Ok) close();
@@ -494,3 +533,5 @@ namespace jasperengine::bundle {
     }
 
 }
+
+#endif  // JASPERENGINE_BUNDLES_ENABLED

@@ -455,6 +455,56 @@ TEST(AndroidPackage, DeclaresAGame) {
     EXPECT_EQ(manifest.find("appCategory"), manifest.rfind("appCategory")) << manifest;
 }
 
+// content-bundles R32: a game's downloaded bundles (files/bundles) stay out of Android's Auto Backup,
+// whose 25 MB they would exceed (the whole backup is then skipped): the rules of API 23-30 and 31+,
+// each only when the SDK the manifest links against (the target) has its attribute, none when the
+// app is not backed up, and none from a runtime whose template has no marker (it has no rule files)
+TEST(AndroidPackage, KeepsDownloadedBundlesOutOfAutoBackup) {
+    std::ifstream in(fs::path(JASPER_TEST_REPO_DIR) / "engine/platform/android/player/AndroidManifest.template.xml");
+    ASSERT_TRUE(in);
+    const std::string templateText((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    platform::AndroidPackage package;
+    package.label = "Game";
+    package.applicationId = "com.example.game";
+    auto manifestOf = [&](bool allowBackup, unsigned int targetSdk, const std::string& text) {
+        package.settings.allowBackup = allowBackup;
+        package.settings.targetSdk = targetSdk;
+        std::string manifest, error;
+        EXPECT_TRUE(platform::writeAndroidManifest(package, text, manifest, error)) << error;
+        EXPECT_EQ(manifest.find("{{BACKUP_RULES}}"), std::string::npos) << manifest;
+        return manifest;
+    };
+    const char* const older = "android:fullBackupContent=\"@xml/jasperengine_backup_rules\"";
+    const char* const newer = "android:dataExtractionRules=\"@xml/jasperengine_data_extraction_rules\"";
+    const std::string manifest = manifestOf(true, 36, templateText);
+    const size_t application = manifest.find("<application");
+    for (const char* attribute : {older, newer}) {
+        const size_t at = manifest.find(attribute);
+        ASSERT_NE(at, std::string::npos) << manifest;
+        EXPECT_GT(at, application);
+        EXPECT_LT(at, manifest.find('>', application)) << "an attribute of <application>: " << manifest;
+    }
+    const std::string api30 = manifestOf(true, 30, templateText);
+    EXPECT_NE(api30.find(older), std::string::npos) << api30;
+    EXPECT_EQ(api30.find("dataExtractionRules"), std::string::npos) << "android-30's android.jar has no such attribute: " << api30;
+    EXPECT_EQ(manifestOf(true, 22, templateText).find("BackupContent"), std::string::npos);
+    EXPECT_EQ(manifestOf(false, 36, templateText).find("jasperengine_"), std::string::npos) << "no backup, no rules";
+    std::string noMarker = templateText;
+    noMarker.erase(noMarker.find("{{BACKUP_RULES}}"), std::string("{{BACKUP_RULES}}").size());
+    EXPECT_EQ(manifestOf(true, 36, noMarker).find("jasperengine_"), std::string::npos) << "a runtime of an older editor";
+
+    // the rule files the attributes name, among the player's resources, leave out data://bundles/
+    const fs::path xml = fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/androidstudio/app/src/main/res/xml";
+    for (const char* name : {"jasperengine_backup_rules.xml", "jasperengine_data_extraction_rules.xml"}) {
+        const std::string rules = TestTempDir::read(xml / name);
+        EXPECT_NE(rules.find("<exclude domain=\"file\" path=\"bundles/\" />"), std::string::npos) << name << ": " << rules;
+    }
+    // the compile route's app manifest names the same files
+    const std::string workspace = TestTempDir::read(fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/androidstudio/app/src/main/AndroidManifest.xml");
+    EXPECT_NE(workspace.find(older), std::string::npos);
+    EXPECT_NE(workspace.find(newer), std::string::npos);
+}
+
 // native libraries as the Android Gradle plugin packages them: compressed in an APK for devices
 // before Android 6 (extracted at install), stored from minSdk 23 and in a bundle
 TEST(AndroidPackage, NativeLibrariesCompressedBelowApi23) {

@@ -221,6 +221,9 @@ async def test_bundles_in_a_real_player(ed: Editor):
         await real.call("edit_bundle", action="create", name="bonus", values={"scenes": ["scenes/Bonus.scene"]})
         await cli("bundle", "create-key", "--project", str(project))
 
+        # an Application Identifier names a compiled game's per-user data folder; a prebuilt player's data:// stays its
+        # working directory (R32)
+        await real.call("set_project_settings", values={"player.identifier": "com.jasper.bundlesreal"})
         # the player build: base only, stamp PLAYER_STAMP
         out = real.scratch.root / "game"
         r = await real.call("build_project", output_dir=str(out), mode="player", platform="linux", timeout_seconds=1200)
@@ -269,6 +272,8 @@ async def test_bundles_in_a_real_player(ed: Editor):
         real.check(found is not None, f"the start names its bundles folder: {log[-4000:]}")
         folder = Path(found.group(1))
         folder = folder if folder.is_absolute() else out / folder
+        real.check_eq(folder.resolve(), (out / "bundles").resolve(),
+                      "a prebuilt player's data:// is its working directory (run_build's: the build's folder), whatever the identifier")
         real.check_in("menu label=menu-embedded", log)
         real.check_in("menu economy=economy-base shared=shared-base", log)
 
@@ -307,9 +312,14 @@ async def test_bundles_in_a_real_player(ed: Editor):
         seen("text=mini-only", log)
         seen("mini texture width=8", log)
 
-        # AC5: the same file there before the start
-        place(minigame=mini)
-        log = await play("play")
+        # AC5: the same file there before the start, put there by run_build bundles (R44), which names the folder the
+        # player reads
+        place()
+        run = await real.call("run_build", path=str(out), headless=True, quit_after=600, log_lines=800, bundles=[str(mini)],
+                              args=["--", "play"])
+        real.check_eq(Path(run.get("bundles_folder", "")).resolve(), folder.resolve(), f"{ {k: v for k, v in run.items() if k != 'log'} }")
+        real.check_eq(run.get("bundles"), [(folder / mini.name).as_posix()])
+        log = "\n".join(run.get("log", []))
         seen("bundle minigame 2000 file active", log)
         seen("mini economy=economy-2000 old=old-2000 shared=shared-2000 text=mini-only", log)
         seen("mini texture width=8", log)

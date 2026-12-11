@@ -90,18 +90,21 @@
 ---@field path string # where to download it: "data://bundles/<name>-<stamp>.jbundle", one file per build
 
 ---Content bundles: scenes and their content exported apart, mounted from Bundles.directory.
----A failing call returns nil and a BundleError.
+---A failing call returns nil and a BundleError. A player built without the bundles module answers
+---every call with not_available (list, get and markHealthy return their empty value and the error).
 ---@class Bundles
 ---@field directory string # "data://bundles/": where bundle files go (Http.download there)
 Bundles = {}
 
 ---Every bundle the game knows, by name, the newest build of a name first
 ---@return BundleInfo[]
+---@return BundleError|nil
 function Bundles.list() end
 
 ---The bundle of that name in use, else the newest the game knows; nil when none
 ---@param name string
 ---@return BundleInfo|nil
+---@return BundleError|nil
 function Bundles.get(name) end
 
 ---A bundle file of data:// read without mounting it
@@ -159,4 +162,5 @@ function Bundles.enable(name) end
 
 ---This start is healthy: the bundles on probation leave it now; false when none was
 ---@return boolean
+---@return BundleError|nil
 function Bundles.markHealthy() end

@@ -11,6 +11,7 @@
 #include "audio/AudioMixer.h"
 #include "audio/AudioMixerIO.h"
 #include "bundle/BundleRuntime.h"
+#include "bundle/BundleSwitch.h"
 #include "debug/ConsoleCommands.h"
 #include "debug/DebugOverlay.h"
 #include "device/Device.h"
@@ -239,19 +240,26 @@ namespace {
     // R18: a bundle's settings are game.json's fields but the scene and prefab lists and the start
     // scene, which only the build and its base carry (they come from `own`)
     bool bundleSettingsConfig(const nlohmann::json& settings, const PlayerConfig& own, PlayerConfig& out, std::string& error) {
+        // (the running config's lists are copied as they are: a JSON round trip of it would link
+        // PlayerConfig::toJson, about 60 KiB, into every player: R37)
         nlohmann::json merged = settings;
-        const nlohmann::json ownJson = own.toJson();
-        for (const char* key : {"scenes", "prefabs", "startScene"}) {
-            if (ownJson.contains(key)) merged[key] = ownJson[key];
-            else merged.erase(key);
-        }
-        return PlayerConfig::fromJson(merged, out, error);
+        for (const char* key : {"scenes", "prefabs", "startScene"}) merged.erase(key);
+        if (!PlayerConfig::fromJson(merged, out, error)) return false;
+        out.scenes = own.scenes;
+        out.prefabs = own.prefabs;
+        out.startScene = own.startScene;
+        return true;
     }
 
     // Content bundles (docs/specs/content-bundles.md R15 to R18, R34): mounted before anything
     // reads the game's content; the settings of the newest active bundle, its scenes and prefabs,
     // and the active base's start scene go into the running game's config
     void startBundles(RunningGame& state) {
+#if !JASPERENGINE_BUNDLES_ENABLED
+        // a player without the bundles module (S34 module bundles): no runtime to start, and none
+        // of the settings code it calls back is linked
+        (void)state;
+#else
         bundle::BundleStartOptions options;
 #if JASPERENGINE_DEVELOPMENT_BUILD || defined(DEBUG)
         options.allowUnsigned = RunControl::options().allowUnsignedBundles;
@@ -272,6 +280,7 @@ namespace {
         }
         mergeBundleContent(state.game, started.scenes, started.prefabs);
         if (started.startScene != 0) state.game.startScene = started.startScene;
+#endif
     }
 
     // applyBundleSettings: the settings a running game takes (GameRunner.h says why), by the
