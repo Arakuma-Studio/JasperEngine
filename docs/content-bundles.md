@@ -209,7 +209,7 @@ An export writes into the output folder (Build Settings: the player's output fol
 
 | File | What it is |
 |---|---|
-| `<name>-<platform>[-<backend>].jbundle` | The bundle. The backend is in the name only where the platform has several: `minigame-n-android.jbundle`, `minigame-n-web.jbundle`, `minigame-n-ios.jbundle`, `minigame-n-windows-d3d11.jbundle`, `minigame-n-linux-vulkan.jbundle`, `minigame-n-macos-metal.jbundle`. A platform's first backend is used when none is named (Windows d3d11, Linux glcore, macOS metal). |
+| `<name>-<platform>[-<backend>].jbundle` | The bundle. The backend is in the name only where the platform has several: `minigame-n-android.jbundle`, `minigame-n-web.jbundle`, `minigame-n-ios.jbundle`, `minigame-n-windows-d3d11.jbundle`, `minigame-n-linux-glcore.jbundle`, `minigame-n-linux-vulkan.jbundle`, `minigame-n-macos-metal.jbundle`. A platform's first backend is used when none is named (Windows d3d11, Linux glcore, macOS metal), and named in the file all the same. |
 | `bundles-<platform>[-<backend>].jcatalog` | The **catalog**: one entry per bundle exported into this folder for that target, replaced when the bundle is exported again, the others kept. It is signed with the project's key. |
 | `<name>-<platform>[-<backend>].report.json` | The export report (below). |
 
@@ -565,7 +565,11 @@ player never does. `--scene <name>` may name a scene of the build or of an activ
 
 Export the bundle again and upload the new file and the catalog: a newer stamp wins at the next
 start, on every device that downloads it. Updating the menu, a shared script or the project
-settings is exporting `base` again. There is no separate kind of update bundle.
+settings is exporting `base` again. There is no separate kind of update bundle. A bundle
+downloads whole, and `base` holds everything no download-only bundle holds: every scene left in
+it and, under Ship All Assets, every file nothing reaches (measured: an arcade of 13 minigames
+with one of them in a bundle, a menu text fix was a 327 MB `base`). Move what is not the menu into
+bundles before you rely on `base` updates.
 
 A file mounted while the game runs (`Bundles.mount`) makes a new bundle name active at once: its
 scenes load and the files only it holds become readable. What happens to content the game already
