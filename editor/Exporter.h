@@ -433,6 +433,11 @@ namespace jasperengine::editor {
         // a protected Compile build's content beside its executable: Lua as bytecode, then one
         // encrypted pack (R50, R55)
         bool protectCompiledContent();
+        // R50: every file below `dir` but `exclude` (paths below it) into one pack of format version
+        // 2 at `output`, encrypted with the current content key; with the key block of a prebuilt
+        // player of `playerId` in its clear part (R59: a Compile build has its generated routine instead)
+        bool writeProtectedPack(const fs::path& dir, const fs::path& output, const std::vector<std::string>& exclude, const std::string& playerId,
+                                bool withKeyBlock, uint64_t& files, std::string& error);
         // the Build Profile's Scene List as scene ids and the scenes they involve (absent: no list)
         std::optional<std::vector<uint32_t>> profileSceneIds() const;
         // game.json as writeGameConfig writes it, without copying the icon

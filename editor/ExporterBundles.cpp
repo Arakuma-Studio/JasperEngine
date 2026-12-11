@@ -672,9 +672,65 @@ bool editor::Exporter::protectCompiledContent() {
     if (!protection) return true;
     setProgressRaw("Protecting the content...", 0.93f);
     std::string error;
-    if (!compileLuaTree(config.destinationDir / "lua", protection->stripLuaLineNumbers, error)) {
+    if (!compileLuaTree(contentDir / "lua", protection->stripLuaLineNumbers, error)) {
         setError("Protect Content: a script does not compile: " + error);
         return false;
     }
+    // the manifest goes into the pack with the rest (R50)
+    if (!writeContentManifest(false)) return false;
+    std::vector<std::string> exclude = {"content.jpak"};
+    for (const std::string& file : filesBelow(contentDir)) {
+        if (file.rfind("licenses/", 0) == 0 || file == "THIRD-PARTY-NOTICES.txt") exclude.push_back(file);
+        // the executable, its libraries and the platform's files beside it stay loose
+        if (fs::path(file).parent_path().empty() && file != "game.json" && file != "icon.png" && file != "content-manifest.json")
+            exclude.push_back(file);
+    }
+    uint64_t packed = 0;
+    // no key block: the routine generated into the game's sources rebuilds the keys (R59)
+    if (!writeProtectedPack(contentDir, contentDir / "content.jpak", exclude, std::string(), false, packed, error)) {
+        setError("Content pack: " + error);
+        return false;
+    }
+    std::error_code ec;
+    for (const std::string& file : filesBelow(contentDir)) {
+        if (std::find(exclude.begin(), exclude.end(), file) != exclude.end()) continue;
+        fs::remove(contentDir / FileUtils::pathFromUtf8(file), ec);
+    }
+    for (const char* dir : {"assets", "lua", "scenes", "prefabs", "bundles"}) fs::remove_all(contentDir / dir, ec);
+    std::lock_guard<std::mutex> lock(progressMutex);
+    result.contentManifest.clear();
+    return true;
+}
+
+bool editor::Exporter::writeProtectedPack(const fs::path& dir, const fs::path& output, const std::vector<std::string>& exclude,
+                                          const std::string& playerId, bool withKeyBlock, uint64_t& files, std::string& error) {
+    const BundleContentKey& current = protection->keys.front();
+    BundlePackOptions options;
+    // the envelope names no bundle: the player id, the stamp and the key id are what the vault mixes in
+    options.envelope.buildStamp = protection->stamp;
+    options.envelope.platform = buildPlatformName(config.platform);
+    options.envelope.shaderLanguage = ShaderPool::getShaderLangStr(*config.selectedBackends.begin());
+    options.envelope.keyId = jasperengine::bundle::ownKeyId(current.key);
+    options.cipher = jasperengine::bundle::makeContentCipher(current.key);
+    const jasperengine::bundle::CipherKey nonceKey = current.key;
+    options.nonces = [nonceKey](std::string_view path, std::span<const uint8_t, 32> sha) { return jasperengine::bundle::contentNonce(nonceKey, path, sha); };
+    if (withKeyBlock) {
+        jasperengine::bundle::VaultContext context;
+        context.playerId = playerId;
+        context.stamp = protection->stamp;
+        context.packKeyId = options.envelope.keyId;
+        options.clearBlock = vaultwriter::encodeKeyBlock(context, protection->keys, protection->certificates);
+    }
+    std::vector<BundlePackInput> inputs;
+    for (BundlePackInput& input : bundles::packInputs(dir, {})) {
+        if (std::find(exclude.begin(), exclude.end(), input.path) != exclude.end()) continue;
+        inputs.push_back(std::move(input));
+    }
+    files = inputs.size();
+    BundlePackWriter writer(options);
+    BundlePackStats stats;
+    if (!writer.add(std::move(inputs), error) || !writer.write(output, stats, error)) return false;
+    Out::info("Content pack (protected, %s): %llu files, %llu bytes", protectionLevelLabel(protection->level), (unsigned long long)files,
+              (unsigned long long)stats.fileBytes);
     return true;
 }

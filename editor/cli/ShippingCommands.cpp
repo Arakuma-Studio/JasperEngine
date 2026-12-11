@@ -11,6 +11,7 @@
 #include "Platform.h"
 #include "Project.h"
 #include "bundle/BundleCatalogFile.h"
+#include "bundle/BundleContentCipher.h"
 #include "bundle/BundleKeys.h"
 #include "bundle/BundleManifest.h"
 #include "bundle/BundlePack.h"
@@ -499,6 +500,8 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         report["output"] = result.outputDir.string();
         report["executable"] = result.executable.string();
         report["content_manifest"] = result.contentManifest.string();
+        // content-bundles R44, R58: the protection the build applied
+        if (!result.protection.empty()) report["protection"] = result.protection;
         ordered_json artifacts = ordered_json::array();
         for (const fs::path& artifact : result.artifacts) artifacts.push_back(artifact.string());
         report["artifacts"] = artifacts;
@@ -615,6 +618,7 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
             std::printf("output: %s\n", result.outputDir.string().c_str());
             if (!result.executable.empty()) std::printf("executable: %s\n", result.executable.string().c_str());
             if (!result.contentManifest.empty()) std::printf("content_manifest: %s\n", result.contentManifest.string().c_str());
+            if (!result.protection.empty()) std::printf("protection: %s\n", result.protection.c_str());
             for (const fs::path& artifact : result.artifacts) std::printf("artifact: %s\n", artifact.string().c_str());
         }
         for (const BuildWarning& warning : result.warnings) std::printf("warning: %s: %s\n", warning.code.c_str(), warning.message.c_str());
@@ -640,13 +644,15 @@ namespace {
 
     void printBundleUsage(const char* executableName) {
         std::printf(
-            "Usage: %s bundle info <file> [--project P] [--extract D]\n"
+            "Usage: %s bundle info <file> [--project P] [--key F] [--extract D]\n"
             "       %s bundle check <file>... [--base D] [--project P]\n"
-            "       %s bundle create-key --project P [--secret F]\n"
+            "       %s bundle create-key --project P [--secret F] [--content]\n"
             "Content bundles (docs/specs/content-bundles.md); `build --bundle` exports them.\n"
             "  info        a .jbundle's or a .jcatalog's envelope, the bundle's manifest summary or the catalog's\n"
             "              entries, and the signature checked against the public keys of --project\n"
-            "              (EditorSettings/BundleSigning.yaml); --extract D writes a clear bundle's files below D\n"
+            "              (EditorSettings/BundleSigning.yaml); --extract D writes the bundle's files below D. An encrypted\n"
+            "              bundle or catalog opens with the project's content keys (its secret key file), a bundle with\n"
+            "              a key of its own with --key F (the .jbundle.key file its export wrote)\n"
             "  check       a player's resolution over the given bundles and, with --base D, the bundles the build\n"
             "              folder D embeds: the active build of each name, every bundle's status, which bundle serves\n"
             "              each path several hold, and every break of the Lua check with its reason. It takes a\n"
@@ -654,7 +660,9 @@ namespace {
             "  create-key  the project's signing key: its public key listed in EditorSettings/BundleSigning.yaml as\n"
             "              the signing one, its secret added to --secret F (default: JASPER_BUNDLE_SIGNING_KEY, else\n"
             "              the file this computer uses for the project, else bundle-keys/<project>.jbkey in the\n"
-            "              editor's user folder). Back that file up: without it no installed game accepts a new bundle\n"
+            "              editor's user folder), with the project's first content key (Protect Content) when it has none.\n"
+            "              Back that file up: without it no installed game accepts a new bundle. --content adds a new\n"
+            "              content key and makes it current instead (rotation: builds keep carrying the older ones)\n"
             "Exits 1 when a file cannot be read, a signature does not verify (info, check) or no key could be\n"
             "made, 2 on bad arguments.\n",
             executableName, executableName, executableName);
@@ -762,7 +770,8 @@ int ShippingCommands::runBundle(int argc, char** argv, const char* executableNam
         return argc < 2 ? 2 : 0;
     }
     const std::string action = argv[1];
-    fs::path projectPath, extract, base, secret;
+    fs::path projectPath, extract, base, secret, keyFile;
+    bool contentKey = false;
     std::vector<fs::path> files;
     for (int i = 2; i < argc; i++) {
         const std::string arg = argv[i];
@@ -782,6 +791,11 @@ int ShippingCommands::runBundle(int argc, char** argv, const char* executableNam
         } else if (arg == "--secret") {
             if (!takeValue(argc, argv, i, value, "bundle")) return 2;
             secret = CommandLine::absoluteArgPath(value);
+        } else if (arg == "--key") {
+            if (!takeValue(argc, argv, i, value, "bundle")) return 2;
+            keyFile = CommandLine::absoluteArgPath(value);
+        } else if (arg == "--content") {
+            contentKey = true;
         } else if (!arg.empty() && arg[0] == '-') {
             std::fprintf(stderr, "bundle: unknown argument %s (try --help)\n", arg.c_str());
             return 2;
@@ -796,17 +810,51 @@ int ShippingCommands::runBundle(int argc, char** argv, const char* executableNam
             std::fprintf(stderr, "bundle create-key: --project is required, and takes no file (try --help)\n");
             return 2;
         }
-        BundleKeyInfo created;
         fs::path writtenTo;
         std::string error;
+        if (contentKey) {
+            BundleContentKeyInfo made;
+            if (!bundlekeys::createContentKey(projectPath, secret, made, writtenTo, error)) {
+                std::fprintf(stderr, "bundle create-key: %s\n", error.c_str());
+                return 1;
+            }
+            std::printf("content_key: %s\npublic_keys: EditorSettings/BundleSigning.yaml\nsecret: %s\n", made.id.c_str(), writtenTo.string().c_str());
+            std::printf("note: back up %s: without it installed games open no new content of this project\n", writtenTo.string().c_str());
+            return 0;
+        }
+        BundleKeyInfo created;
         if (!bundlekeys::createKey(projectPath, secret, created, writtenTo, error)) {
             std::fprintf(stderr, "bundle create-key: %s\n", error.c_str());
             return 1;
         }
         std::printf("key: %s\nfingerprint: %s\npublic_keys: EditorSettings/BundleSigning.yaml\nsecret: %s\n", created.id.c_str(),
                     created.fingerprint.c_str(), writtenTo.string().c_str());
+        for (const BundleContentKeyInfo& key : bundlekeys::contentKeys(projectPath))
+            if (key.current) std::printf("content_key: %s\n", key.id.c_str());
         std::printf("note: back up %s: without it no installed game accepts another bundle signed by this project\n", writtenTo.string().c_str());
         return 0;
+    }
+
+    // R43: the keys `info` opens encrypted files with: --key's own key, the project's content keys
+    std::vector<BundleContentKey> openingKeys;
+    if (action == "info") {
+        std::string error;
+        if (!keyFile.empty()) {
+            std::vector<uint8_t> text;
+            BundleContentKey own;
+            if (!bundleCliReadBytes(keyFile, text) ||
+                !bundle::parseOwnKey(std::string_view(reinterpret_cast<const char*>(text.data()), text.size()), own.key)) {
+                std::fprintf(stderr, "bundle info: --key %s is not a bundle key file (64 hex digits, as the export wrote it)\n", keyFile.string().c_str());
+                return 2;
+            }
+            bundle::wipe(text);
+            openingKeys.push_back(own);
+        }
+        if (!projectPath.empty() && bundlekeys::hasContentKey(projectPath)) {
+            std::vector<BundleContentKey> project;
+            if (bundlekeys::loadContentKeys(projectPath, project, error)) openingKeys.insert(openingKeys.end(), project.begin(), project.end());
+            else std::printf("content_keys: %s\n", error.c_str());
+        }
     }
 
     if (action == "info") {
@@ -842,7 +890,14 @@ int ShippingCommands::runBundle(int argc, char** argv, const char* executableNam
                         info.isSigned ? bundlekeys::hex(info.signer.data(), info.signer.size()).c_str() : "none");
             bundle::CatalogReadOptions options;
             options.publicKeys = keys;
+            // encrypted: the project's current content key, else an older one (R65)
+            std::shared_ptr<const bundle::PackCipher> cipher;
             bundle::CatalogReadResult read = bundle::readCatalogFile(bytes, options);
+            for (size_t i = 0; info.encrypted() && !read.ok() && read.status != bundle::CatalogFileStatus::BadSignature && i < openingKeys.size(); i++) {
+                cipher = bundle::makeContentCipher(openingKeys[i].key);
+                options.cipher = cipher.get();
+                read = bundle::readCatalogFile(bytes, options);
+            }
             const bool verified = read.ok();
             std::printf("signature: %s\n", projectPath.empty() ? "not checked (give --project)" : verified ? "valid" : read.error.c_str());
             if (!verified) {
@@ -874,14 +929,42 @@ int ShippingCommands::runBundle(int argc, char** argv, const char* executableNam
         const bundle::PackEnvelope& envelope = pack.envelope();
         bool valid = false;
         const std::string verdict = bundleCliVerdict(pack, keys, !projectPath.empty(), valid);
-        std::printf("kind: bundle\nname: %s\nstamp: %llu\nplatform: %s\nshader_language: %s\nencrypted: %s\nsignature: %s\n", envelope.name.c_str(),
+        std::printf("kind: %s\nname: %s\nstamp: %llu\nplatform: %s\nshader_language: %s\nencrypted: %s\nsignature: %s\n",
+                    pack.isSigned() || !envelope.name.empty() ? "bundle" : "content pack", envelope.name.c_str(),
                     (unsigned long long)envelope.buildStamp, envelope.platform.c_str(), envelope.shaderLanguage.c_str(),
                     pack.isEncrypted() ? "yes" : "no", verdict.c_str());
         std::error_code ec;
         std::printf("download_bytes: %llu\n", (unsigned long long)fs::file_size(file, ec));
+        for (const BundleContentKey& key : openingKeys) {
+            if (!pack.isLocked()) break;
+            if (bundle::ownKeyId(key.key) == envelope.keyId) pack.unlock(bundle::makeContentCipher(key.key));
+        }
         if (pack.isLocked()) {
-            std::printf("manifest: locked (encrypted with a key this command was not given)\n");
+            std::printf("manifest: locked (encrypted with a key this command was not given: --project for the project's content keys, --key "
+                        "for a bundle's own)\n");
             return valid ? 0 : 1;
+        }
+        auto extractAll = [&]() {
+            for (const bundle::PackEntry& entry : pack.entries()) {
+                std::vector<uint8_t> bytes;
+                if (!pack.read(entry, bytes, &error)) {
+                    std::fprintf(stderr, "bundle info: %s\n", error.c_str());
+                    return false;
+                }
+                const fs::path target = extract / FileUtils::pathFromUtf8(entry.path);
+                const io::WriteResult written = io::writeFileAtomic(target, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+                if (!written.ok()) {
+                    std::fprintf(stderr, "bundle info: %s\n", io::describeWriteError(written).c_str());
+                    return false;
+                }
+            }
+            std::printf("extracted: %zu files into %s\n", pack.entries().size(), extract.string().c_str());
+            return true;
+        };
+        // a protected build's content pack (R50): no bundle manifest, its files
+        if (!pack.isSigned() && envelope.name.empty() && !pack.find("bundle.json")) {
+            std::printf("files: %zu\n", pack.entries().size());
+            return extract.empty() || extractAll() ? 0 : 1;
         }
         bundle::BundleManifest manifest;
         if (!bundleCliManifest(pack, manifest, error)) {
@@ -900,22 +983,7 @@ int ShippingCommands::runBundle(int argc, char** argv, const char* executableNam
         for (const bundle::BundleScene& scene : manifest.scenes) std::printf("scene: %u %s %s\n", scene.id, scene.name.c_str(), scene.file.c_str());
         for (const auto& [name, value] : manifest.data) std::printf("data: %s = %s\n", name.c_str(), value.c_str());
         for (const auto& [ns, tables] : manifest.stringTables) std::printf("string_table: %s (%zu files)\n", ns.c_str(), tables.size());
-        if (!extract.empty()) {
-            for (const bundle::PackEntry& entry : pack.entries()) {
-                std::vector<uint8_t> bytes;
-                if (!pack.read(entry, bytes, &error)) {
-                    std::fprintf(stderr, "bundle info: %s\n", error.c_str());
-                    return 1;
-                }
-                const fs::path target = extract / FileUtils::pathFromUtf8(entry.path);
-                const io::WriteResult written = io::writeFileAtomic(target, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
-                if (!written.ok()) {
-                    std::fprintf(stderr, "bundle info: %s\n", io::describeWriteError(written).c_str());
-                    return 1;
-                }
-            }
-            std::printf("extracted: %zu files into %s\n", pack.entries().size(), extract.string().c_str());
-        }
+        if (!extract.empty() && !extractAll()) return 1;
         return valid ? 0 : 1;
     }
 

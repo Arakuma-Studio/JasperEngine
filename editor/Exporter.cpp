@@ -11,6 +11,10 @@
 #include "component/RigidbodyComponent.h"
 #include "component/ScriptComponent.h"
 #include "Exporter.h"
+
+#include "bundle/BundleContentCipher.h"
+#include "bundle/ContentKeyVaultWriter.h"
+#include "bundle/ContentProtection.h"
 #include "bundle/BundleExport.h"
 #include "bundle/LuaApiScan.h"
 #include "test/GameTests.h"
@@ -1391,6 +1395,8 @@ void editor::Exporter::runExport() {
     } generatedGuard(project);
     // an export of this Exporter before (a bundle's) restricts nothing of this one
     bundleCook.reset();
+    // nor does a protection a player build decided, unless this is that build's compile (R50)
+    if (!holdFinish) protection.reset();
 
     if (project && !checkRootsPinned()) return;
 
@@ -3406,6 +3412,19 @@ bool editor::Exporter::copyGenerated() {
     // the C++ scripts' entry points, from the scripts of the scenes as they were cooked
     if (!writeOrFail(generatedDst / "scene_scripts.cpp", Generator::sceneScriptsSource(project->getProjectPath(), buildCppScripts))) return false;
     cppExportedPaths.insert("scene_scripts.cpp");
+    // content-bundles R59: a protected Compile build's own key routine, generated for this build
+    // (its stamp and keys); a build without Protect Content compiles none, from an earlier build or not
+    if (protection && protection->level == ProtectionLevel::Stronger) {
+        jasperengine::bundle::VaultContext context;
+        context.stamp = protection->stamp;
+        context.packKeyId = jasperengine::bundle::ownKeyId(protection->keys.front().key);
+        const vaultwriter::KeyRoutine routine = vaultwriter::generateKeyRoutine(context, protection->keys, protection->certificates);
+        if (!writeOrFail(generatedDst / "content_keys.cpp", vaultwriter::keyRoutineSource(routine))) return false;
+        cppExportedPaths.insert("content_keys.cpp");
+    } else {
+        std::error_code ec;
+        fs::remove(generatedDst / "content_keys.cpp", ec);
+    }
     return true;
 }
 
