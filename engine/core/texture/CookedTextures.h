@@ -59,6 +59,13 @@ namespace jasperengine {
         static void setCpuReadFailure(const std::string& assetPath, const std::string& message);
         static std::string getCpuReadFailure(const std::string& sourcePath);
 
+        // A face of a six-file cube (a Skybox's, a Reflection Probe's) whose cook has no CPU copy for
+        // IBL: the editor's handler cooks it again with one (an export's faces have theirs). True
+        // when a handler takes it, once a face path until reset(); a game has no handler.
+        using CpuCopyHandler = std::function<void(const std::string& assetPath)>;
+        static void setCpuCopyHandler(CpuCopyHandler handler);
+        static bool requireCpuCopy(const std::string& sourcePath);
+
         // "asset://a/../b.png", "/project/assets/b.png" -> "b.png" ('/' separated)
         static std::string normalize(const std::string& path);
         static void reset();

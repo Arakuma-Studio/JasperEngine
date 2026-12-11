@@ -146,6 +146,7 @@ const char* TextureTypeInference::slotName(TextureSlot slot){
         case TextureSlot::Cube: return "cubemap";
         case TextureSlot::SourceFile: return "source file";
         case TextureSlot::Lookup: return "lookup";
+        case TextureSlot::CubeFace: return "cube face";
         case TextureSlot::Color: default: return "colour";
     }
 }
@@ -280,6 +281,12 @@ TextureInference TextureTypeInference::fromUses(const std::vector<TextureReferen
                     out.cpuReason = use.where;
                 }
                 break;
+            case TextureSlot::CubeFace:
+                if (!out.cpuCopy){
+                    out.cpuCopy = true;
+                    out.cpuCopyReason = "face of the six-file cube " + use.where;
+                }
+                break;
             case TextureSlot::Color: default: break;
         }
     }
@@ -403,19 +410,20 @@ TextureInference TextureTypeInference::fromEdges(const Project& project, const s
             int faces = 0;
             for (const DepEdge& sibling : index.fileEdgesOf(edge.referrer))
                 faces += sibling.field == edge.field ? 1 : 0;
-            if (faces <= 1)
-                uses.push_back({TextureSlot::Cube, describe(edge, project)});
+            // a face of six files is a 2D texture whose pixels IBL reads on the CPU
+            uses.push_back({faces <= 1 ? TextureSlot::Cube : TextureSlot::CubeFace, describe(edge, project)});
         }
     }
     // a cube slot's file is a cross (4:3 or 3:4); anything else is a face of six files (an edit
-    // the index has not seen yet, an unsaved scene): a 2D texture
+    // the index has not seen yet, an unsaved scene): a 2D texture IBL reads
     const bool cube = std::any_of(uses.begin(), uses.end(), [](const TextureReferenceUse& use){ return use.slot == TextureSlot::Cube; });
     int width = 0, height = 0, channels = 0;
     // (the ratio test of TextureData::splitCubeMapCross)
     if (cube && stbi_info((project.getProjectPath() / projectRelative).string().c_str(), &width, &height, &channels) && height > 0 &&
             (uint64_t)width * 100 / (uint64_t)height != 133 && (uint64_t)width * 100 / (uint64_t)height != 75){
-        uses.erase(std::remove_if(uses.begin(), uses.end(), [](const TextureReferenceUse& use){ return use.slot == TextureSlot::Cube; }),
-                   uses.end());
+        for (TextureReferenceUse& use : uses)
+            if (use.slot == TextureSlot::Cube)
+                use.slot = TextureSlot::CubeFace;
     }
     return fromUses(uses, projectRelative);
 }

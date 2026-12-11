@@ -56,6 +56,7 @@
 #include "pool/TexturePool.h"
 #include "pool/MeshBufferPool.h"
 #include "math/Vector3.h"
+#include "texture/CookedTextures.h"
 #include "texture/IBLEnvironment.h"
 #include "texture/MipChain.h"
 #include "util/Angle.h"
@@ -139,6 +140,17 @@ namespace {
                 pixels[y * size + x] = 0x00FFFFFFu | (alpha << 24);
             }
         }
+    }
+
+    // A six-file cube whose faces were cooked before a sky referenced them carries no CPU copy for
+    // IBL: whether the editor now cooks them again with one (its swap brings the copy)
+    bool requireCubeFaceCopies(const Texture& texture){
+        if (texture.getNumFaces() != 6 || texture.getPath(1).empty())
+            return false;
+        bool asked = false;
+        for (size_t f = 0; f < 6; f++)
+            asked = CookedTextures::requireCpuCopy(texture.getPath(f)) || asked;
+        return asked;
     }
 
 }
@@ -3283,6 +3295,10 @@ void RenderSystem::updateSkyEnvironment(SkyboxComponent& sky){
             sky.needUpdateEnvironment = false;
             return;
         }
+        if (!IBLEnvironment::canGenerate(*(texResult.data)) && requireCubeFaceCopies(sky.texture)){
+            sky.needUpdateEnvironment = false;
+            return;
+        }
 
         releaseSkyEnvironment(sky);
 
@@ -3532,6 +3548,10 @@ void RenderSystem::updateReflectionProbes(double dt){
                     runtime.environmentGeneration = imageGeneration;
                     runtime.retryDelay = 0.0f;
                     probe.needUpdate = false;
+                    continue;
+                }
+                if (!IBLEnvironment::canGenerate(*loadResult.data) && requireCubeFaceCopies(source)){
+                    runtime.retryDelay = 1.0f;
                     continue;
                 }
                 auto irradiance = std::make_shared<TextureRender>();

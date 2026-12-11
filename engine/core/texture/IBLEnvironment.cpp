@@ -405,12 +405,29 @@ bool IBLEnvironment::canGenerate(std::array<TextureData,6>& faces){
 bool IBLEnvironment::generate(const std::string& label, std::array<TextureData,6>& faces, TextureRender& irradianceMap, TextureRender& prefilteredMap,
                               HorizonRing* horizonRing){
 
+    // every face or none: a half-read sky would light with black
+    std::string unreadable;
+    for (int f = 0; f < 6; f++){
+        const FaceView view = faceView(faces, f);
+        if (!view.data || view.width <= 0 || view.height <= 0 || view.channels <= 0){
+            static const char* const names[6] = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"};
+            unreadable += (unreadable.empty() ? "" : ", ") + std::string(names[f]) + " (face " + std::to_string(f) + ")";
+        }
+    }
+    if (!unreadable.empty()){
+        Log::error("Cannot generate IBL environment of %s: %s %s no pixels the CPU can read (a GPU-only cook without its CPU copy). "
+                   "A face a scene's Skybox or Reflection Probe references is cooked with that copy: let the faces cook again or export again; "
+                   "for faces only a script assigns, set Read/Write on them",
+                   label.c_str(), unreadable.c_str(), unreadable.find(',') == std::string::npos ? "holds" : "hold");
+        return false;
+    }
+
     // ---- build a linear float mip chain of the environment ----
     std::vector<CubeLevel> chain(SPECULAR_MIPS);
     chain[0].size = SPECULAR_BASE_SIZE;
     for (int f = 0; f < 6; f++){
         if (!resampleFaceLinear(faceView(faces, f), SPECULAR_BASE_SIZE, chain[0].faces[f])){
-            Log::error("Cannot generate IBL environment of %s: invalid texture data", label.c_str());
+            Log::error("Cannot generate IBL environment of %s: face %d cannot be read", label.c_str(), f);
             return false;
         }
     }

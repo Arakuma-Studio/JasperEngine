@@ -7,6 +7,8 @@
 #include "Out.h"
 #include "Project.h"
 #include "Scene.h"
+#include "component/ReflectionProbeComponent.h"
+#include "component/SkyboxComponent.h"
 #include "component/TerrainComponent.h"
 #include "command/type/SetAssetMetaCmd.h"
 #include "pixelart/cleanup/CleanupImportCook.h"
@@ -228,6 +230,7 @@ TextureCookRequest editor::makeTextureCookRequest(const TextureCookInputs& input
     request.family = family;
     request.cpuReadable = inputs.inference.cpuReadable;
     request.cpuReason = inputs.inference.cpuReason;
+    request.cpuCopy = inputs.inference.cpuCopy;
     request.step = pixelart::cleanup::importCookStep(inputs.pixelCleanupRecipe);
     return request;
 }
@@ -251,6 +254,7 @@ struct TextureCookQueue::Job {
     bool sourceOnly = false;
     bool inferred = false;              // settings were inferred: written by the main thread
     bool cpuRead = false;               // read on the CPU (isReadOnCpu, requireCpuReadable)
+    bool cpuCopy = false;               // a six-file cube's face (isCubeFaceInOpenScene, requireCpuCopy)
     bool uncompressedPreview = false;   // Preferences > Uncompressed Desktop Previews (desktop jobs)
     // the Pixel Art Cleanup run its plan and cook share with the texture's other families in
     // flight (S46 R33); dropped when the job is done (main thread)
@@ -280,6 +284,7 @@ void TextureCookQueue::attach(Project* newProject){
         swaps.clear();
         CookedTextures::setProvider(nullptr, "");
         CookedTextures::setCpuReadHandler(nullptr);
+        CookedTextures::setCpuCopyHandler(nullptr);
         TextureDataPool::setProcessingProvider(nullptr);
         SetAssetMetaCmd::removeWriteListener(this);
         cache.saveSources();
@@ -291,6 +296,8 @@ void TextureCookQueue::attach(Project* newProject){
         metaWrites.clear();
         cpuRequests.clear();
         cpuRecooks.clear();
+        copyRequests.clear();
+        copyRecooks.clear();
         progressDone = progressTotal = 0;
         memoryInUse = 0;
         scanned = false;
@@ -307,6 +314,9 @@ void TextureCookQueue::attach(Project* newProject){
     }, textureFamilyName(getViewFamily()));
     CookedTextures::setCpuReadHandler([this](const std::string& assetPath){
         requireCpuReadable(assetPath);
+    });
+    CookedTextures::setCpuCopyHandler([this](const std::string& assetPath){
+        requireCpuCopy(assetPath);
     });
     TextureDataPool::setProcessingProvider([this](const std::string& path, TextureProcessing& out){
         return processingFor(CookedTextures::normalize(path), out);
@@ -785,6 +795,7 @@ void TextureCookQueue::startJobs(){
         job->inputs.hasSettings = settingsOf(key.first, job->inputs.settings, &job->inputs.pixelCleanupRecipe);
         job->edges = TextureTypeInference::referenceEdges(*project, job->inputs.projectRelative);
         const bool readOnCpu = isReadOnCpu(key.first);
+        const bool cubeFace = isCubeFaceInOpenScene(key.first);
         {
             std::lock_guard<std::mutex> lock(mutex);
             job->project = projectSettings;
@@ -797,6 +808,7 @@ void TextureCookQueue::startJobs(){
             entry.job = job;
             job->epoch = entry.epoch;
             job->cpuRead = readOnCpu || cpuRecooks.erase(key.first) > 0;
+            job->cpuCopy = cubeFace || copyRecooks.erase(key.first) > 0;
             // another family of this texture in flight shares its Pixel Art Cleanup run
             if (!job->inputs.pixelCleanupRecipe.empty()){
                 for (const std::shared_ptr<Job>& other : running){
@@ -824,6 +836,11 @@ void TextureCookQueue::startJobs(){
             if (job->cpuRead && !inputs.inference.cpuReadable){
                 inputs.inference.cpuReadable = true;
                 inputs.inference.cpuReason = "read on the CPU";
+            }
+            // a face of an open scene's six-file sky, which its saved references may not show yet
+            if (job->cpuCopy && !inputs.inference.cpuCopy){
+                inputs.inference.cpuCopy = true;
+                inputs.inference.cpuCopyReason = "face of an open scene's six-file cube";
             }
             if (!inputs.hasSettings){
                 inputs.settings = TextureTypeInference::inferredSettings(inputs.inference);
@@ -1025,6 +1042,37 @@ void TextureCookQueue::requireCpuReadable(const std::string& assetPath){
     cpuRequests.push_back(assetPath);
 }
 
+void TextureCookQueue::requireCpuCopy(const std::string& assetPath){
+    std::lock_guard<std::mutex> lock(mutex);
+    copyRequests.push_back(assetPath);
+}
+
+bool TextureCookQueue::isCubeFaceInOpenScene(const std::string& assetPath) const{
+    if (!project)
+        return false;
+    auto isFace = [&assetPath](const Texture& texture){
+        if (texture.getNumFaces() != 6 || texture.getPath(1).empty())
+            return false;
+        for (size_t f = 0; f < 6; f++)
+            if (CookedTextures::normalize(texture.getPath(f)) == assetPath)
+                return true;
+        return false;
+    };
+    for (const SceneProject& sceneProject : project->getScenes()){
+        if (!sceneProject.scene)
+            continue;
+        auto skies = sceneProject.scene->getComponentArray<SkyboxComponent>();
+        for (size_t i = 0; i < skies->size(); i++)
+            if (isFace(skies->getComponentFromIndex(i).texture))
+                return true;
+        auto probes = sceneProject.scene->getComponentArray<ReflectionProbeComponent>();
+        for (size_t i = 0; i < probes->size(); i++)
+            if (isFace(probes->getComponentFromIndex(i).texture))
+                return true;
+    }
+    return false;
+}
+
 bool TextureCookQueue::isReadOnCpu(const std::string& assetPath) const{
     if (!project)
         return false;
@@ -1072,6 +1120,24 @@ void TextureCookQueue::applyCpuRequests(){
         invalidate(assetPath);
         request(assetPath, view, Loaded);
         Out::info("Cooking %s again CPU-readable: a terrain or a detail layer reads its pixels", assetPath.c_str());
+    }
+
+    std::vector<std::string> copies;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        copies.swap(copyRequests);
+    }
+    done.clear();
+    for (const std::string& assetPath : copies){
+        if (!done.insert(assetPath).second || !isCookableTexture(assetPath) || isEditorDerived(assetPath))
+            continue;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            copyRecooks.insert(assetPath);
+        }
+        // what renders it reloads raw now (IBL reads those pixels), then the cook with its copy swaps in
+        invalidate(assetPath);
+        request(assetPath, getViewFamily(), Loaded);
     }
 }
 

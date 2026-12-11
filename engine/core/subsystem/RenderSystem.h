@@ -2054,6 +2054,7 @@ namespace jasperengine{
 			bool oit = false;
 			bool oitFallback = false;
 			int oitDraws = 0;
+			bool skyIbl = false;     // the Skybox's environment maps light the meshes (made from its faces)
 		};
 		LightingStats getLightingStats() const;
 		// the shadow quality tier the scene renders with

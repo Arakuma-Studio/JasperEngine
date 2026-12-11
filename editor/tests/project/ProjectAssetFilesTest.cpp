@@ -3,7 +3,8 @@
 
 // What the project writes and lists for its asset files, on a headless project: a .material's text
 // keeps the identity and the line endings of the file it replaces, even one the asset database
-// has not seen yet (BF23), and export's texture list leaves out sources that were never in it.
+// has not seen yet (BF23), and export's texture list leaves out sources that were never in it; a
+// six-file sky's exported faces load with the CPU copy IBL reads (#995).
 
 #include <gtest/gtest.h>
 
@@ -12,19 +13,31 @@
 #include "AppSettings.h"
 #include "Engine.h"
 #include "Project.h"
+#include "jobs/JobSystem.h"
+#include "pool/TextureDataPool.h"
+#include "render/SystemRender.h"
+#include "texture/CookedTextures.h"
+#include "texture/IBLEnvironment.h"
 #include "texture/Material.h"
 #include "texture/TextureCookQueue.h"
 #include "texture/TextureExport.h"
+#include "util/PngWriter.h"
 
 #include "support/PosixCompat.h"
+#include "support/TestTempDir.h"
+
+#include "json.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace ProjectAssetFilesTest_cpp {
@@ -181,6 +194,172 @@ TEST(ProjectResolveAsset, AMissOutsideTheProjectImportsNothing) {
     }
     std::error_code ec;
     EXPECT_FALSE(fs::exists(h.root / "outside.txt.meta", ec)) << "no identity is written next to a file outside the project";
+}
+
+// #995: a Skybox of six PNG faces imported with the defaults, exported, loads in a game with the
+// pixels IBL reads: each face keeps its block-compressed cook (BC on desktop, ASTC/ETC2 on mobile,
+// the web's) and ships a CPU copy beside it, and the six are joined once all are in. A Reflection
+// Probe's six faces get theirs too; faces of different sizes give no IBL and no crash.
+TEST(ProjectTextureSources, SixFileSkyFacesShipTheCpuCopyIblReads) {
+    ASSERT_TRUE(assetFilesProject().ready);   // the process's settings and engine paths
+    jasperengine::test::TestTempDir dir{"sky-faces-export"};
+    const fs::path root = dir.path();
+    fs::create_directories(root / ".jasperengine");
+    std::ofstream(root / "project.yaml") << "name: skyfaces\nassetsDir: assets\n";
+    // three sets of six 64 px faces, each face one colour: the sky's, the probe's, and one with a 32 px face
+    const char* const names[6] = {"px", "nx", "py", "ny", "pz", "nz"};
+    auto faceColour = [](int set, int f) {
+        return std::array<uint8_t, 3>{(uint8_t)(30 + 40 * f), (uint8_t)(220 - 30 * f), (uint8_t)(60 + 60 * set)};
+    };
+    auto facePaths = [&names](const std::string& set) {
+        std::vector<std::string> paths;
+        for (const char* name : names)
+            paths.push_back(set + "/" + name + ".png");
+        return paths;
+    };
+    const std::vector<std::string> sets = {"sky", "probe", "mixed"};
+    for (size_t set = 0; set < sets.size(); set++) {
+        fs::create_directories(root / "assets" / sets[set]);
+        for (int f = 0; f < 6; f++) {
+            const int size = (sets[set] == "mixed" && f == 3) ? 32 : 64;
+            const std::array<uint8_t, 3> c = faceColour((int)set, f);
+            std::vector<uint8_t> rgba((size_t)size * size * 4);
+            for (size_t i = 0; i < (size_t)size * size; i++) {
+                rgba[i * 4] = c[0];
+                rgba[i * 4 + 1] = c[1];
+                rgba[i * 4 + 2] = c[2];
+                rgba[i * 4 + 3] = 255;
+            }
+            ASSERT_TRUE(writePng(root / "assets" / facePaths(sets[set])[(size_t)f], size, size, 4, rgba.data(), size * 4));
+        }
+    }
+    auto cubeYaml = [&facePaths](const std::string& set) {
+        std::string paths;
+        for (const std::string& path : facePaths(set))
+            paths += (paths.empty() ? "" : ", ") + path;
+        return "{textureType: CUBE, cubeMode: faces, source: paths, paths: [" + paths + "], minFilter: linear, magFilter: linear, "
+               "wrapU: repeat, wrapV: repeat, releaseDataAfterLoad: false}";
+    };
+    const std::string transform = "      transform:\n        position: [0, 0, 0]\n        rotation: [1, 0, 0, 0]\n        scale: [1, 1, 1]\n";
+    std::ofstream(root / "Sky.scene") << "id: 1\nname: Sky\nscene:\n  backgroundColor: [0, 0, 0, 1]\nsceneType: scene_3d\nmainCamera: 0\nentities:\n"
+        << "  - type: Entity\n    entity: 1001\n    name: Skybox\n    components:\n" << transform
+        << "      skybox:\n        useDefaultTexture: false\n        texture: " << cubeYaml("sky") << "\n"
+        << "  - type: Entity\n    entity: 1002\n    name: Probe\n    components:\n" << transform
+        << "      reflectionprobe:\n        mode: static\n        texture: " << cubeYaml("probe") << "\n"
+        << "  - type: Entity\n    entity: 1003\n    name: Mixed Sky\n    components:\n" << transform
+        << "      skybox:\n        useDefaultTexture: false\n        texture: " << cubeYaml("mixed") << "\n";
+
+    auto owned = std::make_unique<Project>();
+    Project& project = *owned;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(root, false));
+    project.getAssetIndex().waitUntilReady();
+    std::map<std::string, TextureCookInputs> inputs;
+    for (const std::string& set : sets) {
+        for (const std::string& path : facePaths(set)) {
+            ASSERT_TRUE(gatherTextureInputs(project, path, inputs[path])) << path;
+            EXPECT_EQ(inputs[path].settings.resolvedType(), TextureImportType::Default) << path;
+        }
+    }
+    const std::vector<TextureFamily> families = {TextureFamily::Desktop, TextureFamily::Mobile, TextureFamily::Web};
+    const fs::path out = root / "export" / "assets";
+    const TextureExportResult result = TextureExport::cookForExport(project, inputs, families, out, 2, nullptr, nullptr);
+    ASSERT_TRUE(result.ok) << result.error;
+
+    // a game's device: every block format uploads as it is, so a face holds no CPU pixels of its own
+    TextureFormatSupport device;
+    for (size_t format = 0; format < kGpuTextureFormatCount; format++)
+        device.set((GpuTextureFormat)format, true);
+    SystemRender::setTextureFormatSupportOverride(&device);
+    const bool wasAsync = Engine::isAsyncLoading();
+    for (TextureFamily family : families) {
+        const fs::path cookedDir = out / CookedTextures::kCookedDir / textureFamilyName(family);
+        std::ifstream in(cookedDir / "index.json", std::ios::binary);
+        const nlohmann::json index = nlohmann::json::parse(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()), nullptr, false);
+        ASSERT_TRUE(index.is_object() && index.contains("textures")) << cookedDir;
+        std::map<std::string, CookedTextureEntry> table;
+        for (const auto& [source, value] : index["textures"].items()) {
+            CookedTextureEntry entry;
+            entry.file = (cookedDir / value["file"].get<std::string>()).string();
+            entry.width = value.value("width", 0);
+            entry.height = value.value("height", 0);
+            entry.format = value.value("format", std::string());
+            entry.levels = value.value("levels", 1);
+            entry.faces = value.value("faces", 1);
+            entry.bytes = value.value("bytes", (uint64_t)0);
+            entry.tailBytes = value.value("tail", (uint64_t)0);
+            for (const auto& flag : value.value("flags", nlohmann::json::array()))
+                if (flag == "streamable") entry.flags |= TEXTURE_FLAG_STREAMABLE;
+            if (value.contains("cpu")) {
+                entry.cpuFile = (cookedDir / value["cpu"].get<std::string>()).string();
+                EXPECT_TRUE(fs::is_regular_file(entry.cpuFile)) << entry.cpuFile << " ships";
+            }
+            table[source] = entry;
+        }
+        for (const std::string& set : sets) {
+            for (const std::string& path : facePaths(set)) {
+                ASSERT_TRUE(table.count(path)) << path << " " << textureFamilyName(family);
+                EXPECT_FALSE(table[path].cpuFile.empty()) << path << " ships no CPU copy for " << textureFamilyName(family);
+            }
+        }
+        std::map<std::string, CookedTextureEntry>* provided = &table;
+        CookedTextures::setProvider([provided](const std::string& path, CookedTextureEntry& entry) {
+            auto it = provided->find(path);
+            if (it == provided->end())
+                return false;
+            entry = it->second;
+            return true;
+        }, textureFamilyName(family));
+
+        // the game's loader (the faces and their copies read in parallel, joined once all are in) and
+        // the synchronous one
+        for (const bool async : {true, false})
+        for (const std::string& set : {std::string("sky"), std::string("mixed")}) {
+            Engine::setAsyncLoading(async);
+            std::array<std::string, 6> paths;
+            const std::string id = std::string("sky-faces-") + textureFamilyName(family) + "-" + set + (async ? "-async" : "-sync");
+            for (int f = 0; f < 6; f++)
+                paths[(size_t)f] = facePaths(set)[(size_t)f];
+            TextureLoadResult loaded;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+            do {
+                loaded = TextureDataPool::loadFromFile(id, paths, 6);
+                if (loaded.state == ResourceLoadState::Loading) {
+                    TextureDataPool::update();
+                    jobs::drainMainQueue();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+            } while (loaded.state == ResourceLoadState::Loading && std::chrono::steady_clock::now() < deadline);
+            if (set == "mixed") {
+                // faces of two sizes: no IBL from part of them, and no crash
+                if (loaded.state == ResourceLoadState::Finished && loaded.data) {
+                    EXPECT_FALSE(IBLEnvironment::canGenerate(*loaded.data)) << textureFamilyName(family);
+                }
+                TextureDataPool::remove(id);
+                continue;
+            }
+            ASSERT_EQ(loaded.state, ResourceLoadState::Finished) << textureFamilyName(family) << ": " << loaded.errorMessage;
+            ASSERT_TRUE(loaded.data);
+            // the load finishes with all six copies or none: IBL never sees part of a sky
+            ASSERT_TRUE(IBLEnvironment::canGenerate(*loaded.data)) << "IBL cannot read the cooked faces for " << textureFamilyName(family);
+            std::vector<float> linear;
+            ASSERT_TRUE(IBLEnvironment::linearFaces(*loaded.data, 4, linear));
+            ASSERT_EQ(linear.size(), (size_t)6 * 4 * 4 * 3);
+            for (int f = 0; f < 6; f++) {
+                const std::array<uint8_t, 3> c = faceColour(0, f);
+                for (int k = 0; k < 3; k++) {
+                    const float expected = std::pow(c[(size_t)k] / 255.0f, 2.2f);
+                    EXPECT_NEAR(linear[(size_t)(f * 16 + 5) * 3 + (size_t)k], expected, 0.02f)
+                        << "face " << f << " channel " << k << " of " << textureFamilyName(family);
+                }
+            }
+            TextureDataPool::remove(id);
+        }
+        CookedTextures::setProvider(nullptr, "");
+    }
+    Engine::setAsyncLoading(wasAsync);
+    SystemRender::setTextureFormatSupportOverride(nullptr);
+    editor::test::closeProject(project);
 }
 
 }  // namespace ProjectAssetFilesTest_cpp
