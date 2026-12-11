@@ -66,9 +66,11 @@ to make it a download, put it in a bundle.
 
 The editor computes a bundle's contents from its scenes; nothing is listed by hand but Extra
 Paths. From each scene: the cooked scene and its child scenes, the prefabs it places and the ones
-its script properties name, and every reference the asset index records (materials, textures,
-models, audio, UI documents, stylesheets, fonts, data assets, ...). From each Lua script reached:
-its `require`s, every string literal that names an existing file, and the paths it builds in code
+its script properties name, every reference the asset index records (materials, textures,
+models, audio, UI documents, stylesheets, fonts, data assets, ...), and the Lua module or file a
+String property of its scripts names (`config: games.b.Config`). From each Lua script reached:
+its `require`s, every string literal that names an existing file or, with a dot, an existing
+module (`{door = "duo.objects.Door"}` then `require(types[t])`), and the paths it builds in code
 (below). Then the same from every file reached, until nothing new is found. Shader variants are
 the ones the bundle's scenes need; `base` adds the project's additions and the warm-up list.
 
@@ -76,8 +78,11 @@ The input actions and the audio mixer that Project Settings name are in every bu
 of the project settings, so the settings a bundle was exported with always find their files.
 
 Files no bundle reaches follow Asset Stripping: with **Ship All Assets** they go to `base`; with
-**Referenced Only** they ship nowhere, except the files that mode never strips (Lua, data files),
-which stay in `base`. Exclude From Build applies to every bundle and wins: a file a bundle needs
+**Referenced Only** they ship nowhere, except the files that mode never strips (Lua, data files,
+files of no asset type such as an OBJ's `.mtl`), which stay in `base`. So under Ship All Assets,
+every model, texture or sound a minigame loads by a path the analysis cannot see stays in the
+build, and so does every file nothing uses: to make the build smaller with bundles, use
+Referenced Only, and give each bundle the files its code loads by a built path (Extra Paths). Exclude From Build applies to every bundle and wins: a file a bundle needs
 that Exclude From Build names stops the export (`E-BUNDLE-EXCLUDED`). With a Build Profile, its
 Scene List and exclusions apply first, and a bundle scene the profile leaves out is not exported
 for it.

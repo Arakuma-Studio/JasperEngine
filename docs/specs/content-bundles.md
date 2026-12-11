@@ -1115,3 +1115,10 @@ and assert on log lines (the harness of `test_build_profiles.py::test_profile_ru
   costs 699,488 bytes (about 683 KiB) in a player that carries it. A player without the module
   still carries 56,064 bytes (about 55 KiB) over the base: the readers' merged-index and
   content-layer hooks and the `Bundles` stubs.
+- **What a bundle's code names (R4, R5), from JasperArcade (AC15).** Besides R4's references and R5's
+  literals and patterns, a bundle holds the Lua module or file a String property of its scenes' and
+  prefabs' scripts names (the game's minigame shell takes its config module by name), and the module
+  a dotted string literal names when one exists (module names kept as data and required later). The
+  closure also lists the files under the assets and Lua roots that the asset database does not index
+  (an OBJ's `.mtl`, a README): they follow R6 as any unreached file does, where they had been left
+  out of `base` (a build with a signing key shipped fewer files than one without).
