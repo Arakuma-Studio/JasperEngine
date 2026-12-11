@@ -555,9 +555,11 @@ def parse_mcp_json(path: Path, repro_base: str, logs: list[Path] = (), opt_ins: 
             tests["failed"] += 1
             file, _, test = name.partition("::")
             detail = str(r.get("detail", ""))
+            # a crash of the file's editor as it exited (tools/mcp/harness.py exit_crash): the whole file again
+            again = None if r.get("kind") == "exit_crash" else test
             failures.append(make_failure("test", name, f"tools/mcp/tests/{Path(file).name}",
                                          relative_text("\n".join(mcp_excerpt(detail.splitlines()))),
-                                         narrow_mcp(file, test, opt_ins, tests_dir)))
+                                         narrow_mcp(file, again, opt_ins, tests_dir)))
     log_lines = []
     for log in logs:
         log_lines += read_lines(log)
