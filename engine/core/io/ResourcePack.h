@@ -81,11 +81,18 @@ namespace jasperengine {
             virtual void list(const std::string& prefix, std::vector<DirEntry>& out) const = 0;
             // every copy of an index the active bundles hold, oldest first; -1 when none holds it
             virtual long readIndex(std::string_view key, const std::function<void(const std::string& text)>& each) const = 0;
+            // a key the build holds that no read may see (only a bundle that is not active has it):
+            // every query above answers Failed for it, and the loose files behind the packs are
+            // not looked at either (hidden())
+            virtual bool hides(std::string_view) const { return false; }
         };
         // The layer (nullptr: none, the default: one atomic load per query). The caller keeps it
         // alive while any read may still use it; setting it changes contentGeneration.
         static void setContentLayer(const ContentLayer* layer);
         static const ContentLayer* contentLayer();
+        // Whether the layer hides the path (ContentLayer::hides): readers of loose files ask it
+        // before they open one; one atomic load without a layer
+        static bool hidden(std::string_view path);
         // The build's own copy of a file, the layer passed by (what an embedded bundle holds)
         static bool readBuild(const std::string& path, std::vector<unsigned char>& out);
 

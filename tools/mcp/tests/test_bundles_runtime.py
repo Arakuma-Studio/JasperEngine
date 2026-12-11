@@ -3,7 +3,10 @@ a game built with `base` only downloads and mounts a minigame bundle and plays i
 shared file wins whatever order the files come in; a newer base file replaces the embedded menu and an older
 one is ignored; an older bundle that uses a name the newest copy of a shared module lost runs its own copy
 while the newer bundle runs the newest, and is refused (needs_update) when the module is single-copy; a release player refuses an unsigned bundle; a base file whose menu fails twice at start is
-disabled and the embedded menu runs again.
+disabled and the embedded menu runs again; --scene starts in a scene only a bundle file has; AC18: a newer base mounted
+with Apply Updates: When Mounted reaches the running menu (its module hot reloaded with its state kept, a module that does
+not compile kept and reported, its new tag defined, its menu scene new at the next load), and the same mount At Next
+Start changes nothing until the next start.
 
 The project is made here (menu, a download-only minigame and a bonus bundle, a shared Lua module, a shared
 text file), the bundles are exported with the CLI at fixed stamps above the player build's (SOURCE_DATE_EPOCH),
@@ -33,7 +36,7 @@ from test_build_method import png_bytes  # noqa: E402
 CI = True
 PREBUILT_PLAYERS = ["glcore-release"]
 EDITOR = {"create": True, "name": "Bundles Runtime"}
-# a player build, six bundle exports and sixteen headless runs
+# a player build, seven bundle exports and nineteen headless runs
 TIMEOUT = 5400
 
 PLAYER_STAMP = 1000
@@ -44,6 +47,11 @@ ECONOMY_OLD = 'local M = {}\nfunction M.name() return "economy-%s" end\nfunction
 
 MENU = """local Menu = {}
 function Menu:start()
+    if _G.bundlesApplied then
+        print("menu again label=" .. require("shared.Label").label() .. " new=" .. tostring(GameObject.find("MenuNew") ~= nil)
+              .. " text=" .. tostring(File.readText("asset://data/menu.txt")))
+        return
+    end
     local E = require("shared.Economy")
     print("menu economy=" .. E.name() .. " shared=" .. tostring(File.readText("asset://data/shared.txt")))
     print("menu label=" .. tostring(File.readText("asset://data/menu.txt")))
@@ -66,10 +74,44 @@ function Menu:start()
         SceneManager.loadScene("Mini")
     elseif args[1] == "bonus" then
         SceneManager.loadScene("Bonus")
+    elseif args[1] == "apply" or args[1] == "apply-next" then
+        self:apply(args)
     end
+end
+-- AC18: downloads a newer base and mounts it When Mounted ("apply") or At Next Start ("apply-next"), then loads the menu again
+function Menu:apply(args)
+    local L = require("shared.Label")
+    local F = require("shared.Fragile")
+    L.bump()
+    L.bump()
+    print("before label=" .. L.label() .. " count=" .. L.count .. " fragile=" .. F.value())
+    self.gameObject.tag = "Bonus"
+    print("before tag=" .. self.gameObject.tag)
+    local path = Bundles.directory .. args[3]
+    Http.download(args[2], path, function(response)
+        if not response.ok then print("download failed " .. response.error) return end
+        local mode = args[1] == "apply" and "when_mounted" or "next_start"
+        Bundles.mount(path, {apply = mode}, function(result, err)
+            if err then print("apply error " .. err.code .. ": " .. err.message) return end
+            local reloaded, failed = {}, {}
+            for _, r in ipairs(result.reloaded) do reloaded[#reloaded + 1] = r.path end
+            for _, r in ipairs(result.failedToReload) do failed[#failed + 1] = r.path .. "(" .. tostring(r.error) .. ")" end
+            print("applied status=" .. result.status .. " reloaded=" .. table.concat(reloaded, ",") .. " failed=" .. table.concat(failed, ","))
+            print("after label=" .. L.label() .. " count=" .. L.count .. " fragile=" .. F.value())
+            self.gameObject.tag = "Bonus"
+            print("after tag=" .. self.gameObject.tag)
+            _G.bundlesApplied = true
+            SceneManager.loadScene("Menu")
+        end)
+    end)
 end
 return Menu
 """
+
+# AC18: a module holding a value, and one whose newer copy does not compile
+LABEL = 'local M = {}\nM.count = 0\nfunction M.label() return "label-%s" end\nfunction M.bump() M.count = M.count + 1 return M.count end\nreturn M\n'
+FRAGILE = 'local M = {}\nfunction M.value() return "fragile-old" end\nreturn M\n'
+FRAGILE_BROKEN = 'local M = {}\nfunction M.value( return "fragile-new" end\nreturn M\n'
 
 BROKEN_MENU = MENU.replace("function Menu:start()\n", "function Menu:start()\n    error(\"menu is broken\")\n", 1)
 
@@ -104,7 +146,7 @@ return Bonus
 
 
 async def test_bundles_in_a_real_player(ed: Editor):
-    """AC5, AC6, AC10, AC11 end to end on the release glcore player"""
+    """AC5, AC6, AC10, AC11, AC18 end to end on the release glcore player"""
     if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
         skip("set JASPER_SLOW_BUILD=1 to build and run a real player (the run builds its prebuilt runtime once)")
     await build_cache.player_runtime(ed, "glcore", "release")
@@ -160,6 +202,8 @@ async def test_bundles_in_a_real_player(ed: Editor):
         lua = menus[0].parent.relative_to(project).as_posix()
         lua = "" if lua == "." else lua + "/"
         write(lua + "shared/Economy.lua", ECONOMY % "base")
+        write(lua + "shared/Label.lua", LABEL % "embedded")
+        write(lua + "shared/Fragile.lua", FRAGILE)
         await real.call("sync_files")
         await real.call("save_project")
         await real.call("edit_bundle", action="create", name="minigame", values={"scenes": ["scenes/Mini.scene"]})
@@ -191,6 +235,17 @@ async def test_bundles_in_a_real_player(ed: Editor):
         write(lua + "shared/Economy.lua", "---@single_copy\n" + ECONOMY % "3000")
         single_bonus = await export("bonus", 3100)
         write(lua + "shared/Economy.lua", ECONOMY % "3000")
+        # AC18: a newer base whose menu module returns another string, whose other module does not compile, whose
+        # settings add a tag and whose menu scene has one more GameObject
+        write(lua + "shared/Label.lua", LABEL % "6000")
+        write(lua + "shared/Fragile.lua", FRAGILE_BROKEN)
+        write("data/menu.txt", "menu-6000")
+        await real.call("set_project_settings", values={"tags_and_layers.tags": ["Bonus"]})
+        await real.call("select_scene", scene="Menu")
+        await real.call("create_entity", scene="Menu", name="MenuNew", type="empty")
+        await real.call("sync_files")
+        await real.call("save_project")
+        applied_base = await export("base", 6000)
 
         async def play(*args: str, frames: int = 600) -> str:
             run = await real.call("run_build", path=str(out), headless=True, quit_after=frames, log_lines=800,
@@ -244,6 +299,10 @@ async def test_bundles_in_a_real_player(ed: Editor):
         seen("bundle minigame 2000 file active", log)
         seen("mini economy=economy-2000 old=old-2000 shared=shared-2000 text=mini-only", log)
         seen("mini texture width=8", log)
+        # --scene names a scene only a bundle file has: the game starts in it
+        run = await real.call("run_build", path=str(out), headless=True, quit_after=600, log_lines=800, args=["--scene", "Mini"])
+        log = "\n".join(run.get("log", [])) if isinstance(run.get("log"), list) else json.dumps(run)
+        seen("mini economy=economy-2000 old=old-2000", log)
 
         # AC6: the newer copy of the shared file and module, whichever file comes first
         for first, second in ((("a", bonus), ("b", mini)), (("a", mini), ("b", bonus))):
@@ -297,3 +356,40 @@ async def test_bundles_in_a_real_player(ed: Editor):
         real.check("menu is broken" not in log, f"the third start runs the embedded menu: {log[-3000:]}")
         seen("menu label=menu-embedded", log)
         seen("bundle base 5000 file disabled", log)
+
+        # AC18: the menu runs, downloads the newer base and mounts it When Mounted. Without a restart the module's next
+        # call returns the new string and the count it held stays, the module that does not compile keeps its old code
+        # and is reported, the new tag exists, and loading the menu scene again gives the new scene
+        served_apply = real.scratch.root / "served-apply"
+        served_apply.mkdir(exist_ok=True)
+        shutil.copyfile(applied_base, served_apply / applied_base.name)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+                                                 functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(served_apply)))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}/{applied_base.name}"
+            place()
+            log = await play("apply", url, applied_base.name, frames=900)
+            seen("before label=label-embedded count=2 fragile=fragile-old", log)
+            seen("before tag=Untagged", log)
+            applied = re.search(r"^.*applied status=active reloaded=(.*) failed=(.*)$", log, re.M)
+            real.check(applied is not None, f"the mount was applied: {log[-4000:]}")
+            real.check("shared/Label.lua" in applied.group(1).split(","), f"the menu module was hot reloaded: {applied.group(0)}")
+            real.check("shared/Fragile.lua(" in applied.group(2), f"the module that does not compile kept its old code: {applied.group(0)}")
+            seen("after label=label-6000 count=2 fragile=fragile-old", log)
+            seen("after tag=Bonus", log)
+            seen("menu again label=label-6000 new=true text=menu-6000", log)
+
+            # the same mount At Next Start changes nothing until the next start
+            place()
+            log = await play("apply-next", url, applied_base.name, frames=900)
+            seen("applied status=pending_restart", log)
+            seen("after label=label-embedded count=2 fragile=fragile-old", log)
+            seen("after tag=Untagged", log)
+            seen("menu again label=label-embedded new=false text=menu-embedded", log)
+        finally:
+            server.shutdown()
+        log = await play()
+        seen("menu label=menu-6000", log)
+        seen("bundle base 6000 file active", log)

@@ -6,12 +6,14 @@
 #include "BundleCatalogFile.h"
 #include "BundleContentCipher.h"
 #include "BundleSession.h"
+#include "Log.h"
 #include "io/watch/FileWatcher.h"
 #include "jobs/JobSystem.h"
 #include "script/LuaBinding.h"
 #include "thread/MainThreadQueue.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -68,19 +70,14 @@ namespace {
         return table.statuses()[0];
     }
 
-    // what every mount checks before it reads anything: the file, the apply mode, the key
+    // what every mount checks before it reads anything: the file, the apply mode (R19: the call's,
+    // else the project's Apply Updates as the settings that won at start have it), the key
     bool bundlesPrepareMount(bundle::BundleSession& session, const std::string& path, const BundleMountOptions& options, std::filesystem::path& file,
-                             bundle::BundleVerifyOptions& verify, BundleMountResult& result) {
-        const bool whenMounted = options.apply == "when_mounted" ||
-                                 (options.apply.empty() && session.options.applyUpdates == player::PlayerConfig::ApplyUpdates::WhenMounted);
+                             bundle::BundleVerifyOptions& verify, bool& whenMounted, BundleMountResult& result) {
+        whenMounted = options.apply == "when_mounted" ||
+                      (options.apply.empty() && session.options.applyUpdates == player::PlayerConfig::ApplyUpdates::WhenMounted);
         if (!options.apply.empty() && options.apply != "next_start" && options.apply != "when_mounted") {
             result.error = {"not_available", "apply is \"next_start\" or \"when_mounted\", not \"" + options.apply + "\""};
-            return false;
-        }
-        // the next stage: BundleTable::mountWhenMounted and the hot reload of R19
-        if (whenMounted) {
-            result.error = {"not_available", "Apply Updates: When Mounted is not in this player yet: mount with {apply = \"next_start\"} "
-                                             "(the newer content is used from the next start)"};
             return false;
         }
         if (!bundle::sessionBundlePath(session, path, file)) {
@@ -133,6 +130,52 @@ namespace {
         result = bundle::sessionMount(*session, std::move(check));
         if (keyGiven && options.remember) bundlesRemember(*session, result, options.key);
         return result;
+    }
+
+    // R19 When Mounted: applied when nothing loads (`busy` empty); else the file is mounted At Next
+    // Start and the caller learns what kept the update from applying
+    BundleMountResult bundlesFinishWhenMounted(bundle::BundleSession& session, bundle::BundleFileCheck check, const BundleMountOptions& options,
+                                               const std::string& busy, double waited) {
+        if (busy.empty()) {
+            BundleMountResult result = bundle::sessionMountWhenMounted(session, std::move(check));
+            if (!options.key.empty() && options.remember) bundlesRemember(session, result, options.key);
+            return result;
+        }
+        BundleMountResult result = bundle::sessionMount(session, std::move(check));
+        if (!options.key.empty() && options.remember) bundlesRemember(session, result, options.key);
+        if (result.error) return result;
+        char seconds[32];
+        std::snprintf(seconds, sizeof(seconds), "%.1f", waited);
+        const std::string message = "Apply Updates: When Mounted applies an update only when nothing loads, and " + busy + " was in flight" +
+                                    (waited > 0.0 ? std::string(" for ") + seconds + " s" : std::string()) + ": bundle '" + result.name +
+                                    "' is mounted At Next Start (status " + result.status +
+                                    "); mount it again when nothing loads to apply it now, or restart the game";
+        Log::warn("Bundles: %s", message.c_str());
+        result.error = {"restart_required", message};
+        return result;
+    }
+
+    // R19 When Mounted, from Bundles::mount: at the start of a frame (jobs::postToMain), once
+    // nothing loads, at most BundleStartOptions::applyWaitSeconds after the file was verified
+    void bundlesApplyWhenSafe(uint64_t sessionId, std::shared_ptr<bundle::BundleFileCheck> check, BundleMountOptions options,
+                              Bundles::MountCallback callback, std::chrono::steady_clock::time_point since) {
+        BundleMountResult result;
+        bundle::BundleSession* session = bundle::bundleSession();
+        if (!session || session->id != sessionId) {
+            result.error = {"not_available", "the game's bundles ended before the mount finished: mount it again"};
+        } else {
+            const std::string busy = bundle::BundleRuntime::loadInFlight();
+            const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
+            if (!busy.empty() && waited < session->options.applyWaitSeconds) {
+                jobs::postToMain([sessionId, check, options, callback, since]() { bundlesApplyWhenSafe(sessionId, check, options, callback, since); });
+                return;
+            }
+            result = bundlesFinishWhenMounted(*session, std::move(*check), options, busy, waited);
+        }
+        // called back where every other mount's callback runs
+        MainThreadQueue::post([callback, result]() {
+            if (callback) callback(result);
+        });
     }
 
     bool bundlesReadFile(const std::filesystem::path& path, std::vector<uint8_t>& out) {
@@ -337,8 +380,9 @@ void Bundles::mount(const std::string& path, const BundleMountOptions& options, 
     BundleMountResult refused;
     std::filesystem::path file;
     bundle::BundleVerifyOptions verify;
+    bool whenMounted = false;
     if (!session) refused.error = bundlesNoBundles();
-    if (!session || !bundlesPrepareMount(*session, path, options, file, verify, refused)) {
+    if (!session || !bundlesPrepareMount(*session, path, options, file, verify, whenMounted, refused)) {
         // an error is called back as a result is: on the main thread, after this call
         MainThreadQueue::post([callback, refused]() {
             if (callback) callback(refused);
@@ -347,8 +391,13 @@ void Bundles::mount(const std::string& path, const BundleMountOptions& options, 
     }
     // R36: verified off the main thread, mounted on it
     const uint64_t sessionId = session->id;
-    jobs::enqueueDetached([file, verify, sessionId, options, callback]() {
+    jobs::enqueueDetached([file, verify, sessionId, options, callback, whenMounted]() {
         auto check = std::make_shared<bundle::BundleFileCheck>(bundle::checkBundleFile(file, verify));
+        if (whenMounted) {
+            const auto since = std::chrono::steady_clock::now();
+            jobs::postToMain([check, sessionId, options, callback, since]() { bundlesApplyWhenSafe(sessionId, check, options, callback, since); });
+            return;
+        }
         MainThreadQueue::post([check, sessionId, options, callback]() {
             const BundleMountResult result = bundlesFinishMount(sessionId, std::move(*check), options);
             if (callback) callback(result);
@@ -365,7 +414,9 @@ BundleMountResult Bundles::mountNow(const std::string& path, const BundleMountOp
     }
     std::filesystem::path file;
     bundle::BundleVerifyOptions verify;
-    if (!bundlesPrepareMount(*session, path, options, file, verify, result)) return result;
+    bool whenMounted = false;
+    if (!bundlesPrepareMount(*session, path, options, file, verify, whenMounted, result)) return result;
+    if (whenMounted) return bundlesFinishWhenMounted(*session, bundle::checkBundleFile(file, verify), options, bundle::BundleRuntime::loadInFlight(), 0.0);
     return bundlesFinishMount(session->id, bundle::checkBundleFile(file, verify), options);
 }
 

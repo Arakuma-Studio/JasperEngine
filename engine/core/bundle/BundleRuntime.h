@@ -26,11 +26,36 @@
 // onResume) and Engine::onShutdown (onCleanExit). Their clock is Engine::getUnscaledTime, which
 // does not run while the app is paused.
 //
-// The seams later stages fill: Apply Updates: When Mounted (Bundles::mount answers not_available in
-// Bundles.cpp bundlesPrepareMount; BundleTable::mountWhenMounted is the table's side, then
-// sessionPublish and LuaBinding::reloadForContentChange with the TableDiff's changedLua), and the project content key
-// (setContentKeyProvider: until one is installed, an encrypted bundle is one with a key of its own,
-// and a remembered key cannot be sealed).
+// Apply Updates: When Mounted (R19, D10; sessionMountWhenMounted, BundleSession.h). The table a
+// start would build with the mounted file (BundleTable::mountWhenMounted) becomes the session's at
+// a safe point: between frames (the start of a frame, where jobs::postToMain runs), with no scene
+// being built, loaded or preloaded and no asset load in flight (loadInFlight()); a mount waits for
+// one up to BundleStartOptions::applyWaitSeconds, then falls back to At Next Start with
+// restart_required naming what was in flight. Then, from the TableDiff:
+//  - the new snapshot is published (the content generation changes: the merged indexes, the
+//    prefab bytes and the shader sets follow it), the String Tables are merged again;
+//  - added and replaced scenes and prefabs are registered (registerContent); a loaded scene is not
+//    rebuilt, its next load reads the new copy; a scene no active bundle serves any more is no
+//    longer registered (unregisterScenes), and one that is running keeps running from what it
+//    loaded;
+//  - the Lua files whose copy changed (changedLua, and changedViews' keys) are hot reloaded
+//    (LuaBinding::reloadForContentChange); a reload that fails keeps the old code. A copy that a
+//    bundle that stopped being active still runs is not reloaded: its scene keeps running on it
+//    and the new copy waits for the next start (reported as kept);
+//  - the pool entries nothing uses are dropped when a file other than Lua changed or went
+//    (Engine::clearUnusedPools: the pools cannot tell a path's entry from another's), so its next
+//    load reads the new copy; an asset in use keeps its old copy until nothing uses it;
+//  - the settings that now apply (R18) go to the running game where they can change
+//    (applySettings: GameRunner says which and why); the rest wait for the next start.
+// A bundle the new table refuses while it runs (a newer base whose single-copy module it breaks)
+// stops being active at once: its paths are no longer served, its scenes no longer load, a scene
+// of it running now keeps running. One the table keeps for this session (keptRefused) runs as it
+// was. A bundle mounted this way is not on probation in this session (BundleState only counts the
+// files beginStart named): its probation is the next start, as for any new file (R30).
+//
+// The seam a later stage fills: the project content key (setContentKeyProvider: until one is
+// installed, an encrypted bundle is one with a key of its own, and a remembered key cannot be
+// sealed).
 
 #include "Export.h"
 #include "BundlePack.h"
@@ -64,6 +89,13 @@ namespace jasperengine::bundle {
     // null: the default, a game with no project content key
     JASPERENGINE_API void setContentKeyProvider(const ContentKeyProvider* provider);
 
+    // R19 When Mounted: what bringing the settings that apply now to the running game did
+    struct LiveSettings {
+        std::vector<std::string> applied;           // the settings that changed and were applied now
+        std::vector<std::string> waitsForRestart;   // the ones fixed at start that changed: from the next start
+        std::string localization;                   // the String Tables' manifest the settings name now ("" none)
+    };
+
     struct BundleStartOptions {
         // a Development Build started with --allow-unsigned-bundles
         bool allowUnsigned = false;
@@ -72,8 +104,16 @@ namespace jasperengine::bundle {
         // registers the scenes and prefabs of a bundle mounted while the game runs, as runGame did
         // the game's own (GameRunner)
         std::function<void(const std::vector<player::GameScene>&, const std::vector<player::GamePrefab>&)> registerContent;
+        // R19 When Mounted: scenes no active bundle serves any more stop loading (GameRunner)
+        std::function<void(const std::vector<uint32_t>& scenes)> unregisterScenes;
+        // R19 When Mounted: the settings of the bundle whose settings apply now (null: the build's
+        // game.json) brought to the running game; `changedFiles` are the pack keys now served by
+        // another copy (the input actions or the mixer a setting names). Null: they all wait
+        std::function<LiveSettings(const nlohmann::json& settings, const std::vector<std::string>& changedFiles)> applySettings;
         // the project's Apply Updates (R19)
         player::PlayerConfig::ApplyUpdates applyUpdates = player::PlayerConfig::ApplyUpdates::NextStart;
+        // how long a When Mounted mount waits for a safe point before it falls back to At Next Start
+        double applyWaitSeconds = 20.0;
         // the String Tables' manifest the settings name ("l10n/manifest.json", "" none)
         std::string localization;
         // tests: the bundles folder in place of data://bundles/, the capabilities in place of this
@@ -106,6 +146,10 @@ namespace jasperengine::bundle {
         // bundle that holds it, the languages and the rest from the bundle whose settings apply.
         // Nothing to do while no bundle file is active (the build's manifest is the union)
         static void applyLocalization(const std::string& manifestPath);
+
+        // R19 When Mounted: what keeps the running game from taking a new table now ("" nothing):
+        // a frame running, a scene being built, loaded or preloaded, an asset load in flight
+        static std::string loadInFlight();
 
         // the startup protection hooks (the engine's events call them; tests too)
         static void startSceneLoaded(double now);

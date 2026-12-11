@@ -68,6 +68,10 @@ namespace jasperengine::bundle {
     void sessionPublish(BundleSession& session, BundleTable next);
     // R19 At Next Start, on the main thread: a verified (or refused) file joins the session
     BundleMountResult sessionMount(BundleSession& session, BundleFileCheck check);
+    // R19 When Mounted, on the main thread at a safe point (BundleRuntime::loadInFlight() empty): a
+    // verified (or refused) file joins the session and the running game is brought to the table a
+    // start would build (BundleRuntime.h)
+    BundleMountResult sessionMountWhenMounted(BundleSession& session, BundleFileCheck check);
     // a start became healthy: what it says, and the older files it lets go (R31)
     void sessionHealthy(BundleSession& session, const HealthReport& report);
     // the project content key seam (a provider without one by default)

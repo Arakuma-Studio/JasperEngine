@@ -41,15 +41,32 @@
 ---@field key? string # the bundle's own key (64 hex digits) from the game's server
 ---@field remember? boolean # keep that key for later starts
 
+---A Lua file a When Mounted mount hot reloaded, or tried to
+---@class BundleReload
+---@field path string # as require reads it: "shared/Economy.lua"
+---@field instances integer # live script instances it reloaded (a module: 1 when it was loaded)
+---@field warnings string[]
+---@field error? string # failed: why it kept its old code
+
+---A running bundle the table a When Mounted mount built refuses
+---@class BundleStopped
+---@field name string
+---@field stamp integer
+---@field reason string # why, and the fix
+---@field runningScenes string[] # its scenes still running on what they loaded
+
 ---What a mount did
 ---@class BundleMountResult
 ---@field name string
 ---@field stamp integer
 ---@field status string # the bundle's status after the mount
 ---@field activated string[] # bundles that became active
----@field reloaded string[] # hot reloaded files (When Mounted)
----@field failedToReload string[]
+---@field reloaded BundleReload[] # hot reloaded files (When Mounted)
+---@field failedToReload BundleReload[] # files that kept their old code (When Mounted)
 ---@field waitingForRestart string[] # bundles used from the next start
+---@field settingsWaitingForRestart string[] # When Mounted: settings fixed at start that changed ("physics3D", "window", ...)
+---@field stopped BundleStopped[] # When Mounted: bundles the new table refuses, no longer active (their running scenes keep running)
+---@field kept BundleStopped[] # When Mounted: bundles the new table would refuse, kept as they were until the next start
 ---@field scenes string[] # scenes it made loadable (SceneManager.loadScene)
 
 ---One bundle of a catalog against what the device has
@@ -95,8 +112,10 @@ function Bundles.info(path) end
 ---@return BundleError|nil
 function Bundles.compare(catalog) end
 
----Verifies a file of Bundles.directory off the main thread and mounts it: a new bundle's scenes load at once;
----a newer build of an active one waits for the next start. callback(result, err) runs on the main thread
+---Verifies a file of Bundles.directory off the main thread and mounts it: a new bundle's scenes load at once.
+---At Next Start, a newer build of an active one waits for the next start; When Mounted, the running game takes it
+---between two frames once nothing loads (Lua hot reloaded, settings that can change applied), or the mount falls
+---back to At Next Start with restart_required. callback(result, err) runs on the main thread
 ---@param path string
 ---@param options? BundleMountOptions
 ---@param callback? fun(result: BundleMountResult|nil, err: BundleError|nil)

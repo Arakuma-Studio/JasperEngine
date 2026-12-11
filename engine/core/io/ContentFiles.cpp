@@ -49,6 +49,8 @@ namespace {
 
 bool ContentFiles::exists(const std::string& path) {
     if (ResourcePack::contains(path)) return true;
+    // a file only a bundle that is not active holds: its loose copy is not there either
+    if (ResourcePack::hidden(path)) return false;
     const std::string systemPath = FileData::getSystemPath(path);
 #if defined(__ANDROID__)
     // an APK asset is no file of the file system: only an open finds it
@@ -64,6 +66,7 @@ bool ContentFiles::exists(const std::string& path) {
 
 bool ContentFiles::size(const std::string& path, uint64_t& outSize) {
     if (ResourcePack::size(path, outSize)) return true;
+    if (ResourcePack::hidden(path)) return false;
     // through the platform's open, as File reads it (APK assets, UTF-8 paths on Windows)
     FILE* file = System::instance().platformFopen(FileData::getSystemPath(path).c_str(), "rb");
     if (!file) return false;
@@ -95,11 +98,14 @@ bool ContentFiles::list(const std::string& dir, std::vector<Entry>& out) {
     std::error_code ec;
     if (std::filesystem::is_directory(folder, ec)) {
         any = true;
+        const bool layer = ResourcePack::contentLayer() != nullptr;
+        const std::string parent = dir.empty() || dir.back() == '/' ? dir : dir + "/";
         for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
             std::error_code typeError;
             Entry entry;
             entry.name = watch::pathToUtf8(it->path().filename());
             entry.folder = it->is_directory(typeError);
+            if (layer && !entry.folder && ResourcePack::hidden(parent + entry.name)) continue;
             found.push_back(std::move(entry));
         }
     }

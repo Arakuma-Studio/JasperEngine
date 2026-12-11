@@ -10,6 +10,10 @@
 // first); a key served by an embedded bundle, or by none, is the build's, read as without
 // bundles (an embedded bundle's files are the build's content). One hash lookup per query.
 //
+// R15, R16: a key only an embedded bundle that is not active holds (the build's older copy of a
+// bundle a newer file replaced, or one the table refused) is hidden: the build still has the
+// file, but no read, existence check or listing sees it, as no read sees a superseded file's.
+//
 // A mount builds a new snapshot; the old one stays alive (the runtime keeps every snapshot of a
 // session, and a range reader keeps its pack), since a worker may be reading through it.
 
@@ -26,6 +30,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace jasperengine::bundle {
@@ -53,6 +58,8 @@ namespace jasperengine::bundle {
 
         // the pack keys a bundle file serves (none: the layer changes nothing)
         size_t fileServedCount() const { return routes.size(); }
+        // the build's keys it hides
+        size_t hiddenCount() const { return hidden.size(); }
         const BundleTable& table() const { return *snapshot; }
 
         Hit contains(std::string_view key) const override;
@@ -63,6 +70,7 @@ namespace jasperengine::bundle {
         Hit openRange(std::string_view key, std::shared_ptr<const ResourcePack::ContentRange>& out) const override;
         void list(const std::string& prefix, std::vector<ResourcePack::DirEntry>& out) const override;
         long readIndex(std::string_view key, const std::function<void(const std::string& text)>& each) const override;
+        bool hides(std::string_view key) const override;
 
         // The bytes of a pack key as `bundle`'s own copy (an embedded bundle's from the build), for
         // the Lua views, the String Tables and the indexes; false (a corrupt copy reported) when it
@@ -77,6 +85,8 @@ namespace jasperengine::bundle {
         };
 
         const Route* route(std::string_view key) const;
+        // a key no route serves: the build's, or none for a hidden one
+        Hit unrouted(std::string_view key) const;
         void failed(int bundle, std::string_view key, const std::string& error) const;
 
         std::shared_ptr<const BundleTable> snapshot;
@@ -84,6 +94,8 @@ namespace jasperengine::bundle {
         std::shared_ptr<BundleCorruption> corruption;
         std::unordered_map<std::string_view, Route> routes;
         std::vector<std::string_view> sortedKeys;
+        // keyed by the snapshot's manifests' own strings
+        std::unordered_set<std::string_view> hidden;
     };
 
 }
