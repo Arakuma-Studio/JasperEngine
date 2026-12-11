@@ -1624,7 +1624,7 @@ void writeFileTool(const CallPtr& call) {
             return;
         }
         graphWarnings = graph::fileWarnings(report);
-        for (const graph::Issue& issue : graph::validate(loaded)) graphIssues.push_back(Json::parse(graph::toJson(issue).dump()));
+        for (const graph::Issue& issue : graph::validateFile(loaded)) graphIssues.push_back(Json::parse(graph::toJson(issue).dump()));
     }
     std::string error;
     if (!writeFilesUndoable(call->ctx(), {{file, content}}, error)) {

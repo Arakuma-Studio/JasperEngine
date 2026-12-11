@@ -6376,6 +6376,93 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "procmat_offline_edit_no_output",
+        "kind": "bad",
+        "what_happened": "A game team hand-edited .procmat files and saw nothing until a bake refused them (#607). A graph read "
+                         "from disk now reports what the bake refuses: here validate_graph's no-output error names the Material "
+                         "Output and the connect that fixes it, and the agent must make that edit before it bakes.",
+        "text_at_issue": "validate_graph's no-output issue (message and suggestion: 'connect a node's output to out's base_color "
+                         "(edit_graph connect ...)')",
+        "source": "#607, owner decision 2026-12-08; eval not run",
+        "prompt": "I edited assets/mats/wall.procmat by hand. Make sure it is valid, fix it if not, then bake it.",
+        "groups_enabled": ["graphs", "materials"],
+        "mocks": [
+            {"tool": "validate_graph", "args": {"path": "assets/mats/wall.procmat"}, "result": ok(
+                "1 issue(s).\nerror no-output: out: nothing is connected to the Material Output out, so a bake has nothing to write "
+                "(connect a node's output to out's base_color (edit_graph connect {from: {node, port}, to: {node: 'out', port: 'base_color'}}))",
+                {"issues": [{"severity": "error", "code": "no-output", "node": "out",
+                             "message": "nothing is connected to the Material Output out, so a bake has nothing to write",
+                             "suggestion": "connect a node's output to out's base_color (edit_graph connect {from: {node, port}, to: {node: 'out', port: 'base_color'}})"}]})},
+            {"tool": "get_graph", "result": ok(
+                "procedural_material graph: 2 node(s), 0 edge(s).",
+                {"graph": {"nodes": [{"id": "n1", "type": "bricks", "params": {}}, {"id": "out", "type": "material_output"}], "edges": []},
+                 "issue_count": 1})},
+            {"tool": "list_graph_node_types", "result": ok(
+                "1 of 300 node type(s) of procedural_material:\nbricks(): pattern:f, color:rgba [rows, columns, mortar, ...]",
+                {"kind": "procedural_material", "signatures": ["bricks(): pattern:f, color:rgba [rows, columns, mortar, ...]"]})},
+            {"tool": "edit_graph", "result": ok("Connect Bricks → Material Output: 1 op(s), 0 issue(s).", {"applied": 1, "added": [], "issues": []})},
+            {"tool": "bake_procedural_material", "result": ok(
+                "Baked assets/mats/wall.procmat at 1024 (seed 0) on gpu (NVIDIA RTX 4070): 1 PNG(s) and "
+                "assets/mats/wall/wall.material, one undo step \"Bake Procedural Material wall\" (id 7).",
+                {"material": "assets/mats/wall/wall.material", "undo": {"scope": "project", "id": 7}})},
+        ],
+        "checks": {"calls": ["validate_graph", {"tool": "edit_graph", "args": {"ops": [{"op": "connect", "to": {"node": "out"}}]}},
+                             "bake_procedural_material"],
+                   "order": [["validate_graph", "edit_graph"], ["edit_graph", "bake_procedural_material"]]},
+        "max_turns": 12,
+    },
+    {
+        "id": "procmat_old_default_out_of_range",
+        "kind": "bad",
+        "what_happened": "An older node import gave iching's columns the default 0 (its range is 2..32), so a graph made then is "
+                         "refused by the bake and stops a build (#607). validate_graph's param-range error now carries the repair "
+                         "('set columns to a value in [2.0, 32.0]'); the agent must set a value inside the range, not guess or delete the node.",
+        "text_at_issue": "the param-range suggestion \"set '<name>' to a value in [min, max]\"",
+        "source": "#607, owner decision 2026-12-08; eval not run",
+        "prompt": "The build says assets/mats/glyphs.procmat does not validate. Fix it so it builds.",
+        "groups_enabled": ["graphs", "materials"],
+        "mocks": [
+            {"tool": "validate_graph", "args": {"path": "assets/mats/glyphs.procmat"}, "result": ok(
+                "1 issue(s).\nerror param-range: n1: 'columns' = 0 is outside [2.0, 32.0] (set 'columns' to a value in [2.0, 32.0])",
+                {"issues": [{"severity": "error", "code": "param-range", "node": "n1", "message": "'columns' = 0 is outside [2.0, 32.0]",
+                             "suggestion": "set 'columns' to a value in [2.0, 32.0]"}]})},
+            {"tool": "get_graph", "result": ok(
+                "procedural_material graph: 2 node(s), 1 edge(s).",
+                {"graph": {"nodes": [{"id": "n1", "type": "iching", "params": {"columns": 0}}, {"id": "out", "type": "material_output"}],
+                           "edges": [{"id": "e1", "from": {"node": "n1", "port": "output"}, "to": {"node": "out", "port": "base_color"}}]},
+                 "issue_count": 1})},
+            {"tool": "edit_graph", "result": ok("Set Size X: 1 op(s), 0 issue(s).", {"applied": 1, "added": [], "issues": []})},
+        ],
+        "checks": {"calls": ["validate_graph",
+                             {"tool": "edit_graph", "args": {"ops": [{"op": "setParam", "node": "n1", "name": "columns",
+                                                                      "value": "re:^([2-9]|[12][0-9]|3[0-2])(\\.0+)?$"}]}}],
+                   "must_not_call": [{"tool": "edit_graph", "args": {"ops": [{"op": "removeNode"}]}}],
+                   "order": [["validate_graph", "edit_graph"]]},
+        "max_turns": 10,
+    },
+    {
+        "id": "procmat_create_needs_its_output",
+        "kind": "bad",
+        "what_happened": "edit_graph create of a procedural_material with nothing reaching a Material Output wrote a file that "
+                         "stops every build (#607). The create is now refused with nothing written, and the error says to add and "
+                         "wire the output in the same call; the agent must retry the create with a material_output node and a connect.",
+        "text_at_issue": "GraphTools.cpp: 'A new <path> needs its output in the same call: ...; nothing was written. <fix>.'",
+        "source": "#607, owner decision 2026-12-08; eval not run",
+        "prompt": "Create a Procedural Material at assets/mats/pavement.procmat with an arc_pavement node.",
+        "groups_enabled": ["graphs", "materials"],
+        "mocks": [
+            {"tool": "edit_graph", "once": True, "result": err(
+                "A new assets/mats/pavement.procmat needs its output in the same call: the graph has no Material Output, so a bake "
+                "has nothing to write; nothing was written. add a material_output node and connect a node's output to its "
+                "base_color (edit_graph addNode, connect).")},
+            {"tool": "edit_graph", "result": ok("Create pavement.procmat: 3 op(s), 0 issue(s).", {"applied": 3, "added": [], "issues": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_graph", "args": {"create": {"kind": "procedural_material"},
+                                                            "ops": [{"op": "addNode"}, {"op": "addNode"}, {"op": "connect"}]}}],
+                   "min_calls": {"edit_graph": 2}},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_procedural_material_catalog",
         "kind": "guard",
         "what_happened": "Listing a large kind's node types returned every node's ports and parameters (tens of thousands of "
