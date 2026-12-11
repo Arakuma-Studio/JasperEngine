@@ -30,6 +30,7 @@ import yaml
 
 import harness
 import pbxproj
+import pngdiff
 from harness import (Editor, build_jobs, make_native_player as make_player, project_player_name as player_name, record_built_player,
                      skip, symlinks_permitted)
 
@@ -618,12 +619,9 @@ async def test_run_build_process_handling(ed: Editor):
     ed.check(r["stopped_by_run_build"], "stopped by run_build")
     ed.check(not r["crashed"], "a stopped player is not a crash")
     ed.check_in(f"pwd={sleep_dir.resolve()}", r["log"], "runs in its own directory")
-    # no window of its own: the whole screen (the editor) is captured
-    ed.check(raw.images, "screenshot image")
-    ed.check_in("whole screen", r["screenshot"]["note"])
-    data, mime = raw.images[0]
-    ed.check_eq(mime, "image/png")
-    ed.check(data[:8] == b"\x89PNG\r\n\x1a\n", "PNG data")
+    # it writes no frame of its own (--screenshot-at): no image, never the screen (the editor) instead (#989)
+    ed.check(not raw.images, f"no image: {r.get('screenshot')}")
+    ed.check(r["screenshot"] is None and "wrote no frame" in r["screenshot_error"], r)
 
     await ed.check_error("run_build", path=str(sleep_dir / "missing"), contains="No executable")
     await ed.check_error("run_build", path="relative", contains="absolute")
@@ -632,6 +630,79 @@ async def test_run_build_process_handling(ed: Editor):
     await ed.check_error("run_build", path=str(script), contains="not built by this editor")
     other = make_player(ed.scratch.root / "fake-players" / "other" / "tool", "int main(void){ return 0; }\n")
     await ed.check_error("run_build", path=str(other), contains="not built by this editor")
+
+
+# a stand-in for a player with --screenshot-at: no window (as --headless), and each time's frame a solid
+# colour, written as the player writes it
+TIMED_SHOT_PLAYER = r"""
+#include <string.h>
+int main(int argc, char** argv) {
+    const char* times = 0; const char* dir = 0;
+    for (int i = 1; i + 1 < argc; i++) {
+        if (!strcmp(argv[i], "--screenshot-at")) times = argv[i + 1];
+        if (!strcmp(argv[i], "--screenshot-dir")) dir = argv[i + 1];
+    }
+    if (!times || !dir) { printf("no --screenshot-at\n"); fflush(stdout); for (;;) sleep(1); }
+    int count = 1;
+    for (const char* c = times; *c; c++) count += *c == ',';
+    usleep(300000);
+    for (int i = 0; i < count; i++) {
+        char path[4096]; snprintf(path, sizeof path, "%s/at-%d.png", dir, i);
+        FILE* in = fopen(FRAME, "rb"); FILE* out = fopen(path, "wb");
+        char buffer[4096]; size_t n;
+        while ((n = fread(buffer, 1, sizeof buffer, in)) > 0) fwrite(buffer, 1, n, out);
+        fclose(in); fclose(out);
+        printf("Screenshot: %s (8x4, at 0.30 s for 0.30 s, frame 1)\n", path); fflush(stdout);
+    }
+    for (;;) sleep(1);
+}
+"""
+
+
+async def test_run_build_screenshots_are_the_players_frames(ed: Editor):
+    """#989: under a headless editor, run_build's timed screenshots of a windowless (headless) player
+    were grabs of the display: the editor's own window. They are the player's frames now
+    (--screenshot-at); a player that refuses the option, or writes none, gives no image, never a grab;
+    the host device's screenshot is the player's window or an error, never another window."""
+    name = await player_name(ed)
+    root = ed.scratch.root / "fake-players"
+    frame = root / "frame.png"
+    frame.parent.mkdir(parents=True, exist_ok=True)
+    frame.write_bytes(pngdiff.encode(8, 4, bytes([255, 0, 0, 255]) * 32))
+    player = make_player(root / "timed" / name, f'#define FRAME "{frame}"\n' + TIMED_SHOT_PLAYER)
+    record_built_player(ed.project, player)
+    raw = await ed.call_raw("run_build", {"path": str(player), "headless": True, "screenshots_at": [0.5, 1], "seconds": 3})
+    ed.check(not raw.is_error, raw.text)
+    r = raw.value
+    print("[test] timed shots:", raw.text[:600])
+    ed.check_eq([s.get("from") for s in r["screenshots"]], ["player", "player"], r["screenshots"])
+    ed.check_eq(len(raw.images), 2, r["screenshots"])
+    for data, _ in raw.images:
+        width, height, rgba = pngdiff.decode(data)
+        ed.check_eq((width, height, bytes(rgba[:4]), bytes(rgba[-4:])), (8, 4, bytes([255, 0, 0, 255]), bytes([255, 0, 0, 255])),
+                    "the game's frame, not the screen")
+    # the single timed screenshot, windowed: the player's frame too
+    raw = await ed.call_raw("run_build", {"path": str(player), "seconds": 2, "screenshot_after_seconds": 0.5})
+    ed.check(raw.images and "player's frame" in raw.value["screenshot"]["note"], raw.text[:600])
+
+    # a player built before --screenshot-at: it refuses the option (exit 2); no image, the fix named
+    old = make_player(root / "old" / name, 'int main(void){ printf("unknown option --screenshot-at (run with --help for the list)\\n");'
+                                          ' fflush(stdout); return 2; }\n')
+    record_built_player(ed.project, old)
+    raw = await ed.call_raw("run_build", {"path": str(old), "headless": True, "screenshots_at": [0.5], "seconds": 3})
+    ed.check(not raw.is_error and not raw.images, raw.text[:600])
+    error = raw.value["screenshots"][0]["error"]
+    ed.check("predates player screenshots" in error and "build_project" in error, error)
+    ed.check(not raw.value["crashed"], "a refused option is not a crash")
+
+    # this computer as a device: no window of the player (it opens none) is an error, not the editor's window
+    quiet = make_player(root / "quiet" / name, 'int main(void){ printf("running\\n"); fflush(stdout); for (;;) sleep(1); }\n')
+    record_built_player(ed.project, quiet)
+    raw = await ed.call_raw("run_build", {"device": "host", "screenshots_at": [0.5], "seconds": 2})
+    print("[test] host:", raw.text[:600])
+    ed.check(not raw.is_error, raw.text)
+    ed.check(not raw.images, f"no image: {raw.value.get('screenshots')}")
+    ed.check("no window of the player" in raw.value["screenshots"][0]["error"], raw.value["screenshots"])
 
 
 async def test_run_build_refuses_unrecorded_or_changed_players(ed: Editor):
@@ -928,6 +999,38 @@ async def test_compile_build_removes_stale_files(ed: Editor):
         ed.check_eq(refusals[0], refusals[1], "the same refusal for either method")
     finally:
         shutil.rmtree(elsewhere, ignore_errors=True)
+
+
+async def test_prebuilt_player_timed_screenshots():
+    """#989 with a real player: run_build {headless, screenshots_at} under the headless editor returns the
+    player's own frames (--screenshot-at), the game's red background, not the editor's window."""
+    if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
+        skip("set JASPER_SLOW_BUILD=1 to build and run a real prebuilt player")
+    env = build_cache.player_env("glcore", "development")
+    async with Editor(create=True, name="Timed Shot Test", env=env) as ed:
+        await build_cache.player_runtime(ed, "glcore", "development")
+        sid = (await ed.call("create_scene", name="Red", type="2d"))["scene"]["id"]
+        await ed.call("set_scene_settings", scene=sid, settings={"background_color": [1, 0, 0, 1]})
+        await ed.call("save_scene", scene=sid, path="scenes/Red.scene")
+        await ed.call("edit_build_scenes", action="add", scene=sid)
+        await ed.call("edit_build_scenes", action="set_start", scene=sid)
+        await ed.call("set_project_settings", values={"graphics.runtime_shaders": False, "preferences.build_jobs": JOBS,
+                                                      "player.development_build": True})
+        r = await ed.call("build_project", mode="desktop", output_dir=str(ed.scratch.root / "timed-shots"), method="prebuilt",
+                          timeout_seconds=600)
+        job = r if r["status"] != "running" else await wait_job(ed, r["job_id"], TIMEOUT - 300, poll=5.0)
+        ed.check_eq(job["status"], "succeeded", f"{job}")
+        raw = await ed.call_raw("run_build", {"headless": True, "screenshots_at": [2, 5], "seconds": 7})
+        ed.check(not raw.is_error, raw.text)
+        print("[test] run_build:", raw.text[:1500])
+        shots = raw.value["screenshots"]
+        ed.check_eq([s.get("from") for s in shots], ["player", "player"], shots)
+        ed.check(all("image" in s for s in shots), shots)
+        width, height, rgba = pngdiff.decode(raw.images[shots[-1]["image"]][0])
+        (ed.scratch.root / "timed-shot.png").write_bytes(raw.images[shots[-1]["image"]][0])
+        centre = 4 * ((height // 2) * width + width // 2)
+        pixel = tuple(rgba[centre:centre + 3])
+        ed.check(pixel[0] > 220 and pixel[1] < 40 and pixel[2] < 40, f"the game's red frame at the centre: {pixel} ({width}x{height})")
 
 
 async def test_audio_import_table():

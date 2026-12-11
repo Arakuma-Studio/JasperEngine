@@ -656,6 +656,7 @@ Every player takes the same options (the web from its URL query, `?quit-after=30
 | `--after-ready` | count the frames from "Engine ready:" (every scene loaded, no shader being made, no texture loading) |
 | `--fixed-fps F` | a fixed time step of 1/F seconds |
 | `--screenshot file.png` / `--screenshot-frame N` | write that frame (the last one by default); a frame drawn with shaders still being made or textures still loading waits for them (the game held), up to 120 s, then exits 4 naming them |
+| `--screenshot-at 2,4.5 --screenshot-dir shots` | write the first frame drawn at or after each time (wall-clock seconds since launch) as `shots/at-0.png`, `at-1.png`... in time order, headless or windowed; the run goes on (a missing shot logs an error, no exit code) |
 | `--fail-on-error` | exit 3 when an error is logged |
 | `--command "<line>"` | run a console command after "Engine ready:" (repeatable, one a frame; `?command=...` on the web); each result is logged (`[command] give gold 10: ok`) and one that is not ok logs an error; development players, or Project Settings > Debug > Console Commands: Always, else exit 2; `--quit-after` counts from the last command |
 | `--remote-console TOKEN` | a development player listens on 127.0.0.1 for console lines from the editor holding TOKEN (Build And Run passes it in the environment variable `JASPERENGINE_REMOTE_CONSOLE` instead, which the player reads when the option is absent); a release player ignores it and logs that it has none |

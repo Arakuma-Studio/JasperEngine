@@ -6,6 +6,7 @@
 #include "device/DeviceTypes.h"
 #include "TestRunnerConfig.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <cmath>
@@ -21,6 +22,10 @@ namespace {
     // the engine's own flags (Engine::systemInit, the profiler): accepted, left to the engine
     const char* const ENGINE_VALUE_FLAGS[] = {"--log-level", "--profile-capture", "--profile-frames"};
     const char* const ENGINE_FLAGS[] = {"--profile"};
+
+    // --screenshot-at's limits (run_build asks for at most 20 shots, within 300 s)
+    constexpr double MAX_SCREENSHOT_SECONDS = 86400.0;
+    constexpr size_t MAX_TIMED_SCREENSHOTS = 100;
 
     bool isEngineValueFlag(const std::string& name) {
         for (const char* flag : ENGINE_VALUE_FLAGS)
@@ -82,6 +87,8 @@ std::string usage() {
         "  --fixed-fps F           a fixed frame time of 1/F s (F > 0); headless: no vsync, no sleeps\n"
         "  --screenshot PATH       write a PNG of the final frame (exit 4 when it fails)\n"
         "  --screenshot-frame K    the frame of the screenshot (default: the last; K <= --quit-after)\n"
+        "  --screenshot-at S[,S]   PNGs of the first frames drawn S seconds after launch (repeatable)\n"
+        "  --screenshot-dir DIR    where --screenshot-at writes them: DIR/at-0.png, at-1.png... in time order\n"
         "  --resolution WxH        the window size\n"
         "  --scene NAME|ID         start in this scene\n"
         "  --device-tier TIER      low, medium, high or ultra instead of the GPU's detected tier\n"
@@ -246,6 +253,33 @@ std::variant<LaunchOptions, ParseError> parse(std::span<const std::string> args,
             std::string problem;
             if (!writableDirectory(options.screenshot, problem))
                 return fail("--screenshot " + text + ": " + problem + "; create it or write the PNG elsewhere");
+        } else if (name == "--screenshot-at") {
+            auto taken = takeValue("2,4.5");
+            if (auto* error = std::get_if<ParseError>(&taken)) return *error;
+            const std::string text = std::get<std::string>(taken);
+            size_t start = 0;
+            while (true) {
+                const size_t comma = text.find(',', start);
+                const std::string item = text.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+                double seconds = 0.0;
+                if (!parseDouble(item, seconds) || !std::isfinite(seconds) || seconds < 0.0 || seconds > MAX_SCREENSHOT_SECONDS)
+                    return fail("--screenshot-at needs seconds since launch from 0 to 86400, comma-separated, for example "
+                                "--screenshot-at 2,4.5 (got \"" + text + "\")");
+                options.screenshotsAt.push_back(seconds);
+                if (comma == std::string::npos) break;
+                start = comma + 1;
+            }
+            if (options.screenshotsAt.size() > MAX_TIMED_SCREENSHOTS)
+                return fail("--screenshot-at takes at most " + std::to_string(MAX_TIMED_SCREENSHOTS) + " times");
+        } else if (name == "--screenshot-dir") {
+            auto taken = takeValue("shots");
+            if (auto* error = std::get_if<ParseError>(&taken)) return *error;
+            const std::string text = std::get<std::string>(taken);
+            if (text.empty()) return fail("--screenshot-dir needs a directory, for example --screenshot-dir shots");
+            options.screenshotDir = text;
+            std::string problem;
+            if (!writableDirectory(options.screenshotDir / "at-0.png", problem))
+                return fail("--screenshot-dir " + text + ": " + problem + "; create it or write the PNGs elsewhere");
         } else if (name == "--resolution") {
             auto taken = takeValue("1280x720");
             if (auto* error = std::get_if<ParseError>(&taken)) return *error;
@@ -348,6 +382,9 @@ std::variant<LaunchOptions, ParseError> parse(std::span<const std::string> args,
     if (options.runTests) options.afterReady = true;
     if (screenshotFrameGiven && options.screenshot.empty())
         return fail("--screenshot-frame needs --screenshot PATH");
+    if (options.screenshotsAt.empty() != options.screenshotDir.empty())
+        return fail(options.screenshotDir.empty() ? "--screenshot-at needs --screenshot-dir DIR" : "--screenshot-dir needs --screenshot-at SECONDS");
+    std::sort(options.screenshotsAt.begin(), options.screenshotsAt.end());
     if (screenshotFrameGiven && quitAfterGiven && options.screenshotFrame > options.quitAfter)
         return fail("--screenshot-frame " + std::to_string(options.screenshotFrame) + " is after --quit-after " +
                     std::to_string(options.quitAfter) + ": the game quits first; use a frame up to " + std::to_string(options.quitAfter));

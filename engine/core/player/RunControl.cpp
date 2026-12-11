@@ -49,6 +49,9 @@ namespace {
         bool quit = false;
         int quitCode = EXIT_OK;
         bool screenshotWritten = false;
+        // --screenshot-at: the launch (configure), and the next time not yet written
+        std::chrono::steady_clock::time_point launched = std::chrono::steady_clock::now();
+        size_t nextTimedShot = 0;
         // --after-ready with --fixed-fps: the game's update events and clocks (scripts, timers)
         // start at the ready frame, so a run's frames are the same every time (how many frames
         // come before it depends on how long shaders take). Loading and drawing go on meanwhile.
@@ -134,6 +137,18 @@ namespace {
         static_cast<std::string*>(context)->append(static_cast<const char*>(data), static_cast<size_t>(size));
     }
 
+    bool timedShotPending() {
+        const State& s = state();
+        return s.nextTimedShot < s.options.screenshotsAt.size();
+    }
+
+    bool timedShotDue() {
+        const State& s = state();
+        if (!timedShotPending()) return false;
+        const double since = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.launched).count();
+        return since >= s.options.screenshotsAt[s.nextTimedShot];
+    }
+
     bool writePng(const std::filesystem::path& path, const std::vector<uint8_t>& rgba, int width, int height, std::string& error) {
         if (width <= 0 || height <= 0 || rgba.size() != static_cast<size_t>(width) * height * 4) {
             error = "no frame pixels";
@@ -159,6 +174,25 @@ namespace {
         return true;
     }
 
+    void writeTimedShots(const FrameReader& reader) {
+        State& s = state();
+        std::vector<uint8_t> rgba;
+        int width = 0, height = 0;
+        std::string error;
+        const bool read = reader(rgba, width, height, error);
+        const double since = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.launched).count();
+        while (timedShotPending() && since >= s.options.screenshotsAt[s.nextTimedShot]) {
+            const size_t index = s.nextTimedShot++;
+            const std::filesystem::path path = s.options.screenshotDir / ("at-" + std::to_string(index) + ".png");
+            std::string why = error;
+            if (read && writePng(path, rgba, width, height, why))
+                Log::print("Screenshot: %s (%dx%d, at %.2f s for %.2f s, frame %llu)", path.string().c_str(), width, height, since,
+                           s.options.screenshotsAt[index], (unsigned long long)s.drawn);
+            else
+                Log::error("Screenshot %s (at %.2f s) failed: %s", path.string().c_str(), s.options.screenshotsAt[index], why.c_str());
+        }
+    }
+
 }
 
 void RunControl::reset() {
@@ -176,6 +210,8 @@ void RunControl::reset() {
     s.quit = false;
     s.quitCode = EXIT_OK;
     s.screenshotWritten = false;
+    s.launched = std::chrono::steady_clock::now();
+    s.nextTimedShot = 0;
     if (s.heldUntilReady || s.captureHeldGame) Engine::pauseGameEvents(false);
     s.heldUntilReady = false;
     s.captureWaiting = false;
@@ -195,7 +231,7 @@ void RunControl::configure(const LaunchOptions& options) {
     s.options = options;
     InputScriptRun::configure(s.options);
     s.active = s.options.quitAfter > 0 || s.options.afterReady || !s.options.screenshot.empty() || s.options.failOnError ||
-               !s.options.commands.empty();
+               !s.options.commands.empty() || !s.options.screenshotsAt.empty();
     // the commands wait for the ready frame, and the frames count after them
     s.counting = !s.options.afterReady && s.options.commands.empty();
 }
@@ -281,12 +317,13 @@ void RunControl::writePerfSummary() {
 
 bool RunControl::wantsScreenshot() {
     const State& s = state();
-    return s.active && !s.options.screenshot.empty() && !s.screenshotWritten;
+    return s.active && ((!s.options.screenshot.empty() && !s.screenshotWritten) || timedShotPending());
 }
 
 bool RunControl::wantsOffscreenFrame() {
     const State& s = state();
     if (s.active && InputScriptRun::wantsOffscreenFrame()) return true;
+    if (s.active && timedShotDue()) return true;
 #if JASPERENGINE_TEST_RUNNER
     // a test case's capture reads the composite of the next frame
     if (s.active && s.options.runTests && PlayerTests::wantsFrame()) return true;
@@ -305,6 +342,9 @@ void RunControl::frameDrawn(bool readySignalled, const FrameReader& reader) {
     s.drawn++;
 
     InputScriptRun::frameDrawn(reader);
+    // --screenshot-at: every time passed by now, from this frame (loading, held or counted alike:
+    // the wall clock decides). A frame drawn on screen is followed by one drawn offscreen
+    if (reader && timedShotDue()) writeTimedShots(reader);
     if (!s.options.commands.empty() && !s.commandsChecked) {
         s.commandsChecked = true;
         if (!console::commandsEnabled()) {
