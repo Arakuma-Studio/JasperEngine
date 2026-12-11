@@ -81,7 +81,7 @@
    "type": "float"
   },
   {
-   "default": 0,
+   "default": 0.1,
    "description": "The offset used to measure slopes",
    "label": "Epsilon",
    "max": 0.2,

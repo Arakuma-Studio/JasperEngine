@@ -15,6 +15,7 @@
 #include "object/environment/Fog.h"
 #include "player/RunControl.h"
 #include "pool/ShaderPool.h"
+#include "render/GpuCreation.h"
 #include "render/ObjectRender.h"
 #include "render/ShaderRender.h"
 #include "render/SystemRender.h"
@@ -41,6 +42,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -223,6 +225,18 @@ namespace {
         return nlohmann::json();
     }
 
+}
+
+// A frame under a held screen transition cover (spec S32 deviation 8): the creation gets twice the
+// rest of the last frame (a slow GPU's frame is mostly raster), 50 ms at least and 500 ms at most,
+// and 16 ms when something draws over the cover
+TEST(CoveredCreationBudget, IsTwiceTheRestOfTheFrameWithinItsBounds){
+    EXPECT_DOUBLE_EQ(coveredCreationBudgetMs(16.0, 2.0, false), 50.0) << "a fast frame: the floor";
+    EXPECT_DOUBLE_EQ(coveredCreationBudgetMs(250.0, 50.0, false), 400.0) << "a 200 ms raster: twice it";
+    EXPECT_DOUBLE_EQ(coveredCreationBudgetMs(900.0, 50.0, false), 500.0) << "the ceiling";
+    EXPECT_DOUBLE_EQ(coveredCreationBudgetMs(30000.0, 29000.0, false), 500.0) << "a frame of loads: the ceiling";
+    EXPECT_DOUBLE_EQ(coveredCreationBudgetMs(40.0, 60.0, false), 50.0) << "creation longer than the frame measured";
+    EXPECT_DOUBLE_EQ(coveredCreationBudgetMs(250.0, 50.0, true), 16.0) << "something drawn over the cover";
 }
 
 TEST(ShaderWarmup, ReadShaderKeysLeavesTheLoadedList){
@@ -634,6 +648,62 @@ TEST_F(AsyncCreateGpu, ASlowCreationLogsItsProgressAndReadyOnce){
     }
     EXPECT_NO_ENGINE_ERRORS();
 }
+
+#if defined(SOKOL_GLCORE) || defined(SOKOL_GLES3)
+// GL's deferred mode (a software GL's, the Android emulator's): a visible frame takes one program
+// (its link status can be the driver's whole compile, so a frame stays smooth), a frame under a
+// held screen transition cover takes every one due within the covered budget (spec S32 deviation:
+// the emulator's 553 programs took two minutes under a cover at one a frame)
+namespace {
+    // updates (frames) until nothing is pending, and the most programs one of them published
+    int asyncCreateFramesToIdle(size_t& mostInAFrame){
+        mostInAFrame = 0;
+        for (int frame = 1; frame <= 2000; frame++){
+            const uint64_t before = SystemRender::getGpuCreationStats().createdShaders;
+            SystemRender::updateGpuCreation();
+            mostInAFrame = std::max(mostInAFrame, (size_t)(SystemRender::getGpuCreationStats().createdShaders - before));
+            if (SystemRender::isGpuCreationIdle())
+                return frame;
+        }
+        return -1;
+    }
+}
+
+TEST_F(AsyncCreateGpu, ACoveredFrameCreatesSeveralDeferredPrograms){
+    JASPER_REQUIRE_GPU();
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable());
+    ShaderData data;
+    std::string error;
+    ASSERT_TRUE(compileFlat("tests/async_covered.frag", data, error)) << error;
+    restartCreation("deferred");
+    ASSERT_EQ(SokolAsyncCreate::getMode(), GpuCreationMode::GlDeferred);
+    constexpr size_t PROGRAMS = 24;
+    for (bool covered : {false, true}){
+        SCOPED_TRACE(covered ? "covered" : "visible");
+        SystemRender::setGpuCreationCoveredBudget(covered ? 50.0 : 0.0);
+        std::vector<ShaderRender> shaders(PROGRAMS);
+        for (ShaderRender& shader : shaders){
+            ASSERT_TRUE(shader.createShader(data));
+        }
+        size_t most = 0;
+        const int frames = asyncCreateFramesToIdle(most);
+        ASSERT_GT(frames, 0) << "never idle";
+        std::printf("[bench] AsyncCreateGpu deferred %s: %zu programs in %d frames, at most %zu a frame\n",
+                    covered ? "covered" : "visible", PROGRAMS, frames, most);
+        if (covered){
+            EXPECT_LE(frames, 8) << "several programs a covered frame";
+        }else{
+            EXPECT_EQ(most, 1u) << "one program a visible frame";
+            EXPECT_GE(frames, (int)PROGRAMS);
+        }
+        for (ShaderRender& shader : shaders){
+            shader.destroyShader();
+        }
+    }
+    SystemRender::setGpuCreationCoveredBudget(0.0);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+#endif
 
 // A strand has asked for a new variant: its MAKE_SHADER is queued, and the main thread gets there
 // first, closing a project or reloading its shaders.

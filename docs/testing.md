@@ -85,6 +85,12 @@ waiting click and refused drop (`tools/mcp/tests/test_scene_view*.py`).
 then wait for the texture, never show its stand-in (`tools/mcp/tests/test_screenshot_waits.py`).
 `JASPER_TEST_CAPTURE_LOAD_LIMIT_MS=<ms>` replaces the 30 s a contact sheet capture waits for its target's
 sprites and models to load before it fails naming them (same test).
+`JASPER_COVERED_FRAMES=none|fixed` turns the creation budget of frames under a held screen transition cover off, or
+keeps its 50 ms floor alone (the adaptive budget by default; spec S32 deviation 8), for
+`ScreenTransitionGpu.DISABLED_BenchAHiddenLoadOfManyPrograms` (with `JASPER_ASYNC_SHADERS=deferred MESA_SHADER_CACHE_DISABLE=true`,
+`JASPER_COVER_BENCH_PROGRAMS=<n>`, 300 by default, and `JASPER_COVER_BENCH_LAYERS=<n>` screen-filling transparent layers at
+1920x1080 for a slow raster); `JASPER_ASYNC_SHADERS_PUBLISH_MS=<ms>` makes each publish of a deferred program take that
+long, as a driver that compiles when the link status is read.
 `JASPER_SHADER_LIST_SYNC_MS=<ms>` is the time `get_build_info` may read closed scenes before it hands
 the rest to a job; 0 always hands them over (`tools/mcp/tests/test_shader_lists.py`).
 `JASPER_SHADER_LIST_WRITE_HOLD_FILE=<path>` holds the write of that cache while the file exists, up to 20 s (same test).
@@ -590,9 +596,11 @@ tools/build.sh exec linux tools/check-changed # inside the Linux image (no web o
   (`LUA_API_DATA_HEADERS`: `ShaderNeutralApi` hashes the bound classes' members, the completion).
 - MCP tests: the files that executed the functions the diff's hunks touch (coverage map: the whole
   file when a changed line is outside every function, a declaration or a type; a header then also
-  through its `.cpp`; only new lines outside the functions touch nothing old, a new function counts
-  through its callers' changes; the lines reach the map's through the diff from its commit; a
-  function nearly every editor runs selects the 10 quickest files that run it), the changed test files, the files that call a
+  through its `.cpp`; only new lines outside the functions touch nothing old: a new function counts
+  through its callers' changes and selects the files that run the rest of its file; the lines reach
+  the map's through the diff from its commit; a function nearly every editor runs selects the 10
+  quickest files that run it of those a PR shard runs a test of: in the CI suite, not only tests that
+  build a game with `JASPER_SLOW_BUILD`, whose recorded seconds are their skips'), the changed test files, the files that call a
   changed MCP tool (by its tool names), that load a changed fixture, test project, Lua script,
   shader, HTML, scene or material (by path), and, for an engine change, the files that run a prebuilt
   game (`GAME_BUILD_FILES`: it runs engine code no editor coverage sees), those that compile a
@@ -1633,6 +1641,7 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   | nightly-htmlui-asan | HTML UI tests, ASan and UBSan (Debug) | htmlui, twice as asan-core is unit-core (1.7) | 2.7G |
   | nightly-tsan | both unit-test trees under TSan (Debug) | asan-core and asan-editor (2.69) | 4G |
   | nightly-texture-formats-vulkan | the core tests on Vulkan | unit-core (0.43) | 0.7G |
+  | nightly-draw-range-check | the core tests with `JASPERENGINE_DRAW_RANGE_CHECK=ON` | unit-core (0.43) | 0.7G |
   | nightly-unity | unity build of the editor and the engine | linux (0.95) | 1.6G |
   | nightly-unity-core-tests | unity build of the core tests | unit-core (0.43) | 0.7G |
   | nightly-unity-editor-tests | unity build of the editor tests | unit-editor (0.89) | 1.4G |
@@ -1701,7 +1710,7 @@ what widened the plan and the plan inputs' commits and when they were published)
 | `owner` | its own source changed (a test unit, an MCP test file) |
 | `dependency` | it includes what changed (Ninja's deps), or runs, calls or loads it (the coverage map, a tool's name, a path) |
 | `policy` | a rule watches the changed path: a shader's `*Gpu` suites, the compile and game-build files, the save guard, the agent-docs and guide checks |
-| `smoke` | it is one of the 10 quickest files that run code nearly every editor runs |
+| `smoke` | it is one of the 10 quickest files that run code nearly every editor runs, of those a PR shard runs a test of |
 | `full` | the event runs the whole suite (merge queue and advisory run units, a full run, the nightly) |
 | `fallback` | a widening ran the whole suite, and says which (no map, a stale map, a new source, CMake, a test's data, `.github/`) |
 
@@ -1752,7 +1761,8 @@ it; the next run's `changes` reads it.
 ### The nightly and releases
 
 - **Nightly** (`nightly.yml`, 03:17 UTC, or dispatched): the slow configurations (HTML UI on Vulkan
-  and under ASan, TSan, texture formats on lavapipe, the unity builds of the editor, the engine and
+  and under ASan, TSan, texture formats on lavapipe, the core GPU tests with the draw range check
+  (`docs/crash-diagnostics.md`), the unity builds of the editor, the engine and
   both unit-test trees, the pthreads web gate, prebuilt player parity, the Windows engine and its core tests built on
   D3D11 and Vulkan, `windows-engine`) and the whole MCP CI suite, which also refreshes the coverage map (below, "Plan
   inputs") and the nightly's own shard timings (the `mcp-timings` cache). Its MCP shards' editors run with glibc's heap
