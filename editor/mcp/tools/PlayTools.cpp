@@ -31,6 +31,7 @@
 #include "mcp/McpRegistry.h"
 #include "mcp/McpSchema.h"
 #include "mcp/McpServer.h"
+#include "mcp/McpUndo.h"
 #include "mcp/McpValues.h"
 #include "subsystem/VideoPlayerSystem.h"
 
@@ -1527,6 +1528,39 @@ bool luaTruthy(const Json& value) {
 
 // ================================================================== play start jobs
 
+constexpr const char* kNotSavedNext =
+    "Changed by another client or the editor's user (or by none known), so Play ran them from memory and did not save "
+    "them: save_scene saves one if its changes are yours to keep. Unnamed `jasperengine-editor call`s are one client: "
+    "two agents name themselves with call --client.";
+
+std::vector<std::string> notSavedNames(const Json& notSaved) {
+    std::vector<std::string> names;
+    for (const Json& entry : notSaved) names.push_back(entry.value("scene", std::string()));
+    return names;
+}
+
+std::string quotedSceneNames(const std::vector<std::string>& names) {
+    std::string text;
+    for (const std::string& name : names) text += (text.empty() ? "\"" : ", \"") + name + "\"";
+    return text;
+}
+
+// in the job's result, so get_job (and `call`, which follows the job) has it too
+void addPlaySaves(McpContext& ctx, Json& data) {
+    const Project* project = ctx.project();
+    if (!project) return;
+    const PlaySaveReport& saves = project->getPlaySaveReport();
+    if (!saves.saved.empty()) data["saved_scenes"] = saves.saved;
+    if (saves.notSaved.empty()) return;
+    Json notSaved = Json::array();
+    for (const PlaySaveReport::Unsaved& scene : saves.notSaved) {
+        notSaved.push_back({{"scene", scene.scene}, {"why", scene.why}, {"changed_by", scene.changedBy}});
+    }
+    data["not_saved"] = notSaved;
+    // a replay's next (wait for it) stays: the text says this one
+    if (!data.contains("next")) data["next"] = kNotSavedNext;
+}
+
 Json startResultJson(McpContext& ctx, uint64_t startLogId, double seconds) {
     Json data = w3::playStateJson(ctx);
     const input::ParsedScript* replay = recordinput::RecordInput::get().replayScript();
@@ -1547,6 +1581,7 @@ Json startResultJson(McpContext& ctx, uint64_t startLogId, double seconds) {
     data["console_cursor_at_start"] = startLogId;
     data["problems"] = problemsSince(startLogId, 30);
     data["next_cursor"] = Out::lastLogId();
+    addPlaySaves(ctx, data);
     return data;
 }
 
@@ -1625,6 +1660,7 @@ bool isScriptStartupError(const Json& entry) {
     return message.rfind("Lua ", 0) == 0 && message.find("() failed for") != std::string::npos;
 }
 
+
 ToolResult playStartResult(McpContext& ctx, const McpJob& job, bool screenshotLater) {
     (void)screenshotLater;
     Json data = job.result();
@@ -1634,6 +1670,10 @@ ToolResult playStartResult(McpContext& ctx, const McpJob& job, bool screenshotLa
     if (const Project* project = ctx.project(); project && !project->getAudioCaptureError().empty()) {
         data["audio_capture_error"] = project->getAudioCaptureError();
     }
+    // what this start saved, and the scenes it played from memory unsaved (#598)
+    std::string savesText;
+    if (data.contains("saved_scenes")) savesText += " Saved: " + quotedSceneNames(data["saved_scenes"].get<std::vector<std::string>>()) + ".";
+    if (data.contains("not_saved")) savesText += " Not saved: " + quotedSceneNames(notSavedNames(data["not_saved"])) + ". " + kNotSavedNext;
     const Json problems = data.value("problems", Json::array());
     Json scriptErrors = Json::array();
     for (const Json& entry : problems) {
@@ -1653,7 +1693,7 @@ ToolResult playStartResult(McpContext& ctx, const McpJob& job, bool screenshotLa
         return ToolResult::error(text, data);
     }
     if (job.status() == JobStatus::Succeeded) {
-        text = job.message() + " Started in " + std::to_string(data.value("startup_seconds", 0.0)).substr(0, 5) + " s.";
+        text = job.message() + " Started in " + std::to_string(data.value("startup_seconds", 0.0)).substr(0, 5) + " s." + savesText;
         if (data.contains("audio_capture_error")) text += " Audio capture failed: " + data["audio_capture_error"].get<std::string>() + ".";
         if (AudioCapture::isActive()) {
             data["audio_capture"] = {{"session", AudioCapture::sessionId()}, {"next", "play stop gives the numbers; audio_session report (group audio) reads them"}};
@@ -1920,7 +1960,7 @@ void playStart(const CallPtr& call, const Json& sceneRef) {
     state().pendingStartLogId = startLogId;
     if (replay) recordinput::RecordInput::get().prepareReplay(replay, inputFile);
     if (args.contains("data")) gametests::PlayData::get().setNextSession(data);
-    project->start(sp->id);
+    project->start(sp->id, McpUndo::callClient(*call).key);
     if (project->getPlaySessionSceneId() != sp->id) {
         state().pendingStartLogId = 0;
         if (replay) recordinput::RecordInput::get().cancelPrepared();
@@ -3878,7 +3918,7 @@ void registerPlayTools(McpRegistry& registry) {
         tool.activity = ToolActivity::Control;  // busy policy (McpServer::busyRefusal)
         tool.title = "Play Mode";
         tool.description =
-            "start: saves scenes, builds C++ scripts, waits; returns state + problems (isError: "
+            "start: saves only your scenes, builds C++, waits; returns state + problems (isError: "
             "build/script errors). stop: restores edit state. step: `frames` frames while paused. Script errors "
             "stop play.\nClock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause (runs only "
             "in wait / send_input / step), render.";
@@ -3898,7 +3938,7 @@ void registerPlayTools(McpRegistry& registry) {
                                         {"none", "all"})},
             {"input", string("start: replay a .input.json.")},
             {"data", string("start: project, clean or a Tests/Data snapshot.")},
-            {"owner", string("start: claim the session (others then need it, or force).")},
+            {"owner", string("start: claim the session (others need it, or force).")},
             {"force", boolean("")}
         }, {"action"});
         tool.handler = playTool;
