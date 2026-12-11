@@ -4340,6 +4340,8 @@ void editor::App::updateHubCreation() {
             models.animationEntities = AnimationEntitiesMode::Auto;
             // S94 F44: and keeps every model's node hierarchy, as Unity's Preserve Hierarchy
             models.preserveHierarchyForNewModels = true;
+            // S94 F51: and imports an FBX of one top node as Unity does (Preserve Hierarchy off)
+            models.collapseSingleRoot = true;
             project.setModelSettings(models);
             project.saveProject();
             project.writeVersionControlMetadata();

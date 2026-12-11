@@ -168,7 +168,8 @@ namespace jasperengine{
         Matrix4 getGLTFNodeMatrix(int nodeIndex, ModelComponent& model);
         Matrix4 getGLTFMeshGlobalMatrix(int nodeIndex, ModelComponent& model, std::map<int, int>& nodesParent);
         Matrix4 getGLTFInverseBindMatrix(const ModelComponent& model, int skinIndex, size_t jointIndex);
-        bool buildGLTFNodeHierarchy(Entity entity, ModelComponent& model, const std::map<int, int>& nodesParent);
+        bool buildGLTFNodeHierarchy(Entity entity, ModelComponent& model, const std::map<int, int>& nodesParent,
+                                    int collapsedRoot);
         // Children left without a node stay in the scene, dropped from the mapping
         void remapMeshNodesByName(ModelComponent& model, const std::vector<int>& meshNodes);
         // A reload keeping a scene's GameObjects pairs its node and bone ones with the file's nodes
@@ -326,6 +327,12 @@ namespace jasperengine{
         std::map<int, Entity> getModelNodeDefaultParents(Entity modelEntity, const ModelComponent& model) const;
         // The glTF node name, empty when the file has none or the model is not loaded
         static std::string getModelNodeName(const ModelComponent& model, int nodeIdx);
+        // Collapse Single Root (spec S94 F51): the scene's one root node an FBX import marks (the
+        // scene's extras) as the model's own GameObject: its transform is the model entity's, its
+        // children hang from the model entity. -1 without the marker, or when the node cannot be
+        // the model's (not the scene's only root, or a joint of a skin).
+        static constexpr const char* GLTF_COLLAPSED_ROOT_KEY = "jasperengineModelRoot";
+        static int getCollapsedRootNode(const tinygltf::Model& gltf);
         // What a model's submesh was built from (Submesh::sourcePrimitive): the primitive of its
         // node's mesh, or an OBJ's .mtl material, its material's name, and an FBX import's material
         // slot (-1 without). The loads list them last first (submesh i of n is primitive n-1-i; an

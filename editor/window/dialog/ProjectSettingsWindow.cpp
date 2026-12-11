@@ -2931,6 +2931,15 @@ void ProjectSettingsWindow::drawMeshSettings() {
                            "and a lone mesh is never merged into the Model's own. New projects start with it on; models already "
                            "placed keep theirs.");
         }
+        if (settingsui::beginRow("mesh.collapse_single_root")) {
+            const ModelProjectSettings defaults;
+            if (projectBeginSettingsRow("Collapse Single Root", m.collapseSingleRoot != defaults.collapseSingleRoot))
+                m.collapseSingleRoot = defaults.collapseSingleRoot;
+            ImGui::Checkbox("##MeshCollapseSingleRoot", &m.collapseSingleRoot);
+            endSettingsRow("FBX models that do not set their own (Model Importer > Scene). Unity's Preserve Hierarchy off: a file "
+                           "with one top node imports it as the model's own GameObject, so the model's Transform replaces the "
+                           "node's. New projects start with it on. A change reimports those FBX.");
+        }
         if (settingsui::beginRow("mesh.generate_lightmap_uvs")) {
             const ModelProjectSettings defaults;
             if (projectBeginSettingsRow("Generate Lightmap UVs", m.generateLightmapUVs != defaults.generateLightmapUVs))

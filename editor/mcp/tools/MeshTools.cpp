@@ -183,11 +183,11 @@ bool settingsEditArg(const CallPtr& call, const Json& settings, const Json& rese
 // Polls the cook queue off the main thread until these cooks are terminal, then builds the
 // result on the main thread: the job ends there
 void finishWhenCooked(const JobPtr& job, const std::vector<std::string>& paths, const std::vector<ModelFamily>& families,
-                      std::function<void(const JobPtr&)> finish) {
-    std::thread([job, paths, families, finish]() {
+                      std::function<void(const JobPtr&)> finish, std::function<bool()> alsoPending = nullptr) {
+    std::thread([job, paths, families, finish, alsoPending]() {
         ModelCookQueue& queue = ModelCookQueue::get();
         while (!job->cancelRequested()) {
-            bool pending = false;
+            bool pending = alsoPending && alsoPending();
             int done = 0;
             for (const std::string& path : paths)
                 for (ModelFamily family : families) {
@@ -414,6 +414,25 @@ void setModelImportSettingsTool(const CallPtr& call) {
                 }
             }
         }
+        // Collapse Single Root is the FBX conversion's (spec S94 F51): a glTF's top nodes are its scene's own
+        if (settings.contains("collapse_single_root")) {
+            for (const std::string& path : paths) {
+                if (!FbxImporter::isFbxFile(FileUtils::pathFromUtf8(path))) {
+                    call->fail("settings.collapse_single_root applies to FBX models; " + path + " is not one (its file's own top nodes "
+                               "are its GameObjects). Drop it from paths.");
+                    return;
+                }
+            }
+        }
+        // what this call's reimports move is reported, not an older one's
+        std::vector<fs::path> fbxPaths;
+        for (const std::string& path : paths) {
+            const fs::path absolute = (project->getAssetsPath() / FileUtils::pathFromUtf8(path)).lexically_normal();
+            if (!FbxImporter::isFbxFile(absolute)) continue;
+            FbxImporter::Result::Relayout stale;
+            FbxImporter::takeRelayout(absolute, stale);
+            fbxPaths.push_back(absolute);
+        }
         // every model's new section, checked whole before anything is written
         std::vector<YAML::Node> sections;
         for (const std::string& path : paths) {
@@ -444,14 +463,36 @@ void setModelImportSettingsTool(const CallPtr& call) {
             updated.push_back(project->normalizeToProjectRelative(project->getAssetsPath() / FileUtils::pathFromUtf8(path)).generic_string());
         JobPtr job = call->ctx().jobs().create("model-cook", "Cook " + std::to_string(paths.size()) + " model(s)");
         const ModelFamily shown = platform.value_or(ModelFamily::Desktop);
-        finishWhenCooked(job, paths, families, [project, paths, shown, updated](const JobPtr& job) {
+        finishWhenCooked(job, paths, families, [project, paths, shown, updated, fbxPaths](const JobPtr& job) {
             int failed = 0;
             const Json models = modelRecords(project, paths, shown, failed);
-            const Json result = {{"updated", updated}, {"unchanged", paths.size() - updated.size()}, {"models", models}};
-            const std::string text = "Updated " + std::to_string(updated.size()) + " model(s) (" + std::to_string(paths.size() - updated.size()) +
-                                     " unchanged); cooked, " + std::to_string(failed) + " failed. Undo with scope project.";
+            Json result = {{"updated", updated}, {"unchanged", paths.size() - updated.size()}, {"models", models}};
+            std::string text = "Updated " + std::to_string(updated.size()) + " model(s) (" + std::to_string(paths.size() - updated.size()) +
+                               " unchanged); cooked, " + std::to_string(failed) + " failed. Undo with scope project.";
+            // a reimport that moved nodes (Collapse Single Root): what stands elsewhere, what no longer resolves
+            Json relayouts = Json::array();
+            bool unresolved = false;
+            for (const fs::path& fbx : fbxPaths) {
+                FbxImporter::Result::Relayout relayout;
+                if (!FbxImporter::takeRelayout(fbx, relayout)) continue;
+                std::string line;
+                Json entry = ModelAudit::relayoutJson(*project, project->normalizeToAssetsRelative(fbx).generic_string(), relayout, line);
+                unresolved = unresolved || entry.value("unresolved_count", 0) > 0;
+                relayouts.push_back(entry);
+                text += "\n" + line;
+            }
+            if (!relayouts.empty()) {
+                result["relayout"] = relayouts;
+                result["next"] = {{"note", unresolved ? "rewrite each relayout.unresolved path to its new one (the clip or mask file); "
+                                                        "GameObjects keep their Transform, so place them again where they moved"
+                                                      : "GameObjects keep their Transform: place again any relayout.documents lists"}};
+            }
             if (failed) job->fail(text, result);
             else job->succeed(text, result);
+        }, [project, fbxPaths]() {
+            for (const fs::path& fbx : fbxPaths)
+                if (project->isModelImportPending(fbx)) return true;
+            return false;
         });
         replyWhenJobDone(call, job, args.value("wait", true), 300.0, [](const McpJob& finished) {
             Json data = finished.result();

@@ -9,6 +9,7 @@
 #include "component/Transform.h"
 #include "animation/ModelSubClips.h"
 #include "pose/PoseFile.h"
+#include "subsystem/MeshSystem.h"
 #include "Log.h"
 
 #include "tiny_gltf.h"
@@ -322,9 +323,12 @@ bool buildSkeletonFromGltf(const tinygltf::Model& gltf, Skeleton& skeleton, std:
             if (joint >= 0 && joint < count) isBone[joint] = true;
         }
     }
-    // loadGLTF's parents: the last node listing a node as a child
+    // loadGLTF's parents: the last node listing a node as a child; a collapsed root is the model
+    // entity (spec S94 F51), so nothing is folded from it
+    const int collapsedRoot = MeshSystem::getCollapsedRootNode(gltf);
     std::vector<int> parents(count, -1);
     for (int i = 0; i < count; i++){
+        if (i == collapsedRoot) continue;
         for (int child : gltf.nodes[i].children){
             if (child >= 0 && child < count) parents[child] = i;
         }

@@ -103,6 +103,7 @@
 #include "serialization/CookedScene.h"
 #include "util/VersionControlFiles.h"
 #include "util/FbxImporter.h"
+#include "model/ModelAudit.h"
 #include "export/AssetStripping.h"
 #include "window/CodeEditor.h"
 #include "window/ImageViewerWindow.h"
@@ -514,6 +515,8 @@ editor::Project::~Project(){
     if (settingsSnapshot) return;
     // the importer's process-wide FBX Submesh Order is the open project's: a closed one leaves the default
     FbxImporter::setDefaultUsedMaterialsOrder(false);
+    // and its Collapse Single Root
+    FbxImporter::setDefaultCollapsesSingleRoot(false);
     // and its New Scenes physics: a scene made with no project open starts off
     Physics2D::setNewSceneSweeps(false, false);
     // closing the project: a map waiting for its debounce reaches its file (T1 R30), while the engine
@@ -1582,6 +1585,15 @@ bool editor::Project::reloadModelFile(const fs::path& fbxPath, bool synchronous)
         }
     }
     Engine::setAsyncLoading(wasAsync);
+    // a reimport that moved the nodes (Collapse Single Root, spec S94 F51) says once what that
+    // means for the project: what stands elsewhere now and which paths no longer resolve
+    FbxImporter::Result::Relayout relayout;
+    bool firstReport = false;
+    if (FbxImporter::getRelayout(fbxPath, relayout, &firstReport) && firstReport && isInsideAssetsPath(fbxPath)) {
+        std::string text;
+        ModelAudit::relayoutJson(*this, normalizeToAssetsRelative(fbxPath.lexically_normal()).generic_string(), relayout, text);
+        Out::warning("%s", text.c_str());
+    }
     return true;
 }
 
@@ -4494,14 +4506,16 @@ void editor::Project::setModelSettings(const ModelProjectSettings& settings){
     if (!settingsSnapshot){
         FbxImporter::setDefaultCreatesMaterials(settings.materialCreationMode == MaterialCreationMode::Import);
         FbxImporter::setDefaultUsedMaterialsOrder(settings.fbxSubmeshOrder == FbxSubmeshOrder::UsedMaterials);
+        FbxImporter::setDefaultCollapsesSingleRoot(settings.collapseSingleRoot);
     }
     if (settings == modelSettings){
         return;
     }
-    // (a Material Creation Mode change makes the FBX imports without a mode of their own stale:
-    // their cooks import again)
+    // (a Material Creation Mode or Collapse Single Root change makes the FBX imports without a
+    // value of their own stale: their cooks import again)
     const bool cookInputs = settings.defaults != modelSettings.defaults || settings.cacheSizeMB != modelSettings.cacheSizeMB ||
-                            settings.materialCreationMode != modelSettings.materialCreationMode;
+                            settings.materialCreationMode != modelSettings.materialCreationMode ||
+                            settings.collapseSingleRoot != modelSettings.collapseSingleRoot;
     modelSettings = settings;
     if (cookInputs && ModelCookQueue::get().getProject() == this){
         ModelCookQueue::get().projectSettingsChanged();
@@ -8306,6 +8320,10 @@ bool editor::Project::createProjectInDirectory(const std::filesystem::path& path
             modelSettings.animationEntities = AnimationEntitiesMode::Auto;
             // ... and keeps the node hierarchy of the models placed in it (S94 F44)
             modelSettings.preserveHierarchyForNewModels = true;
+            // ... and imports an FBX of one top node as Unity does, that node the model's own
+            // GameObject (S94 F51)
+            modelSettings.collapseSingleRoot = true;
+            FbxImporter::setDefaultCollapsesSingleRoot(true);
             // ... and ships at a sane level (S38 R8): a Master true-peak limiter, the linear output
             // stage that lets its ceiling hold at the device, the ambient iOS session
             {
