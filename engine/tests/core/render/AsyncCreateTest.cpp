@@ -1350,6 +1350,7 @@ TEST_F(AsyncCreateGpu, ARefusedBinaryIsCompiledAgain){
 // on the first; with JASPERENGINE_GPU_QUIRKS=gl_no_program_binary:on for the cache off; a fresh
 // MESA_SHADER_CACHE_DIR per launch keeps Mesa's own cache out of the second launch
 TEST_F(AsyncCreateGpu, DISABLED_BenchTheCompiledShaderCache){
+    JASPER_REQUIRE_GPU();
     ASSERT_TRUE(ShaderVariantCompiler::isAvailable());
     ShaderData data;
     std::string error;
