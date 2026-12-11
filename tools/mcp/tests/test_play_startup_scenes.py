@@ -109,6 +109,10 @@ async def test_two_scene_play_repeats(ed: Editor):
             logs = [e["message"] for e in (await ed.call("read_console", since=cursor))["entries"]]
             for tag in ("MAIN-INIT", "CHILD-INIT"):
                 ed.check(any(tag in m for m in logs), f"cycle {cycle}: {tag} logged: {logs[-20:]}")
+            # the child was created first (it comes first in the scene list): the played scene's
+            # scripts still start first, then its child scenes', as the exported game's GameRunner does
+            order = [tag for m in logs for tag in ("MAIN-INIT", "CHILD-INIT") if tag in m]
+            ed.check_eq(order[:2], ["MAIN-INIT", "CHILD-INIT"], f"cycle {cycle}: the player's init order")
             listed = await ed.call_raw("list_runtime_entities", {})
             ed.check(not listed.is_error and "MainProbe" in listed.text, f"cycle {cycle}: it runs: {listed.text[:600]}")
         finally:
