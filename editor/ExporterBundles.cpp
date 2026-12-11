@@ -135,7 +135,12 @@ bool editor::Exporter::cookBundle(const BundlePlan& plan, const std::string& nam
         if (fs::is_directory(contentDir / "assets" / CookedTextures::kCookedDir / family, ec)) manifest.textureFamilies.push_back(family);
     manifest.contentFormat = ::jasperengine::cook::buildContentFormatVersion(buildProfile != nullptr);
     manifest.modules = moduleUsage.list();
-    manifest.scriptClasses.assign(bundleScriptClasses.begin(), bundleScriptClasses.end());
+    // R9, R25: the C++ script classes of its scenes, and of the prefabs it holds (those its scenes
+    // place, the nested ones, those script properties name: the closure's prefabs)
+    std::set<std::string> scriptClasses = bundleScriptClasses;
+    for (const std::string& prefab : bundleCook->prefabFiles)
+        bundles::cppScriptClassesOf(project->getProjectPath() / FileUtils::pathFromUtf8(prefab), scriptClasses);
+    manifest.scriptClasses.assign(scriptClasses.begin(), scriptClasses.end());
     fillGameConfig(manifest.game);
     manifest.base = name == BundleClosure::BASE;
     if (const BundleEntry* entry = plan.entry(name); entry && entry->readable) {
@@ -555,9 +560,13 @@ bool editor::Exporter::writeEmbeddedBundles(const std::vector<CookedBundle>& emb
         source.files.clear();
         size_t missing = 0;
         for (const BundlePackInput& input : bundles::packInputs(cooked.contentDir, {})) {
-            // the build's copy, stored once (R11): what the player reads of it
-            const fs::path shipped = contentDir / FileUtils::pathFromUtf8(input.path);
+            // the build's copy, stored once (R11): what the player reads of it. A compiled game's
+            // assets and Lua sit beside its content folder, and its shaders are in its binary
+            if (config.shaderOutputFormat != ShaderOutputFormat::Binary && input.path.rfind("assets/shaders/", 0) == 0) continue;
+            fs::path shipped = contentDir / FileUtils::pathFromUtf8(input.path);
             std::error_code ec;
+            const bool compiled = androidCompile || config.mode != ExportMode::Player;
+            if (compiled && !fs::is_regular_file(shipped, ec)) shipped = getExportProjectRoot() / FileUtils::pathFromUtf8(input.path);
             if (!fs::is_regular_file(shipped, ec)) {
                 missing++;
                 continue;
