@@ -339,6 +339,15 @@ TextureImportSettings TextureTypeInference::inferredSettings(const TextureInfere
     return settings;
 }
 
+bool TextureTypeInference::hasEvidence(const TextureInference& inference){
+    return !inference.uses.empty();
+}
+
+bool TextureTypeInference::isProvisional(const TextureImportSettings& stored){
+    const TextureImportSettings unreferenced = inferredSettings(fromUses({}, "unreferenced.png"));
+    return YAML::Dump(stored.serialize()) == YAML::Dump(unreferenced.serialize());
+}
+
 std::vector<DepEdge> TextureTypeInference::referenceEdges(Project& project, const std::string& projectRelative){
     const AssetDatabase::Resolution resolution = project.getAssetDatabase().lookupPath(projectRelative);
     return project.getAssetIndex().referencesTo(resolution.found() ? resolution.guid : Guid(), projectRelative, false, 4096);

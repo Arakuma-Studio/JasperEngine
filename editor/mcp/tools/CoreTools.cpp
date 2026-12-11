@@ -40,6 +40,7 @@
 #include "jobs/JobSystem.h"
 #include "memory/MemoryStats.h"
 #include "physics/PlacementSession.h"
+#include "texture/TextureCookQueue.h"
 #include "util/FileUtils.h"
 #include "util/NearestName.h"
 #include "util/SystemFonts.h"
@@ -875,14 +876,26 @@ void reportEditorStatus(const CallPtr& call) {
         text += " Dropped fixed steps: " + std::to_string(Engine::getDroppedFixedSteps()) +
                 " (frames needed more than the cap: Time.maximumDeltaTime's, or Time.maximumFixedStepsPerFrame when lower).";
     }
+    // metas the texture queue wrote this session (inferred settings, once per texture): an agent
+    // keeping a clean change-set commits them instead of reverting them
+    std::string next;
+    const TextureCookQueue& textureQueue = TextureCookQueue::get();
+    if (textureQueue.getProject() == project) {
+        const TextureCookQueue::InferredWrites inferred = textureQueue.getInferredWrites();
+        if (inferred.count > 0) {
+            data["texture_metas_written"] = inferred.count;
+            next = TextureCookQueue::inferredWritesMessage(inferred.count, inferred.folders);
+        }
+    }
     // a newer published nightly than this one (util/UpdateCheck.h): until the user dismisses it
     if (const std::optional<updates::Notice> update = updates::Checker::get().notice()) {
         data["update"] = {{"current", update->current}, {"latest", update->latest}, {"url", updates::DOWNLOAD_PAGE},
                           {"release_notes", update->pageUrl}};
-        data["next"] = "JasperEngine " + update->latest + " is available (this editor is " + update->current +
-                       "): tell the user, who can download it from " + updates::DOWNLOAD_PAGE;
+        next += std::string(next.empty() ? "" : " ") + "JasperEngine " + update->latest + " is available (this editor is " + update->current +
+                "): tell the user, who can download it from " + updates::DOWNLOAD_PAGE;
         text += " JasperEngine " + update->latest + " is available (this editor is " + update->current + ").";
     }
+    if (!next.empty()) data["next"] = next;
     call->ok(text, data);
 }
 

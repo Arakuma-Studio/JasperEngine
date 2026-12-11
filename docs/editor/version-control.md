@@ -25,6 +25,10 @@ and who locked what in the Project window, the Hierarchy and the Inspector, comm
 - Credentials are yours: the editor never shows a password prompt (it runs git with
   `GIT_TERMINAL_PROMPT=0`), so use a credential manager or SSH keys. A remote that asks for a
   password fails with git's message.
+- Commit `.meta` files with their assets, Unity-format ones included: the first time something uses
+  a texture, the editor writes the import settings it infers into its `.meta`, once (the Console
+  says how many). Reverting them only makes the editor write them again. Opening a project
+  changes no `.meta` of an unused texture.
 - New projects get Git LFS and lockable binary assets in their `.gitattributes` (Project Settings
   > Editor > Version Control > Git LFS; existing projects keep their binaries out of LFS until
   you turn it on). Lockable Scenes adds scenes and prefabs to the lockable files.

@@ -223,6 +223,10 @@ std::string editor::AssetMeta::serialize() const {
         if (has(name) || std::any_of(sections.begin(), sections.end(), [&](const Section& s) { return s.name == name; })) {
             continue;
         }
+        // an absent metaVersion means 0 (a meta of another program, Unity's): written only when it changes
+        if (name == "metaVersion" && !changed(name)) {
+            continue;
+        }
         const std::string text = canonical(name, *this);
         if (text.empty()) {
             continue;
