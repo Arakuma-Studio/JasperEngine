@@ -25,6 +25,7 @@ namespace jasperengine{
     class Camera;
     class SceneBvh;
     class BakedLightingRuntime;
+    class DebugDrawState;
 
     // LightState, ShadowQuality and SceneColorScale live in SceneSettings.h (they are scene-setting types).
 
@@ -90,6 +91,8 @@ namespace jasperengine{
         std::unique_ptr<SceneBvh> pickBvh;
         // the scene's baked lighting (S105), made when data is first handed to it
         std::unique_ptr<BakedLightingRuntime> bakedLightingRuntime;
+        // Debug Draw's shapes (debug/DebugDraw.h), made by the first shape drawn into the scene
+        std::unique_ptr<DebugDrawState> debugDrawState;
         void notifyPickStructure(Signature components);
         void notifyPickDirty(Entity entity);
 
@@ -294,6 +297,9 @@ namespace jasperengine{
         SceneBvh& getPickBvh();
         // null until a query made it
         SceneBvh* findPickBvh() const { return pickBvh.get(); }
+        // Debug Draw's shapes and lines (DebugDraw::*): made on first use, gone with the scene
+        DebugDrawState& getDebugDraw();
+        DebugDrawState* findDebugDraw() const { return debugDrawState.get(); }
         // the entity's bounds changed (RenderSystem): its leaf is refitted at the next query
         void markPickDirty(Entity entity) { if (pickBvh) notifyPickDirty(entity); }
 
