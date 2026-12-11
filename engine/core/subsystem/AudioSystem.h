@@ -479,7 +479,8 @@ namespace jasperengine{
 		static bool isListenerPaused();
 
 		// Decodes (or opens) a clip ahead, so its first play or one-shot has no load; held until
-		// unload() or the engine shuts down (SoundPool::pin)
+		// unload(), the editor's Play stop or the engine shuts down (SoundPool::pin). An asynchronous
+		// load turns Loaded or Failed by itself (SoundPool::collectFinished, once a frame)
 		static bool preload(const std::string& filename, AudioLoadType loadType = AudioLoadType::Auto);
 		// Unity's AudioClip.UnloadAudioData: the clip's preload pin goes and its unused entries
 		// drop (every load type, or the one `loadType` resolves to); the count dropped. A clip a
