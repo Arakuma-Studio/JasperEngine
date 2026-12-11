@@ -172,23 +172,24 @@ std::string LuaValueSummary::instanceName(lua_State* L, int index, void** scene,
     const bool hasEntity = lua_isinteger(L, -1);
     const int64_t id = hasEntity ? static_cast<int64_t>(lua_tointeger(L, -1)) : 0;
     lua_pop(L, 1);
-    lua_pushstring(L, "scene");
-    lua_rawget(L, index);
-    Scene* owner = nullptr;
-    if (lua_isuserdata(L, -1)) {
-        auto result = luabridge::get<Scene*>(L, -1);
-        if (result) owner = result.value();
-    }
-    lua_pop(L, 1);
-    if (!hasEntity || !owner) return "";
-    std::string className = summaryRawString(L, index, "__name");
-    if (className.empty()) className = "Script";
     // released (its GameObject destroyed, its scene unloaded): the scene it names may be gone, so
-    // it is never read (review finding 3)
+    // it is never read, not even to check its type (review finding 3)
     lua_pushstring(L, "__released");
     lua_rawget(L, index);
     const bool released = lua_toboolean(L, -1) != 0;
     lua_pop(L, 1);
+    lua_pushstring(L, "scene");
+    lua_rawget(L, index);
+    const bool hasScene = lua_isuserdata(L, -1);
+    Scene* owner = nullptr;
+    if (hasScene && !released) {
+        auto result = luabridge::get<Scene*>(L, -1);
+        if (result) owner = result.value();
+    }
+    lua_pop(L, 1);
+    if (!hasEntity || !hasScene || (!released && !owner)) return "";
+    std::string className = summaryRawString(L, index, "__name");
+    if (className.empty()) className = "Script";
     if (released) return className + " (released #" + std::to_string(id) + ")";
     if (scene) *scene = owner;
     if (entity) *entity = id;
