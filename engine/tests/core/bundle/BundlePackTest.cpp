@@ -313,6 +313,26 @@ TEST(BundlePack, OpensAFileUnderANonAsciiFolder) {
     EXPECT_NE(error.find("Jos\xC3\xA9 \xE4\xB8\xAD\xD0\x96"), std::string::npos) << "the message names the path in UTF-8: " << error;
 }
 
+// R31 on Windows too: a file a pack holds open can be deleted (Bundles.remove, a superseded build),
+// and the pack still reads it until it closes it
+TEST(BundlePack, AnOpenFileCanBeDeleted) {
+    TestPackSpec spec;
+    spec.files = sampleFiles();
+    spec.envelope = sampleEnvelope(false);
+    const TestPack built = makePack(spec);
+    test::TempDir dir;
+    const auto path = dir.write("level2-linux.jbundle", asString(built.bytes));
+    BundlePack pack;
+    std::string error;
+    ASSERT_EQ(pack.openFile(path, &error), PackStatus::Ok) << error;
+
+    std::error_code ec;
+    EXPECT_TRUE(std::filesystem::remove(path, ec)) << ec.message();
+    expectAllRead(pack, spec.files);
+    pack.close();
+    EXPECT_FALSE(std::filesystem::exists(path, ec));
+}
+
 TEST(BundlePack, OpensAnEncryptedPackOnlyWithItsKey) {
     TestPackSpec spec;
     spec.files = sampleFiles();

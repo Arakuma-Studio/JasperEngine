@@ -12,7 +12,17 @@
 #include <algorithm>
 #include <cstring>
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+#else
 #include <unistd.h>
 #endif
 
@@ -55,13 +65,27 @@ namespace jasperengine::bundle {
             return packSeek(file, 0);
         }
 
-        // the platform's open takes UTF-8: on Windows path.string() is the ANSI code page, which a
-        // user folder such as "José" or one in another script does not fit
         std::FILE* packOpenFile(const std::filesystem::path& path) {
-            if (System::hasInstance()) return System::instance().platformFopen(watch::pathToUtf8(path).c_str(), "rb");
 #ifdef _WIN32
-            return _wfopen(path.c_str(), L"rb");
+            // the wide path (path.string() is the ANSI code page, which a user folder in another
+            // script does not fit), and shared for deletion: Bundles.remove and the deletion of a
+            // superseded build delete a file a pack holds open, which then goes when it is closed,
+            // as on the other platforms (without it the deletion fails, and the file is mounted
+            // again at the next start)
+            const HANDLE handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (handle == INVALID_HANDLE_VALUE) return nullptr;
+            const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(handle), _O_RDONLY | _O_BINARY);
+            if (fd < 0) {
+                CloseHandle(handle);
+                return nullptr;
+            }
+            std::FILE* file = _fdopen(fd, "rb");
+            if (!file) _close(fd);
+            return file;
 #else
+            // the platform's open (UTF-8 paths)
+            if (System::hasInstance()) return System::instance().platformFopen(watch::pathToUtf8(path).c_str(), "rb");
             return std::fopen(path.c_str(), "rb");
 #endif
         }
