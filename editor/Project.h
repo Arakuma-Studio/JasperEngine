@@ -703,6 +703,10 @@ namespace jasperengine::editor{
         // Plain http:// to hosts other than localhost (Http, every platform and the editor's
         // Play); exports set Android cleartext and iOS/macOS ATS to match
         bool allowInsecureHttp = false;
+        // Unity's Microphone Usage Description: set, the game may use the microphone on every platform
+        // (exports add RECORD_AUDIO, NSMicrophoneUsageDescription with this text, macOS's audio-input
+        // entitlement); empty, every Microphone call answers not_declared, the editor's Play too
+        std::string microphoneUsageDescription;
     };
 
     // Player > Resolution and Presentation, shared by every platform: Unity's Default

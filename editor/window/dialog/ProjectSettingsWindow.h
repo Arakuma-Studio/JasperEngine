@@ -178,6 +178,7 @@ namespace jasperengine::editor {
         char m_iosTeamIdBuffer[32] = {0};
         int m_iosExportMethodIndex = 0;        // development, ad-hoc, app-store, enterprise
         bool m_allowInsecureHttp = false;
+        char m_microphoneUsageBuffer[512] = {0};
         bool m_versionControlMetadata = true;
         VcsProjectSettings m_vcs;
         char m_webApplicationNameBuffer[256] = {0};

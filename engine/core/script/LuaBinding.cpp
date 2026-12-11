@@ -21,6 +21,7 @@
 #include "math/Vector4.h"
 
 #include "Log.h"
+#include "audio/Microphone.h"
 #include "memory/MemoryStats.h"
 #include "debug/DebugOverlay.h"
 #include "System.h"
@@ -1558,6 +1559,8 @@ void LuaBinding::cleanup(){
     DebugOverlay::removeOwnedCommands();
     // no coroutine thread or timer reference may outlive the state
     ScriptScheduler::clear();
+    // nor a microphone callback
+    Microphone::forgetCallbacks();
     releaseProfilerState();
     clearScriptChunks(luastate);
     lua_reload::clearGenerations();

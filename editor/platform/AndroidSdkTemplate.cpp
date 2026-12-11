@@ -292,7 +292,8 @@ bool projectInputs(const Project& project, const Project& settings, bool develop
     const std::string appName = project.getName().empty() ? "jasperengine-project" : toIdentifier(project.getName());
     inputs.applicationId = Exporter::applicationIdOf(settings, BuildPlatform::Android, appName) +
                            (own.keystorePath.empty() ? own.debugPackageSuffix : std::string());
-    for (const std::string& permission : own.permissions) {
+    // Player > Microphone Usage Description: RECORD_AUDIO only for a game that declares microphone use
+    for (const std::string& permission : Exporter::androidPermissionsWithMicrophone(own.permissions, !settings.getApplicationSettings().microphoneUsageDescription.empty())) {
         if (const char* name = Exporter::androidPermissionName(permission)) inputs.permissions.push_back(std::string("android.permission.") + name);
     }
     for (const std::string& permission : inputs.settings.extraPermissions) inputs.permissions.push_back(permission);

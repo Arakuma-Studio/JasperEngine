@@ -316,4 +316,75 @@ TEST(AppleTemplates, DevelopmentXcodeBuildsHaveTheRemoteConsole) {
     }
 }
 
+// Player > Microphone Usage Description: a game that declares microphone use gets the usage string in
+// both apps' Info.plist, the macOS App Sandbox's audio-input entitlement and the iOS session bridge
+// compiled in its iOS app; an undeclared one gets none of them, also after a declared export in the
+// same folder (docs/specs/microphone-capture.md R17-R19, AC10)
+TEST(AppleTemplates, TheXcodeWorkspaceDeclaresTheMicrophoneOnlyWhenTheGameUsesIt) {
+    jasperengine::test::TestTempDir dir("apple-microphone");
+    fs::create_directories(dir / "game" / "assets");
+    std::ofstream(dir / "game" / "project.yaml") << "name: Pet\nassetsDir: assets\nluaDir: assets\n";
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "game", false));
+    const fs::path target = dir / "export";
+    fs::create_directories(target / "workspaces");
+    fs::copy(repo / "engine/workspaces/xcode", target / "workspaces" / "xcode", fs::copy_options::recursive);
+    fs::create_directories(target / "project" / "assets");
+    fs::create_directories(target / "platform" / "apple" / "macos");
+    fs::copy_file(repo / "engine/platform/apple/macos/JasperEngine_macOS.entitlements", target / "platform/apple/macos/JasperEngine_macOS.entitlements");
+    const fs::path bridge = target / "project" / "plugins" / "native" / "ios" / Exporter::MICROPHONE_SESSION_FILE;
+
+    for (const std::string usage : {"The pet repeats what you say.", ""}) {
+        project.getApplicationSettings().microphoneUsageDescription = usage;
+        fs::copy(repo / "engine/workspaces/xcode", target / "workspaces" / "xcode", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+        Exporter exporter;
+        std::string error;
+        ASSERT_TRUE(ExporterTestAccess::writeAppleProjectSettings(exporter, &project, target, error)) << error;
+        const bool declared = !usage.empty();
+        for (const char* plistFile : {"workspaces/xcode/ios/Info.plist", "workspaces/xcode/macos/Info.plist"}) {
+            const std::string plist = readTemplateFile(target / plistFile);
+            EXPECT_EQ(plist.find("<key>NSMicrophoneUsageDescription</key>\n\t<string>The pet repeats what you say.</string>") != std::string::npos,
+                      declared) << plistFile << "\n" << plist;
+            if (!declared) EXPECT_EQ(plist.find("NSMicrophoneUsageDescription"), std::string::npos) << plistFile;
+        }
+        const std::string entitlements = readTemplateFile(target / "platform/apple/macos/JasperEngine_macOS.entitlements");
+        EXPECT_EQ(entitlements.find("com.apple.security.device.audio-input") != std::string::npos, declared) << entitlements;
+        EXPECT_NE(entitlements.find("com.apple.security.app-sandbox"), std::string::npos);
+        EXPECT_EQ(fs::exists(bridge), declared);
+        const std::string pbx = readTemplateFile(target / "workspaces/xcode/JasperEngine.xcodeproj/project.pbxproj");
+        EXPECT_EQ(pbx.find(std::string(Exporter::MICROPHONE_SESSION_FILE) + " in Sources") != std::string::npos, declared);
+        if (declared) {
+            EXPECT_EQ(readTemplateFile(bridge), Exporter::microphoneSessionSource());
+            EXPECT_EQ(Exporter::microphoneSessionSource(), readTemplateFile(repo / "engine/platform/apple/ios/MicrophoneSessionIOS.m"))
+                << "the editor carries the repository's bridge";
+        }
+    }
+}
+
+// the prebuilt iOS player: the same, in its staged project (the runtime links no microphone API)
+TEST(AppleTemplates, TheIosPlayerDeclaresTheMicrophoneOnlyWhenTheGameUsesIt) {
+    for (const std::string usage : {"", "The pet repeats what you say."}) {
+        jasperengine::test::TestTempDir dir(usage.empty() ? "ios-player-no-microphone" : "ios-player-microphone");
+        fs::create_directories(dir / "game" / "assets");
+        std::ofstream(dir / "game" / "project.yaml") << "name: Pet\nassetsDir: assets\nluaDir: assets\n";
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(dir / "game", false));
+        project.getApplicationSettings().microphoneUsageDescription = usage;
+        const fs::path staged = dir / "staged";
+        fs::create_directories(staged);
+        fs::copy(repo / "engine/platform/apple/ios/player-template", staged, fs::copy_options::recursive);
+        Exporter exporter;
+        std::string error;
+        ASSERT_TRUE(ExporterTestAccess::addNativeToIosPlayer(exporter, &project, staged, error)) << error;
+        const bool declared = !usage.empty();
+        const std::string plist = readTemplateFile(staged / "Info.plist");
+        EXPECT_EQ(plist.find("NSMicrophoneUsageDescription") != std::string::npos, declared) << plist;
+        EXPECT_EQ(fs::exists(staged / "plugins" / "native" / "ios" / Exporter::MICROPHONE_SESSION_FILE), declared);
+        const std::string pbx = readTemplateFile(staged / "JasperEnginePlayer.xcodeproj" / "project.pbxproj");
+        EXPECT_EQ(pbx.find(std::string(Exporter::MICROPHONE_SESSION_FILE) + " in Sources") != std::string::npos, declared);
+    }
+}
+
 }  // namespace AppleTemplatesTest_cpp

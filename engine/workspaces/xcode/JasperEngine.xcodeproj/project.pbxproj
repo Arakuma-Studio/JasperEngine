@@ -5425,6 +5425,17 @@
 		4A534E47589EB0C4645A66B7 /* LightProbes.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E471CF8C55511BA6CAB /* LightProbes.cpp */; };
 		4A534E4745C5E00FD6041DC4 /* LightProbeGroupComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47E6C3D3B64ED02F96 /* LightProbeGroupComponent.h */; };
 		4A534E47A2095BC6AD6F2FE6 /* LightProbes.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47AC0FDF471F5607D8 /* LightProbes.h */; };
+		4A534E47F797142A24E3E323 /* Microphone.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4793BA14C169D4DF34 /* Microphone.cpp */; };
+		4A534E4785176BA4754887AD /* Microphone.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4793BA14C169D4DF34 /* Microphone.cpp */; };
+		4A534E4784BF0CEF2D5F156B /* MicrophoneBuffer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47BA6B2E98EE0C4EA4 /* MicrophoneBuffer.cpp */; };
+		4A534E4718F04ABACE967C99 /* MicrophoneBuffer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47BA6B2E98EE0C4EA4 /* MicrophoneBuffer.cpp */; };
+		4A534E4728624656117C6957 /* MicrophoneDevice.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E476BD4AF6E79B5C9F2 /* MicrophoneDevice.cpp */; };
+		4A534E470C3E438DDA8FFF96 /* MicrophoneDevice.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E476BD4AF6E79B5C9F2 /* MicrophoneDevice.cpp */; };
+		4A534E4736A1867BE249EF0D /* MicrophoneApple.mm in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47BF9A12BC7BE673C1 /* MicrophoneApple.mm */; };
+		4A534E47F0BD07BF61987466 /* MicrophoneApple.mm in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47BF9A12BC7BE673C1 /* MicrophoneApple.mm */; };
+		4A534E479C4700C04535CC7E /* Microphone.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47869573964E65E743 /* Microphone.h */; };
+		4A534E477251768E5EF984B9 /* MicrophoneBackend.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47EB3012E798C94C1B /* MicrophoneBackend.h */; };
+		4A534E478293EE583C0D1A08 /* MicrophoneBuffer.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47B733324B8B778160 /* MicrophoneBuffer.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10318,6 +10329,13 @@
 		4A534E471CF8C55511BA6CAB /* LightProbes.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LightProbes.cpp; sourceTree = "<group>"; };
 		4A534E47E6C3D3B64ED02F96 /* LightProbeGroupComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LightProbeGroupComponent.h; sourceTree = "<group>"; };
 		4A534E47AC0FDF471F5607D8 /* LightProbes.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LightProbes.h; sourceTree = "<group>"; };
+		4A534E4793BA14C169D4DF34 /* Microphone.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = Microphone.cpp; sourceTree = "<group>"; };
+		4A534E47BA6B2E98EE0C4EA4 /* MicrophoneBuffer.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = MicrophoneBuffer.cpp; sourceTree = "<group>"; };
+		4A534E476BD4AF6E79B5C9F2 /* MicrophoneDevice.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = MicrophoneDevice.cpp; sourceTree = "<group>"; };
+		4A534E47BF9A12BC7BE673C1 /* MicrophoneApple.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = MicrophoneApple.mm; sourceTree = "<group>"; };
+		4A534E47869573964E65E743 /* Microphone.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Microphone.h; sourceTree = "<group>"; };
+		4A534E47EB3012E798C94C1B /* MicrophoneBackend.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = MicrophoneBackend.h; sourceTree = "<group>"; };
+		4A534E47B733324B8B778160 /* MicrophoneBuffer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = MicrophoneBuffer.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -11896,6 +11914,12 @@
 				4A534E53EF84D2340239D35A /* TimelineAudio.cpp */,
 				4A534E472C361D2083EA2902 /* SourceEffects.cpp */,
 				4A534E474EF3A626395839CB /* SourceEffects.h */,
+				4A534E4793BA14C169D4DF34 /* Microphone.cpp */,
+				4A534E47BA6B2E98EE0C4EA4 /* MicrophoneBuffer.cpp */,
+				4A534E476BD4AF6E79B5C9F2 /* MicrophoneDevice.cpp */,
+				4A534E47869573964E65E743 /* Microphone.h */,
+				4A534E47EB3012E798C94C1B /* MicrophoneBackend.h */,
+				4A534E47B733324B8B778160 /* MicrophoneBuffer.h */,
 			);
 			path = audio;
 			sourceTree = "<group>";
@@ -13566,6 +13590,7 @@
 				4A534E4784634C5A9D868C06 /* AVFoundationBackend.mm */,
 				4A534E47F3801C91FA764C9C /* NativePlatformApple.mm */,
 				4A534E4718CF4359AA4E6638 /* JasperNative.m */,
+				4A534E47BF9A12BC7BE673C1 /* MicrophoneApple.mm */,
 			);
 			path = apple;
 			sourceTree = "<group>";
@@ -18193,6 +18218,9 @@
 				4A534E475C89F98B19E6C5DF /* RemoteConsole.h in Headers */,
 				4A534E4745C5E00FD6041DC4 /* LightProbeGroupComponent.h in Headers */,
 				4A534E47A2095BC6AD6F2FE6 /* LightProbes.h in Headers */,
+				4A534E479C4700C04535CC7E /* Microphone.h in Headers */,
+				4A534E477251768E5EF984B9 /* MicrophoneBackend.h in Headers */,
+				4A534E478293EE583C0D1A08 /* MicrophoneBuffer.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21054,6 +21082,10 @@
 				4A534E537D20C82F7E39F257 /* RemoteConsole.cpp in Sources */,
 				4A534E53C68524A3785A6091 /* SokolDrawRangeCheck.cpp in Sources */,
 				4A534E4758500E6D485C997F /* LightProbes.cpp in Sources */,
+				4A534E47F797142A24E3E323 /* Microphone.cpp in Sources */,
+				4A534E4784BF0CEF2D5F156B /* MicrophoneBuffer.cpp in Sources */,
+				4A534E4728624656117C6957 /* MicrophoneDevice.cpp in Sources */,
+				4A534E4736A1867BE249EF0D /* MicrophoneApple.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22206,6 +22238,10 @@
 				4A534E53D35A5875005DA06D /* RemoteConsole.cpp in Sources */,
 				4A534E53650F41C1A432D6D0 /* SokolDrawRangeCheck.cpp in Sources */,
 				4A534E47589EB0C4645A66B7 /* LightProbes.cpp in Sources */,
+				4A534E4785176BA4754887AD /* Microphone.cpp in Sources */,
+				4A534E4718F04ABACE967C99 /* MicrophoneBuffer.cpp in Sources */,
+				4A534E470C3E438DDA8FFF96 /* MicrophoneDevice.cpp in Sources */,
+				4A534E47F0BD07BF61987466 /* MicrophoneApple.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

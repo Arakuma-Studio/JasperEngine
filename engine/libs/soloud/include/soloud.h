@@ -598,6 +598,30 @@ namespace SoLoud
 		// Active voices list needs to be recalculated
 		bool mActiveVoiceDirty;
 	};
+
+	// JasperEngine patch: one capture device beside the playback one, through the same miniaudio
+	// (src/backend/miniaudio/soloud_miniaudio.cpp; the engine's Microphone, engine/core/audio). Mono
+	// float frames reach the callback on miniaudio's capture thread. Without WITH_MINIAUDIO every
+	// call answers CAPTURE_NOT_IMPLEMENTED.
+	enum CAPTURE_RESULT
+	{
+		CAPTURE_OK = 0,
+		CAPTURE_DENIED = 1,          // the OS refused the device (a privacy setting, no permission)
+		CAPTURE_NO_DEVICE = 2,       // no capture device, or none of that name
+		CAPTURE_FAILED = 3,
+		CAPTURE_NOT_IMPLEMENTED = 4
+	};
+	typedef void (*captureCallback)(void *aUserData, const float *aFrames, unsigned int aFrameCount);
+	// each capture device's name, the default one first (aIsDefault 1)
+	int miniaudio_capture_devices(void (*aEach)(void *aUserData, const char *aName, int aIsDefault), void *aUserData);
+	// opens aDevice (NULL or "": the default) at aSamplerate (0: the device's) as one channel and
+	// starts it; the rate it runs at in aOpenedSamplerate. One device at a time: an open one is closed.
+	int miniaudio_capture_open(const char *aDevice, unsigned int aSamplerate, captureCallback aCallback, void *aUserData,
+	                           unsigned int *aOpenedSamplerate);
+	// 1 once the open device stopped by itself (unplugged, taken by the OS, an interruption)
+	int miniaudio_capture_lost();
+	// stops and closes it: no callback runs after this returns
+	void miniaudio_capture_close();
 };
 
 #endif

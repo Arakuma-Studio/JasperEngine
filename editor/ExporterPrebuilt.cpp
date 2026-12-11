@@ -1174,9 +1174,13 @@ bool editor::Exporter::finalizeMacOS() {
     const ApplePrivacy::Composed privacy = ApplePrivacy::compose(project->getProjectPath(), settings->getApplePrivacy(), "macos");
     warnPrivacy("macOS", privacy.warnings);
     macBundle.privacyManifest = ApplePrivacy::toXml(privacy.manifest);
-    if (!mac.plistEntries.empty()) {
-        macBundle.customizePlist = [entries = mac.plistEntries](std::string& plist) { applyNativePlistEntries(plist, entries, ""); };
-    }
+    // Player > Microphone Usage Description: the usage string and the hardened runtime's audio-input
+    // entitlement only for a game that declares microphone use
+    macBundle.customizePlist = [entries = mac.plistEntries, usage = microphoneUsage()](std::string& plist) {
+        applyMicrophoneUsage(plist, usage);
+        if (!entries.empty()) applyNativePlistEntries(plist, entries, "");
+    };
+    if (!microphoneUsage().empty()) macBundle.entitlements = platform::microphoneEntitlements();
     std::string error;
     std::vector<BuildWarning> warnings;
     if (!platform::finishMacBundle(bundle, macBundle, warnings, error)) {
@@ -1331,6 +1335,9 @@ bool editor::Exporter::finalizeAndroid() {
     platform::AndroidPackage package;
     const AndroidProjectSettings& android = settings->getAndroidProjectSettings();
     package.settings = android;
+    // Player > Microphone Usage Description: RECORD_AUDIO only for a game that declares microphone use
+    package.microphone = !microphoneUsage().empty();
+    warnUndeclaredRecordAudio();
     package.presentation = settings->getPresentationSettings();
     package.label = settings->getApplicationName(android.applicationName);
     if (package.label.empty()) package.label = project->getName();

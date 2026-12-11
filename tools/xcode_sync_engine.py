@@ -48,6 +48,8 @@ HEADER_DIRECTORIES = ["core/component"]
 # platform layer and its Objective-C helper (JasperNative.h, which plugin code imports)
 APPLE_ENGINE_SOURCES = ["platform/apple/HttpBackendApple.mm", "platform/apple/AVFoundationBackend.mm",
                         "platform/apple/NativePlatformApple.mm", "platform/apple/JasperNative.m",
+                        # the microphone's platform layer (the iOS session bridge is the export's)
+                        "platform/apple/MicrophoneApple.mm",
                         # the project compiles no Title Art module (engine/core/titleart): its stub
                         # (S81 R51; CMake picks it when JASPERENGINE_TITLE_ART is OFF)
                         "core/subsystem/TitleArtRuntimeNone.cpp"]

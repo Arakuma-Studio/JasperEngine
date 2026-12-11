@@ -43,6 +43,7 @@
 #include "audio/AudioMarkers.h"
 #include "subsystem/CameraControlSystem.h"
 #include "audio/AudioMixer.h"
+#include "audio/Microphone.h"
 #if JASPERENGINE_SOUND_LAYER
 #include "audio/MusicPlayer.h"
 #include "object/sound/Audio.h"
@@ -2848,6 +2849,9 @@ void Engine::runFrame(bool draw){
     const bool audioHeld = paused || simulationHeld || gameTimeHeld || (!onUpdate.isEnabled() && AudioSystem::getOutputMode() == AudioOutputMode::Deterministic);
     // (a hit-stop does not reach the audio: its scaled values follow the unfrozen delta)
     AudioMixer::update(audioHeld ? 0.0 : unfrozenDeltatime, audioHeld ? 0.0 : frameTime);
+    // the microphone's permission answers, a recording that ended, the test source's frames (one
+    // test when nothing records or waits)
+    Microphone::update(unscaledDeltatime);
 
     // timers: what other threads posted, then the real clock (runs paused or loading too)
     Scheduler& scheduler = Scheduler::game();
@@ -3495,6 +3499,8 @@ void Engine::systemShutdown(){
     MediaCache::shutdown();
     // native calls end without their callbacks, the event handlers go
     NativeBridge::shutdown();
+    // the recording stops and its clips and Lua callbacks go
+    Microphone::shutdown(Microphone::StopReason::PlayStopped);
     MainThreadQueue::clear();
     LuaBinding::cleanup();
 
@@ -3537,6 +3543,8 @@ void Engine::systemPause(){
     focusLossFromPause = false;
     osPaused = true;
     applyPause();
+    // mobile OSes stop a background app's capture: the game hears of it on resume (Microphone.onStopped)
+    Microphone::onPause();
     // Pause On Focus Loss: a pause no focus loss announced asks once (after onPause)
     if (!focusLossSeen){
         focusLossSeen = true;

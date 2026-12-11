@@ -459,6 +459,49 @@ TEST(AndroidPackage, DevelopmentPackageDeclaresInternet) {
 // declare a game (red before: no appCategory, so a portrait game rotated on tablets and foldables).
 // The editor adds it, not the runtime's template, so older runtimes get it; a template that already
 // says it keeps one
+// RECORD_AUDIO only for a game that declares microphone use (Player > Microphone Usage Description),
+// once even when the Android permission list has it too (docs/specs/microphone-capture.md R18, AC10)
+TEST(AndroidPackage, AsksForTheMicrophoneOnlyWhenTheGameDeclaresIt) {
+    std::ifstream in(fs::path(JASPER_TEST_REPO_DIR) / "engine/platform/android/player/AndroidManifest.template.xml");
+    ASSERT_TRUE(in);
+    const std::string templateText((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    platform::AndroidPackage package;
+    package.label = "Game";
+    package.applicationId = "com.example.game";
+    std::string manifest, error;
+    const std::string recordAudio = "<uses-permission android:name=\"android.permission.RECORD_AUDIO\" />";
+    ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
+    EXPECT_EQ(manifest.find("RECORD_AUDIO"), std::string::npos) << manifest;
+    package.microphone = true;
+    ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
+    const size_t at = manifest.find(recordAudio);
+    ASSERT_NE(at, std::string::npos) << manifest;
+    EXPECT_LT(at, manifest.find("<application"));
+    package.settings.permissions = {"record_audio"};
+    ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
+    EXPECT_EQ(manifest.find(recordAudio, manifest.find(recordAudio) + 1), std::string::npos) << "once: " << manifest;
+}
+
+// a game that declares microphone use builds on a runtime from before the Microphone through Compile,
+// which has it (an older player has no Lua Microphone and its iOS one no session bridge to link)
+TEST(BuildMethod, AMicrophoneGameOnAnOlderRuntimeCompiles) {
+    TestTempDir dir("build-method-microphone");
+    auto project = projectIn(dir.path());
+    PlayerInfo old;
+    old.id = "android-arm64-gles3-release";
+    old.features = {"nativeplugins"};
+    EXPECT_EQ(Exporter::chooseBuildMethod(project.get(), configFor(BuildPlatform::Android), &old).method, BuildMethod::Prebuilt)
+        << "no declaration, no need";
+    project->getApplicationSettings().microphoneUsageDescription = "The pet repeats what you say.";
+    for (const BuildPlatform platform : {BuildPlatform::Android, BuildPlatform::IOS, BuildPlatform::Linux}) {
+        const BuildMethodChoice choice = Exporter::chooseBuildMethod(project.get(), configFor(platform), &old);
+        EXPECT_EQ(choice.method, BuildMethod::Compile) << (int)platform;
+        EXPECT_TRUE(hasReason(choice, "android-arm64-gles3-release player runtime has no Microphone")) << (int)platform;
+    }
+    old.features.push_back("microphone");
+    EXPECT_EQ(Exporter::chooseBuildMethod(project.get(), configFor(BuildPlatform::Android), &old).method, BuildMethod::Prebuilt);
+}
+
 TEST(AndroidPackage, DeclaresAGame) {
     std::ifstream in(fs::path(JASPER_TEST_REPO_DIR) / "engine/platform/android/player/AndroidManifest.template.xml");
     ASSERT_TRUE(in);

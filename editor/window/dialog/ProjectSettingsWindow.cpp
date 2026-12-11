@@ -1181,6 +1181,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     snprintf(m_applicationVersionBuffer, sizeof(m_applicationVersionBuffer), "%s", application.version.c_str());
     m_applicationBuild = static_cast<int>(application.build);
     m_allowInsecureHttp = application.allowInsecureHttp;
+    snprintf(m_microphoneUsageBuffer, sizeof(m_microphoneUsageBuffer), "%s", application.microphoneUsageDescription.c_str());
 
     const WebProjectSettings& web = project->getWebProjectSettings();
     snprintf(m_webApplicationNameBuffer, sizeof(m_webApplicationNameBuffer), "%s", web.applicationName.c_str());
@@ -2018,6 +2019,16 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 ImGui::Checkbox("##AllowInsecureHttp", &m_allowInsecureHttp);
                 endSettingsRow("Plain http:// URLs other than localhost. Off: they fail with insecure_http on every platform; "
                     "exports set Android cleartext and iOS ATS to match.");
+            }
+            if (settingsui::beginRow("player.microphone_usage_description")) {
+                if (projectBeginSettingsRow("Microphone Usage Description", m_microphoneUsageBuffer[0] != 0)) {
+                    m_microphoneUsageBuffer[0] = 0;
+                }
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                ImGui::InputTextWithHint("##MicrophoneUsageDescription", "Empty: no microphone", m_microphoneUsageBuffer, sizeof(m_microphoneUsageBuffer));
+                endSettingsRow("Why the game records the player (iOS and macOS show it in their prompt). Set, it also turns the "
+                    "microphone on for Android, Windows, Linux and the Web, which show no text: exports add RECORD_AUDIO and "
+                    "the Apple usage string. Empty: no microphone anywhere, editor Play included (Microphone answers not_declared).");
             }
 
             ImGui::EndTable();
@@ -7096,6 +7107,17 @@ bool ProjectSettingsWindow::applySettings() {
     }
     application.build = static_cast<unsigned int>(std::max(1, m_applicationBuild));
     application.allowInsecureHttp = m_allowInsecureHttp;
+    // Microphone Usage Description: one undoable step of the project history (it decides what exports declare)
+    {
+        std::string usage = application.microphoneUsageDescription;
+        applyTextBuffer(usage, m_microphoneUsageBuffer);
+        if (usage != application.microphoneUsageDescription) {
+            auto* command = new ProjectSettingsValuesCmd(m_project, {{"player.microphone_usage_description", mcp::Json(usage)}},
+                                                         "Change Microphone Usage Description");
+            command->setNoMerge();
+            m_project->getProjectCommandHistory()->addCommand(command);
+        }
+    }
 
     m_project->setScriptDirs(m_scriptDirs);
     if (m_cxxStandardIndex < 0 || m_cxxStandardIndex >= cxxStandardCount) {

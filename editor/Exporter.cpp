@@ -146,6 +146,8 @@
 #include <sstream>
 #include <vector>
 
+#include "microphone_session_ios.h"
+
 
 namespace {
     // the project's test root (project-test-runner R1, R50): never exported as assets or scripts
@@ -6459,7 +6461,8 @@ bool editor::Exporter::writeAndroidProjectSettings() {
         : "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n\n";
     bool wrotePermission = false;
     // what the scripts' platform services need, on top of the chosen permissions
-    std::set<std::string> permissions = android.permissions;
+    std::set<std::string> permissions = androidPermissionsWithMicrophone(android.permissions, !microphoneUsage().empty());
+    warnUndeclaredRecordAudio();
     const ScriptServiceUse serviceUse = scanScriptServiceUse(webSourceRoots(project));
     if (serviceUse.vibrate && permissions.insert("vibrate").second) {
         Out::info("Android: added the VIBRATE permission (System.vibrate in %s)", serviceUse.vibrateFile.filename().string().c_str());
@@ -6809,6 +6812,7 @@ bool editor::Exporter::writeAppleProjectSettings() {
         replacePlistStringValue(macOSPlist, "CFBundleVersion",
             Project::toAppleVersion(settings->getApplicationBuild(macOS.buildNumber)));
         replacePlistBoolValue(macOSPlist, "NSHighResolutionCapable", macOS.highDpi);
+        applyMicrophoneUsage(macOSPlist, microphoneUsage());
         // Project Settings > Native Plugins > macOS (macos.plist_entries)
         writeNativePlistEntries(macOSPlist, macOS.plistEntries, std::string());
         writeAppTransportSecurity(macOSPlist, settings->getApplicationSettings().allowInsecureHttp);
@@ -7077,8 +7081,20 @@ bool editor::Exporter::writeAppleProjectSettings() {
     layout.pluginsPath = "$(SRCROOT)/../../project/plugins/native";
     layout.engineHeaders = "$(SRCROOT)/../../platform/apple";
     layout.entitlements = "ios/JasperEngine.entitlements";
+    // a game that declares microphone use compiles the iOS session bridge (a plugin file of the export's)
+    if (!writeMicrophoneSession(layout.nativeRoot)) return false;
     if (!addXcodeProjectSources(xcodeProject) || !addXcodeProjectContent(xcodeProject) || !writeXcodeBuildSettings(xcodeProject) ||
         !addNativePluginsToXcode(xcodeProject, layout)) return false;
+    // the macOS app's App Sandbox entitlements (the export's engine copy): audio-input only when declared
+    {
+        const fs::path entitlements = config.targetDir / "platform" / "apple" / "macos" / "JasperEngine_macOS.entitlements";
+        std::string text;
+        if (!readText(entitlements, text)) return false;
+        if (!text.empty() && !FileUtils::writeIfChanged(entitlements, applyMicrophoneEntitlement(text, !microphoneUsage().empty()))) {
+            setError("Failed to write " + entitlements.string());
+            return false;
+        }
+    }
     if (!writeNativeAppleFiles()) return false;
     // the privacy manifests (the template's resources): the engine's, the project's and the plugins'
     for (const char* platform : {"ios", "macos"}) {
@@ -7124,6 +7140,7 @@ bool editor::Exporter::writeAppleProjectSettings() {
             setError("Project Settings > Native Plugins > iOS > Info.plist XML (ios.plist_xml) is " + plistError);
             return false;
         }
+        applyMicrophoneUsage(iosPlist, microphoneUsage());
         writeNativePlistEntries(iosPlist, ios.plistEntries, ios.plistXml);
         if (!writeOrFail(iosPlistPath, iosPlist)) return false;
     }
@@ -7996,6 +8013,8 @@ bool editor::Exporter::addNativeToIosPlayer(const fs::path& projectDir) {
     // the plugins next to the project, as the source export has them next to its workspace
     const fs::path nativeRoot = projectDir / NativePlugins::relativeRoot();
     if (!copyNativePluginFolders(nativeRoot, {"apple", "ios"})) return false;
+    // a game that declares microphone use compiles the session bridge (the player links no microphone API)
+    if (!writeMicrophoneSession(nativeRoot)) return false;
 
     const fs::path pbxFile = projectDir / "JasperEnginePlayer.xcodeproj" / "project.pbxproj";
     std::string pbx;
@@ -8061,6 +8080,7 @@ bool editor::Exporter::addNativeToIosPlayer(const fs::path& projectDir) {
         return false;
     }
     if (!plist.empty()) {
+        applyMicrophoneUsage(plist, microphoneUsage());
         writeNativePlistEntries(plist, ios.plistEntries, ios.plistXml);
         if (FileUtils::writeFile(plistFile, plist) == FileUtils::WriteResult::Failed) {
             setError("Cannot write " + plistFile.string());
@@ -8775,6 +8795,51 @@ const char* editor::Exporter::androidPermissionName(const std::string& key) {
 
 std::string editor::Exporter::escapeXml(const std::string& value) {
     return escapeXmlAttribute(value);
+}
+
+std::set<std::string> editor::Exporter::androidPermissionsWithMicrophone(std::set<std::string> permissions, bool microphone) {
+    if (microphone) permissions.insert("record_audio");
+    return permissions;
+}
+
+void editor::Exporter::applyMicrophoneUsage(std::string& plist, const std::string& usage) {
+    if (usage.empty()) removePlistKey(plist, "NSMicrophoneUsageDescription");
+    else replacePlistStringValue(plist, "NSMicrophoneUsageDescription", usage);
+}
+
+std::string editor::Exporter::applyMicrophoneEntitlement(std::string entitlements, bool microphone) {
+    // the same key under the App Sandbox and the hardened runtime; whatever the file's indentation
+    static const std::regex existing(R"([ \t]*<key>com\.apple\.security\.device\.audio-input</key>\s*<(true|false)/>[ \t]*\r?\n?)");
+    entitlements = std::regex_replace(entitlements, existing, "");
+    if (microphone) setPlistValue(entitlements, "com.apple.security.device.audio-input", "<true/>");
+    return entitlements;
+}
+
+std::string editor::Exporter::microphoneSessionSource() {
+    return std::string(reinterpret_cast<const char*>(microphone_session_ios), sizeof(microphone_session_ios) - 1);
+}
+
+const std::string& editor::Exporter::microphoneUsage() const {
+    return settings->getApplicationSettings().microphoneUsageDescription;
+}
+
+bool editor::Exporter::writeMicrophoneSession(const fs::path& nativeRoot) {
+    const fs::path file = nativeRoot / "ios" / MICROPHONE_SESSION_FILE;
+    if (microphoneUsage().empty()) return removeStale(file);
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    if (!FileUtils::writeIfChanged(file, microphoneSessionSource())) {
+        setError("Failed to write " + FileUtils::pathToGenericUtf8(file));
+        return false;
+    }
+    return true;
+}
+
+void editor::Exporter::warnUndeclaredRecordAudio() {
+    if (!microphoneUsage().empty() || !settings->getAndroidProjectSettings().permissions.count("record_audio")) return;
+    warn("W-MICROPHONE-UNDECLARED", "Project Settings > Android lists RECORD_AUDIO but Player > Microphone Usage Description is "
+                                    "empty: the package asks for the permission, and Microphone answers not_declared. Set the "
+                                    "description to use the microphone, or remove record_audio");
 }
 
 namespace {

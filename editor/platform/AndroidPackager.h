@@ -29,6 +29,8 @@ namespace jasperengine::editor::platform {
 
     struct AndroidPackage {
         AndroidProjectSettings settings;
+        // Player > Microphone Usage Description is set: the manifest asks for RECORD_AUDIO
+        bool microphone = false;
         // Player > Resolution and Presentation: the manifest's screenOrientation and keep-screen-on
         PresentationSettings presentation;
         std::string label;

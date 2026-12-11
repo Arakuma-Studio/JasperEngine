@@ -326,13 +326,28 @@ SoundLoadResult SoundPool::loadClip(const std::string& filename, AudioLoadType r
 #endif
     const AudioLoadType loadType = resolveLoadType(filename, requested);
     const std::string id = key(filename, loadType);
-    auto& shared = getMap()[id];
-    // a cached clip is a load a build must serve too (editor Play's build content check)
-    StrippedAssets::noteLoad(filename);
 
     SoundLoadResult result;
     result.id = id;
     result.loadType = loadType;
+
+    // a clip a game made: there or not, no file to read
+    if (isMemoryClip(filename)) {
+        auto it = getMap().find(id);
+        if (it == getMap().end() || !it->second) {
+            result.state = ResourceLoadState::Failed;
+            result.errorMessage = "no clip named " + filename + " (Microphone.createClip makes one)";
+            return result;
+        }
+        result.state = ResourceLoadState::Finished;
+        result.data = it->second;
+        touch(id);
+        return result;
+    }
+
+    auto& shared = getMap()[id];
+    // a cached clip is a load a build must serve too (editor Play's build content check)
+    StrippedAssets::noteLoad(filename);
 
     if (shared){
         result.state = ResourceLoadState::Finished;
@@ -646,6 +661,7 @@ uint64_t SoundPool::fileSize(const std::string& filename){
 }
 
 AudioLoadType SoundPool::resolveLoadType(const std::string& filename, AudioLoadType requested){
+    if (isMemoryClip(filename)) return AudioLoadType::DecompressOnLoad;
     AudioLoadType type = requested;
 #if JASPERENGINE_SOUND_LAYER
     // the source's own choice first, then the clip's import settings, then Auto (S97 D9)
@@ -689,6 +705,7 @@ bool SoundPool::loadTypeFromName(const std::string& name, AudioLoadType& type){
 
 std::string SoundPool::key(const std::string& filename, AudioLoadType resolved){
     const std::string base = filename + "#" + loadTypeName(resolved);
+    if (isMemoryClip(filename)) return base;
 #if JASPERENGINE_SOUND_LAYER
     const std::optional<ClipImportSettings> settings = AudioImportTable::find(filename);
     if (!settings || settings->playsAsFile()) return base;
@@ -808,6 +825,34 @@ void SoundPool::remove(const std::string& id){
             Log::debug("Trying to destroy a non existent sound: %s", id.c_str());
         }
     }
+}
+
+bool SoundPool::isMemoryClip(const std::string& filename){
+    return filename.compare(0, 11, "microphone:") == 0;
+}
+
+void SoundPool::addMemoryClip(const std::string& filename, std::shared_ptr<SoLoud::AudioSource> sample){
+    const std::string id = key(filename, AudioLoadType::DecompressOnLoad);
+    getDropOnRelease().erase(id);
+    // a source playing the clip it replaces takes the new one at its next play, as a hot reload
+    if (getMap().count(id)) getGenerations()[filename]++;
+    getMap()[id] = sample;
+    getPinned()[id] = std::move(sample);
+    cached(id);
+}
+
+void SoundPool::removeMemoryClip(const std::string& filename){
+    const std::string id = key(filename, AudioLoadType::DecompressOnLoad);
+    getPinned().erase(id);
+    auto it = getMap().find(id);
+    if (it == getMap().end()) return;
+    if (it->second && it->second.use_count() > 1) {
+        // a source or a voice still holds it: it goes with its last holder
+        getDropOnRelease().insert(id);
+        return;
+    }
+    getMap().erase(it);
+    getInfo().erase(id);
 }
 
 sounds_t& SoundPool::getPinned(){

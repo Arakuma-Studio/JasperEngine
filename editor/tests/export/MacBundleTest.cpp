@@ -75,3 +75,51 @@ TEST(MacBundle, ADeveloperIdSignatureIsTimestamped) {
 }
 
 }  // namespace MacBundleTest_cpp
+
+namespace MacBundleTest_cpp {
+
+// a game that declares microphone use (Player > Microphone Usage Description) gets the usage string and
+// the hardened runtime's audio-input entitlement; one that does not gets neither
+// (docs/specs/microphone-capture.md R17, AC10)
+TEST(MacBundle, TheMicrophoneIsDeclaredOnlyWhenTheProjectUsesIt) {
+    const std::vector<std::string> signedWith = platform::codesignArguments("codesign", "-", "Game.app", ".Game.entitlements");
+    EXPECT_EQ(signedWith, (std::vector<std::string>{"codesign", "--force", "--deep", "--options", "runtime", "--entitlements",
+                                                    ".Game.entitlements", "--sign", "-", "Game.app"}));
+    const std::string entitlements = platform::microphoneEntitlements();
+    EXPECT_NE(entitlements.find("<key>com.apple.security.device.audio-input</key>\n\t<true/>"), std::string::npos) << entitlements;
+
+    for (const std::string usage : {"", "The pet repeats what you say."}) {
+        TestTempDir dir(usage.empty() ? "mac-bundle-no-microphone" : "mac-bundle-microphone");
+        const fs::path bundle = dir / "Game.app";
+        TestTempDir::write(bundle / "Contents/MacOS/jasperengine-player", "player");
+        platform::MacBundleSettings settings;
+        settings.bundleName = "Game";
+        settings.executable = "Game";
+        settings.bundleIdentifier = "com.example.game";
+        settings.customizePlist = [usage](std::string& plist) { Exporter::applyMicrophoneUsage(plist, usage); };
+        std::vector<BuildWarning> warnings;
+        std::string error;
+        ASSERT_TRUE(platform::finishMacBundle(bundle, settings, warnings, error)) << error;
+        const std::string plist = readBundleFile(bundle / "Contents/Info.plist");
+        const size_t key = plist.find("<key>NSMicrophoneUsageDescription</key>");
+        if (usage.empty()) {
+            EXPECT_EQ(key, std::string::npos) << plist;
+        } else {
+            EXPECT_NE(plist.find("<key>NSMicrophoneUsageDescription</key>\n\t<string>The pet repeats what you say.</string>"), std::string::npos) << plist;
+        }
+        EXPECT_FALSE(fs::exists(dir / ".Game.entitlements")) << "nothing beside the bundle";
+    }
+}
+
+// the entitlement in an entitlements plist of any indentation: added once, taken out again
+TEST(MacBundle, TheMicrophoneEntitlementComesAndGoes) {
+    const std::string spaces = "<plist version=\"1.0\">\n<dict>\n    <key>com.apple.security.app-sandbox</key>\n    <true/>\n</dict>\n</plist>\n";
+    const std::string with = Exporter::applyMicrophoneEntitlement(spaces, true);
+    EXPECT_NE(with.find("com.apple.security.device.audio-input"), std::string::npos) << with;
+    EXPECT_EQ(Exporter::applyMicrophoneEntitlement(with, true), with) << "once";
+    const std::string indented = std::string(with).insert(with.find("\t<key>com.apple.security.device.audio-input"), "  ");
+    EXPECT_EQ(Exporter::applyMicrophoneEntitlement(indented, false), spaces);
+    EXPECT_EQ(Exporter::applyMicrophoneEntitlement(with, false), spaces);
+}
+
+}  // namespace MacBundleTest_cpp

@@ -51,6 +51,17 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // a prebuilt iOS player's staged Xcode project (projectDir: the runtime's template copied there)
+        // given the game's native plugins and settings; the export's error on failure
+        static bool addNativeToIosPlayer(Exporter& exporter, Project* project, const std::filesystem::path& projectDir, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = ExportMode::Player;
+            const bool ok = exporter.addNativeToIosPlayer(projectDir);
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
         // the shader keys an export of `project` builds (no --shader list, no Build Settings overrides)
         static std::set<ShaderKey> resolveShaderKeys(Exporter& exporter, Project* project) {
             exporter.project = project;

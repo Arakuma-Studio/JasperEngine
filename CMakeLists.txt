@@ -411,6 +411,17 @@ string(APPEND mcp_docs_header "static const McpEmbeddedDoc mcp_embedded_docs[] =
 file(WRITE "${GENERATED_DIR}/mcp_docs.h.in" "${mcp_docs_header}")
 configure_file("${GENERATED_DIR}/mcp_docs.h.in" "${GENERATED_DIR}/mcp_docs.h" COPYONLY)
 
+# The microphone's iOS session bridge (engine/platform/apple/ios/MicrophoneSessionIOS.m) embedded in the
+# editor: an export adds it to an iOS game that declares microphone use (editor/Exporter.cpp)
+set(MICROPHONE_SESSION_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/engine/platform/apple/ios/MicrophoneSessionIOS.m")
+file(READ "${MICROPHONE_SESSION_SOURCE}" microphone_session_hex HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," microphone_session_bytes "${microphone_session_hex}")
+file(WRITE "${GENERATED_DIR}/microphone_session_ios.h.in"
+     "// Generated from engine/platform/apple/ios/MicrophoneSessionIOS.m by CMakeLists.txt. Do not edit.\n#pragma once\n\n"
+     "static const unsigned char microphone_session_ios[] = {${microphone_session_bytes}0x00};\n")
+configure_file("${GENERATED_DIR}/microphone_session_ios.h.in" "${GENERATED_DIR}/microphone_session_ios.h" COPYONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${MICROPHONE_SESSION_SOURCE}")
+
 # Built-in pose animation templates (editor/resources/pose-templates/*.poseanim) embedded in the
 # editor (editor/pose/PoseTemplatesBuiltin.cpp, the only includer)
 file(GLOB POSE_TEMPLATE_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${EDITOR_DIR}/resources/pose-templates/*.poseanim")
@@ -1758,6 +1769,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/vfx/designer/VfxDesignerModel.cpp
     ${EDITOR_DIR}/audio/AudioQaSettings.cpp
     ${EDITOR_DIR}/audio/AudioSessionReader.cpp
+    ${EDITOR_DIR}/audio/MicrophoneReport.cpp
     ${EDITOR_DIR}/audio/AudioTimelineImage.cpp
     ${EDITOR_DIR}/audio/SoundSlicer.cpp
     ${EDITOR_DIR}/audio/SoundSynth.cpp

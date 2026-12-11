@@ -533,4 +533,42 @@ public final class JasperPlatform {
 			}
 		});
 	}
+
+	// Microphone (docs/specs/microphone-capture.md R10): RECORD_AUDIO's runtime permission. Only a game
+	// that declares microphone use calls these (its manifest has the permission); Android's answer comes
+	// to onRequestPermissionsResult, and the native side reads it back through getMicrophonePermission.
+	private static final int MICROPHONE_REQUEST = 0x4A45;
+	private static final String MICROPHONE_ASKED = "jasperengine.microphone.asked";
+	private static volatile boolean microphoneRequestPending = false;
+
+	// 0 undetermined (never asked, or the prompt is up), 1 granted, 2 denied
+	public static int getMicrophonePermission(Activity activity) {
+		if (androidx.core.content.ContextCompat.checkSelfPermission(activity, android.Manifest.permission.RECORD_AUDIO)
+				== PackageManager.PERMISSION_GRANTED) return 1;
+		if (microphoneRequestPending) return 0;
+		return activity.getPreferences(Context.MODE_PRIVATE).getBoolean(MICROPHONE_ASKED, false) ? 2 : 0;
+	}
+
+	public static void requestMicrophonePermission(final Activity activity) {
+		if (microphoneRequestPending) return;
+		microphoneRequestPending = true;
+		activity.runOnUiThread(new Runnable() {
+			@Override public void run() {
+				try {
+					androidx.core.app.ActivityCompat.requestPermissions(activity,
+							new String[] {android.Manifest.permission.RECORD_AUDIO}, MICROPHONE_REQUEST);
+				} catch (RuntimeException e) {
+					Log.e(TAG, "Failed to ask for the microphone permission", e);
+					microphoneRequestPending = false;
+				}
+			}
+		});
+	}
+
+	// MainActivity forwards every result; only the microphone's request is ours
+	public static void onRequestPermissionsResult(Activity activity, int requestCode) {
+		if (requestCode != MICROPHONE_REQUEST) return;
+		activity.getPreferences(Context.MODE_PRIVATE).edit().putBoolean(MICROPHONE_ASKED, true).apply();
+		microphoneRequestPending = false;
+	}
 }

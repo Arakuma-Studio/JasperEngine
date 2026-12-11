@@ -227,7 +227,7 @@ bool writeAndroidManifest(const AndroidPackage& package, const std::string& temp
         }
     }
     std::string permissions;
-    for (const std::string& permission : package.settings.permissions) {
+    for (const std::string& permission : Exporter::androidPermissionsWithMicrophone(package.settings.permissions, package.microphone)) {
         const char* name = Exporter::androidPermissionName(permission);
         if (name) permissions += std::string("    <uses-permission android:name=\"android.permission.") + name + "\" />\n";
     }

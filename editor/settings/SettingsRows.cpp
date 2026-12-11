@@ -1331,6 +1331,12 @@ std::vector<Setting> mcpSettingsTable() {
         add(boolField("player.allow_insecure_http", "Plain http:// to hosts other than localhost/127.0.0.1/::1 (Http). Off (default): "
                       "insecure_http on every platform, editor Play included; exports set Android cleartext and iOS/macOS ATS to match.",
                       [](Project& p) -> bool& { return p.getApplicationSettings().allowInsecureHttp; }));
+        add(stringSetting("player.microphone_usage_description",
+                          "Unity's Microphone Usage Description: why the game records the player (the iOS/macOS prompt shows it). "
+                          "Set, the game may use Microphone on every platform: exports add Android's RECORD_AUDIO, the Apple usage "
+                          "string and macOS's audio-input entitlement. \"\" (default): Microphone answers not_declared everywhere, "
+                          "editor Play included, and exports declare nothing.",
+                          [](Project& p) -> std::string& { return p.getApplicationSettings().microphoneUsageDescription; }));
         add(intField("player.build", "Build number (Apple build number, Android version code).", 1, 2100000000,
                      [](Project& p) -> unsigned int& { return p.getApplicationSettings().build; }));
         {
@@ -5130,6 +5136,7 @@ const Placement placements[] = {
     {"player.pause_on_focus_loss", "Player", "Resolution and Presentation", "Pause On Focus Loss", "pause menu focus lost background onPauseRequested"},
     {"player.target_frame_rate", "Player", "Resolution and Presentation", "Target Frame Rate", "fps frame rate"},
     {"player.allow_insecure_http", "Player", "Other Settings", "Allow Insecure HTTP", "http cleartext network"},
+    {"player.microphone_usage_description", "Player", "Other Settings", "Microphone Usage Description", "microphone record audio voice permission privacy"},
     {"player.saved_data.backups_kept", "Player", "Saved Data", "Backups Kept", "save game slots backups generations recovery"},
     {"player.saved_data.max_slot_size_mib", "Player", "Saved Data", "Max Slot Size (MiB)", "save game slots size cap too large"},
     {"player.window_icon", "Player", "Icon", "Default Icon", "icon window taskbar"},
