@@ -30,16 +30,20 @@ namespace jasperengine{
     // R29: what a path of the effect follows for this instance
     enum class VisualEffectPathMode : uint8_t { Authored, Endpoints, Spline };
 
-    // one path id's binding (R29)
+    // one path id's binding (R29); also a Particle System's Path (docs/specs/particle-limits-paths-skinned-shape.md R6)
     struct JASPERENGINE_API VisualEffectPathBinding{
         std::string path;                                   // the document's path id
         VisualEffectPathMode mode = VisualEffectPathMode::Authored;
-        Vector3 from = Vector3(0.0f, 0.0f, 0.0f);           // Endpoints: world points
+        // Endpoints: world points, or with a From / To Object that object's transform applied to them
+        Vector3 from = Vector3(0.0f, 0.0f, 0.0f);
         Vector3 to = Vector3(0.0f, 0.0f, 0.0f);
         Entity spline = NULL_ENTITY;                        // Spline: the GameObject with a Spline
+        Entity fromObject = NULL_ENTITY;                    // Endpoints: the start follows it (R7)
+        Entity toObject = NULL_ENTITY;
 
         bool operator==(const VisualEffectPathBinding& other) const{
-            return path == other.path && mode == other.mode && from == other.from && to == other.to && spline == other.spline;
+            return path == other.path && mode == other.mode && from == other.from && to == other.to && spline == other.spline &&
+                   fromObject == other.fromObject && toObject == other.toObject;
         }
         bool operator!=(const VisualEffectPathBinding& other) const{ return !(*this == other); }
     };

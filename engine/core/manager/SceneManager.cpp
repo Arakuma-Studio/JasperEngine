@@ -56,6 +56,9 @@ bool SceneManager::loadingSceneShown = false;
 bool SceneManager::loadingSceneReady = false;
 double SceneManager::loadingStateTime = 0.0;
 double SceneManager::journalLoadStart = 0.0;
+#if JASPERENGINE_DRAW_RANGE_CHECK
+bool SceneManager::drawRangeEarlyListed = false;
+#endif
 size_t SceneManager::loadingCount = 0;
 double SceneManager::loadingProgressTime = 0.0;
 float SceneManager::loadingProgress = 0.0f;
@@ -372,6 +375,22 @@ bool SceneManager::isLoadProgressing(size_t loaded, double now) {
 
     return now - loadingProgressTime < loadingTimeout;
 }
+
+#if JASPERENGINE_DRAW_RANGE_CHECK
+void SceneManager::logNotLoaded(const char* when, size_t loaded, size_t total) {
+    constexpr size_t LISTED = 40;
+    Log::warn("[DrawRangeCheck] scene '%s' %s: %zu of %zu resources not loaded; the first %zu:", getSceneName(currentId).c_str(), when,
+              total - loaded, total, LISTED);
+    size_t listed = 0;
+    for (Scene* scene : getRunningScenes(currentId)) {
+        for (const std::string& line : scene->getSystem<RenderSystem>()->describeNotLoadedState(LISTED - listed)) {
+            Log::warn("[DrawRangeCheck]   %s", line.c_str());
+            listed++;
+        }
+        if (listed >= LISTED) break;
+    }
+}
+#endif
 
 void SceneManager::getLoadCount(uint32_t id, size_t& loaded, size_t& total) {
     loaded = 0;
@@ -831,11 +850,24 @@ void SceneManager::updateLoading() {
             loadingProgress = std::max(loadingProgress, (float)loaded / (float)total);
         }
 
+#if JASPERENGINE_DRAW_RANGE_CHECK
+        // (the draw range diagnostic) what is still loading 2 s into the load, once
+        if (loaded < total && !drawRangeEarlyListed && now - journalLoadStart >= 2.0) {
+            drawRangeEarlyListed = true;
+            logNotLoaded("2 s into the load", loaded, total);
+        }
+#endif
         if (loaded < total) {
             if (isLoadProgressing(loaded, now)) return;
             Log::warn("SceneManager: %zu of %zu resources of '%s' did not load",
                 total - loaded, total, getSceneName(currentId).c_str());
+#if JASPERENGINE_DRAW_RANGE_CHECK
+            logNotLoaded("when the load stalled", loaded, total);
+#endif
         }
+#if JASPERENGINE_DRAW_RANGE_CHECK
+        drawRangeEarlyListed = false;
+#endif
 
         loadingState = LoadingState::Loaded;
         {

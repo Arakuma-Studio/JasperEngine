@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "SoundPool.h"
+#include "io/StrippedAssets.h"
 
 #include "Engine.h"
 #include "Log.h"
@@ -335,6 +336,8 @@ SoundLoadResult SoundPool::loadClip(const std::string& filename, AudioLoadType r
     const AudioLoadType loadType = resolveLoadType(filename, requested);
     const std::string id = key(filename, loadType);
     auto& shared = getMap()[id];
+    // a cached clip is a load a build must serve too (editor Play's build content check)
+    StrippedAssets::noteLoad(filename);
 
     SoundLoadResult result;
     result.id = id;

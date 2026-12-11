@@ -113,7 +113,7 @@ TEST(LuaBytecode, HeaderLayoutIsPinned) {
 }
 
 TEST(LuaBytecode, EveryTargetTakesTheHostsBytecode) {
-    // the 32-bit Android ABIs too: their lua_Integer is 8 bytes (engine/libs/lua/PATCHES.md 3)
+    // the 32-bit Android ABIs too: their lua_Integer is 8 bytes (engine/libs/lua/PATCHES.md 5)
     for (const BuildPlatform platform : {BuildPlatform::Windows, BuildPlatform::Linux, BuildPlatform::MacOS, BuildPlatform::IOS,
                                          BuildPlatform::Web, BuildPlatform::Android}) {
         EXPECT_TRUE(lua_bytecode::compatibleWithTarget(lua_bytecode::targetNumberLayout(platform))) << buildPlatformName(platform);

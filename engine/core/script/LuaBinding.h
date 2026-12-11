@@ -154,6 +154,7 @@ namespace jasperengine {
         static void registerLevelClasses(lua_State *L);
         static void registerCrashClasses(lua_State *L);
         static void registerBundleClasses(lua_State *L);
+        static void registerDebugClasses(lua_State *L);
         static void registerDataAssetClasses(lua_State *L);
         // InputRecording and InputReplay (InputRecordingClassesLua.cpp)
         static void registerInputRecordingClasses(lua_State *L);
@@ -343,6 +344,21 @@ namespace jasperengine {
         static bool setLuaScriptProperty(Scene* scene, Entity entity, const std::string& className, const std::string& name,
                                          ScriptPropertyType type, const float* in, size_t index = SIZE_MAX);
         static void clearLoadedProjectModules();
+        // Project Settings > Scripting > Shared Script Modules (#565). Off (the default): every
+        // attached instance runs its file's chunk and gets a class of its own, and require() of
+        // that file runs it once more. On: a file runs once; its module is every attached
+        // instance's class and what require() returns, whatever spelling names the file. Set
+        // before a run's first script (Play start, a game's start).
+        static void setSharedScriptModules(bool shared);
+        static bool sharedScriptModules();
+        // The shared module of a script file (`path` relative to the Lua root, as a Script
+        // component names it), pushed; false (nothing pushed) when no run made it yet
+        static bool pushSharedScriptModule(lua_State* L, const std::string& path);
+        // With content views a copy a bundle holds has its own shared module, by its identity
+        // (LuaChunkSource::identity): pushed (false, nothing pushed, when no run made it), and kept
+        // as the value at `index` (a content change's reload, reloadForContentChange)
+        static bool pushSharedScriptModuleCopy(lua_State* L, const std::string& identity);
+        static void setSharedScriptModuleCopy(lua_State* L, const std::string& identity, int index);
         // The editor's Plays share one Lua state. At a Play's start the globals the last Play
         // set, changed or removed go back to what they were before it (unless edit mode changed
         // them since) and the globals are noted; at its stop what the Play changed is recorded

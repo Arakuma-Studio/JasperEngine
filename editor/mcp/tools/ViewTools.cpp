@@ -56,6 +56,8 @@
 #include "pool/TextureDataPool.h"
 #include "render/SystemRender.h"
 #include "subsystem/CullingSystem.h"
+#include "debug/DebugDraw.h"
+#include "debug/EventTrace.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
@@ -2647,6 +2649,17 @@ void configureGameViewTool(const CallPtr& call) {
         Physics::setDebugDrawQueries(args.value("physics_debug_queries", false));
         changed.push_back("physics_debug_queries");
     }
+    // the Game view's Gizmos (script-debugging R8, R15, R39): Debug.draw* shapes and event lines
+    if (args.contains("debug_draw")) {
+        settings.debugDraw = args.value("debug_draw", true);
+        DebugDraw::setVisible(settings.debugDraw);
+        changed.push_back("debug_draw");
+    }
+    if (args.contains("event_lines")) {
+        settings.eventLines = args.value("event_lines", false);
+        EventTrace::setDrawLines(settings.eventLines);
+        changed.push_back("event_lines");
+    }
     // the Game view's Culling toggle: Simulation Culling and Culling Group spheres, every playing scene
     if (args.contains("culling_debug")) {
         settings.cullingDebug = args.value("culling_debug", false);
@@ -2795,9 +2808,11 @@ void replyGameViewSettings(const CallPtr& call, const std::vector<std::string>& 
 
     // the lines the playing scenes drew last frame (0 until a frame is drawn after turning it on)
     size_t physicsDebugLines = 0;
+    size_t debugDrawShapes = 0;
     for (const SceneProject& sceneProject : project->getScenes()) {
         if (sceneProject.playState == ScenePlayState::STOPPED || !sceneProject.scene) continue;
         if (auto physics = sceneProject.scene->getSystem<PhysicsSystem>()) physicsDebugLines += physics->getDebugLineCount();
+        debugDrawShapes += DebugDraw::shapeCount(sceneProject.scene);
     }
 
     Json data = {
@@ -2816,6 +2831,9 @@ void replyGameViewSettings(const CallPtr& call, const std::vector<std::string>& 
         {"physics_debug_queries", Physics::isDebugDrawQueries()},
         {"physics_debug_lines", physicsDebugLines},
         {"culling_debug", CullingSystem::isDebugDraw()},
+        {"debug_draw", DebugDraw::isVisible()},
+        {"event_lines", EventTrace::isDrawLines()},
+        {"debug_draw_shapes", debugDrawShapes},
         {"network", Http::isOfflineSimulated() ? "offline" : "online"},
         {"open", gw->isOpen()},
         {"visible", gw->isVisible()},
@@ -2887,8 +2905,7 @@ void registerViewTools(McpRegistry& registry) {
         tool.description =
             "Capture a view as PNG. game: the running game, or (stopped) the selected scene through its "
             "camera. scene: the Scene view with gizmos (aim: set_scene_camera / frame_entity). editor: the "
-            "whole window. canvas_rect_in_image maps image -> send_input coords; a device: overlay, "
-            "safe_area_in_image.";
+            "whole window. canvas_rect_in_image maps image -> send_input coords.";
         tool.inputSchema = object({
             {"view", withDefault(stringEnum("", {"game", "scene", "editor", "title_designer", "vfx_designer"}), "game")},
             {"scene", sceneRef("scene view: its tab; stopped game: preview it (selects it).")},
@@ -3037,6 +3054,8 @@ void registerViewTools(McpRegistry& registry) {
             {"physics_debug_contacts", boolean("")},
             {"physics_debug_queries", boolean("")},
             {"culling_debug", boolean("")},
+            {"debug_draw", boolean("")},
+            {"event_lines", boolean("")},
             {"network", stringEnum("", {"online", "offline"})},
             {"device", string("Id, custom, none.")},
             {"orientation", stringEnum("", {"portrait", "portrait_upside_down", "landscape_left", "landscape_right"})},

@@ -20,6 +20,7 @@
 #include "subsystem/ParticleSystemState.h"
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -53,6 +54,21 @@ namespace jasperengine{
         bool analytic = false;
         bool pixel = false;
         uint32_t analyticSlots = 0;
+        // the asset this play runs: the Fallback Effect while one stands in (empty: inline)
+        std::string effectPlaying;
+        bool fallback = false;
+    };
+
+    // one limited effect asset of a scene (docs/specs/particle-limits-paths-skinned-shape.md R25)
+    struct ParticleInstanceStats{
+        std::string path;
+        uint32_t live = 0;
+        int maxInstances = 0;
+        particles::WhenLimited whenLimited = particles::WhenLimited::StealOldest;
+        // starts this scene refused, plays it stopped for a start, and starts it sent to its fallback
+        uint32_t skipped = 0;
+        uint32_t stolen = 0;
+        uint32_t fellBack = 0;
     };
 
     class JASPERENGINE_API ParticleSubsystem : public SubSystem {
@@ -114,6 +130,32 @@ namespace jasperengine{
 
         // an asset's file changed (or the editor edited it): its users rebind
         void reloadEffect(const std::string& path);
+
+        // ---- the instance limit (docs/specs/particle-limits-paths-skinned-shape.md R2, R25):
+        // the systems of this scene playing `asset` now (playing, paused, or with particles)
+        uint32_t getInstanceCount(const std::string& asset);
+        // every effect with Max Instances that played here, by path
+        std::vector<ParticleInstanceStats> getInstanceStats();
+        // the refusals, steals and fallbacks counted and the fallback warnings said, forgotten (Play
+        // start and stop, R25)
+        static void resetInstanceCounters();
+
+        // ---- the bindings (R10, R13, R17): the skinned Mesh the Skinned Mesh Renderer shape of
+        // `system` emits from (its field's GameObject or this one, or the first skinned Mesh in
+        // its children), NULL_ENTITY without one
+        static Entity resolveSkinnedMesh(Scene* scene, Entity system);
+        // a GameObject is, or holds in its children, a skinned Mesh
+        static bool hasSkinnedMesh(Scene* scene, Entity entity);
+        // what the component's bindings leave out for its effect: path_unbound (the effect reads
+        // a path, the Path is Authored), skinned_mesh_unbound, instances_inline (an inline effect
+        // with Max Instances); each with its Inspector row in the fix
+        static std::vector<particles::Diagnostic> bindingDiagnostics(Scene* scene, Entity system);
+        // A Path binding as the path of an emitter at `emitterWorld` whose Shape module places its
+        // space by `shapeTransform` (ParticleProgram::pathEndTransform): Endpoints between the two
+        // points or GameObjects, or the Spline sampled; false for Authored or a binding that names
+        // nothing (R8). What the runtime gets, and what a preview of the GameObject runs
+        static bool bindingPath(Scene* scene, const VisualEffectPathBinding& binding, const Matrix4& emitterWorld, const float shapeTransform[12],
+                                particles::ParticlePath& out);
         // the effect document a system runs (its asset's or its inline one), null without one
         static const particles::ParticleEffectDocument* getDocument(const ParticleSystemComponent& particles);
 
@@ -128,6 +170,14 @@ namespace jasperengine{
     private:
         // binds (or rebinds) the component's effect; false when there is none to run
         bool ensureEffect(Entity entity, ParticleSystemComponent& particles);
+        // a start of a system that is not running (R3): its effect's limit decides; false when it
+        // stays stopped (its state then plays what it was given: its own effect or a fallback)
+        bool admit(Entity entity, ParticleSystemComponent& particles);
+        // the systems of every counted scene running `asset` (the one their play resolved to), `except` left out
+        uint32_t liveInstances(const std::string& asset, Entity except);
+        // the bound path into the runtime when it changed (R8), the skinned target's pose (R14)
+        void applyPathBinding(ParticleSystemComponent& particles, particles::ParticleSystemState& state);
+        void prepareSkin(Entity entity, ParticleSystemComponent& particles, particles::ParticleSystemState& state, particles::EmitterInput& input);
         // the exposed values that changed, written into the running effect (its own copy of it);
         // false when one needs a compile
         bool applyExposedValues(ParticleSystemComponent& particles, particles::ParticleSystemState& state);
@@ -151,6 +201,8 @@ namespace jasperengine{
         // what a scene plays does not depend on what other scenes (or tests) played before it
         uint32_t nextSeed();
         uint32_t seedCounter = 0x9e3779b9u;
+
+
 
         particles::ParticleWorld world;
         // the systems whose stop action runs at the end of this frame (Disable, Destroy, Callback)

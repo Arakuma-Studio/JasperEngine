@@ -515,9 +515,23 @@ typedef struct lua_Savepoint {
 LUA_API void (lua_savepoint) (lua_State *L, lua_Savepoint *sp);
 LUA_API void (lua_rollback) (lua_State *L, const lua_Savepoint *sp);
 
+/*
+** JasperEngine (PATCHES.md 3): the lines with code of the Lua function on top of the stack and
+** of every function nested in it (a chunk's whole file), pushed as a table {[line] = true}; nil
+** for a C function. The function stays where it was.
+*/
+LUA_API void (lua_getalllines) (lua_State *L);
 
 /*
-** JasperEngine (PATCHES.md 2): lua_dump between its two stock modes. The chunk keeps its
+** JasperEngine (PATCHES.md 2): the embedder's test of the hooks it owns. With one set, a resumed
+** thread whose hook is none or owned takes the main thread's owned hook (or none); NULL (the
+** default) leaves every thread's hook alone.
+*/
+LUA_API void (lua_setownedhook) (lua_State *L, int (*owned) (lua_Hook hook));
+
+
+/*
+** JasperEngine (PATCHES.md 4): lua_dump between its two stock modes. The chunk keeps its
 ** source name and line information (an error still reads "path:line:") and loses the names of
 ** its locals and upvalues, as with 'strip'. The stock lundump.c loads it.
 */

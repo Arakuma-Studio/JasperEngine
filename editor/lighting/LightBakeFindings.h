@@ -36,7 +36,9 @@ namespace jasperengine::editor {
     inline constexpr const char* LIGHT_BAKE_FINDING_CODES[] = {
         "not_baked", "bake_stale", "bake_is_preview", "no_contributors", "mesh_missing_lightmap_uv", "mesh_uv_overlap",
         "contributor_can_move", "channel_overflow", "bounce_channel_overflow", "depth_tile_overflow", "atlas_full",
-        "memory_over_budget", "texel_density_low", "light_demoted", "variant_without_baked_lighting", "effect_flash_rate"};
+        "memory_over_budget", "texel_density_low", "light_demoted", "variant_without_baked_lighting", "effect_flash_rate",
+        // docs/specs/baked-probes-and-indirect.md R36-R39
+        "indirect_stale", "reflection_probe_stale", "probe_coverage_gap", "probes_over_max"};
 
     struct LightBakeFix {
         std::string control;            // what a person clicks ("Lighting window > Generate Lighting")

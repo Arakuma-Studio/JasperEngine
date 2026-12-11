@@ -92,12 +92,11 @@ def same_line(a: str, b: str, tol: float = 1e-5) -> bool:
 
 def saved_rotation(text: str, name: str):
     """The transform rotation of the GameObject `name` in a scene file's text."""
-    match = re.search(r"name: " + re.escape(name) + r"\n\s+components:\n\s+transform:\n\s+position: \[[^\]]*\]\n\s+rotation: \[([^\]]*)\]",
-                      text)
+    match = re.search(r"name: " + re.escape(name) + r"\n\s+components:\n\s+transform:\n\s+position: \[[^\]]*\]\n\s+rotation: "
+                      r"\{x: ([^,]*), y: ([^,]*), z: ([^,]*), w: ([^}]*)\}", text)
     if not match:
         return None
-    w, x, y, z = (float(v) for v in match.group(1).split(","))   # the scene file stores [w, x, y, z]
-    return [x, y, z, w]
+    return [float(v) for v in match.groups()]   # the scene file names them {x, y, z, w}
 
 
 async def test_bind_and_open(ed: Editor):

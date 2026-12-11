@@ -206,7 +206,11 @@ namespace jasperengine{
         // CPU, or replaced by a hot reload before it was drawn, had nobody to free them)
         static std::shared_ptr<std::array<TextureData,6>> shareDecoded(std::array<TextureData,6> data);
 
+        // the pixels (a view loss, Engine::clearPools); the generators stay: a Texture made again
+        // after it makes its pixels from them
         static void clear();
+        // the generators too (engine shutdown)
+        static void clearGenerators();
         // removes only entries no one else references (safe while other scenes are alive)
         static void clearUnused();
 
@@ -236,6 +240,8 @@ namespace jasperengine{
         // reads, a transcode waiting for the main thread). Readiness and screenshots wait for
         // none to be left; a finished load the next draw adopts is not counted.
         static size_t getLoadingCount();
+        // Whether a load getLoadingCount counts is the texture `id`'s (any thread)
+        static bool isLoading(const std::string& id);
         // "N texture load(s): <id> (<state>, <age> s), ..." naming at most `max`, what a wait that gives
         // up says so one occurrence tells a stuck load from a slow one; `log` also writes a line per
         // load to the log. Empty with none.

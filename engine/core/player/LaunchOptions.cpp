@@ -101,6 +101,8 @@ std::string usage() {
         "  --input-allow-real      real input reaches the game while it runs\n"
         "  --command LINE          run a console command after \"Engine ready:\", one a frame (repeatable;\n"
         "                          development players, or Project Settings > Debug > Console Commands: Always)\n"
+        "  --remote-console TOKEN  a development player: take console lines from the editor holding TOKEN\n"
+        "                          (127.0.0.1 only; Build And Run passes it)\n"
         "  --run-tests             a development player: run the content's Play Mode tests (exit 8 failed, 9 none)\n"
         "  --test-filter F         with --run-tests: case ids containing F, or tag:<t>; \",\" = or\n"
         "  --test-results PATH     with --run-tests: write the results JSON there\n"
@@ -296,6 +298,12 @@ std::variant<LaunchOptions, ParseError> parse(std::span<const std::string> args,
             if (line.find_first_not_of(" \t") == std::string::npos)
                 return fail("--command needs a console line, for example --command \"give gold 10\"");
             options.commands.push_back(line);
+        } else if (name == "--remote-console") {
+            auto taken = takeValue("<token>");
+            if (auto* error = std::get_if<ParseError>(&taken)) return *error;
+            options.remoteConsoleToken = std::get<std::string>(taken);
+            if (options.remoteConsoleToken.empty())
+                return fail("--remote-console needs the token Build And Run made");
         } else if (name == "--gpu-quirk") {
             auto taken = takeValue("gl_no_warm_draws:off");
             if (auto* error = std::get_if<ParseError>(&taken)) return *error;

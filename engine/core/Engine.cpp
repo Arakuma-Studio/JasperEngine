@@ -29,6 +29,8 @@
 #include "input/InputRecorder.h"
 #include "input/InputReplay.h"
 #include "debug/DebugOverlay.h"
+#include "debug/DebugDraw.h"
+#include "debug/RemoteConsole.h"
 #include "render/SystemRender.h"
 #include "shader/ShaderWarmup.h"
 #include "script/LuaBinding.h"
@@ -263,6 +265,7 @@ bool Engine::releasingScenesGpu = false;
 std::atomic<bool> Engine::viewLoaded = false;
 std::atomic<bool> Engine::paused = false;
 bool Engine::gameEventsPaused = false;
+bool Engine::gameTimeHeld = false;
 bool Engine::osPaused = false;
 bool Engine::nativePaused = false;
 std::atomic<bool> Engine::focused = true;
@@ -635,8 +638,16 @@ bool Engine::areGameEventsPaused() {
     return gameEventsPaused;
 }
 
+void Engine::setGameTimeHeld(bool held) {
+    if (gameTimeHeld && !held){
+        clampNextDelta = true;
+    }
+    gameTimeHeld = held;
+}
+
 void Engine::pauseGameEvents(bool pause) {
     gameEventsPaused = pause;
+    setGameTimeHeld(false);
     // Pause ALL subscriptions for game events
     // Don't pause drawing and lifecycle events
     onUpdate.setEnabled(!pause);
@@ -1600,11 +1611,22 @@ bool Engine::isAsyncLoading(){
     return asyncLoading;
 }
 
+namespace {
+    // updateGpuCreation's time in the last frame and the one before (the covered budget's share)
+    double gpuCreationUpdateMs = 0.0;
+    double gpuCreationUpdateMsBefore = 0.0;
+}
+
 void Engine::updateGpuCreation(){
     // under the frames' semaphore: a thread loading a scene asks for the states this publishes
     drawSemaphore.acquire();
+    const uint64_t creationStart = stm_now();
     SystemRender::updateGpuCreation();
+    gpuCreationUpdateMsBefore = gpuCreationUpdateMs;
+    gpuCreationUpdateMs = stm_ms(stm_since(creationStart));
     ShaderWarmup::update();
+    // a slow creation says how far it is (nothing per shader, nothing when it is quick)
+    ShaderPool::updateCreationProgress(getSystemTime());
     drawSemaphore.release();
 }
 
@@ -2707,6 +2729,37 @@ void Engine::systemUpdate(){
     runFrame(false);
 }
 
+// Frames under a held screen transition cover (spec S32 deviation 8): nothing under it is seen, so
+// the shader creation may spend more of such a frame (render/GpuCreation.h, coveredCreationBudgetMs)
+namespace {
+    // JASPER_COVERED_FRAMES=none|fixed (the benchmark, docs/testing.md): no covered budget, or its
+    // floor alone; the adaptive budget by default
+    enum class CoveredFrames { None, Fixed, Adaptive };
+    CoveredFrames coveredFramesMode(){
+        static const CoveredFrames mode = [](){
+            const char* value = std::getenv("JASPER_COVERED_FRAMES");
+            const std::string text = value ? value : "";
+            if (text == "none") return CoveredFrames::None;
+            if (text == "fixed") return CoveredFrames::Fixed;
+            return CoveredFrames::Adaptive;
+        }();
+        return mode;
+    }
+
+    // the creation budget of the frames from now: 0 while anything under the cover is seen;
+    // lastFrameMs: the last frame's length
+    double coveredCreationBudgetForFrame(double lastFrameMs){
+        const CoveredFrames mode = coveredFramesMode();
+        if (mode == CoveredFrames::None || !pixelart::ScreenTransition::isEngineDrawEnabled() || !pixelart::ScreenTransition::isHolding())
+            return 0.0;
+        const bool drawnOver = !pixelart::ScreenTransition::isCoverUI() || DebugOverlay::getScene() != nullptr;
+        if (mode == CoveredFrames::Fixed)
+            return drawnOver ? COVERED_CREATION_SHOWN_MS : COVERED_CREATION_MIN_MS;
+        // the last frame's creation: its start's update, as framePeriod measures from frame start to frame start
+        return coveredCreationBudgetMs(lastFrameMs, gpuCreationUpdateMsBefore, drawnOver);
+    }
+}
+
 void Engine::runFrame(bool draw){
     // a game's frame starts here; the editor marks its own (FrameTimes::setExternalFrames)
     const bool ownFrame = !FrameTimes::hasExternalFrames();
@@ -2784,7 +2837,8 @@ void Engine::runFrame(bool draw){
     unscaledDeltatime = (paused || simulationHeld || !onUpdate.isEnabled()) ? 0.0 : frameTime;
     // S48's Hit-Stop counts down on that unscaled delta and scales the game delta for the part
     // of the frame it covers (pixelart/HitStop.h); idle, its factor is 1
-    const double unfrozenDeltatime = simulationHeld ? 0.0 : frameTime * timeScale;
+    // (and the editor's paused Play: its frames update the scenes at a game delta of 0)
+    const double unfrozenDeltatime = (simulationHeld || gameTimeHeld) ? 0.0 : frameTime * timeScale;
     deltatime = unfrozenDeltatime * pixelart::HitStop::beginFrame(unscaledDeltatime, unfrozenDeltatime);
     // the UI clock: the same, but it keeps running while only the game events are paused (HTML
     // UI documents animate in edit mode and in a paused Play)
@@ -2792,7 +2846,7 @@ void Engine::runFrame(bool draw){
     // the audio mixer's snapshot transitions and timed values, once a frame before the scenes
     // (scaled ones hold at time scale 0; both hold while the app or the simulation is held, and on
     // the deterministic driver while its pump holds: what a Play's pause lasted is not in the mix)
-    const bool audioHeld = paused || simulationHeld || (!onUpdate.isEnabled() && AudioSystem::getOutputMode() == AudioOutputMode::Deterministic);
+    const bool audioHeld = paused || simulationHeld || gameTimeHeld || (!onUpdate.isEnabled() && AudioSystem::getOutputMode() == AudioOutputMode::Deterministic);
     // (a hit-stop does not reach the audio: its scaled values follow the unfrozen delta)
     AudioMixer::update(audioHeld ? 0.0 : unfrozenDeltatime, audioHeld ? 0.0 : frameTime);
 
@@ -2916,7 +2970,10 @@ void Engine::runFrame(bool draw){
 
         double frameDelta = deltatime;
         gameTime += frameDelta;
-        gameFrames++;
+        // a paused Play's frame is no game frame (Time.frameCount); the count of the frames the
+        // engine updated goes on (the tools' frame waits, a recording)
+        if (!gameTimeHeld)
+            gameFrames++;
         totalGameTime += frameDelta;
         totalGameFrames++;
         // the scenes' game-time clocks (Scene::getSceneTime), before the fixed steps, so the
@@ -2931,12 +2988,16 @@ void Engine::runFrame(bool draw){
             HtmlUIClock::advanceGame(frameDelta, timeScale > 0.0 ? frameTime : 0.0);
 
         unscaledTime += unscaledDeltatime;
-        smoothDeltatime = (gameFrames <= 1) ? (float)frameDelta : smoothDeltatime + 0.2f * ((float)frameDelta - smoothDeltatime);
+        if (!gameTimeHeld)
+            smoothDeltatime = (gameFrames <= 1) ? (float)frameDelta : smoothDeltatime + 0.2f * ((float)frameDelta - smoothDeltatime);
 
         // the script coroutines and timers advance with the game events: not at edit time nor
         // while the editor's Play is paused (Engine::pauseGameEvents)
-        if (onUpdate.isEnabled())
+        if (onUpdate.isEnabled()) {
             ScriptScheduler::beginFrame(frameDelta, unscaledDeltatime);
+            // Debug Draw's one-frame shapes of the last update end as this one starts
+            DebugDraw::beginFrame();
+        }
 
         // transform-mode Camera Shakers write their base back before anything of this frame
         // moves their GameObjects (they shake it again in the scene update)
@@ -2975,6 +3036,8 @@ void Engine::runFrame(bool draw){
                 }
 
                 inFixedStep = true;
+                // Debug Draw's one-step shapes of the last step end as this one starts
+                DebugDraw::beginFixedStep();
                 ScriptScheduler::beginFixedStep();
                 Engine::onFixedUpdate.call();
                 for (int i = 0; i < scenes.size(); i++) {
@@ -2988,6 +3051,7 @@ void Engine::runFrame(bool draw){
                 InputActions::endFixedStep();
                 // after the physics step: Coroutine.waitForFixedUpdate
                 ScriptScheduler::fixedPhase();
+                DebugDraw::endFixedStep();
                 fixedTime += updateTime;
                 inFixedStep = false;
                 updateTimeCount -= updateTime;
@@ -3103,12 +3167,24 @@ void Engine::runFrame(bool draw){
     // editor holds the game, so it stays usable on a frozen game
     if (DebugOverlay::needsUpdate())
         DebugOverlay::update(paused ? 0.0 : frameTime);
+#if JASPERENGINE_REMOTE_CONSOLE
+    // the editor's console lines (a development player started with a token): one atomic load
+    // when none waits; they run like the overlay's, also on a held or frozen game
+    if (console::remote::pending())
+        console::remote::serviceRequests();
+#endif
 
     // what is still being created off the render thread (spec S32) does not draw this frame
     const bool gpuCreationIdleForDraw = SystemRender::isGpuCreationIdle();
+    // the next frames' creation budget, once the transition has moved
+    SystemRender::setGpuCreationCoveredBudget(coveredCreationBudgetForFrame(framePeriod * 1000.0));
 
     if (draw){
         Engine::onDraw.call();
+
+        // Debug Draw: the live shapes into each scene's lines (a scene never drawn into: one test)
+        for (Scene* drawn : scenes)
+            DebugDraw::prepare(drawn);
 
         // again for a scene stack loaded during the update
         beginCompositeFramebuffer();
@@ -3304,10 +3380,12 @@ void Engine::systemViewDestroyed(){
     // the screen transition's program is made again on its next use
     pixelart::ScreenTransition::releaseGpu();
 
-    //TODO: must destroy all scenes (even if not a layer)
     for (int i = 0; i < scenes.size(); i++){
         scenes[i]->releaseGpu();
     }
+    // and every other scene alive (kept by a script, a transition, the editor's Play): one shown
+    // after the loss would keep the lost context's handles, which can name other objects then
+    Scene::releaseLiveScenesGpu();
     // the frame that brings the view back measured the time without it
     clampNextDelta = true;
 
@@ -3323,6 +3401,16 @@ void Engine::systemViewDestroyed(){
     clearPools();
 
     drawSemaphore.release();
+}
+
+void Engine::releaseSceneGpuOfLostContext(Scene* scene){
+    if (!viewLoaded || !scene)
+        return;
+    viewLoaded = false;
+    releasingScenesGpu = true;
+    scene->releaseGpu();
+    releasingScenesGpu = false;
+    viewLoaded = true;
 }
 
 void Engine::releaseScenesGpu(const std::vector<Scene*>& list){
@@ -3374,6 +3462,10 @@ void Engine::systemShutdown(){
     AudioCapture::end();
 #endif
 
+#if JASPERENGINE_REMOTE_CONSOLE
+    // no console line arrives past here
+    console::remote::stop();
+#endif
     // the overlay (and its Lua commands) goes while the Lua state still exists
     DebugOverlay::shutdown();
     // a screen transition's callbacks may hold Lua too (S48)
@@ -3401,6 +3493,9 @@ void Engine::systemShutdown(){
     player::endGame();
     // what the game's parses released goes with them (a relaunch in the same process starts from nothing)
     ModelCpuData::clear();
+    // the recipes of generated pixels (a view loss keeps them; a relaunch in the same process
+    // starts from nothing)
+    TextureDataPool::clearGenerators();
     // and what scripts saved in their onDestroy
     savegame::flushForLifecycle("the app quit");
 

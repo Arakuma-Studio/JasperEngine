@@ -120,6 +120,9 @@ namespace jasperengine::player {
         double maximumDeltaTime = 0.25;
         // Smooth Start Frames (Time.smoothStartFrames): 0 off
         int smoothStartFrames = 0;
+        // Project Settings > Scripting > Shared Script Modules (#565, LuaBinding::setSharedScriptModules);
+        // "scripting" written only when on
+        bool sharedScriptModules = false;
         // the String Tables' manifest ("l10n/manifest.json") when the game has any (game-ui-localization.md D5)
         std::string localization;
         // the project's assets directory, project-relative ("assets"; empty: the project root),
@@ -236,6 +239,9 @@ namespace jasperengine::player {
         bool hasDebugSettings = false;
         BuildMode debugOverlayMode = BuildMode::Development;
         BuildMode debugAllowLuaMode = BuildMode::Development;
+        // Debug Draw (Debug.draw*) and the `events` log category at start (script-debugging R16)
+        BuildMode debugDrawMode = BuildMode::Development;
+        bool logEvents = false;
         DebugOverlaySettings debugOverlay;     // its enabled and allowLua follow the modes
         unsigned int logBufferSize = 500;
         LogStackTraces logStackTraces = LogStackTraces::Warnings;

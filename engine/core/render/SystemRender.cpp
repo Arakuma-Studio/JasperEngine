@@ -12,6 +12,7 @@
 #include "sokol/SokolSystem.h"
 #include "sokol/SokolObject.h"
 #include "sokol/SokolCmdQueue.h"
+#include "sokol/SokolDrawRangeCheck.h"
 #include "Engine.h"
 #include "Log.h"
 
@@ -23,7 +24,12 @@
 using namespace jasperengine;
 
 namespace {
-    uint64_t contextId = 0;
+    // read by the loading threads too, as each GPU object they make is stamped with it (a function's
+    // static: the wrappers' checks keep a reference to it)
+    std::atomic<uint64_t>& contextCounter(){
+        static std::atomic<uint64_t> counter{0};
+        return counter;
+    }
     GpuWorkerContextFactory& workerContextFactory(){
         static GpuWorkerContextFactory factory;
         return factory;
@@ -39,12 +45,16 @@ const GpuWorkerContextFactory& jasperengine::getGpuWorkerContextFactory(){
 }
 
 void SystemRender::setup(){
-    contextId++;
+    contextCounter()++;
     SokolSystem::setup();
 }
 
 uint64_t SystemRender::getContextId(){
-    return contextId;
+    return contextCounter().load(std::memory_order_relaxed);
+}
+
+const std::atomic<uint64_t>& SystemRender::getContextCounter(){
+    return contextCounter();
 }
 
 int SystemRender::getResourcesInUse(GpuResourceKind kind){
@@ -114,6 +124,16 @@ uint64_t SystemRender::getStreamSkippedUploads(){
     return SokolSystem::getBudgetSkipped(SokolSystem::STREAM_BUDGET);
 }
 
+#if JASPERENGINE_DRAW_RANGE_CHECK
+uint64_t SystemRender::getDrawRangeViolations(){
+    return SokolDrawRangeCheck::getViolations();
+}
+
+void SystemRender::setDrawRangeOwner(uint32_t entity, const std::string& name){
+    SokolDrawRangeCheck::setOwner(entity, name);
+}
+#endif
+
 uint64_t SystemRender::getDescriptorBytesLastFrame(){
     return SokolSystem::getBudgetLastFrame(SokolSystem::DESCRIPTOR_BUDGET);
 }
@@ -144,6 +164,10 @@ GpuCreationStats SystemRender::getGpuCreationStats(){
 
 bool SystemRender::isGpuCreationIdle(){
     return SokolAsyncCreate::isIdle();
+}
+
+void SystemRender::setGpuCreationCoveredBudget(double ms){
+    SokolAsyncCreate::setCoveredBudgetMs(ms);
 }
 
 bool SystemRender::waitGpuCreationIdle(double timeoutMs){

@@ -14,6 +14,8 @@
 #include "bundle/BundleSwitch.h"
 #include "debug/ConsoleCommands.h"
 #include "debug/DebugOverlay.h"
+#include "debug/DebugDraw.h"
+#include "debug/EventTrace.h"
 #include "device/Device.h"
 #include "input/InputActions.h"
 #include "io/ContentFiles.h"
@@ -389,6 +391,8 @@ void applySettings(const PlayerConfig& game) {
     Engine::setMaxDeltatime(static_cast<float>(game.maximumDeltaTime));
     Engine::setSmoothStartFrames(game.smoothStartFrames);
     if (game.simulateTouchFromMouse) Engine::setCallTouchInMouseEvent(true);
+    // before the first scene's scripts
+    LuaBinding::setSharedScriptModules(game.sharedScriptModules);
     GamepadCursor::setDefaults(game.gamepadCursor);
     if (!game.inputActions.empty()) InputActions::loadDefault(game.inputActions);
     // the String Tables' manifest when the game ships any (game-ui-localization.md D5)
@@ -495,6 +499,10 @@ void applySettings(const PlayerConfig& game) {
         overlay.allowLua = resolveBuildMode(game.debugAllowLuaMode);
         overlay.commands = commands;
         DebugOverlay::configure(overlay);
+        // script debugging: Debug Draw records while the game runs; the events trace from the
+        // start (development builds only, EventTrace::enabled)
+        DebugDraw::setActive(resolveBuildMode(game.debugDrawMode));
+        if (game.logEvents && Engine::isDevelopmentBuild()) EventTrace::setLogging(true);
     }
 }
 

@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// lua_dumpkeeplines (engine/libs/lua/PATCHES.md 2, docs/specs/content-bundles.md R55): a chunk
+// lua_dumpkeeplines (engine/libs/lua/PATCHES.md 4, docs/specs/content-bundles.md R55): a chunk
 // dumped without the names of its locals and upvalues keeps its chunk name and line numbers, and
 // the stock loader runs it as it runs the other two modes of lua_dump.
 

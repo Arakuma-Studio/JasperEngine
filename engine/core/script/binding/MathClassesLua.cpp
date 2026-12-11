@@ -19,6 +19,14 @@
 #include "Rect.h"
 #include "EdgeInsets.h"
 #include "Ray.h"
+// complete where Ray:intersects takes them (LuaBridge change 12)
+#include "Scene.h"
+#ifdef JASPERENGINE_PHYSICS_3D
+#include "object/physics/Rigidbody.h"
+#endif
+#ifdef JASPERENGINE_PHYSICS_2D
+#include "object/physics/Rigidbody2D.h"
+#endif
 #include "Sphere.h"
 #include "Plane.h"
 #include "AABB.h"

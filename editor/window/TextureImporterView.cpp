@@ -411,6 +411,12 @@ void TextureImporterView::drawGeneral(const ResolvedTextureSettings& r){
     }
     comboField("Texture Shape", "shape", textureEnumValues("shape"), {"2D", "Cube"}, textureShapeName(r.shape),
                "Cube: one file with the six faces as a 4:3 or 3:4 cross (skyboxes, reflection probes).");
+    // docs/specs/baked-probes-and-indirect.md R51
+    if (r.shape == TextureShape::Cube)
+        comboField("Convolution Type", "convolution", textureEnumValues("convolution"), {"None", "Specular (Glossy Reflection)"},
+                   textureConvolutionName(r.convolution),
+                   "Specular: the cook makes the mips a GGX-prefiltered chain, rough to the last level, which a Reflection Probe "
+                   "binds as it loads (a Baked probe's texture uses it). None: ordinary mips.");
     boolField("sRGB (Color Texture)", "srgb", r.srgb, "Off for data (masks, roughness, normals): sampled linearly.");
     comboField("Alpha Source", "alphaSource", textureEnumValues("alphaSource"), {"Input Texture Alpha", "From Gray Scale", "None"},
                alphaSourceName(r.alphaSource), nullptr);

@@ -2119,6 +2119,78 @@ namespace SoLoud
 		mapResampleBuffers_internal();
 	}
 
+	// JasperEngine local patch: virtual voices. The mix reads only the loudest mMaxActiveVoices voices
+	// and skips a 3D-inaudible one; upstream left every other voice where it was (its delay, its
+	// position, its end), so a one-shot past the limit played late, seconds after it was asked for, and
+	// a far 3D sound went on from where it went silent. Here such a voice keeps its time without being
+	// read: once per mix, at its real rate (relative play speed and Doppler) for this call's frames,
+	// after its start delay; a voice that does not loop ends where its sound ends, as at a natural end;
+	// a loop wraps at its loop point. A voice under a paused bus, or with no bus left, stands still.
+	// When the mix reads it again, applyHeld catches the source up first. One pass over the voices, no
+	// allocation; nothing is decoded while it is held (an in-memory Wav moves its offset, a WavStream
+	// seeks once when mixed again, other sources read and drop the frames then).
+	void Soloud::advanceHeldVoices_internal(unsigned int aSamples)
+	{
+		unsigned char mixed[VOICE_COUNT];
+		memset(mixed, 0, mHighestVoice);
+		unsigned int i;
+		for (i = 0; i < mActiveVoiceCount; i++)
+		{
+			mixed[mActiveVoice[i]] = 1;
+		}
+		for (i = 0; i < mHighestVoice; i++)
+		{
+			AudioSourceInstance *voice = mVoice[i];
+			if (!voice || (voice->mFlags & AudioSourceInstance::PAUSED))
+				continue;
+			const bool read = mixed[i] && (!(voice->mFlags & AudioSourceInstance::INAUDIBLE) || (voice->mFlags & AudioSourceInstance::INAUDIBLE_TICK));
+			if (read)
+			{
+				if (voice->mPendingFrames != 0)
+					voice->applyHeld(mScratch.mData, mScratchSize);
+				voice->mHeldFrames = 0;
+				continue;
+			}
+			// its bus and theirs up to the output: one paused (a paused mixer group, the paused master), or gone
+			bool stands = false;
+			for (unsigned int bus = voice->mBusHandle, depth = 0; bus != 0 && !stands; depth++)
+			{
+				const int busVoice = getVoiceFromHandle_internal(bus);
+				stands = busVoice < 0 || depth >= VOICE_COUNT || (mVoice[busVoice]->mFlags & AudioSourceInstance::PAUSED);
+				if (!stands)
+					bus = mVoice[busVoice]->mBusHandle;
+			}
+			if (stands)
+				continue;
+			unsigned int frames = aSamples;
+			if (voice->mDelaySamples)
+			{
+				const unsigned int delay = voice->mDelaySamples < frames ? voice->mDelaySamples : frames;
+				voice->mDelaySamples -= delay;
+				frames -= delay;
+			}
+			if (frames == 0)
+				continue;
+			double owed = frames * (double)voice->mSamplerate / (double)mSamplerate;
+			// what it read ahead of its playhead is part of that time; it reads afresh when mixed again
+			if (voice->mLeftoverSamples)
+			{
+				const double ahead = SAMPLE_GRANULARITY - voice->mSrcOffset / (double)FIXPOINT_FRAC_MUL;
+				if (ahead > 0)
+					owed -= ahead;
+				voice->mLeftoverSamples = 0;
+			}
+			voice->mSrcOffset = 0;
+			voice->mHeldFrames += owed;
+			if (voice->mHeldFrames < 1)
+				continue;
+			const unsigned int whole = (unsigned int)voice->mHeldFrames;
+			voice->mHeldFrames -= whole;
+			if (voice->skipHeld(whole) && !(voice->mFlags & (AudioSourceInstance::LOOPING | AudioSourceInstance::DISABLE_AUTOSTOP)))
+				stopVoice_internal(i);
+		}
+	}
+
 	void Soloud::mix_internal(unsigned int aSamples, unsigned int aStride)
 	{
 #ifdef FLOATING_POINT_DEBUG
@@ -2266,6 +2338,8 @@ namespace SoLoud
 
 		if (mActiveVoiceDirty)
 			calcActiveVoices_internal();
+
+		advanceHeldVoices_internal(aSamples);
 	
 		mixBus_internal(mOutputScratch.mData, aSamples, aStride, mScratch.mData, 0, (float)mSamplerate, mChannels, mResampler);
 

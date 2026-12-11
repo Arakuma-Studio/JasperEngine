@@ -61,6 +61,7 @@
 #include "util/ApplePrivacy.h"
 #include "util/PngEditorChunks.h"
 #include "navigation/NavigationFindings.h"
+#include "procmat/ProceduralBake.h"
 #include "asset/AssetFileWrite.h"
 #include "asset/AssetMap.h"
 #include "asset/AssetTypes.h"
@@ -1412,6 +1413,17 @@ void editor::Exporter::runExport() {
             setError(refusal);
             return;
         }
+        // Owner decision 2026-12-08 (#607): an invalid Procedural Material graph stops every build (CLI,
+        // build_project, the Build window), all of them listed, before any long step. An Android Compile
+        // build passes here twice: first with androidCompile false (this check), then runPlayerBuild ->
+        // runAndroidCompile sets it and calls runExport again for the generation steps, so the second pass skips it
+        if (!androidCompile) {
+            const std::string invalidGraphs = procmat::invalidGraphsBuildError(project->getProjectPath().lexically_normal());
+            if (!invalidGraphs.empty()) {
+                setError(invalidGraphs);
+                return;
+            }
+        }
     }
 
     // S102: what a compiled build links: the caller's choice, else JASPER_ENGINE_LIBRARY (AC8: the MCP
@@ -1476,6 +1488,13 @@ void editor::Exporter::runExport() {
         if (refusal.empty()) refusal = webTreeRefusal(webSourceRoots(project));   // the files it copies / compiles
         if (!refusal.empty()) {
             setError(refusal + ".");
+            return;
+        }
+    }
+    // Code Signing's tools and password, before the compile (nothing when it is off)
+    if (buildMode && config.mode == ExportMode::Desktop && hostBuildPlatform() == BuildPlatform::Windows) {
+        if (const std::string blocker = windowsSigningBlocker(); !blocker.empty()) {
+            setError(blocker);
             return;
         }
     }
@@ -1634,6 +1653,8 @@ void editor::Exporter::runExport() {
             : collectWebArtifacts();
         if (!collected) return;
         if (isCancelled()) { setError("Build cancelled"); return; }
+        // the copied executable is final here (nothing when Code Signing is off)
+        if (config.mode == ExportMode::Desktop && hostBuildPlatform() == BuildPlatform::Windows && !signWindowsBuild(config.destinationDir, false)) return;
 
         if (config.mode == ExportMode::Web && config.webMultithreaded) {
             // the same project again, with pthreads, in a build tree of its own
@@ -1825,15 +1846,18 @@ void editor::Exporter::resolveShaderKeys() {
     config.selectedShaderKeys = std::move(keys);
 }
 
-// the project's warm-up list into ShaderWarmup (false: none, or unreadable, which is warned)
-bool editor::Exporter::loadShaderWarmup() {
-    ShaderWarmup::clear();
+// the project's warm-up list without what this export does not build (false: none, or unreadable,
+// which is warned). Read apart from the loaded one: this runs on the export's worker, and the main
+// thread's frames use that one (ShaderWarmup::update, a Play's recording)
+bool editor::Exporter::filteredShaderWarmup(std::string& list) {
     const fs::path path = project->getShaderWarmupPath();
     if (!fs::exists(path)) {
         return false;
     }
-    std::string error;
-    if (!ShaderWarmup::load(path.string(), &error)) {
+    std::string text;
+    std::string error = "cannot read " + path.string();
+    if (!assetio::readFile(path, text) ||
+        !ShaderWarmup::filterString(text, std::vector<ShaderKey>(config.selectedShaderKeys.begin(), config.selectedShaderKeys.end()), list, &error)) {
         Out::warning("Shader warm-up list not exported: %s", error.c_str());
         return false;
     }
@@ -3514,7 +3538,7 @@ bool editor::Exporter::writeAssetMap() {
     const AssetIndex::Roots roots = project->getAssetRoots();
     std::vector<AssetMap::Entry> entries;
     project->getAssetDatabase().forEachAsset([&](const AssetDatabase::AssetInfo& info) {
-        if (info.type == AssetType::ProceduralMaterial) return; // editor-only: copyAssets leaves it out
+        if (info.type == AssetType::ProceduralMaterial || info.type == AssetType::Preset) return; // editor-only: copyAssets leaves it out
         // nor an asset Asset Stripping or Exclude From Build left out (S98 REQ-9): the game cannot load it
         if (!strippingPlan.leftOutReason(info.path).empty()) return;
         const AssetTypeInfo& type = AssetTypes::info(info.type);
@@ -4362,6 +4386,9 @@ void editor::Exporter::measureBuildContent(const fs::path& contentRoot) {
     leftOutAssets.erase(std::unique(leftOutAssets.begin(), leftOutAssets.end(),
                                     [](const BuildReportStripped& a, const BuildReportStripped& b) { return a.path == b.path; }), leftOutAssets.end());
     buildReport.stripped = leftOutAssets;
+    buildReport.runtimeKept.clear();
+    for (const RuntimePathKept& kept : strippingPlan.runtimePathsKept())
+        buildReport.runtimeKept.push_back({kept.script, kept.line, kept.pattern, kept.broad, kept.count, kept.bytes});
     std::map<std::string, std::pair<std::string, uint64_t>> cooked = cookedModelSizes;
     for (const auto& [file, source] : BuildReport::cookedTextures(contentRoot / "assets", project->getAssetsPath())) cooked[file] = source;
     for (const auto& [file, source] : cookedAudioSizes) cooked[file] = source;
@@ -4783,6 +4810,11 @@ bool editor::Exporter::copyAssets() {
         // A Procedural Material ships as what it baked: PNGs and a .material (S90 R4)
         if (Util::isProceduralMaterialFile(entry.path().string())) {
             leaveOut(entry, relPath, isDirectory, "procedural_material_baked");
+            return TreeStep::Enter;
+        }
+        // a Preset sets components in the editor; its values are in the scenes (R33)
+        if (!isDirectory && Util::isPresetFile(entry.path().string())) {
+            leaveOut(entry, relPath, isDirectory, "editor_only");
             return TreeStep::Enter;
         }
         // S98 REQ-11: a shader source ships once, at the project-relative path the runtime reads
@@ -5233,6 +5265,8 @@ bool editor::Exporter::planAssetStripping() {
         return false;
     }
     if (!strippingPlan.referencedOnly()) return true;
+    // a runtime-built path too short to tell what it loads keeps all under it: said, with its cost
+    for (const std::string& message : strippingPlan.broadRuntimePathWarnings()) warn("W-RUNTIME-PATH-BROAD", message);
     // REQ-12: the FBX files the build ships are imported (copyAssets copies their .glb), and the
     // textures an import links ship beside it
     const fs::path projectPath = project->getProjectPath();
@@ -5396,8 +5430,8 @@ bool editor::Exporter::copyLua() {
         if (luaRootIsProjectRoot && !isLuaExportFile(entry.path())) return TreeStep::Skip;
         // editor scripts (Editor/ with ---@menu annotations) never ship
         if (EditorScripts::isEditorOnlyScript(entry.path(), project->getProjectPath())) return TreeStep::Skip;
-        // nor does a Procedural Material in a Lua root of its own (S90 R4)
-        if (Util::isProceduralMaterialFile(entry.path().string())) return TreeStep::Skip;
+        // nor does a Procedural Material in a Lua root of its own (S90 R4), nor a Preset
+        if (Util::isProceduralMaterialFile(entry.path().string()) || Util::isPresetFile(entry.path().string())) return TreeStep::Skip;
         // nor a file Exclude From Build names (S98 REQ-8; Asset Stripping keeps every Lua source)
         {
             const std::string projectRelative = luaRoot.empty() ? relPath.generic_string() : luaRoot + "/" + relPath.generic_string();
@@ -6558,6 +6592,13 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     // (Lua, HTML UI Lua, C++ scripts)
     const bool internetTicked = android.permissions.count("internet") > 0;
     bool internet = internetTicked || android.internetAccess == AndroidInternetAccess::Require;
+    // a Development Build's player opens the remote console's loopback listener, which Android allows
+    // only with INTERNET (a normal permission: nothing is asked); as the prebuilt packager does
+    // (docs/specs/console-variables-and-remote-console.md R22)
+    if (!internet && (config.developmentBuild || config.buildType == "Debug")) {
+        internet = true;
+        Out::info("Android: added INTERNET (a Development Build's remote console listens on 127.0.0.1)");
+    }
     if (!internet) {
         // what the build packs and compiles: the Lua and asset trees (HTML UI documents) and the
         // C++ scripts, as they are in the export folder (a file an earlier export left there
@@ -7092,6 +7133,13 @@ bool editor::Exporter::writeAppleProjectSettings() {
     if (!settings->isRuntimeShadersEnabled()) {
         removeProjectLinesContaining("JASPERENGINE_RUNTIME_SHADERS,");
         if (!unlinkBackend("shadercompiler")) return false;
+    }
+
+    // The remote console (console-variables-and-remote-console D6): a Development or Debug build has
+    // it, as the CMake builds do (JASPERENGINE_PROFILER_DEFAULT); RemoteConsole.cpp is in the template
+    // and compiles to nothing without the macro
+    if (config.developmentBuild || config.buildType == "Debug") {
+        replaceAll(xcodeProject, "\t\t\t\t\tRMLUI_STATIC_LIB,\n", "\t\t\t\t\t\"JASPERENGINE_REMOTE_CONSOLE=1\",\n\t\t\t\t\tRMLUI_STATIC_LIB,\n");
     }
 
     // The noise module's files compile to nothing without it (T2 R42); its bindings test the macro's value
@@ -8645,8 +8693,7 @@ bool editor::Exporter::buildAndSaveShaders() {
     // entry ("warmup") of each shader header
     std::string warmupList;
     // (the warm-up list is base's: a bundle's would replace it, newest wins, R4)
-    if (project && settings->getShaderCreationSettings().includeInBuilds && (!bundleCook || bundleCook->base) && loadShaderWarmup()) {
-        warmupList = ShaderWarmup::filteredString(std::vector<ShaderKey>(config.selectedShaderKeys.begin(), config.selectedShaderKeys.end()));
+    if (project && settings->getShaderCreationSettings().includeInBuilds && (!bundleCook || bundleCook->base) && filteredShaderWarmup(warmupList)) {
         if (config.shaderOutputFormat == ShaderOutputFormat::Header) {
             const std::string encoded = Base64::encode(reinterpret_cast<const unsigned char*>(warmupList.data()), warmupList.size());
             for (ShaderBackend backend : backends) {

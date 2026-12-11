@@ -522,6 +522,10 @@ TEST(BuildProfileResolve, EveryOverridableKeyLeavesTheProjectFilesAlone) {
         {"player.loading_scene", "names a saved scene; the fixture has none"},
         {"graphics.shipped_terrain_tiers", "follows from the terrain settings; it refuses a value"},
         {"graphics.screen_transitions.ramp", "names a .palette ramp; the fixture has none"},
+        {"windows.signing.certificate", "a .pfx outside the project folder; the candidates name none"},
+        {"windows.signing.endpoint", "an https:// URL; the candidates are not"},
+        {"windows.signing.timestamp_url", "an http(s) URL or none; the candidates are not"},
+        {"windows.signing.description_url", "an http(s) URL; the candidates are not"},
     };
     EXPECT_GE(overridable, 150u);
     for (const std::string& key : notChanged)

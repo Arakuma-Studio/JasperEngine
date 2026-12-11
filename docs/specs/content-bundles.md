@@ -1031,7 +1031,7 @@ and assert on log lines (the harness of `test_build_profiles.py::test_profile_ru
   to one bundle (R1).
 - **One bytecode for every target (R55).** 32-bit Android built Lua with 32-bit integers, alone
   among the targets, and would have refused the editor's bytecode. Lua integers are now 64-bit on
-  every Android ABI (`engine/libs/lua/PATCHES.md` 3, asserted at compile time), so R55's "a target
+  every Android ABI (`engine/libs/lua/PATCHES.md` 5, asserted at compile time), so R55's "a target
   whose number sizes differ gets its own compile" has no case left. Not run on a 32-bit device:
   no lane has one.
 - **Where a prebuilt build's key block lives (R59).** In the clear part of the protected content pack:
@@ -1122,3 +1122,10 @@ and assert on log lines (the harness of `test_build_profiles.py::test_profile_ru
   closure also lists the files under the assets and Lua roots that the asset database does not index
   (an OBJ's `.mtl`, a README): they follow R6 as any unreached file does, where they had been left
   out of `base` (a build with a signing key shipped fewer files than one without).
+- **Shared Script Modules with bundles (R21).** Main's Shared Script Modules (an attached script and
+  require() of its file share one module, when the project turns it on) came after this spec. With
+  the Lua views installed it applies per copy: the attached scripts of a view and a require() of the
+  same copy (one identity, path and content hash) share one module, run once, and two copies of a
+  path are two modules; a file no bundle holds keeps the path's one module. A When Mounted reload
+  moves a script's instances to the new copy's module (the one a view made already, else the new
+  code's); a module copy reloaded in place stays the shared module of its new identity.

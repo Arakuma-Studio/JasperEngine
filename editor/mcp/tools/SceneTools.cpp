@@ -2569,8 +2569,7 @@ void registerSceneTools(McpRegistry& registry) {
         tool.description =
             "Scene settings (Inspector > Scene: lighting, shadows, gravity, LOD, SSAO, SSR, default shaders, "
             "post_process, post_processing...): the fields away from their defaults; detail adds type, default, "
-            "options, help. Without names also scene_inputs_in_use (made by the last frame for scene-reading "
-            "shaders).";
+            "options, help.";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"names", array(string(""), "")},
@@ -2587,8 +2586,7 @@ void registerSceneTools(McpRegistry& registry) {
         tool.title = "Set Scene Settings";
         tool.description =
             "Set scene settings {name: value} (names and shapes: get_scene_settings). post_process replaces "
-            "the pass list: [{\"shader\":\"shaders/MyPost\",\"enabled\":true,\"uniforms\":{\"strength\":"
-            "[0.5,0,0,0]}}]. post_processing {field: value} sets the fields named (null resets all); extract_sun: a "
+            "the pass list ([{shader, enabled, uniforms}]). post_processing {field: value} sets the fields named (null resets all); extract_sun: a "
             "Directional Light from the skybox HDR's sun; one undo step per call.";
         tool.inputSchema = object({{"scene", sceneRef()}, {"settings", anyObject("")}, {"extract_sun", anyObject("")}});
         tool.annotations.idempotent = true;

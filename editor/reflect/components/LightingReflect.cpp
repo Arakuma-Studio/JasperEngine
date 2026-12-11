@@ -16,6 +16,7 @@
 #include "component/FogZoneComponent.h"
 #include "component/MirrorComponent.h"
 #include "component/ReflectionProbeComponent.h"
+#include "component/LightProbeGroupComponent.h"
 #include "component/ShadowCaster2DComponent.h"
 #include "component/SkyboxComponent.h"
 #include "component/VolumetricCloudsComponent.h"
@@ -469,6 +470,10 @@ namespace {
         JE_FIELD(ReflectionProbeComponent, includeSky, .updateFlags = kProbeCapture),
         JE_FIELD(ReflectionProbeComponent, cullingMask, .ops = &ops::LayerMask, .updateFlags = kProbeCapture),
         JE_FIELD(ReflectionProbeComponent, texture, .updateFlags = kProbeCapture, .asset = AssetKind::Cubemap),
+        // docs/specs/baked-probes-and-indirect.md R22, R26: the bake sets it, not an edit
+        JE_FIELD(ReflectionProbeComponent, bakedTexture, .flags = OmitIfDefault | ReadOnly, .updateFlags = kProbeCapture,
+                 .asset = AssetKind::Cubemap, .label = "Baked Texture",
+                 .tooltip = "The cube texture the scene's bake captured for this Baked probe (Generate Lighting writes it)."),
     };
 
     void reflectionProbePostDecode(void* comp, const DecodeContext&) {
@@ -555,6 +560,23 @@ const ComponentDesc kMirrorDesc{
     .hasEnabled = false, .structural = true, JE_COMPONENT_ACCESS(MirrorComponent),
     // adding/removing a mirror toggles the inverted-culling pipeline baked into meshes
     .structuralUpdateFlags = UpdateFlags_Scene_Mesh_Reload,
+};
+
+namespace {
+    // docs/specs/baked-probes-and-indirect.md R11: bake data, nothing to update at run time
+    constexpr FieldDesc kLightProbeGroupFields[] = {
+        JE_FIELD(LightProbeGroupComponent, size, .unit = Unit::Meters, .min = 0.0f,
+                 .tooltip = "The box's size, centred on the GameObject and scaled by it (needs a bake)."),
+        JE_FIELD(LightProbeGroupComponent, spacing, .unit = Unit::Meters, .min = 0.25f, .max = 16.0f,
+                 .tooltip = "Metres between the probes the bake places in the box (needs a bake)."),
+    };
+}
+
+const ComponentDesc kLightProbeGroupDesc{
+    .type = ComponentType::LightProbeGroupComponent, .cppName = "LightProbeGroupComponent", .key = "lightprobegroup",
+    .displayName = "Light Probe Group", .icon = ICON_FA_BRAILLE,
+    .body = JE_STRUCT_DESC(LightProbeGroupComponent, "LightProbeGroupComponent", kLightProbeGroupFields),
+    .hasEnabled = false, .structural = true, JE_COMPONENT_ACCESS(LightProbeGroupComponent),
 };
 
 const ComponentDesc kReflectionProbeDesc{

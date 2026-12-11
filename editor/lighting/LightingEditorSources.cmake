@@ -1,9 +1,13 @@
 # The editor's baked dynamic lighting (docs/specs/S105-baked-dynamic-lighting.md): the light baker
-# and, as they land, the bake job, the findings, the Lighting window and the MCP tools.
+# and, as they land, the bake job, the findings, the Lighting window and the MCP tools; the indirect
+# light, light probes and reflection captures of docs/specs/baked-probes-and-indirect.md.
 
 list(APPEND JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/lighting/LightBaker.cpp
     ${EDITOR_DIR}/lighting/LightBakeGeometry.cpp
+    ${EDITOR_DIR}/lighting/LightBakeIndirect.cpp
+    ${EDITOR_DIR}/lighting/LightBakeProbes.cpp
+    ${EDITOR_DIR}/lighting/LightBakeReflection.cpp
     ${EDITOR_DIR}/lighting/LightBakeCollector.cpp
     ${EDITOR_DIR}/lighting/LightBakeEditor.cpp
     ${EDITOR_DIR}/lighting/LightBakeFindings.cpp

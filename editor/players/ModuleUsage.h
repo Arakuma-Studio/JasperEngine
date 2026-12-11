@@ -97,6 +97,9 @@ namespace jasperengine::editor {
         std::vector<std::string> visualEffects; // .vfx files (project-relative; VFX R58: a script may spawn any)
         std::vector<ModuleEvidence> visualEffectNeeds;  // what those files' layers and markers need (visualEffectNeeds)
         bool debugOverlayInBuilds = false;      // Project Settings > Debug: the overlay is an HTML UI document
+        // Project Settings > Debug > Debug Draw resolves on for the build: Debug.draw* draw lines then
+        // (runtimeshaders); off, the calls draw nothing and need nothing
+        bool debugDrawInBuilds = true;
         bool navigationInBuilds = true;         // Project Settings > Navigation > Include in Builds
         bool audioImportTable = false;          // the export writes je-audio-imports.json (a clip with import settings)
         bool stripEngineCode = true;            // Project Settings > Player > Strip Engine Code

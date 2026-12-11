@@ -45,6 +45,9 @@
 #include "window/MainToolbar.h"
 #include "window/PaletteWindow.h"
 #include "window/PixelArtCheckWindow.h"
+#include "window/SceneCheckWindow.h"
+#include "export/PlayContentCheck.h"
+#include "io/StrippedAssets.h"
 #include "window/PixelArtCleanupWindow.h"
 #include "tilemap/CreateTilemap.h"
 #include "tilemap/import/MapImportDialog.h"
@@ -100,6 +103,7 @@
 #include "Backend.h"
 #include "manager/SceneManager.h"
 #include "Engine.h"
+#include "debug/PlayBreak.h"
 #include "device/Device.h"
 #include "device/GpuQuirks.h"
 #include "cli/CommandLine.h"
@@ -183,6 +187,7 @@
 
 #include "util/CrashHandler.h"
 #include "util/EditorDiagnostics.h"
+#include "util/UpdateCheck.h"
 #include "diag/HangWatchdog.h"
 #include "util/FileDialogs.h"
 #include "util/ProjectUtils.h"
@@ -304,6 +309,19 @@ editor::App::App(){
     mainThreadId = std::this_thread::get_id();
     inspectorWindow = new InspectorWindow(&project);
     consoleWindow = new ConsoleWindow();
+    // Check Build Content in Play's warnings (scene-check-presets-build-content R16): Add to Always
+    // Include for a file stripping leaves out, the Exclude From Build list for an excluded one
+    ConsoleWindow::addMessageCommand(PlayContentCheck::PREFIX, ICON_FA_THUMBTACK " Add to Always Include",
+        [this](const std::string& message) {
+            const std::string path = PlayContentCheck::pathOfMessage(message);
+            const std::vector<std::string>& include = project.getAssetStripping().alwaysInclude;
+            return !path.empty() && message.find("(unreferenced)") != std::string::npos &&
+                   std::find(include.begin(), include.end(), path) == include.end();
+        },
+        [this](const std::string& message) { PlayContentCheck::addToAlwaysInclude(project, PlayContentCheck::pathOfMessage(message)); });
+    ConsoleWindow::addMessageCommand(PlayContentCheck::PREFIX, ICON_FA_BAN " Show Exclude From Build",
+        [](const std::string& message) { return message.find("(excluded: ") != std::string::npos; },
+        [this](const std::string&) { projectSettingsWindow.open(&project, "Player", "Exclude From Build"); });
     playInput = new PlayInput(&project);
     sceneWindow = new SceneWindow(&project);
     gameWindow = new GameWindow(&project, playInput);
@@ -337,6 +355,7 @@ editor::App::App(){
     applyPaletteDialog = new ApplyPaletteDialog(&project);
     paletteWindow = new PaletteWindow(&project, projectWindow, applyPaletteDialog);
     pixelArtCheckWindow = new PixelArtCheckWindow(&project, projectWindow);
+    sceneCheckWindow = new SceneCheckWindow(&project);
     pixelArtCleanupWindow = new PixelArtCleanupWindow(&project);
     tilePaletteWindow = new tilemap::TilePaletteWindow(&project);
     tilesetEditorWindow = new tilemap::TilesetEditorWindow(&project);
@@ -909,6 +928,7 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
             catalogItem("window.project", windowMenuLabel(ProjectWindow::WINDOW_NAME)),
             catalogItem("window.console", windowMenuLabel(ConsoleWindow::WINDOW_NAME)),
             catalogItem("window.bookmarks", windowMenuLabel(BookmarksWindow::WINDOW_NAME)),
+            catalogItem("window.sceneCheck", windowMenuLabel(SceneCheckWindow::WINDOW_NAME)),
             catalogItem("window.savedData", windowMenuLabel(SavedDataWindow::WINDOW_NAME)),
             catalogItem("window.undoHistory", windowMenuLabel(UndoHistoryWindow::WINDOW_NAME)),
             catalogItem("window.playModeChanges", windowMenuLabel(PlayModeChangesWindow::WINDOW_NAME)),
@@ -1308,6 +1328,9 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             break;
         case AppMenuCommand::TogglePixelArtCheck:
             pixelArtCheckWindow->open();
+            break;
+        case AppMenuCommand::ToggleSceneCheck:
+            sceneCheckWindow->open();
             break;
         case AppMenuCommand::TogglePixelArtCleanup:
             if (command.payload.empty()) {
@@ -2234,6 +2257,46 @@ void editor::App::showCrashNotice(){
     ImGui::PopStyleColor();
 }
 
+void editor::App::showUpdateNotice(){
+    const std::optional<updates::Notice> notice = updates::Checker::get().notice();
+    if (!notice) return;
+    const std::string text = "JasperEngine " + notice->latest + " is available (you have " + notice->current + ").";
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoScrollWithMouse;
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.12f, 0.27f, 0.42f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, Theme::dpi(ImVec2(8.0f, 4.0f)));
+    if (ImGui::BeginViewportSideBar("##UpdateNotice", viewport, ImGuiDir_Up, ImGui::GetFrameHeight() + Theme::dpi(8.0f), flags)) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(ICON_FA_CIRCLE_ARROW_UP);
+        ImGui::SameLine();
+        ImGui::TextUnformatted(text.c_str());
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const char* labels[] = {"Download", "Release Notes", "Dismiss"};
+        float buttons = 0.0f;
+        for (const char* label : labels) buttons += ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.0f + style.ItemSpacing.x;
+        ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - buttons + style.ItemSpacing.x));
+        auto openInBrowser = [this](const std::string& url) {
+            auto openInShell = ImGui::GetPlatformIO().Platform_OpenInShellFn;
+            if (!openInShell || !openInShell(ImGui::GetCurrentContext(), url.c_str())) {
+                registerAlert("Open in Browser", std::string("Could not open your browser. Visit:\n") + url);
+            }
+        };
+        if (ImGui::Button("Download")) openInBrowser(updates::DOWNLOAD_PAGE);
+        ImGui::SetItemTooltip("%s", updates::DOWNLOAD_PAGE);
+        ImGui::SameLine();
+        if (ImGui::Button("Release Notes")) openInBrowser(notice->pageUrl);
+        ImGui::SetItemTooltip("%s", notice->pageUrl.c_str());
+        ImGui::SameLine();
+        if (ImGui::Button("Dismiss")) updates::Checker::get().dismiss();
+        ImGui::SetItemTooltip("Not shown again for %s (Preferences > General > Network > Check for Updates turns the check off)",
+                              notice->latest.c_str());
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+}
+
 void editor::App::showHangToast(){
     const std::optional<EditorDiagnostics::Toast> toast = EditorDiagnostics::activeToast();
     if (!toast) return;
@@ -2932,6 +2995,7 @@ void editor::App::setup() {
     // the Palette context's commands (a later add takes the user's stored binding too)
     paletteWindow->bindCommands(CommandCatalog::editor());
     pixelArtCheckWindow->bindCommands(CommandCatalog::editor());
+    sceneCheckWindow->bindCommands(CommandCatalog::editor());
     pixelArtCleanupWindow->bindCommands(CommandCatalog::editor());
     tilePaletteWindow->bindCommands(CommandCatalog::editor());
     tileRulesWindow->bindCommands(CommandCatalog::editor());
@@ -3346,6 +3410,8 @@ void editor::App::show(){
         showMenu();
         EditorDiagnostics::pollNotices();
         showCrashNotice();
+        updates::Checker::get().update();
+        showUpdateNotice();
         mainToolbar->show();
         // the status bar stacks above the footer: its side bar is placed in ImGui's build work rect,
         // which the footer's height is not part of, so it lay under the footer and nothing of it
@@ -3454,6 +3520,7 @@ void editor::App::show(){
     // also the tick of its workers (Lospec, Usage, From Texture) with the window closed
     paletteWindow->show();
     pixelArtCheckWindow->show();
+    sceneCheckWindow->show();
     pixelArtCleanupWindow->show();
     tilePaletteWindow->show();
     // a tile sheet dropped (S106 R94): once the tilemap is made, the palette opens (Paint is armed)
@@ -4613,6 +4680,19 @@ void editor::App::engineRender(){
 
     // S27: the game frame the last editor frame drew, read back before this one updates
     recorder::RecorderSession::get().captureFrame();
+
+    // Debug.breakPlay() or a breakpoint hit in the last game frame: Play pauses before the next
+    // one, whichever path ran it (Unity's Debug.Break; docs/specs/script-debugging.md R21, R25)
+    if (PlayBreak::take()) {
+        for (SceneProject& scene : project.getScenes()) {
+            if (scene.playState == ScenePlayState::PLAYING) project.pause(scene.id);
+        }
+    } else if (PlayBreak::pausedBy()) {
+        // once Play runs on (Resume, Step, Stop), the pause it caused is over
+        bool paused = false;
+        for (const SceneProject& scene : project.getScenes()) paused = paused || scene.playState == ScenePlayState::PAUSED;
+        if (!paused) PlayBreak::clearPausedBy();
+    }
     // the thumbnails wait while a take records: their preview scenes and the shaders they make
     // would keep its frames from settling (a large project's first open makes them for minutes)
     if (projectWindow) projectWindow->setThumbnailWorkPaused(recorder::RecorderSession::get().recording());
@@ -5097,8 +5177,10 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
 
     recorder::RecorderSession::get().prepareFrame();
     {
-        // the game's frame: what it opens is the game's (the Play trace, content bundles R41)
+        // the game's frame: what it opens is the game's (the Play trace, content bundles R41), and
+        // its loads are checked against the build's content (PlayContentCheck)
         const bundleplay::GameScope game;
+        const StrippedAssets::GameScope gameScope;
         Engine::systemDraw();
     }
 
@@ -5198,7 +5280,11 @@ bool editor::App::runHiddenGameFrame() {
     // waits for the GPU on Metal first
     recorder::RecorderSession::get().prepareFrame();
     const bundleplay::GameScope game;
-    Engine::systemUpdate();
+    {
+        // a frame run without drawing (hidden window, render off): the game's loads are checked too
+        const StrippedAssets::GameScope gameScope;
+        Engine::systemUpdate();
+    }
     return true;
 }
 
@@ -5396,7 +5482,11 @@ void editor::App::renderGameViewPass(SceneProject& sceneProject) {
 
     // the Game view's transition preview: this frame is the game's, the Engine draws it over the scenes
     jasperengine::pixelart::ScreenTransition::setEngineDrawEnabled(true);
-    Engine::systemDraw();
+    {
+        // in Play this frame runs the game: its loads are checked (PlayContentCheck)
+        const StrippedAssets::GameScope gameScope;
+        Engine::systemDraw();
+    }
     jasperengine::pixelart::ScreenTransition::setEngineDrawEnabled(false);
     renderSystem->keepAtmosphereInfo(GAME_VIEW_ID);
 
@@ -6065,6 +6155,7 @@ void editor::App::prepareForProjectSwitch() {
     // a Lospec fetch is cancelled; the palette, its selection and the dialogs are forgotten
     paletteWindow->resetForProjectSwitch();
     pixelArtCheckWindow->resetForProjectSwitch();
+    sceneCheckWindow->resetForProjectSwitch();
     pixelArtCleanupWindow->resetForProjectSwitch();
     tilePaletteWindow->resetForProjectSwitch();
     // S106 R92: the Level thumbnails' textures

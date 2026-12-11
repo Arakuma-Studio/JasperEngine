@@ -6,6 +6,7 @@
 #include "System.h"
 #include "texture/Framebuffer.h"
 #include "texture/TexturePrepare.h"
+#include "sokol/SokolDrawRangeCheck.h"
 
 #include <cstring>
 
@@ -337,6 +338,14 @@ bool FrameReadback::readTexture(TextureRender& texture, int width, int height, i
     const GLenum format = bytesPerPixel == 1 ? GL_RED : GL_RGBA;
     const GLenum type = bytesPerPixel == 8 ? READBACK_GL_HALF_FLOAT : bytesPerPixel == 16 ? GL_FLOAT : GL_UNSIGNED_BYTE;
     glBindTexture(GL_TEXTURE_2D, handle);
+#if JASPERENGINE_DRAW_RANGE_CHECK
+    {
+        GLint textureWidth = 0, textureHeight = 0;
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &textureWidth);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &textureHeight);
+        SokolDrawRangeCheck::onReadback(handle, width, height, textureWidth, textureHeight);
+    }
+#endif
     glGetTexImage(GL_TEXTURE_2D, 0, format, type, pixels.data());
     glBindTexture(GL_TEXTURE_2D, 0);
 #else

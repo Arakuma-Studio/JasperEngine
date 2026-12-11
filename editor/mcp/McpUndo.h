@@ -27,6 +27,16 @@ namespace jasperengine::editor::mcp {
         // The client name shown in undo steps: printable, at most 32 characters, "Agent" when empty
         std::string clientName(const std::string& raw);
 
+        // Which client a call is, as Play start's saves tell clients apart (#598): the name it
+        // declared (`call --client`), else one client for every one-shot caller (`jasperengine-editor
+        // call`, a stateless HTTP request), else its MCP session. Empty key: the editor's own call
+        // (an editor script's menu item the user ran), which is the editor's user.
+        struct CallClient {
+            std::string key;
+            std::string label;
+        };
+        CallClient callClient(const McpCall& call);
+
         // When an attributed call replies: in each history, the call's steps on top become one
         // ("<client>: <title> (<subject>)"), linked across histories, unless a step of someone
         // else lies between them. Returns {id, name} of the call's newest step, null when it made

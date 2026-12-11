@@ -13,6 +13,8 @@
 #include "render/shadow/ShadowTiers.h"
 #include "render/Render.h"
 #include "math/Vector2.h"
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -23,6 +25,7 @@ namespace jasperengine{
     class Camera;
     class SceneBvh;
     class BakedLightingRuntime;
+    class DebugDrawState;
 
     // LightState, ShadowQuality and SceneColorScale live in SceneSettings.h (they are scene-setting types).
 
@@ -67,6 +70,10 @@ namespace jasperengine{
         std::shared_ptr<char> lifetime;
         bool tearingDown = false;
         uint32_t unloadCount = 0;
+        // the render context its systems last loaded in (SystemRender::getContextId; 0 before any
+        // load), and whether a view loss released them since (read by the thread a view loss runs on)
+        std::atomic<uint64_t> gpuContext{0};
+        std::atomic<bool> gpuReleased{false};
 
         void init();
         Entity createDefaultCamera();
@@ -80,6 +87,8 @@ namespace jasperengine{
         std::unique_ptr<SceneBvh> pickBvh;
         // the scene's baked lighting (S105), made when data is first handed to it
         std::unique_ptr<BakedLightingRuntime> bakedLightingRuntime;
+        // Debug Draw's shapes (debug/DebugDraw.h), made by the first shape drawn into the scene
+        std::unique_ptr<DebugDrawState> debugDrawState;
         void notifyPickStructure(Signature components);
         void notifyPickDirty(Entity entity);
 
@@ -180,6 +189,11 @@ namespace jasperengine{
         // is the real teardown
         void releaseGpu();
         void restoreGpu();
+        // A view loss, after the engine's scenes: every other live scene not released yet (one a
+        // script, a transition or the editor's Play keeps off the engine) releases its GPU objects,
+        // so it loads them again in the next context when it is shown. A scene that never loaded
+        // (one a loading thread is still building) holds none and is left to its builder
+        static void releaseLiveScenesGpu();
         void draw();
         void update(double dt);
         void fixedUpdate(double dt);
@@ -275,6 +289,9 @@ namespace jasperengine{
         SceneBvh& getPickBvh();
         // null until a query made it
         SceneBvh* findPickBvh() const { return pickBvh.get(); }
+        // Debug Draw's shapes and lines (DebugDraw::*): made on first use, gone with the scene
+        DebugDrawState& getDebugDraw();
+        DebugDrawState* findDebugDraw() const { return debugDrawState.get(); }
         // the entity's bounds changed (RenderSystem): its leaf is refitted at the next query
         void markPickDirty(Entity entity) { if (pickBvh) notifyPickDirty(entity); }
 
@@ -354,6 +371,23 @@ namespace jasperengine{
         int getBakeBounceSamples() const;
         void setBakeDepthTileSize(int size);
         int getBakeDepthTileSize() const;
+        // docs/specs/baked-probes-and-indirect.md R1, R10, R23
+        void setBakeIndirect(bool indirect);
+        bool getBakeIndirect() const;
+        void setBakeIndirectBounces(int bounces);
+        int getBakeIndirectBounces() const;
+        void setBakeSkySamples(int samples);
+        int getBakeSkySamples() const;
+        void setBakeIndirectResolution(float pointsPerMeter);
+        float getBakeIndirectResolution() const;
+        void setBakeLightProbes(int mode);      // LightProbeBakeMode as an int
+        int getBakeLightProbes() const;
+        void setBakeProbeSpacing(float meters);
+        float getBakeProbeSpacing() const;
+        void setBakeMaxProbes(int probes);
+        int getBakeMaxProbes() const;
+        void setBakeReflectionBounces(int bounces);
+        int getBakeReflectionBounces() const;
 
         // The clock of this scene's game-time animation (library:water's waves, ripples and
         // caustics, any shader declaring a sceneTime member, Water.getTime): the seconds the scene

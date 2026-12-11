@@ -35,10 +35,13 @@
 #include "component/AudioSnapshotComponent.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
+#include "component/LightProbeGroupComponent.h"
 #include "component/ButtonComponent.h"
 #include "component/InputFieldComponent.h"
 #include "component/OnScreenControlComponents.h"
 #include "object/GameObject.h"
+// complete where a binding takes it (LuaBridge change 12)
+#include "component/Transform.h"
 #include "PointerEventData.h"
 #include "UIEventData.h"
 #include "component/ParticleSystemComponent.h"
@@ -889,6 +892,12 @@ void LuaBinding::registerECSClasses(lua_State *L){
         .addProperty("roomSize", &AudioReverbZoneComponent::roomSize, &AudioReverbZoneComponent::roomSize)
         .addProperty("damp", &AudioReverbZoneComponent::damp, &AudioReverbZoneComponent::damp)
         .addProperty("width", &AudioReverbZoneComponent::width, &AudioReverbZoneComponent::width)
+        .endClass();
+    // docs/specs/baked-probes-and-indirect.md R11 (bake data: read where the bake places probes)
+    luabridge::getGlobalNamespace(L)
+        .beginClass<LightProbeGroupComponent>("LightProbeGroupComponent")
+        .addProperty("size", &LightProbeGroupComponent::size, &LightProbeGroupComponent::size)
+        .addProperty("spacing", &LightProbeGroupComponent::spacing, &LightProbeGroupComponent::spacing)
         .endClass();
 
     luabridge::getGlobalNamespace(L)

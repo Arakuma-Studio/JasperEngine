@@ -376,28 +376,33 @@ editor::SaveResult editor::Project::writeMaterialFile(const fs::path& relativePa
     return saved;
 }
 
+void editor::Project::collectRegistryEdges(EntityRegistry* registry, const Guid& referrer, DepEdgeKind componentKind, std::vector<DepEdge>& out) {
+    const AssetIndex::Roots roots = getAssetRoots();
+    EntityPath::Cache cache;
+    AssetRefSchema::forEachAssetRef(*registry, [&](AssetRef& ref, const AssetRefSite& site) {
+        DepEdge edge;
+        edge.referrer = referrer;
+        edge.kind = site.kind == DepEdgeKind::SceneComponent ? componentKind : site.kind;
+        edge.field = site.locator();
+        edge.ordinal = site.ordinal;
+        edge.entity = site.entity;
+        edge.entityPath = EntityPath::of(registry, site.entity, &cache);
+        edge.component = site.component;
+        edge.expected = site.expected;
+        edge.target = ref.guid;
+        edge.targetPath = AssetIndex::toProjectRelative(roots, site.base, ref.path);
+        if (edge.target.isNull()) {
+            const AssetDatabase::Resolution found = assetDatabase.lookupPath(edge.targetPath);
+            if (found.found()) edge.target = found.guid;
+        }
+        if (isValidDepEdge(edge)) out.push_back(std::move(edge));
+    });
+}
+
 void editor::Project::collectMemoryEdges(std::unordered_map<Guid, std::vector<DepEdge>>& edges) {
     const AssetIndex::Roots roots = getAssetRoots();
-    auto collectRegistry = [&](EntityRegistry* registry, const Guid& referrer, DepEdgeKind componentKind, std::vector<DepEdge>& out) {
-        EntityPath::Cache cache;
-        AssetRefSchema::forEachAssetRef(*registry, [&](AssetRef& ref, const AssetRefSite& site) {
-            DepEdge edge;
-            edge.referrer = referrer;
-            edge.kind = site.kind == DepEdgeKind::SceneComponent ? componentKind : site.kind;
-            edge.field = site.locator();
-            edge.ordinal = site.ordinal;
-            edge.entity = site.entity;
-            edge.entityPath = EntityPath::of(registry, site.entity, &cache);
-            edge.component = site.component;
-            edge.expected = site.expected;
-            edge.target = ref.guid;
-            edge.targetPath = AssetIndex::toProjectRelative(roots, site.base, ref.path);
-            if (edge.target.isNull()) {
-                const AssetDatabase::Resolution found = assetDatabase.lookupPath(edge.targetPath);
-                if (found.found()) edge.target = found.guid;
-            }
-            if (isValidDepEdge(edge)) out.push_back(std::move(edge));
-        });
+    auto collectRegistry = [this](EntityRegistry* registry, const Guid& referrer, DepEdgeKind componentKind, std::vector<DepEdge>& out) {
+        collectRegistryEdges(registry, referrer, componentKind, out);
     };
 
     // every loaded document answers from memory: its unsaved edits count, and its field

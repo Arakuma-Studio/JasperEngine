@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "TextureDataPool.h"
+#include "io/StrippedAssets.h"
 
 #include "Engine.h"
 #include "Log.h"
@@ -357,6 +358,9 @@ std::shared_ptr<std::array<TextureData,6>> TextureDataPool::get(const std::strin
     auto it = map.find(id);
 
     if (it != map.end() && it->second){
+        // a pooled texture the game takes again is a load a build must serve too (editor Play's
+        // build content check, StrippedAssets)
+        StrippedAssets::noteLoad(id);
         return it->second;
     }
 
@@ -1509,6 +1513,18 @@ size_t TextureDataPool::getLoadingCount(){
     return count;
 }
 
+bool TextureDataPool::isLoading(const std::string& id){
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    for (const auto& job : basisJobs){
+        if (job->id == id) return true;
+    }
+    for (const auto* builds : {&pendingBuilds, &backgroundBuilds}){
+        auto it = builds->find(id);
+        if (it != builds->end() && !it->second.task.isReady()) return true;
+    }
+    return false;
+}
+
 std::string TextureDataPool::describeLoading(size_t max, bool log){
     // the reads first, outside the pool's lock: a load finds its own by the token they share
     const AssetIOService::IOStats io = AssetIOService::instance().stats();
@@ -1657,7 +1673,6 @@ void TextureDataPool::clear(){
     {
 		std::lock_guard<std::mutex> lock(cacheMutex);
 		quiescePending(false);
-		generators.clear();
 	}
     texturesdata_t entries;
     {
@@ -1671,6 +1686,11 @@ void TextureDataPool::clear(){
     }
     poolPlannedReloads.clear();
     poolBudgetDirty = false;
+}
+
+void TextureDataPool::clearGenerators(){
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    generators.clear();
 }
 
 void TextureDataPool::clearUnused(){

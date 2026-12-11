@@ -55,6 +55,7 @@ namespace {
             else if (name == "cpu") out |= TEXTURE_FLAG_CPU_READABLE;
             else if (name == "streamable") out |= TEXTURE_FLAG_STREAMABLE;
             else if (name == "cube") out |= TEXTURE_FLAG_CUBE;
+            else if (name == "ggx") out |= TEXTURE_FLAG_GGX;
         }
         return out;
     }

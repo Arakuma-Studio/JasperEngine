@@ -35,6 +35,8 @@
 #include "LuaContentViews.h"
 #include "ScriptScheduler.h"
 #include "ScriptEvent.h"
+#include "LuaHooks.h"
+#include "debug/EventTrace.h"
 #include "ScriptMessages.h"
 #include "util/FunctionSubscribe.h"
 #include "util/CrashHook.h"
@@ -145,7 +147,7 @@
 using namespace jasperengine;
 
 // One bytecode compile serves every target and a script computes the same on each, only while
-// every target's Lua has these number sizes (luaconf.h, engine/libs/lua/PATCHES.md 3)
+// every target's Lua has these number sizes (luaconf.h, engine/libs/lua/PATCHES.md 5)
 static_assert(sizeof(lua_Integer) == 8 && sizeof(lua_Number) == 8, "Lua integers and floats must be 64-bit on every target");
 
 
@@ -345,6 +347,8 @@ void LuaBinding::createLuaState(){
     registerHelpersFunctions(luastate);
 
     collectLoadedModuleNames(luastate, baselineLuaModules);
+    // the clients of the shared Lua hook armed before this state existed (breakpoints)
+    LuaHooks::stateCreated();
 
     std::vector<std::string> names = collectGlobalNames(luastate);
     std::scoped_lock lock(engineGlobalNamesMutex);
@@ -1137,6 +1141,19 @@ static void noteUIPointerSubscription(lua_State* L, int eventIndex, int selfInde
     }
 }
 
+namespace {
+    // Engine.onUpdate and the other callbacks of every frame: RegisterEvent on one is not traced
+    // (one line a frame per script is noise; script-debugging R13)
+    bool isPerFrameEngineEvent(lua_State* L, int index) {
+        if (!luabridge::isInstance<FunctionSubscribe<void()>>(L, index)) return false;
+        auto event = luabridge::get<FunctionSubscribe<void()>*>(L, index);
+        if (!event) return false;
+        const FunctionSubscribe<void()>* value = event.value();
+        return value == &Engine::onUpdate || value == &Engine::onFixedUpdate || value == &Engine::onPostUpdate ||
+               value == &Engine::onDraw;
+    }
+}
+
 // Common implementation for event registration
 int LuaBinding::luaRegisterEventImpl(lua_State* L, int eventIndex, int selfIndex, const char* methodName, const char* tag, bool guardActive,
                                      int32_t priority) {
@@ -1173,6 +1190,9 @@ int LuaBinding::luaRegisterEventImpl(lua_State* L, int eventIndex, int selfIndex
     lua_pushstring(L, "__scriptRef");
     // (9) Simulation Culling's family of the engine event (D7), learnt once here from its name
     lua_pushinteger(L, guardActive ? detail::engineEventFamily(methodName) : 0);
+    // (10) the `events` trace of a component event's delivery (EventTrace): not an Engine.on*
+    // lifecycle callback (one a frame), not a Lua Event, whose dispatch is traced itself
+    lua_pushboolean(L, !guardActive && !luabridge::isInstance<ScriptEvent>(L, eventIndex) && !isPerFrameEngineEvent(L, eventIndex));
     lua_pushcclosure(L,
         [](lua_State* Linner) -> int {
             int nargs = lua_gettop(Linner);
@@ -1240,12 +1260,17 @@ int LuaBinding::luaRegisterEventImpl(lua_State* L, int eventIndex, int selfIndex
                     lua_pushstring(Linner, "__name");
                     lua_rawget(Linner, lua_upvalueindex(2));
                     const char* className = lua_isstring(Linner, -1) ? lua_tostring(Linner, -1) : "Script";
-                    Log::warn("%s: event handler '%s' is %s, not a function: its calls are skipped until it is one again",
-                              className, lua_tostring(Linner, lua_upvalueindex(1)), luaL_typename(Linner, -2));
+                    char text[256];
+                    std::snprintf(text, sizeof(text), "%s: event handler '%s' is %s, not a function: its calls are skipped until it is one again",
+                                  className, lua_tostring(Linner, lua_upvalueindex(1)), luaL_typename(Linner, -2));
+                    EventTrace::failure(LogLevel::Warn, text);
                     lua_pop(Linner, 1);
                 }
                 lua_pop(Linner, 1);
                 return 0;
+            }
+            if (lua_toboolean(Linner, lua_upvalueindex(10)) && EventTrace::enabled()) {
+                EventTrace::engineEvent(Linner, lua_upvalueindex(2), lua_tostring(Linner, lua_upvalueindex(1)), 1, nargs);
             }
             lua_pushvalue(Linner, lua_upvalueindex(2)); // self
 
@@ -1275,7 +1300,7 @@ int LuaBinding::luaRegisterEventImpl(lua_State* L, int eventIndex, int selfIndex
             // Filters like preSolve2D read what the method returns
             return lua_gettop(Linner) - nargs;
         },
-        9);
+        10);
     int closureIndex = lua_gettop(L);
 
     // a Lua Event: the listener is the script's own, dropped once it is released
@@ -1473,6 +1498,137 @@ int LuaBinding::luaRegisterEngineEvent(lua_State* L) {
 }
 
 namespace {
+    // Shared Script Modules (#565): the module of each file a run made, by its key
+    bool sharedScriptModulesOn = false;
+    const char* const SHARED_SCRIPT_MODULES = "jasperengine.sharedScriptModules";
+
+    // One key per file, whatever spelling named it ("scripts\X.lua", "./scripts/a/../X.lua",
+    // require's "scripts.X" and "scripts/X" all resolve to "scripts/X.lua")
+    std::string sharedModuleKey(const std::string& path) {
+        std::vector<std::string> parts;
+        std::string part;
+        const auto flush = [&parts, &part]() {
+            if (part == "..") {
+                if (!parts.empty()) parts.pop_back();
+            } else if (!part.empty() && part != ".") {
+                parts.push_back(part);
+            }
+            part.clear();
+        };
+        for (const char c : path) {
+            if (c == '/' || c == '\\') flush();
+            else part += c;
+        }
+        flush();
+        std::string key;
+        for (const std::string& name : parts) {
+            if (!key.empty()) key += '/';
+            key += name;
+        }
+        return key;
+    }
+
+    void pushSharedModules(lua_State* L) {
+        if (lua_getfield(L, LUA_REGISTRYINDEX, SHARED_SCRIPT_MODULES) == LUA_TTABLE) return;
+        lua_pop(L, 1);
+        lua_newtable(L);
+        lua_pushvalue(L, -1);
+        lua_setfield(L, LUA_REGISTRYINDEX, SHARED_SCRIPT_MODULES);
+    }
+
+    // pushes the module kept under key; false (nothing pushed) when there is none
+    bool pushSharedModuleByKey(lua_State* L, const std::string& key) {
+        pushSharedModules(L);
+        lua_getfield(L, -1, key.c_str());
+        lua_remove(L, -2);
+        if (!lua_isnil(L, -1)) return true;
+        lua_pop(L, 1);
+        return false;
+    }
+
+    // keeps the value at the top (popped) under key
+    void storeSharedModule(lua_State* L, const std::string& key) {
+        pushSharedModules(L);
+        lua_insert(L, -2);
+        lua_setfield(L, -2, key.c_str());
+        lua_pop(L, 1);
+    }
+
+    // require's loader in the shared mode: the file's chunk (upvalue 1) runs once and what it
+    // returns is kept under its key (upvalue 2); an error goes on to require
+    int runSharedModuleChunk(lua_State* L) {
+        const int nargs = lua_gettop(L);
+        lua_pushvalue(L, lua_upvalueindex(1));
+        lua_insert(L, 1);
+        lua_call(L, nargs, 1);
+        // require's value for a module returning nothing
+        if (lua_isnil(L, -1)) {
+            lua_pop(L, 1);
+            lua_pushboolean(L, 1);
+        }
+        lua_pushvalue(L, -1);
+        storeSharedModule(L, lua_tostring(L, lua_upvalueindex(2)));
+        return 1;
+    }
+
+    int returnSharedModule(lua_State* L) {
+        lua_pushvalue(L, lua_upvalueindex(1));
+        return 1;
+    }
+
+    // the loaded chunk at the top becomes require's loader of the module kept under `key`: in the
+    // shared mode the module a run already made, else the chunk run once and kept
+    void shareModuleLoaderByKey(lua_State* L, const std::string& key) {
+        if (!sharedScriptModulesOn) return;
+        if (pushSharedModuleByKey(L, key)) {
+            lua_remove(L, -2);
+            lua_pushcclosure(L, returnSharedModule, 1);
+            return;
+        }
+        lua_pushstring(L, key.c_str());
+        lua_pushcclosure(L, runSharedModuleChunk, 2);
+    }
+
+    // the same for the file `path` (content outside the bundles)
+    void shareModuleLoader(lua_State* L, const std::string& path, bool preview) {
+        if (!preview) shareModuleLoaderByKey(L, sharedModuleKey(path));
+    }
+
+    // With content views a copy a bundle holds is one module per identity (its path and content
+    // hash), so an attached script and require() of the same copy share it and two copies of a
+    // path never do; a file no bundle holds keeps its path's key
+    std::string sharedModuleKeyIn(LuaContentViews* views, int view, const std::string& path) {
+        if (views) {
+            syncLuaViewGeneration(views);
+            const LuaViewResolved& resolved = resolveLuaView(views, view, path);
+            if (resolved.held) return resolved.identity;
+        }
+        return sharedModuleKey(path);
+    }
+}
+
+void LuaBinding::setSharedScriptModules(bool shared) {
+    sharedScriptModulesOn = shared;
+}
+
+bool LuaBinding::sharedScriptModules() {
+    return sharedScriptModulesOn;
+}
+
+bool LuaBinding::pushSharedScriptModule(lua_State* L, const std::string& path) {
+    return sharedScriptModulesOn && pushSharedModuleByKey(L, sharedModuleKey(path));
+}
+
+bool LuaBinding::pushSharedScriptModuleCopy(lua_State* L, const std::string& identity) {
+    return sharedScriptModulesOn && pushSharedModuleByKey(L, identity);
+}
+
+void LuaBinding::setSharedScriptModuleCopy(lua_State* L, const std::string& identity, int index) {
+    lua_pushvalue(L, index);
+    storeSharedModule(L, identity);
+}
+
+namespace {
     // An editor script (S23: a file under a folder named Editor with ---@menu, ---@toolbar or
     // ---@validate annotations) belongs to the editor: a game never require()s it
     bool isEditorScriptModule(const std::string& chunkPath, const unsigned char* bytes, size_t length){
@@ -1512,8 +1668,11 @@ namespace {
             return true;
         }
         const std::string chunkName = lua_reload::chunkName(path);
-        if (luaL_loadbuffer(L, reinterpret_cast<const char*>(source.bytes.data()), source.bytes.size(), chunkName.c_str()) == LUA_OK)
+        if (luaL_loadbuffer(L, reinterpret_cast<const char*>(source.bytes.data()), source.bytes.size(), chunkName.c_str()) == LUA_OK) {
+            // tagged before the shared mode wraps it: the chunk's own cell names its view
             tagLuaViewChunk(L, -1, source.bundle, source.identity);
+            shareModuleLoaderByKey(L, source.identity);
+        }
         return true;
     }
 }
@@ -1546,6 +1705,7 @@ int LuaBinding::moduleLoader(lua_State *L) {
         if (status == LUA_OK && pushPreviewEnvironment(L) && !lua_setupvalue(L, -2, 1)) lua_pop(L, 1);
         // content outside the bundles is shared by every view: it requires in the newest
         if (status == LUA_OK && activeLuaViews()) tagLuaViewChunk(L, -1, -1, std::string());
+        if (status == LUA_OK) shareModuleLoader(L, chunkPath, isPreviewContext());
         
         return 1;
     }
@@ -1561,6 +1721,7 @@ int LuaBinding::moduleLoader(lua_State *L) {
                                           lua_reload::chunkName("lua/" + chunkPath).c_str());
         if (status == LUA_OK && pushPreviewEnvironment(L) && !lua_setupvalue(L, -2, 1)) lua_pop(L, 1);
         if (status == LUA_OK && activeLuaViews()) tagLuaViewChunk(L, -1, -1, std::string());
+        if (status == LUA_OK) shareModuleLoader(L, "lua/" + chunkPath, isPreviewContext());
         
         return 1;
     }
@@ -1866,6 +2027,8 @@ void LuaBinding::registerClasses(lua_State *L){
     registerLevelClasses(L);
     registerCrashClasses(L);
     registerBundleClasses(L);
+    // Debug Draw and Debug.breakPlay (docs/specs/script-debugging.md)
+    registerDebugClasses(L);
     registerDataAssetClasses(L);
     registerInputRecordingClasses(L);
     registerLocalizationClasses(L);
@@ -2016,6 +2179,8 @@ void LuaBinding::cleanup(){
     clearScriptChunks(luastate);
     lua_reload::clearGenerations();
     if (luastate) {
+        // the shared hook's clients stay armed for the next state (LuaHooks::stateCreated)
+        LuaHooks::stateClosing();
         lua_close(luastate);
         luastate = NULL;
     }
@@ -2176,6 +2341,10 @@ void LuaBinding::clearLoadedProjectModules() {
     DataAsset::clear(L);
     lua_reload::clearGenerations();
     if (!L) return;
+
+    // a shared module's state does not outlive its run
+    lua_pushnil(L);
+    lua_setfield(L, LUA_REGISTRYINDEX, SHARED_SCRIPT_MODULES);
 
     std::set<std::string> loadedModules;
     collectLoadedModuleNames(L, loadedModules);
@@ -2700,47 +2869,59 @@ bool LuaBinding::createLuaScriptInstance(lua_State* L, Scene* scene, Entity enti
     const bool preview = isPreviewContext();
     // content bundles: the copy the bundle of the scene sees, compiled once per copy
     LuaContentViews* views = preview ? nullptr : activeLuaViews();
-    int view = -1;
+    const int view = views ? views->bundleOfScene(SceneManager::getSceneIdOf(scene)) : -1;
     std::string copy;
-    bool fromView = false;
-    if (views) {
-        view = views->bundleOfScene(SceneManager::getSceneIdOf(scene));
-        const LuaViewLoad load = pushLuaViewScriptChunk(L, views, view, scriptEntry.path.str(), copy);
-        if (load == LuaViewLoad::Failed) return false;
-        fromView = load == LuaViewLoad::Pushed;
-        if (!fromView) copy.clear();
+    // the shared mode (#565): the file's module once a run made it (an instance, or require); with
+    // content views, the module of the copy this view sees
+    const bool shared = sharedScriptModulesOn && !preview;
+    const std::string sharedKey = shared ? sharedModuleKeyIn(views, view, scriptEntry.path.str()) : std::string();
+    const bool reused = shared && pushSharedModuleByKey(L, sharedKey);
+    if (reused && views) {
+        const LuaViewResolved& resolved = resolveLuaView(views, view, scriptEntry.path.str());
+        if (resolved.held) copy = resolved.identity;
+        auto compiled = luaViewState.scriptChunks.find(copy);
+        if (compiled != luaViewState.scriptChunks.end()) compiled->second.views.insert(view);
     }
-    auto chunk = (preview || fromView) ? scriptChunks.end() : scriptChunks.find(scriptEntry.path);
-    if (!fromView && chunk == scriptChunks.end()) {
-        std::string luaFile = std::string("lua://") + scriptEntry.path;
-        Data filedata;
-        if (filedata.open(luaFile.c_str()) != FileErrors::FILEDATA_OK) {
-            Log::error("Lua script file not found: %s", scriptEntry.path.c_str());
-            return false;
+    if (!reused) {
+        bool fromView = false;
+        if (views) {
+            const LuaViewLoad load = pushLuaViewScriptChunk(L, views, view, scriptEntry.path.str(), copy);
+            if (load == LuaViewLoad::Failed) return false;
+            fromView = load == LuaViewLoad::Pushed;
+            if (!fromView) copy.clear();
         }
+        auto chunk = (preview || fromView) ? scriptChunks.end() : scriptChunks.find(scriptEntry.path);
+        if (!fromView && chunk == scriptChunks.end()) {
+            std::string luaFile = std::string("lua://") + scriptEntry.path;
+            Data filedata;
+            if (filedata.open(luaFile.c_str()) != FileErrors::FILEDATA_OK) {
+                Log::error("Lua script file not found: %s", scriptEntry.path.c_str());
+                return false;
+            }
 
-        const std::string chunkName = lua_reload::chunkName(scriptEntry.path.str());
-        int loadStatus = luaL_loadbuffer(L, (const char*)filedata.getMemPtr(), filedata.length(), chunkName.c_str());
-        if (loadStatus != LUA_OK) {
-            logLuaError("Failed to load Lua file '%s': %s", scriptEntry.path.c_str(), getLuaStackErrorString(L, -1).c_str());
+            const std::string chunkName = lua_reload::chunkName(scriptEntry.path.str());
+            int loadStatus = luaL_loadbuffer(L, (const char*)filedata.getMemPtr(), filedata.length(), chunkName.c_str());
+            if (loadStatus != LUA_OK) {
+                logLuaError("Failed to load Lua file '%s': %s", scriptEntry.path.c_str(), getLuaStackErrorString(L, -1).c_str());
+                lua_pop(L, 1);
+                return false;
+            }
+            if (preview){
+                if (pushPreviewEnvironment(L) && !lua_setupvalue(L, -2, 1)) lua_pop(L, 1);
+            }else{
+                // content outside the bundles is shared by every view: it requires in the newest
+                if (views) tagLuaViewChunk(L, -1, -1, std::string());
+                chunk = scriptChunks.emplace(scriptEntry.path, luaL_ref(L, LUA_REGISTRYINDEX)).first;
+            }
+        }
+        if (!preview && !fromView) lua_rawgeti(L, LUA_REGISTRYINDEX, chunk->second);
+
+        int status = pcallWithTraceback(L, 0, 1);
+        if (status != LUA_OK) {
+            logLuaError("Failed to execute Lua module '%s': %s", scriptEntry.className.c_str(), getLuaStackErrorString(L, -1).c_str());
             lua_pop(L, 1);
             return false;
         }
-        if (preview){
-            if (pushPreviewEnvironment(L) && !lua_setupvalue(L, -2, 1)) lua_pop(L, 1);
-        }else{
-            // content outside the bundles is shared by every view: it requires in the newest
-            if (views) tagLuaViewChunk(L, -1, -1, std::string());
-            chunk = scriptChunks.emplace(scriptEntry.path, luaL_ref(L, LUA_REGISTRYINDEX)).first;
-        }
-    }
-    if (!preview && !fromView) lua_rawgeti(L, LUA_REGISTRYINDEX, chunk->second);
-
-    int status = pcallWithTraceback(L, 0, 1);
-    if (status != LUA_OK) {
-        logLuaError("Failed to execute Lua module '%s': %s", scriptEntry.className.c_str(), getLuaStackErrorString(L, -1).c_str());
-        lua_pop(L, 1);
-        return false;
     }
 
     if (!lua_istable(L, -1)) {
@@ -2749,6 +2930,10 @@ bool LuaBinding::createLuaScriptInstance(lua_State* L, Scene* scene, Entity enti
         return false;
     }
     const int moduleIndex = lua_gettop(L);
+    if (shared && !reused) {
+        lua_pushvalue(L, moduleIndex);
+        storeSharedModule(L, sharedKey);
+    }
 
     // The instance: its fields first (raw), then its metatable
     lua_newtable(L);
@@ -2784,6 +2969,13 @@ bool LuaBinding::createLuaScriptInstance(lua_State* L, Scene* scene, Entity enti
                    "gameObject); rename it. The script does not run.", scriptEntry.className.c_str(), reserved);
         lua_pop(L, 2);
         return false;
+    }
+    if (shared) {
+        // every instance keeps its engine members in a table of its own, never in the module
+        // require() callers share
+        lua_pushstring(L, "__scriptInstanceClass");
+        lua_pushboolean(L, 1);
+        lua_rawset(L, moduleIndex);
     }
 
     const int instanceIndex = lua_gettop(L);
@@ -2919,6 +3111,19 @@ namespace {
                 lua_pushlstring(L, identity.data(), identity.size());
                 lua_pushnil(L);
                 lua_rawset(L, modules);
+                // Shared Script Modules: the copy's shared module, patched above, follows it
+                if (LuaBinding::pushSharedScriptModuleCopy(L, identity)) {
+                    const int sharedOld = lua_gettop(L);
+                    lua_pushlstring(L, module.name.data(), module.name.size());
+                    lua_rawget(L, loaded);
+                    if (lua_rawequal(L, -1, sharedOld)) {
+                        LuaBinding::setSharedScriptModuleCopy(L, newIdentity, sharedOld);
+                        lua_pushnil(L);
+                        LuaBinding::setSharedScriptModuleCopy(L, identity, lua_gettop(L));
+                        lua_pop(L, 1);
+                    }
+                    lua_settop(L, sharedOld - 1);
+                }
                 LuaViewModule reloaded = module;
                 reloaded.chunkView = chunkView;
                 luaViewState.modules.erase(identity);

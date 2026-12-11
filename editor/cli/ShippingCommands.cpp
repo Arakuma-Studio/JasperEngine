@@ -212,7 +212,8 @@ namespace {
             "catalog, report and warning lines; exits 1 naming the cause and the fix when a bundle cannot export.\n"
             "Otherwise prints method, compile_reason, android_route, android_template, abis (an Android compile), engine_library\n"
             "(prebuilt <id>, or local (<reason>)), player, modules (the engine modules the build ships), left_out,\n"
-            "module (why one is needed), output, executable, content_manifest, artifact, warning and note\n"
+            "module (why one is needed), output, executable, content_manifest, artifact, signed (Windows Code Signing),\n"
+            "warning and note\n"
             "lines (and profile: with --profile; device:, installed: and url: with --run-device); exits 1 when the\n"
             "build or the device run fails, 2 on bad arguments.\n",
             executableName, executableName);
@@ -502,6 +503,7 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         report["content_manifest"] = result.contentManifest.string();
         // content-bundles R44, R58: the protection the build applied
         if (!result.protection.empty()) report["protection"] = result.protection;
+        if (!result.signingTool.empty()) report["signed"] = {{"tool", result.signingTool}, {"files", result.signedFiles}, {"kept", result.signingKept}};
         ordered_json artifacts = ordered_json::array();
         for (const fs::path& artifact : result.artifacts) artifacts.push_back(artifact.string());
         report["artifacts"] = artifacts;
@@ -619,6 +621,8 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
             if (!result.executable.empty()) std::printf("executable: %s\n", result.executable.string().c_str());
             if (!result.contentManifest.empty()) std::printf("content_manifest: %s\n", result.contentManifest.string().c_str());
             if (!result.protection.empty()) std::printf("protection: %s\n", result.protection.c_str());
+            for (const std::string& file : result.signedFiles) std::printf("signed: %s (%s)\n", file.c_str(), result.signingTool.c_str());
+            for (const std::string& file : result.signingKept) std::printf("signed_already: %s\n", file.c_str());
             for (const fs::path& artifact : result.artifacts) std::printf("artifact: %s\n", artifact.string().c_str());
         }
         for (const BuildWarning& warning : result.warnings) std::printf("warning: %s: %s\n", warning.code.c_str(), warning.message.c_str());

@@ -36,6 +36,12 @@ overrides. Without them a program's first draw with a new state compiles on the 
 The render thread finishes what the worker or the driver created within a per-frame budget
 (**Main Thread Budget**, 2 ms by default). At least one creation finishes every frame.
 
+Under a screen transition's held cover nothing is seen, so a frame may spend more: twice the rest of
+the last frame (its raster, its scripts), 50 ms at least and 500 ms at most, or 16 ms when something
+still draws over the cover (Cover UI off, the debug overlay); `deferred` then takes every program due
+instead of one a frame. Scripts and physics under the cover then tick a few times a second, their
+delta clamped to `Engine.maxDeltatime` (0.25 s by default): the rest of the time is skipped.
+
 ## While a variant is not ready
 
 - **Meshes, terrain and sprites** draw the nearest variant that is ready, the same one a build
@@ -126,7 +132,19 @@ end
 -- variants and pipelines still being created, and whether none is
 local pending = ShaderPool.getPendingShaderCount() + ShaderPool.getPendingPipelineCount()
 local idle = ShaderPool.isGpuCreationIdle()
+-- the creation run in progress (the last one once idle): a loading scene's bar
+local total = ShaderPool.getShaderCreationTotal()
+local bar = total > 0 and ShaderPool.getCreatedShaderCount() / total or 1.0
 ```
+
+A creation run starts when a shader or pipeline is pending and ends when none is. Its total is what
+it created plus what is pending now, so it grows while scenes still ask for variants.
+
+`Transition.loadScene` reveals once the new scenes have drawn a frame, and a scene has loaded only
+when every object has its own variant (a stand-in does not count). A slow GPU can hold the cover
+for minutes: a game that wants something on screen meanwhile shows a loading scene
+(`SceneManager.setLoadingScene`, `loadingDelay`), which the transition reveals while the load runs,
+and draws the bar there.
 
 ## Settings
 
@@ -150,3 +168,10 @@ For tests, `JASPER_ASYNC_SHADERS=sync|worker|parallel|deferred` forces a mode, a
   monitors are "Shaders pending" and "Pipelines pending".
 - `get_render_stats` returns `shader_creation` (mode, pending counts, `last_frame_main_ms`,
   `max_main_ms`, warm-up state).
+- A game's log: a creation run longer than 2 s logs `[gpu] creating shaders: N of M (T s)` at most
+  every 5 s (with the pipelines pending, if any), and `[gpu] shaders ready: N in T s` when it ends.
+  A quicker run logs nothing. A `Transition.loadScene` cover held 5 s past its cover logs
+  `[transition] cover held ...: waiting for scene '<name>' to load (P %)` (or to draw its first
+  frame), with the shaders' N of M while a run is in progress, and again every 30 s.
+- The `Engine ready` line is the smoke tests' signal: only with `JASPERENGINE_READY_SIGNAL` (the
+  Android property `debug.jasperengine.ready_signal`) or the player's `--after-ready`.

@@ -70,7 +70,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"Contact3D", 0x1ed07a59u},
         {"Manifold2D", 0x44d54ffau},
         {"CollideShapeResult3D", 0x5fa5c569u},
-        {"CharacterController", 0x39a05586u},
+        {"CharacterController", 0x2db0f562u},
         {"CharacterController2D", 0x1552b032u},
         {"ControllerColliderHit", 0x8de113a0u},
         // S96: what the queries return (a collider's GameObject, body, index, tag and trigger flag)
@@ -164,6 +164,9 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
 
 const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClasses() {
     static const std::map<std::string, std::set<std::string>> classes = {
+        // Debug Draw's lines are a LineRenderer's, made at runtime, as Physics.debugDraw's: its draw*
+        // functions are relevant (when the build draws them); clearing and Debug.breakPlay are not
+        {"Debug", {"clear", "breakPlay", "drawEnabled"}},
         // queries and collision rules, not the debug drawing: its lines are a LineRenderer's, made at
         // runtime, whose shader no scene's cook asked for
         {"Physics", {
@@ -261,6 +264,10 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "rightClip", "bottomClip", "topClip", "aspect", "yfov", "type", "target", "up", "cullingMask"}},
     };
     return classes;
+}
+
+bool ShaderNeutralApi::isDebugDrawName(const std::string& name) {
+    return name == "drawLine" || name == "drawRay" || name == "drawWireBox" || name == "drawWireSphere" || name == "drawText";
 }
 
 bool ShaderNeutralApi::isNeutralClass(const std::string& name) {

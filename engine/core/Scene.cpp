@@ -11,12 +11,14 @@
 #include "script/ScriptRuntime.h"
 #include "Scene.h"
 #include "lighting/BakedLightingData.h"
+#include "debug/DebugDraw.h"
 #include "component/ComponentEvents.h"
 #include "shader/ShaderGlobals.h"
 #include "script/AsyncOwner.h"
 
 #include "object/Camera.h"
 #include "Engine.h"
+#include "render/SystemRender.h"
 #include "Screen.h"
 
 #include "subsystem/RenderSystem.h"
@@ -61,8 +63,29 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 
 using namespace jasperengine;
+
+namespace {
+    // Every Scene alive, for a view loss (Scene::releaseLiveScenesGpu). A Scene deleted on another
+    // thread while a view loss releases them waits for it to end, so the release never reaches a
+    // deleted one; one deleted on the releasing thread itself is skipped
+    struct LiveSceneRegistry {
+        std::mutex mutex;
+        std::condition_variable released;
+        std::vector<Scene*> scenes;
+        bool releasing = false;
+        std::thread::id releaser;
+    };
+
+    LiveSceneRegistry& liveSceneRegistry(){
+        static LiveSceneRegistry* registry = new LiveSceneRegistry();
+        return *registry;
+    }
+}
 
 Scene::Scene() : EntityRegistry() {
     init();
@@ -149,9 +172,20 @@ void Scene::init(){
         world.continuousPairs = Physics2D::getNewSceneContinuousPairs();
         setPhysics2DWorldSettings(world);
     }
+
+    LiveSceneRegistry& live = liveSceneRegistry();
+    std::lock_guard<std::mutex> lock(live.mutex);
+    live.scenes.push_back(this);
 }
 
 Scene::~Scene(){
+    {
+        LiveSceneRegistry& live = liveSceneRegistry();
+        std::unique_lock<std::mutex> lock(live.mutex);
+        if (live.releasing && live.releaser != std::this_thread::get_id())
+            live.released.wait(lock, [&live](){ return !live.releasing; });
+        live.scenes.erase(std::remove(live.scenes.begin(), live.scenes.end(), this), live.scenes.end());
+    }
     tearingDown = true;
     // async work owned by the scene or its GameObjects ends without its callbacks
     AsyncOwners::sceneDestroyed(this);
@@ -549,6 +583,70 @@ void Scene::setBakeDepthTileSize(int size){
 
 int Scene::getBakeDepthTileSize() const{
     return settings.bakeDepthTileSize;
+}
+
+void Scene::setBakeIndirect(bool indirect){
+    settings.bakeIndirect = indirect;
+}
+
+bool Scene::getBakeIndirect() const{
+    return settings.bakeIndirect;
+}
+
+void Scene::setBakeIndirectBounces(int bounces){
+    settings.bakeIndirectBounces = bakedlighting::snapIndirectBounces(bounces);
+}
+
+int Scene::getBakeIndirectBounces() const{
+    return settings.bakeIndirectBounces;
+}
+
+void Scene::setBakeSkySamples(int samples){
+    settings.bakeSkySamples = bakedlighting::snapSkySamples(samples);
+}
+
+int Scene::getBakeSkySamples() const{
+    return settings.bakeSkySamples;
+}
+
+void Scene::setBakeIndirectResolution(float pointsPerMeter){
+    settings.bakeIndirectResolution = bakedlighting::snapIndirectResolution(pointsPerMeter);
+}
+
+float Scene::getBakeIndirectResolution() const{
+    return settings.bakeIndirectResolution;
+}
+
+void Scene::setBakeLightProbes(int mode){
+    settings.bakeLightProbes = std::clamp(mode, (int)LightProbeBakeMode::OFF, (int)LightProbeBakeMode::AUTO);
+}
+
+int Scene::getBakeLightProbes() const{
+    return settings.bakeLightProbes;
+}
+
+void Scene::setBakeProbeSpacing(float meters){
+    settings.bakeProbeSpacing = bakedlighting::snapProbeSpacing(meters);
+}
+
+float Scene::getBakeProbeSpacing() const{
+    return settings.bakeProbeSpacing;
+}
+
+void Scene::setBakeMaxProbes(int probes){
+    settings.bakeMaxProbes = bakedlighting::snapMaxProbes(probes);
+}
+
+int Scene::getBakeMaxProbes() const{
+    return settings.bakeMaxProbes;
+}
+
+void Scene::setBakeReflectionBounces(int bounces){
+    settings.bakeReflectionBounces = bakedlighting::snapReflectionBounces(bounces);
+}
+
+int Scene::getBakeReflectionBounces() const{
+    return settings.bakeReflectionBounces;
 }
 
 double Scene::getSceneTime() const{
@@ -1568,11 +1666,20 @@ void Scene::load(){
         camera = resolveDisplayCamera(NULL_ENTITY);
     }
 
+    if (!Engine::isViewLoaded())
+        return;
+    // loaded in a lost context and not released at its loss (a scene a loading thread was
+    // building then): its objects go first, or its meshes would keep the lost context's handles
+    const uint64_t context = SystemRender::getContextId();
+    const uint64_t loadedIn = gpuContext.load();
+    if (loadedIn != 0 && loadedIn != context && !gpuReleased.load())
+        Engine::releaseSceneGpuOfLostContext(this);
+
     for (auto const &pair: systems) {
-        if (Engine::isViewLoaded()){
-            pair.second->load();
-        }
+        pair.second->load();
     }
+    gpuContext.store(context);
+    gpuReleased.store(false);
 }
 
 BakedLightingRuntime& Scene::getBakedLightingRuntime(){
@@ -1587,6 +1694,13 @@ SceneBvh& Scene::getPickBvh(){
         pickBvh = std::make_unique<SceneBvh>(this);
     }
     return *pickBvh;
+}
+
+DebugDrawState& Scene::getDebugDraw(){
+    if (!debugDrawState){
+        debugDrawState = std::make_unique<DebugDrawState>(this);
+    }
+    return *debugDrawState;
 }
 
 void Scene::notifyPickStructure(Signature components){
@@ -1611,6 +1725,7 @@ void Scene::releaseGpu(){
     for (auto const& pair : systems){
         pair.second->releaseGpu();
     }
+    gpuReleased.store(true);
 }
 
 void Scene::restoreGpu(){
@@ -1618,11 +1733,40 @@ void Scene::restoreGpu(){
         camera = resolveDisplayCamera(NULL_ENTITY);
     }
 
+    if (!Engine::isViewLoaded())
+        return;
     for (auto const& pair : systems){
-        if (Engine::isViewLoaded()){
-            pair.second->restoreGpu();
-        }
+        pair.second->restoreGpu();
     }
+    gpuContext.store(SystemRender::getContextId());
+    gpuReleased.store(false);
+}
+
+void Scene::releaseLiveScenesGpu(){
+    LiveSceneRegistry& live = liveSceneRegistry();
+    std::vector<Scene*> snapshot;
+    {
+        std::lock_guard<std::mutex> lock(live.mutex);
+        live.releasing = true;
+        live.releaser = std::this_thread::get_id();
+        snapshot = live.scenes;
+    }
+    // (outside the lock: a system's release may make or delete a Scene)
+    for (Scene* scene : snapshot){
+        {
+            std::lock_guard<std::mutex> lock(live.mutex);
+            if (std::find(live.scenes.begin(), live.scenes.end(), scene) == live.scenes.end())
+                continue;
+        }
+        if (scene->gpuContext.load() == 0 || scene->gpuReleased.load())
+            continue;
+        scene->releaseGpu();
+    }
+    {
+        std::lock_guard<std::mutex> lock(live.mutex);
+        live.releasing = false;
+    }
+    live.released.notify_all();
 }
 
 void Scene::scheduleSubSystem(const std::string& name, SubSystem* system, const SystemDescriptor& descriptor){

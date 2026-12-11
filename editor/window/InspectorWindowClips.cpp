@@ -1714,6 +1714,13 @@ bool editor::InspectorWindow::drawInspectedAsset(){
         vfxedit::drawVfxAssetPage(project, asset);
         return true;
     }
+    // a .preset: its component and properties (InspectorPresets.cpp)
+    if (Util::isPresetFile(file)){
+        std::error_code ec;
+        if (!fs::is_regular_file(asset, ec)) return false;
+        drawPresetAsset(asset);
+        return true;
+    }
     // a .fogprofile: its fields and users (InspectorFogProfiles.cpp)
     if (Util::isFogProfileFile(file)){
         std::error_code ec;

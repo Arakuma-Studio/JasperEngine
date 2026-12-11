@@ -16,7 +16,7 @@
 //   - lua_Number is double everywhere (LUA_FLOAT_DEFAULT).
 //   - lua_Integer is long long (8 bytes) everywhere (LUA_INT_DEFAULT): LUA_C89_NUMBERS, which
 //     made it a `long` (4 bytes on the 32-bit Android ABIs) under Android's -DLUA_USE_C89, is
-//     always off (engine/libs/lua/PATCHES.md 3); wasm32, armeabi-v7a and x86 have a 64-bit long long.
+//     always off (engine/libs/lua/PATCHES.md 5); wasm32, armeabi-v7a and x86 have a 64-bit long long.
 //     A static_assert in engine/core/script/LuaBinding.cpp fails the build of a target where
 //     lua_Integer or lua_Number is not 8 bytes.
 //   - Every target is little-endian with IEEE 754 doubles (x86, x86_64, ARM, wasm32).

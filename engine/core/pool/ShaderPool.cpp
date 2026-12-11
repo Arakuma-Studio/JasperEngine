@@ -3,6 +3,7 @@
 
 #include "ShaderPool.h"
 #include "render/SystemRender.h"
+#include "render/ShaderCreationProgress.h"
 
 #include "Log.h"
 #include "Engine.h"
@@ -1712,6 +1713,34 @@ size_t ShaderPool::getPendingPipelineCount(){
 
 bool ShaderPool::isGpuCreationIdle(){
     return SystemRender::isGpuCreationIdle();
+}
+
+namespace {
+    // main thread (Engine::updateGpuCreation, Lua)
+    ShaderCreationProgress& shaderCreationProgress(){
+        static ShaderCreationProgress progress;
+        return progress;
+    }
+}
+
+void ShaderPool::updateCreationProgress(double nowSeconds){
+    const GpuCreationStats stats = SystemRender::getGpuCreationStats();
+    const std::string line = shaderCreationProgress().update(nowSeconds, RuntimeShaderCompiler::getPendingCount() + stats.pendingShaders,
+                                                             stats.pendingPipelines, stats.createdShaders);
+    if (!line.empty())
+        Log::print("%s", line.c_str());
+}
+
+size_t ShaderPool::getCreatedShaderCount(){
+    return static_cast<size_t>(shaderCreationProgress().getCreated());
+}
+
+size_t ShaderPool::getShaderCreationTotal(){
+    return static_cast<size_t>(shaderCreationProgress().getTotal());
+}
+
+bool ShaderPool::isShaderCreationRunning(){
+    return shaderCreationProgress().isRunning();
 }
 
 bool ShaderPool::isCreationIdle(){

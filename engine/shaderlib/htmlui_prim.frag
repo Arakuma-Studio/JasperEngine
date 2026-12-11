@@ -302,8 +302,9 @@ void main() {
                 size = vec2(textureSize(sampler2D(u_htmluiTexture3, u_htmlui_smp3), 0));
             }
             float kind = (slot == 0) ? slots.kind.x : ((slot == 1) ? slots.kind.y : ((slot == 2) ? slots.kind.z : slots.kind.w));
+            // (text[] bounded as the textures are: an index past a uniform array is undefined on GLES3)
             if (kind > 1.5)
-                color *= htmluiDistanceTextOf(texel, v_local.zw * size, p, slots.text[slot]);
+                color *= htmluiDistanceTextOf(texel, v_local.zw * size, p, slots.text[min(slot, 3)]);
             else if (kind > 0.5)
                 color *= texel.r;
             else

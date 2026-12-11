@@ -746,6 +746,7 @@ TEST(LightBakerTest, BounceDoesNotCrossCharts){
     input.contributors.push_back(c);
     LightBakeContributor wall = wallAt(2, 0.1f, -3.0f, 3.0f, 0.0f, 3.0f);
     wall.submeshes[0].albedoLuminance = 0.9f;
+    wall.submeshes[0].albedo = Vector3(0.9f, 0.9f, 0.9f);   // (the bounce takes the colour, R63)
     input.contributors.push_back(wall);
     LightBakeLight light = pointLight(10, Vector3(-1.0f, 1.0f, 0.0f), 40.0f);
     light.bakeBounce = true;
@@ -778,9 +779,11 @@ namespace {
         input.settings.bounceSamples = 16;
         LightBakeContributor floor = floorAt(1, 0, 0, 0, 6.0f);
         floor.submeshes[0].albedoLuminance = 0.0f;
+        floor.submeshes[0].albedo = Vector3(0.0f, 0.0f, 0.0f);   // (the bounce takes the colour, R63)
         input.contributors.push_back(floor);
         LightBakeContributor wall = wallAt(2, 3.0f, -3.0f, 3.0f, 0.0f, 3.0f);
         wall.submeshes[0].albedoLuminance = 1.0f;
+        wall.submeshes[0].albedo = Vector3(1.0f, 1.0f, 1.0f);   // (the bounce takes the colour, R63)
         input.contributors.push_back(wall);
         LightBakeLight light = pointLight(10, Vector3(0.0f, 1.0f, 0.0f), 10.0f);
         light.bakeBounce = true;
@@ -824,6 +827,7 @@ TEST(LightBakerTest, BounceOnlyLightIsInReceiverList){
     input.contributors.push_back(panel);
     LightBakeContributor wall = wallAt(2, 3.0f, -3.0f, 3.0f, 0.0f, 3.0f);
     wall.submeshes[0].albedoLuminance = 1.0f;
+    wall.submeshes[0].albedo = Vector3(1.0f, 1.0f, 1.0f);   // (the bounce takes the colour, R63)
     input.contributors.push_back(wall);
     LightBakeLight light = pointLight(10, Vector3(0.0f, 1.0f, 0.0f), 10.0f);
     light.bakeBounce = true;
@@ -975,6 +979,7 @@ TEST(LightBakerSlow, BounceMatchesReferenceGather){
         c.entity = face.entity;
         LightBakeSubmesh s = surface(true, true);
         s.albedoLuminance = albedo;
+        s.albedo = Vector3(albedo, albedo, albedo);   // (the bounce takes the colour, R63)
         addQuad(c, s, face.corner, face.u, face.v, 0, 0, 1, 1);
         c.submeshes.push_back(s);
         input.contributors.push_back(c);
@@ -1134,6 +1139,58 @@ TEST(LightBakerBench, DISABLED_BenchScene){
     wall = timed(bounce, result);
     printBench("dirty after one light", result, wall);
     EXPECT_TRUE(result.report.ranDirty);
+}
+
+// R46 (docs/specs/baked-probes-and-indirect.md), by hand: the bench scene with Baked Indirect at its
+// default settings (2 bounces, 128 sky samples, 4 gather points a metre), Auto light probes up to
+// 2,048 and one Baked Reflection Probe of 128 texels a face. Each line starts "R46 bench:" for grepping
+TEST(LightBakerBench, DISABLED_BenchSceneIndirectProbes){
+    LightBakeInput input = benchScene(LightBakeQuality::FINAL, true);
+    const BakedLightingSettings defaults;
+    input.settings.indirect = true;
+    input.settings.indirectBounces = defaults.indirectBounces;
+    input.settings.skySamples = defaults.skySamples;
+    input.settings.indirectResolution = defaults.indirectResolution;
+    input.settings.lightProbes = LightProbeBakeMode::AUTO;
+    input.settings.maxProbes = 2048;
+    input.sky.kind = LightBakeSky::Kind::COLOR;
+    input.sky.color = Vector3(0.4f, 0.5f, 0.7f);
+    for (const LightBakeLight& light : input.lights){
+        LightBakeCaptureLight capture;
+        capture.type = light.spot ? LightBakeCaptureLight::Type::SPOT : LightBakeCaptureLight::Type::POINT;
+        capture.position = light.position;
+        capture.direction = light.direction;
+        capture.color = Vector3(1.0f, 1.0f, 1.0f);
+        capture.range = light.range;
+        if (light.spot){
+            capture.outerConeCos = light.outerConeCos;
+            capture.innerConeCos = light.outerConeCos + 0.05f;
+        }
+        input.captureLights.push_back(capture);
+    }
+    LightBakeReflectionProbe probe;
+    probe.entity = 20000;
+    probe.position = Vector3(0.0f, 1.5f, 0.0f);
+    probe.resolution = 128;
+    probe.boxMin = Vector3(-20.0f, -1.0f, -20.0f);
+    probe.boxMax = Vector3(20.0f, 10.0f, 20.0f);
+    input.reflectionProbes.push_back(probe);
+
+    const auto start = std::chrono::steady_clock::now();
+    const LightBakeResult result = LightBaker::bake(input);
+    const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    std::printf("R46 bench: %u hardware threads, %d job workers, %.2f s wall, ok %d, %d indirect layers, "
+                "%u probes kept (%u pruned, %u dropped), %u reflection probes captured\n",
+                std::thread::hardware_concurrency(), jobs::system().getWorkerCount(), wall, result.ok() ? 1 : 0,
+                result.report.indirectLayers, result.report.probesKept, result.report.probesPruned, result.report.probesDropped,
+                result.report.reflectionProbesCaptured);
+    for (int p = 0; p < LIGHT_BAKE_PHASE_COUNT; p++){
+        std::printf("R46 bench:   %-18s %.3f s\n", lightBakePhaseName((LightBakePhase)p), result.report.seconds[p]);
+    }
+    ASSERT_TRUE(result.ok()) << result.message;
+    EXPECT_TRUE(result.report.indirectBaked);
+    EXPECT_GT(result.report.probesKept, 0u);
+    EXPECT_EQ(result.report.reflectionProbesCaptured, 1u);
 }
 
 }

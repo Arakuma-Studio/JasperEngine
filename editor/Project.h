@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "preset/DefaultPreset.h"
 #include "subsystem/GamepadCursor.h"
 #include "terrain/TerrainQuality.h"
 #include "window/GameResolutions.h"
@@ -52,6 +53,7 @@
 #include "vcs/VcsTypes.h"
 #include "util/PlatformRules.h"
 #include "util/ApplePrivacy.h"
+#include "platform/WindowsCodeSigning.h"
 #include "window/SpriteNormalsWindowSettings.h"
 #include "input/InputActions.h"
 #include "shader/ShaderGlobals.h"
@@ -96,6 +98,7 @@ namespace jasperengine::editor{
     class ScriptAttach;         // editor/util/ScriptAttach.h
     class FbxImportQueue;       // editor/model/FbxImportQueue.h
     class ProjectFileList;      // editor/project/ProjectFileList.h
+    class ScriptBreakpoints;    // editor/util/ScriptBreakpoints.h
     struct BakedPrefab;
     namespace vcs {
         class VcsService;
@@ -857,6 +860,7 @@ namespace jasperengine::editor{
         std::string companyName;
         std::string fileVersion;
         std::string productVersion;
+        WindowsCodeSigning signing;
     };
 
     struct MacOSProjectSettings {
@@ -985,6 +989,18 @@ namespace jasperengine::editor{
     struct PlaySessionTestAccess;
     // editor/tests/project/ProjectPrefabMaterialsTest.cpp: Play's prefab templates
     struct PrefabMaterialsTestAccess;
+    // What a Play start saved of the open modified scenes, and what it played unsaved (#598)
+    struct PlaySaveReport {
+        struct Unsaved {
+            std::string scene;
+            // others_changes: another client (or the editor's user) changed it too; untracked: it
+            // was changed outside the undo history (a load's upgrade), so no client is known
+            std::string why;
+            std::vector<std::string> changedBy;
+        };
+        std::vector<std::string> saved;
+        std::vector<Unsaved> notSaved;
+    };
     // Project Settings > Player > Crash Handling (project.yaml "playerCrash", docs/crash-diagnostics.md).
     // The defaults are what a game does without the key.
     struct PlayerCrashSettings {
@@ -1143,6 +1159,7 @@ namespace jasperengine::editor{
         std::vector<std::filesystem::path> scriptDirs;  // extra C++ include and source roots
         int cxxStandard;  // C++ standard for Play and exported builds
         ChangedPropertyDefaults changedPropertyDefaults = ChangedPropertyDefaults::Follow;
+        bool sharedScriptModules = false;  // Shared Script Modules (#565): off in every project unless set
         bool physics2DEnabled;  // Box2D in exported builds; Play always has it
         bool physics3DEnabled;  // Jolt in exported builds; Play always has it
         bool runtimeShadersEnabled;  // exported builds compile the shader variants they lack
@@ -1195,6 +1212,8 @@ namespace jasperengine::editor{
         std::vector<SizeBudgetRow> sizeBudgets;
         bool sizeBudgetFail = false;
         AssetStrippingSettings assetStripping;
+        // Project Settings > Preset Manager (scene-check-presets-build-content R10)
+        std::vector<DefaultPreset> presetManager;
         // Project Settings > Player > Publishing Settings > Target Platforms: a bit per BuildPlatform
         // (export: targetPlatforms, written when not all six), never empty
         uint8_t targetPlatforms = allTargetPlatforms;
@@ -1235,9 +1254,12 @@ namespace jasperengine::editor{
         SaveGameSettings saveGameSettings;
         AudioSettings audioSettings;
         DebugSettings debugSettings;
+        std::unique_ptr<ScriptBreakpoints> scriptBreakpoints;
         TitleArtProjectSettings titleArtSettings;
         // applyDebugSettingsForPlay ran for the running Play (until it stops): changes apply live
         mutable bool debugSettingsInPlay = false;
+        // Log Events turned the events category on at this Play's start (the stop turns it back off)
+        mutable bool eventsTurnedOnForPlay = false;
         TerrainEditorSettings terrainEditorSettings;
         uint64_t terrainEditorSettingsGeneration = 1;
         TextureProjectSettings textureSettings;
@@ -1385,6 +1407,8 @@ namespace jasperengine::editor{
             std::atomic<bool> startupSucceeded{false};   // True only if finalizeStart was called
             // Stop's main-thread CPU so far: its call and its teardown task (main thread only)
             double stopCpuMs = 0.0;
+            // whose modified scenes Play start saves (start's saveFor): empty, all of them
+            std::string saveFor;
         };
 
         mutable std::mutex playSessionMutex;
@@ -1401,6 +1425,10 @@ namespace jasperengine::editor{
         float stepSavedMaxDeltatime = 0.0f;
 
         SceneProject* createRuntimeCloneFromSource(const SceneProject* source);
+        // A Play copy: of the scene in memory while it has changes its file lacks (another
+        // client's, which Play start did not save), else of its file
+        SceneProject* createPlayRuntimeClone(const SceneProject* source);
+        PlaySaveReport playSaveReport;
         // ...from a scene node (the file's, or the played scene's Play-start snapshot)
         SceneProject* createRuntimeCloneFromNode(const SceneProject* source, const YAML::Node& sceneNode);
         // A load factory's first step: the session's scenes that load replaced (their scripts
@@ -1660,7 +1688,8 @@ namespace jasperengine::editor{
         void clearPlayPrefabTemplates();
 
         // edit mode (pause) or Play (!pause); playHold: a running Play's pause, which keeps the Text
-        // Effects' pose instead of showing the plain text
+        // Effects' pose instead of showing the plain text and leaves the Splines, Voxel Volumes and
+        // Visual Effects in Play (Engine::setGameTimeHeld holds them)
         void pauseEngineScene(Scene* scene, bool pause, bool playHold = false) const;
         // a running Play's pause, resume and step: pauseEngineScene and the Animators
         void holdPlayScene(Scene* scene, bool hold) const;
@@ -2280,6 +2309,14 @@ namespace jasperengine::editor{
         ChangedPropertyDefaults getChangedPropertyDefaults() const { return changedPropertyDefaults; }
         bool followsPropertyDefaults() const { return changedPropertyDefaults == ChangedPropertyDefaults::Follow; }
 
+        // what the setting does, where a user decides it (Project Settings, get_project_settings)
+        static constexpr const char* sharedScriptModulesText =
+            "On: an attached script and require() of the same file run it once, so its file-level locals and its class "
+            "table's own fields are shared by every instance and every require() caller; each instance's self fields stay "
+            "its own. Off (the default): every attached instance runs the file for itself.";
+        void setSharedScriptModules(bool shared) { sharedScriptModules = shared; }
+        bool isSharedScriptModules() const { return sharedScriptModules; }
+
         void setPhysics2DEnabled(bool enabled);
         bool isPhysics2DEnabled() const;
 
@@ -2495,6 +2532,8 @@ namespace jasperengine::editor{
         void setSizeBudgetFail(bool fail) { sizeBudgetFail = fail; }
         const AssetStrippingSettings& getAssetStripping() const { return assetStripping; }
         void setAssetStripping(const AssetStrippingSettings& settings) { assetStripping = settings; }
+        const std::vector<DefaultPreset>& getPresetManager() const { return presetManager; }
+        void setPresetManager(const std::vector<DefaultPreset>& rows) { presetManager = rows; }
         double getDownloadBudgetMB(ModelFamily family) const { return downloadBudgetMB[(size_t)family]; }
         void setDownloadBudgetMB(ModelFamily family, double megabytes) { downloadBudgetMB[(size_t)family] = megabytes; }
         // Target Platforms: where the game ships. Build Settings, build_project and get_build_info default
@@ -2664,6 +2703,11 @@ namespace jasperengine::editor{
         void beginPlayAudioCapture(const SceneProject* mainSceneProject);
         void endPlayAudioCapture();
         void releasePlayAudioDriver();
+
+        // The user's Lua breakpoints (docs/specs/script-debugging.md R27): per user, kept in the
+        // workspace file, handed to the engine on every change (ScriptBreakpoints::apply)
+        ScriptBreakpoints& getScriptBreakpoints() { return *scriptBreakpoints; }
+        const ScriptBreakpoints& getScriptBreakpoints() const { return *scriptBreakpoints; }
 
         // Project Settings > Debug (project.yaml `debug:`). Changed through DebugSettingsCmd
         // (undoable), read by Generator and Play start; a running Play takes a change at once
@@ -3339,6 +3383,9 @@ namespace jasperengine::editor{
         void setMaterialAssetScene(SceneProject* sceneProject) { materialAssetScene = sceneProject; }
         // The edges of the loaded documents, unsaved edits included (the index overlay)
         void collectMemoryEdges(std::unordered_map<Guid, std::vector<DepEdge>>& edges);
+        // The asset reference edges of one registry's GameObjects as it is now (edge.entity is the
+        // registry's entity): the overlay's walk, which the Scene Check's missing_asset rule reuses
+        void collectRegistryEdges(EntityRegistry* registry, const Guid& referrer, DepEdgeKind componentKind, std::vector<DepEdge>& out);
         // After assets moved: the path hints of the loaded documents follow their GUIDs
         void refreshAssetHints();
         // What a file operation (AssetOps) or the refresh found changed reaches the editor:
@@ -3974,7 +4021,12 @@ namespace jasperengine::editor{
         // How many times that read a scene file (tests)
         size_t getClosedSceneScriptReads() const { return closedSceneScriptReads; }
 
-        void start(uint32_t sceneId);
+        // saveFor: an MCP client's key (McpUndo::callClient): Play saves only the open modified
+        // scenes that client alone changed (CommandHistory::changedSinceSave) and plays the others
+        // from memory, unsaved (#598). Empty (the toolbar, the editor's user): every modified scene.
+        void start(uint32_t sceneId, const std::string& saveFor = {});
+        // What the last Play start saved and did not (main thread)
+        const PlaySaveReport& getPlaySaveReport() const { return playSaveReport; }
         void pause(uint32_t sceneId);
         // the Gameplay Journal's engine.play entry (start, pause, resume, stop)
         void journalPlay(const char* playState);

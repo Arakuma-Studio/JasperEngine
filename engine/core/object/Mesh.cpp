@@ -892,6 +892,17 @@ float Mesh::getLightmapScale() const{
     return getFirstMesh().mesh->lightmapScale;
 }
 
+void Mesh::setLightProbeUsage(LightProbeUsage usage){
+    for (const MeshTarget& target : getTargetMeshes()){
+        // (RenderSystem picks its lights and ambient again when it sees the change)
+        target.mesh->lightProbeUsage = usage;
+    }
+}
+
+LightProbeUsage Mesh::getLightProbeUsage() const{
+    return getFirstMesh().mesh->lightProbeUsage;
+}
+
 void Mesh::setRenderInReflectionProbes(bool renderInReflectionProbes){
     bool changed = false;
     for (const MeshTarget& target : getTargetMeshes()){

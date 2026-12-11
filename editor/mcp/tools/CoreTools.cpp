@@ -8,6 +8,7 @@
 #include "pixelart/aseprite/AsepriteImporter.h"
 #include "window/StatusBar.h"
 #include "window/PixelArtCleanupWindow.h"
+#include "window/SceneCheckWindow.h"
 
 #include "mcp/McpAutoSync.h"
 #include "reload/HotReloadService.h"
@@ -42,6 +43,7 @@
 #include "util/FileUtils.h"
 #include "util/NearestName.h"
 #include "util/SystemFonts.h"
+#include "util/UpdateCheck.h"
 #include "AppSettings.h"
 #include "window/CodeEditor.h"
 #include "window/ParticleEffectWindow.h"
@@ -748,6 +750,22 @@ void reportEditorStatus(const CallPtr& call) {
     if (MissingAssetsWindow* missing = app.getMissingAssetsWindow()) {
         ui["missing_assets"] = {{"open", missing->isOpen()}};
     }
+    // the Scene Check window (scene-check-presets-build-content R23, R24): its scope and findings
+    if (SceneCheckWindow* sceneCheck = app.getSceneCheckWindow()) {
+        Json checked = {{"open", sceneCheck->isOpen()}, {"only", levelcheck::onlyName(sceneCheck->getOnly())}};
+        SceneProject* checkedScene = project->getScene(sceneCheck->getSceneId() != 0 ? sceneCheck->getSceneId() : project->getSelectedSceneId());
+        if (checkedScene && sceneCheck->getScope() != NULL_ENTITY) checked["scope"] = McpRefs::entityPath(checkedScene, sceneCheck->getScope());
+        if (const levelcheck::Result* result = sceneCheck->result()) {
+            Json ids = Json::array();
+            for (const levelcheck::Finding& finding : result->findings) ids.push_back(finding.id);
+            checked["verdict"] = levelcheck::statusName(result->verdict);
+            checked["findings"] = ids;
+        }
+        Json fixed = Json::array();
+        for (const levelcheck::Finding& finding : sceneCheck->getFixed()) fixed.push_back(finding.id);
+        checked["fixed"] = fixed;
+        ui["scene_check"] = checked;
+    }
     if (PixelArtCleanupWindow* cleanup = app.getPixelArtCleanupWindow()) {
         const PixelArtCleanupWindow::UiState state = cleanup->uiState();
         Json spots = Json::array();
@@ -856,6 +874,14 @@ void reportEditorStatus(const CallPtr& call) {
     if (Engine::getDroppedFixedSteps() > 0) {
         text += " Dropped fixed steps: " + std::to_string(Engine::getDroppedFixedSteps()) +
                 " (frames needed more than the cap: Time.maximumDeltaTime's, or Time.maximumFixedStepsPerFrame when lower).";
+    }
+    // a newer published nightly than this one (util/UpdateCheck.h): until the user dismisses it
+    if (const std::optional<updates::Notice> update = updates::Checker::get().notice()) {
+        data["update"] = {{"current", update->current}, {"latest", update->latest}, {"url", updates::DOWNLOAD_PAGE},
+                          {"release_notes", update->pageUrl}};
+        data["next"] = "JasperEngine " + update->latest + " is available (this editor is " + update->current +
+                       "): tell the user, who can download it from " + updates::DOWNLOAD_PAGE;
+        text += " JasperEngine " + update->latest + " is available (this editor is " + update->current + ").";
     }
     call->ok(text, data);
 }

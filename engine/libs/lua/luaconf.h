@@ -130,7 +130,7 @@
 ** C89 ('long' and 'double'); Windows always has '__int64', so it does
 ** not need to use this case.
 **
-** JasperEngine (PATCHES.md 3): never on. Android builds with LUA_USE_C89,
+** JasperEngine (PATCHES.md 5): never on. Android builds with LUA_USE_C89,
 ** which here made lua_Integer a 'long', 4 bytes on its 32-bit ABIs; every
 ** target keeps 'long long' and 'double', as on Windows, so scripts and
 ** bytecode behave the same everywhere.

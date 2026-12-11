@@ -92,6 +92,10 @@ A usage error prints in the warning colour with the usage; an unknown name sugge
 | `timescale [x]` | sets `Engine.timeScale`, 0 to 100 (no argument: prints it); a cheat |
 | `scene <name...>` | `SceneManager.loadScene(name)`; a cheat |
 | `lua <code...>` | runs Lua, printing the results (`lua 1+1` prints 2); only with **Allow Lua Commands** (`debug.overlay_allow_lua`: `development` (default), `always`, `never`); a cheat |
+| `find <text>` | the commands and variables whose name or description holds the text |
+| `differences` | every variable off its default, `name = value (default d)` |
+| `reset <name\|prefix*>` | a variable, every one starting with the prefix, or all (`reset *`), back to its default |
+| `toggle <name> [values...]` | flips a bool, steps an enum, or steps through the values given (`toggle spawn.rate 1 2 4`) |
 
 Your own commands, from a script, with typed arguments:
 
@@ -148,11 +152,57 @@ honest-player signal, not anti-cheat.
 status `disabled`. The game's own `DebugOverlay.executeCommand` calls always run, and a script can
 turn the rest on: `DebugOverlay.commandsEnabled = true`.
 
+**Console variables** are typed values the console reads and sets by name, for tuning a running
+game without a rebuild. A script declares one:
+
+```lua
+function M:init()
+    self.jump = DebugOverlay.addVariable{name = "player.jump", type = "float", default = 4, min = 1, max = 20,
+        description = "jump height in m", onChanged = function(value, previous) self:applyJump(value) end}
+end
+```
+
+Types: `string`, `int`, `float`, `bool`, `enum` (`choices`), `vector3`; without `type` the default's
+kind decides (a number is a float). Typing the bare name prints the value, default and range
+(`player.jump = 4 (default 4, float 1..20) - jump height in m`); `player.jump 6.5` sets it. A number
+past `min`/`max` is clamped and the line says so (`player.jump = 20 (clamped: 25 is above max 20)`);
+a word that is not the type is a usage error. `onChanged(value, previous)` runs after each change.
+`cheat = true` makes a change count as a cheat (`cheatsUsed`), and such a variable goes back to its
+default when Console Commands turns off and when Play stops. Values are never saved: they last until
+reset, their script goes, or the game ends. The handle reads and writes `jump.value` (a write is
+`DebugOverlay.setVariable`: clamped and called back like a typed line, but silent and never a cheat),
+`jump.default`, `jump:reset()`, `jump:isDefault()`. Also `DebugOverlay.getVariable(name)`,
+`setVariable(name, value)` (the result table: `value.clamped` says whether it clamped),
+`removeVariable(name)`, `getVariables()` and `differences()`. C++: `console::addVariable`,
+`console::variable`, `console::setVariable` (`debug/ConsoleCommands.h`).
+
+**The Variables tab** of the console lists the variables grouped by their dotted prefix (`player.jump`
+under **player**; names without a dot under **General**): a dot marks one off its default; a bool has
+an On/Off toggle, an enum a button that steps, a number with a range a slider (applied 4 times a
+second while dragged), anything else a field applied on Enter; **Reset** and **Reset All** put them
+back, and the filter searches names and descriptions. Each control runs the console line it stands
+for, so Console Commands gates it like the command field. The values are runtime state, as Inspector
+edits in Play: there is no undo; Reset is the way back.
+
 **`--command "<line>"`** runs a line in a player after its `Engine ready:` line (repeatable, one a
 frame; the web player takes `?command=...`), in players where Console Commands allows it (development
 players by default; elsewhere it exits 2). Each result is logged (`[command] give gold 10: ok`); one
 that is not `ok` logs an error, so `--fail-on-error` exits 3. With `--quit-after`, frames count from
 the last command.
+
+**The remote console.** A development build that Build And Run or `run_build` started on this
+computer, an Android device or emulator, an iOS Simulator or the browser takes console lines from the
+editor: the Console window's device strip has a **Command** field next to Stop and Screenshot (Tab
+completes from the device, Up/Down recall), and agents call `eval_lua {command, device}`. The output
+comes back in the device's log (category `device`). The player listens on 127.0.0.1 only, at a port it
+says in its log (`Remote console: listening on 127.0.0.1:<port>`), and answers only the editor's run:
+each run gets a fresh token that no other process can read (the environment on this computer and the
+iOS Simulator, a file in the app's private folder on Android, traded for a one-shot launch code by the
+web page). Android goes through `adb forward`; the web page relays the lines through the editor's web
+server. Console Commands gates the lines as it gates agents. An answer is final: a line the game did
+not take within 5 s (held at a breakpoint, loading, in the background) says it did not run, and it
+never runs later. A release player has no remote console (`--remote-console` is
+ignored there and it logs that it has none); build a Development Build.
 
 ## 5. The stats panel
 
@@ -261,6 +311,12 @@ does not wait, and only no new call starts. Do not hold a lock the listener take
   returns `command: {name, status, ok, lines, log, value, error, usage, cheat}`; `eval_lua {command:
   "help"}` lists the commands in `command.value`. Not `eval_lua {code: "DebugOverlay.executeCommand(...)"}`:
   that hides the result.
+- Variables: `eval_lua {command: "player.jump 6"}` sets one; a clamped set's result has `next` naming
+  `help <name>` (its range). `differences` lists what was changed, `reset player.*` puts it back.
+- A game on a device: start it with `run_build {device: "host", keep_running: true}` (or another
+  device id from `get_build_info devices: true`), then `eval_lua {command: "help", device: "host"}`;
+  `device: "auto"` picks the only running one. The result is the device's own (`mode: "device"`); no
+  Play is needed.
 - In Play: `eval_lua "return DebugOverlay.getStats()"` reads FPS and draw calls;
   `eval_lua "return Log.getEntries(20, {LogLevel.ERROR})"` reads errors with their traces;
   `eval_lua "DebugOverlay.showConsole()"` then `screenshot` shows the console; `send_input` with the
@@ -273,5 +329,100 @@ does not wait, and only no new call starts. Do not hold a lock the listener take
 |---|---|
 | Not enabled | per log line: the log's own cost, then one lock and one copy into the buffer (nothing with a buffer of 0); per frame: a branch per input event (the frame-time ring is the profiler's, recorded anyway) |
 | Enabled, nothing shown | the same; the overlay Scene stays loaded but is neither updated nor drawn |
+| Variables | no storage until the first `addVariable`; the Variables tab rebuilds only when a variable comes or goes and updates a row only when its value changed |
+| Remote console | a player without a token (every run the editor did not start, every release player) opens no socket and starts no thread; a development player with one: one thread waiting on its loopback port and one atomic load a frame; release players compile none of it |
 | Console open | rows appended as lines come (a full rebuild only when a filter, the search or collapse changes); stats text at 4 Hz and the graph at 10 Hz |
 | Memory | the buffer's slots, reserved at start so a line never allocates: about 250 KB for 500 lines and the 1,000 waiting for the main thread (longer lines grow their slot once), plus the overlay document while shown |
+
+## 10. Debug Draw: shapes in the world from scripts
+
+`Debug.drawLine`, `drawRay`, `drawWireBox`, `drawWireSphere` and `drawText` (Unity's
+`Debug.DrawLine` and Gizmos names) draw a shape for a while, in Play and in development players:
+
+```lua
+Debug.drawLine(Vector3(0, 0, 0), Vector3(0, 2, 0))                 -- white, this frame
+Debug.drawRay(Vector3(0, 1, 0), Vector3(3, 0, 0), Vector4(1, 0, 0, 1), 2.0)  -- red, 2 s
+Debug.drawWireBox(Vector3(0, 0, 0), Vector3(1, 2, 1), Quaternion(), Vector3(0, 1, 0))
+Debug.drawWireSphere(Vector3(0, 1, 0), 0.5, nil, -1)               -- until the scene unloads
+Debug.drawText(Vector3(0, 2, 0), "hp 10")                          -- on top of the scene
+if Debug.drawEnabled then Debug.clear() end
+```
+
+- Arguments after the shape: `color` (a `Vector4`, or a `Vector3` with alpha 1; white by default),
+  `duration`, `depthTest` (default true; text false: drawn on top). `drawWireBox` takes an optional
+  `Quaternion` before the colour.
+- Duration `0` (the default): drawn in `fixedUpdate` it lasts until the next fixed step starts,
+  drawn anywhere else until the next frame's update, so a shape drawn every frame or step neither
+  piles up nor vanishes while the game is paused; a positive one is unscaled seconds;
+  `-1` lasts until the scene unloads or `Debug.clear()`.
+- A shape goes to the scene of the script that drew it (its `self`), else the main scene.
+- Project Settings > Debug > **Debug Draw** (`debug.draw`): `development` (default: the editor's
+  Play and Debug-type exports), `always`, `never`. Off, a call is one test and draws nothing; never
+  in Edit mode. The Game view's **Gizmos** button (and `configure_game_view {debug_draw}`) shows or
+  hides them, in the Scene view too; hidden, they are still recorded. Text faces the game camera,
+  also in the Scene view.
+- Each scene keeps at most 2,048 shapes (a full ring replaces the oldest) and draws at most 65,536
+  lines a frame. Text is a stroke font: ASCII, at most 63 characters, about 2.5 % of the view tall.
+- An export needs the runtime shader module for the lines when a script calls `Debug.draw*` and
+  Debug Draw is on in that build (as `Physics.debugDraw`).
+- C++: `DebugDraw::line(scene, from, to, style)`, `ray`, `wireBox`, `wireSphere`, `text`, `clear`
+  (`engine/core/debug/DebugDraw.h`; `scene` null is the main scene).
+
+Agents: `list_debug_draws {scene, max_items}` (group scripting) lists the live shapes, newest first,
+with their points, colour, time left and the Lua file and line that drew each, so a script's maths
+can be checked without a screenshot.
+
+## 11. The events log
+
+The log category `events` traces every Lua `Event` and `CancellableEvent` dispatch, and the
+component events a script registered for with `RegisterEvent`: one line each with the game time,
+the sender (the invoking script and its GameObject, else the call site), the event's field, each
+listener and its GameObject, the arguments (shallow) and who cancelled:
+
+```
+t=12.340 Door (Door #12).opened(true, 3) -> Light (Lamp #15):setOn, function door.lua:40
+t=12.400 Door (Door #12).tryOpen() -> Guard (Guard #9):check; cancelled by Guard:check
+```
+
+- It is off by default (one test per dispatch) and opt-in: a level for every category never turns
+  it on. Turn it on with Project Settings > Debug > **Log Events** (`debug.log_events`, from the
+  start of Play), `set_log_level {category: "events", level: "info"}`, or the Console's **Events**
+  button (which also shows only these lines; clicking one selects the GameObject it names).
+- Failures are logged whatever the category's level: a listener that raises (error), one skipped
+  because its script was released or its method is gone (warning); with `events` set to `error` or
+  `off`, they go to `lua` prefixed `[events]`.
+- **Event Lines** in the Game view's Gizmos menu (`configure_game_view {event_lines: true}`) draws a
+  1 s line from the sender to each listener (green ran, yellow cancelled, red failed) through Debug
+  Draw.
+- Release players never trace. `Engine.on*` lifecycle callbacks (`onUpdate`...) are not traced.
+- Agents read it with `read_console {categories: ["events"]}`; `get_play_state` lists the pending
+  timers and delayed calls (`self:invoke`, `Timer.after`) in `pending_timers`.
+
+## 12. Breakpoints, logpoints and Debug.breakPlay
+
+`Debug.breakPlay()` (Unity's `Debug.Break`) pauses the editor's Play at the end of the frame and
+logs the line it was called from; in exported games it does nothing.
+
+Breakpoints are set in the Code Editor's gutter (click left of the line numbers; right-click a dot
+for **Condition**, **Log Message**, **Hit Count**, **Enabled**, **Remove**) or with
+`edit_breakpoints` (group scripting). They are kept per user in `.jasperengine/user/workspace.yaml`,
+never in the project.
+
+- A breakpoint hit snapshots the frame (locals, upvalues, `self`'s fields, the traceback), logs it
+  with its file and line, and pauses Play when the frame ends: the snapshot is the state at the line,
+  the rest of the frame still runs. `play {action: "resume"}` goes on.
+- `condition`: a Lua expression with the frame's locals and upvalues in scope; false skips the hit.
+  Its side effects are not blocked. One that raises or runs past 1,000,000 instructions turns its
+  breakpoint off with a warning (`edit_breakpoints` lists `turned_off`). `hit_count` N: acts from the
+  Nth hit on.
+- A **logpoint** (`log_message`) logs its message with each `{expression}` evaluated (`{{` and `}}`
+  are braces) and does not pause.
+- A line without code is refused with the nearest line that has code. A breakpoint follows its
+  line's text when the file is edited; when that text is gone it stays put, `verified: false`.
+- Agents: `edit_breakpoints {action: "set", file, line, condition?, log_message?, hit_count?}`,
+  `{action: "clear"}`, `{action: "list"}`; after a hit, `get_play_state` has `breakpoint_hits`
+  (the newest 10) with the snapshot.
+- Cost: outside Play, or with no enabled breakpoint, no Lua hook is set; with one, a call and a
+  return cost a test, and only functions of a breakpoint's file get line events.
+- One Lua debug hook is shared by the hang watchdog, `eval_lua`'s timeout, `render_ui_frames`, the
+  test runner and breakpoints (`engine/core/script/LuaHooks.h`): none replaces another's.

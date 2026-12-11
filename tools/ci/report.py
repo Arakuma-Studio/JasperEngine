@@ -111,6 +111,8 @@ UNIT_REPORT_RE = re.compile(r"^unit-(core|editor)(-[0-9]{1,2})?$")
 # jobs (asan-gpu-slow, htmlui-asan) are lanes of their own
 ASAN_JOB_RE = re.compile(r"^(core|editor)$")
 ASAN_REPORT_RE = re.compile(r"^asan-(core|editor)$")
+# the htmlui matrix's jobs (tools/ci/plan_lanes.py htmlui_jobs): a shard of its tests each, or one job
+HTMLUI_JOB_RE = re.compile(r"^htmlui(-[0-9]{1,2})?$")
 
 
 # where a lane's repro runs, when that is not the Linux images
@@ -267,6 +269,8 @@ def narrow_gtest(base: str, result_stem: str, test: str) -> str:
     if "htmlui-tests" in rest or "htmlui-editor-tests" in rest:
         current = dict(env).get("HTMLUI_TEST_ARGS", "")
         if "--gtest_shuffle" not in current:
+            # (a shard's own run: one test needs none)
+            env = [pair for pair in env if pair[0] != "HTMLUI_SHARD"]
             set_env(env, "HTMLUI_TEST_ARGS", with_filter(current, test))
     elif "unit-tests" in rest:
         suite = "editor" if result_stem.startswith("editor") else "core" if result_stem.startswith("core") else ""
@@ -555,9 +559,11 @@ def parse_mcp_json(path: Path, repro_base: str, logs: list[Path] = (), opt_ins: 
             tests["failed"] += 1
             file, _, test = name.partition("::")
             detail = str(r.get("detail", ""))
+            # a crash of the file's editor as it exited (tools/mcp/harness.py exit_crash): the whole file again
+            again = None if r.get("kind") == "exit_crash" else test
             failures.append(make_failure("test", name, f"tools/mcp/tests/{Path(file).name}",
                                          relative_text("\n".join(mcp_excerpt(detail.splitlines()))),
-                                         narrow_mcp(file, test, opt_ins, tests_dir)))
+                                         narrow_mcp(file, again, opt_ins, tests_dir)))
     log_lines = []
     for log in logs:
         log_lines += read_lines(log)
@@ -1253,7 +1259,7 @@ def load_lanes(path: Path | None) -> dict:
     """lanes.json (tools/ci/plan_lanes.py), reduced to what render and check_gate read."""
     data = load_json(path) if path else None
     out = {"ok": False, "event": "", "full": False, "base": "", "lanes": {}, "shards": [], "not_in_ci": [], "unit_jobs": [],
-           "asan_jobs": [], "advisory_off": [], "build_only": [], "queue_off": [], "blocking": []}
+           "asan_jobs": [], "htmlui_jobs": [], "advisory_off": [], "build_only": [], "queue_off": [], "blocking": []}
     if not isinstance(data, dict) or not isinstance(data.get("lanes"), dict):
         return out
     out["ok"] = True
@@ -1272,6 +1278,9 @@ def load_lanes(path: Path | None) -> dict:
     # the asan matrix's jobs (asan-<job> reports); a plan without them had one asan job
     if isinstance(data.get("asan_jobs"), list):
         out["asan_jobs"] = [j for j in data["asan_jobs"][:20] if isinstance(j, str) and ASAN_JOB_RE.match(j)]
+    # the htmlui matrix's jobs (their reports); a plan without them had one htmlui job
+    if isinstance(data.get("htmlui_jobs"), list):
+        out["htmlui_jobs"] = [j for j in data["htmlui_jobs"][:20] if isinstance(j, str) and HTMLUI_JOB_RE.match(j)]
     # the windows matrix's legs (windows-<part> reports); a plan without them had every leg
     if isinstance(data.get("windows_parts"), list):
         out["windows_parts"] = [p for p in WINDOWS_PARTS if p in data["windows_parts"]]
@@ -1350,6 +1359,9 @@ def lane_label(lane: str, shards: list[str], unit_jobs: list[str] = ()) -> str:
     m = ASAN_REPORT_RE.match(lane)
     if m:
         return f"asan ({m.group(1)})"
+    m = re.match(r"^htmlui-([0-9]{1,2})$", lane)
+    if m:
+        return f"htmlui ({m.group(1)})"
     m = re.match(r"^windows-(.+)$", lane)
     if m:
         return f"windows ({m.group(1)})"
@@ -1360,21 +1372,24 @@ def lane_base(lane: str) -> str:
     for base in ("mcp", "windows"):
         if lane.startswith(base + "-"):
             return base
-    return "unit" if UNIT_REPORT_RE.match(lane) else "asan" if ASAN_REPORT_RE.match(lane) else lane
+    return "unit" if UNIT_REPORT_RE.match(lane) else "asan" if ASAN_REPORT_RE.match(lane) \
+        else "htmlui" if HTMLUI_JOB_RE.match(lane) else lane
 
 
 def lane_jobs(name: str, shards: list[str], unit_jobs: list[str] = (), asan_jobs: list[str] = (),
-              build_only: list[str] = (), windows_parts=None) -> list[str]:
+              build_only: list[str] = (), windows_parts=None, htmlui_jobs: list[str] = ()) -> list[str]:
     """The reports a planned lane makes: one per MCP shard, one per unit job (a test binary, or a part
-    of one), one per asan job (a test binary), one per Windows leg the plan builds (windows_parts; None:
-    every one) and windows-compile (and the editor leg's test run, but where lanes.json lists it under
-    build_only), else its own."""
+    of one), one per htmlui job (a shard of its tests), one per asan job (a test binary), one per
+    Windows leg the plan builds (windows_parts; None: every one) and windows-compile (and the editor
+    leg's test run, but where lanes.json lists it under build_only), else its own."""
     if name == "mcp" and shards:
         return [f"mcp-{s}" for s in shards]
     if name == "unit" and unit_jobs:
         return [f"unit-{j}" for j in unit_jobs]
     if name == "asan" and asan_jobs:
         return [f"asan-{j}" for j in asan_jobs]
+    if name == "htmlui" and htmlui_jobs:
+        return list(htmlui_jobs)
     if name == "windows":
         parts = [p for p in WINDOWS_PARTS if windows_parts is None or p in windows_parts or p == "compile"]
         return [f"windows-{p}" for p in parts] + [t for t in TEST_REPORTS if t not in build_only]
@@ -1504,7 +1519,7 @@ def job_states(reports: dict[str, dict], lanes: dict, needs: dict) -> tuple[list
         if name in ("report", "check") or not lane["run"]:
             continue
         expected += lane_jobs(name, lanes["shards"], lanes["unit_jobs"], lanes["asan_jobs"], lanes["build_only"],
-                              lanes.get("windows_parts"))
+                              lanes.get("windows_parts"), lanes["htmlui_jobs"])
     expected += [name for name in reports if name not in expected]
     states: dict[str, str] = {}
     for name in expected:
@@ -1573,7 +1588,8 @@ def render(reports: dict[str, dict], lanes: dict, run_url: str, sha: str, adviso
             if not lane["run"]:
                 passed.append(f"{name} (skipped: {md(lane['why']) or 'not needed'})")
                 continue
-            for n in lane_jobs(name, shards, unit_jobs, asan_jobs, lanes["build_only"], lanes.get("windows_parts")):
+            for n in lane_jobs(name, shards, unit_jobs, asan_jobs, lanes["build_only"], lanes.get("windows_parts"),
+                               lanes["htmlui_jobs"]):
                 if states.get(n) == "success":
                     tests = reports[n]["tests"]["ran"] if n in reports else 0
                     label = lane_label(n, shards, unit_jobs)
@@ -1622,7 +1638,8 @@ def render(reports: dict[str, dict], lanes: dict, run_url: str, sha: str, adviso
             if not lane["run"]:
                 details.append(f"- {name}: skipped ({md(lane['why']) or 'not needed'})")
                 continue
-            for n in lane_jobs(name, shards, unit_jobs, asan_jobs, lanes["build_only"], lanes.get("windows_parts")):
+            for n in lane_jobs(name, shards, unit_jobs, asan_jobs, lanes["build_only"], lanes.get("windows_parts"),
+                               lanes["htmlui_jobs"]):
                 state = {"success": "passed", "missing": "no report"}.get(states.get(n, "missing"), states.get(n, ""))
                 details.append(f"- {lane_label(n, shards, unit_jobs)}: {state}{count_note(reports[n]) if n in reports else ''}")
         for name in expected:

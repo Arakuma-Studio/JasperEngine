@@ -1199,6 +1199,11 @@ bool ExportWindow::drawPlatformSettings(bool& targetNotEmpty) {
         }
     }
 
+    if (showsWindowsSigning() && Theme::foldoutHeader("Code Signing", ImGuiTreeNodeFlags_DefaultOpen)) {
+        drawWindowsSigningSection();
+        ImGui::Spacing();
+    }
+
     if (Theme::foldoutHeader("Shaders")) {
         drawShaderSection();
         ImGui::Spacing();
@@ -1546,6 +1551,7 @@ void ExportWindow::drawBuildTab() {
 
     drawOverwriteConfirmDialog();
     drawKeystorePasswordDialog();
+    drawSigningPasswordDialog();
     m_scenesWindow.show();
 }
 
@@ -1635,8 +1641,11 @@ void ExportWindow::startConfiguredExport(bool overwriteTarget) {
         applyRunDevice(exportConfig, m_patchRun);
         // S103 R12: Rebuild Android Template applies to this build
         exportConfig.rebuildAndroidTemplate = m_rebuildAndroidTemplate;
+        // a signed Windows build asks the certificate's password first (never saved)
+        if (!takeSigningPassword(exportConfig, overwriteTarget)) return;
         m_rebuildAndroidTemplate = false;
         m_lastExportConfig = exportConfig;
+        m_lastExportConfig.signingPassword.clear();
         m_step = Step::Progress;
         m_exporter.startExport(m_project, exportConfig);
         return;
@@ -1736,8 +1745,11 @@ void ExportWindow::startConfiguredExport(bool overwriteTarget) {
     else exportConfig.platform = m_mode == ExportMode::Web ? ShipPlatform::Web : hostBuildPlatform();
     // S103 R12: Rebuild Android Template applies to this build
     exportConfig.rebuildAndroidTemplate = m_rebuildAndroidTemplate;
+    // a signed Windows build asks the certificate's password first (never saved)
+    if (!takeSigningPassword(exportConfig, overwriteTarget)) return;
     m_rebuildAndroidTemplate = false;
     m_lastExportConfig = exportConfig;
+    m_lastExportConfig.signingPassword.clear();
     m_step = Step::Progress;
     m_exporter.startExport(m_project, exportConfig);
 }

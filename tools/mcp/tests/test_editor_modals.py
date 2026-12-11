@@ -43,6 +43,7 @@ SITES = {
     ("window/ReduceKeysDialog.cpp", "Reduce Keys###ReduceKeys"): "not driven: test_animation_quality_ui.py drives it (a clip with a rig); optimize_animation does the same for agents",
     ("window/dialog/ShaderForkDialog.cpp", "popupName"): "test_shader_fork",
     ("window/dialog/ExportWindowShipping.cpp", "Keystore Passwords##ExportKeystore"): "not driven: needs a signing keystore and the Android SDK",
+    ("window/dialog/ExportWindowShipping.cpp", "Certificate Password##ExportSigning"): "not driven: needs a Windows player runtime and a code-signing certificate",
     ("window/dialog/ExportWindowShipping.cpp", "Upload to Steam##PublishUpload"): "not driven: needs a release folder and SteamCMD",
     ("window/dialog/ExportWindow.cpp", "Build Settings##ExportModal"): "test_em1_build_settings, test_export_completes",
     ("window/dialog/ExportWindow.cpp", "Directory Not Empty##ExportOverwrite"): "test_export_asks_before_overwriting",
@@ -219,8 +220,9 @@ async def test_sites_table_is_complete(ed: Editor):
     # S103's Android SDK Licence and New Plugin Folder (#659, the latter an ImGui modal before): 101; S106's
     # Create Tilemap and Choose Tileset, and the Tile Rules window's four: 107; the Lighting window's Clear
     # Baked Data? (an ImGui modal before, which the lint refused): 108; the Loading progress, a status bar
-    # segment now (owner decision 2026-12-05): 107
-    ed.check_eq(sum(found.values()), 107, "the 107 sites")
+    # segment now (owner decision 2026-12-05): 107; Build Settings > Windows > Code Signing's Certificate
+    # Password: 108
+    ed.check_eq(sum(found.values()), 108, "the 108 sites")
     for site, how in SITES.items():
         if not how.startswith("not driven"):
             for name in how.split(", "):

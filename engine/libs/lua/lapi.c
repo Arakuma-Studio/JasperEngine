@@ -1494,7 +1494,7 @@ LUA_API void lua_rollback (lua_State *L, const lua_Savepoint *sp) {
 }
 
 
-/* JasperEngine (PATCHES.md 2): see lua_dumpkeeplines in lua.h */
+/* JasperEngine (PATCHES.md 4): see lua_dumpkeeplines in lua.h */
 LUA_API int lua_dumpkeeplines (lua_State *L, lua_Writer writer, void *data) {
   int status;
   TValue *o;

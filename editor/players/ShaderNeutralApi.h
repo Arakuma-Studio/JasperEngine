@@ -36,6 +36,9 @@ namespace jasperengine::editor {
         // class name -> its neutral members
         static const std::map<std::string, std::set<std::string>>& mixedClasses();
         static bool isNeutralClass(const std::string& name);
+        // Debug's drawing functions (Debug.drawLine ...): shader-relevant only where the build has
+        // Debug Draw on (ModuleScan::debugDrawInBuilds)
+        static bool isDebugDrawName(const std::string& name);
         // FNV-1a 32 of the names, each followed by '\n', in set order
         static uint32_t memberHash(const std::set<std::string>& names);
     };

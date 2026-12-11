@@ -158,6 +158,10 @@ struct GameViewSettings {
     bool cullingDebug = false;
     // Physics > Queries: the spatial queries drawn while playing (Physics.debugDrawQueries)
     bool physicsQueries = false;
+    // Gizmos: the shapes scripts draw while playing (Debug.draw*, DebugDraw::setVisible), and
+    // the sender-to-listener lines of traced events (EventTrace::setDrawLines)
+    bool debugDraw = true;
+    bool eventLines = false;
     // Preview Atmosphere Quality: -1 the project's, else an AtmosphereQuality (Off..High)
     int atmosphereQuality = -1;
     // Device simulation in Play (spec S56 R5): the Device Tier (-1 Auto: none applies in the
@@ -187,7 +191,7 @@ struct GameViewSettings {
     bool operator==(const GameViewSettings& other) const {
         return aspect == other.aspect && scale == other.scale && pixelScale == other.pixelScale
             && maximizeOnPlay == other.maximizeOnPlay && showStats == other.showStats && physicsQueries == other.physicsQueries
-            && cullingDebug == other.cullingDebug
+            && cullingDebug == other.cullingDebug && debugDraw == other.debugDraw && eventLines == other.eventLines
             && atmosphereQuality == other.atmosphereQuality
             && deviceTier == other.deviceTier && devicePlatform == other.devicePlatform && deviceThermal == other.deviceThermal
             && device == other.device && orientation == other.orientation && language == other.language
@@ -300,6 +304,7 @@ private:
     static bool autosaveEnabled;
     static int autosaveIntervalSeconds;
     static bool networkOffline;
+    static bool checkForUpdates;
     static bool uncompressedTexturePreviews;
     // settingsData parsed into the members
     static bool applySettings(const YAML::Node& node);
@@ -663,6 +668,11 @@ public:
     // makes no network request of its own (Lospec, S43 R8) and says so before trying
     static bool isNetworkOffline();
     static void setNetworkOffline(bool offline);
+
+    // Preferences > General > Network > Check for Updates (settings.yaml network.check_for_updates,
+    // written only when off): a published nightly says when a newer one is out (util/UpdateCheck.h)
+    static bool getCheckForUpdates();
+    static void setCheckForUpdates(bool check);
 
     // Preferences > General > Textures > Uncompressed Desktop Previews (settings.yaml
     // textures.uncompressed_previews): the editor's own desktop cooks are uncompressed, for a

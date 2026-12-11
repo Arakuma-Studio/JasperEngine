@@ -132,6 +132,8 @@
 #include "render/SceneRender3D.h"
 
 #include "lua.hpp"
+#include "export/PlayContentCheck.h"
+#include "io/StrippedAssets.h"
 #include "LuaBridge.h"
 #include "LuaBridgeAddon.h"
 
@@ -212,6 +214,12 @@
 #include "component/VideoPlayerComponent.h"
 #include "component/VoxelVolumeComponent.h"
 #include "Engine.h"
+#include "debug/DebugDraw.h"
+#include "debug/EventTrace.h"
+#include "debug/PlayBreak.h"
+#include "log/Logger.h"
+#include "util/ScriptBreakpoints.h"
+#include "script/LuaBreakpoints.h"
 #include "project/SceneFileIdentity.h"
 #include "component/CameraComponent.h"
 #include "component/Transform.h"
@@ -445,6 +453,7 @@ bool editor::Project::recordSelectionInUndo = true;
 static const editor::Project* modelImportGateProject = nullptr;
 
 editor::Project::Project(): vcsService(std::make_unique<vcs::VcsService>()), sceneDiffs(std::make_unique<vcs::SceneDiffTracker>()){
+    scriptBreakpoints = std::make_unique<ScriptBreakpoints>();
     resetConfigs();
     installUndoHooks();
     // a volume's file holds its base's description: presets and Noise Graphs are rebuilt from it (T6 R33)
@@ -475,6 +484,7 @@ editor::Project::Project(): vcsService(std::make_unique<vcs::VcsService>()), sce
 }
 
 editor::Project::Project(SettingsSnapshotTag): vcsService(std::make_unique<vcs::VcsService>()), sceneDiffs(std::make_unique<vcs::SceneDiffTracker>()), settingsSnapshot(true){
+    scriptBreakpoints = std::make_unique<ScriptBreakpoints>();
     resetConfigs();
 }
 
@@ -507,8 +517,13 @@ editor::Project::~Project(){
     FbxImporter::setDefaultUsedMaterialsOrder(false);
     // and its New Scenes physics: a scene made with no project open starts off
     Physics2D::setNewSceneSweeps(false, false);
-    // closing the project: a map waiting for its debounce reaches its file (T1 R30)
-    TerrainMapPersistence::get().flushAll();
+    // closing the project: a map waiting for its debounce reaches its file (T1 R30), while the engine
+    // runs. One destroyed after Engine::systemShutdown (the editor's, a static App's, at exit) writes
+    // nothing: the write path reads statics and thread_locals destroyed by then. endProjectSession
+    // wrote the maps before; what is left is named on stderr
+    const bool engineRunning = jobs::hasSystem() && !jobs::system().isShuttingDown();
+    if (engineRunning) TerrainMapPersistence::get().flushAll();
+    else TerrainMapPersistence::get().abandonAll();
     // the poller and the worker read nothing of the project, but its backups go with it
     vcsService->close();
     removeVcsBackups();
@@ -527,7 +542,7 @@ editor::Project::~Project(){
     // tests' Projects). One destroyed after Engine::systemShutdown, the editor's (a static App's,
     // after the engine's own statics), leaves them to the process exit; a CLI command releases
     // them before its engine guard shuts the engine down
-    if (jobs::hasSystem() && !jobs::system().isShuttingDown()){
+    if (engineRunning){
         destroying = true;
         deleteScenes();
     }
@@ -543,6 +558,8 @@ editor::Project::~Project(){
         CommandHistory::selectionHooks = CommandHistory::SelectionHooks();
         CommandHistory::beforeMutation = nullptr;
     }
+    // a command-line tool's project ends here: its writes are done, its lock file goes (#594)
+    if (projectLock) projectLock->releaseAndRemove();
 }
 
 void editor::Project::installUndoHooks(){
@@ -889,6 +906,8 @@ SceneResources editor::Project::collectResourcesInRegistry(EntityRegistry* regis
 
     visitComponents(registry->getComponentArray<ReflectionProbeComponent>(), [&](ReflectionProbeComponent& probe) {
         addTexture(probe.texture, false);
+        // docs/specs/baked-probes-and-indirect.md R61: a Baked probe's cube ships with its scene
+        addTexture(probe.bakedTexture, false);
     });
 
     visitComponents(registry->getComponentArray<ModelComponent>(), [&](ModelComponent& model) {
@@ -4402,6 +4421,12 @@ void editor::Project::setDebugSettings(const DebugSettings& settings){
         if (settings.logStackTraces != before.logStackTraces)
             Log::setStackTraces(debugSettings.logStackTraces);
         DebugOverlay::updateSettings(debugSettings.toOverlaySettings(true));
+        if (settings.draw != before.draw)
+            DebugDraw::setActive(debugSettings.drawEnabled(true));
+        if (settings.logEvents != before.logEvents) {
+            EventTrace::setLogging(debugSettings.logEvents);
+            eventsTurnedOnForPlay = debugSettings.logEvents;
+        }
     }
 }
 
@@ -4411,6 +4436,21 @@ void editor::Project::applyDebugSettingsForPlay() const{
     Log::setBufferSize(debugSettings.logBufferSize);
     Log::setStackTraces(debugSettings.logStackTraces);
     DebugOverlay::configure(debugSettings.toOverlaySettings(true));
+    // script debugging: Debug Draw records, Debug.breakPlay() and breakpoints pause, the events
+    // trace from the first frame when Log Events is on (docs/specs/script-debugging.md R7, R16, R21)
+    DebugDraw::setActive(debugSettings.drawEnabled(true));
+    PlayBreak::setEnabled(true);
+    // the hits get_play_state lists are this Play's; breakpoints watch the Lua of the Play only
+    LuaBreakpoints::clearHits();
+    // the files as saved are what runs: their breakpoints follow their lines there
+    const ScriptBreakpoints::Roots roots = ScriptBreakpoints::rootsOf(this);
+    if (scriptBreakpoints->followFiles(roots)) scriptBreakpoints->apply(roots);
+    LuaBreakpoints::setActive(true);
+    // Log Events puts the category at Info for the Play, unless something already did (the
+    // Console's Events button, set_log_level): only then does the stop put it back
+    eventsTurnedOnForPlay = debugSettings.logEvents && Logger::categoryLevel(logCategoryEvents()) > LogLevel::Info;
+    if (eventsTurnedOnForPlay)
+        EventTrace::setLogging(true);
     debugSettingsInPlay = true;
 }
 
@@ -4709,6 +4749,15 @@ editor::SceneProject* editor::Project::createRuntimeCloneFromSource(const SceneP
     }
 
     YAML::Node sceneNode = DocumentFiles::read(fullPath, DocumentKind::Scene).root;
+    return createRuntimeCloneFromNode(source, sceneNode);
+}
+
+editor::SceneProject* editor::Project::createPlayRuntimeClone(const SceneProject* source) {
+    if (!source || !source->scene || !source->isModified) {
+        return createRuntimeCloneFromSource(source);
+    }
+    // as a save would write it, through text as withAuthoredScene does
+    const YAML::Node sceneNode = YAML::Load(YAML::Dump(Stream::encodeSceneProject(this, source)));
     return createRuntimeCloneFromNode(source, sceneNode);
 }
 
@@ -7389,6 +7438,7 @@ void editor::Project::resetConfigs() {
     scriptDirs.clear();
     cxxStandard = defaultCxxStandard;
     changedPropertyDefaults = defaultChangedPropertyDefaults;
+    sharedScriptModules = false;
     physics2DEnabled = defaultPhysics2DEnabled;
     physics3DEnabled = defaultPhysics3DEnabled;
     runtimeShadersEnabled = defaultRuntimeShadersEnabled;
@@ -7547,10 +7597,16 @@ void editor::Project::pauseEngineScene(Scene* scene, bool pause, bool playHold) 
     if (auto fluids = scene->findSystem<FluidSystem>()) fluids->setPaused(pause);
     // lattice tweens and jiggle (followers and offsets still show in edit mode)
     scene->getSystem<LatticeSystem>()->setPaused(pause);
-    // Spline Animate followers hold still; roads and pieces keep regenerating
-    if (auto splines = scene->findSystem<SplineSystem>()) splines->setPaused(pause);
-    // edit mode edits the Voxel Volume's asset; Play works on a copy of it (T6 R6)
-    if (auto voxels = scene->findSystem<VoxelSystem>()) voxels->setPaused(pause);
+    // Edit mode for the Splines (prefab pieces are GameObjects in Play only), the Voxel Volumes (edit
+    // mode edits the asset, Play a copy of it: T6 R6) and the Visual Effects (below): not for a
+    // paused Play, which keeps its pieces, its copy and its effects' frame, all held by the game
+    // delta of 0 (Engine::setGameTimeHeld). Switched, the pieces were made again and the copy was
+    // dropped on Pause, Step and Resume, and the effects were not drawn
+    if (!playHold){
+        // Spline Animate followers hold still; roads and pieces keep regenerating
+        if (auto splines = scene->findSystem<SplineSystem>()) splines->setPaused(pause);
+        if (auto voxels = scene->findSystem<VoxelSystem>()) voxels->setPaused(pause);
+    }
     // Vertex Animators hold still in edit mode unless their Preview is on
     scene->getSystem<VertexAnimatorSystem>()->setPaused(pause);
     // and Text Effects unless the Inspector previews them (the plain text); a paused Play keeps
@@ -7582,7 +7638,9 @@ void editor::Project::pauseEngineScene(Scene* scene, bool pause, bool playHold) 
     if (auto levels = scene->findSystem<LevelWorldSystem>()) levels->setPaused(pause);
     // Visual Effects play in Play only (Play On Awake, the time a component shows); Edit mode plays
     // only the Inspector's test strip and the Designer's In Context, on the editor's clock
-    if (auto effects = scene->findSystem<VfxSystem>()) effects->setPaused(pause);
+    if (!playHold){
+        if (auto effects = scene->findSystem<VfxSystem>()) effects->setPaused(pause);
+    }
 }
 
 void editor::Project::stopCameraShakePreviews() {
@@ -8616,6 +8674,8 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
         if (CodeEditor* codeEditor = editor::getEditorHost().getCodeEditor()) {
             codeEditor->retargetProject(oldPath);
         }
+        // the old folder is closed cleanly: its lock file goes (#594)
+        if (previousLock) previousLock->releaseAndRemove();
         previousLock.reset();
         // the temporary project moved; a saved one stays as it was last saved
         if (wasTemp) {
@@ -8744,6 +8804,8 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         workspaceMigrationPending = workspace.hasAdoptedLegacyState();
 
         Stream::decodeProject(this, projectNode, workspace);
+        // the user's breakpoints (only the editor's project holds them: a build's snapshot has none)
+        if (!settingsSnapshot) scriptBreakpoints->load(ScriptBreakpoints::rootsOf(this), workspace.getBreakpoints());
         // an older editor's Input Manager actions became an actions asset: a new file in the
         // assets directory (project.yaml keeps its node until the user saves)
         writeInputActionsMigration();
@@ -11728,6 +11790,7 @@ void editor::Project::failPlayStartup(const std::shared_ptr<PlaySession>& sessio
         Scheduler::game().clear();
         jasperengine::CrashHook::set(nullptr);
 
+        PlayContentCheck::get().end();
         if (SceneProject* sceneProject = getScene(sceneId)) {
             sceneProject->playState = ScenePlayState::STOPPED;
             CommandHandle::get(sceneId)->endPlaySession(false);
@@ -11786,7 +11849,20 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
             if (isInvolvedScene) {
                 warnPreservedNotInBuild(currentSceneProject);
             }
-            if (currentSceneProject.isModified && !currentSceneProject.filepath.empty()) {
+            // an MCP client's Play saves what that client alone changed; the rest plays from
+            // memory and stays modified (#598)
+            bool saveIt = currentSceneProject.isModified && !currentSceneProject.filepath.empty();
+            if (saveIt && !session->saveFor.empty()) {
+                PlaySaveReport::Unsaved unsaved;
+                unsaved.scene = currentSceneProject.name;
+                const CommandHistory* history = CommandHandle::find(currentSceneProject.id);
+                unsaved.why = history ? history->notChangedOnlyBy(session->saveFor, &unsaved.changedBy) : std::string("untracked");
+                if (!unsaved.why.empty()) {
+                    saveIt = false;
+                    playSaveReport.notSaved.push_back(std::move(unsaved));
+                }
+            }
+            if (saveIt) {
                 if (isSceneSaveGated(&currentSceneProject)) {
                     // Play saves modified scenes first: never by dropping what a file holds
                     const std::string file = currentSceneProject.filepath.filename().string();
@@ -11801,6 +11877,7 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
                     result.message = "Failed to save modified scene before play startup";
                     return result;
                 }
+                playSaveReport.saved.push_back(currentSceneProject.name);
                 writeCookedScene(&currentSceneProject);
             } else {
                 updateSceneCppScripts(&currentSceneProject);
@@ -11827,7 +11904,7 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
                 // found by its id at each use (runtimeOf): the scenes vector may move it
                 entry.ownedRuntime = false;
             } else {
-                entry.copy = createRuntimeCloneFromSource(&currentSceneProject);
+                entry.copy = createPlayRuntimeClone(&currentSceneProject);
                 entry.ownedRuntime = true;
                 assignPlayRuntimeId(entry.copy);
             }
@@ -11875,6 +11952,8 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
 }
 
 void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session, uint32_t sceneId, const LocalBuildSettings& buildSettings) {
+    // the game's loads from here on are checked against the build's content (PlayContentCheck)
+    const StrippedAssets::GameScope gameScope;
     auto isCancelled = [session]() {
         return session->cancelled.load(std::memory_order_acquire);
     };
@@ -12021,8 +12100,10 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
              playPrefabState = std::move(playPrefabState)]() mutable {
                 // the scripts' init and the scenes' setup of a heavy game take seconds
                 const diag::BusyScope busy("Starting the game's scenes", 120'000);
-                // what the game opens from here is its own (the Play trace, content bundles R41)
+                // what the game opens from here is its own (the Play trace, content bundles R41), and
+                // the scripts' init is the game's: its loads are checked against the build's content
                 const bundleplay::GameScope game;
+                const StrippedAssets::GameScope gameScope;
                 if (session->cancelled.load(std::memory_order_acquire)) {
                     session->startupThreadDone.store(true, std::memory_order_release);
                     return;
@@ -12057,6 +12138,8 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 }
                 // C++ projects run Lua scripts too, through the plugin's initScripts
                 LuaBinding::clearLoadedProjectModules();
+                // Project Settings > Scripting > Shared Script Modules, for this whole Play
+                LuaBinding::setSharedScriptModules(sharedScriptModules);
                 // and the globals the last Play left
                 LuaBinding::beginPlaySession();
                 if (gametests::PlayData::get().beforeScripts) gametests::PlayData::get().beforeScripts();
@@ -12208,7 +12291,7 @@ std::shared_ptr<editor::Project::PlaySession> editor::Project::buildRuntimeScene
                     const bool played = invSceneId == session->mainSceneId && sourceScene->playStateSnapshot &&
                                         !sourceScene->playStateSnapshot.IsNull();
                     newEntry.copy = played ? createRuntimeCloneFromNode(sourceScene, sourceScene->playStateSnapshot)
-                                           : createRuntimeCloneFromSource(sourceScene);
+                                           : createPlayRuntimeClone(sourceScene);
                     newEntry.ownedRuntime = true;
 
                     if (newEntry.copy) {
@@ -12494,7 +12577,8 @@ editor::SceneProject* editor::Project::findSceneProjectByScene(Scene* scene) {
     return nullptr;
 }
 
-void editor::Project::start(uint32_t sceneId) {
+void editor::Project::start(uint32_t sceneId, const std::string& saveFor) {
+    playSaveReport = PlaySaveReport();
     // T3 R42: a Scene view preview ends at Play
     clearTerrainPreview();
     SceneProject* sceneProject = getScene(sceneId);
@@ -12572,6 +12656,7 @@ void editor::Project::start(uint32_t sceneId) {
 
     auto session = std::make_shared<PlaySession>();
     session->mainSceneId = sceneId;
+    session->saveFor = saveFor;
 
     {
         std::scoped_lock lock(playSessionMutex);
@@ -12634,6 +12719,10 @@ void editor::Project::start(uint32_t sceneId) {
     // Read on the UI thread: the startup thread must not race the settings dialog
     const LocalBuildSettings buildSettings = AppSettings::getBuildSettings(getProjectPath() / "project.yaml");
 
+    // Check Build Content in Play (scene-check-presets-build-content R12, R13): the exporter's plan,
+    // cached, when the project strips anything
+    PlayContentCheck::get().begin(*this, sceneProject->name);
+
     // the startup writes generated sources in the write scope of the thread that started Play
     const std::vector<fs::path> writeRoot = safewrite::Scope::currentRoots();
     const bool writeStrict = safewrite::Scope::currentStrict();
@@ -12680,6 +12769,9 @@ void editor::Project::pause(uint32_t sceneId) {
                 holdPlayScene(runtimeSceneOf(entry), true);
             }
             Engine::pauseGameEvents(true);
+            // its frames go on at a game delta of 0: no game clock moves (Time.time, the fixed
+            // steps), however long the pause, and no system that counts the game delta
+            Engine::setGameTimeHeld(true);
             sceneProject->playState = ScenePlayState::PAUSED;
             journalPlay("pause");
         }
@@ -12729,6 +12821,8 @@ void editor::Project::stop(uint32_t sceneId) {
     EditorDiagnostics::setPlaying(false, sceneProject->name);
     if (sceneProject->playState != ScenePlayState::STOPPED) journalPlay("stop");
     finishShaderWarmupRecording();
+    // the particle instance limit's counts and warnings were this Play's
+    ParticleSubsystem::resetInstanceCounters();
 
     if (sceneProject->playState == ScenePlayState::STOPPED) {
         Out::warning("Scene %u is not currently playing", sceneId);
@@ -12758,6 +12852,8 @@ void editor::Project::stop(uint32_t sceneId) {
     const double stopCpuStart = threadCpuMs();
     session->cancelled.store(true, std::memory_order_release);
     sceneProject->playState = ScenePlayState::CANCELLING;
+    // Check Build Content in Play: the session's list stays for the stop result (R17)
+    PlayContentCheck::get().end();
 
     const bool startupSucceededAtStop = session->startupSucceeded.load(std::memory_order_acquire);
     if (startupSucceededAtStop) {
@@ -12846,6 +12942,13 @@ void editor::Project::stop(uint32_t sceneId) {
             jasperengine::pixelart::Glitch::stop();
             // the debug overlay and the console commands of the scripts, before the scripts go
             DebugOverlay::shutdown();
+            // Debug Draw never records in Edit mode (S106 D9); the shapes went with the played scenes
+            DebugDraw::setActive(false);
+            PlayBreak::setEnabled(false);
+            LuaBreakpoints::setActive(false);
+            if (eventsTurnedOnForPlay && Logger::categoryLevel(logCategoryEvents()) == LogLevel::Info)
+                EventTrace::setLogging(false);
+            eventsTurnedOnForPlay = false;
             debugSettingsInPlay = false;
             // HTTP requests of the play end without their callbacks (nothing waits for a
             // transfer); what worker threads posted for the game is dropped
@@ -12909,6 +13012,7 @@ void editor::Project::stop(uint32_t sceneId) {
                 ObjectManager::clearAll();
                 clearPlayPrefabTemplates();
                 editor::getEditorHost().resetLastActivatedScene();
+                PlayContentCheck::get().end();
                 if (mainSceneProject) {
                     mainSceneProject->playState = ScenePlayState::STOPPED;
                     CommandHandle::get(mainSceneProject->id)->endPlaySession(false);
@@ -13057,6 +13161,7 @@ void editor::Project::endStepFrame(uint32_t sceneId) {
         if (runtimeSceneOf(entry)) holdPlayScene(runtimeSceneOf(entry), true);
     }
     Engine::pauseGameEvents(true);
+    Engine::setGameTimeHeld(true);
 }
 
 uint32_t editor::Project::getPlaySessionSceneId() const {

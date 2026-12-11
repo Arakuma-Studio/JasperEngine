@@ -130,6 +130,9 @@
 #include "Collision.h"
 #include <stdexcept>
 #endif
+#include "lighting/BakedLightingRuntime.h"
+#include "lighting/LightProbes.h"
+#include "render/AmbientGradient.h"
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -207,6 +210,12 @@ bool jasperengine::luabridgeRefuseSelf(lua_State* L, const EntityHandle* handle)
     else
         lua_pushfstring(L, "GameObject %I no longer exists: it was destroyed; test go.exists first", entity);
     return true;
+}
+
+const char* jasperengine::luabridgeRefuseArgument(const EntityHandle* handle){
+    if (handle->hasLoadedScene())
+        return nullptr;
+    return "a GameObject that no longer exists: its scene was unloaded (a handle kept across a scene load); test go.exists first";
 }
 
 // The Lua BitmapFont (docs/specs/S51-pixel-fonts.md R29): a loaded bitmap font's metrics and its
@@ -403,6 +412,47 @@ namespace {
 
 }
 
+// LightProbes.sample(scene, position [, normal]) (docs/specs/baked-probes-and-indirect.md R57): the
+// light the scene's baked probes give a surface of `normal` (default up) at `position`, light to
+// multiply by albedo as Lit takes it; the scene ambient where no probe reaches
+namespace {
+    int luaSampleLightProbes(lua_State* L){
+        auto scene = luabridge::get<Scene*>(L, 1);
+        if (!scene || !scene.value())
+            return luaL_error(L, "LightProbes.sample(scene, position [, normal]): the first argument is the scene (self.scene)");
+        auto position = luabridge::get<Vector3>(L, 2);
+        if (!position)
+            return luaL_argerror(L, 2, "a Vector3");
+        Vector3 normal(0.0f, 1.0f, 0.0f);
+        if (!lua_isnoneornil(L, 3)){
+            auto given = luabridge::get<Vector3>(L, 3);
+            if (!given)
+                return luaL_argerror(L, 3, "a Vector3 normal");
+            normal = *given;
+            if (normal.length() > 0.0f)
+                normal.normalize();
+        }
+        const Scene* s = scene.value();
+        Vector4 sh[3];
+        lightprobes::Blend blend;
+        const BakedLightingRuntime* baked = s->findBakedLightingRuntime();
+        // the scene ambient, and over it the probes as a moving mesh takes them (faded at their edge)
+        if (s->getAmbientMode() == AmbientMode::GRADIENT){
+            AmbientGradient::project(s->getAmbientSkyColorLinear(), s->getAmbientEquatorColorLinear(), s->getAmbientGroundColorLinear(), sh);
+        }else{
+            const Vector3 flat = s->getGlobalIlluminationColorLinear() * s->getGlobalIlluminationIntensity();
+            for (int c = 0; c < 3; c++) sh[c] = Vector4(0.0f, 0.0f, 0.0f, flat[c]);
+        }
+        if (baked && baked->sampleProbes(*position, blend)){
+            const Vector4 ambient[3] = {sh[0], sh[1], sh[2]};
+            lightprobes::fade(blend, ambient, sh);
+        }
+        if (!luabridge::push(L, bakedlighting::evaluateSh(sh, normal)))
+            lua_pushnil(L);
+        return 1;
+    }
+}
+
 // Layer masks read as Unity's int (Everything is -1) and take any integer, keeping its
 // low 32 bits, so both -1 and ~LayerMask.getMask("UI") work
 template<typename T>
@@ -574,7 +624,9 @@ Entity entityOf(const luabridge::LuaRef& value, const char* field){
 bool luaObjectArg(lua_State* L, int index, Scene*& scene, Entity& entity, std::string* scriptClass = nullptr){
     if (luabridge::isInstance<EntityHandle>(L, index)){
         auto handle = luabridge::get<EntityHandle*>(L, index);
-        if (!handle || !handle.value()){
+        // one a script kept past its scene's unload is no object: its id may name another
+        // GameObject of the Scene playing again (LuaBridge change 11 refuses it in typed decodes)
+        if (!handle || !handle.value() || !handle.value()->hasLoadedScene()){
             return false;
         }
         scene = handle.value()->getScene();
@@ -658,6 +710,24 @@ static int luaGameObjectXYZ(lua_State* L){
     }
     return luaPushXYZ(L, (self->*getter)());
 }
+
+#ifdef JASPERENGINE_PHYSICS_3D
+// CharacterController:move / moveKinematic(motion) -> CollisionFlags, and the part of motion it
+// did not make (Vector3: what blocked it)
+template<int (CharacterController::*mover)(const Vector3&, Vector3*)>
+static int luaCharacterMove(lua_State* L){
+    CharacterController* self = luaNumericSelf<CharacterController>(L);
+    const auto motion = luabridge::Stack<Vector3>::get(L, 2);
+    if (!motion){
+        luaL_error(L, "expected a Vector3 motion");
+    }
+    Vector3 remaining;
+    const int flags = (self->*mover)(*motion, &remaining);
+    lua_pushinteger(L, flags);
+    (void)luabridge::Stack<Vector3>::push(L, remaining);
+    return 2;
+}
+#endif
 
 // GameObject:setParent / parent = : any GameObject handle, a script instance or nil (the root)
 static void luaSetParent(GameObject* self, const luabridge::LuaRef& value, bool worldPositionStays){
@@ -1614,6 +1684,22 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .beginNamespace("LightBakeMode")
         .addVariable("REALTIME", LightBakeMode::REALTIME)
         .addVariable("MIXED", LightBakeMode::MIXED)
+        .endNamespace();
+
+    // light probes (docs/specs/baked-probes-and-indirect.md R57): a Mesh's Light Probes row, and the
+    // light the scene's baked probes give a surface at a point
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("LightProbeUsage")
+        .addVariable("BLEND_PROBES", LightProbeUsage::BLEND_PROBES)
+        .addVariable("OFF", LightProbeUsage::OFF)
+        .endNamespace();
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("LightProbes")
+        .addFunction("sample", &luaSampleLightProbes)
+        .addFunction("count", +[](Scene* scene) -> int {
+            const BakedLightingRuntime* baked = scene ? scene->findBakedLightingRuntime() : nullptr;
+            return baked && baked->getData() ? (int)baked->getData()->probes.size() : 0;
+        })
         .endNamespace();
 
     // (C++'s OVERFLOWED: OVERFLOW is a macro of MSVC's math.h)
@@ -2623,6 +2709,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .beginNamespace("ReflectionProbeMode")
         .addVariable("STATIC", ReflectionProbeMode::STATIC)
         .addVariable("DYNAMIC", ReflectionProbeMode::DYNAMIC)
+        .addVariable("BAKED", ReflectionProbeMode::BAKED)
         .endNamespace();
 
     luabridge::getGlobalNamespace(L)
@@ -2843,6 +2930,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         // baked dynamic lighting (S105 R14), set in the editor
         .addProperty("contributeBakedLighting", &Mesh::isContributeBakedLighting)
         .addProperty("lightmapScale", &Mesh::getLightmapScale)
+        // docs/specs/baked-probes-and-indirect.md R57
+        .addProperty("lightProbeUsage", &Mesh::getLightProbeUsage, &Mesh::setLightProbeUsage)
         .addProperty("lodEnabled", &Mesh::isLodEnabled, &Mesh::setLodEnabled)
         .addProperty("lodBias", &Mesh::getLodBias, &Mesh::setLodBias)
         .addProperty("allowGpuInstancing", &Mesh::isAllowGpuInstancing, &Mesh::setAllowGpuInstancing)
@@ -5123,7 +5212,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("getInteger", &Animator::getInteger)
         .addFunction("setBool", &Animator::setBool)
         .addFunction("getBool", &Animator::getBool)
-        // with maxAge: reset when no transition took it within maxAge seconds (else it waits for one)
+        // no maxAge (or < 0): waits for a transition however late (Unity's latch); maxAge > 0: reset
+        // when no transition took it within maxAge seconds of the Animator's time; maxAge 0: the next
+        // Animator update's transitions take it or it is dropped then (a one-frame intent)
         .addFunction("setTrigger",
             luabridge::overload<const std::string&>(&Animator::setTrigger),
             luabridge::overload<const std::string&, float>(&Animator::setTrigger))
@@ -5225,8 +5316,16 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setLookAt",
             luabridge::overload<const Vector3&>(&Animator::setLookAt),
             luabridge::overload<const Vector3&, float>(&Animator::setLookAt))
+        // true when getBonePosition / getBoneRotation give this bone now; false (no warning) for a
+        // bone the rig does not have and until the Animator's rig is bound
         .addFunction("hasBone", &Animator::hasBone)
+        // world position of the bone's last evaluated pose, or nil: nil until the Animator's rig is
+        // bound, i.e. while its model loads, and for a bone the rig does not have (warned once, with
+        // the nearest names); test with hasBone or `if p then`
         .addFunction("getBonePosition", &Animator::getBonePosition)
+        // world rotation of the bone's last evaluated pose, or nil: nil until the Animator's rig is
+        // bound, i.e. while its model loads, and for a bone the rig does not have (warned once, with
+        // the nearest names); test with hasBone or `if r then`
         .addFunction("getBoneRotation", &Animator::getBoneRotation)
         .addProperty("speed", &Animator::getSpeed, &Animator::setSpeed)
         // fps (0 = smooth): every track holds on whole steps from its previous key, transitions
@@ -5623,7 +5722,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addConstructor <void (Scene*, Entity)> ()
         .addProperty("valid", &CharacterController::isValid)
         .addProperty("enabled", &CharacterController::isEnabled, &CharacterController::setEnabled)
-        .addFunction("move", &CharacterController::move)
+        .addFunction("move", &luaCharacterMove<&CharacterController::move>)
+        .addFunction("moveKinematic", &luaCharacterMove<&CharacterController::moveKinematic>)
         .addFunction("simpleMove", &CharacterController::simpleMove)
         .addFunction("trySetSize", &CharacterController::trySetSize)
         .addProperty("center", &CharacterController::getCenter, &CharacterController::setCenter)

@@ -320,6 +320,11 @@ bool writeAndroidManifest(const AndroidPackage& package, const std::string& temp
     replaceAll(manifest, "{{MIN_SDK}}", std::to_string(package.settings.minSdk));
     replaceAll(manifest, "{{TARGET_SDK}}", std::to_string(package.settings.targetSdk));
     replaceAll(manifest, "{{LABEL}}", Exporter::escapeXml(package.label));
+    // a Development Build's player opens the remote console's loopback listener, which Android
+    // allows only with INTERNET (a normal permission: nothing is asked); a release package keeps
+    // exactly the project's (docs/specs/console-variables-and-remote-console.md R22)
+    if (package.debug && permissions.find("android.permission.INTERNET\"") == std::string::npos)
+        permissions += "    <uses-permission android:name=\"android.permission.INTERNET\" />\n";
     replaceAll(manifest, "{{PERMISSIONS}}", permissions);
     replaceAll(manifest, "{{ALLOW_BACKUP}}", package.settings.allowBackup ? "true" : "false");
     // (a runtime of an older editor has no marker, and no rule files)

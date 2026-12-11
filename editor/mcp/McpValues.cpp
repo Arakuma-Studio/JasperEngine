@@ -410,6 +410,28 @@ long long integralValue(const Json& value) {
 
 using EnumOptions = McpValues::EnumOptions;
 
+// The paths below `prefix` where a component's encoding holds a rotation in another form than its
+// components by name (four numbers, a read {quat, euler})
+void customUnnamedRotations(const reflect::StructDesc& desc, const YAML::Node& node, const std::string& prefix,
+                               std::vector<std::string>& out) {
+    if (!node.IsMap()) return;
+    for (const reflect::FieldDesc& field : desc.fields) {
+        const YAML::Node value = node[field.yamlKey];
+        if (!value) continue;
+        const std::string path = prefix + field.name;
+        if (field.kind == reflect::Kind::Quat) {
+            const bool named = value.IsMap() && value.size() == 4 && value["x"] && value["y"] && value["z"] && value["w"];
+            if (!named) out.push_back(path);
+        } else if (field.kind == reflect::Kind::Struct && field.structDesc) {
+            customUnnamedRotations(*field.structDesc, value, path + ".", out);
+        } else if (field.kind == reflect::Kind::Array && field.structDesc && value.IsSequence()) {
+            for (size_t i = 0; i < value.size(); i++) {
+                customUnnamedRotations(*field.structDesc, value[i], path + "[" + std::to_string(i) + "].", out);
+            }
+        }
+    }
+}
+
 // The options of a component enum: its table's MCP tokens and labels, in the Inspector's order,
 // hidden values left out (docs/specs/S08-reflection.md R5); `mask` keeps the values a field offers
 const EnumOptions& tableOptions(const reflect::EnumDesc& desc, uint64_t mask = 0) {
@@ -2179,6 +2201,8 @@ Json McpValues::materialToJson(Project* project, SceneProject* scene, const Mate
     materialShaderLibraryToJson(project, scene, material, out, false);
     // the built-in Lit's emission intensity and its extended lobes (those set)
     out["emissiveStrength"] = number(material.emissiveStrength);
+    // docs/specs/baked-probes-and-indirect.md R2, written when not the default
+    if (material.emissionGI != MaterialEmissionGI::BAKED) out["emissionGI"] = "none";
     if (material.pbr != MaterialPbrExtensions()) out["pbr"] = materialPbrToJson(project, scene, material.pbr);
     if (!linkedFile.empty()) {
         out["file"] = project ? FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(project->getProjectPath() / linkedFile))
@@ -2252,7 +2276,7 @@ bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Js
         const std::string& key = it.key();
         bool known = key == "name" || key == "baseColorFactor" || key == "metallicFactor" || key == "roughnessFactor" ||
                      key == "alphaCutoff" || key == "foliageTransmission" || key == "alphaMode" ||
-                     key == "emissiveFactor" || key == "emissiveStrength" || key == "pbr" || key == "file" ||
+                     key == "emissiveFactor" || key == "emissiveStrength" || key == "emissionGI" || key == "pbr" || key == "file" ||
                      key == "uvTransform" || isMaterialStochasticKey(key);
         for (const MaterialTextureField& field : MATERIAL_TEXTURES) {
             if (key == field.name || key == field.texCoordName) known = true;
@@ -2260,7 +2284,7 @@ bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Js
         known = known || isMaterialShaderLibraryKey(key);
         if (!known) {
             error = "unknown material key \"" + key + "\"; valid: name, baseColorFactor, metallicFactor, roughnessFactor, "
-                    "alphaCutoff, foliageTransmission, alphaMode, emissiveFactor, emissiveStrength, pbr, baseColorTexture, emissiveTexture, "
+                    "alphaCutoff, foliageTransmission, alphaMode, emissiveFactor, emissiveStrength, emissionGI, pbr, baseColorTexture, emissiveTexture, "
                     "metallicRoughnessTexture, occlusionTexture, normalTexture, <texture>TexCoord, uvTransform, stochasticTiling, "
                     "stochasticCellSize, stochasticBlendSharpness, stochasticContrast, stochasticRotation, shader, shaderParams, "
                     "shaderTextures, shaderFeatures, blendMode (Custom: blendSrc, blendDst, blendSrcAlpha, blendDstAlpha, blendOp, blendOpAlpha), cullMode, depthWrite, depthTest, depthOffsetFactor, "
@@ -2300,6 +2324,14 @@ bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Js
             return false;
         }
         out.emissiveStrength = value["emissiveStrength"].get<float>();
+    }
+    if (value.contains("emissionGI")) {
+        const std::string gi = value["emissionGI"].is_string() ? value["emissionGI"].get<std::string>() : std::string();
+        if (gi != "baked" && gi != "none") {
+            error = "emissionGI must be \"baked\" (its emission lights the bake) or \"none\".";
+            return false;
+        }
+        out.emissionGI = gi == "none" ? MaterialEmissionGI::NONE : MaterialEmissionGI::BAKED;
     }
     if (value.contains("pbr")) {
         MaterialPbrExtensions pbr = out.pbr;
@@ -4984,6 +5016,18 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                                     " (edit_terrain_details edits detail layers).";
                             return false;
                         }
+                    }
+                }
+                // the scene encoding names a rotation's components: another form there would be read as
+                // nothing (four numbers were [w, x, y, z] once, the tools' order is [x, y, z, w])
+                if (const reflect::ComponentDesc* desc = reflect::find(component)) {
+                    std::vector<std::string> unnamed;
+                    customUnnamedRotations(desc->body, value, "", unnamed);
+                    if (!unnamed.empty()) {
+                        error = componentLabel + "." + unnamed[0] + " on " + label + ": inside a list or a custom value a rotation "
+                                "is {\"x\":..,\"y\":..,\"z\":..,\"w\":..} by name (as get_entity detail=\"yaml\" shows it), not four numbers "
+                                "or {quat, euler}; set it alone as " + componentLabel + "." + unnamed[0] + " to pass [x,y,z,w] or {\"euler\":[x,y,z]}.";
+                        return false;
                     }
                 }
                 auto clip = std::make_shared<ComponentClip>();

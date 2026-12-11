@@ -15,9 +15,11 @@
 #include "object/environment/Fog.h"
 #include "player/RunControl.h"
 #include "pool/ShaderPool.h"
+#include "render/GpuCreation.h"
 #include "render/ObjectRender.h"
 #include "render/ShaderRender.h"
 #include "render/SystemRender.h"
+#include "script/LuaBinding.h"
 #include "shader/RuntimeShaderCompiler.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "shader/ShaderWarmup.h"
@@ -27,6 +29,7 @@
 #include "subsystem/RenderSystem.h"
 
 #include "json.hpp"
+#include "lua.hpp"
 
 #include "GpuEnvironment.h"
 #include "ImageCompare.h"
@@ -39,6 +42,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -223,6 +227,18 @@ namespace {
 
 }
 
+// A frame under a held screen transition cover (spec S32 deviation 8): the creation gets twice the
+// rest of the last frame (a slow GPU's frame is mostly raster), 50 ms at least and 500 ms at most,
+// and 16 ms when something draws over the cover
+TEST(CoveredCreationBudget, IsTwiceTheRestOfTheFrameWithinItsBounds){
+    EXPECT_DOUBLE_EQ(coveredCreationBudgetMs(16.0, 2.0, false), 50.0) << "a fast frame: the floor";
+    EXPECT_DOUBLE_EQ(coveredCreationBudgetMs(250.0, 50.0, false), 400.0) << "a 200 ms raster: twice it";
+    EXPECT_DOUBLE_EQ(coveredCreationBudgetMs(900.0, 50.0, false), 500.0) << "the ceiling";
+    EXPECT_DOUBLE_EQ(coveredCreationBudgetMs(30000.0, 29000.0, false), 500.0) << "a frame of loads: the ceiling";
+    EXPECT_DOUBLE_EQ(coveredCreationBudgetMs(40.0, 60.0, false), 50.0) << "creation longer than the frame measured";
+    EXPECT_DOUBLE_EQ(coveredCreationBudgetMs(250.0, 50.0, true), 16.0) << "something drawn over the cover";
+}
+
 TEST(ShaderWarmup, ReadShaderKeysLeavesTheLoadedList){
     const std::string loaded = R"({"version":1,"family":"gl","shaders":[{"key":"0x20000001","custom":""}],"pipelines":[]})";
     std::string error;
@@ -237,6 +253,35 @@ TEST(ShaderWarmup, ReadShaderKeysLeavesTheLoadedList){
     keys.clear();
     EXPECT_FALSE(ShaderWarmup::readShaderKeys("not json", keys, &error));
     EXPECT_TRUE(keys.empty());
+    ShaderWarmup::clear();
+}
+
+// the export's worker filters the project's list while the main thread's frames use the loaded one
+// (ShaderWarmup::update): the filter works on its own copy, so the loaded list is never written
+TEST(ShaderWarmup, FilterStringLeavesTheLoadedList){
+    const std::string loaded = R"({"version":1,"family":"gl","shaders":[{"key":"0x20000001","custom":""}],"pipelines":[]})";
+    std::string error;
+    ASSERT_TRUE(ShaderWarmup::loadFromString(loaded, &error)) << error;
+    const std::string before = ShaderWarmup::saveToString();
+
+    const ShaderKey kept = ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(6));
+    const ShaderKey dropped = ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(1));
+    const std::string record = SokolPipelineRecord::toJson(sampleDesc());
+    const std::string project = R"({"version":1,"shaders":[{"key":")" + ShaderPool::getShaderKeyText(kept) + R"(","custom":""},{"key":")" +
+                                ShaderPool::getShaderKeyText(dropped) + R"(","custom":""}],"pipelines":[{"shader":0,"family":"gl","desc":)" +
+                                record + R"(},{"shader":1,"family":"gl","desc":)" + record + "}]}";
+    std::string filtered;
+    ASSERT_TRUE(ShaderWarmup::filterString(project, {ShaderPool::normalizeKey(kept)}, filtered, &error)) << error;
+    EXPECT_EQ(ShaderWarmup::saveToString(), before) << "the loaded list stays as it was";
+
+    std::vector<ShaderKey> keys;
+    ASSERT_TRUE(ShaderWarmup::readShaderKeys(filtered, keys, &error)) << error;
+    ASSERT_EQ(keys.size(), 1u) << filtered;
+    EXPECT_EQ(ShaderPool::normalizeKey(keys[0]), ShaderPool::normalizeKey(kept));
+    EXPECT_EQ(nlohmann::json::parse(filtered)["pipelines"].size(), 1u) << "the kept variant's pipeline only";
+
+    EXPECT_FALSE(ShaderWarmup::filterString("not json", {}, filtered, &error));
+    EXPECT_EQ(ShaderWarmup::saveToString(), before);
     ShaderWarmup::clear();
 }
 
@@ -509,6 +554,156 @@ TEST_F(AsyncCreateGpu, AShaderIsPendingUntilItsCreationIsPublished){
     shader.destroyShader();
     EXPECT_NO_ENGINE_ERRORS();
 }
+
+// What a player says while shaders are created slowly (ShaderPool::updateCreationProgress, fed by
+// Engine::updateGpuCreation): in `deferred` mode, the one the GPU quirks of a software GL choose (the
+// Android emulator's SwiftShader made 553 programs one a frame for two minutes under a Transition's
+// cover, with nothing in the log), a run longer than 2 s logs "N of M" and one ready line; a quick one
+// logs nothing. Lua reads the same counts. The clock is given: the creation is real.
+namespace {
+    std::vector<std::string> shaderProgressLines(const LogCapture& log){
+        std::vector<std::string> lines;
+        for (const TestSystem::LogEntry& entry : log.entries(0, "[gpu] ")){
+            if (entry.message.find("creating shaders") != std::string::npos || entry.message.find("shaders ready") != std::string::npos)
+                lines.push_back(entry.message);
+        }
+        return lines;
+    }
+
+    // ShaderPool.getCreatedShaderCount() .. " of " .. ShaderPool.getShaderCreationTotal(), from Lua
+    std::string luaShaderCreationCounts(){
+        lua_State* L = LuaBinding::getLuaState();
+        if (!L)
+            return "no Lua state";
+        const char* chunk = "return tostring(ShaderPool.getCreatedShaderCount()) .. ' of ' .. tostring(ShaderPool.getShaderCreationTotal())";
+        if (luaL_loadstring(L, chunk) != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK){
+            const std::string error = lua_tostring(L, -1) ? lua_tostring(L, -1) : "(error)";
+            lua_pop(L, 1);
+            return error;
+        }
+        const std::string out = lua_tostring(L, -1) ? lua_tostring(L, -1) : "";
+        lua_pop(L, 1);
+        return out;
+    }
+}
+
+TEST_F(AsyncCreateGpu, ASlowCreationLogsItsProgressAndReadyOnce){
+    JASPER_REQUIRE_GPU();
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable());
+    ShaderData data;
+    std::string error;
+    ASSERT_TRUE(compileFlat("tests/async_progress.frag", data, error)) << error;
+    restartCreation("deferred");
+    // the frames before this test fed the clock; whatever run they saw ends here
+    const double t0 = Engine::getSystemTime() + 1000.0;
+    ShaderPool::updateCreationProgress(t0);
+    ASSERT_FALSE(ShaderPool::isShaderCreationRunning());
+
+    // a slow run: three programs, still pending 2.5 s later
+    {
+        LogCapture log;
+        ShaderRender shaders[3];
+        for (ShaderRender& shader : shaders){
+            ASSERT_TRUE(shader.createShader(data));
+        }
+        const size_t pending = ShaderPool::getPendingShaderCount();
+        ShaderPool::updateCreationProgress(t0 + 0.1);
+        ShaderPool::updateCreationProgress(t0 + 1.0);
+        ShaderPool::updateCreationProgress(t0 + 2.7);
+        ShaderPool::updateCreationProgress(t0 + 4.0);
+        if (pending == 3){
+            // GL's deferred mode, Metal: pending until a frame publishes them
+            EXPECT_TRUE(ShaderPool::isShaderCreationRunning());
+            EXPECT_EQ(ShaderPool::getCreatedShaderCount(), 0u);
+            EXPECT_EQ(ShaderPool::getShaderCreationTotal(), 3u);
+            EXPECT_EQ(luaShaderCreationCounts(), "0 of 3");
+            EXPECT_EQ(shaderProgressLines(log), std::vector<std::string>{"[gpu] creating shaders: 0 of 3 (3 s)"})
+                << "one line after 2 s, none again within 5 s";
+            ASSERT_TRUE(SystemRender::waitGpuCreationIdle(30000));
+            ShaderPool::updateCreationProgress(t0 + 4.4);
+            ShaderPool::updateCreationProgress(t0 + 20.0);
+            EXPECT_EQ(shaderProgressLines(log), (std::vector<std::string>{"[gpu] creating shaders: 0 of 3 (3 s)", "[gpu] shaders ready: 3 in 4 s"}));
+            EXPECT_EQ(luaShaderCreationCounts(), "3 of 3") << "the last run's counts once idle";
+        }else{
+            // Vulkan makes shader modules at once (its pipelines are what it creates off the thread)
+            EXPECT_EQ(pending, 0u);
+            EXPECT_TRUE(shaderProgressLines(log).empty());
+        }
+        EXPECT_FALSE(ShaderPool::isShaderCreationRunning());
+        for (ShaderRender& shader : shaders){
+            shader.destroyShader();
+        }
+    }
+
+    // a quick run: published within a second, nothing logged
+    {
+        LogCapture log;
+        ShaderRender shader;
+        ASSERT_TRUE(shader.createShader(data));
+        ShaderPool::updateCreationProgress(t0 + 30.0);
+        ASSERT_TRUE(SystemRender::waitGpuCreationIdle(30000));
+        ShaderPool::updateCreationProgress(t0 + 30.8);
+        EXPECT_TRUE(shaderProgressLines(log).empty());
+        shader.destroyShader();
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+#if defined(SOKOL_GLCORE) || defined(SOKOL_GLES3)
+// GL's deferred mode (a software GL's, the Android emulator's): a visible frame takes one program
+// (its link status can be the driver's whole compile, so a frame stays smooth), a frame under a
+// held screen transition cover takes every one due within the covered budget (spec S32 deviation:
+// the emulator's 553 programs took two minutes under a cover at one a frame)
+namespace {
+    // updates (frames) until nothing is pending, and the most programs one of them published
+    int asyncCreateFramesToIdle(size_t& mostInAFrame){
+        mostInAFrame = 0;
+        for (int frame = 1; frame <= 2000; frame++){
+            const uint64_t before = SystemRender::getGpuCreationStats().createdShaders;
+            SystemRender::updateGpuCreation();
+            mostInAFrame = std::max(mostInAFrame, (size_t)(SystemRender::getGpuCreationStats().createdShaders - before));
+            if (SystemRender::isGpuCreationIdle())
+                return frame;
+        }
+        return -1;
+    }
+}
+
+TEST_F(AsyncCreateGpu, ACoveredFrameCreatesSeveralDeferredPrograms){
+    JASPER_REQUIRE_GPU();
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable());
+    ShaderData data;
+    std::string error;
+    ASSERT_TRUE(compileFlat("tests/async_covered.frag", data, error)) << error;
+    restartCreation("deferred");
+    ASSERT_EQ(SokolAsyncCreate::getMode(), GpuCreationMode::GlDeferred);
+    constexpr size_t PROGRAMS = 24;
+    for (bool covered : {false, true}){
+        SCOPED_TRACE(covered ? "covered" : "visible");
+        SystemRender::setGpuCreationCoveredBudget(covered ? 50.0 : 0.0);
+        std::vector<ShaderRender> shaders(PROGRAMS);
+        for (ShaderRender& shader : shaders){
+            ASSERT_TRUE(shader.createShader(data));
+        }
+        size_t most = 0;
+        const int frames = asyncCreateFramesToIdle(most);
+        ASSERT_GT(frames, 0) << "never idle";
+        std::printf("[bench] AsyncCreateGpu deferred %s: %zu programs in %d frames, at most %zu a frame\n",
+                    covered ? "covered" : "visible", PROGRAMS, frames, most);
+        if (covered){
+            EXPECT_LE(frames, 8) << "several programs a covered frame";
+        }else{
+            EXPECT_EQ(most, 1u) << "one program a visible frame";
+            EXPECT_GE(frames, (int)PROGRAMS);
+        }
+        for (ShaderRender& shader : shaders){
+            shader.destroyShader();
+        }
+    }
+    SystemRender::setGpuCreationCoveredBudget(0.0);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+#endif
 
 // A strand has asked for a new variant: its MAKE_SHADER is queued, and the main thread gets there
 // first, closing a project or reloading its shaders.

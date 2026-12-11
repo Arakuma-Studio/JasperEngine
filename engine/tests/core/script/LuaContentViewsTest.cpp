@@ -597,4 +597,76 @@ TEST_F(LuaContentViewsTest, ReloadForContentChangeReloadsAttachedScripts) {
     EXPECT_EQ(call(newScene.entry(newEntity), "kind"), "newer");
 }
 
+namespace {
+    // Shared Script Modules (#565) on for one test, off again whatever happens
+    struct SharedScriptModulesOn {
+        SharedScriptModulesOn() { LuaBinding::setSharedScriptModules(true); }
+        ~SharedScriptModulesOn() { LuaBinding::setSharedScriptModules(false); }
+        SharedScriptModulesOn(const SharedScriptModulesOn&) = delete;
+        SharedScriptModulesOn& operator=(const SharedScriptModulesOn&) = delete;
+    };
+}
+
+// Shared Script Modules with views: one module per copy. The attached scripts of a view and a
+// require() of the same copy share it, two copies of the file are two modules, each run once; a
+// content change's reload moves the instances to the new copy's module, which require() returns
+TEST_F(LuaContentViewsTest, SharedScriptModulesArePerCopy) {
+    SharedScriptModulesOn on;
+    const char* enemy = R"(
+EnemyLoads = (EnemyLoads or 0) + 1
+local E = { kindName = '%s' }
+function E:kind() return E.kindName end
+function E:same() return rawequal(require('scripts.Enemy'), E) and rawequal(package.loaded['scripts.Enemy'], E) end
+return E
+)";
+    views.put(1, "scripts/Enemy.lua", fill(enemy, "old"));
+    views.put(2, "scripts/Enemy.lua", fill(enemy, "new"));
+    views.privateCopies[1]["scripts/Enemy.lua"] = 1;
+    views.put(1, "probe/old.lua", "return require('scripts.Enemy')");
+    views.scenes[9101] = 1;
+    views.scenes[9102] = 2;
+
+    // a require of the old copy before its scene's script: the script takes that module
+    ASSERT_EQ(lua("ProbeOld = require('probe.old')"), "");
+    TestScene oldScene(9101);
+    TestScene newScene(9102);
+    const Entity oldEntity = oldScene.add("scripts/Enemy.lua");
+    const Entity newEntity = newScene.add("scripts/Enemy.lua");
+    const Entity newEntity2 = newScene.add("scripts/Enemy.lua");
+    LuaBinding::createLuaScripts(&oldScene.scene);
+    LuaBinding::createLuaScripts(&newScene.scene);
+
+    EXPECT_EQ(text("EnemyLoads"), "2") << "one run per copy";
+    EXPECT_EQ(call(oldScene.entry(oldEntity), "kind"), "old");
+    EXPECT_EQ(call(newScene.entry(newEntity), "kind"), "new");
+    EXPECT_EQ(call(newScene.entry(newEntity2), "kind"), "new");
+    for (const ScriptEntry* entry : {&oldScene.entry(oldEntity), &newScene.entry(newEntity), &newScene.entry(newEntity2)})
+        EXPECT_EQ(call(*entry, "same"), "true") << "the attached script's module is its view's require()";
+    EXPECT_EQ(text("ProbeOld.kindName"), "old");
+    EXPECT_TRUE(truth("require('scripts.Enemy') ~= ProbeOld and require('scripts.Enemy').kindName == 'new'"))
+        << "code of no bundle gets the newest copy's module";
+    expose(oldScene.entry(oldEntity), "OldEnemy");
+    expose(newScene.entry(newEntity), "NewEnemy");
+    expose(newScene.entry(newEntity2), "NewEnemy2");
+    EXPECT_TRUE(truth("rawget(require('scripts.Enemy'), 'gameObject') == nil and rawget(ProbeOld, 'gameObject') == nil"))
+        << "an instance's engine members stay out of the shared module";
+    ASSERT_EQ(lua("NewEnemy.hp = 7"), "");
+
+    // a newer base: the new scene's instances take its code and its module, still require()'s
+    views.put(2, "scripts/Enemy.lua", fill(enemy, "newer"));
+    views.gen++;
+    std::vector<lua_reload::Report> reports;
+    LuaBinding::reloadForContentChange({"scripts/Enemy.lua"}, reports);
+    ASSERT_FALSE(reports.empty());
+    for (const lua_reload::Report& report : reports) EXPECT_FALSE(report.keptOld) << report.error;
+    EXPECT_EQ(call(newScene.entry(newEntity), "kind"), "newer");
+    EXPECT_EQ(call(newScene.entry(newEntity2), "kind"), "newer");
+    // (a function of the new code names the new run's table: the class is compared by its members)
+    EXPECT_TRUE(truth("rawequal(NewEnemy.kind, require('scripts.Enemy').kind) and rawequal(NewEnemy2.kind, NewEnemy.kind)"))
+        << "the instances share the module require() returns";
+    EXPECT_EQ(text("NewEnemy.hp"), "7");
+    EXPECT_EQ(call(oldScene.entry(oldEntity), "kind"), "old");
+    EXPECT_TRUE(truth("rawequal(OldEnemy.kind, ProbeOld.kind) and ProbeOld.kindName == 'old'")) << "the old copy's module is left alone";
+}
+
 }  // namespace LuaContentViewsTest_cpp

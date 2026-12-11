@@ -3,6 +3,9 @@
 
 #pragma once
 
+#include <memory>
+#include <vector>
+
 #include "command/Command.h"
 #include "command/CommandNames.h"
 #include "command/PlayChangeReview.h"
@@ -152,6 +155,8 @@ namespace jasperengine::editor{
         // GameObject > Light > Presets > <preset> (docs/specs/S105-baked-dynamic-lighting.md R71): the
         // preset's Point light; the Hierarchy makes it (LightPresetCmd::create, a POINT_LIGHT)
         LIGHT_PRESET,
+        // a Light Probe Group box (docs/specs/baked-probes-and-indirect.md R11, R53)
+        LIGHT_PROBE_GROUP,
         // GameObject > 2D Object > Level, Level World, Object Layer (S106 R117): a Transform and the
         // component (a Level in the scene's least used palette colour, R108)
         LEVEL,
@@ -193,6 +198,12 @@ namespace jasperengine::editor{
         std::string visualEffectPath;
         std::string description;
 
+        // the Preset Manager's default presets of the components it makes (scene-check-presets-build-
+        // content R11): resolved at the first execute, applied before the type's own settings
+        bool applyDefaultPresets = false;
+        bool presetsResolved = false;
+        std::vector<std::unique_ptr<Command>> presetApplies;
+
         // Component type -> property name -> property setter function
         std::unordered_map<ComponentType, std::unordered_map<std::string, std::function<void(Entity)>>> propertySetters;
         uint64_t updateFlags;
@@ -218,6 +229,10 @@ namespace jasperengine::editor{
 
 
         Entity getEntity();
+        // GameObject > Create and create_entity: the components it makes get their default presets
+        void setApplyDefaultPresets(bool apply) { applyDefaultPresets = apply; }
+        size_t appliedPresetCount() const { return presetApplies.size(); }
+
         // Before the first execute: the id the GameObject gets (MCP create_entity id), as a redo
         // gets its first one; a taken id gives a new one
         void setEntity(Entity id) { entity = id; }

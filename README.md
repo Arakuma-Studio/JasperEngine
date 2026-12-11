@@ -91,6 +91,11 @@ The full list, with what each feature does, is in **[docs/features.md](docs/feat
 - **macOS:** open the `.dmg` and drag JasperEngine to Applications.
 - **Linux:** make the `.AppImage` executable and run it, or unzip the `.zip`.
 
+When a newer nightly is out, the editor says so under the menu bar ("JasperEngine nightly-YYYYMMDD is available"), with
+Download, Release Notes and Dismiss, and agents see it in `editor_status`. Once a day the editor asks GitHub's releases API
+for the newest nightly; nothing else is sent. Turn it off in **Preferences > General > Network > Check for Updates**, or
+with `JASPER_NO_UPDATE_CHECK=1`. Builds from source never check.
+
 Or build it from source. On Linux, Docker is all the build needs. Build the editor, then open it:
 
 ```bash

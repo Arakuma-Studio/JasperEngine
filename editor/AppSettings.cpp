@@ -137,6 +137,7 @@ YAML::Node AppSettings::settingsData;
 YAML::Node AppSettings::loadedSettings;
 bool AppSettings::autosaveEnabled = true;
 bool AppSettings::networkOffline = false;
+bool AppSettings::checkForUpdates = true;
 bool AppSettings::uncompressedTexturePreviews = false;
 int AppSettings::autosaveIntervalSeconds = AppSettings::defaultAutosaveInterval;
 std::vector<hub::RecentProject> AppSettings::recentProjects;
@@ -450,6 +451,9 @@ bool AppSettings::applySettings(const YAML::Node& node) {
         if (settingsData["network"] && settingsData["network"]["offline"]) {
             networkOffline = settingsData["network"]["offline"].as<bool>();
         }
+        if (settingsData["network"] && settingsData["network"]["check_for_updates"] && settingsData["network"]["check_for_updates"].IsScalar()) {
+            checkForUpdates = settingsData["network"]["check_for_updates"].as<bool>(true);
+        }
         if (settingsData["textures"] && settingsData["textures"]["uncompressed_previews"] && settingsData["textures"]["uncompressed_previews"].IsScalar()) {
             setUncompressedTexturePreviews(settingsData["textures"]["uncompressed_previews"].as<bool>(false));
         }
@@ -522,6 +526,8 @@ bool AppSettings::applySettings(const YAML::Node& node) {
                 if (gameNode["stats"]) gameViewSettings.showStats = gameNode["stats"].as<bool>();
                 if (gameNode["culling_debug"]) gameViewSettings.cullingDebug = gameNode["culling_debug"].as<bool>();
                 if (gameNode["physics_queries"]) gameViewSettings.physicsQueries = gameNode["physics_queries"].as<bool>();
+                if (gameNode["debug_draw"]) gameViewSettings.debugDraw = gameNode["debug_draw"].as<bool>();
+                if (gameNode["event_lines"]) gameViewSettings.eventLines = gameNode["event_lines"].as<bool>();
                 if (gameNode["atmosphere_quality"]) gameViewSettings.atmosphereQuality = std::clamp(gameNode["atmosphere_quality"].as<int>(), -1, 3);
                 if (gameNode["device_tier"]) gameViewSettings.deviceTier = std::clamp(gameNode["device_tier"].as<int>(), -1, 3);
                 if (gameNode["device_platform"]) gameViewSettings.devicePlatform = std::clamp(gameNode["device_platform"].as<int>(), -1, 2);
@@ -811,6 +817,7 @@ bool AppSettings::saveSettings() {
 
         YAML::Node networkNode;
         networkNode["offline"] = networkOffline;
+        if (!checkForUpdates) networkNode["check_for_updates"] = false;
         settingsData["network"] = networkNode;
         if (uncompressedTexturePreviews) {
             settingsData["textures"]["uncompressed_previews"] = true;
@@ -865,6 +872,8 @@ bool AppSettings::saveSettings() {
         gameNode["stats"] = gameViewSettings.showStats;
         if (gameViewSettings.cullingDebug) gameNode["culling_debug"] = true;
         if (gameViewSettings.physicsQueries) gameNode["physics_queries"] = true;
+        if (!gameViewSettings.debugDraw) gameNode["debug_draw"] = false;
+        if (gameViewSettings.eventLines) gameNode["event_lines"] = true;
         gameNode["atmosphere_quality"] = gameViewSettings.atmosphereQuality;
         if (gameViewSettings.deviceTier >= 0) gameNode["device_tier"] = gameViewSettings.deviceTier;
         if (gameViewSettings.devicePlatform >= 0) gameNode["device_platform"] = gameViewSettings.devicePlatform;
@@ -1902,6 +1911,14 @@ bool AppSettings::isNetworkOffline() {
 
 void AppSettings::setNetworkOffline(bool offline) {
     networkOffline = offline;
+}
+
+bool AppSettings::getCheckForUpdates() {
+    return checkForUpdates;
+}
+
+void AppSettings::setCheckForUpdates(bool check) {
+    checkForUpdates = check;
 }
 
 bool AppSettings::getUncompressedTexturePreviews() {

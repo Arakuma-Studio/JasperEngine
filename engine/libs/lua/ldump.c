@@ -25,7 +25,7 @@ typedef struct {
   lua_Writer writer;
   void *data;
   int strip;
-  int stripnames;  /* JasperEngine (PATCHES.md 2): names of locals and upvalues */
+  int stripnames;  /* JasperEngine (PATCHES.md 4): names of locals and upvalues */
   int status;
 } DumpState;
 
@@ -167,14 +167,14 @@ static void dumpDebug (DumpState *D, const Proto *f) {
     dumpInt(D, f->abslineinfo[i].pc);
     dumpInt(D, f->abslineinfo[i].line);
   }
-  n = (D->stripnames) ? 0 : f->sizelocvars;  /* JasperEngine (PATCHES.md 2) */
+  n = (D->stripnames) ? 0 : f->sizelocvars;  /* JasperEngine (PATCHES.md 4) */
   dumpInt(D, n);
   for (i = 0; i < n; i++) {
     dumpString(D, f->locvars[i].varname);
     dumpInt(D, f->locvars[i].startpc);
     dumpInt(D, f->locvars[i].endpc);
   }
-  n = (D->stripnames) ? 0 : f->sizeupvalues;  /* JasperEngine (PATCHES.md 2) */
+  n = (D->stripnames) ? 0 : f->sizeupvalues;  /* JasperEngine (PATCHES.md 4) */
   dumpInt(D, n);
   for (i = 0; i < n; i++)
     dumpString(D, f->upvalues[i].name);
@@ -214,7 +214,7 @@ static void dumpHeader (DumpState *D) {
 
 /*
 ** dump Lua function as precompiled chunk
-** JasperEngine (PATCHES.md 2): the body is dumpChunk, shared with luaU_dumpkeeplines
+** JasperEngine (PATCHES.md 4): the body is dumpChunk, shared with luaU_dumpkeeplines
 */
 static int dumpChunk (lua_State *L, const Proto *f, lua_Writer w, void *data,
                       int strip, int stripnames) {
@@ -238,7 +238,7 @@ int luaU_dump(lua_State *L, const Proto *f, lua_Writer w, void *data,
 }
 
 
-/* JasperEngine (PATCHES.md 2) */
+/* JasperEngine (PATCHES.md 4) */
 int luaU_dumpkeeplines (lua_State *L, const Proto *f, lua_Writer w,
                         void *data) {
   return dumpChunk(L, f, w, data, 0, 1);

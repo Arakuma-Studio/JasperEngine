@@ -125,6 +125,14 @@ namespace jasperengine{
         NONE
     };
 
+    // Material > Emission > Global Illumination (docs/specs/baked-probes-and-indirect.md R2, Unity's
+    // MaterialGlobalIlluminationFlags): whether its emission lights the scene's bake. It changes
+    // nothing at run time. Stored by name
+    enum class MaterialEmissionGI : uint8_t {
+        BAKED,
+        NONE
+    };
+
     // Stencil test of a draw (shader library, phase 2). AUTO takes the shader manifest's
     // @state stencil rule, DISABLED turns stencil off; any other value makes the whole
     // MaterialStencil explicit.
@@ -335,6 +343,8 @@ namespace jasperengine{
         // atlases (a Texture Rect frame: the offsets would read neighbouring frames) or shaders with a
         // manifest (the library shaders' STOCHASTIC feature).
         bool stochasticTiling = false;
+        // (in the padding after stochasticTiling: MaterialPbr.SizeBudget)
+        MaterialEmissionGI emissionGI = MaterialEmissionGI::BAKED;
 
         // glTF texCoord index (UV set) each texture samples: 0 = primary (a_texcoord1),
         // 1 = secondary (a_texcoord2). Only two sets are supported; higher indices are
@@ -407,6 +417,7 @@ namespace jasperengine{
                    stochasticContrast == other.stochasticContrast &&
                    stochasticRotation == other.stochasticRotation &&
                    stochasticTiling == other.stochasticTiling &&
+                   emissionGI == other.emissionGI &&
                    baseColorTexture == other.baseColorTexture &&
                    emissiveTexture == other.emissiveTexture &&
                    metallicRoughnessTexture == other.metallicRoughnessTexture &&

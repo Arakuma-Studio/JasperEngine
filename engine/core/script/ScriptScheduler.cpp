@@ -1370,12 +1370,10 @@ namespace {
         indexAdd(s.coroutines.back());
         s.threads[co] = id;
 
-        // the first segment runs now, under the caller's hook (eval_lua's timeout); later
-        // segments have none
+        // the first segment runs now, under the caller's hook (eval_lua's timeout); every resume
+        // takes the shared hook as it is then (LuaHooks, engine/libs/lua/PATCHES.md 2), so a scoped
+        // client such as the eval timeout no longer reaches the later segments
         resumeCoroutine(id, L, moved - 1);
-        if (CoRecord* started = findCo(id)){
-            if (started->thread) lua_sethook(started->thread, nullptr, 0, 0);
-        }
         return id;
     }
 
@@ -2105,6 +2103,31 @@ std::vector<ScriptTimerInfo> ScriptScheduler::timersOf(const void* owner){
         info.callback = !timer.method.empty() ? timer.method : timer.fnRef != LUA_NOREF ? "function" : "C++";
         out.push_back(std::move(info));
     }
+    return out;
+}
+
+std::vector<ScriptTimerInfo> ScriptScheduler::pendingTimers(size_t max){
+    std::vector<ScriptTimerInfo> out;
+    for (const TimerRecord& timer : S().timers){
+        if (timer.ended) continue;
+        ScriptTimerInfo info;
+        info.id = timer.id;
+        info.remaining = std::max(0.0, timer.due - clockOf(timer.unscaled));
+        info.interval = timer.interval;
+        info.unscaled = timer.unscaled;
+        info.callback = !timer.method.empty() ? timer.method : timer.fnRef != LUA_NOREF ? "function" : "C++";
+        if (timer.owner && !timer.sceneLife.expired()){
+            info.scene = timer.scene;
+            info.entity = timer.entity;
+        }
+        if (timer.text){
+            info.className = timer.text->className;
+            info.origin = timer.text->origin;
+        }
+        out.push_back(std::move(info));
+    }
+    std::stable_sort(out.begin(), out.end(), [](const ScriptTimerInfo& a, const ScriptTimerInfo& b){ return a.remaining < b.remaining; });
+    if (out.size() > max) out.resize(max);
     return out;
 }
 

@@ -247,6 +247,7 @@ enum class ProjectCategory {
     Localization,
     Dialogue,
     Time,
+    PresetManager,   // scene-check-presets-build-content R25 (ProjectSettingsPresets.cpp)
     Count
 };
 
@@ -1418,6 +1419,7 @@ void ProjectSettingsWindow::drawSettings() {
         case ProjectCategory::Localization: drawLocalizationSettings(); break;
         case ProjectCategory::Time: drawTimeSettings(); break;
         case ProjectCategory::Dialogue: drawDialogueSettings(); break;
+        case ProjectCategory::PresetManager: drawPresetManagerSettings(); break;
         default: break;
     }
     settingsui::endPage();
@@ -4681,6 +4683,22 @@ void ProjectSettingsWindow::drawScriptingSettings() {
                 m_project->getProjectCommandHistory()->addCommand(command);
             }
         }
+
+        // one undo step of the project; a Play started after it runs with it
+        if (settingsui::beginRow("scripting.shared_script_modules")) {
+            bool shared = m_project->isSharedScriptModules();
+            if (projectBeginSettingsRow("Shared Script Modules", shared)) {
+                shared = false;
+            }
+            ImGui::Checkbox("##SharedScriptModules", &shared);
+            endSettingsRow(Project::sharedScriptModulesText);
+            if (shared != m_project->isSharedScriptModules()) {
+                auto* command = new ProjectSettingsValuesCmd(m_project, {{"scripting.shared_script_modules", shared}},
+                                                             "Change Shared Script Modules");
+                command->setNoMerge();
+                m_project->getProjectCommandHistory()->addCommand(command);
+            }
+        }
     });
 }
 
@@ -4715,7 +4733,8 @@ void ProjectSettingsWindow::drawDebugSettings() {
         DebugSettings defaults;
         DebugSettings& debug = m_debugSettings;
 
-        for (const char* group : {"Overlay", "Log"}) {
+        // Scripts: Debug Draw (docs/specs/script-debugging.md R35)
+        for (const char* group : {"Overlay", "Log", "Scripts"}) {
             const std::string tableId = std::string("##Debug") + group + "Table";
             if (!settingsFoldout(group, ImGuiTreeNodeFlags_DefaultOpen) || !beginSettingsTable(tableId.c_str())) continue;
             for (const DebugSettingsNames::SettingKey& entry : DebugSettingsNames::settingKeys()) {
