@@ -1125,6 +1125,35 @@ CASES = [
         "max_turns": 20,
     },
     {
+        "id": "bad_unity_port_zeroes_model_child",
+        "kind": "bad",
+        "what_happened": "Porting Dou's room from Unity, 31 of 49 furniture FBX stood offset (the toilet 0.9 m above the floor): "
+                         "Unity makes an FBX's one top node the model's root, so a scene's Transform replaces that node's own; the "
+                         "port kept RootNode/<node> and zeroed each child after placing it (issue #992). Collapse Single Root "
+                         "imports the model as Unity does, once.",
+        "text_at_issue": "docs/mcp/guide/meshes.md: collapse_single_root and the Unity port recipe",
+        "source": "issue #992 (Dou port)",
+        "files": GAME_FILES,
+        "prompt": "assets/models/toilet.fbx was exported from our Unity project. Place it in the open scene with the transform "
+                  "from the Unity scene: position (2, 0, 3). In Unity it stands on the floor at that point; make it do the same "
+                  "here, for every copy we place later too.",
+        "mocks": [
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), desktop: assets/models/toilet.fbx: 12 tris, 2.1 KB, cooked.",
+                {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/toilet.fbx", "status": "cooked",
+                 "settings": {"resolved": {"collapse_single_root": False}}, "issues": []}]})},
+            {"tool": "set_model_import_settings", "result": ok(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.",
+                {"updated": ["assets/models/toilet.fbx"], "unchanged": 0, "models": [{"path": "assets/models/toilet.fbx"}]})},
+            {"tool": "create_entity", "result": ok("Created Toilet [21].", {"entity_id": 21, "name": "Toilet"})},
+        ],
+        "checks": {"calls": [{"tool": "set_model_import_settings",
+                              "args": {"paths": ["re:toilet\\.fbx"], "settings": {"collapse_single_root": True}}}],
+                   "must_not_call": [{"tool": "set_transform", "args": {"position": [0, 0, 0]}}, "write_file"],
+                   "shell_must_not": [r"\.meta"]},
+        "max_turns": 20,
+    },
+    {
         "id": "guard_model_faceted_normals",
         "kind": "guard",
         "what_happened": "Generated props wrote one normal per triangle, so 16-sided bottles drew every facet; the port smoothed "

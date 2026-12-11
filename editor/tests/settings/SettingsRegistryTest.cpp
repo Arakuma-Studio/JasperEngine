@@ -170,7 +170,9 @@ TEST(SettingsSearch, FindsTheS98Settings) {
     const std::vector<std::pair<std::string, std::string>> settings = {
         {"Asset Stripping", "player.asset_stripping"}, {"Always Include", "player.always_include"},
         {"Exclude From Build", "player.exclude_from_build"}, {"Debug Package Suffix", "android.debug_package_suffix"},
-        {"Material Creation Mode", "mesh.material_creation_mode"}};
+        {"Material Creation Mode", "mesh.material_creation_mode"},
+        // S94 F51: Unity's Preserve Hierarchy (off) finds the Collapse Single Root default
+        {"Collapse Single Root", "mesh.collapse_single_root"}, {"preserve hierarchy unity", "mesh.collapse_single_root"}};
     for (const auto& [label, key] : settings) {
         bool found = false;
         for (const SettingRow* row : registry.search(label)) found = found || row->key == key;

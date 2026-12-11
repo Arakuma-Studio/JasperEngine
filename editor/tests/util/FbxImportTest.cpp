@@ -22,6 +22,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -760,4 +761,170 @@ TEST(FbxImport, SkinnedGeometricTransform) {
     EXPECT_LT(worst, 1e-4) << "the bind pose skins away from ufbx's evaluation";
 }
 
+namespace {
+
+    // rigged_cube.fbx under one null, Character (0.9 m up, a quarter turn about y)
+    std::string underOneNode(std::string text) {
+        text = replaced(text, "\tC: \"OO\",200,0\n", "\tC: \"OO\",900,0\n\tC: \"OO\",200,900\n");
+        text = replaced(text, "\tC: \"OO\",400,0\n", "\tC: \"OO\",400,900\n");
+        return replaced(text, "\tModel: 200, ", "\tModel: 900, \"Model::Character\", \"Null\" {\n\t\tVersion: 232\n\t\tProperties70:  {\n"
+                        "\t\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",0,0.9,0\n"
+                        "\t\t\tP: \"Lcl Rotation\", \"Lcl Rotation\", \"\", \"A\",0,90,0\n\t\t}\n\t}\n\tModel: 200, ");
+    }
+
+    void collapseIn(const FbxProject& project, bool collapse) {
+        writeText(fs::path(project.fbx.string() + ".meta"), std::string("import:\n  modelImporter:\n    version: 1\n    collapseSingleRoot: ") +
+                                                            (collapse ? "true" : "false") + "\n");
+    }
+
+    bool marked(const tinygltf::Model& model) {
+        if (model.scenes.empty() || !model.scenes[0].extras.IsObject() || !model.scenes[0].extras.Has("jasperengineModelRoot")) return false;
+        const tinygltf::Value& value = model.scenes[0].extras.Get("jasperengineModelRoot");
+        return value.IsBool() && value.Get<bool>();
+    }
+
+    std::vector<uint8_t> fileBytes(const fs::path& path) {
+        std::ifstream file(path, std::ios::binary);
+        return std::vector<uint8_t>((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    }
+
+} // namespace
+
+TEST(FbxImport, CollapseSingleRootMakesTheTopNodeTheModel) {
+    FbxProject project("collapse-one", underOneNode(readText(fixture)));
+    collapseIn(project, true);
+    const FbxImporter::Result result = FbxImporter::import(project.fbx, project.glb, project.assets);
+    ASSERT_TRUE(result.success) << result.error;
+    EXPECT_EQ(FbxImporter::getState(project.fbx, project.glb, project.assets), FbxImporter::State::UpToDate);
+    tinygltf::Model model;
+    ASSERT_TRUE(project.load(model));
+
+    // no FBX root: Character is the scene's one root, marked as the Model's own GameObject
+    EXPECT_EQ(nodeNamed(model, "RootNode"), -1);
+    EXPECT_EQ(model.nodes.size(), 4u) << "Character, Cube, Root, Bone";
+    const int character = nodeNamed(model, "Character");
+    ASSERT_GE(character, 0);
+    ASSERT_EQ(model.scenes.size(), 1u);
+    EXPECT_EQ(model.scenes[0].nodes, std::vector<int>({character}));
+    EXPECT_TRUE(marked(model));
+    // its own values stay in the file: the Model's defaults
+    const std::vector<double> t = translationOf(model, "Character");
+    ASSERT_EQ(t.size(), 3u);
+    EXPECT_NEAR(t[1], 0.9, 1e-6);
+    EXPECT_FALSE(model.nodes[character].rotation.empty());
+
+    // the skin joins at Root, below Character, and every index points where it did
+    const int cube = nodeNamed(model, "Cube");
+    const int rootBone = nodeNamed(model, "Root");
+    const int bone = nodeNamed(model, "Bone");
+    ASSERT_GE(cube, 0);
+    ASSERT_GE(rootBone, 0);
+    ASSERT_GE(bone, 0);
+    std::vector<int> children = model.nodes[character].children;
+    std::sort(children.begin(), children.end());
+    std::vector<int> expected = {cube, rootBone};
+    std::sort(expected.begin(), expected.end());
+    EXPECT_EQ(children, expected);
+    ASSERT_EQ(model.skins.size(), 1u);
+    std::vector<int> joints = model.skins[0].joints;
+    std::sort(joints.begin(), joints.end());
+    std::vector<int> bones = {rootBone, bone};
+    std::sort(bones.begin(), bones.end());
+    EXPECT_EQ(joints, bones) << "Character is no joint";
+    EXPECT_EQ(model.nodes[cube].skin, 0);
+    ASSERT_EQ(model.animations.size(), 1u);
+    bool rotation = false;
+    for (const tinygltf::AnimationChannel& channel : model.animations[0].channels) {
+        ASSERT_GE(channel.target_node, 0);
+        ASSERT_LT(channel.target_node, static_cast<int>(model.nodes.size()));
+        rotation |= channel.target_node == bone && channel.target_path == "rotation";
+    }
+    EXPECT_TRUE(rotation);
+}
+
+TEST(FbxImport, CollapseSingleRootKeepsTheAxisConversion) {
+    // Z up, as Blender writes: the axis fix sits on the top node, which the Model then stands for
+    std::string text = underOneNode(readText(fixture));
+    text = replaced(text, "P: \"UpAxis\", \"int\", \"Integer\", \"\",1", "P: \"UpAxis\", \"int\", \"Integer\", \"\",2");
+    text = replaced(text, "P: \"FrontAxis\", \"int\", \"Integer\", \"\",2", "P: \"FrontAxis\", \"int\", \"Integer\", \"\",1");
+    text = replaced(text, "P: \"FrontAxisSign\", \"int\", \"Integer\", \"\",1", "P: \"FrontAxisSign\", \"int\", \"Integer\", \"\",-1");
+    text = replaced(text, "\"A\",0,90,0", "\"A\",0,0,0");
+    text = replaced(text, "\"A\",0,0.9,0", "\"A\",0,0,0.9");
+    FbxProject project("collapse-axes", text);
+    collapseIn(project, true);
+    const FbxImporter::Result result = FbxImporter::import(project.fbx, project.glb, project.assets);
+    ASSERT_TRUE(result.success) << result.error;
+    tinygltf::Model model;
+    ASSERT_TRUE(project.load(model));
+    ASSERT_TRUE(marked(model));
+    const tinygltf::Node& character = model.nodes[static_cast<size_t>(model.scenes[0].nodes[0])];
+    EXPECT_EQ(character.name, "Character");
+    ASSERT_EQ(character.rotation.size(), 4u) << "the Z up to Y up turn is the node's, so the Model keeps it";
+    EXPECT_NEAR(std::fabs(character.rotation[0]), std::sqrt(0.5), 1e-6) << "a quarter turn about x";
+    // its 0.9 m up Z is 0.9 m up Y
+    const std::vector<double> t = translationOf(model, "Character");
+    ASSERT_EQ(t.size(), 3u);
+    EXPECT_NEAR(t[1], 0.9, 1e-6);
+}
+
+TEST(FbxImport, CollapseSingleRootLeavesSeveralTopNodesUnderTheModel) {
+    // rigged_cube.fbx has two top nodes (Cube and the Root bone): only the FBX root goes
+    FbxProject project("collapse-two");
+    collapseIn(project, true);
+    const FbxImporter::Result result = FbxImporter::import(project.fbx, project.glb, project.assets);
+    ASSERT_TRUE(result.success) << result.error;
+    tinygltf::Model model;
+    ASSERT_TRUE(project.load(model));
+    EXPECT_EQ(nodeNamed(model, "RootNode"), -1);
+    EXPECT_EQ(model.nodes.size(), 3u);
+    std::vector<int> roots = model.scenes[0].nodes;
+    std::sort(roots.begin(), roots.end());
+    std::vector<int> expected = {nodeNamed(model, "Cube"), nodeNamed(model, "Root")};
+    std::sort(expected.begin(), expected.end());
+    EXPECT_EQ(roots, expected);
+    EXPECT_FALSE(marked(model));
+}
+
+TEST(FbxImport, CollapseSingleRootKeepsABoneOnTop) {
+    // the Cube under the Root bone: the one top node is a joint, which keeps its GameObject
+    FbxProject project("collapse-bone", replaced(readText(fixture), "\tC: \"OO\",200,0\n", "\tC: \"OO\",200,400\n"));
+    collapseIn(project, true);
+    const FbxImporter::Result result = FbxImporter::import(project.fbx, project.glb, project.assets);
+    ASSERT_TRUE(result.success) << result.error;
+    tinygltf::Model model;
+    ASSERT_TRUE(project.load(model));
+    EXPECT_EQ(nodeNamed(model, "RootNode"), -1);
+    EXPECT_EQ(model.scenes[0].nodes, std::vector<int>({nodeNamed(model, "Root")}));
+    EXPECT_FALSE(marked(model));
+    bool noted = false;
+    for (const std::string& note : result.notes) noted = noted || note.find("kept 'Root'") != std::string::npos;
+    EXPECT_TRUE(noted) << "the import says why it kept the bone";
+}
+
+TEST(FbxImport, CollapseSingleRootOffImportsAsBefore) {
+    // without the setting the import is the one it always was (the hash printed here is the same
+    // on main); with it false in the sidecar, too
+    FbxProject plain("collapse-off", underOneNode(readText(fixture)));
+    ASSERT_TRUE(FbxImporter::import(plain.fbx, plain.glb, plain.assets).success);
+    const std::vector<uint8_t> bytes = fileBytes(plain.glb);
+    uint64_t hash = 1469598103934665603ull;
+    for (uint8_t byte : bytes) hash = (hash ^ byte) * 1099511628211ull;
+    std::printf("[collapse off] import of %zu bytes, FNV-1a %016llx\n", bytes.size(), static_cast<unsigned long long>(hash));
+    tinygltf::Model model;
+    ASSERT_TRUE(plain.load(model));
+    EXPECT_GE(nodeNamed(model, "RootNode"), 0);
+    EXPECT_EQ(model.scenes[0].nodes, std::vector<int>({nodeNamed(model, "RootNode")}));
+    EXPECT_FALSE(marked(model));
+
+    FbxProject off("collapse-false", underOneNode(readText(fixture)));
+    collapseIn(off, false);
+    ASSERT_TRUE(FbxImporter::import(off.fbx, off.glb, off.assets).success);
+    tinygltf::Model same;
+    ASSERT_TRUE(off.load(same));
+    EXPECT_EQ(same.nodes.size(), model.nodes.size());
+    EXPECT_EQ(same.scenes[0].nodes, model.scenes[0].nodes);
+    EXPECT_FALSE(marked(same));
+}
+
 }  // namespace FbxImportTest_cpp
+
