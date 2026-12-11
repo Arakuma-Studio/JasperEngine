@@ -780,6 +780,7 @@ async def test_bundles_export_and_ship(ed: Editor):
         for name in ("base", "bonus"):
             embedded = json.loads((shipped / "bundles" / f"{name}.json").read_text())
             ed.check_eq(embedded["buildStamp"], index["stamp"])
+            ed.check_eq(embedded["shaderLanguage"], "glsl410", f"{name}: the prebuilt build's backend")
             for path, file in embedded["files"].items():
                 ed.check((shipped / path).is_file() and file["method"] == "store", f"{name}: {path}")
         ed.check_in("bundles/index.json", json.loads((shipped / "content-manifest.json").read_text())["files"])
@@ -804,6 +805,8 @@ async def test_bundles_export_and_ship(ed: Editor):
         ed.check(any("bonus.png" in n for n in names) and not any("level.png" in n for n in names), f"{sorted(names)}")
         for name in ("base", "bonus"):
             embedded = json.loads((content / "bundles" / f"{name}.json").read_text())
+            # its shaders are in the binary, compiled for whichever backend: no language to check
+            ed.check_eq(embedded["shaderLanguage"], "", f"{name}: a source export names no shader language")
             for path in embedded["files"]:
                 ed.check((content / path).is_file() or (project_root / path).is_file(), f"{name}: {path} ships")
     finally:
