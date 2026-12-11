@@ -553,7 +553,7 @@ async def test_protected_content_in_a_real_player(ed: Editor):
         found = _markers_in(_shipped_files(clear))
         real.check_eq(sorted(found), sorted(MARKERS), f"the unprotected build holds the markers: {found}")
 
-        await real.call("set_project_settings", values={"player.protect_content": True})
+        await real.call("set_project_settings", values={"player.protect_content": True, "player.strip_lua_line_numbers": False})
         await real.call("save_project")
         out = real.scratch.root / "protected-game"
         r = await real.call("build_project", output_dir=str(out), mode="player", platform="linux", timeout_seconds=1200)
