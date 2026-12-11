@@ -51,8 +51,9 @@ image of docker/runtime.Dockerfile:
 - bundles-off (content-bundles.md, Deviations: the S34 module bundles): tools/fixtures/bundles
   without its signing key and bundle definitions, built with the lite release player, which leaves the
   module out; the game runs and its Bundles.list() and Bundles.info() answer not_available.
-- bundles-lite: the same fixture with a bundle signing key builds with lite2d-bundles (the lite2d player with the
-  module), runs, and Bundles.list() names its embedded base.
+- bundles-lite: the same fixture with a bundle signing key, whose menu downloads with Http.download, builds with
+  lite2d-bundles (the lite2d player with the module), runs, downloads its minigame from the test's server, mounts it
+  and plays its scene.
 - fallback (AC3): tools/fixtures/prefab-runtime (C++ scripts) reports `method: compile` and
   `compile_reason: C++ scripts (...)`, and here fails with `needs a C++ toolchain`; with
   --method prebuilt it fails listing the reasons.
@@ -319,48 +320,53 @@ def check_bundles_off(args, players: Path, out: Path) -> None:
     print(f"ok: bundles-off: {player[0] if player else '?'} has no bundles module; Bundles.list() answers not_available")
 
 
-BUNDLES_LITE_MENU = """local Menu = {}
-function Menu:start()
-    for _, b in ipairs(Bundles.list()) do
-        print("[bundles] bundle " .. b.name .. " " .. b.stamp .. " " .. b.source .. " " .. b.status)
-    end
-end
-return Menu
-"""
-
-
 def check_bundles_lite(args, players: Path, out: Path) -> None:
-    """content-bundles.md, Deviations (the S34 module bundles): tools/fixtures/bundles WITH a bundle signing key (so the
-    module is needed) and nothing else of a larger variant is built with the smallest installed Linux release player
-    that has the module, the lite2d one with it (lite2d-bundles); the game runs and Bundles.list() names its embedded
-    base."""
+    """content-bundles.md, Deviations (the S34 module bundles): tools/fixtures/bundles WITH a bundle signing key, whose
+    menu downloads its minigame with Http.download and mounts it (the real flow: Http, Bundles and SaveGame are shader
+    neutral, S34 D5), is built with the smallest installed Linux release player that has the module: the lite2d one
+    with it (lite2d-bundles). The game runs, downloads the bundle from the test's server, mounts it and plays its scene."""
     installed = {p.name for p in players.iterdir()} if players.is_dir() else set()
     backend = next((b for b in args.backends.split(",") if f"linux-x64-{b}-release-lite2d-bundles" in installed), None)
     if not backend:
         raise Failure(f"no linux-x64-<backend>-release-lite2d-bundles runtime in {players}: PLAYER_VARIANTS=lite2d-bundles tools/build.sh players")
-    project = fresh_copy(FIXTURES / "bundles", out / "bundles-lite-project")
-    # (the fixture's menu downloads with Http, which S34 has not reviewed as shader neutral: it would
-    # need the runtime shader compiler, and core; this menu only lists the bundles)
-    (project / "Menu.lua").write_text(BUNDLES_LITE_MENU)
-    secret = out / "bundles-lite-key" / "game.jbkey"
-    shutil.rmtree(secret.parent, ignore_errors=True)
-    env = {**editor_env(players), "JASPER_BUNDLE_SIGNING_KEY": str(secret), "SOURCE_DATE_EPOCH": "1000"}
-    run(["dbus-run-session", "--", args.editor, "bundle", "create-key", "--project", project, "--secret", secret], env=env)
-    with Xvfb():
-        result = run(["dbus-run-session", "--", args.editor, "build", "--project", project, "--platform", "linux", "--backend", backend,
-                      "--method", "prebuilt", "--out", out / "bundles-lite"], env=env)
-        player = lines(result, "player")
-        if player != [f"linux-x64-{backend}-release-lite2d-bundles"] or "bundles" not in lines(result, "modules")[0].split():
-            raise Failure(f"bundles-lite: the build did not take the lite2d player with the bundles module:\n{result.stdout[-3000:]}")
-        exe = Path(lines(result, "executable")[0])
-        game = run([exe, "--headless", "--after-ready", "--quit-after", "30", "--fixed-fps", "60"], cwd=exe.parent, timeout=600, check=False)
+    served = out / "bundles-lite-served"
+    shutil.rmtree(served, ignore_errors=True)
+    served.mkdir(parents=True)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(CorsHandler, directory=str(served)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        project = fresh_copy(FIXTURES / "bundles", out / "bundles-lite-project")
+        (project / "data" / "bundle-url.txt").write_text(f"http://127.0.0.1:{server.server_address[1]}/minigame.jbundle\n")
+        secret = out / "bundles-lite-key" / "game.jbkey"
+        shutil.rmtree(secret.parent, ignore_errors=True)
+        env = {**editor_env(players), "JASPER_BUNDLE_SIGNING_KEY": str(secret), "SOURCE_DATE_EPOCH": "1000"}
+        run(["dbus-run-session", "--", args.editor, "bundle", "create-key", "--project", project, "--secret", secret], env=env)
+        exported = out / "bundles-lite-export"
+        shutil.rmtree(exported, ignore_errors=True)
+        run(["dbus-run-session", "--", args.editor, "build", "--project", project, "--platform", "linux", "--backend", backend, "--bundle", "minigame",
+             "--stamp", "2000", "--out", exported], env=env)
+        files = sorted(exported.glob("minigame-linux*.jbundle"))
+        if len(files) != 1:
+            raise Failure(f"bundles-lite: one minigame bundle in {exported}: {sorted(p.name for p in exported.iterdir())}")
+        shutil.copyfile(files[0], served / "minigame.jbundle")
+        with Xvfb():
+            result = run(["dbus-run-session", "--", args.editor, "build", "--project", project, "--platform", "linux", "--backend", backend,
+                          "--method", "prebuilt", "--out", out / "bundles-lite"], env=env)
+            player = lines(result, "player")
+            if player != [f"linux-x64-{backend}-release-lite2d-bundles"] or "bundles" not in lines(result, "modules")[0].split():
+                raise Failure(f"bundles-lite: the build did not take the lite2d player with the bundles module:\n{result.stdout[-3000:]}")
+            exe = Path(lines(result, "executable")[0])
+            game = run([exe, "--headless", "--after-ready", "--quit-after", "600", "--fixed-fps", "60"], cwd=exe.parent, timeout=600, check=False)
+    finally:
+        server.shutdown()
     log = game.stdout + game.stderr
-    for needle in ("Bundles: 1 embedded, 0 files in", "[bundles] bundle base 1000 embedded active"):
+    for needle in ("Bundles: 1 embedded, 0 files in", "[bundles] bundle base 1000 embedded active", "[bundles] mounted minigame scenes=Mini",
+                   "[bundles] mini scene: mini-only"):
         if needle not in log:
             raise Failure(f"bundles-lite: the game did not log {needle!r} (exit {game.returncode}):\n{log[-3000:]}")
     if game.returncode != 0:
         raise Failure(f"bundles-lite: the player exited {game.returncode}:\n{log[-3000:]}")
-    print(f"ok: bundles-lite: built with {player[0]}; Bundles.list() names the embedded base")
+    print(f"ok: bundles-lite: built with {player[0]}; it downloaded its minigame with Http.download, mounted it and played its scene")
 
 
 def set_web_threads(project: Path, on: bool) -> None:

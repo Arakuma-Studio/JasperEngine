@@ -565,8 +565,11 @@ sample, not this scene on E's Mesa 23.
   readers' merged-index and content-layer hooks, the `Bundles` stubs). The variants, stripped: `core`
   50,873,224 bytes, `lite3d-bundles` 38,722,456, `lite2d-bundles` 37,258,584, `lite3d` 38,020,584,
   `lite2d` 36,556,792: a 2D game with bundles takes `lite2d-bundles` (701,792 bytes more than
-  `lite2d`), and `core` (14,316,432 more) only when that runtime is not installed. A script that
-  calls `Http` still takes `core`: Http is not on D5's reviewed shader-neutral list.
+  `lite2d`), and `core` (14,316,432 more) only when that runtime is not installed. D5's review then
+  added the download flow (`Http`, `HttpRequest`, `HttpResponse` as mixed classes, all but
+  `getTexture` and `textureData`, whose image on a material can select a variant: the Nmp bit of a
+  filled normal map), so a game that downloads its bundles keeps a lite player; `Bundles` and
+  `SaveGame` are tables the scan never counts.
 
 ## Progress
 
