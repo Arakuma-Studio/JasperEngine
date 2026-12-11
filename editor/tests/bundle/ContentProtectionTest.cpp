@@ -565,8 +565,11 @@ TEST(ContentKeys, CertificateDigestsParseWithColons) {
 TEST(ProtectedPack, DecryptOnReadOverheadIsReported) {
     jasperengine::test::TestTempDir dir("protected-bench");
     const BundleContentKey key = makeKey(13);
-    std::string payload(4u << 20, '\0');
-    for (size_t i = 0; i < payload.size(); i++) payload[i] = static_cast<char>((i * 2654435761u) >> 13);
+    // incompressible (a key stream), so the entry is stored and every byte is decrypted
+    std::vector<uint8_t> noise(4u << 20, 0);
+    std::array<uint8_t, 24> noiseNonce{};
+    jb::makeContentCipher(makeKey(14).key)->apply(noiseNonce, 0, noise);
+    const std::string payload(noise.begin(), noise.end());
     std::string error;
     ASSERT_TRUE(writeEncryptedPack(dir.path() / "encrypted.jpak", key, {{"assets/big.bin", payload}}, {}, error)) << error;
     BundlePackOptions clearOptions;
