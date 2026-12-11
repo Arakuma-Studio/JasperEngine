@@ -247,6 +247,12 @@ JSON
         fail 'the bundles APK holds what only the download-only minigame holds'
     fi
     ok 'a build with a download-only bundle: bundles/index.json and base.json in assets/game, nothing only the minigame holds'
+    # (R32) Auto Backup leaves files/bundles/ out: the manifest names the player's rules
+    \$BT/aapt2 dump xmltree --file AndroidManifest.xml \$OUT/bundles-apk/*.apk > \$OUT/logs/bundles-manifest.txt
+    for rules in fullBackupContent dataExtractionRules; do
+        grep -q \"android:\$rules\" \$OUT/logs/bundles-manifest.txt || fail \"the bundles APK's manifest has no \$rules\"
+    done
+    ok 'the manifest names the backup rules that leave files/bundles/ out'
     dbus-run-session -- env JASPER_PLAYERS_DIR=/src/build/players build/linux/editor-install/bin/jasperengine-editor build --project \$OUT/bundles \
         --platform android --bundle minigame --stamp 2000 --out \$OUT/bundles-export > \$OUT/logs/bundles-export.log 2>&1 \
         || { tail -n 30 \$OUT/logs/bundles-export.log; fail 'the Android export of the minigame bundle'; }
