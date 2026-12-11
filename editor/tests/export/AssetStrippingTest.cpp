@@ -99,6 +99,36 @@ namespace {
 
 }
 
+namespace {
+
+    // a default preset (a Preset Manager row in project.yaml) whose mesh names a texture no scene uses
+    class AssetStrippingPresetTest : public AssetStrippingProjectTest {
+    protected:
+        void prepare() override {
+            AssetStrippingProjectTest::prepare();
+            dir.write("assets/Presets/Cookie.preset",
+                      "preset:\n  component: mesh\n  values:\n    submeshes:\n      - material:\n          baseColorTexture:\n"
+                      "            textureType: 2D\n            source: path\n            path: textures/unused.png\n");
+            std::string yaml = dir.read("project.yaml");
+            yaml += "presetManager:\n  - component: mesh\n    preset:\n      path: assets/Presets/Cookie.preset\n";
+            dir.write("project.yaml", yaml);
+        }
+    };
+
+}
+
+// scene-check-presets-build-content R33: a preset is editor-only, so what it references is no root
+// of Referenced Only, even when project.yaml names it as a default preset
+TEST_F(AssetStrippingPresetTest, PresetReferencesAreNoRoots) {
+    project->getAssetIndex().waitUntilReady();
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    project->setAssetStripping(settings);
+    ASSERT_EQ(project->getPresetManager().size(), 1u) << "the row reads";
+    const AssetStrippingPlan plan = AssetStrippingPlan::make(*project);
+    EXPECT_EQ(plan.leftOutReason("assets/textures/unused.png"), "unreferenced");
+}
+
 TEST_F(AssetStrippingProjectTest, ShipAllLeavesOutOnlyExclusions) {
     AssetStrippingSettings settings;
     settings.exclude = {"assets/dev/**"};

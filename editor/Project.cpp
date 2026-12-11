@@ -131,6 +131,8 @@
 #include "render/SceneRender3D.h"
 
 #include "lua.hpp"
+#include "export/PlayContentCheck.h"
+#include "io/StrippedAssets.h"
 #include "LuaBridge.h"
 #include "LuaBridgeAddon.h"
 
@@ -11774,6 +11776,7 @@ void editor::Project::failPlayStartup(const std::shared_ptr<PlaySession>& sessio
         Scheduler::game().clear();
         jasperengine::CrashHook::set(nullptr);
 
+        PlayContentCheck::get().end();
         if (SceneProject* sceneProject = getScene(sceneId)) {
             sceneProject->playState = ScenePlayState::STOPPED;
             CommandHandle::get(sceneId)->endPlaySession(false);
@@ -11933,6 +11936,8 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
 }
 
 void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session, uint32_t sceneId, const LocalBuildSettings& buildSettings) {
+    // the game's loads from here on are checked against the build's content (PlayContentCheck)
+    const StrippedAssets::GameScope gameScope;
     auto isCancelled = [session]() {
         return session->cancelled.load(std::memory_order_acquire);
     };
@@ -12079,6 +12084,8 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
              playPrefabState = std::move(playPrefabState)]() mutable {
                 // the scripts' init and the scenes' setup of a heavy game take seconds
                 const diag::BusyScope busy("Starting the game's scenes", 120'000);
+                // the scripts' init is the game's: its loads are checked against the build's content
+                const StrippedAssets::GameScope gameScope;
                 if (session->cancelled.load(std::memory_order_acquire)) {
                     session->startupThreadDone.store(true, std::memory_order_release);
                     return;
@@ -12680,6 +12687,10 @@ void editor::Project::start(uint32_t sceneId, const std::string& saveFor) {
     // Read on the UI thread: the startup thread must not race the settings dialog
     const LocalBuildSettings buildSettings = AppSettings::getBuildSettings(getProjectPath() / "project.yaml");
 
+    // Check Build Content in Play (scene-check-presets-build-content R12, R13): the exporter's plan,
+    // cached, when the project strips anything
+    PlayContentCheck::get().begin(*this, sceneProject->name);
+
     // the startup writes generated sources in the write scope of the thread that started Play
     const std::vector<fs::path> writeRoot = safewrite::Scope::currentRoots();
     const bool writeStrict = safewrite::Scope::currentStrict();
@@ -12809,6 +12820,8 @@ void editor::Project::stop(uint32_t sceneId) {
     const double stopCpuStart = threadCpuMs();
     session->cancelled.store(true, std::memory_order_release);
     sceneProject->playState = ScenePlayState::CANCELLING;
+    // Check Build Content in Play: the session's list stays for the stop result (R17)
+    PlayContentCheck::get().end();
 
     const bool startupSucceededAtStop = session->startupSucceeded.load(std::memory_order_acquire);
     if (startupSucceededAtStop) {
@@ -12967,6 +12980,7 @@ void editor::Project::stop(uint32_t sceneId) {
                 ObjectManager::clearAll();
                 clearPlayPrefabTemplates();
                 editor::getEditorHost().resetLastActivatedScene();
+                PlayContentCheck::get().end();
                 if (mainSceneProject) {
                     mainSceneProject->playState = ScenePlayState::STOPPED;
                     CommandHandle::get(mainSceneProject->id)->endPlaySession(false);
