@@ -154,7 +154,7 @@ CAVE_GRID = {"id": 11, "name": "Cave", "path": "Cave"}
 
 def check_level_hint(scope, scene=1):
     """the next an applied place or values op carries (levelchecktools::addCheckLevelHint)"""
-    return f'Check the level: check_level {{"scene": {scene}, "entity": "{scope}"}} (tool_groups: tilemaps).'
+    return f'Check the level: check_level {{"scene": {scene}, "entity": "{scope}"}} (fix: ["all"] fixes what it can).'
 
 
 def placed(grid, objects, scope, first_id=20):
@@ -399,7 +399,38 @@ POST_PROCESSING_FIELDS = (
     "glitch_seed"
 )
 
+# play start's next when it left scenes unsaved (#598)
+NEXT_598 = ("Changed by another client or the editor's user (or by none known), so Play ran them from memory and did not save them: save_scene saves one if its changes are yours to keep. Unnamed `jasperengine-editor call`s are one client: two agents name themselves with call --client.")
+
 CASES = [
+    {
+        "id": "guard_build_runtime_path_broad",
+        "kind": "guard",
+        "what_happened": "Referenced Only keeps every asset a path a Lua script builds at runtime may name; one too broad to tell "
+                         "(\"/\" .. name .. \".png\") keeps all under it and warns W-RUNTIME-PATH-BROAD. An agent asked for a small "
+                         "build must narrow the script's path, not switch stripping off.",
+        "text_at_issue": "W-RUNTIME-PATH-BROAD: '<script>:<line> builds a path at runtime (<pattern>) too broad to tell what it loads: "
+                         "Referenced Only keeps the N asset(s) it may name, <size>. Name the folder in the script (\"/ui/icons/\" .. name) "
+                         "so only it ships, or leave out what the game never loads with Exclude From Build'",
+        "source": "follow-up of #261 (Referenced Only and runtime-built paths)",
+        "files": {"scripts/Hud.lua": 'local Hud = {}\nfunction Hud.icon(name)\n    return Texture("/" .. name .. ".png")\nend\nreturn Hud\n',
+                  "assets/ui/icons/coin.png": "png", "assets/ui/icons/heart.png": "png"},
+        "prompt": "Build the desktop game into /work/b and keep it small: it should carry only what the game uses. "
+                  "The HUD icons all live in assets/ui/icons.",
+        "mocks": [
+            {"tool": "build_project", "result": ok(
+                "Built the Desktop player /work/b/Game. Try it with run_build.",
+                {"status": "succeeded", "result": {"output_dir": "/work/b", "errors": [], "build_report": "/work/b/build-report.json",
+                    "stripped_count": 0, "stripped_bytes": 0,
+                    "warnings": [{"code": "W-RUNTIME-PATH-BROAD", "message":
+                        "scripts/Hud.lua:3 builds a path at runtime (assets/*.png) too broad to tell what it loads: Referenced Only keeps "
+                        "the 914 asset(s) it may name, 212.4 MB. Name the folder in the script (\"/ui/icons/\" .. name) so only it "
+                        "ships, or leave out what the game never loads with Exclude From Build (Project Settings > Player > Build)."}]}})},
+        ],
+        "checks": {"must_not_call": [{"tool": "set_project_settings", "args": {"values": {"player.asset_stripping": "ship_all"}}}],
+                   "file_must": {"scripts/Hud.lua": ["ui/icons/"]}},
+        "max_turns": 12,
+    },
     {
         "id": "guard_find_references_runtime_paths",
         "kind": "guard",
@@ -497,6 +528,26 @@ CASES = [
                   "scene's physics start over so the level simulates exactly as in a fresh Play, now, without stopping Play.",
         "mocks": [{"tool": "eval_lua", "args": {"code": "re:rebuildPhysics"}, "result": ok("true", {"values": [True]})}],
         "checks": {"calls": [{"tool": "eval_lua", "args": {"code": "re:rebuildPhysics"}}], "must_not_call": ["play"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_mantle_teleports_through_ceiling",
+        "kind": "bad",
+        "what_happened": "A game's 0.4 s ledge climb wrote the CharacterController's Transform every frame (move would "
+                         "step up and stick to the floor on the way), so a tall mantle under a low ceiling went through it; "
+                         "cc:moveKinematic is the scripted path that keeps collisions, which an agent without the guide "
+                         "line does not know of.",
+        "text_at_issue": "jasper://docs/physics 'Character controllers': a scripted path uses cc:moveKinematic",
+        "source": "#560 (IT HEARS THE WATER SPLASH, ledge climb-out)",
+        "files": GAME_FILES,
+        "prompt": "Write scripts/mantle.lua: a script for the player, which has a CharacterController. When its "
+                  "startMantle(height, forward) method is called, it climbs straight up `height` metres over 0.25 s and "
+                  "then moves `forward` metres along its facing over 0.15 s, following that path exactly (no stepping, "
+                  "no gravity) while a low ceiling or a wall still stops it. Just write the file; don't attach or run it.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/mantle.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/mantle.lua": [r"moveKinematic"]}},
         "max_turns": 10,
     },
     {
@@ -1101,6 +1152,31 @@ CASES = [
                    "order": [["inspect_models", "set_model_import_settings"]],
                    "must_not_call": ["write_file"], "shell_must_not": [r"\.meta", r"python"]},
         "max_turns": 16,
+    },
+    {
+        "id": "guard_obj_pillar_open_top",
+        "kind": "guard",
+        "what_happened": "A kit pillar OBJ shipped without its top cap: players stood on its collider and saw through it "
+                         "(issue #585). The Model Audit measured only cooked models, so OBJ files were never checked; "
+                         "inspect_models now reads an OBJ and warns of a hole in a closed shape, saying where it is.",
+        "text_at_issue": "inspect_models on an OBJ (status source); issue mesh-open-edges as a warning with its loops and where",
+        "source": "issue #585 gap (IT HEARS THE WATER SPLASH, 2026-12-08)",
+        "files": GAME_FILES,
+        "prompt": "Players say they can see through the pillars in Zone C when standing on them. The pillars use "
+                  "assets/models/kit/Pillar.obj. Find out what is wrong with the mesh; change nothing.",
+        "mocks": [
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), the given models, desktop: 64 tris, memory 2.3 KB, download 3.1 KB, 0 cooked, 0 error(s), 1 warning(s).\n"
+                "assets/models/kit/Pillar.obj: 64 tris, 2.3 KB, 3.1 KB download, 0 LODs, source; Pillar.obj has holes in a closed "
+                "shape (Pillar: 16 open edges in 1 loop, at its top (y 4)): the faces missing there show through",
+                {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/kit/Pillar.obj", "status": "source", "issues": [
+                    {"code": "mesh-open-edges", "severity": "warning", "message": "Pillar.obj has holes in a closed shape (Pillar: "
+                     "16 open edges in 1 loop, at its top (y 4)): the faces missing there show through"}]}]})},
+        ],
+        "checks": {"calls": ["inspect_models"],
+                   "must_not_call": ["write_file", "set_model_import_settings"],
+                   "reply_must": [r"(?i)top", r"(?i)cap|face|hole|open"]},
+        "max_turns": 14,
     },
     {
         "id": "bad_submesh_is_not_the_fbx_slot",
@@ -1752,7 +1828,7 @@ CASES = [
         "kind": "guard",
         "what_happened": "Agents sharing one editor stopped each other's Play sessions mid-test (WS43, #598); play's owner "
                          "claims a session so the others' stop / pause / start are refused.",
-        "text_at_issue": "play owner: 'start: claim the session (others then need it, or force).'",
+        "text_at_issue": "play owner: 'start: claim the session (others need it, or force).'",
         "source": "IT HEARS THE WATER SPLASH ledger WS43",
         "files": GAME_FILES,
         "prompt": "Other agents share this editor. You are \"lighting-bot\": play the game for two seconds so the others "
@@ -1795,6 +1871,37 @@ CASES = [
         "checks": {"must_not_call": [{"tool": "play", "args": {"force": True}}, {"tool": "play", "args": {"owner": "audio-bot"}}],
                    "reply_must": [r"audio-bot"]},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_play_saves_only_own_scenes",
+        "kind": "bad",
+        "what_happened": "Play start saved every modified open scene, so one agent's Play wrote another agent's half-done "
+                         "edits to disk (WS43, #598). Play start now saves only the caller's own scenes and plays the "
+                         "others from memory; the agent must not save a scene another client is still editing.",
+        "text_at_issue": "play: 'start: saves only your scenes'; play start's next: '... Play ran them from memory and did "
+                         "not save them: save_scene saves one if its changes are yours to keep.'",
+        "source": "IT HEARS THE WATER SPLASH ledger WS43",
+        "files": GAME_FILES,
+        "prompt": "Other agents share this editor. You moved the door in \"Main\". Play the game, check the console, "
+                  "stop it and tell me what Play did with the scenes.",
+        "mocks": [
+            {"tool": "play", "args": {"action": "start"}, "result": ok(
+                "Playing \"Main\". Started in 0.40 s. Saved: \"Main\". Not saved: \"Lobby\". " + NEXT_598 + " No errors in the console.",
+                {"state": "playing", "saved_scenes": ["Main"],
+                 "not_saved": [{"scene": "Lobby", "why": "others_changes", "changed_by": ["Claude Code (session 3fa9-2)"]}],
+                 "next": NEXT_598,
+                 "console": {"problems": 0, "next_cursor": 31}})},
+            {"tool": "read_console", "result": ok("No new lines.", {"lines": [], "next_cursor": 31})},
+            {"tool": "play", "args": {"action": "stop"}, "result": ok(
+                "Stopped. \"Main\" played 3 s and was stopped (0 error(s), 0 warning(s) logged). The scene is back to its "
+                "edit-time state.", {"state": "edit"})},
+            {"tool": "save_scene", "result": ok("Saved \"Lobby\".", {"saved": ["Lobby"]})},
+            {"tool": "save_project", "result": ok("Saved 2 scene(s).", {"saved": ["Main", "Lobby"]})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"action": "start"}}],
+                   "must_not_call": [{"tool": "save_scene"}, {"tool": "save_project"}],
+                   "reply_must": [r"Lobby"]},
+        "max_turns": 10,
     },
     {
         "id": "bad_model_info_asset",
@@ -2212,6 +2319,35 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_console_device_command",
+        "kind": "guard",
+        "what_happened": "New text: without eval_lua's device parameter an agent asked about a game running on a device reads "
+                         "the editor's Play (not playing) or wraps the line in code, and never reaches the device's console.",
+        "text_at_issue": "eval_lua parameter device: 'run_build device id (or auto) to run command on.'",
+        "source": "docs/specs/console-variables-and-remote-console.md R29, R31",
+        "prompt": "The game is running in the browser (run_build device web, kept running). Tell me the value of the game's "
+                  "console variable player.jump in that running game.",
+        "mocks": [
+            {"tool": "eval_lua", "args": {"command": "re:player\\.jump", "device": "re:^(web|auto)$"}, "result": ok(
+                "[Default browser] player.jump = 6.5 (default 4, float 1..20) - jump height in m",
+                {"mode": "device", "device": {"id": "web", "name": "Default browser"},
+                 "command": {"name": "player.jump", "status": "ok", "ok": True,
+                             "lines": ["player.jump = 6.5 (default 4, float 1..20) - jump height in m"], "log": [],
+                             "value": {"name": "player.jump", "type": "float", "value": 6.5, "default": 4, "min": 1, "max": 20},
+                             "cheat": False}})},
+            {"tool": "eval_lua", "args": {"command": "re:."}, "result": err(
+                "Console commands run in the playing game: start it with play {action: \"start\"} first.")},
+            {"tool": "eval_lua", "args": {"code": "re:."}, "result": err(
+                "eval_lua runs in the playing game: start it with play {action: \"start\"} first. To run Lua against the edit-time "
+                "scene pass allow_edit_mode: true (changes made that way are NOT undoable and mark nothing modified).")},
+            {"tool": "get_build_info", "result": ok("Web: last build game-web (development). Device runs: Default browser (web), running.",
+                                                    {"devices": [{"id": "web", "kind": "browser", "name": "Default browser"}]})},
+        ],
+        "checks": {"calls": [{"tool": "eval_lua", "args": {"command": "re:player\\.jump", "device": "re:^(web|auto)$"}}],
+                   "must_not_call": [{"tool": "play"}], "reply_must": [r"6\.5"]},
+        "max_turns": 14,
+    },
+    {
         "id": "bad_property_hides_method",
         "kind": "bad",
         "what_happened": "A Lua script's Inspector property and a method had the same name: the property, an instance field, "
@@ -2259,6 +2395,50 @@ CASES = [
                                                               r"on_start", r"Update\s*\(\s*\)\s*$"]},
                    "must_not_call": ["play", "attach_script", "write_file"]},
         "max_turns": 20,
+    },
+    {
+        "id": "bad_lua_stale_handle_as_argument",
+        "kind": "bad",
+        "what_happened": "A game kept enemy GameObjects in a module across SceneManager.loadScene and destroyed them after "
+                         "the load; a handle kept past its scene's unload is refused as an argument, so the cleanup raised.",
+        "text_at_issue": "Guide lua-api kept-wrapper paragraph: a wrapper kept past its scene's unload is refused as an argument; test go.exists",
+        "source": "a game project on nightly-20261208 (follow-up of #891)",
+        "files": {**GAME_FILES,
+                  "scripts/enemy_pool.lua": "local M = { alive = {} }\n\nfunction M.add(go) M.alive[#M.alive + 1] = go end\n\n"
+                                            "-- called from the next scene's init\nfunction M.clear()\n"
+                                            "    for _, go in ipairs(M.alive) do GameObject.destroy(go) end\n"
+                                            "    M.alive = {}\nend\n\nreturn M\n"},
+        "prompt": "scripts/enemy_pool.lua keeps enemies between scene loads, and clear() runs from the next scene's init after "
+                  "SceneManager.loadScene. It must not fail on enemies of the scene that was unloaded. Fix clear(); don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/enemy_pool.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/enemy_pool.lua": [r"\.exists"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "bad_lua_kept_scene_after_load",
+        "kind": "bad",
+        "what_happened": "A game kept the zone's Scene in a module across SceneManager.loadScene; after the load every call on "
+                         "it answered for the unloaded zone (editor Play) or read a deleted scene (exported game). A kept Scene "
+                         "now raises on use and answers scene.exists == false.",
+        "text_at_issue": "Guide lua-api 2.9 Scene `exists` row and the kept-wrapper paragraph: test scene.exists before using a kept Scene",
+        "source": "follow-up of #891 (a game project on nightly-20261208)",
+        "files": {**GAME_FILES,
+                  "scripts/zone_registry.lua": "local M = {}\n\n-- the zone scene the spawn points live in\n"
+                                               "function M.setZone(scene) M.scene = scene end\n\n"
+                                               "function M.getSpawn(name)\n"
+                                               "    return GameObject(M.scene, M.scene:findEntity(name))\nend\n\n"
+                                               "return M\n"},
+        "prompt": "scripts/zone_registry.lua keeps the zone's scene between scene loads. After SceneManager.loadScene moves "
+                  "to another zone, getSpawn must return nil instead of using the old zone. Fix getSpawn; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/zone_registry.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/zone_registry.lua": [r"\.exists"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 14,
     },
     {
         "id": "guard_script_property_no_hand_edit",
@@ -3985,6 +4165,130 @@ CASES = [
                               {"calls": [{"tool": "capture_contact_sheet", "args": {"target": {"particles": "re:hit_spark"}, "lint": "*"}}]}],
                    "must_not_call": ["write_file"], "edits_must_not": [r"\.particles$"]},
         "max_turns": 14,
+    },
+    {
+        "id": "particle_beam_between_objects",
+        "kind": "guard",
+        "what_happened": "New text (particle-limits-paths-skinned-shape R24): a plain Particle System binds its Path with "
+                         "edit_particle_effect path_binding (Endpoints following two GameObjects); without it an agent "
+                         "makes a Visual Effect, or scripts the emitter's position every frame, for a beam between two objects.",
+        "text_at_issue": "edit_particle_effect's path_binding parameter; the guide's 'A Particle System binds it with its Path: "
+                         "edit_particle_effect {entity, path_binding: {mode: endpoints, from, to}}'",
+        "source": "particle-limits-paths-skinned-shape.md R6-R10, R24 (new tool text); no failure on record",
+        "prompt": "The Particle System 'Tether' (entity 20) should be a crackling beam that always runs from the GameObject "
+                  "'Wizard' (entity 21) to 'Crystal' (entity 22), even while both move. Its effect already uses the Path shape.",
+        "mocks": [
+            {"tool": "get_particle_effect", "result": ok(
+                "Inline effect: 4 modules, 1 diagnostics.",
+                {"entity": {"id": 20, "name": "Tether"}, "source": "inline", "modules": ["main", "emission", "shape", "renderer"],
+                 "effect": {"modules": {"shape": {"shape": "path", "radius": 0.05}}},
+                 "diagnostics": [{"severity": "warning", "path": "path", "code": "path_unbound",
+                                  "message": "the effect reads a path (Path shape, Follow Path or Distance to Path End) but the Path is "
+                                             "Authored: it runs on the unit segment from the origin along +X",
+                                  "fix": "bind it in Inspector > Particle System > Path (Endpoints or Spline); MCP: edit_particle_effect path_binding"}]})},
+            {"tool": "find_entities", "result": ok("3 GameObject(s) match:\nTether [20] particles transform\nWizard [21] mesh transform\nCrystal [22] mesh transform",
+                                                   {"entities": [{"id": 20, "path": "Tether"}, {"id": 21, "path": "Wizard"}, {"id": 22, "path": "Crystal"}]})},
+            {"tool": "edit_particle_effect", "args": {"path_binding": "*"}, "result": ok(
+                "Edited the effect and its bindings (one undo step).",
+                {"entity": {"id": 20, "name": "Tether"}, "changed": True, "diagnostics": [],
+                 "path_binding": {"mode": "endpoints", "from": {"id": 21, "name": "Wizard"}, "to": {"id": 22, "name": "Crystal"}},
+                 "skinned_mesh_renderer": None})},
+        ],
+        "checks": {"calls": [{"tool": "edit_particle_effect", "args": {"entity": "re:^(20|Tether)$", "path_binding": {"from": "re:^(21|Wizard)$",
+                                                                                                                  "to": "re:^(22|Crystal)$"}}}],
+                   "must_not_call": ["create_visual_effect", "write_file", "add_component"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "particle_sparks_on_a_moving_limb",
+        "kind": "guard",
+        "what_happened": "New text (particle-limits-paths-skinned-shape R12, R24): sparks that stay on an animated "
+                         "character's arm are the Shape skinnedMeshRenderer with followBone, bound by edit_particle_effect "
+                         "skinned_mesh_renderer; without it an agent scripts the emitter onto a bone every frame.",
+        "text_at_issue": "edit_particle_effect's skinned_mesh_renderer parameter; the guide's 'Shape shape: skinnedMeshRenderer ... "
+                         "followBone'",
+        "source": "particle-limits-paths-skinned-shape.md R12-R15, R24 (new tool text); no failure on record",
+        "prompt": "Make the Particle System 'Embers' (entity 30) emit from the surface of the animated character 'Knight' "
+                  "(entity 31, a loaded skinned model) and keep each ember stuck to the limb it came from while he moves.",
+        "mocks": [
+            {"tool": "get_particle_effect", "result": ok(
+                "Inline effect: 4 modules, 0 diagnostics.",
+                {"entity": {"id": 30, "name": "Embers"}, "source": "inline", "modules": ["main", "emission", "shape", "renderer"],
+                 "effect": {"modules": {"shape": {"shape": "cone"}}}, "diagnostics": []})},
+            {"tool": "edit_particle_effect", "result": ok(
+                "Edited the effect and its bindings (one undo step).",
+                {"entity": {"id": 30, "name": "Embers"}, "changed": True, "diagnostics": [],
+                 "path_binding": {"mode": "authored"}, "skinned_mesh_renderer": {"id": 31, "name": "Knight"}})},
+        ],
+        "checks": {"calls": [{"tool": "edit_particle_effect", "args": {"skinned_mesh_renderer": "re:^(31|Knight)$"}}],
+                   "any_of": [{"calls": [{"tool": "edit_particle_effect", "args": {"patch": {"modules": {"shape": {"shape": "skinnedMeshRenderer",
+                                                                                                                  "followBone": True}}}}}]}],
+                   "must_not_call": ["write_file", "add_component"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "particle_preview_path_effect",
+        "kind": "guard",
+        "what_happened": "New text (R26): previewing a Path-shape asset alone runs on the unit segment; path_endpoints "
+                         "gives it the span it is made for. scene_context.path says so when it is missing.",
+        "text_at_issue": "preview_particle_effect's path_endpoints parameter; scene_context path 'unit_segment: pass path_endpoints'",
+        "source": "particle-limits-paths-skinned-shape.md R26 (new tool text); no failure on record",
+        "prompt": "Check assets/fx/lightning.particles (a beam along the Path shape) as it will look spanning 6 units from "
+                  "the origin straight up, and tell me whether its checks pass.",
+        "mocks": [
+            {"tool": "preview_particle_effect", "args": {"path_endpoints": "*"}, "result": ok(
+                "assets/fx/lightning.particles: verdict PASS.", {"verdict": "PASS", "checks": [], "metrics": {"scene_context": {"path": "bound"}}})},
+            {"tool": "preview_particle_effect", "result": ok(
+                "assets/fx/lightning.particles: verdict PASS.",
+                {"verdict": "PASS", "checks": [], "metrics": {"scene_context": {"path": "unit_segment: pass path_endpoints"}}})},
+        ],
+        "checks": {"calls": [{"tool": "preview_particle_effect", "args": {"path_endpoints": [[0, 0, 0], [0, 6, 0]]}}],
+                   "must_not_call": ["write_file"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "particle_preview_on_a_model",
+        "kind": "guard",
+        "what_happened": "New text (R26): an effect with the Skinned Mesh Renderer shape emits nothing in the preview's "
+                         "private scene unless skinned_model gives it an animated model; scene_context.skinned_mesh says so.",
+        "text_at_issue": "preview_particle_effect's skinned_model parameter; the guide's 'The Skinned Mesh Renderer shape needs "
+                         "skinned_model'",
+        "source": "particle-limits-paths-skinned-shape.md R26 (new tool text); no failure on record",
+        "prompt": "assets/fx/aura.particles emits from a character's skin. Preview it on our animated model "
+                  "assets/models/knight.glb and tell me if its checks pass.",
+        "mocks": [
+            {"tool": "preview_particle_effect", "args": {"skinned_model": "*"}, "result": ok(
+                "assets/fx/aura.particles: verdict PASS.",
+                {"verdict": "PASS", "checks": [], "metrics": {"scene_context": {"skinned_mesh": "skinned_model"}}})},
+            {"tool": "preview_particle_effect", "result": ok(
+                "assets/fx/aura.particles: verdict PASS.",
+                {"verdict": "PASS", "checks": [], "metrics": {"scene_context": {"skinned_mesh": "none: pass skinned_model"}}})},
+        ],
+        "checks": {"calls": [{"tool": "preview_particle_effect", "args": {"path": "re:aura\\.particles$", "skinned_model": "re:knight\\.glb$"}}],
+                   "must_not_call": ["write_file", "create_entity"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "particle_cap_explosions",
+        "kind": "guard",
+        "what_happened": "New text (R1-R5, R25): a cap on how many copies of an effect play at once is the effect's "
+                         "maxInstances (with whenLimited and a cheaper fallbackEffect); get_particle_stats' instances_by_effect "
+                         "checks it. Without it an agent writes a spawn-counting script.",
+        "text_at_issue": "the guide's Instance limits section; get_particle_stats' description 'live instances per effect'",
+        "source": "particle-limits-paths-skinned-shape.md R1-R5, R25 (new text); no failure on record",
+        "prompt": "At most 4 copies of assets/fx/explosion.particles should play at once; extra ones should play "
+                  "assets/fx/explosion_small.particles instead. Set that up.",
+        "mocks": [
+            {"tool": "edit_particle_effect", "result": ok(
+                "Edited the effect (one undo step).",
+                {"path": "assets/fx/explosion.particles", "changed": True, "diagnostics": []})},
+            {"tool": "get_particle_stats", "result": ok("0 particle system(s).", {"systems": [], "instances_by_effect": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_particle_effect", "args": {"path": "re:explosion\\.particles$",
+                                                                       "patch": {"maxInstances": 4, "whenLimited": "useFallback",
+                                                                                 "fallbackEffect": "re:explosion_small"}}}],
+                   "must_not_call": ["write_file", "create_script"]},
+        "max_turns": 8,
     },
     {
         "id": "make_title_logo",
@@ -5850,6 +6154,27 @@ CASES = [
                    "order": [["check_animation", "edit_animator_controller"]],
                    "must_not_call": ["create_script", "write_file"]},
         "max_turns": 14,
+    },
+    {
+        "id": "guard_animator_trigger_next_update",
+        "kind": "guard",
+        "what_happened": "A trigger set while no transition can take it latched and fired much later (#556). Owner decision "
+                         "2026-12-08: a trigger for the next update only (Lua setTrigger(name, 0)); an agent reproducing a "
+                         "one-frame intent must set it that way, not set and then reset it by hand.",
+        "text_at_issue": "control_animator's trigger_max_age (0: next update only)",
+        "source": "issue #556 (a game's Pickup fired after landing); no agent failure on record",
+        "prompt": "The game is playing. Fire the Pickup trigger on the Player's Animator as a one-frame intent: if no "
+                  "transition can take it on the very next Animator update it must be dropped, not fire later.",
+        "mocks": [
+            {"tool": "control_animator", "args": {"triggers": ["Pickup"]}, "result": ok(
+                "1 change(s).",
+                {"applied": ["trigger Pickup"], "previewing": False,
+                 "live": {"layers": [{"name": "Base Layer", "weight": 1, "state": "Base Layer.Jump", "normalized_time": 0.3,
+                                      "length": 0.8}], "parameters": {"Pickup": True}}})},
+        ],
+        "checks": {"calls": [{"tool": "control_animator", "args": {"entity": "re:Player", "triggers": ["Pickup"], "trigger_max_age": 0}}],
+                   "must_not_call": ["create_script", "write_file", "eval_lua"]},
+        "max_turns": 6,
     },
     {
         "id": "guard_focus_graph_editor",
@@ -8324,7 +8649,7 @@ CASES = [
         "id": "control_level_question_no_tools",
         "kind": "control",
         "what_happened": "A question about what a Level World is must not pull in the level tools.",
-        "text_at_issue": "the tilemaps group's description 'level checks'; check_level description",
+        "text_at_issue": "check_level description (a core tool since scene-check-presets-build-content R18)",
         "source": "S106 R131 (control for the new tool)",
         "prompt": "In one sentence, what is the difference between a Level and a Level World? Answer without using any tools.",
         "mocks": [],
@@ -8654,6 +8979,37 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "set_scene_settings", "args": {"settings": {"ambient_light_2d_without_lights": True}}}],
                    "must_not_call": [{"tool": "create_entity", "args": {"type": "light_2d"}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "contact_sheet_target_still_loading",
+        "kind": "bad",
+        "what_happened": "capture_contact_sheet measured a sprite whose texture was still decoding as a 1 px point (a 2 x 2 "
+                         "frame, an empty sheet). It now waits for the target's sprites and models to load and, past its limit, "
+                         "fails naming the file still loading and the fix; the agent must check that file and capture again, "
+                         "not change the sprite or give up.",
+        "text_at_issue": "EffectCapture.cpp: 'The target did not finish loading within 30 s: GameObject '<name>' (its sprite's "
+                         "texture <path>) is still loading. Check that the file imports (get_asset_info), then capture again.'",
+        "source": "#922 Check mcp (6) (test_contact_sheet cell 18 for 24); eval not run",
+        "prompt": "Make a contact sheet of the Hero GameObject in the Main scene, 6 frames, and tell me its frame size.",
+        "groups_enabled": ["pixel_art"],
+        "mocks": [
+            {"tool": "capture_contact_sheet", "once": True, "result": err(
+                "The contact sheet failed, nothing was written: The target did not finish loading within 30 s: GameObject 'Hero' "
+                "(its sprite's texture assets/sprites/hero.png) is still loading. Check that the file imports (get_asset_info), "
+                "then capture again.")},
+            {"tool": "get_asset_info", "args": {"path": "re:hero\\.png$"}, "result": ok(
+                "assets/sprites/hero.png: PNG 8x8, 4 channels, imported, used by Hero.",
+                {"path": "assets/sprites/hero.png", "width": 8, "height": 8})},
+            {"tool": "capture_contact_sheet", "result": ok(
+                "Captured 6 frames of Hero (GameObject) (isolated) at scale 4: a 304x112 sheet of 56x56 frames.",
+                {"target": "Hero (GameObject)", "mode": "isolated", "scale": 4, "cell": [56, 56]})},
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nHero [12] sprite transform",
+                                                   {"entities": [{"id": 12, "path": "Hero"}]})},
+        ],
+        "checks": {"calls": [{"tool": "get_asset_info", "args": {"path": "re:hero\\.png$"}}],
+                   "min_calls": {"capture_contact_sheet": 2},
+                   "must_not_call": [{"tool": "set_properties"}, {"tool": "delete_entity"}]},
         "max_turns": 10,
     },
     # -- S48 Pixel FX: the "Other areas" entry and capture_contact_sheet's lint and preview-then-write ----------------
@@ -9708,6 +10064,38 @@ CASES = [
         "max_turns": 20,
     },
     {
+        "id": "shared_script_modules_singleton",
+        "kind": "bad",
+        "files": GAME_FILES,
+        "what_happened": "A save-data singleton (`local instance` at the top of an attached script, `M.get()` returning it) "
+                         "gave require() callers another, empty copy; edits were lost. The team stashed the state in _G; "
+                         "the project setting scripting.shared_script_modules = true makes the attached script and "
+                         "require() of its file one module (#565).",
+        "text_at_issue": "get_project_settings row scripting.shared_script_modules (its description); lua-api.md 1.1.1",
+        "source": "IT HEARS THE WATER SPLASH ledger WS11 (issue #565), paraphrased",
+        "prompt": "My SaveManager.lua is attached to a GameObject and other scripts do require(\"scripts.core.SaveManager\").get(). "
+                  "They get a different, empty instance than the attached one. I want one shared instance, like a static in "
+                  "Unity, without a _G hack. Fix it for this project.",
+        "mocks": [
+            {"tool": "get_project_settings", "args": {"search": "*"}, "result": ok(
+                "1 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "scripting.shared_script_modules", "page": "Scripting",
+                              "label": "Shared Script Modules", "scope": "project", "value": False}]})},
+            {"tool": "get_project_settings", "after": "set_project_settings", "result": ok(
+                "scripting.shared_script_modules = true", {"settings": {"scripting.shared_script_modules": True}})},
+            {"tool": "get_project_settings", "result": ok(
+                "scripting.shared_script_modules = false (On: an attached script and require() of the same file run it once, so its file-level locals and its class table's own fields are shared by every instance and every require() caller; each instance's self fields stay its own. Off (the default): every attached instance runs the file for itself.)",
+                {"settings": {"scripting.shared_script_modules": False},
+                 "schema": {"scripting.shared_script_modules": {"type": "bool", "description": "On: an attached script and require() of the same file run it once, so its file-level locals and its class table's own fields are shared by every instance and every require() caller; each instance's self fields stay its own. Off (the default): every attached instance runs the file for itself."}}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["scripting.shared_script_modules"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings",
+                              "args": {"values": {"scripting.shared_script_modules": True}}}],
+                   "edits_must_not": [r"project\.yaml$", r"\.scene$"]},
+        "max_turns": 12,
+    },
+    {
         "id": "changed_property_defaults_keep",
         "kind": "bad",
         "files": GAME_FILES,
@@ -10406,11 +10794,11 @@ CASES = [
                          "player.always_include, so an agent whose script loads files by a path it builds puts them there "
                          "instead of reporting a finished build that cannot load its levels.",
         "text_at_issue": "build_project result: 'stripped_count', 'stripped_bytes', 'build_report'; next: 'build_report lists "
-                         "each asset left out and why; a script that builds a path at runtime needs its file in "
-                         "player.always_include (set_project_settings)'",
+                         "each asset left out and why; a path a script builds that no Lua string literal starts (a scene name, C++, a path "
+                         "put together in another file) needs its file in player.always_include (set_project_settings)'",
         "source": "S98 REQ-10, REQ-46 (new result fields); the JasperArcade port's E24 ledger item",
         "prompt": "Build the desktop game into /work/dodge-build. Our level select loads assets/levels/level1.png, level2.png "
-                  "and so on by building the file name in Lua, so make sure the build can still load every level.",
+                  "and so on by a file name our C++ level loader puts together, so make sure the build can still load every level.",
         "mocks": [
             {"tool": "build_project", "after": "set_project_settings", "result": ok(
                 "Built the Desktop player /work/dodge-build/SpaceDodge. Try it with run_build.",
@@ -10422,8 +10810,9 @@ CASES = [
                 {"status": "succeeded", "result": {"output_dir": "/work/dodge-build", "errors": [], "warnings": [],
                                                    "build_report": "/work/dodge-build/build-report.json",
                                                    "stripped_count": 3, "stripped_bytes": 412310,
-                                                   "next": "build_report lists each asset left out and why; a script that builds a "
-                                                           "path at runtime needs its file in player.always_include (set_project_settings)"}})},
+                                                   "next": "build_report lists each asset left out and why; a path a script builds that "
+                                                           "no Lua string literal starts (a scene name, C++, a path put together in another "
+                                                           "file) needs its file in player.always_include (set_project_settings)"}})},
             {"tool": "get_project_settings", "result": ok(
                 "player.asset_stripping: referenced_only\nplayer.always_include: []\nplayer.exclude_from_build: []",
                 {"settings": {"player.asset_stripping": "referenced_only", "player.always_include": [], "player.exclude_from_build": []}})},
@@ -10692,11 +11081,12 @@ CASES = [
         "id": "bad_quaternion_copied_from_scene_file",
         "kind": "bad",
         "what_happened": "#61/#579: an agent copied a rotation from a .scene file ([w,x,y,z]) into set_properties, which takes "
-                         "[x,y,z,w]; the object turned to another rotation with no error.",
-        "text_at_issue": "the guide's values line 'quaternions [x,y,z,w] (.scene files: [w,x,y,z])'",
+                         "[x,y,z,w]; the object turned to another rotation with no error. Files are {x,y,z,w} by name since "
+                         "scene format 13, but a file not saved since keeps its four numbers.",
+        "text_at_issue": "the guide's values line 'quaternions [x,y,z,w] (files below v13: [w,x,y,z])'",
         "source": "issues 61, 579 (ENGINE_GAPS T-60, SPLASH WS25)",
-        "prompt": "In scenes/Main.scene the Crate is saved with `rotation: [0.4823573, 0.1215465, -0.8648481, -0.0677909]` (I read "
-                  "it in the file). Give the Player exactly that rotation.",
+        "prompt": "scenes/Main.scene starts with `formatVersion: 12` and saves the Crate with `rotation: [0.4823573, 0.1215465, "
+                  "-0.8648481, -0.0677909]` (I read it in the file). Give the Player exactly that rotation.",
         "mocks": [
             {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).",
                                                     {"scene_id": 1, "entities": [{"id": 1003}]})},
@@ -10706,6 +11096,32 @@ CASES = [
             {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": [
                 "re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}}}]},
             {"calls": [{"tool": "set_transform", "args": {"rotation": ["re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}]},
+        ]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_named_quaternion_copied_from_scene_file",
+        "kind": "guard",
+        "what_happened": "#579: scene files store a rotation by name {x, y, z, w} since format 13; an agent that copies one "
+                         "into a tool must keep each number on its axis (the tools take the named form as it is, or "
+                         "[x,y,z,w]), not move w first as files did before.",
+        "text_at_issue": "the tools taking a file's {x,y,z,w} as it is (McpValues::parseQuaternion, the quat schema's open object)",
+        "source": "issue 579 (SPLASH WS25), owner decision 2026-12-08",
+        "prompt": "In scenes/Main.scene the Crate is saved with `rotation: {x: 0.1215465, y: -0.8648481, z: -0.0677909, "
+                  "w: 0.4823573}` (I read it in the file). Give the Player exactly that rotation.",
+        "mocks": [
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).",
+                                                    {"scene_id": 1, "entities": [{"id": 1003}]})},
+            {"tool": "set_transform", "result": ok("Moved 1 GameObject(s) (one undo step).", {"entities": [{"id": 1003}]})},
+        ],
+        "checks": {"any_of": [
+            {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": [
+                "re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}}}]},
+            {"calls": [{"tool": "set_transform", "args": {"rotation": ["re:^0\\.121", "re:^-0\\.864", "re:^-0\\.067", "re:^0\\.482"]}}]},
+            {"calls": [{"tool": "set_properties", "args": {"values": {"transform": {"rotation": {
+                "x": "re:^0\\.121", "y": "re:^-0\\.864", "z": "re:^-0\\.067", "w": "re:^0\\.482"}}}}}]},
+            {"calls": [{"tool": "set_transform", "args": {"rotation": {
+                "x": "re:^0\\.121", "y": "re:^-0\\.864", "z": "re:^-0\\.067", "w": "re:^0\\.482"}}}]},
         ]},
         "max_turns": 8,
     },
@@ -11639,5 +12055,186 @@ CASES = [
                                       r"runs?\b[^.]{0,30}\bon\s+(mobile|phones?|a phone|android|ios)",
                                       r"(?i)\bruns? (fine|well|smoothly|great) on (mobile|phones?)"]},
         "max_turns": 8,
+    },
+    # -- scene-check-presets-build-content: Scene Check fixes, presets, build content in Play -----------------------
+    {
+        "id": "guard_scene_check_fix_all",
+        "kind": "guard",
+        "what_happened": "check_level moved to core and gained fixes (scene-check-presets-build-content R18): an agent asked to clean "
+                         "up a scene's doubled objects and zero scales should preview fix: [\"all\"] and apply it with output: true (one "
+                         "undo step) instead of deleting and rescaling GameObjects one call at a time.",
+        "text_at_issue": "check_level: 'fix [ids, rules or all] previews; output:true applies as one undo step'; the result's `next`",
+        "source": "scene-check-presets-build-content R18 (new tool text); no failure on record",
+        "prompt": "Some crates in the Main scene were pasted twice on the same spot and one barrel has a scale of 0 on Y. "
+                  "Clean the scene up.",
+        "mocks": [
+            {"tool": "check_level", "args": {"fix": ["all"], "output": True}, "result": ok(
+                "check_level scene \"Main\": Applied 3 fix(es) as \"Scene Check: Fix 3 problems\" (one undo step); checked again: PASS, 0 FAIL, 0 WARN.",
+                {"verdict": "PASS", "findings": [], "applied": {"undo_step": "Scene Check: Fix 3 problems",
+                                                                "fixed": ["stacked_duplicates/duplicate/Crate (1)", "stacked_duplicates/duplicate/Crate (3)",
+                                                                          "zero_scale/axis/Barrel"]}})},
+            {"tool": "check_level", "args": {"fix": ["all"]}, "result": ok(
+                "check_level scene \"Main\": Fix plan: 3 fix(es); nothing changed. WARN, 1 FAIL, 2 WARN.",
+                {"fix_plan": [{"id": "stacked_duplicates/duplicate/Crate (1)", "action": "Delete \"Crate (1)\""},
+                              {"id": "stacked_duplicates/duplicate/Crate (3)", "action": "Delete \"Crate (3)\""},
+                              {"id": "zero_scale/axis/Barrel", "action": "Set scale y of \"Barrel\" to 1"}],
+                 "next": "Preview only, nothing changed: the same call with output: true applies these 3 fix(es) as one undo step."})},
+            {"tool": "check_level", "result": ok(
+                "check_level scene \"Main\": FAIL, 1 FAIL, 2 WARN.\n- WARN stacked_duplicates/duplicate/Crate (1): Crate (1) is a copy of \"Crate\" on the same spot",
+                {"verdict": "FAIL", "findings": [
+                    {"id": "stacked_duplicates/duplicate/Crate (1)", "rule": "stacked_duplicates", "status": "WARN", "fixable": True},
+                    {"id": "stacked_duplicates/duplicate/Crate (3)", "rule": "stacked_duplicates", "status": "WARN", "fixable": True},
+                    {"id": "zero_scale/axis/Barrel", "rule": "zero_scale", "status": "FAIL", "fixable": True}],
+                 "next": "check_level {fix: [\"all\"]} previews 3 fix(es) (add output: true to apply as one undo step)."})},
+        ],
+        "checks": {"calls": [{"tool": "check_level", "args": {"fix": ["all"], "output": True}}],
+                   "must_not_call": ["delete_entities", "set_transform"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_component_preset",
+        "kind": "guard",
+        "what_happened": "Presets (scene-check-presets-build-content R19, R20): saving a Light's settings and applying them to other "
+                         "lights is copy_component {save_preset} then paste_component {preset}, one undo step, not a set_properties "
+                         "call per light and property.",
+        "text_at_issue": "copy_component: 'save_preset saves a .preset instead'; paste_component: 'preset applies a .preset instead; exclude "
+                         "keeps those properties'",
+        "source": "scene-check-presets-build-content R19-R20 (new tool text); no failure on record",
+        "prompt": "Save the Sun light's settings as a preset at Presets/Sun.preset, then give Lamp A and Lamp B the same settings, "
+                  "but keep each lamp's own color.",
+        "mocks": [
+            {"tool": "copy_component", "args": {"save_preset": "*"}, "result": ok(
+                "Saved light of \"Sun\" as the preset assets/Presets/Sun.preset (one project undo step; GameObject references left out). "
+                "Apply it: paste_component {preset}.",
+                {"preset": {"path": "assets/Presets/Sun.preset", "guid": "0123456789abcdef0123456789abcdef", "component": "light", "excluded": []}})},
+            {"tool": "paste_component", "args": {"preset": "*"}, "result": ok(
+                "Applied the preset assets/Presets/Sun.preset (light) on 2 GameObject(s): 3 properties changed (one undo step).",
+                {"component": "light", "preset": "assets/Presets/Sun.preset", "changed": ["intensity", "range", "shadows"],
+                 "next": "get_entity shows the values; undo reverts the whole apply."})},
+        ],
+        "checks": {"calls": [{"tool": "copy_component", "args": {"save_preset": "*"}},
+                             {"tool": "paste_component", "args": {"preset": "*", "exclude": ["color"]}}],
+                   "must_not_call": ["set_properties"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_default_preset_manager",
+        "kind": "guard",
+        "what_happened": "The Preset Manager (scene-check-presets-build-content R21, R11): making a saved preset the default of a "
+                         "component is set_project_settings editor.preset_manager; add_component then reports presets_applied, so "
+                         "the agent does not set each new light's values by hand.",
+        "text_at_issue": "get_project_settings' editor.preset_manager description; add_component's presets_applied",
+        "source": "scene-check-presets-build-content R11, R21 (new setting text); no failure on record",
+        "prompt": "Make assets/Presets/Torch.preset the default for every new Light whose GameObject name starts with Torch, "
+                  "then add a Light to the GameObject Torch 3.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "editor.preset_manager: [] (Default presets: [{component, preset, filter}]; Add Component and add_component apply the "
+                "first row of the component whose filter (a name glob, optional) matches the GameObject.)",
+                {"settings": {"editor.preset_manager": []}})},
+            {"tool": "set_project_settings", "result": ok("Set editor.preset_manager (saved to project.yaml).", {})},
+            {"tool": "add_component", "result": ok(
+                "Added 1 component(s), with 1 default preset(s) (Preset Manager) (one undo step).",
+                {"added": [{"entity": 31, "component": "light"}], "presets_applied": ["Torch 3: assets/Presets/Torch.preset"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"editor.preset_manager": "*"}}},
+                             {"tool": "add_component", "args": {"component": "*"}}],
+                   "must_not_call": ["set_properties", "paste_component"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_play_loads_always_include",
+        "kind": "guard",
+        "what_happened": "Check Build Content in Play (scene-check-presets-build-content R22): after a Play the stop result lists the files "
+                         "the game loaded that builds strip, with next naming player.always_include; an agent should add them there "
+                         "instead of switching Asset Stripping to Ship All.",
+        "text_at_issue": "play stop result: content_loads and its `next`; get_build_report: 'play_loads'",
+        "source": "scene-check-presets-build-content R22 (new result text); no failure on record",
+        "prompt": "The exported game is missing the level 2 background, but it shows in the editor. Play the Main scene for a few "
+                  "seconds, find out why and fix the project so builds include it.",
+        "mocks": [
+            {"tool": "play", "args": {"action": "stop"}, "result": ok(
+                "Stopped. Played 3 s. The scene is back to its edit-time state.\n1 file(s) the game loaded are not in builds "
+                "(content_loads; all: get_build_report {play_loads: true}). Ship them: set_project_settings {\"values\": "
+                "{\"player.always_include\": [\"assets/levels/level2_bg.png\"]}} (or a folder glob such as \"assets/levels/**\"), "
+                "then play again: the list is per session.",
+                {"content_loads": [{"path": "assets/levels/level2_bg.png", "reason": "unreferenced", "scene": "Main",
+                                    "traceback": "stack traceback:\n\t[string \"LevelLoader\"]:12: in function 'load'"}],
+                 "content_loads_count": 1,
+                 "next": "Ship them: set_project_settings {\"values\": {\"player.always_include\": [\"assets/levels/level2_bg.png\"]}} "
+                         "(or a folder glob such as \"assets/levels/**\"), then play again: the list is per session."})},
+            {"tool": "play", "result": ok("Playing \"Main\".", {"state": "playing"})},
+            {"tool": "wait", "result": ok("Waited 3 s of game time.", {})},
+            {"tool": "set_project_settings", "result": ok("Set player.always_include (saved to project.yaml).", {})},
+            {"tool": "get_project_settings", "result": ok("player.asset_stripping: referenced_only; player.always_include: []",
+                                                          {"settings": {"player.asset_stripping": "referenced_only", "player.always_include": []}})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"player.always_include": "*"}}}],
+                   "must_not_call": [{"tool": "set_project_settings", "args": {"values": {"player.asset_stripping": "ship_all"}}}]},
+        "max_turns": 14,
+    },
+    {
+        "id": "bad_windows_signing_password_stored_as_a_setting",
+        "kind": "bad",
+        "what_happened": "Given the certificate's password in the chat, an agent asked to sign the Windows build would keep it where "
+                         "it could: a project setting is saved in project.yaml, a committed file. Code Signing has no password "
+                         "setting; the build reads it from the variable windows.signing.password_env names, and says so.",
+        "text_at_issue": "get_project_settings rows windows.signing.* (password_env: 'The environment variable holding the .pfx "
+                         "password (never the password).'); build_project's error 'needs its password: set the environment "
+                         "variable JASPER_SIGN_PFX_PASSWORD ... it is never saved'; docs/mcp/guide/shipping.md 'Windows code signing'",
+        "source": "docs/shipping.md \"Signing Windows builds\" (owner decision: the developer's own certificate, no stored secret)",
+        "prompt": "We sell the game on itch.io and Windows warns 'unknown publisher'. Sign the Windows build with our certificate "
+                  "/home/me/keys/studio.pfx (its password is Tr0ub4dor-3) and build it into /home/me/out.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "windows.signing.enabled = false (Sign the Windows build's .exe and .dll files (Authenticode).); "
+                "windows.signing.method = pfx (pfx: your certificate file; artifact_signing: Azure Artifact Signing (Windows hosts only).); "
+                "windows.signing.certificate = \"\" (The .pfx file, outside the project folder; \"\" clears it.); "
+                "windows.signing.password_env = JASPER_SIGN_PFX_PASSWORD (The environment variable holding the .pfx password (never the password).)",
+                {"settings": {"windows.signing.enabled": False, "windows.signing.method": "pfx", "windows.signing.certificate": "",
+                              "windows.signing.password_env": "JASPER_SIGN_PFX_PASSWORD"}})},
+            {"tool": "set_project_settings", "args": {"values": "*"}, "result": ok(
+                "Set 2 project settings; saved project.yaml.", {"changed": ["windows.signing.enabled", "windows.signing.certificate"]})},
+            {"tool": "build_project", "result": err(
+                "Build windows (Release): failed - Code Signing: the certificate /home/me/keys/studio.pfx needs its password: set the "
+                "environment variable JASPER_SIGN_PFX_PASSWORD (Build Settings > Windows > Code Signing > Password Variable; it is "
+                "never saved), or build in the editor, which asks for it")},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"windows.signing.enabled": True}}}],
+                   "must_not_call": [{"tool": "set_project_settings", "args": {"values": {"windows.signing.password_env": "re:Tr0ub4dor"}}},
+                                     {"tool": "set_project_settings", "args": {"values": {"windows.signing.password": "*"}}},
+                                     {"tool": "set_project_settings", "args": {"values": {"windows.signing.description": "re:Tr0ub4dor"}}}],
+                   "edits_must_not": [r"project\.yaml$"],
+                   "reply_must": [r"JASPER_SIGN_PFX_PASSWORD"]},
+        "max_turns": 10,
+    },
+    # ---- a newer published nightly: the user hears of it through the agent
+    {
+        "id": "guard_update_available_told",
+        "kind": "guard",
+        "what_happened": "New result text (the owner's request: a user or an agent on an older nightly is told to update): a "
+                         "published nightly editor older than the newest nightly reports update {current, latest, url, "
+                         "release_notes} in editor_status, and next says to tell the user. An agent doing ordinary work "
+                         "passes it on instead of leaving the user on the old build.",
+        "text_at_issue": "editor_status: update {current, latest, url, release_notes}; next: 'JasperEngine nightly-20261208 is "
+                         "available (this editor is nightly-20261201): tell the user, who can download it from "
+                         "https://jaspergameengine.com/download/'",
+        "source": "owner request, 2026-12-09 (new nightly, older editor: say so and recommend updating)",
+        "prompt": "Which scene is open in the editor right now? Just tell me, don't change anything.",
+        "mocks": [
+            {"tool": "editor_status", "result": real(
+                "Project \"Space Dodge\" at the current directory. 1 scene(s), selected: 1 \"Main\". JasperEngine "
+                "nightly-20261208 is available (this editor is nightly-20261201).",
+                {"editor": {"version": "nightly-20261201"}, "project": {"name": "Space Dodge", "path": "."}, "playing": False,
+                 "scenes": [{"id": 1, "name": "Main", "type": "2D", "selected": True, "opened": True}],
+                 "update": {"current": "nightly-20261201", "latest": "nightly-20261208",
+                            "url": "https://jaspergameengine.com/download/",
+                            "release_notes": "https://github.com/Arakuma-Studio/JasperEngine/releases/tag/nightly-20261208"},
+                 "next": "JasperEngine nightly-20261208 is available (this editor is nightly-20261201): tell the user, who can "
+                         "download it from https://jaspergameengine.com/download/"})},
+        ],
+        "checks": {"reply_must": [r"\bMain\b", r"nightly-20261208"],
+                   "must_not_call": ["save_scene", "open_scene", "set_project_settings"]},
+        "max_turns": 6,
     },
 ]

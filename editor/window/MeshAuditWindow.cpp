@@ -53,7 +53,8 @@ void MeshAuditWindow::rescan(){
         return;
     ModelUsageIndex::get().refresh(*project);
     const ModelFamily family = (ModelFamily)platform;
-    for (const std::string& path : projectModelSources(*project))
+    // OBJ files too: nothing cooks them, the Audit reads their open edges from the file
+    for (const std::string& path : projectModelSources(*project, true))
         rows.push_back(ModelAudit::row(*project, path, family));
 }
 

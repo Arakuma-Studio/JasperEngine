@@ -83,6 +83,14 @@ Background gate slot other loads queue for): the MCP tests use it to see the Sce
 waiting click and refused drop (`tools/mcp/tests/test_scene_view*.py`).
 `JASPER_TEXTURE_LOAD_DELAY_MS=<ms>` holds every async texture decode that long: a screenshot must
 then wait for the texture, never show its stand-in (`tools/mcp/tests/test_screenshot_waits.py`).
+`JASPER_TEST_CAPTURE_LOAD_LIMIT_MS=<ms>` replaces the 30 s a contact sheet capture waits for its target's
+sprites and models to load before it fails naming them (same test).
+`JASPER_COVERED_FRAMES=none|fixed` turns the creation budget of frames under a held screen transition cover off, or
+keeps its 50 ms floor alone (the adaptive budget by default; spec S32 deviation 8), for
+`ScreenTransitionGpu.DISABLED_BenchAHiddenLoadOfManyPrograms` (with `JASPER_ASYNC_SHADERS=deferred MESA_SHADER_CACHE_DISABLE=true`,
+`JASPER_COVER_BENCH_PROGRAMS=<n>`, 300 by default, and `JASPER_COVER_BENCH_LAYERS=<n>` screen-filling transparent layers at
+1920x1080 for a slow raster); `JASPER_ASYNC_SHADERS_PUBLISH_MS=<ms>` makes each publish of a deferred program take that
+long, as a driver that compiles when the link status is read.
 `JASPER_SHADER_LIST_SYNC_MS=<ms>` is the time `get_build_info` may read closed scenes before it hands
 the rest to a job; 0 always hands them over (`tools/mcp/tests/test_shader_lists.py`).
 `JASPER_SHADER_LIST_WRITE_HOLD_FILE=<path>` holds the write of that cache while the file exists, up to 20 s (same test).
@@ -137,6 +145,9 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
   scripts at its root: the harness sets `JASPER_TEST_FLAT_NEW_PROJECT=1` unless the test passes
   `env={"JASPER_TEST_FLAT_NEW_PROJECT": "0"}`, which gives a new project's real layout (`assets/`,
   `scripts/`, `test_asset_stripping.py`).
+  No test editor asks GitHub for a newer nightly: the harness sets `JASPER_NO_UPDATE_CHECK=1`, and
+  `tools/build.sh` sets it in every container (and a CI runner's `CI` stops it too);
+  `test_update_notice.py` turns the check on with a recorded answer (`JASPER_UPDATE_CHECK_RESPONSE`).
 - `test_audio_meter.py` takes no editor: it compiles `engine/tests/core/audio/AudioMeterProbe.cpp` with
   `AudioMeter.cpp` and `TruePeak.cpp` alone (so it needs a C++ compiler; FFmpeg decodes the fixtures)
   and compares the meter with pyloudnorm (`uv run --with`, pinned in the test).
@@ -516,7 +527,7 @@ also holds `journal.txt` with it (`native-crash-journal` checks the same on the 
 ## Gates: per commit, then CI
 
 - **Per commit of a stream: `tools/check-changed`**. It builds and runs what the change can affect: the Linux editor and the
-  unit test binaries for C++ under `engine/` or `editor/` (web for the engine, Android for its own
+  unit and HTML UI test binaries for C++ under `engine/` or `editor/` (web for the engine, Android for its own
   code), the gtest suites whose test units include a changed file (Ninja's dependency database:
   a changed `Foo.cpp` counts through `Foo.h` and everything that includes it), and the MCP test
   files the coverage map ties to the change (below). Everything for the root CMake, `docker/`,
@@ -567,8 +578,12 @@ tools/build.sh exec linux tools/check-changed # inside the Linux image (no web o
   diff that does not match the files is refused).
 - Unit tests: the gtest suites (`TEST`, `TEST_F`, `TEST_P`, typed) of the test units that see the
   change, in `jasperengine-core-tests` and `jasperengine-editor-tests` (`--gtest_filter`, through
-  `tools/build.sh unit-tests` and its no-silent-green gate); a changed test file always runs; a
-  CMake change, or test trees not built yet, run them all. The crash ctests run with the core tests
+  `tools/build.sh unit-tests` and its no-silent-green gate), and in `jasperengine-htmlui-tests` by
+  its own tree's database, for any C++ change, not only the HTML UI's: it links the whole engine, and
+  its tests run Lua, scenes and the renderer (PR #891 changed `Scene.h` and the Lua runtime, which
+  no HTML UI path rule named, and broke `IntegrationTest`); a changed test file always runs; a
+  CMake change (the engine's, for the HTML UI tests), a test's data, or test trees not built yet,
+  run them all. The crash ctests run with the core tests
   (`UNIT_CTEST=crash`) when every unit test runs or a crash path selects them ("Native crash diagnostics"). A changed source the tree links but no test
   unit includes (a `.cpp` whose functions only other sources call) runs the units that include its
   nearest consumers: the sources that include it, through their own headers, a step at a time until a

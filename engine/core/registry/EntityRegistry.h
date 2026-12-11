@@ -146,6 +146,8 @@
 #include "component/CameraFollowComponent.h"
 #endif
 
+namespace luabridge { namespace detail { struct PointerToken; } }
+
 namespace jasperengine {
 
     enum class EntityPool { User, System };
@@ -628,6 +630,14 @@ namespace jasperengine {
         StructuralDeferScope(const StructuralDeferScope&) = delete;
         StructuralDeferScope& operator=(const StructuralDeferScope&) = delete;
     };
+
+    // A Scene kept by a Lua script (engine/libs/luabridge3/PATCHES.md, change 12): each push of a
+    // Scene stores its lifetime and unload count, so a call on one the script kept past its unload
+    // or deletion is refused without reading it; the EntityRegistry members a Scene inherits are
+    // checked the same way (an EntityRegistry pushed as itself carries no token). Declared here,
+    // beside both classes, so every source binding either sees them
+    JASPERENGINE_API void luabridgePointerToken(const Scene* scene, luabridge::detail::PointerToken& token);
+    JASPERENGINE_API void luabridgePointerToken(const EntityRegistry* registry, luabridge::detail::PointerToken& token);
 
 } // namespace jasperengine
 

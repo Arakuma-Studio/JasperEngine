@@ -2244,6 +2244,15 @@ OVERRIDES[('ParticleSystemModule', 'getBurst')] = {
 OVERRIDES[('ParticleSystemModule', 'setBurst')] = {
     'doc': ['ps.emission:setBurst(index, burst): sets the burst at `index` (0-based; burstCount appends).'],
     'overloads': [([('index', 'integer'), ('burst', '{time?: number, count?: MinMaxCurve|number, cycles?: integer, interval?: number, probability?: number}')], '')]}
+# particle-limits-paths-skinned-shape.md R27: the Path's ends read by hand (a Vector3 or a GameObject each)
+OVERRIDES[('ParticleSystem', 'setPathEndpoints')] = {
+    'doc': ['Binds the Path to Endpoints, as VisualEffect does: each end a world point or a GameObject it follows.',
+            'False (and a warning) for anything else.'],
+    'overloads': [([('from', 'Vector3|GameObject'), ('to', 'Vector3|GameObject')], 'boolean')]}
+OVERRIDES[('VisualEffect', 'setPathEndpoints')] = {
+    'doc': ['Binds a path of the effect to Endpoints: each end a world point or a GameObject it follows.',
+            'False (and a warning) when the effect has no such path or an end is neither.'],
+    'overloads': [([('path', 'string'), ('from', 'Vector3|GameObject'), ('to', 'Vector3|GameObject')], 'boolean')]}
 OVERRIDES[('ParticleSystem', 'upgrade')] = {
     'doc': ['Converts a version 1 (legacy) system to the module model (version 2) and returns the report:',
             '`{upgraded = true, items = {{field, status = "exact"|"approximated"|"dropped", message, maxError}, ...}}`.',
@@ -3089,6 +3098,8 @@ for _coll, _body, _contact in (('Collision', 'Rigidbody', 'ContactPoint'), ('Col
         'doc': ['Contact point `index` (0-based, an error out of range). Allocates nothing, unlike `contacts`.'],
         'overloads': [([('index', 'integer')], _contact)]}
 PROPERTY_OVERRIDES[('Collision2D', 'otherRigidbody')] = ('Rigidbody2D|nil', False)
+# a kept Scene (LuaBridge change 12): false once it was unloaded or deleted, read from its push
+PROPERTY_OVERRIDES[('Scene', 'exists')] = ('boolean', True)
 # S106 TilemapLayer.valueTable (engine/core/script/binding/stubs/TilemapLayer.lua)
 PROPERTY_OVERRIDES[('TilemapLayer', 'valueTable')] = ('TilemapValueInfo[]', True)
 
@@ -3169,6 +3180,19 @@ for _cls, _name, _what, _ret in (
     OVERRIDES[(_cls, _name)] = {
         'doc': [f'{_what} as numbers: no userdata per read' + (' (nothing without a Transform).' if _cls == 'GameObject' else '.')],
         'overloads': [([], _ret)]}
+
+# #560: CharacterController:move / moveKinematic (GameObjectClassesLua.cpp, lua_CFunctions)
+OVERRIDES[('CharacterController', 'move')] = {
+    'doc': ['Sweeps the capsule by `motion` (world units, no gravity): stairs up to stepOffset, stuck to the floor going',
+            'down, stopped by slopes steeper than slopeLimit. Returns CollisionFlags (SIDES 1, ABOVE 2, BELOW 4) and',
+            'the part of `motion` it did not make (what blocked it).'],
+    'overloads': [([('motion', 'Vector3')], 'integer, Vector3')]}
+OVERRIDES[('CharacterController', 'moveKinematic')] = {
+    'doc': ['move along a scripted path (a mantle, a ladder, an elevator, a cutscene) instead of `move`: no step-up,',
+            'floor stick, steep-slope stop, gravity or minMoveDistance; it still collides and slides, pushes bodies and',
+            'reports onControllerColliderHit as move. 3D only (CharacterController2D has none). Returns CollisionFlags and',
+            'the part of `motion` it did not make.'],
+    'overloads': [([('motion', 'Vector3')], 'integer, Vector3')]}
 
 # S96: the shape queries (PhysicsQueriesLua.cpp, lua_CFunctions); options: stubs/Physics.lua
 _Q3 = [('layerMask?', 'integer'), ('options?', 'PhysicsQueryOptions')]
@@ -3425,7 +3449,10 @@ OVERRIDES[('Transition', 'reveal')] = {
 OVERRIDES[('Transition', 'loadScene')] = {
     'doc': ['Covers, calls `options.onCovered`, loads the scene stack (SceneManager.loadScene), holds while it',
             'loads and reveals once the new scenes drew a frame; a loading scene shown meanwhile is revealed',
-            'and covered again. The handle is invalid when SceneManager has no such scene.',
+            'and covered again. The handle is invalid when SceneManager has no such scene. That first frame',
+            'waits for the new scenes\' shaders: a slow GPU can hold the cover for minutes. To show progress',
+            'before it, use a loading scene (SceneManager.setLoadingScene, loadingDelay) drawing',
+            'ShaderPool.getCreatedShaderCount() / ShaderPool.getShaderCreationTotal().',
             '`Transition.loadScene("Level2", "iris", 0.8, {shape = "diamond"})`'],
     'overloads': [([('scene', 'string')] + _TRANSITION_ARGS, 'TransitionHandle')]}
 
@@ -4504,6 +4531,29 @@ OVERRIDES[('DebugOverlay', 'resetCheatsUsed')] = {
 OVERRIDES[('DebugOverlay', 'getCommands')] = {
     'doc': ['Every command listed, sorted by name.'],
     'overloads': [([], 'ConsoleCommandInfo[]')]}
+# console variables (docs/specs/console-variables-and-remote-console.md R14)
+OVERRIDES[('DebugOverlay', 'addVariable')] = {
+    'doc': ['Adds a console variable: a typed value the console reads by its name and sets with `name value`',
+            '(clamped to min/max, and said), never saved. A cheat variable goes back to its default when Console',
+            'Commands turns off and when Play stops. It goes with `owner` (default: the `self` of the calling',
+            'script method). Its handle, or nil and the reason.'],
+    'overloads': [([('spec', 'ConsoleVariableSpec')], 'ConsoleVariable?, string?')]}
+OVERRIDES[('DebugOverlay', 'getVariable')] = {
+    'doc': ['A variable\'s value (nil when there is none).'],
+    'overloads': [([('name', 'string')], 'number|boolean|string|Vector3|nil')]}
+OVERRIDES[('DebugOverlay', 'setVariable')] = {
+    'doc': ['Sets a variable as the game\'s own code: parsed, clamped and called back like a typed line, but silent',
+            '(no log line) and never a cheat. The result says whether it clamped.'],
+    'overloads': [([('name', 'string'), ('value', 'number|boolean|string|Vector3')], 'ConsoleResult')]}
+OVERRIDES[('DebugOverlay', 'removeVariable')] = {
+    'doc': ['Removes a variable; false when there is no variable of that name.'],
+    'overloads': [([('name', 'string')], 'boolean')]}
+OVERRIDES[('DebugOverlay', 'getVariables')] = {
+    'doc': ['Every variable as `help` describes it, sorted by name.'],
+    'overloads': [([], 'ConsoleCommandInfo[]')]}
+OVERRIDES[('DebugOverlay', 'differences')] = {
+    'doc': ['The variables off their default (the console\'s `differences`).'],
+    'overloads': [([], 'ConsoleDifference[]')]}
 
 # Culling Groups and Simulation Culling (engine/core/script/binding/CullingClassesLua.cpp): the
 # lua_CFunctions taking 1-based indices, GameObjects or ids, Lua lists and functions

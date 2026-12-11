@@ -859,6 +859,8 @@ void editor::HierarchyWindow::createGameObject(const CreateMenuEntry& entry, Ent
         return;
     }
     CreateEntityCmd* createCmd = new CreateEntityCmd(project, sceneProject->id, entry.entityName, entry.type, parent, addToPrefab);
+    // GameObject > Create: the Preset Manager's defaults (scene-check-presets-build-content R11)
+    createCmd->setApplyDefaultPresets(true);
     CommandHandle::get(sceneProject->id)->addCommandNoMerge(createCmd);
     openParent = parent;
     if (entry.type == EntityCreationType::SPLINE_DRAW) {
@@ -905,6 +907,7 @@ void editor::HierarchyWindow::createPixelParticles(const CreateMenuEntry& entry,
         pivot = jasperengine::pixelart::snapWorld(pivot, std::max(project->getPixelsPerUnit(), 1));
     }
     CreateEntityCmd* createCmd = new CreateEntityCmd(project, sceneProject->id, entry.entityName, EntityCreationType::PARTICLE_SYSTEM, parent, addToPrefab);
+    createCmd->setApplyDefaultPresets(true);
     createCmd->addProperty<particles::ParticleEffectDocument>(ComponentType::ParticleSystemComponent, "inlineEffect", made.document);
     createCmd->addProperty<Vector3>(ComponentType::Transform, "position", pivot);
     CommandHandle::get(sceneProject->id)->addCommandNoMerge(createCmd);

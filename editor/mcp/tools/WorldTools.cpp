@@ -7272,13 +7272,9 @@ void registerWorldTools(McpRegistry& registry) {
         editAnimationTool, false, false);
 
     add("get_animation", "Get Animation",
-        "entity: an Animation's timeline (loop, duration, autoplay, target, actions with kind, keys/tween "
-        "values), or for a GameObject the animations on it or below (model clips too) and "
-        "its Animation Player (states, layers, mask coverage, bindings; live in play). clip (.anim or "
-        "\"model.gltf#Walk\"): settings, tracks, events, users, stats; times: sampled values; root: bindings (humanoid: "
-        "retarget_report, realised); "
-        "root + list_properties (a path): its animatable properties. "
-        "mask (.mask; root: coverage) or controller (.controller summary).",
+        "entity: an Animation's timeline, or a GameObject's animations (model clips too) and its Animation Player "
+        "(live in play). clip (.anim or \"model.gltf#Walk\"): settings, tracks, events, users; times: sampled values; "
+        "root: bindings; root + list_properties (a path): its animatable properties. mask (.mask) or controller (.controller).",
         object({
             {"scene", sceneRef()},
             {"entity", entityRef("")},
@@ -7295,7 +7291,7 @@ void registerWorldTools(McpRegistry& registry) {
     add("preview_animation", "Preview Animation",
         "Edit-mode preview (Animation window): play, pause, seek (time), stop (restores the authored "
         "state; always stop when done). animation: an Animation, or a GameObject whose Animation Player plays "
-        "state (default its default clip; returns bound transforms); over: a base state under a layer's state. Selects it; wait_ms lets it play first (it loops).",
+        "state (default its default clip); over: a base state under a layer's state. Selects it; wait_ms lets it play first (it loops).",
         object({
             {"scene", sceneRef()},
             {"animation", entityRef()},

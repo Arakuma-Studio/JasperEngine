@@ -88,15 +88,15 @@
             "spec": "The one limit for T1-T5 (programme decision D17, T1 R74), lowered to the measured total plus 5 % when T4 lands: sculpt_terrain, set_terrain_maps, sample_terrain, T1's edit_terrain, visualize_terrain and export_terrain_heightmap, T2's generate_terrain and preview_noise_graph, T4's edit_terrain_world, and agent-authoring's edit_terrain_details; 14500 chars: 14180 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
         },
         "particles": {
-            "chars": 10000,
+            "chars": 10500,
             "tools": 13,
-            "spec": "S20's 10 tools, upstream's import_unity_particles, and S91's preview_particle_effect and bake_particle_sheet (the bake follows bake_vertex_animation as a tool of its own: a preview's writes stay its save_path); 10000 chars: 9851 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)",
+            "spec": "S20's 10 tools, upstream's import_unity_particles, and S91's preview_particle_effect and bake_particle_sheet (the bake follows bake_vertex_animation as a tool of its own: a preview's writes stay its save_path); 10000 chars: 9851 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims); 10500: 10127 measured with particle-limits-paths-skinned-shape's bindings (edit_particle_effect path_binding and skinned_mesh_renderer, preview_particle_effect path_endpoints and skinned_model; eval case particle_beam_between_objects) and get_particle_stats' instances, up to the next 500",
             "reason": "R12's Bake Sprite Sheet writes two files as one undo step and runs as a job, as bake_vertex_animation does; folding it into preview_particle_effect would make that read-only tool write, so the 13th tool is the bake"
         },
         "tilemaps": {
             "chars": 4000,
             "tools": 4,
-            "spec": "S50's edit_tileset and import_tilemap, S106's edit_tile_rules and check_level (S106 §6.1: under 12 tools and 15,000 characters); 4000 chars: 3873 measured on the S106 gate (branch s104/gateb, with the importer's levels, auto_layers, prefabs and upgrade), up to the next 500"
+            "spec": "S50's edit_tileset and import_tilemap, S106's edit_tile_rules (S106 §6.1: under 12 tools and 15,000 characters; its check_level moved to core, scene-check-presets-build-content R18); 4000 chars: 3873 measured on the S106 gate (branch s104/gateb, with the importer's levels, auto_layers, prefabs and upgrade), up to the next 500"
         }
     },
     "exceptions": {
@@ -107,6 +107,10 @@
         "configure_game_view": {
             "limit": 1617,
             "reason": "input-device-awareness R27: its input_scheme (the Game view's Input Scheme menu: auto, or a scheme forced at Play start) on the toolbar tool that holds Simulate Touch; 1499 before, 1620 measured (eval case guard_input_scheme_forced); lowered to the 1617 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+        },
+        "control_animator": {
+            "limit": 1547,
+            "reason": "#556 (owner decision 2026-12-08): trigger_max_age (0: a trigger for the next update only) on the tool that sets triggers, instead of a tool of its own; 1489 before, 1602 with it, 1547 after cutting what the schema already lists (play's state, montage's keys) from the description (eval case guard_animator_trigger_next_update)"
         },
         "check_animation": {
             "limit": 1579,
@@ -173,8 +177,8 @@
             "reason": "grandfathered by S31: 1707 chars when the limits were set, +5% (tighter than its HTML UI cap 1956); 1687 measured after mcp-budget-trim cut what the detail and at parameters already say (the craftsman merge took core over 99,000)"
         },
         "play": {
-            "limit": 1677,
-            "reason": "grandfathered by S31 at 1555 chars (+5% = 1632); S24 added keep_changes (+154): 1709 when S31 merged S24; input-recorder-and-input-scripts' input (replay a .input.json from Play's start) beside project-test-runner's data, after both trimmed its description (that spec's budget rule); 1704 measured after mcp-budget-trim cut the job sentence (timeout_seconds and wait say it) and wording (the craftsman merge took core over 99,000); lowered to the 1681 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); lowered to the 1677 measured with #653's owner/force and #507's render (the stacked tip of #644, #648, #649)"
+            "limit": 1674,
+            "reason": "grandfathered by S31 at 1555 chars (+5% = 1632); S24 added keep_changes (+154): 1709 when S31 merged S24; input-recorder-and-input-scripts' input (replay a .input.json from Play's start) beside project-test-runner's data, after both trimmed its description (that spec's budget rule); 1704 measured after mcp-budget-trim cut the job sentence (timeout_seconds and wait say it) and wording (the craftsman merge took core over 99,000); lowered to the 1681 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); lowered to the 1677 measured with #653's owner/force and #507's render (the stacked tip of #644, #648, #649); lowered to the 1674 measured with #598's 'saves only your scenes' (owner decision 2026-12-08)"
         },
         "wait": {
             "limit": 1464,
@@ -201,9 +205,16 @@
             "reason": "upstream round 3 (Vertex Animation Textures): one tool for bake, rebake, import and placement (preview, then the same arguments with output), its detail in jasper://docs/vertex-animation; upstream capped it at 2000 (1977 measured); 2075 with S31's schema conventions (place.crowd's nested objects say additionalProperties false). In the animation group, outside the default listing; lowered to the 1525 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
         },
         "check_level": {
-            "limit": 900,
-            "reason": "S106 §6.1's cap for check_level; 860 measured on the S106 gate (branch s104/gateb)"
+            "limit": 1112,
+            "reason": "S106 §6.1's cap for check_level (860 measured on the S106 gate); scene-check-presets-build-content R18 moved it to core with its scopes and fixes (only, epsilon, fix, output) and the scene rules: 1112 measured"
         }
     },
-    "core_trades": []
+    "core_trades": [
+        {
+            "tool": "check_level",
+            "spec": "scene-check-presets-build-content R18",
+            "chars": 1112,
+            "trimmed": "result-field lists and examples out of core descriptions (docs/mcp/conventions.md: descriptions hold no result field lists or examples): get_asset_info, get_animation, get_prefab_info, get_play_state, get_scene_settings, list_shaders, prefab_overrides, import_files, write_file, wait, eval_lua, preview_animation, set_scene_settings, screenshot; about 1,480 characters, which also pays copy_component's save_preset/exclude and paste_component's preset/exclude"
+        }
+    ]
 }

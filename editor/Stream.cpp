@@ -1,6 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "preset/Preset.h"
 #include "Stream.h"
 #include "util/BuildGlob.h"
 #include "export/SizeBudget.h"
@@ -1387,22 +1388,43 @@ jasperengine::pixelart::ShaderPalettes editor::Stream::decodeShaderPalettes(cons
     return palettes;
 }
 
+const char* const editor::Stream::QUATERNION_EXPECTED =
+        "a rotation {x: , y: , z: , w: } (four numbers alone were [w, x, y, z] before scene format 13 and prefab version 12)";
+
 YAML::Node editor::Stream::encodeQuaternion(const Quaternion& quat) {
-    YAML::Node node;
+    YAML::Node node(YAML::NodeType::Map);
     node.SetStyle(YAML::EmitterStyle::Flow);
-    node[0] = YamlNumbers::text(finiteOr(quat.w, 1.0f));
-    node[1] = YamlNumbers::text(finiteOr(quat.x));
-    node[2] = YamlNumbers::text(finiteOr(quat.y));
-    node[3] = YamlNumbers::text(finiteOr(quat.z));
+    node["x"] = YamlNumbers::text(finiteOr(quat.x));
+    node["y"] = YamlNumbers::text(finiteOr(quat.y));
+    node["z"] = YamlNumbers::text(finiteOr(quat.z));
+    node["w"] = YamlNumbers::text(finiteOr(quat.w, 1.0f));
     return node;
 }
 
-Quaternion editor::Stream::decodeQuaternion(const YAML::Node& node) {
-    if (!numberSequence(node, 4)) {
-        return Quaternion::IDENTITY;
+Quaternion editor::Stream::decodeQuaternion(const YAML::Node& node, const Quaternion& fallback) {
+    if (!node || node.IsNull()) {
+        return fallback;
     }
+    bool named = node.IsMap() && node.size() == 4;
+    for (const char* key : {"x", "y", "z", "w"}) {
+        named = named && isNumber(node[key]);
+    }
+    if (!named) {
+        StreamLoad::invalidValue(node, QUATERNION_EXPECTED);
+        return fallback;
+    }
+    return Quaternion(decodeFinite(node["w"], 1.0f), decodeFinite(node["x"], 0.0f), decodeFinite(node["y"], 0.0f), decodeFinite(node["z"], 0.0f));
+}
 
-    return Quaternion(decodeFinite(node[0], 1.0f), decodeFinite(node[1], 0.0f), decodeFinite(node[2], 0.0f), decodeFinite(node[3], 0.0f));
+bool editor::Stream::decodeQuaternionWXYZ(const YAML::Node& node, Quaternion& out) {
+    if (!node || !node.IsSequence() || node.size() != 4) {
+        return false;
+    }
+    for (size_t i = 0; i < 4; i++) {
+        if (!isNumber(node[i])) return false;
+    }
+    out = Quaternion(decodeFinite(node[0], 1.0f), decodeFinite(node[1], 0.0f), decodeFinite(node[2], 0.0f), decodeFinite(node[3], 0.0f));
+    return true;
 }
 
 YAML::Node editor::Stream::encodeRect(const Rect& rect) {
@@ -3048,6 +3070,10 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     if (!project->getExcludedFolders().empty()) {
         root["excludedFolders"] = project->getExcludedFolders();
     }
+    // Project Settings > Preset Manager: written only when it has rows
+    if (!project->getPresetManager().empty()) {
+        root["presetManager"] = presets::encodeManager(project->getPresetManager());
+    }
     if (!project->getScriptDirs().empty()) {
         YAML::Node scriptDirsNode;
         for (const fs::path& scriptDir : project->getScriptDirs()) {
@@ -3061,6 +3087,10 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     // absent = follow (projects from before the setting); projects made since write keep
     if (project->getChangedPropertyDefaults() == ChangedPropertyDefaults::Keep) {
         root["changedPropertyDefaults"] = "keep";
+    }
+    // absent = off: written only when a project turns it on
+    if (project->isSharedScriptModules()) {
+        root["sharedScriptModules"] = true;
     }
     if (project->isPhysics2DEnabled() != Project::defaultPhysics2DEnabled) {
         root["physics2D"] = project->isPhysics2DEnabled();
@@ -3408,6 +3438,21 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (!windows.companyName.empty()) windowsNode["companyName"] = windows.companyName;
         if (!windows.fileVersion.empty()) windowsNode["fileVersion"] = windows.fileVersion;
         if (!windows.productVersion.empty()) windowsNode["productVersion"] = windows.productVersion;
+        // only what differs from the defaults: a project that never set Code Signing writes no key
+        const WindowsCodeSigning& signing = windows.signing;
+        const WindowsCodeSigning defaultSigning;
+        YAML::Node signingNode;
+        if (signing.enabled != defaultSigning.enabled) signingNode["enabled"] = signing.enabled;
+        if (signing.method != defaultSigning.method) signingNode["method"] = signing.method;
+        if (!signing.certificate.empty()) signingNode["certificate"] = signing.certificate.generic_string();
+        if (signing.passwordEnv != defaultSigning.passwordEnv) signingNode["passwordEnv"] = signing.passwordEnv;
+        if (!signing.endpoint.empty()) signingNode["endpoint"] = signing.endpoint;
+        if (!signing.accountName.empty()) signingNode["accountName"] = signing.accountName;
+        if (!signing.certificateProfile.empty()) signingNode["certificateProfile"] = signing.certificateProfile;
+        if (!signing.timestampUrl.empty()) signingNode["timestampUrl"] = signing.timestampUrl;
+        if (!signing.description.empty()) signingNode["description"] = signing.description;
+        if (!signing.descriptionUrl.empty()) signingNode["descriptionUrl"] = signing.descriptionUrl;
+        if (signingNode.size() != 0) windowsNode["signing"] = signingNode;
         if (windowsNode.size() != 0) root["windows"] = windowsNode;
     }
 
@@ -4138,6 +4183,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
     }
 
     project->setExcludedFolders(decodeExcludedFolders(node));
+    // absent: no default presets (scene-check-presets-build-content R32)
+    project->setPresetManager(presets::decodeManager(node["presetManager"]));
 
     if (node["scriptDirs"]) {
         std::vector<fs::path> scriptDirs;
@@ -4166,6 +4213,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         }
         project->setChangedPropertyDefaults(mode);
     }
+    project->setSharedScriptModules(node["sharedScriptModules"] && node["sharedScriptModules"].IsScalar() &&
+                                    node["sharedScriptModules"].as<bool>(false));
 
     if (node["physics2D"]) {
         project->setPhysics2DEnabled(YamlNumbers::as<bool>(node["physics2D"]));
@@ -4627,6 +4676,22 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         if (windowsNode["companyName"]) windows.companyName = windowsNode["companyName"].as<std::string>();
         if (windowsNode["fileVersion"]) windows.fileVersion = windowsNode["fileVersion"].as<std::string>();
         if (windowsNode["productVersion"]) windows.productVersion = windowsNode["productVersion"].as<std::string>();
+        // (absent in a project older than Code Signing: off)
+        windows.signing = WindowsCodeSigning();
+        if (windowsNode["signing"] && windowsNode["signing"].IsMap()) {
+            const YAML::Node& signingNode = windowsNode["signing"];
+            WindowsCodeSigning& signing = windows.signing;
+            if (signingNode["enabled"].IsDefined()) signing.enabled = YamlNumbers::as<bool>(signingNode["enabled"]);
+            if (signingNode["method"]) signing.method = signingNode["method"].as<std::string>();
+            if (signingNode["certificate"]) signing.certificate = signingNode["certificate"].as<std::string>();
+            if (signingNode["passwordEnv"]) signing.passwordEnv = signingNode["passwordEnv"].as<std::string>();
+            if (signingNode["endpoint"]) signing.endpoint = signingNode["endpoint"].as<std::string>();
+            if (signingNode["accountName"]) signing.accountName = signingNode["accountName"].as<std::string>();
+            if (signingNode["certificateProfile"]) signing.certificateProfile = signingNode["certificateProfile"].as<std::string>();
+            if (signingNode["timestampUrl"]) signing.timestampUrl = signingNode["timestampUrl"].as<std::string>();
+            if (signingNode["description"]) signing.description = signingNode["description"].as<std::string>();
+            if (signingNode["descriptionUrl"]) signing.descriptionUrl = signingNode["descriptionUrl"].as<std::string>();
+        }
     }
 
     if (node["macos"] && node["macos"].IsMap()) {

@@ -16,6 +16,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -1193,8 +1194,11 @@ namespace {
             const bool authored = settings.normals == ModelNormals::Import && soup.hasNormals;
             const MeshSurfaceStats stats = ModelCooker::measureSurface(soup.positions, authored ? soup.normals : std::vector<float>(),
                                                                        kFacetedAngle);
-            if (stats.openEdges > 0)
-                record.openMeshes.push_back(name + ": " + std::to_string(stats.openEdges) + " open edge" + (stats.openEdges == 1 ? "" : "s"));
+            if (stats.openEdges > 0){
+                record.openMeshes.push_back(ModelCooker::openSurfaceLine(name, stats));
+                if (stats.holed())
+                    record.holedMeshes.push_back(record.openMeshes.back());
+            }
             if (stats.faceted())
                 record.facetedMeshes.push_back(name + ": " + std::to_string(stats.splitSoftEdges) + " of " + std::to_string(stats.softEdges) +
                                                " soft edges drawn hard");
@@ -2568,25 +2572,47 @@ MeshSurfaceStats ModelCooker::measureSurface(const std::vector<float>& positions
     std::unordered_map<std::array<uint32_t, 3>, uint32_t, PositionHash> welded;
     welded.reserve(corners);
     std::vector<uint32_t> ids(corners);
+    // a corner of each welded position
+    std::vector<size_t> cornerOf;
+    cornerOf.reserve(corners);
     for (size_t c = 0; c < corners; c++){
         std::array<uint32_t, 3> bits;
         for (int k = 0; k < 3; k++){
             const float value = positions[c * 3 + (size_t)k] + 0.0f;
             std::memcpy(&bits[(size_t)k], &value, sizeof(float));
         }
-        ids[c] = welded.emplace(bits, (uint32_t)welded.size()).first->second;
+        const auto [it, added] = welded.emplace(bits, (uint32_t)welded.size());
+        if (added)
+            cornerOf.push_back(c);
+        ids[c] = it->second;
     }
-    struct Use { uint32_t count = 0; size_t first = 0, second = 0; };
+    for (size_t c = 0; c < triangles * 3; c++)
+        for (int k = 0; k < 3; k++){
+            const float value = positions[c * 3 + (size_t)k];
+            stats.min[k] = c == 0 ? value : std::min(stats.min[k], value);
+            stats.max[k] = c == 0 ? value : std::max(stats.max[k], value);
+        }
+    // `from` is the end the first triangle leaves the edge by: an open edge's direction
+    struct Use { uint32_t count = 0, from = 0; size_t first = 0, second = 0; };
     std::unordered_map<uint64_t, Use> edges;
     edges.reserve(corners);
     for (size_t t = 0; t < triangles; t++){
+        const float* p = positions.data() + t * 9;
+        const double u[3] = {(double)p[3] - p[0], (double)p[4] - p[1], (double)p[5] - p[2]};
+        const double v[3] = {(double)p[6] - p[0], (double)p[7] - p[1], (double)p[8] - p[2]};
+        const double cross[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+        stats.surfaceArea += (float)(0.5 * std::sqrt(cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]));
         for (int k = 0; k < 3; k++){
             const uint32_t a = ids[t * 3 + (size_t)k], b = ids[t * 3 + (size_t)(k + 1) % 3];
             if (a == b)
                 continue;   // a degenerate triangle's
             Use& use = edges[(uint64_t)std::min(a, b) << 32 | std::max(a, b)];
-            if (use.count == 0) use.first = t;
-            else if (use.count == 1) use.second = t;
+            if (use.count == 0){
+                use.first = t;
+                use.from = a;
+            }else if (use.count == 1){
+                use.second = t;
+            }
             use.count++;
         }
     }
@@ -2638,7 +2664,124 @@ MeshSurfaceStats ModelCooker::measureSurface(const std::vector<float>& positions
         if (split)
             stats.splitSoftEdges++;
     }
+    if (stats.openEdges == 0)
+        return stats;
+    // the open edges that share an end are one loop (union-find over their ends)
+    std::unordered_map<uint32_t, uint32_t> parent;
+    auto root = [&](uint32_t id){
+        uint32_t top = id;
+        for (auto it = parent.emplace(top, top).first; it->second != top; it = parent.find(top))
+            top = it->second;
+        while (id != top){
+            uint32_t& up = parent[id];
+            id = std::exchange(up, top);
+        }
+        return top;
+    };
+    for (const auto& [edge, use] : edges)
+        if (use.count == 1){
+            const uint32_t a = root((uint32_t)(edge >> 32)), b = root((uint32_t)(edge & 0xffffffffu));
+            if (a != b)
+                parent[a] = b;
+        }
+    // each loop's vector area, from the bounds' centre (a closed loop's does not depend on it;
+    // a near one keeps the floats exact)
+    const double centre[3] = {((double)stats.min[0] + stats.max[0]) * 0.5, ((double)stats.min[1] + stats.max[1]) * 0.5,
+                              ((double)stats.min[2] + stats.max[2]) * 0.5};
+    struct Span { MeshSurfaceStats::OpenLoop loop; double vector[3] = {0.0, 0.0, 0.0}; };
+    std::unordered_map<uint32_t, size_t> slot;
+    std::vector<Span> spans;
+    for (const auto& [edge, use] : edges){
+        if (use.count != 1)
+            continue;
+        const uint32_t from = use.from, to = from == (uint32_t)(edge >> 32) ? (uint32_t)(edge & 0xffffffffu) : (uint32_t)(edge >> 32);
+        const auto [it, added] = slot.emplace(root(from), spans.size());
+        if (added)
+            spans.emplace_back();
+        Span& span = spans[it->second];
+        const float* a = positions.data() + cornerOf[from] * 3;
+        const float* b = positions.data() + cornerOf[to] * 3;
+        if (span.loop.edges++ == 0)
+            for (int k = 0; k < 3; k++)
+                span.loop.min[k] = span.loop.max[k] = a[k];
+        for (const float* point : {a, b})
+            for (int k = 0; k < 3; k++){
+                span.loop.min[k] = std::min(span.loop.min[k], point[k]);
+                span.loop.max[k] = std::max(span.loop.max[k], point[k]);
+            }
+        const double p[3] = {a[0] - centre[0], a[1] - centre[1], a[2] - centre[2]};
+        const double q[3] = {b[0] - centre[0], b[1] - centre[1], b[2] - centre[2]};
+        span.vector[0] += 0.5 * (p[1] * q[2] - p[2] * q[1]);
+        span.vector[1] += 0.5 * (p[2] * q[0] - p[0] * q[2]);
+        span.vector[2] += 0.5 * (p[0] * q[1] - p[1] * q[0]);
+    }
+    for (Span& span : spans){
+        span.loop.area = (float)std::sqrt(span.vector[0] * span.vector[0] + span.vector[1] * span.vector[1] + span.vector[2] * span.vector[2]);
+        stats.loops.push_back(span.loop);
+    }
+    // the largest loops first, the order of a hash map aside
+    std::sort(stats.loops.begin(), stats.loops.end(), [](const MeshSurfaceStats::OpenLoop& a, const MeshSurfaceStats::OpenLoop& b){
+        if (a.edges != b.edges) return a.edges > b.edges;
+        for (int k = 0; k < 3; k++)
+            if (a.min[k] != b.min[k]) return a.min[k] < b.min[k];
+        return a.area > b.area;
+    });
     return stats;
+}
+
+bool MeshSurfaceStats::isBase(const OpenLoop& loop) const{
+    const float near = (max[1] - min[1]) * kBaseHeightShare;
+    return max[1] > min[1] && loop.max[1] - loop.min[1] <= near && loop.max[1] <= min[1] + near;
+}
+
+bool MeshSurfaceStats::holed() const{
+    if (openEdges == 0 || surfaceArea <= 0.0f)
+        return false;
+    float span = 0.0f;
+    bool other = false;
+    for (const OpenLoop& loop : loops){
+        span += loop.area;
+        other = other || !isBase(loop);
+    }
+    return other && span < kHoleSpanShare * surfaceArea;
+}
+
+std::string ModelCooker::openSurfaceLine(const std::string& name, const MeshSurfaceStats& stats){
+    std::string line = name + ": " + std::to_string(stats.openEdges) + " open edge" + (stats.openEdges == 1 ? "" : "s") + " in " +
+                       std::to_string(stats.loops.size()) + " loop" + (stats.loops.size() == 1 ? "" : "s");
+    float size = 0.0f;
+    for (int k = 0; k < 3; k++)
+        size = std::max(size, stats.max[k] - stats.min[k]);
+    // within this of a side of the bounds, a loop is "at" it (a cap's rim, bit for bit or near)
+    const float near = size * 0.01f;
+    auto number = [](float value){
+        char text[32];
+        std::snprintf(text, sizeof(text), "%.3g", (double)value);
+        return std::string(text);
+    };
+    static const char* const axes[3] = {"x", "y", "z"};
+    static const char* const lowest[3] = {"its -X side", "its bottom", "its -Z side"};
+    static const char* const highest[3] = {"its +X side", "its top", "its +Z side"};
+    for (size_t i = 0; i < stats.loops.size() && i < 3; i++){
+        const MeshSurfaceStats::OpenLoop& loop = stats.loops[i];
+        std::string where;
+        for (int k = 0; k < 3 && where.empty(); k++){
+            // (a flat mesh's loop lies in its plane: no side of it is "at")
+            if (loop.max[k] - loop.min[k] > near || stats.max[k] - stats.min[k] <= near)
+                continue;
+            if (loop.max[k] >= stats.max[k] - near) where = std::string("at ") + highest[k] + " (" + axes[k] + " " + number(loop.max[k]) + ")";
+            else if (loop.min[k] <= stats.min[k] + near) where = std::string("at ") + lowest[k] + " (" + axes[k] + " " + number(loop.min[k]) + ")";
+        }
+        if (where.empty()){
+            where = "around";
+            for (int k = 0; k < 3; k++)
+                where += std::string(k ? ", " : " ") + axes[k] + " " + number(loop.min[k]) + ".." + number(loop.max[k]);
+        }
+        line += (i ? "; " : ", ") + where;
+    }
+    if (stats.loops.size() > 3)
+        line += "; and " + std::to_string(stats.loops.size() - 3) + " more";
+    return line;
 }
 
 ModelCooker::QuantizationBits ModelCooker::quantizationBits(MeshCompression compression){
