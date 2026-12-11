@@ -702,6 +702,8 @@ void createEntityRun(const CallPtr& call, bool waited) {
             auto* cmd = parent != NULL_ENTITY ? new CreateEntityCmd(project, sceneId, name, kind->type, parent)
                                               : new CreateEntityCmd(project, sceneId, name, kind->type);
             cmd->setQuiet(!select);
+            // the Preset Manager's defaults (scene-check-presets-build-content R11)
+            cmd->setApplyDefaultPresets(true);
             if (fixedId != NULL_ENTITY) cmd->setEntity(fixedId);
             // the id is known once it ran: the next steps read it through `created`
             struct Capture : public Command {
@@ -739,7 +741,9 @@ void createEntityRun(const CallPtr& call, bool waited) {
             SceneProject* current = project->getScene(sceneId);
             if (McpRefs::hasComponent(current, *created, type)) return new MultiPropertyCmd();  // the type made it
             why = "Could not add " + McpRefs::componentName(type) + ".";
-            return new AddComponentCmd(project, sceneId, *created, type);
+            auto* add = new AddComponentCmd(project, sceneId, *created, type);
+            add->setApplyDefaultPresets(true);
+            return add;
         });
     }
     if (!modelStored.empty()) {

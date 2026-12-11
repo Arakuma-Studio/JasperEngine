@@ -1117,6 +1117,16 @@ namespace jasperengine::editor{
         void drawFogZoneComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // a .fogprofile picked in the Project window (R26)
         void drawFogProfileAsset(const std::filesystem::path& asset);
+        // ---- Presets (InspectorPresets.cpp, docs/specs/scene-check-presets-build-content.md R24)
+        // the component header's Presets popup: the type's presets (a click applies one, one undo
+        // step), Save Current To..., Add to Default
+        void drawComponentPresetsPopup(const char* popupId, SceneProject* sceneProject, const std::vector<Entity>& entities,
+                                       ComponentType cpType, bool readOnly);
+        // a .preset picked in the Project window: its component, an Include box per property (one
+        // undo step each), Apply to Selection, Update From Selection, Set as Default
+        void drawPresetAsset(const std::filesystem::path& asset);
+        char presetSaveName[128] = {};
+        std::string presetNotice;
         // a profile edit's undo step, merging until the edit ends
         void pushFogProfileCommand(CommandHistory* history, Command* command, bool commit);
         Command* fogProfileEditCmd = nullptr;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "AddComponentCmd.h"
+#include "preset/Preset.h"
 #include "component/SplineComponent.h"
 #include "component/TrailRendererComponent.h"
 #include "component/ActionComponent.h"
@@ -217,10 +218,40 @@ bool editor::AddComponentCmd::execute() {
         }
         executed = true;
 
+        // R11: the default preset of each GameObject, the same values on redo
+        if (applyDefaultPresets) {
+            for (Entity entity : entities) {
+                if (std::find(presetsResolved.begin(), presetsResolved.end(), entity) != presetsResolved.end()) continue;
+                presetsResolved.push_back(entity);
+                const DefaultPreset* row = nullptr;
+                std::shared_ptr<const Preset> preset = presets::defaultFor(project, scene, entity, componentType, &row);
+                if (!preset) continue;
+                std::string error;
+                const std::string name = row ? row->path : std::string("default preset");
+                std::unique_ptr<Command> apply(presets::buildApply(project, (uint32_t)sceneId, {entity}, *preset, name, {}, error));
+                if (!apply) {
+                    Out::warning("Preset Manager: %s not applied to \"%s\": %s", name.c_str(), scene->getEntityName(entity).c_str(), error.c_str());
+                    continue;
+                }
+                presetApplies.push_back({entity, name, std::move(apply)});
+            }
+            for (PresetApply& apply : presetApplies) apply.command->execute();
+        }
+
         sceneProject->isModified = true;
     }
 
     return true;
+}
+
+std::vector<std::string> editor::AddComponentCmd::appliedPresets() const {
+    std::vector<std::string> out;
+    SceneProject* sceneProject = project->getScene(sceneId);
+    for (const PresetApply& apply : presetApplies) {
+        const std::string name = sceneProject && sceneProject->scene ? sceneProject->scene->getEntityName(apply.entity) : std::to_string(apply.entity);
+        out.push_back(name + ": " + apply.name);
+    }
+    return out;
 }
 
 void editor::AddComponentCmd::undo() {
@@ -228,6 +259,8 @@ void editor::AddComponentCmd::undo() {
     if (sceneProject) {
         Scene* scene = sceneProject->scene;
 
+        // the default presets went on after the add
+        for (auto it = presetApplies.rbegin(); it != presetApplies.rend(); ++it) it->command->undo();
         // the model reloads ran after the component was added
         PlayerModelLayout::undoReloads(layoutReloads);
 
@@ -271,6 +304,12 @@ bool editor::AddComponentCmd::mergeWith(Command* otherCommand){
             layoutReloads = std::move(reloads);
 
             wasModified = wasModified && otherCmd->wasModified;
+            // the older command's presets went on first
+            applyDefaultPresets = applyDefaultPresets || otherCmd->applyDefaultPresets;
+            std::vector<PresetApply> applies = std::move(otherCmd->presetApplies);
+            for (PresetApply& apply : presetApplies) applies.push_back(std::move(apply));
+            presetApplies = std::move(applies);
+            presetsResolved.insert(presetsResolved.end(), otherCmd->presetsResolved.begin(), otherCmd->presetsResolved.end());
 
             return true;
         }

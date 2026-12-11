@@ -2030,7 +2030,9 @@ void editor::InspectorWindow::addComponents(SceneProject* sceneProject, const st
             if (sceneProject->scene->findComponent<AudioSourceComponent>(entity)) {
                 multi->addCommand(std::make_unique<AddAudioSourceSlotCmd>(project, sceneProject->id, entity));
             } else {
-                multi->addCommand(std::make_unique<AddComponentCmd>(project, sceneProject->id, entity, cpType));
+                auto add = std::make_unique<AddComponentCmd>(project, sceneProject->id, entity, cpType);
+                add->setApplyDefaultPresets(true);
+                multi->addCommand(std::move(add));
             }
         }
         CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(multi);
@@ -2039,7 +2041,10 @@ void editor::InspectorWindow::addComponents(SceneProject* sceneProject, const st
     // Add component to all selected entities
     Command* last = nullptr;
     for (const Entity& entity : entities) {
-        cmd = new AddComponentCmd(project, sceneProject->id, entity, cpType);
+        // the Preset Manager's default preset (scene-check-presets-build-content R11)
+        auto* add = new AddComponentCmd(project, sceneProject->id, entity, cpType);
+        add->setApplyDefaultPresets(true);
+        cmd = add;
         last = cmd;
         CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
     }
@@ -2599,6 +2604,21 @@ bool editor::InspectorWindow::drawComponentHeader(SceneProject* sceneProject, co
     // kebab button at the right edge, same menu as a right click on the header
     const char* popupId = "component_menu";
     const float buttonWidth = fontSize + style.FramePadding.x;
+
+    // Unity's Presets button, left of the kebab (scene-check-presets-build-content R24)
+    const char* presetsPopupId = "component_presets";
+    ImGui::SetCursorScreenPos(ImVec2(headerMax.x - buttonWidth * 2.0f - style.FramePadding.x * 0.5f - style.ItemInnerSpacing.x, headerMin.y));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, (height - fontSize) * 0.5f));
+    const bool presetsClicked = ImGui::Button(ICON_FA_SLIDERS "##component_presets_button", ImVec2(buttonWidth, height));
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+    if (UIProbe::enabled()) UIProbe::item("component.presets." + Catalog::getComponentName(cpType, true));
+    ImGui::SetItemTooltip("Presets: apply a saved preset of this %s, or save its values as one", displayName.c_str());
+    if (presetsClicked) ImGui::OpenPopup(presetsPopupId);
+    drawComponentPresetsPopup(presetsPopupId, sceneProject, entities, cpType, readOnly);
+
     ImGui::SetCursorScreenPos(ImVec2(headerMax.x - buttonWidth - style.FramePadding.x * 0.5f, headerMin.y));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);

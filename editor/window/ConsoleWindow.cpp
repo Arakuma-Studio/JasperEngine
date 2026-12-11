@@ -31,6 +31,19 @@ namespace {
         return actions;
     }
 
+    // the commands a feature offers on its lines: the row menu and the details pane's buttons
+    struct ConsoleMessageCommand {
+        std::string prefix;
+        std::string label;
+        std::function<bool(const std::string&)> enabled;
+        std::function<void(const std::string&)> run;
+    };
+
+    std::vector<ConsoleMessageCommand>& messageCommands() {
+        static std::vector<ConsoleMessageCommand> commands;
+        return commands;
+    }
+
     std::string hotReloadAsset(const std::string& message) {
         // "[HTML UI] Patched ui/menu.html: ..." / "[HTML UI] Rebuilt ui/menu.html (2.0 ms)..." (S17 R37)
         static const std::string htmlPrefix = "[HTML UI] ";
@@ -866,6 +879,14 @@ void ConsoleWindow::showList(float height) {
         if (ImGui::MenuItem(ICON_FA_CLIPBOARD_LIST " Copy All", nullptr, false, !rows.empty())) {
             copyAllToClipboard();
         }
+        // a feature's commands on its line (Add to Always Include)
+        bool separated = false;
+        for (const ConsoleMessageCommand& command : messageCommands()) {
+            if (!log || log->message.rfind(command.prefix, 0) != 0) continue;
+            if (!separated) ImGui::Separator();
+            separated = true;
+            if (ImGui::MenuItem(command.label.c_str(), nullptr, false, !command.enabled || command.enabled(log->message))) command.run(log->message);
+        }
         const std::vector<SourceLocation> targets = log ? linkTargets(*log) : std::vector<SourceLocation>();
         if (!targets.empty()) {
             ImGui::Separator();
@@ -951,6 +972,17 @@ void ConsoleWindow::showDetails() {
                 if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) openLocation(targets[i], false);
                 ImGui::PopID();
             }
+        }
+        // a feature's commands on this line, as buttons
+        bool first = true;
+        for (const ConsoleMessageCommand& command : messageCommands()) {
+            if (log->message.rfind(command.prefix, 0) != 0) continue;
+            if (first) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + Theme::dpi(8.0f));
+            else ImGui::SameLine();
+            first = false;
+            ImGui::BeginDisabled(command.enabled && !command.enabled(log->message));
+            if (ImGui::SmallButton(command.label.c_str())) command.run(log->message);
+            ImGui::EndDisabled();
         }
         ImGui::PushStyleColor(ImGuiCol_FrameBg, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
@@ -1226,6 +1258,18 @@ bool ConsoleWindow::hasSelectedMessage() const {
 
 void ConsoleWindow::copySelectedMessage() {
     if (const LogData* log = selectedLog()) ImGui::SetClipboardText(log->message.c_str());
+}
+
+void ConsoleWindow::addMessageCommand(const std::string& prefix, const std::string& label, std::function<bool(const std::string& message)> enabled,
+                                      std::function<void(const std::string& message)> run) {
+    for (ConsoleMessageCommand& command : messageCommands()) {
+        if (command.prefix == prefix && command.label == label) {
+            command.enabled = std::move(enabled);
+            command.run = std::move(run);
+            return;
+        }
+    }
+    messageCommands().push_back({prefix, label, std::move(enabled), std::move(run)});
 }
 
 void ConsoleWindow::setMessageAction(const std::string& prefix, std::function<void(const std::string& message)> action) {
