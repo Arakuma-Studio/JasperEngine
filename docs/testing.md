@@ -83,6 +83,8 @@ Background gate slot other loads queue for): the MCP tests use it to see the Sce
 waiting click and refused drop (`tools/mcp/tests/test_scene_view*.py`).
 `JASPER_TEXTURE_LOAD_DELAY_MS=<ms>` holds every async texture decode that long: a screenshot must
 then wait for the texture, never show its stand-in (`tools/mcp/tests/test_screenshot_waits.py`).
+`JASPER_TEST_CAPTURE_LOAD_LIMIT_MS=<ms>` replaces the 30 s a contact sheet capture waits for its target's
+sprites and models to load before it fails naming them (same test).
 `JASPER_COVERED_FRAMES=none|fixed` turns the creation budget of frames under a held screen transition cover off, or
 keeps its 50 ms floor alone (the adaptive budget by default; spec S32 deviation 8), for
 `ScreenTransitionGpu.DISABLED_BenchAHiddenLoadOfManyPrograms` (with `JASPER_ASYNC_SHADERS=deferred MESA_SHADER_CACHE_DISABLE=true`,
