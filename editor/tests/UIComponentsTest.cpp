@@ -300,6 +300,49 @@ TEST_F(UIComponentsTest, LuaButtonColorWritesNormal) {
     EXPECT_EQ(uic(e).color, Vector4(1, 0, 0, 1)) << "the hover went and Normal came back red";
 }
 
+// #983: Lua numbers are doubles; a RectTransform's whole-unit fields take a fraction (a
+// division's result) rounded to the nearest unit, on the GameObject and on its component
+TEST_F(UIComponentsTest, LuaRectTransformSettersRoundFractions) {
+    const Entity e = element("Box", 0, 0, 100, 50);
+    start();
+    setScene("scn", scene);
+    const std::string rt = "local rt = RectTransform(scn, " + std::to_string(e) + ")\n";
+    lua(rt + "rt:setAnchorOffsets(10.5, 100 / 3, -0.4, -7.5)");
+    RectTransformComponent& layout = scene->getComponent<RectTransformComponent>(e);
+    EXPECT_EQ(layout.anchorOffsetLeft, 11);
+    EXPECT_EQ(layout.anchorOffsetTop, 33);
+    EXPECT_EQ(layout.anchorOffsetRight, 0);
+    EXPECT_EQ(layout.anchorOffsetBottom, -8);
+    EXPECT_TRUE(layout.usingAnchors);
+    lua(rt + "rt.anchorOffsetLeft = 2.5; rt.anchorOffsetTop = -2.5; rt.anchorOffsetRight = 0.49; rt.anchorOffsetBottom = 1e0 / 4");
+    EXPECT_EQ(layout.anchorOffsetLeft, 3);
+    EXPECT_EQ(layout.anchorOffsetTop, -3);
+    EXPECT_EQ(layout.anchorOffsetRight, 0);
+    EXPECT_EQ(layout.anchorOffsetBottom, 0);
+    lua(rt + "rt:setSize(10.6, 20.4)");
+    EXPECT_EQ(layout.width, 11u);
+    EXPECT_EQ(layout.height, 20u);
+    lua(rt + "rt.width = 200 / 3; rt.height = 99.5");
+    EXPECT_EQ(layout.width, 67u);
+    EXPECT_EQ(layout.height, 100u);
+    lua(rt + "local c = rt:getRectTransformComponent()\n"
+             "c.anchorOffsetLeft = 4.5; c.anchorOffsetTop = 1 / 3; c.anchorOffsetRight = -4.5; c.anchorOffsetBottom = 7.7\n"
+             "c.width = 12.5; c.height = 0.4");
+    EXPECT_EQ(layout.anchorOffsetLeft, 5);
+    EXPECT_EQ(layout.anchorOffsetTop, 0);
+    EXPECT_EQ(layout.anchorOffsetRight, -5);
+    EXPECT_EQ(layout.anchorOffsetBottom, 8);
+    EXPECT_EQ(layout.width, 13u);
+    EXPECT_EQ(layout.height, 0u);
+    // a size below zero or a value that is no number of units is refused, naming the field
+    EXPECT_NE(luaError(rt + "rt.width = -1").find("width"), std::string::npos);
+    EXPECT_NE(luaError(rt + "rt:setSize(10, -0.6)").find("height"), std::string::npos);
+    EXPECT_NE(luaError(rt + "rt.anchorOffsetLeft = 0 / 0").find("anchorOffsetLeft"), std::string::npos);
+    EXPECT_NE(luaError(rt + "rt:getRectTransformComponent().height = 1 / 0").find("height"), std::string::npos);
+    EXPECT_EQ(layout.width, 13u) << "a refused value changes nothing";
+    EXPECT_EQ(layout.anchorOffsetLeft, 5);
+}
+
 // ---- no swallowing (the Doriax flaw's control)
 
 // visible Buttons and nothing selected: every key and pad button is the game's

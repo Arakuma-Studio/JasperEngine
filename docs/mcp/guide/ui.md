@@ -137,6 +137,11 @@ a Button is selected.
   itself at every layout. `set_properties` writing `anchorPoint*` or `anchorOffset*` turns the preset
   to `none` in the same undo step, so they hold; with a preset other than `none` in the same call it
   is refused. `set_rect_layout` (anchor, size, position, margins) sets them together.
+- Without `usingAnchors` (Use Anchors) a RectTransform recomputes its anchor offsets from its position
+  every frame. `set_properties` and `create_ui`'s `properties` writing `anchorPoint*` or
+  `anchorOffset*` turn it on in the same step; with `usingAnchors: false` in the same call they are
+  refused, and so is a `create_ui` node giving both `layout` and anchor fields. Lua's RectTransform
+  sizes and offsets take any number and round it to the nearest whole unit (`100 / 3` is 33).
 
 ## Keyboard, gamepad and TV navigation
 

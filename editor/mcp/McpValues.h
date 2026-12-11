@@ -151,6 +151,10 @@ namespace jasperengine::editor::mcp {
         // is now light.new"); one that is read-only, or a value outside its hard range, is refused.
         // Properties no table describes are left to the edit.
         static bool checkReflectedChanges(std::vector<Change>& changes, std::vector<std::string>& warnings, std::string& error);
+        // The anchor rules of a write of RectTransform anchor points or offsets (#601, #983): the
+        // preset goes to none and usingAnchors on in the same command so they hold; with a preset
+        // other than none or usingAnchors false in the same call it is refused (error names the fix)
+        static bool withAnchorWrites(Scene* scene, Entity entity, std::vector<Change>& changes, std::string& error);
         // A RectTransform property the entity's Safe Area component drives (anchors, offsets,
         // size): the error that refuses setting it, "" when it is free
         static std::string safeAreaDrivenError(Scene* scene, Entity entity, const std::string& property);

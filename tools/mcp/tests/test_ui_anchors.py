@@ -230,6 +230,52 @@ async def test_anchor_fields_over_a_preset(ed: Editor):
     ed.check_eq(got["anchorPreset"], "top_left", "one undo gives the preset back")
 
 
+async def _measure(ed: Editor, sid, color) -> list:
+    """The canvas rect [x, y, w, h] of the one element drawn in `color`, from a game-view screenshot."""
+    shot = await ed.call_raw("screenshot", {"view": "game", "scene": sid, "max_width": 1280})
+    ed.check(not shot.is_error and shot.images, f"no screenshot: {shot.text[:300]}")
+    info = shot.value
+    rect, canvas = info["canvas_rect_in_image"], info["canvas"]
+    sx, sy = rect["width"] / canvas["width"], rect["height"] / canvas["height"]
+    b = color_boxes(shot.images[0][0]).get(color_key(color))
+    ed.check(b is not None, f"the {color} element is drawn")
+    return [round((b[0] - rect["x"]) / sx), round((b[1] - rect["y"]) / sy),
+            round((b[2] - b[0] + 1) / sx), round((b[3] - b[1] + 1) / sy)]
+
+
+async def test_anchor_offsets_without_using_anchors(ed: Editor):
+    """#983: an element made without anchors (usingAnchors false recomputes the offsets from its
+    position every frame) keeps anchor points and offsets written by create_ui's properties or by
+    set_properties: usingAnchors goes on with them. usingAnchors false with them, or a layout with
+    them in one node, is refused naming the fix."""
+    sid = await new_scene(ed, "ui", "AnchorOffsets")
+    stretch = {"anchorPointLeft": 0, "anchorPointTop": 0, "anchorPointRight": 1, "anchorPointBottom": 1,
+               "anchorOffsetLeft": 10, "anchorOffsetTop": 20, "anchorOffsetRight": -30, "anchorOffsetBottom": -40}
+    await ed.call("create_ui", scene=sid, root={"type": "image", "name": "Made", "color": [0, 1, 0, 1],
+                                                "properties": {"recttransform": stretch}})
+    got = (await ed.call("get_entity", scene=sid, entity="Made", components=["recttransform"]))["components"]["recttransform"]
+    ed.check_eq([got["anchorOffsetLeft"], got["anchorOffsetTop"], got["anchorOffsetRight"], got["anchorOffsetBottom"]],
+                [10, 20, -30, -40], f"create_ui's offsets hold: {got}")
+    ed.check_eq(got["usingAnchors"], True, "usingAnchors went on with them")
+    ed.check(close(await _measure(ed, sid, [0, 1, 0]), [10, 20, 1240, 660]), "stretched with its offsets on screen")
+    await ed.call("delete_entities", scene=sid, entities=["Made"])
+
+    # an absolute element (no anchors) given offsets by set_properties
+    await ed.call("create_ui", scene=sid, root=image_node("Abs", [0, 0, 1], {"position": [100, 100], "size": [80, 50]}))
+    await ed.call("set_properties", scene=sid, entity="Abs", values={"recttransform": stretch})
+    got = (await ed.call("get_entity", scene=sid, entity="Abs", components=["recttransform"]))["components"]["recttransform"]
+    ed.check_eq([got["anchorOffsetLeft"], got["anchorOffsetBottom"], got["usingAnchors"]], [10, -40, True], f"set_properties' offsets hold: {got}")
+    ed.check(close(await _measure(ed, sid, [0, 0, 1]), [10, 20, 1240, 660]), "stretched on screen")
+
+    err = await ed.check_error("set_properties", scene=sid, entity="Abs",
+                               values={"recttransform": {"usingAnchors": False, "anchorOffsetLeft": 5}}, contains="usingAnchors")
+    ed.check_in("drop usingAnchors false", err, "the error names the fix")
+    err = await ed.check_error("create_ui", scene=sid, root={
+        "type": "image", "name": "Both", "layout": {"anchor": "center", "size": [10, 10]},
+        "properties": {"recttransform": {"anchorOffsetLeft": 5}}}, contains="layout")
+    ed.check_in("margins", err, "the error names the layout that holds offsets")
+
+
 async def _exists(ed: Editor, sid, entity) -> bool:
     try:
         await ed.call("get_entity", scene=sid, entity=entity)

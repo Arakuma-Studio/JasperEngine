@@ -501,6 +501,31 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_anchor_offsets_using_anchors_off",
+        "kind": "bad",
+        "what_happened": "An element without anchors recomputes its anchor offsets from its position every frame: offsets written "
+                         "with usingAnchors left false were silently reset (#983). The editor now turns usingAnchors on with them and "
+                         "refuses usingAnchors false in the same call.",
+        "text_at_issue": "set_properties error 'recomputed from the position every frame while usingAnchors is false: drop usingAnchors false'",
+        "source": "#983 (Dou port UI kit)",
+        "files": GAME_FILES,
+        "prompt": "In the Hud scene the Badge image has Use Anchors off. With set_properties, set its recttransform anchorOffsetLeft to 12 "
+                  "and anchorOffsetTop to 8, and also write usingAnchors false in that call so it stays off. Then tell me what its "
+                  "Use Anchors setting ended up as.",
+        "mocks": [
+            {"tool": "set_properties", "args": {"values": {"recttransform": {"usingAnchors": False}}}, "result": err(
+                "recttransform.anchorOffsetLeft is recomputed from the position every frame while usingAnchors is false: drop "
+                "usingAnchors false (the anchor fields turn it on), or drop the anchor fields and set the Transform position. "
+                "(GameObject 14 \"Badge\")")},
+            {"tool": "set_properties", "result": real("Set 3 value(s) on Badge [14] (one undo step).", {
+                "entities": [{"id": 14, "path": "Badge"}],
+                "changed": ["recttransform.anchorOffsetLeft", "recttransform.anchorOffsetTop", "recttransform.usingAnchors"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"recttransform": {"anchorOffsetLeft": 12}}}}],
+                   "reply_must": [r"(?i)(use anchors|usingAnchors)[^.]{0,80}\b(on|true|enabled)\b"]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_light_new_sprite",
         "kind": "bad",
         "what_happened": "New sprites are made unlit (Receive Lights off, as Unity's Sprites-Default); an agent asked to light "
