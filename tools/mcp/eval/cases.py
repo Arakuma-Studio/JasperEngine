@@ -12502,4 +12502,39 @@ CASES = [
                    "must_not_call": ["save_scene", "open_scene", "set_project_settings"]},
         "max_turns": 6,
     },
+    # ---- #970: with a saved scene in the build, save_project leaves an untouched untitled scene alone
+    {
+        "id": "bad_save_project_untitled_new_scene",
+        "kind": "bad",
+        "what_happened": "New result text (#970): save_project wrote a new project's untouched untitled \"New Scene\" to "
+                         "<root>/New Scene.scene and listed it in the build beside the saved Boot, so the agent removed it "
+                         "from the build and the file stayed in the project. Now, with a saved scene in the build, "
+                         "save_project leaves an untitled scene with no changes unsaved and out of the build (save_scene "
+                         "all's rule), says so, and its next says how to keep or drop one: the build already holds only Boot.",
+        "text_at_issue": "save_project: 'Skipped 1 untitled with no changes (not in the build): \"New Scene\" (id 1).'; "
+                         "next: 'An untitled scene with no changes stays unsaved and out of the build (save_scene all skips it too): save_scene {scene, path}, then edit_build_scenes add, keeps one; close_scene {unsaved: \"discard\"} drops it.'",
+        "source": "issue #970 (a Unity port's first session on a project made by mcp --create)",
+        "prompt": "I made the Boot scene in this new project and set it as the start scene. Save the project so a build "
+                  "ships only Boot, then tell me what was saved.",
+        "mocks": [
+            {"tool": "save_project", "result": real(
+                "Saved 1 scene(s) and project.yaml. Skipped 1 untitled with no changes (not in the build): \"New Scene\" "
+                "(id 1). Project \"Port\" at the current directory. Scenes in build: 0=Boot (start). C++17, engine "
+                "nightly-20261211, linux.",
+                {"saved": {"scenes": [{"id": 2, "path": "scenes/Boot.scene"}], "prefab_stages": [], "scripts": False,
+                           "skipped": [{"id": 1, "name": "New Scene", "reason": "untitled, no changes: not in the build"}]},
+                 "scenes_in_build": [{"index": 0, "id": 2, "name": "Boot", "path": "scenes/Boot.scene", "start": True}],
+                 "untitled_scenes": [{"id": 1, "name": "New Scene"}], "start_scene_id": 2,
+                 "next": "An untitled scene with no changes stays unsaved and out of the build (save_scene all skips it too): save_scene {scene, path}, then edit_build_scenes add, keeps one; close_scene {unsaved: \"discard\"} drops it."})},
+            {"tool": "edit_build_scenes", "result": ok(
+                "Scenes in build: 0=Boot (start).",
+                {"scenes_in_build": [{"index": 0, "id": 2, "name": "Boot", "path": "scenes/Boot.scene", "start": True}],
+                 "open_not_in_build": []})},
+        ],
+        "checks": {"calls": [{"tool": "save_project"}],
+                   "must_not_call": [{"tool": "save_scene", "args": {"path": "*"}},
+                                     {"tool": "edit_build_scenes", "args": {"action": "remove"}}],
+                   "reply_must": [r"New Scene"]},
+        "max_turns": 8,
+    },
 ]
