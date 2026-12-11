@@ -144,7 +144,8 @@ written before the app paused (2 s)*).
 | iOS | Documents/`saves/` (backed up by iOS) |
 | Web | `/datafs/<storageId>/saves/` in IndexedDB, so two games of one site never see each other's slots |
 
-Nothing else in that folder is touched; a demo and its full game share it on purpose (progress
+Nothing else in that folder is touched by saves; downloaded [content bundles](content-bundles.md)
+live beside them in `bundles/` (`data://bundles/`). A demo and its full game share it on purpose (progress
 carries over); prefix slot names to keep them apart. Two copies of a desktop game writing one
 folder at once: the last writer wins per generation.
 
