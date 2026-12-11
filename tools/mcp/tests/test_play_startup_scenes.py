@@ -141,3 +141,60 @@ async def test_script_init_reads_the_main_camera(ed: Editor):
         ed.check_eq((await ed.call("eval_lua", code="return initCamera"))["values"], [camera])
     finally:
         await ed.call("play", action="stop")
+
+
+PORTRAIT_LAYOUT = """local s = getScene('PortraitHud')
+local function rect(name)
+    local r = RectTransform(s, s:findEntity(name))
+    return {r.width, r.height, r.anchorPointBottom}
+end
+local c = s:getCanvasScaler().canvasSize
+local safe = Screen.safeArea
+return {ui = {c.x, c.y}, canvas = {Engine.canvasWidth, Engine.canvasHeight}, backdrop = rect('Backdrop'),
+        safe = rect('SafePanel'), screen_safe = {safe.width, safe.height}}
+"""
+
+
+async def test_child_ui_scene_lays_out_for_the_play_resolution(ed: Editor):
+    # #997: a child UI scene of a played scene, the Game view at a portrait resolution and the project
+    # canvas landscape (Fit Width, the UI scaled with the screen size, Expand): its stretched panels
+    # cover the portrait UI size from the first frames, not the landscape one, whichever view was in front
+    await ed.call("set_project_settings", values={
+        "graphics.canvas_width": 2784, "graphics.canvas_height": 1566, "graphics.scaling_mode": "fit_width",
+        "graphics.ui_scale": {"mode": "scale_with_screen_size", "reference": [2784, 1566], "match_mode": "expand"}})
+    try:
+        hud = (await ed.call("create_scene", name="PortraitHud", type="UI", path="scenes/PortraitHud"))["scene"]["id"]
+        await ed.call("create_ui", scene=hud, root={"type": "image", "name": "Backdrop", "color": [1, 0, 0, 1],
+                                                    "layout": {"anchor": "stretch"}})
+        await ed.call("create_ui", scene=hud, root={"type": "safe_area", "name": "SafePanel"})
+        await ed.call("save_scene", scene=hud)
+        main = (await ed.call("create_scene", name="PortraitMain", type="3D"))["scene"]["id"]
+        camera = (await ed.call("create_entity", scene=main, type="camera", name="Main Camera", position=[0, 2, 8]))["entity_id"]
+        await ed.call("set_main_camera", scene=main, entity=camera)
+        await ed.call("set_child_scene", scene=main, child=hud, start_active=True)
+        await ed.call("save_scene", scene=main, path="PortraitMain.scene")
+
+        # 1080x2400: the canvas 2784 wide at that aspect, and Expand's UI size the same
+        portrait = [2784, round(2784 * 2400 / 1080)]
+        results = {}
+        for front in ("main", "hud", "switched"):
+            await ed.call("focus_window", window="scene", scene=hud if front == "hud" else main)
+            await ed.call("configure_game_view", resolution="2400x1080" if front == "switched" else "1080x2400")
+            await ed.call("play", action="start", scene=main)
+            try:
+                if front == "switched":
+                    await ed.call("wait", frames=2)
+                    await ed.call("configure_game_view", resolution="1080x2400")
+                await ed.call("wait", frames=3)
+                results[front] = (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0]
+            finally:
+                await ed.call("play", action="stop")
+        for front, got in results.items():
+            ed.check_eq([round(v) for v in got["canvas"]], portrait, f"{front}: the game canvas: {results}")
+            ed.check_eq([round(v) for v in got["ui"]], portrait, f"{front}: the UI size: {results}")
+            for panel in ("backdrop", "safe"):
+                ed.check(abs(got[panel][1] - portrait[1]) <= 1 and abs(got[panel][0] - portrait[0]) <= 1,
+                         f"{front}: {panel} covers the portrait UI: {results}")
+    finally:
+        await ed.call("configure_game_view", resolution="free")
+        await ed.call("set_project_settings", values={"graphics.ui_scale": {"mode": "follow_game_canvas"}})
