@@ -45,6 +45,9 @@
 #include "window/MainToolbar.h"
 #include "window/PaletteWindow.h"
 #include "window/PixelArtCheckWindow.h"
+#include "window/SceneCheckWindow.h"
+#include "export/PlayContentCheck.h"
+#include "io/StrippedAssets.h"
 #include "window/PixelArtCleanupWindow.h"
 #include "tilemap/CreateTilemap.h"
 #include "tilemap/import/MapImportDialog.h"
@@ -304,6 +307,19 @@ editor::App::App(){
     mainThreadId = std::this_thread::get_id();
     inspectorWindow = new InspectorWindow(&project);
     consoleWindow = new ConsoleWindow();
+    // Check Build Content in Play's warnings (scene-check-presets-build-content R16): Add to Always
+    // Include for a file stripping leaves out, the Exclude From Build list for an excluded one
+    ConsoleWindow::addMessageCommand(PlayContentCheck::PREFIX, ICON_FA_THUMBTACK " Add to Always Include",
+        [this](const std::string& message) {
+            const std::string path = PlayContentCheck::pathOfMessage(message);
+            const std::vector<std::string>& include = project.getAssetStripping().alwaysInclude;
+            return !path.empty() && message.find("(unreferenced)") != std::string::npos &&
+                   std::find(include.begin(), include.end(), path) == include.end();
+        },
+        [this](const std::string& message) { PlayContentCheck::addToAlwaysInclude(project, PlayContentCheck::pathOfMessage(message)); });
+    ConsoleWindow::addMessageCommand(PlayContentCheck::PREFIX, ICON_FA_BAN " Show Exclude From Build",
+        [](const std::string& message) { return message.find("(excluded: ") != std::string::npos; },
+        [this](const std::string&) { projectSettingsWindow.open(&project, "Player", "Exclude From Build"); });
     playInput = new PlayInput(&project);
     sceneWindow = new SceneWindow(&project);
     gameWindow = new GameWindow(&project, playInput);
@@ -337,6 +353,7 @@ editor::App::App(){
     applyPaletteDialog = new ApplyPaletteDialog(&project);
     paletteWindow = new PaletteWindow(&project, projectWindow, applyPaletteDialog);
     pixelArtCheckWindow = new PixelArtCheckWindow(&project, projectWindow);
+    sceneCheckWindow = new SceneCheckWindow(&project);
     pixelArtCleanupWindow = new PixelArtCleanupWindow(&project);
     tilePaletteWindow = new tilemap::TilePaletteWindow(&project);
     tilesetEditorWindow = new tilemap::TilesetEditorWindow(&project);
@@ -909,6 +926,7 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
             catalogItem("window.project", windowMenuLabel(ProjectWindow::WINDOW_NAME)),
             catalogItem("window.console", windowMenuLabel(ConsoleWindow::WINDOW_NAME)),
             catalogItem("window.bookmarks", windowMenuLabel(BookmarksWindow::WINDOW_NAME)),
+            catalogItem("window.sceneCheck", windowMenuLabel(SceneCheckWindow::WINDOW_NAME)),
             catalogItem("window.savedData", windowMenuLabel(SavedDataWindow::WINDOW_NAME)),
             catalogItem("window.undoHistory", windowMenuLabel(UndoHistoryWindow::WINDOW_NAME)),
             catalogItem("window.playModeChanges", windowMenuLabel(PlayModeChangesWindow::WINDOW_NAME)),
@@ -1308,6 +1326,9 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             break;
         case AppMenuCommand::TogglePixelArtCheck:
             pixelArtCheckWindow->open();
+            break;
+        case AppMenuCommand::ToggleSceneCheck:
+            sceneCheckWindow->open();
             break;
         case AppMenuCommand::TogglePixelArtCleanup:
             if (command.payload.empty()) {
@@ -2972,6 +2993,7 @@ void editor::App::setup() {
     // the Palette context's commands (a later add takes the user's stored binding too)
     paletteWindow->bindCommands(CommandCatalog::editor());
     pixelArtCheckWindow->bindCommands(CommandCatalog::editor());
+    sceneCheckWindow->bindCommands(CommandCatalog::editor());
     pixelArtCleanupWindow->bindCommands(CommandCatalog::editor());
     tilePaletteWindow->bindCommands(CommandCatalog::editor());
     tileRulesWindow->bindCommands(CommandCatalog::editor());
@@ -3496,6 +3518,7 @@ void editor::App::show(){
     // also the tick of its workers (Lospec, Usage, From Texture) with the window closed
     paletteWindow->show();
     pixelArtCheckWindow->show();
+    sceneCheckWindow->show();
     pixelArtCleanupWindow->show();
     tilePaletteWindow->show();
     // a tile sheet dropped (S106 R94): once the tilemap is made, the palette opens (Paint is armed)
@@ -5138,7 +5161,11 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
     const bool steppingFrame = project.beginStepFrame(sceneProject.id);
 
     recorder::RecorderSession::get().prepareFrame();
-    Engine::systemDraw();
+    {
+        // the game's frame: its loads are checked against the build's content (PlayContentCheck)
+        const StrippedAssets::GameScope gameScope;
+        Engine::systemDraw();
+    }
 
     if (steppingFrame) {
         project.endStepFrame(sceneProject.id);
@@ -5235,7 +5262,11 @@ bool editor::App::runHiddenGameFrame() {
     }
     // waits for the GPU on Metal first
     recorder::RecorderSession::get().prepareFrame();
-    Engine::systemUpdate();
+    {
+        // a frame run without drawing (hidden window, render off): the game's loads are checked too
+        const StrippedAssets::GameScope gameScope;
+        Engine::systemUpdate();
+    }
     return true;
 }
 
@@ -5433,7 +5464,11 @@ void editor::App::renderGameViewPass(SceneProject& sceneProject) {
 
     // the Game view's transition preview: this frame is the game's, the Engine draws it over the scenes
     jasperengine::pixelart::ScreenTransition::setEngineDrawEnabled(true);
-    Engine::systemDraw();
+    {
+        // in Play this frame runs the game: its loads are checked (PlayContentCheck)
+        const StrippedAssets::GameScope gameScope;
+        Engine::systemDraw();
+    }
     jasperengine::pixelart::ScreenTransition::setEngineDrawEnabled(false);
     renderSystem->keepAtmosphereInfo(GAME_VIEW_ID);
 
@@ -6102,6 +6137,7 @@ void editor::App::prepareForProjectSwitch() {
     // a Lospec fetch is cancelled; the palette, its selection and the dialogs are forgotten
     paletteWindow->resetForProjectSwitch();
     pixelArtCheckWindow->resetForProjectSwitch();
+    sceneCheckWindow->resetForProjectSwitch();
     pixelArtCleanupWindow->resetForProjectSwitch();
     tilePaletteWindow->resetForProjectSwitch();
     // S106 R92: the Level thumbnails' textures

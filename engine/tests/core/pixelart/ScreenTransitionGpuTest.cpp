@@ -10,8 +10,13 @@
 
 #include "Engine.h"
 #include "Scene.h"
+#include "manager/SceneManager.h"
 #include "object/Camera.h"
+#include "object/Primitive.h"
 #include "pixelart/ScreenTransition.h"
+#include "pool/ShaderPool.h"
+#include "render/SystemRender.h"
+#include "shader/RuntimeShaderCompiler.h"
 #include "texture/Framebuffer.h"
 
 #include "GpuEnvironment.h"
@@ -25,6 +30,7 @@
 #include <cstdio>
 #include <cmath>
 #include <cstdlib>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -140,6 +146,114 @@ TEST_F(ScreenTransitionGpu, CoveredIsAllInkAndIdleDrawsNothing){
     for (size_t i = 0; i < rgba.size(); i += 4)
         lit += (rgba[i] | rgba[i + 1] | rgba[i + 2]) != 0 ? 1 : 0;
     EXPECT_EQ(lit, 0);
+}
+
+// The numbers behind the covered frames (spec S32 deviation), opt-in: a Transition.loadScene into a
+// scene of PROGRAMS meshes, each its own GL program (the same Lit source under its own key: with
+// MESA_SHADER_CACHE_DISABLE=true the driver compiles each), at 1280x720, in GL's deferred mode
+// (JASPER_ASYNC_SHADERS=deferred). Run once per JASPER_COVERED_FRAMES=none|fixed|(unset: adaptive):
+// seconds and frames from the load to the end of the reveal, and the longest frame while visible
+TEST_F(ScreenTransitionGpu, DISABLED_BenchAHiddenLoadOfManyPrograms){
+    const char* countText = std::getenv("JASPER_COVER_BENCH_PROGRAMS");
+    const int PROGRAMS = countText ? std::max(1, std::atoi(countText)) : 300;
+    // the heavy-raster case: this many screen-filling transparent layers over the meshes (overdraw)
+    const char* layersText = std::getenv("JASPER_COVER_BENCH_LAYERS");
+    const int LAYERS = layersText ? std::max(0, std::atoi(layersText)) : 0;
+    const int width = LAYERS > 0 ? 1920 : 1280, height = LAYERS > 0 ? 1080 : 720;
+    GpuEnvironment::setView(width, height, width, height, Scaling::LETTERBOX);
+    ScreenTransition::play(TransitionKind::FADE, 0.2f);
+    ASSERT_TRUE(GpuEnvironment::runFrames([]{ return ScreenTransition::isProgramCreated() && !ScreenTransition::isActive(); }, 3000));
+
+    std::vector<uint16_t> benchIds;
+    for (int i = 0; i < PROGRAMS; i++)
+        benchIds.push_back(ShaderPool::registerCustomShader("bench/cover_" + std::to_string(i) + ".frag"));
+    ShaderPool::setShaderBuilder([benchIds](ShaderKey key){
+        const uint16_t id = ShaderPool::getCustomIdFromKey(key);
+        if (id != 0 && std::find(benchIds.begin(), benchIds.end(), id) != benchIds.end())
+            return RuntimeShaderCompiler::request(ShaderPool::getShaderKey(ShaderPool::getShaderTypeFromKey(key), ShaderPool::getPropertiesFromKey(key), 0));
+        return RuntimeShaderCompiler::request(key);
+    });
+    Scene next;
+    Camera nextCamera(&next);
+    nextCamera.setType(CameraType::CAMERA_PERSPECTIVE);
+    nextCamera.setPosition(0.0f, 0.0f, 40.0f);
+    nextCamera.setTarget(0.0f, 0.0f, 0.0f);
+    nextCamera.activate();
+    std::vector<std::unique_ptr<Primitive>> meshes;
+    const int columns = 20;
+    for (int i = 0; i < PROGRAMS; i++){
+        meshes.push_back(std::make_unique<Primitive>(&next));
+        meshes.back()->createBox(1.0f, 1.0f, 1.0f);
+        meshes.back()->setColor(0.2f + 0.6f * (float)(i % 7) / 6.0f, 0.5f, 0.3f);
+        meshes.back()->setPosition(-19.0f + 2.0f * (float)(i % columns), -12.0f + 1.6f * (float)(i / columns), 0.0f);
+        meshes.back()->setCustomShader("bench/cover_" + std::to_string(i) + ".frag");
+    }
+    for (int i = 0; i < LAYERS; i++){
+        meshes.push_back(std::make_unique<Primitive>(&next));
+        meshes.back()->createBox(80.0f, 50.0f, 0.01f);
+        meshes.back()->setColor(0.5f, 0.5f, 0.6f, 0.05f);
+        meshes.back()->setTransparent(true);
+        meshes.back()->setPosition(0.0f, 0.0f, 1.0f + 0.05f * (float)i);
+    }
+    struct Cleanup {
+        Scene* scene;
+        ~Cleanup(){
+            ScreenTransition::reset();
+            ShaderPool::setShaderBuilder(nullptr);
+            SceneManager::clearAll();
+            Engine::setScene(scene);
+            GpuEnvironment::resetView();
+        }
+    } cleanup{&scene};
+    SceneManager::setLoadingTimeout(600.0f);
+    SceneManager::registerScene(57602, "CoverBench", [&next](){ Engine::setScene(&next); }, {57602});
+    SceneManager::setScenePtr(57602, &next);
+
+    const double start = Engine::getSystemTime();
+    double last = start;
+    double longestVisible = 0.0;
+    int frames = 0;
+    bool revealed = false;
+    // the most programs one frame created, and the frames that created any
+    uint64_t created = SystemRender::getGpuCreationStats().createdShaders;
+    uint64_t mostCreated = 0;
+    int creatingFrames = 0;
+    // the frames a held cover hid
+    int holdingFrames = 0;
+    ScreenTransition::loadScene("CoverBench", TransitionKind::FADE, 0.4f);
+    const bool done = GpuEnvironment::runFrames([&](){
+        const double now = Engine::getSystemTime();
+        frames++;
+        const uint64_t nowCreated = SystemRender::getGpuCreationStats().createdShaders;
+        mostCreated = std::max(mostCreated, nowCreated - created);
+        creatingFrames += nowCreated > created ? 1 : 0;
+        created = nowCreated;
+        holdingFrames += ScreenTransition::isHolding() ? 1 : 0;
+        // a frame the player sees: the reveal and after it
+        if (revealed)
+            longestVisible = std::max(longestVisible, now - last);
+        revealed = revealed || (ScreenTransition::getPhase() == TransitionPhase::REVEAL);
+        last = now;
+        return !ScreenTransition::isActive();
+    }, 100000);
+    const double seconds = Engine::getSystemTime() - start;
+    // the visible frames after it, until the scene's shaders all exist
+    GpuEnvironment::runFrames([&](){
+        const double now = Engine::getSystemTime();
+        longestVisible = std::max(longestVisible, now - last);
+        last = now;
+        return SystemRender::isGpuCreationIdle();
+    }, 100000);
+    // the loaded scene's frame (its raster, everything created)
+    const double steadyStart = Engine::getSystemTime();
+    GpuEnvironment::drawFrames(10);
+    const double steadyMs = (Engine::getSystemTime() - steadyStart) * 100.0;
+    const char* mode = std::getenv("JASPER_COVERED_FRAMES");
+    std::printf("[bench] cover load of %d programs, %d layers at %dx%d, covered frames %s: %.2f s to the end of the reveal in %d frames, "
+                "longest visible frame %.1f ms, loaded frame %.1f ms; programs created in %d frames, at most %llu a frame; held %d frames\n",
+                PROGRAMS, LAYERS, width, height, mode ? mode : "adaptive", seconds, frames, longestVisible * 1000.0, steadyMs,
+                creatingFrames, (unsigned long long)mostCreated, holdingFrames);
+    EXPECT_TRUE(done);
 }
 
 // R17: no program before the first transition; made on first use and kept

@@ -14,6 +14,7 @@
 #include "Project.h"
 #include "util/BuildGlob.h"
 
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -61,6 +62,25 @@ namespace jasperengine::editor {
         // materials, prefabs, UI documents and stylesheets, animation and particle assets, sprite
         // and tile assets, Title Art, voxel volumes, .mesh assets
         static bool isStrippable(const std::string& projectRelative, const std::string& assetsDir);
+
+        // make() in slices: Check Build Content in Play plans a large project over several editor
+        // frames instead of stalling Play's start (scene-check-presets-build-content R29). Main
+        // thread, like make(); the constructor reads the build's scenes, so it runs at once.
+        class Builder {
+        public:
+            explicit Builder(Project& project);
+            ~Builder();
+            Builder(const Builder&) = delete;
+            Builder& operator=(const Builder&) = delete;
+            // works until `budgetMs` has passed (at least one unit of work); true once the plan is whole
+            bool step(double budgetMs);
+            bool done() const;
+            AssetStrippingPlan take();
+
+        private:
+            struct State;
+            std::unique_ptr<State> state;
+        };
 
     private:
         AssetStrippingSettings settings;

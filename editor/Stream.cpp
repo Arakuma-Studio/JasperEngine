@@ -1,6 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "preset/Preset.h"
 #include "Stream.h"
 #include "util/BuildGlob.h"
 #include "export/SizeBudget.h"
@@ -3069,6 +3070,10 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     if (!project->getExcludedFolders().empty()) {
         root["excludedFolders"] = project->getExcludedFolders();
     }
+    // Project Settings > Preset Manager: written only when it has rows
+    if (!project->getPresetManager().empty()) {
+        root["presetManager"] = presets::encodeManager(project->getPresetManager());
+    }
     if (!project->getScriptDirs().empty()) {
         YAML::Node scriptDirsNode;
         for (const fs::path& scriptDir : project->getScriptDirs()) {
@@ -4178,6 +4183,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
     }
 
     project->setExcludedFolders(decodeExcludedFolders(node));
+    // absent: no default presets (scene-check-presets-build-content R32)
+    project->setPresetManager(presets::decodeManager(node["presetManager"]));
 
     if (node["scriptDirs"]) {
         std::vector<fs::path> scriptDirs;

@@ -79,8 +79,9 @@ tier change, or a seed the bake was given, does not make a bake stale. Nothing r
 
 ## From a shell
 
-- `jasperengine-editor check --project <dir> --materials`: graph problems (errors) and stale bakes (warnings),
-  compiler style.
+- `jasperengine-editor check --project <dir>`: every graph's problems, what the bake would refuse included (no
+  Material Output, a graph that does not plan), as errors naming the node and the fix; `--materials` adds stale
+  bakes (warnings). A build stops on such a graph with the same errors, every invalid graph listed.
 - `jasperengine-editor procedural-material bake <file.procmat> [--size n] [--seed n] [--outputs a,b] [--output dir]`:
   the bake through the editor that has the project open, else a one-shot headless one, else (no display, no Xvfb)
   in-process on the CPU tier. Exit codes: 0 baked; 1 the bake failed; 2 usage (an unknown flag, a size that is no

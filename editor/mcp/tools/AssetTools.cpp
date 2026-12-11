@@ -1624,7 +1624,7 @@ void writeFileTool(const CallPtr& call) {
             return;
         }
         graphWarnings = graph::fileWarnings(report);
-        for (const graph::Issue& issue : graph::validate(loaded)) graphIssues.push_back(Json::parse(graph::toJson(issue).dump()));
+        for (const graph::Issue& issue : graph::validateFile(loaded)) graphIssues.push_back(Json::parse(graph::toJson(issue).dump()));
     }
     std::string error;
     if (!writeFilesUndoable(call->ctx(), {{file, content}}, error)) {
@@ -4528,11 +4528,9 @@ void registerAssetTools(McpRegistry& registry) {
         tool.name = "get_asset_info";
         tool.title = "Get Asset Info";
         tool.description =
-            "One file's details by type: image size/channels, Sprite Mode, packed_in (synthesized PNG: recipe, changed sources, "
-            "regenerate arguments); model meshes, materials, animations, nodes (an FBX: of its glTF conversion, fbx_import.state); "
-            "audio format/duration; .material fields, "
-            ".anim clip settings, tracks, events, users; .vat clips, staleness, users; .aseprite layers, tags, slices, outputs; "
-            "linked submeshes; shader includes, forks using it; Lua syntax; scene status; unsaved code editor edits.";
+            "One file's details by type: image size, Sprite Mode, packed_in; model meshes, materials, animations, nodes (an FBX: "
+            "of its glTF conversion); audio; .material, .anim, .vat and .aseprite contents and users; shader includes and forks; "
+            "Lua syntax; scene status; unsaved code editor edits.";
         tool.inputSchema = object({{"path", assetPath("")}, {"skeleton", boolean("")}}, {"path"});
         tool.annotations.readOnly = true;
         tool.annotations.idempotent = true;
@@ -4580,7 +4578,7 @@ void registerAssetTools(McpRegistry& registry) {
         tool.title = "Write File";
         tool.description =
             "Create or change a project text file (undo scope project; for clients without file access) and "
-            "validate it: Lua syntax, forks using it recompiled (errors with lines), materials, .anim and .vat parsed. content = "
+            "validate it (Lua syntax, shader forks, materials, .anim, .vat; errors with lines). content = "
             "whole file, or edits [{old_text, new_text}] (old_text must match once unless replace_all). Refuses "
             "project.yaml, .scene, .prefab and files with unsaved code editor edits.";
         tool.inputSchema = object({
@@ -4646,10 +4644,9 @@ void registerAssetTools(McpRegistry& registry) {
         tool.title = "Import Files";
         tool.description =
             "Copy files/folders from absolute local paths into a project folder (made if missing), as a drop on "
-            "the Project window (assets under the assets dir). Remote: URLs in sources, fonts [\"Inter:400,700\"] "
-            "(Google Fonts -> .ttf + @font-face css), icons [\"lucide:play\"] (.svg), from_document (import every "
-            "remote URL a .html/.css uses and rewrite it). Videos become AV1+Opus .webm (FFmpeg), .fbx is converted "
-            "to glTF (fbx_imports).";
+            "the Project window. Remote: URLs in sources, fonts [\"Inter:400,700\"] (Google Fonts, with @font-face css), "
+            "icons [\"lucide:play\"] (.svg), from_document (a .html/.css's remote URLs, rewritten). Videos become .webm, "
+            ".fbx glTF.";
         tool.inputSchema = object({
             {"sources", array(string(""), "Absolute paths or http(s) URLs.")},
             {"to_dir", assetPath("e.g. \"assets/sprites\" (remote default assets/ui/imported).")},
@@ -4844,10 +4841,8 @@ void registerAssetTools(McpRegistry& registry) {
         tool.title = "List Shaders";
         tool.description =
             "The engine's library shaders (\"library:<name>\"), to pick before forking: type (mesh: a material's "
-            "shader; ui, points, lines, sky: a component's customShader; postprocess: a post_process pass), "
-            "lighting modes; detail (or name) adds parameters, textures, features/keywords, required inputs, "
-            "default state, rules; scene_inputs/cost_note: reads the scene (an extra pass per camera). Usage: "
-            "jasper://docs/shaders.";
+            "shader; ui, points, lines, sky: a component's customShader; postprocess), lighting modes; detail (or name) "
+            "adds parameters, textures, keywords, inputs, rules; scene_inputs: an extra pass per camera. jasper://docs/shaders.";
         tool.inputSchema = object({
             {"type", stringEnum("", {"mesh", "ui", "points", "lines", "sky", "postprocess"})},
             {"name", string("One shader (\"toon\" or \"library:toon\"); implies detail.")},

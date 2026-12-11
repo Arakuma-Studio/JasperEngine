@@ -88,6 +88,11 @@ the assets root (`"/ui/icons/" .. n`), or an assets-relative one handed to a loa
 (`"/" .. n`, `"/ui/" .. n`) keeps all under it and warns `W-RUNTIME-PATH-BROAD`: name the folder
 in the script. A scene name, `require`, C++, or a path put together in another file still needs
 its files in `player.always_include`.
+**Check Build Content in Play**: while the project strips anything (`referenced_only`, an exclude glob, or the
+active Build Profile's exclusions), editor Play compares every file the game loads with what a build would ship. The
+`play` stop result's `content_loads` (and `get_build_report {play_loads: true}` for all of them) lists each left-out
+file once: `{path, reason, scene, traceback}`; `next` names the `player.always_include` value to set. Play the paths a
+script builds (an input script reaches them), stop, add what it lists, play again until it lists none.
 Folders the editor must not scan at all (notes, screenshots, tools beside the game) go in
 `editor.excluded_folders`: never listed, watched, identified (no `.meta`) or shipped.
 
