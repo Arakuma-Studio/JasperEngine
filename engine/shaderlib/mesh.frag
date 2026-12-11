@@ -497,12 +497,13 @@ void main() {
         // environment (the baked light probes, or a receiver of baked indirect light, whose SH holds only
         // the lights over its cap and which adds that light) takes its diffuse from it instead of the
         // scene ambient or the sky's irradiance map. A receiver's environment specular is scaled by its
-        // texel's sky visibility (over its hemisphere); a probe-lit object's is not. Uniform per draw
-        bool envFromSh = false;
-        float envSpecular = 1.0;
-        float foldedLights = 0.0;
-        vec3 bakedEnvLight = vec3(0.0);
+        // texel's sky visibility (over its hemisphere); a probe-lit object's is not. Uniform per draw.
+        // (Variants without pixel lights are as they were: nothing of this reaches them)
         #ifdef USE_PUNCTUAL
+            bool envFromSh = false;
+            float envSpecular = 1.0;
+            float foldedLights = 0.0;
+            vec3 bakedEnvLight = vec3(0.0);
             vec2 objectEnv = objectEnvironment();
             envFromSh = objectEnv.x > 0.5;
             foldedLights = objectEnv.y;
@@ -514,6 +515,7 @@ void main() {
         #endif
 
         #if defined(USE_IBL) && defined(PBR_EXT_LOBES)
+            #ifdef USE_PUNCTUAL
             {
                 vec3 iblDiffuse = vec3(0.0);
                 vec3 iblSpecular = vec3(0.0);
@@ -535,6 +537,9 @@ void main() {
                     f_diffuse += iblDiffuse;
                 }
             }
+            #else
+                pbrExtEnvironment(materialInfo, n, v, vec3(0.0), f_diffuse, f_specular);
+            #endif
             #ifdef USE_PUNCTUAL
                 // with envFromSh, foldedLights is the share of the SH that is the lights over the cap:
                 // their highlight, as without probes
@@ -546,10 +551,15 @@ void main() {
             #endif
         #elif defined(USE_IBL)
             // image based lighting from the environment (sky) cubemaps
-            f_specular += getIBLRadianceGGX(n, v, v_position, materialInfo.perceptualRoughness, materialInfo.f0) * envSpecular;
-            if (!envFromSh){
+            #ifdef USE_PUNCTUAL
+                f_specular += getIBLRadianceGGX(n, v, v_position, materialInfo.perceptualRoughness, materialInfo.f0) * envSpecular;
+                if (!envFromSh){
+                    f_diffuse += getIBLRadianceLambertian(n, v, materialInfo.perceptualRoughness, materialInfo.albedoColor, materialInfo.f0);
+                }
+            #else
+                f_specular += getIBLRadianceGGX(n, v, v_position, materialInfo.perceptualRoughness, materialInfo.f0);
                 f_diffuse += getIBLRadianceLambertian(n, v, materialInfo.perceptualRoughness, materialInfo.albedoColor, materialInfo.f0);
-            }
+            #endif
             #ifdef USE_PUNCTUAL
                 // the lights over the object's cap, folded into its SH ambient (zero without any;
                 // already divided by PI, see includes/lights.glsl); with envFromSh, all of its SH

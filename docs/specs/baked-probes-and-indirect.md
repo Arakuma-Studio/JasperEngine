@@ -262,15 +262,17 @@ Public concepts, by their Unity manual page names; no other engine's source was 
   file and field as it was (S105 R27).
 - **R27** Texture import gains **Convolution Type** (`TextureConvolution`: `NONE`, `SPECULAR`; default `NONE`;
   only for Texture Shape Cube). With Specular the cook replaces the box mips with a GGX-prefiltered chain:
-  level `k` of `L` levels prefiltered at roughness `k / (L - 1)`, by the same function `IBLEnvironment` uses at
-  load. The cooked file is flagged `ggx`; no CPU copy is written.
+  at most `SPECULAR_MIPS` (8) levels, level `k` prefiltered at roughness `k / 7`, the convention the shader
+  already reads (lod = roughness x 7), by the same function `IBLEnvironment` uses at load; a face under 128
+  texels has fewer levels and its roughest stands for the rougher ones. The cooked file is flagged `ggx`; no
+  CPU copy is written.
 - **R28** At run time a `BAKED` probe with a `bakedTexture`:
   - does no capture and no prefilter: a `ggx` cook's texture is used as the probe's prefiltered map as it
     loads, its level count giving the shader's maximum level;
   - an uncooked texture (a raw path) falls back to the load-time prefilter authored Static probes use;
   - without a texture it draws as an unready probe (none selected), never captures, and is
     `reflection_probe_stale`.
-  - The local probe is sampled at `roughness x` its maximum level, so any level count reads right.
+  - The shader's probe sampling is unchanged (`includes/ibl.glsl`): its level clamp is the chain's last level.
 - **R29** The `.lightbake` records each baked probe: entity, capture position, a hash of its capture inputs
   (resolution, near and far clip, include sky, culling mask), the texture's path, and one bake-wide hash of
   everything a capture sees (lights, ambient, sky). The editor reports a probe **stale** with reasons
@@ -682,6 +684,12 @@ deterministic (every path sees the same radiance): its 1.5 % is the 8-bit storag
   analytic `RedWallTintsWhiteFloor` instead, AC9's legacy `globalIllum` path and AC16's draw-mode name check are
   covered by reading and the MCP test, and AC18's Lua checks run through `eval_lua` in the AC17 test rather than
   a gtest. Each is listed in §7 under its real name.
+- **R42:** the built-in Lit's variants with pixel lights ('Puc') preprocess to another program than before:
+  every lit object reads its block's `counts.zw` and takes the probes' SH as its whole environment where
+  that flag is set, with no variant of its own (R20). Their `ShaderZeroCost` hashes were rewritten
+  (`JASPER_ZERO_COST_UPDATE=1`, 576 'Puc' variants); every variant without pixel lights is unchanged, and a
+  scene without a bake uploads zeros there and binds nothing more. `includes/ibl.glsl` is unchanged: the
+  cooked GGX chain follows the shader's roughness-to-level convention instead (R27).
 - **AC19, R44-R46:** measured on the work's Linux build box (16 vCPU x86-64, the CI build image; GPU tests on
   its software rasteriser), not on the reference phones or desktop GPUs:
   - R44: 1.16 µs a probe blend over 2,048 probes (`LightProbesBench.BlendPerMovingMesh`), under 2 µs.

@@ -299,7 +299,7 @@ namespace {
     }
 
     // The GGX-prefiltered chain of a linear cube chain (`chain` levels from baseSize down, at least
-    // `levels` of them): level k at roughness k / (levels - 1), level 0 the base as it is, sRGB RGBA8,
+    // `levels` of them): level k at roughness k / (SPECULAR_MIPS - 1), level 0 the base as it is, sRGB RGBA8,
     // six faces a level (docs/specs/baked-probes-and-indirect.md R27 shares it with the texture cook)
     void ggxLevels(const std::vector<CubeLevel>& chain, int baseSize, int levels, std::vector<std::vector<uint8_t>>& out){
         out.assign((size_t)levels, std::vector<uint8_t>());
@@ -329,7 +329,8 @@ namespace {
                 continue;
             }
 
-            float roughness = (float)level / (levels - 1);
+            // (the shader's convention: lod = roughness * ENV_GGX_LODS, whatever the chain's length)
+            float roughness = (float)level / (IBLEnvironment::SPECULAR_MIPS - 1);
             buildGGXSamples(roughness, numSamples, samples);
 
             // pick a source mip per sample to avoid undersampling (solid angle heuristic)

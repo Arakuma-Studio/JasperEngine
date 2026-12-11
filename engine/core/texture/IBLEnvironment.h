@@ -38,7 +38,7 @@ namespace jasperengine{
 
         // docs/specs/baked-probes-and-indirect.md R27: the GGX-prefiltered chain generate makes, of any
         // base size and level count (the texture cook's Convolution Type Specular): `levels` levels from
-        // `baseSize` halving, level k at roughness k / (levels - 1), sRGB RGBA8, the six faces of a
+        // `baseSize` halving, level k at roughness k / (SPECULAR_MIPS - 1) (the shader reads lod roughness * ENV_GGX_LODS), sRGB RGBA8, the six faces of a
         // level one after the other; false when the faces cannot be read
         static bool prefilterSpecular(std::array<TextureData,6>& faces, int baseSize, int levels, std::vector<std::vector<uint8_t>>& out);
         // the six faces resampled to size^2 texels each in linear float RGB (the bake's sky,

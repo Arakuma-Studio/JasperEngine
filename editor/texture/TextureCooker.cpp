@@ -91,8 +91,10 @@ namespace {
             face.setDataOwned(false);
             faces[(size_t)f] = face;
         }
+        // at most the runtime's levels (the shader reads lod roughness * ENV_GGX_LODS); a face under 128
+        // texels has fewer, its roughest level then standing for the rougher ones
         int levels = 1;
-        while ((size >> levels) >= 1) levels++;
+        while ((size >> levels) >= 1 && levels < IBLEnvironment::SPECULAR_MIPS) levels++;
         std::vector<std::vector<uint8_t>> chain;
         if (!IBLEnvironment::prefilterSpecular(faces, size, levels, chain)){
             error = "the cube's faces could not be read for its specular convolution";
