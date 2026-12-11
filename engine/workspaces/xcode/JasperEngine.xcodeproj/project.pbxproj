@@ -5419,6 +5419,10 @@
 		4A534E475C89F98B19E6C5DF /* RemoteConsole.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E474952B85E4C1AB7D3 /* RemoteConsole.h */; };
 		4A534E53D35A5875005DA06D /* RemoteConsole.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53C4C19110CA3B3887 /* RemoteConsole.cpp */; };
 		4A534E537D20C82F7E39F257 /* RemoteConsole.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53C4C19110CA3B3887 /* RemoteConsole.cpp */; };
+		4A534E4758500E6D485C997F /* LightProbes.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E471CF8C55511BA6CAB /* LightProbes.cpp */; };
+		4A534E47589EB0C4645A66B7 /* LightProbes.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E471CF8C55511BA6CAB /* LightProbes.cpp */; };
+		4A534E4745C5E00FD6041DC4 /* LightProbeGroupComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47E6C3D3B64ED02F96 /* LightProbeGroupComponent.h */; };
+		4A534E47A2095BC6AD6F2FE6 /* LightProbes.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47AC0FDF471F5607D8 /* LightProbes.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10308,6 +10312,9 @@
 		4A534E47393B9FF7861D57A2 /* ShaderCreationProgress.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ShaderCreationProgress.h; sourceTree = "<group>"; };
 		4A534E474952B85E4C1AB7D3 /* RemoteConsole.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RemoteConsole.h; sourceTree = "<group>"; };
 		4A534E53C4C19110CA3B3887 /* RemoteConsole.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = RemoteConsole.cpp; sourceTree = "<group>"; };
+		4A534E471CF8C55511BA6CAB /* LightProbes.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LightProbes.cpp; sourceTree = "<group>"; };
+		4A534E47E6C3D3B64ED02F96 /* LightProbeGroupComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LightProbeGroupComponent.h; sourceTree = "<group>"; };
+		4A534E47AC0FDF471F5607D8 /* LightProbes.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LightProbes.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -12530,6 +12537,8 @@
 				4A534E4738FA32228C7618B0 /* LightPatterns.h */,
 				4A534E47B6A11218C86EAC6E /* LightPresets.h */,
 				4A534E475DD3B7018EE510A6 /* LightingTypes.h */,
+				4A534E471CF8C55511BA6CAB /* LightProbes.cpp */,
+				4A534E47AC0FDF471F5607D8 /* LightProbes.h */,
 			);
 			path = lighting;
 			sourceTree = "<group>";
@@ -12998,6 +13007,7 @@
 				4A534E47B2D3910DC390545F /* MapImportComponent.h */,
 				4A534E476FA8F849B0920329 /* ObjectLayerComponent.h */,
 				4A534E47E6525D01E4D366F8 /* VisualEffectComponent.h */,
+				4A534E47E6C3D3B64ED02F96 /* LightProbeGroupComponent.h */,
 			);
 			path = component;
 			sourceTree = "<group>";
@@ -18177,6 +18187,8 @@
 				4A534E4719EE7319F8F16B1B /* RenderContext.h in Headers */,
 				4A534E47C92A26CFA221BAFE /* ShaderCreationProgress.h in Headers */,
 				4A534E475C89F98B19E6C5DF /* RemoteConsole.h in Headers */,
+				4A534E4745C5E00FD6041DC4 /* LightProbeGroupComponent.h in Headers */,
+				4A534E47A2095BC6AD6F2FE6 /* LightProbes.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21036,6 +21048,7 @@
 				4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */,
 				4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */,
 				4A534E537D20C82F7E39F257 /* RemoteConsole.cpp in Sources */,
+				4A534E4758500E6D485C997F /* LightProbes.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22186,6 +22199,7 @@
 				4A534E538EED7D845BAB49BE /* VfxTitleSource.cpp in Sources */,
 				4A534E53069C63B0C5AB144F /* VfxVideoSource.cpp in Sources */,
 				4A534E53D35A5875005DA06D /* RemoteConsole.cpp in Sources */,
+				4A534E47589EB0C4645A66B7 /* LightProbes.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
