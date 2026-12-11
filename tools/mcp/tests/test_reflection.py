@@ -586,6 +586,52 @@ async def test_schema(ed: Editor):
     check(now["components"]["layoutgroup"]["useAllWrapSpace"] is True, f"alias not applied: {now['components']}")
 
 
+async def test_unknown_names_route_and_change_nothing(ed: Editor):
+    """#1005: the Dou port's call (Unity's startWidth / endWidth / startColor / endColor beside two
+    real names) is refused whole: one error names every unknown name and the stored property each
+    means (widthMultiplier and widthCurve, colorGradient) before the property list, whose top-level
+    names come before their parts; nothing of the call is set. The stored names then set a styled
+    line that a save and a reopen keep"""
+    scene = (await ed.call("create_scene", name="DouCrash", type="3D", path="scenes/DouCrash"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="line_renderer", name="Crash")
+    refused = await ed.call_raw("set_properties", {"scene": scene, "entity": "Crash", "values": {"linerenderer": {
+        "useWorldSpace": True, "startWidth": 0.021114635750000003, "endWidth": 0.065, "numCapVertices": 4,
+        "startColor": [0.083333254, 1, 0, 1], "endColor": [0.083333254, 1, 0, 1]}}})
+    text = refused.text
+    check(refused.is_error and text.startswith("Nothing was changed: "), f"refused whole: {text[:400]}")
+    check(all(f'"{name}"' in text for name in ("startWidth", "endWidth", "startColor", "endColor")), f"every unknown name: {text[:600]}")
+    # the client of the report cut its log at 400 characters: the routes come first
+    head = text[:text.index(" Properties: ")]
+    check("widthCurve" in head and "widthMultiplier" in head and "colorGradient" in head and "colorKeys" in head,
+          f"the stored properties and their shapes: {head}")
+    listed = text[text.index(" Properties: ") + len(" Properties: "):].split(" (custom ones")[0].split(", ")
+    check(len(listed) == len(set(listed)), f"no name twice: {listed}")
+    first_part = next((i for i, name in enumerate(listed) if "." in name or "[" in name), len(listed))
+    check(all("." in name or "[" in name for name in listed[first_part:]) and
+          {"widthMultiplier", "widthCurve", "useWorldSpace", "textureMode"} <= set(listed[:first_part]),
+          f"the whole properties first: {listed}")
+    caps = await ed.call("get_entity", scene=scene, entity="Crash", properties=["numCapVertices"])
+    check(caps["components"]["linerenderer"]["numCapVertices"] == 0, f"numCapVertices of the refused call not set: {caps['components']}")
+
+    d = 0.065 - 0.021114635750000003
+    styled = {"useWorldSpace": True, "widthMultiplier": 1, "numCapVertices": 4,
+              "widthCurve": [[0, 0.021114635750000003, d, d], [1, 0.065, d, d]],
+              "colorGradient": {"colorKeys": [[0, 0.3, 1, 0], [1, 0.3, 1, 0]], "alphaKeys": [[0, 1], [1, 1]]},
+              "positions": [[0, 0, 0], [1, 0.5, 0], [2, 2, 0]]}
+    await ed.call("set_properties", scene=scene, entity="Crash", values={"linerenderer": styled})
+    await ed.call("save_scene", scene=scene)
+    reopened = await ed.call("open_scene", scene="scenes/DouCrash.scene", close_previous=True)
+    scene = reopened["scene"]["id"] if isinstance(reopened.get("scene"), dict) else reopened.get("scene_id")
+    got = (await ed.call("get_entity", scene=scene, entity="Crash", properties=list(styled)))["components"]["linerenderer"]
+    check(got["useWorldSpace"] is True and got["numCapVertices"] == 4 and abs(got["widthMultiplier"] - 1) < 1e-6,
+          f"kept: {got}")
+    keys = got["widthCurve"]["keys"]
+    check(abs(keys[0][1] - 0.021114635750000003) < 1e-5 and abs(keys[-1][1] - 0.065) < 1e-5, f"widthCurve kept: {got['widthCurve']}")
+    colors = got["colorGradient"]["colorKeys"]
+    check(abs(colors[0][1] - 0.3) < 1e-3 and abs(colors[0][2] - 1) < 1e-3, f"colorGradient kept: {got['colorGradient']}")
+    check([[round(c, 4) for c in p] for p in got["positions"]] == styled["positions"], f"positions kept: {got['positions']}")
+
+
 async def test_multi_edit_undo(ed: Editor):
     """AC8: one set_properties on three GameObjects is one undo step for all three"""
     scene = (await ed.call("create_scene", name="MultiEdit", type="3D", path="scenes/MultiEdit"))["scene"]["id"]

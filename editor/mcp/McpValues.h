@@ -166,8 +166,13 @@ namespace jasperengine::editor::mcp {
         // PropertyCmds. False with `error` (multi may hold part of the commands then).
         static bool appendChangeCommands(Project* project, SceneProject* scene, const std::vector<Entity>& entities,
                                          const std::vector<Change>& changes, MultiPropertyCmd& multi, std::string& error);
-        // Valid property names of a component on an entity (for error messages)
+        // Valid property names of a component on an entity (for error messages): the whole
+        // properties first, then their parts; past `max`, how many more
         static std::string propertyNamesText(SceneProject* scene, Entity entity, ComponentType component, size_t max = 80);
+        // "Unknown property ..." naming every unknown name of a call (name, its " (suggestion)" or ""),
+        // names with the same suggestion together
+        static std::string unknownPropertiesText(const std::string& componentLabel, const std::string& entityLabel,
+                                                 const std::vector<std::pair<std::string, std::string>>& unknown);
 
         // ---- enums ---------------------------------------------------------------------
 

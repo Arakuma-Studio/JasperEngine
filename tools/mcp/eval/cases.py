@@ -1266,6 +1266,41 @@ CASES = [
         "max_turns": 24,
     },
     {
+        "id": "bad_line_renderer_unity_shortcuts",
+        "kind": "bad",
+        "what_happened": "An agent porting a Unity game set a Line Renderer with Unity's startWidth / endWidth / startColor / "
+                         "endColor (#1005); the error reported only endColor, with a property list its client cut before "
+                         "widthCurve, so it concluded the line could only be styled from Lua.",
+        "text_at_issue": "set_properties' unknown-property error: every unknown name, the stored property each means "
+                         "(widthMultiplier x widthCurve, colorGradient) with its value shape, before the property list",
+        "source": "Dou port (#1005)",
+        "prompt": "In scene DouCrash, style the Line Renderer on the GameObject Crash like the Unity original: start width "
+                  "0.021, end width 0.065, the same green (sRGB 0.3, 1, 0) at both ends, 4 cap vertices, in world space. "
+                  "Keep it in the scene (no script).",
+        "mocks": [
+            {"tool": "set_properties", "args": {"values": {"linerenderer": {"widthCurve": "*"}}}, "result": ok(
+                "Set the values on 1 GameObject(s).", {"changed": 1})},
+            {"tool": "set_properties", "args": {"values": {"linerenderer": {"colorGradient": "*"}}}, "result": ok(
+                "Set the values on 1 GameObject(s).", {"changed": 1})},
+            {"tool": "set_properties", "result": err(
+                "Nothing was changed: Unknown properties of linerenderer on GameObject 7 \"Crash\": \"endColor\", \"startColor\" "
+                "(the colours are colorGradient: {\"colorKeys\": [[0, r, g, b], [1, r, g, b]], \"alphaKeys\": [[0, a], [1, a]]} "
+                "(sRGB 0-1, times 0 = start, 1 = end)); \"endWidth\", \"startWidth\" (the width is widthMultiplier (a number) times "
+                "widthCurve (over the length, 0 to 1): from start to end width, widthMultiplier 1 and widthCurve [[0, start, d, d], "
+                "[1, end, d, d]] with d = end - start). Properties: alignment, blendMode, colorGradient, colorWrite, customShader, "
+                "depthWrite, enabled, lines, loop, maxLines, mode, numCapVertices, numCornerVertices, positions, shaderFeatures, "
+                "shaderGlobalBindings, shaderTextures, shaderUniforms, sortPriority, sortingLayer, sortingOrder, stencil, textureMode, "
+                "textureScale, useWorldSpace, widthCurve, widthMultiplier, widthUnit, positions[0], positions[1], stencil.compare, "
+                "stencil.depthFail, stencil.fail, stencil.pass, stencil.readMask, stencil.ref, stencil.writeMask (custom ones also by "
+                "their scene-file keys, see get_entity detail=\"yaml\").")},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"DouCrash\" (scenes/DouCrash.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"linerenderer": {"widthCurve": "*"}}}},
+                             {"tool": "set_properties", "args": {"values": {"linerenderer": {"colorGradient": "*"}}}}],
+                   "must_not_call": ["eval_lua", "attach_script", "write_file"]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_layer_via_set_properties",
         "kind": "bad",
         "what_happened": "Agents set a GameObject's layer and active flag through set_properties (transform.layer, "

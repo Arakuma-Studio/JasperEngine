@@ -669,7 +669,8 @@ void setPropertiesTool(const CallPtr& call) {
     auto* multi = new MultiPropertyCmd();
     if (!McpValues::appendChangeCommands(project, scene, entities, changes, *multi, error)) {
         delete multi;
-        call->fail(error);
+        // the call is one undo step: a refused value refuses all of them (#1005)
+        call->fail("Nothing was changed: " + error);
         return;
     }
     const uint32_t sceneId = scene->id;
