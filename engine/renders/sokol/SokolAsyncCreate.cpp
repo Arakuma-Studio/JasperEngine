@@ -1376,8 +1376,9 @@ namespace {
                     deferredTaken = true;
                 }
             }else if (job->path == Path::GlCached){
-                // its bytes read on the cache's queue (a wait polls until they are)
-                ready = job->read->done.load(std::memory_order_acquire);
+                // its bytes read on the cache's queue (a wait polls until they are); held like
+                // the driver's creations by JASPER_ASYNC_SHADERS_DELAY_MS
+                ready = job->read->done.load(std::memory_order_acquire) && (unlimited || s.delayMs <= 0 || msSince(job->start) >= (double)s.delayMs);
             }else if (job->path == Path::Metal){
                 ready = sgj_mtl_job_ready(job->metal);
             }

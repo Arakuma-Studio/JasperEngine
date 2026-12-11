@@ -74,6 +74,14 @@ namespace {
     #endif
     }
 
+    // Cache Compiled Shaders for what follows (a change sets the creation up again): the tests of how
+    // programs are compiled turn it off, so a program an earlier test cached is compiled anyway
+    void setCompiledShaderCache(bool on){
+        ShaderCreationSettings settings = SokolAsyncCreate::getSettings();
+        settings.cacheCompiledShaders = on;
+        SokolAsyncCreate::setSettings(settings);
+    }
+
     // the creation set up again with JASPER_ASYNC_SHADERS / JASPER_ASYNC_SHADERS_DELAY_MS
     void restartCreation(const char* mode, const char* delayMs = nullptr){
         SokolAsyncCreate::shutdown();
@@ -468,6 +476,7 @@ void main(){
         void TearDown() override{
             Engine::removeScene(&scene);
             // every test leaves the creation as the process started it
+            setCompiledShaderCache(true);
             if (std::getenv("JASPER_ASYNC_SHADERS") || std::getenv("JASPER_ASYNC_SHADERS_DELAY_MS"))
                 restartCreation(nullptr, nullptr);
         }
@@ -596,6 +605,7 @@ TEST_F(AsyncCreateGpu, ASlowCreationLogsItsProgressAndReadyOnce){
     ShaderData data;
     std::string error;
     ASSERT_TRUE(compileFlat("tests/async_progress.frag", data, error)) << error;
+    setCompiledShaderCache(false);
     restartCreation("deferred");
     // the frames before this test fed the clock; whatever run they saw ends here
     const double t0 = Engine::getSystemTime() + 1000.0;
@@ -678,6 +688,7 @@ TEST_F(AsyncCreateGpu, ACoveredFrameCreatesSeveralDeferredPrograms){
     ShaderData data;
     std::string error;
     ASSERT_TRUE(compileFlat("tests/async_covered.frag", data, error)) << error;
+    setCompiledShaderCache(false);
     restartCreation("deferred");
     ASSERT_EQ(SokolAsyncCreate::getMode(), GpuCreationMode::GlDeferred);
     constexpr size_t PROGRAMS = 24;
@@ -1167,12 +1178,6 @@ TEST_F(AsyncCreateGpu, AVariantSwitchLeavesNoFrameEmpty){
 // asked while writes are queued leaves nothing behind. Mesa offers program binaries only with its
 // own shader cache on (the tests keep it on).
 namespace {
-    ShaderCreationSettings asyncCacheSettings(bool on){
-        ShaderCreationSettings settings = SokolAsyncCreate::getSettings();
-        settings.cacheCompiledShaders = on;
-        return settings;
-    }
-
     // the files of a directory (0 when it does not exist)
     size_t asyncCacheFiles(const std::string& directory){
         std::error_code error;
@@ -1184,7 +1189,7 @@ namespace {
 
     // the creation set up again with the cache in this state and an emptied cache, its scan done
     void restartWithCache(const char* mode, bool on){
-        SokolAsyncCreate::setSettings(asyncCacheSettings(on));
+        setCompiledShaderCache(on);
         restartCreation(mode);
         SokolAsyncCreate::waitCacheIdle();
     }
@@ -1279,7 +1284,7 @@ TEST_F(AsyncCreateGpu, TheCacheOffTakesTodaysPath){
     restartWithCache("deferred", true);
     EXPECT_EQ(SokolAsyncCreate::getCacheInfo().reason, "GPU quirk gl_no_program_binary");
     GpuQuirks::install(GpuQuirks::resolve(GpuQuirks::runningDevice(), GpuQuirks::builtInRules(), GpuQuirks::environmentOverrides()));
-    SokolAsyncCreate::setSettings(asyncCacheSettings(true));
+    setCompiledShaderCache(true);
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -1336,6 +1341,59 @@ TEST_F(AsyncCreateGpu, ARefusedBinaryIsCompiledAgain){
     EXPECT_EQ(asyncCacheFiles(directory), 1u) << "replaced by the program compiled now";
     shader.destroyShader();
     EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The numbers of the compiled-shader cache, opt-in: PROGRAMS distinct programs (one fragment source
+// salted per program) created in `deferred` mode, one update a frame; the seconds until all exist and
+// the longest update (the render thread's creation work of a frame, the misses' glGetProgramBinary
+// included). Run it twice in a row (a cold launch, then a warm one) with JASPER_SHADER_CACHE_BENCH_CLEAR=1
+// on the first; with JASPERENGINE_GPU_QUIRKS=gl_no_program_binary:on for the cache off; a fresh
+// MESA_SHADER_CACHE_DIR per launch keeps Mesa's own cache out of the second launch
+TEST_F(AsyncCreateGpu, DISABLED_BenchTheCompiledShaderCache){
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable());
+    ShaderData data;
+    std::string error;
+    ASSERT_TRUE(compileFlat("tests/async_cache_bench.frag", data, error)) << error;
+    const char* countText = std::getenv("JASPER_SHADER_CACHE_BENCH_PROGRAMS");
+    const size_t programs = countText ? (size_t)std::max(1, std::atoi(countText)) : 300;
+    restartCreation("deferred");
+    SokolAsyncCreate::waitCacheIdle();
+    if (std::getenv("JASPER_SHADER_CACHE_BENCH_CLEAR")){
+        SokolAsyncCreate::clearCache();
+        restartCreation("deferred");
+        SokolAsyncCreate::waitCacheIdle();
+    }
+    std::vector<ShaderData> variants(programs, data);
+    for (size_t i = 0; i < programs; i++){
+        for (ShaderStage& stage : variants[i].stages){
+            if (stage.type == ShaderStageType::FRAGMENT)
+                stage.source += "\n// bench program " + std::to_string(i) + "\n";
+        }
+    }
+    std::vector<ShaderRender> shaders(programs);
+    const auto start = std::chrono::steady_clock::now();
+    for (size_t i = 0; i < programs; i++){
+        ASSERT_TRUE(shaders[i].createShader(variants[i]));
+    }
+    double longestUpdateMs = 0.0;
+    int frames = 0;
+    while (!SystemRender::isGpuCreationIdle() && frames < 100000){
+        const auto updateStart = std::chrono::steady_clock::now();
+        SystemRender::updateGpuCreation();
+        longestUpdateMs = std::max(longestUpdateMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - updateStart).count());
+        frames++;
+    }
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    SokolAsyncCreate::waitCacheIdle();
+    const GpuCreationStats stats = SystemRender::getGpuCreationStats();
+    const ShaderCacheInfo cache = SokolAsyncCreate::getCacheInfo();
+    std::printf("[bench] compiled-shader cache %s: %zu programs in %.3f s over %d frames, longest update %.2f ms; "
+                "%llu from the cache, %llu compiled, %llu refused; %zu entries, %llu bytes\n",
+                cache.enabled ? "on" : ("off (" + cache.reason + ")").c_str(), programs, seconds, frames, longestUpdateMs,
+                (unsigned long long)stats.cachedShaders, (unsigned long long)stats.cacheMisses, (unsigned long long)stats.cacheRejected,
+                cache.entries, (unsigned long long)cache.bytes);
+    for (ShaderRender& shader : shaders)
+        shader.destroyShader();
 }
 
 TEST_F(AsyncCreateGpu, AClearAskedWhileWritesAreQueuedLeavesNothing){

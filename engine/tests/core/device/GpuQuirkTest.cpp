@@ -211,7 +211,7 @@ TEST(GpuQuirks, ForcedOverridesWinOverRules){
     EXPECT_FALSE(GpuQuirks::resolve(device, GpuQuirks::builtInRules(), overrides)[(size_t)GpuQuirk::GlNoWarmDraws].active);
     std::vector<GpuQuirkOverride> bad;
     EXPECT_FALSE(GpuQuirks::parseOverrides("x:on", bad, error));
-    EXPECT_EQ(error, "unknown quirk \"x\" (known: gl_no_worker_context, gl_no_compile_threads, gl_no_warm_draws, test_tint)");
+    EXPECT_EQ(error, "unknown quirk \"x\" (known: gl_no_worker_context, gl_no_compile_threads, gl_no_warm_draws, gl_no_program_binary, test_tint)");
     EXPECT_FALSE(GpuQuirks::parseOverrides("gl_no_warm_draws", bad, error));
     EXPECT_NE(error.find(":on or :off"), std::string::npos) << error;
 }
