@@ -63,6 +63,28 @@ namespace jasperengine {
         double maxCreateMs = 0.0;           // the longest single creation (any thread)
     };
 
+    // The creation budget of a frame under a held screen transition cover (spec S32 deviation 8):
+    // nothing under it is seen, so instead of the Main Thread Budget the creation gets
+    // COVERED_CREATION_SHARE times the rest of the last frame (its raster, its scripts: a slow GPU's
+    // frame is mostly raster, which would leave creation a sliver of it), at least
+    // COVERED_CREATION_MIN_MS and at most COVERED_CREATION_MAX_MS (a frame stays well under the hang
+    // watchdog's 3-5 s and Android's input timeout). With something drawn over the cover (Cover UI
+    // off: the layer scenes, a spinner or tips; the debug overlay) it is COVERED_CREATION_SHOWN_MS,
+    // so that keeps 60 fps
+    constexpr double COVERED_CREATION_MIN_MS = 50.0;
+    constexpr double COVERED_CREATION_MAX_MS = 500.0;
+    constexpr double COVERED_CREATION_SHARE = 2.0;
+    constexpr double COVERED_CREATION_SHOWN_MS = 16.0;
+
+    // lastFrameMs: the last frame's length; lastCreationMs: its creation update's share of it
+    inline double coveredCreationBudgetMs(double lastFrameMs, double lastCreationMs, bool drawnOver){
+        if (drawnOver)
+            return COVERED_CREATION_SHOWN_MS;
+        const double otherMs = lastFrameMs > lastCreationMs ? lastFrameMs - lastCreationMs : 0.0;
+        const double budget = COVERED_CREATION_SHARE * otherMs;
+        return budget < COVERED_CREATION_MIN_MS ? COVERED_CREATION_MIN_MS : (budget > COVERED_CREATION_MAX_MS ? COVERED_CREATION_MAX_MS : budget);
+    }
+
 }
 
 #endif /* GpuCreation_h */
