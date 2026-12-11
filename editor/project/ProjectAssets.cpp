@@ -112,8 +112,21 @@ bool editor::Project::resolveRegistryAssetRefs(EntityRegistry* registry, bool lo
             return;
         }
         const std::string hint = AssetIndex::toProjectRelative(roots, site.base, ref.path);
-        const AssetDatabase::Resolution found = assetDatabase.resolve(ref.guid, hint, site.expected,
-                                                                      !isPrefabExpected(site), !loading);
+        AssetDatabase::Resolution found = assetDatabase.resolve(ref.guid, hint, site.expected,
+                                                                !isPrefabExpected(site), !loading);
+        if (!found.found() && site.base == AssetPathBase::Assets && !isPrefabExpected(site)) {
+            // #998: a project-relative path in an assets-relative field ("assets/x" stored as is
+            // by an older editor): the one asset without the second assets folder, in memory only;
+            // the scene is written with it when it is next saved
+            found = assetDatabase.resolveDoubledAssetsDir(hint, site.expected);
+            if (found.found()) {
+                ref.path = AssetIndex::fromProjectRelative(roots, site.base, found.path);
+                ref.guid = found.guid;
+                doubledAssetPathsCorrected++;
+                hintChanged = true;
+                return;
+            }
+        }
         if (!found.found()) {
             return; // Missing: the reference stays as it is (R15)
         }

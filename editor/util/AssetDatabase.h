@@ -245,6 +245,10 @@ namespace jasperengine::editor {
         // The live asset (or "<container>#<key>" sub-asset) at a path
         // A path under the assets directory (a shader fork's assets-relative spelling)
         Resolution resolveInAssetsDir(const std::string& assetsRelativePath) const;
+        // #998: a project-relative path that names the assets directory twice ("assets/assets/x",
+        // an assets-relative reference written project-relative) and names no asset: the asset
+        // at the path with the second one taken out, of the expected type (Unknown: any)
+        Resolution resolveDoubledAssetsDir(const std::string& projectRelativePath, AssetType expected) const;
         Resolution lookupPath(const std::string& projectRelativePath) const;
 
         std::vector<OrphanMeta> getOrphanMetas() const;

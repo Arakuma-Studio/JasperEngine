@@ -49,6 +49,10 @@ bool MissingAssetTracker::isMissing(const AssetDatabase& database, const DepEdge
     // the editor, exports and games all find it (the rule of Project::findShaderFile). What it
     // resolves to stays out of resolve(), or every load would rewrite the reference.
     if (edge.expected == AssetType::Shader && database.resolveInAssetsDir(edge.targetPath).found()) return false;
+    // #998: an assets-relative field given a project-relative path ("assets/x"): a loaded scene
+    // takes the asset without the second assets folder (Project::resolveRegistryAssetRefs), and so
+    // does an export
+    if (edge.expected != AssetType::Prefab && database.resolveDoubledAssetsDir(edge.targetPath, edge.expected).found()) return false;
     return true;
 }
 

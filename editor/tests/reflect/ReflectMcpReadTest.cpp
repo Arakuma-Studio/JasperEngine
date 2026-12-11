@@ -12,13 +12,17 @@
 #include "mcp/McpValues.h"
 #include "reflect/Reflect.h"
 #include "util/ProjectUtils.h"
+#include "asset/AssetRef.h"
 
 #include "support/TestTempDir.h"
 
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace reflect_mcp_read_test {
 
@@ -88,6 +92,113 @@ using namespace jasperengine::editor;
 
         for (SceneProject& candidate : project->getScenes()) CommandHandle::remove(candidate.id);
         // and the project state, as a project switch does
+        project->releaseScenes();
+    }
+
+    // #998: every asset reference (AssetRef) property of every component, nested ones included, has
+    // a path rule in set_properties; none is stored as given (a new field the asset-reference schema
+    // keeps relative to the assets folder gets the rule by itself; one it does not must be listed
+    // here with why)
+    TEST(ReflectMcp, NoAssetReferenceIsStoredAsGiven) {
+        // their owners take them through rules of their own, not as a property path
+        auto ownForm = [](const reflect::FieldDesc& field) {
+            return field.assetForm != reflect::AssetForm::Deduced;   // clips, prefab roots, scripts, inline effects
+        };
+        std::vector<std::string> verbatim;
+        size_t walked = 0;
+        for (int t = 0; t <= static_cast<int>(LAST_COMPONENT_TYPE); t++) {
+            const ComponentType type = static_cast<ComponentType>(t);
+            const reflect::ComponentDesc* desc = reflect::find(type);
+            ASSERT_NE(desc, nullptr) << t;
+            std::function<void(const reflect::StructDesc&, const std::string&)> walk = [&](const reflect::StructDesc& body, const std::string& prefix) {
+                for (const reflect::FieldDesc& field : body.fields) {
+                    if (!reflect::isSaved(field) || ownForm(field)) continue;
+                    // a material's file link is the material's "file" value (materialFromJson)
+                    if (field.ops && field.ops->propertyType == PropertyType::Material) continue;
+                    const std::string path = prefix + field.name;
+                    const bool assetRef = field.ops && field.ops->propertyType == PropertyType::Asset;
+                    const bool assetElements = field.kind == reflect::Kind::Array && field.elementOps &&
+                                               field.elementOps->propertyType == PropertyType::Asset;
+                    if (assetRef || assetElements) {
+                        const std::string name = assetElements ? path + "[0]" : path;
+                        walked++;
+                        if (mcp::McpValues::assetPathRule(type, name) == mcp::McpValues::AssetPathRule::Verbatim)
+                            verbatim.push_back(std::string(desc->cppName) + "." + name);
+                        continue;
+                    }
+                    if (field.structDesc && field.kind == reflect::Kind::Struct) walk(*field.structDesc, path + ".");
+                    if (field.structDesc && field.kind == reflect::Kind::Array) walk(*field.structDesc, path + "[0].");
+                }
+            };
+            walk(desc->body, std::string());
+        }
+        EXPECT_GE(walked, 20u) << "the walk reaches the asset references";
+        EXPECT_TRUE(verbatim.empty()) << "stored as given by set_properties: " << ::testing::PrintToString(verbatim);
+    }
+
+    // #998: set_properties on each of them, in a project whose assets folder is "assets": the path
+    // as get_entity shows it and the stored form both store the stored form, which reads back
+    // project-relative; a path to no file is refused, naming both forms
+    TEST(ReflectMcp, AssetReferencesTakeBothPathFormsAndRefuseAMissingFile) {
+        jasperengine::test::TestTempDir dir{"reflect_mcp_asset_paths"};
+        fs::copy(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/textures", dir.path(),
+                 fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+        auto project = std::make_unique<Project>();
+        project->setSkipProjectLock(true);
+        ASSERT_TRUE(project->loadProject(dir.path(), false));
+        SceneProject* scene = nullptr;
+        for (SceneProject& candidate : project->getScenes()) {
+            if (!candidate.filepath.empty() && !candidate.scene) project->loadScene(candidate.filepath, false, false, true);
+            if (candidate.scene && !scene) scene = &candidate;
+        }
+        ASSERT_NE(scene, nullptr);
+        ASSERT_TRUE(fs::is_regular_file(dir.path() / "assets/textures/sprite.png"));
+
+        size_t checked = 0;
+        for (int t = 0; t <= static_cast<int>(LAST_COMPONENT_TYPE); t++) {
+            const ComponentType type = static_cast<ComponentType>(t);
+            const reflect::ComponentDesc* desc = reflect::find(type);
+            ASSERT_NE(desc, nullptr) << t;
+            SCOPED_TRACE(desc->cppName);
+            const Entity entity = scene->scene->createEntity();
+            scene->entities.push_back(entity);
+            if (type != ComponentType::Transform) ProjectUtils::addEntityComponent(scene->scene, entity, type, scene->entities);
+            for (const auto& [name, property] : Catalog::findEntityProperties(scene->scene, entity, type)) {
+                if (property.type != PropertyType::Asset || !property.ref ||
+                        mcp::McpValues::assetPathRule(type, name) != mcp::McpValues::AssetPathRule::AssetsRelative) {
+                    continue;
+                }
+                const reflect::FieldDesc* field = reflect::findField(*desc, name);
+                if (field && (field->flags & (reflect::ReadOnly | reflect::NoMcpWrite))) continue;
+                SCOPED_TRACE(name);
+                checked++;
+                for (const char* given : {"assets/textures/sprite.png", "textures/sprite.png"}) {
+                    std::string error;
+                    Command* cmd = mcp::McpValues::buildPropertyCommand(project.get(), scene->id, entity, type, name, property, mcp::Json(given), error);
+                    ASSERT_NE(cmd, nullptr) << given << ": " << error;
+                    ASSERT_TRUE(CommandHandle::get(scene->id)->addCommandNoMerge(cmd));
+                    const PropertyData stored = Catalog::getProperty(scene->scene, entity, type, name);
+                    ASSERT_NE(stored.ref, nullptr);
+                    EXPECT_EQ(static_cast<const AssetRef*>(stored.ref)->path, "textures/sprite.png") << given;
+                    mcp::McpValues::ReadContext ctx;
+                    ctx.project = project.get();
+                    ctx.scene = scene;
+                    ctx.entity = entity;
+                    ctx.component = type;
+                    EXPECT_EQ(mcp::McpValues::readProperty(ctx, name, stored), mcp::Json("assets/textures/sprite.png")) << given;
+                }
+                std::string error;
+                Command* missing = mcp::McpValues::buildPropertyCommand(project.get(), scene->id, entity, type, name, property,
+                                                                        mcp::Json("assets/textures/none.png"), error);
+                EXPECT_EQ(missing, nullptr);
+                delete missing;
+                EXPECT_NE(error.find("no file or folder is at \"assets/textures/none.png\""), std::string::npos) << error;
+                EXPECT_NE(error.find("relative to the assets folder"), std::string::npos) << error;
+            }
+        }
+        EXPECT_GE(checked, 10u) << "the top-level asset references of the components were set";
+
+        for (SceneProject& candidate : project->getScenes()) CommandHandle::remove(candidate.id);
         project->releaseScenes();
     }
 

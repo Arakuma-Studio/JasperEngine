@@ -119,6 +119,13 @@ namespace jasperengine::editor::mcp {
                                              const std::string* shaderReference = nullptr,
                                              const std::set<std::string>* editedKeys = nullptr);
 
+        // #998: how set_properties takes the path of an asset reference (AssetRef) property:
+        // Verbatim (stored as given), OwnRule (a rule of its own: a model loads its file, a clip
+        // takes its GUID...), AssetsRelative (project-relative or relative to the assets folder,
+        // stored relative to it, a missing file refused; read project-relative)
+        enum class AssetPathRule { Verbatim, OwnRule, AssetsRelative };
+        static AssetPathRule assetPathRule(ComponentType component, const std::string& propertyName);
+
         // A value set on a script property "scripts[N].<name>" as its script declares it (S106 R43, R44):
         // `out` is the value with numbers clamped to min/max; false (error names the fix) for an enum
         // name its list lacks (fix: the fix alone). Any other property: true, out = value

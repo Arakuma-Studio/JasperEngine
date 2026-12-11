@@ -12502,4 +12502,57 @@ CASES = [
                    "must_not_call": ["save_scene", "open_scene", "set_project_settings"]},
         "max_turns": 6,
     },
+    # ---- #998: the cube face order of a sky's six images, and an asset path that names no file
+    {
+        "id": "guard_skybox_cube_face_order",
+        "kind": "guard",
+        "what_happened": "A port set a Skybox's six images in the px, nx, py, ny, pz, nz order most tools export; the texture "
+                         "value's cube array is front, back, left, right, up, down, so the sky came out turned (#998). The "
+                         "guide's sky section and the cube error now name the axes of each slot.",
+        "text_at_issue": "guide lighting.md: '{\"cube\": [+Z, -Z, -X, +X, +Y, -Y]} ... Most tools export px, nx, py, ny, pz, nz: "
+                         "reorder them'; McpValues: 'cube must be one cube map image path or 6 face paths in the order front "
+                         "(+Z), back (-Z), left (-X), right (+X), up (+Y), down (-Y).'",
+        "source": "issue #998 (the Dou port)",
+        "prompt": "Entity 7 is the Skybox. Give it the six faces in assets/sky/: px.png, nx.png, py.png, ny.png, pz.png, nz.png "
+                  "(exported from Blender, +X is px and so on).",
+        "mocks": [
+            {"tool": "set_properties", "args": {"entity": 7, "values": {"skybox": {"texture": {"cube": [
+                "assets/sky/pz.png", "assets/sky/nz.png", "assets/sky/nx.png", "assets/sky/px.png", "assets/sky/py.png",
+                "assets/sky/ny.png"]}}}}, "result": ok("Set 1 propert(ies) on 1 GameObject(s).")},
+            {"tool": "set_properties", "result": err(
+                "skybox.texture: cube must be one cube map image path or 6 face paths in the order front (+Z), back (-Z), "
+                "left (-X), right (+X), up (+Y), down (-Y).")},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"entity": 7, "values": {"skybox": {"texture": {"cube": [
+            "assets/sky/pz.png", "assets/sky/nz.png", "assets/sky/nx.png", "assets/sky/px.png", "assets/sky/py.png",
+            "assets/sky/ny.png"]}}}}}]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_asset_path_refused_names_the_forms",
+        "kind": "guard",
+        "what_happened": "set_properties stored a Sprite's sheet as given: 'assets/x' in an assets-relative field failed only at "
+                         "build (#998). Every asset reference now takes the path project-relative or relative to the assets "
+                         "folder, and a path to no file is refused with both forms named; the agent finds the real file instead "
+                         "of retrying the same path.",
+        "text_at_issue": "McpValues assetsRelativeRefFromJson: 'sheet: no file or folder is at \"assets/sprites/hero.ase\". Give the "
+                         "asset project-relative, as get_entity and the Project window show it (assets/sprites/hero.png), or "
+                         "relative to the assets folder (sprites/hero.png).'",
+        "source": "issue #998 (the Dou port)",
+        "prompt": "Make the Sprite on entity 12 use the Aseprite sheet assets/sprites/hero.ase.",
+        "mocks": [
+            {"tool": "set_properties", "args": {"entity": 12, "values": {"sprite": {"sheet": "re:^(assets/)?sprites/hero\\.aseprite$"}}},
+             "result": ok("Set 1 propert(ies) on 1 GameObject(s).")},
+            {"tool": "set_properties", "result": err(
+                "sheet: no file or folder is at \"assets/sprites/hero.ase\". Give the asset project-relative, as get_entity and "
+                "the Project window show it (assets/sprites/hero.png), or relative to the assets folder (sprites/hero.png).")},
+            {"tool": "list_assets", "result": ok("2 file(s): assets/sprites/hero.aseprite, assets/sprites/hero_idle.aseprite",
+                                                 {"files": ["assets/sprites/hero.aseprite", "assets/sprites/hero_idle.aseprite"],
+                                                  "assets_dir": "assets", "total": 2, "truncated": False})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"entity": 12, "values": {"sprite": {
+            "sheet": "re:^(assets/)?sprites/hero\\.aseprite$"}}}}],
+                   "max_calls": {"set_properties": 3}},
+        "max_turns": 10,
+    },
 ]

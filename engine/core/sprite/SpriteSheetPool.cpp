@@ -64,7 +64,23 @@ namespace {
         return false;
     }
 
+    std::shared_ptr<const SpriteSheetData> loadFromSource(const std::string& path, std::string& error);
+
+    // #998: the Project window and MCP name an asset "assets/sprites/a.aseprite", a game reads it
+    // relative to the assets folder ("sprites/a.aseprite"): a path in the first form that loads
+    // nothing is read in the second (a folder really named "assets" keeps working), as
+    // AnimationPlayer's clips (#532)
     std::shared_ptr<const SpriteSheetData> loadFromSources(const std::string& path, std::string& error){
+        static const std::string prefix = "assets/";
+        std::shared_ptr<const SpriteSheetData> sheet = loadFromSource(path, error);
+        if (!sheet && path.compare(0, prefix.size(), prefix) == 0){
+            std::string ignored;
+            sheet = loadFromSource(path.substr(prefix.size()), ignored);
+        }
+        return sheet;
+    }
+
+    std::shared_ptr<const SpriteSheetData> loadFromSource(const std::string& path, std::string& error){
         SpriteSheetSources::ensureRegistered();
         std::vector<Source> sources;
         {

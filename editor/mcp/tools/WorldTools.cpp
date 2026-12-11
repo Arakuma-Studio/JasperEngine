@@ -3396,7 +3396,8 @@ void setSheetSpriteFrames(const CallPtr& call, Target& target, UndoStep& step, b
     pixelart::aseprite::SheetSpriteRequest request;
     std::string error;
     if (has(args, "sheet")) {
-        if (!args["sheet"].is_string() || !McpValues::assetPathFromJson(target.project, args["sheet"].get<std::string>(), request.sheet, error)) {
+        // project-relative, or relative to the assets folder as set_properties takes it (#998)
+        if (!args["sheet"].is_string() || !McpValues::storedAssetPathFromJson(target.project, args["sheet"].get<std::string>(), request.sheet, error)) {
             step.fail(call, "sheet: " + (error.empty() ? std::string("a path to an .aseprite file or a texture") : error));
             return;
         }
