@@ -1304,7 +1304,7 @@ NAMESPACE_CACHE_GB = 20
 # The Android release players' jobs (build-release.yml players-android), one per release variant of
 # engine/player/variants.json (test_plan_lanes.py keeps the lists equal): one after another on one runner
 # they took 2 h 40 min (nightly 46192772195)
-ANDROID_RELEASE_VARIANTS = ("full", "ui", "core", "lite3d", "lite2d")
+ANDROID_RELEASE_VARIANTS = ("full", "ui", "core", "lite3d-bundles", "lite2d-bundles", "lite3d", "lite2d")
 WORKFLOW_JOBS = {
     "nightly": {"nightly-htmlui-vulkan": "linux", "nightly-htmlui-asan": "linux", "nightly-asan-gpu-slow": "linux",
                 "nightly-tsan": "linux", "nightly-texture-formats-vulkan": "linux", "nightly-unity": "linux",

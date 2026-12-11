@@ -244,7 +244,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [full, ui, core, lite3d, lite2d]
+        variant: [full, ui, core, lite3d-bundles, lite2d-bundles, lite3d, lite2d]
     env:
       PLAYER_PLATFORM: android
       PLAYER_VARIANTS: ${{ matrix.variant }}

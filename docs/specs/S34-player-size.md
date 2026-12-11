@@ -556,13 +556,17 @@ sample, not this scene on E's Mesa 23.
 - **(m) Content bundles are a module, `bundles`** (content-bundles.md, `JASPERENGINE_BUNDLES`), added
   after the tables above, which stay as measured: the bundle runtime, the pack version 2 reader, the
   content key vault and Monocypher. A project needs it with a bundle signing key or Protect Content;
-  `full`, `ui` and `core` carry it, `lite3d` and `lite2d` do not. On the Linux glcore release player
+  `full`, `ui` and `core` carry it, `lite3d` and `lite2d` do not, and two variants were added for it:
+  `lite3d-bundles` and `lite2d-bundles` (the lite ones with the module, listed before them: one module
+  more). On the Linux glcore release player
   (stripped, the merge base 4843c360f6 against the branch): the module costs 699,488 bytes in the full
   player and 701,792 in lite2d (symbols: 601,300, of which Monocypher 33,740 and the pack reader,
   signature, cipher and key vault 44,374); lite2d without it is 56,064 bytes over the base (the
-  readers' merged-index and content-layer hooks, the `Bundles` stubs). A 2D game with bundles takes
-  `core` (50,873,224 bytes) instead of `lite2d` (36,556,792): lite variants with the module
-  (37,258,584 bytes for lite2d) are the proposed follow-up.
+  readers' merged-index and content-layer hooks, the `Bundles` stubs). The variants, stripped: `core`
+  50,873,224 bytes, `lite3d-bundles` 38,722,456, `lite2d-bundles` 37,258,584, `lite3d` 38,020,584,
+  `lite2d` 36,556,792: a 2D game with bundles takes `lite2d-bundles` (701,792 bytes more than
+  `lite2d`), and `core` (14,316,432 more) only when that runtime is not installed. A script that
+  calls `Http` still takes `core`: Http is not on D5's reviewed shader-neutral list.
 
 ## Progress
 
