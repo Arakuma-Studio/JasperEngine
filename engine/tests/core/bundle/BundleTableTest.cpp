@@ -286,6 +286,35 @@ using namespace jasperengine::bundle;
         EXPECT_EQ(seenBy(t, "old", 100, kShared), "next@200");
     }
 
+    TEST(BundleTable, OneSourceStoredTwoWaysIsOneModule) {
+        // JasperArcade: base's build stores shared/App.lua raw, the minigame's .jbundle compressed, so
+        // the pack hashes differ. Both read App.scene, a field another module assigns: no exported
+        // name. One source is one module: no private copy, and no single-copy refusal
+        auto app = [](const std::string& source) {
+            LuaFile file = exporting({"background", "foreground"}, 0, true);
+            file.sha256 = source;
+            return file;
+        };
+        BundleManifest base = manifestOf("base", 100);
+        addLua(base, kShared, "raw-bytes", app("app-source"));
+        uses(base, kShared, {"background", "scene"});
+        BundleManifest game = manifestOf("game", 200);
+        addLua(game, kShared, "zstd-bytes", app("app-source"));
+        uses(game, kShared, {"scene"});
+        const BundleTable t = expectOrderIndependent({embeddedOf(base), fileOf(game)});
+        EXPECT_EQ(statusOf(t, "game", 200).status, BundleStatus::Active) << statusOf(t, "game", 200).reason;
+        EXPECT_TRUE(statusOf(t, "base", 100, BundleSource::Embedded).privateModules.empty());
+        EXPECT_EQ(label(t, t.resolveLua(indexOf(t, "base", 100, BundleSource::Embedded), kShared).bundle), "game@200");
+
+        // another source with the same lists is another module: base is broken against it (it reads
+        // `scene`, which no copy exports), and the single-copy rule refuses the bundle that supplies it
+        BundleManifest changed = manifestOf("game", 300);
+        addLua(changed, kShared, "zstd-bytes-2", app("app-source-2"));
+        uses(changed, kShared, {"scene"});
+        const BundleTable u = expectOrderIndependent({embeddedOf(base), fileOf(changed)});
+        EXPECT_EQ(statusOf(u, "game", 300).status, BundleStatus::NeedsUpdate);
+    }
+
     TEST(BundleTable, ScenesAndPrefabsComeFromTheNewestHolder) {
         BundleManifest base = manifestOf("base", 100);
         addScene(base, 1, "Menu", "menu");

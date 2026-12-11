@@ -76,6 +76,7 @@ json BundleManifest::toJson() const {
         }
         if (file.compat != 0) entry["compat"] = file.compat;
         if (file.singleCopy) entry["singleCopy"] = true;
+        if (!file.sha256.empty()) entry["sha256"] = file.sha256;
         if (!file.properties.empty()) entry["properties"] = manifestPropertiesJson(file.properties);
         luaMap[path] = std::move(entry);
     }
@@ -165,6 +166,7 @@ ManifestRead BundleManifest::fromJson(const json& in, BundleManifest& out, std::
             if (!item.exportsOpen) item.exports = exports->get<std::vector<std::string>>();
             item.compat = entry.value("compat", 0);
             item.singleCopy = entry.value("singleCopy", false);
+            item.sha256 = entry.value("sha256", std::string());
             if (const auto properties = entry.find("properties"); properties != entry.end())
                 item.properties = manifestPropertiesFrom(*properties);
             manifest.lua.emplace(path, std::move(item));

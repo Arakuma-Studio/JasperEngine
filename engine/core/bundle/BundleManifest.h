@@ -73,6 +73,10 @@ namespace jasperengine::bundle {
         std::vector<std::string> exports;
         int compat = 0;                    // ---@compat <n>
         bool singleCopy = false;           // ---@single_copy
+        // SHA-256 of the source the export analysed ("" before it was recorded): copies of one
+        // source are one module (R21), whatever each pack stores of it (raw in a build, compressed
+        // or encrypted in a .jbundle)
+        std::string sha256;
         // the properties the file declares as an attachable script (empty when it declares none)
         std::vector<ScriptProperty> properties;
         bool operator==(const LuaFile&) const = default;
