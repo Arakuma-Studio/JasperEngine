@@ -108,10 +108,15 @@ LFS locks or Subversion's `svn:needs-lock`.
 - Lock and Unlock in the menus; the Inspector of a lockable asset or an open scene shows a banner:
   "Not locked" with Lock, "Locked by you" with Unlock, or "Locked by <owner> — read only", which
   makes the Inspector read-only until you press Edit Anyway.
-- **Lock on Edit** (Preferences > Version Control): Ask (default) asks "Lock <file>?" (Lock / Edit
-  Without Lock / Cancel, which undoes the edit) when your first edit dirties a lockable scene or
-  changes a lockable asset's import settings; Auto locks in the background and says so when it
-  fails; Off never asks. A file locked by someone else always warns first.
+- **Lock on Edit** (Preferences > Version Control): Ask (default) asks "Lock <file>?" when your
+  first edit dirties a lockable scene or changes a lockable asset's import settings. One edit of
+  several files asks once. The answers are Lock, Edit Without Lock, and Undo the Edit, which undoes
+  that edit and is greyed out once you have edited on top of it. Two more answer for every file:
+  Lock All Files This Session and Edit All Files Without Lock This Session.
+  - The answers hold until the project closes or you change Lock on Edit.
+  - Auto locks in the background and asks what to do when a lock fails. Off never asks.
+  - A file locked by someone else always warns first ("Locked by <owner>").
+  - The question comes after the edit, so an agent's other edits go on while it is open.
 - A save refused because the file is read-only (LFS and needs-lock checkouts) offers Lock and
   Save, or Make Writable and Save.
 - Unlocking someone else's lock is forced and asks first: tell them.

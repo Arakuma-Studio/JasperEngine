@@ -7,6 +7,7 @@
 #include "Out.h"
 #include "Project.h"
 #include "Theme.h"
+#include "command/CommandGroup.h"
 #include "command/CommandHistory.h"
 #include "command/UndoTimeline.h"
 #include "command/type/SetAssetMetaCmd.h"
@@ -31,16 +32,55 @@ namespace jasperengine::editor::vcs {
 namespace fs = std::filesystem;
 
 struct VcsUi::Dialog {
+    struct Choice {
+        std::string label;
+        std::function<void()> action;       // null: Cancel
+        std::function<std::string()> refusal;   // why it is greyed out now ("" or null: it is not)
+        bool newRow = false;
+    };
     std::string title;
     std::string message;
-    std::vector<std::pair<std::string, std::function<void()>>> choices;
+    std::vector<Choice> choices;
+    // lock-on-edit's prompts: about edits already made, so agent edits go on meanwhile
+    LockPrompt kind = LockPrompt::None;
+    std::vector<fs::path> files;
+    std::vector<LockStep> steps;
+    std::string detail;     // LockedByOther: the owner; LockFailed: why
     bool opened = false;
+    bool dropped = false;   // its project closed: the popup closes unanswered
     uint64_t id = 0;
 };
 
 namespace {
 
     uint64_t nextDialogId = 1;
+    // bumped by forgetLockAnswers: every VcsUi forgets its answers on its next look
+    uint64_t lockAnswersGeneration = 0;
+
+    // "a.fbx", "a.fbx and b.png", "a.fbx, b.png and 3 more"
+    std::string fileNames(const std::vector<fs::path>& files) {
+        constexpr size_t shown = 6;
+        std::string out;
+        for (size_t i = 0; i < files.size() && i < shown; i++) {
+            if (i > 0) out += (i + 1 == files.size() ? " and " : ", ");
+            out += files[i].filename().string();
+        }
+        if (files.size() > shown) out += " and " + std::to_string(files.size() - shown) + " more";
+        return out;
+    }
+
+    // The import-settings edits (SetAssetMetaCmd) of a project-history command newer than `mark`;
+    // a command a group holds that never was a step of its own (serial 0) is as new as its group
+    void collectMetaEdits(const Command* command, unsigned long long mark, std::vector<fs::path>& assets) {
+        if (!command || (command->serial() != 0 && command->serial() <= mark)) return;
+        if (const auto* meta = dynamic_cast<const SetAssetMetaCmd*>(command)) {
+            assets.push_back(meta->getAsset());
+            return;
+        }
+        if (const auto* group = dynamic_cast<const CommandGroup*>(command)) {
+            for (const std::unique_ptr<Command>& child : group->getCommands()) collectMetaEdits(child.get(), mark, assets);
+        }
+    }
 
     bool isDocument(const fs::path& file) {
         const fs::path extension = file.extension();
@@ -104,43 +144,82 @@ void VcsUi::ask(std::string title, std::string message, std::vector<std::pair<st
     auto dialog = std::make_unique<Dialog>();
     dialog->title = std::move(title);
     dialog->message = std::move(message);
-    dialog->choices = std::move(choices);
+    for (auto& [label, action] : choices) dialog->choices.push_back({std::move(label), std::move(action), nullptr, false});
     dialog->id = nextDialogId++;
     dialogs.push_back(std::move(dialog));
 }
 
+bool VcsUi::wantsFrame() const {
+    return dialogWaiting || (!dialogs.empty() && !dialogs.front()->opened && !dialogBlocked);
+}
+
 void VcsUi::drawDialogs() {
+    dialogWaiting = false;
+    dialogBlocked = false;
     if (dialogs.empty()) return;
     Dialog& dialog = *dialogs.front();
     const std::string popupId = dialog.title + "##vcs_dialog_" + std::to_string(dialog.id);
+    if (dialog.dropped) {
+        if (dialog.opened && EditorModal::begin(popupId.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize, EditorModal::Role::Advisory)) {
+            ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        for (const fs::path& file : dialog.files) asking.erase(file);
+        dialogs.erase(dialogs.begin());
+        return;
+    }
     if (!dialog.opened) {
+        // opened over another popup at this level, it would close that one: it waits for it
+        if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+            dialogBlocked = true;
+            return;
+        }
         ImGui::OpenPopup(popupId.c_str());
         dialog.opened = true;
+        dialogWaiting = true;
     }
     bool close = false;
     std::function<void()> chosen;
     ImGui::SetNextWindowSizeConstraints(ImVec2(Theme::dpi(320.0f), 0.0f), ImVec2(Theme::dpi(640.0f), FLT_MAX));
-    if (EditorModal::begin(popupId.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    const EditorModal::Role role = dialog.kind == LockPrompt::None ? EditorModal::Role::Dialog : EditorModal::Role::Advisory;
+    if (EditorModal::begin(popupId.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize, role)) {
         EditorModal::message(dialog.message);
         ImGui::PushTextWrapPos(Theme::dpi(600.0f));
         ImGui::TextUnformatted(dialog.message.c_str());
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
+        bool refusalShown = false;
         for (size_t i = 0; i < dialog.choices.size(); i++) {
-            if (i > 0) ImGui::SameLine();
+            const Dialog::Choice& option = dialog.choices[i];
+            if (i > 0 && !option.newRow) ImGui::SameLine();
+            const std::string refusal = option.refusal ? option.refusal() : std::string();
+            if (!refusal.empty() && !refusalShown) {
+                EditorModal::error(option.label + " is greyed out: " + refusal);
+                refusalShown = true;
+            }
             // a null action is the Cancel of ask(); the others answer by their label's words
-            const std::string choice = dialog.choices[i].second ? EditorModal::choiceOf(dialog.choices[i].first) : std::string("cancel");
-            if (EditorModal::button(dialog.choices[i].first.c_str(), choice.c_str())) {
-                chosen = dialog.choices[i].second;
+            const std::string choice = option.action ? EditorModal::choiceOf(option.label) : std::string("cancel");
+            ImGui::BeginDisabled(!refusal.empty());
+            if (EditorModal::button(option.label.c_str(), choice.c_str())) {
+                chosen = option.action;
                 close = true;
             }
+            ImGui::EndDisabled();
+            if (!refusal.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", refusal.c_str());
         }
         if (close) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
+    } else if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+        // another popup opened at its level took its place: it opens again once that one closes
+        dialog.opened = false;
+        dialogBlocked = true;
+        return;
     } else {
         close = true;
     }
     if (close) {
+        // what the answer does may ask again about the same files (a lock that fails)
+        for (const fs::path& file : dialog.files) asking.erase(file);
         dialogs.erase(dialogs.begin());
         if (chosen) chosen();
     }
@@ -604,12 +683,27 @@ void VcsUi::offerReadOnlySave(const fs::path& file, std::function<void()> retryS
 
 // ---------------------------------------------------------------- lock-on-edit (R12)
 
-void VcsUi::lockOnEdit() {
-    VcsService& service = project->getVcs();
-    if (!service.active() || !service.caps().locking || !service.snapshot()) return;
-    const LockOnEdit mode = AppSettings::getVersionControlSettings().lockOnEdit;
-    // the first edit of a lockable file: a document becoming dirty, an asset's import settings
-    std::vector<std::pair<fs::path, uint32_t>> edited;
+void VcsUi::forgetLockAnswers() {
+    lockAnswersGeneration++;
+}
+
+void VcsUi::forgetSession(bool projectChanged) {
+    editAnyway.clear();
+    editWithoutLock.clear();
+    toldWithoutLock.clear();
+    sessionMode.reset();
+    if (!projectChanged) return;
+    // the prompts of the project that closed are about its files and its history
+    for (const std::unique_ptr<Dialog>& dialog : dialogs) {
+        if (dialog->kind != LockPrompt::None) dialog->dropped = true;
+    }
+    wasModified.clear();
+    lockNotices.clear();
+}
+
+std::vector<VcsUi::LockEdit> VcsUi::collectEdits() {
+    std::vector<LockEdit> edited;
+    // a document becoming dirty: its first edit
     for (SceneProject* sceneProject : project->getScenesAndPrefabStages()) {
         const bool modified = sceneProject->isModified;
         bool& before = wasModified[sceneProject->id];
@@ -617,46 +711,249 @@ void VcsUi::lockOnEdit() {
             fs::path file = sceneProject->filepath;
             if (const PrefabStage* stage = project->getPrefabStage(sceneProject->id)) file = stage->assetPath;
             if (file.is_relative()) file = project->getProjectPath() / file;
-            edited.emplace_back(file, sceneProject->id);
+            const CommandHistory* history = UndoTimeline::sceneHistory(sceneProject->id);
+            const UndoEntry* top = history ? history->top() : nullptr;
+            edited.push_back({file, {sceneProject->id, top ? top->info.id : 0}});
         }
         before = modified;
     }
-    if (const UndoEntry* top = project->getProjectCommandHistory()->top()) {
-        if (top->info.id != projectHistorySeen) {
-            projectHistorySeen = top->info.id;
-            if (const auto* meta = dynamic_cast<const SetAssetMetaCmd*>(top->cmd.get())) {
-                edited.emplace_back(project->getProjectPath() / meta->getAsset(), 0);
-            }
-        }
+    // an asset's import settings: every new command of the project history, in groups too (one
+    // call over several files is one step); undo and redo bring back no new command
+    const CommandHistory* history = project->getProjectCommandHistory();
+    const UndoEntry* top = history ? history->top() : nullptr;
+    if (!top || top->cmd->serial() <= metaMark) return edited;
+    const unsigned long long mark = metaMark;
+    const std::vector<const UndoEntry*> entries = history->entries();
+    for (size_t i = 0; i < history->appliedCount() && i < entries.size(); i++) {
+        const UndoEntry* entry = entries[i];
+        if (entry->cmd->serial() <= mark) continue;
+        metaMark = std::max(metaMark, entry->cmd->serial());
+        std::vector<fs::path> assets;
+        collectMetaEdits(entry->cmd.get(), mark, assets);
+        for (const fs::path& asset : assets) edited.push_back({project->getProjectPath() / asset, {0, entry->info.id}});
     }
-    for (const auto& [file, sceneId] : edited) {
+    return edited;
+}
+
+void VcsUi::lockOnEdit() {
+    if (answersGeneration != lockAnswersGeneration) {
+        answersGeneration = lockAnswersGeneration;
+        forgetSession(false);
+    }
+    if (project->getProjectPath() != sessionProject) {
+        sessionProject = project->getProjectPath();
+        forgetSession(true);
+    }
+    // the marks move even while there is nothing to lock: an edit made then never asks later
+    const std::vector<LockEdit> edited = collectEdits();
+    VcsService& service = project->getVcs();
+    if (edited.empty() || !service.active() || !service.caps().locking || !service.snapshot()) return;
+    const LockOnEdit mode = sessionMode.value_or(AppSettings::getVersionControlSettings().lockOnEdit);
+
+    std::vector<fs::path> toAsk, toLock, withoutLock;
+    std::vector<LockStep> askSteps, lockSteps;
+    std::map<std::string, std::pair<std::vector<fs::path>, std::vector<LockStep>>> lockedByOther;
+    for (const LockEdit& edit : edited) {
+        const fs::path& file = edit.file;
         const VcsChange* change = service.find(file);
         const bool lockable = service.isLockable(file) || (change && change->lock != LockState::Unsupported);
         if (!lockable) continue;
         const LockState lock = change ? change->lock : LockState::Unlocked;
         if (lock == LockState::LockedByMe) continue;
-        Project* owner = project;
-        const uint32_t document = sceneId;
-        auto undoEdit = [owner, document]() {
-            if (document != 0) UndoTimeline::undo(document);
-            else owner->getProjectCommandHistory()->undo();
+        // another edit of a file a prompt asks about: Undo the Edit takes it too
+        if (asking.count(file)) {
+            for (const std::unique_ptr<Dialog>& dialog : dialogs) {
+                if (dialog->dropped || std::find(dialog->files.begin(), dialog->files.end(), file) == dialog->files.end()) continue;
+                dialog->steps.push_back(edit.step);
+                composeLockPrompt(*dialog);
+            }
+            continue;
+        }
+        auto add = [&edit](std::vector<fs::path>& files, std::vector<LockStep>& steps) {
+            if (std::find(files.begin(), files.end(), edit.file) == files.end()) files.push_back(edit.file);
+            steps.push_back(edit.step);
         };
         if (lock == LockState::LockedByOther) {
-            // always a warning: the edit continues only after Edit Anyway
+            // always a warning, whatever the mode: the edit may conflict with theirs
             if (editAnyway.count(file)) continue;
-            ask("Locked by " + change->lockOwner, fileName(file) + " is locked by " + change->lockOwner + ". Your edit may conflict with theirs.",
-                {{"Edit Anyway", [this, file]() { editAnyway.insert(file); }}, {"Undo the Edit", undoEdit}});
+            auto& [files, steps] = lockedByOther[change->lockOwner];
+            add(files, steps);
             continue;
         }
-        if (mode == LockOnEdit::Off || editWithoutLock.count(file)) continue;
-        if (mode == LockOnEdit::Auto) {
-            lockFile(file, nullptr);
-            continue;
+        if (editWithoutLock.count(file)) continue;
+        if (mode == LockOnEdit::Off) {
+            if (!toldWithoutLock.count(file) && std::find(withoutLock.begin(), withoutLock.end(), file) == withoutLock.end()) withoutLock.push_back(file);
+        } else if (mode == LockOnEdit::Auto) {
+            add(toLock, lockSteps);
+        } else {
+            add(toAsk, askSteps);
         }
-        ask("Lock " + fileName(file) + "?", fileName(file) + " is lockable: lock it so no one else edits it while you do.",
-            {{"Lock", [this, file]() { lockFile(file, nullptr); }},
-             {"Edit Without Lock", [this, file]() { editWithoutLock.insert(file); }},
-             {"Cancel", undoEdit}});
+    }
+    if (!withoutLock.empty()) {
+        lockNotices.push_back(fileNames(withoutLock) + (withoutLock.size() == 1 ? " was" : " were") + " edited without a lock (" +
+                              (sessionMode ? std::string("Edit All Files Without Lock This Session") : std::string("Lock on Edit is off")) +
+                              "): someone else may edit " + (withoutLock.size() == 1 ? "it" : "them") + " too; lock_files locks a file.");
+        // said once per file for the session
+        toldWithoutLock.insert(withoutLock.begin(), withoutLock.end());
+    }
+    if (!toLock.empty()) {
+        lockNotices.push_back("Locking " + fileNames(toLock) + " in the background (" +
+                              (sessionMode ? std::string("Lock All Files This Session") : std::string("Lock on Edit is auto")) +
+                              "); a lock that fails opens a prompt.");
+        lockFiles(toLock, lockSteps);
+    }
+    if (!toAsk.empty()) askAboutLock(LockPrompt::Lock, toAsk, askSteps, {});
+    for (const auto& [owner, edits] : lockedByOther) askAboutLock(LockPrompt::LockedByOther, edits.first, edits.second, owner);
+}
+
+std::string VcsUi::takeLockNotices() {
+    lockOnEdit();
+    std::string text;
+    for (const std::string& notice : lockNotices) text += (text.empty() ? "" : " ") + notice;
+    lockNotices.clear();
+    return text;
+}
+
+void VcsUi::lockFiles(const std::vector<fs::path>& files, const std::vector<LockStep>& steps) {
+    VcsService& service = project->getVcs();
+    std::vector<RepoPath> keys;
+    for (const fs::path& file : files) {
+        RepoPath key;
+        if (service.toKey(file, key)) keys.push_back(key);
+    }
+    if (keys.empty()) return;
+    // while the lock is on its way their edits ask nothing
+    asking.insert(files.begin(), files.end());
+    const fs::path opened = project->getProjectPath();
+    service.lock(std::move(keys), [this, files, steps, opened](const VcsResult& result) {
+        for (const fs::path& file : files) asking.erase(file);
+        if (result.ok) return;
+        const std::string message = "Could not lock " + fileNames(files) + ": " + result.message;
+        Out::warning("%s", message.c_str());
+        StatusBar::setTransientMessage(message, 6.0);
+        // an agent reads no toast: a prompt it is told about, unless that project is gone
+        if (project->getProjectPath() == opened) askAboutLock(LockPrompt::LockFailed, files, steps, result.message);
+    });
+}
+
+void VcsUi::askAboutLock(LockPrompt kind, const std::vector<fs::path>& files, const std::vector<LockStep>& steps, const std::string& detail) {
+    // files asked about while a prompt of theirs waits unopened join it: one prompt per call
+    Dialog* dialog = nullptr;
+    if (!dialogs.empty()) {
+        Dialog& last = *dialogs.back();
+        if (!last.opened && !last.dropped && last.kind == kind && last.detail == detail) dialog = &last;
+    }
+    if (!dialog) {
+        dialogs.push_back(std::make_unique<Dialog>());
+        dialog = dialogs.back().get();
+        dialog->kind = kind;
+        dialog->detail = detail;
+        dialog->id = nextDialogId++;
+    }
+    for (const fs::path& file : files) {
+        if (std::find(dialog->files.begin(), dialog->files.end(), file) == dialog->files.end()) dialog->files.push_back(file);
+        asking.insert(file);
+    }
+    dialog->steps.insert(dialog->steps.end(), steps.begin(), steps.end());
+    composeLockPrompt(*dialog);
+
+    std::string choices;
+    for (const Dialog::Choice& choice : dialog->choices) choices += (choices.empty() ? "" : ", ") + EditorModal::choiceOf(choice.label);
+    const bool one = dialog->files.size() == 1;
+    std::string why;
+    if (kind == LockPrompt::Lock) why = fileNames(dialog->files) + (one ? " is" : " are") + " lockable and not locked by you";
+    else if (kind == LockPrompt::LockedByOther) why = fileNames(dialog->files) + (one ? " is" : " are") + " locked by " + detail + ": your edit may conflict with theirs";
+    else why = dialog->message;
+    std::string notice = "The editor asks \"" + dialog->title + "\" (" + why + "); other edits go on meanwhile. respond_dialog choice: " + choices + ".";
+    if (kind == LockPrompt::Lock) {
+        notice += " The all_files answers hold until the project closes; set_project_settings editor.vcs.lock_on_edit off or auto stops the asking.";
+    }
+    lockNotices.push_back(std::move(notice));
+}
+
+void VcsUi::composeLockPrompt(Dialog& dialog) {
+    const std::vector<fs::path> files = dialog.files;
+    const std::vector<LockStep> steps = dialog.steps;
+    const std::string names = fileNames(files);
+    const bool one = files.size() == 1;
+    auto undo = Dialog::Choice{"Undo the Edit", [this, steps]() { undoSteps(steps); }, [this, steps]() { return undoRefusal(steps); }, false};
+    auto withoutLock = Dialog::Choice{"Edit Without Lock", [this, files]() { editWithoutLock.insert(files.begin(), files.end()); }, nullptr, false};
+    dialog.choices.clear();
+    switch (dialog.kind) {
+        case LockPrompt::Lock:
+            dialog.title = one ? "Lock " + names + "?" : "Lock " + std::to_string(files.size()) + " Files?";
+            dialog.message = names + (one ? " is" : " are") + " lockable and not locked by you: lock " + (one ? "it" : "them") +
+                             " so no one else edits " + (one ? "it" : "them") + " while you do. Edit Without Lock asks no more about " +
+                             (one ? "it" : "them") + " this session (until the project closes); the All Files answers hold for every file this "
+                             "session. Preferences > Version Control > Lock on Edit sets Off, Ask or Auto for good.";
+            dialog.choices.push_back({"Lock", [this, files, steps]() { lockFiles(files, steps); }, nullptr, false});
+            dialog.choices.push_back(withoutLock);
+            dialog.choices.push_back(undo);
+            dialog.choices.push_back({"Lock All Files This Session", [this, files, steps]() {
+                                          sessionMode = LockOnEdit::Auto;
+                                          lockFiles(files, steps);
+                                      }, nullptr, true});
+            dialog.choices.push_back({"Edit All Files Without Lock This Session", [this, files]() {
+                                          sessionMode = LockOnEdit::Off;
+                                          editWithoutLock.insert(files.begin(), files.end());
+                                      }, nullptr, false});
+            break;
+        case LockPrompt::LockedByOther:
+            dialog.title = "Locked by " + dialog.detail;
+            dialog.message = names + (one ? " is" : " are") + " locked by " + dialog.detail + ". Your edit may conflict with theirs.";
+            dialog.choices.push_back({"Edit Anyway", [this, files]() { editAnyway.insert(files.begin(), files.end()); }, nullptr, false});
+            dialog.choices.push_back(undo);
+            break;
+        case LockPrompt::LockFailed:
+            dialog.title = "Could not lock " + (one ? names : std::to_string(files.size()) + " files");
+            dialog.message = "Could not lock " + names + ": " + dialog.detail;
+            dialog.choices.push_back({"Lock", [this, files, steps]() { lockFiles(files, steps); }, nullptr, false});
+            dialog.choices.push_back(withoutLock);
+            dialog.choices.push_back(undo);
+            break;
+        case LockPrompt::None:
+            break;
+    }
+}
+
+std::string VcsUi::undoRefusal(const std::vector<LockStep>& steps) const {
+    // the edit's steps must be the newest of their history: undo takes exactly them, never a
+    // later edit of someone else (a step a later fold took in keeps the oldest id)
+    std::map<uint32_t, std::set<uint64_t>> byHistory;
+    for (const LockStep& step : steps) {
+        if (step.id != 0) byHistory[step.sceneId].insert(step.id);
+    }
+    if (byHistory.empty()) return "no undo step holds the edit";
+    for (const auto& [sceneId, ids] : byHistory) {
+        const CommandHistory* history = sceneId == 0 ? project->getProjectCommandHistory() : UndoTimeline::sceneHistory(sceneId);
+        if (!history) return "its document is closed";
+        const std::vector<const UndoEntry*> entries = history->entries();
+        const uint64_t oldest = *ids.begin();
+        bool found = false;
+        for (size_t i = 0; i < history->appliedCount() && i < entries.size(); i++) {
+            const uint64_t id = entries[i]->info.id;
+            if (id < oldest) continue;
+            if (!ids.count(id)) return "later edits are on top of it; undo those first";
+            found = true;
+        }
+        if (!found) return "it is undone already";
+    }
+    return {};
+}
+
+void VcsUi::undoSteps(const std::vector<LockStep>& steps) {
+    if (!undoRefusal(steps).empty()) return;
+    std::map<uint32_t, uint64_t> oldest;
+    for (const LockStep& step : steps) {
+        if (step.id == 0) continue;
+        auto [it, added] = oldest.emplace(step.sceneId, step.id);
+        if (!added) it->second = std::min(it->second, step.id);
+    }
+    for (const auto& [sceneId, id] : oldest) {
+        CommandHistory* history = sceneId == 0 ? project->getProjectCommandHistory() : UndoTimeline::sceneHistory(sceneId);
+        while (history && history->top() && history->top()->info.id >= id) {
+            if (!history->undo()) break;
+        }
     }
 }
 

@@ -8,6 +8,10 @@
 // reasons disabled items give, the status bar's branch segment, the Inspector's lock banner, the
 // confirmations (a revert of unsaved documents, a save of a read-only file) and lock-on-edit.
 // App owns one; everything here runs on the main thread, every VCS process off it.
+//
+// Lock-on-edit asks after the edit (the edit is in the history already): its prompts are advisory
+// modals (EditorModal::Role::Advisory) that refuse no agent edit, and what was answered holds for
+// the session, which ends when the project closes or editor.vcs.lock_on_edit is written.
 
 #include "vcs/VcsTypes.h"
 
@@ -16,12 +20,14 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
 namespace jasperengine::editor {
     class Project;
+    enum class LockOnEdit : int;    // AppSettings.h
 }
 
 namespace jasperengine::editor::vcs {
@@ -84,13 +90,42 @@ namespace jasperengine::editor::vcs {
         // A modal question with its choices, after the ones already asked (a null action: Cancel)
         void ask(std::string title, std::string message, std::vector<std::pair<std::string, std::function<void()>>> choices);
 
+        // ---- R12 lock-on-edit for MCP: looks at the edits made so far, then says once what it did
+        // about them and about locks that failed since (a prompt it opened, files edited without a
+        // lock or being locked); "" when nothing
+        std::string takeLockNotices();
+        // The session's lock-on-edit answers are forgotten (a write of editor.vcs.lock_on_edit)
+        static void forgetLockAnswers();
+        // A dialog waits for its first frames (a headless editor gets no other reason to draw)
+        bool wantsFrame() const;
+
     private:
         struct Dialog;
+        // an edit lock-on-edit undoes with Undo the Edit: a step of a scene's history, or of the
+        // project's (sceneId 0)
+        struct LockStep {
+            uint32_t sceneId = 0;
+            uint64_t id = 0;
+        };
+        struct LockEdit {
+            std::filesystem::path file;
+            LockStep step;
+        };
+        enum class LockPrompt : uint8_t { None, Lock, LockedByOther, LockFailed };
+
         void drawDialogs();
         void drawTextDiff();
         void startRevert(const std::vector<std::filesystem::path>& files);
         void lockOnEdit();
+        std::vector<LockEdit> collectEdits();
         void lockFile(const std::filesystem::path& file, std::function<void(bool)> done);
+        void lockFiles(const std::vector<std::filesystem::path>& files, const std::vector<LockStep>& steps);
+        void askAboutLock(LockPrompt kind, const std::vector<std::filesystem::path>& files, const std::vector<LockStep>& steps,
+                          const std::string& detail);
+        void composeLockPrompt(Dialog& dialog);
+        std::string undoRefusal(const std::vector<LockStep>& steps) const;
+        void undoSteps(const std::vector<LockStep>& steps);
+        void forgetSession(bool projectChanged);
 
         Project* project;
         std::unique_ptr<VcsCommitWindow> commitWindow;
@@ -106,12 +141,23 @@ namespace jasperengine::editor::vcs {
         std::string textDiff;
         bool textDiffPending = false;
 
-        // lock-on-edit: each document's dirty state last frame, and what was decided for it
+        bool dialogWaiting = false;             // the front dialog's popup opened this frame
+        bool dialogBlocked = false;             // ... or waits for another popup to close
+        bool appFocused = true;
+
+        // lock-on-edit: each document's dirty state last look, and what the session answered
         std::map<uint32_t, bool> wasModified;
         std::set<std::filesystem::path> editAnyway;        // locked by someone else: edit anyway
-        std::set<std::filesystem::path> editWithoutLock;   // Ask answered "Edit Without Lock"
-        bool appFocused = true;
-        uint64_t projectHistorySeen = 0;        // the project history's newest step id last seen
+        std::set<std::filesystem::path> editWithoutLock;   // Edit Without Lock
+        std::set<std::filesystem::path> toldWithoutLock;   // Off: said once that it was edited without a lock
+        std::set<std::filesystem::path> asking;            // in a prompt not answered yet
+        std::optional<LockOnEdit> sessionMode;              // the All Files buttons: Auto or Off until the project closes
+        // the newest project-history command looked at (Command::serial): undo and redo bring back
+        // older ones, which are no new edit
+        unsigned long long metaMark = 0;
+        std::vector<std::string> lockNotices;              // for takeLockNotices
+        std::filesystem::path sessionProject;
+        uint64_t answersGeneration = 0;
     };
 
 }
