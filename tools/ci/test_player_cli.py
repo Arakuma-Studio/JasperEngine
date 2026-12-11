@@ -319,6 +319,16 @@ def check_bundles_off(args, players: Path, out: Path) -> None:
     print(f"ok: bundles-off: {player[0] if player else '?'} has no bundles module; Bundles.list() answers not_available")
 
 
+BUNDLES_LITE_MENU = """local Menu = {}
+function Menu:start()
+    for _, b in ipairs(Bundles.list()) do
+        print("[bundles] bundle " .. b.name .. " " .. b.stamp .. " " .. b.source .. " " .. b.status)
+    end
+end
+return Menu
+"""
+
+
 def check_bundles_lite(args, players: Path, out: Path) -> None:
     """content-bundles.md, Deviations (the S34 module bundles): tools/fixtures/bundles WITH a bundle signing key (so the
     module is needed) and nothing else of a larger variant is built with the smallest installed Linux release player
@@ -329,6 +339,9 @@ def check_bundles_lite(args, players: Path, out: Path) -> None:
     if not backend:
         raise Failure(f"no linux-x64-<backend>-release-lite2d-bundles runtime in {players}: PLAYER_VARIANTS=lite2d-bundles tools/build.sh players")
     project = fresh_copy(FIXTURES / "bundles", out / "bundles-lite-project")
+    # (the fixture's menu downloads with Http, which S34 has not reviewed as shader neutral: it would
+    # need the runtime shader compiler, and core; this menu only lists the bundles)
+    (project / "Menu.lua").write_text(BUNDLES_LITE_MENU)
     secret = out / "bundles-lite-key" / "game.jbkey"
     shutil.rmtree(secret.parent, ignore_errors=True)
     env = {**editor_env(players), "JASPER_BUNDLE_SIGNING_KEY": str(secret), "SOURCE_DATE_EPOCH": "1000"}
