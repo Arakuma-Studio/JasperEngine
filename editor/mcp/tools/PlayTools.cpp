@@ -21,6 +21,9 @@
 #include "McpTools.h"
 
 #include "debug/DebugOverlay.h"
+#include "platform/DeviceConsole.h"
+#include "platform/DeviceRunner.h"
+#include "thread/ThreadUtil.h"
 #include "HtmlUiShared.h"
 #include "PlayViewCommon.h"
 
@@ -31,6 +34,7 @@
 #include "mcp/McpRegistry.h"
 #include "mcp/McpSchema.h"
 #include "mcp/McpServer.h"
+#include "mcp/McpUndo.h"
 #include "mcp/McpValues.h"
 #include "subsystem/VideoPlayerSystem.h"
 
@@ -46,6 +50,7 @@
 #include "input/InputScript.h"
 #include "recorder/RecordInput.h"
 #include "Platform.h"
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include "audio/AudioAnalysis.h"
@@ -1524,6 +1529,39 @@ bool luaTruthy(const Json& value) {
 
 // ================================================================== play start jobs
 
+constexpr const char* kNotSavedNext =
+    "Changed by another client or the editor's user (or by none known), so Play ran them from memory and did not save "
+    "them: save_scene saves one if its changes are yours to keep. Unnamed `jasperengine-editor call`s are one client: "
+    "two agents name themselves with call --client.";
+
+std::vector<std::string> notSavedNames(const Json& notSaved) {
+    std::vector<std::string> names;
+    for (const Json& entry : notSaved) names.push_back(entry.value("scene", std::string()));
+    return names;
+}
+
+std::string quotedSceneNames(const std::vector<std::string>& names) {
+    std::string text;
+    for (const std::string& name : names) text += (text.empty() ? "\"" : ", \"") + name + "\"";
+    return text;
+}
+
+// in the job's result, so get_job (and `call`, which follows the job) has it too
+void addPlaySaves(McpContext& ctx, Json& data) {
+    const Project* project = ctx.project();
+    if (!project) return;
+    const PlaySaveReport& saves = project->getPlaySaveReport();
+    if (!saves.saved.empty()) data["saved_scenes"] = saves.saved;
+    if (saves.notSaved.empty()) return;
+    Json notSaved = Json::array();
+    for (const PlaySaveReport::Unsaved& scene : saves.notSaved) {
+        notSaved.push_back({{"scene", scene.scene}, {"why", scene.why}, {"changed_by", scene.changedBy}});
+    }
+    data["not_saved"] = notSaved;
+    // a replay's next (wait for it) stays: the text says this one
+    if (!data.contains("next")) data["next"] = kNotSavedNext;
+}
+
 Json startResultJson(McpContext& ctx, uint64_t startLogId, double seconds) {
     Json data = w3::playStateJson(ctx);
     const input::ParsedScript* replay = recordinput::RecordInput::get().replayScript();
@@ -1544,6 +1582,7 @@ Json startResultJson(McpContext& ctx, uint64_t startLogId, double seconds) {
     data["console_cursor_at_start"] = startLogId;
     data["problems"] = problemsSince(startLogId, 30);
     data["next_cursor"] = Out::lastLogId();
+    addPlaySaves(ctx, data);
     return data;
 }
 
@@ -1622,6 +1661,7 @@ bool isScriptStartupError(const Json& entry) {
     return message.rfind("Lua ", 0) == 0 && message.find("() failed for") != std::string::npos;
 }
 
+
 ToolResult playStartResult(McpContext& ctx, const McpJob& job, bool screenshotLater) {
     (void)screenshotLater;
     Json data = job.result();
@@ -1631,6 +1671,10 @@ ToolResult playStartResult(McpContext& ctx, const McpJob& job, bool screenshotLa
     if (const Project* project = ctx.project(); project && !project->getAudioCaptureError().empty()) {
         data["audio_capture_error"] = project->getAudioCaptureError();
     }
+    // what this start saved, and the scenes it played from memory unsaved (#598)
+    std::string savesText;
+    if (data.contains("saved_scenes")) savesText += " Saved: " + quotedSceneNames(data["saved_scenes"].get<std::vector<std::string>>()) + ".";
+    if (data.contains("not_saved")) savesText += " Not saved: " + quotedSceneNames(notSavedNames(data["not_saved"])) + ". " + kNotSavedNext;
     const Json problems = data.value("problems", Json::array());
     Json scriptErrors = Json::array();
     for (const Json& entry : problems) {
@@ -1650,7 +1694,7 @@ ToolResult playStartResult(McpContext& ctx, const McpJob& job, bool screenshotLa
         return ToolResult::error(text, data);
     }
     if (job.status() == JobStatus::Succeeded) {
-        text = job.message() + " Started in " + std::to_string(data.value("startup_seconds", 0.0)).substr(0, 5) + " s.";
+        text = job.message() + " Started in " + std::to_string(data.value("startup_seconds", 0.0)).substr(0, 5) + " s." + savesText;
         if (data.contains("audio_capture_error")) text += " Audio capture failed: " + data["audio_capture_error"].get<std::string>() + ".";
         if (AudioCapture::isActive()) {
             data["audio_capture"] = {{"session", AudioCapture::sessionId()}, {"next", "play stop gives the numbers; audio_session report (group audio) reads them"}};
@@ -1903,7 +1947,7 @@ void playStart(const CallPtr& call, const Json& sceneRef) {
     state().pendingStartLogId = startLogId;
     if (replay) recordinput::RecordInput::get().prepareReplay(replay, inputFile);
     if (args.contains("data")) gametests::PlayData::get().setNextSession(data);
-    project->start(sp->id);
+    project->start(sp->id, McpUndo::callClient(*call).key);
     if (project->getPlaySessionSceneId() != sp->id) {
         state().pendingStartLogId = 0;
         if (replay) recordinput::RecordInput::get().cancelPrepared();
@@ -2200,6 +2244,28 @@ void getPlayStateTool(const CallPtr& call) {
 
 // ================================================================== tool: eval_lua
 
+// a console result's text for the reply: its lines (and value), or the error with the fix
+std::string consoleResultText(const Json& command) {
+    std::string text;
+    if (command.value("ok", false)) {
+        if (command.contains("lines") && command["lines"].is_array())
+            for (const Json& printed : command["lines"]) text += (text.empty() ? "" : "\n") + printed.get<std::string>();
+        if (text.empty()) text = "OK (no output).";
+        if (command.contains("value") && !command["value"].is_null()) text += "\nvalue: " + command["value"].dump();
+    } else {
+        const std::string status = command.value("status", "");
+        text = command.value("error", "");
+        if (command.contains("usage")) text += " Usage: " + command.value("usage", "");
+        if (status == "unknown") text += " eval_lua {command: \"help\"} lists the commands.";
+        if (status == "disabled")
+            text += " Turn them on: set_project_settings {values: {\"debug.console_commands\": \"development\"}}.";
+        if (command.contains("log") && command["log"].is_array())
+            for (const Json& entry : command["log"]) text += "\n" + entry.value("level", "") + ": " + entry.value("message", "");
+    }
+    if (text.size() > 20000) text = text.substr(0, 20000) + " ... (see structuredContent)";
+    return text;
+}
+
 // eval_lua {command}: a console line run as the developer typed it (console::Source::Agent)
 void evalConsoleCommand(const CallPtr& call, const std::string& line) {
     McpContext& ctx = call->ctx();
@@ -2220,32 +2286,82 @@ void evalConsoleCommand(const CallPtr& call, const std::string& line) {
     query.limit = 50;
     w3::ConsoleResult lines = w3::queryConsole(query);
 
-    Json log = Json::array();
-    for (const console::LogLine& entry : result.log) log.push_back({{"level", logLevelName(entry.level)}, {"message", entry.message}});
-    Json command = {{"name", result.command}, {"status", console::statusName(result.status)}, {"ok", result.ok()},
-                    {"lines", result.lines}, {"log", log}, {"value", result.value}, {"cheat", result.cheat}};
-    if (!result.error.empty()) command["error"] = result.error;
-    if (!result.usage.empty()) command["usage"] = result.usage;
+    const Json command = console::resultJson(result);
     Json data = {{"mode", "play"}, {"command", command}, {"console", lines.entries}, {"next_cursor", lines.nextCursor}};
-
-    std::string text;
-    if (result.ok()) {
-        for (const std::string& printed : result.lines) text += (text.empty() ? "" : "\n") + printed;
-        if (text.empty()) text = "OK (no output).";
-        if (!result.value.is_null()) text += "\nvalue: " + result.value.dump();
-    } else {
-        text = result.error;
-        if (!result.usage.empty()) text += " Usage: " + result.usage;
-        if (result.status == console::Status::Unknown) text += " eval_lua {command: \"help\"} lists the commands.";
-        if (result.status == console::Status::Disabled)
-            text += " Turn them on: set_project_settings {values: {\"debug.console_commands\": \"development\"}}.";
-        for (const console::LogLine& entry : result.log) text += "\n" + std::string(logLevelName(entry.level)) + ": " + entry.message;
-    }
-    if (text.size() > 20000) text = text.substr(0, 20000) + " ... (see structuredContent)";
+    // a clamped variable: where its range is (console-variables-and-remote-console R28)
+    const std::string hint = console::clampHint(command);
+    if (!hint.empty()) data["next"] = hint;
+    std::string text = consoleResultText(command);
     observeSession(ctx);
     if (project->getPlaySessionSceneId() == NULL_PROJECT_SCENE) text += "\nPlay ended: " + sessionSummaryText(state().last);
     if (result.ok()) call->ok(text, data);
     else call->fail(text, data);
+}
+
+// eval_lua {command, device}: the line through the remote console of a game a device run keeps
+// going (console-variables-and-remote-console R29); the device answers off the main thread
+void evalDeviceCommand(const CallPtr& call, const std::string& line, const std::string& deviceId) {
+    if (line.find_first_not_of(" \t") == std::string::npos) {
+        call->fail("command is empty. Example: {\"command\": \"help\", \"device\": \"" + deviceId + "\"} lists the game's console commands.");
+        return;
+    }
+    std::vector<platform::DeviceRuns::Run> running;
+    for (const platform::DeviceRuns::Run& run : platform::DeviceRuns::get().runs())
+        if (run.state.running) running.push_back(run);
+    std::string ids;
+    for (const platform::DeviceRuns::Run& run : running) ids += (ids.empty() ? "" : ", ") + run.device.id;
+    if (running.empty()) {
+        call->fail("No game runs on a device: start one with run_build {device: \"host\", keep_running: true} (or another device), "
+                   "then pass its device id.");
+        return;
+    }
+    const platform::DeviceRuns::Run* target = nullptr;
+    if (deviceId == "auto") {
+        if (running.size() > 1) {
+            call->fail("device auto: several games run (" + ids + "): pass one of their ids.");
+            return;
+        }
+        target = &running.front();
+    } else {
+        for (const platform::DeviceRuns::Run& run : running)
+            if (run.device.id == deviceId) target = &run;
+        if (!target) {
+            call->fail("No game runs on device '" + deviceId + "': running now: " + ids + " (run_build {device: \"" + deviceId +
+                       "\", keep_running: true} starts one there).");
+            return;
+        }
+    }
+    struct Outcome {
+        std::atomic<bool> done{false};
+        bool ok = false;
+        Json answer;
+        std::string error;
+    };
+    auto outcome = std::make_shared<Outcome>();
+    const platform::RunDevice device = target->device;
+    jasperengine::thread::spawnNamed("je-device-console", [outcome, device, line]() {
+        outcome->ok = platform::DeviceRuns::get().console(device.id, Json{{"command", line}}, outcome->answer, outcome->error);
+        outcome->done = true;
+    }).detach();
+    call->waitUntil([outcome]() { return outcome->done.load(); }, platform::DeviceRuns::CONSOLE_TIMEOUT_MS + 5000,
+                    [call, outcome, device](bool timedOut) {
+        if (timedOut || !outcome->ok) {
+            call->fail(timedOut ? device.name + " did not answer (read_console categories [\"device\"] for its log)." : outcome->error + ".");
+            return;
+        }
+        Json command;
+        std::string error;
+        if (!platform::deviceconsole::resultOf(outcome->answer, command, error)) {
+            call->fail(device.name + ": " + error + ".");
+            return;
+        }
+        Json data = {{"mode", "device"}, {"device", {{"id", device.id}, {"name", device.name}}}, {"command", command}};
+        const std::string hint = console::clampHint(command);
+        if (!hint.empty()) data["next"] = hint;
+        const std::string text = "[" + device.name + "] " + consoleResultText(command);
+        if (command.value("ok", false)) call->ok(text, data);
+        else call->fail(text, data);
+    });
 }
 
 void evalLuaTool(const CallPtr& call) {
@@ -2261,6 +2377,15 @@ void evalLuaTool(const CallPtr& call) {
     const bool hasCommand = args.contains("command") && !args["command"].is_null();
     if (hasCode == hasCommand) {
         call->fail("Pass code (Lua) or command (a console line), not both.");
+        return;
+    }
+    const bool hasDevice = args.contains("device") && args["device"].is_string();
+    if (hasDevice && hasCode) {
+        call->fail("device runs console commands: pass command, not code.");
+        return;
+    }
+    if (hasCommand && hasDevice) {
+        evalDeviceCommand(call, args["command"].is_string() ? args["command"].get<std::string>() : std::string(), args["device"].get<std::string>());
         return;
     }
     if (hasCommand) {
@@ -3855,7 +3980,7 @@ void registerPlayTools(McpRegistry& registry) {
         tool.activity = ToolActivity::Control;  // busy policy (McpServer::busyRefusal)
         tool.title = "Play Mode";
         tool.description =
-            "start: saves scenes, builds C++ scripts, waits; returns state + problems (isError: "
+            "start: saves only your scenes, builds C++, waits; returns state + problems (isError: "
             "build/script errors). stop: restores edit state. step: `frames` frames while paused. Script errors "
             "stop play.\nClock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause (runs only "
             "in wait / send_input / step), render.";
@@ -3875,7 +4000,7 @@ void registerPlayTools(McpRegistry& registry) {
                                         {"none", "all"})},
             {"input", string("start: replay a .input.json.")},
             {"data", string("start: project, clean or a Tests/Data snapshot.")},
-            {"owner", string("start: claim the session (others then need it, or force).")},
+            {"owner", string("start: claim the session (others need it, or force).")},
             {"force", boolean("")}
         }, {"action"});
         tool.handler = playTool;
@@ -3978,13 +4103,13 @@ void registerPlayTools(McpRegistry& registry) {
         tool.name = "eval_lua";
         tool.title = "Evaluate Lua";
         tool.description =
-            "Run Lua in the running game: values as JSON (handles {type, entity, name, path}), print() "
-            "output, console lines. Helpers: scene, script(ref [,class]) -> its self, object(ref [,type]) -> "
-            "handle (GameObject, Sprite...), entity(ref) -> id, getScene(name). Globals persist; changes revert "
-            "at stop. Stopped: refused unless allow_edit_mode (NOT undoable).";
+            "Run Lua in the game: values as JSON, print(), console lines. Helpers: scene, script(ref "
+            "[,class]) -> self, object(ref [,type]) -> handle, entity(ref) -> id, getScene(name). Globals persist; "
+            "changes revert at stop. Stopped: needs allow_edit_mode (NOT undoable).";
         tool.inputSchema = object({
-            {"code", string("Expression, or chunk with return.")},
+            {"code", string("Expression or chunk with return.")},
             {"command", string("A console command instead of code (help lists them).")},
+            {"device", string("run_build device id (or auto) to run command on.")},
             {"scene", runtimeScene},
             {"allow_edit_mode", withDefault(boolean(""), false)},
             {"timeout_seconds", withDefault(number("", 0.1, 60), 5)},

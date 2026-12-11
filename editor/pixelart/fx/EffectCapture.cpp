@@ -10,6 +10,7 @@
 #include "component/AnimationPlayerComponent.h"
 #include "component/AnimatorComponent.h"
 #include "component/MeshComponent.h"
+#include "component/ModelComponent.h"
 #include "component/ParticleSystemComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/Transform.h"
@@ -21,6 +22,7 @@
 #include "pixelart/HitStop.h"
 #include "pixelart/PaletteMaterial.h"
 #include "pool/AnimationClipPool.h"
+#include "pool/TextureDataPool.h"
 #include "registry/EntityCloner.h"
 #include "render/OffscreenDraw.h"
 #include "render/RenderUtil.h"
@@ -31,6 +33,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <cmath>
@@ -392,6 +395,9 @@ namespace {
         double fixedAccumulator = 0.0;
         bool warmed = false;
         bool drawPending = false;   // stepped to the next time, not read back yet
+        bool built = false;         // the copies' geometry and textures are there: framed and its camera set
+        bool waitedForLoad = false;
+        double loadWaitStart = 0.0;
 
         CaptureScratch() = default;
         CaptureScratch(const CaptureScratch&) = delete;
@@ -401,6 +407,54 @@ namespace {
             delete scene;
         }
     };
+
+    // The first of the copies still loading what the capture measures or draws, named for an error; empty
+    // when all is there. A Sprite's quad waits for its texture's size (MeshSystem::createSprite builds it
+    // once the texture's pixels are decoded), a Model for its file, and a texture still Loading draws its
+    // stand-in: measured or drawn before, the copy is a point (a 1 px frame) or the wrong picture
+    std::string capturePendingLoad(Scene* scene, const std::vector<Entity>& made) {
+        for (Entity root : made) {
+            for (Entity e : EntityCloner::collectHierarchy(scene, root)) {
+                const MeshComponent* mesh = scene->findComponent<MeshComponent>(e);
+                const SpriteComponent* sprite = scene->findComponent<SpriteComponent>(e);
+                if (mesh && sprite && sprite->needUpdateSprite) {
+                    const Texture& texture = mesh->submeshes[0].material.baseColorTexture;
+                    return "GameObject '" + scene->getEntityName(e) + "' (its sprite's texture " +
+                           (texture.empty() ? std::string("(none)") : texture.getPath()) + ")";
+                }
+                const ModelComponent* model = scene->findComponent<ModelComponent>(e);
+                if (model && model->needUpdateModel && !model->filename.empty()) {
+                    return "GameObject '" + scene->getEntityName(e) + "' (its model " + model->filename.path + ")";
+                }
+                for (unsigned int i = 0; mesh && i < mesh->numSubmeshes; i++) {
+                    const Material& material = mesh->submeshes[i].material;
+                    for (const Texture* texture : {&material.baseColorTexture, &material.emissiveTexture, &material.metallicRoughnessTexture,
+                                             &material.occlusionTexture, &material.normalTexture}) {
+                        // (load() would read again what a draw uploaded and released: only ask)
+                        if (!texture->empty() && TextureDataPool::isLoading(texture->getId())) {
+                            return "GameObject '" + scene->getEntityName(e) + "' (its texture " + texture->getPath() + ")";
+                        }
+                    }
+                }
+            }
+        }
+        return std::string();
+    }
+
+    // how long a capture waits for its copies' loads: JASPER_TEST_CAPTURE_LOAD_LIMIT_MS (tests) else kLoadWaitSeconds
+    double captureLoadLimitSeconds() {
+        static const double limit = []() {
+            const char* value = std::getenv("JASPER_TEST_CAPTURE_LOAD_LIMIT_MS");
+            return value ? std::max(0, std::atoi(value)) / 1000.0 : EffectCapture::kLoadWaitSeconds;
+        }();
+        return limit;
+    }
+
+    std::string captureSecondsText(double seconds) {
+        char text[32];
+        std::snprintf(text, sizeof(text), "%g s", seconds);
+        return text;
+    }
 
     double median(std::vector<double> v) {
         if (v.empty()) return -1.0;
@@ -827,9 +881,34 @@ bool EffectCapture::advance(double budgetMs) {
                                                                   (uint8_t)std::lround(std::clamp(clear.z, 0.0f, 1.0f) * 255.0f), 255};
             }
             s->scene->load();
-            // the geometry (sprites, meshes) and their bounds exist after an update
+            // the geometry (sprites, meshes) and their bounds exist after an update, once what it
+            // is made from has loaded (below)
             s->scene->update(0.0);
             s->scene->update(0.0);
+            s->loadWaitStart = captureNow();
+            d.scratch = std::move(s);
+            d.frame = 0;
+        }
+
+        if (!d.scratch->built) {
+            CaptureScratch* s = d.scratch.get();
+            // measured or drawn before its geometry and textures are there, the target is a point (a 1 px
+            // frame) or the wrong picture: wait for them on later frames, its time held at 0
+            const std::string pending = capturePendingLoad(s->scene, s->made);
+            if (!pending.empty()) {
+                const double limit = captureLoadLimitSeconds();
+                if (captureNow() - s->loadWaitStart > limit) {
+                    finish("The target did not finish loading within " + captureSecondsText(limit) + ": " + pending +
+                           " is still loading. Check that the file imports (get_asset_info), then capture again.");
+                    return true;
+                }
+                d.waiting = pending + " to load";
+                s->scene->update(0.0);
+                s->waitedForLoad = true;
+                return false;
+            }
+            // the update that made the last geometry may have run its bounds before it: once more
+            if (s->waitedForLoad) s->scene->update(0.0);
             if (!d.framed) {
                 int fixedWidth = 0, fixedHeight = 0;
                 if (settings.mode == CaptureMode::Isolated && target->fixedFrame(fixedWidth, fixedHeight)) {
@@ -904,8 +983,7 @@ bool EffectCapture::advance(double budgetMs) {
                 s->camera->setTarget(d.centerX, d.centerY, 0.0f);
                 s->scene->update(0.0);
             }
-            d.scratch = std::move(s);
-            d.frame = 0;
+            s->built = true;
             if (overBudget()) return false;
         }
 

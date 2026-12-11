@@ -936,10 +936,12 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/platform/AndroidSdkTemplate.cpp
     ${EDITOR_DIR}/platform/AndroidIcons.cpp
     ${EDITOR_DIR}/platform/WindowsResources.cpp
+    ${EDITOR_DIR}/platform/WindowsSigning.cpp
     ${EDITOR_DIR}/platform/MacBundle.cpp
     ${EDITOR_DIR}/platform/IosProject.cpp
     ${EDITOR_DIR}/platform/DeviceList.cpp
     ${EDITOR_DIR}/platform/DeviceCommands.cpp
+    ${EDITOR_DIR}/platform/DeviceConsole.cpp
     ${EDITOR_DIR}/platform/DeviceRecords.cpp
     ${EDITOR_DIR}/platform/DeviceLogPump.cpp
     ${EDITOR_DIR}/platform/DeviceRunner.cpp
@@ -2063,8 +2065,9 @@ function(configure_jasperengine_editor_target target_name)
 
     if(WIN32)
         # dbghelp resolves the crash-report backtrace; ws2_32 is the MCP HTTP server's Winsock;
-        # dwrite lists the system fonts (editor/titleart/fonts/SystemFontList.cpp).
-        target_link_libraries(${target_name} PRIVATE dbghelp ws2_32 dwrite)
+        # dwrite lists the system fonts (editor/titleart/fonts/SystemFontList.cpp); bcrypt makes the
+        # remote console's run tokens (editor/platform/DeviceConsole.cpp).
+        target_link_libraries(${target_name} PRIVATE dbghelp ws2_32 dwrite bcrypt)
     else()
         # -rdynamic names the editor's own frames in the crash backtrace, at about 10 MB of
         # symbol table. A Release build stays lean and is resolved with addr2line instead.

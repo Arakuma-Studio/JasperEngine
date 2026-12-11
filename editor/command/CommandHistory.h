@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -141,6 +142,10 @@ namespace jasperengine::editor{
         };
         std::vector<TrimHold> trimHolds;
 
+        // Who changed the document since markSaved (undoEditorKey -> whoLabel; edit-time steps,
+        // their undos and redos)
+        std::map<std::string, std::string> changedBy;
+
         size_t undoFloor() const { return inPlaySession ? playFloor - trimmedCount : 0; }
         bool beforeMutating();
         void recordEntry(std::unique_ptr<Command> cmd, const SelectionState& before, bool hasSelection);
@@ -154,7 +159,7 @@ namespace jasperengine::editor{
         void commitInteractive(uint64_t serial, bool warnForgotten = false);
         void cancelInteractive(uint64_t serial);
         void fold(size_t localStart, const std::string& label, bool keepSingle);
-        void notifyModified(bool structural, bool selectionOnly = false) const;
+        void notifyModified(bool structural, bool selectionOnly = false);
 
         static void releaseCommand(std::unique_ptr<Command> cmd, size_t bytes);
         static void releaseNow(std::unique_ptr<Command> cmd, size_t bytes);
@@ -186,6 +191,14 @@ namespace jasperengine::editor{
         // in the file, the redo tail is not, and the newest applied step stops merging with the
         // next one
         void markSaved();
+        // Who changed the document since it was last saved (markSaved), by undoEditorKey, with a
+        // name for messages: Play start saves only the scenes its MCP client alone changed (#598).
+        // A document modified outside the history (a load migration) has no entry for that.
+        const std::map<std::string, std::string>& changedSinceSave() const { return changedBy; }
+        // Why the unsaved changes are not `who`'s alone: empty when they are, "others_changes"
+        // (someone else changed it too), "untracked" (no change recorded: it was modified outside
+        // the history). `names` gets who changed it.
+        std::string notChangedOnlyBy(const std::string& who, std::vector<std::string>* names = nullptr) const;
         // Called before an undo() or redo() step, with the history's scene id (the Pose Animation
         // window puts a posed character's rest bones back: the step runs on the rest, which the
         // pose saves again afterwards)

@@ -699,6 +699,10 @@ namespace jasperengine::pixelart {
         return isActive() && run.coverage >= 1.0f;
     }
 
+    bool ScreenTransition::isHolding(){
+        return isCovered() && run.phase == TransitionPhase::HOLD;
+    }
+
     float ScreenTransition::getCoverage(){
         return preview.active ? preview.coverage : (isActive() ? run.coverage : 0.0f);
     }

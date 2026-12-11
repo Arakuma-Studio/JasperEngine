@@ -26,6 +26,9 @@ as a job. `mode: desktop` is this computer's platform and `mode: web` the web (t
   Signing: Project Settings > Android keystore with
   `JASPER_ANDROID_KS_PASS` / `JASPER_ANDROID_KEY_PASS` in the editor's environment; without a
   keystore the debug key signs it (warning `W-ANDROID-DEBUG-KEY`).
+- **Windows code signing** (off by default): set_project_settings `windows.signing.*` (enabled, certificate: a .pfx
+  outside the project, password_env: the variable's name). Never pass a password as a value: the editor
+  reads it from that variable in its own environment. The result's `signed` lists the signed files.
 - iOS needs a Mac with Xcode; elsewhere the result is the Xcode project and a note.
 - **Native plugins**: a prebuilt build carries what it can and lists it in `carried` (also
   `get_build_info` `platforms[*].carried`); the rest is a `compile_reasons` entry naming the files.
@@ -147,6 +150,10 @@ The loop on an Android device or emulator, an iOS Simulator (a Mac with Xcode) o
    `fixed_fps`, `quit_after`, `after_ready`, and returns `log`, `errors`, `crashed`, `fatal_lines`
    and the device's screenshot; `keep_running` leaves it running. `input` is desktop-only: drive a
    device's game from Lua or its arguments.
+5. A game left running (`keep_running: true`, or Build And Run) takes console lines:
+   `eval_lua {command: "differences", device: "<id>"}` returns the device's result (a development
+   build; Console Commands gates it). `device: "host"` runs this computer's last desktop build the
+   same way, so its console is reachable too.
 
 A web run gives `device.url` (a headless editor opens no browser).
 

@@ -3,6 +3,9 @@
 the errors that name the fix (an unknown name with a suggestion, a usage error, code and command
 both or neither, not playing, Console Commands off), help's value, an old-style command's print
 output as lines, and the player's --command in a development and a release prebuilt runtime.
+Console variables and the remote console (docs/specs/console-variables-and-remote-console.md AC13,
+AC15): a clamped set's next, differences and reset; eval_lua {device} without a run; the remote
+console of a development and a release prebuilt player run by run_build {device: "host"}.
 
 A file of its own: test_debug_overlay.py is out of the CI suite for its long export test.
 The prebuilt test needs JASPER_SLOW_BUILD=1 (the run's shared glcore runtimes,
@@ -42,6 +45,8 @@ function Cheats:init()
     DebugOverlay.addCommand("legacy", "an old-style command", function(words)
         print("legacy got " .. table.concat(words, ","))
     end)
+    self.jump = DebugOverlay.addVariable{name = "player.jump", type = "float", default = 4, min = 1, max = 20,
+                                         description = "jump height in m"}
 end
 
 return Cheats
@@ -206,3 +211,74 @@ async def test_player_command_option():
     [(release_code, release_log)] = await build_and_run("release", False, [[*base, "--command", "give gold 10"]])
     assert release_code == 2, f"exit {release_code}: {release_log[-2000:]}"
     assert "--command needs a development player or Project Settings > Debug > Console Commands: Always." in release_log, release_log[-2000:]
+
+
+async def test_variable_clamp_next(ed: Editor):
+    """console-variables AC13 (R28): a set past the range is clamped, said, and next names help"""
+    await setup_cheats(ed)
+    await start(ed)
+    try:
+        r = await command(ed, "player.jump 25")
+        ed.check(not r.is_error, r.text)
+        got = r.value["command"]
+        ed.check_eq((got["lines"], got["value"]["value"], got["value"]["clamped"]),
+                    (["player.jump = 20 (clamped: 25 is above max 20)"], 20, True), f"{got}")
+        ed.check_eq(r.value.get("next"), "player.jump was clamped to 20 (range 1..20): help player.jump shows its range", f"{r.value}")
+        r = await command(ed, "player.jump 6")
+        ed.check("next" not in r.value, f"no clamp, no next: {r.value}")
+        r = await command(ed, "player.jump")
+        ed.check_eq(r.value["command"]["lines"], ["player.jump = 6 (default 4, float 1..20) - jump height in m"], f"{r.value}")
+        r = await command(ed, "differences")
+        ed.check_eq(r.value["command"]["value"], [{"name": "player.jump", "value": 6.0, "default": 4.0, "cheat": False}], f"{r.value}")
+        await command(ed, "reset player.*")
+        r = await command(ed, "find jump")
+        ed.check_in("player.jump = 4 - jump height in m (variable)", r.value["command"]["lines"])
+    finally:
+        await stop(ed)
+
+
+async def test_device_command_needs_a_run(ed: Editor):
+    """console-variables AC13 (R29): with no device run the error says how to start one; code with device is refused"""
+    msg = await ed.check_error("eval_lua", {"command": "help", "device": "host"}, contains="No game runs on a device")
+    ed.check_in('run_build {device: "host", keep_running: true}', msg)
+    msg = await ed.check_error("eval_lua", {"code": "return 1", "device": "host"}, contains="device runs console commands")
+
+
+async def run_on_host(development: bool) -> tuple[dict, list]:
+    """Builds the Cheats project with the prebuilt glcore runtime and runs it on this computer through
+    run_build {device: "host", keep_running: true}; then eval_lua {device: "host"} with help and a set"""
+    flavour = "development" if development else "release"
+    async with Editor(create=True, name=f"Remote Console {flavour}", env=build_cache.player_env("glcore", flavour)) as ed:
+        await build_cache.player_runtime(ed, "glcore", flavour)
+        await setup_cheats(ed)
+        saved = await ed.call("save_project", untitled_scene_dir="scenes")
+        await ed.call("edit_build_scenes", action="set_start", scene=saved["scenes_in_build"][0]["id"])
+        await ed.call("set_project_settings", values={"player.development_build": development})
+        job = await ed.call("build_project", mode="desktop", output_dir=str(ed.scratch.root / "export"), method="prebuilt", timeout_seconds=600)
+        deadline = time.monotonic() + TIMEOUT
+        while job.get("status") == "running" and time.monotonic() < deadline:
+            await asyncio.sleep(3)
+            job = await ed.call("get_job", job_id=job["job_id"], log_lines=10)
+        ed.check_eq(job["status"], "succeeded", f"{job}")
+        run = await ed.call("run_build", device="host", keep_running=True, seconds=3, screenshot=False, args=["--headless"])
+        results = []
+        for line in ("help", "player.jump 30"):
+            results.append(await ed.call_raw("eval_lua", {"command": line, "device": "host"}, timeout=60))
+        (ed.scratch.root / f"remote-console-{flavour}.json").write_text(str([r.value for r in results]) + "\n" + str(run))
+        return run, results
+
+
+async def test_remote_console_host_player():
+    """console-variables AC15: a development player run on this computer answers eval_lua {device}; a release
+    player has none and the error says so"""
+    if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
+        skip("set JASPER_SLOW_BUILD=1 to build and run prebuilt players (the run builds its glcore runtimes once)")
+    run, (help_result, set_result) = await run_on_host(True)
+    assert run.get("device", {}).get("id") == "host", run
+    assert not help_result.is_error, help_result.text
+    names = [entry["name"] for entry in help_result.value["command"]["value"]]
+    assert "give" in names and "player.jump" in names, names
+    assert set_result.value["command"]["value"]["value"] == 20, set_result.value
+    assert "help player.jump" in set_result.value.get("next", ""), set_result.value
+    run, (release_help, _) = await run_on_host(False)
+    assert release_help.is_error and "release player" in release_help.text, release_help.text
