@@ -96,7 +96,7 @@ namespace {
 // ---------------------------------------------------------------- the toggles
 
 TEST(BundlePlay, TogglesAreKeptPerUserOutsideTheProjectFiles) {
-    test::TestTempDir dir("bundle-play-toggles");
+    jasperengine::test::TestTempDir dir("bundle-play-toggles");
     EXPECT_TRUE(bundleplay::simulatedNotInstalled(dir.path()).empty()) << "no file: nothing marked";
 
     const uint64_t before = bundleplay::revision();
@@ -235,7 +235,7 @@ TEST(BundlePlay, TraceEntriesGoOnceTheBundleHoldsTheFile) {
 }
 
 TEST(BundlePlay, TraceSurvivesARestartAndIgnoresWhatItCannotRead) {
-    test::TestTempDir dir("bundle-play-trace");
+    jasperengine::test::TestTempDir dir("bundle-play-trace");
     EXPECT_TRUE(PlayTrace::load(dir.path()).bundles.empty()) << "no file: an empty trace";
 
     PlayTrace trace;
