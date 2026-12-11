@@ -4,6 +4,7 @@
 #include "bundle/BundleKeys.h"
 
 #include "AppSettings.h"
+#include "bundle/BundleContentCipher.h"
 #include "bundle/BundleSigning.h"
 #include "cook/BuildReportHistory.h"
 #include "util/FileUtils.h"
@@ -24,8 +25,9 @@ namespace fs = std::filesystem;
 
 namespace {
 
-    const char* const kSigningKnownKeys[] = {"formatVersion", "signing", "keys"};
+    const char* const kSigningKnownKeys[] = {"formatVersion", "signing", "keys", "contentKey", "contentKeys"};
     const char* const kSigningKeyKnownKeys[] = {"id", "publicKey", "created"};
+    const char* const kContentKeyKnownKeys[] = {"id", "created"};
 
     bool keysKnown(const std::string& key, const char* const* begin, const char* const* end) {
         return std::any_of(begin, end, [&](const char* known) { return key == known; });
@@ -75,6 +77,10 @@ namespace {
             error = "is damaged (signing is not a list)";
             return false;
         }
+        if (parsed.contains("content") && !parsed["content"].is_array()) {
+            error = "is damaged (content is not a list)";
+            return false;
+        }
         out = std::move(parsed);
         return true;
     }
@@ -99,6 +105,56 @@ namespace {
         return true;
     }
 
+    // a new content key appended to the secret's "content" list; its id, or "" when the system's
+    // generator failed
+    std::string keysAppendContentKey(nlohmann::json& secret, const std::string& created) {
+        bundle::CipherKey key{};
+        if (!bundle::randomBytes(std::span<uint8_t>(key.data(), key.size()))) return std::string();
+        const std::string id = bundlekeys::contentKeyIdText(key);
+        if (!secret.contains("content")) secret["content"] = nlohmann::json::array();
+        secret["content"].push_back({{"id", id}, {"key", bundlekeys::hex(key.data(), key.size())}, {"created", created}});
+        bundle::wipe(std::span<uint8_t>(key.data(), key.size()));
+        return id;
+    }
+
+    // the secret file a key goes into: `secretFile`, else where it is read from now, else the default
+    fs::path keysSecretTarget(const fs::path& projectPath, const fs::path& secretFile) {
+        const BundleSecretLocation location = bundlekeys::secretLocation(projectPath);
+        const fs::path target = !secretFile.empty() ? secretFile : !location.path.empty() ? location.path : bundlekeys::defaultSecretPath(projectPath);
+        return fs::absolute(target).lexically_normal();
+    }
+
+    // the secret's JSON as it is, or a new one; false with the reason
+    bool keysOpenSecret(const fs::path& projectPath, const fs::path& target, nlohmann::json& secret, std::string& error) {
+        if (keysInsideProject(projectPath, target)) {
+            error = "the secret key file " + FileUtils::pathToGenericUtf8(target) +
+                    " would be inside the project, where it would be committed and shipped: choose a file outside the project";
+            return false;
+        }
+        secret = {{"format", bundlekeys::SECRET_FORMAT}, {"version", bundlekeys::SECRET_VERSION}, {"signing", nlohmann::json::array()}};
+        std::error_code ec;
+        if (fs::exists(target, ec)) {
+            std::string why;
+            if (!keysReadSecret(target, secret, why)) {
+                error = "the secret key file " + FileUtils::pathToGenericUtf8(target) + " " + why + ": choose another file";
+                return false;
+            }
+            secret["version"] = std::max(secret["version"].get<int>(), bundlekeys::SECRET_VERSION);
+        }
+        return true;
+    }
+
+    // written, then wiped from memory
+    bool keysStoreSecret(nlohmann::json& secret, const fs::path& target, std::string& error) {
+        std::string text = secret.dump(2) + "\n";
+        secret = nlohmann::json();
+        std::string why;
+        const bool stored = keysWriteSecret(target, text, why);
+        bundle::wipe(std::span<uint8_t>(reinterpret_cast<uint8_t*>(text.data()), text.size()));
+        if (!stored) error = "the secret key file could not be written: " + why;
+        return stored;
+    }
+
     std::string keysNoKeyFix(const fs::path& projectPath) {
         return "create one in Build Settings > Bundles > Create Key, or run `jasperengine-editor bundle create-key --project " +
                FileUtils::pathToGenericUtf8(projectPath) + "`";
@@ -108,6 +164,10 @@ namespace {
 
 BundleSigningKey::~BundleSigningKey() {
     bundle::wipe(std::span<uint8_t>(seed.data(), seed.size()));
+}
+
+BundleContentKey::~BundleContentKey() {
+    bundle::wipe(std::span<uint8_t>(key.data(), key.size()));
 }
 
 const BundlePublicKey* BundleSigningFile::signingKey() const {
@@ -245,6 +305,39 @@ bool bundlekeys::parse(const std::string& text, BundleSigningFile& out, std::str
                 return false;
             }
         }
+        if (const YAML::Node content = root["contentKeys"]; content.IsDefined() && !content.IsNull()) {
+            if (!content.IsSequence()) {
+                error = "contentKeys must be a list of {id, created}";
+                return false;
+            }
+            for (const YAML::Node& item : content) {
+                uint8_t probe[16];
+                if (!item.IsMap() || !item["id"].IsScalar() || !parseHex(item["id"].Scalar(), probe, sizeof(probe))) {
+                    error = "contentKeys must be a list of {id, created}, each id 32 hex digits";
+                    return false;
+                }
+                BundleContentKeyId key;
+                key.id = hex(probe, sizeof(probe));
+                if (item["created"].IsScalar()) key.created = item["created"].Scalar();
+                key.unknown = YAML::Node(YAML::NodeType::Map);
+                for (const auto& entry : item)
+                    if (!keysKnown(entry.first.Scalar(), std::begin(kContentKeyKnownKeys), std::end(kContentKeyKnownKeys)))
+                        key.unknown[entry.first.Scalar()] = YAML::Clone(entry.second);
+                file.contentKeys.push_back(std::move(key));
+            }
+        }
+        if (const YAML::Node current = root["contentKey"]; current.IsDefined() && !current.IsNull()) {
+            if (!current.IsScalar()) {
+                error = "contentKey must be the id of a listed content key";
+                return false;
+            }
+            file.contentKey = current.Scalar();
+            const bool listed = std::any_of(file.contentKeys.begin(), file.contentKeys.end(), [&](const BundleContentKeyId& key) { return key.id == file.contentKey; });
+            if (!listed) {
+                error = "contentKey names " + file.contentKey + ", which contentKeys does not list";
+                return false;
+            }
+        }
         file.unknown = YAML::Node(YAML::NodeType::Map);
         for (const auto& entry : root)
             if (!keysKnown(entry.first.Scalar(), std::begin(kSigningKnownKeys), std::end(kSigningKnownKeys)))
@@ -273,6 +366,19 @@ std::string bundlekeys::encode(const BundleSigningFile& file) {
         out << YAML::EndMap;
     }
     out << YAML::EndSeq;
+    if (!file.contentKey.empty()) out << YAML::Key << "contentKey" << YAML::Value << YAML::DoubleQuoted << file.contentKey;
+    if (!file.contentKeys.empty()) {
+        out << YAML::Key << "contentKeys" << YAML::Value << YAML::BeginSeq;
+        for (const BundleContentKeyId& key : file.contentKeys) {
+            out << YAML::BeginMap;
+            out << YAML::Key << "id" << YAML::Value << YAML::DoubleQuoted << key.id;
+            if (!key.created.empty()) out << YAML::Key << "created" << YAML::Value << YAML::DoubleQuoted << key.created;
+            if (key.unknown.IsMap())
+                for (const auto& entry : key.unknown) out << YAML::Key << entry.first << YAML::Value << entry.second;
+            out << YAML::EndMap;
+        }
+        out << YAML::EndSeq;
+    }
     if (file.unknown.IsMap())
         for (const auto& entry : file.unknown) out << YAML::Key << entry.first << YAML::Value << entry.second;
     out << YAML::EndMap;
@@ -307,7 +413,10 @@ std::vector<BundleKeyInfo> bundlekeys::list(const fs::path& projectPath) {
     BundleSigningFile file;
     std::string error;
     if (!read(projectPath, file, error)) return out;
-    for (const BundlePublicKey& key : file.keys) out.push_back({key.id, fingerprint(key.key), key.created, key.id == file.signing});
+    const std::vector<std::string> secrets = secretIds(projectPath);
+    for (const BundlePublicKey& key : file.keys)
+        out.push_back({key.id, fingerprint(key.key), key.created, key.id == file.signing,
+                       std::find(secrets.begin(), secrets.end(), key.id) != secrets.end()});
     return out;
 }
 
@@ -350,29 +459,24 @@ fs::path bundlekeys::defaultSecretPath(const fs::path& projectPath) {
     return AppSettings::getUserConfigDirectory() / "bundle-keys" / FileUtils::pathFromUtf8(name + ".jbkey");
 }
 
+const char* const bundlekeys::ROTATION_WARNING =
+    "Bundles signed with a new key open only in games built after it was listed: every game already installed accepts only the keys "
+    "it was built with, and refuses them (bad_signature). Create it without signing with it, build and ship an app update, keep "
+    "signing with the old key until players have that update, then switch the Signing Key.";
+const char* const bundlekeys::CONTENT_ROTATION_WARNING =
+    "Bundles and catalogs encrypted with a new content key open only in games built after it was listed: games already installed "
+    "cannot decrypt them. Create it without making it current, build and ship an app update, then make it current.";
+const char* const bundlekeys::REMOVE_WARNING =
+    "Games built from now on stop accepting what this key signs or encrypts; games already installed keep it.";
+
 bool bundlekeys::createKey(const fs::path& projectPath, const fs::path& secretFile, BundleKeyInfo& created, fs::path& writtenTo,
-                           std::string& error) {
+                           std::string& error, bool makeSigning) {
     BundleSigningFile file;
     if (!read(projectPath, file, error)) return false;
     const BundleSecretLocation location = secretLocation(projectPath);
-    fs::path target = !secretFile.empty() ? secretFile : !location.path.empty() ? location.path : defaultSecretPath(projectPath);
-    target = fs::absolute(target).lexically_normal();
-    if (keysInsideProject(projectPath, target)) {
-        error = "the secret key file " + FileUtils::pathToGenericUtf8(target) +
-                " would be inside the project, where it would be committed and shipped: choose a file outside the project";
-        return false;
-    }
-
-    nlohmann::json secret = {{"format", SECRET_FORMAT}, {"version", SECRET_VERSION}, {"signing", nlohmann::json::array()}};
-    std::error_code ec;
-    if (fs::exists(target, ec)) {
-        std::string why;
-        if (!keysReadSecret(target, secret, why)) {
-            error = "the secret key file " + FileUtils::pathToGenericUtf8(target) + " " + why + ": choose another file";
-            return false;
-        }
-        secret["version"] = std::max(secret["version"].get<int>(), SECRET_VERSION);
-    }
+    const fs::path target = keysSecretTarget(projectPath, secretFile);
+    nlohmann::json secret;
+    if (!keysOpenSecret(projectPath, target, secret, error)) return false;
 
     bundle::Ed25519Seed seed{};
     if (!bundle::randomBytes(std::span<uint8_t>(seed.data(), seed.size()))) {
@@ -382,24 +486,32 @@ bool bundlekeys::createKey(const fs::path& projectPath, const fs::path& secretFi
     const bundle::Ed25519PublicKey publicKey = bundle::ed25519PublicKey(seed);
     const std::string id = keyIdText(publicKey);
     secret["signing"].push_back({{"id", id}, {"publicKey", hex(publicKey.data(), publicKey.size())}, {"seed", hex(seed.data(), seed.size())}});
-    std::string text = secret.dump(2) + "\n";
     bundle::wipe(std::span<uint8_t>(seed.data(), seed.size()));
-    secret = nlohmann::json();
-    std::string why;
-    const bool stored = keysWriteSecret(target, text, why);
-    bundle::wipe(std::span<uint8_t>(reinterpret_cast<uint8_t*>(text.data()), text.size()));
-    if (!stored) {
-        error = "the secret key file could not be written: " + why;
-        return false;
+    const std::string when = BuildReportHistory::isoTime(std::time(nullptr));
+    // R53: the first content key comes with the first signing key (one file to back up)
+    std::string contentId;
+    if (file.contentKeys.empty()) {
+        contentId = keysAppendContentKey(secret, when);
+        if (contentId.empty()) {
+            error = "the operating system's random generator failed: no key was created";
+            return false;
+        }
     }
+    if (!keysStoreSecret(secret, target, error)) return false;
 
     BundlePublicKey key;
     key.id = id;
     key.key = publicKey;
-    key.created = BuildReportHistory::isoTime(std::time(nullptr));
+    key.created = when;
     key.unknown = YAML::Node(YAML::NodeType::Map);
     file.keys.push_back(key);
-    file.signing = id;
+    // the first key always signs: there is no other
+    const bool signs = makeSigning || file.signing.empty();
+    if (signs) file.signing = id;
+    if (!contentId.empty()) {
+        file.contentKeys.push_back({contentId, when, YAML::Node(YAML::NodeType::Map)});
+        file.contentKey = contentId;
+    }
     const io::WriteResult written = write(projectPath, file);
     if (!written.ok()) {
         error = "EditorSettings/BundleSigning.yaml: " + io::describeWriteError(written) + " (the secret key was added to " +
@@ -412,7 +524,7 @@ bool bundlekeys::createKey(const fs::path& projectPath, const fs::path& secretFi
                 ", but the per-user setting could not be written: set JASPER_BUNDLE_SIGNING_KEY to that file";
         return false;
     }
-    created = {id, fingerprint(publicKey), key.created, true};
+    created = {id, fingerprint(publicKey), key.created, signs, true};
     writtenTo = target;
     return true;
 }
@@ -485,4 +597,213 @@ bool bundlekeys::removePublicKey(const fs::path& projectPath, const std::string&
         return false;
     }
     return true;
+}
+
+std::string bundlekeys::contentKeyIdText(const bundle::CipherKey& key) {
+    const bundle::PackKeyId id = bundle::ownKeyId(key);
+    return hex(id.data(), id.size());
+}
+
+std::vector<BundleContentKeyInfo> bundlekeys::contentKeys(const fs::path& projectPath) {
+    std::vector<BundleContentKeyInfo> out;
+    BundleSigningFile file;
+    std::string error;
+    if (!read(projectPath, file, error)) return out;
+    const std::vector<std::string> secrets = secretIds(projectPath);
+    for (const BundleContentKeyId& key : file.contentKeys)
+        out.push_back({key.id, key.created, key.id == file.contentKey, std::find(secrets.begin(), secrets.end(), key.id) != secrets.end()});
+    return out;
+}
+
+bool bundlekeys::hasContentKey(const fs::path& projectPath) {
+    BundleSigningFile file;
+    std::string error;
+    return read(projectPath, file, error) && !file.contentKey.empty();
+}
+
+bool bundlekeys::createContentKey(const fs::path& projectPath, const fs::path& secretFile, BundleContentKeyInfo& created, fs::path& writtenTo,
+                                  std::string& error, bool makeCurrent) {
+    BundleSigningFile file;
+    if (!read(projectPath, file, error)) return false;
+    const BundleSecretLocation location = secretLocation(projectPath);
+    const fs::path target = keysSecretTarget(projectPath, secretFile);
+    nlohmann::json secret;
+    if (!keysOpenSecret(projectPath, target, secret, error)) return false;
+    const std::string when = BuildReportHistory::isoTime(std::time(nullptr));
+    const std::string id = keysAppendContentKey(secret, when);
+    if (id.empty()) {
+        error = "the operating system's random generator failed: no key was created";
+        return false;
+    }
+    if (!keysStoreSecret(secret, target, error)) return false;
+    file.contentKeys.push_back({id, when, YAML::Node(YAML::NodeType::Map)});
+    const bool current = makeCurrent || file.contentKey.empty();
+    if (current) file.contentKey = id;
+    const io::WriteResult written = write(projectPath, file);
+    if (!written.ok()) {
+        error = "EditorSettings/BundleSigning.yaml: " + io::describeWriteError(written) + " (the content key was added to " +
+                FileUtils::pathToGenericUtf8(target) + ")";
+        return false;
+    }
+    if (location.source == BundleSecretLocation::Source::None && !AppSettings::setBundleSigningKeyPath(projectPath, target)) {
+        error = "the content key was created in " + FileUtils::pathToGenericUtf8(target) +
+                ", but the per-user setting could not be written: set JASPER_BUNDLE_SIGNING_KEY to that file";
+        return false;
+    }
+    created = {id, when, current, true};
+    writtenTo = target;
+    return true;
+}
+
+bool bundlekeys::removeContentKey(const fs::path& projectPath, const std::string& id, std::string& error) {
+    BundleSigningFile file;
+    if (!read(projectPath, file, error)) return false;
+    const auto found = std::find_if(file.contentKeys.begin(), file.contentKeys.end(), [&](const BundleContentKeyId& key) { return key.id == id; });
+    if (found == file.contentKeys.end()) {
+        error = "the project lists no content key " + id;
+        return false;
+    }
+    if (id == file.contentKey) {
+        error = "content key " + id + " is the current one: create a new content key first (it becomes current), then remove this one";
+        return false;
+    }
+    file.contentKeys.erase(found);
+    const io::WriteResult written = write(projectPath, file);
+    if (!written.ok()) {
+        error = "EditorSettings/BundleSigning.yaml: " + io::describeWriteError(written);
+        return false;
+    }
+    return true;
+}
+
+bool bundlekeys::loadContentKeys(const fs::path& projectPath, std::vector<BundleContentKey>& out, std::string& error) {
+    out.clear();
+    BundleSigningFile file;
+    if (!read(projectPath, file, error)) return false;
+    if (file.contentKey.empty()) {
+        error = "Protect Content needs the project's content key, and the project has none: create it in Build Settings > Bundles > Create Key, "
+                "or run `jasperengine-editor bundle create-key --content --project " + FileUtils::pathToGenericUtf8(projectPath) + "`";
+        return false;
+    }
+    const BundleSecretLocation location = secretLocation(projectPath);
+    if (location.source == BundleSecretLocation::Source::None) {
+        error = "no secret key file is set for this project on this computer: set " + std::string(ENVIRONMENT) +
+                " to the file that holds content key " + file.contentKey + " (the one Create Key wrote)";
+        return false;
+    }
+    const std::string where = FileUtils::pathToGenericUtf8(location.path) + " (from " + location.describe() + ")";
+    nlohmann::json secret;
+    std::string why;
+    std::error_code ec;
+    if (!fs::is_regular_file(location.path, ec)) {
+        error = "the secret key file " + where + " does not exist: restore it from your backup or point " + std::string(ENVIRONMENT) + " at it";
+        return false;
+    }
+    if (!keysReadSecret(location.path, secret, why)) {
+        error = "the secret key file " + where + " " + why;
+        return false;
+    }
+    // the current key first, then the others in the project's order
+    std::vector<std::string> wanted = {file.contentKey};
+    for (const BundleContentKeyId& key : file.contentKeys)
+        if (key.id != file.contentKey) wanted.push_back(key.id);
+    for (const std::string& id : wanted) {
+        bool found = false;
+        for (const nlohmann::json& item : secret.value("content", nlohmann::json::array())) {
+            if (!item.is_object() || !item.contains("key") || !item["key"].is_string()) continue;
+            BundleContentKey key;
+            if (!parseHex(item["key"].get<std::string>(), key.key.data(), key.key.size())) continue;
+            if (contentKeyIdText(key.key) != id) continue;
+            key.id = id;
+            out.push_back(key);
+            found = true;
+            break;
+        }
+        if (!found) {
+            out.clear();
+            error = "the secret key file " + where + " holds no content key " + id + " (EditorSettings/BundleSigning.yaml lists it" +
+                    (id == file.contentKey ? " as the current one" : "") + "): point " + std::string(ENVIRONMENT) +
+                    " at the file that holds it" + (id == file.contentKey ? "" : ", or remove the key from the project's list");
+            return false;
+        }
+    }
+    secret = nlohmann::json();
+    return true;
+}
+
+std::vector<std::string> bundlekeys::secretIds(const fs::path& projectPath) {
+    std::vector<std::string> ids;
+    const BundleSecretLocation location = secretLocation(projectPath);
+    nlohmann::json secret;
+    std::string error;
+    std::error_code ec;
+    if (location.path.empty() || !fs::is_regular_file(location.path, ec) || !keysReadSecret(location.path, secret, error)) return ids;
+    // an id counts only when its secret is there and makes that id
+    for (const nlohmann::json& item : secret["signing"]) {
+        bundle::Ed25519Seed seed{};
+        if (!item.is_object() || !item.contains("seed") || !item["seed"].is_string() || !parseHex(item["seed"].get<std::string>(), seed.data(), seed.size()))
+            continue;
+        ids.push_back(keyIdText(bundle::ed25519PublicKey(seed)));
+        bundle::wipe(std::span<uint8_t>(seed.data(), seed.size()));
+    }
+    for (const nlohmann::json& item : secret.value("content", nlohmann::json::array())) {
+        bundle::CipherKey key{};
+        if (!item.is_object() || !item.contains("key") || !item["key"].is_string() || !parseHex(item["key"].get<std::string>(), key.data(), key.size()))
+            continue;
+        ids.push_back(contentKeyIdText(key));
+        bundle::wipe(std::span<uint8_t>(key.data(), key.size()));
+    }
+    secret = nlohmann::json();
+    return ids;
+}
+
+bool bundlekeys::chooseSigningKey(BundleSigningFile& file, const std::string& id, const std::vector<std::string>& secrets, std::string& error) {
+    const bool listed = std::any_of(file.keys.begin(), file.keys.end(), [&](const BundlePublicKey& key) { return key.id == id; });
+    if (!listed) {
+        error = "the project lists no signing key " + id;
+        return false;
+    }
+    if (std::find(secrets.begin(), secrets.end(), id) == secrets.end()) {
+        error = "the secret key file on this computer does not hold key " + id + ": point " + std::string(ENVIRONMENT) + " at the file that does";
+        return false;
+    }
+    file.signing = id;
+    return true;
+}
+
+bool bundlekeys::chooseContentKey(BundleSigningFile& file, const std::string& id, const std::vector<std::string>& secrets, std::string& error) {
+    const bool listed = std::any_of(file.contentKeys.begin(), file.contentKeys.end(), [&](const BundleContentKeyId& key) { return key.id == id; });
+    if (!listed) {
+        error = "the project lists no content key " + id;
+        return false;
+    }
+    if (std::find(secrets.begin(), secrets.end(), id) == secrets.end()) {
+        error = "the secret key file on this computer does not hold content key " + id + ": point " + std::string(ENVIRONMENT) + " at the file that does";
+        return false;
+    }
+    file.contentKey = id;
+    return true;
+}
+
+bool bundlekeys::dropKey(BundleSigningFile& file, const std::string& id, std::string& error) {
+    if (id == file.signing) {
+        error = "key " + id + " is the signing key: make another key the signing one first, then remove this one";
+        return false;
+    }
+    if (id == file.contentKey) {
+        error = "content key " + id + " is the current one: make another content key current first, then remove this one";
+        return false;
+    }
+    const auto key = std::find_if(file.keys.begin(), file.keys.end(), [&](const BundlePublicKey& item) { return item.id == id; });
+    if (key != file.keys.end()) {
+        file.keys.erase(key);
+        return true;
+    }
+    const auto content = std::find_if(file.contentKeys.begin(), file.contentKeys.end(), [&](const BundleContentKeyId& item) { return item.id == id; });
+    if (content != file.contentKeys.end()) {
+        file.contentKeys.erase(content);
+        return true;
+    }
+    error = "the project lists no key " + id;
+    return false;
 }

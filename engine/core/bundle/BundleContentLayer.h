@@ -10,8 +10,15 @@
 // first); a key served by an embedded bundle, or by none, is the build's, read as without
 // bundles (an embedded bundle's files are the build's content). One hash lookup per query.
 //
+// R15, R16: a key only an embedded bundle that is not active holds (the build's older copy of a
+// bundle a newer file replaced, or one the table refused) is hidden: the build still has the
+// file, but no read, existence check or listing sees it, as no read sees a superseded file's.
+//
 // A mount builds a new snapshot; the old one stays alive (the runtime keeps every snapshot of a
 // session, and a range reader keeps its pack), since a worker may be reading through it.
+//
+// PackContentLayer serves one whole pack the same way: a protected build's content pack (R50),
+// which ResourcePack reads in place of content.jpak, under the bundles' layer.
 
 #include "Export.h"
 #include "BundlePack.h"
@@ -26,6 +33,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace jasperengine::bundle {
@@ -53,6 +61,8 @@ namespace jasperengine::bundle {
 
         // the pack keys a bundle file serves (none: the layer changes nothing)
         size_t fileServedCount() const { return routes.size(); }
+        // the build's keys it hides
+        size_t hiddenCount() const { return hidden.size(); }
         const BundleTable& table() const { return *snapshot; }
 
         Hit contains(std::string_view key) const override;
@@ -63,6 +73,7 @@ namespace jasperengine::bundle {
         Hit openRange(std::string_view key, std::shared_ptr<const ResourcePack::ContentRange>& out) const override;
         void list(const std::string& prefix, std::vector<ResourcePack::DirEntry>& out) const override;
         long readIndex(std::string_view key, const std::function<void(const std::string& text)>& each) const override;
+        bool hides(std::string_view key) const override;
 
         // The bytes of a pack key as `bundle`'s own copy (an embedded bundle's from the build), for
         // the Lua views, the String Tables and the indexes; false (a corrupt copy reported) when it
@@ -77,6 +88,8 @@ namespace jasperengine::bundle {
         };
 
         const Route* route(std::string_view key) const;
+        // a key no route serves: the build's, or none for a hidden one
+        Hit unrouted(std::string_view key) const;
         void failed(int bundle, std::string_view key, const std::string& error) const;
 
         std::shared_ptr<const BundleTable> snapshot;
@@ -84,6 +97,34 @@ namespace jasperengine::bundle {
         std::shared_ptr<BundleCorruption> corruption;
         std::unordered_map<std::string_view, Route> routes;
         std::vector<std::string_view> sortedKeys;
+        // keyed by the snapshot's manifests' own strings
+        std::unordered_set<std::string_view> hidden;
+    };
+
+    // Every entry of one pack, read as a bundle file's are (its stored bytes checked against their
+    // hash, decrypted, decompressed); a key the pack does not hold is left to the loose files
+    class JASPERENGINE_API PackContentLayer final : public ResourcePack::ContentLayer {
+    public:
+        // `name` names the pack in a read's error ("the content pack")
+        PackContentLayer(std::shared_ptr<const BundlePack> pack, std::string name);
+
+        const BundlePack& pack() const { return *source; }
+
+        Hit contains(std::string_view key) const override;
+        Hit size(std::string_view key, uint64_t& out) const override;
+        Hit read(std::string_view key, std::vector<unsigned char>& out) const override;
+        Hit readOwned(std::string_view key, std::unique_ptr<unsigned char[]>& out, unsigned int& outSize) const override;
+        Hit view(std::string_view key, std::span<const uint8_t>& out) const override;
+        Hit openRange(std::string_view key, std::shared_ptr<const ResourcePack::ContentRange>& out) const override;
+        void list(const std::string& prefix, std::vector<ResourcePack::DirEntry>& out) const override;
+        long readIndex(std::string_view key, const std::function<void(const std::string& text)>& each) const override;
+
+    private:
+        void failed(std::string_view key, const std::string& error) const;
+
+        std::shared_ptr<const BundlePack> source;
+        std::string name;
+        std::shared_ptr<BundleCorruption> corruption = std::make_shared<BundleCorruption>();
     };
 
 }

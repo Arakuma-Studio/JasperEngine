@@ -428,6 +428,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         if(EXISTS "${PROJECT_ROOT}/content")
             set(EM_PRELOAD_FILES "${EM_PRELOAD_FILES} --preload-file \"${EM_PRELOAD_ROOT}/content@/\"")
         endif()
+        # content-bundles R50: a protected build's one encrypted pack, found at the content root
+        if(EXISTS "${PROJECT_ROOT}/protected/content.jpak")
+            set(EM_PRELOAD_FILES "${EM_PRELOAD_FILES} --preload-file \"${EM_PRELOAD_ROOT}/protected/content.jpak@/content.jpak\"")
+        endif()
 
         list(APPEND PLATFORM_SOURCE
             ${PLATFORM_ROOT}/JasperEngineWeb.cpp
@@ -1531,11 +1535,13 @@ set(JASPERENGINE_SRCS
     core/bundle/BundleContentCipher.cpp
     core/bundle/BundleContentLayer.cpp
     core/bundle/BundleManifest.cpp
+    core/bundle/BundlePlayHost.cpp
     core/bundle/BundleRuntime.cpp
     core/bundle/Bundles.cpp
     core/bundle/BundleSources.cpp
     core/bundle/BundleState.cpp
     core/bundle/BundleTable.cpp
+    core/bundle/ContentKeyVault.cpp
     core/player/ContentManifest.cpp
     core/player/DevelopmentContent.cpp
     core/player/Launch.cpp
@@ -1813,6 +1819,7 @@ set(JASPERENGINE_SRCS
     core/graph/Graph.cpp
     core/graph/GraphRegistry.cpp
     core/io/AssetIOService.cpp
+    core/io/ContentReads.cpp
     core/io/Data.cpp
     core/io/File.cpp
     core/io/FileData.cpp
@@ -3223,7 +3230,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
         # the page (--shell-file) is read at link time too
         set(EM_PRELOAD_DEPENDS ${PLATFORM_ROOT}/web/shell.html)
-        foreach(preloadDir assets lua content)
+        foreach(preloadDir assets lua content protected)
             if(EXISTS "${PROJECT_ROOT}/${preloadDir}")
                 jasperengine_glob_escape(preloadGlob "${PROJECT_ROOT}/${preloadDir}")
                 file(GLOB_RECURSE preloadFiles CONFIGURE_DEPENDS "${preloadGlob}/*")

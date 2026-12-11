@@ -12,6 +12,7 @@
 #include "bundle/BundleDefinition.h"
 #include "bundle/BundleEdits.h"
 #include "bundle/BundlePanelData.h"
+#include "bundle/BundlePlay.h"
 #include "command/type/EditBundleCmd.h"
 #include "cook/BuildReport.h"
 #include "external/IconsFontAwesome6.h"
@@ -85,6 +86,8 @@ namespace {
             hash *= 1099511628211ull;
         };
         mix(bundles::revision());
+        // this user's toggles and the Play trace (R40, R41)
+        mix(bundleplay::revision());
         mix(project->getAssetDatabase().getVersion());
         mix(project->getAssetIndex().getVersion());
         mix(project->getStartSceneId());
@@ -177,12 +180,18 @@ struct BundlesPane::State {
     uint64_t filteredKey = 0;
     std::vector<size_t> filtered;
 
-    // Create Key
+    // Create Key: a signing or a content key, signing (current) at once or only listed
     char keyFile[1024] = {};
     std::string keyError;
+    bool keyContent = false;
+    bool keyActivate = false;
 
     // the sections' open state, by their agent field
     std::map<std::string, bool> sections;
+
+    // this user's Simulate Not Installed, read again when the editor changes it
+    std::set<std::string> simulated;
+    uint64_t simulatedRevision = 0;
 };
 
 BundlesPane::BundlesPane() : state(std::make_unique<State>()) {}
@@ -491,6 +500,24 @@ void BundlesPane::drawDefinition(Project* project) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("%s", base ? "base is always in the build" : "On: player builds ship it. Off: download only (the game mounts its file)");
 
+    // ---- Simulate Not Installed (R40): per user, Play only, never in the project
+    if (!base) {
+        bundlesPaneRow("Simulate Not Installed");
+        if (s.simulatedRevision != bundleplay::revision()) {
+            s.simulated = bundleplay::simulatedNotInstalled(project->getProjectPath());
+            s.simulatedRevision = bundleplay::revision();
+        }
+        bool simulate = s.simulated.count(s.selected) != 0;
+        if (EditorModal::checkbox("##bundle_simulate_not_installed", "bundle_simulate_not_installed", &simulate)) {
+            const io::WriteResult written = bundleplay::setSimulatedNotInstalled(project->getProjectPath(), s.selected, simulate);
+            s.message = written.ok() ? std::string() : "Simulate Not Installed was not saved: " + written.message;
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Play runs the game as a player without this bundle: its scenes do not load and the files only it holds do not "
+                              "open, until the game mounts a .jbundle of it from its data folder (Bundles.mount). For you only: not "
+                              "saved in the project.");
+    }
+
     // ---- Key (R54): base's is the project's, the first start has no server key
     bundlesPaneRow("Key");
     std::string key = bundles::keyName(definition.key);
@@ -618,9 +645,10 @@ void BundlesPane::drawContents(Project* project, const BundlePanelInfo* info) {
     ImGui::EndTable();
 }
 
-void BundlesPane::drawWarnings(const BundlePanelInfo* info) {
-    if (!info || (info->warnings.empty() && info->errors.empty())) return;
-    const std::string header = "Warnings (" + std::to_string(info->errors.size() + info->warnings.size()) + ")###bundle_warnings";
+void BundlesPane::drawWarnings(Project* project, const BundlePanelInfo* info) {
+    if (!info || (info->warnings.empty() && info->errors.empty() && info->playTraceMissing.empty())) return;
+    const size_t count = info->errors.size() + info->warnings.size() + info->playTraceMissing.size();
+    const std::string header = "Warnings (" + std::to_string(count) + ")###bundle_warnings";
     if (!section(header.c_str(), "bundle_section_warnings")) return;
     ImGui::PushTextWrapPos();
     // what stops the export first, each naming its fix
@@ -647,7 +675,39 @@ void BundlesPane::drawWarnings(const BundlePanelInfo* info) {
         }
         ImGui::PopID();
     }
+    drawPlayTrace(project, info);
     ImGui::PopTextWrapPos();
+}
+
+void BundlesPane::drawPlayTrace(Project* project, const BundlePanelInfo* info) {
+    // R41: what the bundle's scenes opened in Play that it does not hold, each with its fix
+    std::vector<std::string> missing;
+    for (const PlayTraceEntry& entry : info->playTraceMissing) missing.push_back(entry.path);
+    const bool base = info->name == BundleDefinition::BASE;
+    for (size_t i = 0; i < info->playTraceMissing.size(); i++) {
+        const PlayTraceEntry& entry = info->playTraceMissing[i];
+        ImGui::PushID(4000 + static_cast<int>(i));
+        ImGui::TextColored(kBundleWarningColor, ICON_FA_TRIANGLE_EXCLAMATION " Play: %s opened %s, which the bundle does not hold",
+                           entry.scene.empty() ? "a scene" : entry.scene.c_str(), entry.path.c_str());
+        if (base) {
+            ImGui::TextDisabled("base ships it with Always Include (Project Settings > Player)");
+        } else {
+            const std::string glob = bundleplay::extraPathFor(entry.path, missing);
+            const std::string choice = "bundle_add_to_extra_paths_" + std::to_string(i);
+            if (EditorModal::button("Add To Extra Paths", choice.c_str())) {
+                std::vector<std::string> globs;
+                const BundleRegistry registry(*project);
+                if (const BundleEntry* bundle = bundles::find(registry.entries(), info->name); bundle && bundle->readable)
+                    globs = bundle->definition.extraPaths;
+                if (std::find(globs.begin(), globs.end(), glob) == globs.end()) globs.push_back(glob);
+                std::string error;
+                commit(project, bundleedits::setExtraPaths(*project, info->name, globs, error), error);
+            }
+            ImGui::SetItemTooltip("Adds %s to the bundle's Extra Paths (one undo step)%s", glob.c_str(),
+                                  glob == entry.path ? "" : ": other files of that folder are missing too");
+        }
+        ImGui::PopID();
+    }
 }
 
 void BundlesPane::drawSigning(Project* project) {
@@ -668,17 +728,100 @@ void BundlesPane::drawSigning(Project* project) {
         else ImGui::Text("%s (from %s)", FileUtils::pathToUtf8(signing.secretKeyFile).c_str(), signing.secretKeyFrom.c_str());
         ImGui::PopTextWrapPos();
         bundlesPaneRow("Content Key");
-        ImGui::TextDisabled("%s", signing.contentKeyId.empty() ? "none" : ("id " + signing.contentKeyId).c_str());
-        ImGui::SetItemTooltip("What Protect Content encrypts with; it is kept in the secret key file and never shown");
+        const BundleContentKeyInfo* current = nullptr;
+        for (const BundleContentKeyInfo& key : signing.contentKeys)
+            if (key.current) current = &key;
+        // R64: ids only; switching is an undoable edit of the project's list
+        if (signing.contentKeys.size() > 1) {
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##content_key", current ? ("id " + current->id).c_str() : "none")) {
+                for (const BundleContentKeyInfo& key : signing.contentKeys) {
+                    ImGui::BeginDisabled(!key.secretAvailable);
+                    if (ImGui::Selectable(("id " + key.id + "  " + key.created).c_str(), key.current) && !key.current) {
+                        std::string error;
+                        const std::string id = key.id;
+                        const std::vector<std::string> secrets = bundlekeys::secretIds(project->getProjectPath());
+                        commit(project, bundleedits::editKeys(*project, "Set Content Key", [&](BundleSigningFile& file, std::string& why) {
+                                   return bundlekeys::chooseContentKey(file, id, secrets, why);
+                               }, error), error, std::string());
+                        s.signingRead = false;
+                    }
+                    ImGui::EndDisabled();
+                    if (!key.secretAvailable) ImGui::SetItemTooltip("Its secret is not in this computer's secret key file");
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SetItemTooltip("%s", bundlekeys::CONTENT_ROTATION_WARNING);
+        } else {
+            ImGui::TextDisabled("%s", current ? ("id " + current->id).c_str() : "none");
+            ImGui::SetItemTooltip("What Protect Content encrypts with; it is kept in the secret key file and never shown");
+        }
+        // R27: the signing key, among the listed keys this computer holds the secret of
+        if (signing.keys.size() > 1) {
+            bundlesPaneRow("Sign With");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##signing_key", signing.fingerprint.c_str())) {
+                for (const BundleKeyInfo& key : signing.keys) {
+                    ImGui::BeginDisabled(!key.secretAvailable);
+                    if (ImGui::Selectable((key.fingerprint + "  " + key.created).c_str(), key.signing) && !key.signing) {
+                        std::string error;
+                        const std::string id = key.id;
+                        const std::vector<std::string> secrets = bundlekeys::secretIds(project->getProjectPath());
+                        commit(project, bundleedits::editKeys(*project, "Set Signing Key", [&](BundleSigningFile& file, std::string& why) {
+                                   return bundlekeys::chooseSigningKey(file, id, secrets, why);
+                               }, error), error, std::string());
+                        s.signingRead = false;
+                    }
+                    ImGui::EndDisabled();
+                    if (!key.secretAvailable) ImGui::SetItemTooltip("Its secret is not in this computer's secret key file");
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SetItemTooltip("%s", bundlekeys::ROTATION_WARNING);
+        }
+        // R27, R39: Remove drops a key from the games built from now on
+        for (size_t i = 0; i < signing.keys.size() + signing.contentKeys.size(); i++) {
+            const bool content = i >= signing.keys.size();
+            const std::string id = content ? signing.contentKeys[i - signing.keys.size()].id : signing.keys[i].id;
+            const bool inUse = content ? signing.contentKeys[i - signing.keys.size()].current : signing.keys[i].signing;
+            bundlesPaneRow(i == 0 ? "Listed Keys" : "");
+            ImGui::PushID(4000 + static_cast<int>(i));
+            ImGui::TextDisabled("%s %s%s", content ? "content" : "signing", content ? id.c_str() : signing.keys[i].fingerprint.c_str(), inUse ? " (in use)" : "");
+            ImGui::SameLine();
+            ImGui::BeginDisabled(inUse);
+            if (EditorModal::button("Remove", ("remove_key_" + id).c_str())) {
+                std::string error;
+                if (commit(project, bundleedits::editKeys(*project, "Remove Key", [&](BundleSigningFile& file, std::string& why) {
+                               return bundlekeys::dropKey(file, id, why);
+                           }, error), error, std::string()))
+                    s.message = bundlekeys::REMOVE_WARNING;
+                s.signingRead = false;
+            }
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("%s", inUse ? "In use: choose another key first" : bundlekeys::REMOVE_WARNING);
+            ImGui::PopID();
+        }
         ImGui::EndTable();
     }
     if (EditorModal::button("Create Key...", "create_key")) {
         bundlesPaneCopy(s.keyFile, sizeof(s.keyFile), FileUtils::pathToUtf8(bundlepanel::defaultSecretKeyFile(*project)));
         s.keyError.clear();
+        s.keyContent = false;
+        s.keyActivate = !signing.hasKey;
         ImGui::OpenPopup(kCreateKeyPopup);
     }
-    ImGui::SetItemTooltip("A new key pair: the public key joins the project's list as the signing key, the secret key file is saved "
-                          "outside the project");
+    ImGui::SetItemTooltip("A new key pair: the public key joins the project's list, the secret key file is saved outside the project");
+    if (signing.hasKey) {
+        ImGui::SameLine();
+        if (EditorModal::button("Create Content Key...", "create_content_key")) {
+            bundlesPaneCopy(s.keyFile, sizeof(s.keyFile), FileUtils::pathToUtf8(bundlepanel::defaultSecretKeyFile(*project)));
+            s.keyError.clear();
+            s.keyContent = true;
+            s.keyActivate = signing.contentKeys.empty();
+            ImGui::OpenPopup(kCreateKeyPopup);
+        }
+        ImGui::SetItemTooltip("A new content key (Protect Content) in the secret key file; builds carry every listed one");
+    }
     ImGui::PushTextWrapPos();
     ImGui::TextDisabled("%s", kLostKeyWarning);
     ImGui::PopTextWrapPos();
@@ -694,6 +837,15 @@ void BundlesPane::drawCreateKeyDialog(Project* project) {
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextColored(kBundleWarningColor, ICON_FA_TRIANGLE_EXCLAMATION " %s", kLostKeyWarning);
     ImGui::Spacing();
+    // R27: a second key is a rotation; what it does to installed games is said before it happens
+    const bool rotation = s.keyContent ? !s.signing.contentKeys.empty() : s.signing.hasKey;
+    if (rotation) {
+        ImGui::TextColored(kBundleWarningColor, ICON_FA_TRIANGLE_EXCLAMATION " %s",
+                           s.keyContent ? bundlekeys::CONTENT_ROTATION_WARNING : bundlekeys::ROTATION_WARNING);
+        EditorModal::field("activate", s.keyActivate);
+        ImGui::Checkbox(s.keyContent ? "Make it the current content key now" : "Sign with the new key now", &s.keyActivate);
+        ImGui::Spacing();
+    }
     ImGui::TextUnformatted("The public key joins EditorSettings/BundleSigning.yaml (committed). The secret key file holds the signing "
                            "key and the content key: it never goes into the project or a build.");
     ImGui::PopTextWrapPos();
@@ -730,7 +882,7 @@ void BundlesPane::drawCreateKeyDialog(Project* project) {
     ImGui::BeginDisabled(!refusal.empty());
     if (EditorModal::button("Create Key", "ok", ImVec2(actionWidth, 0))) {
         std::string error;
-        if (bundlepanel::createKey(*project, file, error)) {
+        if (bundlepanel::createKey(*project, file, error, s.keyActivate || !rotation, s.keyContent)) {
             s.signingRead = false;
             ImGui::CloseCurrentPopup();
         } else {
@@ -781,7 +933,7 @@ bool BundlesPane::drawPane(Project* project, BuildPlatform platform, const char*
     const BundlePanelInfo* info = bundlesPaneInfo(s.infos, s.selected);
     drawDefinition(project);
     drawContents(project, info);
-    drawWarnings(info);
+    drawWarnings(project, info);
     drawSigning(project);
     drawCreateKeyDialog(project);
 

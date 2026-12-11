@@ -11,6 +11,10 @@
 #include "component/RigidbodyComponent.h"
 #include "component/ScriptComponent.h"
 #include "Exporter.h"
+
+#include "bundle/BundleContentCipher.h"
+#include "bundle/ContentKeyVaultWriter.h"
+#include "bundle/ContentProtection.h"
 #include "bundle/BundleExport.h"
 #include "bundle/LuaApiScan.h"
 #include "test/GameTests.h"
@@ -1396,6 +1400,8 @@ void editor::Exporter::runExport() {
     } generatedGuard(project);
     // an export of this Exporter before (a bundle's) restricts nothing of this one
     bundleCook.reset();
+    // nor does a protection a player build decided, unless this is that build's compile (R50)
+    if (!holdFinish) protection.reset();
 
     if (project && !checkRootsPinned()) return;
 
@@ -1433,6 +1439,14 @@ void editor::Exporter::runExport() {
     // Build Settings > Development Build, whichever front end exports
     if (project)
         config.developmentBuild = config.developmentBuild || settings->isDevelopmentBuild();
+    // content-bundles R50: protection is a player build's (Build Settings > Build, build_project mode
+    // player); this export would ship the content readable, so it is refused rather than made
+    if (project && !holdFinish && (config.mode == ExportMode::Desktop || config.mode == ExportMode::Web) &&
+        protectionLevel(settings->isProtectContent(), config.developmentBuild || config.buildType == "Debug", BuildMethod::Compile) != ProtectionLevel::None) {
+        setError("This project has Protect Content, which a player build applies: build it from Build Settings > Build (build_project mode "
+                 "player), make a Development Build, or turn Protect Content off (Project Settings > Player > Build)");
+        return;
+    }
     const bool buildMode = !shaderGenerationOnly && config.mode != ExportMode::SourceCode;
 
     // The cooked scenes describe the FBX imports that ship, so none may change mid-export
@@ -1574,6 +1588,24 @@ void editor::Exporter::runExport() {
     if (config.mode == ExportMode::SourceCode) {
         if (isCancelled()) { setError("Build cancelled"); return; }
         if (!collectSourceResourcePack()) return;
+    }
+
+    // content-bundles R50: a protected web Compile build preloads one encrypted pack instead of its
+    // content trees (engine/CMakeLists.txt: protected/content.jpak); none is left from an earlier build
+    if (buildMode && config.mode == ExportMode::Web) {
+        std::error_code ec;
+        removeAllNoFollow(getExportProjectRoot() / "protected", ec);
+        if (protection) {
+            if (isCancelled()) { setError("Build cancelled"); return; }
+            const fs::path layout = config.targetDir / "web-protected";
+            removeAllNoFollow(layout, ec);
+            contentDir = layout;
+            fs::create_directories(getExportProjectRoot() / "protected", ec);
+            if (!stageProtectedLayout(layout, {"je-cooked/desktop", "je-cooked/mobile", "je-cooked/android_etc2"}) ||
+                !protectCompiledContent(getExportProjectRoot() / "protected" / "content.jpak", true))
+                return;
+            for (const char* tree : {"assets", "lua", "content"}) removeAllNoFollow(getExportProjectRoot() / tree, ec);
+        }
     }
 
     if (buildMode && androidCompile) {
@@ -3411,6 +3443,19 @@ bool editor::Exporter::copyGenerated() {
     // the C++ scripts' entry points, from the scripts of the scenes as they were cooked
     if (!writeOrFail(generatedDst / "scene_scripts.cpp", Generator::sceneScriptsSource(project->getProjectPath(), buildCppScripts))) return false;
     cppExportedPaths.insert("scene_scripts.cpp");
+    // content-bundles R59: a protected Compile build's own key routine, generated for this build
+    // (its stamp and keys); a build without Protect Content compiles none, from an earlier build or not
+    if (protection && protection->level == ProtectionLevel::Stronger) {
+        jasperengine::bundle::VaultContext context;
+        context.stamp = protection->stamp;
+        context.packKeyId = jasperengine::bundle::ownKeyId(protection->keys.front().key);
+        const vaultwriter::KeyRoutine routine = vaultwriter::generateKeyRoutine(context, protection->keys, protection->certificates);
+        if (!writeOrFail(generatedDst / "content_keys.cpp", vaultwriter::keyRoutineSource(routine))) return false;
+        cppExportedPaths.insert("content_keys.cpp");
+    } else {
+        std::error_code ec;
+        fs::remove(generatedDst / "content_keys.cpp", ec);
+    }
     return true;
 }
 
@@ -4465,7 +4510,9 @@ bool editor::Exporter::writeBuildReport(const fs::path& outputDir, const std::st
     // S99 R11: the family's Download Budget; a build over it succeeds with the warning
     ModelFamily family;
     const uint64_t budget = BuildReport::budgetFamilyOf(buildReport.platform, family) ? BuildReport::budgetBytesOf(project->getDownloadBudgetMB(family)) : 0;
-    const fs::path file = outputDir / BuildReport::kFileName;
+    // content-bundles R50: a protected build's report (every shipped path) stays in the build cache,
+    // out of the folder that ships
+    const fs::path file = (protection ? config.targetDir : outputDir) / BuildReport::kFileName;
     const std::string text = buildReport.toText();
     io::AtomicWriteOptions options;
     options.durability = io::Durability::Cache;

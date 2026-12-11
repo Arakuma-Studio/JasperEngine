@@ -938,6 +938,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/bundle/BundleDefinition.cpp
     ${EDITOR_DIR}/bundle/BundleEdits.cpp
     ${EDITOR_DIR}/bundle/BundlePanelData.cpp
+    ${EDITOR_DIR}/bundle/ContentKeyVaultWriter.cpp
     ${EDITOR_DIR}/bundle/ContentProtection.cpp
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp
@@ -1061,6 +1062,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/export/AssetStripping.cpp
     ${EDITOR_DIR}/bundle/BundleClosure.cpp
     ${EDITOR_DIR}/bundle/BundleExport.cpp
+    ${EDITOR_DIR}/bundle/BundlePlay.cpp
+    ${EDITOR_DIR}/bundle/BundlePlaySession.cpp
     ${EDITOR_DIR}/bundle/BundleKeys.cpp
     ${EDITOR_DIR}/export/BinarySymbols.cpp
     ${EDITOR_DIR}/util/BuildGlob.cpp

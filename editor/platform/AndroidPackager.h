@@ -17,6 +17,7 @@
 #include "ShippingTypes.h"
 #include "util/CommandRunner.h"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -123,6 +124,13 @@ namespace jasperengine::editor::platform {
     // fingerprint (template.json "moved") are already written in. False with error when a sentinel is not there.
     bool writeTemplateManifest(const AndroidPackage& package, const std::string& mergedManifest, const std::vector<std::string>& expected,
                                std::string& manifest, std::string& error);
+
+    // content-bundles R61: the SHA-256 of the certificate of the key the package is signed with (the
+    // project's keystore, its passwords checked as signing checks them), what a protected build binds
+    // its content key to. `bound` false, and no digest, for the debug keystore: a debug-signed build
+    // is not bound (W-ANDROID-DEBUG-KEY says it is not for release)
+    bool androidSigningCertificate(const AndroidPackage& package, CommandRunner& runner, std::vector<BuildWarning>& warnings,
+                                   std::array<uint8_t, 32>& digest, bool& bound, std::string& error);
 
     // the project's selected ABIs (Project Settings > Android > Architectures), in package order
     std::vector<std::string> selectedAndroidAbis(const AndroidProjectSettings& settings);

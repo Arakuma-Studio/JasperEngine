@@ -11,6 +11,7 @@
 #include "util/FileUtils.h"
 
 #include <optional>
+#include <set>
 #include <system_error>
 
 namespace jasperengine::editor {
@@ -59,6 +60,9 @@ std::vector<BundlePanelInfo> bundlepanel::describe(Project& project, BuildPlatfo
 
     // the export's own input: the Lua analyser's paths, the scenes' String Tables (BundleExport.h)
     const BundleClosure closure = computeBundleClosure(project, bundles::closureInput(project, registry.entries(), nullptr, std::nullopt));
+    // this user's Play: the toggles, and what the Play trace kept (R40, R41)
+    const std::set<std::string> simulated = bundleplay::simulatedNotInstalled(projectPath);
+    const PlayTrace trace = PlayTrace::load(projectPath);
 
     std::vector<BundlePanelInfo> out;
     for (const std::string& name : registry.names()) {
@@ -96,7 +100,16 @@ std::vector<BundlePanelInfo> bundlepanel::describe(Project& project, BuildPlatfo
             info.warnings = contents->warnings;
             for (const BundleDiagnostic& error : contents->errors)
                 if (!panelRepeatsFinding(error.code)) info.errors.push_back(error);
+            // an entry goes once the bundle holds the file (an Extra Paths glob, a reference), or the file goes
+            if (const std::vector<PlayTraceEntry>* traced = trace.find(name)) {
+                for (const PlayTraceEntry& entry : *traced) {
+                    std::error_code ec;
+                    if (!contents->findFile(entry.path) && fs::is_regular_file(projectPath / FileUtils::pathFromUtf8(entry.path), ec))
+                        info.playTraceMissing.push_back(entry);
+                }
+            }
         }
+        info.simulateNotInstalled = !base && simulated.count(name) != 0;
         out.push_back(std::move(info));
     }
     return out;
@@ -114,7 +127,11 @@ BundleSigningInfo bundlepanel::signing(const Project& project) {
             info.keyId = key->id;
             info.fingerprint = bundlekeys::fingerprint(key->key);
         }
+        // R64: the current content key, by its id only
+        info.contentKeyId = file.contentKey;
     }
+    info.keys = bundlekeys::list(project.getProjectPath());
+    info.contentKeys = bundlekeys::contentKeys(project.getProjectPath());
     const BundleSecretLocation location = bundlekeys::secretLocation(project.getProjectPath());
     info.secretKeyFile = location.path;
     info.secretKeyFrom = location.source == BundleSecretLocation::Source::None ? "none set (Create Key saves one and remembers where, per user)"
@@ -122,10 +139,14 @@ BundleSigningInfo bundlepanel::signing(const Project& project) {
     return info;
 }
 
-bool bundlepanel::createKey(Project& project, const fs::path& secretKeyFile, std::string& error) {
-    BundleKeyInfo created;
+bool bundlepanel::createKey(Project& project, const fs::path& secretKeyFile, std::string& error, bool activate, bool content) {
     fs::path writtenTo;
-    return bundlekeys::createKey(project.getProjectPath(), secretKeyFile, created, writtenTo, error);
+    if (content) {
+        BundleContentKeyInfo created;
+        return bundlekeys::createContentKey(project.getProjectPath(), secretKeyFile, created, writtenTo, error, activate);
+    }
+    BundleKeyInfo created;
+    return bundlekeys::createKey(project.getProjectPath(), secretKeyFile, created, writtenTo, error, activate);
 }
 
 fs::path bundlepanel::defaultSecretKeyFile(const Project& project) {

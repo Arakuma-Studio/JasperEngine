@@ -53,7 +53,7 @@
 #include "BuildDevices.h"
 #include "bundle/BundleDefinition.h"
 #include "bundle/BundlePanelData.h"
-#include "bundle/ContentProtection.h"
+#include "bundle/BundlePlay.h"
 #include "pool/ShaderPool.h"
 #include "util/Base64.h"
 #include "util/FileUtils.h"
@@ -537,9 +537,6 @@ struct BuildRun {
     std::shared_ptr<builddevice::BuildDeploy> deploy;
     uint64_t workFiles = 0;               // S99: what the estimate's model counted (the Assets folder)
     uint64_t workBytes = 0;
-    // content-bundles R44: what the build's protection level is computed from
-    bool protectContent = false;
-    bool developmentBuild = false;
 };
 
 // Never destroyed: a build still running at exit must not be joined from a static destructor
@@ -742,9 +739,8 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
                     break;
                 }
         if (!report.contentManifest.empty()) result["content_manifest"] = FileUtils::pathToGenericUtf8(report.contentManifest);
-        // content-bundles R44, R58: what Protect Content gave the game's build
-        if (r.config.bundle.empty() && report.methodUsed != BuildMethod::Auto)
-            result["protection"] = protectionLevelName(protectionLevel(r.protectContent, r.developmentBuild, report.methodUsed));
+        // content-bundles R44, R58: what Protect Content gave the game's build, as the build applied it
+        if (!report.protection.empty()) result["protection"] = report.protection;
         // R13, R44: each bundle the export wrote
         if (!r.config.bundle.empty()) {
             Json written = Json::array();
@@ -1421,17 +1417,6 @@ void buildProjectTool(const CallPtr& call) {
         run->config = config;
         run->deploy = deploy;
         run->projectPath = project->getProjectPath();
-        run->protectContent = project->isProtectContent();
-        if (!config.buildProfile.empty()) {
-            // a Build Profile may override Protect Content as it does any player.* key
-            BuildProfile overriding;
-            std::string ignored;
-            if (buildprofiles::load(project->getProjectPath(), config.buildProfile, overriding, ignored)) {
-                const auto found = overriding.overrides.find("player.protect_content");
-                if (found != overriding.overrides.end() && found->second.is_boolean()) run->protectContent = found->second.get<bool>();
-            }
-        }
-        run->developmentBuild = config.developmentBuild || project->isDevelopmentBuild();
         if (mode == ExportMode::Player && !project->isTargetPlatform(platform)) {
             std::string targets;
             for (const std::string& name : targetPlatformNames(project)) targets += (targets.empty() ? "" : ", ") + name;
@@ -2011,6 +1996,7 @@ void getBuildInfoTool(const CallPtr& call) {
         const std::vector<BundlePanelInfo> infos = bundlepanel::describe(*project, project->defaultBuildPlatform());
         Json list = Json::array();
         size_t errors = 0;
+        size_t traceMissing = 0;
         for (const BundlePanelInfo& info : infos) {
             std::vector<const BundlePanelFile*> largest;
             for (const BundlePanelFile& file : info.files) largest.push_back(&file);
@@ -2027,10 +2013,25 @@ void getBuildInfoTool(const CallPtr& call) {
             Json errorList = Json::array();
             for (const BundleDiagnostic& error : info.errors) errorList.push_back({{"code", error.code}, {"message", error.message}});
             errors += info.errors.size();
-            list.push_back({{"name", info.name}, {"scenes", info.scenes}, {"extra_paths", info.extraPaths}, {"include_in_build", info.includeInBuild},
-                            {"key", bundles::keyName(info.key)}, {"file_count", info.files.size()}, {"bytes_estimate", info.bytes},
-                            {"also_in_bytes", info.alsoInBytes}, {"top_files", top}, {"warning_count", info.warnings.size()},
-                            {"warnings", warnings}, {"errors", errorList}});
+            // R41: what its scenes opened in Play that it does not hold, with the glob Add To Extra Paths adds
+            std::vector<std::string> tracedPaths;
+            for (const PlayTraceEntry& entry : info.playTraceMissing) tracedPaths.push_back(entry.path);
+            Json traced = Json::array();
+            for (size_t i = 0; i < info.playTraceMissing.size() && i < 20; i++) {
+                const PlayTraceEntry& entry = info.playTraceMissing[i];
+                traced.push_back({{"path", entry.path}, {"scene", entry.scene}, {"extra_path", bundleplay::extraPathFor(entry.path, tracedPaths)}});
+            }
+            traceMissing += info.playTraceMissing.size();
+            Json item = {{"name", info.name}, {"scenes", info.scenes}, {"extra_paths", info.extraPaths}, {"include_in_build", info.includeInBuild},
+                         {"key", bundles::keyName(info.key)}, {"file_count", info.files.size()}, {"bytes_estimate", info.bytes},
+                         {"also_in_bytes", info.alsoInBytes}, {"top_files", top}, {"warning_count", info.warnings.size()},
+                         {"warnings", warnings}, {"errors", errorList}};
+            if (info.name != BundleDefinition::BASE) item["simulate_not_installed"] = info.simulateNotInstalled;
+            if (!info.playTraceMissing.empty()) {
+                item["play_trace_missing"] = traced;
+                item["play_trace_missing_count"] = info.playTraceMissing.size();
+            }
+            list.push_back(item);
             bundleText += (bundleText.empty() ? "" : "; ") + info.name + " " + std::to_string(info.files.size()) + " file(s) ~" +
                           BuildReport::formatBytes(info.bytes) + (info.includeInBuild ? " in build" : " download only") +
                           (info.errors.empty() ? std::string() : ", " + std::to_string(info.errors.size()) + " error(s): " + info.errors.front().message);
@@ -2038,9 +2039,23 @@ void getBuildInfoTool(const CallPtr& call) {
         data["bundles"] = list;
         const BundleSigningInfo signing = bundlepanel::signing(*project);
         data["bundle_signing"] = {{"key", signing.hasKey}, {"fingerprint", signing.fingerprint}, {"secret_key_from", signing.secretKeyFrom}};
+        // R27, R39, R64: every listed key, by id (never a key); making or rotating one is a person's action
+        Json listedKeys = Json::array();
+        for (const BundleKeyInfo& key : signing.keys)
+            listedKeys.push_back({{"id", key.id}, {"created", key.created}, {"signs", key.signing}, {"secret_available", key.secretAvailable}});
+        data["bundle_signing"]["keys"] = listedKeys;
+        Json contentKeys = Json::array();
+        for (const BundleContentKeyInfo& key : signing.contentKeys)
+            contentKeys.push_back({{"id", key.id}, {"created", key.created}, {"current", key.current}, {"secret_available", key.secretAvailable}});
+        data["bundle_signing"]["content_keys"] = contentKeys;
         bundleText = " Bundles (sizes are source estimates): " + bundleText + "." +
                      (signing.hasKey ? std::string() : " No signing key: bundles cannot be exported until the user creates one (Build Settings > Bundles).");
         if (errors) bundleNext = "each bundle error names its fix (edit_bundle edits bundles)";
+        if (traceMissing) {
+            bundleText += " Play opened " + std::to_string(traceMissing) + " file(s) a bundle does not hold (play_trace_missing).";
+            bundleNext = (bundleNext.empty() ? std::string() : bundleNext + "; ") +
+                         "a build of the bundle lacks each play_trace_missing file: edit_bundle set extra_paths adds its extra_path";
+        }
         if (!bundleArg.empty()) {
             const BundlePanelInfo* chosen = nullptr;
             for (const BundlePanelInfo& info : infos)

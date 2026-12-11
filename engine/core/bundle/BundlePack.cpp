@@ -408,6 +408,21 @@ namespace jasperengine::bundle {
         return status;
     }
 
+    bool BundlePack::clearBlock(std::vector<uint8_t>& out) const {
+        out.clear();
+        if (!open || indexOffset < dataStart + 12) return false;
+        uint8_t head[12];
+        if (!readAt(dataStart, head, sizeof(head)) || std::memcmp(head, CLEAR_BLOCK_MAGIC, sizeof(CLEAR_BLOCK_MAGIC)) != 0) return false;
+        const uint32_t length = packLe32(head + 8);
+        if (length > MAX_CLEAR_BLOCK_BYTES || length > indexOffset - dataStart - 12) return false;
+        out.resize(length);
+        if (!readAt(dataStart + 12, out.data(), length)) {
+            out.clear();
+            return false;
+        }
+        return true;
+    }
+
     const PackEntry* BundlePack::find(std::string_view path) const {
         auto it = byPath.find(std::string(path));
         return it == byPath.end() ? nullptr : &list[it->second];

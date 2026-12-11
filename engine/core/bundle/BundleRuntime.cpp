@@ -11,10 +11,14 @@
 #include "io/ResourcePack.h"
 #include "io/UserDataOverride.h"
 #include "io/watch/FileWatcher.h"
+#include "io/AssetIOService.h"
 #include "localization/Localization.h"
+#include "manager/SceneManager.h"
 #include "player/PlayerModules.h"
 #include "pool/ShaderPool.h"
 #include "script/LuaBinding.h"
+#include "script/LuaReload.h"
+#include "thread/ResourceProgress.h"
 #include "serialization/CookedScene.h"
 #include "texture/CookedTextures.h"
 
@@ -42,9 +46,23 @@ namespace {
         return *layers;
     }
 
-    std::vector<std::filesystem::path>& runtimeRetiredRemovals() {
-        static auto* files = new std::vector<std::filesystem::path>();
+    std::vector<PendingRemoval>& runtimeRetiredRemovals() {
+        static auto* files = new std::vector<PendingRemoval>();
         return *files;
+    }
+
+    // deletes the file of a removal while it is still that build (true: nothing left to do)
+    bool runtimeRemoveIfSame(const PendingRemoval& removal) {
+        std::error_code ec;
+        const uint64_t size = std::filesystem::file_size(removal.path, ec);
+        if (ec) return !std::filesystem::exists(removal.path, ec);
+        BundlePack pack;
+        const bool same = pack.openFile(removal.path) == PackStatus::Ok && pack.envelope().name == removal.id.name &&
+                          static_cast<int64_t>(pack.envelope().buildStamp) == removal.id.stamp && size == removal.id.size;
+        pack.close();
+        if (!same) return true;
+        std::filesystem::remove(removal.path, ec);
+        return !ec;
     }
 
     uint64_t runtimeSessionCounter = 0;
@@ -324,8 +342,9 @@ void sessionPublish(BundleSession& session, BundleTable next) {
     for (size_t i = 0; i < open.size(); i++)
         if (session.packs[i] && table->statuses()[i].status == BundleStatus::Active) open[i] = session.packs[i];
     auto layer = std::make_unique<BundleContentLayer>(table, std::move(open), session.corruption);
-    // R34, R35: while no file serves anything the build reads as it always did, through no layer
-    if (layer->fileServedCount() > 0 || session.layerInstalled) {
+    // R34, R35: while no file serves anything (nor hides the build's older copies) the build
+    // reads as it always did, through no layer
+    if (layer->fileServedCount() > 0 || layer->hiddenCount() > 0 || session.layerInstalled) {
         ResourcePack::setContentLayer(layer.get());
         session.layerInstalled = true;
     }
@@ -340,30 +359,75 @@ void sessionPublish(BundleSession& session, BundleTable next) {
     session.luaGeneration++;
 }
 
-BundleMountResult sessionMount(BundleSession& session, BundleFileCheck check) {
-    BundleMountResult result;
-    result.name = check.name();
-    result.stamp = static_cast<int64_t>(check.stamp());
+namespace {
 
-    size_t index = session.files.size();
-    for (size_t i = 0; i < session.files.size(); i++)
-        if (session.files[i].check.path == check.path) index = i;
-    if (index == session.files.size()) session.files.emplace_back();
-    SessionFile& file = session.files[index];
-    file.check = std::move(check);
-    file.removed = false;
-    if (!file.check.ok()) {
-        result.status = file.check.status;
-        result.error = {file.check.status, file.check.reason};
-        return result;
+    // a mounted file joins the session's files (in place of an earlier check of the same path);
+    // null when it is not a candidate (the result says why), else its entry and its candidate
+    SessionFile* runtimeJoinFile(BundleSession& session, BundleFileCheck check, BundleMountResult& result, BundleCandidate& candidate) {
+        result.name = check.name();
+        result.stamp = static_cast<int64_t>(check.stamp());
+        size_t index = session.files.size();
+        for (size_t i = 0; i < session.files.size(); i++)
+            if (session.files[i].check.path == check.path) index = i;
+        if (index == session.files.size()) session.files.emplace_back();
+        SessionFile& file = session.files[index];
+        file.check = std::move(check);
+        file.removed = false;
+        if (!file.check.ok()) {
+            result.status = file.check.status;
+            result.error = {file.check.status, file.check.reason};
+            return nullptr;
+        }
+        candidate.manifest = file.check.manifest;
+        candidate.source = BundleSource::File;
+        candidate.path = watch::pathToUtf8(file.check.path);
+        candidate.handle = index;
+        candidate.disabled = session.stateInUse && session.state.status(runtimeStateFile(file.check).id) == Probation::Disabled;
+        return &file;
     }
 
+    bool runtimeNothingChanged(const TableDiff& diff) {
+        return diff.changedLua.empty() && diff.changedFiles.empty() && diff.addedPaths.empty() && diff.removedPaths.empty() &&
+               diff.changedViews.empty() && diff.addedScenes.empty() && diff.replacedScenes.empty() && diff.addedPrefabs.empty() &&
+               diff.replacedPrefabs.empty() && diff.changedStringTables.empty() && !diff.settingsChanged && diff.becameActive.empty() &&
+               diff.stoppedBeingActive.empty();
+    }
+
+    // "lua/shared/Economy.lua" -> "shared/Economy.lua", as require and the loader name it
+    std::string runtimeLuaPath(const std::string& key) {
+        return key.rfind("lua/", 0) == 0 ? key.substr(4) : key;
+    }
+
+    BundleReload runtimeReloadOf(const lua_reload::Report& report) {
+        BundleReload out;
+        out.path = report.path;
+        out.instances = report.instances;
+        out.warnings = report.warnings;
+        out.error = report.error;
+        return out;
+    }
+
+    BundleStopped runtimeStoppedOf(const BundleTable& table, int bundle) {
+        const BundleManifest& manifest = table.manifest(bundle);
+        BundleStopped out;
+        out.name = manifest.name;
+        out.stamp = static_cast<int64_t>(manifest.buildStamp);
+        out.reason = table.statuses()[size_t(bundle)].reason;
+        for (const BundleScene& scene : manifest.scenes) {
+            Scene* running = SceneManager::getScenePtr(scene.id);
+            if (running && Engine::isSceneRunning(running)) out.runningScenes.push_back(scene.name);
+        }
+        return out;
+    }
+
+}
+
+BundleMountResult sessionMount(BundleSession& session, BundleFileCheck check) {
+    BundleMountResult result;
     BundleCandidate candidate;
-    candidate.manifest = file.check.manifest;
-    candidate.source = BundleSource::File;
-    candidate.path = watch::pathToUtf8(file.check.path);
-    candidate.handle = index;
-    candidate.disabled = session.stateInUse && session.state.status(runtimeStateFile(file.check).id) == Probation::Disabled;
+    SessionFile* joined = runtimeJoinFile(session, std::move(check), result, candidate);
+    if (!joined) return result;
+    SessionFile& file = *joined;
 
     const BundleTable& current = *session.table;
     BundleTable next = current;
@@ -414,6 +478,145 @@ BundleMountResult sessionMount(BundleSession& session, BundleFileCheck check) {
     return result;
 }
 
+BundleMountResult sessionMountWhenMounted(BundleSession& session, BundleFileCheck check) {
+    BundleMountResult result;
+    BundleCandidate candidate;
+    SessionFile* joined = runtimeJoinFile(session, std::move(check), result, candidate);
+    if (!joined) return result;
+    SessionFile& file = *joined;
+
+    // the table a start with this file would build (R15 to R18, R21, R22)
+    const std::shared_ptr<const BundleTable> before = session.table;
+    BundleTable::Rebuild rebuild = BundleTable::mountWhenMounted(*before, std::move(candidate), session.capabilities);
+    const TableDiff diff = std::move(rebuild.diff);
+    const int mounted = rebuild.candidate;
+    file.candidate = mounted;
+    const CandidateStatus mountedStatus = rebuild.table.statuses()[size_t(mounted)];
+    result.status = statusName(mountedStatus.status);
+    if (mountedStatus.status != BundleStatus::Active && mountedStatus.status != BundleStatus::Superseded)
+        result.error = {statusName(mountedStatus.status), mountedStatus.reason};
+    const bool wasActive = size_t(mounted) < before->statuses().size() && before->statuses()[size_t(mounted)].status == BundleStatus::Active;
+    // the same build again
+    if (wasActive && runtimeNothingChanged(diff)) return result;
+
+    // a file read from now on is open: the mounted one, and one an earlier mount left for the next
+    // start (its pack closed then) that the table makes active now
+    session.packs.resize(rebuild.table.candidates().size());
+    if (mountedStatus.status == BundleStatus::Active) session.packs[size_t(mounted)] = file.check.pack;
+    else if (!wasActive) file.check.pack.reset();
+    for (const int bundle : diff.becameActive) {
+        const BundleCandidate& entry = rebuild.table.candidates()[size_t(bundle)];
+        if (entry.source != BundleSource::File || session.packs[size_t(bundle)]) continue;
+        SessionFile& other = session.files[size_t(entry.handle)];
+        if (!other.check.pack) {
+            const BundleFileCheck again = checkBundleFile(other.check.path, sessionVerifyOptions(session));
+            if (again.ok() && again.stamp() == other.check.stamp()) other.check.pack = again.pack;
+            else Log::error("Bundles: %s cannot be opened again (%s): its files are not read this session", other.check.fileName.c_str(),
+                            again.reason.c_str());
+        }
+        session.packs[size_t(bundle)] = other.check.pack;
+    }
+
+    // the bundles the new table refuses while they run, and what they still run
+    std::vector<int> refusedNow;
+    for (const int bundle : diff.stoppedBeingActive) {
+        // (an older build of a name that became active is replaced, not refused)
+        if (rebuild.table.statuses()[size_t(bundle)].status == BundleStatus::Superseded) continue;
+        refusedNow.push_back(bundle);
+        result.stopped.push_back(runtimeStoppedOf(rebuild.table, bundle));
+    }
+    for (const int bundle : diff.keptRefused) result.kept.push_back(runtimeStoppedOf(rebuild.table, bundle));
+    std::vector<std::string> luaPaths;
+    for (const std::string& key : diff.changedLua) luaPaths.push_back(runtimeLuaPath(key));
+    for (const TableDiff::ViewChange& change : diff.changedViews) luaPaths.push_back(runtimeLuaPath(change.key));
+    std::sort(luaPaths.begin(), luaPaths.end());
+    luaPaths.erase(std::unique(luaPaths.begin(), luaPaths.end()), luaPaths.end());
+    if (!refusedNow.empty()) {
+        // a copy a refused bundle's scripts hold is not reloaded under them: a scene of it running
+        // now keeps the code it runs, and the new copy waits for the next start
+        auto refused = [&](int view) { return std::find(refusedNow.begin(), refusedNow.end(), view) != refusedNow.end(); };
+        for (const LuaBinding::LuaCopy& copy : LuaBinding::getLuaCopies()) {
+            const auto path = std::find(luaPaths.begin(), luaPaths.end(), copy.path);
+            if (path == luaPaths.end() || (!refused(copy.chunkView) && std::none_of(copy.views.begin(), copy.views.end(), refused))) continue;
+            luaPaths.erase(path);
+            BundleReload kept;
+            kept.path = copy.path;
+            kept.error = "not reloaded: a bundle that stopped being active runs this copy (Bundles.list() says why); the new copy is used "
+                         "from the next start";
+            result.failedToReload.push_back(std::move(kept));
+        }
+    }
+    std::vector<uint32_t> goneScenes;
+    for (const ServedScene& scene : before->scenes())
+        if (!rebuild.table.findScene(scene.scene->id)) goneScenes.push_back(scene.scene->id);
+
+    result.replaced = diff.changedFiles;
+    result.replaced.insert(result.replaced.end(), diff.changedLua.begin(), diff.changedLua.end());
+    std::sort(result.replaced.begin(), result.replaced.end());
+    sessionPublish(session, std::move(rebuild.table));
+    const BundleTable& table = *session.table;
+    for (const int bundle : diff.becameActive) result.activated.push_back(table.manifest(bundle).name);
+
+    // R17: the scenes and prefabs the new table serves in place of others, or that no one had
+    std::vector<player::GameScene> scenes;
+    std::vector<player::GamePrefab> prefabs;
+    for (const std::vector<uint32_t>* ids : {&diff.addedScenes, &diff.replacedScenes}) {
+        for (const uint32_t id : *ids) {
+            const ServedScene* scene = table.findScene(id);
+            if (!scene) continue;
+            scenes.push_back(runtimeGameScene(*scene->scene));
+            if (ids == &diff.addedScenes) result.scenes.push_back(scene->scene->name);
+        }
+    }
+    for (const std::vector<std::string>* guids : {&diff.addedPrefabs, &diff.replacedPrefabs})
+        for (const std::string& guid : *guids)
+            if (const ServedPrefab* prefab = table.findPrefab(guid)) prefabs.push_back(runtimeGamePrefab(*prefab->prefab));
+    if (session.options.registerContent && (!scenes.empty() || !prefabs.empty())) session.options.registerContent(scenes, prefabs);
+    if (session.options.unregisterScenes && !goneScenes.empty()) session.options.unregisterScenes(goneScenes);
+
+    // an asset nothing uses is read from its new copy at its next load; one in use keeps its old
+    // copy until nothing does (the pools cannot drop one path's entry alone)
+    const bool assets = !diff.changedFiles.empty() ||
+                        std::any_of(diff.removedPaths.begin(), diff.removedPaths.end(), [](const std::string& key) { return key.rfind("lua/", 0) != 0; });
+    if (assets) Engine::clearUnusedPools();
+
+    // R19, R21: every module and attached script whose copy changed, in place
+    if (!luaPaths.empty()) {
+        std::vector<lua_reload::Report> reports;
+        LuaBinding::reloadForContentChange(luaPaths, reports);
+        for (const lua_reload::Report& report : reports) (report.keptOld ? result.failedToReload : result.reloaded).push_back(runtimeReloadOf(report));
+    }
+
+    // R18, R19: the settings that apply now, where a running game can take them
+    bool texts = !diff.changedStringTables.empty();
+    if (session.options.applySettings && (diff.settingsChanged || !diff.changedFiles.empty())) {
+        static const nlohmann::json none;
+        const int owner = table.settingsBundle();
+        const bool fromFile = owner >= 0 && table.candidates()[size_t(owner)].source == BundleSource::File;
+        const LiveSettings live = session.options.applySettings(fromFile ? table.manifest(owner).settings : none, diff.changedFiles);
+        result.settingsWaitingForRestart = live.waitsForRestart;
+        if (std::find(live.applied.begin(), live.applied.end(), "localization") != live.applied.end()) {
+            session.options.localization = live.localization;
+            texts = true;
+        }
+        // the game language is resolved again against the new default when the tables are set
+        texts = texts || std::find(live.applied.begin(), live.applied.end(), "player.defaultLanguage") != live.applied.end();
+    }
+    if (texts) BundleRuntime::applyLocalization(session.options.localization);
+
+    Log::print("Bundles: applied '%s' (build %lld) now: %s; %zu files changed, %zu added, %zu gone; %zu Lua files reloaded, %zu kept their old "
+               "code; settings waiting for a restart: %s",
+               result.name.c_str(), static_cast<long long>(result.stamp), result.status.c_str(), diff.changedFiles.size() + diff.changedLua.size(),
+               diff.addedPaths.size(), diff.removedPaths.size(), result.reloaded.size(), result.failedToReload.size(),
+               result.settingsWaitingForRestart.empty() ? "none" : runtimeJoin(result.settingsWaitingForRestart).c_str());
+    for (const BundleReload& failed : result.failedToReload) Log::warn("Bundles: %s kept its old code: %s", failed.path.c_str(), failed.error.c_str());
+    for (const BundleStopped& stopped : result.stopped)
+        Log::warn("Bundles: '%s' (build %lld) stopped being active: %s%s%s", stopped.name.c_str(), static_cast<long long>(stopped.stamp),
+                  stopped.reason.c_str(), stopped.runningScenes.empty() ? "" : "; still running on what it loaded: ",
+                  runtimeJoin(stopped.runningScenes).c_str());
+    return result;
+}
+
 void sessionHealthy(BundleSession& session, const HealthReport& report) {
     if (report.healthy.empty()) return;
     std::string names;
@@ -435,16 +638,29 @@ void sessionHealthy(BundleSession& session, const HealthReport& report) {
     sessionSyncData();
 }
 
+void sessionRemoveFile(BundleSession& session, SessionFile& file, bool mounted) {
+    file.removed = true;
+    const PendingRemoval removal{file.check.path, runtimeStateFile(file.check).id};
+#if defined(_WIN32)
+    // Windows deletes no open file: a mounted one goes when the game ends
+    if (mounted) {
+        session.removeAtEnd.push_back(removal);
+        return;
+    }
+#endif
+    // an open file is deleted at once elsewhere, its reads go on (R31: a mounted bundle stays
+    // until the game ends)
+    if (!mounted) file.check.pack.reset();
+    if (!runtimeRemoveIfSame(removal)) session.removeAtEnd.push_back(removal);
+}
+
 BundleStart BundleRuntime::start(const BundleStartOptions& options) {
     BundleStart out;
     // what the session before the one ending now published is no longer read
     runtimeRetiredLayers().clear();
     end();
-    for (auto it = runtimeRetiredRemovals().begin(); it != runtimeRetiredRemovals().end();) {
-        std::error_code ec;
-        std::filesystem::remove(*it, ec);
-        it = ec ? it + 1 : runtimeRetiredRemovals().erase(it);
-    }
+    for (auto it = runtimeRetiredRemovals().begin(); it != runtimeRetiredRemovals().end();)
+        it = runtimeRemoveIfSame(*it) ? runtimeRetiredRemovals().erase(it) : it + 1;
 
     // R34: the one check a game without bundles makes
     if (!ContentFiles::exists("content://bundles/index.json")) return out;
@@ -565,11 +781,8 @@ void BundleRuntime::end() {
     if (session.luaViews && luaContentViews() == session.luaViews.get()) setLuaContentViews(nullptr);
     for (std::unique_ptr<BundleContentLayer>& layer : session.layers) runtimeRetiredLayers().push_back(std::move(layer));
     // a deleted file a reader still holds open stays on Windows until the next start
-    for (const std::filesystem::path& path : session.removeAtEnd) {
-        std::error_code ec;
-        std::filesystem::remove(path, ec);
-        if (ec) runtimeRetiredRemovals().push_back(path);
-    }
+    for (const PendingRemoval& removal : session.removeAtEnd)
+        if (!runtimeRemoveIfSame(removal)) runtimeRetiredRemovals().push_back(removal);
     sessionSyncData();
     slot.reset();
 }
@@ -620,6 +833,22 @@ void BundleRuntime::applyLocalization(const std::string& manifestPath) {
         }
     }
     Localization::setManifest(composed);
+}
+
+std::string BundleRuntime::loadInFlight() {
+    // scripts and systems are mid-update: Lua reloaded under them, a pool entry dropped under them
+    if (Engine::isFrameRunning()) return "a frame";
+    // a scene reading its files would read some from the old copies and some from the new
+    if (SceneManager::isFactoryRunning()) return "a scene being built";
+    if (SceneManager::isLoading()) return "a scene load";
+    if (SceneManager::isPreloading()) return "a scene preload";
+    if (ResourceProgress::hasActiveBuilds()) {
+        const ResourceBuildInfo build = ResourceProgress::getCurrentBuild();
+        return "the load of " + ResourceProgress::getResourceTypeName(build.type) + " '" + build.name + "'";
+    }
+    const AssetIOService::IOStats reads = AssetIOService::instance().stats();
+    if (!reads.inFlight.empty()) return "the read of " + reads.inFlight.front().path;
+    return "";
 }
 
 void BundleRuntime::startSceneLoaded(double now) {
