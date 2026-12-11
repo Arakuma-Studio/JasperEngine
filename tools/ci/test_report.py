@@ -599,6 +599,33 @@ class CollectTest(unittest.TestCase):
                       "`e83a7f98f9678ce82e7375161ab74c90a859749a`, `libjasperengine.so` `70792d17aab3c76035109bc8a88188280bd4fe4b`.",
                       summary)
 
+    def test_an_editor_crash_at_exit_is_reported_as_a_crash(self):
+        # tools/mcp/run_tests.py's row for a file whose editor died by a crash signal as it exited, and what
+        # the harness saved under that row's name (harness.exit_crash_test): its crash report and its logs
+        name = "test_terrain_holes.py::(editor exit)"
+        detail = ("the editor was killed by SIGSEGV as it exited, after its tests had run; its crash report "
+                  "(20261210T095706Z-63611/crash.txt):\nJasperEngine crash report v1\nreason: SIGSEGV (invalid memory access)")
+        (self.results / "mcp.json").write_text(json.dumps({"results": [
+            {"name": "test_terrain_holes.py::test_refresh_after_cut", "status": "pass", "detail": "", "seconds": 2.0},
+            {"name": name, "status": "fail", "detail": detail, "seconds": 0.0, "kind": "exit_crash"}]}))
+        crash = self.results / "mcp-crash-reports" / "test_terrain_holes.py_editor_exit-20261210T095706Z-63611"
+        crash.mkdir(parents=True)
+        (crash / "crash.txt").write_text("JasperEngine crash report v1\nreason: SIGSEGV (invalid memory access)\nsignal: 11\n")
+        logs = self.results / report.FAILED_LOGS_DIR / "test_terrain_holes.py_editor_exit"
+        logs.mkdir(parents=True)
+        (logs / "test.txt").write_text(name + "\n")
+        (logs / "editor-stderr.txt").write_text("stderr\n")
+        data = report.collect("mcp-1", self.results, self.results / "ci-report" / "mcp-1.json", self.env("failure", MCP_REPRO))
+        failure = next(f for f in data["failures"] if f["title"] == name)
+        self.assertEqual(failure["repro"], "tools/build.sh mcp-tests tools/mcp/tests/test_terrain_holes.py", "the whole file again")
+        self.assertIn("killed by SIGSEGV as it exited", failure["excerpt"])
+        self.assertEqual(failure["logs"], [f"{report.FAILED_LOGS_DIR}/test_terrain_holes.py_editor_exit/editor-stderr.txt"])
+        self.assertEqual(data["crash_reports"], [f"mcp-crash-reports/{crash.name}/crash.txt"])
+        summary = self.summary.read_text()
+        self.assertIn(name, summary)
+        self.assertIn(f"Crash reports: `mcp-crash-reports/{crash.name}/crash.txt`", summary)
+        self.assertIn("`addr2line -f -C -e <module> 0x<offset>`", summary)
+
     def test_a_failed_tests_editor_logs_are_named_with_it(self):
         shutil.copy(FIXTURES / "mcp" / "mcp.json", self.results / "mcp.json")
         for folder, test in (("test_tileset.py_test_undo_paint", "test_tileset.py::test_undo_paint"),

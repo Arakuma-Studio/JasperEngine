@@ -820,6 +820,27 @@ Graphy), details in `jasper://docs/debugging`:
 | `getVariable(name)`, `setVariable(name, value)`, `removeVariable(name)` | fn | the value (nil when none); the result table (silent, never a cheat; `value.clamped`); true when it went |
 | `getVariables()`, `differences()` | fn | the variables as `help` describes them; `{name, value, default, cheat}` of each off its default |
 
+`Debug` (static): script debugging, details in `jasper://docs/debugging` (sections 10-12):
+
+| Name | Kind | Notes |
+|---|---|---|
+| `drawLine(from, to [, color] [, duration] [, depthTest])` | fn | Unity's `Debug.DrawLine`; `color` a `Vector4` or `Vector3` (white), `duration` 0 one fixed step (stays while paused), seconds (unscaled), -1 until the scene unloads; depth tested by default |
+| `drawRay(origin, direction, ...)` | fn | the ray is `direction` long |
+| `drawWireBox(center, size [, rotation] [, color] [, duration] [, depthTest])` | fn | `rotation` a `Quaternion` |
+| `drawWireSphere(center, radius, ...)` | fn | three circles |
+| `drawText(position, text, ...)` | fn | faces the camera, on top unless `depthTest` is true, at most 63 characters |
+| `clear()` | fn | every shape of every scene |
+| `drawEnabled` | ro | the calls record now (Play or a development player, Project Settings > Debug > Debug Draw); off, a call does nothing |
+| `breakPlay()` | fn | Unity's `Debug.Break`: pauses the editor's Play at the end of this frame and logs the line; nothing in exports |
+
+```lua
+local function aim(scene, muzzle, forward, health)
+    local hit = Physics.raycast(scene, muzzle, forward, 30)
+    Debug.drawRay(muzzle, forward * 30, hit and Vector4(1, 0, 0, 1) or Vector4(0, 1, 0, 1))
+    if health < 0 then Debug.breakPlay() end
+end
+```
+
 ### 2.4 PlayerPrefs / UserSettings (static, persistent key/value)
 
 Unity's PlayerPrefs, lowerCamel: `PlayerPrefs.getInt(k [, default=0])`, `setInt(k, v)`,

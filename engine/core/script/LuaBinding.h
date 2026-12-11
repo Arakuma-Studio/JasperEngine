@@ -154,6 +154,7 @@ namespace jasperengine {
         // S106: LevelWorld, WorldLevel, LevelNeighbour, LevelLayout, LevelStreaming (LevelClassesLua.cpp)
         static void registerLevelClasses(lua_State *L);
         static void registerCrashClasses(lua_State *L);
+        static void registerDebugClasses(lua_State *L);
         static void registerDataAssetClasses(lua_State *L);
         // InputRecording and InputReplay (InputRecordingClassesLua.cpp)
         static void registerInputRecordingClasses(lua_State *L);

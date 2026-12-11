@@ -4,6 +4,7 @@
 #include "LuaWatchdog.h"
 
 #include "LuaBinding.h"
+#include "LuaHooks.h"
 #include "diag/HangWatchdog.h"
 #include "lua.hpp"
 
@@ -27,14 +28,12 @@ namespace {
     }
 
     void locateHook(lua_State* L, lua_Debug*) {
-        lua_sethook(L, nullptr, 0, 0);
         char where[128];
         describe(L, where, sizeof(where));
         diag::watchdog::setContext(diag::ContextSlot::Lua, where[0] ? where : "unknown function");
     }
 
     void interruptHook(lua_State* L, lua_Debug*) {
-        lua_sethook(L, nullptr, 0, 0);
         // armed for a Lua call that returned before its next instruction (it was in C): the
         // call running now is another script's, which did not run past the limit
         if (diag::watchdog::luaCallNumber() != interruptCall.load(std::memory_order_acquire)) return;
@@ -48,26 +47,20 @@ namespace {
         luaL_error(L, "%s", message);
     }
 
-    // Only when no one else hooks the state; ours replace each other
-    bool canHook(lua_State* L) {
-        const lua_Hook hook = lua_gethook(L);
-        return hook == nullptr || hook == locateHook || hook == interruptHook;
-    }
-
 }
 
 void LuaWatchdog::attach() {
     diag::watchdog::LuaHooks hooks;
+    // from the watchdog thread: once, at the main thread's next Lua instruction, beside any other
+    // client of the hook (an eval timeout, breakpoints)
     hooks.locate = []() {
-        lua_State* L = LuaBinding::getLuaState();
-        if (L && canHook(L)) lua_sethook(L, locateHook, LUA_MASKCOUNT, 1);
+        if (LuaBinding::getLuaState()) LuaHooks::armAsync(LuaHooks::Client::Watchdog, locateHook);
     };
     hooks.interrupt = [](uint64_t ranMs, uint64_t call) {
-        lua_State* L = LuaBinding::getLuaState();
-        if (!L || !canHook(L)) return;
+        if (!LuaBinding::getLuaState()) return;
         interruptStalledMs.store(ranMs);
         interruptCall.store(call, std::memory_order_release);
-        lua_sethook(L, interruptHook, LUA_MASKCOUNT, 1);
+        LuaHooks::armAsync(LuaHooks::Client::Watchdog, interruptHook);
     };
     diag::watchdog::setLuaHooks(std::move(hooks));
 }
