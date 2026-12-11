@@ -1253,7 +1253,7 @@ def load_lanes(path: Path | None) -> dict:
     """lanes.json (tools/ci/plan_lanes.py), reduced to what render and check_gate read."""
     data = load_json(path) if path else None
     out = {"ok": False, "event": "", "full": False, "base": "", "lanes": {}, "shards": [], "not_in_ci": [], "unit_jobs": [],
-           "asan_jobs": [], "advisory_off": [], "build_only": [], "queue_off": [], "blocking": []}
+           "asan_jobs": [], "advisory_off": [], "build_only": [], "queue_off": [], "blocking": [], "merge_only": ""}
     if not isinstance(data, dict) or not isinstance(data.get("lanes"), dict):
         return out
     out["ok"] = True
@@ -1284,6 +1284,9 @@ def load_lanes(path: Path | None) -> dict:
     if out["event"] == "push" and not isinstance(data.get("build_only"), list):
         # a plan from before build_only: the push built every test tree without its tests
         out["build_only"] = ["unit", "asan", "htmlui", *TEST_REPORTS]
+    # a pull request's merge-only update planned light (tools/ci/merge_only.py): why
+    light = data.get("merge_only") if isinstance(data.get("merge_only"), dict) else {}
+    out["merge_only"] = text_field(light.get("why"), 300) if light.get("light") is True else ""
     mcp = data.get("mcp") if isinstance(data.get("mcp"), dict) else {}
     out["shards"] = [s for s in (mcp.get("shards") or [])[:100] if isinstance(s, str) and re.match(r"^[0-9A-Za-z_-]{1,20}$", s)] \
         if isinstance(mcp.get("shards"), list) else []
@@ -1556,6 +1559,8 @@ def render(reports: dict[str, dict], lanes: dict, run_url: str, sha: str, adviso
     if lanes["event"] == "advisory":
         # one advisory run tests every push since the last one (tools/ci/plan_lanes.py)
         lead += f"Advisory tests of the changes since `{lanes['base'][:7]}`: " if lanes["base"] else "Advisory tests: "
+    light = [f"**Light run** (only `changes`, `lint` and `Check`): {md(lanes['merge_only'])}", ""] \
+        if lanes.get("merge_only") else []
 
     def lane_section(name: str, title: str = "") -> tuple[str, tuple]:
         report = reports.get(name)
@@ -1614,7 +1619,7 @@ def render(reports: dict[str, dict], lanes: dict, run_url: str, sha: str, adviso
     if not red:
         verdict = f"✅ CI passed on `{sha_short}`: {jobs} jobs" if not missing else \
             f"⚠️ CI finished on `{sha_short}`: {jobs} jobs, {len(missing)} without a report (the `Check` status decides)"
-        head = [COMMENT_MARKER, f"{lead}{verdict}, {minutes(seconds)} · {run_link}", ""]
+        head = [COMMENT_MARKER, f"{lead}{verdict}, {minutes(seconds)} · {run_link}", ""] + light
         details = ["<details><summary>Lanes</summary>", ""]
         for name, lane in lanes["lanes"].items():
             if name in ("report", "check"):
@@ -1635,7 +1640,7 @@ def render(reports: dict[str, dict], lanes: dict, run_url: str, sha: str, adviso
         return assemble(head, banner, parts, details)
 
     head = [COMMENT_MARKER,
-            f"{lead}❌ CI failed on `{sha_short}` — {len(red)} of {jobs} jobs · {run_link} · {minutes(seconds)}", ""]
+            f"{lead}❌ CI failed on `{sha_short}` — {len(red)} of {jobs} jobs · {run_link} · {minutes(seconds)}", ""] + light
     parts += [lane_section(name) for name in red]
     return assemble(head, banner, parts, [""] + footer())
 
