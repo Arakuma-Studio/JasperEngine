@@ -139,13 +139,20 @@ lists. Before the first export, open **Build Settings > Bundles**, select any bu
   carries every key listed there.
 - The **secret key file** is written outside the project (the dialog proposes
   `bundle-keys/<project folder>.jbkey` in the editor's user folder; Browse picks another place;
-  a file inside the project is refused). It is never written into the project or a build and never
-  logged. With Protect Content it also holds the content key.
+  a file inside the project is refused). It holds the signing keys' secrets and the project's
+  content keys (the first one is made with the first signing key; [Protect Content](#content-protection)
+  encrypts with it). It is never written into the project or a build and never logged; the project
+  lists the content keys by id only.
 - The editor finds the secret key file through the environment variable
   `JASPER_BUNDLE_SIGNING_KEY` (a path), else the per-user setting Create Key writes
   (`.jasperengine/user/build.yaml`). Set the variable on build machines and in CI. The **Secret Key
   File** row shows which one is in use.
 - `jasperengine-editor bundle create-key --project P [--secret F]` does the same from a shell.
+
+The Signing section shows the **Signing Key** (its fingerprint), the **Secret Key File** and where
+it is read from, the current **Content Key** (by id; no key is ever shown), and once there are
+several, **Sign With** (the key that signs exports), a Content Key selector and the **Listed Keys**
+with **Remove** each. Every change of the list is one undo step.
 
 **A player build turns bundles on only when the project has a signing key**: it then ships
 `bundles/index.json` with the public keys. A game built before the key existed never mounts a
@@ -154,14 +161,31 @@ bundle, so create the key before you build the game you release.
 **Back up the secret key file.** Losing it means games already installed can never accept another
 bundle (nor open one, with Protect Content) until an app update ships a new key.
 
-**Rotation.** Create Key again adds a key and makes it the one that signs; the older keys stay
-listed, so players built from then on accept bundles of either. Games installed before the new key
-existed know only the older ones: they refuse what the new key signs (`bad_signature`), and so
-does their `Bundles.compare` with a catalog it signs. A rotation therefore goes with an app update.
-To keep updating older installs, export their bundles from a checkout of the project from before
-the rotation (its `BundleSigning.yaml` names the old key as the signing one); the secret key file
-keeps every seed Create Key added, so it signs with either. Removing a key from the list is not
-offered in Build Settings yet.
+**Rotation.** A game accepts only the keys it was built with: a bundle or catalog signed with a
+newer key is refused by every game installed before that key was listed (`bad_signature`). So a
+new key goes in two steps:
+
+1. **Create Key...** on a project that has a key is a rotation. The dialog says what it means, and
+   **Sign with the new key now** is off: the new key is listed, so every game built from now on
+   accepts it, and exports keep being signed with the old one. Ship an app update built after
+   that.
+2. Once players have that update, choose the new key in **Sign With**. Games that never updated
+   refuse what it signs from then on.
+
+**Create Content Key...** does the same for the content key of Protect Content (**Make it the
+current content key now**, off by default, then the Content Key selector): a protected build
+carries every listed content key, so bundles encrypted under an older one keep opening.
+**Remove** drops a key from the games built from then on; games already installed keep it, and the
+key in use (the signing one, the current content key) cannot be removed. From a shell:
+
+```
+jasperengine-editor bundle create-key --project P --rotate --keep-signing     # list a new signing key, keep signing with the old one
+jasperengine-editor bundle create-key --project P --content --rotate --keep-signing
+jasperengine-editor bundle remove-key <id> --project P
+```
+
+`--rotate` without `--keep-signing` signs (or encrypts) with the new key at once. The secret key
+file keeps every key Create Key added.
 
 ## Exporting a bundle
 
@@ -237,6 +261,16 @@ do not ship. `content-manifest.json` and its checks cover what ships, as before.
 
 A project that defines bundles but has no signing key builds as if it had none: every scene ships.
 
+**The `bundles` player module.** The code that mounts bundles (and reads protected content) is an
+engine module of its own. A build includes it when the project has a bundle signing key or Protect
+Content (Strip Engine Code says so: `module: bundles` with the reason). The `full`, `ui` and `core`
+prebuilt players carry it; **`lite2d` and `lite3d` do not**, so such a project builds with `core`
+even when `lite2d` would fit it otherwise. For a 2D game that is a much larger player: measured on
+the Linux glcore release player, `core` is 50,873,224 bytes against `lite2d`'s 36,556,792 (about
+14 MB, 39% more); the module itself is about 683 KiB of that. Lite players with the module are a
+planned follow-up (docs/specs/S34-player-size.md, deviation (m)). A player without the module
+answers `not_available` from every `Bundles` call.
+
 ## Hosting
 
 Upload, for each platform (and backend) you ship, the `.jbundle` files and the `.jcatalog` of that
@@ -245,6 +279,9 @@ the game downloads the catalog, compares it with what it has, and downloads the 
 Your server decides who gets what: serve a catalog per app version (see
 [Engine compatibility](#engine-compatibility)), and for bundles with their own key, the key to
 players entitled to it.
+
+A bundle whose Key is Own also gets a `<file>.jbundle.key` in the output folder: that is its key.
+Never upload it beside the bundle; give it to your server, which hands it to entitled players.
 
 Export every bundle of one platform into the same folder so its catalog lists them all. Exporting
 into a folder whose catalog the project's keys do not verify replaces that catalog
@@ -262,18 +299,22 @@ The `Bundles` table (C++: `jasperengine::Bundles`, `engine/core/bundle/Bundles.h
 | `Bundles.info(path)` | a file of `data://` read without mounting it: `name`, `stamp`, `version`, `platform`, `shaderLanguage`, `data`, `scenes`, `downloadSize`, `unpackedSize`, `locked`, `compatible`, `reason` |
 | `Bundles.compare(catalog)` | the catalog file's bytes, or a `data://` path to it, compared with what is installed: one row per bundle (below) |
 | `Bundles.mount(path [, options] [, callback])` | verifies a file of the directory off the main thread, mounts it, then calls `callback(result, err)` on the main thread |
-| `Bundles.unlock(name, key [, {remember = true}])` | gives a locked bundle its key and mounts it |
+| `Bundles.unlock(name, key [, options] [, callback])` | gives a locked bundle its key and mounts it; `options` are `remember` and `apply` |
 | `Bundles.forget(name)` | deletes a remembered key |
-| `Bundles.remove(name)` | deletes that name's files (a mounted one stays until the game ends) |
+| `Bundles.remove(name)` | deletes the files of that name now on the device (a mounted one stays in use until the game ends) |
 | `Bundles.enable(name)` | a bundle startup protection disabled goes back on probation, from the next start |
 | `Bundles.markHealthy()` | this start is healthy now (see [Startup protection](#startup-protection)) |
 
 A call that fails returns `nil` and an error table `{code, message}`; the message names the fix.
 `mount`'s `options` are `apply` (`"next_start"` or `"when_mounted"`; default: Apply Updates),
-`key` and `remember`; its result has `name`, `stamp`, `status`, `activated` (bundles that became
-active), `reloaded`, `failedToReload`, `waitingForRestart` and `scenes` (the scenes it made
-loadable). A game built without a signing key answers every call with `not_available`, and
-`Bundles.list()` is empty.
+`key` and `remember`. Its result has `name`, `stamp`, `status`, `activated` (bundles that became
+active), `scenes` (the scenes it made loadable) and `waitingForRestart` (bundles used from the next
+start), and under When Mounted ([Updating content](#updating-content)) `reloaded` and
+`failedToReload` (Lua files: `path`, `instances`, `warnings`, `error`), `replaced` (files now read
+from the newer copy), `settingsWaitingForRestart`, `stopped` and `kept` (bundles the new content
+refuses: `name`, `stamp`, `reason`, `runningScenes`). A game built without a signing key, or a
+player without the `bundles` module, answers every call with `not_available`, and `Bundles.list()`
+is empty.
 
 ### A complete download menu
 
@@ -289,6 +330,9 @@ local BundleMenu = {
         -- one catalog per platform; the bundle files sit beside it
         { name = "catalogUrl", displayName = "Catalog URL", type = "string",
           default = "https://cdn.example.com/mygame/android/bundles-android.jcatalog" },
+        -- your server's answer for a bundle with its own key: the key as text, to players entitled to it
+        { name = "keyUrl", displayName = "Key URL", type = "string",
+          default = "https://api.example.com/mygame/bundle-key?name=" },
     }
 }
 
@@ -325,8 +369,11 @@ function BundleMenu:checkCatalog()
             self.rows[row.name] = row
             if row.status == "update_available" then
                 self:download(row)                    -- a newer build of something installed
-            elseif row.status == "incompatible" then
-                -- row.code: needs_app_update (update the app) or wrong_platform (wrong catalog)
+            elseif row.installedStatus == "locked" then
+                self:unlock(row.name)                 -- downloaded earlier, waiting for its key
+            elseif row.status == "incompatible" or row.status == "installed_unusable" then
+                -- incompatible: row.code is needs_app_update (update the app) or wrong_platform;
+                -- installed_unusable: this build is here and refused (row.code is its status)
                 Log.print(row.name .. ": " .. row.reason)
             end
             -- not_installed: offered in the menu (row.data has its Data rows);
@@ -336,12 +383,11 @@ function BundleMenu:checkCatalog()
     end)
 end
 
--- 2. Download one bundle and mount it. A new name gets its own file per build, so the build
---    before it stays on the device until the new one has started well.
+-- 2. Download one bundle to the row's path (one file per build: the build in use is never
+--    overwritten, and stays until the new one has started well) and mount it.
 function BundleMenu:download(row, onMounted)
-    local path = Bundles.directory .. row.name .. "-" .. row.catalogStamp .. ".jbundle"
     self.progress = 0
-    Http.download(folderOf(self.catalogUrl) .. row.file, path, {
+    Http.download(folderOf(self.catalogUrl) .. row.file, row.path, {
         owner = self,
         onProgress = function(req, received, total)
             if total > 0 then self.progress = received / total end
@@ -352,8 +398,11 @@ function BundleMenu:download(row, onMounted)
             self.message = "Download failed: " .. res.error
             return
         end
-        Bundles.mount(path, {}, function(result, err)
-            if err then
+        Bundles.mount(row.path, {}, function(result, err)
+            if err and err.code == "locked" then
+                self:unlock(row.name, onMounted)      -- a bundle with its own key
+                return
+            elseif err then
                 self:mountFailed(row, err)
                 return
             end
@@ -362,6 +411,24 @@ function BundleMenu:download(row, onMounted)
             end
             if onMounted then onMounted(result) end
         end)
+    end)
+end
+
+-- a bundle with its own key: ask your server, then give the key to the game
+function BundleMenu:unlock(name, onMounted)
+    Http.get(self.keyUrl .. name, {owner = self}, function(res)
+        if not res.ok then
+            self.message = name .. " is locked: " .. res.error
+            return
+        end
+        -- without remember the key is never written: the bundle is locked again at the next
+        -- start and checkCatalog asks for it again (installedStatus "locked")
+        local result, err = Bundles.unlock(name, res.body)
+        if not result then
+            self.message = name .. ": " .. err.message        -- bad_key: ask the server again
+            return
+        end
+        if onMounted then onMounted(result) end
     end)
 end
 
@@ -389,7 +456,7 @@ function BundleMenu:play(bundleName, sceneName)
         return
     end
     local row = self.rows[bundleName]
-    if not row or row.status == "incompatible" or row.status == "disabled" then
+    if not row or row.status == "incompatible" or row.status == "disabled" or row.status == "installed_unusable" then
         self.message = bundleName .. " is not available"
         return
     end
@@ -403,10 +470,11 @@ return BundleMenu
 
 `Bundles.mount` takes only files directly in `Bundles.directory` with the `.jbundle` extension
 (`not_in_bundle_directory` otherwise). `Http.download` writes `<path>.part` and renames it when the
-download is complete, so the game never sees half a bundle. Name each download after its build
-(`<name>-<stamp>.jbundle`, as above): a file being replaced while the game has it mounted cannot be
-overwritten on Windows, and the earlier file is what [startup protection](#startup-protection)
-falls back to.
+download is complete, so the game never sees half a bundle. Always download to the row's `path`
+(`data://bundles/<name>-<stamp>.jbundle`, one file per build): it never overwrites the file in use,
+and the earlier file is what [startup protection](#startup-protection) falls back to. The key a
+server gives for `Bundles.unlock` is the 64 hex digits of the `.jbundle.key` file the export wrote
+([Content protection](#content-protection)).
 
 ### Statuses and error codes
 
@@ -425,30 +493,31 @@ call returns:
 | `wrong_platform` | Exported for another platform, graphics backend or texture format. | Download the file of this platform; check the catalog URL. |
 | `bad_signature` | Not signed, changed since it was signed, or signed by a key this build does not list. | `Bundles.remove(name)` (the file is not in use, so it is deleted at once) and download it again; if it stays, the file on the host was signed with another key. |
 | `bad_key` | The key given to `Bundles.unlock` or `mount` does not open it. | Ask your server again. |
-| `corrupt` | A file of it failed its check when it was read, or it cannot be read. The reason names the file. | `Bundles.remove(name)`: a mounted bundle's files are deleted when the game ends, so download it again after the next start. |
-| `restart_required` (error only) | A mount while the game runs found that the bundle needs a newer copy of a single-copy module than the running one. It takes part from the next start. | Tell the player to restart. |
+| `corrupt` | A file of it failed its check when it was read, or it cannot be read. The reason names the file. | `Bundles.remove(name)` (a mounted bundle stays in use until the game ends), then download it again after the next start. |
+| `restart_required` (error only) | A mount while the game runs could not take effect now: the bundle needs a newer copy of a single-copy module than the running one, or a When Mounted mount found no moment without a load in flight within 20 seconds (the message names what was loading). It takes part from the next start. | Tell the player to restart. |
 | `not_in_bundle_directory` (error only) | The path is not a `.jbundle` file directly in `Bundles.directory` (`info` and `compare`: not a `data://` path), or no file of that name is there (`remove`, `unlock`). | Download into `Bundles.directory`. |
-| `not_available` (error only) | The game has no bundles (it was built without a signing key), or the call asks for what this player does not do (the message says which). | Build the game with a signing key; follow the message. |
+| `not_available` (error only) | The game has no bundles: it was built without a signing key, or its player has no `bundles` module (a `lite2d` or `lite3d` player). Also a remembered key the game cannot keep, and `Bundles.enable` in the editor's Play. | Build the game with a signing key (it then gets a player with the module); follow the message. |
 
 `Bundles.compare` returns one row per bundle of the catalog: `name`, `file` (to download beside
-the catalog), `version`, `downloadSize`, `unpackedSize`, `sha256`, `data`, `installedStamp` (0:
-none in use), `catalogStamp`, `ownKey` (it needs `Bundles.unlock`), `status`, and with
-`incompatible`, `code` and `reason`:
+the catalog), `path` (where to download it), `version`, `downloadSize`, `unpackedSize`, `sha256`,
+`data`, `installedStamp` (0: none in use), `installedStatus` (the status of the device's build of
+that name; absent when it has none), `catalogStamp`, `ownKey` (it needs `Bundles.unlock`),
+`status`, and with `incompatible` and `installed_unusable`, `code` and `reason`:
 
 | Row status | Meaning |
 |---|---|
 | `not_installed` | No bundle of that name is in the build or on the device. |
 | `update_available` | The catalog's build is newer than the one in use. |
-| `up_to_date` | That build is in use, or mounted and waiting for a restart. |
+| `up_to_date` | That build is in use, mounted and waiting for a restart, or on the device waiting for its key (`installedStatus` is `locked`: unlock it, do not download it). |
 | `installed_newer` | The device has a newer build than the catalog (an old catalog, replayed, is harmless). |
 | `disabled` | That build is on the device and startup protection disabled it. |
 | `incompatible` | This player cannot mount that build: `code` is `needs_app_update` or `wrong_platform`. |
+| `installed_unusable` | That build is on the device and refused there: `code` is its status (`needs_update`, `corrupt`, `bad_signature`, ...). Downloading it again changes nothing. |
 
 `Bundles.compare` reads no network and no file but the catalog and the bundle state. It refuses a
 catalog whose signature fails (`bad_signature`), one of another platform or backend
-(`wrong_platform`), and one of a newer catalog format (`needs_app_update`). A file of the
-catalog's build that is on the device but not in use (locked, `needs_update`, `corrupt`) gives
-`update_available`: look at `Bundles.get(name).status` before downloading it again.
+(`wrong_platform`), and one of a newer catalog format (`needs_app_update`). It never offers a build
+the device already has.
 
 ## What happens at start
 
@@ -466,9 +535,10 @@ classes) and startup protection has not disabled it.
   namespaces held by several bundles come from the newest the same way.
 - **Order never matters.** The result is the same whatever order files were downloaded or
   mounted in.
-- **A newer file replaces, it does not take away.** What the build itself holds and no active
-  bundle file holds stays usable: a file, script or scene you deleted from `base` before exporting
-  it again is still in games built earlier.
+- **A newer build replaces the older one whole.** A file only the older build of a name holds is
+  not read, also when that older build is the one inside the game: no read, existence check or
+  listing sees it. A file you deleted from `base` before exporting it again is gone from games that
+  took the newer `base`.
 - **Settings.** The project settings applied at start are those of the active bundle with the
   highest stamp, so a minigame that needs a new layer or collision pair works on an old install
   after a restart. The window, the app's identity and storage folder, logging and crash reporting
@@ -481,7 +551,7 @@ classes) and startup protection has not disabled it.
 The log names what it found: `Bundles: 1 embedded, 2 files in <folder>; active: base 1000
 (embedded), minigame-n 2000 (file)`, then a line for each file that is not used and why. A
 Development Build started with `--allow-unsigned-bundles` also mounts unsigned files; a release
-player never does. `--scene <name>` picks a scene of the build's own list.
+player never does. `--scene <name>` may name a scene of the build or of an active bundle file.
 
 ## Updating content
 
@@ -499,17 +569,34 @@ overrides it for one call):
   build of an active bundle (`pending_restart`) and newer settings wait for the next start. The new
   bundle's Lua is checked against the modules as they run now, so a bundle that needs a newer copy
   of a shared module gets its own copy, or `restart_required` when that module is single-copy.
-- **When Mounted.** The game is brought to the new content at once, between frames with no load
-  in flight, exactly as a start would choose it. Every Lua module and attached script whose copy
-  changed is hot reloaded (instances keep their identity and field values, modules keep their
-  tables; a module that fails to reload keeps its old code and is reported in `failedToReload`);
-  a file not loaded yet is read from its new copy when it loads; an asset in use keeps its old copy
-  until nothing uses it, in practice the next scene load; a loaded scene is not rebuilt, and loading
-  it again gives the new one. Tags, layers, sorting layers, collision matrices, shader globals and
-  input actions apply at once; physics capacities, the window and the audio device wait for the
-  next start (`waitingForRestart`). A bundle the Lua check would now refuse stays as it was for this
-  session. A module that keeps state must survive a reload as it does in the editor's Play
-  (`onReload`: docs/mcp/guide/lua-api.md, section 7).
+- **When Mounted.** The game is brought to the content a start would choose, at a safe point:
+  between two frames, with no scene being built, loaded or preloaded and no asset load in flight.
+  The mount waits for one up to 20 seconds after the file was verified; when none comes it mounts
+  At Next Start instead and answers `restart_required`, naming what was loading. At the safe point:
+  - every Lua module and attached script whose copy changed is hot reloaded: instances keep their
+    identity and field values, modules keep their tables (`reloaded`); one that fails to reload
+    keeps its old code (`failedToReload`, with `path:line: message`). A module that keeps state
+    must survive a reload as it does in the editor's Play (`onReload`: docs/mcp/guide/lua-api.md,
+    section 7);
+  - a file not loaded yet is read from its new copy when it loads (`replaced` lists them). An asset
+    in use keeps its old copy until nothing uses it, in practice the next scene load: every pool
+    entry nothing uses is dropped, so the next load reads the new copy. A loaded scene is not
+    rebuilt; loading it again gives the new one;
+  - the settings that can change in a running game apply at once: tags, layers, sorting layers and
+    the transparency sort, the 2D and 3D collision matrices and trigger queries, shader globals,
+    the input actions and dead zone, the String Tables and default language, the audio mixer. The
+    ones fixed at start (window, canvas, threading, physics capacities, the audio device and voices,
+    HTML UI, textures, logging, crash reporting, navigation...) wait for the next start and are
+    named in `settingsWaitingForRestart`;
+  - a running bundle the new content refuses (for example a newer `base` whose single-copy module
+    it breaks) is either stopped (`stopped`): its files are no longer read and its scenes no longer
+    load, while a scene of it running now keeps running on what it loaded and its prefabs stay
+    registered; or kept as it was until the next start (`kept`). Each entry gives the reason and
+    the fix, and a Lua copy a stopped bundle still runs is not reloaded.
+
+  `Bundles.unlock(name, key, {apply = "when_mounted"}, callback)` works the same way: the unlocked
+  bundle's own new files are readable when the call returns, and the rest is applied at the next
+  safe point (`result.applies` is `"next_frame"`), whose result the callback gets.
 
 ## Compatibility between bundles
 
@@ -607,10 +694,11 @@ the window open.
 
 ## Removing bundles
 
-`Bundles.remove(name)` deletes every file of that name in `Bundles.directory`. A mounted bundle
-stays in use until the game ends; the files go at the end of the session (on Windows, at the next
-start when a file is still open). A bundle built into the game cannot be removed. Nothing can be
-unmounted while the game runs.
+`Bundles.remove(name)` deletes the files of that name that are in `Bundles.directory` when it is
+called. A mounted bundle stays in use until the game ends: its file is deleted at once (its reads
+go on), on Windows when the game ends. A deletion left for later deletes only that build: a newer
+file downloaded to another path meanwhile is kept. A bundle built into the game cannot be removed.
+Nothing can be unmounted while the game runs.
 
 ## Engine compatibility
 
@@ -622,11 +710,13 @@ A bundle records what it needs, and a player refuses one it cannot run (`needs_a
   running game). A bundle of a newer major needs an app update; one of an older major needs a new
   export. Keep exporting bundles with the editor version that built the game players have; a newer
   editor's content may use what the installed player skips.
-- **The player modules.** A prebuilt build picks the smallest player that holds what the build
-  reaches (Strip Engine Code). A download-only bundle that needs a module the shipped player left
-  out (the HTML UI, video, 3D or 2D physics) cannot mount. A game that will get bundles using
-  other modules than its first release turns **Strip Engine Code** off, or reaches those modules
-  from `base`.
+- **The player modules.** A build picks the smallest player that holds what `base` and the
+  Include In Build bundles reach (Strip Engine Code); download-only bundles are not counted. A
+  bundle that needs a module the shipped player left out (the HTML UI, video, 3D or 2D physics)
+  cannot mount (`needs_app_update`). A game that will get bundles using other modules than its
+  first release turns **Strip Engine Code** off, or reaches those modules from `base`. The
+  `bundles` module itself is always there in a game with a signing key ([What a game build
+  ships](#what-a-game-build-ships)).
 - **C++ script classes.** A bundle holds no native code. Its scenes may only use C++ scripts the
   installed game was compiled with (`W-BUNDLE-CPP-SCRIPT` at export).
 - **The platform, graphics backend and texture formats** of the export.
@@ -637,19 +727,34 @@ before it is downloaded.
 
 ## Platform notes
 
+Where `data://bundles/` is ([saved-data.md](saved-data.md), Platforms and folders, has the whole
+table):
+
+| Build | `data://bundles/` |
+|---|---|
+| Desktop, prebuilt player | `bundles/` in the working directory the player is started in (Explorer, `run_build` and Build And Run start it in the build's folder) |
+| Desktop, Compile build | `bundles/` in the per-user folder named after the Application Identifier (`%APPDATA%\<id>`, `~/.local/share/<id>`, `~/Library/Application Support/<id>`) |
+| Android | the app's internal files, `files/bundles/` |
+| iOS | `Documents/bundles/` |
+| Web | `/datafs/bundles/` in IndexedDB |
+
+The start's log line names the folder.
+
+- **Backups**: a game that ships bundles keeps that folder out of the device's backups. iOS and
+  macOS mark it excluded from backup when the game starts (content the app can download again is
+  not to be backed up); the Android manifest names backup rules that leave out `files/bundles/`.
+  Saves stay in the backups.
 - **Android**: bundles built into the game are read from the APK (or the App Bundle's
-  `game_content` pack); downloaded ones from the app's internal storage (`data://` is its files
-  folder), which uninstalling the app or clearing its data deletes. Store delivery (Play Asset
-  Delivery's on-demand and fast-follow packs) is not used; the install-time `game_content` pack is
-  unchanged.
-- **iOS**: `data://` is the app's Documents folder, which iOS backs up: downloaded bundles are
-  backed up with it.
-- **Web**: `data://` is IndexedDB, mirrored in the page's memory, so every downloaded bundle stays
-  in memory for as long as the page runs, on top of what the game loads. A web game has at most
-  2 GB of memory, and mobile browsers stop pages well before that: keep the bundles a web game
-  downloads small, a few tens of MB each, and their total well under the memory the game itself
-  needs. The browser's storage quota limits them too.
-- **Desktop**: downloaded bundles live in the game's data folder (the start's log line names it).
+  `game_content` pack); uninstalling the app or clearing its data deletes the downloaded ones.
+  Store delivery (Play Asset Delivery's on-demand and fast-follow packs) is not used; the
+  install-time `game_content` pack is unchanged.
+- **Web**: IndexedDB is restored into the page's memory at start, so every downloaded bundle is
+  held in memory for as long as the page runs, on top of what the game loads: measured, a 4.2 MB
+  bundle took about 15 MB of the page's heap and 4.2 MB of IndexedDB. A web game has at most 2 GB
+  of memory and mobile browsers stop pages well before that: keep what a web game downloads
+  small, and its total well under the memory the game itself needs. The browser's storage quota
+  limits it too. **Two games served from one site share `/datafs/bundles/`**: their bundle files
+  and bundle state are in one folder, so give each game its own site (origin).
 - **Stores**: both stores allow downloading interpreted code that does not change what the app
   is; you answer for your own use.
 
@@ -658,26 +763,62 @@ before it is downloaded.
 - No native code in a bundle: no C++ scripts, native plugins or engine. A bundle is scenes,
   prefabs, assets and Lua.
 - No unmounting while the game runs; removal takes effect at the next start.
+- On the web, every downloaded bundle is held in memory, and games of one site share the bundles
+  folder.
 - A bundle downloads whole: no download of only the files that changed, and files two bundles
   share are stored twice on the device.
 - Store delivery systems (Play Asset Delivery on demand, iOS On-Demand Resources) are not used.
 
 ## Testing in the editor
 
-In editor Play every bundle's content is the project's, and `Bundles.list()` reports the
-project's bundles as mounted. To test a download flow, turn on **Simulate Not Installed** for a
-bundle (per user, not saved in the project): its scenes then fail to load as they would in a
-player, until the game mounts a `.jbundle` file of that name from its Play data folder. The file is
-verified; the content still comes from the project.
+In editor Play the game runs from the project, not from a build: every bundle's content is the
+project's. To try a download flow, select a bundle in Build Settings > Bundles and turn on
+**Simulate Not Installed** (agents: `edit_bundle {action: set, name, simulate_not_installed: true}`).
+It is yours alone, kept in `.jasperengine/user/bundles.yaml`, never in the project. In Play that
+bundle is then not installed: `Bundles.list()` leaves it out, its scenes do not load, and the files
+only it holds do not open ("<path> is in bundle 'x', which is not installed"), until the game mounts
+a `.jbundle` file of its name from the Play data folder's `bundles/` (`data://` in Play:
+`.jasperengine/user/rundata`). Stop ends it: the next Play starts with the bundle not installed again.
 
-While a scene of a bundle runs in Play, the editor records the content files it opens. After Stop
-it lists the ones the scene's bundle does not hold (a path the analysis could not see), in the
-Console and in the bundle's Warnings, with **Add To Extra Paths**. The trace is kept under
-`.jasperengine/`, costs nothing outside Play and never ships.
+What `Bundles` answers in Play:
+
+- `list()`, `get(name)`: `base` and every bundle, `active`, source `"embedded"`, stamp the Play's
+  start, the project's version, Data and scenes; a mounted file's bundle shows source `"file"` with
+  the file's path and stamp.
+- `mount(path, options, callback)`: the file is checked for real, off the main thread (its envelope,
+  its signature against the project's public keys, its manifest; with Key Own the key the game
+  gives). A file of a bundle marked not installed installs it: its scenes register and its files
+  open, from the project. A file of an installed bundle changes nothing; one of a bundle the project
+  does not define is refused (`not_available`).
+- `info(path)` checks a file as `mount` does; `compare(catalog)` checks a real catalog's signature
+  and gives rows as a player would (an installed bundle in use at the Play's stamp, a marked one
+  `not_installed`, one the project does not define `incompatible`).
+- `unlock(name, key, ...)` opens the newest locked file of that name with the key and mounts it;
+  `forget` does nothing; `remove(name)` deletes that name's files from `bundles/` (a mounted one
+  stays until Stop); `enable` answers `not_available` and `markHealthy()` returns false.
+
+Play does not show everything a player would: it does not check a file's platform, shader
+language, texture families, content format, modules or C++ classes; both Apply Updates modes
+behave alike (the content is the project's either way); `remember` keeps no key; there is no
+startup protection; an encrypted catalog answers `locked` and a file encrypted with the project's
+content key is taken on its signature (Play has no content key); the catalog's platform is not
+checked. Files in `bundles/` stay between Play sessions as the rest of Play's `data://` does, and
+are mounted only when the game mounts them.
+
+**The Play trace.** While the project defines a bundle, Play records every content file the game
+opens, against the bundle of the scene loaded at the time. After Stop, the files a bundle's scenes
+opened that the bundle does not hold (a path the analysis could not see) go to the Console, one
+warning per bundle, and to that bundle's Warnings in Build Settings, each with **Add To Extra
+Paths** (the file, or its folder's `dir/*` when more files of that folder are missing; for `base`,
+Always Include is the place). Agents read them as `get_build_info`'s `play_trace_missing`. The
+trace is kept in `.jasperengine/bundle-play-trace.json` across Play sessions, at most 100 files per
+bundle, and an entry goes once the bundle holds the file. It costs nothing outside Play and never
+ships.
 
 On a real build: build the game, export the bundles with a later stamp, and put the files in the
-game's bundles folder (agents: `run_build {bundles}`), or serve them locally and let the game
-download them.
+game's bundles folder (agents: `run_build {bundles}`, which puts them where that player reads
+`data://bundles/` and returns `bundles_folder`), or serve them locally and let the game download
+them.
 
 ## Troubleshooting
 
@@ -698,6 +839,8 @@ download them.
 | `W-BUNDLE-EMBEDDED-MISSING` | A player build could not find some files of a bundle it ships. | Build again; report it if it stays. |
 | `W-BUILD-OVER-BUDGET` | A bundle downloads more than the Download Budget. | Move scenes to another bundle, or raise the budget. |
 | No signing key | Build Bundle is disabled; the export fails. | Build Settings > Bundles > Signing > Create Key, or set `JASPER_BUNDLE_SIGNING_KEY`. |
+| Every `Bundles` call answers `not_available` in a built game | The game was built without a signing key, or with a player that lacks the `bundles` module. | Create the key, then build the game again: the build takes a player with the module (`core` instead of `lite2d` or `lite3d`). |
+| `bad_signature` after a key rotation | The bundle is signed with a key the installed game was built before. | Sign with the older key (**Sign With**) until players have an app update that lists the new one. |
 
 In a game, the log's `Bundles:` lines name every file that is not used and why, every failed start
 counted, and every bundle disabled.
@@ -706,15 +849,20 @@ counted, and every bundle disabled.
 
 **Project Settings > Player > Build > Protect Content** encrypts what release builds and bundles
 ship and turns their Lua into bytecode: [shipping.md, Content protection](shipping.md#content-protection).
-It does not make taking the content impossible. A bundle whose **Key** is **Own** is encrypted
-with a key of its own, written beside it as `<file>.jbundle.key` (64 hex digits) and never into a
-build: it is `locked` on a device until the game gives it that key from your server with
-`Bundles.unlock(name, key)` or `Bundles.mount(path, {key = key})`. Without `{remember = true}` the
-key is never written to the device and the bundle is locked again at the next start (your server
-can take access back); with it, the key is kept encrypted in the bundle state file and the bundle
-opens at later starts with no network, until `Bundles.forget(name)`. A locked bundle takes no part
-in a start, and `Bundles.info` gives only its name, stamp, platform and shader language. `base`
-cannot have its own key: the first start has none.
+It does not make taking the content impossible.
+
+A bundle whose **Key** is **Own** is encrypted with a key of its own, with or without Protect
+Content. The export writes that key beside the bundle as `<file>.jbundle.key` (64 hex digits, the
+same for every export of one stamp) and never into a build: your server gives it to players
+entitled to the bundle. On a device the bundle is `locked` until the game gives it the key with
+`Bundles.unlock(name, key)` or `Bundles.mount(path, {key = key})`; a wrong key answers `bad_key`.
+Without `remember` the key is never written to the device and the bundle is locked again at the
+next start (your server can take access back). With `{remember = true}` the key is kept in the
+bundle state file, sealed with the game's content key, and the bundle opens at later starts with
+no network, until `Bundles.forget(name)`; this needs a build with Protect Content (elsewhere the
+call answers `not_available`). A locked bundle takes no part in a start, and `Bundles.info` gives
+only its name, stamp, platform and shader language. `base` cannot have its own key: the first start
+has none. `bundle info <file> --key <file>.jbundle.key` opens such a bundle on your computer.
 
 ## How it is stored
 
@@ -723,7 +871,9 @@ For the curious; the detail is in docs/specs/content-bundles.md.
 - **`EditorSettings/Bundles/<name>.bundle`**: YAML, `formatVersion: 1`, `scenes` (GUID and path),
   `extraPaths`, `includeInBuild`, `data`, `key`; keys a newer editor adds are kept.
 - **`EditorSettings/BundleSigning.yaml`**: the public keys (`id`, `publicKey`, `created`) and which
-  one signs.
+  one signs, and the content keys by id (`contentKeys`) and which one is current.
+- **The secret key file** (outside the project): JSON with the signing keys' seeds and the content
+  keys, for every key Create Key and Create Content Key added.
 - **`.jbundle`**: a pack of format version 2 (the `.jpak` magic). A 72-byte header, a clear
   envelope (build stamp, the id of the key that opens it, name, platform, shader language), each
   file's stored bytes (Zstandard or as they are, encrypted when protected), an index with each

@@ -794,13 +794,17 @@ and a desktop build's `content.jpak` lists every path. **Project Settings > Play
 Protect Content** (off by default; a Build Profile can override it) changes that for every release
 build and every exported [content bundle](content-bundles.md) of the project:
 
-- The build's content is one encrypted pack, as Pack Content packs it: assets, Lua, cooked scenes
-  and prefabs, shaders, indexes, `game.json`, `content-manifest.json` and the bundle manifests.
-  The paths, the number of files and the list of scenes are not readable without the key.
-  `licenses/` and `THIRD-PARTY-NOTICES.txt` stay readable, as the licences require.
-  `tools/jpak.py` reports such a pack as encrypted and lists nothing. The build's
-  `build-report.json`, which names every shipped file, is kept in the build cache instead of the
-  build folder.
+- The build's content is one encrypted `content.jpak`, as Pack Content packs it: assets, Lua,
+  cooked scenes and prefabs, shaders, indexes, `game.json`, `content-manifest.json` and the bundle
+  manifests. The paths, the number of files and the list of scenes are not readable without the
+  key. The pack travels where the build's content goes (beside the executable, at the root of the
+  APK's assets, in the web build's data) and carries in its clear part the block the player
+  rebuilds the key from. `licenses/` and `THIRD-PARTY-NOTICES.txt` stay readable, as the licences
+  require. `tools/jpak.py` reports such a pack as encrypted and lists nothing. The build's
+  `build-report.json`, which names every shipped file, is written to the build cache
+  (`.jasperengine/export/...`) and the Build Report history instead of the build folder.
+- The game needs the `bundles` player module for it, which the `lite2d` and `lite3d` players lack:
+  a protected prebuilt build takes at least `core` ([Player size](#player-size-strip-engine-code)).
 - Exported bundles and their catalog are encrypted too.
 - Lua ships as bytecode: no comments, no names of local variables. Errors and crash reports still
   name `path:line`; **Strip Lua Line Numbers** (off by default) removes the line numbers too, and
@@ -821,18 +825,23 @@ Build Settings' **Content Protection** row shows the level the selected build ge
 - **Basic**: a prebuilt player. The player rebuilds the key with a routine every game shares: it
   stops tools that do not know the engine, and someone who reads the engine's source can rebuild
   the key.
-- **Stronger**: a Compile build (Build Method Compile). The key is rebuilt by a routine generated
-  for this build alone, with no constant in the binary equal to the key or a part of it, so it has
-  to be analysed in that binary itself. Protected Compile builds are made for desktop platforms;
-  a protected Compile build for Android or the web is refused with what to do (a prebuilt build,
-  a Development Build, or Protect Content off).
+- **Stronger**: a Compile build (Build Method Compile) for desktop, Android or the web. The key
+  is rebuilt by a routine generated for this build alone, with no constant in the binary equal to
+  the key or a part of it, so it has to be analysed in that binary itself; two builds get two
+  routines. A protected Linux Compile build has been built and run end to end in the tests; the
+  Android and web Compile routes are implemented, but no protected Android or web Compile package
+  has been built yet. The Export window's older Desktop and Web exports, which are not player
+  builds, refuse a project with Protect Content and name the player build that protects it.
 
 Neither level leaves the key in a file or a log. A bundle with its own key (Build Settings >
 Bundles > Key: Own) is opened by a key your server gives the game at run time, so it is in no build
-at all ([content-bundles.md](content-bundles.md#content-protection)). The project's content key is
-kept in the bundle secret key file (Build Settings > Bundles > Signing): back it up, since an app
-update is the only way to replace it. Without Protect Content a build and a bundle are byte for
-byte what they were, and the player takes no decryption path.
+at all ([content-bundles.md](content-bundles.md#content-protection)). The project's content keys
+are kept in the bundle secret key file (Build Settings > Bundles > Signing): back it up. A build
+carries every listed content key and encrypts with the current one, so a new content key goes the
+way a new signing key does: **Create Content Key...** lists it without making it current, ship an
+app update, then make it current ([content-bundles.md, Signing](content-bundles.md#signing)).
+Without Protect Content a build and a bundle are byte for byte what they were, and the player takes
+no decryption path.
 
 **Release binaries carry no symbols**, protected or not: see [Releases](#releases) for the check
 that fails a build when a binary it ships has a symbol table, debug sections or extra exports.
@@ -844,7 +853,8 @@ has been modified" (exit code 5). There is no check that compares and can be pat
 certificate gives a wrong key. **Project Settings > Android > Allowed Signing Certificates** lists
 the SHA-256 digests of the certificates the build accepts; the editor adds the certificate of the
 keystore it signs with. A build signed with the debug keystore is not bound
-(`W-ANDROID-DEBUG-KEY` already says it is not for release).
+(`W-ANDROID-DEBUG-KEY` already says it is not for release). The certificate reading is covered by
+unit tests on sample APKs; a repackaged APK stopping on a device has not been run in any test yet.
 
 Release checklist for Google Play (Play App Signing re-signs every app with Google's key, so the
 certificate on players' phones is not your upload keystore's):
@@ -867,7 +877,9 @@ desktop build and a web build have no platform signature to bind to: they are pr
 encryption, the bytecode, the hidden key and the stripped binaries only. Debugger, root, jailbreak
 and emulator detection, attestation services (Play Integrity), general obfuscation of the engine's
 C++ and Lua obfuscators are not part of Protect Content. Patch And Run and `--verify-content` are
-Development Build tools and read unprotected content only.
+Development Build tools: Patch And Run refuses a protected release build ("turn on Development Build
+to patch, or make a full build"), and a player started with `--verify-content` on protected content
+stops and says so.
 
 ## Notices
 

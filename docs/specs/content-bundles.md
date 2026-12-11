@@ -1046,22 +1046,27 @@ and assert on log lines (the harness of `test_build_profiles.py::test_profile_ru
   Android) compiles its generated key routine and packs its content: the desktop's beside the
   executable, Android's at the assets root its library reads, the web's preloaded into its data at
   `/content.jpak`. The Export window's older Desktop and Web exports, which are not player builds,
-  refuse a project with Protect Content and name the player build that protects it.
+  refuse a project with Protect Content and name the player build that protects it. Verified: a
+  protected Linux Compile build built and run end to end. The Android and web Compile routes are
+  implemented, but no protected Android or web Compile package has been built in any test or lane,
+  and AC23's emulator case (a repackaged APK stopping at start) has not run: the certificate
+  reading is covered by unit tests on fixture APKs only.
 - **What stays out of a protected build's folder (R50).** Its `build-report.json`, which names every
   shipped path, is written to the build cache instead; `content-manifest.json` is inside the pack.
   `icon.png` is packed as Pack Content packs it.
 - **One more error code (R42).** Besides the statuses, `restart_required` and
   `not_in_bundle_directory`, a call answers `not_available` when the game has no bundles (it was
-  built without a signing key, so its build has no `bundles/index.json`), when an option names
-  what this player does not do, and when a remembered key cannot be kept (no project content key).
-  The message names which.
+  built without a signing key, so its build has no `bundles/index.json`), when its player was built
+  without the `bundles` module, when a remembered key cannot be kept (a build without Protect
+  Content has no content key to seal it with), and for `Bundles.enable` in the editor's Play. The
+  message names which.
 - **What the bundles' settings can change (R18).** The bundles mount in `runGame`, after the
   player has read the build's own `game.json` to open its window. So the window (mode, size,
   title, icon), the app's identity and storage folder, logging and crash reporting always come
   from the build; the settings `runGame` applies (tags, layers, physics, audio, input, the scene
-  and prefab lists, the start scene of the active `base`) come from the newest active bundle. The
-  player's `--scene` names a scene of the build's own list. Bundles mount only for a build's own
-  content (`content://`), not for a project's CMake build that reads the editor's cooked folder.
+  and prefab lists, the start scene of the active `base`) come from the newest active bundle.
+  Bundles mount only for a build's own content (`content://`), not for a project's CMake build that
+  reads the editor's cooked folder.
 - **An older content major is `needs_update` (R25).** A bundle whose content format major is older
   than the player's is refused with `needs_update` ("export the bundle again with the editor of
   this player's version"): the fix is a new export, not an app update. A newer major stays
@@ -1072,11 +1077,41 @@ and assert on log lines (the harness of `test_build_profiles.py::test_profile_ru
   the signature itself, flags and nonce included, and is checked before anything is decrypted or
   parsed (`engine/core/bundle/BundleCatalogFile.h`). An output folder whose catalog the project's
   keys do not verify gets a new one (`W-BUNDLE-CATALOG-REPLACED`).
-- **A superseded embedded bundle's leftovers stay readable (R15).** The bundle table serves what
-  active bundle files hold; everything else is the build's, read as without bundles. So when a
-  newer `base` file supersedes the embedded `base`, what only the embedded build holds (deleted in
-  the newer export) stays usable: its files, its Lua modules (as plain modules no bundle holds),
-  and its scenes and prefabs, which stay registered from the build's `game.json`. A bundle file
-  replaces what it holds; it does not take away what it lacks.
+- **A superseded embedded bundle's scene list (R15, R16).** The files only an embedded bundle that
+  is not active holds are hidden, as a superseded file's are. The scenes and prefabs the build's
+  `game.json` lists stay registered, though: a scene only the superseded embedded build had (deleted
+  in the newer export) is still known by name, and loading it fails on its hidden file.
 - **The stamp of a player build (R10).** `--stamp` goes with `--bundle` only; the stamp of the
   bundles a player build embeds follows `SOURCE_DATE_EPOCH`, else the build's time.
+- **Compare rows (R66, R31).** Every row also gives `path`, the file to download to
+  (`data://bundles/<name>-<stamp>.jbundle`, one file per build, so the build in use is never
+  overwritten and stays as the fallback of R30), and `installedStatus`, the status of the device's
+  build of that name. A build that is on the device and refused there gives the new status
+  `installed_unusable` (with `code`, its status, and `reason`), and a build on the device waiting
+  for its own key gives `up_to_date`: `compare` never offers a build the device already has.
+- **No shader language in compiled games' embedded manifests (R9, R25).** The embedded manifests of
+  a Compile build and of a source export name no shader language: their shaders are in the binary,
+  for whichever backend the game runs, and the player does not check an empty language. Exported
+  `.jbundle` files and prebuilt builds name their backend's.
+- **A bundle that stops being active (R19).** When a When Mounted mount makes a running bundle stop
+  being active, its scenes are unregistered (a running one keeps running) but its prefabs stay
+  registered. Applying a When Mounted update drops every pool entry nothing uses, not only the
+  replaced paths' (the pools cannot tell one path's entry from another's).
+- **Removing a mounted file (R31).** `Bundles.remove` deletes a mounted bundle's file at once where
+  an open file can be deleted (its reads go on, the bundle stays in use until the game ends); on
+  Windows a mounted file is deleted when the game ends. Bundle files are opened shared for deletion
+  on Windows, so a file not mounted is deleted at once there too. A deletion left for later deletes
+  only the build it was asked for.
+- **Content bundles are a player module, `bundles` (R7, R34, R37).** The bundle runtime, the pack
+  version 2 reader, the content key vault and Monocypher are the S34 module `bundles`
+  (`JASPERENGINE_BUNDLES`): a project needs it with a bundle signing key or Protect Content. The
+  `full`, `ui` and `core` players carry it, `lite2d` and `lite3d` do not, so a 2D game with bundles
+  takes `core` (50,873,224 bytes on the Linux glcore release player) instead of `lite2d`
+  (36,556,792). A player without the module answers every `Bundles` call with `not_available`
+  (`engine/core/bundle/BundlesOff.cpp`).
+- **R37 as measured.** On the Linux glcore release player (stripped; S34 deviation (m)): the
+  verification and decryption code (the pack reader, signatures, cipher and key vault, 44,374
+  bytes of symbols, and Monocypher, 33,740) is about 76 KiB, over R37's 60 KiB; the whole module
+  costs 699,488 bytes (about 683 KiB) in a player that carries it. A player without the module
+  still carries 56,064 bytes (about 55 KiB) over the base: the readers' merged-index and
+  content-layer hooks and the `Bundles` stubs.

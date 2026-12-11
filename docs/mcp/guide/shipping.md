@@ -210,11 +210,12 @@ names. Never take a scene out of the build to make it a download: put it in a bu
 3. `build_project {bundle: "<name>" | "all", platform}` exports into a folder beside the game's
    (`<output>-bundles`) and returns `bundles[]`: `file`, `download_bytes`, `unpacked_bytes`,
    `also_in_bytes`, `warnings`, `catalog`.
-4. `run_build {path, bundles: [".jbundle paths"]}` runs a prebuilt build with exactly those files in
-   its `data://bundles/` (the earlier run's are removed); read the log for the mount.
+4. `run_build {path, bundles: [".jbundle paths"]}` runs a desktop build, prebuilt or compiled, with
+   exactly those files in the `data://bundles/` that player reads (`bundles_folder` in the result;
+   the earlier run's are removed); read the log for the mount.
 
-Checking a bundle end to end on this computer: build the game (`build_project platform:"linux"`,
-prebuilt) after the key exists, then export the bundle (its stamp is later, so it wins), then
+Checking a bundle end to end on this computer: build the game (`build_project platform:"linux"`)
+after the key exists, then export the bundle (its stamp is later, so it wins), then
 `run_build {path, bundles: [file], headless: true, quit_after: 600, log_lines: 400}`. The log's
 `Bundles: <n> embedded, <m> files in <folder>; active: ...` line names each active bundle with its
 stamp and `(file)` or `(embedded)`; a file not used has a `Bundles: <status> ...` line with the
