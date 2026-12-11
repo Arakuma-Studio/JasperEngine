@@ -114,6 +114,8 @@ BundleSigningInfo bundlepanel::signing(const Project& project) {
             info.keyId = key->id;
             info.fingerprint = bundlekeys::fingerprint(key->key);
         }
+        // R64: the current content key, by its id only
+        info.contentKeyId = file.contentKey;
     }
     const BundleSecretLocation location = bundlekeys::secretLocation(project.getProjectPath());
     info.secretKeyFile = location.path;
