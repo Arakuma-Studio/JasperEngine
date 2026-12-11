@@ -596,9 +596,11 @@ tools/build.sh exec linux tools/check-changed # inside the Linux image (no web o
   (`LUA_API_DATA_HEADERS`: `ShaderNeutralApi` hashes the bound classes' members, the completion).
 - MCP tests: the files that executed the functions the diff's hunks touch (coverage map: the whole
   file when a changed line is outside every function, a declaration or a type; a header then also
-  through its `.cpp`; only new lines outside the functions touch nothing old, a new function counts
-  through its callers' changes; the lines reach the map's through the diff from its commit; a
-  function nearly every editor runs selects the 10 quickest files that run it), the changed test files, the files that call a
+  through its `.cpp`; only new lines outside the functions touch nothing old: a new function counts
+  through its callers' changes and selects the files that run the rest of its file; the lines reach
+  the map's through the diff from its commit; a function nearly every editor runs selects the 10
+  quickest files that run it of those a PR shard runs a test of: in the CI suite, not only tests that
+  build a game with `JASPER_SLOW_BUILD`, whose recorded seconds are their skips'), the changed test files, the files that call a
   changed MCP tool (by its tool names), that load a changed fixture, test project, Lua script,
   shader, HTML, scene or material (by path), and, for an engine change, the files that run a prebuilt
   game (`GAME_BUILD_FILES`: it runs engine code no editor coverage sees), those that compile a
@@ -1707,7 +1709,7 @@ what widened the plan and the plan inputs' commits and when they were published)
 | `owner` | its own source changed (a test unit, an MCP test file) |
 | `dependency` | it includes what changed (Ninja's deps), or runs, calls or loads it (the coverage map, a tool's name, a path) |
 | `policy` | a rule watches the changed path: a shader's `*Gpu` suites, the compile and game-build files, the save guard, the agent-docs and guide checks |
-| `smoke` | it is one of the 10 quickest files that run code nearly every editor runs |
+| `smoke` | it is one of the 10 quickest files that run code nearly every editor runs, of those a PR shard runs a test of |
 | `full` | the event runs the whole suite (merge queue and advisory run units, a full run, the nightly) |
 | `fallback` | a widening ran the whole suite, and says which (no map, a stale map, a new source, CMake, a test's data, `.github/`) |
 

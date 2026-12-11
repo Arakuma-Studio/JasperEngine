@@ -67,8 +67,18 @@ namespace jasperengine::editor::procmat {
     // Variations write it): what a bake and a preview use when not told another; 0 when it has none
     uint32_t graphSeed(const graph::Graph& graph);
 
-    // A .procmat read for an evaluation: of its kind and without error issues (each listed with its fix)
+    // A .procmat read for an evaluation: of its kind and without error issues of graph::validateFile (each
+    // listed with its fix)
     bool readGraphForBake(const std::filesystem::path& file, const std::string& rel, graph::Graph& graph, std::string& error);
+
+    // A bake's refusal of a graph with these issues ("<rel> has N error(s); nothing was evaluated..."), which
+    // the build's warning repeats; empty when none is an error
+    std::string graphErrorsText(const std::string& rel, const std::vector<graph::Issue>& issues);
+
+    // Owner decision 2026-12-08 (#607): a build stops when a .procmat does not validate. Every such graph's
+    // bake refusal in one text, and the fix; empty when every graph validates (a valid graph with no bake
+    // builds as before: nothing of it ships)
+    std::string invalidGraphsBuildError(const std::filesystem::path& projectDir);
 
     // The names of materialBakeRoots, in R14's order: what a bake of the whole graph writes
     std::vector<std::string> graphBakeOutputs(const graph::Graph& graph);
@@ -205,15 +215,16 @@ namespace jasperengine::editor::procmat {
     // empty when none does
     std::string bakedHeightReader(Project* project, const std::string& graphPath);
 
-    // check --materials (R39), compiler style and without the engine: each graph's problems (its issues,
-    // and a graph that does not plan) and each baked PNG that is stale or whose graph is gone. `files`:
-    // only these (a .procmat, and the PNGs baked from it; a PNG, its recipe); empty: the whole project.
+    // check --materials (R39), compiler style and without the engine: each graph's problems (graph::validateFile:
+    // its issues, and a graph that does not plan) and each baked PNG that is stale or whose graph is gone.
+    // `files`: only these (a .procmat, and the PNGs baked from it; a PNG, its recipe); empty: the whole
+    // project. `bakes` false: the graphs only (bare check and --hook, #607).
     struct MaterialsCheck {
         std::vector<ProjectChecks::Finding> findings;
         size_t graphs = 0;
         size_t bakes = 0;
     };
-    MaterialsCheck checkMaterials(const std::filesystem::path& projectDir, const std::vector<std::filesystem::path>& files);
+    MaterialsCheck checkMaterials(const std::filesystem::path& projectDir, const std::vector<std::filesystem::path>& files, bool bakes = true);
 
 }
 

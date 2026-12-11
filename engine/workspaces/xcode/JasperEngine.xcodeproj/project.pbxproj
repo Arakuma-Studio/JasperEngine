@@ -5419,6 +5419,8 @@
 		4A534E475C89F98B19E6C5DF /* RemoteConsole.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E474952B85E4C1AB7D3 /* RemoteConsole.h */; };
 		4A534E53D35A5875005DA06D /* RemoteConsole.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53C4C19110CA3B3887 /* RemoteConsole.cpp */; };
 		4A534E537D20C82F7E39F257 /* RemoteConsole.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53C4C19110CA3B3887 /* RemoteConsole.cpp */; };
+		4A534E53650F41C1A432D6D0 /* SokolDrawRangeCheck.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53F9DE18266BC754A7 /* SokolDrawRangeCheck.cpp */; };
+		4A534E53C68524A3785A6091 /* SokolDrawRangeCheck.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53F9DE18266BC754A7 /* SokolDrawRangeCheck.cpp */; };
 		4A534E475ABC73170B49E2D8 /* RenderCost.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4735A7B2D5A587533B /* RenderCost.cpp */; };
 		4A534E47853866905709188B /* RenderCost.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4735A7B2D5A587533B /* RenderCost.cpp */; };
 		4A534E47E60E89363432C01C /* LoadTiming.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47F633029D188AEAC3 /* LoadTiming.cpp */; };
@@ -10315,6 +10317,7 @@
 		4A534E47393B9FF7861D57A2 /* ShaderCreationProgress.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ShaderCreationProgress.h; sourceTree = "<group>"; };
 		4A534E474952B85E4C1AB7D3 /* RemoteConsole.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RemoteConsole.h; sourceTree = "<group>"; };
 		4A534E53C4C19110CA3B3887 /* RemoteConsole.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = RemoteConsole.cpp; sourceTree = "<group>"; };
+		4A534E53F9DE18266BC754A7 /* SokolDrawRangeCheck.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = SokolDrawRangeCheck.cpp; sourceTree = "<group>"; };
 		4A534E4735A7B2D5A587533B /* RenderCost.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = RenderCost.cpp; sourceTree = "<group>"; };
 		4A534E47F633029D188AEAC3 /* LoadTiming.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LoadTiming.cpp; sourceTree = "<group>"; };
 		4A534E47964F1AE760982BA6 /* LoadTiming.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LoadTiming.h; sourceTree = "<group>"; };
@@ -13475,6 +13478,7 @@
 				7128D11B25C2356200965B51 /* SokolSystem.h */,
 				7162FC8F25962A0E0075B97D /* SokolTexture.cpp */,
 				7162FC8D25962A0E0075B97D /* SokolTexture.h */,
+				4A534E53F9DE18266BC754A7 /* SokolDrawRangeCheck.cpp */,
 			);
 			path = sokol;
 			sourceTree = "<group>";
@@ -21056,6 +21060,7 @@
 				4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */,
 				4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */,
 				4A534E537D20C82F7E39F257 /* RemoteConsole.cpp in Sources */,
+				4A534E53C68524A3785A6091 /* SokolDrawRangeCheck.cpp in Sources */,
 				4A534E475ABC73170B49E2D8 /* RenderCost.cpp in Sources */,
 				4A534E47E60E89363432C01C /* LoadTiming.cpp in Sources */,
 			);
@@ -22208,6 +22213,7 @@
 				4A534E538EED7D845BAB49BE /* VfxTitleSource.cpp in Sources */,
 				4A534E53069C63B0C5AB144F /* VfxVideoSource.cpp in Sources */,
 				4A534E53D35A5875005DA06D /* RemoteConsole.cpp in Sources */,
+				4A534E53650F41C1A432D6D0 /* SokolDrawRangeCheck.cpp in Sources */,
 				4A534E47853866905709188B /* RenderCost.cpp in Sources */,
 				4A534E47F07305D9010ADCA6 /* LoadTiming.cpp in Sources */,
 			);

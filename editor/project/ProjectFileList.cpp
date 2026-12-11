@@ -161,6 +161,10 @@ void ProjectFileList::prime() {
     pending = std::move(result);
 }
 
+bool ProjectFileList::priming() const {
+    return pending && !pending->task.isReady();
+}
+
 bool ProjectFileList::takePrime() {
     if (!pending) return false;
     std::shared_ptr<PrimeResult> result = std::move(pending);

@@ -340,7 +340,7 @@ TEST(WindowsSigning, SignsVerifiesAndKeepsAVendorsSignature) {
     request.windowsHost = false;
     request.osslsigncode = fakeOsslsigncode(dir, false);
     ScopedVariable password("JASPER_SIGN_PFX_PASSWORD", std::string("pa55-word"));
-    test::LogCapture log;
+    ::jasperengine::test::LogCapture log;
     platform::SigningOutcome outcome;
     std::string error;
     ASSERT_TRUE(platform::signWindowsFiles(request, build, platform::signTargets(build), outcome, error)) << error;
@@ -376,7 +376,7 @@ TEST(WindowsSigning, FailsWhenASignatureDoesNotVerify) {
     request.passwordGiven = true;
     request.password = "typed-in";
     request.osslsigncode = fakeOsslsigncode(dir, true);
-    test::LogCapture log;
+    ::jasperengine::test::LogCapture log;
     platform::SigningOutcome outcome;
     std::string error;
     EXPECT_FALSE(platform::signWindowsFiles(request, build, platform::signTargets(build), outcome, error));
@@ -417,7 +417,7 @@ TEST(WindowsSigningSigntool, DISABLED_SignsAndVerifiesWithASelfSignedCertificate
     request.projectDir = dir / "project";
     request.workDir = dir / "work";
     ASSERT_EQ(platform::signingBlocker(request), "");
-    test::LogCapture log;
+    ::jasperengine::test::LogCapture log;
     platform::SigningOutcome outcome;
     std::string error;
     ASSERT_TRUE(platform::signWindowsFiles(request, build, platform::signTargets(build), outcome, error)) << error;

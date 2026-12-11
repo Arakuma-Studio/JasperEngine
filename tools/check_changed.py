@@ -35,7 +35,8 @@ unit and MCP tests that can see it; the full gate is CI's (the merge queue and t
    each test file's editors executed a function of, recorded by a full run of a coverage-instrumented
    editor): the files that executed the functions the diff's hunks touch (the whole file when a changed
    line is outside every function, a header then also through its .cpp; only new lines outside them
-   touch nothing old; a function nearly every editor runs, the 10 quickest files that run it), the changed test
+   touch nothing old, and select what runs the rest of the file; a function nearly every editor runs,
+   the 10 quickest files that run it a PR shard runs), the changed test
    files, the tests of a changed MCP tool (by its tool names), of a changed fixture, Lua, shader or
    asset (by path; a shader also test_shader_library.py and the CI suite), the files that run a
    prebuilt game when the engine changes, and those that compile a game when what the compile
@@ -932,11 +933,32 @@ def plan_mcp(changes: Changes, plan: Plan, cmap: dict | None, sources: dict[str,
                 plan.add_mcp(t, f"runs a game of the engine ({engine_runtime[0]} changed)", "policy")
 
 
+_TIME_BUDGET = None
+_PR_SHARDS: dict[str, bool] = {}
+
+
+def runs_in_pr_shards(source: str) -> bool:
+    """tools/ci/time_budget.py's: whether a PR shard runs a test of the file (in the CI suite, not
+    only tests that build a real game with JASPER_SLOW_BUILD), loaded by path as ci_report()."""
+    global _TIME_BUDGET
+    if _TIME_BUDGET is None:
+        path = Path(__file__).resolve().parent / "ci" / "time_budget.py"
+        spec = importlib.util.spec_from_file_location("jasper_ci_time_budget", path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        _TIME_BUDGET = module
+    if source not in _PR_SHARDS:
+        _PR_SHARDS[source] = _TIME_BUDGET.runs_in_pr_shards(source)
+    return _PR_SHARDS[source]
+
+
 def touched_functions(entry: dict, ranges: list[tuple[int, int, bool]] | None) -> tuple[list[list], bool]:
     """The map's functions of a file a diff touches, and whether that is the whole file: no lines
     (the map's commit is not this tree's history), or a changed line outside every function the map
     knows (a declaration, a type, a macro: anything may depend on it). Only new lines outside the
-    functions touch nothing old: a new function counts through its callers' changes."""
+    functions touch nothing old: a new function counts through its callers' changes (select_by_map adds
+    the files that run the rest of its file)."""
     functions = entry["functions"]
     if not ranges:
         return functions, True
@@ -953,7 +975,8 @@ def touched_functions(entry: dict, ranges: list[tuple[int, int, bool]] | None) -
 def select_by_map(changes: Changes, code: list[str], cmap: dict, sources: dict[str, str], plan: Plan) -> None:
     """The test files that executed what the change touches. A function nearly every editor runs
     (COMMON_SHARE of the files with an editor: start-up, the frame, registrations) selects the
-    COMMON_SAMPLE quickest files that run it, not all of them: that is the full gate's to cover.
+    COMMON_SAMPLE quickest files that run it of those a PR shard runs (runs_in_pr_shards), not all of
+    them: that is the full gate's to cover.
     Code no test executes selects nothing, and is said to; a file the map does not know, the CI suite."""
     tests = cmap["tests"]
     seconds = cmap.get("seconds", {})
@@ -980,8 +1003,12 @@ def select_by_map(changes: Changes, code: list[str], cmap: dict, sources: dict[s
             groups.append((f, functions))
         if sibling and (whole or not entry):
             groups.append((f, sibling["functions"]))
-        if not whole and not any(functions for _, functions in groups):
-            continue   # (only new code: its callers' changes select)
+        # only new code: its callers' changes select, and the files that run the file's other code (its
+        # callers may be common code, which selects only the quick sample: PR #957's new
+        # TerrainMapPersistence::abandonAll, called from Project's shutdown)
+        new_only = not whole and not any(functions for _, functions in groups)
+        if new_only:
+            groups = [(f, entry["functions"])]
         hit, common = 0, 0
         for _, functions in groups:
             for _first, _last, mask in functions:
@@ -990,12 +1017,15 @@ def select_by_map(changes: Changes, code: list[str], cmap: dict, sources: dict[s
                     common |= value
                 else:
                     hit |= value
+        if new_only and bin(hit).count("1") >= limit:
+            common, hit = common | hit, 0   # (a file nearly every editor runs: the quick sample)
         names = [t for i, t in enumerate(tests) if hit >> i & 1 and t in sources]
-        how = "the whole file" if whole else "the changed functions"
+        how = "the whole file" if whole else "its other code: the change only adds code" if new_only else "the changed functions"
         for t in names:
             plan.add_mcp(t, f"runs {f} ({how})")
         if common:
-            rest = sorted((t for i, t in enumerate(tests) if common >> i & 1 and t in sources),
+            # (of the files a PR shard runs a test of: a game-building file's recorded seconds are its skips')
+            rest = sorted((t for i, t in enumerate(tests) if common >> i & 1 and t in sources and runs_in_pr_shards(sources[t])),
                           key=lambda t: (seconds.get(t, 1e9), t))
             for t in rest[:COMMON_SAMPLE]:
                 plan.add_mcp(t, f"a quick file that runs {f}'s common code", "smoke")

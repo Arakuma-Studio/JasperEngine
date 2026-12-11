@@ -807,6 +807,7 @@ class Importer:
         self.commit = commit
         self.mmg = {}
         self.descriptors = {}
+        self.widened: list[str] = []
         self.excluded = {}
         self.bodies: list[Body] = []
         self.functions = {}
@@ -1406,6 +1407,31 @@ class Importer:
                           "notices": [notices[k] for k in sorted(notices)], **body}
             self.descriptors[node_id] = descriptor
         self.mark_repeat_counts()
+        self.settle_defaults()
+
+    def settle_defaults(self) -> None:
+        """A number parameter's default inside its own range: an added node holds it, and the editor refuses a
+        value outside the range (#607). A few shader models declare a default outside it (iching's columns 0 in
+        2..32) while the node file starts the node with a value inside (4): that value. Where Material Maker has
+        no value inside the range at all (sdarrow's ax -0.3 in 0..1), its range is only the slider's: the range
+        grows to hold the model's default, so the node looks as in Material Maker; listed in `widened`."""
+        def number(value) -> bool:
+            return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+        for node_id, descriptor in sorted(self.descriptors.items()):
+            values = self.mmg[node_id].get("parameters") or {}
+            for parameter in descriptor.get("parameters", []):
+                low, high, default = parameter.get("min"), parameter.get("max"), parameter.get("default")
+                if parameter.get("type") != "float" or not (number(low) and number(high) and number(default)) or low <= default <= high:
+                    continue
+                value = values.get(parameter["name"])
+                if number(value) and low <= value <= high:
+                    parameter["default"] = value
+                    continue
+                bound = "min" if default < low else "max"
+                parameter[bound] = default
+                self.widened.append(f"{node_id}.{parameter['name']}: default {default} is outside [{low}, {high}] in Material Maker "
+                                    f"too, range widened to hold the default ({bound} {default})")
 
     def mark_repeat_counts(self) -> None:
         for node_id, names in sorted(REPEAT_COUNTS.items()):
@@ -1475,6 +1501,8 @@ def main(argv=None) -> int:
     except ImportFailure as failure:
         print(f"import_mm_nodes: {failure}", file=sys.stderr)
         return 1
+    for line in importer.widened:
+        print(f"import_mm_nodes: widened {line}")
     print(f"import_mm_nodes: {len(importer.descriptors)} descriptors, {len(importer.functions)} functions, "
           f"{len(importer.entries)} library entries, {len(importer.excluded)} left out")
     return 0

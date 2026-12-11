@@ -104,6 +104,11 @@ namespace jasperengine {
         static double loadingStateTime;
         // when the current load began (the journal's engine.scene_loaded ms)
         static double journalLoadStart;
+#if JASPERENGINE_DRAW_RANGE_CHECK
+        // (the draw range diagnostic) the not loaded resources were listed 2 s into this load
+        static bool drawRangeEarlyListed;
+        static void logNotLoaded(const char* when, size_t loaded, size_t total);
+#endif
         static size_t loadingCount;
         static double loadingProgressTime;
         static float loadingProgress;

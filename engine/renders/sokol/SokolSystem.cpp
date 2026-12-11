@@ -24,6 +24,7 @@
 #include "SokolPassRecorder.h"
 #include "SokolPipelineCache.h"
 #include "SokolTraceHub.h"
+#include "SokolDrawRangeCheck.h"
 #include "render/SystemRender.h"
 #include "device/GpuQuirks.h"
 #include "SokolTexture.h"
@@ -859,6 +860,11 @@ void SokolSystem::applyBindings(const sg_bindings& bindings){
 }
 
 void SokolSystem::draw(int baseElement, int numElements, int numInstances){
+#if JASPERENGINE_DRAW_RANGE_CHECK
+    // checked before it is made (a trace hook runs inside sg_draw, too late to skip it)
+    if (!SokolDrawRangeCheck::allowDraw(baseElement, numElements, numInstances))
+        return;
+#endif
     sg_draw(baseElement, numElements, numInstances);
     if (!jasperengine_sg_next_draw_valid())
         forgetAppliedState();

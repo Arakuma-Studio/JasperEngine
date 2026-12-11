@@ -2267,8 +2267,8 @@ void printCheckUsage(const std::string& commandName) {
         << "      --all                Lua, shaders, C++, UI, textures, clips, clip quality, vertex animations, normal maps,\n"
         << "                           videos, sprites, particle effects, Visual Effects, Procedural Materials, models,\n"
         << "                           pixel art, titles and pose templates.\n"
-        << "                           Default: --lua --shaders --ui --textures --anims --vat --normals --videos --titles\n"
-        << "                           (and --pixel-art in Pixel Art Mode).\n"
+        << "                           Default: --lua --shaders --ui --textures --anims --vat --normals --videos --titles,\n"
+        << "                           the graph half of --materials (no bakes) and --pixel-art in Pixel Art Mode.\n"
         << "      --files <paths...>   Only these files (absolute, or relative to the current directory or\n"
         << "                           the project); files outside the project or of other kinds are ignored.\n"
         << "                           A .vat or .vat.glb checks the Vertex Animation; another file checks the\n"
@@ -2442,7 +2442,7 @@ bool isVatMeshFile(const std::string& rel) {
 bool isHookTrackedFile(const std::string& rel) {
     if (Util::isLuaFile(rel) || Util::isShaderFile(rel) || Util::isHeaderFile(rel) || Util::isSourceFile(rel)) return true;
     if (ProjectChecks::isUiFile(rel)) return true;
-    if (Util::isGuidJsonAssetFile(rel) || isVatMeshFile(rel)) return true;
+    if (Util::isGuidJsonAssetFile(rel) || isVatMeshFile(rel) || Util::isProceduralMaterialFile(rel)) return true;
     const std::string ext = fs::path(rel).extension().string();
     return ext == ".c" || ext == ".inl";
 }
@@ -2451,7 +2451,7 @@ std::map<std::string, HookStamp> scanHookFiles(const fs::path& root) {
     std::map<std::string, HookStamp> files;
     static const std::vector<std::string> extensions = {".lua", ".vert", ".frag", ".glsl", ".h", ".hh", ".hpp", ".hxx",
                                                         ".cpp", ".cc", ".cxx", ".c", ".inl", ".html", ".htm", ".css", ".anim",
-                                                        ".vat", ".glb", ".mask", ".controller"};
+                                                        ".vat", ".glb", ".mask", ".controller", ".procmat"};
     for (const fs::path& file : ProjectChecks::findProjectFiles(root, extensions)) {
         std::error_code ec;
         HookStamp stamp;
@@ -3756,6 +3756,8 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
     const bool particles = options.particles || options.all;
     const bool vfxChecks = options.vfx || options.all;
     const bool materials = options.materials || options.all;
+    // #607: a graph the bake would refuse fails the default set (and --hook) too; --materials adds its bakes
+    bool materialGraphs = materials;
     // a whole-project check that may cook: never in --hook
     const bool models = (options.models || options.all) && !options.hook;
     const bool poseTemplates = (options.poseTemplates || options.all) && !options.hook;
@@ -3765,7 +3767,7 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
         !options.videos && !options.animQuality && !options.particles && !options.vfx && !options.materials && !options.models && !options.sprites &&
         !options.pixelArt &&
         !options.titles && !options.poseTemplates && !options.all) {
-        lua = shaders = ui = textures = anims = vatAssets = normals = videos = titles = true;
+        lua = shaders = ui = textures = anims = vatAssets = normals = videos = titles = materialGraphs = true;
         // S42 R24: in the default set (and so in --hook) while Pixel Art Mode is on
         pixelArt = pixelArtModeOn(options.project);
     }
@@ -3863,7 +3865,7 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
             // a Title Art document, or a PNG baked from one
             if (titles && (Util::isTitleArtFile(name) || Util::isImageFile(name))) titleFiles.push_back(path);
             // a Procedural Material, or a PNG it baked
-            if (materials && (Util::isProceduralMaterialFile(name) || Util::isImageFile(name))) materialFiles.push_back(path);
+            if ((materialGraphs && Util::isProceduralMaterialFile(name)) || (materials && Util::isImageFile(name))) materialFiles.push_back(path);
             if (pixelArt) {
                 // assets-relative (the assets directory may be the project's own); an image's meta is the image
                 const std::string assetsDir = ProjectChecks::assetsRootFromProjectFile(root).lexically_relative(root).generic_string();
@@ -3902,7 +3904,7 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
                                          : pixelArt;
     const bool particlesWanted = fileMode ? !particleFiles.empty() : particles;
     const bool vfxWanted = fileMode ? !vfxFiles.empty() : vfxChecks;
-    const bool materialsWanted = fileMode ? !materialFiles.empty() : materials;
+    const bool materialsWanted = fileMode ? !materialFiles.empty() : materialGraphs;
     const bool modelsWanted = fileMode ? !modelFiles.empty() : models;
 
     // The UI check is pure parsing (no engine): first, and the engine starts only for the others
@@ -3977,7 +3979,7 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
     }
     if (materialsWanted) {
         // the graphs planned and the PNGs' recipe chunks: no engine, no device
-        const procmat::MaterialsCheck materialsCheck = procmat::checkMaterials(root, fileMode ? materialFiles : std::vector<fs::path>());
+        const procmat::MaterialsCheck materialsCheck = procmat::checkMaterials(root, fileMode ? materialFiles : std::vector<fs::path>(), materials);
         run.findings.insert(run.findings.end(), materialsCheck.findings.begin(), materialsCheck.findings.end());
         run.checked.push_back({"materials", materialsCheck.graphs + materialsCheck.bakes});
     }
