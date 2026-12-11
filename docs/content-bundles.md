@@ -66,9 +66,11 @@ to make it a download, put it in a bundle.
 
 The editor computes a bundle's contents from its scenes; nothing is listed by hand but Extra
 Paths. From each scene: the cooked scene and its child scenes, the prefabs it places and the ones
-its script properties name, and every reference the asset index records (materials, textures,
-models, audio, UI documents, stylesheets, fonts, data assets, ...). From each Lua script reached:
-its `require`s, every string literal that names an existing file, and the paths it builds in code
+its script properties name, every reference the asset index records (materials, textures,
+models, audio, UI documents, stylesheets, fonts, data assets, ...), and the Lua module or file a
+String property of its scripts names (`config: games.b.Config`). From each Lua script reached:
+its `require`s, every string literal that names an existing file or, with a dot, an existing
+module (`{door = "duo.objects.Door"}` then `require(types[t])`), and the paths it builds in code
 (below). Then the same from every file reached, until nothing new is found. Shader variants are
 the ones the bundle's scenes need; `base` adds the project's additions and the warm-up list.
 
@@ -76,8 +78,11 @@ The input actions and the audio mixer that Project Settings name are in every bu
 of the project settings, so the settings a bundle was exported with always find their files.
 
 Files no bundle reaches follow Asset Stripping: with **Ship All Assets** they go to `base`; with
-**Referenced Only** they ship nowhere, except the files that mode never strips (Lua, data files),
-which stay in `base`. Exclude From Build applies to every bundle and wins: a file a bundle needs
+**Referenced Only** they ship nowhere, except the files that mode never strips (Lua, data files,
+files of no asset type such as an OBJ's `.mtl`), which stay in `base`. So under Ship All Assets,
+every model, texture or sound a minigame loads by a path the analysis cannot see stays in the
+build, and so does every file nothing uses: to make the build smaller with bundles, use
+Referenced Only, and give each bundle the files its code loads by a built path (Extra Paths). Exclude From Build applies to every bundle and wins: a file a bundle needs
 that Exclude From Build names stops the export (`E-BUNDLE-EXCLUDED`). With a Build Profile, its
 Scene List and exclusions apply first, and a bundle scene the profile leaves out is not exported
 for it.
@@ -204,7 +209,7 @@ An export writes into the output folder (Build Settings: the player's output fol
 
 | File | What it is |
 |---|---|
-| `<name>-<platform>[-<backend>].jbundle` | The bundle. The backend is in the name only where the platform has several: `minigame-n-android.jbundle`, `minigame-n-web.jbundle`, `minigame-n-ios.jbundle`, `minigame-n-windows-d3d11.jbundle`, `minigame-n-linux-vulkan.jbundle`, `minigame-n-macos-metal.jbundle`. A platform's first backend is used when none is named (Windows d3d11, Linux glcore, macOS metal). |
+| `<name>-<platform>[-<backend>].jbundle` | The bundle. The backend is in the name only where the platform has several: `minigame-n-android.jbundle`, `minigame-n-web.jbundle`, `minigame-n-ios.jbundle`, `minigame-n-windows-d3d11.jbundle`, `minigame-n-linux-glcore.jbundle`, `minigame-n-linux-vulkan.jbundle`, `minigame-n-macos-metal.jbundle`. A platform's first backend is used when none is named (Windows d3d11, Linux glcore, macOS metal), and named in the file all the same. |
 | `bundles-<platform>[-<backend>].jcatalog` | The **catalog**: one entry per bundle exported into this folder for that target, replaced when the bundle is exported again, the others kept. It is signed with the project's key. |
 | `<name>-<platform>[-<backend>].report.json` | The export report (below). |
 
@@ -399,6 +404,9 @@ function BundleMenu:download(row, onMounted)
     self.progress = 0
     Http.download(folderOf(self.catalogUrl) .. row.file, row.path, {
         owner = self,
+        -- a request's default timeout (Http.timeout, 30 s) is for the whole download: a 40 MB
+        -- minigame on a slow link needs longer. No limit, and a broken download resumes next time
+        timeout = 0, resume = true, keepPartial = true,
         onProgress = function(req, received, total)
             if total > 0 then self.progress = received / total end
         end,
@@ -567,7 +575,11 @@ player never does. `--scene <name>` may name a scene of the build or of an activ
 
 Export the bundle again and upload the new file and the catalog: a newer stamp wins at the next
 start, on every device that downloads it. Updating the menu, a shared script or the project
-settings is exporting `base` again. There is no separate kind of update bundle.
+settings is exporting `base` again. There is no separate kind of update bundle. A bundle
+downloads whole, and `base` holds everything no download-only bundle holds: every scene left in
+it and, under Ship All Assets, every file nothing reaches (measured: an arcade of 13 minigames
+with one of them in a bundle, a menu text fix was a 327 MB `base`). Move what is not the menu into
+bundles before you rely on `base` updates.
 
 A file mounted while the game runs (`Bundles.mount`) makes a new bundle name active at once: its
 scenes load and the files only it holds become readable. What happens to content the game already
@@ -676,7 +688,15 @@ The check reads names, not behaviour. It does not see:
 The last two are what `---@compat` is for. A module whose returned value the analysis cannot follow
 (it returns a function, a call's result or a table with a metatable, or stores its table elsewhere)
 has open exports: no name can be missing from it, so only `---@compat` breaks bundles against it.
-The export report repeats this list. Before you upload, `bundle check` with the new files and the
+The export report repeats this list.
+
+It sees too much in one case: a field that other files assign and read (`App.scene = self.scene` in
+one script, `App.scene` in another) is a name the module never exports, so it is missing from every
+copy, and the first copy of the module that changes breaks every bundle that reads it (and refuses
+them, for a single-copy module). Declare such fields in the module's own table:
+`local App = { inBackground = false, scene = false }`.
+
+Before you upload, `bundle check` with the new files and the
 ones players have prints every break it finds.
 
 Inside the game, `package.loaded[name]` is the instance the calling script's bundle sees, and
@@ -891,7 +911,8 @@ For the curious; the detail is in docs/specs/content-bundles.md.
   over the header, the envelope and the index. The bundle's manifest is the entry `bundle.json`:
   name, stamp, version, platform, shader language, texture families, content format, player
   modules, C++ classes, scenes, prefabs by GUID, Data, the project settings, String Tables, and per
-  Lua file its uses, exports, compat and single-copy mark.
+  Lua file its uses, exports, compat, single-copy mark and the SHA-256 of its source (copies of one
+  source are one module, whatever the pack stores of them).
 - **`.jcatalog`**: a 116-byte header (`JCAT`, version, flags, the signer's key id, the signature,
   a nonce) and the catalog's JSON, encrypted with Protect Content. The signature covers every byte
   of the file but itself.

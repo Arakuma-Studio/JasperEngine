@@ -128,6 +128,53 @@ namespace {
         return !name.empty() && std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::islower(c) || std::isdigit(c) || c == '-' || c == '_'; });
     }
 
+    // a module name as require takes it: "b.BConfig", "shared.ui.Theme"
+    bool bundleModuleShaped(const std::string& text) {
+        if (text.empty() || text.size() > 200 || text.back() == '.' || std::isdigit(static_cast<unsigned char>(text[0])) || text[0] == '.') return false;
+        return std::all_of(text.begin(), text.end(), [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '.'; });
+    }
+
+    struct BundleStringProperty {
+        std::string name;
+        std::string value;
+        uint32_t line = 0;
+    };
+
+    // The String properties a scene or prefab gives its Lua scripts, from the file's text as the
+    // editor writes it (each property a list item: name, displayName, type, value): a script that
+    // requires or loads what a property names (JasperArcade's minigame shell: config: b.BConfig)
+    // reaches that file through the scene
+    std::vector<BundleStringProperty> bundleStringProperties(const std::string& text) {
+        std::vector<BundleStringProperty> out;
+        std::string name;
+        bool isString = false;
+        uint32_t lineNumber = 0;
+        size_t pos = 0;
+        while (pos < text.size()) {
+            size_t end = text.find('\n', pos);
+            if (end == std::string::npos) end = text.size();
+            std::string line = text.substr(pos, end - pos);
+            pos = end + 1;
+            lineNumber++;
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            const size_t first = line.find_first_not_of(' ');
+            if (first == std::string::npos) continue;
+            line.erase(0, first);
+            if (line.rfind("- name: ", 0) == 0) {
+                name = line.substr(8);
+                isString = false;
+            } else if (line == "type: String") {
+                isString = true;
+            } else if (isString && !name.empty() && line.rfind("value: ", 0) == 0) {
+                std::string value = line.substr(7);
+                if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') && value.back() == value.front()) value = value.substr(1, value.size() - 2);
+                if (!value.empty()) out.push_back({name, value, lineNumber});
+                isString = false;
+            }
+        }
+        return out;
+    }
+
     // How a reference obliges the bundle: a needed file missing from it is an error when Exclude From
     // Build leaves it out; a literal or a pattern only may name a file; a C++ source is not content
     // (the player holds the class) but what its literals name is
@@ -186,7 +233,9 @@ namespace {
                 assets.emplace(info.path, std::make_pair(info.guid, info.type));
                 files.push_back(info.path);
             });
+            addUnindexedFiles();
             std::sort(files.begin(), files.end());
+            files.erase(std::unique(files.begin(), files.end()), files.end());
         }
 
         BundleClosure run();
@@ -221,6 +270,30 @@ namespace {
             std::set<std::string> reported;                 // errors and warnings already given, by key
         };
 
+        // The files under the assets and Lua roots the database does not index (a README, an
+        // OBJ's .mtl, data of an extension no asset type has): a build copies them, as Asset
+        // Stripping never strips an unknown type, so base holds them as it holds any unreached
+        // file, and Extra Paths and patterns match them. A root at the project's top has only the
+        // database's files (its walk would take the project's own files); a folder asset is entered
+        // by none (its files go with it)
+        void addUnindexedFiles() {
+            for (const std::string& root : {roots.assetsDir, roots.luaDir}) {
+                if (root.empty() || root == ".") continue;
+                std::error_code ec;
+                for (fs::recursive_directory_iterator it(projectPath / FileUtils::pathFromUtf8(root), fs::directory_options::skip_permission_denied, ec), end;
+                     !ec && it != end; it.increment(ec)) {
+                    std::error_code typeError;
+                    const std::string name = FileUtils::pathToUtf8(it->path().filename());
+                    if (it->is_directory(typeError)) {
+                        if (AssetTypes::isSkippedDirectoryAt(it->path()) || AssetTypes::isFolderAsset(name)) it.disable_recursion_pending();
+                        continue;
+                    }
+                    if (!it->is_regular_file(typeError) || name.empty() || name[0] == '.' || AssetTypes::isMetaFile(it->path())) continue;
+                    std::string file = FileUtils::pathToGenericUtf8(project.normalizeToProjectRelative(it->path()));
+                    if (!assets.count(file) && !AssetTypes::isExcludedFile(FileUtils::pathFromUtf8(file))) files.push_back(std::move(file));
+                }
+            }
+        }
         bool exists(const std::string& path) const {
             if (assets.count(path)) return true;
             std::error_code ec;
@@ -328,6 +401,17 @@ namespace {
         const AssetType type = asset == assets.end() ? AssetType::Unknown : asset->second.second;
         if (asset != assets.end() && AssetIndex::isReferrerType(type, path)) out.refs = edgeRefs(asset->second.first, path, false);
         const std::string extension = bundleExtension(path);
+        if (extension == ".scene" || extension == ".prefab") {
+            // a String property naming a Lua module or a file of the project
+            for (const BundleStringProperty& property : bundleStringProperties(readText(path))) {
+                std::string target = bundleModuleShaped(property.value) ? requireTarget(property.value) : std::string();
+                if (target.empty()) target = literalTarget(property.value);
+                if (!target.empty()) {
+                    out.refs.push_back({std::move(target), {path, property.name + ": " + property.value, depEdgeKindName(DepEdgeKind::ScriptProperty),
+                                                            std::string(), property.line}, BundleNeed::Optional});
+                }
+            }
+        }
         if (extension == ".lua") {
             const std::string text = readText(path);
             for (const TextReference& reference : TextReferences::scanLua(text)) {
@@ -341,6 +425,9 @@ namespace {
             const LuaPaths named = luaPaths(text);
             for (const std::string& literal : named.literals) {
                 std::string target = literalTarget(literal);
+                // a dotted module name kept as data and required later (JasperArcade's
+                // DuoObjects.TYPES = {Door = "duo.objects.DuoDoor"}, require(TYPES[t])): the module's file
+                if (target.empty() && literal.find('.') != std::string::npos && bundleModuleShaped(literal)) target = requireTarget(literal);
                 if (!target.empty()) out.refs.push_back({std::move(target), {path, literal, BundleReasonKind::Literal, std::string(), 0}, BundleNeed::Optional});
             }
             for (const LuaNamedPattern& pattern : named.patterns) {

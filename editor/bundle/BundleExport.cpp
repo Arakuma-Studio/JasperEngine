@@ -260,6 +260,9 @@ jasperengine::bundle::BundleManifest bundles::buildManifest(const BundleManifest
         if (!scan.exportsOpen) file.exports = scan.exports;
         file.compat = scan.compat;
         file.singleCopy = scan.singleCopy;
+        Sha256 hasher;
+        hasher.update(text);
+        file.sha256 = hasher.finishHex();
         const auto declared = source.declared.find(key);
         if (declared != source.declared.end()) file.properties = declared->second;
         manifest.lua[key] = std::move(file);

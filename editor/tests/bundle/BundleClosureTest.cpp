@@ -128,7 +128,15 @@ namespace {
                     "              - name: bullet\n                displayName: Bullet\n                type: Prefab\n                value:\n"
                     "                  guid: " + std::string(BULLET_GUID) + "\n                  path: prefabs/BulletA.prefab\n                defaultValue:\n                  {}\n")));
             dir.write("GameAHud.scene", sceneFile(GAME_A_HUD, "GameAHud", ""));
-            dir.write("GameB.scene", sceneFile(GAME_B, "GameB", "shaderKeys:\n  - type: blit\n" + scriptEntity("games/b/GameB.lua", "")));
+            // String properties naming a module the script requires and a file it loads (JasperArcade's minigame
+            // shell: config: b.BConfig), and one naming nothing
+            dir.write("GameB.scene", sceneFile(GAME_B, "GameB", "shaderKeys:\n  - type: blit\n" + scriptEntity("games/b/GameB.lua",
+                "              - name: config\n                displayName: Config\n                type: String\n                value: games.b.BConfig\n"
+                "                defaultValue: \"\"\n"
+                "              - name: panel\n                displayName: Panel\n                type: String\n                value: \"ui/b_panel.html\"\n"
+                "                defaultValue: \"\"\n"
+                "              - name: title\n                displayName: Title\n                type: String\n                value: Back Man\n"
+                "                defaultValue: \"\"\n")));
             dir.write("Credits.scene", sceneFile(CREDITS, "Credits", ""));
 
             dir.write("prefabs/EnemyA.prefab", prefabFile(ENEMY_GUID, "EnemyA",
@@ -158,7 +166,11 @@ namespace {
                       "local hud = \"asset://ui/a_hud.html\"\n"
                       "local levels = \"data/a_levels.json\"\n"
                       "function GameA.hat(name) return \"Sprites/Hats/\" .. name .. \".png\" end\n"
+                      // module names kept as data, required by a key known at run time (JasperArcade's DuoObjects.TYPES)
+                      "local TYPES = { spawn = \"games.a.spawn\", none = \"games.a.missing\" }\n"
+                      "function GameA.make(kind) return require(TYPES[kind]) end\n"
                       "return GameA\n");
+            dir.write("scripts/games/a/spawn.lua", "return {}\n");
             dir.write("scripts/games/b/GameB.lua",
                       "local Util = require(\"shared.util\")\n"
                       "local tex = \"textures/shared.png\"\n"
@@ -179,6 +191,8 @@ namespace {
             // the second place the runtime's loader looks: <lua>/lua/<module>.lua
             dir.write("scripts/lua/shared/deep.lua", "return {}\n");
             dir.write("scripts/games/b/b_config.json", "{}\n");
+            dir.write("scripts/games/b/BConfig.lua", "return {}\n");
+            dir.write("assets/ui/b_panel.html", "<html><body></body></html>\n");
             dir.write("scripts/games/b/b_data.json", "{}\n");
 
             for (const char* texture : {"shared", "menu_bg", "b_only", "hud", "from_json", "unused"}) {
@@ -194,6 +208,10 @@ namespace {
             dir.write("assets/data/unused.json", "{}\n");
             dir.write("assets/data/b_level.json", "{}\n");
             dir.write("assets/input/game.inputactions", "{}\n");
+            // files of no asset type, which a build copies (JasperArcade: an OBJ's .mtl, a README beside a game's data)
+            dir.write("assets/models/flag.mtl", "newmtl flag\n");
+            dir.write("scripts/games/b/notes.md", "# notes\n");
+            dir.write("assets/extra/b/level.dat", "dat");
 
             const std::string tables[][3] = {{"menu", "title", "a0a0a0a0a0a0a0a0a0a0a0a0a0a00001"},
                                              {"game_a", "title", "a0a0a0a0a0a0a0a0a0a0a0a0a0a00002"},
@@ -262,16 +280,16 @@ TEST_F(BundleClosureTest, EachBundleHoldsExactlyWhatItsScenesReach) {
         "assets/textures/from_json.png", "assets/textures/hud.png", "assets/textures/shared.png",
         "assets/ui/a_hud.html",
         "prefabs/BulletA.prefab", "prefabs/EnemyA.prefab", "prefabs/Wheel.prefab",
-        "scripts/games/a/GameA.lua", "scripts/lua/shared/deep.lua", "scripts/shared/util.lua"}));
+        "scripts/games/a/GameA.lua", "scripts/games/a/spawn.lua", "scripts/lua/shared/deep.lua", "scripts/shared/util.lua"}));
 
     const BundleContents* b = closure.find("minigame-b");
     ASSERT_NE(b, nullptr);
     EXPECT_EQ(paths(*b), (std::vector<std::string>{
         "GameB.scene",
-        "assets/data/b_level.json", "assets/extra/b/secret.png", "assets/extra/b/x.png", "assets/input/game.inputactions",
+        "assets/data/b_level.json", "assets/extra/b/level.dat", "assets/extra/b/secret.png", "assets/extra/b/x.png", "assets/input/game.inputactions",
         "assets/l10n/game_b.stringtable",
-        "assets/textures/b_only.png", "assets/textures/shared.png",
-        "scripts/games/b/GameB.lua", "scripts/games/b/b_config.json", "scripts/games/b/b_data.json",
+        "assets/textures/b_only.png", "assets/textures/shared.png", "assets/ui/b_panel.html",
+        "scripts/games/b/BConfig.lua", "scripts/games/b/GameB.lua", "scripts/games/b/b_config.json", "scripts/games/b/b_data.json",
         "scripts/lua/shared/deep.lua", "scripts/shared/util.lua"}));
 
     // R3: shared files are in both bundles, each naming the other
@@ -283,6 +301,13 @@ TEST_F(BundleClosureTest, EachBundleHoldsExactlyWhatItsScenesReach) {
     EXPECT_EQ(shared->reason.via, "scripts/games/a/GameA.lua");
     EXPECT_EQ(shared->reason.line, 3u);
     EXPECT_EQ(fileOf(*b, "scripts/shared/util.lua").alsoIn, std::vector<std::string>{"minigame-a"});
+    EXPECT_EQ(fileOf(*a, "scripts/games/a/spawn.lua").reason.field, "games.a.spawn");
+    // a String property of a script names a module (require) or a file the script loads
+    const BundleContentFile& config = fileOf(*b, "scripts/games/b/BConfig.lua");
+    EXPECT_EQ(config.reason.kind, "script_property");
+    EXPECT_EQ(config.reason.via, "GameB.scene");
+    EXPECT_EQ(config.reason.field, "config: games.b.BConfig");
+    EXPECT_EQ(fileOf(*b, "assets/ui/b_panel.html").reason.field, "panel: ui/b_panel.html");
     EXPECT_TRUE(fileOf(*a, "GameA.scene").alsoIn.empty());
     // the settings' files travel in every bundle (R9)
     const BundleContents* base = closure.find("base");
@@ -325,6 +350,11 @@ TEST_F(BundleClosureTest, UnreachedFilesFollowAssetStripping) {
     // a type Referenced Only never strips still ships, from base
     ASSERT_NE(strippedBase.findFile("assets/data/unused.json"), nullptr);
     EXPECT_EQ(fileOf(strippedBase, "assets/data/unused.json").reason.kind, BundleReasonKind::NotStrippable);
+    // a file of no asset type ships as a build without bundles ships it: from base, whatever the mode
+    for (const char* file : {"assets/models/flag.mtl", "scripts/games/b/notes.md"}) {
+        EXPECT_EQ(fileOf(base, file).reason.kind, BundleReasonKind::ShipAll) << file;
+        EXPECT_EQ(fileOf(strippedBase, file).reason.kind, BundleReasonKind::NotStrippable) << file;
+    }
     EXPECT_EQ(paths(*referencedOnly.find("minigame-a")), paths(*shipAll.find("minigame-a")));
 }
 
@@ -370,7 +400,8 @@ TEST_F(BundleClosureTest, RequireChainsLiteralsAndPatterns) {
     const BundleClosure closure = computeBundleClosure(*project, input());
     const BundleContents& a = *closure.find("minigame-a");
     const BundleContents& b = *closure.find("minigame-b");
-    EXPECT_EQ(a.luaFiles, (std::vector<std::string>{"scripts/games/a/GameA.lua", "scripts/lua/shared/deep.lua", "scripts/shared/util.lua"}));
+    EXPECT_EQ(a.luaFiles, (std::vector<std::string>{"scripts/games/a/GameA.lua", "scripts/games/a/spawn.lua", "scripts/lua/shared/deep.lua",
+                                                    "scripts/shared/util.lua"}));
     const BundleContentFile* deep = a.findFile("scripts/lua/shared/deep.lua");
     ASSERT_NE(deep, nullptr);
     EXPECT_EQ(deep->reason.kind, "lua_require");

@@ -98,7 +98,8 @@ namespace {
     };
 
     // R21: how bundle `m`, needing `need` of `key`, stands against the newest copy, `newest` in
-    // `holder`. Copies of the same bytes never break; a file the export did not analyse is open (R20)
+    // `holder`. Copies of the same bytes, or of the same source, never break; a file the export did not
+    // analyse is open (R20)
     TableBreak tableBreakOf(const BundleManifest& m, std::string_view key, const TableNeed& need, const BundleManifest& holder,
                             const BundleFile* newest) {
         TableBreak out;
@@ -107,6 +108,8 @@ namespace {
         if (tableSameBytes(own, newest)) return out;
         const LuaFile* newestInfo = tableLuaOf(holder, key);
         const LuaFile* ownInfo = tableLuaOf(m, key);
+        // the same source stored two ways (a build's raw file, a .jbundle's compressed one)
+        if (own && ownInfo && newestInfo && !ownInfo->sha256.empty() && ownInfo->sha256 == newestInfo->sha256) return out;
         if (newestInfo && !newestInfo->exportsOpen) {
             for (const std::string_view name : need.names)
                 if (!tableHas(newestInfo->exports, name)) out.missing.emplace_back(name);

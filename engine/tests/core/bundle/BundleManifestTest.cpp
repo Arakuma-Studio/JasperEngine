@@ -44,6 +44,7 @@ using nlohmann::json;
         economy.exports = {"earn", "spend"};
         economy.compat = 2;
         economy.singleCopy = true;
+        economy.sha256 = std::string(64, 'e');
         m.lua["lua/shared/Economy.lua"] = economy;
         LuaFile main;
         main.uses = {{"lua/shared/Economy.lua", {"earn"}}, {"lua/shared/Util.lua", {}}};

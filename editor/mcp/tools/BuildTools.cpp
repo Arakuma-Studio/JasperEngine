@@ -52,6 +52,7 @@
 #include "io/FileUtils.h"
 #include "BuildDevices.h"
 #include "bundle/BundleDefinition.h"
+#include "bundle/BundlePack.h"
 #include "bundle/BundlePanelData.h"
 #include "bundle/BundlePlay.h"
 #include "pool/ShaderPool.h"
@@ -2825,6 +2826,18 @@ bool runDataFolder(Project* project, const fs::path& exe, fs::path& dataDir, std
         };
         method = text("method");
         profileName = text("buildProfile");
+    }
+    if (method.empty()) {
+        // a protected build keeps its content-manifest.json inside its encrypted pack (content-bundles
+        // R50); the pack's clear part tells the methods apart: a prebuilt player's carries the key block
+        // (R59), a compiled game's keys are in its binary. (A protected compiled game's Build Profile
+        // is in its pack too: its data:// is resolved from the project's own settings)
+        std::error_code ec;
+        const fs::path pack = exe.parent_path() / "content.jpak";
+        jasperengine::bundle::BundlePack reader;
+        std::vector<uint8_t> block;
+        if (fs::is_regular_file(pack, ec) && reader.openFile(pack) == jasperengine::bundle::PackStatus::Ok && reader.isEncrypted())
+            method = reader.clearBlock(block) ? "prebuilt" : "compile";
     }
     if (method == "prebuilt") {
         dataDir = exe.parent_path();

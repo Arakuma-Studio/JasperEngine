@@ -640,10 +640,11 @@ async def test_protected_content_in_a_real_player(ed: Editor):
         seen("binary load nil", log)
         real.check("binary chunk" in log or "attempt to load" in log, f"the load is refused: {log[-2000:]}")
 
-        # AC5 on protected content: the project-key bundle mounts at start and its scene plays
-        folder.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(mini, folder / mini.name)
-        log = await play("play")
+        # AC5 on protected content: the project-key bundle mounts at start and its scene plays. run_build bundles places it:
+        # the build's method is inside its encrypted pack, with its content-manifest.json (R50)
+        run = await real.call("run_build", path=str(out), headless=True, quit_after=600, log_lines=800, bundles=[str(mini)], args=["--", "play"])
+        real.check_eq(Path(run.get("bundles_folder", "")).resolve(), folder.resolve(), f"{ {k: v for k, v in run.items() if k != 'log'} }")
+        log = "\n".join(run.get("log", []))
         seen("bundle minigame active", log)
         seen("protected mini mini-text", log)
         # AC20: the own-key bundle is locked at start; a wrong key is bad_key; its key mounts it and its scene plays
