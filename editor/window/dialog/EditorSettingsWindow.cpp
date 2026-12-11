@@ -223,7 +223,7 @@ void EditorSettingsWindow::open(Project* project) {
     m_ffmpegOverride = AppSettings::getFfmpegPath();
     refreshFfmpegStatus();
     m_toolPaths.clear();
-    for (const char* tool : {"androidSdk", "jdk", "gradle", "linuxCompiler", "adb", "steamcmd", "rcodesign", pixelart::aseprite::kAsepriteToolKey})
+    for (const char* tool : {"androidSdk", "jdk", "gradle", "linuxCompiler", "adb", "steamcmd", "rcodesign", "signtool", "osslsigncode", pixelart::aseprite::kAsepriteToolKey})
         m_toolPaths[tool] = AppSettings::getExternalToolPath(tool);
     refreshPlayerRuntimes();
     m_editorVSyncEnabled = AppSettings::getEditorVSyncEnabled();
@@ -1014,6 +1014,10 @@ void EditorSettingsWindow::drawShippingSettings() {
          "platform-tools/adb, then PATH.", false},
         {"preferences.steamcmd_path", "steamcmd", "SteamCMD", "steamcmd for publish steam-upload. Empty means STEAMCMD_HOME, then PATH.", false},
         {"preferences.rcodesign_path", "rcodesign", "rcodesign", "rcodesign signs macOS builds on any computer (codesign does on a Mac). Empty means PATH.", false},
+        {"preferences.signtool_path", "signtool", "SignTool", "SignTool signs Windows builds on Windows (Build Settings > Windows > Code Signing). "
+         "Empty means PATH, then the newest Windows SDK.", false},
+        {"preferences.osslsigncode_path", "osslsigncode", "osslsigncode", "osslsigncode signs Windows builds on Linux and macOS with a .pfx "
+         "(Build Settings > Windows > Code Signing). Empty means PATH.", false},
     };
     for (const ToolRow& row : rows) {
         if (!settingsui::beginRow(row.key)) continue;

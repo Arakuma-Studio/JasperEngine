@@ -29,6 +29,7 @@
 #include "input/InputRecorder.h"
 #include "input/InputReplay.h"
 #include "debug/DebugOverlay.h"
+#include "debug/RemoteConsole.h"
 #include "render/SystemRender.h"
 #include "shader/ShaderWarmup.h"
 #include "script/LuaBinding.h"
@@ -3119,6 +3120,12 @@ void Engine::runFrame(bool draw){
     // editor holds the game, so it stays usable on a frozen game
     if (DebugOverlay::needsUpdate())
         DebugOverlay::update(paused ? 0.0 : frameTime);
+#if JASPERENGINE_REMOTE_CONSOLE
+    // the editor's console lines (a development player started with a token): one atomic load
+    // when none waits; they run like the overlay's, also on a held or frozen game
+    if (console::remote::pending())
+        console::remote::serviceRequests();
+#endif
 
     // what is still being created off the render thread (spec S32) does not draw this frame
     const bool gpuCreationIdleForDraw = SystemRender::isGpuCreationIdle();
@@ -3402,6 +3409,10 @@ void Engine::systemShutdown(){
     AudioCapture::end();
 #endif
 
+#if JASPERENGINE_REMOTE_CONSOLE
+    // no console line arrives past here
+    console::remote::stop();
+#endif
     // the overlay (and its Lua commands) goes while the Lua state still exists
     DebugOverlay::shutdown();
     // a screen transition's callbacks may hold Lua too (S48)

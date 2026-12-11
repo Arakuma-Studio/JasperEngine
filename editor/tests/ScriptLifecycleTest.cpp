@@ -15,6 +15,7 @@
 #include "component/CameraComponent.h"
 #include "object/GameObject.h"
 #include "pixelart/ScreenTransition.h"
+#include "script/LuaReload.h"
 
 #include <algorithm>
 #include <cstring>
@@ -547,6 +548,95 @@ TEST_F(ScriptLifecycleTest, HandlesKeptAcrossASceneLoadGoStale) {
     EXPECT_EQ(lua(staleChecks), "stale");
     pixelart::ScreenTransition::stop();
     lua("kept = nil");
+    Engine::removeAllScenes();
+}
+
+// A Scene object a script keeps (`self.scene` in a module, a coroutine's argument) goes stale with
+// its scene as a handle does (engine/libs/luabridge3/PATCHES.md, change 12): it still answers in the
+// unload's own onDestroy, then raises; a hot reload keeps its instance's live one; the persistent
+// scene and an additive scene taken off screen (removeChildScene) are not unloaded; the same Scene
+// played again gives a live one and the kept one stays stale
+TEST_F(ScriptLifecycleTest, SceneObjectsKeptAcrossASceneLoadGoStale) {
+    const std::string holder =
+        "local Keeper = require('SceneKeeper')\n"
+        "local M = {}\n"
+        "function M:init()\n"
+        "  Keeper.scene = self.scene\n"
+        "  Keeper.waiting = coroutine.create(function(scene)\n"
+        "    coroutine.yield()\n"
+        "    return pcall(function() return scene:findEntity('Player') end)\n"
+        "  end)\n"
+        "  coroutine.resume(Keeper.waiting, self.scene)\n"
+        "end\n"
+        "function M:onDestroy() log[#log + 1] = 'destroy' .. tostring(Keeper.scene.exists) .. tostring(Keeper.scene:findEntity('Player') == self.entity) end\n"
+        "function M:onReload() log[#log + 1] = 'reload' .. tostring(self.scene.exists) .. tostring(self.scene:findEntity('Player') == self.entity) end\n"
+        "return M\n";
+    writeScript("SceneKeeper", "return {}\n");
+    writeScript("SceneHolder", holder);
+    Scene* first = newScene();
+    Scene* second = newScene();
+    Scene* hud = newScene();
+    const Entity player = entity(first, "Player");
+    addScript(first, player, "SceneHolder");
+    entity(second, "Other");
+    entity(hud, "Hud");
+    SceneManager::setPersistentSceneFactory(nullptr, nullptr);
+    // the same Scene each time, its GameObjects kept: as the editor plays a scene again
+    SceneManager::registerScene(1, "First", [first]() {
+        LuaBinding::cleanupLuaScripts(first);
+        LuaBinding::initializeLuaScripts(first);
+        Engine::setScene(first);
+    });
+    SceneManager::registerScene(2, "Second", [second]() {
+        LuaBinding::cleanupLuaScripts(second);
+        LuaBinding::initializeLuaScripts(second);
+        Engine::setScene(second);
+    });
+    SceneManager::registerScene(3, "Hud", []() {}, [hud]() { SceneManager::setScenePtr(3, hud); }, {3});
+    const std::string playerId = std::to_string(player);
+
+    ASSERT_TRUE(SceneManager::loadScene("First"));
+    EXPECT_EQ(lua("local K = require('SceneKeeper'); keptScene, waiting = K.scene, K.waiting; sceneKeys = {[keptScene] = 1}; "
+                  "return tostring(keptScene.exists) .. tostring(keptScene:findEntity('Player') == " + playerId + ")"),
+              "truetrue");
+    // a hot reload keeps the instance, and its scene
+    clearLog();
+    ScriptEntry& entry = first->findComponent<ScriptComponent>(player)->scripts[0];
+    const lua_reload::Report report = lua_reload::reloadScript(L(), "SceneHolder.lua", holder, {{first, player, &entry}}, {});
+    ASSERT_FALSE(report.keptOld) << report.error;
+    EXPECT_EQ(takeLog(), "reloadtruetrue");
+    // an additive scene shown, then taken off screen: not unloaded
+    ASSERT_TRUE(SceneManager::addChildScene("Hud"));
+    setScene("hudScene", hud);
+    ASSERT_TRUE(SceneManager::removeChildScene("Hud"));
+    setScene("persistentKept", SceneManager::ensurePersistentScene());
+
+    ASSERT_TRUE(SceneManager::loadScene("Second"));
+    SceneManager::applyPendingLoad();
+    ASSERT_EQ(SceneManager::getCurrentSceneName(), "Second");
+    EXPECT_EQ(takeLog(), "destroytruetrue") << "the Scene still answers in the unload's own onDestroy";
+    ASSERT_TRUE(first->isEntityCreated(player)) << "the replaced Scene is still alive, with its data";
+    EXPECT_EQ(lua(
+        "local ok, message = pcall(keptScene.findEntity, keptScene, 'Player')\n"
+        "assert(not ok and tostring(message):find('Scene no longer exists: it was unloaded', 1, true), 'a call: ' .. tostring(message))\n"
+        "assert(keptScene.exists == false, 'exists')\n"
+        "ok, message = pcall(GameObject, keptScene, " + playerId + ")\n"
+        "assert(not ok and tostring(message):find('a Scene that was unloaded', 1, true), 'an argument: ' .. tostring(message))\n"
+        "assert(keptScene == keptScene and sceneKeys[keptScene] == 1 and tostring(keptScene) ~= nil, 'kept, compared, a key, printed')\n"
+        "local resumed, ok2, message2 = coroutine.resume(waiting)\n"
+        "assert(resumed and not ok2 and tostring(message2):find('it was unloaded', 1, true), 'the coroutine: ' .. tostring(message2))\n"
+        "assert(hudScene.exists and hudScene:findEntity('Hud') ~= 0, 'removeChildScene is no unload')\n"
+        "assert(persistentKept.exists and persistentKept:getEntityList() ~= nil, 'the persistent scene')\n"
+        "return 'ok'"), "ok");
+
+    // the same Scene again, the Player with the same id: the new init's Scene is live
+    ASSERT_TRUE(SceneManager::loadScene("First"));
+    SceneManager::applyPendingLoad();
+    ASSERT_EQ(SceneManager::getCurrentSceneName(), "First");
+    EXPECT_EQ(lua("local K = require('SceneKeeper'); return tostring(K.scene.exists) .. tostring(K.scene:findEntity('Player') == " + playerId +
+                  ") .. tostring(keptScene.exists)"),
+              "truetruefalse");
+    lua("keptScene, waiting, sceneKeys, hudScene, persistentKept = nil, nil, nil, nil, nil");
     Engine::removeAllScenes();
 }
 

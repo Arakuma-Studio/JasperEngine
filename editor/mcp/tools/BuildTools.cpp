@@ -734,6 +734,9 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
                     break;
                 }
         if (!report.contentManifest.empty()) result["content_manifest"] = FileUtils::pathToGenericUtf8(report.contentManifest);
+        // Windows Code Signing (absent when it is off)
+        if (!report.signingTool.empty())
+            result["signed"] = {{"tool", report.signingTool}, {"files", report.signedFiles}, {"kept", report.signingKept}};
     }
     // S102 R12: a compiled build's engine library, why it is not the prebuilt one, and its fix
     if (!r.result.engineLibrary.empty()) {

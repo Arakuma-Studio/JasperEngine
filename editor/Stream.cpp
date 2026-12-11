@@ -3438,6 +3438,21 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (!windows.companyName.empty()) windowsNode["companyName"] = windows.companyName;
         if (!windows.fileVersion.empty()) windowsNode["fileVersion"] = windows.fileVersion;
         if (!windows.productVersion.empty()) windowsNode["productVersion"] = windows.productVersion;
+        // only what differs from the defaults: a project that never set Code Signing writes no key
+        const WindowsCodeSigning& signing = windows.signing;
+        const WindowsCodeSigning defaultSigning;
+        YAML::Node signingNode;
+        if (signing.enabled != defaultSigning.enabled) signingNode["enabled"] = signing.enabled;
+        if (signing.method != defaultSigning.method) signingNode["method"] = signing.method;
+        if (!signing.certificate.empty()) signingNode["certificate"] = signing.certificate.generic_string();
+        if (signing.passwordEnv != defaultSigning.passwordEnv) signingNode["passwordEnv"] = signing.passwordEnv;
+        if (!signing.endpoint.empty()) signingNode["endpoint"] = signing.endpoint;
+        if (!signing.accountName.empty()) signingNode["accountName"] = signing.accountName;
+        if (!signing.certificateProfile.empty()) signingNode["certificateProfile"] = signing.certificateProfile;
+        if (!signing.timestampUrl.empty()) signingNode["timestampUrl"] = signing.timestampUrl;
+        if (!signing.description.empty()) signingNode["description"] = signing.description;
+        if (!signing.descriptionUrl.empty()) signingNode["descriptionUrl"] = signing.descriptionUrl;
+        if (signingNode.size() != 0) windowsNode["signing"] = signingNode;
         if (windowsNode.size() != 0) root["windows"] = windowsNode;
     }
 
@@ -4661,6 +4676,22 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         if (windowsNode["companyName"]) windows.companyName = windowsNode["companyName"].as<std::string>();
         if (windowsNode["fileVersion"]) windows.fileVersion = windowsNode["fileVersion"].as<std::string>();
         if (windowsNode["productVersion"]) windows.productVersion = windowsNode["productVersion"].as<std::string>();
+        // (absent in a project older than Code Signing: off)
+        windows.signing = WindowsCodeSigning();
+        if (windowsNode["signing"] && windowsNode["signing"].IsMap()) {
+            const YAML::Node& signingNode = windowsNode["signing"];
+            WindowsCodeSigning& signing = windows.signing;
+            if (signingNode["enabled"].IsDefined()) signing.enabled = YamlNumbers::as<bool>(signingNode["enabled"]);
+            if (signingNode["method"]) signing.method = signingNode["method"].as<std::string>();
+            if (signingNode["certificate"]) signing.certificate = signingNode["certificate"].as<std::string>();
+            if (signingNode["passwordEnv"]) signing.passwordEnv = signingNode["passwordEnv"].as<std::string>();
+            if (signingNode["endpoint"]) signing.endpoint = signingNode["endpoint"].as<std::string>();
+            if (signingNode["accountName"]) signing.accountName = signingNode["accountName"].as<std::string>();
+            if (signingNode["certificateProfile"]) signing.certificateProfile = signingNode["certificateProfile"].as<std::string>();
+            if (signingNode["timestampUrl"]) signing.timestampUrl = signingNode["timestampUrl"].as<std::string>();
+            if (signingNode["description"]) signing.description = signingNode["description"].as<std::string>();
+            if (signingNode["descriptionUrl"]) signing.descriptionUrl = signingNode["descriptionUrl"].as<std::string>();
+        }
     }
 
     if (node["macos"] && node["macos"].IsMap()) {

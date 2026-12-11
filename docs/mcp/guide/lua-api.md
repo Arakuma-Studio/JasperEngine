@@ -808,6 +808,7 @@ Graphy), details in `jasper://docs/debugging`:
 | `showConsole()`, `hideConsole()`, `toggleConsole()` | fn | no-ops (warned once) while not enabled |
 | `consoleVisible` | ro | |
 | `statsMode` | rw | `DebugOverlay.STATS_OFF`, `STATS_FPS`, `STATS_FULL` (another value raises an error) |
+| `consoleTab` | rw | `"console"` or `"variables"` (the Variables tab; another value raises an error) |
 | `getStats()` | fn | `{fps, frameMs, frameMsAvg, frameMsMin, frameMsMax, frameMs1PercentLow, drawCalls, instances, triangles, processMemoryBytes, luaMemoryBytes, audioVoices, audioVoicesMax, bodies2D, bodies3D, entities, scenes, coroutines, timers, htmlUiDrawCalls}`; works while not enabled |
 | `addCommand{name, description, aliases, args, cheat, run, complete, owner}` | fn | a typed console command: `args` `{name, type, optional, default, min, max, choices}` (`string`, `int`, `float`, `bool`, `enum`, `vector3`, `gameobject`, `rest`); `run(args, call)` gets them by name and position, `call:print(...)`, `call:fail(msg)`, its return is the result's `value`; `true` or `false, reason` |
 | `addCommand(name, description, fn [, owner])` | fn | the old form: `fn(args)` gets a list of strings; names `[a-z0-9_.-]`; removed with its script (`owner`, default the calling method's `self`) |
@@ -815,6 +816,9 @@ Graphy), details in `jasper://docs/debugging`:
 | `completeCommand(line [, cursor])`, `getCommands()`, `removeCommand(name)` | fn | `{replacement, candidates, start}`; `{name, description, usage, aliases, cheat, builtIn, args}` each |
 | `commandsEnabled` | rw | Project Settings > Debug > Console Commands: the field, agents and `--command` may type commands |
 | `cheatsUsed`, `onCheatUsed`, `resetCheatsUsed()` | ro, event, fn | a `cheat = true` command ended ok (the event fires once, with its name) |
+| `addVariable{name, type, default, min, max, choices, description, cheat, onChanged, owner}` | fn | a console variable (`string`, `int`, `float`, `bool`, `enum`, `vector3`; never saved): its handle (`.value` rw, `.name`, `.default`, `:reset()`, `:isDefault()`) or `nil, reason`; typing its name prints it, `name value` sets it clamped to `min`/`max`; `onChanged(value, previous)`; a `cheat` one reverts when Console Commands turns off and at Play stop |
+| `getVariable(name)`, `setVariable(name, value)`, `removeVariable(name)` | fn | the value (nil when none); the result table (silent, never a cheat; `value.clamped`); true when it went |
+| `getVariables()`, `differences()` | fn | the variables as `help` describes them; `{name, value, default, cheat}` of each off its default |
 
 ### 2.4 PlayerPrefs / UserSettings (static, persistent key/value)
 
@@ -1347,6 +1351,7 @@ Entities are plain integers (`0` = none).
 
 | Method / property | Notes |
 |---|---|
+| `exists` | ro: false once the scene was unloaded or deleted (a Scene kept across a scene load); never raises |
 | `findEntity(name)` / `findEntity(name, parent)` | -> Entity (0 if not found) |
 | `findByTag(tag)` / `findEntityByTag(tag)` | -> Entity |
 | `findAllByTag(tag)` / `findEntitiesByTag(tag)` | -> table of Entity |
@@ -2277,6 +2282,10 @@ answer. Test `go.exists` before using a kept wrapper, or `GameObject(scene, id).
 A wrapper kept past its scene's unload is refused as an argument too (`GameObject.destroy(go)`,
 `other:addChild(go)`, `obj.parent = go`): the call raises "...: its scene was unloaded" or takes it
 as no GameObject; one C++ hands a script after the unload is live.
+A Scene kept the same way (`self.scene` stored in a module, a coroutine's local) raises "Scene no
+longer exists: it was unloaded" (or "...: it was deleted") on any call or when passed as an argument,
+from the end of its unload's `onDestroy` calls; storing, comparing and printing it never raise. Test
+`scene.exists` before using a kept Scene.
 
 ### 4.1 EntityHandle (base of everything)
 

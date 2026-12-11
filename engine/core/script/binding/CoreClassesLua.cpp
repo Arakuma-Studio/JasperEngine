@@ -4,11 +4,14 @@
 #include "component/TerrainComponent.h"
 #include "terrain/TerrainQuality.h"
 #include "object/GameObject.h"
+// complete where Scene:setCamera takes it (LuaBridge change 12)
+#include "object/Camera.h"
 #include "LuaBinding.h"
 #include <optional>
 #include "log/Logger.h"
 
 #include <algorithm>
+#include <cctype>
 #include <set>
 
 #include "lua.hpp"
@@ -1556,6 +1559,16 @@ namespace {
         return 0;
     }
 
+    // DebugOverlay.consoleTab = "console" / "variables" (no other value)
+    int luaDebugOverlaySetConsoleTab(lua_State* L){
+        const char* tab = lua_type(L, 1) == LUA_TSTRING ? lua_tostring(L, 1) : "";
+        const bool variables = std::strcmp(tab, "variables") == 0;
+        if (!variables && std::strcmp(tab, "console") != 0)
+            return luaL_argerror(L, 1, "DebugOverlay.consoleTab takes \"console\" or \"variables\"");
+        DebugOverlay::setConsoleTab(variables ? DebugOverlay::ConsoleTab::Variables : DebugOverlay::ConsoleTab::Console);
+        return 0;
+    }
+
     // DebugOverlay.getStats(): DebugStatsSnapshot's fields, camelCase
     int luaDebugOverlayGetStats(lua_State* L){
         const DebugStatsSnapshot s = DebugStats::sample();
@@ -2157,6 +2170,335 @@ namespace {
         return 1;
     }
 
+    // ---- console variables (docs/specs/console-variables-and-remote-console.md R14): a handle is a
+    // userdata holding the variable's name (its user value); every access looks the variable up,
+    // so a handle of a removed variable reads nil
+    const char* const consoleVariableMeta = "jasperengine.ConsoleVariable";
+
+    // a Lua value as a variable's typed text (number, boolean, string, Vector3); false for another
+    bool luaVariableText(lua_State* L, int index, std::string& out){
+        switch (lua_type(L, index)){
+            case LUA_TNUMBER: {
+                char text[64];
+                if (lua_isinteger(L, index))
+                    std::snprintf(text, sizeof(text), "%lld", static_cast<long long>(lua_tointeger(L, index)));
+                else
+                    std::snprintf(text, sizeof(text), "%.17g", static_cast<double>(lua_tonumber(L, index)));
+                out = text;
+                return true;
+            }
+            case LUA_TBOOLEAN:
+                out = lua_toboolean(L, index) ? "true" : "false";
+                return true;
+            case LUA_TSTRING: {
+                size_t length = 0;
+                const char* text = lua_tolstring(L, index, &length);
+                out.assign(text, length);
+                return true;
+            }
+            case LUA_TUSERDATA: {
+                if (!luabridge::isInstance<Vector3>(L, index))
+                    return false;
+                const Vector3 v = luabridge::get<Vector3>(L, index).value();
+                char text[96];
+                std::snprintf(text, sizeof(text), "%.9g,%.9g,%.9g", static_cast<double>(v.x), static_cast<double>(v.y), static_cast<double>(v.z));
+                out = text;
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
+    // pushes the name the handle at 1 holds (raises when 1 is not a handle)
+    void pushVariableName(lua_State* L){
+        luaL_checkudata(L, 1, consoleVariableMeta);
+        lua_getiuservalue(L, 1, 1);
+    }
+
+    std::string stackString(lua_State* L, int index){
+        size_t length = 0;
+        const char* text = lua_tolstring(L, index, &length);
+        return text ? std::string(text, length) : std::string();
+    }
+
+    void pushVariableValue(lua_State* L, const console::ArgValue* value){
+        if (value)
+            pushArgValue(L, *value);
+        else
+            lua_pushnil(L);
+    }
+
+    int luaConsoleVariableReset(lua_State* L){
+        pushVariableName(L);
+        {
+            const std::string name = stackString(L, -1);
+            if (const console::ArgValue* fallback = console::variableDefault(name))
+                console::setVariable(name, console::valueText(*fallback));
+        }
+        return 0;
+    }
+
+    int luaConsoleVariableIsDefault(lua_State* L){
+        pushVariableName(L);
+        bool same = false;
+        {
+            const std::string name = stackString(L, -1);
+            const console::ArgValue* value = console::variable(name);
+            const console::ArgValue* fallback = console::variableDefault(name);
+            same = value && fallback && console::valueJson(*value) == console::valueJson(*fallback);
+        }
+        lua_pushboolean(L, same);
+        return 1;
+    }
+
+    // handle.value, handle.name, handle.default, handle:reset(), handle:isDefault()
+    int luaConsoleVariableIndex(lua_State* L){
+        pushVariableName(L);
+        const char* key = luaL_checkstring(L, 2);
+        if (std::strcmp(key, "name") == 0){
+            lua_pushvalue(L, -1);
+            return 1;
+        }
+        if (std::strcmp(key, "reset") == 0){
+            lua_pushcfunction(L, &luaConsoleVariableReset);
+            return 1;
+        }
+        if (std::strcmp(key, "isDefault") == 0){
+            lua_pushcfunction(L, &luaConsoleVariableIsDefault);
+            return 1;
+        }
+        const bool wantsDefault = std::strcmp(key, "default") == 0;
+        if (!wantsDefault && std::strcmp(key, "value") != 0){
+            lua_pushnil(L);
+            return 1;
+        }
+        {
+            const std::string name = stackString(L, -1);
+            pushVariableValue(L, wantsDefault ? console::variableDefault(name) : console::variable(name));
+        }
+        return 1;
+    }
+
+    // handle.value = x: DebugOverlay.setVariable (a refused value raises with the console's reason)
+    CORE_LUA_OUT_OF_LINE int setVariableFromLua(lua_State* L, int nameIndex, int valueIndex){
+        std::string text;
+        if (!luaVariableText(L, valueIndex, text)){
+            lua_pushliteral(L, "a console variable takes a number, a boolean, a string or a Vector3");
+            return ADD_COMMAND_RAISE;
+        }
+        const console::Result result = console::setVariable(stackString(L, nameIndex), text);
+        if (!result.ok()){
+            lua_pushlstring(L, result.error.data(), result.error.size());
+            return ADD_COMMAND_RAISE;
+        }
+        return 0;
+    }
+
+    int luaConsoleVariableNewIndex(lua_State* L){
+        pushVariableName(L);
+        const char* key = luaL_checkstring(L, 2);
+        if (std::strcmp(key, "value") != 0)
+            return luaL_error(L, "a console variable's handle sets only .value (got .%s)", key);
+        if (setVariableFromLua(L, lua_gettop(L), 3) == ADD_COMMAND_RAISE)
+            return lua_error(L);
+        return 0;
+    }
+
+    void pushVariableHandle(lua_State* L, const std::string& name){
+        lua_newuserdatauv(L, 0, 1);
+        lua_pushlstring(L, name.data(), name.size());
+        lua_setiuservalue(L, -2, 1);
+        if (luaL_newmetatable(L, consoleVariableMeta)){
+            lua_pushcfunction(L, &luaConsoleVariableIndex);
+            lua_setfield(L, -2, "__index");
+            lua_pushcfunction(L, &luaConsoleVariableNewIndex);
+            lua_setfield(L, -2, "__newindex");
+        }
+        lua_setmetatable(L, -2);
+    }
+
+    // onChanged(value, previous): a Lua error is logged; the value stays set
+    void callVariableChanged(const std::shared_ptr<LuaCommandFunction>& function, const std::string& name, const console::ArgValue& value,
+                             const console::ArgValue& previous){
+        lua_State* L = function->L;
+        if (!L || LuaBinding::getLuaState() != L || function->ref == LUA_NOREF)
+            return;
+        const int top = lua_gettop(L);
+        lua_rawgeti(L, LUA_REGISTRYINDEX, function->ref);
+        pushArgValue(L, value);
+        pushArgValue(L, previous);
+        if (LuaBinding::pcallWithTraceback(L, 2, 0) != LUA_OK)
+            Log::error("Lua Error: console variable '%s' onChanged: %s", name.c_str(), LuaBinding::getLuaStackErrorString(L, -1).c_str());
+        lua_settop(L, top);
+    }
+
+    // DebugOverlay.addVariable{name, type, default, min, max, choices, description, cheat, onChanged,
+    // owner}: the handle, or nil and the reason; ADD_COMMAND_RAISE for a malformed table
+    CORE_LUA_OUT_OF_LINE int addVariableImpl(lua_State* L){
+        if (!lua_istable(L, 1)){
+            lua_pushliteral(L, "DebugOverlay.addVariable takes a table {name, type, default, min, max, choices, description, cheat, onChanged, owner}");
+            return ADD_COMMAND_RAISE;
+        }
+        console::VariableSpec spec;
+        bool wrong = false;
+        std::string problem;
+        spec.name = fieldText(L, 1, "name", wrong);
+        spec.description = fieldText(L, 1, "description", wrong);
+        const std::string type = fieldText(L, 1, "type", wrong);
+        if (wrong)
+            problem = "DebugOverlay.addVariable: name, type and description are strings";
+        else if (!type.empty() && !console::parseType(type, spec.type))
+            problem = "DebugOverlay.addVariable: type '" + type + "' is not string, int, float, bool, enum or vector3";
+        if (problem.empty() && coreRawField(L, 1, "default") != LUA_TNIL && !luaVariableText(L, -1, spec.defaultValue))
+            problem = "DebugOverlay.addVariable: default is a number, a boolean, a string or a Vector3";
+        lua_pop(L, 1);
+        if (problem.empty()){
+            if (coreRawField(L, 1, "min") == LUA_TNUMBER) spec.min = lua_tonumber(L, -1);
+            lua_pop(L, 1);
+            if (coreRawField(L, 1, "max") == LUA_TNUMBER) spec.max = lua_tonumber(L, -1);
+            lua_pop(L, 1);
+            if (coreRawField(L, 1, "cheat") != LUA_TNIL) spec.cheat = lua_toboolean(L, -1) != 0;
+            lua_pop(L, 1);
+            if (!fieldStrings(L, 1, "choices", spec.choices))
+                problem = "DebugOverlay.addVariable: choices is a list of strings";
+        }
+        if (type.empty() && problem.empty()){
+            // the type the default says (a number: float)
+            const int defaultType = coreRawField(L, 1, "default");
+            spec.type = defaultType == LUA_TBOOLEAN ? console::ArgType::Bool : defaultType == LUA_TSTRING ? console::ArgType::String
+                      : defaultType == LUA_TUSERDATA ? console::ArgType::Vector3 : !spec.choices.empty() ? console::ArgType::Enum : console::ArgType::Float;
+            lua_pop(L, 1);
+        }
+        std::shared_ptr<LuaCommandFunction> changed;
+        if (problem.empty()){
+            const int changedType = coreRawField(L, 1, "onChanged");
+            if (changedType == LUA_TFUNCTION){
+                changed = std::make_shared<LuaCommandFunction>();
+                changed->L = L;
+                changed->ref = luaL_ref(L, LUA_REGISTRYINDEX);
+            }else{
+                lua_pop(L, 1);
+                if (changedType != LUA_TNIL)
+                    problem = "DebugOverlay.addVariable: onChanged must be a function(value, previous)";
+            }
+        }
+        const void* owner = nullptr;
+        if (problem.empty()){
+            const int ownerType = coreRawField(L, 1, "owner");
+            if (ownerType == LUA_TTABLE)
+                owner = lua_topointer(L, -1);
+            lua_pop(L, 1);
+            if (ownerType != LUA_TNIL && ownerType != LUA_TTABLE)
+                problem = "DebugOverlay.addVariable: owner must be a script table";
+        }
+        if (!problem.empty()){
+            lua_pushlstring(L, problem.data(), problem.size());
+            return ADD_COMMAND_RAISE;
+        }
+        if (!owner)
+            owner = callerSelf(L);
+        const std::string name = spec.name;
+        if (changed){
+            spec.onChanged = [changed, name](const console::ArgValue& value, const console::ArgValue& previous){
+                callVariableChanged(changed, name, value, previous);
+            };
+        }
+        // without an owner a Lua variable still goes with the Lua state (Play stop, quit)
+        spec.ownerTag = owner ? "_" + std::to_string(reinterpret_cast<std::uintptr_t>(owner)) + "_" : std::string("lua");
+        std::string refusal;
+        const bool added = console::addVariable(std::move(spec), &refusal);
+        if (!added){
+            lua_pushnil(L);
+            lua_pushlstring(L, refusal.data(), refusal.size());
+            return 2;
+        }
+        if (owner)
+            SubscriptionOwnerIndex::add(ownerKeyOf(owner), debugCommandOwners(), ownerKeyOf(owner));
+        pushVariableHandle(L, name);
+        return 1;
+    }
+
+    int luaDebugOverlayAddVariable(lua_State* L){
+        const int results = addVariableImpl(L);
+        if (results == ADD_COMMAND_RAISE)
+            return lua_error(L);
+        return results;
+    }
+
+    // DebugOverlay.getVariable(name): the value, nil when no such variable
+    int luaDebugOverlayGetVariable(lua_State* L){
+        luaL_checkstring(L, 1);
+        {
+            const std::string name = stackString(L, 1);
+            pushVariableValue(L, console::variable(name));
+        }
+        return 1;
+    }
+
+    // DebugOverlay.setVariable(name, value): the result table (the game's own call: silent, not gated)
+    CORE_LUA_OUT_OF_LINE int setVariableImpl(lua_State* L){
+        std::string text;
+        if (!luaVariableText(L, 2, text)){
+            lua_pushliteral(L, "DebugOverlay.setVariable: the value is a number, a boolean, a string or a Vector3");
+            return ADD_COMMAND_RAISE;
+        }
+        const console::Result result = console::setVariable(stackString(L, 1), text);
+        pushConsoleResult(L, result);
+        return 1;
+    }
+
+    int luaDebugOverlaySetVariable(lua_State* L){
+        luaL_checkstring(L, 1);
+        const int results = setVariableImpl(L);
+        if (results == ADD_COMMAND_RAISE)
+            return lua_error(L);
+        return results;
+    }
+
+    // DebugOverlay.removeVariable(name): true when a variable went
+    int luaDebugOverlayRemoveVariable(lua_State* L){
+        luaL_checkstring(L, 1);
+        bool removed = false;
+        {
+            // names are lower case (the console's lookups fold the case; remove matches exactly)
+            std::string name = stackString(L, 1);
+            std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c){ return static_cast<char>(std::tolower(c)); });
+            if (console::variable(name)){
+                console::remove(name);
+                removed = !console::variable(name);
+            }
+        }
+        lua_pushboolean(L, removed);
+        return 1;
+    }
+
+    // DebugOverlay.getVariables(): help's entries of the variables, by name
+    int luaDebugOverlayGetVariables(lua_State* L){
+        {
+            nlohmann::json list = nlohmann::json::array();
+            for (const console::CommandSpec* spec : console::variables())
+                list.push_back(console::describe(*spec));
+            LuaJson::push(L, list);
+        }
+        return 1;
+    }
+
+    // DebugOverlay.differences(): {name, value, default, cheat} of each variable off its default
+    int luaDebugOverlayDifferences(lua_State* L){
+        {
+            nlohmann::json list = nlohmann::json::array();
+            for (const console::CommandSpec* spec : console::variables()){
+                const nlohmann::json entry = console::describe(*spec);
+                const nlohmann::json& variable = entry["variable"];
+                if (variable["value"] != variable["default"])
+                    list.push_back({{"name", spec->name}, {"value", variable["value"]}, {"default", variable["default"]}, {"cheat", spec->cheat}});
+            }
+            LuaJson::push(L, list);
+        }
+        return 1;
+    }
+
     // DebugOverlay.getCommands(): {name, description, usage, aliases, cheat, builtIn, args} each, by name
     int luaDebugOverlayGetCommands(lua_State* L){
         {
@@ -2168,6 +2510,32 @@ namespace {
         return 1;
     }
 
+    // A Scene Lua keeps (engine/libs/luabridge3/PATCHES.md, change 12): stale once unloaded
+    // (ScriptRuntime::unloadScenes, after its onDestroy calls), as a GameObject handle is
+    const luabridge::detail::PointerTokenKind sceneTokenKind = {
+        [](const void* scene) { return static_cast<const Scene*>(scene)->getUnloadCount(); },
+        "Scene no longer exists: it was unloaded (a Scene kept across a scene load); test scene.exists first",
+        "Scene no longer exists: it was deleted (a Scene kept across a scene load); test scene.exists first",
+        "a Scene that was unloaded (kept across a scene load; test scene.exists first)",
+        "a Scene that was deleted (kept across a scene load; test scene.exists first)",
+    };
+
+    // scene.exists: false for a Scene kept past its unload or deletion, read from its token alone
+    int luaSceneExists(lua_State* L){
+        lua_pushboolean(L, luabridge::detail::Userdata::pointerState(L, 1) == luabridge::detail::PointerState::Live);
+        return 1;
+    }
+
+}
+
+void jasperengine::luabridgePointerToken(const Scene* scene, luabridge::detail::PointerToken& token){
+    token.life = scene->getLifetime();
+    token.kind = &sceneTokenKind;
+    token.stamp = scene->getUnloadCount();
+}
+
+// an EntityRegistry pushed as itself carries no token: only its members' check on a Scene
+void jasperengine::luabridgePointerToken(const EntityRegistry*, luabridge::detail::PointerToken&){
 }
 
 void LuaBinding::registerCoreClasses(lua_State *L){
@@ -4293,6 +4661,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
     luabridge::getGlobalNamespace(L)
         .deriveClass<Scene, EntityRegistry>("Scene")
         .addConstructor <void (*) (void), void (*) (EntityPool)> ()
+        .addProperty("exists", &luaSceneExists)
         .addFunction("load", &Scene::load)
         .addFunction("destroy", &Scene::destroy)
         .addFunction("draw", &Scene::draw)
@@ -4632,6 +5001,10 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticFunction("toggleConsole", &DebugOverlay::toggleConsole)
         .addStaticProperty("consoleVisible", &DebugOverlay::isConsoleVisible)
         .addStaticProperty("statsMode", &DebugOverlay::getStatsMode, static_cast<lua_CFunction>(&luaDebugOverlaySetStatsMode))
+        // the console's tab: "console" or "variables"
+        .addStaticProperty("consoleTab", [] () -> std::string {
+                               return DebugOverlay::getConsoleTab() == DebugOverlay::ConsoleTab::Variables ? "variables" : "console";
+                           }, static_cast<lua_CFunction>(&luaDebugOverlaySetConsoleTab))
         .addStaticProperty("STATS_OFF", [] () -> int { return (int)DebugOverlaySettings::Stats::Off; })
         .addStaticProperty("STATS_FPS", [] () -> int { return (int)DebugOverlaySettings::Stats::Fps; })
         .addStaticProperty("STATS_FULL", [] () -> int { return (int)DebugOverlaySettings::Stats::Full; })
@@ -4641,6 +5014,13 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticFunction("executeCommand", &luaDebugOverlayExecuteCommand)
         .addStaticFunction("completeCommand", &luaDebugOverlayCompleteCommand)
         .addStaticFunction("getCommands", &luaDebugOverlayGetCommands)
+        // console variables: typed runtime values the console reads and sets by name, never saved
+        .addStaticFunction("addVariable", &luaDebugOverlayAddVariable)
+        .addStaticFunction("getVariable", &luaDebugOverlayGetVariable)
+        .addStaticFunction("setVariable", &luaDebugOverlaySetVariable)
+        .addStaticFunction("removeVariable", &luaDebugOverlayRemoveVariable)
+        .addStaticFunction("getVariables", &luaDebugOverlayGetVariables)
+        .addStaticFunction("differences", &luaDebugOverlayDifferences)
         // Project Settings > Debug > Console Commands: the command field, agents and --command
         // (a game may turn them on after a secret code)
         .addStaticProperty("commandsEnabled", [] () -> bool { return console::commandsEnabled(); },
