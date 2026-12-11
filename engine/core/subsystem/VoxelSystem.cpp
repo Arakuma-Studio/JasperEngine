@@ -746,6 +746,9 @@ void VoxelSystem::pollActivations(VolumeState& state){
         }
         state.firstSetActive = true;
     }
+    // An activation starts the LOD set that waited for it (a quality or radius change while a set was
+    // in flight): its builds go now, as nothing else asks for them until the focus moves
+    if (state.scheduler.hasRequests()) flushRequests(state);
 }
 
 void VoxelSystem::updateVolume(VolumeState& state, VoxelVolumeComponent& component, double dt){
