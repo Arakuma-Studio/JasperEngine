@@ -214,11 +214,11 @@ TEST(BundleExportTest, CatalogUpdateReplacesItsEntryAndKeepsTheOthers) {
     jb::CatalogEntry a = twoEntries().entries[0];
     jb::CatalogEntry b = twoEntries().entries[1];
     std::string warning, error;
-    ASSERT_TRUE(bundles::updateCatalog(file, target, a, key, {key.publicKey}, warning, error)) << error;
-    ASSERT_TRUE(bundles::updateCatalog(file, target, b, key, {key.publicKey}, warning, error)) << error;
+    ASSERT_TRUE(bundles::updateCatalog(file, target, a, key, {key.publicKey}, nullptr, warning, error)) << error;
+    ASSERT_TRUE(bundles::updateCatalog(file, target, b, key, {key.publicKey}, nullptr, warning, error)) << error;
     EXPECT_TRUE(warning.empty()) << warning;
     a.stamp = 2000;
-    ASSERT_TRUE(bundles::updateCatalog(file, target, a, key, {key.publicKey}, warning, error)) << error;
+    ASSERT_TRUE(bundles::updateCatalog(file, target, a, key, {key.publicKey}, nullptr, warning, error)) << error;
     jb::CatalogReadOptions options;
     options.publicKeys = {key.publicKey};
     jb::CatalogReadResult read = jb::readCatalogFile(readBytes(file), options);
@@ -229,7 +229,7 @@ TEST(BundleExportTest, CatalogUpdateReplacesItsEntryAndKeepsTheOthers) {
 
     // a catalog the project's keys do not verify is replaced, with a warning
     const BundleSigningKey stranger = testKey(4);
-    ASSERT_TRUE(bundles::updateCatalog(file, target, b, stranger, {stranger.publicKey}, warning, error)) << error;
+    ASSERT_TRUE(bundles::updateCatalog(file, target, b, stranger, {stranger.publicKey}, nullptr, warning, error)) << error;
     EXPECT_NE(warning.find("was replaced"), std::string::npos) << warning;
     options.publicKeys = {stranger.publicKey};
     read = jb::readCatalogFile(readBytes(file), options);

@@ -225,6 +225,18 @@ std::unique_ptr<EditBundleCmd> bundleedits::setKey(Project& project, const std::
     return set(project, bundle, "Set Bundle Key", error);
 }
 
+std::unique_ptr<EditBundleCmd> bundleedits::editKeys(Project& project, const std::string& stepName,
+                                                    const std::function<bool(BundleSigningFile& file, std::string& error)>& edit, std::string& error) {
+    const fs::path file = bundlekeys::publicKeysFile(project.getProjectPath());
+    BundleSigningFile keys;
+    if (!bundlekeys::read(project.getProjectPath(), keys, error)) return nullptr;
+    const std::optional<std::string> before = bundleFileText(file);
+    if (!edit(keys, error)) return nullptr;
+    std::vector<EditBundleCmd::FileChange> changes;
+    changes.push_back({file, before, bundlekeys::encode(keys)});
+    return std::make_unique<EditBundleCmd>(stepName, std::move(changes));
+}
+
 bool bundleedits::commit(Project& project, std::unique_ptr<EditBundleCmd> step, std::string& error) {
     auto failure = std::make_shared<std::string>();
     step->reportFailureTo(failure);

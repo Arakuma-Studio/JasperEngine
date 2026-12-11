@@ -938,6 +938,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/bundle/BundleDefinition.cpp
     ${EDITOR_DIR}/bundle/BundleEdits.cpp
     ${EDITOR_DIR}/bundle/BundlePanelData.cpp
+    ${EDITOR_DIR}/bundle/ContentKeyVaultWriter.cpp
     ${EDITOR_DIR}/bundle/ContentProtection.cpp
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp

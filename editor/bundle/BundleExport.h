@@ -157,13 +157,17 @@ namespace jasperengine::editor {
         // the pack key a module's require loads in a bundle holding `luaKeys` (R9's naming)
         std::string modulePackKey(const std::string& module, const std::map<std::string, std::string>& luaKeys);
 
-        // R65: the catalog file at `file` with `entry` merged in, signed with `key` (a file that is
-        // not a catalog the project's keys verify is replaced, and `warning` says so)
+        // R65: the catalog file at `file` with `entry` merged in, signed with `key` and, with
+        // `contentKey` (Protect Content), encrypted with it (a file that is not a catalog the
+        // project's keys verify and the key opens is replaced, and `warning` says so)
         bool updateCatalog(const std::filesystem::path& file, const jasperengine::bundle::BundleCatalog& target,
                            const jasperengine::bundle::CatalogEntry& entry, const BundleSigningKey& key,
-                           const std::vector<jasperengine::bundle::Ed25519PublicKey>& publicKeys, std::string& warning, std::string& error);
-        // a catalog's file bytes, signed
-        std::vector<uint8_t> encodeSignedCatalog(const jasperengine::bundle::BundleCatalog& catalog, const BundleSigningKey& key);
+                           const std::vector<jasperengine::bundle::Ed25519PublicKey>& publicKeys, const jasperengine::bundle::CipherKey* contentKey,
+                           std::string& warning, std::string& error);
+        // a catalog's file bytes, signed, and encrypted with `contentKey` when given (its nonce derived
+        // from the key and the catalog, so the same catalog gives the same bytes)
+        std::vector<uint8_t> encodeSignedCatalog(const jasperengine::bundle::BundleCatalog& catalog, const BundleSigningKey& key,
+                                                 const jasperengine::bundle::CipherKey* contentKey = nullptr);
 
         // bundles/index.json of a player build (R11, R27)
         nlohmann::json embeddedIndex(uint64_t stamp, const std::vector<std::string>& names,

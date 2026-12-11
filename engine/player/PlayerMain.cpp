@@ -9,6 +9,7 @@
 
 #include "JasperEngine.h"
 
+#include "Log.h"
 #include "PlatformConfig.h"
 #include "io/Data.h"
 #include "io/FileData.h"
@@ -223,15 +224,26 @@ namespace {
         const std::string packagedRoot = platform.contentRoot;
         bool developmentContent = selectDevelopmentContent(platform, !options.content.empty());
 
-        // a packed build's content.jpak (the web mounted its fetched one already)
-        if (!ResourcePack::contentPack()) {
+        // a packed build's content.jpak (the web mounted its fetched one already); a protected
+        // build's is a pack only this build's content key opens (content-bundles R50, R59, R61)
+        if (!ResourcePack::contentPack() && !ResourcePack::hasProtectedContent() && ResourcePack::protectedContentError().empty()) {
             const std::filesystem::path pack = std::filesystem::path(platform.contentRoot) / "content.jpak";
             std::error_code ec;
             if (std::filesystem::is_regular_file(pack, ec)) {
                 std::string error;
-                if (!ResourcePack::mountContentPack(pack, &error)) return failContent("content.jpak: " + error);
+                if (!ResourcePack::mountContentPack(pack, &error) && ResourcePack::protectedContentError().empty())
+                    return failContent("content.jpak: " + error);
             }
         }
+        if (!ResourcePack::protectedContentError().empty()) {
+            // a wrong key: a re-signed APK, content moved to another player, a damaged pack
+            report("This copy of the game has been modified: " + ResourcePack::protectedContentError() + ". Install the game again.");
+            return EXIT_CONTENT_MISMATCH;
+        }
+        // --verify-content and Patch And Run are Development Build tools, on unprotected content
+        if (ResourcePack::hasProtectedContent() && options.verifyContent)
+            return failContent("--verify-content checks the files of an unprotected build: this build's content is protected (Protect "
+                               "Content); check a Development Build instead");
 
         std::string text;
         ContentManifest manifest;
@@ -304,5 +316,8 @@ namespace {
 }
 
 JASPERENGINE_INIT void init() {
+    // content-bundles R62: a Development Build is never protected, and says so
+    if constexpr (DEVELOPMENT_CONTENT_CHECKED)
+        Log::print("Development Build: content protection is off (Protect Content applies to release builds), so tools can attach and read its content");
     runGame(game);
 }
