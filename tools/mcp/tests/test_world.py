@@ -269,3 +269,24 @@ async def test_unknown_property_names_the_nested_one(ed: Editor):
     ed.check("submeshes[i].material.sortPriority" in msg and "sortingOrder" in msg, f"the keys it meant: {msg}")
     await ed.call("set_properties", scene=sid, entity=entity, values={"mesh": {"submeshes[0].material.sortPriority": 2,
                                                                                 "sortingOrder": 3}})
+
+
+async def test_script_list_names_its_tools(ed: Editor):
+    """script.scripts is set through the script tools: set_properties names them, never "did you mean
+    'scripts'?" for "scripts" (#991), with no script attached yet and with one; a script's own
+    property is still set here"""
+    sid = await scene(ed, "2d", "ScriptRoute")
+    entity = (await ed.call("create_entity", scene=sid, name="Patrol"))["entity_id"]
+    await ed.call("add_component", scene=sid, entity=entity, component="script")
+    entry = {"type": "lua", "path": "scripts/Patrol.lua"}
+    for attached in (False, True):
+        msg = await ed.call("set_properties", scene=sid, entity=entity, values={"script": {"scripts": [entry]}}, expect_error=True)
+        ed.check("did you mean 'scripts'" not in msg and "attach_script" in msg and "set_script_properties" in msg,
+                 f"attached={attached}: {msg}")
+        if not attached:
+            await ed.call("create_script", kind="lua", name="Patrol", scene=sid, entity=entity, content=(
+                'local Patrol = {\n    properties = {\n        { name = "speed", type = "float", default = 3.0 },\n    }\n}\nreturn Patrol\n'))
+    await ed.call("set_properties", scene=sid, entity=entity, values={"script": {"scripts[0].speed": 5}})
+    scripts = (await ed.call("list_scripts", scene=sid, entity=entity))["scripts"]
+    ed.check_eq(len(scripts), 1, scripts)
+    ed.check_eq(next(p["value"] for p in scripts[0]["properties"] if p["name"] == "speed"), 5, scripts)
