@@ -2664,8 +2664,7 @@ namespace jasperengine::editor{
         // mixer reloads when it is that file
         void audioFilesChanged(const std::vector<std::filesystem::path>& changed);
         // Play starts from the start snapshot and the remembered values; Play stops back to the
-        // asset's values (no script overrides, the listener unpaused, the global volume at 1, no
-        // clip pinned by the game's AudioSystem.preload)
+        // asset's values (no script overrides, the listener unpaused, the global volume at 1)
         void resetPlayAudio(bool starting) const;
         // Play's audio capture (docs/specs/S35-agent-audio.md R4, R10): whether this Play captures and
         // the driver it needs, before anything of it loads; the session, around its game frames
