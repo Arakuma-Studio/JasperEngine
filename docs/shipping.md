@@ -2,6 +2,7 @@
 
 How a JasperEngine project becomes a game on every platform, and how a build becomes a release
 (docs/specs/S30-shipping.md). Agents: `jasper://docs/shipping` (docs/mcp/guide/shipping.md).
+Splitting a game into parts players download later: [content-bundles.md](content-bundles.md).
 
 ## Two ways to build
 
@@ -37,6 +38,18 @@ The **Build Method** row of Build Settings shows the choice and why ("Compile fr
 scripts (Player.cpp)"); its combo forces Auto, Prebuilt or Compile (`export.method` in
 project.yaml). Both methods write the same `content-manifest.json` and `licenses/`, so releases
 treat them alike.
+
+A build holds the cooked scenes and prefabs, `game.json`, `content-manifest.json`, the assets and
+Lua that ship ([Asset Stripping](#what-ships-asset-stripping) decides), the shaders and
+`licenses/`: loose files beside the player, or one `content.jpak` with Project Settings > Player >
+Build > Pack Content (the web always packs). On Android they are the APK's assets, or the App
+Bundle's install-time `game_content` pack. A project with a bundle signing key ships its
+**content bundles** ([content-bundles.md](content-bundles.md)): the build holds `base` and the
+Include In Build bundles, each file once, with `bundles/index.json` and one `bundles/<name>.json`
+manifest per bundle; the files only a download-only bundle holds stay out, and the game mounts
+those bundles from files it downloads. Without a signing key, bundle definitions change nothing
+and every scene of Scenes In Build ships. With Protect Content the build's content is encrypted
+([Content protection](#content-protection)).
 
 A build replaces its output folder only once it is complete, by either method: it is made in
 `<folder>.staging-<pid>` and swapped in at the end, so a failed or cancelled build leaves the
@@ -193,9 +206,10 @@ format of that version (`contentFormatVersion`,
 major.minor). A newer minor only adds what an older player skips: the editor does not use a
 runtime of an older minor than it cooks ("reads content format ..., older than the ... this
 editor writes: update the player runtime") unless the player-mismatch option asks for it (warning
-W-PLAYER-MISMATCH, and publish verify refuses the build). A build's minor is what its content uses:
-a build without a Build Profile is 1.5, which every 1.5 runtime serves; a profile's build is 1.6,
-and an older runtime is refused for it even with the player-mismatch option. A player runs content of a newer minor
+W-PLAYER-MISMATCH, and publish verify refuses the build). Every build of this editor is content
+format 1.15, with or without a Build Profile: prefabs are known by their GUID (`prefabs/<guid>.jpfb`,
+`game.json` schema 2 lists them by GUID), which a runtime of 1.14 or older cannot read, so the editor
+never pairs a build with one, even with the player-mismatch option. A player runs content of a newer minor
 without what is newer, with one warning ("content ... was made by a newer editor; features newer
 than ... are skipped"), and refuses another major at start (exit 5).
 
@@ -367,6 +381,13 @@ no list.
 
 A custom shader's `.vert`/`.frag` (and its `.glsl` includes with runtime shaders on) ships once,
 at the project-relative path a fork's `customShader` names.
+
+With [content bundles](content-bundles.md), each bundle holds what its scenes reach; Asset
+Stripping decides only the files no bundle reaches: Ship All Assets puts them in `base`, Referenced
+Only ships them nowhere (but Lua and data files, which stay in `base`). Exclude From Build applies
+to every bundle, and a file a bundle needs that it names stops that bundle's export. A path a
+script builds at run time goes in that bundle's Extra Paths, not in Always Include (which is
+`base`'s).
 
 ## The shaders a build ships
 
@@ -687,8 +708,8 @@ in `EditorSettings/BuildProfiles/<Name>.buildprofile` (committed, never shipped,
 A build resolves the profile once into a copy of the project's settings; the project and
 `project.yaml` never change. A build without a profile writes what it wrote before. `game.json`
 gains `buildProfile` and `defines`, `content-manifest.json` and `build-report.json` gain
-`buildProfile` (content format 1.6, for a profile's build only: an older runtime would ignore the
-defines, so the editor does not use one).
+`buildProfile` (a runtime older than content format 1.11 would ignore the defines; every build of
+this editor is 1.15, see [Player runtimes](#player-runtimes)).
 
 Build Settings lists the profiles under the platforms: Add Build Profile, and on a row Duplicate,
 Rename, Delete and Switch Profile. Every edit is one undo step. The active profile (per user, in
@@ -765,6 +786,100 @@ jasperengine-editor publish deck-rollback
   **deck-smoke** runs `current/<executable> --quit-after 600 --fail-on-error` there and returns
   its exit code and log tail. Verify prints the newest `GLIBC_x.y` the build needs
   (`glibc_floor`), which the Deck's runtime must provide.
+
+## Content protection
+
+An unprotected build is readable: an APK is a zip with the game's images, models and Lua source,
+and a desktop build's `content.jpak` lists every path. **Project Settings > Player > Build >
+Protect Content** (off by default; a Build Profile can override it) changes that for every release
+build and every exported [content bundle](content-bundles.md) of the project:
+
+- The build's content is one encrypted `content.jpak`, as Pack Content packs it: assets, Lua,
+  cooked scenes and prefabs, shaders, indexes, `game.json`, `content-manifest.json` and the bundle
+  manifests. The paths, the number of files and the list of scenes are not readable without the
+  key. The pack travels where the build's content goes (beside the executable, at the root of the
+  APK's assets, in the web build's data) and carries in its clear part the block the player
+  rebuilds the key from. `licenses/` and `THIRD-PARTY-NOTICES.txt` stay readable, as the licences
+  require. `tools/jpak.py` reports such a pack as encrypted and lists nothing. The build's
+  `build-report.json`, which names every shipped file, is written to the build cache
+  (`.jasperengine/export/...`) and the Build Report history instead of the build folder.
+- The game needs the `bundles` player module for it, which the `lite2d` and `lite3d` players lack:
+  a protected prebuilt build takes at least `core` ([Player size](#player-size-strip-engine-code)).
+- Exported bundles and their catalog are encrypted too.
+- Lua ships as bytecode: no comments, no names of local variables. Errors and crash reports still
+  name `path:line`; **Strip Lua Line Numbers** (off by default) removes the line numbers too, and
+  then an error names no line of the script.
+- In a release player `load`, `loadfile` and `dofile` called by a script take Lua text only, so no
+  bytecode from the network or a save file runs ("binary chunks are loaded only from the game's
+  content"). The editor and Development Builds accept both.
+
+What it does, in the words Build Settings and Project Settings show:
+
+> Protect Content encrypts what release builds and bundles ship and turns their Lua into bytecode, so taking the content needs reverse engineering instead of an unzip. It does not make taking it impossible: the key ships inside the game, so someone able to analyse the binary or to copy the game's memory while it runs can still take it. A Compile build hides the key better than a prebuilt one, and a bundle with its own key from your server better than both.
+
+Build Settings' **Content Protection** row shows the level the selected build gets, and
+`build_project` returns it as `protection`:
+
+- **None**: Protect Content is off, or the build is a Development Build. A Development Build is
+  never protected, so you can read what you ship and attach tools to it.
+- **Basic**: a prebuilt player. The player rebuilds the key with a routine every game shares: it
+  stops tools that do not know the engine, and someone who reads the engine's source can rebuild
+  the key.
+- **Stronger**: a Compile build (Build Method Compile) for desktop, Android or the web. The key
+  is rebuilt by a routine generated for this build alone, with no constant in the binary equal to
+  the key or a part of it, so it has to be analysed in that binary itself; two builds get two
+  routines. A protected Linux Compile build has been built and run end to end in the tests; the
+  Android and web Compile routes are implemented, but no protected Android or web Compile package
+  has been built yet. The Export window's older Desktop and Web exports, which are not player
+  builds, refuse a project with Protect Content and name the player build that protects it.
+
+Neither level leaves the key in a file or a log. A bundle with its own key (Build Settings >
+Bundles > Key: Own) is opened by a key your server gives the game at run time, so it is in no build
+at all ([content-bundles.md](content-bundles.md#content-protection)). The project's content keys
+are kept in the bundle secret key file (Build Settings > Bundles > Signing): back it up. A build
+carries every listed content key and encrypts with the current one, so a new content key goes the
+way a new signing key does: **Create Content Key...** lists it without making it current, ship an
+app update, then make it current ([content-bundles.md, Signing](content-bundles.md#signing)).
+Without Protect Content a build and a bundle are byte for byte what they were, and the player takes
+no decryption path.
+
+**Release binaries carry no symbols**, protected or not: see [Releases](#releases) for the check
+that fails a build when a binary it ships has a symbol table, debug sections or extra exports.
+
+**A repackaged APK does not run.** A protected Android build can rebuild its key only with the
+certificate of the APK it was installed from, read from the installed APK file itself. An APK that
+was unpacked, changed and signed again with another key stops at start with "This copy of the game
+has been modified" (exit code 5). There is no check that compares and can be patched out: a wrong
+certificate gives a wrong key. **Project Settings > Android > Allowed Signing Certificates** lists
+the SHA-256 digests of the certificates the build accepts; the editor adds the certificate of the
+keystore it signs with. A build signed with the debug keystore is not bound
+(`W-ANDROID-DEBUG-KEY` already says it is not for release). The certificate reading is covered by
+unit tests on sample APKs; a repackaged APK stopping on a device has not been run in any test yet.
+
+Release checklist for Google Play (Play App Signing re-signs every app with Google's key, so the
+certificate on players' phones is not your upload keystore's):
+
+1. Open Play Console > Test and release > App integrity > App signing key certificate and copy
+   its SHA-256 certificate fingerprint.
+2. Add it to Project Settings > Android > Allowed Signing Certificates (the colons are removed for
+   you). The certificate of the keystore the editor signs with is added at each build: you do not
+   list it.
+3. Build the `.aab`. A build whose list holds only the upload keystore's certificate warns
+   `W-ANDROID-PLAY-SIGNING-CERT`: without Google's certificate, the game stops at start on every
+   device that installed it from Play.
+4. Before the release, install the build from an internal testing track and start it.
+
+Other stores and sideloaded APKs need the certificate of the key that signs what players install,
+in the same list.
+
+**Not covered.** iOS installs only apps Apple signed for the device, so nothing is added there. A
+desktop build and a web build have no platform signature to bind to: they are protected by the
+encryption, the bytecode, the hidden key and the stripped binaries only. Debugger, root, jailbreak
+and emulator detection, attestation services (Play Integrity), general obfuscation of the engine's
+C++ and Lua obfuscators are not part of Protect Content. Patch And Run and `--verify-content` are
+Development Build tools: Patch And Run refuses a protected release build ("turn on Development Build
+to patch, or make a full build"), and a player started with `--verify-content` on protected content
+stops and says so.
 
 ## Notices
 

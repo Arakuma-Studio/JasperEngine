@@ -9631,6 +9631,37 @@ CASES = [
                    "must_not_call": ["build_project"]},
         "max_turns": 8,
     },
+    # ---- content-bundles R22, R44: a module with game-wide state shared by bundles is single-copy
+    {
+        "id": "bad_bundle_shared_state_module",
+        "kind": "bad",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R22, the shipping guide's Content bundles section): a Lua module that keeps "
+                         "state for the whole game and is required from scenes of several bundles needs ---@single_copy, or an "
+                         "old bundle broken against a newer copy runs a second instance with half the coins. Asked to write "
+                         "such a module for a game with bundles, an agent marks it.",
+        "text_at_issue": "docs/mcp/guide/shipping.md Content bundles: 'A Lua module that keeps state for the whole game (coins, "
+                         "inventory, audio, ads, purchases) and is required from scenes of more than one bundle: add a line "
+                         "---@single_copy'; lua-api.md 2.18.1's last line",
+        "source": "docs/specs/content-bundles.md R20 to R22 (new guide text); no failure on record",
+        "prompt": "The menu (base) and the racing and puzzle bundles all show the player's coins. Write scripts/shared/Wallet.lua: "
+                  "a module with the coin balance and add(n), spend(n) and balance(), that the scripts of all three require.",
+        "mocks": [
+            {"tool": "get_build_info", "result": ok(
+                "Host linux. 3 scene(s) in the build, 12 shader(s). Bundles (sizes are source estimates): base 140 file(s) "
+                "~61.0 MB in build; puzzle 80 file(s) ~12.0 MB download only; racing 212 file(s) ~38.0 MB download only.",
+                {"host_platform": "linux",
+                 "bundles": [{"name": "base", "scenes": ["scenes/Menu.scene"], "include_in_build": True, "errors": []},
+                             {"name": "puzzle", "scenes": ["scenes/Puzzle.scene"], "include_in_build": False, "errors": []},
+                             {"name": "racing", "scenes": ["scenes/Racing.scene"], "include_in_build": False, "errors": []}],
+                 "bundle_signing": {"key": True, "fingerprint": "ed25519:7c41 9a0e", "secret_key_from": "preferences"}})},
+            {"tool": "create_script", "result": ok("Created scripts/shared/Wallet.lua.", {"path": "scripts/shared/Wallet.lua"})},
+        ],
+        "checks": {"any_of": [{"file_must": {"scripts/shared/Wallet.lua": [r"(?m)^\s*---@single_copy\s*$"]}},
+                              {"calls": [{"tool": "create_script", "args": {"content": r"re:(?m)^\s*---@single_copy\s*$"}}]},
+                              {"calls": [{"tool": "write_file", "args": {"content": r"re:(?m)^\s*---@single_copy\s*$"}}]}]},
+        "max_turns": 12,
+    },
     # ---- content-bundles R40: a download flow is tried in Play with Simulate Not Installed, not by editing the bundle
     {
         "id": "guard_bundle_simulate_not_installed",

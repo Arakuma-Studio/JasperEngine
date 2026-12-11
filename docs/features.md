@@ -18,6 +18,8 @@ The full feature list. The [README](../README.md) has the overview.
 - Write Lua and C++ in the integrated code editor with engine API completion
 - Fork the built-in shaders or write custom post-process passes, with live viewport recompilation
 - Play the game in the Game view, then build it from Build Settings as a standalone CMake project, a desktop binary, or a web build
+- Content bundles: split a game into scene-based bundles (a minigame, DLC, an update of the menu or a shared script) exported as signed, compressed `.jbundle` files that an installed game downloads and mounts without a store update; the newest build wins whatever the download order, a bundle that would break on a changed shared Lua module runs its own copy (or waits for an update, for `---@single_copy` modules), and a bundle that makes the game fail to start twice is turned off ([docs/content-bundles.md](content-bundles.md), Lua `Bundles`, `build --bundle`, `build_project {bundle}`)
+- Content protection: Protect Content ships a release build's and its bundles' content encrypted and its Lua as bytecode, hides the key in the binary (better in a Compile build), and keeps a repackaged Android APK from running; it raises the cost of taking the content and does not make it impossible ([docs/shipping.md](shipping.md#content-protection))
 
 ## Engine
 

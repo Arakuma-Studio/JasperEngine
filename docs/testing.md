@@ -219,7 +219,11 @@ takes about a second. So an MCP test compiles only when the compile path is what
   `test_navigation_export.py::test_desktop_export_ships_navmesh` (a baked `.navmesh` in the
   build's `content.jpak`, an agent of the headless player reaching its destination from Lua, and
   the preflight's stale-navmesh warning after static geometry moved; S19 AC27, S74 AC29) and
-  `test_call_cli.py::test_wait_job_build` (the CLI's `--wait-job` on a build job). The runtime is
+  `test_call_cli.py::test_wait_job_build` (the CLI's `--wait-job` on a build job) and
+  `test_bundles_runtime.py::test_bundles_in_a_real_player` (content bundles in the release player:
+  a downloaded bundle mounted and played, newest wins in either order, a module's own copy and a
+  single-copy refusal, an unsigned bundle refused, a base that fails twice disabled;
+  docs/content-bundles.md). The runtime is
   the one `tools/build.sh players` builds, from the same engine sources as the editor under
   test.
 

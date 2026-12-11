@@ -145,7 +145,7 @@ written before the app paused (2 s)*).
 | iOS | Documents/`saves/` (backed up by iOS) |
 | Web | `/datafs/<storageId>/saves/` in IndexedDB, so two games of one site never see each other's slots |
 
-Downloaded content bundles go to `data://bundles/` of the same folder
+Downloaded [content bundles](content-bundles.md) go to `data://bundles/` of the same folder
 ([specs/content-bundles.md](specs/content-bundles.md) R15): on Android the app's internal files
 (`files/bundles/`), on iOS `Documents/bundles/`, on the web `/datafs/bundles/` (IndexedDB: every
 file there is held in memory while the game runs, as the IndexedDB mount restores it at start). A

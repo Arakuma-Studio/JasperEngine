@@ -15,7 +15,7 @@ Notation used in the tables:
 | `Class.fn(args)` | `addStaticFunction` | `Class.fn(args)` (dot!) |
 | `Class.NAME` | static property / namespace constant | `Class.NAME` (no parentheses) |
 
-Lua 5.4, LuaBridge3. Integers are 64-bit and floats are doubles on every platform. All standard libs are open (`math`, `string`, `table`, `os`, `io`, ...).
+Lua 5.4, LuaBridge3. Integers are 64-bit and floats are doubles on every platform. All standard libs are open (`math`, `string`, `table`, `os`, `io`, ...). In a release player `load`, `loadfile` and `dofile` take Lua text only: a binary chunk fails with "binary chunks are loaded only from the game's content" (the editor and Development Builds take both).
 
 ---
 
@@ -2078,6 +2078,50 @@ Http.get("https://backend.example.com/Now", {responseType = "json", timeout = 10
     if res.ok then self.serverTime = res.data.time else Log.warn(res.error) end
 end)
 ```
+
+### 2.18.1 Bundles (static, content bundles)
+
+Content bundles: scenes and what they use, exported apart (`build_project {bundle}`) as
+`.jbundle` files the game downloads into `Bundles.directory` (`"data://bundles/"`) and mounts.
+Guide: `docs/content-bundles.md`. A failing call returns `nil, err` (`err.code`, `err.message`:
+the message names the fix). A game built without a bundle signing key, or a player without the
+`bundles` module (the `lite2d` and `lite3d` players), answers `not_available`, and
+`Bundles.list()` is empty.
+
+| Call | Meaning |
+|---|---|
+| `Bundles.list()` | every bundle the game knows, the newest build of a name first: `{name, stamp, version, source ("embedded"/"file"), path, status, data, scenes, privateModules, reason}` |
+| `Bundles.get(name)` | the one in use, else the newest known; `nil` when none |
+| `Bundles.info(path)` | a `data://` file read without mounting: `{name, stamp, version, platform, shaderLanguage, data, scenes, downloadSize, unpackedSize, locked, compatible, reason}` |
+| `Bundles.compare(catalog)` | the `.jcatalog` bytes (`Http.get` with `responseType = "binary"`, `res.body`) or a `data://` path: one row per bundle, `{name, file, path, version, downloadSize, unpackedSize, sha256, data, installedStamp, installedStatus, catalogStamp, ownKey, status, code?, reason?}`; download `file` (beside the catalog) to `path` |
+| `Bundles.mount(path [, options] [, callback])` | a `.jbundle` directly in `Bundles.directory`, verified off the main thread; `callback(result, err)` on the main thread. `options`: `apply` (`"next_start"`/`"when_mounted"`, default Project Settings > Player > Bundles > Apply Updates), `key`, `remember`. `result`: `{name, stamp, status, activated, scenes, waitingForRestart, reloaded, failedToReload, settingsWaitingForRestart, stopped, kept, replaced}` |
+| `Bundles.unlock(name, key [, {remember, apply}] [, callback])` | a `locked` bundle's own key (64 hex digits) from the game's server: `result` or `nil, err`; its own files are readable at once. Under When Mounted the rest applies at the next safe point (`result.applies == "next_frame"`) and `callback(result, err)` gets that result |
+| `Bundles.forget(name)`, `Bundles.remove(name)`, `Bundles.enable(name)` | drop a remembered key; delete that name's files (a mounted one stays in use until the game ends); put a disabled bundle back on probation (next start). `true` or `nil, err` |
+| `Bundles.markHealthy()` | this start is healthy: the bundles on probation leave it; `false` when none was |
+
+Statuses: `active`, `superseded`, `pending_restart`, `disabled`, `locked`, `needs_update`,
+`needs_app_update`, `wrong_platform`, `bad_signature`, `bad_key`, `corrupt`; errors add
+`restart_required`, `not_in_bundle_directory`, `not_available`. Compare rows: `not_installed`,
+`update_available`, `up_to_date` (also a build here waiting for its key), `installed_newer`,
+`disabled`, `incompatible` (`code` `needs_app_update` or `wrong_platform`) and `installed_unusable`
+(that build is here and refused: `code` is its status; do not download it again). At Next Start, a
+newer build of an active bundle is `pending_restart` (in `waitingForRestart`); a new name is active
+at once and its scenes load with `SceneManager.loadScene`. When Mounted waits for a safe point
+between frames (no load in flight), up to 20 s, else it mounts At Next Start and answers
+`restart_required`.
+
+```lua
+Http.download(serverFolder .. row.file, row.path, {owner = self}, function(res)
+    if not res.ok then Log.warn(res.error) return end
+    Bundles.mount(row.path, {}, function(result, err)
+        if err then Log.warn(err.code .. ": " .. err.message) return end
+        SceneManager.loadScene(result.scenes[1])
+    end)
+end)
+```
+
+A Lua module that keeps game-wide state and is shared by bundles gets a line `---@single_copy`;
+`---@compat <n>` marks a change of behaviour under the same names. Both are read at export.
 
 ### 2.14 Native (static, native code of the platform)
 
