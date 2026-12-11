@@ -555,8 +555,9 @@ async def test_build_project_bundle(ed: Editor):
 
 
 async def test_run_build_places_bundles(ed: Editor):
-    """R44: run_build bundles copies .jbundle files into the run's data://bundles/ (a prebuilt player's: the build's
-    folder), in place of what an earlier run left; a game build names its protection level (R44, R58)"""
+    """R44: run_build bundles copies .jbundle files into the run's data://bundles/ (a prebuilt player's: its working
+    directory, the build's folder) and names that folder, in place of what an earlier run left; a game build names its
+    protection level (R44, R58)"""
     await bundle_setup(ed)
     out = ed.scratch.root / "bundles-player"
     built = await build(ed, out)
@@ -565,6 +566,7 @@ async def test_run_build_places_bundles(ed: Editor):
     first.write_bytes(b"not a real bundle: the run only needs the file in place")
     r = await ed.call("run_build", path=str(out), bundles=[str(first)], seconds=2)
     ed.check_eq(r.get("bundles"), [(out / "bundles" / "bonus-linux.jbundle").as_posix()])
+    ed.check_eq(r.get("bundles_folder"), (out / "bundles").as_posix(), "the result names the folder the player reads")
     ed.check_eq((out / "bundles" / "bonus-linux.jbundle").read_bytes(), first.read_bytes())
     r = await ed.call("run_build", path=str(out), bundles=[], seconds=2)
     ed.check_eq(r.get("bundles"), [])

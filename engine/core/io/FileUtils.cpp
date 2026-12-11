@@ -38,6 +38,11 @@
     #include <TargetConditionals.h>
 #endif
 
+#if defined(__linux__) && !defined(__ANDROID__)
+    #include <pwd.h>
+    #include <cstdlib>
+#endif
+
 using namespace jasperengine;
 namespace fs = std::filesystem;
 
@@ -464,6 +469,29 @@ bool FileUtils::renameFile(const std::string& fromSystemPath, const std::string&
         return false;
     }
     return true;
+}
+
+std::string FileUtils::xdgDataFolder(const std::string& identifier){
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (identifier.empty()) return "";
+    std::string base;
+    // the XDG spec: a relative value is invalid and ignored
+    const char* xdg = std::getenv("XDG_DATA_HOME");
+    if (xdg && xdg[0] == '/') {
+        base = xdg;
+    } else {
+        const char* home = std::getenv("HOME");
+        if (!home || !home[0]) {
+            const passwd* user = getpwuid(getuid());
+            home = user ? user->pw_dir : nullptr;
+        }
+        if (home && home[0]) base = std::string(home) + "/.local/share";
+    }
+    return base.empty() ? std::string() : base + "/" + identifier;
+#else
+    (void)identifier;
+    return "";
+#endif
 }
 
 bool FileUtils::prepareUserDataFolder(const std::string& systemDir){

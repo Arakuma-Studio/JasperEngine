@@ -7,11 +7,16 @@
 #include "Engine.h"
 #include "System.h"
 #include "io/AtomicFile.h"
+#include "io/FileUtils.h"
 #include "io/UserSettingsStore.h"
 #include "support/TestTempDir.h"
 #include "TestSystem.h"
 
 #include <gtest/gtest.h>
+
+#include <cstdlib>
+#include <optional>
+#include <string>
 
 namespace io_UserSettingsTest_cpp {
 
@@ -79,5 +84,35 @@ TEST_F(UserSettingsTest, AtomicOnCrash){
     UserSettings::removeKey("player");
     EXPECT_EQ(UserSettings::getStringForKey("player", "none"), "none");
 }
+
+#if defined(__linux__) && !defined(__ANDROID__)
+// The per-user folder of a Linux export (SystemLinux::getUserDataPath), which run_build also places a
+// compiled game's bundles in: $XDG_DATA_HOME/<identifier> when it is absolute, else
+// ~/.local/share/<identifier>
+TEST(UserDataFolder, LinuxExportsKeepItInTheXdgDataHome) {
+    auto saved = [](const char* name) -> std::optional<std::string> {
+        const char* value = std::getenv(name);
+        return value ? std::optional<std::string>(value) : std::nullopt;
+    };
+    const std::optional<std::string> xdg = saved("XDG_DATA_HOME");
+    const std::optional<std::string> home = saved("HOME");
+    auto restore = [](const char* name, const std::optional<std::string>& value) {
+        if (value) setenv(name, value->c_str(), 1);
+        else unsetenv(name);
+    };
+
+    setenv("HOME", "/home/player", 1);
+    setenv("XDG_DATA_HOME", "/data/xdg", 1);
+    EXPECT_EQ(FileUtils::xdgDataFolder("Arcade"), "/data/xdg/Arcade");
+    setenv("XDG_DATA_HOME", "relative/xdg", 1);
+    EXPECT_EQ(FileUtils::xdgDataFolder("Arcade"), "/home/player/.local/share/Arcade") << "a relative XDG_DATA_HOME is ignored";
+    unsetenv("XDG_DATA_HOME");
+    EXPECT_EQ(FileUtils::xdgDataFolder("Arcade"), "/home/player/.local/share/Arcade");
+    EXPECT_EQ(FileUtils::xdgDataFolder(""), "");
+
+    restore("XDG_DATA_HOME", xdg);
+    restore("HOME", home);
+}
+#endif
 
 }  // namespace io_UserSettingsTest_cpp

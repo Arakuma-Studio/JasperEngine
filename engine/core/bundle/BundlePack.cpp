@@ -5,6 +5,7 @@
 
 #include "System.h"
 #include "io/JPak.h"
+#include "io/watch/FileWatcher.h"
 
 #include "zstd.h"
 
@@ -52,6 +53,17 @@ namespace jasperengine::bundle {
             if (end < 0) return false;
             size = static_cast<uint64_t>(end);
             return packSeek(file, 0);
+        }
+
+        // the platform's open takes UTF-8: on Windows path.string() is the ANSI code page, which a
+        // user folder such as "José" or one in another script does not fit
+        std::FILE* packOpenFile(const std::filesystem::path& path) {
+            if (System::hasInstance()) return System::instance().platformFopen(watch::pathToUtf8(path).c_str(), "rb");
+#ifdef _WIN32
+            return _wfopen(path.c_str(), L"rb");
+#else
+            return std::fopen(path.c_str(), "rb");
+#endif
         }
 
         PackStatus packFail(std::string* error, PackStatus status, const std::string& message) {
@@ -336,12 +348,12 @@ namespace jasperengine::bundle {
 
     PackStatus BundlePack::openFile(const std::filesystem::path& path, std::string* error) {
         close();
-        file = System::hasInstance() ? System::instance().platformFopen(path.string().c_str(), "rb") : std::fopen(path.string().c_str(), "rb");
-        if (!file) return packFail(error, PackStatus::IoError, "cannot open " + path.string());
+        file = packOpenFile(path);
+        if (!file) return packFail(error, PackStatus::IoError, "cannot open " + watch::pathToUtf8(path));
         uint64_t size = 0;
         if (!packFileSize(file, size)) {
             close();
-            return packFail(error, PackStatus::IoError, "cannot size " + path.string());
+            return packFail(error, PackStatus::IoError, "cannot size " + watch::pathToUtf8(path));
         }
         const PackStatus status = parse(size, error);
         if (status != PackStatus::Ok) close();

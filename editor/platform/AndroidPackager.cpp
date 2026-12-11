@@ -216,6 +216,14 @@ std::string describeKeystoreFailure(const std::string& output, const fs::path& k
     return "";
 }
 
+std::string androidBackupRulesAttributes(bool allowBackup, unsigned int targetSdk) {
+    if (!allowBackup) return "";
+    std::string attributes;
+    if (targetSdk >= 23) attributes += "\n        android:fullBackupContent=\"@xml/jasperengine_backup_rules\"";
+    if (targetSdk >= 31) attributes += "\n        android:dataExtractionRules=\"@xml/jasperengine_data_extraction_rules\"";
+    return attributes;
+}
+
 bool writeAndroidManifest(const AndroidPackage& package, const std::string& templateText, std::string& manifest, std::string& error) {
     manifest = templateText;
     for (const char* marker : {"{{VERSION_CODE}}", "{{VERSION_NAME}}", "{{MIN_SDK}}", "{{TARGET_SDK}}", "{{LABEL}}", "{{PERMISSIONS}}",
@@ -278,6 +286,8 @@ bool writeAndroidManifest(const AndroidPackage& package, const std::string& temp
     replaceAll(manifest, "{{LABEL}}", Exporter::escapeXml(package.label));
     replaceAll(manifest, "{{PERMISSIONS}}", permissions);
     replaceAll(manifest, "{{ALLOW_BACKUP}}", package.settings.allowBackup ? "true" : "false");
+    // (a runtime of an older editor has no marker, and no rule files)
+    replaceAll(manifest, "{{BACKUP_RULES}}", androidBackupRulesAttributes(package.settings.allowBackup, package.settings.targetSdk));
     // the game's icons (writeAndroidLauncherIcons ic_launcher_game), the round one an attribute of
     // its own after the marker's (a runtime's template has no marker for it)
     replaceAll(manifest, "{{ICON}}", hasIcon ? "@mipmap/ic_launcher_game\"\n        android:roundIcon=\"@mipmap/ic_launcher_game_round" : "@mipmap/ic_launcher");

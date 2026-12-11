@@ -1253,6 +1253,11 @@ bool editor::Exporter::prepareNativePlugins() {
     return true;
 }
 
+std::string editor::Exporter::desktopDataIdentifier(const Project& settings, const std::string& projectName) {
+    const std::string identifier = settings.getApplicationIdentifier();
+    return toStorageId(identifier != ApplicationSettings{}.identifier ? identifier : projectName);
+}
+
 bool editor::Exporter::prepareBuildProfileSettings() {
     settingsHolder.reset();
     settings = project;
@@ -5925,12 +5930,11 @@ bool editor::Exporter::copyEngine() {
         projectSettings += indent + "set(JASPERENGINE_WINDOW_MODE " + std::to_string(static_cast<int>(window.mode)) + ")";
         projectSettings += indent + std::string("set(JASPERENGINE_WINDOW_RESIZABLE ") + (window.resizable ? "ON" : "OFF") + ")";
         projectSettings += indent + "set(JASPERENGINE_WINDOW_TITLE \"" + cmakeTitle + "\")";
-        // Web saves use the identifier, unless it is the default every project shares
-        const std::string identifier = settings->getApplicationIdentifier();
-        const std::string storageId = (identifier != ApplicationSettings{}.identifier) ? identifier : project->getName();
-        projectSettings += indent + "set(JASPERENGINE_STORAGE_ID \"" + toStorageId(storageId) + "\")";
-        // Desktop saves (data://) go to a per-user folder named after it (System::getUserDataPath)
-        projectSettings += indent + "set(JASPERENGINE_APP_IDENTIFIER \"" + toStorageId(storageId) + "\")";
+        // Web saves use the identifier, unless it is the default every project shares; desktop
+        // saves (data://) go to a per-user folder named after it (System::getUserDataPath)
+        const std::string storageId = desktopDataIdentifier(*settings, project->getName());
+        projectSettings += indent + "set(JASPERENGINE_STORAGE_ID \"" + storageId + "\")";
+        projectSettings += indent + "set(JASPERENGINE_APP_IDENTIFIER \"" + storageId + "\")";
         if (iconGenerated) {
             projectSettings += indent + "set(JASPERENGINE_WINDOW_ICON ON)";
         }

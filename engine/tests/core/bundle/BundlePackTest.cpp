@@ -5,6 +5,7 @@
 
 #include "bundle/BundlePack.h"
 #include "io/JPak.h"
+#include "io/watch/FileWatcher.h"
 #include "util/Sha256.h"
 #include "TempDir.h"
 
@@ -13,6 +14,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
@@ -283,6 +286,31 @@ TEST(BundlePack, ReadsAClearPackFromMemoryAndFile) {
     std::vector<uint8_t> out;
     EXPECT_FALSE(filePack.read("assets/missing.png", out, &error));
     EXPECT_NE(error.find("assets/missing.png"), std::string::npos) << error;
+}
+
+// R32: data://bundles/ under a user folder whose name is not ASCII (Windows: the platform's open
+// takes UTF-8, which the ANSI code page of path.string() is not)
+TEST(BundlePack, OpensAFileUnderANonAsciiFolder) {
+    TestPackSpec spec;
+    spec.files = sampleFiles();
+    spec.envelope = sampleEnvelope(false);
+    const TestPack built = makePack(spec);
+    test::TempDir dir;
+    const std::filesystem::path folder = dir.path() / watch::pathFromUtf8("Jos\xC3\xA9 \xE4\xB8\xAD\xD0\x96");
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path path = folder / "level2-linux.jbundle";
+    {
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(built.bytes.data()), static_cast<std::streamsize>(built.bytes.size()));
+    }
+
+    BundlePack pack;
+    std::string error;
+    ASSERT_EQ(pack.openFile(path, &error), PackStatus::Ok) << error;
+    expectAllRead(pack, spec.files);
+    BundlePack missing;
+    EXPECT_EQ(missing.openFile(folder / "none.jbundle", &error), PackStatus::IoError);
+    EXPECT_NE(error.find("Jos\xC3\xA9 \xE4\xB8\xAD\xD0\x96"), std::string::npos) << "the message names the path in UTF-8: " << error;
 }
 
 TEST(BundlePack, OpensAnEncryptedPackOnlyWithItsKey) {

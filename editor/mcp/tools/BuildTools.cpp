@@ -48,6 +48,8 @@
 #include "platform/ExternalTools.h"
 #include "toolchains/Toolchains.h"
 #include "util/BuiltPlayers.h"
+#include "buildprofile/BuildProfile.h"
+#include "io/FileUtils.h"
 #include "BuildDevices.h"
 #include "bundle/BundleDefinition.h"
 #include "bundle/BundlePanelData.h"
@@ -2426,8 +2428,9 @@ struct PlayerRun {
     std::string inputError;
     // input_script: the folder its shot steps write into (--input-shots); empty without one
     fs::path inputShots;
-    // bundles: the files put in its data://bundles/ (null when the call named none)
+    // bundles: the files put in its data://bundles/ (null when the call named none), and that folder
     Json bundles;
+    fs::path bundlesFolder;
 };
 
 constexpr size_t MAX_PLAYER_OUTPUT = 4 * 1024 * 1024;
@@ -2606,7 +2609,10 @@ void finishPlayerRun(const CallPtr& call, const std::shared_ptr<PlayerRun>& run)
         {"fatal_lines", fatal},
         {"log_file", FileUtils::pathToGenericUtf8(run->logPath)}
     };
-    if (!run->bundles.is_null()) data["bundles"] = run->bundles;
+    if (!run->bundles.is_null()) {
+        data["bundles"] = run->bundles;
+        data["bundles_folder"] = FileUtils::pathToGenericUtf8(run->bundlesFolder);
+    }
     if (!crashReport.empty()) {
         // an older engine printed the folder relative to the player's working directory (its own)
         fs::path report(crashReport);
@@ -2789,26 +2795,62 @@ void runBuildResolutions(const CallPtr& call, std::vector<std::string> sizes) {
 }
 
 // run_build bundles (content-bundles R44): copies the .jbundle files into the run's data://bundles/,
-// in place of the ones an earlier run left there, so the run sees exactly these. A prebuilt player's
-// data:// is its working directory, the build's folder (run_build starts it there); a compiled game's
-// is a per-user folder named after it, which this does not write.
-bool placeRunBundles(Project* project, const fs::path& exe, const Json& files, Json& placed, std::string& error) {
+// in place of the ones an earlier run left there, so the run sees exactly these. Where that is, as
+// the player resolves data:// (System::getUserDataPath): a prebuilt player's is its working
+// directory, which run_build makes the build's folder (the project's Application Identifier names
+// no folder for it: the runtime is the same for every game); a compiled game's is its per-user
+// folder, named after the identifier of the settings it was built with (its Build Profile's).
+bool runDataFolder(Project* project, const fs::path& exe, fs::path& dataDir, std::string& error) {
+    std::string method, profileName;
+    {
+        std::ifstream in(exe.parent_path() / "content-manifest.json", std::ios::binary);
+        const Json manifest = in ? Json::parse(in, nullptr, false) : Json();
+        auto text = [&](const char* key) {
+            return manifest.is_object() && manifest.contains(key) && manifest[key].is_string() ? manifest[key].get<std::string>() : std::string();
+        };
+        method = text("method");
+        profileName = text("buildProfile");
+    }
+    if (method == "prebuilt") {
+        dataDir = exe.parent_path();
+        return true;
+    }
+    if (method != "compile") {
+        error = "bundles: " + FileUtils::pathToGenericUtf8(exe.parent_path()) + " has no content-manifest.json naming its build method: build it "
+                "again with build_project.";
+        return false;
+    }
+    std::shared_ptr<Project> settings;
+    std::vector<BuildWarning> warnings;
+    if (profileName.empty()) {
+        settings = resolveBuildSettings(*project, nullptr, warnings, error);
+    } else {
+        BuildProfile profile;
+        if (buildprofiles::load(project->getProjectPath(), profileName, profile, error))
+            settings = resolveBuildSettings(*project, &profile, warnings, error);
+    }
+    if (!settings) {
+        error = "bundles: the settings this compiled game was built with do not resolve (" + error + "): build it again with build_project.";
+        return false;
+    }
+    const std::string identifier = Exporter::desktopDataIdentifier(*settings, project->getName());
+    const std::string folder = jasperengine::FileUtils::xdgDataFolder(identifier);
+    if (folder.empty()) {
+        error = "bundles: a compiled game keeps data:// in its per-user folder (" + identifier + "), which run_build finds on Linux "
+                "only. Build it with method prebuilt, whose data:// is the build's folder.";
+        return false;
+    }
+    dataDir = FileUtils::pathFromUtf8(folder);
+    return true;
+}
+
+bool placeRunBundles(Project* project, const fs::path& exe, const Json& files, Json& placed, fs::path& folder, std::string& error) {
     if (!files.is_array()) {
         error = "bundles must be a list of .jbundle paths (absolute or project-relative).";
         return false;
     }
-    const fs::path dataDir = exe.parent_path();
-    std::string method;
-    {
-        std::ifstream in(dataDir / "content-manifest.json", std::ios::binary);
-        const Json manifest = in ? Json::parse(in, nullptr, false) : Json();
-        if (manifest.is_object() && manifest.contains("method") && manifest["method"].is_string()) method = manifest["method"].get<std::string>();
-    }
-    if (method != "prebuilt") {
-        error = "bundles needs a prebuilt player, whose data:// is the build's folder: a compiled game keeps data:// in its per-user "
-                "folder (~/.local/share/<identifier>). Build it with method prebuilt, or copy the files into that folder's bundles/.";
-        return false;
-    }
+    fs::path dataDir;
+    if (!runDataFolder(project, exe, dataDir, error)) return false;
     std::error_code ec;
     std::vector<fs::path> sources;
     for (const Json& item : files) {
@@ -2824,7 +2866,9 @@ bool placeRunBundles(Project* project, const fs::path& exe, const Json& files, J
         }
         sources.push_back(file);
     }
-    const fs::path folder = dataDir / "bundles";
+    // (a compiled game that never ran has no data folder yet: it makes it at start, as this does)
+    fs::create_directories(dataDir, ec);
+    folder = dataDir / "bundles";
     if (!safewrite::createDirectoriesResolvedBeneath(dataDir, folder, error)) {
         error = "bundles: " + error + ".";
         return false;
@@ -2943,7 +2987,7 @@ void runBuildTool(const CallPtr& call) {
     // content-bundles R44: the .jbundle files this run's data://bundles/ holds
     if (args.contains("bundles") && !args["bundles"].is_null()) {
         std::string error;
-        if (!placeRunBundles(project, exe, args["bundles"], run->bundles, error)) {
+        if (!placeRunBundles(project, exe, args["bundles"], run->bundles, run->bundlesFolder, error)) {
             call->fail(error);
             return;
         }

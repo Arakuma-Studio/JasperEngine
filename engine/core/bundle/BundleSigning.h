@@ -18,8 +18,8 @@ namespace jasperengine::bundle {
     // same 64 bytes)
     JASPERENGINE_API Ed25519Signature ed25519Sign(const Ed25519Seed& seed, std::span<const uint8_t> message);
 
-    // fills out from the operating system's generator (getentropy, BCryptGenRandom); false when
-    // it failed, and then out holds nothing to use as a key
+    // fills out from the operating system's generator (getentropy, Android's arc4random_buf,
+    // BCryptGenRandom); false when it failed, and then out holds nothing to use as a key
     JASPERENGINE_API bool randomBytes(std::span<uint8_t> out);
 
 }

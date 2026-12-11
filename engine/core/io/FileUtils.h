@@ -56,6 +56,11 @@ namespace jasperengine {
         // build kept in the working directory (logged). False (logged) when the folder can't be
         // made.
         static bool prepareUserDataFolder(const std::string& systemDir);
+        // Linux: the per-user folder of a desktop export with that identifier,
+        // $XDG_DATA_HOME/<identifier>, by default ~/.local/share/<identifier>; "" without a home
+        // folder, and on other platforms. SystemLinux::getUserDataPath and the editor's run_build
+        // (a compiled game's data://bundles/) both take it from here
+        static std::string xdgDataFolder(const std::string& identifier);
         // Renames (replacing what is at `toSystemPath`)
         static bool renameFile(const std::string& fromSystemPath, const std::string& toSystemPath, std::string& error);
     };
