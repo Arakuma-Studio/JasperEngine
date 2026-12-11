@@ -13,9 +13,11 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <string>
 
 namespace fs = std::filesystem;
 using namespace jasperengine::editor::htmlui;
@@ -102,6 +104,59 @@ TEST_F(VideoImporterTest, PlayableVideosAreCopied){
     EXPECT_FALSE(result.converted);
     EXPECT_TRUE(fs::exists(root / "out" / "testcard.webm"));
     EXPECT_TRUE(result.diagnostics.empty());
+}
+
+// one beginning-of-stream Ogg page whose packet starts with `magic` (CRC not set: only the headers are read)
+static std::string oggBosPage(const std::string& magic, uint32_t serial){
+    std::string packet = magic;
+    packet.resize(42, '\0');
+    std::string page = "OggS";
+    page += '\0';
+    page += '\x02';
+    page.append(8, '\0');
+    for (int i = 0; i < 4; i++)
+        page += (char)((serial >> (8 * i)) & 0xFF);
+    page.append(8, '\0');
+    page += '\x01';
+    page += (char)packet.size();
+    return page + packet;
+}
+
+// #969: an audio importer's extension is a sound unless the file holds a picture, so import_files
+// and a drop on the Project window copy it as audio instead of converting it to WebM
+TEST_F(VideoImporterTest, SoundsAreNotVideos){
+    const fs::path audio = fs::path(JASPER_EDITOR_TEST_SOURCE_DIR) / "engine/tests/core/fixtures/audio";
+    fs::copy_file(audio / "spaceEngineLow_003.ogg", root / "in" / "pop.ogg");
+    fs::copy_file(audio / "spaceEngineLow_003.ogg", root / "in" / "POP.OGG");
+    fs::copy_file(audio / "sweep.mp3", root / "in" / "sweep.mp3");
+    fs::copy_file(audio / "sweep.flac", root / "in" / "sweep.flac");
+    {
+        std::ofstream wav(root / "in" / "beep.wav", std::ios::binary);
+        wav << std::string("RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x44\xac\0\0\x88\x58\x01\0\x02\0\x10\0data\0\0\0\0", 44);
+    }
+    for (const char* name : {"pop.ogg", "POP.OGG", "sweep.mp3", "sweep.flac", "beep.wav"})
+        EXPECT_FALSE(VideoImporter::isVideoFile(root / "in" / name)) << name;
+    EXPECT_FALSE(VideoImporter::isVideoFile(root / "in" / "missing.ogg")) << "unreadable: imported as the sound its name says";
+    // Vorbis behind a Skeleton stream: still a sound
+    {
+        std::ofstream ogg(root / "in" / "skeleton.ogg", std::ios::binary);
+        ogg << oggBosPage(std::string("fishead\0", 8), 1) << oggBosPage("\x01vorbis", 2);
+    }
+    EXPECT_FALSE(VideoImporter::isVideoFile(root / "in" / "skeleton.ogg"));
+    // a Theora picture (first, or after Skeleton) named .ogg: the video importer converts it as before
+    {
+        std::ofstream ogg(root / "in" / "movie.ogg", std::ios::binary);
+        ogg << oggBosPage("\x80theora", 1) << oggBosPage("\x01vorbis", 2);
+    }
+    {
+        std::ofstream ogg(root / "in" / "late.ogg", std::ios::binary);
+        ogg << oggBosPage(std::string("fishead\0", 8), 1) << oggBosPage("\x01vorbis", 2) << oggBosPage("\x80theora", 3);
+    }
+    EXPECT_TRUE(VideoImporter::isVideoFile(root / "in" / "movie.ogg"));
+    EXPECT_TRUE(VideoImporter::isVideoFile(root / "in" / "late.ogg"));
+    EXPECT_FALSE(VideoImporter::isPlayable(root / "in" / "movie.ogg"));
+    // a video extension stays a video by its name alone
+    EXPECT_TRUE(VideoImporter::isVideoFile(root / "in" / "missing.ogv"));
 }
 
 TEST_F(VideoImporterTest, ConvertsWithFfmpeg){

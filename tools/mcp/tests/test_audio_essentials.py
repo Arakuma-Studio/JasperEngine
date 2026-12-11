@@ -113,6 +113,25 @@ async def test_import_files_writes_bytes_and_meta(ed: Editor):
     ed.check(all((ed.project / path).is_file() for path in doors), f"the files are there: {doors}")
 
 
+async def test_import_files_keeps_local_sounds_as_audio(ed: Editor):
+    """#969: local .ogg (Vorbis), .mp3 and .flac files are copied as audio assets, as a copy plus
+    sync_files does; red before: the video importer took them and wrote .webm files."""
+    sources = [REPO / "tools/fixtures/audio-ogg/spaceEngineLow_000.ogg", REPO / "engine/tests/core/fixtures/audio/sweep.mp3",
+               REPO / "engine/tests/core/fixtures/audio/sweep.flac"]
+    r = await ed.call("import_files", sources=[str(s) for s in sources], to_dir="assets/audio", timeout=600)
+    ed.check("videos" not in r, f"no video import: {r}")
+    expected = [f"assets/audio/{s.name}" for s in sources]
+    ed.check_eq(sorted(r["imported"]), sorted(expected), "imported as they are")
+    ed.check_eq(sorted(r["imported_guids"]), sorted(expected), "each an asset with a GUID")
+    folder = ed.project / "assets/audio"
+    ed.check_eq(sorted(p.name for p in folder.glob("*.webm")), [], "nothing converted")
+    for source, rel in zip(sources, expected):
+        ed.check_eq((ed.project / rel).read_bytes(), source.read_bytes(), f"{rel}: the bytes")
+        info = await ed.call("get_asset_info", path=rel)
+        ed.check_eq(info["type"], "audio", rel)
+        ed.check_eq(info.get("audio", {}).get("codec"), source.suffix[1:], f"{rel}: decoded as audio: {info}")
+
+
 async def test_import_sound_essentials_command(ed: Editor):
     await ed.call("run_command", id="assets.importSoundEssentials")
     folder = ed.project / "sounds/essentials"  # a new project's assets folder is the project's
