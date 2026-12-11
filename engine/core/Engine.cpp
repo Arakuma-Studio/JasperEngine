@@ -29,6 +29,7 @@
 #include "input/InputRecorder.h"
 #include "input/InputReplay.h"
 #include "debug/DebugOverlay.h"
+#include "debug/RemoteConsole.h"
 #include "render/SystemRender.h"
 #include "shader/ShaderWarmup.h"
 #include "script/LuaBinding.h"
@@ -1609,10 +1610,19 @@ bool Engine::isAsyncLoading(){
     return asyncLoading;
 }
 
+namespace {
+    // updateGpuCreation's time in the last frame and the one before (the covered budget's share)
+    double gpuCreationUpdateMs = 0.0;
+    double gpuCreationUpdateMsBefore = 0.0;
+}
+
 void Engine::updateGpuCreation(){
     // under the frames' semaphore: a thread loading a scene asks for the states this publishes
     drawSemaphore.acquire();
+    const uint64_t creationStart = stm_now();
     SystemRender::updateGpuCreation();
+    gpuCreationUpdateMsBefore = gpuCreationUpdateMs;
+    gpuCreationUpdateMs = stm_ms(stm_since(creationStart));
     ShaderWarmup::update();
     // a slow creation says how far it is (nothing per shader, nothing when it is quick)
     ShaderPool::updateCreationProgress(getSystemTime());
@@ -2718,6 +2728,37 @@ void Engine::systemUpdate(){
     runFrame(false);
 }
 
+// Frames under a held screen transition cover (spec S32 deviation 8): nothing under it is seen, so
+// the shader creation may spend more of such a frame (render/GpuCreation.h, coveredCreationBudgetMs)
+namespace {
+    // JASPER_COVERED_FRAMES=none|fixed (the benchmark, docs/testing.md): no covered budget, or its
+    // floor alone; the adaptive budget by default
+    enum class CoveredFrames { None, Fixed, Adaptive };
+    CoveredFrames coveredFramesMode(){
+        static const CoveredFrames mode = [](){
+            const char* value = std::getenv("JASPER_COVERED_FRAMES");
+            const std::string text = value ? value : "";
+            if (text == "none") return CoveredFrames::None;
+            if (text == "fixed") return CoveredFrames::Fixed;
+            return CoveredFrames::Adaptive;
+        }();
+        return mode;
+    }
+
+    // the creation budget of the frames from now: 0 while anything under the cover is seen;
+    // lastFrameMs: the last frame's length
+    double coveredCreationBudgetForFrame(double lastFrameMs){
+        const CoveredFrames mode = coveredFramesMode();
+        if (mode == CoveredFrames::None || !pixelart::ScreenTransition::isEngineDrawEnabled() || !pixelart::ScreenTransition::isHolding())
+            return 0.0;
+        const bool drawnOver = !pixelart::ScreenTransition::isCoverUI() || DebugOverlay::getScene() != nullptr;
+        if (mode == CoveredFrames::Fixed)
+            return drawnOver ? COVERED_CREATION_SHOWN_MS : COVERED_CREATION_MIN_MS;
+        // the last frame's creation: its start's update, as framePeriod measures from frame start to frame start
+        return coveredCreationBudgetMs(lastFrameMs, gpuCreationUpdateMsBefore, drawnOver);
+    }
+}
+
 void Engine::runFrame(bool draw){
     // a game's frame starts here; the editor marks its own (FrameTimes::setExternalFrames)
     const bool ownFrame = !FrameTimes::hasExternalFrames();
@@ -3119,9 +3160,17 @@ void Engine::runFrame(bool draw){
     // editor holds the game, so it stays usable on a frozen game
     if (DebugOverlay::needsUpdate())
         DebugOverlay::update(paused ? 0.0 : frameTime);
+#if JASPERENGINE_REMOTE_CONSOLE
+    // the editor's console lines (a development player started with a token): one atomic load
+    // when none waits; they run like the overlay's, also on a held or frozen game
+    if (console::remote::pending())
+        console::remote::serviceRequests();
+#endif
 
     // what is still being created off the render thread (spec S32) does not draw this frame
     const bool gpuCreationIdleForDraw = SystemRender::isGpuCreationIdle();
+    // the next frames' creation budget, once the transition has moved
+    SystemRender::setGpuCreationCoveredBudget(coveredCreationBudgetForFrame(framePeriod * 1000.0));
 
     if (draw){
         Engine::onDraw.call();
@@ -3402,6 +3451,10 @@ void Engine::systemShutdown(){
     AudioCapture::end();
 #endif
 
+#if JASPERENGINE_REMOTE_CONSOLE
+    // no console line arrives past here
+    console::remote::stop();
+#endif
     // the overlay (and its Lua commands) goes while the Lua state still exists
     DebugOverlay::shutdown();
     // a screen transition's callbacks may hold Lua too (S48)

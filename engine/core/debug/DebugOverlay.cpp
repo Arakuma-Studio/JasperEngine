@@ -43,6 +43,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <deque>
 #include <map>
@@ -73,6 +74,7 @@ namespace {
     constexpr size_t historyLines = 32;         // command lines Up/Down walk
     constexpr double doubleTabSeconds = 1.0;    // a second Tab within this lists the candidates
     constexpr size_t chipCount = 8;             // suggestion chips under the field (touch devices)
+    constexpr double sliderInterval = 0.25;     // a dragged variable slider applies at 4 Hz
 
     const Rml::EventId capturedEvents[] = {Rml::EventId::Change, Rml::EventId::Scroll, Rml::EventId::Mousedown,
                                            Rml::EventId::Dragstart, Rml::EventId::Drag, Rml::EventId::Dragend,
@@ -197,6 +199,26 @@ namespace {
         size_t chipsStart = 0, chipsEnd = 0;
         // the command bar shows for this state of console::commandsEnabled (-1: a new document)
         int commandBarShown = -1;
+
+        // the Variables tab (docs/specs/console-variables-and-remote-console.md R12): the variables
+        // of its rows in row order (a control's id ends with the row's index), the registry
+        // counters the rows were made and filled at, the filter (lower case)
+        bool variablesTab = false;
+        std::vector<std::string> varNames;
+        uint64_t varsGeneration = 0, varsValueGeneration = 0;
+        bool varsDirty = true;
+        int varsCommands = -1;          // the rows show for this state of console::commandsEnabled
+        std::string varsFilter;
+        // what each row shows ("*" when off its default, then the value): a row is filled only
+        // when this differs; the last refused edit's reason (shown in the tab)
+        std::vector<std::string> varShown;
+        std::string varsMessage;
+        // the overlay sets a control's value: the change event that follows is its own
+        bool settingVars = false;
+        // a slider being dragged: its row and value, applied at sliderInterval
+        int pendingVar = -1;
+        std::string pendingValue;
+        double pendingAt = 0.0;
 
         // the popup's place (fraction of the height) and its drag
         float popupTop = 0.45f;
@@ -810,6 +832,10 @@ namespace {
             s.document->AddEventListener(id, &s.listener, true);
         s.rebuild = true;
         s.commandBarShown = -1;
+        s.varsDirty = true;
+        s.varsCommands = -1;
+        s.varNames.clear();
+        s.pendingVar = -1;
         s.layoutChanged = true;
         s.nextText = 0.0;
         s.nextGraph = 0.0;
@@ -929,6 +955,18 @@ namespace {
         if (Rml::Element* button = byId("filter-warn")) button->SetClass("on", s.showWarn);
         if (Rml::Element* button = byId("filter-error")) button->SetClass("on", s.showError);
         if (Rml::Element* button = byId("collapse")) button->SetClass("on", s.collapse);
+        // the tabs: the console's parts or the variables
+        const bool variables = s.variablesTab;
+        if (Rml::Element* tab = byId("tab-console")) tab->SetClass("on", !variables);
+        if (Rml::Element* tab = byId("tab-variables")) tab->SetClass("on", variables);
+        for (const char* id : {"toolbar", "searchbar", "list-box"})
+            setHidden(byId(id), variables);
+        if (variables){
+            setHidden(byId("empty"), true);
+            setHidden(byId("commandbar"), true);
+            setHidden(byId("chips"), true);
+        }
+        setHidden(byId("vars"), !variables);
         s.layoutChanged = false;
     }
 
@@ -1277,6 +1315,276 @@ namespace {
             showChips({});
     }
 
+
+    // ---- the Variables tab
+
+    // the row index at the end of a control's id ("varbool-3" -> 3), -1 when it is not one
+    int variableRowOf(const std::string& id, const char* prefix){
+        const size_t length = std::strlen(prefix);
+        if (id.compare(0, length, prefix) != 0 || id.size() == length)
+            return -1;
+        const long index = std::strtol(id.c_str() + length, nullptr, 10);
+        const OverlayState& s = state();
+        return index >= 0 && static_cast<size_t>(index) < s.varNames.size() ? static_cast<int>(index) : -1;
+    }
+
+    std::string quotedValue(const std::string& text){
+        if (text.find_first_of(" \t\"'\\") == std::string::npos && !text.empty())
+            return text;
+        std::string out = "\"";
+        for (char c : text){
+            if (c == '"' || c == '\\')
+                out += '\\';
+            out += c;
+        }
+        return out + "\"";
+    }
+
+    // Sets a variable through its own line, `name value` (the console's rules: gate, clamp, cheats,
+    // callbacks, the echo). Never `reset` or `toggle`: a game command of that name would run instead
+    // (a game command may shadow a built-in; nothing shadows a variable's own name). A refusal shows
+    // in the tab, where the Console's warning line is out of sight.
+    void setVariableFromTab(const std::string& name, const std::string& text){
+        OverlayState& s = state();
+        const console::Result result = console::execute(name + " " + quotedValue(text), console::Source::Overlay);
+        s.varsMessage = result.ok() ? std::string() : result.error + (result.usage.empty() ? std::string() : " Usage: " + result.usage);
+        if (Rml::Element* message = byId("vars-msg")){
+            setText(message, s.varsMessage);
+            setHidden(message, s.varsMessage.empty());
+        }
+    }
+
+    // the value a toggle steps to: a bool flipped, an enum's next choice (wrapping); "" for another type
+    std::string toggledText(const std::string& name){
+        const console::ArgValue* value = console::variable(name);
+        const console::CommandSpec* spec = console::find(name);
+        if (!value || !spec || !spec->variable)
+            return std::string();
+        if (value->type == console::ArgType::Bool)
+            return value->b ? "false" : "true";
+        if (value->type != console::ArgType::Enum)
+            return std::string();
+        const nlohmann::json choices = console::describe(*spec)["variable"].value("choices", nlohmann::json::array());
+        for (size_t i = 0; i < choices.size(); i++){
+            if (choices[i].get<std::string>() == value->text)
+                return choices[(i + 1) % choices.size()].get<std::string>();
+        }
+        return choices.empty() ? std::string() : choices[0].get<std::string>();
+    }
+
+    void resetVariableFromTab(const std::string& name){
+        if (const console::ArgValue* fallback = console::variableDefault(name))
+            setVariableFromTab(name, console::valueText(*fallback));
+    }
+
+    // what a typed field holds as the variable's word: a vector3's "1, 2, 3" as 1,2,3
+    std::string variableFieldText(const std::string& name, std::string text){
+        const console::ArgValue* value = console::variable(name);
+        if (value && value->type == console::ArgType::Vector3)
+            text.erase(std::remove_if(text.begin(), text.end(), [](unsigned char c){ return std::isspace(c) != 0; }), text.end());
+        return text;
+    }
+
+    // a slider's value as the variable's word: an int slider says 3.000000 for 3
+    std::string sliderText(const std::string& name, const std::string& text){
+        const console::ArgValue* value = console::variable(name);
+        if (!value || value->type != console::ArgType::Int)
+            return text;
+        char* end = nullptr;
+        const double number = std::strtod(text.c_str(), &end);
+        if (end == text.c_str())
+            return text;
+        return std::to_string(static_cast<long long>(std::llround(number)));
+    }
+
+    bool variableChanged(const console::ArgValue* value, const console::ArgValue* fallback){
+        return value && fallback && console::valueJson(*value) != console::valueJson(*fallback);
+    }
+
+    // a row's dot and control from the variable's value (a field being typed in keeps its text)
+    void fillVariableRow(size_t index){
+        OverlayState& s = state();
+        const std::string& name = s.varNames[index];
+        const console::CommandSpec* spec = console::find(name);
+        const console::ArgValue* value = console::variable(name);
+        if (!spec || !value)
+            return;
+        const bool changed = variableChanged(value, console::variableDefault(name));
+        const std::string text = console::valueText(*value);
+        // a row whose value is what it shows is not touched (a script setting one variable every
+        // frame updates that row alone)
+        const std::string shown = (changed ? "*" : " ") + text;
+        if (index < s.varShown.size() && s.varShown[index] == shown)
+            return;
+        if (index < s.varShown.size())
+            s.varShown[index] = shown;
+        const std::string suffix = std::to_string(index);
+        if (Rml::Element* row = byId(("var-" + suffix).c_str()))
+            row->SetClass("changed", changed);
+        s.settingVars = true;
+        if (Rml::Element* toggle = byId(("varbool-" + suffix).c_str())){
+            setText(toggle, value->b ? "On" : "Off");
+            toggle->SetClass("on", value->b);
+        }
+        if (Rml::Element* choice = byId(("varenum-" + suffix).c_str()))
+            setText(choice, text);
+        if (Rml::Element* label = byId(("varvalue-" + suffix).c_str()))
+            setText(label, text);
+        if (static_cast<int>(index) != s.pendingVar){
+            if (auto* range = rmlui_dynamic_cast<Rml::ElementFormControl*>(byId(("varrange-" + suffix).c_str())))
+                range->SetValue(text);
+        }
+        if (auto* field = rmlui_dynamic_cast<Rml::ElementFormControl*>(byId(("vartext-" + suffix).c_str()))){
+            const bool typing = s.document && s.document->GetContext() && s.document->GetContext()->GetFocusElement() == field;
+            if (!typing)
+                field->SetValue(text);
+        }
+        s.settingVars = false;
+    }
+
+    // the rows anew: groups by dotted prefix ("player.jump" under player; no dot: General first),
+    // the filter on names and descriptions
+    void buildVariables(){
+        OverlayState& s = state();
+        Rml::Element* list = byId("vars-list");
+        if (!list)
+            return;
+        while (list->GetNumChildren() > 0)
+            list->RemoveChild(list->GetChild(list->GetNumChildren() - 1));
+        s.varNames.clear();
+        s.varShown.clear();
+        s.pendingVar = -1;
+        struct Entry {
+            std::string group, name;
+            const console::CommandSpec* spec;
+        };
+        std::vector<Entry> entries;
+        for (const console::CommandSpec* spec : console::variables()){
+            if (!s.varsFilter.empty() && lower(spec->name).find(s.varsFilter) == std::string::npos &&
+                lower(spec->description).find(s.varsFilter) == std::string::npos)
+                continue;
+            const size_t dot = spec->name.rfind('.');
+            entries.push_back({dot == std::string::npos ? std::string() : spec->name.substr(0, dot), spec->name, spec});
+        }
+        std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b){ return a.group < b.group; });
+        std::string group = "\n";
+        for (const Entry& entry : entries){
+            if (entry.group != group){
+                group = entry.group;
+                Rml::Element* header = list->AppendChild(s.document->CreateElement("div"));
+                header->SetClass("var-group", true);
+                header->AppendChild(s.document->CreateTextNode(group.empty() ? "General" : group));
+            }
+            const std::string suffix = std::to_string(s.varNames.size());
+            s.varNames.push_back(entry.name);
+            const console::CommandSpec& spec = *entry.spec;
+            const console::ArgValue* value = console::variable(entry.name);
+            const nlohmann::json described = console::describe(spec);
+            const nlohmann::json& variable = described["variable"];
+            Rml::Element* row = list->AppendChild(s.document->CreateElement("div"));
+            row->SetId("var-" + suffix);
+            row->SetClass("var-row", true);
+            if (!spec.description.empty())
+                row->SetAttribute("title", spec.description);
+            row->AppendChild(s.document->CreateElement("div"))->SetClass("var-dot", true);
+            Rml::Element* label = row->AppendChild(s.document->CreateElement("div"));
+            label->SetClass("var-name", true);
+            label->AppendChild(s.document->CreateTextNode(group.empty() ? entry.name : entry.name.substr(group.size() + 1)));
+            Rml::Element* control = row->AppendChild(s.document->CreateElement("div"));
+            control->SetClass("var-control", true);
+            const std::string type = variable.value("type", "");
+            if (type == "bool" || type == "enum"){
+                Rml::Element* button = control->AppendChild(s.document->CreateElement("div"));
+                button->SetId((type == "bool" ? "varbool-" : "varenum-") + suffix);
+                button->SetClass("btn", true);
+                button->SetClass("toggle", type == "bool");
+                button->AppendChild(s.document->CreateTextNode(value ? console::valueText(*value) : std::string()));
+            }else if ((type == "int" || type == "float") && variable.contains("min") && variable.contains("max")){
+                const double low = variable["min"].get<double>(), high = variable["max"].get<double>();
+                Rml::ElementPtr made = s.document->CreateElement("input");
+                made->SetAttribute("type", "range");
+                made->SetAttribute("min", low);
+                made->SetAttribute("max", high);
+                made->SetAttribute("step", type == "int" ? 1.0 : (high - low) / 100.0);
+                made->SetAttribute("value", value ? console::valueText(*value) : std::string());
+                made->SetId("varrange-" + suffix);
+                made->SetClass("range", true);
+                control->AppendChild(std::move(made));
+                Rml::Element* shown = control->AppendChild(s.document->CreateElement("div"));
+                shown->SetId("varvalue-" + suffix);
+                shown->SetClass("var-value", true);
+                shown->AppendChild(s.document->CreateTextNode(value ? console::valueText(*value) : std::string()));
+            }else{
+                Rml::ElementPtr made = s.document->CreateElement("input");
+                made->SetAttribute("type", "text");
+                made->SetAttribute("value", value ? console::valueText(*value) : std::string());
+                made->SetId("vartext-" + suffix);
+                control->AppendChild(std::move(made));
+            }
+            Rml::Element* reset = row->AppendChild(s.document->CreateElement("div"));
+            reset->SetId("varreset-" + suffix);
+            reset->SetClass("btn", true);
+            reset->AppendChild(s.document->CreateTextNode("Reset"));
+        }
+        s.varShown.assign(s.varNames.size(), std::string());
+        for (size_t i = 0; i < s.varNames.size(); i++)
+            fillVariableRow(i);
+        setHidden(byId("vars-empty"), !s.varNames.empty() || !s.varsFilter.empty());
+    }
+
+    // once a frame while the tab shows: the rows follow the registry (only what changed), a
+    // dragged slider applies at sliderInterval
+    void updateVariables(){
+        OverlayState& s = state();
+        const bool commands = console::commandsEnabled();
+        if (s.varsCommands != (commands ? 1 : 0)){
+            s.varsCommands = commands ? 1 : 0;
+            setHidden(byId("vars-off"), commands);
+            setHidden(byId("vars-box"), !commands);
+            setHidden(byId("vars-bar"), !commands);
+            s.varsDirty = true;
+        }
+        if (!commands){
+            setHidden(byId("vars-empty"), true);
+            return;
+        }
+        if (s.pendingVar >= 0 && s.clock >= s.pendingAt){
+            const size_t index = static_cast<size_t>(s.pendingVar);
+            s.pendingVar = -1;
+            if (index < s.varNames.size())
+                setVariableFromTab(s.varNames[index], sliderText(s.varNames[index], s.pendingValue));
+        }
+        if (s.varsDirty || s.varsGeneration != console::generation()){
+            s.varsDirty = false;
+            s.varsGeneration = console::generation();
+            s.varsValueGeneration = console::valueGeneration();
+            buildVariables();
+        }else if (s.varsValueGeneration != console::valueGeneration()){
+            s.varsValueGeneration = console::valueGeneration();
+            for (size_t i = 0; i < s.varNames.size(); i++)
+                fillVariableRow(i);
+        }
+    }
+
+    void showTab(bool variables){
+        OverlayState& s = state();
+        if (s.variablesTab == variables)
+            return;
+        s.variablesTab = variables;
+        s.layoutChanged = true;
+        s.commandBarShown = -1;
+        s.varsCommands = -1;
+        if (variables){
+            s.varsDirty = true;
+            showChips({});
+        }else{
+            // the rows catch up with what was logged meanwhile
+            s.rebuild = true;
+            s.windowDirty = true;
+            s.scrollToBottom = s.stickToBottom;
+        }
+    }
+
     // the row of an element of the window (the rows do not change between two updates)
     Row* rowOf(Rml::Element* element, Rml::Element*& rowElement){
         OverlayState& s = state();
@@ -1339,6 +1647,20 @@ namespace {
                     DebugOverlay::hideConsole();
                 }else if (button.compare(0, 5, "chip-") == 0){
                     applyChip(static_cast<size_t>(std::strtoul(button.c_str() + 5, nullptr, 10)));
+                }else if (button == "tab-console" || button == "tab-variables"){
+                    showTab(button == "tab-variables");
+                }else if (button == "vars-reset-all"){
+                    for (const console::CommandSpec* spec : console::variables()){
+                        if (variableChanged(console::variable(spec->name), console::variableDefault(spec->name)))
+                            resetVariableFromTab(spec->name);
+                    }
+                }else if (int toggled = variableRowOf(button, "varbool-"); toggled >= 0 || (toggled = variableRowOf(button, "varenum-")) >= 0){
+                    const std::string& name = s.varNames[static_cast<size_t>(toggled)];
+                    const std::string next = toggledText(name);
+                    if (!next.empty())
+                        setVariableFromTab(name, next);
+                }else if (int resetRow = variableRowOf(button, "varreset-"); resetRow >= 0){
+                    resetVariableFromTab(s.varNames[static_cast<size_t>(resetRow)]);
                 }else if (Rml::Element* rowElement = nullptr; Row* row = rowOf(target, rowElement)){
                     row->expanded = !row->expanded;
                     if (row->expanded) s.expandedRows++;
@@ -1363,6 +1685,25 @@ namespace {
                         runCommandField();
                     else
                         updateChips();
+                }else if (target->GetId() == "vars-filter"){
+                    s.varsFilter = lower(inputValue("vars-filter"));
+                    s.varsDirty = true;
+                }else if (!s.settingVars){
+                    const std::string id = target->GetId();
+                    if (const int slider = variableRowOf(id, "varrange-"); slider >= 0){
+                        // a drag: the label follows at once, the variable at sliderInterval
+                        auto* control = rmlui_dynamic_cast<Rml::ElementFormControl*>(target);
+                        if (control){
+                            if (s.pendingVar != slider)
+                                s.pendingAt = s.clock + sliderInterval;
+                            s.pendingVar = slider;
+                            s.pendingValue = control->GetValue();
+                            setText(byId(("varvalue-" + std::to_string(slider)).c_str()), s.pendingValue);
+                        }
+                    }else if (const int field = variableRowOf(id, "vartext-"); field >= 0 && event.GetParameter<bool>("linebreak", false)){
+                        if (auto* control = rmlui_dynamic_cast<Rml::ElementFormControl*>(target))
+                            setVariableFromTab(s.varNames[static_cast<size_t>(field)], variableFieldText(s.varNames[static_cast<size_t>(field)], control->GetValue()));
+                    }
                 }
                 break;
             }
@@ -1565,6 +1906,14 @@ bool DebugOverlay::isConsoleVisible(){
     return s.enabled && s.consoleVisible;
 }
 
+void DebugOverlay::setConsoleTab(ConsoleTab tab){
+    showTab(tab == ConsoleTab::Variables);
+}
+
+DebugOverlay::ConsoleTab DebugOverlay::getConsoleTab(){
+    return state().variablesTab ? ConsoleTab::Variables : ConsoleTab::Console;
+}
+
 void DebugOverlay::setStatsMode(DebugOverlaySettings::Stats mode){
     OverlayState& s = state();
     if (mode != Stats::Off && mode != Stats::Fps && mode != Stats::Full){
@@ -1744,7 +2093,9 @@ void DebugOverlay::update(double unscaledDelta){
             s.rebuild = true;
         }
     }
-    if (s.consoleVisible){
+    if (s.consoleVisible && s.variablesTab){
+        updateVariables();
+    }else if (s.consoleVisible){
         updateRows();
         syncWindow();
         updateCounts();
@@ -1764,11 +2115,12 @@ void DebugOverlay::update(double unscaledDelta){
     }
 
     s.scene->update(unscaledDelta);
-    if (s.consoleVisible)
+    const bool consoleTab = s.consoleVisible && !s.variablesTab;
+    if (consoleTab)
         measureWindow();
 
     // after the layout: the newest line in view
-    if (s.consoleVisible && s.scrollToBottom){
+    if (consoleTab && s.scrollToBottom){
         if (Rml::Element* list = byId("list")){
             list->SetScrollTop(std::max(0.0f, list->GetScrollHeight() - list->GetClientHeight()));
             s.appliedScrollTop = list->GetScrollTop();
@@ -1801,7 +2153,10 @@ bool DebugOverlay::hasTextFocus(){
     if (!s.document || !s.consoleVisible || !s.document->GetContext())
         return false;
     Rml::Element* focus = s.document->GetContext()->GetFocusElement();
-    return focus && (focus->GetId() == "search" || focus->GetId() == "command") && focus->GetOwnerDocument() == s.document;
+    if (!focus || focus->GetOwnerDocument() != s.document)
+        return false;
+    const std::string& id = focus->GetId();
+    return id == "search" || id == "command" || id == "vars-filter" || id.compare(0, 8, "vartext-") == 0;
 }
 
 void DebugOverlay::viewDestroyed(){
@@ -1827,6 +2182,8 @@ void DebugOverlay::shutdown(){
     s.showInfo = s.showWarn = s.showError = true;
     s.collapse = false;
     s.fullHeight = false;
+    s.variablesTab = false;
+    s.varsFilter.clear();
     s.loadFailed = false;
     s.warnedDisabled = false;
 }
@@ -1860,6 +2217,8 @@ void DebugOverlay::showConsole(){}
 void DebugOverlay::hideConsole(){}
 void DebugOverlay::toggleConsole(){}
 bool DebugOverlay::isConsoleVisible(){ return false; }
+void DebugOverlay::setConsoleTab(ConsoleTab){}
+DebugOverlay::ConsoleTab DebugOverlay::getConsoleTab(){ return ConsoleTab::Console; }
 void DebugOverlay::setStatsMode(DebugOverlaySettings::Stats){}
 DebugOverlaySettings::Stats DebugOverlay::getStatsMode(){ return DebugOverlaySettings::Stats::Off; }
 void DebugOverlay::cycleStatsMode(){}

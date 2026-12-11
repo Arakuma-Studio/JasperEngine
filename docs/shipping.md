@@ -658,6 +658,7 @@ Every player takes the same options (the web from its URL query, `?quit-after=30
 | `--screenshot file.png` / `--screenshot-frame N` | write that frame (the last one by default); a frame drawn with shaders still being made or textures still loading waits for them (the game held), up to 120 s, then exits 4 naming them |
 | `--fail-on-error` | exit 3 when an error is logged |
 | `--command "<line>"` | run a console command after "Engine ready:" (repeatable, one a frame; `?command=...` on the web); each result is logged (`[command] give gold 10: ok`) and one that is not ok logs an error; development players, or Project Settings > Debug > Console Commands: Always, else exit 2; `--quit-after` counts from the last command |
+| `--remote-console TOKEN` | a development player listens on 127.0.0.1 for console lines from the editor holding TOKEN (Build And Run passes it in the environment variable `JASPERENGINE_REMOTE_CONSOLE` instead, which the player reads when the option is absent); a release player ignores it and logs that it has none |
 | `--ready-timeout S` | exit 6 when not ready after S seconds |
 | `--resolution WxH`, `--scene <name\|id>`, `--content <dir>`, `--verify-content`, `--silent-audio`, `--log-level` | |
 | `--audio-capture <dir>` | A desktop development player writes one audio capture session into `<dir>/<id>/`, on the deterministic driver; any other player exits 2. |

@@ -3,7 +3,9 @@
 
 // The console commands' Lua API (docs/specs/dev-console-for-agents.md AC13): the table form with
 // typed arguments by name and position, executeCommand's result table, a Lua error's status and
-// traceback, the owner taking the command and its aliases, getCommands' entries.
+// traceback, the owner taking the command and its aliases, getCommands' entries. Console variables
+// (docs/specs/console-variables-and-remote-console.md AC8): the handle, onChanged, the owner,
+// setVariable's result, differences.
 
 #include "debug/ConsoleCommands.h"
 #include "debug/DebugOverlay.h"
@@ -182,6 +184,77 @@ TEST_F(ConsoleCommandsLua, GetCommandsEntriesKeepNameAndDescription){
         assert(found.builtIn == false and found.cheat == false and #found.args == 0)
         assert(found[1] == nil, "entries are tables, not {name, description} pairs")
     )"), "");
+}
+
+// console-variables AC8 (R14): the handle reads and writes the value, resets, goes with its owner
+TEST_F(ConsoleCommandsLua, AddVariableHandleAndOwner){
+    ASSERT_EQ(run(R"(
+        Changes = {}
+        Tuner = {}
+        function Tuner:init()
+            self.jump = DebugOverlay.addVariable{name = "player.jump", type = "float", default = 4, min = 1, max = 20,
+                description = "jump height", onChanged = function(value, previous) Changes[#Changes + 1] = {value, previous} end}
+            self.god = DebugOverlay.addVariable{name = "cheat.god", default = false, cheat = true}
+            self.at = DebugOverlay.addVariable{name = "spawn.at", default = Vector3(1, 2, 3)}
+        end
+        Tuner:init()
+        local jump = Tuner.jump
+        assert(jump.name == "player.jump" and jump.value == 4 and jump.default == 4)
+        assert(jump:isDefault())
+        jump.value = 6
+        assert(jump.value == 6 and not jump:isDefault())
+        jump.value = 50
+        assert(jump.value == 20, "clamped")
+        assert(#Changes == 2 and Changes[1][1] == 6 and Changes[1][2] == 4 and Changes[2][2] == 6)
+        jump:reset()
+        assert(jump.value == 4 and #Changes == 3)
+        assert(math.type(Tuner.god.value) == nil and Tuner.god.value == false, "the type the default says: bool")
+        assert(Tuner.at.value.y == 2, "a Vector3")
+        local ok = pcall(function() jump.value = {} end)
+        assert(not ok, "a table is not a value")
+        ok = pcall(function() jump.value = "high" end)
+        assert(not ok, "a refused value raises")
+        local missing, why = DebugOverlay.addVariable{name = "bad name"}
+        assert(missing == nil and why:find("not a variable name"), why)
+    )"), "");
+    EXPECT_FALSE(console::cheatsUsed()) << "the game's own sets are not cheats";
+    ASSERT_NE(console::variable("player.jump"), nullptr);
+    lua_getglobal(L, "Tuner");
+    const int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    LuaBinding::removeScriptSubscriptions(ref);
+    LuaBinding::releaseLuaRef(ref);
+    EXPECT_EQ(console::variable("player.jump"), nullptr) << "the owner took it";
+    EXPECT_EQ(run(R"(assert(Tuner.jump.value == nil, "a handle of a removed variable reads nil"))"), "");
+}
+
+// console-variables AC8 (R14): setVariable's result table, getVariable, differences, getVariables
+TEST_F(ConsoleCommandsLua, SetVariableResultAndDifferences){
+    ASSERT_EQ(run(R"LUA(
+        DebugOverlay.addVariable{name = "player.speed", type = "int", default = 5, min = 0, max = 10}
+        DebugOverlay.addVariable{name = "gfx.quality", type = "enum", choices = {"low", "high"}}
+        local r = DebugOverlay.setVariable("player.speed", 25)
+        assert(r.ok and r.value.clamped == true and r.value.value == 10 and r.value.previous == 5, "clamped")
+        assert(r.lines[1] == "player.speed = 10 (clamped: 25 is above max 10)", r.lines[1])
+        assert(DebugOverlay.getVariable("player.speed") == 10)
+        assert(math.type(DebugOverlay.getVariable("player.speed")) == "integer")
+        r = DebugOverlay.setVariable("player.sped", 1)
+        assert(not r.ok and r.status == "unknown" and r.error:find("did you mean 'player.speed'"), r.error)
+        r = DebugOverlay.setVariable("gfx.quality", "ultra")
+        assert(r.status == "usage", r.status)
+        local d = DebugOverlay.differences()
+        assert(#d == 1 and d[1].name == "player.speed" and d[1].value == 10 and d[1].default == 5)
+        local all = DebugOverlay.getVariables()
+        assert(#all == 2 and all[1].name == "gfx.quality" and all[1].variable.choices[2] == "high")
+        assert(DebugOverlay.getVariable("nope") == nil)
+        assert(DebugOverlay.removeVariable("GFX.Quality") == true, "any case")
+        assert(DebugOverlay.getVariable("gfx.quality") == nil, "and it is gone")
+        assert(DebugOverlay.removeVariable("help") == false)
+        assert(DebugOverlay.consoleTab == "console")
+        DebugOverlay.consoleTab = "variables"
+        assert(DebugOverlay.consoleTab == "variables", "the console opens on the Variables tab")
+        assert(not pcall(function() DebugOverlay.consoleTab = "tuning" end), "another tab raises")
+        DebugOverlay.consoleTab = "console"
+    )LUA"), "");
 }
 
 }  // namespace ConsoleCommandsLuaTest_cpp
