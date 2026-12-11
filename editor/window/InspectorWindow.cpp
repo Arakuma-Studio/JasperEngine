@@ -277,6 +277,8 @@ static std::vector<float> rotationValue(const Quaternion& value) {
 // (editor/reflect/Enums.cpp)
 static std::vector<editor::EnumEntry>& entriesPrimitiveType = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kPrimitiveType);
 static std::vector<editor::EnumEntry>& entriesMaterialAlphaMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kMaterialAlphaMode);
+static std::vector<editor::EnumEntry>& entriesMaterialEmissionGI = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kMaterialEmissionGI);
+static std::vector<editor::EnumEntry>& entriesLightProbeUsage = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLightProbeUsage);
 static std::vector<editor::EnumEntry>& entriesPivotPreset = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kPivotPreset);
 static std::vector<editor::EnumEntry>& entriesSpriteDrawMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kSpriteDrawMode);
 static std::vector<editor::EnumEntry>& entriesLightType = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kLightType);
@@ -8272,6 +8274,11 @@ void editor::InspectorWindow::drawSubmeshMaterialRows(ComponentType cpType, Scen
     settingsEmission.help = "Multiplies the Emissive Factor (KHR_materials_emissive_strength): above 1 for emission brighter than the base colour range.";
     propertyRow(RowPropertyType::FloatPositive, cpType, "submeshes["+std::to_string(s)+"].material.emissiveStrength", "Emission Intensity", sceneProject, entities, settingsEmission);
     propertyRow(RowPropertyType::Texture, cpType, "submeshes["+std::to_string(s)+"].material.emissiveTexture", "Emissive Texture", sceneProject, entities, settingsMaterial);
+    // docs/specs/baked-probes-and-indirect.md R49: Emission > Global Illumination
+    RowSettings settingsEmissionGI;
+    settingsEmissionGI.enumEntries = &entriesMaterialEmissionGI;
+    settingsEmissionGI.help = "Baked: this material's emission lights the scene's Baked Indirect and light probes (needs a bake). None: it only glows.";
+    propertyRow(RowPropertyType::Enum, cpType, "submeshes["+std::to_string(s)+"].material.emissionGI", "Global Illumination", sceneProject, entities, settingsEmissionGI);
     propertyRow(RowPropertyType::Texture, cpType, "submeshes["+std::to_string(s)+"].material.occlusionTexture", "Occlusion Texture", sceneProject, entities, settingsMaterial);
     propertyRow(RowPropertyType::Texture, cpType, "submeshes["+std::to_string(s)+"].material.normalTexture", "Normal Texture", sceneProject, entities, settingsNormalTexture);
 
@@ -8709,6 +8716,12 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
     contributeSettings.help = "Take part in the scene's baked lighting: with Cast Shadows on it occludes Mixed lights in the bake, with "
                               "Receive Shadows on and a lightmap UV set it receives their baked shadows (needs a bake).";
     propertyRow(RowPropertyType::Bool, cpType, "contributeBakedLighting", "Contribute Baked Lighting", sceneProject, entities, contributeSettings);
+    // docs/specs/baked-probes-and-indirect.md R48
+    RowSettings probeUsageSettings;
+    probeUsageSettings.enumEntries = &entriesLightProbeUsage;
+    probeUsageSettings.help = "Blend Probes: while it is not lit by the bake's Baked Indirect, this mesh takes its ambient from the scene's "
+                              "baked light probes near it. Off: it keeps the scene ambient.";
+    propertyRow(RowPropertyType::Enum, cpType, "lightProbeUsage", "Light Probes", sceneProject, entities, probeUsageSettings);
     if (sceneProject->scene->getComponent<MeshComponent>(entities[0]).contributeBakedLighting){
         RowSettings scaleSettings;
         scaleSettings.floatMin = 0.01f;
@@ -13157,11 +13170,21 @@ void editor::InspectorWindow::drawReflectionProbeComponent(ComponentType cpType,
         if (probe.updateMode == ReflectionProbeUpdateMode::INTERVAL){
             propertyRow(RowPropertyType::FloatPositive, cpType, "updateInterval", "Update Interval", sceneProject, entities, floatSettings);
         }
+    }else if (probe.mode == ReflectionProbeMode::BAKED){
+        // docs/specs/baked-probes-and-indirect.md R50: the cube the scene's bake captured (read only)
+        RowSettings bakedSettings;
+        bakedSettings.help = "The cube texture Generate Lighting or Bake captured for this probe from the static scene "
+                             "(Contribute Baked Lighting meshes with Render in Probes). Not edited by hand.";
+        ImGui::BeginDisabled();
+        propertyRow(RowPropertyType::TextureCube, cpType, "bakedTexture", "Baked Texture", sceneProject, entities, bakedSettings);
+        ImGui::EndDisabled();
     }else{
         propertyRow(RowPropertyType::TextureCube, cpType, "texture", "Cubemap", sceneProject, entities);
     }
     propertyRow(RowPropertyType::FloatPositive, cpType, "intensity", "Intensity", sceneProject, entities, floatSettings);
     propertyRow(RowPropertyType::Int, cpType, "priority", "Priority", sceneProject, entities);
+    if (probe.mode == ReflectionProbeMode::BAKED && entities.size() == 1)
+        drawBakedReflectionProbeStatus(sceneProject, entities[0]);
     endTable();
 
     separatorText("Influence");

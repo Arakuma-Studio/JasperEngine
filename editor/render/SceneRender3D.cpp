@@ -16,6 +16,9 @@
 #include "component/BoneComponent.h"
 #include "component/CharacterControllerComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/LightProbeGroupComponent.h"
+#include "lighting/BakedLightingRuntime.h"
+#include "render/ViewDrawMode.h"
 #include "component/DecalProjectorComponent.h"
 #include "component/Joint3DComponent.h"
 #include "component/MeshPolygonComponent.h"
@@ -54,6 +57,12 @@
 #include <vector>
 
 using namespace jasperengine;
+
+Vector4 editor::lightProbeMarkerColor(const BakedLightProbe& probe, int axis){
+    const Vector3 n(axis == 0 ? 1.0f : 0.0f, axis == 1 ? 1.0f : 0.0f, axis == 2 ? 1.0f : 0.0f);
+    const Vector3 c = bakedlighting::evaluateSh(probe.sh, n);
+    return Vector4(c.x / (1.0f + c.x), c.y / (1.0f + c.y), c.z / (1.0f + c.z), 1.0f);
+}
 
 editor::SceneRender3D::SceneRender3D(Scene* scene): SceneRender(scene, false, true, 40.0, 0.01){
     ScopedDefaultEntityPool sys(*scene, EntityPool::System);
@@ -1586,6 +1595,30 @@ void editor::SceneRender3D::update(std::vector<Entity> selEntities, std::vector<
     for (GizmoLineBatch* batch : lineBatches()) {
         batch->begin();
     }
+    // docs/specs/baked-probes-and-indirect.md R52: the Light Probes Draw Mode draws each baked probe
+    // as a small sphere of three circles, each in the light its SH gives toward the circle's axis
+    const bool lightProbesDrawn = !isPlaying && displaySettings.drawMode == ViewDrawMode::LIGHT_PROBES;
+    if (lightProbesDrawn){
+        const BakedLightingRuntime* baked = scene->findBakedLightingRuntime();
+        const BakedLightingData* data = baked ? baked->getData() : nullptr;
+        if (data){
+            const float radius = std::clamp(0.08f * data->probeSpacing, 0.04f, 0.25f);
+            constexpr int SEGMENTS = 10;
+            for (const BakedLightProbe& probe : data->probes){
+                for (int axis = 0; axis < 3; axis++){
+                    const Vector4 color = editor::lightProbeMarkerColor(probe, axis);
+                    for (int k = 0; k < SEGMENTS; k++){
+                        const float a0 = 6.2831853f * (float)k / SEGMENTS, a1 = 6.2831853f * (float)(k + 1) / SEGMENTS;
+                        auto at = [&](float a){
+                            const float x = std::cos(a) * radius, y = std::sin(a) * radius;
+                            return probe.position + (axis == 0 ? Vector3(0.0f, x, y) : axis == 1 ? Vector3(x, 0.0f, y) : Vector3(x, y, 0.0f));
+                        };
+                        reflectionProbeLines.addLine(at(a0), at(a1), color);
+                    }
+                }
+            }
+        }
+    }
     std::set<Entity> currentBodyObjects;
     const float iconScale = 0.25f;
 
@@ -1779,6 +1812,24 @@ void editor::SceneRender3D::update(std::vector<Entity> selEntities, std::vector<
             ReflectionProbeComponent& probe = scene->getComponent<ReflectionProbeComponent>(entity);
             Transform& transform = scene->getComponent<Transform>(entity);
             createOrUpdateReflectionProbeLines(entity, transform, probe, selectedEntities.find(entity) != selectedEntities.end());
+        }
+
+        // docs/specs/baked-probes-and-indirect.md R11, R52: a Light Probe Group's box, when selected or
+        // in the Light Probes Draw Mode
+        if (signature.test(scene->getComponentId<LightProbeGroupComponent>()) && signature.test(scene->getComponentId<Transform>())) {
+            const Transform& transform = scene->getComponent<Transform>(entity);
+            if (transform.visible && (selectedEntities.find(entity) != selectedEntities.end() || lightProbesDrawn)) {
+                const LightProbeGroupComponent& group = scene->getComponent<LightProbeGroupComponent>(entity);
+                const Vector3 half(std::fabs(group.size.x * transform.worldScale.x) * 0.5f, std::fabs(group.size.y * transform.worldScale.y) * 0.5f,
+                                   std::fabs(group.size.z * transform.worldScale.z) * 0.5f);
+                const Vector3 mn = transform.worldPosition - half;
+                const Vector3 mx = transform.worldPosition + half;
+                const Vector3 p[8] = {{mn.x, mn.y, mn.z}, {mx.x, mn.y, mn.z}, {mx.x, mx.y, mn.z}, {mn.x, mx.y, mn.z},
+                                      {mn.x, mn.y, mx.z}, {mx.x, mn.y, mx.z}, {mx.x, mx.y, mx.z}, {mn.x, mx.y, mx.z}};
+                const int edges[12][2] = {{0,1}, {1,2}, {2,3}, {3,0}, {4,5}, {5,6}, {6,7}, {7,4}, {0,4}, {1,5}, {2,6}, {3,7}};
+                const Vector4 color(1.0f, 0.85f, 0.3f, 1.0f);
+                for (const auto& edge : edges) reflectionProbeLines.addLine(p[edge[0]], p[edge[1]], color);
+            }
         }
 
         if (signature.test(scene->getComponentId<Joint3DComponent>())) {

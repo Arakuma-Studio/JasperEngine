@@ -3,7 +3,9 @@
 
 // Baked lighting, light presets and light effect checks (docs/specs/S105-baked-dynamic-lighting.md
 // R73-R76): apply_light_preset (LightPresetCmd, shared with GameObject > Light > Presets) and
-// get_lighting_info. The Light's fields themselves are set_properties' (reflection).
+// get_lighting_info. The Light's fields themselves are set_properties' (reflection). The Baked
+// Indirect, light probe and Baked Reflection Probe parts are docs/specs/baked-probes-and-indirect.md
+// R54, R55.
 #include "McpTools.h"
 
 #include "mcp/McpCall.h"
@@ -28,6 +30,9 @@
 #include "lighting/LightEffectChecks.h"
 #include "lighting/LightModeRules.h"
 #include "lighting/LightPresets.h"
+#include "lighting/LightProbes.h"
+#include "lighting/LightingTransforms.h"
+#include "component/MeshComponent.h"
 #include "mcp/McpJobs.h"
 #include "Project.h"
 #include "util/Scheduler.h"
@@ -284,7 +289,28 @@ std::string findingsText(const Json& findings) {
 Json bakeSettingsJson(const BakedLightingSettings& settings) {
     return {{"texels_per_meter", settings.texelsPerMeter}, {"max_atlas_size", settings.maxAtlasSize},
             {"mask_channels", settings.maskChannels}, {"bounce_channels", settings.bounceChannels},
-            {"bounce_samples", settings.bounceSamples}, {"depth_tile_size", settings.depthTileSize}};
+            {"bounce_samples", settings.bounceSamples}, {"depth_tile_size", settings.depthTileSize},
+            {"indirect", settings.indirect}, {"indirect_bounces", settings.indirectBounces}, {"sky_samples", settings.skySamples},
+            {"indirect_resolution", settings.indirectResolution}, {"light_probes", bakedlighting::lightProbeBakeModeName(settings.lightProbes)},
+            {"probe_spacing", settings.probeSpacing}, {"max_probes", settings.maxProbes}, {"reflection_bounces", settings.reflectionBounces}};
+}
+
+Json shJson(const Vector4 sh[3]) {
+    Json out = Json::array();
+    for (int c = 0; c < 3; c++) out.push_back(Json::array({roundLighting(sh[c].x), roundLighting(sh[c].y), roundLighting(sh[c].z), roundLighting(sh[c].w)}));
+    return out;
+}
+
+// the light an SH gives the six axis normals (light to multiply by albedo)
+Json shAxesJson(const Vector4 sh[3]) {
+    static const std::pair<const char*, Vector3> axes[] = {{"up", Vector3(0, 1, 0)}, {"down", Vector3(0, -1, 0)}, {"x+", Vector3(1, 0, 0)},
+                                                           {"x-", Vector3(-1, 0, 0)}, {"z+", Vector3(0, 0, 1)}, {"z-", Vector3(0, 0, -1)}};
+    Json out = Json::object();
+    for (const auto& [name, normal] : axes) {
+        const Vector3 light = bakedlighting::evaluateSh(sh, normal);
+        out[name] = Json::array({roundLighting(light.x), roundLighting(light.y), roundLighting(light.z)});
+    }
+    return out;
 }
 
 Json bakeMemoryJson(uint64_t desktop, uint64_t mobile, uint64_t web) {
@@ -328,7 +354,171 @@ Json bakeSceneJson(Project* project, SceneProject* scene, const LightBakeStalene
     block["channels"] = {{"used", maskUsed}, {"max", data->settings.maskChannels}};
     block["memory"] = bakeMemoryJson(memory, memory, memory);
     block["settings_changed"] = staleness && staleness->settingsChanged;
+    // docs/specs/baked-probes-and-indirect.md R55: the indirect light, the probes, the reflection
+    // probes, the bake's time and its memory against S105's budgets
+    const uint64_t indirectBytes = data->hasIndirect() ? (uint64_t)data->pageSize * (uint64_t)data->pageSize * 4u * (uint64_t)data->pageCount : 0;
+    block["indirect"] = {{"baked", data->hasIndirect()}, {"layers", data->hasIndirect() ? data->pageCount : 0}, {"bytes", indirectBytes},
+                         {"scale", roundLighting(data->indirectScale)}};
+    if (staleness && staleness->indirectWanted) {
+        Json reasons = Json::array();
+        for (const char* name : indirectStaleReasonNames(staleness->indirectReasons)) reasons.push_back(name);
+        block["indirect"]["stale_reasons"] = reasons;
+    }
+    block["probes"] = {{"count", data->probes.size()}, {"dropped_inside", data->probesDropped}, {"pruned", data->probesPruned},
+                       {"spacing", roundLighting(data->probeSpacing)}, {"bytes", data->probes.size() * 64u}};
+    Json reflections = Json::array();
+    if (staleness) {
+        for (const LightBakeReflectionStatus& status : staleness->reflectionProbes) {
+            Json item = {{"entity", McpRefs::entityJson(scene, status.entity)}, {"baked", status.reasons == 0}};
+            Json reasons = Json::array();
+            for (const char* name : reflectionStaleReasonNames(status.reasons)) reasons.push_back(name);
+            item["stale_reasons"] = reasons;
+            if (status.baked >= 0 && status.baked < (int)data->reflectionProbes.size()) {
+                const BakedReflectionProbe& baked = data->reflectionProbes[(size_t)status.baked];
+                item["texture"] = baked.texture;
+                item["resolution"] = baked.resolution;
+            }
+            reflections.push_back(std::move(item));
+        }
+    }
+    block["reflection_probes"] = reflections;
+    block["bake_seconds"] = roundLighting(data->bakeSeconds);
+    block["memory_budget"] = {{"mobile", LIGHT_BAKE_BUDGET_MOBILE}, {"web", LIGHT_BAKE_BUDGET_WEB}, {"desktop", LIGHT_BAKE_BUDGET_DESKTOP},
+                              {"over", Json::array()}};
+    if (memory > LIGHT_BAKE_BUDGET_MOBILE) block["memory_budget"]["over"].push_back("mobile");
+    if (memory > LIGHT_BAKE_BUDGET_WEB) block["memory_budget"]["over"].push_back("web");
+    if (memory > LIGHT_BAKE_BUDGET_DESKTOP) block["memory_budget"]["over"].push_back("desktop");
     return block;
+}
+
+// R55: sample_probe {position | entity}: the probes' blend there, as a moving mesh there takes it
+bool sampleProbeJson(SceneProject* scene, const BakedLightingData* data, const Json& args, Json& out, std::string& error) {
+    Vector3 at;
+    if (args.contains("position") && !args["position"].is_null()) {
+        if (!McpValues::parseVector3(args["position"], at)) {
+            error = "sample_probe.position must be [x, y, z].";
+            return false;
+        }
+    } else if (args.contains("entity") && !args["entity"].is_null()) {
+        const Entity entity = McpRefs::resolveEntity(scene, args["entity"], error);
+        if (entity == NULL_ENTITY) {
+            error = "sample_probe.entity: " + error;
+            return false;
+        }
+        const MeshComponent* mesh = scene->scene->findComponent<MeshComponent>(entity);
+        AABB bounds;
+        if (mesh && LightBakeCollector::worldBounds(*scene->scene, entity, *mesh, bounds)) {
+            at = bounds.getCenter();
+        } else if (!lightingtransform::worldPosition(*scene->scene, entity, at)) {
+            error = "sample_probe.entity has no Transform.";
+            return false;
+        }
+    } else {
+        error = "sample_probe needs position [x, y, z] or entity.";
+        return false;
+    }
+    out = {{"position", McpValues::toJson(at)}};
+    if (!data || data->probes.empty()) {
+        out["in_reach"] = false;
+        out["note"] = "The scene's bake has no light probes: bake_lighting {settings: {\"light_probes\": \"auto\"}}.";
+        return true;
+    }
+    lightprobes::Index index;
+    index.build(data->probes, data->probeSpacing);
+    lightprobes::Blend blend;
+    if (!index.blend(data->probes, at, blend)) {
+        out["in_reach"] = false;
+        out["reach"] = roundLighting(index.getReach());
+        return true;
+    }
+    out["in_reach"] = true;
+    out["sh"] = shJson(blend.sh);
+    out["light"] = shAxesJson(blend.sh);
+    out["sky_visibility"] = roundLighting(blend.skyVisibility);
+    out["coverage"] = roundLighting(blend.coverage);
+    Json probes = Json::array();
+    for (int k = 0; k < blend.count; k++) {
+        const BakedLightProbe& probe = data->probes[blend.probes[k]];
+        probes.push_back({{"index", blend.probes[k]}, {"position", McpValues::toJson(probe.position)}, {"weight", roundLighting(blend.weights[k])}});
+    }
+    out["probes"] = probes;
+    return true;
+}
+
+// R55: sample_lightmap {entity, position | uv, submesh?}: the receiver's texel as the bake stored it
+bool sampleLightmapJson(SceneProject* scene, const BakedLightingData* data, const Json& args, Json& out, std::string& error) {
+    const Entity entity = args.contains("entity") ? McpRefs::resolveEntity(scene, args["entity"], error) : NULL_ENTITY;
+    if (entity == NULL_ENTITY) {
+        error = "sample_lightmap.entity: " + (error.empty() ? std::string("give the receiver mesh") : error);
+        return false;
+    }
+    if (!data) {
+        error = "The scene has no bake: bake_lighting first.";
+        return false;
+    }
+    uint32_t submesh = args.value("submesh", 0u);
+    Vector2 uv;
+    if (args.contains("uv") && !args["uv"].is_null()) {
+        if (!McpValues::parseVector2(args["uv"], uv)) {
+            error = "sample_lightmap.uv must be [u, v] in 0..1.";
+            return false;
+        }
+    } else if (args.contains("position") && !args["position"].is_null()) {
+        Vector3 at;
+        if (!McpValues::parseVector3(args["position"], at)) {
+            error = "sample_lightmap.position must be [x, y, z].";
+            return false;
+        }
+        float distance = 0.0f;
+        if (!LightBakeCollector::lightmapUvAt(*scene->scene, entity, at, submesh, uv, &distance)) {
+            error = "\"" + scene->scene->getEntityName(entity) + "\" has no lightmap UV set to sample.";
+            return false;
+        }
+        out["distance"] = roundLighting(distance);
+    } else {
+        error = "sample_lightmap needs position [x, y, z] or uv [u, v].";
+        return false;
+    }
+    const BakedReceiver* receiver = nullptr;
+    for (const BakedReceiver& candidate : data->receivers) {
+        if (candidate.entity == entity && candidate.submesh == submesh) receiver = &candidate;
+    }
+    if (!receiver) {
+        error = "\"" + scene->scene->getEntityName(entity) + "\" submesh " + std::to_string(submesh) +
+                " is not a receiver of the bake (Contribute Baked Lighting, Receive Shadows and a lightmap UV set, then bake_lighting).";
+        return false;
+    }
+    const int pad = bakedlighting::RECEIVER_PADDING;
+    const int x = std::clamp(receiver->x + pad + (int)std::floor(std::clamp(uv.x, 0.0f, 1.0f) * (float)receiver->size), receiver->x, receiver->x + receiver->size + 2 * pad - 1);
+    const int y = std::clamp(receiver->y + pad + (int)std::floor(std::clamp(uv.y, 0.0f, 1.0f) * (float)receiver->size), receiver->y, receiver->y + receiver->size + 2 * pad - 1);
+    const size_t page = (size_t)data->pageSize;
+    auto texel = [&](int layer) { return &data->layers[((size_t)layer * page * page + (size_t)y * page + (size_t)x) * 4]; };
+    out["submesh"] = submesh;
+    out["uv"] = Json::array({roundLighting(uv.x), roundLighting(uv.y)});
+    out["texel"] = Json::array({x, y});
+    out["page"] = receiver->page;
+    if (data->hasIndirect()) {
+        const uint8_t* value = texel(data->indirectLayer(receiver->page));
+        out["indirect"] = Json::array({roundLighting(bakedlighting::decodeIndirect(value[0], data->indirectScale)),
+                                       roundLighting(bakedlighting::decodeIndirect(value[1], data->indirectScale)),
+                                       roundLighting(bakedlighting::decodeIndirect(value[2], data->indirectScale))});
+        out["sky_visibility"] = roundLighting((double)value[3] / 255.0);
+    } else {
+        out["indirect"] = nullptr;
+    }
+    Json lights = Json::array();
+    for (const BakedReceiverLight& entry : receiver->lights) {
+        const BakedLight& light = data->lights[entry.light];
+        Json item = {{"entity", McpRefs::entityJson(scene, light.entity)}};
+        if (light.maskChannel >= 0 && data->maskLayersPerPage > 0)
+            item["coverage"] = roundLighting((double)texel(data->maskLayer(receiver->page, light.maskChannel))[light.maskChannel % 4] / 255.0);
+        if (light.bounceChannel >= 0 && data->bounceLayersPerPage > 0)
+            item["bounce"] = roundLighting(bakedlighting::decodeBounce(texel(data->bounceLayer(receiver->page, light.bounceChannel))[light.bounceChannel % 4],
+                                                                       light.bounceScale));
+        lights.push_back(std::move(item));
+    }
+    out["lights"] = lights;
+    return true;
 }
 
 // R75's per light: its state against the bake and what the bake gave it
@@ -448,6 +638,19 @@ void getLightingInfoTool(const CallPtr& call) {
 
     const Json findings = bakeFindingsJson(project, edited, true);
     const Json sceneBlock = bakeSceneJson(project, edited, staleness);
+    Json probeSample, lightmapSample;
+    if (args.contains("sample_probe") && !args["sample_probe"].is_null()) {
+        if (!sampleProbeJson(edited, data.get(), args["sample_probe"], probeSample, error)) {
+            call->fail(error);
+            return;
+        }
+    }
+    if (args.contains("sample_lightmap") && !args["sample_lightmap"].is_null()) {
+        if (!sampleLightmapJson(edited, data.get(), args["sample_lightmap"], lightmapSample, error)) {
+            call->fail(error);
+            return;
+        }
+    }
     std::string head = sceneBlock["baked"].get<bool>()
         ? "Baked " + sceneBlock["baked_at"].get<std::string>() + " (" + sceneBlock["quality"].get<std::string>() + ", " +
               std::to_string(sceneBlock["pages"].get<int>()) + " page(s) of " + std::to_string(sceneBlock["page_size"].get<int>()) + "). "
@@ -455,29 +658,73 @@ void getLightingInfoTool(const CallPtr& call) {
     head += lights.empty() ? std::string("No light has a Mixed mode, an effect or a pattern (pass lights to read others).")
                            : std::to_string(lights.size()) + " light(s):";
     Json result = {{"scene_id", edited->id}, {"playing", playing}, {"scene", sceneBlock}, {"lights", lightList}, {"findings", findings}};
+    if (!probeSample.is_null()) {
+        result["probe_sample"] = probeSample;
+        text += "\nProbe sample: " + probeSample.dump();
+    }
+    if (!lightmapSample.is_null()) {
+        result["lightmap_sample"] = lightmapSample;
+        text += "\nLightmap sample: " + lightmapSample.dump();
+    }
+    // the next step of a stale indirect bake or reflection probe is the bake (R36, R37)
+    for (const Json& finding : findings) {
+        const std::string code = finding["code"].get<std::string>();
+        if (code == "indirect_stale" || code == "reflection_probe_stale" || code == "not_baked" || code == "bake_stale") {
+            result["next"] = "bake_lighting: " + finding["message"].get<std::string>() + ".";
+            break;
+        }
+        if (code == "probe_coverage_gap") {
+            result["next"] = "Add a Light Probe Group over the meshes it names (create_entity with a LightProbeGroup component, its size "
+                             "covering them) or lower probe_spacing, then bake_lighting.";
+            break;
+        }
+    }
     call->ok(head + text + findingsText(findings), result);
 }
 
 // ------------------------------------------------------------------ bake_lighting
 
 const char* const BAKE_SETTING_KEYS[] = {"texels_per_meter", "max_atlas_size", "mask_channels", "bounce_channels", "bounce_samples",
-                                         "depth_tile_size"};
+                                         "depth_tile_size", "indirect", "indirect_bounces", "sky_samples", "indirect_resolution",
+                                         "light_probes", "probe_spacing", "max_probes", "reflection_bounces"};
+const char* const BAKE_SETTING_LIST = "texels_per_meter, max_atlas_size, mask_channels, bounce_channels, bounce_samples, depth_tile_size, "
+                                      "indirect, indirect_bounces, sky_samples, indirect_resolution, light_probes, probe_spacing, max_probes, "
+                                      "reflection_bounces";
 
 // R74's settings as one undoable step before the bake: the scene properties bake_<key>; null when
 // none changes (`error` set when one is refused)
 Command* bakeSettingsCommand(Project* project, SceneProject* scene, const Json& settings, std::string& error) {
     if (!settings.is_object()) {
-        error = "settings must be an object of " + std::string("texels_per_meter, max_atlas_size, mask_channels, bounce_channels, "
-                                                                "bounce_samples, depth_tile_size");
+        error = "settings must be an object of " + std::string(BAKE_SETTING_LIST);
         return nullptr;
     }
     const BakedLightingSettings current = LightBakeCollector::settingsOf(*scene->scene);
     std::vector<std::unique_ptr<Command>> commands;
     for (const auto& [key, value] : settings.items()) {
         if (std::find(std::begin(BAKE_SETTING_KEYS), std::end(BAKE_SETTING_KEYS), key) == std::end(BAKE_SETTING_KEYS)) {
-            error = "settings: unknown key \"" + key + "\"; the keys are texels_per_meter, max_atlas_size, mask_channels, "
-                    "bounce_channels, bounce_samples, depth_tile_size";
+            error = "settings: unknown key \"" + key + "\"; the keys are " + BAKE_SETTING_LIST;
             return nullptr;
+        }
+        const std::string property = "bake_" + key;
+        // docs/specs/baked-probes-and-indirect.md R54: a switch, and the probes' mode by name
+        if (key == "indirect") {
+            if (!value.is_boolean()) {
+                error = "settings.indirect must be true or false";
+                return nullptr;
+            }
+            if (value.get<bool>() != current.indirect)
+                commands.push_back(std::make_unique<ScenePropertyCmd<bool>>(project, scene->id, property, value.get<bool>()));
+            continue;
+        }
+        if (key == "light_probes") {
+            LightProbeBakeMode mode = LightProbeBakeMode::OFF;
+            if (!value.is_string() || !bakedlighting::lightProbeBakeModeFromName(value.get<std::string>(), mode)) {
+                error = "settings.light_probes must be \"off\", \"groups\" (the Light Probe Groups only) or \"auto\"";
+                return nullptr;
+            }
+            if (mode != current.lightProbes)
+                commands.push_back(std::make_unique<ScenePropertyCmd<int>>(project, scene->id, property, (int)mode));
+            continue;
         }
         if (!value.is_number()) {
             error = "settings." + key + " must be a number";
@@ -489,15 +736,18 @@ Command* bakeSettingsCommand(Project* project, SceneProject* scene, const Json& 
             error = "settings." + key + ": " + problem;
             return nullptr;
         }
-        const std::string property = "bake_" + key;
-        if (key == "texels_per_meter") {
-            if ((float)number != current.texelsPerMeter)
+        if (key == "texels_per_meter" || key == "indirect_resolution" || key == "probe_spacing") {
+            const float now = key == "texels_per_meter" ? current.texelsPerMeter : key == "indirect_resolution" ? current.indirectResolution
+                            : current.probeSpacing;
+            if ((float)number != now)
                 commands.push_back(std::make_unique<ScenePropertyCmd<float>>(project, scene->id, property, (float)number));
             continue;
         }
         const int integer = (int)number;
         const int now = key == "max_atlas_size" ? current.maxAtlasSize : key == "mask_channels" ? current.maskChannels
                       : key == "bounce_channels" ? current.bounceChannels : key == "bounce_samples" ? current.bounceSamples
+                      : key == "indirect_bounces" ? current.indirectBounces : key == "sky_samples" ? current.skySamples
+                      : key == "max_probes" ? current.maxProbes : key == "reflection_bounces" ? current.reflectionBounces
                       : current.depthTileSize;
         if (integer != now) commands.push_back(std::make_unique<ScenePropertyCmd<int>>(project, scene->id, property, integer));
     }
@@ -527,6 +777,16 @@ Json bakeOutcomeJson(const LightBakeOutcome& outcome) {
     data["memory"] = bakeMemoryJson(outcome.memory.desktop, outcome.memory.mobile, outcome.memory.web);
     data["disk_bytes"] = outcome.diskBytes;
     data["file"] = outcome.file;
+    // docs/specs/baked-probes-and-indirect.md R54
+    data["indirect"] = {{"baked", report.indirectBaked}, {"kept", report.indirectKept}, {"layers", report.indirectLayers},
+                        {"bytes", (uint64_t)report.indirectLayers * (uint64_t)report.pageSize * (uint64_t)report.pageSize * 4u},
+                        {"scale", roundLighting(report.indirectScale)}};
+    data["probes"] = {{"kept", report.probesKept}, {"dropped_inside", report.probesDropped}, {"pruned", report.probesPruned},
+                      {"spacing", roundLighting(report.probeSpacing)}};
+    Json reflections = Json::array();
+    for (const LightBakeOutcome::ReflectionFile& file : outcome.reflectionFiles)
+        reflections.push_back({{"entity", file.entity}, {"resolution", file.resolution}, {"file", file.file}, {"bytes", file.bytes}});
+    data["reflection_probes"] = {{"captured", report.reflectionProbesCaptured}, {"kept", report.reflectionProbesKept}, {"files", reflections}};
     return data;
 }
 
@@ -557,8 +817,8 @@ void bakeLightingTool(const CallPtr& call) {
     std::string error;
     const std::string modeName = args.value("mode", std::string("dirty"));
     const std::string qualityName = args.value("quality", std::string("final"));
-    if (modeName != "dirty" && modeName != "full" && modeName != "clear") {
-        call->fail("mode must be dirty, full or clear.");
+    if (modeName != "dirty" && modeName != "full" && modeName != "clear" && modeName != "reflection_probes") {
+        call->fail("mode must be dirty, full, clear or reflection_probes.");
         return;
     }
     if (qualityName != "final" && qualityName != "preview") {
@@ -584,6 +844,10 @@ void bakeLightingTool(const CallPtr& call) {
     LightBakeEditor::StartOptions options;
     options.mode = modeName == "full" ? LightBakeRunMode::FULL : modeName == "clear" ? LightBakeRunMode::CLEAR : LightBakeRunMode::DIRTY;
     options.quality = qualityName == "preview" ? LightBakeQuality::PREVIEW : LightBakeQuality::FINAL;
+    // docs/specs/baked-probes-and-indirect.md R31: the Baked Reflection Probes too (false keeps theirs),
+    // or them alone
+    options.reflectionProbes = args.value("reflection_probes", true);
+    options.reflectionProbesOnly = modeName == "reflection_probes";
     auto state = std::make_shared<LightBakeCall>();
     state->project = project;
     state->sceneId = sceneId;
@@ -619,8 +883,15 @@ void bakeLightingTool(const CallPtr& call) {
                           report.lightsOverflowed, (unsigned long long)report.texels, report.pages, report.pageSize, report.channelsUsed,
                           report.channelsMax, outcome.seconds);
             text = summary;
-            data["next"] = "Look: set_scene_camera {display: {draw_mode: \"baked_shadow_mask\"}} and screenshot {view: \"scene\"}; "
-                           "check: get_lighting_info.";
+            if (report.indirectBaked || report.indirectKept || report.probesKept > 0 || report.reflectionProbesCaptured > 0) {
+                char more[200];
+                std::snprintf(more, sizeof(more), " Indirect: %d layer(s)%s; probes: %u kept, %u inside geometry, %u pruned; reflection probes: "
+                              "%u captured, %u kept.", report.indirectLayers, report.indirectKept ? " (kept)" : "", report.probesKept,
+                              report.probesDropped, report.probesPruned, report.reflectionProbesCaptured, report.reflectionProbesKept);
+                text += more;
+            }
+            data["next"] = "Look: set_scene_camera {display: {draw_mode: \"baked_shadow_mask\"}} (\"light_probes\" for the probes) and "
+                           "screenshot {view: \"scene\"}; check: get_lighting_info (sample_probe, sample_lightmap).";
         }
         if (sp && sp->scene) {
             data["findings"] = bakeFindingsJson(s->project, sp, true);
@@ -698,13 +969,13 @@ void registerLightingTools(McpRegistry& registry) {
         ToolDef tool;
         tool.name = "bake_lighting";
         tool.title = "Bake Lighting";
-        tool.description = "Bake the scene's Mixed lights' static shadows as a job (edit mode): dirty re-traces only the stale lights "
-                           "when only lights changed (else full), full everything, clear removes the bake. settings are written to "
-                           "the scene first (one undo step). wait:false returns a job_id for get_job. Colour, intensity and effects "
-                           "need no bake. Guide: jasper://docs/lighting.";
+        tool.description = "Bake Mixed lights' shadows, Baked Indirect, light probes and Baked Reflection Probes as a job (edit mode): "
+                           "dirty redoes what is stale (else full), reflection_probes only the probes, clear removes the bake. settings "
+                           "are written first (one undo step). wait:false: a job_id for get_job. Colour, intensity and effects need no "
+                           "bake. Guide: jasper://docs/lighting.";
         tool.inputSchema = object({
             {"scene", sceneRef()},
-            {"mode", withDefault(stringEnum("", {"dirty", "full", "clear"}), "dirty")},
+            {"mode", withDefault(stringEnum("", {"dirty", "full", "clear", "reflection_probes"}), "dirty")},
             {"quality", withDefault(stringEnum("preview: 1 sample a texel, no bounce.", {"final", "preview"}), "final")},
             {"settings", object({
                 {"texels_per_meter", number("", 1, 256)},
@@ -712,8 +983,17 @@ void registerLightingTools(McpRegistry& registry) {
                 {"mask_channels", integer("4, 8, 12 or 16.")},
                 {"bounce_channels", integer("0, 4 or 8.")},
                 {"bounce_samples", integer("", 16, 256)},
-                {"depth_tile_size", integer("32, 64 or 128.")}
+                {"depth_tile_size", integer("32, 64 or 128.")},
+                {"indirect", boolean("")},
+                {"indirect_bounces", integer("")},
+                {"sky_samples", integer("")},
+                {"indirect_resolution", number("")},
+                {"light_probes", stringEnum("", {"off", "groups", "auto"})},
+                {"probe_spacing", number("")},
+                {"max_probes", integer("")},
+                {"reflection_bounces", integer("")}
             })},
+            {"reflection_probes", withDefault(boolean(""), true)},
             {"wait", withDefault(boolean(""), true)},
             {"timeout_seconds", withDefault(number("", 0.0, 3600.0), 120)}
         });
@@ -749,14 +1029,17 @@ void registerLightingTools(McpRegistry& registry) {
         ToolDef tool;
         tool.name = "get_lighting_info";
         tool.title = "Get Lighting Info";
-        tool.description = "The scene's bake (when, quality, settings, pages, channels, memory) and each light with a Mixed mode, "
-                           "an effect or a pattern (or those given): bake_state and why it is stale, effect and pattern fields; in Play "
-                           "the effect's value now. sample_effect samples each effect from time 0 without Play. findings: each "
-                           "problem with its fix.";
+        tool.description = "The scene's bake (when, quality, settings, memory against budgets, indirect, probes, reflection probes) and "
+                           "each light with a Mixed mode, an effect or a pattern (or those given): bake_state and why it is stale; in Play "
+                           "the effect's value now. sample_effect samples effects without Play; sample_probe the light probes at a point; "
+                           "sample_lightmap a receiver's baked texel. findings: each problem with its fix.";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"lights", entities()},
-            {"sample_effect", object({{"seconds", number("Span from time 0, at most 60.", 0.01, 60)}}, {"seconds"})}
+            {"sample_effect", object({{"seconds", number("Span from time 0, at most 60.", 0.01, 60)}}, {"seconds"})},
+            {"sample_probe", object({{"position", vec3("")}, {"entity", entityRef()}})},
+            {"sample_lightmap", object({{"entity", entityRef()}, {"position", vec3("")}, {"uv", array(number(""), "")},
+                                        {"submesh", integer("")}}, {"entity"})}
         });
         tool.annotations.readOnly = true;
         tool.annotations.idempotent = true;

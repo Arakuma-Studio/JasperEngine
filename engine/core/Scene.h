@@ -373,6 +373,23 @@ namespace jasperengine{
         int getBakeBounceSamples() const;
         void setBakeDepthTileSize(int size);
         int getBakeDepthTileSize() const;
+        // docs/specs/baked-probes-and-indirect.md R1, R10, R23
+        void setBakeIndirect(bool indirect);
+        bool getBakeIndirect() const;
+        void setBakeIndirectBounces(int bounces);
+        int getBakeIndirectBounces() const;
+        void setBakeSkySamples(int samples);
+        int getBakeSkySamples() const;
+        void setBakeIndirectResolution(float pointsPerMeter);
+        float getBakeIndirectResolution() const;
+        void setBakeLightProbes(int mode);      // LightProbeBakeMode as an int
+        int getBakeLightProbes() const;
+        void setBakeProbeSpacing(float meters);
+        float getBakeProbeSpacing() const;
+        void setBakeMaxProbes(int probes);
+        int getBakeMaxProbes() const;
+        void setBakeReflectionBounces(int bounces);
+        int getBakeReflectionBounces() const;
 
         // The clock of this scene's game-time animation (library:water's waves, ripples and
         // caustics, any shader declaring a sceneTime member, Water.getTime): the seconds the scene

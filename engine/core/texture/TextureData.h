@@ -26,6 +26,9 @@ namespace jasperengine {
     inline constexpr uint32_t TEXTURE_FLAG_CPU_READABLE = 1u << 4;     // never block-compressed (Read/Write, CPU slots)
     inline constexpr uint32_t TEXTURE_FLAG_STREAMABLE = 1u << 5;       // the quality setting and the budget may drop its mips
     inline constexpr uint32_t TEXTURE_FLAG_CUBE = 1u << 6;
+    // a cube whose mips are a GGX-prefiltered chain (docs/specs/baked-probes-and-indirect.md R27): a
+    // reflection probe binds it as its prefiltered map
+    inline constexpr uint32_t TEXTURE_FLAG_GGX = 1u << 7;
 
     class JASPERENGINE_API TextureData {
     private:

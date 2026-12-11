@@ -156,6 +156,18 @@
       "Front"
      ]
     ],
+    "lightProbeUsage": [
+     [
+      0,
+      "blend_probes",
+      "Blend Probes"
+     ],
+     [
+      1,
+      "off",
+      "Off"
+     ]
+    ],
     "lodFadeMode": [
      [
       0,
@@ -186,6 +198,7 @@
     "eBuffers",
     "enabled",
     "indices",
+    "lightProbeUsage",
     "lightmapScale",
     "lodAnimateCrossFading",
     "lodBias",
@@ -256,6 +269,11 @@
     ],
     "enabled": [
      0,
+     0,
+     true
+    ],
+    "lightProbeUsage": [
+     13,
      0,
      true
     ],
@@ -443,6 +461,11 @@
     ],
     "enabled": [
      0,
+     0,
+     true
+    ],
+    "lightProbeUsage": [
+     13,
      0,
      true
     ],
@@ -644,6 +667,11 @@
     "submeshes[].material.depthWrite": [
      13,
      8,
+     true
+    ],
+    "submeshes[].material.emissionGI": [
+     13,
+     0,
      true
     ],
     "submeshes[].material.emissiveFactor": [
@@ -4396,7 +4424,6 @@
     "meshNodesMapping",
     "nodesIdMapping",
     "preserveHierarchy",
-    "rootBoneSource",
     "skeleton"
    ],
    "name": "ModelComponent",
@@ -4428,11 +4455,6 @@
     ],
     "preserveHierarchy": [
      0,
-     0,
-     true
-    ],
-    "rootBoneSource": [
-     16,
      0,
      true
     ],
@@ -4470,11 +4492,6 @@
     ],
     "preserveHierarchy": [
      0,
-     0,
-     true
-    ],
-    "rootBoneSource": [
-     16,
      0,
      true
     ],
@@ -13679,6 +13696,11 @@
       1,
       "dynamic",
       "Dynamic"
+     ],
+     [
+      2,
+      "baked",
+      "Baked"
      ]
     ],
     "updateMode": [
@@ -13708,6 +13730,7 @@
    "icon": "ef8692",
    "key": "reflectionprobe",
    "known_keys": [
+    "bakedTexture",
     "blendDistance",
     "boxOffset",
     "boxSize",
@@ -13725,6 +13748,11 @@
    ],
    "name": "ReflectionProbeComponent",
    "properties_of_default": {
+    "bakedTexture": [
+     11,
+     4294967296,
+     true
+    ],
     "blendDistance": [
      2,
      8589934592,
@@ -13797,6 +13825,11 @@
     ]
    },
    "properties_without_component": {
+    "bakedTexture": [
+     11,
+     4294967296,
+     true
+    ],
     "blendDistance": [
      2,
      8589934592,
@@ -27875,132 +27908,35 @@
    "type_of_name": 119
   },
   {
-   "display_name": "Spring Bones",
+   "display_name": "Light Probe Group",
    "enum_options": {},
-   "has_enabled": true,
-   "icon": "ef9cae",
-   "key": "springbones",
+   "has_enabled": false,
+   "icon": "ef8aa1",
+   "key": "lightprobegroup",
    "known_keys": [
-    "chains",
-    "colliders",
-    "enabled",
-    "teleportDistance"
+    "size",
+    "spacing"
    ],
-   "name": "SpringBonesComponent",
+   "name": "LightProbeGroupComponent",
    "properties_of_default": {
-    "chains": [
-     15,
+    "size": [
+     5,
      0,
      true
     ],
-    "colliders": [
-     15,
-     0,
-     true
-    ],
-    "enabled": [
-     0,
-     0,
-     true
-    ],
-    "teleportDistance": [
+    "spacing": [
      2,
      0,
      true
     ]
    },
    "properties_without_component": {
-    "chains": [
-     15,
-     0,
-     true
-    ],
-    "chains[].angleLimit": [
-     2,
-     0,
-     true
-    ],
-    "chains[].damping": [
-     2,
-     0,
-     true
-    ],
-    "chains[].drag": [
-     2,
-     0,
-     true
-    ],
-    "chains[].enabled": [
-     0,
-     0,
-     true
-    ],
-    "chains[].gravity": [
+    "size": [
      5,
      0,
      true
     ],
-    "chains[].name": [
-     1,
-     0,
-     true
-    ],
-    "chains[].radius": [
-     2,
-     0,
-     true
-    ],
-    "chains[].rootBone": [
-     1,
-     0,
-     true
-    ],
-    "chains[].stiffness": [
-     2,
-     0,
-     true
-    ],
-    "colliders": [
-     15,
-     0,
-     true
-    ],
-    "colliders[].bone": [
-     1,
-     0,
-     true
-    ],
-    "colliders[].direction": [
-     13,
-     0,
-     true
-    ],
-    "colliders[].length": [
-     2,
-     0,
-     true
-    ],
-    "colliders[].offset": [
-     5,
-     0,
-     true
-    ],
-    "colliders[].radius": [
-     2,
-     0,
-     true
-    ],
-    "colliders[].shape": [
-     13,
-     0,
-     true
-    ],
-    "enabled": [
-     0,
-     0,
-     true
-    ],
-    "teleportDistance": [
+    "spacing": [
      2,
      0,
      true
@@ -31481,6 +31417,18 @@
     true
    ]
   },
+  "LightProbeGroupComponent": {
+   "size": [
+    5,
+    0,
+    true
+   ],
+   "spacing": [
+    2,
+    0,
+    true
+   ]
+  },
   "LineRendererComponent": {
    "alignment": [
     13,
@@ -31778,6 +31726,11 @@
     0,
     true
    ],
+   "lightProbeUsage": [
+    13,
+    0,
+    true
+   ],
    "lightmapScale": [
     2,
     0,
@@ -31976,6 +31929,11 @@
    "submeshes[N].material.depthWrite": [
     13,
     8,
+    true
+   ],
+   "submeshes[N].material.emissionGI": [
+    13,
+    0,
     true
    ],
    "submeshes[N].material.emissiveFactor": [
@@ -33001,11 +32959,6 @@
    ],
    "preserveHierarchy": [
     0,
-    0,
-    true
-   ],
-   "rootBoneSource": [
-    16,
     0,
     true
    ],
@@ -34300,6 +34253,11 @@
    ]
   },
   "ReflectionProbeComponent": {
+   "bakedTexture": [
+    11,
+    4294967296,
+    true
+   ],
    "blendDistance": [
     2,
     8589934592,
@@ -35655,103 +35613,6 @@
     true
    ],
    "yawJitter": [
-    2,
-    0,
-    true
-   ]
-  },
-  "SpringBonesComponent": {
-   "chains": [
-    15,
-    0,
-    true
-   ],
-   "chains[N].angleLimit": [
-    2,
-    0,
-    true
-   ],
-   "chains[N].damping": [
-    2,
-    0,
-    true
-   ],
-   "chains[N].drag": [
-    2,
-    0,
-    true
-   ],
-   "chains[N].enabled": [
-    0,
-    0,
-    true
-   ],
-   "chains[N].gravity": [
-    5,
-    0,
-    true
-   ],
-   "chains[N].name": [
-    1,
-    0,
-    true
-   ],
-   "chains[N].radius": [
-    2,
-    0,
-    true
-   ],
-   "chains[N].rootBone": [
-    1,
-    0,
-    true
-   ],
-   "chains[N].stiffness": [
-    2,
-    0,
-    true
-   ],
-   "colliders": [
-    15,
-    0,
-    true
-   ],
-   "colliders[N].bone": [
-    1,
-    0,
-    true
-   ],
-   "colliders[N].direction": [
-    13,
-    0,
-    true
-   ],
-   "colliders[N].length": [
-    2,
-    0,
-    true
-   ],
-   "colliders[N].offset": [
-    5,
-    0,
-    true
-   ],
-   "colliders[N].radius": [
-    2,
-    0,
-    true
-   ],
-   "colliders[N].shape": [
-    13,
-    0,
-    true
-   ],
-   "enabled": [
-    0,
-    0,
-    true
-   ],
-   "teleportDistance": [
     2,
     0,
     true

@@ -3509,6 +3509,7 @@ void editor::SceneWindow::show() {
                         "Baked receivers in grey by their baked shadow mask coverage (the selected Mixed light's alone); other meshes in slate",
                         "Baked receivers as a checker of their lightmap texels: blue denser, red sparser than the bake's Texels Per Meter",
                         "Baked receivers in their summed baked bounce light alone; other meshes in slate",
+                        "The shaded scene with the bake's light probes as spheres in their light, and the Light Probe Groups' boxes",
                     };
                     for (int mode = 0; mode < SCENE_DRAW_MODE_COUNT; mode++) {
                         if (mode == (int)ViewDrawMode::LOD_LEVEL)
