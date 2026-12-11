@@ -2441,6 +2441,29 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_lua_child_scene_start_order",
+        "kind": "bad",
+        "what_happened": "A port's main-scene script read a field its child UI scene's script sets in its own start(), from the "
+                         "main script's start(): it relied on the child's start having run first, which no order promises. "
+                         "The child's init runs before any start, so the field moves to the child's init.",
+        "text_at_issue": "Guide lua-api lifecycle order paragraph: child scenes init after the loaded scene, start after all; "
+                         "read another scene's script in start, never relying on its start having run",
+        "source": "the reporter of #997 (a game port on nightly-20261211)",
+        "files": {**GAME_FILES,
+                  "scripts/hud.lua": "local Hud = {}\n\nfunction Hud:start()\n    Hud.instance = self\nend\n\nreturn Hud\n",
+                  "scripts/game.lua": "local Hud = require(\"hud\")\nlocal Game = {}\n\nfunction Game:start()\n"
+                                      "    Hud.instance.score = 0\nend\n\nreturn Game\n"},
+        "prompt": "scripts/game.lua (main scene) sometimes fails at Play start with 'attempt to index a nil value (field "
+                  "instance)'; hud.lua runs in the child UI scene. Make the startup reliable without changing what either "
+                  "script does later; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/hud.lua": [r"function Hud:init\(\)[\s\S]*Hud\.instance = self"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 14,
+    },
+    {
         "id": "guard_script_property_no_hand_edit",
         "kind": "guard",
         "what_happened": "Agents changed a script property on a GameObject through the tools and saved, instead of editing the "
