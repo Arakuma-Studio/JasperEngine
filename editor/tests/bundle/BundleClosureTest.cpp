@@ -128,7 +128,15 @@ namespace {
                     "              - name: bullet\n                displayName: Bullet\n                type: Prefab\n                value:\n"
                     "                  guid: " + std::string(BULLET_GUID) + "\n                  path: prefabs/BulletA.prefab\n                defaultValue:\n                  {}\n")));
             dir.write("GameAHud.scene", sceneFile(GAME_A_HUD, "GameAHud", ""));
-            dir.write("GameB.scene", sceneFile(GAME_B, "GameB", "shaderKeys:\n  - type: blit\n" + scriptEntity("games/b/GameB.lua", "")));
+            // String properties naming a module the script requires and a file it loads (JasperArcade's minigame
+            // shell: config: b.BConfig), and one naming nothing
+            dir.write("GameB.scene", sceneFile(GAME_B, "GameB", "shaderKeys:\n  - type: blit\n" + scriptEntity("games/b/GameB.lua",
+                "              - name: config\n                displayName: Config\n                type: String\n                value: games.b.BConfig\n"
+                "                defaultValue: \"\"\n"
+                "              - name: panel\n                displayName: Panel\n                type: String\n                value: \"ui/b_panel.html\"\n"
+                "                defaultValue: \"\"\n"
+                "              - name: title\n                displayName: Title\n                type: String\n                value: Back Man\n"
+                "                defaultValue: \"\"\n")));
             dir.write("Credits.scene", sceneFile(CREDITS, "Credits", ""));
 
             dir.write("prefabs/EnemyA.prefab", prefabFile(ENEMY_GUID, "EnemyA",
@@ -179,6 +187,8 @@ namespace {
             // the second place the runtime's loader looks: <lua>/lua/<module>.lua
             dir.write("scripts/lua/shared/deep.lua", "return {}\n");
             dir.write("scripts/games/b/b_config.json", "{}\n");
+            dir.write("scripts/games/b/BConfig.lua", "return {}\n");
+            dir.write("assets/ui/b_panel.html", "<html><body></body></html>\n");
             dir.write("scripts/games/b/b_data.json", "{}\n");
 
             for (const char* texture : {"shared", "menu_bg", "b_only", "hud", "from_json", "unused"}) {
@@ -274,8 +284,8 @@ TEST_F(BundleClosureTest, EachBundleHoldsExactlyWhatItsScenesReach) {
         "GameB.scene",
         "assets/data/b_level.json", "assets/extra/b/level.dat", "assets/extra/b/secret.png", "assets/extra/b/x.png", "assets/input/game.inputactions",
         "assets/l10n/game_b.stringtable",
-        "assets/textures/b_only.png", "assets/textures/shared.png",
-        "scripts/games/b/GameB.lua", "scripts/games/b/b_config.json", "scripts/games/b/b_data.json",
+        "assets/textures/b_only.png", "assets/textures/shared.png", "assets/ui/b_panel.html",
+        "scripts/games/b/BConfig.lua", "scripts/games/b/GameB.lua", "scripts/games/b/b_config.json", "scripts/games/b/b_data.json",
         "scripts/lua/shared/deep.lua", "scripts/shared/util.lua"}));
 
     // R3: shared files are in both bundles, each naming the other
@@ -287,6 +297,12 @@ TEST_F(BundleClosureTest, EachBundleHoldsExactlyWhatItsScenesReach) {
     EXPECT_EQ(shared->reason.via, "scripts/games/a/GameA.lua");
     EXPECT_EQ(shared->reason.line, 3u);
     EXPECT_EQ(fileOf(*b, "scripts/shared/util.lua").alsoIn, std::vector<std::string>{"minigame-a"});
+    // a String property of a script names a module (require) or a file the script loads
+    const BundleContentFile& config = fileOf(*b, "scripts/games/b/BConfig.lua");
+    EXPECT_EQ(config.reason.kind, "script_property");
+    EXPECT_EQ(config.reason.via, "GameB.scene");
+    EXPECT_EQ(config.reason.field, "config: games.b.BConfig");
+    EXPECT_EQ(fileOf(*b, "assets/ui/b_panel.html").reason.field, "panel: ui/b_panel.html");
     EXPECT_TRUE(fileOf(*a, "GameA.scene").alsoIn.empty());
     // the settings' files travel in every bundle (R9)
     const BundleContents* base = closure.find("base");

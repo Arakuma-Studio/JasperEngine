@@ -128,6 +128,53 @@ namespace {
         return !name.empty() && std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::islower(c) || std::isdigit(c) || c == '-' || c == '_'; });
     }
 
+    // a module name as require takes it: "b.BConfig", "shared.ui.Theme"
+    bool bundleModuleShaped(const std::string& text) {
+        if (text.empty() || text.size() > 200 || text.back() == '.' || std::isdigit(static_cast<unsigned char>(text[0])) || text[0] == '.') return false;
+        return std::all_of(text.begin(), text.end(), [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '.'; });
+    }
+
+    struct BundleStringProperty {
+        std::string name;
+        std::string value;
+        uint32_t line = 0;
+    };
+
+    // The String properties a scene or prefab gives its Lua scripts, from the file's text as the
+    // editor writes it (each property a list item: name, displayName, type, value): a script that
+    // requires or loads what a property names (JasperArcade's minigame shell: config: b.BConfig)
+    // reaches that file through the scene
+    std::vector<BundleStringProperty> bundleStringProperties(const std::string& text) {
+        std::vector<BundleStringProperty> out;
+        std::string name;
+        bool isString = false;
+        uint32_t lineNumber = 0;
+        size_t pos = 0;
+        while (pos < text.size()) {
+            size_t end = text.find('\n', pos);
+            if (end == std::string::npos) end = text.size();
+            std::string line = text.substr(pos, end - pos);
+            pos = end + 1;
+            lineNumber++;
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            const size_t first = line.find_first_not_of(' ');
+            if (first == std::string::npos) continue;
+            line.erase(0, first);
+            if (line.rfind("- name: ", 0) == 0) {
+                name = line.substr(8);
+                isString = false;
+            } else if (line == "type: String") {
+                isString = true;
+            } else if (isString && !name.empty() && line.rfind("value: ", 0) == 0) {
+                std::string value = line.substr(7);
+                if (value.size() >= 2 && (value.front() == '"' || value.front() == '\'') && value.back() == value.front()) value = value.substr(1, value.size() - 2);
+                if (!value.empty()) out.push_back({name, value, lineNumber});
+                isString = false;
+            }
+        }
+        return out;
+    }
+
     // How a reference obliges the bundle: a needed file missing from it is an error when Exclude From
     // Build leaves it out; a literal or a pattern only may name a file; a C++ source is not content
     // (the player holds the class) but what its literals name is
@@ -354,6 +401,17 @@ namespace {
         const AssetType type = asset == assets.end() ? AssetType::Unknown : asset->second.second;
         if (asset != assets.end() && AssetIndex::isReferrerType(type, path)) out.refs = edgeRefs(asset->second.first, path, false);
         const std::string extension = bundleExtension(path);
+        if (extension == ".scene" || extension == ".prefab") {
+            // a String property naming a Lua module or a file of the project
+            for (const BundleStringProperty& property : bundleStringProperties(readText(path))) {
+                std::string target = bundleModuleShaped(property.value) ? requireTarget(property.value) : std::string();
+                if (target.empty()) target = literalTarget(property.value);
+                if (!target.empty()) {
+                    out.refs.push_back({std::move(target), {path, property.name + ": " + property.value, depEdgeKindName(DepEdgeKind::ScriptProperty),
+                                                            std::string(), property.line}, BundleNeed::Optional});
+                }
+            }
+        }
         if (extension == ".lua") {
             const std::string text = readText(path);
             for (const TextReference& reference : TextReferences::scanLua(text)) {
