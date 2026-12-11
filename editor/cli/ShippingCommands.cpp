@@ -646,7 +646,8 @@ namespace {
         std::printf(
             "Usage: %s bundle info <file> [--project P] [--key F] [--extract D]\n"
             "       %s bundle check <file>... [--base D] [--project P]\n"
-            "       %s bundle create-key --project P [--secret F] [--content]\n"
+            "       %s bundle create-key --project P [--secret F] [--content] [--rotate [--keep-signing]]\n"
+            "       %s bundle remove-key <id> --project P\n"
             "Content bundles (docs/specs/content-bundles.md); `build --bundle` exports them.\n"
             "  info        a .jbundle's or a .jcatalog's envelope, the bundle's manifest summary or the catalog's\n"
             "              entries, and the signature checked against the public keys of --project\n"
@@ -662,10 +663,15 @@ namespace {
             "              the file this computer uses for the project, else bundle-keys/<project>.jbkey in the\n"
             "              editor's user folder), with the project's first content key (Protect Content) when it has none.\n"
             "              Back that file up: without it no installed game accepts a new bundle. --content adds a new\n"
-            "              content key and makes it current instead (rotation: builds keep carrying the older ones)\n"
+            "              content key and makes it current instead (rotation: builds keep carrying the older ones).\n"
+            "              A project with a key already needs --rotate: bundles signed (or encrypted) with a new key open\n"
+            "              only in games built after it was listed. --keep-signing lists the new key without signing\n"
+            "              (or encrypting) with it: ship an app update first, then switch in Build Settings > Bundles\n"
+            "  remove-key  drops a listed key from the games built from now on (never the signing or the current\n"
+            "              content key)\n"
             "Exits 1 when a file cannot be read, a signature does not verify (info, check) or no key could be\n"
             "made, 2 on bad arguments.\n",
-            executableName, executableName, executableName);
+            executableName, executableName, executableName, executableName);
     }
 
     bool bundleCliReadBytes(const fs::path& path, std::vector<uint8_t>& out) {
@@ -771,7 +777,7 @@ int ShippingCommands::runBundle(int argc, char** argv, const char* executableNam
     }
     const std::string action = argv[1];
     fs::path projectPath, extract, base, secret, keyFile;
-    bool contentKey = false;
+    bool contentKey = false, rotate = false, keepSigning = false;
     std::vector<fs::path> files;
     for (int i = 2; i < argc; i++) {
         const std::string arg = argv[i];
@@ -796,6 +802,10 @@ int ShippingCommands::runBundle(int argc, char** argv, const char* executableNam
             keyFile = CommandLine::absoluteArgPath(value);
         } else if (arg == "--content") {
             contentKey = true;
+        } else if (arg == "--rotate") {
+            rotate = true;
+        } else if (arg == "--keep-signing") {
+            keepSigning = true;
         } else if (!arg.empty() && arg[0] == '-') {
             std::fprintf(stderr, "bundle: unknown argument %s (try --help)\n", arg.c_str());
             return 2;
@@ -812,26 +822,57 @@ int ShippingCommands::runBundle(int argc, char** argv, const char* executableNam
         }
         fs::path writtenTo;
         std::string error;
+        // R27: a second key is a rotation, which installed games feel; it is asked for by name
+        const bool exists = contentKey ? bundlekeys::hasContentKey(projectPath) : bundlekeys::hasSigningKey(projectPath);
+        if (exists && !rotate) {
+            std::fprintf(stderr, "bundle create-key: the project has a %s already, and a new one is a rotation: %s Give --rotate to "
+                                 "create it (with --keep-signing to list it without using it yet)\n",
+                         contentKey ? "content key" : "signing key", contentKey ? bundlekeys::CONTENT_ROTATION_WARNING : bundlekeys::ROTATION_WARNING);
+            return 1;
+        }
         if (contentKey) {
             BundleContentKeyInfo made;
-            if (!bundlekeys::createContentKey(projectPath, secret, made, writtenTo, error)) {
+            if (!bundlekeys::createContentKey(projectPath, secret, made, writtenTo, error, !keepSigning)) {
                 std::fprintf(stderr, "bundle create-key: %s\n", error.c_str());
                 return 1;
             }
-            std::printf("content_key: %s\npublic_keys: EditorSettings/BundleSigning.yaml\nsecret: %s\n", made.id.c_str(), writtenTo.string().c_str());
+            std::printf("content_key: %s\ncurrent: %s\npublic_keys: EditorSettings/BundleSigning.yaml\nsecret: %s\n", made.id.c_str(),
+                        made.current ? "yes" : "no", writtenTo.string().c_str());
             std::printf("note: back up %s: without it installed games open no new content of this project\n", writtenTo.string().c_str());
             return 0;
         }
         BundleKeyInfo created;
-        if (!bundlekeys::createKey(projectPath, secret, created, writtenTo, error)) {
+        if (!bundlekeys::createKey(projectPath, secret, created, writtenTo, error, !keepSigning)) {
             std::fprintf(stderr, "bundle create-key: %s\n", error.c_str());
             return 1;
         }
-        std::printf("key: %s\nfingerprint: %s\npublic_keys: EditorSettings/BundleSigning.yaml\nsecret: %s\n", created.id.c_str(),
-                    created.fingerprint.c_str(), writtenTo.string().c_str());
+        std::printf("key: %s\nfingerprint: %s\nsigning: %s\npublic_keys: EditorSettings/BundleSigning.yaml\nsecret: %s\n", created.id.c_str(),
+                    created.fingerprint.c_str(), created.signing ? "yes" : "no (listed: switch in Build Settings > Bundles once the app update has shipped)",
+                    writtenTo.string().c_str());
         for (const BundleContentKeyInfo& key : bundlekeys::contentKeys(projectPath))
             if (key.current) std::printf("content_key: %s\n", key.id.c_str());
         std::printf("note: back up %s: without it no installed game accepts another bundle signed by this project\n", writtenTo.string().c_str());
+        return 0;
+    }
+
+    if (action == "remove-key") {
+        if (projectPath.empty() || files.size() != 1) {
+            std::fprintf(stderr, "bundle remove-key: one key id and --project (try --help)\n");
+            return 2;
+        }
+        const std::string id = files.front().filename().string();
+        BundleSigningFile file;
+        std::string error;
+        if (!bundlekeys::read(projectPath, file, error) || !bundlekeys::dropKey(file, id, error)) {
+            std::fprintf(stderr, "bundle remove-key: %s\n", error.c_str());
+            return 1;
+        }
+        const io::WriteResult written = bundlekeys::write(projectPath, file);
+        if (!written.ok()) {
+            std::fprintf(stderr, "bundle remove-key: %s\n", io::describeWriteError(written).c_str());
+            return 1;
+        }
+        std::printf("removed: %s\nnote: %s\n", id.c_str(), bundlekeys::REMOVE_WARNING);
         return 0;
     }
 
@@ -1088,7 +1129,7 @@ int ShippingCommands::runBundle(int argc, char** argv, const char* executableNam
         return failed ? 1 : 0;
     }
 
-    std::fprintf(stderr, "bundle: unknown action %s (info, check, create-key; try --help)\n", action.c_str());
+    std::fprintf(stderr, "bundle: unknown action %s (info, check, create-key, remove-key; try --help)\n", action.c_str());
     return 2;
 }
 

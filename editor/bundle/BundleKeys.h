@@ -68,6 +68,7 @@ namespace jasperengine::editor {
         std::string id;
         std::string created;
         bool current = false;
+        bool secretAvailable = false;
     };
 
     // A content key for one build or export; wiped when it goes
@@ -96,6 +97,7 @@ namespace jasperengine::editor {
         std::string fingerprint;
         std::string created;
         bool signing = false;
+        bool secretAvailable = false;                    // the secret key file on this computer holds it
     };
 
     // The signing key, for one export; its seed is wiped when it goes
@@ -145,8 +147,16 @@ namespace jasperengine::editor {
         // is read from now, else defaultSecretPath), its public key listed and made the signing
         // one; the per-user setting then names the file unless JASPER_BUNDLE_SIGNING_KEY does.
         // Refuses a secret file inside the project.
+        // With a signing key listed already this is a rotation: bundles the new key signs open only in
+        // games built after it was listed, so `makeSigning` false lists it (every build from now on
+        // accepts it) and keeps signing with the old one until an app update has shipped
         bool createKey(const std::filesystem::path& projectPath, const std::filesystem::path& secretFile, BundleKeyInfo& created,
-                       std::filesystem::path& writtenTo, std::string& error);
+                       std::filesystem::path& writtenTo, std::string& error, bool makeSigning = true);
+        // What a rotation means, for the dialog and the CLI to say before it happens (R27)
+        extern const char* const ROTATION_WARNING;
+        extern const char* const CONTENT_ROTATION_WARNING;
+        // Removing a key: games built from now on stop accepting what it signs or encrypts
+        extern const char* const REMOVE_WARNING;
         // The signing key for an export: false with an error naming the fix (no key, no secret
         // file set, the file missing or unreadable, or holding no seed of the signing key)
         bool loadSigningKey(const std::filesystem::path& projectPath, BundleSigningKey& out, std::string& error);
@@ -161,7 +171,17 @@ namespace jasperengine::editor {
         // Rotation: a new content key added to the secret file (where it is read from now, else
         // `secretFile`, else defaultSecretPath), listed and made current; the older ones stay listed
         bool createContentKey(const std::filesystem::path& projectPath, const std::filesystem::path& secretFile, BundleContentKeyInfo& created,
-                              std::filesystem::path& writtenTo, std::string& error);
+                              std::filesystem::path& writtenTo, std::string& error, bool makeCurrent = true);
+
+        // The ids whose secrets the secret key file on this computer holds (signing and content
+        // keys); empty when there is none or it cannot be read
+        std::vector<std::string> secretIds(const std::filesystem::path& projectPath);
+        // Edits of the public list, on the file as read (the caller writes it, as one undo step):
+        // the key that signs (it must be listed and its secret on this computer), the current
+        // content key (likewise), and Remove (never the signing or the current one)
+        bool chooseSigningKey(BundleSigningFile& file, const std::string& id, const std::vector<std::string>& secrets, std::string& error);
+        bool chooseContentKey(BundleSigningFile& file, const std::string& id, const std::vector<std::string>& secrets, std::string& error);
+        bool dropKey(BundleSigningFile& file, const std::string& id, std::string& error);
         // Remove: later builds no longer carry the key (the current one is refused: create another first)
         bool removeContentKey(const std::filesystem::path& projectPath, const std::string& id, std::string& error);
         // Every listed content key, the current one first, from the secret file: false with an error

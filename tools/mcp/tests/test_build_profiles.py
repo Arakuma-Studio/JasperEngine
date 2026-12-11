@@ -541,7 +541,12 @@ async def test_build_project_bundle(ed: Editor):
                                    capture_output=True, text=True, timeout=300, env=variables)
     ed.check_eq(made.returncode, 0, f"stdout {made.stdout[-2000:]} stderr {made.stderr[-2000:]}")
     try:
-        ed.check_eq((await ed.call("get_build_info"))["bundle_signing"]["key"], True, "the key shows at once")
+        signing_info = (await ed.call("get_build_info"))["bundle_signing"]
+        ed.check_eq(signing_info["key"], True, "the key shows at once")
+        # R27, R64: the listed keys by id, the one that signs and whether this computer holds its secret
+        ed.check_eq([(k["signs"], isinstance(k["secret_available"], bool), len(k["id"])) for k in signing_info["keys"]], [(True, True, 16)],
+                    f"{signing_info}")
+        ed.check_eq([(k["current"], len(k["id"])) for k in signing_info["content_keys"]], [(True, 32)], f"{signing_info}")
         exported = await build(ed, out, bundle="bonus", platform="linux")
         ed.check_eq([b["name"] for b in exported["bundles"]], ["bonus"])
         written = exported["bundles"][0]

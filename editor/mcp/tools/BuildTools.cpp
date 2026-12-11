@@ -2020,6 +2020,15 @@ void getBuildInfoTool(const CallPtr& call) {
         data["bundles"] = list;
         const BundleSigningInfo signing = bundlepanel::signing(*project);
         data["bundle_signing"] = {{"key", signing.hasKey}, {"fingerprint", signing.fingerprint}, {"secret_key_from", signing.secretKeyFrom}};
+        // R27, R39, R64: every listed key, by id (never a key); making or rotating one is a person's action
+        Json listedKeys = Json::array();
+        for (const BundleKeyInfo& key : signing.keys)
+            listedKeys.push_back({{"id", key.id}, {"created", key.created}, {"signs", key.signing}, {"secret_available", key.secretAvailable}});
+        data["bundle_signing"]["keys"] = listedKeys;
+        Json contentKeys = Json::array();
+        for (const BundleContentKeyInfo& key : signing.contentKeys)
+            contentKeys.push_back({{"id", key.id}, {"created", key.created}, {"current", key.current}, {"secret_available", key.secretAvailable}});
+        data["bundle_signing"]["content_keys"] = contentKeys;
         bundleText = " Bundles (sizes are source estimates): " + bundleText + "." +
                      (signing.hasKey ? std::string() : " No signing key: bundles cannot be exported until the user creates one (Build Settings > Bundles).");
         if (errors) bundleNext = "each bundle error names its fix (edit_bundle edits bundles)";

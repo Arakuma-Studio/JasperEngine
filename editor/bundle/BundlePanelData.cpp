@@ -117,6 +117,8 @@ BundleSigningInfo bundlepanel::signing(const Project& project) {
         // R64: the current content key, by its id only
         info.contentKeyId = file.contentKey;
     }
+    info.keys = bundlekeys::list(project.getProjectPath());
+    info.contentKeys = bundlekeys::contentKeys(project.getProjectPath());
     const BundleSecretLocation location = bundlekeys::secretLocation(project.getProjectPath());
     info.secretKeyFile = location.path;
     info.secretKeyFrom = location.source == BundleSecretLocation::Source::None ? "none set (Create Key saves one and remembers where, per user)"
@@ -124,10 +126,14 @@ BundleSigningInfo bundlepanel::signing(const Project& project) {
     return info;
 }
 
-bool bundlepanel::createKey(Project& project, const fs::path& secretKeyFile, std::string& error) {
-    BundleKeyInfo created;
+bool bundlepanel::createKey(Project& project, const fs::path& secretKeyFile, std::string& error, bool activate, bool content) {
     fs::path writtenTo;
-    return bundlekeys::createKey(project.getProjectPath(), secretKeyFile, created, writtenTo, error);
+    if (content) {
+        BundleContentKeyInfo created;
+        return bundlekeys::createContentKey(project.getProjectPath(), secretKeyFile, created, writtenTo, error, activate);
+    }
+    BundleKeyInfo created;
+    return bundlekeys::createKey(project.getProjectPath(), secretKeyFile, created, writtenTo, error, activate);
 }
 
 fs::path bundlepanel::defaultSecretKeyFile(const Project& project) {

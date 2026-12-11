@@ -246,6 +246,66 @@ TEST(ContentKeys, ListRoundTripsWithUnknownKeysAndMissingKeysNameTheFix) {
     EXPECT_TRUE(holds(fileText(secret), "future")) << fileText(secret);
 }
 
+TEST(ContentKeys, RotationWithKeepSigningListsTheKeyAndTheSwitchSigns) {
+    KeyProject dirs;
+    const fs::path secret = dirs.secrets.path() / "game.jbkey";
+    SecretVariable variable(secret);
+    BundleKeyInfo first, second;
+    fs::path writtenTo;
+    std::string error;
+    ASSERT_TRUE(bundlekeys::createKey(dirs.project.path(), fs::path(), first, writtenTo, error)) << error;
+    // the first key signs whatever is asked: there is no other
+    ASSERT_TRUE(bundlekeys::createKey(dirs.project.path(), fs::path(), second, writtenTo, error, false)) << error;
+    EXPECT_FALSE(second.signing);
+    std::vector<BundleKeyInfo> listed = bundlekeys::list(dirs.project.path());
+    ASSERT_EQ(listed.size(), 2u);
+    EXPECT_TRUE(listed[0].signing);
+    EXPECT_FALSE(listed[1].signing);
+    EXPECT_TRUE(listed[0].secretAvailable && listed[1].secretAvailable);
+    BundleSigningKey key;
+    ASSERT_TRUE(bundlekeys::loadSigningKey(dirs.project.path(), key, error)) << error;
+    EXPECT_EQ(key.id, first.id);
+    // every listed key goes into builds, the kept one included
+    EXPECT_EQ(bundlekeys::publicKeys(dirs.project.path()).size(), 2u);
+
+    // the switch: an edit of the public list alone
+    BundleSigningFile file;
+    ASSERT_TRUE(bundlekeys::read(dirs.project.path(), file, error)) << error;
+    const std::string secretBefore = fileText(secret);
+    EXPECT_FALSE(bundlekeys::chooseSigningKey(file, "0000000000000000", bundlekeys::secretIds(dirs.project.path()), error));
+    EXPECT_FALSE(bundlekeys::chooseSigningKey(file, second.id, {first.id}, error));
+    EXPECT_TRUE(holds(error, "does not hold key")) << error;
+    ASSERT_TRUE(bundlekeys::chooseSigningKey(file, second.id, bundlekeys::secretIds(dirs.project.path()), error)) << error;
+    ASSERT_TRUE(bundlekeys::write(dirs.project.path(), file).ok());
+    ASSERT_TRUE(bundlekeys::loadSigningKey(dirs.project.path(), key, error)) << error;
+    EXPECT_EQ(key.id, second.id);
+    EXPECT_EQ(fileText(secret), secretBefore);
+
+    // Remove: never the key that signs or the current content key; another one goes
+    ASSERT_TRUE(bundlekeys::read(dirs.project.path(), file, error)) << error;
+    EXPECT_FALSE(bundlekeys::dropKey(file, second.id, error));
+    EXPECT_TRUE(holds(error, "signing key")) << error;
+    EXPECT_FALSE(bundlekeys::dropKey(file, file.contentKey, error));
+    EXPECT_TRUE(holds(error, "current one")) << error;
+    EXPECT_FALSE(bundlekeys::dropKey(file, "ffffffffffffffff", error));
+    ASSERT_TRUE(bundlekeys::dropKey(file, first.id, error)) << error;
+    EXPECT_EQ(file.keys.size(), 1u);
+
+    // a content key kept for later, then made current
+    BundleContentKeyInfo kept;
+    ASSERT_TRUE(bundlekeys::createContentKey(dirs.project.path(), fs::path(), kept, writtenTo, error, false)) << error;
+    EXPECT_FALSE(kept.current);
+    std::vector<BundleContentKey> keys;
+    ASSERT_TRUE(bundlekeys::loadContentKeys(dirs.project.path(), keys, error)) << error;
+    ASSERT_EQ(keys.size(), 2u);
+    EXPECT_NE(keys[0].id, kept.id);
+    ASSERT_TRUE(bundlekeys::read(dirs.project.path(), file, error)) << error;
+    ASSERT_TRUE(bundlekeys::chooseContentKey(file, kept.id, bundlekeys::secretIds(dirs.project.path()), error)) << error;
+    ASSERT_TRUE(bundlekeys::write(dirs.project.path(), file).ok());
+    ASSERT_TRUE(bundlekeys::loadContentKeys(dirs.project.path(), keys, error)) << error;
+    EXPECT_EQ(keys[0].id, kept.id);
+}
+
 // ---------------------------------------------------------------- the vault (R59, R61)
 
 TEST(ContentKeyVault, BlockRebuildsEveryKeyAndHoldsNoKeyOrShare) {
