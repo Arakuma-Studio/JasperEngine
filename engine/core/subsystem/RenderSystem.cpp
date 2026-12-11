@@ -103,6 +103,7 @@
 #include "vfx/VfxRender.h"
 #endif
 #include <cstddef>
+#include <cstdio>
 #include <memory>
 #include <algorithm>
 #include <chrono>
@@ -116,6 +117,9 @@
 #include <cstdint>
 #include <climits>
 #include <cstring>
+#if JASPERENGINE_DRAW_RANGE_CHECK
+#include "sokol/SokolDrawRangeCheck.h"
+#endif
 
 using namespace jasperengine;
 
@@ -228,6 +232,48 @@ namespace {
             return sizeof(float) * 8;
         return sizeof(float) * 4;
     }
+
+#if JASPERENGINE_DRAW_RANGE_CHECK
+    // (the draw range diagnostic) the largest joint index a submesh's vertices name, as stored
+    // (UBYTE4N or USHORT4N ids times their normAdjust are the stored integers); UNKNOWN_JOINT when
+    // its bytes are not on the CPU or of a type not read
+    uint32_t drawRangeMaxJoint(const Buffer* buffer, const Attribute* attribute){
+        if (!buffer || !attribute || !buffer->getData())
+            return SokolDrawRangeCheck::UNKNOWN_JOINT;
+        size_t size = 0;
+        switch (attribute->getDataType()){
+        case AttributeDataType::BYTE: case AttributeDataType::UNSIGNED_BYTE: size = 1; break;
+        case AttributeDataType::SHORT: case AttributeDataType::UNSIGNED_SHORT: size = 2; break;
+        case AttributeDataType::INT: case AttributeDataType::UNSIGNED_INT: case AttributeDataType::FLOAT: size = 4; break;
+        default: return SokolDrawRangeCheck::UNKNOWN_JOINT;
+        }
+        const unsigned int elements = attribute->getElements();
+        const size_t stride = buffer->getStride() ? buffer->getStride() : size * elements;
+        const unsigned char* data = buffer->getData();
+        uint32_t maxJoint = 0;
+        for (size_t v = 0; v < attribute->getCount(); v++){
+            for (unsigned int e = 0; e < elements; e++){
+                const size_t at = attribute->getOffset() + v * stride + e * size;
+                if (at + size > buffer->getSize())
+                    return SokolDrawRangeCheck::UNKNOWN_JOINT;
+                double value = 0.0;
+                switch (attribute->getDataType()){
+                case AttributeDataType::BYTE: value = (int8_t)data[at]; break;
+                case AttributeDataType::UNSIGNED_BYTE: value = data[at]; break;
+                case AttributeDataType::SHORT: { int16_t x; std::memcpy(&x, data + at, 2); value = x; break; }
+                case AttributeDataType::UNSIGNED_SHORT: { uint16_t x; std::memcpy(&x, data + at, 2); value = x; break; }
+                case AttributeDataType::INT: { int32_t x; std::memcpy(&x, data + at, 4); value = x; break; }
+                case AttributeDataType::UNSIGNED_INT: { uint32_t x; std::memcpy(&x, data + at, 4); value = x; break; }
+                default: { float x; std::memcpy(&x, data + at, 4); value = x; break; }
+                }
+                if (value > (double)maxJoint)
+                    maxJoint = value >= 4294967294.0 ? 4294967294u : (uint32_t)value;
+            }
+        }
+        return maxJoint;
+    }
+
+#endif
 
     // The palette rows a skinned vertex input fetches: one past the largest joint index the
     // skinning shader computes from it (includes/skinning.glsl: int(a_boneIds[k] * normAdjust.x),
@@ -8052,6 +8098,16 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
             mesh.submeshes[i].slotVSSkinning = shaderData.getUniformBlockIndex(UniformBlockType::VS_SKINNING);
             if (!bindSkinningResource(render, shaderData, mesh))
                 return false;
+#if JASPERENGINE_DRAW_RANGE_CHECK
+            {
+                // the palette a skinned draw of this mesh fetches from, and the joints its vertices name
+                const LodAttribute boneIds = findSubmeshAttribute(mesh.submeshes[i], buffers, AttributeType::BONEIDS);
+                if (boneIds.attribute){
+                    SokolDrawRangeCheck::onSkinPalette(entity, scene->getEntityName(entity), drawRangeMaxJoint(boneIds.buffer, boneIds.attribute),
+                                                       (uint32_t)mesh.bonesMatrix.stored());
+                }
+            }
+#endif
         }
         if (mesh.submeshes[i].hasMorphTarget){
             mesh.submeshes[i].slotVSMorphTarget = shaderData.getUniformBlockIndex(UniformBlockType::VS_MORPHTARGET);
@@ -11680,7 +11736,22 @@ void RenderSystem::refreshCustomUniforms(MeshComponent& mesh){
     writeCustomUniforms(scene, mesh);
 }
 
+#if JASPERENGINE_DRAW_RANGE_CHECK
+namespace{
+    // the draw range diagnostic names the entity (and its model file) whose draws follow
+    void noteDrawRangeOwner(Scene* scene, Entity entity){
+        std::string name = scene->getEntityName(entity);
+        if (const ModelComponent* model = scene->findComponent<ModelComponent>(entity))
+            name += " [" + model->loadedFilename + "]";
+        SystemRender::setDrawRangeOwner(entity, name);
+    }
+}
+#endif
+
 bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& transform, CameraComponent& camera, Transform& camTransform, PipelineType pipType, InstancedMeshComponent* instmesh, TerrainComponent* terrain, TilemapComponent* tilemap, int terrainView, int instanceView, const LodView* lodView){
+#if JASPERENGINE_DRAW_RANGE_CHECK
+    noteDrawRangeOwner(scene, entity);
+#endif
     if (mesh.loaded && !mesh.needReload){
 
         if (terrain && terrain->needUpdateTexture){
@@ -12291,6 +12362,9 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
 }
 
 bool RenderSystem::drawMeshDepth(Entity entity, MeshComponent& mesh, Transform& transform, const float cameraFar, const Plane frustumPlanes[6], vs_depth_t vsDepthParams, InstancedMeshComponent* instmesh, TerrainComponent* terrain, TilemapComponent* tilemap, bool forSSAO, PipelineType pipelineType, int instanceView, const LodView* lodView){
+#if JASPERENGINE_DRAW_RANGE_CHECK
+    noteDrawRangeOwner(scene, entity);
+#endif
     // shadow passes only draw casters; the SSAO depth pre-pass draws every opaque mesh
     if (mesh.loaded && !mesh.needReload && (mesh.castsShadowMaps() || forSSAO)){
 
@@ -18232,6 +18306,28 @@ std::vector<std::string> RenderSystem::describeNotLoaded() const{
     });
     return out;
 }
+
+#if JASPERENGINE_DRAW_RANGE_CHECK
+std::vector<std::string> RenderSystem::describeNotLoadedState(size_t limit) const{
+    std::vector<std::string> out;
+    forEachLoad([&](bool isLoaded, Entity entity, const char* what){
+        if (isLoaded || out.size() >= limit) return;
+        std::string line = (entity == NULL_ENTITY ? std::string("scene") : scene->getEntityName(entity)) + " #" + std::to_string(entity) + " (" + what + ")";
+        if (const MeshComponent* mesh = entity == NULL_ENTITY ? nullptr : scene->findComponent<MeshComponent>(entity)){
+            const ModelComponent* model = scene->findComponent<ModelComponent>(entity);
+            char state[320];
+            snprintf(state, sizeof(state), ": loadCalled %d loaded %d needReload %d needVariantReload %d loadFailed %d missingBuffer %d "
+                     "submeshes %u buffer %zu indices %zu external %u model %s%s",
+                     (int)mesh->loadCalled, (int)mesh->loaded, (int)mesh->needReload, (int)mesh->needVariantReload, (int)mesh->loadFailed,
+                     (int)mesh->loadMissingBuffer, mesh->numSubmeshes, mesh->buffer.getSize(), mesh->indices.getSize(), mesh->numExternalBuffers,
+                     model ? model->loadedFilename.c_str() : "-", (model && model->needUpdateModel) ? " (loading)" : "");
+            line += state;
+        }
+        out.push_back(line);
+    });
+    return out;
+}
+#endif
 
 void RenderSystem::forEachLoad(const std::function<void(bool, Entity, const char*)>& visit) const{
 #if JASPERENGINE_VOXEL
