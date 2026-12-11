@@ -240,9 +240,10 @@ return Computed
 
 COMPUTED = """local Computed = {}
 function Computed:init()
-  -- a path built at run time: the closure cannot see it
+  -- a path built at run time the closure cannot see: string.format, not a ".." chain (a chain
+  -- handed to a loader keeps what it may name)
   local name = "un" .. "used"
-  self.texture = Texture("textures/" .. name .. ".png")
+  self.texture = Texture(string.format("%s/%s.%s", "textures", name, "png"))
   self.texture:load()
 end
 return Computed
@@ -316,7 +317,7 @@ function Late:onUpdate()
   lateFrames = (lateFrames or 0) + 1
   if not self.texture then
     local name = "la" .. "te"
-    self.texture = Texture("textures/" .. name .. ".png")
+    self.texture = Texture(string.format("%s/%s.%s", "textures", name, "png"))
     self.texture:load()
   end
 end
