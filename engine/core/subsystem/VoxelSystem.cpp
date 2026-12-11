@@ -1107,6 +1107,15 @@ std::map<voxel::BlockKey, voxel::MeshId> VoxelSystem::getVisibleBlocks(Entity ow
     return state ? state->scheduler.visible() : std::map<voxel::BlockKey, voxel::MeshId>{};
 }
 
+bool VoxelSystem::hasPendingWork() const{
+    if (states.empty()) return false;
+    if (queue && (queue->queued() > 0 || queue->inFlight() > 0)) return true;
+    for (const auto& item : states){
+        if (!item.second->uploadQueue.empty() || item.second->scheduler.hasRequests()) return true;
+    }
+    return false;
+}
+
 void VoxelSystem::finishPendingWork(){
     for (int guard = 0; guard < 4096; guard++){
         if (queue) queue->finishAll();
