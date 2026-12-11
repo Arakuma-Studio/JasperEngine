@@ -1034,3 +1034,33 @@ and assert on log lines (the harness of `test_build_profiles.py::test_profile_ru
   every Android ABI (`engine/libs/lua/PATCHES.md` 3, asserted at compile time), so R55's "a target
   whose number sizes differ gets its own compile" has no case left. Not run on a 32-bit device:
   no lane has one.
+- **One more error code (R42).** Besides the statuses, `restart_required` and
+  `not_in_bundle_directory`, a call answers `not_available` when the game has no bundles (it was
+  built without a signing key, so its build has no `bundles/index.json`), when an option names
+  what this player does not do, and when a remembered key cannot be kept (no project content key).
+  The message names which.
+- **What the bundles' settings can change (R18).** The bundles mount in `runGame`, after the
+  player has read the build's own `game.json` to open its window. So the window (mode, size,
+  title, icon), the app's identity and storage folder, logging and crash reporting always come
+  from the build; the settings `runGame` applies (tags, layers, physics, audio, input, the scene
+  and prefab lists, the start scene of the active `base`) come from the newest active bundle. The
+  player's `--scene` names a scene of the build's own list. Bundles mount only for a build's own
+  content (`content://`), not for a project's CMake build that reads the editor's cooked folder.
+- **An older content major is `needs_update` (R25).** A bundle whose content format major is older
+  than the player's is refused with `needs_update` ("export the bundle again with the editor of
+  this player's version"): the fix is a new export, not an app update. A newer major stays
+  `needs_app_update`.
+- **The catalog's signature (R65).** A `.jcatalog` is not a pack with a trailer: it is a 116-byte
+  envelope (`JCAT`, version, flags, signer key id, Ed25519 signature, nonce, payload size) and the
+  catalog's JSON, encrypted with Protect Content. The signature covers every byte of the file but
+  the signature itself, flags and nonce included, and is checked before anything is decrypted or
+  parsed (`engine/core/bundle/BundleCatalogFile.h`). An output folder whose catalog the project's
+  keys do not verify gets a new one (`W-BUNDLE-CATALOG-REPLACED`).
+- **A superseded embedded bundle's leftovers stay readable (R15).** The bundle table serves what
+  active bundle files hold; everything else is the build's, read as without bundles. So when a
+  newer `base` file supersedes the embedded `base`, what only the embedded build holds (deleted in
+  the newer export) stays usable: its files, its Lua modules (as plain modules no bundle holds),
+  and its scenes and prefabs, which stay registered from the build's `game.json`. A bundle file
+  replaces what it holds; it does not take away what it lacks.
+- **The stamp of a player build (R10).** `--stamp` goes with `--bundle` only; the stamp of the
+  bundles a player build embeds follows `SOURCE_DATE_EPOCH`, else the build's time.

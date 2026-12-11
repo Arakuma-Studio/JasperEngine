@@ -1245,3 +1245,16 @@ headless run never exited). `LSMinimumSystemVersion` of an export is 12.0, the b
 Left: dsymutil skips liblexbor.a members with duplicate names (`tag.c.o`, `error.c.o`), so those
 lexbor objects have no debug information in the player's dSYM; the glcore macOS runtime and the
 iOS xcframework template were not run.
+
+## Deviations
+
+- **2026-12-11: `game.json` schema 2 and prefab identity (D4, content-bundles R12).** D4's
+  `game.json` is schema 1, which lists prefabs by build-local id (`"prefabs":[{"id":1,...,
+  "file":"prefabs/1.jpfb"}]`). Since content format 1.15 a prefab is known by its GUID:
+  `game.json` is schema 2 and lists `"prefabs":[{"guid":"…","name":"…","file":"prefabs/<guid>.jpfb"}]`,
+  a cooked prefab's header id is 0, and every build is content format 1.15 (a runtime of 1.14 or
+  older is never paired with it). A player refuses a schema 1 `game.json` and asks for a new build.
+  A build of a project with a bundle signing key also writes `bundles/index.json` and
+  `bundles/<name>.json` beside `game.json` (docs/specs/content-bundles.md R11). The D4 example above
+  stays as the record of what S30 shipped; `engine/core/player/PlayerConfig.cpp` is the current
+  shape.
