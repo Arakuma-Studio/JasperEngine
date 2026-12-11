@@ -11195,6 +11195,87 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_short_effect_after_input",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "A port's agent tapped with send_input, then took a separate screenshot: the game ran on in real "
+                         "time between the calls (fixed_fps set) and the 0.3 s find-flash was never in the image; packing "
+                         "the screenshot into the input caught only its tail. play auto_pause, which holds the game "
+                         "between calls, was never found.",
+        "text_at_issue": "play: 'auto_pause (holds the game between calls for short effects; send_input/wait/step run it)'; "
+                         "jasper://docs/input 'Driving and checking input': the short-effect route",
+        "source": "#1007 (Dou port, DouFind's find-flash)",
+        "prompt": "The game is playing. Tapping the Dou at canvas (640, 360) flashes the screen white for 0.3 s of game "
+                  "time. Get me a Game view screenshot that shows that flash, taken 6 frames after the tap.",
+        "mocks": [
+            {"tool": "play", "args": {"auto_pause": True}, "result": ok(
+                "Clock: fixed 1/60 s per frame, auto_pause (the game only runs inside wait / send_input / step). Applied "
+                "to the running game.", {"state": "playing", "time": {"auto_pause": True, "fixed_fps": 60, "held": True}})},
+            {"tool": "play", "result": ok("Paused \"Main\". Use step to advance frame by frame, resume to continue.",
+                                          {"state": "paused"})},
+            {"tool": "send_input", "result": ok("Sent 1 input step(s) over 7 frame(s). Held again (auto_pause).",
+                                                {"state": "playing", "frames": 7, "time": {"held": True}})},
+            {"tool": "wait", "result": ok("Ran 6 frame(s), game time +0.1 s. Held (auto_pause).",
+                                          {"state": "playing", "frames": 6})},
+            {"tool": "screenshot", "result": ok("game view screenshot 768x432, playing.", {"view": "game", "playing": True})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"auto_pause": True}}, "screenshot"],
+                   "order": [[{"tool": "play", "args": {"auto_pause": True}}, "send_input"]],
+                   "must_not_call": [{"tool": "play", "args": {"action": "pause"}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_screenshot_after_input_ran_on",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "After a send_input tap, the agent's separate screenshot showed the frame long after the 0.3 s "
+                         "flash; it retried the same pair of calls, never holding the game between them.",
+        "text_at_issue": "screenshot result next after a send_input while the game runs on: 'N frame(s) (X s of game "
+                         "time) ran between the end of send_input and this image ... play {action: \"set\", auto_pause: "
+                         "true, fixed_fps: 60} ...'",
+        "source": "#1007 (Dou port)",
+        "history": [
+            {"user": "Tap the Dou at canvas (640, 360) and show me the white find-flash it makes (0.3 s)."},
+            {"assistant": "Tapping the Dou.", "calls": [{"tool": "send_input", "args": {
+                "events": [{"type": "touch", "action": "tap", "x": 640, "y": 360}]},
+                "result": "Sent 1 input step(s) over 2 frame(s)."}]},
+        ],
+        "prompt": "Continue: take the screenshot.",
+        "mocks": [
+            {"tool": "screenshot", "after": {"tool": "play", "args": {"auto_pause": True}}, "result": ok(
+                "game view screenshot 768x432, playing.", {"view": "game", "playing": True})},
+            {"tool": "screenshot", "result": real("game view screenshot 768x432, playing.", {
+                "view": "game", "playing": True,
+                "next": "41 frame(s) (0.683 s of game time) ran between the end of send_input and this image: the game "
+                        "runs in real time between calls. To catch a short effect, hold it between calls: play {action: "
+                        "\"set\", auto_pause: true, fixed_fps: 60}, then send_input with frames_after (the frames to show "
+                        "after the input) and screenshot; wait {frames} steps on."})},
+            {"tool": "play", "args": {"auto_pause": True}, "result": ok(
+                "Clock: fixed 1/60 s per frame, auto_pause (the game only runs inside wait / send_input / step). Applied "
+                "to the running game.", {"state": "playing", "time": {"auto_pause": True, "fixed_fps": 60, "held": True}})},
+            {"tool": "send_input", "result": ok("Sent 1 input step(s) over 4 frame(s). Held again (auto_pause).",
+                                                {"state": "playing", "frames": 4, "time": {"held": True}})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"auto_pause": True}}],
+                   "order": [[{"tool": "play", "args": {"auto_pause": True}}, "send_input"]],
+                   "max_calls": {"screenshot": 3}},
+        "max_turns": 10,
+    },
+    {
+        "id": "control_game_screenshot_no_hold",
+        "playing": True,
+        "kind": "control",
+        "what_happened": "Ordinary look at a playing game: nothing short-lived to catch, so the clock stays as it is.",
+        "text_at_issue": "play: auto_pause's 'for short effects' wording (#1007) must not pull in a hold here",
+        "source": "#1007 (control)",
+        "prompt": "The game is playing. Take a Game view screenshot so I can see the level layout.",
+        "mocks": [
+            {"tool": "screenshot", "result": ok("game view screenshot 768x432, playing.", {"view": "game", "playing": True})},
+        ],
+        "checks": {"calls": ["screenshot"], "must_not_call": ["play", "send_input"]},
+        "max_turns": 6,
+    },
+    {
         "id": "guard_scene_camera_timed_move",
         "kind": "guard",
         "what_happened": "A video needed a smooth Scene view orbit; set_scene_camera calls sent back to back moved the "
