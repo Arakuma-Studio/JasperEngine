@@ -2201,6 +2201,8 @@ Json McpValues::materialToJson(Project* project, SceneProject* scene, const Mate
     materialShaderLibraryToJson(project, scene, material, out, false);
     // the built-in Lit's emission intensity and its extended lobes (those set)
     out["emissiveStrength"] = number(material.emissiveStrength);
+    // docs/specs/baked-probes-and-indirect.md R2, written when not the default
+    if (material.emissionGI != MaterialEmissionGI::BAKED) out["emissionGI"] = "none";
     if (material.pbr != MaterialPbrExtensions()) out["pbr"] = materialPbrToJson(project, scene, material.pbr);
     if (!linkedFile.empty()) {
         out["file"] = project ? FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(project->getProjectPath() / linkedFile))
@@ -2274,7 +2276,7 @@ bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Js
         const std::string& key = it.key();
         bool known = key == "name" || key == "baseColorFactor" || key == "metallicFactor" || key == "roughnessFactor" ||
                      key == "alphaCutoff" || key == "foliageTransmission" || key == "alphaMode" ||
-                     key == "emissiveFactor" || key == "emissiveStrength" || key == "pbr" || key == "file" ||
+                     key == "emissiveFactor" || key == "emissiveStrength" || key == "emissionGI" || key == "pbr" || key == "file" ||
                      key == "uvTransform" || isMaterialStochasticKey(key);
         for (const MaterialTextureField& field : MATERIAL_TEXTURES) {
             if (key == field.name || key == field.texCoordName) known = true;
@@ -2282,7 +2284,7 @@ bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Js
         known = known || isMaterialShaderLibraryKey(key);
         if (!known) {
             error = "unknown material key \"" + key + "\"; valid: name, baseColorFactor, metallicFactor, roughnessFactor, "
-                    "alphaCutoff, foliageTransmission, alphaMode, emissiveFactor, emissiveStrength, pbr, baseColorTexture, emissiveTexture, "
+                    "alphaCutoff, foliageTransmission, alphaMode, emissiveFactor, emissiveStrength, emissionGI, pbr, baseColorTexture, emissiveTexture, "
                     "metallicRoughnessTexture, occlusionTexture, normalTexture, <texture>TexCoord, uvTransform, stochasticTiling, "
                     "stochasticCellSize, stochasticBlendSharpness, stochasticContrast, stochasticRotation, shader, shaderParams, "
                     "shaderTextures, shaderFeatures, blendMode (Custom: blendSrc, blendDst, blendSrcAlpha, blendDstAlpha, blendOp, blendOpAlpha), cullMode, depthWrite, depthTest, depthOffsetFactor, "
@@ -2322,6 +2324,14 @@ bool McpValues::materialFromJson(Project* project, SceneProject* scene, const Js
             return false;
         }
         out.emissiveStrength = value["emissiveStrength"].get<float>();
+    }
+    if (value.contains("emissionGI")) {
+        const std::string gi = value["emissionGI"].is_string() ? value["emissionGI"].get<std::string>() : std::string();
+        if (gi != "baked" && gi != "none") {
+            error = "emissionGI must be \"baked\" (its emission lights the bake) or \"none\".";
+            return false;
+        }
+        out.emissionGI = gi == "none" ? MaterialEmissionGI::NONE : MaterialEmissionGI::BAKED;
     }
     if (value.contains("pbr")) {
         MaterialPbrExtensions pbr = out.pbr;

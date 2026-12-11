@@ -10,8 +10,10 @@
 #include "Scene.h"
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
+#include "command/type/CreateEntityCmd.h"
 #include "command/type/SetAssetMetaCmd.h"
 #include "component/LightComponent.h"
+#include "component/LightProbeGroupComponent.h"
 #include "component/MeshComponent.h"
 #include "component/PositionTweenComponent.h"
 #include "component/Transform.h"
@@ -170,24 +172,32 @@ TEST_F(LightingWindowTest, FixRunsOneUndoableEdit){
     EXPECT_EQ(history->position(), before);
 }
 
-// AC26, R66, R83: the six settings take only what settingProblem allows, each edit is one undo step
+// AC26, R66, R83 (and the probes spec's R47): the settings take only what settingProblem allows, each edit is one undo step
 TEST_F(LightingWindowTest, SettingsEditsAreUndoable){
     std::vector<std::string> properties;
     for (const lightingui::BakeSettingRow& row : lightingui::bakeSettingRows()) properties.push_back(row.property);
     EXPECT_EQ(properties, (std::vector<std::string>{"bake_texels_per_meter", "bake_max_atlas_size", "bake_mask_channels", "bake_bounce_channels",
-                                                    "bake_bounce_samples", "bake_depth_tile_size"}));
+                                                    "bake_bounce_samples", "bake_depth_tile_size", "bake_indirect", "bake_indirect_bounces",
+                                                    "bake_sky_samples", "bake_indirect_resolution", "bake_light_probes", "bake_probe_spacing",
+                                                    "bake_max_probes", "bake_reflection_bounces"}));
     EXPECT_EQ(lightingui::allowedSettingValues("bake_max_atlas_size"), (std::vector<int>{512, 1024, 2048, 4096}));
     EXPECT_EQ(lightingui::allowedSettingValues("bake_mask_channels"), (std::vector<int>{4, 8, 12, 16}));
     EXPECT_EQ(lightingui::allowedSettingValues("bake_bounce_channels"), (std::vector<int>{0, 4, 8}));
     EXPECT_EQ(lightingui::allowedSettingValues("bake_depth_tile_size"), (std::vector<int>{32, 64, 128}));
     EXPECT_TRUE(lightingui::allowedSettingValues("bake_texels_per_meter").empty());
     EXPECT_TRUE(lightingui::allowedSettingValues("bake_bounce_samples").empty());
+    // docs/specs/baked-probes-and-indirect.md R47: ranges, a checkbox and a named setting take no list
+    EXPECT_TRUE(lightingui::allowedSettingValues("bake_indirect").empty());
+    EXPECT_TRUE(lightingui::allowedSettingValues("bake_light_probes").empty());
+    EXPECT_TRUE(lightingui::allowedSettingValues("bake_probe_spacing").empty());
 
     CommandHistory* history = CommandHandle::get(sceneId);
     const size_t before = history->position();
     const std::vector<std::pair<std::string, double>> edits = {
         {"bake_texels_per_meter", 8.5}, {"bake_max_atlas_size", 1024}, {"bake_mask_channels", 12},
-        {"bake_bounce_channels", 0}, {"bake_bounce_samples", 64}, {"bake_depth_tile_size", 128}};
+        {"bake_bounce_channels", 0}, {"bake_bounce_samples", 64}, {"bake_depth_tile_size", 128},
+        {"bake_indirect", 1}, {"bake_indirect_bounces", 3}, {"bake_sky_samples", 256}, {"bake_indirect_resolution", 2.5},
+        {"bake_light_probes", 2}, {"bake_probe_spacing", 1.5}, {"bake_max_probes", 4096}, {"bake_reflection_bounces", 2}};
     std::string error;
     for (const auto& [property, value] : edits){
         ASSERT_TRUE(lightingui::setBakeSetting(project.get(), sceneId, property, value, &error)) << property << ": " << error;
@@ -197,10 +207,16 @@ TEST_F(LightingWindowTest, SettingsEditsAreUndoable){
     EXPECT_EQ(scene->getBakeTexelsPerMeter(), 8.5f);
     EXPECT_EQ(scene->getBakeMaxAtlasSize(), 1024);
     EXPECT_EQ(scene->getBakeDepthTileSize(), 128);
+    EXPECT_TRUE(scene->getBakeIndirect());
+    EXPECT_EQ(scene->getBakeLightProbes(), 2);
+    EXPECT_EQ(scene->getBakeProbeSpacing(), 1.5f);
+    EXPECT_EQ(scene->getBakeReflectionBounces(), 2);
     EXPECT_TRUE(sceneProject->isModified);
 
     EXPECT_FALSE(lightingui::setBakeSetting(project.get(), sceneId, "bake_max_atlas_size", 1000, &error));
     EXPECT_NE(error.find("512, 1024, 2048 or 4096"), std::string::npos) << error;
+    EXPECT_FALSE(lightingui::setBakeSetting(project.get(), sceneId, "bake_reflection_bounces", 4, &error));
+    EXPECT_NE(error.find("1 to 3"), std::string::npos) << error;
     EXPECT_TRUE(lightingui::setBakeSetting(project.get(), sceneId, "bake_mask_channels", 12, &error)) << "the value it has";
     EXPECT_EQ(history->position(), before + edits.size()) << "a refused or unchanged value is no step";
     EXPECT_EQ(scene->getBakeMaxAtlasSize(), 1024);
@@ -212,6 +228,32 @@ TEST_F(LightingWindowTest, SettingsEditsAreUndoable){
     EXPECT_EQ(scene->getBakeBounceChannels(), 4);
     EXPECT_EQ(scene->getBakeBounceSamples(), 32);
     EXPECT_EQ(scene->getBakeDepthTileSize(), 64);
+    EXPECT_FALSE(scene->getBakeIndirect());
+    EXPECT_EQ(scene->getBakeIndirectBounces(), 2);
+    EXPECT_EQ(scene->getBakeSkySamples(), 128);
+    EXPECT_EQ(scene->getBakeIndirectResolution(), 4.0f);
+    EXPECT_EQ(scene->getBakeLightProbes(), 0);
+    EXPECT_EQ(scene->getBakeProbeSpacing(), 2.0f);
+    EXPECT_EQ(scene->getBakeMaxProbes(), 2048);
+    EXPECT_EQ(scene->getBakeReflectionBounces(), 1);
+}
+
+// docs/specs/baked-probes-and-indirect.md R11: GameObject > Light > Light Probe Group is one undo step
+TEST_F(LightingWindowTest, LightProbeGroupCreatesInOneStep){
+    CommandHistory* history = CommandHandle::get(sceneId);
+    const size_t before = history->position();
+    auto* command = new CreateEntityCmd(project.get(), sceneId, "Light Probe Group", EntityCreationType::LIGHT_PROBE_GROUP);
+    ASSERT_TRUE(history->addCommandNoMerge(command));
+    const Entity group = command->getEntity();
+    EXPECT_EQ(history->position(), before + 1);
+    ASSERT_TRUE(scene->isEntityCreated(group));
+    const LightProbeGroupComponent* box = scene->findComponent<LightProbeGroupComponent>(group);
+    ASSERT_NE(box, nullptr);
+    EXPECT_EQ(box->size, Vector3(10.0f, 4.0f, 10.0f));
+    EXPECT_EQ(box->spacing, 1.0f);
+    EXPECT_NE(scene->findComponent<Transform>(group), nullptr);
+    ASSERT_TRUE(history->undo());
+    EXPECT_FALSE(scene->isEntityCreated(group));
 }
 
 // R67: the Mesh Inspector's Fix turns on the model's Generate Lightmap UVs, one step of the project's history
