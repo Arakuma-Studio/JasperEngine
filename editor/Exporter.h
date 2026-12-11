@@ -271,6 +271,9 @@ namespace jasperengine::editor {
 
     private:
         Project* project = nullptr;
+        // generateShaders: the project whose custom shaders (forks, UI effects) the keys name, read
+        // for their sources only; shader-only generation stays shader-only (project is null)
+        Project* shaderSourceProject = nullptr;
         ExportConfig config;
         // Build Profiles (R14): every Project Settings value of the build comes from `settings`, the
         // open project itself without a profile (R15) or its settings snapshot; scenes and assets
@@ -854,7 +857,9 @@ namespace jasperengine::editor {
         // before its scenes are read (the modules Project Settings allow: a C++-script game's)
         static EngineLibraryRequest engineLibraryRequestFor(Project* project, BuildPlatform platform, const std::string& backend, bool development);
         bool exportProject(Project* project, const ExportConfig& config);
-        bool generateShaders(const ExportConfig& config);
+        // Compiles config.selectedShaderKeys into config.targetDir; sourceProject (may be null)
+        // resolves the custom shaders those keys name
+        bool generateShaders(const ExportConfig& config, Project* sourceProject = nullptr);
         void cancelExport();
         ExportProgress getProgress() const;
         bool isRunning() const;

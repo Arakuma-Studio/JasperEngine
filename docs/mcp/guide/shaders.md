@@ -306,7 +306,9 @@ error is in the Console: read it and the forked source, then fix minimally. `wri
 `.vert`/`.frag`/`.glsl` compiles the forks using it and returns the errors (line + message).
 Edits made on disk with your own tools are compiled before your next tool call, whose result
 lists the errors in `external_changes.problems`; `check_shader` (no arguments: every fork in
-use) checks on demand.
+use) checks on demand. Whether a shader compiles for a platform's graphics API (WebGL and
+Android: `opengles`): `check_shader backends`; OK means it compiles through the engine's shader
+toolchain for that API, not that a device's driver ran it.
 
 Targets of `fork_shader`: `component` (a GameObject's renderable), `depth` (a Mesh's depth
 pass), `scene_default` (with `shader_type`: every component of that type without its own fork)
