@@ -204,3 +204,4 @@ Named by feature, without an ID, written while fixing the issue they name.
 |---|---|---|
 | `depth-of-field.md` | Depth of field (#74): the blur chain weighted by each pixel's blur from the scene depth, mixed in by the uber pass; far and near blur; settings rows, Inspector, Lua, MCP keys | Rendering fixes |
 | `decal-projector.md` | Decal Projector (#584): a mesh decal clipped on the CPU from the surfaces in its box into its GameObject's Mesh, with no depth pre-pass, for every tier; editor, Lua, MCP | Rendering fixes |
+| `ui-slider.md` | UI Slider (#1004): Unity's Slider component and its GameObject > UI > Slider children, the value rules of `value` / `setValueWithoutNotify`, the drag on the Scrollbar's per-pointer path; editor, Lua, C++, MCP | Fix (Dou port) |

@@ -16,6 +16,7 @@
 #include "component/ProgressbarComponent.h"
 #include "component/RectTransformComponent.h"
 #include "component/ScrollbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/TextComponent.h"
 #include "subsystem/TitleArtSystem.h"
 #include "component/UIComponent.h"
@@ -192,6 +193,19 @@ namespace {
         JE_FIELD(ScrollbarComponent, barMarginRight, .unit = Unit::Pixels, .step = 1.0f, .label = "Margin Right", .group = "Bar margin"),
         JE_FIELD(ScrollbarComponent, barMarginTop, .unit = Unit::Pixels, .step = 1.0f, .label = "Margin Top", .group = "Bar margin"),
         JE_FIELD(ScrollbarComponent, barMarginBottom, .unit = Unit::Pixels, .step = 1.0f, .label = "Margin Bottom", .group = "Bar margin"),
+    };
+
+    // Unity's Slider (its Inspector's order); value written here is clamped by the update, no
+    // onValueChanged (Unity's OnValidate)
+    constexpr FieldDesc kSliderFields[] = {
+        JE_FIELD(SliderComponent, interactable, .uiOrder = 0),
+        JE_FIELD(SliderComponent, fillRect, .ops = &ops::Entity, .uiOrder = 1),
+        JE_FIELD(SliderComponent, handleRect, .ops = &ops::Entity, .uiOrder = 2),
+        JE_FIELD(SliderComponent, direction, .enumDesc = &enums::kSliderDirection, .uiOrder = 3),
+        JE_FIELD(SliderComponent, minValue, .uiOrder = 4),
+        JE_FIELD(SliderComponent, maxValue, .uiOrder = 5),
+        JE_FIELD(SliderComponent, wholeNumbers, .uiOrder = 6),
+        JE_FIELD(SliderComponent, value, .tooltip = "Between Min Value and Max Value (clamped)", .uiOrder = 7),
     };
 
     constexpr FieldDesc kProgressbarFields[] = {
@@ -512,6 +526,15 @@ const ComponentDesc kScrollbarDesc{
     .hasEnabled = false, .structural = true, JE_COMPONENT_ACCESS(ScrollbarComponent),
     .postDecode = [](void* comp, const DecodeContext&) { static_cast<ScrollbarComponent*>(comp)->needUpdateScrollbar = true; },
     .edited = &markForUpdate<ScrollbarComponent, &ScrollbarComponent::needUpdateScrollbar>,
+};
+
+const ComponentDesc kSliderDesc{
+    .type = ComponentType::SliderComponent, .cppName = "SliderComponent", .key = "slider", .displayName = "Slider",
+    .icon = ICON_FA_SLIDERS,
+    .body = JE_STRUCT_DESC(SliderComponent, "SliderComponent", kSliderFields),
+    .hasEnabled = false, .structural = true, JE_COMPONENT_ACCESS(SliderComponent),
+    .postDecode = [](void* comp, const DecodeContext&) { static_cast<SliderComponent*>(comp)->needUpdateSlider = true; },
+    .edited = &markForUpdate<SliderComponent, &SliderComponent::needUpdateSlider>,
 };
 
 const ComponentDesc kProgressbarDesc{

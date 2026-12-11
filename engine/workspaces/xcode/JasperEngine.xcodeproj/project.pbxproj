@@ -5445,6 +5445,10 @@
 		4A534E478CE334F18ABDBB13 /* LuaBreakpoints.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4773E074511994B7E7 /* LuaBreakpoints.h */; };
 		4A534E47B11212391C4288A0 /* LuaHooks.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47526ABA7F1E98C666 /* LuaHooks.h */; };
 		4A534E4715622EE03398E355 /* LuaValueSummary.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4774926307D8820F2A /* LuaValueSummary.h */; };
+		4A534E4704C390DBE5C202B4 /* Slider.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E475446B307AD10A497 /* Slider.cpp */; };
+		4A534E47B44D26B5D76B7CAE /* Slider.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E475446B307AD10A497 /* Slider.cpp */; };
+		4A534E4739157E29C6034C05 /* SliderComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47976E33ED1441677F /* SliderComponent.h */; };
+		4A534E4729B1C1179DC613EB /* Slider.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E472F04DEE640F1DDA2 /* Slider.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10351,6 +10355,9 @@
 		4A534E4773E074511994B7E7 /* LuaBreakpoints.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LuaBreakpoints.h; sourceTree = "<group>"; };
 		4A534E47526ABA7F1E98C666 /* LuaHooks.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LuaHooks.h; sourceTree = "<group>"; };
 		4A534E4774926307D8820F2A /* LuaValueSummary.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LuaValueSummary.h; sourceTree = "<group>"; };
+		4A534E475446B307AD10A497 /* Slider.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = Slider.cpp; sourceTree = "<group>"; };
+		4A534E47976E33ED1441677F /* SliderComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SliderComponent.h; sourceTree = "<group>"; };
+		4A534E472F04DEE640F1DDA2 /* Slider.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Slider.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -13051,6 +13058,7 @@
 				4A534E476FA8F849B0920329 /* ObjectLayerComponent.h */,
 				4A534E47E6525D01E4D366F8 /* VisualEffectComponent.h */,
 				4A534E47E6C3D3B64ED02F96 /* LightProbeGroupComponent.h */,
+				4A534E47976E33ED1441677F /* SliderComponent.h */,
 			);
 			path = component;
 			sourceTree = "<group>";
@@ -14604,6 +14612,8 @@
 				4A534E47AD6F5BB381B88CCB /* PointerEventData.h */,
 				4A534E47F8386218660CC63D /* UIEventData.h */,
 				4A534E477545DF3CD010FF2C /* UIPrewarm.h */,
+				4A534E475446B307AD10A497 /* Slider.cpp */,
+				4A534E472F04DEE640F1DDA2 /* Slider.h */,
 			);
 			path = ui;
 			sourceTree = "<group>";
@@ -18245,6 +18255,8 @@
 				4A534E478CE334F18ABDBB13 /* LuaBreakpoints.h in Headers */,
 				4A534E47B11212391C4288A0 /* LuaHooks.h in Headers */,
 				4A534E4715622EE03398E355 /* LuaValueSummary.h in Headers */,
+				4A534E4739157E29C6034C05 /* SliderComponent.h in Headers */,
+				4A534E4729B1C1179DC613EB /* Slider.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21113,6 +21125,7 @@
 				4A534E474E19993EF4E8B0F9 /* LuaBreakpoints.cpp in Sources */,
 				4A534E47C6AF0E4EC651A686 /* LuaValueSummary.cpp in Sources */,
 				4A534E472E0A8A326CAD264A /* DebugClassesLua.cpp in Sources */,
+				4A534E4704C390DBE5C202B4 /* Slider.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22272,6 +22285,7 @@
 				4A534E473B460C730E71B79E /* LuaBreakpoints.cpp in Sources */,
 				4A534E471EA6BB56B6612640 /* LuaValueSummary.cpp in Sources */,
 				4A534E471D3B2292F251A939 /* DebugClassesLua.cpp in Sources */,
+				4A534E47B44D26B5D76B7CAE /* Slider.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

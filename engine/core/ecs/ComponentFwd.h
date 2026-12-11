@@ -85,6 +85,7 @@ namespace jasperengine{
     struct ScaleTweenComponent;
     struct ScriptComponent;
     struct ScrollbarComponent;
+    struct SliderComponent;
     struct ShadowCaster2DComponent;
     struct SortingGroupComponent;
     struct OutlineComponent;

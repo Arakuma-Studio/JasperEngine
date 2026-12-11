@@ -130,6 +130,7 @@ namespace jasperengine::editor::reflect::enums {
     extern const EnumDesc kButtonTransition;
     extern const EnumDesc kNavigationMode;
     extern const EnumDesc kScrollbarType;
+    extern const EnumDesc kSliderDirection;
     extern const EnumDesc kShadowCaster2DShape;
     extern const EnumDesc kShadowUpdateMode;
     extern const EnumDesc kTransparencyMode;

@@ -86,6 +86,7 @@ namespace jasperengine::editor::reflect {
     extern const ComponentDesc kScaleTweenDesc;
     extern const ComponentDesc kScaleTracksDesc;
     extern const ComponentDesc kScrollbarDesc;
+    extern const ComponentDesc kSliderDesc;
     extern const ComponentDesc kSpriteAnimationDesc;
     extern const ComponentDesc kSpriteDesc;
     extern const ComponentDesc kTextDesc;

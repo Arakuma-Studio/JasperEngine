@@ -25,6 +25,7 @@
 #include "component/ParticleSystemComponent.h"
 #include "component/PoseAnimatorComponent.h"
 #include "component/ScrollbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/SplineAnimateComponent.h"
 #include "component/TextEffectComponent.h"
 #include "component/TweenComponent.h"
@@ -59,6 +60,7 @@ namespace jasperengine {
         ParticleSystemComponent,
         PoseAnimatorComponent,
         ScrollbarComponent,
+        SliderComponent,
         SplineAnimateComponent,
         TextEffectComponent,
         TweenComponent,

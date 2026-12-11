@@ -228,6 +228,7 @@ const std::vector<EntityKind>& entityKinds() {
         {"button", EntityCreationType::BUTTON, "Button"},
         {"scrollbar", EntityCreationType::SCROLLBAR, "Scrollbar"},
         {"progressbar", EntityCreationType::PROGRESSBAR, "Progress Bar"},
+        {"slider", EntityCreationType::SLIDER, "Slider"},
         {"input_field", EntityCreationType::INPUT_FIELD, "Input Field"},
         {"onscreen_stick", EntityCreationType::ONSCREEN_STICK_FIXED, "On-Screen Stick"},
         {"onscreen_button", EntityCreationType::ONSCREEN_BUTTON, "On-Screen Button"},

@@ -90,6 +90,7 @@
 #include "component/ScaleTweenComponent.h"
 #include "component/ScriptComponent.h"
 #include "component/ScrollbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/ShadowCaster2DComponent.h"
 #include "component/SkyboxComponent.h"
 #include "component/SplineAnimateComponent.h"
@@ -168,6 +169,7 @@ EntityRegistry::EntityRegistry() {
     registerComponent<PanelComponent>(ComponentOrder::Insertion, "PanelComponent");
     registerComponent<ScrollbarComponent>(ComponentOrder::Insertion, "ScrollbarComponent");
     registerComponent<ProgressbarComponent>(ComponentOrder::Insertion, "ProgressbarComponent");
+    registerComponent<SliderComponent>(ComponentOrder::Insertion, "SliderComponent");
     registerComponent<InputFieldComponent>(ComponentOrder::Insertion, "InputFieldComponent");
     registerComponent<MeshPolygonComponent>(ComponentOrder::Insertion, "MeshPolygonComponent");
     registerComponent<PolygonComponent>(ComponentOrder::Hierarchy, "PolygonComponent");

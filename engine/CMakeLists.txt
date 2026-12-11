@@ -1940,6 +1940,7 @@ set(JASPERENGINE_SRCS
     core/object/ui/Polygon.cpp
     core/object/ui/Scrollbar.cpp
     core/object/ui/Progressbar.cpp
+    core/object/ui/Slider.cpp
     core/object/ui/Text.cpp
     core/object/ui/InputField.cpp
     core/object/ui/RectTransform.cpp

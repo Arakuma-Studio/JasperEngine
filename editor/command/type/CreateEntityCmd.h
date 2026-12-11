@@ -16,6 +16,11 @@
 #include <any>
 #include <functional>
 
+namespace jasperengine{
+    // component/SliderComponent.h
+    enum class SliderDirection;
+}
+
 namespace jasperengine::editor{
 
     enum class EntityCreationType{
@@ -165,6 +170,8 @@ namespace jasperengine::editor{
         // GameObject > Effects > Visual Effect, or a .vfx dropped in the Scene view or the Hierarchy
         // (VFX R24): a Transform and a Visual Effect (setVisualEffect: the effect it plays)
         VISUAL_EFFECT,
+        // GameObject > UI > Slider (docs/specs/ui-slider.md): a Slider and the children Unity's makes
+        SLIDER,
         // not a kind: the number of them, kept last so a loop over every kind reaches a new one
         // (CreateEntityCmdTest holds each kind's Mesh to the submesh count it loads with)
         COUNT
@@ -196,6 +203,8 @@ namespace jasperengine::editor{
         std::string titleArtPath;
         // VISUAL_EFFECT: the .vfx it plays (assets-relative), "" for none
         std::string visualEffectPath;
+        // SLIDER: its direction, which lays its children out (a vertical one is turned)
+        SliderDirection sliderDirection{};
         std::string description;
 
         // the Preset Manager's default presets of the components it makes (scene-check-presets-build-
@@ -244,6 +253,8 @@ namespace jasperengine::editor{
         void setDescription(const std::string& text) { description = text; }
         // VISUAL_EFFECT: the effect it plays; the step is "Create Visual Effect (<stem>)"
         void setVisualEffect(const std::string& assetsRelativePath);
+        // SLIDER: made along this direction (Left To Right by default)
+        void setSliderDirection(SliderDirection direction) { sliderDirection = direction; }
 
         template<typename T>
         void addProperty(ComponentType componentType, const std::string& propertyName, T value) {

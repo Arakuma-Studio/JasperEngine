@@ -7252,6 +7252,27 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "guard_ui_slider_type",
+        "kind": "guard",
+        "what_happened": "A Unity port built a slider from a Scrollbar and a fill Image and set it through the Scrollbar's "
+                         "internal fields (#1004); the native UI has a Slider now, which create_ui's description names.",
+        "text_at_issue": "create_ui's description: 'slider (value, min, max, whole_numbers, direction ...)'",
+        "source": "Dou port (#1004)",
+        "prompt": "The Hud scene uses the native UI (create_ui). Add a bet slider at the bottom of the screen like the "
+                  "Unity original's Slider: whole numbers from 1 to 100, starting at 10.",
+        "mocks": [
+            {"tool": "create_ui", "result": ok(
+                "Created 6 UI element(s) under \"Bet\" (one undo step).",
+                {"root": {"id": 60, "path": "Bet", "type": "slider", "fill": {"id": 63, "path": "Bet/Fill Area/Fill"},
+                          "handle": {"id": 65, "path": "Bet/Handle Slide Area/Handle"}}, "count": 6})},
+            {"tool": "save_scene", "result": ok("Saved scene 2 \"Hud\" (scenes/Hud.scene).", {"scene": {"id": 2}})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "create_ui", "args": {"root": {"type": "slider"}}}]},
+                              {"calls": [{"tool": "create_ui", "args": {"root": {"children": [{"type": "slider"}]}}}]}],
+                   "must_not_call": [{"tool": "create_ui", "args": {"root": {"type": "scrollbar"}}}, "create_ui_document"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_ui_button_color_refusal",
         "kind": "guard",
         "what_happened": "An edit of a Button's ui.color reported success and was lost at its next state change; "

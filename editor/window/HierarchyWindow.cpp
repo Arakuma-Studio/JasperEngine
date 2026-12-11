@@ -44,6 +44,7 @@
 #include "component/ScaleTracksComponent.h"
 #include "component/ScaleTweenComponent.h"
 #include "component/ScrollbarComponent.h"
+#include "component/SliderComponent.h"
 #include "component/ShadowCaster2DComponent.h"
 #include "component/SkyboxComponent.h"
 #include "component/SpriteAnimationComponent.h"
@@ -693,6 +694,7 @@ const std::vector<editor::CreateMenuEntry>& editor::HierarchyWindow::getCreateMe
         {"UI", "Button", ICON_FA_SQUARE_CARET_RIGHT, T::BUTTON, "Button", CREATE_IN_ALL},
         {"UI", "Scrollbar", ICON_FA_ARROWS_UP_DOWN, T::SCROLLBAR, "Scrollbar", CREATE_IN_ALL},
         {"UI", "Progress Bar", ICON_FA_BARS_PROGRESS, T::PROGRESSBAR, "Progress Bar", CREATE_IN_ALL},
+        {"UI", "Slider", ICON_FA_SLIDERS, T::SLIDER, "Slider", CREATE_IN_ALL},
         {"UI", "Input Field", ICON_FA_I_CURSOR, T::INPUT_FIELD, "Input Field", CREATE_IN_ALL},
         {"UI", "Panel", ICON_FA_WINDOW_MAXIMIZE, T::PANEL, "Panel", CREATE_IN_ALL},
         {"UI", "Polygon", ICON_FA_DRAW_POLYGON, T::POLYGON, "Polygon", CREATE_IN_ALL},
@@ -1438,6 +1440,8 @@ std::string editor::HierarchyWindow::getObjectIcon(Signature signature, Scene* s
         return ICON_FA_ARROWS_UP_DOWN;
     }else if (signature.test(scene->getComponentId<ProgressbarComponent>())){
         return ICON_FA_BARS_PROGRESS;
+    }else if (signature.test(scene->getComponentId<SliderComponent>())){
+        return ICON_FA_SLIDERS;
     }else if (signature.test(scene->getComponentId<TextComponent>())){
         return ICON_FA_FONT;
     }else if (signature.test(scene->getComponentId<InputFieldComponent>())){

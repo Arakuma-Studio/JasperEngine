@@ -76,6 +76,10 @@ namespace {
             case editor::ComponentType::ProgressbarComponent:
                 keep("fill");
                 break;
+            case editor::ComponentType::SliderComponent:
+                keep("fillRect");
+                keep("handleRect");
+                break;
             case editor::ComponentType::OnScreenStickComponent:
                 keep("background");
                 keep("handle");

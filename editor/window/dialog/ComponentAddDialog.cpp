@@ -156,6 +156,7 @@ ComponentAddDialog::ComponentAddDialog() {
             {ComponentType::PanelComponent, "Movable, resizable window"},
             {ComponentType::ScrollbarComponent, "Scroll control"},
             {ComponentType::ProgressbarComponent, "Progress indicator"},
+            {ComponentType::SliderComponent, "A value dragged along a track (its Fill and Handle are child elements)"},
             {ComponentType::OnScreenStickComponent, "Touch joystick feeding Input actions (Horizontal / Vertical)"},
             {ComponentType::OnScreenButtonComponent, "Touch button feeding an Input action (Fire1)"},
             {ComponentType::TouchAreaComponent, "Drag area feeding Input actions (Mouse X / Mouse Y): touch look"},
