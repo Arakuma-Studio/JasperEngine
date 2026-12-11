@@ -9,6 +9,7 @@
 #include "Data.h"
 #include "ResourcePack.h"
 #include "System.h"
+#include <cstdio>
 #include <vector>
 
 using namespace jasperengine;
@@ -135,6 +136,14 @@ const std::string& jasperengine::getUserDataOverride() {
 std::string FileData::withoutAssetsFolder(const std::string& path){
     static const std::string prefix = "assets/";
     return path.compare(0, prefix.size(), prefix) == 0 ? path.substr(prefix.size()) : std::string();
+}
+
+bool FileData::isAssetReadable(const std::string& path){
+    if (ResourcePack::contains(path)) return true;
+    FILE* file = System::instance().platformFopen(getSystemPath(path).c_str(), "rb");
+    if (!file) return false;
+    std::fclose(file);
+    return true;
 }
 
 std::string FileData::getSystemPath(std::string path){

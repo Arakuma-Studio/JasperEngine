@@ -9,6 +9,7 @@
 
 #include "math/CurveJson.h"
 #include "particles/ParticleModules.h"
+#include "Log.h"
 #include "pixelart/PaletteRampTexture.h"
 #include "pixelart/PixelColor.h"
 #include "util/NearestName.h"
@@ -945,7 +946,12 @@ bool ParticleEffectCodec::read(std::string_view text, ParticleEffectDocument& do
         error(diagnostics, "$", std::string("JSON syntax: ") + e.what());
         return false;
     }
-    return fromJson(json, document, diagnostics);
+    const bool ok = fromJson(json, document, diagnostics);
+    if (const size_t corrected = ParticleModules::readWithoutAssetsFolder(document); corrected > 0){
+        Log::warn("[Particles] %zu asset path(s) written with the assets folder twice were corrected: read without the first \"assets/\"",
+                  corrected);
+    }
+    return ok;
 }
 
 bool ParticleEffectCodec::validate(const ParticleEffectDocument& d, std::vector<Diagnostic>& out){

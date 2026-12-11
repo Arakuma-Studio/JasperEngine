@@ -40,6 +40,8 @@ namespace jasperengine {
         // it has none). A reader that finds nothing at a path tries this one (#532, #998), so a
         // folder really named "assets" keeps working.
         static std::string withoutAssetsFolder(const std::string& path);
+        // a file the game can open at that asset path (in a resource pack or on disk)
+        static bool isAssetReadable(const std::string& path);
 
         unsigned int read8();
         unsigned int read16();
