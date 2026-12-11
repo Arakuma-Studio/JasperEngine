@@ -40,6 +40,7 @@
 
 #include "Export.h"
 #include "BundleCrypto.h"
+#include "ContentKeyRoutine.h"
 #include "BundlePack.h"
 #include "BundleRuntime.h"
 #include "io/ResourcePack.h"
@@ -77,11 +78,6 @@ namespace jasperengine::bundle {
     JASPERENGINE_API CipherKey vaultMask(const VaultContext& context, const CertificateDigest& certificate);
     JASPERENGINE_API CipherKey vaultShareStream(const VaultContext& context, uint32_t entry, uint32_t share);
 
-    // A Compile build's generated routine: writes S1 ^ S2 ^ S3 of `entry` into `out` (32 bytes)
-    using CompiledKeyRoutine = void (*)(uint32_t entry, uint8_t* out);
-    // Called by the generated routine's registrar before main; `keyIds` lists each entry's key id
-    // and lives as long as the program
-    JASPERENGINE_API void setCompiledKeyRoutine(CompiledKeyRoutine routine, const PackKeyId* keyIds, uint32_t count, bool bound);
 
     class JASPERENGINE_API ContentKeyVault final : public ContentKeyProvider {
     public:
