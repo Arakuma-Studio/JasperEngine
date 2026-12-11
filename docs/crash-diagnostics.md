@@ -333,6 +333,39 @@ Tail, Device and Screenshot. **Mark Handled** writes `handled` (a group: every r
 **Copy Symbolicate Command** copies the command above for the selection, with the **Symbols
 Folder...** chosen there. Both follow the cases of `tools/crash/fixtures/group/expected.json`.
 
+## GPU crashes: the draw range check
+
+A crash inside the graphics driver (a fault in its code, a device lost, garbage triangles) can come
+from a draw that reads past a buffer: more vertices, indices or instances than the bound buffers
+hold, an upload larger than its buffer or image, a skinned vertex naming a joint past its palette, a
+uniform block applied shorter than the shader declares it. The draw range check finds those before
+the driver sees them. It is a build option, off by default; off, none of it is compiled.
+
+```bash
+# the editor and the unit tests (tools/build.sh passes the variable into the image)
+JASPERENGINE_DRAW_RANGE_CHECK=ON tools/build.sh linux
+# a game the editor builds with Compile: set it in the editor's environment; the engine must be
+# compiled from source (not the prebuilt engine library): the configure prints
+# "-- JasperEngine: draw range check ON"
+JASPERENGINE_DRAW_RANGE_CHECK=ON jasperengine-editor ...
+```
+
+The build records each buffer's size and index bytes, each pipeline's vertex layout and each image's
+size through sokol's trace hooks, and checks every draw and upload against them. What it writes
+(the log; on Android also logcat, at once, so a process that dies on the next call still leaves it):
+
+- `Draw range check: on` at start: the option is compiled in.
+- `[DrawRangeCheck] #n ...`: a violation, with the buffer and pipeline labels, the slot's inputs
+  and the pipeline's whole layout, the pass and the entity (and model file) drawn last. The first
+  8 in full, then a count. `SystemRender::getDrawRangeViolations()` counts them all.
+- `[DrawRangeCheck] scene '<name>' 2 s into the load: ...` and `... when the load stalled: ...`:
+  the first 40 resources not loaded yet, each with its load state.
+- A heartbeat line a second: frames, draws and violations so far (how far a crashing run got).
+
+`JASPERENGINE_DRAW_RANGE_SKIP=1` at run time skips each violating draw: whether the crash goes with
+it. The check costs a hash lookup per draw and a copy of every index buffer: a diagnostic build,
+not a shipping one.
+
 ## Agents (MCP)
 
 The `diagnostics` tool group: `get_editor_health` (answered off the main thread, so it replies

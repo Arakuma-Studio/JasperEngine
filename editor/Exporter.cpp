@@ -54,6 +54,7 @@
 #include "util/ApplePrivacy.h"
 #include "util/PngEditorChunks.h"
 #include "navigation/NavigationFindings.h"
+#include "procmat/ProceduralBake.h"
 #include "asset/AssetFileWrite.h"
 #include "asset/AssetMap.h"
 #include "asset/AssetTypes.h"
@@ -1395,6 +1396,17 @@ void editor::Exporter::runExport() {
         if (!refusal.empty()) {
             setError(refusal);
             return;
+        }
+        // Owner decision 2026-12-08 (#607): an invalid Procedural Material graph stops every build (CLI,
+        // build_project, the Build window), all of them listed, before any long step. An Android Compile
+        // build passes here twice: first with androidCompile false (this check), then runPlayerBuild ->
+        // runAndroidCompile sets it and calls runExport again for the generation steps, so the second pass skips it
+        if (!androidCompile) {
+            const std::string invalidGraphs = procmat::invalidGraphsBuildError(project->getProjectPath().lexically_normal());
+            if (!invalidGraphs.empty()) {
+                setError(invalidGraphs);
+                return;
+            }
         }
     }
 

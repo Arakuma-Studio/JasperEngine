@@ -159,6 +159,24 @@ def not_judged(tests, tests_dir: Path | None = None) -> dict[str, str]:
     return out
 
 
+def runs_in_pr_shards(source: str) -> bool:
+    """Whether an MCP test file (its text) has a test PR and merge-queue shards run: it is in the CI
+    suite (`CI = True`, as run_tests.is_ci_file reads it) and has a test that does not read JASPER_SLOW_BUILD."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    ci = None
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "CI" for t in node.targets):
+            ci = node.value
+    if not (isinstance(ci, ast.Constant) and ci.value is True):
+        return False
+    slow = _slow_build_tests(tree)
+    return any(isinstance(node, ast.AsyncFunctionDef) and node.name.startswith("test_") and node.name not in slow
+               for node in tree.body)
+
+
 def _limit(budget: dict, section: str, suite: str, name: str, cap_key: str) -> tuple[float | None, bool]:
     entry = ((budget.get(section) or {}).get(suite) or {}).get(name)
     if isinstance(entry, dict) and isinstance(entry.get("seconds"), (int, float)):
