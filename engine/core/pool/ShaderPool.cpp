@@ -321,7 +321,8 @@ static std::shared_ptr<ShaderRender> findEntry(shaders_t& map, ShaderKey key){
 }
 
 // Custom shader registry: index = customId-1, value = project-relative base path.
-// Bumped whenever the registry is reset (clearCustomShaders): ids held elsewhere are stale.
+// Bumped when the shaders are reset (clear, clearUnused) or the registry too (clearCustomShaders):
+// what holds a shader or an id by it resolves it again.
 // read without the lock (UI effects ask for it every draw); changed under customShaderMutex()
 static std::atomic<uint32_t> customShaderGeneration{1};
 static std::function<std::string(const std::string&)>& customShaderNameResolver(){
@@ -2384,6 +2385,9 @@ void ShaderPool::clear(){
     }
     // stops a compile in flight; what it compiled is in the disk cache for next time
     RuntimeShaderCompiler::shutdown();
+    // the registry stays (a key made before still names its shader), but what holds a shader by
+    // it is told the shaders were reset (the HTML UI effects drop their cached ones)
+    customShaderGeneration++;
 }
 
 void ShaderPool::clearCustomShaders(){
@@ -2417,5 +2421,6 @@ void ShaderPool::clearUnused(){
     RuntimeShaderCompiler::shutdown();
     // The custom shader registry stays: this runs on a low-memory warning too (Device), where the
     // keys made before (the warm-up's, a component's) must still name their shaders. A project
-    // change resets it (clearCustomShaders)
+    // change resets it (clearCustomShaders). What holds a shader by it re-resolves
+    customShaderGeneration++;
 }

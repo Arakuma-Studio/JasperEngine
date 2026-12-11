@@ -304,8 +304,8 @@ namespace jasperengine{
         static std::string resolveUiEffect(const std::string& effectName);
         // the effect name of a UI effect's custom name (a project .frag: its stem)
         static std::string getUiEffectName(const std::string& customShader);
-        // Bumped when the custom shader registry is reset (clearCustomShaders): every id
-        // registered before is stale and must be registered again
+        // Bumped when the shaders are reset (clear, clearUnused) or the custom shader registry too
+        // (clearCustomShaders): what holds a shader or a custom id resolves it again
         static uint32_t getCustomShaderGeneration();
 
         // Frees the GPU handle of every cached forked-shader variant (library ids excepted)

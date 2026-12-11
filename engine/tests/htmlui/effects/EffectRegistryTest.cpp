@@ -149,3 +149,23 @@ TEST(EffectRegistryTest, ShaderKeysFollowTheCustomShaderGeneration){
     EXPECT_EQ(ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(bright)), "@effects/_bright");
     EXPECT_EQ(ShaderPool::getPropertiesFromKey(bright), 1u);
 }
+
+// The shaders reset while the project stays (a view loss: ShaderPool::clear; a low-memory warning:
+// clearUnused): the generation moves on, so an effect drops the shader it held, but the registry
+// stays, so its key resolves to the same id and still names its effect
+TEST(EffectRegistryTest, ShaderKeysKeepTheirIdsAcrossAShaderReset){
+    const EffectManifest* m = EffectRegistry::get().find("stripes");
+    ASSERT_NE(m, nullptr);
+    const ShaderKey paint = EffectRegistry::get().shaderKey(*m, false);
+    for (int reset = 0; reset < 2; reset++){
+        const uint32_t generation = ShaderPool::getCustomShaderGeneration();
+        if (reset == 0){
+            ShaderPool::clear();
+        }else{
+            ShaderPool::clearUnused();
+        }
+        EXPECT_GT(ShaderPool::getCustomShaderGeneration(), generation) << (reset == 0 ? "clear" : "clearUnused");
+        EXPECT_EQ(ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(paint)), "@effects/stripes");
+        EXPECT_EQ(EffectRegistry::get().shaderKey(*m, false), paint) << (reset == 0 ? "clear" : "clearUnused");
+    }
+}
