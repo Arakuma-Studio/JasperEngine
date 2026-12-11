@@ -328,15 +328,6 @@ void editor::Exporter::runPlayerBuild() {
         return;
     }
 
-    // content-bundles R50, R59: a Compile build is protected on the desktop platforms; the web's and
-    // Android's compile routes do not pack their content yet, so they refuse rather than ship it readable
-    if (choice.method == BuildMethod::Compile && (config.platform == BuildPlatform::Android || config.platform == BuildPlatform::Web) &&
-        protectionLevel(settings->isProtectContent(), config.developmentBuild || config.buildType == "Debug", BuildMethod::Compile) != ProtectionLevel::None) {
-        setError(std::string("Protect Content is not available for a ") + buildPlatformName(config.platform) +
-                 " Compile build yet: build it with the prebuilt player (Build Method: Prebuilt, if the project needs no native code), make a "
-                 "Development Build, or turn Protect Content off (Project Settings > Player > Build)");
-        return;
-    }
     // S103: Android native code is compiled in the editor, whatever needs it
     if (choice.method == BuildMethod::Compile && config.platform == BuildPlatform::Android) {
         runAndroidCompile(choice);
@@ -401,7 +392,13 @@ void editor::Exporter::runPlayerBuild() {
                                  "the link did not split its symbols off into .jasperengine/symbols (JASPERENGINE_SPLIT_SYMBOLS needs objcopy and "
                                  "strip: install binutils, or use the pinned Linux toolchain), or make a Development Build"))
             return;
-        if (protection ? !protectCompiledContent() : !writeContentManifest(false)) return;
+        // (a web build's protected content was packed before its link, into the preloaded data)
+        if (protection && config.mode == ExportMode::Web) {
+            std::lock_guard<std::mutex> lock(progressMutex);
+            result.contentManifest.clear();
+        } else if (protection ? !protectCompiledContent(contentDir / "content.jpak", false) : !writeContentManifest(false)) {
+            return;
+        }
         {
             std::lock_guard<std::mutex> lock(progressMutex);
             result.methodUsed = BuildMethod::Compile;
@@ -942,7 +939,7 @@ bool editor::Exporter::packContent() {
 }
 
 // content-bundles R50, R55: a protected Compile build's content beside its executable
-bool editor::Exporter::protectCompiledContent() {
+bool editor::Exporter::protectCompiledContent(const fs::path& packPath, bool packRootFiles) {
     if (!protection) return true;
     setProgressRaw("Protecting the content...", 0.93f);
     std::string error;
@@ -956,12 +953,12 @@ bool editor::Exporter::protectCompiledContent() {
     for (const std::string& file : filesBelow(contentDir)) {
         if (file.rfind("licenses/", 0) == 0 || file == "THIRD-PARTY-NOTICES.txt") exclude.push_back(file);
         // the executable, its libraries and the platform's files beside it stay loose
-        if (fs::path(file).parent_path().empty() && file != "game.json" && file != "icon.png" && file != "content-manifest.json")
+        if (!packRootFiles && fs::path(file).parent_path().empty() && file != "game.json" && file != "icon.png" && file != "content-manifest.json")
             exclude.push_back(file);
     }
     uint64_t packed = 0;
     // no key block: the routine generated into the game's sources rebuilds the keys (R59)
-    if (!writeProtectedPack(contentDir, contentDir / "content.jpak", exclude, std::string(), false, packed, error)) {
+    if (!writeProtectedPack(contentDir, packPath, exclude, std::string(), false, packed, error)) {
         setError("Content pack: " + error);
         return false;
     }
