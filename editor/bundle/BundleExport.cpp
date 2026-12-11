@@ -15,11 +15,14 @@
 #include "util/FileUtils.h"
 #include "util/Util.h"
 
+#include "yaml-cpp/yaml.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <fstream>
+#include <functional>
 #include <iterator>
 
 using namespace jasperengine;
@@ -172,7 +175,10 @@ BundleCook bundles::cookOf(const BundlePlan& plan, const std::vector<std::string
         if (contents.name == BundleClosure::BASE) cook.base = true;
         cook.scenes.insert(contents.involvedScenes.begin(), contents.involvedScenes.end());
         for (const BundleContentFile& file : contents.files) cook.files.insert(file.path);
-        for (const BundlePrefab& prefab : contents.prefabs) cook.prefabGuids.insert(prefab.guid);
+        for (const BundlePrefab& prefab : contents.prefabs) {
+            cook.prefabGuids.insert(prefab.guid);
+            cook.prefabFiles.insert(prefab.path);
+        }
         for (const BundleStringTable& table : contents.stringTables) cook.stringTables.insert(table.ns);
     }
     return cook;
@@ -369,4 +375,30 @@ std::vector<BundleDescription> bundles::describeBundles(Project& project, BuildP
     for (const BundleEntry& entry : planned.entries)
         if (!planned.closure.find(entry.name)) out.push_back(describe(entry.name));
     return out;
+}
+
+void bundles::cppScriptClassesOf(const fs::path& file, std::set<std::string>& out) {
+    YAML::Node root;
+    try {
+        root = YAML::LoadFile(FileUtils::pathToUtf8(file));
+    } catch (const std::exception&) {
+        return;
+    }
+    // every Script component of the file, whatever GameObject holds it: {scripts: [{type, className}]}
+    std::function<void(const YAML::Node&)> walk = [&](const YAML::Node& node) {
+        if (node.IsSequence()) {
+            for (const YAML::Node& item : node) walk(item);
+            return;
+        }
+        if (!node.IsMap()) return;
+        const YAML::Node scripts = node["scripts"];
+        if (scripts && scripts.IsSequence()) {
+            for (const YAML::Node& entry : scripts) {
+                if (!entry.IsMap() || !entry["type"] || !entry["className"] || !entry["type"].IsScalar() || !entry["className"].IsScalar()) continue;
+                if (entry["type"].Scalar() != "lua" && !entry["className"].Scalar().empty()) out.insert(entry["className"].Scalar());
+            }
+        }
+        for (const auto& item : node) walk(item.second);
+    };
+    walk(root);
 }
