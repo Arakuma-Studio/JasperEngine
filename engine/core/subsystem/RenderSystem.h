@@ -4838,6 +4838,10 @@ namespace jasperengine{
 		void getLoadCount(size_t& loaded, size_t& total) const;
 		// what is not loaded yet, as "<entity name> (<what>)": what keeps isAllLoaded() false
 		std::vector<std::string> describeNotLoaded() const;
+#if JASPERENGINE_DRAW_RANGE_CHECK
+		// (the draw range diagnostic) the first `limit` not loaded, each with its load state
+		std::vector<std::string> describeNotLoadedState(size_t limit) const;
+#endif
 		// every load isAllLoaded() waits for: loaded or not, its entity (NULL_ENTITY: the
 		// scene's own) and what it is
 		void forEachLoad(const std::function<void(bool loaded, Entity entity, const char* what)>& visit) const;

@@ -5419,10 +5419,8 @@
 		4A534E475C89F98B19E6C5DF /* RemoteConsole.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E474952B85E4C1AB7D3 /* RemoteConsole.h */; };
 		4A534E53D35A5875005DA06D /* RemoteConsole.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53C4C19110CA3B3887 /* RemoteConsole.cpp */; };
 		4A534E537D20C82F7E39F257 /* RemoteConsole.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53C4C19110CA3B3887 /* RemoteConsole.cpp */; };
-		4A534E47EB08ABCFB6D8A1FF /* Ambience.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47FC8C82DC126C14BE /* Ambience.h */; };
-		4A534E470383C78D600F5A0A /* AmbienceZoneComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47EE0E2BED4E7E56FD /* AmbienceZoneComponent.h */; };
-		4A534E5338DAF4CAF5B5CC29 /* Ambience.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E531A492C400720C459 /* Ambience.cpp */; };
-		4A534E53DCAAC6D863D8F7C9 /* Ambience.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E531A492C400720C459 /* Ambience.cpp */; };
+		4A534E53650F41C1A432D6D0 /* SokolDrawRangeCheck.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53F9DE18266BC754A7 /* SokolDrawRangeCheck.cpp */; };
+		4A534E53C68524A3785A6091 /* SokolDrawRangeCheck.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E53F9DE18266BC754A7 /* SokolDrawRangeCheck.cpp */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10312,9 +10310,7 @@
 		4A534E47393B9FF7861D57A2 /* ShaderCreationProgress.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ShaderCreationProgress.h; sourceTree = "<group>"; };
 		4A534E474952B85E4C1AB7D3 /* RemoteConsole.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RemoteConsole.h; sourceTree = "<group>"; };
 		4A534E53C4C19110CA3B3887 /* RemoteConsole.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = RemoteConsole.cpp; sourceTree = "<group>"; };
-		4A534E47FC8C82DC126C14BE /* Ambience.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Ambience.h; sourceTree = "<group>"; };
-		4A534E47EE0E2BED4E7E56FD /* AmbienceZoneComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AmbienceZoneComponent.h; sourceTree = "<group>"; };
-		4A534E531A492C400720C459 /* Ambience.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = Ambience.cpp; sourceTree = "<group>"; };
+		4A534E53F9DE18266BC754A7 /* SokolDrawRangeCheck.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = SokolDrawRangeCheck.cpp; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -11893,8 +11889,6 @@
 				4A534E53EF84D2340239D35A /* TimelineAudio.cpp */,
 				4A534E472C361D2083EA2902 /* SourceEffects.cpp */,
 				4A534E474EF3A626395839CB /* SourceEffects.h */,
-				4A534E47FC8C82DC126C14BE /* Ambience.h */,
-				4A534E531A492C400720C459 /* Ambience.cpp */,
 			);
 			path = audio;
 			sourceTree = "<group>";
@@ -13007,7 +13001,6 @@
 				4A534E47B2D3910DC390545F /* MapImportComponent.h */,
 				4A534E476FA8F849B0920329 /* ObjectLayerComponent.h */,
 				4A534E47E6525D01E4D366F8 /* VisualEffectComponent.h */,
-				4A534E47EE0E2BED4E7E56FD /* AmbienceZoneComponent.h */,
 			);
 			path = component;
 			sourceTree = "<group>";
@@ -13468,6 +13461,7 @@
 				7128D11B25C2356200965B51 /* SokolSystem.h */,
 				7162FC8F25962A0E0075B97D /* SokolTexture.cpp */,
 				7162FC8D25962A0E0075B97D /* SokolTexture.h */,
+				4A534E53F9DE18266BC754A7 /* SokolDrawRangeCheck.cpp */,
 			);
 			path = sokol;
 			sourceTree = "<group>";
@@ -18187,8 +18181,6 @@
 				4A534E4719EE7319F8F16B1B /* RenderContext.h in Headers */,
 				4A534E47C92A26CFA221BAFE /* ShaderCreationProgress.h in Headers */,
 				4A534E475C89F98B19E6C5DF /* RemoteConsole.h in Headers */,
-				4A534E47EB08ABCFB6D8A1FF /* Ambience.h in Headers */,
-				4A534E470383C78D600F5A0A /* AmbienceZoneComponent.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21048,7 +21040,7 @@
 				4A534E5328383AF8A8962303 /* VfxTitleSource.cpp in Sources */,
 				4A534E5333A04C4C0E44B9B0 /* VfxVideoSource.cpp in Sources */,
 				4A534E537D20C82F7E39F257 /* RemoteConsole.cpp in Sources */,
-				4A534E53DCAAC6D863D8F7C9 /* Ambience.cpp in Sources */,
+				4A534E53C68524A3785A6091 /* SokolDrawRangeCheck.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22199,7 +22191,7 @@
 				4A534E538EED7D845BAB49BE /* VfxTitleSource.cpp in Sources */,
 				4A534E53069C63B0C5AB144F /* VfxVideoSource.cpp in Sources */,
 				4A534E53D35A5875005DA06D /* RemoteConsole.cpp in Sources */,
-				4A534E5338DAF4CAF5B5CC29 /* Ambience.cpp in Sources */,
+				4A534E53650F41C1A432D6D0 /* SokolDrawRangeCheck.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

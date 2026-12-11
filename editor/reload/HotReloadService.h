@@ -201,11 +201,23 @@ namespace jasperengine::editor {
         };
         WatcherUi takeWatcherUi(std::chrono::steady_clock::time_point since);
 
+        // #607: the graph files the open project's check read (a file edited while the editor was closed
+        // says what is wrong with it before anything bakes it), and whether it still runs
+        size_t graphFilesScanned() const { return graphScanFiles; }
+        bool graphScanRunning() const { return graphScanDue || graphScan != nullptr; }
+
     private:
         HotReloadService() = default;
 
         // the linked tile maps among `paths` re-import after the frame (S50 R47)
         void reimportLinkedMaps(const std::vector<std::filesystem::path>& paths);
+        // the project-open check of every graph file: started once the project's file list is walked
+        // (none for a project without graph files), read on a worker, its errors adopted here
+        void updateGraphScan();
+        struct GraphScan;
+        bool graphScanDue = false;
+        std::shared_ptr<GraphScan> graphScan;
+        size_t graphScanFiles = 0;
 
         struct Job {
             uint64_t batch = 0;
