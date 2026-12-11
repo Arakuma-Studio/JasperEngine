@@ -641,6 +641,7 @@ const FieldEntry kStruct_Material_fields[] = {
     JE_RF(Material, colorWrite, 0x2d920d74u, Int),
     JE_RF(Material, extraPass, 0x872968e1u, Struct),
     JE_RF(Material, emissiveStrength, 0x86ae0918u, Float),
+    JE_RF(Material, emissionGI, 0x30bf0c31u, Enum),
     JE_RF(Material, uvTransform, 0xa3351b67u, Struct),
     JE_RF(Material, pbr, 0x96a2be22u, Struct),
 };
@@ -1221,6 +1222,7 @@ const FieldEntry kBody_MeshComponent_fields[] = {
     JE_RF(MeshComponent, renderInReflectionProbes, 0x189dfb8fu, Bool),
     JE_RF(MeshComponent, contributeBakedLighting, 0x32f1f888u, Bool),
     JE_RF(MeshComponent, lightmapScale, 0x0c906e1eu, Float),
+    JE_RF(MeshComponent, lightProbeUsage, 0x4f1f0a0bu, Enum),
     JE_RF(MeshComponent, transparent, 0xec94f958u, Bool),
     JE_RF(MeshComponent, autoTransparency, 0x70c3bb7bu, Bool),
     JE_RF(MeshComponent, cullingMode, 0x9693d699u, Enum),
@@ -2146,6 +2148,7 @@ const FieldEntry kBody_ReflectionProbeComponent_fields[] = {
     JE_RF(ReflectionProbeComponent, includeSky, 0x6fb4bb71u, Bool),
     JE_RF(ReflectionProbeComponent, cullingMask, 0x01d0ee54u, LayerMask),
     JE_RF(ReflectionProbeComponent, texture, 0xfd8ca5d3u, Texture),
+    JE_RF(ReflectionProbeComponent, bakedTexture, 0xd1341042u, Texture),
 };
 const StructTable kBody_ReflectionProbeComponent{"reflectionprobe", kBody_ReflectionProbeComponent_fields, std::size(kBody_ReflectionProbeComponent_fields)};
 
@@ -3219,6 +3222,12 @@ const FieldEntry kBody_VisualEffectComponent_fields[] = {
 };
 const StructTable kBody_VisualEffectComponent{"visualeffect", kBody_VisualEffectComponent_fields, std::size(kBody_VisualEffectComponent_fields)};
 
+const FieldEntry kBody_LightProbeGroupComponent_fields[] = {
+    JE_RF(LightProbeGroupComponent, size, 0x71b60f7du, Vector3),
+    JE_RF(LightProbeGroupComponent, spacing, 0xabe44cfdu, Float),
+};
+const StructTable kBody_LightProbeGroupComponent{"lightprobegroup", kBody_LightProbeGroupComponent_fields, std::size(kBody_LightProbeGroupComponent_fields)};
+
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
     JE_RF_COMPONENT(ScriptComponent, "script", 0x203e6faau),
@@ -3358,6 +3367,7 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(ObjectLayerComponent, "objectlayer", 0x93a5cdb7u),
     JE_RF_COMPONENT(MapImportComponent, "mapimport", 0x76851128u),
     JE_RF_COMPONENT(VisualEffectComponent, "visualeffect", 0x0a70f310u),
+    JE_RF_COMPONENT(LightProbeGroupComponent, "lightprobegroup", 0x93217782u),
     JE_RF_COMPONENTS_END
 };
 

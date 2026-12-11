@@ -16,8 +16,10 @@
 #include <vector>
 #include "ecs/ComponentFwd.h"
 #include "io/watch/FileIdentity.h"
+#include "math/Vector4.h"
 
 namespace jasperengine{
+    struct BakedLightProbe;
     class Sprite;
     enum class LightType;
     struct BuoyancyComponent;
@@ -47,6 +49,11 @@ namespace jasperengine::editor{
         // are kept until the signature of what feeds them changes.
         std::vector<PhysicsDebugLines::EdgeCache> shapeEdgeCaches;
     };
+
+    // The Light Probes Draw Mode's colour for a probe's circle around `axis` (0 x, 1 y, 2 z): the
+    // light its SH gives toward that axis, tone mapped by c / (1 + c). Linear: the line shader
+    // encodes it to sRGB.
+    Vector4 lightProbeMarkerColor(const BakedLightProbe& probe, int axis);
 
     class SceneRender3D: public SceneRender{
     private:

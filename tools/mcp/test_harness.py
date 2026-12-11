@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 import shutil
 import signal
@@ -183,6 +184,68 @@ class Shutdown(unittest.TestCase):
         self.assertIn("SIGTERM: stopping after the draw", (root / "editor.stderr.log").read_text(),
                       "the grace ran out: the editor alone got SIGTERM")
         self.assertLess(time.monotonic() - started, harness.EDITOR_EXIT_SECONDS)
+
+
+class ExitCrash(unittest.TestCase):
+    """An editor that dies by a crash signal as it exits, after its tests passed, fails (FAKE_EXIT_CRASH): the
+    file's editor gets the result `<file>::(editor exit)` (run_tests.py), a test's own editor fails its test.
+    Not a debug_crash's report, nor a display lost while the harness was closing the editor (#838)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="jasper-exit-crash-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def closed(self, how: str) -> Editor:
+        async def run() -> Editor:
+            ed = Editor(fake=True, create=True, name="Exit", env={"FAKE_EXIT_CRASH": how} if how else None)
+            await ed.__aenter__()
+            await ed.call("editor_status")
+            await ed.close()
+            return ed
+        ed = asyncio.run(run())
+        self.addCleanup(shutil.rmtree, ed.scratch.root, True)
+        return ed
+
+    def test_a_crash_at_exit_fails_the_editor(self):
+        ed = self.closed("segv")
+        self.assertTrue(ed.failed, "its scratch and logs are kept")
+        self.assertIn("the editor was killed by SIGSEGV as it exited, after its tests had run", ed.exit_crash)
+        self.assertIn("reason: SIGSEGV (fake, at exit)", ed.exit_crash, "the head of its crash report")
+        self.assertNotIn("fake maps", ed.exit_crash, "not its modules")
+
+    def test_no_crash_at_exit(self):
+        for how in ("", "deliberate", "display"):
+            ed = self.closed(how)
+            self.assertEqual((how, ed.exit_crash, ed.failed), (how, "", False))
+
+    def test_a_tests_own_editor_fails_the_test(self):
+        async def run() -> None:
+            async with Editor(fake=True, create=True, name="Own", env={"FAKE_EXIT_CRASH": "segv"}) as ed:
+                self.addCleanup(shutil.rmtree, ed.scratch.root, True)
+                await ed.call("editor_status")
+        with self.assertRaises(harness.TestFailure) as raised:
+            asyncio.run(run())
+        self.assertIn("killed by SIGSEGV as it exited", str(raised.exception))
+
+    def test_the_runner_reports_it_as_the_files_editor_exit(self):
+        test = self.tmp / "test_exit.py"
+        test.write_text('EDITOR = {"create": True}\n\nasync def test_ping(ed):\n    await ed.ping()\n')
+        out = self.tmp / "mcp.json"
+        env = dict(os.environ, FAKE_EXIT_CRASH="segv", JASPER_MCP_CRASH_DIR=str(self.tmp / "crashes"),
+                   JASPER_MCP_LOG_DIR=str(self.tmp / "logs"))
+        r = subprocess.run([sys.executable, str(HERE / "run_tests.py"), "--fake", "--json", str(out), str(test)],
+                           capture_output=True, text=True, env=env, timeout=120)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("1 passed, 1 failed, 0 skipped", r.stdout, r.stdout[-2000:])
+        self.assertIn("FAIL test_exit.py::(editor exit)", r.stdout)
+        rows = {row["name"]: row for row in json.loads(out.read_text())["results"]}
+        self.assertEqual(rows["test_exit.py::test_ping"]["status"], "pass")
+        self.assertEqual((rows["test_exit.py::(editor exit)"]["status"], rows["test_exit.py::(editor exit)"]["kind"]),
+                         ("fail", "exit_crash"))
+        self.assertIn("reason: SIGSEGV (fake, at exit)", rows["test_exit.py::(editor exit)"]["detail"])
+        # saved under the result's name, where tools/ci/report.py looks for them
+        self.assertEqual([p.name.split("-fake-exit-")[0] for p in (self.tmp / "crashes").iterdir()], ["test_exit.py_editor_exit"])
+        self.assertEqual((self.tmp / "logs" / "test_exit.py_editor_exit" / "test.txt").read_text(), "test_exit.py::(editor exit)\n")
 
 
 class FailedLogs(unittest.TestCase):

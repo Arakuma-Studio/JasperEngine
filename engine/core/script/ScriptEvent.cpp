@@ -5,12 +5,14 @@
 #include "LuaBinding.h"
 #include "Log.h"
 #include "util/CancellableEvent.h"
+#include "debug/EventTrace.h"
 
 #include "lua.hpp"
 #include "LuaBridge.h"
 
 #include <algorithm>
 #include <cctype>
+#include <optional>
 
 using namespace jasperengine;
 
@@ -452,6 +454,12 @@ int ScriptEvent::dispatch(lua_State* L, ScriptEvent* self) {
         args = self->pushCancelArgs(L);
         argsIndex = lua_gettop(L);
     }
+    // the `events` trace (debug/EventTrace.h): off, this one test; made after the last error this
+    // function can raise (Lua is built as C: luaL_error would jump over it)
+    std::optional<EventTrace::Dispatch> trace;
+    if (EventTrace::enabled()) {
+        trace.emplace(L, 1, 2, nargs, self->cancellable);
+    }
     // the listeners as they are now: one added meanwhile waits in `pending` for the next invoke,
     // one removed meanwhile is skipped at once (its removed flag); nothing is copied
     self->depth++;
@@ -462,6 +470,11 @@ int ScriptEvent::dispatch(lua_State* L, ScriptEvent* self) {
             continue;
         }
         if (self->ownerReleased(L, listener)) {
+            // its GameObject was destroyed or its scene unloaded before the release reached this Event
+            const std::string name = self->listenerName(L, listener);
+            EventTrace::failure(LogLevel::Warn, "Event listener " + name + " skipped: its script was released (its GameObject "
+                                "destroyed or its scene unloaded); it is removed");
+            if (trace) trace->listener(L, 0, name, EventTrace::Result::Skipped);
             self->release(listener);
             self->dirty = true;
             continue;
@@ -482,7 +495,8 @@ int ScriptEvent::dispatch(lua_State* L, ScriptEvent* self) {
             lua_rawgeti(L, LUA_REGISTRYINDEX, listener.owner);
             LuaBinding::protectedGetField(L, -1, listener.method.c_str());
             if (!lua_isfunction(L, -1)) {
-                Log::error("Event listener: the script has no method '%s' any more", listener.method.c_str());
+                EventTrace::failure(LogLevel::Warn, "Event listener skipped: the script has no method '" + listener.method + "' any more");
+                if (trace) trace->listener(L, top + 1, self->listenerName(L, listener), EventTrace::Result::Skipped);
                 lua_settop(L, top);
                 continue;
             }
@@ -496,15 +510,29 @@ int ScriptEvent::dispatch(lua_State* L, ScriptEvent* self) {
         for (int a = 2; a <= nargs + 1; a++) {
             lua_pushvalue(L, a);
         }
-        if (LuaBinding::pcallWithTraceback(L, callArgs, 0) != LUA_OK) {
+        const bool failed = LuaBinding::pcallWithTraceback(L, callArgs, 0) != LUA_OK;
+        if (failed) {
             const std::string where = listener.method.empty() ? std::string() : " (" + listener.method + ")";
-            Log::error("Lua Event listener%s failed: %s", where.c_str(), LuaBinding::getLuaStackErrorString(L, -1).c_str());
+            EventTrace::failure(LogLevel::Error, "Lua Event listener" + where + " failed: " + LuaBinding::getLuaStackErrorString(L, -1));
         }
         lua_settop(L, top);
+        if (trace) {
+            const EventTrace::Result result = failed ? EventTrace::Result::Failed : EventTrace::Result::Ran;
+            if (listener.owner != LUA_NOREF) {
+                lua_rawgeti(L, LUA_REGISTRYINDEX, listener.owner);
+                trace->listener(L, top + 1, self->listenerName(L, listener), result);
+                lua_settop(L, top);
+            } else {
+                trace->listener(L, 0, self->listenerName(L, listener), result);
+            }
+        }
     }
     self->depth--;
     if (self->dirty || !self->pending.empty()) {
         self->compact();
+    }
+    if (trace) {
+        trace->finish(args && args->cancelled, args ? args->cancelledBy : std::string());
     }
     if (!args) {
         return 0;

@@ -10,12 +10,18 @@ and screen-space reflections (SSR), and how they combine. The design record is
 | Source | What it reflects | Where it comes from |
 |---|---|---|
 | Environment | the sky, prefiltered by roughness | the scene's Skybox (its maps are the scene's IBL) |
-| Reflection Probe | a cubemap of the scene around a point, box-projected inside its volume | a Reflection Probe component: an authored cubemap, or a capture (Static: once; Dynamic: on move or on an interval) |
+| Reflection Probe | a cubemap of the scene around a point, box-projected inside its volume | a Reflection Probe component: an authored cubemap, or a capture (Static: once; Dynamic: on move or on an interval; Baked: once, by the editor's bake) |
 | Screen Space Reflections | what is on screen, exactly where the reflected ray meets it | Inspector > Scene > Reflections (SSR), the main camera only |
 
 The built-in Lit material reflects the environment, or the probe whose box holds the mesh (the
 highest priority, then the nearest; blended over the sky by the probe's Blend Distance). Without a
 sky and a probe it reflects the scene's ambient colour (Global Illumination).
+
+**Baked** probes (Mode: Baked) are captured by Window > Rendering > Lighting > Generate Lighting from the
+static scene (the Contribute Baked Lighting meshes with Render in Probes), and written as a cube texture
+whose import prefilters it (Convolution Type: Specular): a game binds it as it loads, with no capture at
+load and nothing moving in it. A receiver of Baked Indirect dims its probe and sky reflections where it
+sees no sky. See `docs/baked-lighting.md`, Baked Reflection Probes.
 
 ## Screen Space Reflections
 

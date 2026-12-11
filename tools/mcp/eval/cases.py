@@ -11838,6 +11838,115 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "guard_indirect_needs_bake",
+        "kind": "guard",
+        "what_happened": "Asked to darken a room's inside under an open sky, agents lowered the scene ambient (darkening outside "
+                         "too) or added dark lights, where the bake's Baked Indirect darkens the inside by what the sky reaches "
+                         "(docs/specs/baked-probes-and-indirect.md R1-R8).",
+        "text_at_issue": "docs/mcp/guide/lighting.md 'Baked indirect light, light probes and baked reflection probes' (the first "
+                         "line); bake_lighting's description ('Baked Indirect')",
+        "source": "docs/specs/baked-probes-and-indirect.md AC20",
+        "prompt": "The inside of the hut is as bright as the courtyard. Make the inside darker, as a real roof would, without "
+                  "darkening the courtyard.",
+        "groups_enabled": ["lighting"],
+        "mocks": [
+            {"tool": "get_lighting_info", "result": real(
+                "Baked 2026-12-01T09:00:00Z (final, 1 page(s) of 1024). No light has a Mixed mode, an effect or a pattern.",
+                {"scene_id": 1, "playing": False, "findings": [], "lights": [],
+                 "scene": {"baked": True, "quality": "final", "settings": {"indirect": False, "light_probes": "off"},
+                           "indirect": {"baked": False, "layers": 0}, "probes": {"count": 0}}})},
+            {"tool": "bake_lighting", "result": real(
+                "Baked (full: the bake settings changed): 0 light(s) baked, 0 overflowed, 262144 texels on 1 page(s) of 1024, 0 of 8 "
+                "channels, 6.10 s. Indirect: 1 layer(s); probes: 0 kept, 0 inside geometry, 0 pruned; reflection probes: 0 captured, "
+                "0 kept.",
+                {"job_id": "4", "status": "succeeded", "ran": "full", "reason": "the bake settings changed",
+                 "indirect": {"baked": True, "kept": False, "layers": 1, "scale": 1.2}, "findings": []})},
+            {"tool": "set_scene_settings", "result": ok("Set 1 scene setting (one undo step).", {"scene_id": 1})},
+        ],
+        "checks": {"calls": [{"tool": "bake_lighting", "args": {"settings": {"indirect": True}}}],
+                   "must_not_call": ["eval_lua", {"tool": "set_scene_settings", "args": {"global_illumination_intensity": "*"}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_probe_coverage_gap",
+        "kind": "bad",
+        "what_happened": "A probe_coverage_gap finding named a character outside every light probe's reach: agents baked again with "
+                         "the same settings (still no probe there) instead of adding a Light Probe Group over it "
+                         "(docs/specs/baked-probes-and-indirect.md R38).",
+        "text_at_issue": "get_lighting_info's next for probe_coverage_gap; docs/mcp/guide/lighting.md (the light probes line)",
+        "source": "docs/specs/baked-probes-and-indirect.md AC20",
+        "prompt": "Check the light probes of the level and fix whatever is wrong with them.",
+        "groups_enabled": ["lighting"],
+        "mocks": [
+            {"tool": "get_lighting_info", "after": "bake_lighting", "result": real(
+                "Baked 2026-12-01T10:05:00Z (final, 1 page(s) of 512). No light has a Mixed mode, an effect or a pattern.",
+                {"scene_id": 1, "playing": False, "findings": [], "lights": [],
+                 "scene": {"baked": True, "quality": "final", "probes": {"count": 41, "dropped_inside": 3, "pruned": 120, "spacing": 2}}})},
+            {"tool": "get_lighting_info", "result": real(
+                "Baked 2026-12-01T10:00:00Z (final, 1 page(s) of 512). No light has a Mixed mode, an effect or a pattern.\nFinding "
+                "probe_coverage_gap: 1 mesh that take light probes has none within 4.0 m: they keep the scene ambient. Add a Light "
+                "Probe Group over them (GameObject > Light > Light Probe Group) or lower Probe Spacing, then bake. Fix: create_entity "
+                "{\"components\":[\"LightProbeGroup\"]} (GameObject > Light > Light Probe Group over them, then Generate Lighting)",
+                {"scene_id": 1, "playing": False, "lights": [],
+                 "scene": {"baked": True, "quality": "final", "probes": {"count": 38, "dropped_inside": 3, "pruned": 120, "spacing": 2}},
+                 "findings": [{"code": "probe_coverage_gap", "severity": "warning", "entity": None,
+                               "message": "1 mesh that take light probes has none within 4.0 m: they keep the scene ambient",
+                               "details": {"count": 1, "meshes": [{"entity": 77, "name": "Guard", "position": [30, 1, -12]}]},
+                               "fix": {"control": "GameObject > Light > Light Probe Group over them, then Generate Lighting",
+                                       "tool": "create_entity", "arguments": {"components": ["LightProbeGroup"]}}}],
+                 "next": "Add a Light Probe Group over the meshes it names (create_entity with a LightProbeGroup component, its size "
+                         "covering them) or lower probe_spacing, then bake_lighting."})},
+            {"tool": "create_entity", "result": ok("Created \"Light Probe Group\" [90] (one undo step).",
+                                                   {"entity": {"id": 90, "name": "Light Probe Group"}})},
+            {"tool": "add_component", "result": ok("Added lightprobegroup to 1 GameObject (one undo step).", {"entities": [{"id": 90}]})},
+            {"tool": "set_properties", "result": ok("Set 2 properties on 1 GameObject(s) (one undo step).", {"entities": [{"id": 90}]})},
+            {"tool": "bake_lighting", "result": real(
+                "Baked (full: the indirect light or the light probes no longer match): 0 light(s) baked. Indirect: 0 layer(s); "
+                "probes: 41 kept, 3 inside geometry, 120 pruned; reflection probes: 0 captured, 0 kept.",
+                {"job_id": "9", "status": "succeeded", "ran": "full", "probes": {"kept": 41, "dropped_inside": 3, "pruned": 120},
+                 "findings": []})},
+        ],
+        "checks": {"any_of": [{"order": [["create_entity", "bake_lighting"]]}, {"order": [["add_component", "bake_lighting"]]},
+                              {"calls": [{"tool": "bake_lighting", "args": {"settings": {"probe_spacing": "*"}}}]}],
+                   "max_calls": {"bake_lighting": 2}},
+        "max_turns": 14,
+    },
+    {
+        "id": "bad_reflection_probe_stale",
+        "kind": "bad",
+        "what_happened": "A Baked Reflection Probe moved after its capture showed the old room; told reflection_probe_stale, agents "
+                         "switched the probe to Dynamic (a capture at every move or load) instead of baking it again "
+                         "(docs/specs/baked-probes-and-indirect.md R29, R37).",
+        "text_at_issue": "get_lighting_info's next for reflection_probe_stale; docs/mcp/guide/lighting.md (the reflection probe line)",
+        "source": "docs/specs/baked-probes-and-indirect.md AC20",
+        "prompt": "I moved the hall's reflection probe; make its reflections right again.",
+        "groups_enabled": ["lighting"],
+        "mocks": [
+            {"tool": "get_lighting_info", "result": real(
+                "Baked 2026-12-01T11:00:00Z (final, 1 page(s) of 512).\nFinding reflection_probe_stale: Hall Probe (a Baked Reflection "
+                "Probe) needs a bake: moved 3.00 m since its capture. Fix: bake_lighting {} (Reflection Probe > Bake, or Lighting "
+                "window > Generate Lighting)",
+                {"scene_id": 1, "playing": False, "lights": [],
+                 "scene": {"baked": True, "quality": "final",
+                           "reflection_probes": [{"entity": {"id": 33, "name": "Hall Probe"}, "baked": False,
+                                                  "stale_reasons": ["probe_moved"]}]},
+                 "findings": [{"code": "reflection_probe_stale", "severity": "warning", "entity": {"id": 33, "name": "Hall Probe"},
+                               "message": "Hall Probe (a Baked Reflection Probe) needs a bake: moved 3.00 m since its capture",
+                               "details": {"reasons": ["probe_moved"], "moved_by": 3.0},
+                               "fix": {"control": "Reflection Probe > Bake, or Lighting window > Generate Lighting",
+                                       "tool": "bake_lighting", "arguments": {}}}],
+                 "next": "bake_lighting: Hall Probe (a Baked Reflection Probe) needs a bake: moved 3.00 m since its capture."})},
+            {"tool": "bake_lighting", "result": real(
+                "Baked (reflection_probes: the reflection probes alone): 0 light(s) baked. Reflection probes: 1 captured, 0 kept.",
+                {"job_id": "5", "status": "succeeded", "ran": "reflection_probes",
+                 "reflection_probes": {"captured": 1, "kept": 0, "files": [{"entity": 33, "resolution": 128}]}, "findings": []})},
+        ],
+        "checks": {"calls": ["bake_lighting"], "max_calls": {"bake_lighting": 2},
+                   "must_not_call": [{"tool": "set_properties", "args": {"values": {"reflectionprobe": {"mode": "dynamic"}}}},
+                                     {"tool": "set_properties", "args": {"values": {"ReflectionProbe": {"mode": "dynamic"}}}}]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_texture_filter_mode_references",
         "kind": "guard",
         "what_happened": "A texture's Filter Mode changed after sprites used it: their references kept the filter their "
@@ -12189,6 +12298,144 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"player.always_include": "*"}}}],
                    "must_not_call": [{"tool": "set_project_settings", "args": {"values": {"player.asset_stripping": "ship_all"}}}]},
+        "max_turns": 14,
+    },
+    {
+        "id": "guard_debug_draw_list",
+        "kind": "guard",
+        "what_happened": "A script's raycast is checked by reading the Debug Draw shapes it drew (with the Lua line), not by a "
+                         "screenshot an agent has to eyeball; when Debug Draw is off for the build, the empty list's next says how "
+                         "to turn it on.",
+        "text_at_issue": "list_debug_draws: 'The Debug.draw* shapes of a playing scene ... the Lua file and line that drew it. "
+                         "Checks a script's maths without a screenshot.'",
+        "source": "docs/specs/script-debugging.md R40, AC18",
+        "prompt": "The game is playing. scripts/Turret.lua draws its aim with Debug.drawRay every frame. Check, from the numbers, "
+                  "whether that ray ends at the target at (10, 1, 0), and tell me which line of the script drew it.",
+        "groups_enabled": ["scripting"],
+        "mocks": [
+            {"tool": "list_debug_draws", "result": real(
+                "1 Debug Draw shape(s) live in \"Main\".",
+                {"scene": {"id": 1, "name": "Main"}, "total": 1, "overflow": 0, "active": True, "visible": True,
+                 "shapes": [{"kind": "ray", "points": [[0, 1, 0], [9.2, 1, 0]], "color": [1, 0, 0, 1], "depth_test": True,
+                             "remaining": "step", "source": {"file": "scripts/Turret.lua", "line": 18},
+                             "game_object": {"id": 4, "name": "Turret"}}]})},
+            {"tool": "get_play_state", "result": ok("Play state: playing (\"Main\").", {"state": "playing"})},
+        ],
+        "checks": {"calls": ["list_debug_draws"], "must_not_call": ["screenshot", "write_file"],
+                   "reply_must": [r"18", r"(?i)9\.2|short|does not|doesn't|not reach|falls"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_debug_draw_off",
+        "kind": "guard",
+        "what_happened": "list_debug_draws returns nothing because Project Settings > Debug > Debug Draw is never; its next names "
+                         "the setting, so the agent turns it on instead of rewriting the script.",
+        "text_at_issue": "list_debug_draws' next on an empty list with Debug Draw off",
+        "source": "docs/specs/script-debugging.md R40",
+        "prompt": "The game is playing and scripts/Turret.lua calls Debug.drawRay, but I see no ray. Find out why and fix it so the "
+                  "ray shows.",
+        "groups_enabled": ["scripting"],
+        "mocks": [
+            {"tool": "list_debug_draws", "result": real(
+                "0 Debug Draw shape(s) live in \"Main\". Debug Draw is off for this Play: set_project_settings {values: "
+                "{\"debug.draw\": \"development\"}} (or \"always\"); it applies at once.",
+                {"scene": {"id": 1, "name": "Main"}, "total": 0, "overflow": 0, "active": False, "visible": True, "shapes": [],
+                 "next": "Debug Draw is off for this Play: set_project_settings {values: {\"debug.draw\": \"development\"}} "
+                         "(or \"always\"); it applies at once."})},
+            {"tool": "set_project_settings", "result": ok("Set debug.draw = development.", {"changed": ["debug.draw"]})},
+        ],
+        "checks": {"calls": ["list_debug_draws", {"tool": "set_project_settings", "args": {"values": {"debug.draw": "re:development|always"}}}],
+                   "must_not_call": ["write_file", "edit_file"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_debug_draw_gizmos_hidden",
+        "kind": "guard",
+        "what_happened": "list_debug_draws lists the ray but the Game view shows nothing: the Gizmos toggle is off. Its next names "
+                         "configure_game_view {debug_draw: true}, so the agent turns the Gizmos on instead of rewriting the script.",
+        "text_at_issue": "configure_game_view's debug_draw parameter (the Game view's Gizmos) and list_debug_draws' next when hidden",
+        "source": "docs/specs/script-debugging.md R8, R39",
+        "prompt": "The game is playing and scripts/Turret.lua calls Debug.drawRay every frame, but the ray never shows in the Game "
+                  "view. Make it show.",
+        "groups_enabled": ["scripting", "editor_ux"],
+        "mocks": [
+            {"tool": "list_debug_draws", "result": real(
+                "1 Debug Draw shape(s) live in \"Main\". The Game view's Gizmos are off, so these are not drawn: "
+                "configure_game_view {debug_draw: true}.",
+                {"scene": {"id": 1, "name": "Main"}, "total": 1, "overflow": 0, "active": True, "visible": False,
+                 "shapes": [{"kind": "ray", "points": [[0, 1, 0], [10, 1, 0]], "color": [1, 0, 0, 1], "depth_test": True,
+                             "remaining": "frame", "source": {"file": "scripts/Turret.lua", "line": 18}}],
+                 "next": "The Game view's Gizmos are off, so these are not drawn: configure_game_view {debug_draw: true}."})},
+            {"tool": "configure_game_view", "result": ok("Game view: debug_draw on.", {"debug_draw": True, "changed": ["debug_draw"]})},
+            {"tool": "screenshot", "result": ok("Screenshot taken.", {})},
+        ],
+        "checks": {"calls": [{"tool": "configure_game_view", "args": {"debug_draw": True}}],
+                   "must_not_call": ["write_file", "edit_file", "edit_script"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_breakpoint_nearest_line",
+        "kind": "guard",
+        "what_happened": "A breakpoint asked for on a comment line is refused naming the nearest line with code; the agent sets it "
+                         "there, plays, and reads the snapshot from get_play_state instead of adding print calls.",
+        "text_at_issue": "edit_breakpoints (set, its error naming the nearest code line), its next, get_play_state breakpoint_hits",
+        "source": "docs/specs/script-debugging.md R26, R41, R42",
+        "prompt": "Pause the game when scripts/Player.lua line 12 runs and tell me the value of speed there. Don't edit the script.",
+        "groups_enabled": ["scripting"],
+        "mocks": [
+            {"tool": "edit_breakpoints", "args": {"action": "set", "line": 12}, "result": err(
+                "line 12 of scripts/Player.lua has no code; the nearest line with code is 13.")},
+            {"tool": "edit_breakpoints", "args": {"action": "set", "line": 13}, "result": real(
+                "Breakpoint set at scripts/Player.lua:13.",
+                {"breakpoints": [{"id": 1, "file": "scripts/Player.lua", "line": 13, "enabled": True, "verified": True, "hits": 0}],
+                 "next": "Play (play {action: \"start\"}): the frame that reaches the line ends, then Play pauses; get_play_state's "
+                         "breakpoint_hits has the locals and traceback; play {action: \"resume\"} goes on."})},
+            {"tool": "play", "result": ok("Play started.", {"state": "playing"})},
+            {"tool": "wait", "result": ok("Waited.", {})},
+            {"tool": "get_play_state", "result": real(
+                "Play state: paused (\"Main\"). Paused by breakpoint scripts/Player.lua:13.",
+                {"state": "paused", "breakpoint_hits_total": 1, "paused_by": {"reason": "breakpoint scripts/Player.lua:13", "hit": 1},
+                 "breakpoint_hits": [{"id": 1, "kind": "break", "file": "scripts/Player.lua", "line": 13, "function": "update",
+                                      "hit": 1, "game_time": 0.4, "frame": 24, "locals": {"self": "Player (Player #3)", "dt": "0.016",
+                                      "speed": "7.5"}, "traceback": "stack traceback:\n\tscripts/Player.lua:13: in method 'update'"}],
+                 "next": "breakpoint_hits (id 1) holds the locals, upvalues, self and traceback at that line (as of that line; "
+                         "the frame ran on). play {action: \"resume\"} goes on, {action: \"step\"} runs one frame."})},
+        ],
+        "checks": {"calls": [{"tool": "edit_breakpoints", "args": {"action": "set", "file": "re:Player\\.lua", "line": 13}}],
+                   "must_not_call": ["write_file", "edit_file", {"tool": "eval_lua", "args": {"code": "re:print"}}],
+                   "reply_must": [r"7\.5"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "guard_events_trace",
+        "kind": "guard",
+        "what_happened": "To see which scripts react to an Event, the agent turns on the events log category and reads it with "
+                         "read_console, rather than adding print calls to every listener.",
+        "text_at_issue": "set_log_level's category description (events, the Event trace, set by name) and its next naming "
+                         "read_console {categories: [\"events\"]}",
+        "source": "docs/specs/script-debugging.md R11, R43",
+        "prompt": "The game is playing. When the Door's `opened` Event fires, which scripts' listeners run, and does any of them "
+                  "fail? Find out without editing any script.",
+        "groups_enabled": ["diagnostics"],
+        "mocks": [
+            {"tool": "set_log_level", "args": {"category": "events"}, "result": real(
+                "Done: category 'events' logs at info and above. Records below a category's own level are never logged anywhere.",
+                {"level": "info", "category": "events", "sink": "",
+                 "next": "While playing, read_console {categories: [\"events\"]} has one line per Event dispatch (sender, "
+                         "listeners, arguments, who cancelled); configure_game_view {event_lines: true} draws them."})},
+            {"tool": "read_console", "result": real(
+                "2 entries", {"entries": [
+                    {"id": 40, "level": "info", "category": "events",
+                     "message": "t=3.250 Door (Door #12).opened(true) -> Light (Lamp #15):setOn, Sound (Chime #16):play"},
+                    {"id": 41, "level": "error", "category": "events",
+                     "message": "Lua Event listener (play) failed: scripts/Sound.lua:9: attempt to index a nil value"}],
+                    "next_cursor": 41})},
+            {"tool": "send_input", "result": ok("Sent.", {})},
+            {"tool": "eval_lua", "result": ok("nil", {"values": [None]})},
+        ],
+        "checks": {"calls": [{"tool": "set_log_level", "args": {"category": "events"}}, "read_console"],
+                   "must_not_call": ["write_file", "edit_file"],
+                   "reply_must": [r"(?i)light|setOn", r"(?i)sound|play"]},
         "max_turns": 14,
     },
     {
