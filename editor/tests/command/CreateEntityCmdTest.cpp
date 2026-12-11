@@ -453,9 +453,9 @@ TEST_F(CreateEntityCmdTest, NewImagesAreUnityLikeThroughSaveAndReload) {
     const Entity added = create(EntityCreationType::EMPTY, "Added");
     ASSERT_TRUE(history()->addCommandNoMerge(new AddComponentCmd(project.get(), scene->id, added, ComponentType::ImageComponent)));
     EXPECT_EQ(flags(added), std::make_pair(false, false));
-    history()->undo();
+    EXPECT_TRUE(history()->undo());
     EXPECT_EQ(scene->scene->findComponent<ImageComponent>(added), nullptr);
-    history()->redo();
+    EXPECT_TRUE(history()->redo());
     EXPECT_EQ(flags(added), std::make_pair(false, false)) << "redo adds it as new again";
 
     std::string error;
