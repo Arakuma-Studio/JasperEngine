@@ -150,10 +150,12 @@ namespace {
                 }
             }
 
-            // fine: each frame around it, on the whole window
+            // fine: each frame around it, on the whole window; the coarse grid is PITCH_DECIMATION
+            // apart, so the best frame is within half of that
             int refined = best;
             float refinedScore = -2.0f;
-            for (int lag = best - (int)PITCH_DECIMATION + 1; lag <= best + (int)PITCH_DECIMATION - 1; lag++) {
+            const int half = (int)PITCH_DECIMATION / 2;
+            for (int lag = best - half; lag <= best + half; lag++) {
                 if (lag < -range || lag > range) continue;
                 const uint32_t endB = nominalEnd - (uint32_t)lag;
                 float dot = 0.0f, eA = 0.0f, eB = 0.0f;

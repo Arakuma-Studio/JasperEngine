@@ -370,18 +370,19 @@ TEST(AudioMixerIOTest, InvalidFilesSayWhereAndWhy) {
 }
 
 TEST(AudioMixerIOTest, UnknownEffectsAreKeptAndInactive) {
+    // (a type this engine does not know: "pitchshifter" was one until the Pitch Shifter, whose label it reads as now)
     std::vector<std::string> warnings;
     AudioMixerDef def;
     std::string error;
     ASSERT_TRUE(AudioMixerIO::parse(R"({"format": "jasperengine.mixer", "groups": [{"id": "aaaaaaaa", "name": "Master",
-        "effects": [{"id": "eeeeeeee", "type": "pitchshifter", "params": {"pitch": 1.5}}]}]})", def, &error, &warnings)) << error;
+        "effects": [{"id": "eeeeeeee", "type": "granulator", "params": {"grains": 1.5}}]}]})", def, &error, &warnings)) << error;
     ASSERT_EQ(def.groups[0].effects.size(), 1u);
     EXPECT_EQ(def.groups[0].effects[0].type, AudioEffectType::Unknown);
     ASSERT_EQ(warnings.size(), 1u);
-    EXPECT_NE(warnings[0].find("pitchshifter"), std::string::npos);
+    EXPECT_NE(warnings[0].find("granulator"), std::string::npos);
     const std::string written = AudioMixerIO::write(def);
-    EXPECT_NE(written.find("\"pitchshifter\""), std::string::npos);
-    EXPECT_NE(written.find("\"pitch\": 1.5"), std::string::npos) << "round trip";
+    EXPECT_NE(written.find("\"granulator\""), std::string::npos);
+    EXPECT_NE(written.find("\"grains\": 1.5"), std::string::npos) << "round trip";
 }
 
 // ================================================================== AudioMixerMathTest
