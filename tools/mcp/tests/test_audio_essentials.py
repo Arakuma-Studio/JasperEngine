@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 import yaml
@@ -113,23 +116,62 @@ async def test_import_files_writes_bytes_and_meta(ed: Editor):
     ed.check(all((ed.project / path).is_file() for path in doors), f"the files are there: {doors}")
 
 
+def png_bytes(size: int, seed: int) -> bytes:
+    """A valid size x size RGB PNG of noise: compressed bytes an MP3 frame search must skip."""
+    rnd = random.Random(seed)
+    raw = b"".join(b"\0" + bytes(rnd.getrandbits(8) for _ in range(size * 3)) for _ in range(size))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def with_cover(mp3: bytes, png: bytes) -> bytes:
+    """An ID3v2.3 tag holding one APIC frame (a front cover PNG) before the MP3's frames."""
+    body = b"\0" + b"image/png\0" + b"\x03" + b"\0" + png
+    frame = b"APIC" + struct.pack(">I", len(body)) + b"\0\0" + body
+    size = len(frame)
+    syncsafe = bytes([(size >> 21) & 0x7F, (size >> 14) & 0x7F, (size >> 7) & 0x7F, size & 0x7F])
+    return b"ID3\x03\0\0" + syncsafe + frame + mp3
+
+
 async def test_import_files_keeps_local_sounds_as_audio(ed: Editor):
-    """#969: local .ogg (Vorbis), .mp3 and .flac files are copied as audio assets, as a copy plus
-    sync_files does; red before: the video importer took them and wrote .webm files."""
-    sources = [REPO / "tools/fixtures/audio-ogg/spaceEngineLow_000.ogg", REPO / "engine/tests/core/fixtures/audio/sweep.mp3",
-               REPO / "engine/tests/core/fixtures/audio/sweep.flac"]
-    r = await ed.call("import_files", sources=[str(s) for s in sources], to_dir="assets/audio", timeout=600)
-    ed.check("videos" not in r, f"no video import: {r}")
-    expected = [f"assets/audio/{s.name}" for s in sources]
-    ed.check_eq(sorted(r["imported"]), sorted(expected), "imported as they are")
-    ed.check_eq(sorted(r["imported_guids"]), sorted(expected), "each an asset with a GUID")
-    folder = ed.project / "assets/audio"
-    ed.check_eq(sorted(p.name for p in folder.glob("*.webm")), [], "nothing converted")
-    for source, rel in zip(sources, expected):
-        ed.check_eq((ed.project / rel).read_bytes(), source.read_bytes(), f"{rel}: the bytes")
+    """#969: local .ogg (Vorbis), .mp3 and .flac files, and an MP3 with an embedded cover picture,
+    are copied as audio assets, as a copy plus sync_files does; red before: the video importer took
+    them and wrote .webm files."""
+    audio = REPO / "engine/tests/core/fixtures/audio"
+    with tempfile.TemporaryDirectory() as tmp:
+        cover = Path(tmp) / "cover.mp3"
+        cover.write_bytes(with_cover((audio / "sweep.mp3").read_bytes(), png_bytes(96, 969)))
+        sources = [REPO / "tools/fixtures/audio-ogg/spaceEngineLow_000.ogg", audio / "sweep.mp3", audio / "sweep.flac", cover]
+        r = await ed.call("import_files", sources=[str(s) for s in sources], to_dir="assets/audio", timeout=600)
+        ed.check("videos" not in r, f"no video import: {r}")
+        expected = [f"assets/audio/{s.name}" for s in sources]
+        ed.check_eq(sorted(r["imported"]), sorted(expected), "imported as they are")
+        ed.check_eq(sorted(r["imported_guids"]), sorted(expected), "each an asset with a GUID")
+        # the same cover MP3 copied by hand, then sync_files: the path the reporter's workaround takes
+        manual = ed.project / "assets/manual"
+        manual.mkdir(parents=True)
+        shutil.copyfile(cover, manual / "cover.mp3")
+        await ed.call("sync_files", paths=["assets/manual/cover.mp3"])
+        for source, rel in zip(sources, expected):
+            ed.check_eq((ed.project / rel).read_bytes(), source.read_bytes(), f"{rel}: the bytes")
+    for folder in (ed.project / "assets/audio", manual):
+        ed.check_eq(sorted(p.name for p in folder.iterdir() if p.suffix not in (".ogg", ".mp3", ".flac", ".meta")), [],
+                    f"{folder.name}: nothing converted or extracted")
+    infos = {}
+    for rel in expected + ["assets/manual/cover.mp3"]:
         info = await ed.call("get_asset_info", path=rel)
         ed.check_eq(info["type"], "audio", rel)
-        ed.check_eq(info.get("audio", {}).get("codec"), source.suffix[1:], f"{rel}: decoded as audio: {info}")
+        infos[rel] = info.get("audio") or {}
+        ed.check_eq(infos[rel].get("codec"), Path(rel).suffix[1:], f"{rel}: decoded as audio: {info}")
+    # the cover is skipped, not decoded: the same frames as the MP3 without it, both ways in
+    plain = infos["assets/audio/sweep.mp3"]
+    for rel in ("assets/audio/cover.mp3", "assets/manual/cover.mp3"):
+        ed.check_eq((infos[rel].get("frames"), infos[rel].get("sample_rate"), infos[rel].get("channels")),
+                    (plain.get("frames"), plain.get("sample_rate"), plain.get("channels")), f"{rel}: the sweep's length and layout")
 
 
 async def test_import_sound_essentials_command(ed: Editor):

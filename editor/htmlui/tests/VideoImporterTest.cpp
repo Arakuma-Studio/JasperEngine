@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -134,7 +135,24 @@ TEST_F(VideoImporterTest, SoundsAreNotVideos){
         std::ofstream wav(root / "in" / "beep.wav", std::ios::binary);
         wav << std::string("RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x44\xac\0\0\x88\x58\x01\0\x02\0\x10\0data\0\0\0\0", 44);
     }
-    for (const char* name : {"pop.ogg", "POP.OGG", "sweep.mp3", "sweep.flac", "beep.wav"})
+    // an MP3 whose ID3v2.3 tag holds a cover PNG (APIC): FFmpeg reads that as a picture stream
+    {
+        std::ifstream in(audio / "sweep.mp3", std::ios::binary);
+        const std::string mp3((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::string png("\x89PNG\r\n\x1a\n", 8);
+        png.append(256, '\xFF');
+        const std::string body = std::string("\0image/png\0\x03\0", 13) + png;
+        std::string frame = "APIC";
+        for (int shift = 24; shift >= 0; shift -= 8)
+            frame += (char)((body.size() >> shift) & 0xFF);
+        frame += std::string(2, '\0') + body;
+        std::string tag("ID3\x03\0\0", 6);
+        for (int shift = 21; shift >= 0; shift -= 7)
+            tag += (char)((frame.size() >> shift) & 0x7F);
+        std::ofstream out(root / "in" / "cover.mp3", std::ios::binary);
+        out << tag << frame << mp3;
+    }
+    for (const char* name : {"pop.ogg", "POP.OGG", "sweep.mp3", "sweep.flac", "beep.wav", "cover.mp3"})
         EXPECT_FALSE(VideoImporter::isVideoFile(root / "in" / name)) << name;
     EXPECT_FALSE(VideoImporter::isVideoFile(root / "in" / "missing.ogg")) << "unreadable: imported as the sound its name says";
     // Vorbis behind a Skeleton stream: still a sound
