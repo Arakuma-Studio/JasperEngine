@@ -31,7 +31,8 @@ its release inside one window are **both** seen: `getKeyDown` and `getKeyUp` are
 `getKey` is false. A tap is never lost, however short. Key repeat is never a press.
 
 A paused game (or one held by `auto_pause`) latches nothing: the events wait for the next
-frame that runs, so `play step` sees what `send_input` sent while paused.
+frame that runs. `send_input` refuses a game paused with `play pause`; under `auto_pause` it
+runs the game for its own frames and the game holds again after.
 
 **Fixed steps.** Inside `onFixedUpdate` the edges are those of the fixed window: each one is
 seen by exactly one fixed step, the first one at or after its frame. A frame with 0 steps
@@ -120,6 +121,10 @@ gamepads too (platform-services.md, Hidden windows).
   input, freeze the game between calls (`play {action: "set", auto_pause: true}`) and send it
   with `frames_after: 0`: the last frame that ran is then the one the input landed in (with
   the default `frames_after: 1` one more frame runs, and its window is empty).
+- To see a short effect an input starts (a 0.3 s flash, a popup scale-in): hold the game
+  between calls, `play {action: "set", auto_pause: true, fixed_fps: 60}`, then `send_input`
+  with `frames_after` K and `screenshot`: the image is K frames after the input, the same on
+  every run; `wait {frames}` steps on. Without the hold the game runs in real time between calls.
 - To count edges from a script, keep counters in a Lua script and read them with `eval_lua`.
 - `send_input {type:"text", text:"a😀b"}` delivers the string at once (a paste or an IME commit);
   with `per_unit: true` each UTF-16 unit is its own character event, as Windows (`WM_CHAR`) and
