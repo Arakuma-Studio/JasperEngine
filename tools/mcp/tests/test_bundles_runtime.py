@@ -297,3 +297,220 @@ async def test_bundles_in_a_real_player(ed: Editor):
         real.check("menu is broken" not in log, f"the third start runs the embedded menu: {log[-3000:]}")
         seen("menu label=menu-embedded", log)
         seen("bundle base 5000 file disabled", log)
+
+
+# AC19, AC20, AC21 on a protected build: markers the shipped bytes must not hold once it is protected
+MARK = "q7Zx"
+PROTECTED_MENU = f"""local Menu = {{}}
+-- MARKER_COMMENT_{MARK}: a comment the bytecode drops
+local function failHere()
+    error("deliberate failure")
+end
+function Menu:start()
+    local MARKER_LOCAL_{MARK} = "MARKER_STRING_{MARK}"
+    print("protected menu " .. string.len(MARKER_LOCAL_{MARK}))
+    for _, b in ipairs(Bundles.list()) do print("bundle " .. b.name .. " " .. b.status) end
+    local args = System.args or {{}}
+    if args[1] == "error" then
+        failHere()
+    elseif args[1] == "binary" then
+        local chunk, err = load("\\27Lua" .. string.rep("x", 40))
+        print("binary load " .. tostring(chunk) .. " " .. tostring(err))
+    elseif args[1] == "play" then
+        SceneManager.loadScene("Mini")
+    elseif args[1] == "unlock" then
+        local result, err = Bundles.unlock("bonus", args[2])
+        if err then print("unlock error " .. err.code) return end
+        print("unlocked " .. table.concat(result.activated, ","))
+        SceneManager.loadScene("Bonus")
+    end
+end
+return Menu
+"""
+PROTECTED_MINI = 'local Mini = {}\nfunction Mini:start() print("protected mini " .. File.readText("asset://data/mini.txt")) end\nreturn Mini\n'
+PROTECTED_BONUS = 'local Bonus = {}\nfunction Bonus:start() print("protected bonus plays") end\nreturn Bonus\n'
+MARKERS = [f"MARKER_COMMENT_{MARK}", f"MARKER_LOCAL_{MARK}", f"MARKER_STRING_{MARK}", f"MARKER_TEXTURE_{MARK}", f"MARKER_SCENE_{MARK}"]
+
+
+def _shipped_files(root: Path) -> list:
+    # every file the folder ships but the licences and notices (they stay readable, R50)
+    return [p for p in root.rglob("*") if p.is_file() and "licenses" not in p.relative_to(root).parts
+            and p.name != "THIRD-PARTY-NOTICES.txt"]
+
+
+def _markers_in(files: list) -> dict:
+    found = {}
+    for path in files:
+        data = path.read_bytes() + str(path).encode()
+        for marker in MARKERS:
+            if marker.encode() in data:
+                found.setdefault(marker, []).append(str(path))
+    return found
+
+
+async def test_protected_content_in_a_real_player(ed: Editor):
+    """AC19, AC20, AC21 end to end: a protected Linux build and bundles hold no marker, play from the encrypted pack, a
+    bundle with its own key is locked until unlocked, script errors keep path:line, and a binary chunk does not load"""
+    if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
+        skip("set JASPER_SLOW_BUILD=1 to build and run a real player (the run builds its prebuilt runtime once)")
+    await build_cache.player_runtime(ed, "glcore", "release")
+    secret = ed.scratch.root / "protect-keys" / "game.jbkey"
+    env = {**build_cache.player_env("glcore", "release"), "JASPER_BUNDLE_SIGNING_KEY": str(secret), "SOURCE_DATE_EPOCH": str(PLAYER_STAMP)}
+    jpak = Path(__file__).resolve().parents[3] / "tools" / "jpak.py"
+    async with Editor(create=True, name="Protected Real", env=env) as real:
+        project = real.project
+        cli_env = dict(os.environ, **env)
+
+        async def cli(*args: str, ok: bool = True) -> subprocess.CompletedProcess:
+            run = await asyncio.to_thread(subprocess.run, harness.editor_command() + list(args), capture_output=True, text=True,
+                                          timeout=1200, env=cli_env)
+            if ok:
+                real.check_eq(run.returncode, 0, f"{args}: stdout {run.stdout[-3000:]} stderr {run.stderr[-3000:]}")
+            return run
+
+        def write(relative: str, text: str) -> None:
+            path = project / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+        await real.call("tool_groups", enable=["shipping"])
+        write("data/mini.txt", "mini-text")
+        (project / "art").mkdir(parents=True, exist_ok=True)
+        (project / "art" / f"MARKER_TEXTURE_{MARK}.png").write_bytes(png_bytes(8, 8, (200, 40, 40)))
+        await real.call("sync_files")
+        await real.call("create_scene", name=f"MARKER_SCENE_{MARK}", path=f"scenes/MARKER_SCENE_{MARK}.scene", close_previous=True,
+                        unsaved="discard", in_build=True)
+        await real.call("create_entity", name="MenuProbe", type="empty")
+        await real.call("create_script", kind="lua", name="Menu", entity="MenuProbe", content=PROTECTED_MENU)
+        await real.call("create_entity", name="MenuSprite", type="sprite",
+                        values={"sprite": {"width": 8, "height": 8}, "mesh": {"submeshes[0].material.baseColorTexture": f"art/MARKER_TEXTURE_{MARK}.png"}})
+        await real.call("create_scene", name="Mini", path="scenes/Mini.scene", in_build=True)
+        await real.call("select_scene", scene="Mini")
+        await real.call("create_entity", name="MiniProbe", type="empty")
+        await real.call("create_script", kind="lua", name="Mini", entity="MiniProbe", content=PROTECTED_MINI)
+        await real.call("create_scene", name="Bonus", path="scenes/Bonus.scene", in_build=True)
+        await real.call("select_scene", scene="Bonus")
+        await real.call("create_entity", name="BonusProbe", type="empty")
+        await real.call("create_script", kind="lua", name="Bonus", entity="BonusProbe", content=PROTECTED_BONUS)
+        await real.call("save_project")
+        await real.call("edit_bundle", action="create", name="minigame", values={"scenes": ["scenes/Mini.scene"]})
+        await real.call("edit_bundle", action="create", name="bonus", values={"scenes": ["scenes/Bonus.scene"], "key": "own"})
+        created = await cli("bundle", "create-key", "--project", str(project))
+        real.check("content_key: " in created.stdout, f"Create Key makes the first content key: {created.stdout}")
+        menu_path = [p for p in project.rglob("Menu.lua") if not any(part.startswith(".") for part in p.relative_to(project).parts)][0]
+        menu_rel = menu_path.relative_to(project).as_posix()
+
+        # R57's other side: the same build without Protect Content holds every marker
+        clear = real.scratch.root / "clear-game"
+        r = await real.call("build_project", output_dir=str(clear), mode="player", platform="linux", timeout_seconds=1200)
+        real.check_eq(r["status"], "succeeded", f"{r}")
+        real.check_eq(r.get("protection"), "none")
+        found = _markers_in(_shipped_files(clear))
+        real.check_eq(sorted(found), sorted(MARKERS), f"the unprotected build holds the markers: {found}")
+
+        await real.call("set_project_settings", values={"player.protect_content": True})
+        await real.call("save_project")
+        out = real.scratch.root / "protected-game"
+        r = await real.call("build_project", output_dir=str(out), mode="player", platform="linux", timeout_seconds=1200)
+        real.check_eq(r["status"], "succeeded", f"{r}")
+        real.check_eq(r.get("protection"), "basic", f"{r}")
+        shipped = _shipped_files(out)
+        # (the scratch folder's own path holds no marker, so a name found is a shipped file's)
+        real.check_eq(_markers_in(shipped), {}, "AC19: no marker in any shipped file of the protected build")
+        names = sorted(p.relative_to(out).as_posix() for p in shipped)
+        real.check("content.jpak" in names and "game.json" not in names and not any(n.startswith(("lua/", "assets/", "scenes/")) for n in names),
+                   f"one pack, nothing loose: {names}")
+        listed = await asyncio.to_thread(subprocess.run, [sys.executable, "-I", str(jpak), "list", str(out / "content.jpak")],
+                                         capture_output=True, text=True)
+        real.check(listed.returncode == 0 and "encrypted" in listed.stdout and ".lua" not in listed.stdout, f"jpak.py: {listed.stdout} {listed.stderr}")
+
+        # AC22's key half: no content key in any shipped file
+        keys = json.loads(secret.read_text())["content"]
+        for key in keys:
+            raw = bytes.fromhex(key["key"])
+            for path in shipped:
+                data = path.read_bytes()
+                real.check(raw not in data and key["key"].encode() not in data, f"the content key is in {path}")
+
+        # the bundles: minigame under the project key, bonus under its own; the same stamp gives the same bytes
+        async def export(name: str, stamp: int, folder: str) -> Path:
+            target = real.scratch.root / folder
+            await cli("build", "--project", str(project), "--platform", "linux", "--bundle", name, "--stamp", str(stamp), "--out", str(target))
+            return next(target.glob(f"{name}-linux*.jbundle"))
+        mini = await export("minigame", 2000, "protected-mini")
+        bonus = await export("bonus", 2100, "protected-bonus")
+        bonus_again = await export("bonus", 2100, "protected-bonus-again")
+        real.check_eq(bonus.read_bytes(), bonus_again.read_bytes(), "an own-key bundle of the same stamp has the same bytes")
+        key_file = Path(str(bonus) + ".key")
+        real.check(key_file.is_file(), f"the own key is written beside the bundle: {list(bonus.parent.iterdir())}")
+        own_key = key_file.read_text().strip()
+        real.check_eq(len(own_key), 64)
+        for bundle_file in (mini, bonus):
+            real.check_eq(_markers_in([bundle_file]), {}, f"AC19: no marker in {bundle_file.name}")
+            listed = await asyncio.to_thread(subprocess.run, [sys.executable, "-I", str(jpak), "list", str(bundle_file)], capture_output=True, text=True)
+            real.check("encrypted" in listed.stdout and ".lua" not in listed.stdout, f"jpak.py {bundle_file.name}: {listed.stdout}")
+        real.check(own_key.encode() not in b"".join(p.read_bytes() for p in shipped), "the own key is in no file of the build")
+        catalog = next(mini.parent.glob("*.jcatalog"))
+        real.check(b"minigame" not in catalog.read_bytes(), "the catalog is encrypted")
+        info = await cli("bundle", "info", str(mini), "--project", str(project))
+        real.check("scene: " in info.stdout and "Mini" in info.stdout, f"bundle info opens it with the project's key: {info.stdout}")
+        info = await cli("bundle", "info", str(bonus), "--project", str(project), ok=False)
+        real.check("locked" in info.stdout, f"an own-key bundle stays locked without --key: {info.stdout}")
+        info = await cli("bundle", "info", str(bonus), "--project", str(project), "--key", str(key_file))
+        real.check("Bonus" in info.stdout, f"--key opens it: {info.stdout}")
+        info = await cli("bundle", "info", str(catalog), "--project", str(project))
+        real.check("bundle: minigame" in info.stdout, f"bundle info decrypts the catalog: {info.stdout}")
+
+        async def play(*args: str, frames: int = 600) -> str:
+            run = await real.call("run_build", path=str(out), headless=True, quit_after=frames, log_lines=800,
+                                  args=(["--", *args] if args else []))
+            return "\n".join(run.get("log", [])) if isinstance(run.get("log"), list) else json.dumps(run)
+
+        def seen(needle: str, log: str) -> None:
+            lines = [line for line in log.splitlines() if re.search(r"ERROR|error|Bundles|protected|bundle|unlock|binary|modified", line)]
+            real.check(needle in log, f"{needle!r} not in the game's log:\n" + "\n".join(lines)[-6000:])
+
+        # the start scene plays from the encrypted pack
+        log = await play()
+        seen(f"protected menu {len(f'MARKER_STRING_{MARK}')}", log)
+        found = re.search(r"Bundles: 1 embedded, 0 files in (.+?); active", log)
+        real.check(found is not None, f"the bundles folder: {log[-3000:]}")
+        folder = Path(found.group(1))
+        folder = folder if folder.is_absolute() else out / folder
+        # AC21: a script error keeps path:line; a binary chunk from a script does not load
+        log = await play("error")
+        seen(f"{menu_rel.split('/')[-1]}:4: deliberate failure", log)
+        log = await play("binary")
+        seen("binary load nil", log)
+        real.check("binary chunk" in log or "attempt to load" in log, f"the load is refused: {log[-2000:]}")
+
+        # AC5 on protected content: the project-key bundle mounts at start and its scene plays
+        folder.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(mini, folder / mini.name)
+        log = await play("play")
+        seen("bundle minigame active", log)
+        seen("protected mini mini-text", log)
+        # AC20: the own-key bundle is locked at start; a wrong key is bad_key; its key mounts it and its scene plays
+        shutil.copyfile(bonus, folder / bonus.name)
+        log = await play()
+        seen("bundle bonus locked", log)
+        log = await play("unlock", "00" * 32)
+        seen("unlock error bad_key", log)
+        log = await play("unlock", own_key)
+        seen("unlocked bonus", log)
+        seen("protected bonus plays", log)
+        real.check(not any(own_key.encode() in p.read_bytes() for p in folder.rglob("*") if p.is_file()),
+                   "the key is in no file of the data folder")
+
+        # a copy of the pack run by another player (a changed key block): stopped, never read
+        tampered = real.scratch.root / "tampered-game"
+        shutil.copytree(out, tampered)
+        data = bytearray((tampered / "content.jpak").read_bytes())
+        envelope = int.from_bytes(data[16:20], "little")
+        block_at = (72 + envelope + 15) // 16 * 16
+        real.check_eq(bytes(data[block_at:block_at + 8]), b"JPAKCLR\x00", "the key block follows the envelope")
+        data[block_at + 12 + 8 + 16] ^= 0x01
+        (tampered / "content.jpak").write_bytes(bytes(data))
+        run = await real.call("run_build", path=str(tampered), headless=True, quit_after=60, log_lines=200)
+        text = json.dumps(run)
+        real.check("This copy of the game has been modified" in text, f"the changed key block stops the game: {text[-2000:]}")

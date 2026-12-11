@@ -4479,7 +4479,9 @@ bool editor::Exporter::writeBuildReport(const fs::path& outputDir, const std::st
     // S99 R11: the family's Download Budget; a build over it succeeds with the warning
     ModelFamily family;
     const uint64_t budget = BuildReport::budgetFamilyOf(buildReport.platform, family) ? BuildReport::budgetBytesOf(project->getDownloadBudgetMB(family)) : 0;
-    const fs::path file = outputDir / BuildReport::kFileName;
+    // content-bundles R50: a protected build's report (every shipped path) stays in the build cache,
+    // out of the folder that ships
+    const fs::path file = (protection ? config.targetDir : outputDir) / BuildReport::kFileName;
     const std::string text = buildReport.toText();
     io::AtomicWriteOptions options;
     options.durability = io::Durability::Cache;
