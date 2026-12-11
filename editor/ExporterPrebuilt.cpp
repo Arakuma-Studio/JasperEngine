@@ -19,6 +19,7 @@
 #include "cook/GameConfig.h"
 #include "Out.h"
 #include "cook/JPakWriter.h"
+#include "bundle/ContentProtection.h"
 #include "io/JPak.h"
 #include "render/shadow/ShadowTiers.h"
 #include "io/AtomicFile.h"
@@ -272,6 +273,8 @@ void editor::Exporter::runPlayerBuild() {
     }
     if (buildProfile) Out::info("Build Profile: %s", buildProfile->name.c_str());
     for (const BuildWarning& warning : profileWarnings) warn(warning.code, warning.message);
+    // content-bundles R50: decided again for each build (prepareProtection)
+    protection.reset();
     if (project) config.developmentBuild = config.developmentBuild || settings->isDevelopmentBuild();
     const std::string backend = normalizeBackend(config.graphicBackend);
     const std::vector<std::string> backends = platformBackends(config.platform);
@@ -325,6 +328,15 @@ void editor::Exporter::runPlayerBuild() {
         return;
     }
 
+    // content-bundles R50, R59: a Compile build is protected on the desktop platforms; the web's and
+    // Android's compile routes do not pack their content yet, so they refuse rather than ship it readable
+    if (choice.method == BuildMethod::Compile && (config.platform == BuildPlatform::Android || config.platform == BuildPlatform::Web) &&
+        protectionLevel(settings->isProtectContent(), config.developmentBuild || config.buildType == "Debug", BuildMethod::Compile) != ProtectionLevel::None) {
+        setError(std::string("Protect Content is not available for a ") + buildPlatformName(config.platform) +
+                 " Compile build yet: build it with the prebuilt player (Build Method: Prebuilt, if the project needs no native code), make a "
+                 "Development Build, or turn Protect Content off (Project Settings > Player > Build)");
+        return;
+    }
     // S103: Android native code is compiled in the editor, whatever needs it
     if (choice.method == BuildMethod::Compile && config.platform == BuildPlatform::Android) {
         runAndroidCompile(choice);
@@ -351,6 +363,10 @@ void editor::Exporter::runPlayerBuild() {
             return;
         }
         config.mode = config.platform == BuildPlatform::Web ? ExportMode::Web : ExportMode::Desktop;
+        // R59: the keys and the stamp the generated key routine is made for (copyGenerated)
+        if (!prepareProtection(BuildMethod::Compile)) return;
+        // (the old resources.pak would hold the assets beside the protected pack)
+        if (protection) config.packNativeResources = false;
         config.selectedBackends = {shaderBackendOf(config.platform, config.graphicBackend)};
         config.webMultithreaded = config.webMultithreaded || settings->getThreadingSettings().webMultithreaded;
         holdFinish = true;
@@ -385,7 +401,7 @@ void editor::Exporter::runPlayerBuild() {
                                  "the link did not split its symbols off into .jasperengine/symbols (JASPERENGINE_SPLIT_SYMBOLS needs objcopy and "
                                  "strip: install binutils, or use the pinned Linux toolchain), or make a Development Build"))
             return;
-        if (!writeContentManifest(false)) return;
+        if (protection ? !protectCompiledContent() : !writeContentManifest(false)) return;
         {
             std::lock_guard<std::mutex> lock(progressMutex);
             result.methodUsed = BuildMethod::Compile;
@@ -584,6 +600,10 @@ bool editor::Exporter::runPrebuilt() {
     project->importFbxModels();
     if (cancelled()) return false;
 
+    // content-bundles R50 to R59: a release build of a project with Protect Content (keys loaded now,
+    // before anything is cooked)
+    if (!prepareProtection(BuildMethod::Prebuilt)) return false;
+
     // content-bundles R11: a project with a signing key ships base and its Include In Build bundles
     std::vector<CookedBundle> embedded;
     uint64_t bundleStamp = 0;
@@ -592,6 +612,15 @@ bool editor::Exporter::runPrebuilt() {
 
     if (!cookContent(true)) return false;
     if (cancelled()) return false;
+    // R55: every analysis read the source; the build ships bytecode (the embedded bundles' manifests
+    // below hash what ships)
+    if (protection) {
+        std::string error;
+        if (!compileLuaTree(contentDir / "lua", protection->stripLuaLineNumbers, error)) {
+            setError("Protect Content: a script does not compile: " + error);
+            return false;
+        }
+    }
     if (!writeGameConfig()) return false;
     if (!embedded.empty() && !writeEmbeddedBundles(embedded, bundleStamp)) return false;
     if (!config.contentOnly && !stagePlayer()) return false;
@@ -602,9 +631,11 @@ bool editor::Exporter::runPrebuilt() {
     measureBuildContent(contentDir);
     // R13: the content budgets, before the pack
     if (!checkSizeBudgets(true, config.destinationDir, "prebuilt")) return false;
+    // R50: a protected build's manifest goes into its pack with everything else
+    if (protection && !writeContentManifest(true)) return false;
     if (!packContent()) return false;
     if (cancelled()) return false;
-    if (!writeContentManifest(true)) return false;
+    if (!protection && !writeContentManifest(true)) return false;
     if (cancelled()) return false;
     {
         std::lock_guard<std::mutex> lock(progressMutex);
@@ -860,20 +891,41 @@ bool editor::Exporter::stageNotices() {
 }
 
 bool editor::Exporter::packContent() {
-    const bool pack = config.packNativeResources || config.platform == BuildPlatform::Web;
+    // R50: a protected build always stores its content in one pack
+    const bool pack = config.packNativeResources || config.platform == BuildPlatform::Web || protection;
     if (!pack) return true;
     setProgressRaw("Packing content...", 0.85f);
     // a desktop pack sits next to the executable; the notices stay loose (they are read by people)
     const fs::path packPath = config.platform == BuildPlatform::Web ? stagingDir / "content.jpak" : contentDir / "content.jpak";
-    std::vector<std::string> exclude = {"content.jpak", "content-manifest.json"};
+    std::vector<std::string> exclude = {"content.jpak"};
+    // (a protected build's manifest is inside its pack, R50)
+    if (!protection) exclude.push_back("content-manifest.json");
     for (const std::string& file : filesBelow(contentDir)) {
         if (file.rfind("licenses/", 0) == 0 || file == "THIRD-PARTY-NOTICES.txt") exclude.push_back(file);
         // what the platform needs loose: the executable and its libraries, the icon of the desktop file
-        if (contentDir == stagingDir && fs::path(file).parent_path().empty() && file != "game.json" && file != "icon.png")
+        if (contentDir == stagingDir && fs::path(file).parent_path().empty() && file != "game.json" && file != "icon.png" &&
+            file != "content-manifest.json")
             exclude.push_back(file);
     }
-    cook::JPakStats stats;
     std::string error;
+    if (protection) {
+        uint64_t packed = 0;
+        if (!writeProtectedPack(contentDir, packPath, exclude, player ? player->id : std::string(), true, packed, error)) {
+            setError("Content pack: " + error);
+            return false;
+        }
+        std::error_code ec;
+        for (const std::string& file : filesBelow(contentDir)) {
+            if (std::find(exclude.begin(), exclude.end(), file) != exclude.end()) continue;
+            fs::remove(contentDir / editor::FileUtils::pathFromUtf8(file), ec);
+        }
+        for (const char* dir : {"assets", "lua", "scenes", "prefabs", "bundles"}) fs::remove_all(contentDir / dir, ec);
+        std::lock_guard<std::mutex> lock(progressMutex);
+        // inside the pack, where nobody reads it without the key
+        result.contentManifest.clear();
+        return true;
+    }
+    cook::JPakStats stats;
     if (!cook::writeJPak(contentDir, packPath, exclude, stats, error)) {
         setError("Content pack: " + error);
         return false;
@@ -886,6 +938,41 @@ bool editor::Exporter::packContent() {
     }
     for (const char* dir : {"assets", "lua", "scenes", "prefabs", "bundles"}) fs::remove_all(contentDir / dir, ec);
     Out::info("Content pack: %u files, %llu bytes", stats.entries, (unsigned long long)stats.bytes);
+    return true;
+}
+
+// content-bundles R50, R55: a protected Compile build's content beside its executable
+bool editor::Exporter::protectCompiledContent() {
+    if (!protection) return true;
+    setProgressRaw("Protecting the content...", 0.93f);
+    std::string error;
+    if (!compileLuaTree(contentDir / "lua", protection->stripLuaLineNumbers, error)) {
+        setError("Protect Content: a script does not compile: " + error);
+        return false;
+    }
+    // the manifest goes into the pack with the rest (R50)
+    if (!writeContentManifest(false)) return false;
+    std::vector<std::string> exclude = {"content.jpak"};
+    for (const std::string& file : filesBelow(contentDir)) {
+        if (file.rfind("licenses/", 0) == 0 || file == "THIRD-PARTY-NOTICES.txt") exclude.push_back(file);
+        // the executable, its libraries and the platform's files beside it stay loose
+        if (fs::path(file).parent_path().empty() && file != "game.json" && file != "icon.png" && file != "content-manifest.json")
+            exclude.push_back(file);
+    }
+    uint64_t packed = 0;
+    // no key block: the routine generated into the game's sources rebuilds the keys (R59)
+    if (!writeProtectedPack(contentDir, contentDir / "content.jpak", exclude, std::string(), false, packed, error)) {
+        setError("Content pack: " + error);
+        return false;
+    }
+    std::error_code ec;
+    for (const std::string& file : filesBelow(contentDir)) {
+        if (std::find(exclude.begin(), exclude.end(), file) != exclude.end()) continue;
+        fs::remove(contentDir / editor::FileUtils::pathFromUtf8(file), ec);
+    }
+    for (const char* dir : {"assets", "lua", "scenes", "prefabs", "bundles"}) fs::remove_all(contentDir / dir, ec);
+    std::lock_guard<std::mutex> lock(progressMutex);
+    result.contentManifest.clear();
     return true;
 }
 
@@ -1017,8 +1104,9 @@ bool editor::Exporter::writeContentManifest(bool prebuilt) {
         manifest.prefabs.clear();
         manifest.shaders.clear();
     }
-    // (a web player reads its pack only: the notices beside the page are not its to check)
-    const bool looseFiles = !(prebuilt && config.platform == BuildPlatform::Web);
+    // (a web player reads its pack only: the notices beside the page are not its to check; a
+    // protected build's manifest lists what goes into its pack, R50)
+    const bool looseFiles = protection || !(prebuilt && config.platform == BuildPlatform::Web);
     for (const std::string& file : looseFiles ? filesBelow(contentDir) : std::vector<std::string>{}) {
         if (file == "content-manifest.json" || file == "content.jpak") continue;
         player::ManifestFile entry;
@@ -1029,7 +1117,8 @@ bool editor::Exporter::writeContentManifest(bool prebuilt) {
         }
         manifest.files[file] = entry;
     }
-    const fs::path target = (config.platform == BuildPlatform::Web && prebuilt) ? stagingDir / "content-manifest.json" : contentDir / "content-manifest.json";
+    const fs::path target = (config.platform == BuildPlatform::Web && prebuilt && !protection) ? stagingDir / "content-manifest.json"
+                                                                                              : contentDir / "content-manifest.json";
     std::string error;
     if (!writeText(target, manifest.toJson().dump(2) + "\n", error)) {
         setError("content-manifest.json: " + error);
@@ -1280,6 +1369,12 @@ bool editor::Exporter::finalizeWeb() {
     page = composeWebPage(page, settings->getApplicationName(web.applicationName), headInclude, web.resizeCanvasToWindow,
                           web.hideEmscriptenUI, true,
                           settings->getCanvasWidth(), settings->getCanvasHeight(), threads, webNativeScripts(web.scriptUrls, nativeFiles));
+    // content-bundles R50: a protected build's manifest is inside its pack, fetched with it
+    if (protection) {
+        const std::string attribute = " data-manifest=\"content-manifest.json\"";
+        const size_t at = page.find(attribute);
+        if (at != std::string::npos) page.erase(at, attribute.size());
+    }
     if (page.find("player-loader.js") == std::string::npos) {
         setError("The web page does not load player-loader.js (a custom shell keeps {{JASPERENGINE_DEFAULT_HTML}} or {{JASPERENGINE_LOADER}})");
         return false;

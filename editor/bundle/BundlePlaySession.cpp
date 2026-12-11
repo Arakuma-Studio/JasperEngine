@@ -359,8 +359,10 @@ namespace {
                 out.catalogStamp = row.catalogStamp;
                 out.ownKey = row.ownKey;
                 out.status = bundle::compareStatusName(row.status);
-                out.code = bundle::compatibilityCodeName(row.code);
+                out.code = row.status == bundle::CompareStatus::InstalledUnusable ? row.fileStatus : std::string(bundle::compatibilityCodeName(row.code));
                 out.reason = row.reason;
+                out.installedStatus = row.installedStatus;
+                out.path = std::string(Bundles::DIRECTORY) + row.downloadFile;
                 rows.push_back(std::move(out));
             }
             return {};
@@ -408,12 +410,22 @@ namespace {
             return sessionFinishMount(session.id, bundle::checkBundleFile(file, verify));
         }
 
-        BundleMountResult unlock(const std::string& name, const std::string& key, bool remember) override {
-            // Play writes no key: remember has nothing to keep
-            (void)remember;
+        BundleMountResult unlock(const std::string& name, const std::string& key, const BundleUnlockOptions& options,
+                                 Bundles::MountCallback callback) override {
+            BundleMountResult result = unlockNow(name, key, options);
+            if (callback) MainThreadQueue::post([callback, result]() { callback(result); });
+            return result;
+        }
+
+        // Play writes no key (options.remember has nothing to keep), and both Apply Updates modes are alike
+        BundleMountResult unlockNow(const std::string& name, const std::string& key, const BundleUnlockOptions& options) {
             BundleMountResult result;
             result.name = name;
             const PlaySessionState& session = playSession();
+            if (!options.apply.empty() && options.apply != "next_start" && options.apply != "when_mounted") {
+                result.error = {"not_available", "apply is \"next_start\" or \"when_mounted\", not \"" + options.apply + "\""};
+                return result;
+            }
             bundle::BundleVerifyOptions verify = sessionVerify(session);
             bundle::CipherKey cipherKey{};
             if (!bundle::parseOwnKey(key, cipherKey)) {

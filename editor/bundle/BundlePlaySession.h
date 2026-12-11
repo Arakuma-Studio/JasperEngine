@@ -30,8 +30,12 @@
 //   (an encrypted one answers locked: Play has no content key); a bundle not installed is
 //   not_installed, an installed one is in use at the Play's stamp (a mounted one at its file's), and
 //   an entry the project does not define is incompatible. The catalog's platform is not checked.
-// - unlock(name, key): the newest locked file of that name in bundles/, opened with the key and
-//   mounted; remember is not kept (Play writes no key). forget(name): nothing to forget, done.
+//   Each row's path is where a player downloads that build (data://bundles/<name>-<stamp>.jbundle)
+//   and its installedStatus "active" for an installed bundle, "" for one not installed. A row is
+//   never installed_unusable: a file Play refuses never joins it.
+// - unlock(name, key, options, callback): the newest locked file of that name in bundles/, opened
+//   with the key and mounted at once under either apply (the callback gets that same result);
+//   remember is not kept (Play writes no key). forget(name): nothing to forget, done.
 // - remove(name): deletes that name's files from bundles/ (a mounted bundle stays until Stop).
 // - enable(name): not_available (Play has no startup protection, R30); markHealthy(): false.
 //

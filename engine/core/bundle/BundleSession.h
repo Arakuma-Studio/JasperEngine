@@ -28,6 +28,13 @@ namespace jasperengine::bundle {
         bool removed = false;                   // Bundles.remove deleted it (or will, at the end)
     };
 
+    // A file Bundles.remove could not delete yet (open, on Windows): deleted later only while the
+    // file at its path is still that build, never one downloaded to the same path since (R31)
+    struct PendingRemoval {
+        std::filesystem::path path;
+        BundleFileId id;
+    };
+
     struct BundleSession {
         uint64_t id = 0;
         BundleStartOptions options;
@@ -47,7 +54,7 @@ namespace jasperengine::bundle {
         bool startSceneLoaded = false;
         std::unique_ptr<LuaContentViews> luaViews;
         uint64_t luaGeneration = 1;
-        std::vector<std::filesystem::path> removeAtEnd;
+        std::vector<PendingRemoval> removeAtEnd;
         std::vector<uint64_t> hookIds;
     };
 
@@ -68,6 +75,13 @@ namespace jasperengine::bundle {
     void sessionPublish(BundleSession& session, BundleTable next);
     // R19 At Next Start, on the main thread: a verified (or refused) file joins the session
     BundleMountResult sessionMount(BundleSession& session, BundleFileCheck check);
+    // R19 When Mounted, on the main thread at a safe point (BundleRuntime::loadInFlight() empty): a
+    // verified (or refused) file joins the session and the running game is brought to the table a
+    // start would build (BundleRuntime.h)
+    BundleMountResult sessionMountWhenMounted(BundleSession& session, BundleFileCheck check);
+    // Bundles.remove of one file: deleted now where the platform deletes an open file (a mounted
+    // one stays readable until the game ends), else when nothing holds it (PendingRemoval)
+    void sessionRemoveFile(BundleSession& session, SessionFile& file, bool mounted);
     // a start became healthy: what it says, and the older files it lets go (R31)
     void sessionHealthy(BundleSession& session, const HealthReport& report);
     // the project content key seam (a provider without one by default)

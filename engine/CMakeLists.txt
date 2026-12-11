@@ -1537,6 +1537,7 @@ set(JASPERENGINE_SRCS
     core/bundle/BundleSources.cpp
     core/bundle/BundleState.cpp
     core/bundle/BundleTable.cpp
+    core/bundle/ContentKeyVault.cpp
     core/player/ContentManifest.cpp
     core/player/DevelopmentContent.cpp
     core/player/Launch.cpp

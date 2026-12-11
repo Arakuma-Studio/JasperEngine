@@ -1034,3 +1034,18 @@ and assert on log lines (the harness of `test_build_profiles.py::test_profile_ru
   every Android ABI (`engine/libs/lua/PATCHES.md` 3, asserted at compile time), so R55's "a target
   whose number sizes differ gets its own compile" has no case left. Not run on a 32-bit device:
   no lane has one.
+- **Where a prebuilt build's key block lives (R59).** In the clear part of the protected content pack:
+  a block after the envelope (`BundlePack::clearBlock`, never in a signed pack), so it travels with
+  the pack on every platform (beside the executable, in the APK's assets, in the app's Content, in
+  the web's fetched pack) with no file of its own. The vault mixes in the player's runtime id and the
+  pack's stamp and key id, and, on a bound Android build, the certificate digest.
+- **A key of its own (R54) does not need Protect Content.** A bundle whose Key is Own is encrypted
+  whether or not the project protects its content; its key is derived from the project's signing
+  secret, the bundle's name and the stamp, so an export of the same stamp gives the same bytes.
+- **Protected Compile builds on the web and Android (R50, R59).** Their compile routes do not write
+  the protected pack yet: such a build is refused with what to do (the prebuilt player, a Development
+  Build, or Protect Content off) rather than shipped readable. Desktop Compile builds are protected
+  (Stronger).
+- **What stays out of a protected build's folder (R50).** Its `build-report.json`, which names every
+  shipped path, is written to the build cache instead; `content-manifest.json` is inside the pack.
+  `icon.png` is packed as Pack Content packs it.

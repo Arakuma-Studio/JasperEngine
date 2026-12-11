@@ -125,6 +125,7 @@ std::vector<bundle::InstalledBundle> PlayBundleState::device() const {
         held.name = entry.bundle.name;
         if (entry.installed) {
             held.stampInUse = entry.stamp;
+            held.status = "active";
             held.embedded = !entry.mounted;
             if (entry.mounted) held.files.push_back({entry.stamp, bundle::InstalledFileState::Active});
         }

@@ -29,7 +29,9 @@ namespace jasperengine::bundle {
         // calls back on the main thread, after this call (also for an error)
         virtual void mount(const std::string& path, const BundleMountOptions& options, Bundles::MountCallback callback) = 0;
         virtual BundleMountResult mountNow(const std::string& path, const BundleMountOptions& options) = 0;
-        virtual BundleMountResult unlock(const std::string& name, const std::string& key, bool remember) = 0;
+        // callback (when given) gets the result too, on the main thread after this call
+        virtual BundleMountResult unlock(const std::string& name, const std::string& key, const BundleUnlockOptions& options,
+                                         Bundles::MountCallback callback) = 0;
         virtual BundleError forget(const std::string& name) = 0;
         virtual BundleError remove(const std::string& name) = 0;
         virtual BundleError enable(const std::string& name) = 0;

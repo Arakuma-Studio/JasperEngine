@@ -12,6 +12,7 @@
 #include "io/AtomicFile.h"
 #include "platform/AndroidTools.h"
 #include "util/FileUtils.h"
+#include "util/Sha256.h"
 #include "util/ZipArchive.h"
 
 #include "json.hpp"
@@ -20,6 +21,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <utility>
 
@@ -173,6 +175,40 @@ namespace {
         return true;
     }
 
+}
+
+bool androidSigningCertificate(const AndroidPackage& package, CommandRunner& runner, std::vector<BuildWarning>& warnings,
+                               std::array<uint8_t, 32>& digest, bool& bound, std::string& error) {
+    bound = false;
+    if (package.keystore.empty()) return true;
+    const AndroidToolchain tools = AndroidTools::discover(package.settings.targetSdk);
+    if (tools.keytool.path.empty()) {
+        error = "keytool is needed to read the keystore's certificate (Protect Content binds the build to it): install a JDK";
+        return false;
+    }
+    std::error_code ec;
+    fs::create_directories(package.workDir, ec);
+    SigningKey key;
+    if (!prepareSigningKey(package, tools, runner, warnings, key, error)) return false;
+    const fs::path certificate = package.workDir / ".signing-certificate.der";
+    std::string output;
+    int code = -1;
+    runner.runArgs({tools.keytool.path.string(), "-J-Duser.language=en", "-exportcert", "-keystore", key.keystore.string(), "-alias", key.alias,
+                    "-storepass:file", key.storeSecret.path.string(), "-file", certificate.string()},
+                   package.workDir, [&output](const std::string& line) { output += line + "\n"; }, &code);
+    std::ifstream in(certificate, std::ios::binary);
+    const std::string der = in ? std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()) : std::string();
+    in.close();
+    fs::remove(certificate, ec);
+    if (code != 0 || der.empty()) {
+        error = "keytool cannot export the certificate of key " + key.alias + " in " + key.keystore.string() + " (exit " + std::to_string(code) + "):\n" + output;
+        return false;
+    }
+    Sha256 hash;
+    hash.update(der.data(), der.size());
+    digest = hash.finish();
+    bound = true;
+    return true;
 }
 
 const char* const kAndroidIgnoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~";

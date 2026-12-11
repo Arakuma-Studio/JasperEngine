@@ -20,6 +20,10 @@ namespace jasperengine {
     class Scene;
 }
 
+namespace jasperengine::bundle {
+    struct LiveSettings;
+}
+
 namespace jasperengine::player {
 
     struct ProjectHooks {
@@ -59,5 +63,25 @@ namespace jasperengine::player {
     // Scene stacks and prefabs that come after runGame (a bundle mounted while the game runs, R19),
     // registered as game.json's are: loading, stacks and cleanup behave the same
     JASPERENGINE_API void registerContent(const std::vector<GameScene>& scenes, const std::vector<GamePrefab>& prefabs);
+
+    // Scene stacks no active bundle serves any more (a bundle a newer base refuses, R19 When
+    // Mounted): loadScene no longer finds them; a scene of them running now keeps running until a
+    // load replaces it
+    JASPERENGINE_API void unregisterScenes(const std::vector<uint32_t>& scenes);
+
+    // R19 When Mounted: the settings of the bundle whose settings apply now (null: game.json's
+    // own) brought to the running game where they can change. Applied now, because the engine
+    // reads them at each use: tags, layers, sortingLayers and the transparency sort (registries
+    // looked up by name), collision3D, collision2D and queries_hit_triggers_* (the masks the
+    // physics worlds read at every step), shaderGlobals (declare() keeps the value of a global
+    // whose declaration did not change), input.actions and input.deadzone (the actions asset loads
+    // again, as the editor's live edits during Play do), localization and player.defaultLanguage
+    // (the String Tables are merged again), audio.mixer (a live edit: no voice stops). The rest is
+    // fixed at start and waits for the next one, named by its game.json key: each is read once,
+    // when what it sizes or opens is made (window, canvas, threading, physics3D capacities, the
+    // audio device and voices, htmlUi, textures, device, shaderCreation, logging, crash, debug,
+    // navigation...). `changedFiles`: pack keys now served by another copy (the actions asset or
+    // the mixer changed without their setting)
+    JASPERENGINE_API bundle::LiveSettings applyBundleSettings(const nlohmann::json& settings, const std::vector<std::string>& changedFiles);
 
 }

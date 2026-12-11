@@ -3,7 +3,10 @@ a game built with `base` only downloads and mounts a minigame bundle and plays i
 shared file wins whatever order the files come in; a newer base file replaces the embedded menu and an older
 one is ignored; an older bundle that uses a name the newest copy of a shared module lost runs its own copy
 while the newer bundle runs the newest, and is refused (needs_update) when the module is single-copy; a release player refuses an unsigned bundle; a base file whose menu fails twice at start is
-disabled and the embedded menu runs again.
+disabled and the embedded menu runs again; --scene starts in a scene only a bundle file has; AC18: a newer base mounted
+with Apply Updates: When Mounted reaches the running menu (its module hot reloaded with its state kept, a module that does
+not compile kept and reported, its new tag defined, its menu scene new at the next load), and the same mount At Next
+Start changes nothing until the next start.
 
 The project is made here (menu, a download-only minigame and a bonus bundle, a shared Lua module, a shared
 text file), the bundles are exported with the CLI at fixed stamps above the player build's (SOURCE_DATE_EPOCH),
@@ -33,7 +36,7 @@ from test_build_method import png_bytes  # noqa: E402
 CI = True
 PREBUILT_PLAYERS = ["glcore-release"]
 EDITOR = {"create": True, "name": "Bundles Runtime"}
-# a player build, six bundle exports and sixteen headless runs
+# a player build, seven bundle exports and nineteen headless runs
 TIMEOUT = 5400
 
 PLAYER_STAMP = 1000
@@ -44,6 +47,11 @@ ECONOMY_OLD = 'local M = {}\nfunction M.name() return "economy-%s" end\nfunction
 
 MENU = """local Menu = {}
 function Menu:start()
+    if _G.bundlesApplied then
+        print("menu again label=" .. require("shared.Label").label() .. " new=" .. tostring(GameObject.find("MenuNew") ~= nil)
+              .. " text=" .. tostring(File.readText("asset://data/menu.txt")))
+        return
+    end
     local E = require("shared.Economy")
     print("menu economy=" .. E.name() .. " shared=" .. tostring(File.readText("asset://data/shared.txt")))
     print("menu label=" .. tostring(File.readText("asset://data/menu.txt")))
@@ -53,23 +61,68 @@ function Menu:start()
     end
     local args = System.args or {}
     if args[1] == "download" then
-        local path = Bundles.directory .. args[3]
-        Http.download(args[2], path, function(response)
-            if not response.ok then print("download failed " .. response.error) return end
-            Bundles.mount(path, {}, function(result, err)
-                if err then print("mount error " .. err.code .. ": " .. err.message) return end
-                print("mounted " .. table.concat(result.activated, ",") .. " scenes=" .. table.concat(result.scenes, ","))
-                SceneManager.loadScene("Mini")
-            end)
+        -- the catalog says what to download and where (R66): one file per build, beside the one in use
+        local catalog = "data://downloaded.jcatalog"
+        Http.download(args[2] .. "/" .. args[3], catalog, function(got)
+            if not got.ok then print("download failed " .. got.error) return end
+            local rows, cerr = Bundles.compare(catalog)
+            if not rows then print("compare error " .. cerr.code .. ": " .. cerr.message) return end
+            for _, row in ipairs(rows) do
+                print("compare " .. row.name .. " " .. row.status .. " " .. row.path)
+                if row.status == "not_installed" or row.status == "update_available" then
+                    Http.download(args[2] .. "/" .. row.file, row.path, function(response)
+                        if not response.ok then print("download failed " .. response.error) return end
+                        Bundles.mount(row.path, {}, function(result, err)
+                            if err then print("mount error " .. err.code .. ": " .. err.message) return end
+                            print("mounted " .. table.concat(result.activated, ",") .. " scenes=" .. table.concat(result.scenes, ","))
+                            SceneManager.loadScene("Mini")
+                        end)
+                    end)
+                end
+            end
         end)
     elseif args[1] == "play" then
         SceneManager.loadScene("Mini")
     elseif args[1] == "bonus" then
         SceneManager.loadScene("Bonus")
+    elseif args[1] == "apply" or args[1] == "apply-next" then
+        self:apply(args)
     end
+end
+-- AC18: downloads a newer base and mounts it When Mounted ("apply") or At Next Start ("apply-next"), then loads the menu again
+function Menu:apply(args)
+    local L = require("shared.Label")
+    local F = require("shared.Fragile")
+    L.bump()
+    L.bump()
+    print("before label=" .. L.label() .. " count=" .. L.count .. " fragile=" .. F.value())
+    self.gameObject.tag = "Bonus"
+    print("before tag=" .. self.gameObject.tag)
+    local path = Bundles.directory .. args[3]
+    Http.download(args[2], path, function(response)
+        if not response.ok then print("download failed " .. response.error) return end
+        local mode = args[1] == "apply" and "when_mounted" or "next_start"
+        Bundles.mount(path, {apply = mode}, function(result, err)
+            if err then print("apply error " .. err.code .. ": " .. err.message) return end
+            local reloaded, failed = {}, {}
+            for _, r in ipairs(result.reloaded) do reloaded[#reloaded + 1] = r.path end
+            for _, r in ipairs(result.failedToReload) do failed[#failed + 1] = r.path .. "(" .. tostring(r.error) .. ")" end
+            print("applied status=" .. result.status .. " reloaded=" .. table.concat(reloaded, ",") .. " failed=" .. table.concat(failed, ","))
+            print("after label=" .. L.label() .. " count=" .. L.count .. " fragile=" .. F.value())
+            self.gameObject.tag = "Bonus"
+            print("after tag=" .. self.gameObject.tag)
+            _G.bundlesApplied = true
+            SceneManager.loadScene("Menu")
+        end)
+    end)
 end
 return Menu
 """
+
+# AC18: a module holding a value, and one whose newer copy does not compile
+LABEL = 'local M = {}\nM.count = 0\nfunction M.label() return "label-%s" end\nfunction M.bump() M.count = M.count + 1 return M.count end\nreturn M\n'
+FRAGILE = 'local M = {}\nfunction M.value() return "fragile-old" end\nreturn M\n'
+FRAGILE_BROKEN = 'local M = {}\nfunction M.value( return "fragile-new" end\nreturn M\n'
 
 BROKEN_MENU = MENU.replace("function Menu:start()\n", "function Menu:start()\n    error(\"menu is broken\")\n", 1)
 
@@ -104,7 +157,7 @@ return Bonus
 
 
 async def test_bundles_in_a_real_player(ed: Editor):
-    """AC5, AC6, AC10, AC11 end to end on the release glcore player"""
+    """AC5, AC6, AC10, AC11, AC18 end to end on the release glcore player"""
     if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
         skip("set JASPER_SLOW_BUILD=1 to build and run a real player (the run builds its prebuilt runtime once)")
     await build_cache.player_runtime(ed, "glcore", "release")
@@ -160,6 +213,8 @@ async def test_bundles_in_a_real_player(ed: Editor):
         lua = menus[0].parent.relative_to(project).as_posix()
         lua = "" if lua == "." else lua + "/"
         write(lua + "shared/Economy.lua", ECONOMY % "base")
+        write(lua + "shared/Label.lua", LABEL % "embedded")
+        write(lua + "shared/Fragile.lua", FRAGILE)
         await real.call("sync_files")
         await real.call("save_project")
         await real.call("edit_bundle", action="create", name="minigame", values={"scenes": ["scenes/Mini.scene"]})
@@ -191,6 +246,17 @@ async def test_bundles_in_a_real_player(ed: Editor):
         write(lua + "shared/Economy.lua", "---@single_copy\n" + ECONOMY % "3000")
         single_bonus = await export("bonus", 3100)
         write(lua + "shared/Economy.lua", ECONOMY % "3000")
+        # AC18: a newer base whose menu module returns another string, whose other module does not compile, whose
+        # settings add a tag and whose menu scene has one more GameObject
+        write(lua + "shared/Label.lua", LABEL % "6000")
+        write(lua + "shared/Fragile.lua", FRAGILE_BROKEN)
+        write("data/menu.txt", "menu-6000")
+        await real.call("set_project_settings", values={"tags_and_layers.tags": ["Bonus"]})
+        await real.call("select_scene", scene="Menu")
+        await real.call("create_entity", scene="Menu", name="MenuNew", type="empty")
+        await real.call("sync_files")
+        await real.call("save_project")
+        applied_base = await export("base", 6000)
 
         async def play(*args: str, frames: int = 600) -> str:
             run = await real.call("run_build", path=str(out), headless=True, quit_after=frames, log_lines=800,
@@ -223,14 +289,17 @@ async def test_bundles_in_a_real_player(ed: Editor):
         served = real.scratch.root / "served"
         served.mkdir(exist_ok=True)
         shutil.copyfile(mini, served / mini.name)
+        catalogs = list(mini.parent.glob("bundles-linux*.jcatalog"))
+        real.check_eq(len(catalogs), 1, f"the export wrote its catalog: {list(mini.parent.iterdir())}")
+        shutil.copyfile(catalogs[0], served / catalogs[0].name)
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(served)))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            url = f"http://127.0.0.1:{server.server_address[1]}/{mini.name}"
-            log = await play("download", url, mini.name, frames=900)
+            log = await play("download", f"http://127.0.0.1:{server.server_address[1]}", catalogs[0].name, frames=900)
         finally:
             server.shutdown()
+        seen("compare minigame not_installed data://bundles/minigame-2000.jbundle", log)
         seen("mounted minigame scenes=Mini", log)
         seen("menu economy=economy-base", log)
         # the embedded module lacks what the minigame uses: the minigame runs its own copy (R21)
@@ -244,6 +313,10 @@ async def test_bundles_in_a_real_player(ed: Editor):
         seen("bundle minigame 2000 file active", log)
         seen("mini economy=economy-2000 old=old-2000 shared=shared-2000 text=mini-only", log)
         seen("mini texture width=8", log)
+        # --scene names a scene only a bundle file has: the game starts in it
+        run = await real.call("run_build", path=str(out), headless=True, quit_after=600, log_lines=800, args=["--scene", "Mini"])
+        log = "\n".join(run.get("log", [])) if isinstance(run.get("log"), list) else json.dumps(run)
+        seen("mini economy=economy-2000 old=old-2000", log)
 
         # AC6: the newer copy of the shared file and module, whichever file comes first
         for first, second in ((("a", bonus), ("b", mini)), (("a", mini), ("b", bonus))):
@@ -297,3 +370,261 @@ async def test_bundles_in_a_real_player(ed: Editor):
         real.check("menu is broken" not in log, f"the third start runs the embedded menu: {log[-3000:]}")
         seen("menu label=menu-embedded", log)
         seen("bundle base 5000 file disabled", log)
+
+        # AC18: the menu runs, downloads the newer base and mounts it When Mounted. Without a restart the module's next
+        # call returns the new string and the count it held stays, the module that does not compile keeps its old code
+        # and is reported, the new tag exists, and loading the menu scene again gives the new scene
+        served_apply = real.scratch.root / "served-apply"
+        served_apply.mkdir(exist_ok=True)
+        shutil.copyfile(applied_base, served_apply / applied_base.name)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+                                                 functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(served_apply)))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}/{applied_base.name}"
+            place()
+            log = await play("apply", url, applied_base.name, frames=900)
+            seen("before label=label-embedded count=2 fragile=fragile-old", log)
+            seen("before tag=Untagged", log)
+            applied = re.search(r"^.*applied status=active reloaded=(.*) failed=(.*)$", log, re.M)
+            real.check(applied is not None, f"the mount was applied: {log[-4000:]}")
+            real.check(any(path.endswith("shared/Label.lua") for path in applied.group(1).split(",")),
+                       f"the menu module was hot reloaded: {applied.group(0)}")
+            real.check("shared/Fragile.lua(" in applied.group(2), f"the module that does not compile kept its old code: {applied.group(0)}")
+            seen("after label=label-6000 count=2 fragile=fragile-old", log)
+            seen("after tag=Bonus", log)
+            seen("menu again label=label-6000 new=true text=menu-6000", log)
+
+            # the same mount At Next Start changes nothing until the next start
+            place()
+            log = await play("apply-next", url, applied_base.name, frames=900)
+            seen("applied status=pending_restart", log)
+            seen("after label=label-embedded count=2 fragile=fragile-old", log)
+            seen("after tag=Untagged", log)
+            seen("menu again label=label-embedded new=false text=menu-embedded", log)
+        finally:
+            server.shutdown()
+        log = await play()
+        seen("menu label=menu-6000", log)
+        seen("bundle base 6000 file active", log)
+
+# AC19, AC20, AC21 on a protected build: markers the shipped bytes must not hold once it is protected
+MARK = "q7Zx"
+PROTECTED_MENU = f"""local Menu = {{}}
+-- MARKER_COMMENT_{MARK}: a comment the bytecode drops
+local function failHere()
+    error("deliberate failure")
+end
+function Menu:start()
+    local MARKER_LOCAL_{MARK} = "MARKER_STRING_{MARK}"
+    print("protected menu " .. string.len(MARKER_LOCAL_{MARK}))
+    for _, b in ipairs(Bundles.list()) do print("bundle " .. b.name .. " " .. b.status) end
+    local args = System.args or {{}}
+    if args[1] == "error" then
+        failHere()
+    elseif args[1] == "binary" then
+        local chunk, err = load("\\27Lua" .. string.rep("x", 40))
+        print("binary load " .. tostring(chunk) .. " " .. tostring(err))
+    elseif args[1] == "play" then
+        SceneManager.loadScene("Mini")
+    elseif args[1] == "unlock" then
+        local result, err = Bundles.unlock("bonus", args[2])
+        if err then print("unlock error " .. err.code) return end
+        print("unlocked " .. table.concat(result.activated, ","))
+        SceneManager.loadScene("Bonus")
+    end
+end
+return Menu
+"""
+PROTECTED_MINI = 'local Mini = {}\nfunction Mini:start() print("protected mini " .. File.readText("asset://data/mini.txt")) end\nreturn Mini\n'
+PROTECTED_BONUS = 'local Bonus = {}\nfunction Bonus:start() print("protected bonus plays") end\nreturn Bonus\n'
+MARKERS = [f"MARKER_COMMENT_{MARK}", f"MARKER_LOCAL_{MARK}", f"MARKER_STRING_{MARK}", f"MARKER_TEXTURE_{MARK}", f"MARKER_SCENE_{MARK}"]
+
+
+def _shipped_files(root: Path) -> list:
+    # every file the folder ships but the licences and notices (they stay readable, R50)
+    return [p for p in root.rglob("*") if p.is_file() and "licenses" not in p.relative_to(root).parts
+            and p.name != "THIRD-PARTY-NOTICES.txt"]
+
+
+def _markers_in(files: list) -> dict:
+    found = {}
+    for path in files:
+        data = path.read_bytes() + str(path).encode()
+        for marker in MARKERS:
+            if marker.encode() in data:
+                found.setdefault(marker, []).append(str(path))
+    return found
+
+
+async def test_protected_content_in_a_real_player(ed: Editor):
+    """AC19, AC20, AC21 end to end: a protected Linux build and bundles hold no marker, play from the encrypted pack, a
+    bundle with its own key is locked until unlocked, script errors keep path:line, and a binary chunk does not load"""
+    if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
+        skip("set JASPER_SLOW_BUILD=1 to build and run a real player (the run builds its prebuilt runtime once)")
+    await build_cache.player_runtime(ed, "glcore", "release")
+    secret = ed.scratch.root / "protect-keys" / "game.jbkey"
+    env = {**build_cache.player_env("glcore", "release"), "JASPER_BUNDLE_SIGNING_KEY": str(secret), "SOURCE_DATE_EPOCH": str(PLAYER_STAMP)}
+    jpak = Path(__file__).resolve().parents[3] / "tools" / "jpak.py"
+    async with Editor(create=True, name="Protected Real", env=env) as real:
+        project = real.project
+        cli_env = dict(os.environ, **env)
+
+        async def cli(*args: str, ok: bool = True) -> subprocess.CompletedProcess:
+            run = await asyncio.to_thread(subprocess.run, harness.editor_command() + list(args), capture_output=True, text=True,
+                                          timeout=1200, env=cli_env)
+            if ok:
+                real.check_eq(run.returncode, 0, f"{args}: stdout {run.stdout[-3000:]} stderr {run.stderr[-3000:]}")
+            return run
+
+        def write(relative: str, text: str) -> None:
+            path = project / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+        await real.call("tool_groups", enable=["shipping"])
+        write("data/mini.txt", "mini-text")
+        (project / "art").mkdir(parents=True, exist_ok=True)
+        (project / "art" / f"MARKER_TEXTURE_{MARK}.png").write_bytes(png_bytes(8, 8, (200, 40, 40)))
+        await real.call("sync_files")
+        await real.call("create_scene", name=f"MARKER_SCENE_{MARK}", path=f"scenes/MARKER_SCENE_{MARK}.scene", close_previous=True,
+                        unsaved="discard", in_build=True)
+        await real.call("create_entity", name="MenuProbe", type="empty")
+        await real.call("create_script", kind="lua", name="Menu", entity="MenuProbe", content=PROTECTED_MENU)
+        await real.call("create_entity", name="MenuSprite", type="sprite",
+                        values={"sprite": {"width": 8, "height": 8}, "mesh": {"submeshes[0].material.baseColorTexture": f"art/MARKER_TEXTURE_{MARK}.png"}})
+        await real.call("create_scene", name="Mini", path="scenes/Mini.scene", in_build=True)
+        await real.call("select_scene", scene="Mini")
+        await real.call("create_entity", name="MiniProbe", type="empty")
+        await real.call("create_script", kind="lua", name="Mini", entity="MiniProbe", content=PROTECTED_MINI)
+        await real.call("create_scene", name="Bonus", path="scenes/Bonus.scene", in_build=True)
+        await real.call("select_scene", scene="Bonus")
+        await real.call("create_entity", name="BonusProbe", type="empty")
+        await real.call("create_script", kind="lua", name="Bonus", entity="BonusProbe", content=PROTECTED_BONUS)
+        await real.call("save_project")
+        await real.call("edit_bundle", action="create", name="minigame", values={"scenes": ["scenes/Mini.scene"]})
+        await real.call("edit_bundle", action="create", name="bonus", values={"scenes": ["scenes/Bonus.scene"], "key": "own"})
+        created = await cli("bundle", "create-key", "--project", str(project))
+        real.check("content_key: " in created.stdout, f"Create Key makes the first content key: {created.stdout}")
+        menu_path = [p for p in project.rglob("Menu.lua") if not any(part.startswith(".") for part in p.relative_to(project).parts)][0]
+        menu_rel = menu_path.relative_to(project).as_posix()
+
+        # R57's other side: the same build without Protect Content holds every marker
+        clear = real.scratch.root / "clear-game"
+        r = await real.call("build_project", output_dir=str(clear), mode="player", platform="linux", timeout_seconds=1200)
+        real.check_eq(r["status"], "succeeded", f"{r}")
+        real.check_eq(r["result"].get("protection"), "none", f"{r}")
+        found = _markers_in(_shipped_files(clear))
+        real.check_eq(sorted(found), sorted(MARKERS), f"the unprotected build holds the markers: {found}")
+
+        await real.call("set_project_settings", values={"player.protect_content": True})
+        await real.call("save_project")
+        out = real.scratch.root / "protected-game"
+        r = await real.call("build_project", output_dir=str(out), mode="player", platform="linux", timeout_seconds=1200)
+        real.check_eq(r["status"], "succeeded", f"{r}")
+        real.check_eq(r["result"].get("protection"), "basic", f"{r}")
+        protected_build = r
+        shipped = _shipped_files(out)
+        # (the scratch folder's own path holds no marker, so a name found is a shipped file's)
+        real.check_eq(_markers_in(shipped), {}, "AC19: no marker in any shipped file of the protected build")
+        names = sorted(p.relative_to(out).as_posix() for p in shipped)
+        real.check("content.jpak" in names and "game.json" not in names and not any(n.startswith(("lua/", "assets/", "scenes/")) for n in names),
+                   f"one pack, nothing loose: {names}")
+        listed = await asyncio.to_thread(subprocess.run, [sys.executable, "-I", str(jpak), "list", str(out / "content.jpak")],
+                                         capture_output=True, text=True)
+        real.check(listed.returncode == 0 and "encrypted" in listed.stdout and ".lua" not in listed.stdout, f"jpak.py: {listed.stdout} {listed.stderr}")
+
+        # AC22's key half: no content key in any shipped file
+        keys = json.loads(secret.read_text())["content"]
+        for key in keys:
+            raw = bytes.fromhex(key["key"])
+            for path in shipped:
+                data = path.read_bytes()
+                real.check(raw not in data and key["key"].encode() not in data, f"the content key is in {path}")
+
+        # the bundles: minigame under the project key, bonus under its own; the same stamp gives the same bytes
+        async def export(name: str, stamp: int, folder: str) -> Path:
+            target = real.scratch.root / folder
+            await cli("build", "--project", str(project), "--platform", "linux", "--bundle", name, "--stamp", str(stamp), "--out", str(target))
+            return next(target.glob(f"{name}-linux*.jbundle"))
+        mini = await export("minigame", 2000, "protected-mini")
+        bonus = await export("bonus", 2100, "protected-bonus")
+        bonus_again = await export("bonus", 2100, "protected-bonus-again")
+        real.check_eq(bonus.read_bytes(), bonus_again.read_bytes(), "an own-key bundle of the same stamp has the same bytes")
+        key_file = Path(str(bonus) + ".key")
+        real.check(key_file.is_file(), f"the own key is written beside the bundle: {list(bonus.parent.iterdir())}")
+        own_key = key_file.read_text().strip()
+        real.check_eq(len(own_key), 64)
+        for bundle_file in (mini, bonus):
+            real.check_eq(_markers_in([bundle_file]), {}, f"AC19: no marker in {bundle_file.name}")
+            listed = await asyncio.to_thread(subprocess.run, [sys.executable, "-I", str(jpak), "list", str(bundle_file)], capture_output=True, text=True)
+            real.check("encrypted" in listed.stdout and ".lua" not in listed.stdout, f"jpak.py {bundle_file.name}: {listed.stdout}")
+        real.check(own_key.encode() not in b"".join(p.read_bytes() for p in shipped), "the own key is in no file of the build")
+        catalog = next(mini.parent.glob("*.jcatalog"))
+        real.check(b"minigame" not in catalog.read_bytes(), "the catalog is encrypted")
+        info = await cli("bundle", "info", str(mini), "--project", str(project))
+        real.check("scene: " in info.stdout and "Mini" in info.stdout, f"bundle info opens it with the project's key: {info.stdout}")
+        info = await cli("bundle", "info", str(bonus), "--project", str(project), ok=False)
+        real.check("locked" in info.stdout, f"an own-key bundle stays locked without --key: {info.stdout}")
+        info = await cli("bundle", "info", str(bonus), "--project", str(project), "--key", str(key_file))
+        real.check("Bonus" in info.stdout, f"--key opens it: {info.stdout}")
+        info = await cli("bundle", "info", str(catalog), "--project", str(project))
+        real.check("bundle: minigame" in info.stdout, f"bundle info decrypts the catalog: {info.stdout}")
+
+        async def play(*args: str, frames: int = 600) -> str:
+            run = await real.call("run_build", path=str(out), headless=True, quit_after=frames, log_lines=800,
+                                  args=(["--", *args] if args else []))
+            return "\n".join(run.get("log", [])) if isinstance(run.get("log"), list) else json.dumps(run)
+
+        def seen(needle: str, log: str) -> None:
+            lines = [line for line in log.splitlines() if re.search(r"ERROR|error|Bundles|protected|bundle|unlock|binary|modified", line)]
+            real.check(needle in log, f"{needle!r} not in the game's log:\n" + "\n".join(lines)[-6000:])
+
+        # the start scene plays from the encrypted pack
+        log = await play()
+        seen(f"protected menu {len(f'MARKER_STRING_{MARK}')}", log)
+        found = re.search(r"Bundles: 1 embedded, 0 files in (.+?); active", log)
+        real.check(found is not None, f"the bundles folder: {log[-3000:]}")
+        folder = Path(found.group(1))
+        folder = folder if folder.is_absolute() else out / folder
+        # AC21: a script error keeps path:line; a binary chunk from a script does not load
+        log = await play("error")
+        seen(f"{menu_rel.split('/')[-1]}:4: deliberate failure", log)
+        log = await play("binary")
+        seen("binary load nil", log)
+        real.check("binary chunk" in log or "attempt to load" in log, f"the load is refused: {log[-2000:]}")
+
+        # AC5 on protected content: the project-key bundle mounts at start and its scene plays
+        folder.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(mini, folder / mini.name)
+        log = await play("play")
+        seen("bundle minigame active", log)
+        seen("protected mini mini-text", log)
+        # AC20: the own-key bundle is locked at start; a wrong key is bad_key; its key mounts it and its scene plays
+        shutil.copyfile(bonus, folder / bonus.name)
+        log = await play()
+        seen("bundle bonus locked", log)
+        log = await play("unlock", "00" * 32)
+        seen("unlock error bad_key", log)
+        log = await play("unlock", own_key)
+        seen("unlocked bonus", log)
+        seen("protected bonus plays", log)
+        real.check(not any(own_key.encode() in p.read_bytes() for p in folder.rglob("*") if p.is_file()),
+                   "the key is in no file of the data folder")
+
+        # a copy of the pack run by another player (a changed key block): stopped, never read
+        tampered = real.scratch.root / "tampered-game"
+        shutil.copytree(out, tampered)
+        data = bytearray((tampered / "content.jpak").read_bytes())
+        envelope = int.from_bytes(data[16:20], "little")
+        block_at = (72 + envelope + 15) // 16 * 16
+        real.check_eq(bytes(data[block_at:block_at + 8]), b"JPAKCLR\x00", "the key block follows the envelope")
+        data[block_at + 12 + 8 + 16] ^= 0x01
+        (tampered / "content.jpak").write_bytes(bytes(data))
+        # (run directly: run_build runs only the build it recorded; the check comes before any window)
+        executable = tampered / Path(protected_build["result"]["executable"]).name
+        stopped = await asyncio.to_thread(subprocess.run, [str(executable)], cwd=str(tampered),
+                                          capture_output=True, text=True, timeout=120, env={k: v for k, v in os.environ.items() if k != "DISPLAY"})
+        real.check_eq(stopped.returncode, 5, f"EXIT_CONTENT_MISMATCH: {stopped.stdout[-1500:]} {stopped.stderr[-1500:]}")
+        real.check("This copy of the game has been modified" in stopped.stderr, f"the changed key block stops the game: {stopped.stderr[-2000:]}")

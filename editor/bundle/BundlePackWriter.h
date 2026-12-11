@@ -43,6 +43,9 @@ namespace jasperengine::editor {
         jasperengine::bundle::PackNonceSource nonces;
         // set: a signed pack (its trailer holds the signature)
         BundlePackSigner sign;
+        // a protected build's content pack: the clear block after the envelope (BundlePack.h);
+        // empty: none. Only an unsigned pack takes one
+        std::vector<uint8_t> clearBlock;
         // Zstandard's level: the decoding speed does not depend on it
         int compressionLevel = 19;
     };

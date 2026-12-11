@@ -129,6 +129,9 @@ unsigned int File::open(const char *aFilename, bool write){
         if (entry->reader.refused())
             return FileErrors::FILE_NOT_FOUND;
     }
+    // a file only a bundle that is not active holds: its loose copy is not read either
+    if (!write && ResourcePack::hidden(aFilename))
+        return FileErrors::FILE_NOT_FOUND;
     return openOnDisk(aFilename, write);
 }
 

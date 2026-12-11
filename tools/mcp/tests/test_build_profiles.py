@@ -541,7 +541,12 @@ async def test_build_project_bundle(ed: Editor):
                                    capture_output=True, text=True, timeout=300, env=variables)
     ed.check_eq(made.returncode, 0, f"stdout {made.stdout[-2000:]} stderr {made.stderr[-2000:]}")
     try:
-        ed.check_eq((await ed.call("get_build_info"))["bundle_signing"]["key"], True, "the key shows at once")
+        signing_info = (await ed.call("get_build_info"))["bundle_signing"]
+        ed.check_eq(signing_info["key"], True, "the key shows at once")
+        # R27, R64: the listed keys by id, the one that signs and whether this computer holds its secret
+        ed.check_eq([(k["signs"], isinstance(k["secret_available"], bool), len(k["id"])) for k in signing_info["keys"]], [(True, True, 16)],
+                    f"{signing_info}")
+        ed.check_eq([(k["current"], len(k["id"])) for k in signing_info["content_keys"]], [(True, 32)], f"{signing_info}")
         exported = await build(ed, out, bundle="bonus", platform="linux")
         ed.check_eq([b["name"] for b in exported["bundles"]], ["bonus"])
         written = exported["bundles"][0]
@@ -780,6 +785,7 @@ async def test_bundles_export_and_ship(ed: Editor):
         for name in ("base", "bonus"):
             embedded = json.loads((shipped / "bundles" / f"{name}.json").read_text())
             ed.check_eq(embedded["buildStamp"], index["stamp"])
+            ed.check_eq(embedded["shaderLanguage"], "glsl410", f"{name}: the prebuilt build's backend")
             for path, file in embedded["files"].items():
                 ed.check((shipped / path).is_file() and file["method"] == "store", f"{name}: {path}")
         ed.check_in("bundles/index.json", json.loads((shipped / "content-manifest.json").read_text())["files"])
@@ -804,6 +810,8 @@ async def test_bundles_export_and_ship(ed: Editor):
         ed.check(any("bonus.png" in n for n in names) and not any("level.png" in n for n in names), f"{sorted(names)}")
         for name in ("base", "bonus"):
             embedded = json.loads((content / "bundles" / f"{name}.json").read_text())
+            # its shaders are in the binary, compiled for whichever backend: no language to check
+            ed.check_eq(embedded["shaderLanguage"], "", f"{name}: a source export names no shader language")
             for path in embedded["files"]:
                 ed.check((content / path).is_file() or (project_root / path).is_file(), f"{name}: {path} ships")
     finally:

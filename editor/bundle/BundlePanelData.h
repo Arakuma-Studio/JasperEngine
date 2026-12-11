@@ -12,6 +12,7 @@
 #include "ShippingTypes.h"
 #include "bundle/BundleClosure.h"
 #include "bundle/BundleDefinition.h"
+#include "bundle/BundleKeys.h"
 #include "bundle/BundlePlay.h"
 
 #include <cstdint>
@@ -57,6 +58,10 @@ namespace jasperengine::editor {
         std::string contentKeyId;           // the content key's id (R53, R64), "" none
         std::string secretKeyFrom;          // where the secret key file is read from, in words
         std::filesystem::path secretKeyFile;
+        // R27, R39, R64: every listed key, the signing one and the current content key marked, and
+        // whether this computer's secret key file holds it (only those can sign or encrypt)
+        std::vector<BundleKeyInfo> keys;
+        std::vector<BundleContentKeyInfo> contentKeys;
     };
 
     namespace bundlepanel {
@@ -68,7 +73,9 @@ namespace jasperengine::editor {
         BundleSigningInfo signing(const Project& project);
         // Writes a new key pair: the public key into the project's list as the signing key, the
         // secret key file at `secretKeyFile` (outside the project). False with why.
-        bool createKey(Project& project, const std::filesystem::path& secretKeyFile, std::string& error);
+        // With a key listed already this is a rotation (bundlekeys::ROTATION_WARNING): `activate`
+        // false lists the new key without signing with it. `content`: a content key instead
+        bool createKey(Project& project, const std::filesystem::path& secretKeyFile, std::string& error, bool activate = true, bool content = false);
         // Where Create Key proposes to save the secret key file: outside the project
         std::filesystem::path defaultSecretKeyFile(const Project& project);
 

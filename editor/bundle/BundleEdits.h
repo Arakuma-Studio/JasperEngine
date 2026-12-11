@@ -11,8 +11,10 @@
 // rewritten from the project on every write.
 
 #include "bundle/BundleDefinition.h"
+#include "bundle/BundleKeys.h"
 #include "command/type/EditBundleCmd.h"
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -43,6 +45,12 @@ namespace jasperengine::editor {
         std::unique_ptr<EditBundleCmd> setKey(Project& project, const std::string& name, BundleKey key, std::string& error);
         // Every field of `edited` at once (its name is the bundle's), one step named `stepName`
         std::unique_ptr<EditBundleCmd> set(Project& project, const BundleDefinition& edited, const std::string& stepName, std::string& error);
+
+        // R27, R39, R64: one edit of EditorSettings/BundleSigning.yaml (the signing key chosen, the
+        // current content key chosen, a key removed) as an undo step; the secret key file is never
+        // touched. Refused with `edit`'s error, or when the list cannot be read
+        std::unique_ptr<EditBundleCmd> editKeys(Project& project, const std::string& stepName,
+                                                const std::function<bool(BundleSigningFile& file, std::string& error)>& edit, std::string& error);
 
         // Runs the step in the project history: false with why it could not be written
         bool commit(Project& project, std::unique_ptr<EditBundleCmd> step, std::string& error);

@@ -81,11 +81,18 @@ namespace jasperengine {
             virtual void list(const std::string& prefix, std::vector<DirEntry>& out) const = 0;
             // every copy of an index the active bundles hold, oldest first; -1 when none holds it
             virtual long readIndex(std::string_view key, const std::function<void(const std::string& text)>& each) const = 0;
+            // a key the build holds that no read may see (only a bundle that is not active has it):
+            // every query above answers Failed for it, and the loose files behind the packs are
+            // not looked at either (hidden())
+            virtual bool hides(std::string_view) const { return false; }
         };
         // The layer (nullptr: none, the default: one atomic load per query). The caller keeps it
         // alive while any read may still use it; setting it changes contentGeneration.
         static void setContentLayer(const ContentLayer* layer);
         static const ContentLayer* contentLayer();
+        // Whether the layer hides the path (ContentLayer::hides): readers of loose files ask it
+        // before they open one; one atomic load without a layer
+        static bool hidden(std::string_view path);
         // The build's own copy of a file, the layer passed by (what an embedded bundle holds)
         static bool readBuild(const std::string& path, std::vector<unsigned char>& out);
 
@@ -97,6 +104,13 @@ namespace jasperengine {
         // go to the loose files. A RangeReader open on it keeps reading it.
         static void unmountContentPack();
         static const JPak* contentPack();
+        // A protected build's content pack (docs/specs/content-bundles.md R50): pack format version 2,
+        // encrypted, found or mounted as content.jpak is and opened by the content key vault
+        // (bundle/ContentKeyVault.h). It serves the build's files in place of a .jpak, under the
+        // bundles' layer. A build without one pays nothing for it.
+        static bool hasProtectedContent();
+        // why a protected content pack was found and could not be opened ("" when none failed)
+        static std::string protectedContentError();
         // Changes whenever what is mounted changes (mountContentPack, unmountContentPack), never
         // otherwise: a cache of what the content holds (a lookup that found nothing, an index read
         // once) keeps the value it was made at and is made again when it differs. One atomic load.

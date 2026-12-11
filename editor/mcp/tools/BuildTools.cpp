@@ -52,7 +52,6 @@
 #include "bundle/BundleDefinition.h"
 #include "bundle/BundlePanelData.h"
 #include "bundle/BundlePlay.h"
-#include "bundle/ContentProtection.h"
 #include "pool/ShaderPool.h"
 #include "util/Base64.h"
 #include "util/FileUtils.h"
@@ -536,9 +535,6 @@ struct BuildRun {
     std::shared_ptr<builddevice::BuildDeploy> deploy;
     uint64_t workFiles = 0;               // S99: what the estimate's model counted (the Assets folder)
     uint64_t workBytes = 0;
-    // content-bundles R44: what the build's protection level is computed from
-    bool protectContent = false;
-    bool developmentBuild = false;
 };
 
 // Never destroyed: a build still running at exit must not be joined from a static destructor
@@ -741,9 +737,8 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
                     break;
                 }
         if (!report.contentManifest.empty()) result["content_manifest"] = FileUtils::pathToGenericUtf8(report.contentManifest);
-        // content-bundles R44, R58: what Protect Content gave the game's build
-        if (r.config.bundle.empty() && report.methodUsed != BuildMethod::Auto)
-            result["protection"] = protectionLevelName(protectionLevel(r.protectContent, r.developmentBuild, report.methodUsed));
+        // content-bundles R44, R58: what Protect Content gave the game's build, as the build applied it
+        if (!report.protection.empty()) result["protection"] = report.protection;
         // R13, R44: each bundle the export wrote
         if (!r.config.bundle.empty()) {
             Json written = Json::array();
@@ -1420,17 +1415,6 @@ void buildProjectTool(const CallPtr& call) {
         run->config = config;
         run->deploy = deploy;
         run->projectPath = project->getProjectPath();
-        run->protectContent = project->isProtectContent();
-        if (!config.buildProfile.empty()) {
-            // a Build Profile may override Protect Content as it does any player.* key
-            BuildProfile overriding;
-            std::string ignored;
-            if (buildprofiles::load(project->getProjectPath(), config.buildProfile, overriding, ignored)) {
-                const auto found = overriding.overrides.find("player.protect_content");
-                if (found != overriding.overrides.end() && found->second.is_boolean()) run->protectContent = found->second.get<bool>();
-            }
-        }
-        run->developmentBuild = config.developmentBuild || project->isDevelopmentBuild();
         if (mode == ExportMode::Player && !project->isTargetPlatform(platform)) {
             std::string targets;
             for (const std::string& name : targetPlatformNames(project)) targets += (targets.empty() ? "" : ", ") + name;
@@ -2053,6 +2037,15 @@ void getBuildInfoTool(const CallPtr& call) {
         data["bundles"] = list;
         const BundleSigningInfo signing = bundlepanel::signing(*project);
         data["bundle_signing"] = {{"key", signing.hasKey}, {"fingerprint", signing.fingerprint}, {"secret_key_from", signing.secretKeyFrom}};
+        // R27, R39, R64: every listed key, by id (never a key); making or rotating one is a person's action
+        Json listedKeys = Json::array();
+        for (const BundleKeyInfo& key : signing.keys)
+            listedKeys.push_back({{"id", key.id}, {"created", key.created}, {"signs", key.signing}, {"secret_available", key.secretAvailable}});
+        data["bundle_signing"]["keys"] = listedKeys;
+        Json contentKeys = Json::array();
+        for (const BundleContentKeyInfo& key : signing.contentKeys)
+            contentKeys.push_back({{"id", key.id}, {"created", key.created}, {"current", key.current}, {"secret_available", key.secretAvailable}});
+        data["bundle_signing"]["content_keys"] = contentKeys;
         bundleText = " Bundles (sizes are source estimates): " + bundleText + "." +
                      (signing.hasKey ? std::string() : " No signing key: bundles cannot be exported until the user creates one (Build Settings > Bundles).");
         if (errors) bundleNext = "each bundle error names its fix (edit_bundle edits bundles)";

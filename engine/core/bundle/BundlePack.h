@@ -20,8 +20,12 @@
 //   envelope  E bytes at 72, always clear (R52): u64 build stamp, u8[16] id of the key that
 //             opens the pack (all zero when clear), then name, platform and shader language,
 //             each a u16 length and UTF-8. A protected build's content pack has an empty name.
+//   clear block  optional, only in a protected build's content pack (R59: the transformed key block
+//             of engine/core/bundle/ContentKeyVault.h): at the 16-byte aligned offset after the
+//             envelope, "JPAKCLR\0", u32 length, then the bytes. Not covered by the signed digest:
+//             such a pack is never signed (the app's own packaging vouches for it, R28).
 //   blobs     each entry's stored bytes at a 16-byte aligned offset, in path order, zero padding
-//             between; the first at or after 72 + E
+//             between; the first at or after 72 + E (and after the clear block)
 //   index     at a 16-byte aligned offset after the last blob. Stored bytes: "JPAKIDX\0" then the
 //             plain index (Zstandard-compressed when the header says so), the whole encrypted
 //             with the index nonce when the pack is, so a wrong key fails on those 8 bytes and the
@@ -137,6 +141,8 @@ namespace jasperengine::bundle {
         static constexpr uint64_t MAX_INDEX_BYTES = 64ull << 20;
         // a Zstandard entry unpacks to at most this (the writer stores larger files as they are)
         static constexpr uint64_t MAX_ZSTD_UNPACKED_BYTES = 1ull << 30;
+        static constexpr char CLEAR_BLOCK_MAGIC[8] = {'J', 'P', 'A', 'K', 'C', 'L', 'R', 0};
+        static constexpr uint64_t MAX_CLEAR_BLOCK_BYTES = 64 * 1024;
 
         BundlePack();
         ~BundlePack();
@@ -160,6 +166,9 @@ namespace jasperengine::bundle {
         const PackSignature* signature() const { return isSigned() ? &sig : nullptr; }
         // what the signature signs; the caller verifies it against its public keys
         const Sha256::Digest& signedDigest() const { return digest; }
+        // the clear block after the envelope (a protected build's content pack); false when the
+        // pack has none
+        bool clearBlock(std::vector<uint8_t>& out) const;
 
         // Decrypts and parses an encrypted pack's index; WrongKey when `key` does not open it.
         // Ok at once on a clear pack.
