@@ -1,6 +1,9 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "BundleSwitch.h"
+#if JASPERENGINE_BUNDLES_ENABLED
+
 #include "BundleCatalogFile.h"
 
 #include "json.hpp"
@@ -179,3 +182,5 @@ void setCatalogSignature(std::vector<uint8_t>& file, const KeyId& signer, const 
 }
 
 }
+
+#endif  // JASPERENGINE_BUNDLES_ENABLED

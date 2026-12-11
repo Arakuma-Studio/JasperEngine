@@ -1,6 +1,9 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "BundleSwitch.h"
+#if JASPERENGINE_BUNDLES_ENABLED
+
 #include "BundleState.h"
 
 #include "util/Base64.h"
@@ -389,3 +392,5 @@ std::optional<int64_t> BundleState::rememberedKeyStamp(const std::string& name) 
 }
 
 }  // namespace jasperengine::bundle
+
+#endif  // JASPERENGINE_BUNDLES_ENABLED

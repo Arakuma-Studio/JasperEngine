@@ -1,6 +1,9 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "BundleSwitch.h"
+#if JASPERENGINE_BUNDLES_ENABLED
+
 #include "BundleContentCipher.h"
 
 #include <cctype>
@@ -77,3 +80,5 @@ bundle::PackNonce bundle::contentNonce(const CipherKey& key, std::string_view pa
     std::memcpy(data.data() + path.size(), sha256OfPlainBytes.data(), sha256OfPlainBytes.size());
     return deriveNonce(key, "jasperengine.bundle.entry", data);
 }
+
+#endif  // JASPERENGINE_BUNDLES_ENABLED

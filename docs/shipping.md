@@ -254,6 +254,9 @@ navigation meshes. The build finds what the project reaches:
 - a dynamic access that can reach anything (`_G`, `_ENV`, `load`, `debug`, `package`, a
   `require` of a computed name), or C++ scripts: every module. Such a name as a table key or in
   its declaration (`{ load = true }`, `local debug = ...`) is no access; its later uses are.
+- content bundles (the `bundles` module: the bundle runtime, the protected content pack's reader,
+  signatures and the cipher): a bundle signing key or Protect Content. `full`, `ui` and `core`
+  carry it, `lite3d` and `lite2d` do not; without it every `Bundles` call answers `not_available`.
 
 A prebuilt build then uses the smallest player variant with those modules: `full`, `ui` (no
 video), `core` (no HTML UI), `lite3d` (3D physics and navigation only) or `lite2d` (2D physics and

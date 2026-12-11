@@ -1,6 +1,9 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "BundleSwitch.h"
+#if JASPERENGINE_BUNDLES_ENABLED
+
 #include "BundleTable.h"
 
 #include <algorithm>
@@ -622,3 +625,5 @@ uint32_t BundleTable::startScene() const {
 }
 
 }  // namespace jasperengine::bundle
+
+#endif  // JASPERENGINE_BUNDLES_ENABLED

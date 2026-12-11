@@ -1920,7 +1920,7 @@ std::vector<std::string> editor::Exporter::compiledModules() const {
 std::vector<std::string> editor::Exporter::settingsModules(const Project& settings, const Project& project) {
     // what Project Settings allow (the HTML UI, its video, the sound layer and Terrain Worlds have no
     // switch of their own)
-    std::vector<std::string> modules = {"htmlui", "video", "soundlayer", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx"};
+    std::vector<std::string> modules = {"htmlui", "video", "soundlayer", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx", "bundles"};
     if (settings.isRuntimeShadersEnabled()) modules.push_back("runtimeshaders");
     if (project.isPhysics3DEnabled()) modules.push_back("physics3d");
     if (project.isPhysics2DEnabled()) modules.push_back("physics2d");
@@ -6007,6 +6007,7 @@ bool editor::Exporter::copyEngine() {
         moduleSwitch("JASPERENGINE_DIALOGUE", "dialogue");
         moduleSwitch("JASPERENGINE_INPUT_SCRIPTS", "inputscripts");
         moduleSwitch("JASPERENGINE_VFX", "vfx");
+        moduleSwitch("JASPERENGINE_BUNDLES", "bundles");
         // S81 R51: the sub-options, off when no shipped Realtime title needs them (ModuleUsage)
         {
             const bool titleArt = std::find(modules.begin(), modules.end(), "titleart") != modules.end();
@@ -7114,6 +7115,12 @@ bool editor::Exporter::writeAppleProjectSettings() {
     // without it; a Development Build keeps it (compiledModules)
     if (moduleUsageKnown && !moduleUsage.needs("inputscripts") && !config.developmentBuild) {
         replaceAll(xcodeProject, "\t\t\t\t\tRMLUI_STATIC_LIB,\n", "\t\t\t\t\t\"JASPERENGINE_INPUT_SCRIPTS=0\",\n\t\t\t\t\tRMLUI_STATIC_LIB,\n");
+    }
+
+    // The bundles module (bundle/BundleSwitch.h): its sources compile to nothing without it, and
+    // Monocypher's are not linked
+    if (moduleUsageKnown && !moduleUsage.needs("bundles")) {
+        replaceAll(xcodeProject, "\t\t\t\t\tRMLUI_STATIC_LIB,\n", "\t\t\t\t\t\"JASPERENGINE_BUNDLES=0\",\n\t\t\t\t\tRMLUI_STATIC_LIB,\n");
     }
 
     // Navigation off (Project Settings > Navigation > Include in Builds): Recast/Detour and the

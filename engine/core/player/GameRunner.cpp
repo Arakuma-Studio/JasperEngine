@@ -11,6 +11,7 @@
 #include "audio/AudioMixer.h"
 #include "audio/AudioMixerIO.h"
 #include "bundle/BundleRuntime.h"
+#include "bundle/BundleSwitch.h"
 #include "debug/ConsoleCommands.h"
 #include "debug/DebugOverlay.h"
 #include "device/Device.h"
@@ -254,6 +255,11 @@ namespace {
     // reads the game's content; the settings of the newest active bundle, its scenes and prefabs,
     // and the active base's start scene go into the running game's config
     void startBundles(RunningGame& state) {
+#if !JASPERENGINE_BUNDLES_ENABLED
+        // a player without the bundles module (S34 module bundles): no runtime to start, and none
+        // of the settings code it calls back is linked
+        (void)state;
+#else
         bundle::BundleStartOptions options;
 #if JASPERENGINE_DEVELOPMENT_BUILD || defined(DEBUG)
         options.allowUnsigned = RunControl::options().allowUnsignedBundles;
@@ -274,6 +280,7 @@ namespace {
         }
         mergeBundleContent(state.game, started.scenes, started.prefabs);
         if (started.startScene != 0) state.game.startScene = started.startScene;
+#endif
     }
 
     // applyBundleSettings: the settings a running game takes (GameRunner.h says why), by the

@@ -60,7 +60,7 @@ def runtime_archive(path: Path, version: str) -> Path:
     info = {
         "schemaVersion": 1, "id": RUNTIME, "platform": "linux", "arch": "x64", "backend": "glcore", "flavour": "release",
         "engineVersion": version, "gitSha": "", "contentFormatVersion": content_format(), "modelCookFormats": [1],
-        "capacities": {}, "features": ["physics2d", "physics3d", "navigation", "runtimeshaders", "soundlayer"], "notices": ["lua"],
+        "capacities": {}, "features": FEATURES, "notices": ["lua"],
         "executables": {"files/jasperengine-player": hashlib.sha256(binary).hexdigest()}, "executable": "jasperengine-player",
     }
     with zipfile.ZipFile(path, "w") as zipped:
@@ -292,7 +292,8 @@ async def test_engine_library_reasons(ed: Editor):
 
 
 # a full runtime's modules: the mixer test leaves the project a clip with a Load Type, which needs the sound layer
-FEATURES = ["physics2d", "physics3d", "navigation", "runtimeshaders", "soundlayer"]
+# (the bundles module: a project with a bundle signing key or Protect Content needs it, content-bundles.md Deviations)
+FEATURES = ["physics2d", "physics3d", "navigation", "runtimeshaders", "soundlayer", "bundles"]
 
 
 def fake_runtime(path: Path, version: str, runtime: str, platform: str, arch: str, backend: str, files: dict[str, bytes],

@@ -252,9 +252,9 @@ TEST(ContentManifest, RefusesContentNeedingAModuleThePlayerLacks) {
     EXPECT_FALSE(old.hasModules);
     EXPECT_EQ(missingModules(old, allModules()), std::vector<std::string>{});
     // T2 added noise, T6 voxel, T4 terrainworld, T1 runtime terrain edits, S81 titleart, dialogue-graphs.md
-    // dialogue, input scripts and VFX's vfx, which this lite list leaves out (N11, T4 R55, S81 R51)
+    // dialogue, input scripts, VFX's vfx and content bundles' bundles, which this lite list leaves out (N11, T4 R55, S81 R51)
     EXPECT_EQ(missingModules(old, lite), (std::vector<std::string>{"htmlui", "video", "runtimeshaders", "noise", "voxel", "terrainworld",
-                                                                    "terrainedit", "titleart", "dialogue", "inputscripts", "vfx"}));
+                                                                    "terrainedit", "titleart", "dialogue", "inputscripts", "vfx", "bundles"}));
     // and a Compile build (no player id) is not asked
     problems.clear();
     EXPECT_TRUE(checkContent(m, "", access, false, problems, &lite));
@@ -295,14 +295,18 @@ TEST(ContentManifest, ContentNeedingTerrainWorldRefusesLite3D) {
 TEST(PlayerModules, KnowsVoxelTerrainWorldAndTerrainEdits) {
     // the terrain programme's three, then Title Art's (S81 R51), dialogue's (dialogue-graphs.md R15) and
     // input scripts' (input-recorder-and-input-scripts.md Deviations), which merged after them
-    ASSERT_GE(allModules().size(), 7u);
-    EXPECT_EQ(allModules()[allModules().size() - 7], "voxel");
-    EXPECT_EQ(allModules()[allModules().size() - 6], "terrainworld");
-    EXPECT_EQ(allModules()[allModules().size() - 5], "terrainedit");
-    EXPECT_EQ(allModules()[allModules().size() - 4], "titleart");
-    EXPECT_EQ(allModules()[allModules().size() - 3], "dialogue");
-    EXPECT_EQ(allModules()[allModules().size() - 2], "inputscripts");
-    EXPECT_EQ(allModules().back(), "vfx");
+    ASSERT_GE(allModules().size(), 8u);
+    EXPECT_EQ(allModules()[allModules().size() - 8], "voxel");
+    EXPECT_EQ(allModules()[allModules().size() - 7], "terrainworld");
+    EXPECT_EQ(allModules()[allModules().size() - 6], "terrainedit");
+    EXPECT_EQ(allModules()[allModules().size() - 5], "titleart");
+    EXPECT_EQ(allModules()[allModules().size() - 4], "dialogue");
+    EXPECT_EQ(allModules()[allModules().size() - 3], "inputscripts");
+    EXPECT_EQ(allModules()[allModules().size() - 2], "vfx");
+    // content bundles' (content-bundles.md, Deviations), the newest
+    EXPECT_EQ(allModules().back(), "bundles");
+    EXPECT_TRUE(isModuleBuilt("bundles")) << "the tests' engine has every module";
+    EXPECT_EQ(moduleDisplayName("bundles"), "content bundles and Protect Content's content pack");
     EXPECT_EQ(moduleDisplayName("vfx"), "Visual Effects (.vfx)");
     EXPECT_TRUE(isModuleBuilt("vfx")) << "the tests' engine has every module";
     EXPECT_EQ(moduleDisplayName("dialogue"), "dialogue graphs and the Dialogue Runner");

@@ -1,6 +1,9 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "BundleSwitch.h"
+#if JASPERENGINE_BUNDLES_ENABLED
+
 #include "ApkSignature.h"
 
 #include "util/Sha256.h"
@@ -277,3 +280,5 @@ bool bundle::apkSigningCertificateDigests(const std::filesystem::path& apk,
     }
     return true;
 }
+
+#endif  // JASPERENGINE_BUNDLES_ENABLED
