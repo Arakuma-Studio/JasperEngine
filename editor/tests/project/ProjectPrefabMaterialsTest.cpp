@@ -7,7 +7,8 @@
 // its embedded copy until the prefab itself is saved. A prefab file from before (version 9) keeps
 // using the copies it embeds, as it did (StreamMigrations prefab 9 -> 10). A copy replaced by its
 // file's values is said once per scene or prefab (#568). An instance's overridden Mesh leaves out
-// the attribute flags its load scans (#608).
+// the attribute flags its load scans (#608). A Sprite or Tilemap linked to a .material keeps its own
+// texture wherever the file's values are applied (#978).
 
 #include <gtest/gtest.h>
 
@@ -22,7 +23,10 @@
 #include "TempDir.h"
 #include "command/CommandHandle.h"
 #include "command/type/CreatePrefabCmd.h"
+#include "command/type/LinkMaterialCmd.h"
 #include "component/MeshComponent.h"
+#include "component/SpriteComponent.h"
+#include "component/TilemapComponent.h"
 #include "component/Transform.h"
 #include "cook/SceneCooker.h"
 #include "serialization/CookedScene.h"
@@ -30,6 +34,7 @@
 #include "yaml-cpp/yaml.h"
 
 #include <fstream>
+#include <initializer_list>
 #include <memory>
 #include <span>
 #include <sstream>
@@ -41,6 +46,184 @@ namespace ProjectPrefabMaterialsTest_cpp {
 using namespace jasperengine;
 using namespace jasperengine::editor;
 namespace fs = std::filesystem;
+
+namespace prefab_materials_test {
+
+    const char* SHARED = "materials/Shared.material";
+
+    void writeSharedMaterial(const fs::path& root, const Vector4& color) {
+        Material material;
+        material.name = SHARED;
+        material.baseColorFactor = color;
+        material.baseColorTexture.setPath("textures/file.png");
+        fs::create_directories(root / "materials");
+        std::ofstream(root / SHARED, std::ios::binary) << YAML::Dump(Stream::encodeMaterial(material)) << "\n";
+    }
+
+    // a 1 x 1 PNG at each project-relative path, so the references are to files
+    void writeTextures(const fs::path& root, std::initializer_list<const char*> paths) {
+        static const unsigned char PNG[] = {
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01,
+            0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41,
+            0x54, 0x78, 0xda, 0x63, 0xfc, 0xff, 0x9f, 0xa1, 0x1e, 0x00, 0x07, 0x82, 0x02, 0x7f, 0x3d, 0xc8, 0x48, 0xef, 0x00, 0x00,
+            0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
+        for (const char* path : paths) {
+            fs::create_directories((root / path).parent_path());
+            std::ofstream(root / path, std::ios::binary).write(reinterpret_cast<const char*>(PNG), sizeof(PNG));
+        }
+    }
+
+    Material readSharedMaterial(const fs::path& root) {
+        Material material = Stream::decodeMaterial(YAML::Load(readBytes(root / SHARED)));
+        material.name = SHARED;
+        return material;
+    }
+
+    // the GameObject named `name` among `entities`, NULL_ENTITY when none
+    Entity named(EntityRegistry* registry, const std::vector<Entity>& entities, const std::string& name) {
+        for (Entity entity : entities) {
+            if (registry->getEntityName(entity) == name) return entity;
+        }
+        return NULL_ENTITY;
+    }
+
+    const Material& materialOf(EntityRegistry* registry, Entity entity) {
+        return registry->getComponent<MeshComponent>(entity).submeshes[0].material;
+    }
+
+}
+
+// #978: one .material linked to sprites of different textures (and a tilemap) leaves each its own
+// texture and brings the rest, at the link, its undo and redo, a change of the file read again, a
+// save and reopen (no #568 warning for the textures) and in the prefab asset an instance reads; a
+// sprite without a texture takes the file's, and a plain mesh takes all of the file as before.
+TEST(ProjectPrefabMaterials, ASharedMaterialKeepsEachSpritesTexture) {
+    jasperengine::editor::test::ensureEngine();
+    Engine::pauseGameEvents(true);
+    Engine::setAsyncLoading(false);
+    jasperengine::test::TempDir dir;
+    const fs::path root = dir.path() / "project";
+    fs::create_directories(root / ".jasperengine");
+    std::ofstream(root / "project.yaml") << "name: sharedsprites\n";
+    writeSharedMaterial(root, RED);
+    writeTextures(root, {"textures/file.png", "textures/body.png", "textures/arm.png", "textures/tiles.png", "textures/cube.png"});
+    const char* SPRITE_PREFAB = "prefabs/Body.prefab";
+
+    {
+        std::unique_ptr<Project> project = openProject(root);
+        std::string error;
+        const uint32_t sceneId = project->createSceneNow("Hero", SceneType::SCENE_2D, {}, false, UnsavedChoice::Discard, &error);
+        SceneProject* sceneProject = project->getScene(sceneId);
+        ASSERT_NE(sceneProject, nullptr) << error;
+        Scene* scene = sceneProject->scene;
+        auto make = [&](const std::string& name, const std::string& texture, bool sprite, bool tilemap) {
+            const Entity entity = scene->createEntity();
+            scene->setEntityName(entity, name);
+            scene->addComponent<Transform>(entity);
+            sceneProject->entities.push_back(entity);
+            MeshComponent mesh;
+            mesh.numSubmeshes = 1;
+            if (!texture.empty()) mesh.submeshes[0].material.baseColorTexture.setPath(texture);
+            scene->addComponent<MeshComponent>(entity, mesh);
+            if (sprite) scene->addComponent<SpriteComponent>(entity, SpriteComponent());
+            if (tilemap) scene->addComponent<TilemapComponent>(entity, TilemapComponent());
+            return entity;
+        };
+        const Entity body = make("Body", "textures/body.png", true, false);
+        const Entity arm = make("Arm", "textures/arm.png", true, false);
+        const Entity bare = make("Bare", "", true, false);
+        const Entity ground = make("Ground", "textures/tiles.png", false, true);
+        const Entity cube = make("Cube", "textures/cube.png", false, false);
+        const Material file = readSharedMaterial(root);
+        for (Entity entity : {body, arm, bare, ground, cube}) {
+            ASSERT_TRUE(CommandHandle::get(sceneId)->addCommandNoMerge(new LinkMaterialCmd(project.get(), sceneId, entity,
+                ComponentType::MeshComponent, "submeshes[0].material", 0, file)));
+        }
+        auto expectLinked = [&](const char* when) {
+            EXPECT_EQ(materialOf(scene, body).baseColorTexture.getPath(), "textures/body.png") << when;
+            EXPECT_EQ(materialOf(scene, arm).baseColorTexture.getPath(), "textures/arm.png") << when;
+            EXPECT_EQ(materialOf(scene, ground).baseColorTexture.getPath(), "textures/tiles.png") << when << ": a tilemap";
+            EXPECT_EQ(materialOf(scene, bare).baseColorTexture.getPath(), "textures/file.png") << when << ": no texture of its own";
+            EXPECT_EQ(materialOf(scene, cube).baseColorTexture.getPath(), "textures/file.png") << when << ": a mesh takes the file's";
+            EXPECT_EQ(materialOf(scene, body).baseColorFactor, RED) << when << ": the rest is the file's";
+            EXPECT_EQ(materialOf(scene, body).name.path, SHARED) << when;
+            EXPECT_TRUE(project->isMaterialFileLinked(sceneId, body, 0)) << when;
+        };
+        expectLinked("linked");
+
+        // undo of the Cube's and Bare's links, then of the Body's: its own material again; redo links it again
+        ASSERT_TRUE(CommandHandle::get(sceneId)->undo());
+        ASSERT_TRUE(CommandHandle::get(sceneId)->undo());
+        ASSERT_TRUE(CommandHandle::get(sceneId)->undo());
+        ASSERT_TRUE(CommandHandle::get(sceneId)->undo());
+        ASSERT_TRUE(CommandHandle::get(sceneId)->undo());
+        EXPECT_EQ(materialOf(scene, body).baseColorTexture.getPath(), "textures/body.png") << "undone";
+        EXPECT_TRUE(materialOf(scene, body).name.empty()) << "undone";
+        EXPECT_FALSE(project->isMaterialFileLinked(sceneId, body, 0)) << "undone";
+        for (int i = 0; i < 5; i++) ASSERT_TRUE(CommandHandle::get(sceneId)->redo());
+        expectLinked("redone");
+
+        // the file turns blue and is read again (its hot reload, Stop): the colour follows, the textures stay
+        writeSharedMaterial(root, BLUE);
+        project->reapplyLinkedMaterialFiles();
+        EXPECT_EQ(materialOf(scene, body).baseColorFactor, BLUE) << "read again";
+        EXPECT_EQ(materialOf(scene, cube).baseColorFactor, BLUE) << "read again";
+        EXPECT_EQ(materialOf(scene, body).baseColorTexture.getPath(), "textures/body.png") << "read again";
+        EXPECT_EQ(materialOf(scene, arm).baseColorTexture.getPath(), "textures/arm.png") << "read again";
+        EXPECT_EQ(materialOf(scene, ground).baseColorTexture.getPath(), "textures/tiles.png") << "read again";
+
+        // a prefab of the Body: its asset (what instances, Play and the build read) keeps the Body's texture
+        CommandHandle::get(sceneId)->addCommandNoMerge(new CreatePrefabCmd(project.get(), sceneId, SPRITE_PREFAB,
+            Stream::encodeEntity(body, scene, project.get(), sceneProject)));
+        ASSERT_TRUE(project->isPrefabInstanceRoot(sceneId, body));
+        ASSERT_TRUE(project->saveSceneNow(sceneId, "scenes/Hero.scene", &error)) << error;
+        jasperengine::editor::test::closeProject(*project);
+    }
+
+    // reopened with the file unchanged: the sprites' own textures are no replaced value (#568)
+    if (!Out::memorySinkId()) Out::startLogging();
+    for (const char* when : {"reopened", "reopened after the file turned green"}) {
+        const bool green = std::string(when).find("green") != std::string::npos;
+        const Vector4 GREEN(0.0f, 1.0f, 0.0f, 1.0f);
+        if (green) writeSharedMaterial(root, GREEN);
+        const uint64_t cursor = Out::lastLogId();
+        std::unique_ptr<Project> project = openProject(root);
+        const uint32_t sceneId = project->findSceneByPath(root / "scenes/Hero.scene");
+        ASSERT_NE(sceneId, NULL_PROJECT_SCENE) << when;
+        if (!project->getScene(sceneId)->scene) {
+            project->loadScene(project->getScene(sceneId)->filepath, true, false, true);
+        }
+        SceneProject* sceneProject = project->getScene(sceneId);
+        ASSERT_NE(sceneProject->scene, nullptr) << when;
+        Scene* scene = sceneProject->scene;
+        if (!green) {
+            const std::vector<std::string> warnings = warningsSince(cursor, "held other values");
+            EXPECT_TRUE(warnings.empty()) << when << ": " << (warnings.empty() ? std::string() : warnings[0]);
+        }
+        const Vector4 color = green ? GREEN : BLUE;
+        const Entity body = named(scene, sceneProject->entities, "Body");
+        const Entity arm = named(scene, sceneProject->entities, "Arm");
+        const Entity bare = named(scene, sceneProject->entities, "Bare");
+        const Entity ground = named(scene, sceneProject->entities, "Ground");
+        const Entity cube = named(scene, sceneProject->entities, "Cube");
+        ASSERT_TRUE(body != NULL_ENTITY && arm != NULL_ENTITY && bare != NULL_ENTITY && ground != NULL_ENTITY && cube != NULL_ENTITY) << when;
+        EXPECT_EQ(materialOf(scene, body).baseColorTexture.getPath(), "textures/body.png") << when << ": the prefab instance";
+        EXPECT_EQ(materialOf(scene, arm).baseColorTexture.getPath(), "textures/arm.png") << when;
+        EXPECT_EQ(materialOf(scene, ground).baseColorTexture.getPath(), "textures/tiles.png") << when;
+        EXPECT_EQ(materialOf(scene, bare).baseColorTexture.getPath(), "textures/file.png") << when << ": its saved copy is the file's";
+        EXPECT_EQ(materialOf(scene, cube).baseColorTexture.getPath(), "textures/file.png") << when;
+        EXPECT_EQ(materialOf(scene, body).baseColorFactor, color) << when;
+        EXPECT_EQ(materialOf(scene, arm).baseColorFactor, color) << when;
+        EXPECT_EQ(materialOf(scene, cube).baseColorFactor, color) << when;
+        const Prefab* asset = project->getPrefab(fs::path(SPRITE_PREFAB));
+        ASSERT_NE(asset, nullptr) << when;
+        const Entity assetBody = named(asset->registry.get(), asset->registryEntities, "Body");
+        ASSERT_NE(assetBody, NULL_ENTITY) << when;
+        EXPECT_EQ(materialOf(asset->registry.get(), assetBody).baseColorTexture.getPath(), "textures/body.png") << when << ": the prefab asset";
+        EXPECT_EQ(materialOf(asset->registry.get(), assetBody).baseColorFactor, color) << when << ": the prefab asset";
+        jasperengine::editor::test::closeProject(*project);
+    }
+}
 
 }  // namespace ProjectPrefabMaterialsTest_cpp
 
