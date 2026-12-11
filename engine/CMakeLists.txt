@@ -1714,6 +1714,8 @@ set(JASPERENGINE_SRCS
     core/lighting/LightEffects.cpp
     core/lighting/LightPatterns.cpp
     core/lighting/LightPresets.cpp
+    # light probes at run time (docs/specs/baked-probes-and-indirect.md R17)
+    core/lighting/LightProbes.cpp
     core/picking/BinnedSah.cpp
     core/picking/MeshBvh.cpp
     core/picking/MeshBvhSimd_avx2.cpp

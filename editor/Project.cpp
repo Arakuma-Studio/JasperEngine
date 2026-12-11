@@ -905,6 +905,8 @@ SceneResources editor::Project::collectResourcesInRegistry(EntityRegistry* regis
 
     visitComponents(registry->getComponentArray<ReflectionProbeComponent>(), [&](ReflectionProbeComponent& probe) {
         addTexture(probe.texture, false);
+        // docs/specs/baked-probes-and-indirect.md R61: a Baked probe's cube ships with its scene
+        addTexture(probe.bakedTexture, false);
     });
 
     visitComponents(registry->getComponentArray<ModelComponent>(), [&](ModelComponent& model) {

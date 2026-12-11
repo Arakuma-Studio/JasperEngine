@@ -768,6 +768,7 @@ void MeshSystem::applySubmeshOverride(const Submesh& saved, Submesh& submesh) {
         material.stochasticRotation = savedMaterial.stochasticRotation;
     }
     if (fields & SubmeshOverride_EmissiveStrength) material.emissiveStrength = savedMaterial.emissiveStrength;
+    if (fields & SubmeshOverride_EmissionGI) material.emissionGI = savedMaterial.emissionGI;
     if (fields & SubmeshOverride_UvTransform) {
         material.uvTransform = savedMaterial.uvTransform;
     }
@@ -821,6 +822,7 @@ uint64_t MeshSystem::changedMaterialFields(const Material& from, const Material&
          from.stochasticBlendSharpness != to.stochasticBlendSharpness || from.stochasticContrast != to.stochasticContrast ||
          from.stochasticRotation != to.stochasticRotation, SubmeshOverride_StochasticTiling);
     flag(from.emissiveStrength != to.emissiveStrength, SubmeshOverride_EmissiveStrength);
+    flag(from.emissionGI != to.emissionGI, SubmeshOverride_EmissionGI);
     flag(!(from.pbr == to.pbr), SubmeshOverride_PbrExtensions);
     flag(from.uvTransform != to.uvTransform, SubmeshOverride_UvTransform);
     return fields;

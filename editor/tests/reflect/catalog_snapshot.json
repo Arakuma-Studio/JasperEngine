@@ -156,6 +156,18 @@
       "Front"
      ]
     ],
+    "lightProbeUsage": [
+     [
+      0,
+      "blend_probes",
+      "Blend Probes"
+     ],
+     [
+      1,
+      "off",
+      "Off"
+     ]
+    ],
     "lodFadeMode": [
      [
       0,
@@ -186,6 +198,7 @@
     "eBuffers",
     "enabled",
     "indices",
+    "lightProbeUsage",
     "lightmapScale",
     "lodAnimateCrossFading",
     "lodBias",
@@ -256,6 +269,11 @@
     ],
     "enabled": [
      0,
+     0,
+     true
+    ],
+    "lightProbeUsage": [
+     13,
      0,
      true
     ],
@@ -443,6 +461,11 @@
     ],
     "enabled": [
      0,
+     0,
+     true
+    ],
+    "lightProbeUsage": [
+     13,
      0,
      true
     ],
@@ -644,6 +667,11 @@
     "submeshes[].material.depthWrite": [
      13,
      8,
+     true
+    ],
+    "submeshes[].material.emissionGI": [
+     13,
+     0,
      true
     ],
     "submeshes[].material.emissiveFactor": [
@@ -13668,6 +13696,11 @@
       1,
       "dynamic",
       "Dynamic"
+     ],
+     [
+      2,
+      "baked",
+      "Baked"
      ]
     ],
     "updateMode": [
@@ -13697,6 +13730,7 @@
    "icon": "ef8692",
    "key": "reflectionprobe",
    "known_keys": [
+    "bakedTexture",
     "blendDistance",
     "boxOffset",
     "boxSize",
@@ -13714,6 +13748,11 @@
    ],
    "name": "ReflectionProbeComponent",
    "properties_of_default": {
+    "bakedTexture": [
+     11,
+     4294967296,
+     true
+    ],
     "blendDistance": [
      2,
      8589934592,
@@ -13786,6 +13825,11 @@
     ]
    },
    "properties_without_component": {
+    "bakedTexture": [
+     11,
+     4294967296,
+     true
+    ],
     "blendDistance": [
      2,
      8589934592,
@@ -27862,6 +27906,46 @@
    "type": 119,
    "type_of_key": 119,
    "type_of_name": 119
+  },
+  {
+   "display_name": "Light Probe Group",
+   "enum_options": {},
+   "has_enabled": false,
+   "icon": "ef8aa1",
+   "key": "lightprobegroup",
+   "known_keys": [
+    "size",
+    "spacing"
+   ],
+   "name": "LightProbeGroupComponent",
+   "properties_of_default": {
+    "size": [
+     5,
+     0,
+     true
+    ],
+    "spacing": [
+     2,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "size": [
+     5,
+     0,
+     true
+    ],
+    "spacing": [
+     2,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 120,
+   "type_of_key": 120,
+   "type_of_name": 120
   }
  ],
  "ease_options": [
@@ -31333,6 +31417,18 @@
     true
    ]
   },
+  "LightProbeGroupComponent": {
+   "size": [
+    5,
+    0,
+    true
+   ],
+   "spacing": [
+    2,
+    0,
+    true
+   ]
+  },
   "LineRendererComponent": {
    "alignment": [
     13,
@@ -31630,6 +31726,11 @@
     0,
     true
    ],
+   "lightProbeUsage": [
+    13,
+    0,
+    true
+   ],
    "lightmapScale": [
     2,
     0,
@@ -31828,6 +31929,11 @@
    "submeshes[N].material.depthWrite": [
     13,
     8,
+    true
+   ],
+   "submeshes[N].material.emissionGI": [
+    13,
+    0,
     true
    ],
    "submeshes[N].material.emissiveFactor": [
@@ -34147,6 +34253,11 @@
    ]
   },
   "ReflectionProbeComponent": {
+   "bakedTexture": [
+    11,
+    4294967296,
+    true
+   ],
    "blendDistance": [
     2,
     8589934592,

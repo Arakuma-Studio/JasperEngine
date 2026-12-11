@@ -34,7 +34,7 @@ namespace jasperengine::editor{
 
     struct TerrainOverlayLegendStop;
 
-    constexpr int SCENE_DRAW_MODE_COUNT = 9;
+    constexpr int SCENE_DRAW_MODE_COUNT = 10;
     constexpr int VERTEX_COLOR_CHANNEL_COUNT = 5;
 
     // "shaded", "wireframe", "shaded_wireframe", "lod_level", "overdraw", "vertex_color",

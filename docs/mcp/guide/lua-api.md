@@ -2413,6 +2413,7 @@ sprites) sorted by their distance to the camera position, not by Z.
 | `material` | rw `Material`; `getMaterial([submesh])`, `setMaterial([submesh,] mat)` |
 | `castShadows`, `receiveShadows`, `staticShadowCaster` (cached in the static shadow layer, `jasper://docs/shadows`), `receiveLights` (false on a new Sprite, Tilemap or TilemapLayer), `transparent`, `faceCulling`, `cullingMode`, `customShader` | rw |
 | `contributeBakedLighting` (it occludes in and receives the scene's light bake), `lightmapScale` (its Scale In Lightmap) | ro (set in the editor) |
+| `lightProbeUsage` (`LightProbeUsage.BLEND_PROBES`: a mesh the bake's Baked Indirect does not light takes its ambient from the baked light probes near it; `OFF`: the scene ambient) | rw |
 | `allowGpuInstancing` (its draws may batch with those of the same mesh and material, `jasper://docs/meshes`) | rw |
 | `renderOnTop` (drawn over the world, its own faces still hiding each other, `jasper://docs/meshes`) | rw |
 | `getAABB()`, `getWorldAABB()`, `getNumSubmeshes()` | methods (a model made of parts: 4.8) |
@@ -3261,6 +3262,16 @@ built-in preset lists (`"candle"`, `"fire"`, `"strobe"`, `"lightning"`, `"rotary
 `shimmerScale`, `shimmerMinimum` (0-1), `indirectMultiplier` (>= 0), `bounceTint` (Vector3,
 linear); ro `bakeBounce` (set in the editor), `bakeState` (`LightBakeState.NONE` Realtime,
 `NOT_BAKED`, `BAKED`, `STALE`, `OVERFLOW`: only `BAKED` takes its static shadows from the bake).
+
+Light probes (`jasper://docs/lighting`): `LightProbes.sample(scene, position [, normal])` returns the
+Vector3 light the scene's baked probes give a surface of that normal (default up) at `position` (light to
+multiply by albedo, as Lit's ambient), or the scene ambient where no probe reaches;
+`LightProbes.count(scene)` the probes the bake has.
+
+```lua
+local here = LightProbes.sample(self.scene, Vector3(0, 1, 0))
+if here.x < 0.05 then print("a dark spot: the probes say little light reaches it") end
+```
 
 ```lua
 local lamp = Light(self.scene, self.scene:findEntity("Lamp"))
@@ -4450,7 +4461,8 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `CapsuleCastShadows` | `ON`, `CAPSULES_ONLY` |
 | `CapsuleDirection` | `X_AXIS`, `Y_AXIS`, `Z_AXIS` |
 | `LightMode` | `AUTOMATIC`, `PER_OBJECT`, `TILED` |
-| `ReflectionProbeMode` | `STATIC`, `DYNAMIC` |
+| `ReflectionProbeMode` | `STATIC`, `DYNAMIC`, `BAKED` (captured by the editor's bake: `jasper://docs/lighting`) |
+| `LightProbeUsage` | `BLEND_PROBES`, `OFF` |
 | `ReflectionProbeUpdateMode` | `ON_LOAD`, `ON_MOVE`, `INTERVAL`, `MANUAL` |
 | `FluidOutput` | `SCREEN`, `MATERIAL`, `TEXTURE` (`FluidSimulation.output`) |
 | `FrustumPlane` | `FRUSTUM_PLANE_NEAR`, `_FAR`, `_LEFT`, `_RIGHT`, `_TOP`, `_BOTTOM` |

@@ -215,6 +215,7 @@ namespace {
         {"material.stochasticContrast", SubmeshOverride_StochasticTiling},
         {"material.stochasticRotation", SubmeshOverride_StochasticTiling},
         {"material.emissiveStrength", SubmeshOverride_EmissiveStrength},
+        {"material.emissionGI", SubmeshOverride_EmissionGI},
         {"material.uvTransform", SubmeshOverride_UvTransform},
         {"material.pbr", SubmeshOverride_PbrExtensions},
         {"propertyOverrides", SubmeshOverride_PropertyOverrides},

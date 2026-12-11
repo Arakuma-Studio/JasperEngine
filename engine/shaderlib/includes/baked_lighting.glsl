@@ -14,6 +14,9 @@
 //   bakedLayers     masks: x the page's first mask layer, y its mask layers (0: the receiver moved off
 //                   its baked transform and samples nothing), z the first bounce layer, w the bounce
 //                   layers; depth tiles: x a tile's inner side, y tiles a row, z taps (1 or 4)
+//   bakedIndirect   docs/specs/baked-probes-and-indirect.md R7, R8: x the page's indirect layer + 1 (0: none,
+//                   or the receiver moved), y the bake's indirect scale, z the page's bounce colour layer + 1
+//                   (0: none; the bounce is grey, as S105 baked it)
 //   bakedParams     x where the per-light vectors are (1: the block's own, or a Tiled view's rows; the
 //                   records' base record + 1; 0: none this frame); masks: y the Draw Mode view (0
 //                   shaded, 1 shadow mask, 2 texel density, 3 bounce) + 4 * (the selected light's mask
@@ -93,6 +96,17 @@ void bakedLightingBegin(){
             bakedCoverage[k] = textureLod(sampler2DArray(u_bakedLighting, u_bakedLighting_smp), vec3(coord, first + float(k)), 0.0);
         }
     }
+}
+
+// docs/specs/baked-probes-and-indirect.md R7, R8: rgb the baked indirect light at the fragment (to
+// multiply by albedo, as ambientLight), a its sky visibility; (0, 0, 0, 1) without an indirect layer
+vec4 bakedIndirect(){
+    float layer = objectLights.bakedIndirect.x - 1.0;
+    if (layer < -0.5){
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    vec4 stored = textureLod(sampler2DArray(u_bakedLighting, u_bakedLighting_smp), vec3(bakedLightmapCoord(), layer), 0.0);
+    return vec4(stored.rgb * stored.rgb * objectLights.bakedIndirect.y, stored.a);
 }
 
 // R33: a pixel light's baked term, mix(1, its channel's coverage, shadowStrength); 1 for a light
@@ -215,6 +229,13 @@ vec3 bakedBounceLight(){
         float s = bakedComponent(stored[channel >> 2], channel & 3);
         bounce += light.color * light.intensity * (s * s * data.z) * bakedTint(data.w);
     }
+    // docs/specs/baked-probes-and-indirect.md R63: the colour the surfaces gave the bounce (each light's
+    // channel holds its largest component; the colour layer, square-root encoded, the rest)
+    float colourLayer = objectLights.bakedIndirect.z - 1.0;
+    if (colourLayer > -0.5){
+        vec3 colour = textureLod(sampler2DArray(u_bakedLighting, u_bakedLighting_smp), vec3(coord, colourLayer), 0.0).rgb;
+        bounce *= colour * colour;
+    }
     return bounce;
 }
 #endif
@@ -237,7 +258,7 @@ vec4 bakedLightingViewColor(vec3 worldPosition){
         float checker = mod(floor(texel.x) + floor(texel.y), 2.0);
         return vec4(tint * mix(0.45, 0.9, checker), 1.0);
     }
-    if (objectLights.bakedLayers.y < 0.5){
+    if (objectLights.bakedLayers.y < 0.5 && objectLights.bakedIndirect.x < 0.5){
         // a receiver off its baked transform samples nothing
         return vec4(vec3(0.05, 0.06, 0.09), 1.0);
     }

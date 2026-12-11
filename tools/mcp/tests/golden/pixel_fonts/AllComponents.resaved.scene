@@ -3326,3 +3326,19 @@ entities:
           - name: power
             type: float
             value: 1.5
+  - type: Entity
+    entity: 1121
+    name: LightProbeGroupComponent
+    components:
+      transform:
+        position: [120, 0, 0]
+        rotation: {x: 0, y: 0, z: 0, w: 1}
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: {x: 0, y: 0, z: 0, w: 1}
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      lightprobegroup:
+        size: [6, 3, 8]
+        spacing: 0.75
