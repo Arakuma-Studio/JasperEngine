@@ -2017,7 +2017,7 @@ bool McpValues::textureFromJson(Project* project, SceneProject* scene, const Jso
     }
     if (!value.is_object()) {
         error = "a texture is null, a project-relative path, {\"path\": ..., \"min_filter\": ...}, "
-                "{\"cube\": [front, back, left, right, up, down] or \"path\"}, {\"camera\": <entity>}, {\"fluid\": <entity>} or {\"video\": <entity>}.";
+                "{\"cube\": [front +Z, back -Z, left -X, right +X, up +Y, down -Y] or \"path\"}, {\"camera\": <entity>}, {\"fluid\": <entity>} or {\"video\": <entity>}.";
         return false;
     }
     // a texture node copied from a .material or scene file: its camelCase keys are the tool's
@@ -2136,7 +2136,7 @@ bool McpValues::textureFromJson(Project* project, SceneProject* scene, const Jso
             }
             out.setCubePaths(faces[0], faces[1], faces[2], faces[3], faces[4], faces[5]);
         } else {
-            error = "cube must be one cube map image path or 6 face paths (front, back, left, right, up, down).";
+            error = "cube must be one cube map image path or 6 face paths in the order front (+Z), back (-Z), left (-X), right (+X), up (+Y), down (-Y).";
             return false;
         }
     } else if (value.contains("id")) {

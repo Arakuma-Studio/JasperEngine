@@ -2461,7 +2461,7 @@ first, before distance); methods `setShaderParam(name, value)` (colours linear; 
 framebuffer)` or `setShaderTexture(uniform, texture)` (a copy; a framebuffer is runtime only),
 `setShaderCubeTexture(uniform, path)` (a `@texture ... cube` uniform: one image holding the six
 faces, the layouts a Skybox takes) or `setShaderCubeTexture(uniform, front, back, left, right,
-up, down)` (six images), `getShaderTexture(uniform)` (a cube map's single image or front
+up, down)` (six images: +Z, -Z, -X, +X, +Y, -Y), `getShaderTexture(uniform)` (a cube map's single image or front
 face), `setShaderFeature(define, on)` (a `@keywords` value is
 `"GROUP_VALUE"`), `isShaderFeatureEnabled(define)`, `setShaderGlobalBinding(member, global)`
 (the parameter follows a global shader value, 2.10.2, over its own; `nil` unbinds) and
@@ -4082,11 +4082,15 @@ fog.profile = mine                 -- runtime only
   `maxDistance`, `qualityOverride`.
 - `Light`: also rw `volumetricIntensity` (point and spot lights in the volumetric fog: 1, 2 or 4 by quality).
 - `Skybox`: `setTextures(positiveX, negativeX, positiveY, negativeY, positiveZ, negativeZ)` (six
-  images; `+Z` is the front), `setTexture(path)` (one image holding the six faces),
+  images in the Inspector's slot order Positive X ... Negative Z; `+Z` is the front, `+X` the right,
+  `+Y` up: not the front-first order of `Texture:setCubePaths` and MCP's `cube` array),
+  `setTexture(path)` (one image holding the six faces),
   `setTexturePositiveX(path)` ... `setTextureNegativeZ(path)` (one face), rw `color`, `alpha`, `rotation`,
   `visible` (false: no sky drawn nor captured by reflection probes, its lighting kept; also
   `setVisible(bool)`; an inactive sky entity draws none either).
-- `Texture` (`Texture(path)`, or a component's): `load()`, ro `width`, `height` (the source's size:
+- `Texture` (`Texture(path)`, or a component's): `setCubePaths(front, back, left, right, up, down)`
+  (six faces: +Z, -Z, -X, +X, +Y, -Y), `setCubePath(index, path)` (one face: 0 +X, 1 -X, 2 +Y,
+  3 -Y, 4 +Z, 5 -Z, the Inspector's Positive X ... Negative Z), `load()`, ro `width`, `height` (the source's size:
   layout never changes when Max Size, the texture quality or the budget shrink the GPU image),
   `getStoredWidth()`, `getStoredHeight()` (what the GPU holds), `isCompressed()`,
   `getGpuFormat()` (`"BC7"`, `"ASTC_6x6"`, `"RGBA8"`...), `getData()` (the pixels: empty, with a
