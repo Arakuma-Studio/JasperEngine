@@ -29,6 +29,15 @@
     #ifndef GL_COMPLETION_STATUS_KHR
         #define GL_COMPLETION_STATUS_KHR 0x91B1
     #endif
+    #ifndef GL_NUM_PROGRAM_BINARY_FORMATS
+        #define GL_NUM_PROGRAM_BINARY_FORMATS 0x87FE
+    #endif
+    #ifndef GL_PROGRAM_BINARY_LENGTH
+        #define GL_PROGRAM_BINARY_LENGTH 0x8741
+    #endif
+    #ifndef GL_PROGRAM_BINARY_RETRIEVABLE_HINT
+        #define GL_PROGRAM_BINARY_RETRIEVABLE_HINT 0x8257
+    #endif
     #ifndef GL_DEPTH_STENCIL_ATTACHMENT
         #define GL_DEPTH_STENCIL_ATTACHMENT 0x821A
     #endif
@@ -325,6 +334,97 @@ extern "C" sg_resource_state sgj_gl_adopt(void* slot, const sg_shader_desc* desc
 
 extern "C" void sgj_gl_finish(void){
     glFinish();
+}
+
+// ---- program binaries (the compiled-shader cache: SokolAsyncCreate, render/ShaderBinaryCache.h)
+
+namespace {
+    std::atomic<uint64_t> sgjBinaryGets{0};
+}
+
+#if defined(__EMSCRIPTEN__)
+
+// WebGL2 has no program binaries: the browser keeps compiled programs itself
+extern "C" int sgj_gl_program_binary_formats(void){ return 0; }
+extern "C" bool sgj_gl_issue_retrievable(const sg_shader_desc* desc, sgj_gl_program* out){ return sgj_gl_issue(desc, out); }
+extern "C" bool sgj_gl_load_binary(uint32_t, const void*, size_t, sgj_gl_program* out){ std::memset(out, 0, sizeof(*out)); return false; }
+extern "C" size_t sgj_gl_get_binary(uint32_t, void*, size_t, uint32_t*){ return 0; }
+
+#else
+
+extern "C" int sgj_gl_program_binary_formats(void){
+    GLint formats = 0;
+    glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS, &formats);
+    // a context without the query (GL before 4.1 without ARB_get_program_binary) sets an error
+    while (glGetError() != GL_NO_ERROR){
+    }
+    return formats > 0 ? (int)formats : 0;
+}
+
+extern "C" bool sgj_gl_issue_retrievable(const sg_shader_desc* desc, sgj_gl_program* out){
+    std::memset(out, 0, sizeof(*out));
+    if (!desc->vertex_func.source || !desc->fragment_func.source)
+        return false;
+    out->vertex = sgjCompile(GL_VERTEX_SHADER, desc->vertex_func.source);
+    out->fragment = sgjCompile(GL_FRAGMENT_SHADER, desc->fragment_func.source);
+    out->program = glCreateProgram();
+    glAttachShader(out->program, out->vertex);
+    glAttachShader(out->program, out->fragment);
+    // before the link: some drivers keep a binary only for a program marked so
+    glProgramParameteri(out->program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
+    glLinkProgram(out->program);
+    _SG_GL_CHECK_ERROR();
+    return true;
+}
+
+extern "C" bool sgj_gl_load_binary(uint32_t format, const void* data, size_t size, sgj_gl_program* out){
+    std::memset(out, 0, sizeof(*out));
+    if (!data || size == 0)
+        return false;
+    const GLuint program = glCreateProgram();
+    glProgramBinary(program, (GLenum)format, data, (GLsizei)size);
+    GLint linked = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    // a rejected binary sets INVALID_ENUM or leaves the program unlinked: nothing is kept
+    while (glGetError() != GL_NO_ERROR){
+    }
+    if (!linked){
+        glDeleteProgram(program);
+        return false;
+    }
+    out->program = program;
+    return true;
+}
+
+extern "C" size_t sgj_gl_get_binary(uint32_t program, void* data, size_t capacity, uint32_t* format){
+    if (program == 0)
+        return 0;
+    GLint length = 0;
+    glGetProgramiv(program, GL_PROGRAM_BINARY_LENGTH, &length);
+    if (length <= 0 || !data)
+        return length > 0 ? (size_t)length : 0;
+    if ((size_t)length > capacity)
+        return 0;
+    sgjBinaryGets.fetch_add(1, std::memory_order_relaxed);
+    GLsizei written = 0;
+    GLenum binaryFormat = 0;
+    glGetProgramBinary(program, (GLsizei)capacity, &written, &binaryFormat, data);
+    while (glGetError() != GL_NO_ERROR){
+    }
+    if (format)
+        *format = (uint32_t)binaryFormat;
+    return written > 0 ? (size_t)written : 0;
+}
+
+#endif
+
+extern "C" uint32_t sgj_gl_slot_program(void* slot){
+    const _sg_shader_t* shd = static_cast<const _sg_shader_t*>(slot);
+    return shd ? shd->gl.prog : 0;
+}
+
+extern "C" uint64_t sgj_gl_binary_get_count(void){
+    return sgjBinaryGets.load(std::memory_order_relaxed);
 }
 
 // ---- warm draws
@@ -774,6 +874,12 @@ extern "C" bool sgj_gl_warm_describe(sg_pipeline, const sg_bindings*, sgj_gl_war
 extern "C" void sgj_gl_warm_run(const sgj_gl_warm_draw*){}
 extern "C" void sgj_gl_warm_release(void){}
 extern "C" uint32_t sgj_gl_shader_program(sg_shader){ return 0; }
+extern "C" int sgj_gl_program_binary_formats(void){ return 0; }
+extern "C" bool sgj_gl_issue_retrievable(const sg_shader_desc*, sgj_gl_program* out){ std::memset(out, 0, sizeof(*out)); return false; }
+extern "C" bool sgj_gl_load_binary(uint32_t, const void*, size_t, sgj_gl_program* out){ std::memset(out, 0, sizeof(*out)); return false; }
+extern "C" size_t sgj_gl_get_binary(uint32_t, void*, size_t, uint32_t*){ return 0; }
+extern "C" uint32_t sgj_gl_slot_program(void*){ return 0; }
+extern "C" uint64_t sgj_gl_binary_get_count(void){ return 0; }
 
 #endif
 

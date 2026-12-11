@@ -159,6 +159,32 @@ and draws the bar there.
 For tests, `JASPER_ASYNC_SHADERS=sync|worker|parallel|deferred` forces a mode, and
 `JASPER_ASYNC_SHADERS_DELAY_MS=<n>` holds every creation on the worker for n ms.
 
+## The compiled-shader cache
+
+**Project Settings > Graphics > Shader Creation > Cache Compiled Shaders** (on): what the GPU driver
+compiles is kept in the cache folder, so the next launch on the same device loads it instead of
+compiling (spec S32 deviation 9). Nothing ships: each device builds its own.
+
+| Backend | What is kept |
+|---|---|
+| GL 4.1, GLES3 | the program binary (`glProgramBinary`), in the worker, parallel and deferred modes |
+| Vulkan | the pipeline cache (`VkPipelineCache`) |
+| D3D11, Metal | not yet: the setup line says `off (not implemented on this backend yet)` |
+| WebGL2 | nothing: no program-binary API (the browser caches compiled programs itself) |
+
+- Where a driver keeps its own disk cache (real Android phones, Mesa) a second launch is already
+  fast, and the cache adds little; it helps drivers without one.
+- `<cache folder>/shadercache/<backend>-<device>/`, one file per program, 64 MB per backend (the
+  oldest go first); a driver or engine update starts a new folder and the old one is removed. A
+  damaged entry, or one the driver refuses, is compiled again (logged once).
+- Off (or the GPU quirk `gl_no_program_binary`, or a driver without binary formats): every program
+  is compiled as before, and nothing is read or written.
+- The log: `[gpu] compiled-shader cache: on (<folder>)` or `off (<reason>)` at start, then
+  `[gpu] compiled-shader cache: N of M programs loaded from the cache, K compiled` after the first
+  creation run.
+- Lua: `ShaderPool.getCachedShaderCount()`, `ShaderPool.clearShaderCache()`. The editor command
+  **Clear Compiled Shader Cache** (the Clear button beside the setting) clears the editor's own.
+
 ## Measuring it
 
 - The editor's status bar shows "Compiling shaders N" while anything is pending. Its tooltip gives

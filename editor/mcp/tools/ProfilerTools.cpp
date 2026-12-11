@@ -156,6 +156,12 @@ const char* semanticsNote(const std::string& semantics){
 // shaders and pipelines created off the render thread (spec S32 R28) and the warm-up list
 Json shaderCreationJson(){
     const GpuCreationStats creation = SystemRender::getGpuCreationStats();
+    // the compiled-shader cache (spec S32 deviation 9): the editor's own, under its cache path
+    const ShaderCacheInfo cache = SystemRender::getShaderCacheInfo();
+    Json cacheJson = {{"enabled", cache.enabled}, {"hits", cache.hits}, {"misses", cache.misses}, {"rejected", cache.rejected},
+                      {"entries", cache.entries}, {"bytes", cache.bytes}, {"path", cache.path}};
+    if (!cache.enabled)
+        cacheJson["reason"] = cache.reason;
     return Json{
         {"mode", gpuCreationModeName(creation.mode)},
         {"pending_shaders", creation.pendingShaders},
@@ -171,6 +177,7 @@ Json shaderCreationJson(){
         {"warmup", {{"recording", ShaderWarmup::isRecording()}, {"active", ShaderWarmup::isActive()},
                     {"shaders", ShaderWarmup::getShaderCount()}, {"pipelines", ShaderWarmup::getPipelineCount()},
                     {"progress", round3(ShaderWarmup::getProgress())}}},
+        {"cache", cacheJson},
     };
 }
 
@@ -1323,7 +1330,7 @@ void registerProfilerTools(McpRegistry& registry){
         tool.description =
             "A view's last drawn frame: draws, instances, triangles, vertices, passes, pipelines/bindings, uniform and upload bytes, "
             "alive resources, pipeline cache, cpu_ms, fps, gpu{available,reason,frame_ms,semantics}, html_ui, shader_creation{mode,"
-            "pending_*,max_main_ms,warmup}, lod{lod_histogram,fading,culled_by_size,fade_draws}, batching. samples: min/avg/max over frames. "
+            "pending_*,max_main_ms,warmup,cache}, lod{lod_histogram,fading,culled_by_size,fade_draws}, batching. samples: min/avg/max over frames. "
             "gpu.frame_ms is null until GPU timing ran (get_gpu_passes arms it). culling: what is culled or frozen. Also jasper://stats.";
         tool.inputSchema = object({{"view", viewSchema()}, {"batch_breaks", integer("Lists the first N draws that did not batch and why.", 0, 100)},
                                    {"samples", integer("", 1, 120)}});

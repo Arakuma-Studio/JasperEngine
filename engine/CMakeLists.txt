@@ -2000,6 +2000,7 @@ set(JASPERENGINE_SRCS
     core/render/LineRibbonBuilder.cpp
     core/render/LodFade.cpp
     core/render/ObjectRender.cpp
+    core/render/ShaderBinaryCache.cpp
     core/render/ShaderRender.cpp
     core/render/SSRProbeSlots.cpp
     core/render/SystemRender.cpp

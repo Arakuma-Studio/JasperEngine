@@ -86,6 +86,14 @@ namespace jasperengine {
         // parallel mode turned the driver's compile threads on at the last setup (gl_no_compile_threads)
         static bool compileThreadsEnabled();
         static GpuCreationStats getStats();
+        // the compiled-shader cache (Cache Compiled Shaders): GL program binaries, or the Vulkan
+        // pipeline cache; why it is off
+        static ShaderCacheInfo getCacheInfo();
+        // removes the cache's entries (on the queue of its writes: none lands after it); the
+        // Vulkan pipeline cache's file goes and this run does not save it again
+        static void clearCache();
+        // the cache's file work done (tests)
+        static void waitCacheIdle();
         static void resetMaxMainMs();
 
         // the Vulkan pipeline cache is saved now (and at shutdown, and at most once a minute

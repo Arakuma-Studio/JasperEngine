@@ -176,3 +176,21 @@ same attachments was complete.
 
 Status: local (works around a driver's state tracking); upstream may still want it, as any sokol
 user mixing MSAA and single-sampled passes on that emulator hits it.
+
+## Program binaries (the compiled-shader cache, spec S32 deviation 9)
+
+The engine keeps what a GL driver compiled (a program binary) in its cache directory and loads it at
+the next launch instead of compiling. The work is in our add-on, not in `sokol_gfx.h`'s creation: a
+program made by `sokol_async_impl.h` with `glProgramBinary` is adopted by the async-creation hook of
+`_sg_gl_create_shader` (above), so sokol's link-status read, uniform resolution and sampler set-up run
+on it unchanged.
+
+- `sokol_async.h` / `sokol_async_impl.h`: `sgj_gl_program_binary_formats`, `sgj_gl_issue_retrievable`
+  (`GL_PROGRAM_BINARY_RETRIEVABLE_HINT` before the link), `sgj_gl_load_binary`, `sgj_gl_get_binary`,
+  `sgj_gl_slot_program`, `sgj_gl_binary_get_count` (tests). WebGL2 has none of it (0 formats).
+- `sokol_gfx.h`: the Windows GL loader's X-macro list gains `glProgramBinary`, `glGetProgramBinary`
+  and `glProgramParameteri`, and its enum block `GL_NUM_PROGRAM_BINARY_FORMATS`,
+  `GL_PROGRAM_BINARY_LENGTH` and `GL_PROGRAM_BINARY_RETRIEVABLE_HINT` (GL 4.1 core). Marked
+  `JasperEngine: program binaries`.
+
+Status: local; upstream has no use for them. Every sokol update re-applies the loader names.

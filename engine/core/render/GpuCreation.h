@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace jasperengine {
 
@@ -29,10 +30,16 @@ namespace jasperengine {
         // a game replaying its shader warm-up list (ShaderWarmup) reports its scenes loaded only
         // once the list is ready, so the loading screen covers it
         bool holdFirstSceneForWarmup = true;
+        // keep what the driver compiled (GL program binaries, the Vulkan pipeline cache) in the
+        // cache directory, so the next launch on this device loads it instead of compiling (spec
+        // S32 deviation 9). Off: every program is compiled from source, nothing is read or written
+        // (a change sets the creation up again)
+        bool cacheCompiledShaders = true;
 
         bool operator==(const ShaderCreationSettings& other) const {
             return asyncCreation == other.asyncCreation && mainThreadBudgetMs == other.mainThreadBudgetMs &&
-                   glWarmDraws == other.glWarmDraws && holdFirstSceneForWarmup == other.holdFirstSceneForWarmup;
+                   glWarmDraws == other.glWarmDraws && holdFirstSceneForWarmup == other.holdFirstSceneForWarmup &&
+                   cacheCompiledShaders == other.cacheCompiledShaders;
         }
         bool operator!=(const ShaderCreationSettings& other) const { return !(*this == other); }
     };
@@ -61,6 +68,21 @@ namespace jasperengine {
         double lastFrameMainMs = 0.0;       // the render thread's creation work in the last frame
         double maxMainMs = 0.0;             // the most of any frame since setup or resetMax
         double maxCreateMs = 0.0;           // the longest single creation (any thread)
+        uint64_t cachedShaders = 0;         // programs loaded from the compiled-shader cache
+        uint64_t cacheMisses = 0;           // programs compiled with the cache on (then saved to it)
+        uint64_t cacheRejected = 0;         // cached programs the driver refused (compiled instead)
+    };
+
+    // The compiled-shader cache of this run (Cache Compiled Shaders): get_render_stats, the setup line
+    struct ShaderCacheInfo {
+        bool enabled = false;
+        std::string reason;                 // why it is off ("" when on)
+        uint64_t hits = 0;
+        uint64_t misses = 0;
+        uint64_t rejected = 0;
+        size_t entries = 0;                 // files of this device's directory
+        uint64_t bytes = 0;
+        std::string path;
     };
 
     // The creation budget of a frame under a held screen transition cover (spec S32 deviation 8):

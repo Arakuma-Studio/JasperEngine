@@ -256,6 +256,7 @@ separate files, separate code and separate reports.
 | `gl_no_worker_context` | GL: no shared worker context; programs are made on the render thread (parallel or deferred) | a software GL (llvmpipe, softpipe, SwiftShader, Apple's Software Rasterizer) |
 | `gl_no_compile_threads` | GL: the driver's compile threads stay off in parallel mode | the same renderers |
 | `gl_no_warm_draws` | GL: the worker context never draws a new program before the frame does | every GLES device, until an Adreno/Mali run verifies warm draws |
+| `gl_no_program_binary` | GL: programs are always compiled from source, never loaded from the compiled-shader cache | no device yet: a driver that accepts a cached program binary and then draws it wrong gets a rule |
 
 **Levers in C++, rules in data.** `enum class GpuQuirk` (`engine/core/device/GpuQuirks.h`) lists what
 a quirk can do; each lever is read in exactly one place (`GpuQuirks::active(GpuQuirk::...)`). The

@@ -751,6 +751,49 @@ public:
    (1280x720, about 3 ms a frame) took 11.2-12.7 s, 8.1-9.1 s and 8.2-10.3 s. With the raster
    skipped (a slow raster of 40 layers, another run) 78-91 s against 52-58 s adaptive.
 
+9. **An on-device cache of compiled programs** (added 2026-12-11, the owner's decision: "ideally
+   for Android, but it has to be supported on every device, not just one"). This spec ruled it out
+   (Out of scope: "GL program binaries (`glProgramBinary`). Mesa and the big desktop drivers already
+   keep their own disk caches, and the worker context covers the rest"; Risks: "The driver caches
+   cover restarts, and binaries are device-specific (they cannot ship)"). Both reasons still hold
+   where a driver cache exists, which is why the expected win there is small: real Android phones
+   keep the platform's EGL blob cache, and Mesa's disk cache already makes a second launch's
+   compile cheap (measured on llvmpipe: a first draw of 46 ms per program on the first launch, 2 ms
+   on the second, with or without this cache). It is built for the devices and backends where no
+   such cache does the work (drivers without one, the Android emulator's guest GLES if it returns
+   binaries, D3D11's HLSL compile, Metal's pipeline states), and nothing ships: the cache builds on
+   the player's device, as the Vulkan pipeline cache always did.
+   - **Project Settings > Graphics > Shader Creation > Cache Compiled Shaders** (default on;
+     `ShaderCreationSettings::cacheCompiledShaders`). Off, the GPU quirk `gl_no_program_binary`, a
+     driver with no binary formats (Mesa with its own cache off), the sync mode or WebGL2 (no
+     program-binary API; the browser caches): every program is created as before this deviation,
+     on the same code path, and no file is read or written.
+   - **GL and GLES3** (`sokol_async_impl.h`, no change to sokol's creation: `PATCHES.md` "Program
+     binaries"): a program whose binary is in the cache is made with `glProgramBinary` and adopted
+     by sokol's existing hook, so its uniform and sampler set-up run as for a compiled one; a miss
+     is compiled from source with `GL_PROGRAM_BINARY_RETRIEVABLE_HINT` and its binary saved. In
+     worker mode the worker reads and loads the entry; in parallel and deferred modes the entry is
+     read on the cache's queue and loaded when the program is published, inside the frame's
+     publishing budget, which also holds a miss's `glGetProgramBinary`. A binary the driver refuses
+     (link status false) is removed, the program compiled from source, and that is logged once.
+   - **Vulkan**: the pipeline cache S32 made follows the same setting (off: none
+     made, no file), the same cap, and the removal of other devices' files.
+   - **Storage** (`render/ShaderBinaryCache.h`): `<cache path>/shadercache/<backend>-<hash of the
+     driver, its version and formats>/<program hash>-<length>.bin`, one file per program written
+     with `io::writeFileAtomic` (`Durability::Cache`), a header the read verifies (key, length,
+     checksum), 64 MB per backend (the oldest go first), other device keys' directories removed at
+     start. File work runs on the cache's queue (or the GL worker): never on the render thread.
+   - **Surfaces**: `ShaderPool.getCachedShaderCount()` and `ShaderPool.clearShaderCache()` (Lua and
+     C++); the editor command Clear Compiled Shader Cache (the Clear button beside the setting; the
+     editor's own cache); `get_render_stats` `shader_creation.cache`; the setup line
+     `[gpu] compiled-shader cache: on (<dir>)` or `off (<reason>)`, the first creation run's
+     `... N of M programs loaded from the cache, K compiled`, and the ready line's `(N from the cache)`.
+   - **D3D11 and Metal** are a second part (D3D11: the DXBC of the HLSL compile, per source hash;
+     Metal: an MTLBinaryArchive of pipeline states); until it lands they report `off (not
+     implemented on this backend yet)`.
+   - Tests: `ShaderBinaryCache.*`, `AsyncCreateGpu.ACachedProgramIsLoadedOnTheNextSetup`,
+     `AsyncCreateGpu.TheCacheOffTakesTodaysPath`, `AsyncCreateGpu.ARefusedBinaryIsCompiledAgain`.
+
 ## Progress (implementation notes, keep updated)
 
 - **The first frame of a many-variant scene, measured (2026-11-02; `tools/fixtures/pbr-extended-export`,

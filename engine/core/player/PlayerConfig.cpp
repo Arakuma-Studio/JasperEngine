@@ -231,7 +231,8 @@ json PlayerConfig::toJson() const {
     // (each only when not the default: a game without them keeps its file)
     if (shaderCreation != ShaderCreationSettings()) {
         out["shaderCreation"] = {{"asyncCreation", shaderCreation.asyncCreation}, {"mainThreadBudgetMs", shaderCreation.mainThreadBudgetMs},
-                                 {"glWarmDraws", shaderCreation.glWarmDraws}, {"holdFirstSceneForWarmup", shaderCreation.holdFirstSceneForWarmup}};
+                                 {"glWarmDraws", shaderCreation.glWarmDraws}, {"holdFirstSceneForWarmup", shaderCreation.holdFirstSceneForWarmup},
+                                 {"cacheCompiledShaders", shaderCreation.cacheCompiledShaders}};
     }
     if (!gpuInstancing) out["gpuInstancing"] = false;
     if (!shaderGlobals.empty()) {
@@ -557,6 +558,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.shaderCreation.mainThreadBudgetMs = creation->value("mainThreadBudgetMs", config.shaderCreation.mainThreadBudgetMs);
             config.shaderCreation.glWarmDraws = creation->value("glWarmDraws", config.shaderCreation.glWarmDraws);
             config.shaderCreation.holdFirstSceneForWarmup = creation->value("holdFirstSceneForWarmup", config.shaderCreation.holdFirstSceneForWarmup);
+            config.shaderCreation.cacheCompiledShaders = creation->value("cacheCompiledShaders", config.shaderCreation.cacheCompiledShaders);
         }
         config.gpuInstancing = in.value("gpuInstancing", config.gpuInstancing);
         if (const auto globals = in.find("shaderGlobals"); globals != in.end() && globals->is_array()) {

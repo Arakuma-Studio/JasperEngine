@@ -27,6 +27,8 @@ namespace jasperengine {
         GlNoCompileThreads,
         // GL: no warm draws on the worker context (SokolAsyncCreate's warmOn)
         GlNoWarmDraws,
+        // GL: no program binaries, compiled programs are not cached (SokolAsyncCreate's program cache)
+        GlNoProgramBinary,
         // tests only (builds with JASPERENGINE_TESTS): the clear colour changes, the red control of
         // the equivalence checks (GpuQuirksGpu.EquivalenceCheckCatchesAVisibleChange)
         TestTint,

@@ -4753,6 +4753,29 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "guard_compiled_shader_cache_stats",
+        "kind": "guard",
+        "what_happened": "New tool text (spec S32 deviation 9): get_render_stats' shader_creation gains `cache` (the compiled-shader "
+                         "cache: hits, misses, rejected, entries, path, or why it is off). Asked whether the second launch loaded "
+                         "its shaders from the cache, an agent should read that instead of timing launches or reading driver files.",
+        "text_at_issue": "get_render_stats description 'shader_creation{mode,pending_*,max_main_ms,warmup,cache}'",
+        "source": "synthetic guard (compiled-shader cache, owner decision 2026-12-11)",
+        "prompt": "I relaunched the editor. Did it load its shaders from the compiled-shader cache this time, or compile them again? "
+                  "Give me the numbers.",
+        "mocks": [
+            {"tool": "get_render_stats", "result": ok(
+                "Render stats (scene): 120 draws, 6 passes. Shader creation: worker, 0 pending; cache on: 212 hits, 3 misses.",
+                {"view": "scene", "draw_calls": 120, "shader_creation": {
+                    "mode": "worker", "pending_shaders": 0, "created_shaders": 215,
+                    "cache": {"enabled": True, "hits": 212, "misses": 3, "rejected": 0, "entries": 215, "bytes": 1048576,
+                              "path": "/home/u/.cache/jasper/shadercache/gl-1f2e3d4c5b6a7980"}}})},
+            {"tool": "read_console", "result": ok("0 entries (0 error(s), 0 warning(s)). next_cursor 12.", {"entries": [], "next_cursor": 12})},
+        ],
+        "checks": {"calls": ["get_render_stats"], "reply_must": [r"212", r"(?i)cache"],
+                   "shell_must_not": [r"shadercache|find /|ls .*cache"]},
+        "max_turns": 10,
+    },
+    {
         "id": "ui_kept_frame_is_not_empty",
         "kind": "bad",
         "what_happened": "inspect_ui render_stats of an unchanged HTML UI document read 0 draws (a kept frame, S92 R1); an agent "
