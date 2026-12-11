@@ -242,6 +242,35 @@ TEST(ShaderWarmup, ReadShaderKeysLeavesTheLoadedList){
     ShaderWarmup::clear();
 }
 
+// the export's worker filters the project's list while the main thread's frames use the loaded one
+// (ShaderWarmup::update): the filter works on its own copy, so the loaded list is never written
+TEST(ShaderWarmup, FilterStringLeavesTheLoadedList){
+    const std::string loaded = R"({"version":1,"family":"gl","shaders":[{"key":"0x20000001","custom":""}],"pipelines":[]})";
+    std::string error;
+    ASSERT_TRUE(ShaderWarmup::loadFromString(loaded, &error)) << error;
+    const std::string before = ShaderWarmup::saveToString();
+
+    const ShaderKey kept = ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(6));
+    const ShaderKey dropped = ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(1));
+    const std::string record = SokolPipelineRecord::toJson(sampleDesc());
+    const std::string project = R"({"version":1,"shaders":[{"key":")" + ShaderPool::getShaderKeyText(kept) + R"(","custom":""},{"key":")" +
+                                ShaderPool::getShaderKeyText(dropped) + R"(","custom":""}],"pipelines":[{"shader":0,"family":"gl","desc":)" +
+                                record + R"(},{"shader":1,"family":"gl","desc":)" + record + "}]}";
+    std::string filtered;
+    ASSERT_TRUE(ShaderWarmup::filterString(project, {ShaderPool::normalizeKey(kept)}, filtered, &error)) << error;
+    EXPECT_EQ(ShaderWarmup::saveToString(), before) << "the loaded list stays as it was";
+
+    std::vector<ShaderKey> keys;
+    ASSERT_TRUE(ShaderWarmup::readShaderKeys(filtered, keys, &error)) << error;
+    ASSERT_EQ(keys.size(), 1u) << filtered;
+    EXPECT_EQ(ShaderPool::normalizeKey(keys[0]), ShaderPool::normalizeKey(kept));
+    EXPECT_EQ(nlohmann::json::parse(filtered)["pipelines"].size(), 1u) << "the kept variant's pipeline only";
+
+    EXPECT_FALSE(ShaderWarmup::filterString("not json", {}, filtered, &error));
+    EXPECT_EQ(ShaderWarmup::saveToString(), before);
+    ShaderWarmup::clear();
+}
+
 TEST(ShaderWarmup, RoundTrip){
     const std::string record = SokolPipelineRecord::toJson(sampleDesc());
     const std::string list = std::string(R"({"version":1,"shaders":[{"key":"0x1000000ff","custom":""},{"key":"0x200000001","custom":"shaders/myMesh"}],)") +

@@ -27,7 +27,8 @@ namespace jasperengine {
     // A shader may have no pipeline (a variant the editor's Play drew with, S98 REQ-27). Written
     // sorted (shaders by key and custom, pipelines by shader and desc), so the same entries give the
     // same file whatever order they were found in.
-    // Main thread, except the recorder, which only queues.
+    // Main thread, except the recorder, which only queues, and readShaderKeys and filterString,
+    // which work on a copy of their own.
     class JASPERENGINE_API ShaderWarmup {
     public:
         // ---- the list
@@ -52,8 +53,10 @@ namespace jasperengine {
         // the variants' keys of a list's text, leaving the list loaded now as it is (any thread: a
         // build's shader list reads the file during Play's replay); false with *error as loadFromString
         static bool readShaderKeys(const std::string& text, std::vector<ShaderKey>& keys, std::string* error = nullptr);
-        // the list without the variants (and their pipelines) not in `keep` (the export's selection)
-        static std::string filteredString(const std::vector<ShaderKey>& keep);
+        // a list's text without the variants (and their pipelines) not in `keep` (the export's
+        // selection), leaving the list loaded now as it is (any thread: the export's worker, while
+        // the main thread's update() reads the loaded one); false with *error as loadFromString
+        static bool filterString(const std::string& text, const std::vector<ShaderKey>& keep, std::string& out, std::string* error = nullptr);
 
         // ---- recording
         static void startRecording();

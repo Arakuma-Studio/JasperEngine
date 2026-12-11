@@ -1762,15 +1762,18 @@ void editor::Exporter::resolveShaderKeys() {
     config.selectedShaderKeys = std::move(keys);
 }
 
-// the project's warm-up list into ShaderWarmup (false: none, or unreadable, which is warned)
-bool editor::Exporter::loadShaderWarmup() {
-    ShaderWarmup::clear();
+// the project's warm-up list without what this export does not build (false: none, or unreadable,
+// which is warned). Read apart from the loaded one: this runs on the export's worker, and the main
+// thread's frames use that one (ShaderWarmup::update, a Play's recording)
+bool editor::Exporter::filteredShaderWarmup(std::string& list) {
     const fs::path path = project->getShaderWarmupPath();
     if (!fs::exists(path)) {
         return false;
     }
-    std::string error;
-    if (!ShaderWarmup::load(path.string(), &error)) {
+    std::string text;
+    std::string error = "cannot read " + path.string();
+    if (!assetio::readFile(path, text) ||
+        !ShaderWarmup::filterString(text, std::vector<ShaderKey>(config.selectedShaderKeys.begin(), config.selectedShaderKeys.end()), list, &error)) {
         Out::warning("Shader warm-up list not exported: %s", error.c_str());
         return false;
     }
@@ -8484,8 +8487,7 @@ bool editor::Exporter::buildAndSaveShaders() {
     // the warm-up list of what this export built (spec S32 R11): a file next to the shaders, or an
     // entry ("warmup") of each shader header
     std::string warmupList;
-    if (project && settings->getShaderCreationSettings().includeInBuilds && loadShaderWarmup()) {
-        warmupList = ShaderWarmup::filteredString(std::vector<ShaderKey>(config.selectedShaderKeys.begin(), config.selectedShaderKeys.end()));
+    if (project && settings->getShaderCreationSettings().includeInBuilds && filteredShaderWarmup(warmupList)) {
         if (config.shaderOutputFormat == ShaderOutputFormat::Header) {
             const std::string encoded = Base64::encode(reinterpret_cast<const unsigned char*>(warmupList.data()), warmupList.size());
             for (ShaderBackend backend : backends) {
