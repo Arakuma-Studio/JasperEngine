@@ -1101,6 +1101,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/mcp/tools/ViewTools.cpp
     ${EDITOR_DIR}/mcp/tools/AtmosphereTools.cpp
     ${EDITOR_DIR}/mcp/tools/ConsoleTools.cpp
+    ${EDITOR_DIR}/mcp/tools/ScriptDebugTools.cpp
     ${EDITOR_DIR}/mcp/tools/DataTools.cpp
     ${EDITOR_DIR}/mcp/tools/AudioSessionTools.cpp
     ${EDITOR_DIR}/mcp/tools/AudioTools.cpp
@@ -1260,6 +1261,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/ScriptParser.cpp
     ${EDITOR_DIR}/util/ScriptAttach.cpp
     ${EDITOR_DIR}/util/ScriptPropertyCache.cpp
+    ${EDITOR_DIR}/util/ScriptBreakpoints.cpp
     ${EDITOR_DIR}/util/ScriptFieldInfo.cpp
     ${EDITOR_DIR}/util/ScriptReferences.cpp
     ${EDITOR_DIR}/util/ScriptReloadService.cpp

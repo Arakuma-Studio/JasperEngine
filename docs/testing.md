@@ -1862,6 +1862,11 @@ it; the next run's `changes` reads it.
   the harness marks it (`harness.txt`) and the comment lists it apart, as "display lost at shutdown".
   (The harness stops an editor that outlives its client's grace with SIGTERM, then SIGKILL, to the
   editor alone, and its process group, which holds the Xvfb it forked, only once it has exited.)
+- **An editor that crashes as it exits** (SIGSEGV, SIGABRT, SIGBUS, SIGILL or SIGFPE once its client has
+  closed, after its tests passed) fails: the file's editor adds the result `<file>::(editor exit)`, with the
+  head of its `crash.txt` (`run_tests.py`; its crash report and logs are saved under that name, and its
+  Reproduce runs the whole file), and a test's own editor fails its test (`harness.exit_crash`). The
+  SIGTERM and SIGKILL of a slow exit, a `debug_crash`'s report and a display lost at shutdown are none.
 - **A test's own output** in an MCP shard's log (what it prints before its `PASS`/`FAIL`/`SKIP` line)
   is never read as a build error: a passing test that prints an expected `error: ...` is no failure.
 - **A failed MCP test**: the last 256 KiB of its editor's `editor.log` and `editor.stderr.log` go to

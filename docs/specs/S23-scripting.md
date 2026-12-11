@@ -711,3 +711,6 @@ Recorded by the S23 implementation.
 - **AC20 test updates.** `test_autosync.py::test_play_deferred_then_picked_up` now sets Reload
   After Stopping Play first, because the default policy reloads a Lua script in place during
   Play (R45).
+- **Line 53, the Lua debugger (reversed by [script-debugging](script-debugging.md)).** The owner asked for
+  Lua breakpoints, logpoints and snapshots: `docs/specs/script-debugging.md` adds them (a hit snapshots the
+  frame and Play pauses after it) and one Lua hook multiplexer. Stepping and a DAP server stay out of scope.

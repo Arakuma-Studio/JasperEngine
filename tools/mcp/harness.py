@@ -512,6 +512,38 @@ def display_lost_at_shutdown(crash: Path, closing_since: float | None) -> bool:
                 and crash.stat().st_mtime >= closing_since - 1.0)
 
 
+# An editor that dies by one of these as it exits, after its file's tests, crashed: the file gets one more
+# result, `<file>::(editor exit)`, that fails (run_tests.py). The stdio client stops an editor slow to exit
+# with SIGTERM, then SIGKILL: neither is a crash of the editor's own.
+EXIT_CRASH_TEST = "(editor exit)"
+CRASH_SIGNALS = (signal.SIGSEGV, signal.SIGABRT, signal.SIGBUS, signal.SIGILL, signal.SIGFPE)
+# the lines of its crash.txt the failure quotes (the head: reason, signal, fault address, backtrace)
+EXIT_CRASH_REPORT_LINES = 40
+
+
+def exit_crash_test(test: str) -> str:
+    """The result name of an exit crash of the editor that ran `test` (`<file>::<test>`, or a label)."""
+    return f"{test.partition('::')[0] or 'editor'}::{EXIT_CRASH_TEST}"
+
+
+def exit_crash(returncode: int | None, reports: Path, closing_since: float | None) -> str:
+    """Why an editor's exit is a crash, or "" when it is none: a crash signal, and no report of its says it
+    was a debug_crash (deliberate: true) or the display lost while the harness was closing it (#838)."""
+    if returncode is None or returncode >= 0 or -returncode not in CRASH_SIGNALS:
+        return ""
+    crashes = sorted(reports.glob("*/crash.txt"), key=lambda p: p.stat().st_mtime) if reports.is_dir() else []
+    for crash in crashes:
+        if "deliberate: true" in crash.read_text(errors="replace") or display_lost_at_shutdown(crash, closing_since):
+            return ""
+    why = f"the editor was killed by {signal.Signals(-returncode).name} as it exited, after its tests had run"
+    if not crashes:
+        return why + " (it left no crash report)"
+    lines = crashes[-1].read_text(errors="replace").splitlines()
+    head = lines[:next((i for i, line in enumerate(lines) if line.startswith("modules:")), len(lines))]
+    return (why + f"; its crash report ({crashes[-1].parent.name}/crash.txt):\n"
+            + "\n".join(head[:EXIT_CRASH_REPORT_LINES]))
+
+
 def save_crash_reports(reports: Path, dest: Path, label: str, failed: bool,
                        closing_since: float | None = None) -> list[Path]:
     """Copies the report folders an editor's crash handler wrote (<its working directory, the scratch
@@ -966,6 +998,8 @@ class Editor:
         self._xvfb: Xvfb | None = None
         # the editor process (stdio only) and whether the harness is stopping it (lost_report)
         self._process = None
+        # why its exit was a crash, once close() has seen it end ("" none: exit_crash)
+        self.exit_crash = ""
         self._stopping = False
         # when the harness began closing it (wall clock: a report's mtime is compared with it)
         self._closing_since: float | None = None
@@ -995,6 +1029,9 @@ class Editor:
         if exc_type is not None and not issubclass(exc_type, Skip):
             self.failed = True
         await self.close()
+        # a test's own editor: its crash at exit fails the test (the file's editor: run_tests.py)
+        if self.exit_crash and exc_type is None:
+            raise TestFailure(self.exit_crash)
 
     async def start(self) -> None:
         started = time.monotonic()
@@ -1075,11 +1112,23 @@ class Editor:
         self._stopping = True
         if self._closing_since is None:
             self._closing_since = time.time()
+        # (an editor gone before its close went during a test, which says so: lost_report)
+        process = self._process
+        running = process is not None and process.returncode is None
         if self._stack:
             stack, self._stack = self._stack, None
             with contextlib.suppress(Exception):
                 await stack.aclose()
         self.session = None
+        label = current_test or self.label
+        if running and self.scratch:
+            if process.returncode is None:
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(process.wait(), 5.0)
+            self.exit_crash = exit_crash(process.returncode, self.scratch.root / "reports", self._closing_since)
+            if self.exit_crash:
+                self.failed = True
+                label = exit_crash_test(label)
         if self._xvfb:
             self._xvfb.stop()
             self._xvfb = None
@@ -1087,9 +1136,9 @@ class Editor:
             self._stderr_file.close()
             self._stderr_file = None
         if self.scratch:
-            self.scratch.save_crash_reports(current_test or self.label, self.failed, self._closing_since)
-            if self.failed and not self._logs_saved:
-                self.scratch.save_failed_logs(current_test or self.label)
+            self.scratch.save_crash_reports(label, self.failed, self._closing_since)
+            if self.failed and (not self._logs_saved or self.exit_crash):
+                self.scratch.save_failed_logs(label)
             if self.failed or self.keep:
                 print(f"[harness] scratch kept: {self.scratch.root}", file=sys.stderr)
             else:

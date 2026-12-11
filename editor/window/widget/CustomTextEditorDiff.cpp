@@ -295,7 +295,7 @@ void CustomTextEditor::renderLineTokens(ImDrawList* drawList, ImVec2 pos, const 
 }
 
 float CustomTextEditor::diffGutterX(const ImVec2& origin) const {
-    return std::round(origin.x + leftMargin + lineNumberDigits * charWidth + leftMargin * 0.5f);
+    return std::round(origin.x + breakpointGutterWidth + leftMargin + lineNumberDigits * charWidth + leftMargin * 0.5f);
 }
 
 int CustomTextEditor::diffChangeAt(const ImVec2& point, const ImVec2& origin) const {
