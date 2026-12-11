@@ -93,11 +93,11 @@ TEST(YamlValue, SceneViewStateCopyOwnsItsUnknownKeys) {
 }
 
 TEST(YamlValue, PaletteSwapFixCopyOwnsItsImportSettings) {
-    expectOwnNode(&pixelart::PaletteSwapTextureFix::importSettings, pixelart::PaletteSwapTextureFix());
+    expectOwnNode(&jasperengine::editor::pixelart::PaletteSwapTextureFix::importSettings, jasperengine::editor::pixelart::PaletteSwapTextureFix());
 }
 
 TEST(YamlValue, AsepriteSettingsCopyOwnsItsSection) {
-    expectOwnNode(&pixelart::aseprite::AsepriteImportSettings::raw, pixelart::aseprite::AsepriteImportSettings());
+    expectOwnNode(&jasperengine::editor::pixelart::aseprite::AsepriteImportSettings::raw, jasperengine::editor::pixelart::aseprite::AsepriteImportSettings());
 }
 
 TEST(YamlValue, ANodeBuiltFromAValueSharesNothing) {
