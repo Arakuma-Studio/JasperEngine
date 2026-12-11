@@ -455,7 +455,7 @@ async def bundle_setup(ed: Editor) -> dict:
         await ed.call("select_scene", scene="Bonus")
         await ed.call("create_entity", name="Icons", type="empty")
         await ed.call("create_script", kind="lua", name="BonusIcons", scene="Bonus", entity="Icons", content=(
-            "local BonusIcons = {}\nfunction BonusIcons:start()\n    self.icon = self.name .. \".png\"\nend\nreturn BonusIcons\n"))
+            "local BonusIcons = {}\nfunction BonusIcons:start()\n    self.icon = tostring(self.name) .. \".png\"\nend\nreturn BonusIcons\n"))
         await ed.call("save_project")
     return scenes
 
