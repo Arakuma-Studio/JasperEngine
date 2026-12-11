@@ -1430,6 +1430,37 @@ TEST_F(AsyncCreateGpu, AClearAskedWhileWritesAreQueuedLeavesNothing){
 #if defined(SOKOL_VULKAN)
 // the device's pipeline cache is saved, read back when intact, and ignored (then replaced) when it
 // is damaged, another device's or cut short (R13, AC11)
+// the pipeline cache follows Cache Compiled Shaders (spec S32 deviation 9): off, none is made and
+// nothing is saved; on, get_render_stats' cache names its file
+TEST_F(AsyncCreateGpu, ThePipelineCacheFollowsTheSetting){
+    JASPER_REQUIRE_GPU();
+    setCompiledShaderCache(true);
+    restartCreation("thread");
+    const std::string path = SokolAsyncCreate::getPipelineCachePath();
+    ASSERT_FALSE(path.empty());
+    const ShaderCacheInfo on = SokolAsyncCreate::getCacheInfo();
+    EXPECT_TRUE(on.enabled);
+    EXPECT_EQ(on.path, path);
+    std::error_code error;
+    std::filesystem::remove(path, error);
+    setCompiledShaderCache(false);
+    EXPECT_TRUE(SokolAsyncCreate::getPipelineCachePath().empty()) << "no pipeline cache with the setting off";
+    const ShaderCacheInfo off = SokolAsyncCreate::getCacheInfo();
+    EXPECT_FALSE(off.enabled);
+    EXPECT_EQ(off.reason, "Cache Compiled Shaders is off");
+    {
+        Primitive cube(&scene);
+        Light sun(&scene);
+        asyncCreateLitCube(cube, sun);
+        ASSERT_TRUE(render());
+    }
+    SokolAsyncCreate::savePipelineCache();
+    restartCreation("thread");
+    EXPECT_FALSE(std::filesystem::exists(path)) << "nothing saved with the setting off";
+    setCompiledShaderCache(true);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 TEST_F(AsyncCreateGpu, ThePipelineCacheIsSavedAndValidated){
     JASPER_REQUIRE_GPU();
     {
