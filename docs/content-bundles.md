@@ -273,10 +273,13 @@ build takes the smallest installed player that has the module and the project's 
 (`core`, 50,873,224 bytes: about 13.6 MB more) and warns `W-PLAYER-VARIANT` naming the runtime to
 install. A player without the module answers `not_available` from every `Bundles` call.
 
-A game whose scripts call `Http` (to download its bundles) also needs the runtime shader compiler
-today: `Http` is not on S34's list of reviewed shader-neutral APIs, so the build counts it as able
-to change what draws and takes `core`. Until it is reviewed, keep the download code in mind when
-reading the build's `module:` lines.
+The download flow itself does not make a game larger: `Http` requests and downloads, `Bundles` and
+`SaveGame` are reviewed shader neutral (docs/specs/S34-player-size.md D5), so a game that downloads
+and mounts its bundles keeps a lite player. Only `Http.getTexture` and a response's `textureData`
+(an image from a URL put on something drawn, whose filled texture slot can select another shader
+variant) need the runtime shader compiler, and with it `core` or larger. A mounted bundle's scenes
+use the shader variants their bundle ships, cooked as a build's scenes are; one that no bundle holds
+takes the nearest shipped variant with a warning on a player without the compiler.
 
 ## Hosting
 

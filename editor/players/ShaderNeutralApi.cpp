@@ -231,6 +231,25 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "getWaterVolume", "getSplineAnimate", "getRay", "getAnimationPlayer", "hasAnimationPlayer",
             "hasVertexAnimator", "getAnimator", "hasAnimator", "getTitleArt", "position", "rotation", "scale", "visible",
             "localMatrix", "modelMatrix", "normalMatrix"}},
+        // HTTP (NetClassesLua.cpp; content-bundles.md, Deviations: a game's bundle download flow is
+        // Http.get + Http.download + Bundles.compare/mount). Requests, their bytes, files, headers,
+        // JSON and progress are values and files, never something drawn. Not the texture from a URL:
+        // Http.getTexture decodes an image and HttpResponse.textureData hands it to the script to put
+        // on an Image or a material, and a texture slot that gets filled can select another variant
+        // (RenderSystem: a material's normalTexture present sets the variant's Nmp bit, HAS_NORMAL_MAP in
+        // ShaderVariantCompiler), so those two stay relevant. Bundles and SaveGame are no Lua API
+        // classes (luaL_newlib tables, which the scan never counts): Bundles.mount registers scenes
+        // whose variants their bundle ships, cooked by the same collector as a build's scenes
+        // (BundleClosure, R33; one nobody shipped takes the nearest shipped variant with a warning on a
+        // player without the compiler), and SaveGame keeps Lua values in files
+        {"Http", {
+            "get", "head", "delete", "post", "put", "patch", "request", "download", "cancelAll", "isAvailable",
+            "encodeUrl", "decodeUrl", "maxConcurrentRequests", "userAgent", "timeout", "logFailures"}},
+        {"HttpRequest", {
+            "id", "url", "method", "state", "progress", "bytesReceived", "bytesTotal", "response", "isDone", "cancel"}},
+        {"HttpResponse", {
+            "ok", "status", "errorCode", "error", "url", "method", "redirected", "file", "elapsed", "bytesReceived",
+            "headers", "body", "data", "json", "header"}},
         // its projection, transform and culling (not its render target, sorting or depth test)
         {"Camera", {
             "activate", "setOrtho", "setPerspective", "setType", "setTarget", "disableTarget",

@@ -264,7 +264,9 @@ navigation meshes. The build finds what the project reaches:
 - the runtime shader compiler: a script that can change what an object draws with (makes a mesh,
   a material or a light, changes a camera's target, the post-processing...), beyond what the
   build already cooks (moving, spawning prefabs, playing sounds and animations, physics, the
-  light capacity, shadow and lit quality are all cooked);
+  light capacity, shadow and lit quality are all cooked). HTTP requests and downloads, `Bundles`
+  and `SaveGame` are neutral; `Http.getTexture` and a response's `textureData` are not (a texture
+  put on a material can select another variant);
 - a dynamic access that can reach anything (`_G`, `_ENV`, `load`, `debug`, `package`, a
   `require` of a computed name), or C++ scripts: every module. Such a name as a table key or in
   its declaration (`{ load = true }`, `local debug = ...`) is no access; its later uses are.

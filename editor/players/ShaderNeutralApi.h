@@ -13,9 +13,10 @@
 //   FNV-1a 32 of its member names (sorted, one per line), which ShaderNeutralApi.* holds against
 //   the Lua API description: a member added to one of them fails the test until it is reviewed
 //   and the hash updated.
-// - mixed classes (Engine, Scene, GameObject, Camera): the members listed; the class names
-//   themselves are not relevant (a script holds them through `self.scene` and the like), their
-//   other members are.
+// - mixed classes (Engine, Scene, GameObject, Camera, Physics, Http and its request and response):
+//   the members listed; the class names themselves are not relevant (a script holds them through
+//   `self.scene` and the like, or calls Http.download), their other members are, and so is a member
+//   bound later until it is reviewed and listed.
 //
 // The export's collectors already cook what the scenes, the prefabs a script can spawn into them,
 // and the scripts' light-capacity, shadow-quality and lit-quality switches reach

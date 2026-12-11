@@ -521,6 +521,36 @@ TEST(PlayerVariants, ABundlesGameTakesTheLiteVariantWithTheModule) {
     EXPECT_EQ(PlayerRuntimes::smallestWith(installed, {"physics3d", "bundles"})->id, "linux-x64-glcore-release-lite3d-bundles");
 }
 
+// content-bundles.md, Deviations (S34 D5's review of the download flow): Http's requests, downloads
+// and responses, Bundles and SaveGame cannot ask for a variant the cook did not build, so a game that
+// downloads and mounts its bundles keeps a player without the runtime shader compiler; a texture from
+// a URL can (a filled texture slot selects a variant), so Http.getTexture and textureData still count
+TEST(ModuleUsage, ABundleDownloadFlowIsShaderNeutral) {
+    const ModuleUsage flow = withLua(
+        "local Menu = {}\n"
+        "function Menu:start()\n"
+        "    Http.get('https://example.com/bundles.jcatalog', function(res)\n"
+        "        if not res.ok then print(res.status, res.errorCode, res.error) return end\n"
+        "        local rows, err = Bundles.compare(res.body)\n"
+        "        local path = Bundles.directory .. 'minigame.jbundle'\n"
+        "        local request = Http.download('https://example.com/minigame.jbundle', path, function(response)\n"
+        "            print(response.file, response.bytesReceived, response:header('etag'))\n"
+        "            Bundles.mount(path, {}, function(result, e) SceneManager.loadScene('Mini') end)\n"
+        "        end)\n"
+        "        print(request.progress, request:isDone())\n"
+        "        SaveGame.write('slot1', {seen = true})\n"
+        "    end)\n"
+        "end\n"
+        "return Menu\n");
+    EXPECT_FALSE(flow.needs("runtimeshaders")) << flow.firstEvidence("runtimeshaders");
+    const ModuleUsage texture = withLua("Http.getTexture('https://example.com/a.png', function(res) print(res.ok) end)");
+    EXPECT_TRUE(texture.needs("runtimeshaders"));
+    EXPECT_NE(texture.firstEvidence("runtimeshaders").find("getTexture"), std::string::npos) << texture.firstEvidence("runtimeshaders");
+    const ModuleUsage data = withLua("Http.get('https://example.com/a.png', function(res) local t = res.textureData end)");
+    EXPECT_TRUE(data.needs("runtimeshaders"));
+    EXPECT_NE(data.firstEvidence("runtimeshaders").find("textureData"), std::string::npos) << data.firstEvidence("runtimeshaders");
+}
+
 TEST(ModuleUsage, StripEngineCodeOffNeedsEveryModule) {
     ModuleScan scan = empty();
     scan.stripEngineCode = false;
