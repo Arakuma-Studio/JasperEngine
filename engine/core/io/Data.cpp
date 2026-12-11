@@ -8,6 +8,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Data.h"
+#include "ContentReads.h"
 #include "ResourcePack.h"
 
 #include <string.h>
@@ -124,6 +125,10 @@ unsigned int Data::open(unsigned char *aData, unsigned int aDataLength, bool aCo
 unsigned int Data::open(const char *aFilename) {
     if (!aFilename)
         return FileErrors::INVALID_PARAMETER;
+#ifdef JASPERENGINE_EDITOR
+    // the editor's Play trace (content bundles R41); a player has no such call
+    ContentReads::opened(aFilename);
+#endif
     if (dataOwned)
         delete[] dataPtr;
     dataPtr = 0;

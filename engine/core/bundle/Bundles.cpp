@@ -5,6 +5,7 @@
 
 #include "BundleCatalogFile.h"
 #include "BundleContentCipher.h"
+#include "BundlePlayHost.h"
 #include "BundleSession.h"
 #include "io/watch/FileWatcher.h"
 #include "jobs/JobSystem.h"
@@ -155,13 +156,14 @@ namespace {
 }
 
 bool Bundles::enabled() {
-    return bundle::bundleSession() != nullptr;
+    return bundle::bundleSession() != nullptr || bundle::bundlePlayHost() != nullptr;
 }
 
 std::vector<BundleInfo> Bundles::list() {
     std::vector<BundleInfo> out;
     const bundle::BundleSession* session = bundle::bundleSession();
-    if (!session) return out;
+    // the editor's Play (R40)
+    if (!session) return bundle::bundlePlayHost() ? bundle::bundlePlayHost()->list() : out;
     const bundle::BundleTable& table = *session->table;
     const std::vector<LuaBinding::LuaCopy> loaded = LuaBinding::getLuaCopies();
     for (size_t i = 0; i < table.candidates().size(); i++) {
@@ -205,7 +207,7 @@ std::optional<BundleInfo> Bundles::get(const std::string& name) {
 BundleError Bundles::info(const std::string& path, BundleFileInfo& out) {
     out = BundleFileInfo();
     bundle::BundleSession* session = bundle::bundleSession();
-    if (!session) return bundlesNoBundles();
+    if (!session) return bundle::bundlePlayHost() ? bundle::bundlePlayHost()->info(path, out) : bundlesNoBundles();
     std::filesystem::path file;
     if (!bundle::sessionDataFile(*session, path, file))
         return {"not_in_bundle_directory", "Bundles.info reads a file of data:// ('" + path + "' is not one): download it to " + DIRECTORY};
@@ -237,7 +239,7 @@ BundleError Bundles::info(const std::string& path, BundleFileInfo& out) {
 BundleError Bundles::compare(const std::vector<uint8_t>& catalog, std::vector<BundleCompareRow>& rows) {
     rows.clear();
     bundle::BundleSession* session = bundle::bundleSession();
-    if (!session) return bundlesNoBundles();
+    if (!session) return bundle::bundlePlayHost() ? bundle::bundlePlayHost()->compare(catalog, rows) : bundlesNoBundles();
     bundle::CatalogReadOptions options;
     options.publicKeys = session->embedded.publicKeys;
     options.allowUnsigned = session->options.allowUnsigned;
@@ -324,7 +326,7 @@ BundleError Bundles::compare(const std::vector<uint8_t>& catalog, std::vector<Bu
 BundleError Bundles::compareFile(const std::string& path, std::vector<BundleCompareRow>& rows) {
     rows.clear();
     bundle::BundleSession* session = bundle::bundleSession();
-    if (!session) return bundlesNoBundles();
+    if (!session) return bundle::bundlePlayHost() ? bundle::bundlePlayHost()->compareFile(path, rows) : bundlesNoBundles();
     std::filesystem::path file;
     std::vector<uint8_t> bytes;
     if (!bundle::sessionDataFile(*session, path, file)) return {"not_in_bundle_directory", "Bundles.compare reads a catalog of data:// ('" + path + "' is not one)"};
@@ -334,6 +336,10 @@ BundleError Bundles::compareFile(const std::string& path, std::vector<BundleComp
 
 void Bundles::mount(const std::string& path, const BundleMountOptions& options, MountCallback callback) {
     bundle::BundleSession* session = bundle::bundleSession();
+    if (!session && bundle::bundlePlayHost()) {
+        bundle::bundlePlayHost()->mount(path, options, std::move(callback));
+        return;
+    }
     BundleMountResult refused;
     std::filesystem::path file;
     bundle::BundleVerifyOptions verify;
@@ -359,6 +365,7 @@ void Bundles::mount(const std::string& path, const BundleMountOptions& options, 
 BundleMountResult Bundles::mountNow(const std::string& path, const BundleMountOptions& options) {
     BundleMountResult result;
     bundle::BundleSession* session = bundle::bundleSession();
+    if (!session && bundle::bundlePlayHost()) return bundle::bundlePlayHost()->mountNow(path, options);
     if (!session) {
         result.error = bundlesNoBundles();
         return result;
@@ -373,6 +380,7 @@ BundleMountResult Bundles::unlock(const std::string& name, const std::string& ke
     BundleMountResult result;
     result.name = name;
     bundle::BundleSession* session = bundle::bundleSession();
+    if (!session && bundle::bundlePlayHost()) return bundle::bundlePlayHost()->unlock(name, key, remember);
     if (!session) {
         result.error = bundlesNoBundles();
         return result;
@@ -427,14 +435,14 @@ BundleMountResult Bundles::unlock(const std::string& name, const std::string& ke
 
 BundleError Bundles::forget(const std::string& name) {
     bundle::BundleSession* session = bundle::bundleSession();
-    if (!session) return bundlesNoBundles();
+    if (!session) return bundle::bundlePlayHost() ? bundle::bundlePlayHost()->forget(name) : bundlesNoBundles();
     if (session->stateInUse && session->state.forgetKey(name).changed) bundle::sessionSyncData();
     return {};
 }
 
 BundleError Bundles::remove(const std::string& name) {
     bundle::BundleSession* session = bundle::bundleSession();
-    if (!session) return bundlesNoBundles();
+    if (!session) return bundle::bundlePlayHost() ? bundle::bundlePlayHost()->remove(name) : bundlesNoBundles();
     bool any = false;
     for (bundle::SessionFile& file : session->files) {
         if (file.removed || file.check.name() != name) continue;
@@ -458,13 +466,14 @@ BundleError Bundles::remove(const std::string& name) {
 
 BundleError Bundles::enable(const std::string& name) {
     bundle::BundleSession* session = bundle::bundleSession();
-    if (!session) return bundlesNoBundles();
+    if (!session) return bundle::bundlePlayHost() ? bundle::bundlePlayHost()->enable(name) : bundlesNoBundles();
     if (session->stateInUse && session->state.enable(name).changed) bundle::sessionSyncData();
     return {};
 }
 
 bool Bundles::markHealthy() {
     bundle::BundleSession* session = bundle::bundleSession();
+    if (!session && bundle::bundlePlayHost()) return bundle::bundlePlayHost()->markHealthy();
     if (!session || !session->stateInUse) return false;
     const bundle::HealthReport report = session->state.markHealthy();
     bundle::sessionHealthy(*session, report);

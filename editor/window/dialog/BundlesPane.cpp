@@ -12,6 +12,7 @@
 #include "bundle/BundleDefinition.h"
 #include "bundle/BundleEdits.h"
 #include "bundle/BundlePanelData.h"
+#include "bundle/BundlePlay.h"
 #include "command/type/EditBundleCmd.h"
 #include "cook/BuildReport.h"
 #include "external/IconsFontAwesome6.h"
@@ -85,6 +86,8 @@ namespace {
             hash *= 1099511628211ull;
         };
         mix(bundles::revision());
+        // this user's toggles and the Play trace (R40, R41)
+        mix(bundleplay::revision());
         mix(project->getAssetDatabase().getVersion());
         mix(project->getAssetIndex().getVersion());
         mix(project->getStartSceneId());
@@ -183,6 +186,10 @@ struct BundlesPane::State {
 
     // the sections' open state, by their agent field
     std::map<std::string, bool> sections;
+
+    // this user's Simulate Not Installed, read again when the editor changes it
+    std::set<std::string> simulated;
+    uint64_t simulatedRevision = 0;
 };
 
 BundlesPane::BundlesPane() : state(std::make_unique<State>()) {}
@@ -491,6 +498,24 @@ void BundlesPane::drawDefinition(Project* project) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("%s", base ? "base is always in the build" : "On: player builds ship it. Off: download only (the game mounts its file)");
 
+    // ---- Simulate Not Installed (R40): per user, Play only, never in the project
+    if (!base) {
+        bundlesPaneRow("Simulate Not Installed");
+        if (s.simulatedRevision != bundleplay::revision()) {
+            s.simulated = bundleplay::simulatedNotInstalled(project->getProjectPath());
+            s.simulatedRevision = bundleplay::revision();
+        }
+        bool simulate = s.simulated.count(s.selected) != 0;
+        if (EditorModal::checkbox("##bundle_simulate_not_installed", "bundle_simulate_not_installed", &simulate)) {
+            const io::WriteResult written = bundleplay::setSimulatedNotInstalled(project->getProjectPath(), s.selected, simulate);
+            s.message = written.ok() ? std::string() : "Simulate Not Installed was not saved: " + written.message;
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Play runs the game as a player without this bundle: its scenes do not load and the files only it holds do not "
+                              "open, until the game mounts a .jbundle of it from its data folder (Bundles.mount). For you only: not "
+                              "saved in the project.");
+    }
+
     // ---- Key (R54): base's is the project's, the first start has no server key
     bundlesPaneRow("Key");
     std::string key = bundles::keyName(definition.key);
@@ -618,9 +643,10 @@ void BundlesPane::drawContents(Project* project, const BundlePanelInfo* info) {
     ImGui::EndTable();
 }
 
-void BundlesPane::drawWarnings(const BundlePanelInfo* info) {
-    if (!info || (info->warnings.empty() && info->errors.empty())) return;
-    const std::string header = "Warnings (" + std::to_string(info->errors.size() + info->warnings.size()) + ")###bundle_warnings";
+void BundlesPane::drawWarnings(Project* project, const BundlePanelInfo* info) {
+    if (!info || (info->warnings.empty() && info->errors.empty() && info->playTraceMissing.empty())) return;
+    const size_t count = info->errors.size() + info->warnings.size() + info->playTraceMissing.size();
+    const std::string header = "Warnings (" + std::to_string(count) + ")###bundle_warnings";
     if (!section(header.c_str(), "bundle_section_warnings")) return;
     ImGui::PushTextWrapPos();
     // what stops the export first, each naming its fix
@@ -647,7 +673,39 @@ void BundlesPane::drawWarnings(const BundlePanelInfo* info) {
         }
         ImGui::PopID();
     }
+    drawPlayTrace(project, info);
     ImGui::PopTextWrapPos();
+}
+
+void BundlesPane::drawPlayTrace(Project* project, const BundlePanelInfo* info) {
+    // R41: what the bundle's scenes opened in Play that it does not hold, each with its fix
+    std::vector<std::string> missing;
+    for (const PlayTraceEntry& entry : info->playTraceMissing) missing.push_back(entry.path);
+    const bool base = info->name == BundleDefinition::BASE;
+    for (size_t i = 0; i < info->playTraceMissing.size(); i++) {
+        const PlayTraceEntry& entry = info->playTraceMissing[i];
+        ImGui::PushID(4000 + static_cast<int>(i));
+        ImGui::TextColored(kBundleWarningColor, ICON_FA_TRIANGLE_EXCLAMATION " Play: %s opened %s, which the bundle does not hold",
+                           entry.scene.empty() ? "a scene" : entry.scene.c_str(), entry.path.c_str());
+        if (base) {
+            ImGui::TextDisabled("base ships it with Always Include (Project Settings > Player)");
+        } else {
+            const std::string glob = bundleplay::extraPathFor(entry.path, missing);
+            const std::string choice = "bundle_add_to_extra_paths_" + std::to_string(i);
+            if (EditorModal::button("Add To Extra Paths", choice.c_str())) {
+                std::vector<std::string> globs;
+                const BundleRegistry registry(*project);
+                if (const BundleEntry* bundle = bundles::find(registry.entries(), info->name); bundle && bundle->readable)
+                    globs = bundle->definition.extraPaths;
+                if (std::find(globs.begin(), globs.end(), glob) == globs.end()) globs.push_back(glob);
+                std::string error;
+                commit(project, bundleedits::setExtraPaths(*project, info->name, globs, error), error);
+            }
+            ImGui::SetItemTooltip("Adds %s to the bundle's Extra Paths (one undo step)%s", glob.c_str(),
+                                  glob == entry.path ? "" : ": other files of that folder are missing too");
+        }
+        ImGui::PopID();
+    }
 }
 
 void BundlesPane::drawSigning(Project* project) {
@@ -781,7 +839,7 @@ bool BundlesPane::drawPane(Project* project, BuildPlatform platform, const char*
     const BundlePanelInfo* info = bundlesPaneInfo(s.infos, s.selected);
     drawDefinition(project);
     drawContents(project, info);
-    drawWarnings(info);
+    drawWarnings(project, info);
     drawSigning(project);
     drawCreateKeyDialog(project);
 
