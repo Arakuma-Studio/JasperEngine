@@ -194,6 +194,10 @@ namespace {
             dir.write("assets/data/unused.json", "{}\n");
             dir.write("assets/data/b_level.json", "{}\n");
             dir.write("assets/input/game.inputactions", "{}\n");
+            // files of no asset type, which a build copies (JasperArcade: an OBJ's .mtl, a README beside a game's data)
+            dir.write("assets/models/flag.mtl", "newmtl flag\n");
+            dir.write("scripts/games/b/notes.md", "# notes\n");
+            dir.write("assets/extra/b/level.dat", "dat");
 
             const std::string tables[][3] = {{"menu", "title", "a0a0a0a0a0a0a0a0a0a0a0a0a0a00001"},
                                              {"game_a", "title", "a0a0a0a0a0a0a0a0a0a0a0a0a0a00002"},
@@ -268,7 +272,7 @@ TEST_F(BundleClosureTest, EachBundleHoldsExactlyWhatItsScenesReach) {
     ASSERT_NE(b, nullptr);
     EXPECT_EQ(paths(*b), (std::vector<std::string>{
         "GameB.scene",
-        "assets/data/b_level.json", "assets/extra/b/secret.png", "assets/extra/b/x.png", "assets/input/game.inputactions",
+        "assets/data/b_level.json", "assets/extra/b/level.dat", "assets/extra/b/secret.png", "assets/extra/b/x.png", "assets/input/game.inputactions",
         "assets/l10n/game_b.stringtable",
         "assets/textures/b_only.png", "assets/textures/shared.png",
         "scripts/games/b/GameB.lua", "scripts/games/b/b_config.json", "scripts/games/b/b_data.json",
@@ -325,6 +329,11 @@ TEST_F(BundleClosureTest, UnreachedFilesFollowAssetStripping) {
     // a type Referenced Only never strips still ships, from base
     ASSERT_NE(strippedBase.findFile("assets/data/unused.json"), nullptr);
     EXPECT_EQ(fileOf(strippedBase, "assets/data/unused.json").reason.kind, BundleReasonKind::NotStrippable);
+    // a file of no asset type ships as a build without bundles ships it: from base, whatever the mode
+    for (const char* file : {"assets/models/flag.mtl", "scripts/games/b/notes.md"}) {
+        EXPECT_EQ(fileOf(base, file).reason.kind, BundleReasonKind::ShipAll) << file;
+        EXPECT_EQ(fileOf(strippedBase, file).reason.kind, BundleReasonKind::NotStrippable) << file;
+    }
     EXPECT_EQ(paths(*referencedOnly.find("minigame-a")), paths(*shipAll.find("minigame-a")));
 }
 

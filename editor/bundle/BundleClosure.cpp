@@ -186,7 +186,9 @@ namespace {
                 assets.emplace(info.path, std::make_pair(info.guid, info.type));
                 files.push_back(info.path);
             });
+            addUnindexedFiles();
             std::sort(files.begin(), files.end());
+            files.erase(std::unique(files.begin(), files.end()), files.end());
         }
 
         BundleClosure run();
@@ -221,6 +223,30 @@ namespace {
             std::set<std::string> reported;                 // errors and warnings already given, by key
         };
 
+        // The files under the assets and Lua roots the database does not index (a README, an
+        // OBJ's .mtl, data of an extension no asset type has): a build copies them, as Asset
+        // Stripping never strips an unknown type, so base holds them as it holds any unreached
+        // file, and Extra Paths and patterns match them. A root at the project's top has only the
+        // database's files (its walk would take the project's own files); a folder asset is entered
+        // by none (its files go with it)
+        void addUnindexedFiles() {
+            for (const std::string& root : {roots.assetsDir, roots.luaDir}) {
+                if (root.empty() || root == ".") continue;
+                std::error_code ec;
+                for (fs::recursive_directory_iterator it(projectPath / FileUtils::pathFromUtf8(root), fs::directory_options::skip_permission_denied, ec), end;
+                     !ec && it != end; it.increment(ec)) {
+                    std::error_code typeError;
+                    const std::string name = FileUtils::pathToUtf8(it->path().filename());
+                    if (it->is_directory(typeError)) {
+                        if (AssetTypes::isSkippedDirectoryAt(it->path()) || AssetTypes::isFolderAsset(name)) it.disable_recursion_pending();
+                        continue;
+                    }
+                    if (!it->is_regular_file(typeError) || name.empty() || name[0] == '.' || AssetTypes::isMetaFile(it->path())) continue;
+                    std::string file = FileUtils::pathToGenericUtf8(project.normalizeToProjectRelative(it->path()));
+                    if (!assets.count(file) && !AssetTypes::isExcludedFile(FileUtils::pathFromUtf8(file))) files.push_back(std::move(file));
+                }
+            }
+        }
         bool exists(const std::string& path) const {
             if (assets.count(path)) return true;
             std::error_code ec;
