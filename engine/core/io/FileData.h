@@ -35,6 +35,11 @@ namespace jasperengine {
         static std::string getBaseDir(const std::string& filepath);
         static std::string getFilePathExtension(const std::string &filepath);
         static std::string getSystemPath(std::string path);
+        // An asset path as the Project window and MCP show it ("assets/sprites/a.png") read by a game,
+        // which reads relative to the assets folder: the path without that first "assets/" ("" when
+        // it has none). A reader that finds nothing at a path tries this one (#532, #998), so a
+        // folder really named "assets" keeps working.
+        static std::string withoutAssetsFolder(const std::string& path);
 
         unsigned int read8();
         unsigned int read16();

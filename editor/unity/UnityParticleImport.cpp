@@ -31,6 +31,8 @@
 #include "util/Prefab.h"
 #include "util/Color.h"
 #include "util/SafeWrite.h"
+#include "util/FileUtils.h"
+#include "yaml-cpp/yaml.h"
 
 #include "stb_image.h"
 #include "stb_image_write.h"
@@ -118,6 +120,7 @@ namespace {
         fs::path engineRoot;
         fs::path dest;            // absolute
         std::string destRel;      // project-relative, generic
+        fs::path assetsRoot;      // absolute: what the effects' paths are relative to
         std::vector<std::string> warnings;
         Json materials = Json::array();
         Json textures = Json::array();
@@ -1039,7 +1042,8 @@ namespace {
             }
             const std::string rel = texture.empty() ? std::string() : importTexture(ctx, texture);
             if (!rel.empty()){
-                material.shaderTextures = {{"u_baseTexture", Texture(rel)}};
+                // the effect stores it relative to the assets folder, as the runtime reads it (#1003)
+                material.shaderTextures = {{"u_baseTexture", Texture((ctx.engineRoot / rel).lexically_normal().lexically_relative(ctx.assetsRoot).generic_string())}};
                 entry["texture"] = rel;
             }else{
                 // not copied: the soft particle rather than a white quad
@@ -1735,6 +1739,26 @@ ImportResult importParticlesUnchecked(const ImportOptions& options){
     }
     ctx.destRel = destPath.generic_string();
     ctx.dest = ctx.engineRoot / destPath;
+    ctx.assetsRoot = options.assetsPath;
+    if (ctx.assetsRoot.empty()){
+        // the CLI: the project's setting, as Project::getAssetsPath resolves it
+        std::string assetsDir;
+        try {
+            const YAML::Node settings = YAML::LoadFile((ctx.engineRoot / "project.yaml").string());
+            if (settings["assetsDir"] && settings["assetsDir"].IsScalar()) assetsDir = settings["assetsDir"].Scalar();
+        } catch (const std::exception&){
+        }
+        ctx.assetsRoot = assetsDir.empty() ? ctx.engineRoot : ctx.engineRoot / FileUtils::pathFromUtf8(assetsDir);
+    }
+    ctx.assetsRoot = ctx.assetsRoot.lexically_normal();
+    {
+        const fs::path inAssets = ctx.dest.lexically_normal().lexically_relative(ctx.assetsRoot);
+        if (inAssets.empty() || *inAssets.begin() == ".."){
+            result.error = "dest " + ctx.destRel + " is outside the project's assets folder (" +
+                           ctx.assetsRoot.lexically_relative(ctx.engineRoot).generic_string() + "): give a folder inside it";
+            return result;
+        }
+    }
     // never into the Unity project (an engine project inside it, or the same folder)
     {
         const std::string unityDir = lowercaseName(fs::weakly_canonical(ctx.project.root(), ec).generic_string());
@@ -1869,6 +1893,7 @@ ImportResult importParticlesIntoProject(jasperengine::editor::Project* project, 
         return result;
     }
     options.engineProject = project->getProjectPath();
+    options.assetsPath = project->getAssetsPath();
     options.writeFiles = false;
     ImportResult result = importParticles(options);
     if (!result.ok || options.dryRun) return result;

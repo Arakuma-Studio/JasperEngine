@@ -48,6 +48,8 @@
 #include "component/ScriptComponent.h"
 #include "dataasset/DataAssets.h"
 #include "asset/AssetRefSchema.h"
+#include "particles/ParticleEffect.h"
+#include "particles/ParticleModules.h"
 #include "component/RectTransformComponent.h"
 #include "component/LightComponent.h"
 #include "lighting/LightModeRules.h"
@@ -837,29 +839,6 @@ const MaterialTextureField MATERIAL_TEXTURES[] = {
     {"normalTexture", &Material::normalTexture, &Material::normalTexCoord, "normalTexCoord"}
 };
 
-// #998: an assets-relative reference given project-relative ("assets/sprites/hero.aseprite", as the
-// Project window and get_entity show it) or in its stored form ("sprites/hero.aseprite"), or by GUID:
-// the stored form of a file or folder that exists, else an error naming the form
-bool assetsRelativeRefFromJson(Project* project, const std::string& propertyName, std::string& text, std::string& error) {
-    const std::string given = text;
-    std::string stored;
-    std::string why;
-    std::error_code ec;
-    if (McpValues::storedAssetPathFromJson(project, given, stored, why)) {
-        // "<file>#<key>": a part of a file names the file
-        const std::string file = stored.substr(0, stored.find('#'));
-        if (!stored.empty() && fs::exists(project->resolveAssetPath(file), ec)) {
-            text = stored;
-            return true;
-        }
-        why = "no file or folder is at \"" + given + "\".";
-    }
-    error = propertyName + ": " + why + " Give the asset project-relative, as get_entity and the Project window show it (" +
-            FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(project->resolveAssetPath("sprites/hero.png"))) +
-            "), or relative to the assets folder (sprites/hero.png).";
-    return false;
-}
-
 bool textureFileExists(Project* project, const std::string& stored) {
     if (stored.empty()) return true;
     const fs::path clean = TextureData::parseSvgScalePath(stored);
@@ -1349,6 +1328,60 @@ bool McpValues::assetPathFromJson(Project* project, const std::string& requested
 McpValues::AssetPathRule McpValues::assetPathRule(ComponentType component, const std::string& propertyName) {
     if (isAssetPathProperty(component, propertyName)) return AssetPathRule::OwnRule;
     return isAssetsRelativeRef(component, propertyName) ? AssetPathRule::AssetsRelative : AssetPathRule::Verbatim;
+}
+
+// #998: an assets-relative reference given project-relative ("assets/sprites/hero.aseprite", as the
+// Project window and get_entity show it), in its stored form ("sprites/hero.aseprite") or by GUID
+bool McpValues::assetsRelativePathFromJson(Project* project, const std::string& what, std::string& text, std::string& error) {
+    const std::string given = text;
+    std::string stored;
+    std::string why;
+    std::error_code ec;
+    if (storedAssetPathFromJson(project, given, stored, why)) {
+        // "<file>#<key>": a part of a file names the file
+        const std::string file = stored.substr(0, stored.find('#'));
+        if (!stored.empty() && fs::exists(project->resolveAssetPath(file), ec)) {
+            text = stored;
+            return true;
+        }
+        why = "no file or folder is at \"" + given + "\".";
+    }
+    error = what + ": " + why + " Give the asset project-relative, as get_entity and the Project window show it (" +
+            FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(project->resolveAssetPath("sprites/hero.png"))) +
+            "), or relative to the assets folder (sprites/hero.png).";
+    return false;
+}
+
+bool McpValues::effectAssetPathsFromJson(Project* project, particles::ParticleEffectDocument& document,
+                                         const particles::ParticleEffectDocument* before, std::string& error) {
+    std::map<std::string, std::string> previous;
+    if (before) {
+        particles::ParticleEffectDocument copy = *before;
+        particles::ParticleModules::visitAssets(copy, [&](std::string& path, std::string&, particles::ParticleModules::AssetKind, const std::string& field) {
+            previous[field] = path;
+        });
+    }
+    bool ok = true;
+    particles::ParticleModules::visitAssets(document, [&](std::string& path, std::string& guid, particles::ParticleModules::AssetKind, const std::string& field) {
+        if (!ok || path.empty()) return;
+        // "builtin:...", "library:...": no file of the project (a drive letter is no scheme)
+        const size_t colon = path.find(':');
+        if (colon != std::string::npos && colon > 1 && colon < path.find('/')) return;
+        if (before) {
+            auto it = previous.find(field);
+            if (it != previous.end() && it->second == path) return;
+        }
+        std::string text = path;
+        if (!assetsRelativePathFromJson(project, field, text, error)) {
+            ok = false;
+            return;
+        }
+        if (text != path) {
+            path = text;
+            guid.clear();
+        }
+    });
+    return ok;
 }
 
 bool McpValues::storedAssetPathFromJson(Project* project, const std::string& text, std::string& stored, std::string& error) {
@@ -3468,7 +3501,7 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
             }
             if (isAssetPathProperty(component, propertyName) && !storedAssetPathFromJson(project, text, text, error)) return nullptr;
             if (stringType == PropertyType::Asset && !text.empty() && !isAssetPathProperty(component, propertyName) &&
-                    isAssetsRelativeRef(component, propertyName) && !assetsRelativeRefFromJson(project, propertyName, text, error)) {
+                    isAssetsRelativeRef(component, propertyName) && !assetsRelativePathFromJson(project, propertyName, text, error)) {
                 return nullptr;
             }
             // a light's IES Profile (S99 R36): an .ies file the renderer reads (TILT=NONE, Type C)

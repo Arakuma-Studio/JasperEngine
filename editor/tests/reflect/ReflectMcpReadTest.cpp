@@ -13,6 +13,8 @@
 #include "reflect/Reflect.h"
 #include "util/ProjectUtils.h"
 #include "asset/AssetRef.h"
+#include "particles/ParticleEffect.h"
+#include "particles/ParticleModules.h"
 
 #include "support/TestTempDir.h"
 
@@ -197,6 +199,33 @@ using namespace jasperengine::editor;
             }
         }
         EXPECT_GE(checked, 10u) << "the top-level asset references of the components were set";
+
+        // #1003: a particle effect's asset paths are strings of its document, not component fields:
+        // every one ParticleModules::visitAssets reaches takes the same rule
+        particles::ParticleEffectDocument effect;
+        size_t effectPaths = 0;
+        particles::ParticleModules::visitAssets(effect, [&](std::string& path, std::string&, particles::ParticleModules::AssetKind, const std::string&) {
+            path = "assets/textures/sprite.png";
+            effectPaths++;
+        });
+        EXPECT_GE(effectPaths, 3u) << "textures, models, child effects";
+        const particles::ParticleEffectDocument given = effect;
+        std::string effectError;
+        ASSERT_TRUE(mcp::McpValues::effectAssetPathsFromJson(project.get(), effect, nullptr, effectError)) << effectError;
+        particles::ParticleModules::visitAssets(effect, [&](std::string& path, std::string&, particles::ParticleModules::AssetKind, const std::string& field) {
+            // a value kept only in a mode set elsewhere reads empty
+            if (!path.empty()) {
+                EXPECT_EQ(path, "textures/sprite.png") << field;
+            }
+        });
+        // unchanged paths of an edit are not checked again; a new one to no file is refused
+        ASSERT_TRUE(mcp::McpValues::effectAssetPathsFromJson(project.get(), effect, &effect, effectError)) << effectError;
+        particles::ParticleEffectDocument missing = given;
+        particles::ParticleModules::visitAssets(missing, [&](std::string& path, std::string&, particles::ParticleModules::AssetKind, const std::string&) {
+            path = "assets/textures/none.png";
+        });
+        EXPECT_FALSE(mcp::McpValues::effectAssetPathsFromJson(project.get(), missing, &given, effectError));
+        EXPECT_NE(effectError.find("relative to the assets folder"), std::string::npos) << effectError;
 
         for (SceneProject& candidate : project->getScenes()) CommandHandle::remove(candidate.id);
         project->releaseScenes();

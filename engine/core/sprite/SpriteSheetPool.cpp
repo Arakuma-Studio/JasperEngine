@@ -7,6 +7,7 @@
 #include "Log.h"
 #include "asset/ImportedAssets.h"
 #include "io/Data.h"
+#include "io/FileData.h"
 #include "sprite/SpriteSheetIO.h"
 #include "sprite/SpriteSheetSources.h"
 #include "subsystem/MeshSystem.h"
@@ -71,11 +72,11 @@ namespace {
     // nothing is read in the second (a folder really named "assets" keeps working), as
     // AnimationPlayer's clips (#532)
     std::shared_ptr<const SpriteSheetData> loadFromSources(const std::string& path, std::string& error){
-        static const std::string prefix = "assets/";
         std::shared_ptr<const SpriteSheetData> sheet = loadFromSource(path, error);
-        if (!sheet && path.compare(0, prefix.size(), prefix) == 0){
+        const std::string stripped = FileData::withoutAssetsFolder(path);
+        if (!sheet && !stripped.empty()){
             std::string ignored;
-            sheet = loadFromSource(path.substr(prefix.size()), ignored);
+            sheet = loadFromSource(stripped, ignored);
         }
         return sheet;
     }

@@ -132,6 +132,11 @@ const std::string& jasperengine::getUserDataOverride() {
     return userDataOverride();
 }
 
+std::string FileData::withoutAssetsFolder(const std::string& path){
+    static const std::string prefix = "assets/";
+    return path.compare(0, prefix.size(), prefix) == 0 ? path.substr(prefix.size()) : std::string();
+}
+
 std::string FileData::getSystemPath(std::string path){
     // Return full/absolute paths unchanged
     if (beginWith(path, "/") || (path.length() > 1 && path[1] == ':')){
