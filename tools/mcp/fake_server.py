@@ -317,6 +317,20 @@ def main() -> None:
             await low.run(r, w, low.create_initialization_options())
 
     anyio.run(run)
+    # FAKE_EXIT_CRASH (harness self-test): it dies as it exits, once its stdin has closed, after leaving a
+    # crash report where the engine's handler writes one: segv (a crash), deliberate (a debug_crash's),
+    # display (the X display lost while closing: a report with no signal, then an abort)
+    exit_crash = os.environ.get("FAKE_EXIT_CRASH", "")
+    if exit_crash:
+        folder = Path("reports") / f"fake-exit-{os.getpid()}"
+        folder.mkdir(parents=True, exist_ok=True)
+        report = {"segv": "reason: SIGSEGV (fake, at exit)\nsignal: 11\nfault_address: 0x58\nbacktrace:\n#0 fake+0x58\n",
+                  "deliberate": "reason: SIGSEGV (fake, at exit)\nsignal: 11\ndeliberate: true\n",
+                  "display": "reason: the X display connection was lost (:0)\n"
+                             "stack: none (no signal: the editor ends itself when the X display is lost, by design)\n"}[exit_crash]
+        (folder / "crash.txt").write_text("JasperEngine crash report v1\n" + report + "modules:\nfake maps\n")
+        signal.signal(signal.SIGSEGV, signal.SIG_DFL)
+        os.kill(os.getpid(), signal.SIGABRT if exit_crash == "display" else signal.SIGSEGV)
     if slow_exit:
         time.sleep(slow_exit)
         with open("editor.log", "a") as editor_log:
