@@ -749,7 +749,7 @@ async def test_protected_compile_build_in_a_real_game(ed: Editor):
         while job["status"] == "running":
             await asyncio.sleep(10)
             job = await game.call("get_job", job_id=job["job_id"])
-        game.check_eq(job["status"], "succeeded", f"{job}")
+        game.check_eq(job["status"], "succeeded", f"{job.get('message')} {job.get('result', {}).get('errors')}")
         game.check_eq(job["result"]["method_used"], "compile", f"{job}")
         game.check_eq(job["result"].get("protection"), "stronger", f"{job}")
         return job
