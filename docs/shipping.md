@@ -269,12 +269,16 @@ navigation meshes. The build finds what the project reaches:
   `require` of a computed name), or C++ scripts: every module. Such a name as a table key or in
   its declaration (`{ load = true }`, `local debug = ...`) is no access; its later uses are.
 - content bundles (the `bundles` module: the bundle runtime, the protected content pack's reader,
-  signatures and the cipher): a bundle signing key or Protect Content. `full`, `ui` and `core`
-  carry it, `lite3d` and `lite2d` do not; without it every `Bundles` call answers `not_available`.
+  signatures and the cipher): a bundle signing key or Protect Content. `full`, `ui`, `core`,
+  `lite3d-bundles` and `lite2d-bundles` carry it, `lite3d` and `lite2d` do not; without it every
+  `Bundles` call answers `not_available`.
 
 A prebuilt build then uses the smallest player variant with those modules: `full`, `ui` (no
-video), `core` (no HTML UI), `lite3d` (3D physics and navigation only) or `lite2d` (2D physics and
+video), `core` (no HTML UI), `lite3d-bundles` and `lite2d-bundles` (as the next two, with the
+`bundles` module), `lite3d` (3D physics and navigation only) or `lite2d` (2D physics and
 navigation only); a release runtime's id ends with the variant (`linux-x64-glcore-release-lite3d`).
+Measured (Linux glcore release, stripped): `core` 50,873,224 bytes, `lite3d-bundles` 38,722,456,
+`lite2d-bundles` 37,258,584, `lite3d` 38,020,584, `lite2d` 36,556,792.
 When a variant of fewer modules than the one it uses would fit but is not installed, the build
 warns `W-PLAYER-VARIANT` with the id to download. A Compile build leaves the same modules out of
 what it compiles (a source export and a project with C++ scripts keep every module their settings
@@ -804,7 +808,8 @@ build and every exported [content bundle](content-bundles.md) of the project:
   `build-report.json`, which names every shipped file, is written to the build cache
   (`.jasperengine/export/...`) and the Build Report history instead of the build folder.
 - The game needs the `bundles` player module for it, which the `lite2d` and `lite3d` players lack:
-  a protected prebuilt build takes at least `core` ([Player size](#player-size-strip-engine-code)).
+  a protected prebuilt build takes `lite2d-bundles`, `lite3d-bundles` or a larger player
+  ([Player size](#player-size-strip-engine-code)).
 - Exported bundles and their catalog are encrypted too.
 - Lua ships as bytecode: no comments, no names of local variables. Errors and crash reports still
   name `path:line`; **Strip Lua Line Numbers** (off by default) removes the line numbers too, and

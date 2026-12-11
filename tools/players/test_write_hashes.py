@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests of tools/players/write_hashes.py (python3 -I tools/players/test_write_hashes.py).
 
-A release's archives are the full player and its variants (-ui, -core, -lite3d, -lite2d) of every
+A release's archives are the full player and its variants (-ui, -core, -lite3d-bundles, -lite2d-bundles, -lite3d, -lite2d) of every
 platform and backend: each must land under its own id, the one its player-info.json names, and an
 archive of another version (or two of one id) must stop the release instead of shipping a table
 the editor refuses.

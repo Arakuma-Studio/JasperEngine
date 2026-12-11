@@ -52,7 +52,7 @@ the build's bytes; 0 is off). A build over it still succeeds, with `W-BUILD-OVER
 that inspect the largest category: follow it before shrinking anything.
 
 A prebuilt build needs the player runtime `<platform>-<arch>-<backend>-<flavour>` (a release one
-also comes in variants of fewer modules, `-ui`, `-core`, `-lite3d`, `-lite2d`: the build takes the
+also comes in variants of fewer modules, `-ui`, `-core`, `-lite3d-bundles`, `-lite2d-bundles`, `-lite3d`, `-lite2d`: the build takes the
 smallest installed one that has its modules, `W-PLAYER-VARIANT` names a smaller one to install):
 `get_build_info players[]` lists them with `installed`; `install_player_runtime {id}` downloads
 one (a release editor), `{archive}` installs a local `.zip`. A development editor uses local

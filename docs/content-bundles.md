@@ -264,12 +264,19 @@ A project that defines bundles but has no signing key builds as if it had none: 
 **The `bundles` player module.** The code that mounts bundles (and reads protected content) is an
 engine module of its own. A build includes it when the project has a bundle signing key or Protect
 Content (Strip Engine Code says so: `module: bundles` with the reason). The `full`, `ui` and `core`
-prebuilt players carry it; **`lite2d` and `lite3d` do not**, so such a project builds with `core`
-even when `lite2d` would fit it otherwise. For a 2D game that is a much larger player: measured on
-the Linux glcore release player, `core` is 50,873,224 bytes against `lite2d`'s 36,556,792 (about
-14 MB, 39% more); the module itself is about 683 KiB of that. Lite players with the module are a
-planned follow-up (docs/specs/S34-player-size.md, deviation (m)). A player without the module
-answers `not_available` from every `Bundles` call.
+prebuilt players carry it, and so do **`lite2d-bundles` and `lite3d-bundles`**, the lite players
+with the module: a 2D or light 3D game with bundles takes one of those, about 685 KiB more than
+`lite2d` or `lite3d` (measured on the Linux glcore release player: `lite2d-bundles` 37,258,584
+bytes, `lite2d` 36,556,792; `lite3d-bundles` 38,722,456, `lite3d` 38,020,584). `lite2d` and
+`lite3d` themselves do not carry it. When the lite runtime with the module is not installed, the
+build takes the smallest installed player that has the module and the project's other modules
+(`core`, 50,873,224 bytes: about 13.6 MB more) and warns `W-PLAYER-VARIANT` naming the runtime to
+install. A player without the module answers `not_available` from every `Bundles` call.
+
+A game whose scripts call `Http` (to download its bundles) also needs the runtime shader compiler
+today: `Http` is not on S34's list of reviewed shader-neutral APIs, so the build counts it as able
+to change what draws and takes `core`. Until it is reviewed, keep the download code in mind when
+reading the build's `module:` lines.
 
 ## Hosting
 
@@ -496,7 +503,7 @@ call returns:
 | `corrupt` | A file of it failed its check when it was read, or it cannot be read. The reason names the file. | `Bundles.remove(name)` (a mounted bundle stays in use until the game ends), then download it again after the next start. |
 | `restart_required` (error only) | A mount while the game runs could not take effect now: the bundle needs a newer copy of a single-copy module than the running one, or a When Mounted mount found no moment without a load in flight within 20 seconds (the message names what was loading). It takes part from the next start. | Tell the player to restart. |
 | `not_in_bundle_directory` (error only) | The path is not a `.jbundle` file directly in `Bundles.directory` (`info` and `compare`: not a `data://` path), or no file of that name is there (`remove`, `unlock`). | Download into `Bundles.directory`. |
-| `not_available` (error only) | The game has no bundles: it was built without a signing key, or its player has no `bundles` module (a `lite2d` or `lite3d` player). Also a remembered key the game cannot keep, and `Bundles.enable` in the editor's Play. | Build the game with a signing key (it then gets a player with the module); follow the message. |
+| `not_available` (error only) | The game has no bundles: it was built without a signing key, or its player has no `bundles` module (a `lite2d` or `lite3d` player; their `-bundles` twins have it). Also a remembered key the game cannot keep, and `Bundles.enable` in the editor's Play. | Build the game with a signing key (it then gets a player with the module); follow the message. |
 
 `Bundles.compare` returns one row per bundle of the catalog: `name`, `file` (to download beside
 the catalog), `path` (where to download it), `version`, `downloadSize`, `unpackedSize`, `sha256`,
@@ -839,7 +846,7 @@ them.
 | `W-BUNDLE-EMBEDDED-MISSING` | A player build could not find some files of a bundle it ships. | Build again; report it if it stays. |
 | `W-BUILD-OVER-BUDGET` | A bundle downloads more than the Download Budget. | Move scenes to another bundle, or raise the budget. |
 | No signing key | Build Bundle is disabled; the export fails. | Build Settings > Bundles > Signing > Create Key, or set `JASPER_BUNDLE_SIGNING_KEY`. |
-| Every `Bundles` call answers `not_available` in a built game | The game was built without a signing key, or with a player that lacks the `bundles` module. | Create the key, then build the game again: the build takes a player with the module (`core` instead of `lite2d` or `lite3d`). |
+| Every `Bundles` call answers `not_available` in a built game | The game was built without a signing key, or with a player that lacks the `bundles` module. | Create the key, then build the game again: the build takes a player with the module (`lite2d-bundles` or `lite3d-bundles` instead of `lite2d` or `lite3d`). |
 | `bad_signature` after a key rotation | The bundle is signed with a key the installed game was built before. | Sign with the older key (**Sign With**) until players have an app update that lists the new one. |
 
 In a game, the log's `Bundles:` lines name every file that is not used and why, every failed start
