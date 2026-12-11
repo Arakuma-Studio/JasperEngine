@@ -1049,7 +1049,7 @@ namespace jasperengine::editor{
         // S45 (InspectorSpriteSheet.cpp): the frame picker, Native Size, the Slicer writing a
         // texture's Sprite Mode, the legacy frames' Convert to Sprite Sheet
         void drawSheetFramePicker(ComponentType cpType, SceneProject* sceneProject, Entity entity, const SpriteSheetData& sheet);
-        void drawSpriteNativeSize(ComponentType cpType, SceneProject* sceneProject, Entity entity);
+        void drawSpriteNativeSize(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities);
         void openSpriteSlicer(ComponentType cpType, SceneProject* sceneProject, Entity entity, const std::string& texture);
         void drawLegacyFramesHeader(ComponentType cpType, SceneProject* sceneProject, Entity entity);
         SheetPreviewTextures sheetThumbnails;

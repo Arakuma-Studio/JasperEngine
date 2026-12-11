@@ -24,6 +24,7 @@
 #include "external/IconsFontAwesome6.h"
 #include "mcp/McpValues.h"
 #include "spritenormals/SpriteNormalsWatcher.h"
+#include "subsystem/MeshSystem.h"
 #include "texsynth/SynthesisSession.h"
 #include "util/EntityPath.h"
 #include "util/EntityPayload.h"
@@ -1986,10 +1987,11 @@ bool SpriteNormalsWindow::applyFix(const std::string& kind, const std::string& f
         float w = 64.0f, h = 64.0f;
         if (Transform* t = scene->findComponent<Transform>(target.entity)) position = t->worldPosition;
         if (SpriteComponent* sprite = scene->findComponent<SpriteComponent>(target.entity)) {
-            // world units: the pixel size over its Pixels Per Unit (S41)
-            const Vector2 worldSize = spriteWorldSize(*sprite);
-            if (sprite->width > 0) w = worldSize.x;
-            if (sprite->height > 0) h = worldSize.y;
+            // world units: the pixel size over its Pixels Per Unit (S41), a native size measured
+            // from its texture or frame (#1006)
+            const Vector2 worldSize = MeshSystem::spriteDrawnWorldSize(*sprite, scene->findComponent<MeshComponent>(target.entity));
+            if (worldSize.x > 0.0f) w = worldSize.x;
+            if (worldSize.y > 0.0f) h = worldSize.y;
         }
         auto* create = new CreateEntityCmd(project, sp->id, "Light 2D", EntityCreationType::POINT_LIGHT_2D);
         create->addProperty<Vector3>(ComponentType::Transform, "position", Vector3(position.x - 0.5f * w, position.y + 0.5f * h, position.z));

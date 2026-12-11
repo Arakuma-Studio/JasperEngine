@@ -1031,50 +1031,50 @@ bool MeshSystem::createSprite(SpriteComponent& sprite, MeshComponent& mesh, Came
     Attribute* attVertex = mesh.buffer.getAttribute(AttributeType::POSITION);
 
     const bool textureSized = texWidth != 0 && texHeight != 0;
-    if (!textureSized){
-        texWidth = sprite.width;
-        texHeight = sprite.height;
+    if (sprite.width == 0 || sprite.height == 0){
+        // #549, #1006: an axis at 0 is the size of the frame it shows, as a sheet sprite's
+        // (setSpriteFrameRect rebuilds it for a frame of another size, createOrUpdateSprite for
+        // another texture); width and height keep the 0 they save. A texture that did not load
+        // is measured once, not on every frame
+        if (textureSized)
+            spriteFramePixels(mesh.submeshes[0].textureRect, texWidth, texHeight, sprite.autoWidth, sprite.autoHeight);
+        sprite.autoTexture = std::hash<std::string>{}(mainTexture.getId());
     }
-
-    if (textureSized && ((sprite.width == 0 && sprite.height == 0) || sprite.isAutoSized())){
-        // #549: a sprite at 0 x 0 is the size of the frame it shows, as a sheet sprite is
-        // (setSpriteFrameRect rebuilds it for a frame of another size)
-        unsigned int frameWidth = 0, frameHeight = 0;
-        spriteFramePixels(mesh.submeshes[0].textureRect, texWidth, texHeight, frameWidth, frameHeight);
-        sprite.width = sprite.autoWidth = frameWidth;
-        sprite.height = sprite.autoHeight = frameHeight;
-    }else if (sprite.width == 0 && sprite.height == 0){
-        sprite.width = texWidth;
-        sprite.height = texHeight;
+    const Vector2 pixels = spritePixelSize(sprite);
+    const unsigned int width = (unsigned int)pixels.x;
+    const unsigned int height = (unsigned int)pixels.y;
+    if (!textureSized){
+        texWidth = width;
+        texHeight = height;
     }
 
     Vector2 pivotPos = Vector2(0, 0);
 
     if (sprite.pivotPreset == PivotPreset::BOTTOM_RIGHT){
-        pivotPos.x = sprite.width;
+        pivotPos.x = width;
     }else if (sprite.pivotPreset == PivotPreset::TOP_RIGHT){
-        pivotPos.x = sprite.width;
-        pivotPos.y = sprite.height;
+        pivotPos.x = width;
+        pivotPos.y = height;
     }else if (sprite.pivotPreset == PivotPreset::TOP_LEFT){
-        pivotPos.y = sprite.height;
+        pivotPos.y = height;
     }else if (sprite.pivotPreset == PivotPreset::TOP_CENTER){
-        pivotPos.x = sprite.width / 2.0;
-        pivotPos.y = sprite.height;
+        pivotPos.x = width / 2.0;
+        pivotPos.y = height;
     }else if (sprite.pivotPreset == PivotPreset::BOTTOM_CENTER){
-        pivotPos.x = sprite.width / 2.0;
+        pivotPos.x = width / 2.0;
     }else if (sprite.pivotPreset == PivotPreset::RIGHT_CENTER){
-        pivotPos.x = sprite.width;
-        pivotPos.y = sprite.height / 2.0;
+        pivotPos.x = width;
+        pivotPos.y = height / 2.0;
     }else if (sprite.pivotPreset == PivotPreset::LEFT_CENTER){
-        pivotPos.y = sprite.height / 2.0;
+        pivotPos.y = height / 2.0;
     }else if (sprite.pivotPreset == PivotPreset::CENTER || sprite.pivotPreset == PivotPreset::FRAME){
         // inline frames carry no pivot: From Frame is the centre on a legacy sprite
-        pivotPos.x = sprite.width / 2.0;
-        pivotPos.y = sprite.height / 2.0;
+        pivotPos.x = width / 2.0;
+        pivotPos.y = height / 2.0;
     }
 
     if (camera.type == CameraType::CAMERA_UI){
-        pivotPos.y = sprite.height - pivotPos.y;
+        pivotPos.y = height - pivotPos.y;
     }
 
     // the quad in world units: the pixel size over the Pixels Per Unit (S41 R6; 1 by default,
@@ -1084,8 +1084,8 @@ bool MeshSystem::createSprite(SpriteComponent& sprite, MeshComponent& mesh, Came
     const Vector2 quadSize = spriteWorldSize(sprite);
     const float quadWidth = quadSize.x;
     const float quadHeight = quadSize.y;
-    pivotPos = Vector2(sprite.size.x > 0.0f ? (sprite.width > 0 ? pivotPos.x / (float)sprite.width * quadWidth : 0.0f) : pivotPos.x / ppu,
-                       sprite.size.y > 0.0f ? (sprite.height > 0 ? pivotPos.y / (float)sprite.height * quadHeight : 0.0f) : pivotPos.y / ppu);
+    pivotPos = Vector2(sprite.size.x > 0.0f ? (width > 0 ? pivotPos.x / (float)width * quadWidth : 0.0f) : pivotPos.x / ppu,
+                       sprite.size.y > 0.0f ? (height > 0 ? pivotPos.y / (float)height * quadHeight : 0.0f) : pivotPos.y / ppu);
 
     if (grid > 1){
         createSpriteGrid(sprite, mesh, texWidth, texHeight, pivotPos, grid);
@@ -1800,7 +1800,7 @@ void MeshSystem::setSpriteFrameRect(MeshComponent& mesh, SpriteComponent& sprite
 }
 
 bool MeshSystem::changesSpriteAutoSize(const SpriteComponent& sprite, const MeshComponent& mesh, const Rect& newRect){
-    if (!sprite.isAutoSized() || !newRect.isNormalized())
+    if (!sprite.sheet.empty() || (sprite.width != 0 && sprite.height != 0) || !newRect.isNormalized())
         return false;
     const Texture& texture = mesh.submeshes[0].material.baseColorTexture;
     float textureW = (float)texture.getWidth(), textureH = (float)texture.getHeight();
@@ -1809,7 +1809,7 @@ bool MeshSystem::changesSpriteAutoSize(const SpriteComponent& sprite, const Mesh
         return false;
     unsigned int width = 0, height = 0;
     spriteFramePixels(newRect, (unsigned int)textureW, (unsigned int)textureH, width, height);
-    return width != sprite.width || height != sprite.height;
+    return width != sprite.autoWidth || height != sprite.autoHeight;
 }
 
 namespace{
@@ -1860,6 +1860,111 @@ int MeshSystem::shownInlineFrame(const SpriteComponent& sprite, const MeshCompon
         }
     }
     return -1;
+}
+
+namespace{
+    // the sheet a sheet sprite shows, loaded or not
+    std::shared_ptr<const SpriteSheetData> spriteDrawnSheet(const SpriteComponent& sprite){
+        if (sprite.sheet.empty()) return nullptr;
+        return sprite.sheetData ? sprite.sheetData : SpriteSheetPool::get(sprite.sheet.path);
+    }
+}
+
+Vector2 MeshSystem::spriteDrawnPixels(const SpriteComponent& sprite, const MeshComponent* mesh){
+    Vector2 out = spritePixelSize(sprite);
+    if (sprite.width > 0 && sprite.height > 0)
+        return out;
+    Vector2 native(0.0f, 0.0f);
+    if (!sprite.sheet.empty()){
+        std::shared_ptr<const SpriteSheetData> sheet = spriteDrawnSheet(sprite);
+        if (sheet && !sheet->frames.empty()){
+            int index = sprite.frame;
+            if (sprite.resolveFrameName && !sprite.frameName.empty()){
+                const int named = sheet->findFrame(sprite.frameName);
+                if (named >= 0) index = named;
+            }
+            const SpriteFrame& frame = sheet->frames[(size_t)std::clamp(index, 0, (int)sheet->frames.size() - 1)];
+            const float ratio = sheet->pixelRatio.y > 0.0f ? sheet->pixelRatio.x / sheet->pixelRatio.y : 1.0f;
+            native = Vector2(std::round(frame.sourceSize.x * ratio), std::round(frame.sourceSize.y));
+        }
+    }else if (mesh && mesh->numSubmeshes > 0){
+        const Texture& texture = mesh->submeshes[0].material.baseColorTexture;
+        const std::string& textureId = texture.getId();
+        if (sprite.autoWidth > 0 && sprite.autoHeight > 0 && !sprite.needUpdateSprite && !sprite.needUpdateFrameRect &&
+                !textureId.empty() && std::hash<std::string>{}(textureId) == sprite.autoTexture){
+            native = Vector2((float)sprite.autoWidth, (float)sprite.autoHeight);
+        }else{
+            // what createSprite will measure: the frame shown, in texels of its texture
+            float textureW = (float)texture.getWidth(), textureH = (float)texture.getHeight();
+            spriteSourceSize(sprite, *mesh, textureW, textureH);
+            const std::string source = spriteSourceTexture(sprite, *mesh);
+            if ((textureW <= 0.0f || textureH <= 0.0f) && !source.empty()){
+                if (std::shared_ptr<const SpriteSheetData> image = SpriteSheetPool::loadTexture(source, nullptr); image && !image->pages.empty()){
+                    textureW = (float)image->pages[0].width;
+                    textureH = (float)image->pages[0].height;
+                }
+            }
+            const Rect rect = sprite.needUpdateFrameRect ? sprite.pendingFrameRect : spriteSourceRect(sprite, *mesh);
+            if (!rect.isNormalized()){
+                native = Vector2(std::fabs(rect.getWidth()), std::fabs(rect.getHeight()));
+            }else if (textureW > 0.0f && textureH > 0.0f){
+                unsigned int w = 0, h = 0;
+                spriteFramePixels(rect, (unsigned int)textureW, (unsigned int)textureH, w, h);
+                native = Vector2((float)w, (float)h);
+            }
+        }
+    }
+    if (sprite.width == 0) out.x = native.x;
+    if (sprite.height == 0) out.y = native.y;
+    return out;
+}
+
+Vector2 MeshSystem::spriteDrawnWorldSize(const SpriteComponent& sprite, const MeshComponent* mesh){
+    const Vector2 pixels = spriteDrawnPixels(sprite, mesh);
+    const float ppu = resolvePixelsPerUnit(sprite.pixelsPerUnit);
+    // a native axis of a sheet sprite over the sheet's Pixels Per Unit (spriteWorldSize's)
+    float nativePpu = ppu;
+    if (sprite.pixelsPerUnit <= 0.0f){
+        if (std::shared_ptr<const SpriteSheetData> sheet = spriteDrawnSheet(sprite); sheet && sheet->pixelsPerUnit > 0.0f) nativePpu = sheet->pixelsPerUnit;
+    }
+    return Vector2(sprite.size.x > 0.0f ? sprite.size.x : pixels.x / (sprite.width > 0 ? ppu : nativePpu),
+                   sprite.size.y > 0.0f ? sprite.size.y : pixels.y / (sprite.height > 0 ? ppu : nativePpu));
+}
+
+bool MeshSystem::spriteLocalBounds(const SpriteComponent& sprite, const MeshComponent* mesh, Vector2& minOut, Vector2& maxOut){
+    const Vector2 size = spriteDrawnWorldSize(sprite, mesh);
+    if (!(size.x > 0.0f) || !(size.y > 0.0f))
+        return false;
+    const float w = size.x, h = size.y;
+    float px = 0.0f, py = 0.0f;
+    switch (sprite.pivotPreset){
+        case PivotPreset::CENTER: px = w * 0.5f; py = h * 0.5f; break;
+        case PivotPreset::TOP_CENTER: px = w * 0.5f; py = h; break;
+        case PivotPreset::BOTTOM_CENTER: px = w * 0.5f; break;
+        case PivotPreset::LEFT_CENTER: py = h * 0.5f; break;
+        case PivotPreset::RIGHT_CENTER: px = w; py = h * 0.5f; break;
+        case PivotPreset::TOP_LEFT: py = h; break;
+        case PivotPreset::BOTTOM_LEFT: break;
+        case PivotPreset::TOP_RIGHT: px = w; py = h; break;
+        case PivotPreset::BOTTOM_RIGHT: px = w; break;
+        case PivotPreset::FRAME:{
+            // a sheet frame's own pivot (source pixels from its top-left); a legacy sprite's centre
+            px = w * 0.5f;
+            py = h * 0.5f;
+            std::shared_ptr<const SpriteSheetData> sheet = spriteDrawnSheet(sprite);
+            if (sheet && !sheet->frames.empty()){
+                const SpriteFrame& frame = sheet->frames[(size_t)std::clamp(sprite.frame, 0, (int)sheet->frames.size() - 1)];
+                if (frame.sourceSize.x > 0.0f && frame.sourceSize.y > 0.0f){
+                    px = frame.pivot.x / frame.sourceSize.x * w;
+                    py = (frame.sourceSize.y - frame.pivot.y) / frame.sourceSize.y * h;
+                }
+            }
+            break;
+        }
+    }
+    minOut = Vector2(-px, -py);
+    maxOut = Vector2(w - px, h - py);
+    return true;
 }
 
 // createSprite sizes the inset by the frame, mirrored frames only flip the sign
@@ -8205,6 +8310,10 @@ bool MeshSystem::updateSheetSprite(SpriteComponent& sprite, MeshComponent& mesh,
     sprite.frame = std::clamp(sprite.frame, 0, frameCount - 1);
 
     const SpriteFrame& frame = sheet.frames[(size_t)sprite.frame];
+    // the native size the frame draws at (pixel ratio applied), for spritePixelSize's readers
+    const float pixelRatio = sheet.pixelRatio.y > 0.0f ? sheet.pixelRatio.x / sheet.pixelRatio.y : 1.0f;
+    sprite.autoWidth = (unsigned int)std::max(0L, std::lround(frame.sourceSize.x * pixelRatio));
+    sprite.autoHeight = (unsigned int)std::max(0L, std::lround(frame.sourceSize.y));
     // Sliced (S45 R6): a bordered frame as its 9-slice; the lattice's grid does not apply to it
     const bool sliced = sprite.drawMode == SpriteDrawMode::SLICED && spriteFrameHasBorder(frame);
     // S94 F49: a Sprite Skin draws a skinned frame through its bones (never instanced: a Sprite
@@ -8468,10 +8577,11 @@ bool MeshSystem::updateInlineAtlas(SpriteComponent& sprite, MeshComponent& mesh)
         return false;
     }
     const SpritePage& page = sheet->pages[frame.page];
-    if ((sprite.width == 0 && sprite.height == 0) || sprite.isAutoSized()){
-        // #549: the frame's size, as createSprite gives it
-        sprite.width = sprite.autoWidth = (unsigned int)std::max(1L, std::lround(std::fabs(pixels.getWidth())));
-        sprite.height = sprite.autoHeight = (unsigned int)std::max(1L, std::lround(std::fabs(pixels.getHeight())));
+    if (sprite.width == 0 || sprite.height == 0){
+        // #549: the frame's size, as createSprite gives it (the source's: the page is not measured)
+        sprite.autoWidth = (unsigned int)std::max(1L, std::lround(std::fabs(pixels.getWidth())));
+        sprite.autoHeight = (unsigned int)std::max(1L, std::lround(std::fabs(pixels.getHeight())));
+        sprite.autoTexture = std::hash<std::string>{}(source);
     }
     if (texture.getPath() != page.texture){
         texture.setAlphaBorderAuto(true);
@@ -8483,8 +8593,9 @@ bool MeshSystem::updateInlineAtlas(SpriteComponent& sprite, MeshComponent& mesh)
         sprite.flipY = sprite.flipY != sprite.mirrorY;
     }
     SpriteFrameGeometryInput input;
-    input.width = sprite.width;
-    input.height = sprite.height;
+    const Vector2 drawn = spritePixelSize(sprite);
+    input.width = (unsigned int)drawn.x;
+    input.height = (unsigned int)drawn.y;
     // the quad in world units, as createSprite makes it (S41: its Pixels Per Unit, else the project's)
     input.pixelsPerUnit = resolvePixelsPerUnit(sprite.pixelsPerUnit);
     // inline frames carry no pivot: From Frame is the centre (createSprite's)
@@ -8544,6 +8655,15 @@ bool MeshSystem::createOrUpdateSprite(SpriteComponent& sprite, MeshComponent& me
     }
     if (updateInlineAtlas(sprite, mesh)){
         return true;
+    }
+
+    // #1006: a native axis follows the texture, as Unity's sprite swap: another one is measured
+    // again (an explicit size skips the compare)
+    if (!sprite.needUpdateSprite && (sprite.width == 0 || sprite.height == 0)){
+        const std::string& textureId = mesh.submeshes[0].material.baseColorTexture.getId();
+        if (!textureId.empty() && std::hash<std::string>{}(textureId) != sprite.autoTexture){
+            sprite.needUpdateSprite = true;
+        }
     }
 
     // a lattice started or stopped deforming it, or asks for another grid

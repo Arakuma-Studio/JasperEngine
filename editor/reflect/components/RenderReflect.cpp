@@ -538,15 +538,14 @@ namespace {
 
     constexpr uint64_t kSprite = UpdateFlags_Sprite;
 
-    // #549: a legacy sprite at 0 x 0 takes its frame's size; a document and a build keep the 0
-    bool spriteSizedByFrame(const void* sprite) { return static_cast<const SpriteComponent*>(sprite)->isAutoSized(); }
-
     constexpr FieldDesc kSpriteFields[] = {
         JE_FIELD(SpriteComponent, enabled),
+        // #549, #1006: 0 is the native size (the frame shown, following each texture and frame);
+        // the size it takes is runtime only (SpriteComponent::autoWidth), never this value
         JE_FIELD(SpriteComponent, width, .flags = NoDefault, .updateFlags = kSprite, .unit = Unit::Pixels,
-                 .tooltip = "0 (with Height 0): the size of the frame shown.", .derivedIf = &spriteSizedByFrame),
+                 .tooltip = "0: the native size (the frame shown, following each texture and frame)."),
         JE_FIELD(SpriteComponent, height, .flags = NoDefault, .updateFlags = kSprite, .unit = Unit::Pixels,
-                 .tooltip = "0 (with Width 0): the size of the frame shown.", .derivedIf = &spriteSizedByFrame),
+                 .tooltip = "0: the native size (the frame shown, following each texture and frame)."),
         JE_FIELD(SpriteComponent, automaticFlipY, .updateFlags = kSprite),
         JE_FIELD(SpriteComponent, flipY, .updateFlags = kSprite, .label = "Texture Flip Y"),
         // S94 F29, F30: Unity's Flip X and Size (world units, an axis at 0 from width/height), written only when set

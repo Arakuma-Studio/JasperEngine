@@ -929,10 +929,20 @@ void editor::SceneWindow::handleResourceFileDragDrop(SceneProject* sceneProject)
                                         if (insideAssets) {
                                             // S42 R7: a sprite takes the import's Pixels Per Unit in the same step
                                             const editor::pixelart::AssignmentDefaults defaults = editor::pixelart::assignmentDefaults(*project, droppedAssetPath);
+                                            // #1006: read before the texture goes in (the step's own write)
+                                            const editor::pixelart::FirstSpriteImage first = isSprite
+                                                ? editor::pixelart::firstSpriteImage(sceneProject->scene, selEntity, newTex.getPath())
+                                                : editor::pixelart::FirstSpriteImage();
                                             auto* cmd = new MultiPropertyCmd();
                                             cmd->addPropertyCmd<Texture>(project, sceneProject->id, selEntity, ComponentType::MeshComponent, propName, newTex);
                                             if (isSprite && defaults.pixelsPerUnit)
                                                 cmd->addPropertyCmd<float>(project, sceneProject->id, selEntity, ComponentType::SpriteComponent, "pixelsPerUnit", (float)*defaults.pixelsPerUnit);
+                                            if (first.native) {
+                                                cmd->addPropertyCmd<unsigned int>(project, sceneProject->id, selEntity, ComponentType::SpriteComponent, "width", 0u);
+                                                cmd->addPropertyCmd<unsigned int>(project, sceneProject->id, selEntity, ComponentType::SpriteComponent, "height", 0u);
+                                            }
+                                            if (first.framePivot)
+                                                cmd->addPropertyCmd<PivotPreset>(project, sceneProject->id, selEntity, ComponentType::SpriteComponent, "pivotPreset", PivotPreset::FRAME);
                                             CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(cmd);
                                         } else {
                                             Backend::getApp().registerOutsideAssetsAlert(receivedStrings[0]);
@@ -1060,8 +1070,11 @@ void editor::SceneWindow::handleResourceFileDragDrop(SceneProject* sceneProject)
                                     const editor::pixelart::AssignmentDefaults defaults = editor::pixelart::assignmentDefaults(*project, droppedAssetPath);
                                     if (defaults.pixelsPerUnit)
                                         cmd->addProperty<float>(ComponentType::SpriteComponent, "pixelsPerUnit", (float)*defaults.pixelsPerUnit);
-                                    cmd->addProperty<unsigned int>(ComponentType::SpriteComponent, "width", tempImage->getWidth());
-                                    cmd->addProperty<unsigned int>(ComponentType::SpriteComponent, "height", tempImage->getHeight());
+                                    // #1006: native (the image's size, following each texture and frame) and
+                                    // From Frame, as a sprite made with its image
+                                    cmd->addProperty<unsigned int>(ComponentType::SpriteComponent, "width", 0u);
+                                    cmd->addProperty<unsigned int>(ComponentType::SpriteComponent, "height", 0u);
+                                    cmd->addProperty<PivotPreset>(ComponentType::SpriteComponent, "pivotPreset", PivotPreset::FRAME);
                                 } else {
                                     cmd = new CreateEntityCmd(project, sceneProject->id, "Image", EntityCreationType::IMAGE);
 

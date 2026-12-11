@@ -41,6 +41,12 @@ namespace {
         return TextureData(16, 8, 16 * 8 * 4, ColorFormat::RGBA, 4, (void*)spriteTestPixels().data());
     }
 
+    // another image, 32 x 4: what a texture swap gives a sprite (#1006)
+    TextureData spriteWideTexture(){
+        static const std::vector<uint8_t> pixels(32 * 4 * 4, 255);
+        return TextureData(32, 4, 32 * 4 * 4, ColorFormat::RGBA, 4, (void*)pixels.data());
+    }
+
     // a sheet of one 16 x 8 frame at 16 pixels per unit, bordered 4 pixels all round
     const std::string& bordered(){
         static const std::string path = "s94-sprite-test://bordered";
@@ -245,6 +251,9 @@ TEST(SpriteTest, InlineSpriteAtZeroSizeFollowsItsFrame){
     s.sprite->setFrame(1);
     expectBounds(s.build().aabb, 0.0f, 0.0f, 8.0f, 2.0f);
     EXPECT_EQ(s.sprite->getHeight(), 2u);
+    // #1006: the size it took is runtime only: width and height keep the 0 they save
+    EXPECT_EQ(s.scene.getComponent<SpriteComponent>(s.sprite->getEntity()).width, 0u);
+    EXPECT_EQ(s.scene.getComponent<SpriteComponent>(s.sprite->getEntity()).height, 0u);
 
     // set by hand: kept across frames
     s.sprite->setSize(4, 4);
@@ -259,6 +268,37 @@ TEST(SpriteTest, InlineSpriteAtZeroSizeFollowsItsFrame){
     SpriteScene whole;
     whole.sprite->setTexture("s94|sprite|white", spriteTestTexture());
     expectBounds(whole.build().aabb, 0.0f, 0.0f, 16.0f, 8.0f);
+}
+
+// #1006: a native sprite (width and height 0, Unity's Simple sprite) takes the size of each texture
+// it is given, as a SpriteRenderer.sprite swap does; a size set by hand keeps the stretch (old games
+// draw as they did), even one equal to the native size; an axis at 0 alone is native
+TEST(SpriteTest, NativeSpriteFollowsATextureSwap){
+    SpriteScene s;
+    s.sprite->setTexture("s94|sprite|white", spriteTestTexture());
+    expectBounds(s.build().aabb, 0.0f, 0.0f, 16.0f, 8.0f);
+    s.sprite->setTexture("s94|sprite|wide", spriteWideTexture());
+    expectBounds(s.build().aabb, 0.0f, 0.0f, 32.0f, 4.0f);
+    EXPECT_EQ(s.sprite->getWidth(), 32u);
+    EXPECT_EQ(s.sprite->getHeight(), 4u);
+
+    // set by hand, the very size it took: its own from then on
+    s.sprite->setSize(32, 4);
+    s.sprite->setTexture("s94|sprite|white", spriteTestTexture());
+    expectBounds(s.build().aabb, 0.0f, 0.0f, 32.0f, 4.0f);
+
+    // one axis at 0: that axis follows the texture
+    s.sprite->setSize(20, 0);
+    expectBounds(s.build().aabb, 0.0f, 0.0f, 20.0f, 8.0f);
+    s.sprite->setTexture("s94|sprite|wide", spriteWideTexture());
+    expectBounds(s.build().aabb, 0.0f, 0.0f, 20.0f, 4.0f);
+
+    // native again: the pivot at the same place of the new size
+    s.sprite->setSize(0, 0);
+    s.sprite->setPivotPreset(PivotPreset::CENTER);
+    expectBounds(s.build().aabb, -16.0f, -2.0f, 16.0f, 2.0f);
+    s.sprite->setTexture("s94|sprite|white", spriteTestTexture());
+    expectBounds(s.build().aabb, -8.0f, -4.0f, 8.0f, 4.0f);
 }
 
 // #371: Sprite.flipY is Unity's Flip Y: the image upside down on a world camera too (it set the

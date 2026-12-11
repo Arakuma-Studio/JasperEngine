@@ -465,10 +465,10 @@ void editor::Stream::decodeSortingFields(const YAML::Node& node, int32_t& sortin
 YAML::Node editor::Stream::encodeSpriteComponent(const SpriteComponent& sprite) {
     YAML::Node node;
     node["enabled"] = YamlNumbers::text(sprite.enabled);
-    // #549: a size taken from the frame shown stays 0, so the sprite follows its frames once loaded
-    const bool sizedByFrame = sprite.isAutoSized();
-    node["width"] = YamlNumbers::integerText(sizedByFrame ? 0u : sprite.width);
-    node["height"] = YamlNumbers::integerText(sizedByFrame ? 0u : sprite.height);
+    // #549, #1006: an axis at 0 saves 0 (the native size, taken again from the frame once loaded);
+    // a size set by hand saves as it is, even when it equals the native one
+    node["width"] = YamlNumbers::integerText(sprite.width);
+    node["height"] = YamlNumbers::integerText(sprite.height);
     node["automaticFlipY"] = YamlNumbers::text(sprite.automaticFlipY);
     node["flipY"] = YamlNumbers::text(sprite.flipY);
     // S94: written only when set (a scene of before is unchanged)

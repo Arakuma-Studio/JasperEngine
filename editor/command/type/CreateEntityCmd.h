@@ -172,6 +172,11 @@ namespace jasperengine::editor{
 
     class CreateEntityCmd: public Command{
 
+    public:
+        // the placeholder size of a Sprite created without an image (pixels each way): what
+        // pixelart::firstSpriteImage reads as "never sized"
+        static constexpr unsigned int NEW_SPRITE_SIZE = 100;
+
     private:
         struct ChildEntityData{
             Entity entity = NULL_ENTITY;
