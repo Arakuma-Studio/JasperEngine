@@ -51,7 +51,11 @@ namespace jasperengine::editor::vcsfiles {
             "Thumbs.db\n"
             "\n"
             "# What a conflicted merge leaves next to a file.\n"
-            "*.orig\n";
+            "*.orig\n"
+            "\n"
+            "# The editor's half-written saves, renamed over their file a moment later: git\n"
+            "# must not stat them (\"git add -A\" fails on one that is gone).\n"
+            "*.je-tmp\n";
 
         // Scenes and project.yaml only diff and merge while every checkout agrees on the
         // line ending, so it is not left to core.autocrlf. Scenes and prefabs merge with the editor's
