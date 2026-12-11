@@ -1455,6 +1455,13 @@ void editor::Exporter::runExport() {
             return;
         }
     }
+    // Code Signing's tools and password, before the compile (nothing when it is off)
+    if (buildMode && config.mode == ExportMode::Desktop && hostBuildPlatform() == BuildPlatform::Windows) {
+        if (const std::string blocker = windowsSigningBlocker(); !blocker.empty()) {
+            setError(blocker);
+            return;
+        }
+    }
     // a build's tree is prepared once the modules it compiles are known (below); the rest write here now
     if (!buildMode && !checkTargetDir()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
@@ -1569,6 +1576,8 @@ void editor::Exporter::runExport() {
             : collectWebArtifacts();
         if (!collected) return;
         if (isCancelled()) { setError("Build cancelled"); return; }
+        // the copied executable is final here (nothing when Code Signing is off)
+        if (config.mode == ExportMode::Desktop && hostBuildPlatform() == BuildPlatform::Windows && !signWindowsBuild(config.destinationDir, false)) return;
 
         if (config.mode == ExportMode::Web && config.webMultithreaded) {
             // the same project again, with pthreads, in a build tree of its own

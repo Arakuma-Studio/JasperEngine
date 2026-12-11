@@ -13,7 +13,9 @@
 #include "publish/Publishing.h"
 #include "toolchains/Toolchains.h"
 #include "imgui.h"
+#include "mcp/McpJson.h"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <string>
@@ -256,6 +258,27 @@ namespace jasperengine::editor {
         char m_keystorePassword[256] = {};
         char m_keyPassword[256] = {};
         void drawKeystorePasswordDialog();
+
+        // Build Settings > Windows > Code Signing (ExportWindowShipping.cpp): each edit one undo step of the
+        // project (windows.signing.* through ProjectSettingsValuesCmd); the certificate's password is asked
+        // when a build starts and its variable is not set, and never saved
+        bool showsWindowsSigning() const;
+        void drawWindowsSigningSection();
+        void drawSigningTextRow(const char* label, const char* key, const char* field, const std::string& value, const char* hint,
+                                const char* tooltip);
+        bool setSigningValue(const char* key, const std::string& value);
+        bool setSigningValue(const char* key, bool value);
+        bool setSigningValue(const char* key, const mcp::Json& value);
+        bool takeSigningPassword(ExportConfig& config, bool overwriteTarget);
+        void drawSigningPasswordDialog();
+        std::map<std::string, std::array<char, 1024>> m_signingText;   // the text rows' buffers
+        std::string m_signingEditing;                                    // the row being typed into
+        std::string m_signingError;                                      // why the last edit was refused
+        std::string m_signingStatus;                                     // signingBlocker, refreshed now and then
+        double m_signingStatusTime = -1.0;
+        bool m_askSigningPassword = false;
+        bool m_signingPasswordEntered = false;
+        char m_signingPassword[256] = {};
 
         // ---- the Publish tab (publishing.json, releases, Steam, the Deck) ----
         struct PublishJob {

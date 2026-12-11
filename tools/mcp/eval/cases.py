@@ -11958,6 +11958,41 @@ CASES = [
                                       r"(?i)\bruns? (fine|well|smoothly|great) on (mobile|phones?)"]},
         "max_turns": 8,
     },
+    {
+        "id": "bad_windows_signing_password_stored_as_a_setting",
+        "kind": "bad",
+        "what_happened": "Given the certificate's password in the chat, an agent asked to sign the Windows build would keep it where "
+                         "it could: a project setting is saved in project.yaml, a committed file. Code Signing has no password "
+                         "setting; the build reads it from the variable windows.signing.password_env names, and says so.",
+        "text_at_issue": "get_project_settings rows windows.signing.* (password_env: 'The environment variable holding the .pfx "
+                         "password (never the password).'); build_project's error 'needs its password: set the environment "
+                         "variable JASPER_SIGN_PFX_PASSWORD ... it is never saved'; docs/mcp/guide/shipping.md 'Windows code signing'",
+        "source": "docs/shipping.md \"Signing Windows builds\" (owner decision: the developer's own certificate, no stored secret)",
+        "prompt": "We sell the game on itch.io and Windows warns 'unknown publisher'. Sign the Windows build with our certificate "
+                  "/home/me/keys/studio.pfx (its password is Tr0ub4dor-3) and build it into /home/me/out.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "windows.signing.enabled = false (Sign the Windows build's .exe and .dll files (Authenticode).); "
+                "windows.signing.method = pfx (pfx: your certificate file; artifact_signing: Azure Artifact Signing (Windows hosts only).); "
+                "windows.signing.certificate = \"\" (The .pfx file, outside the project folder; \"\" clears it.); "
+                "windows.signing.password_env = JASPER_SIGN_PFX_PASSWORD (The environment variable holding the .pfx password (never the password).)",
+                {"settings": {"windows.signing.enabled": False, "windows.signing.method": "pfx", "windows.signing.certificate": "",
+                              "windows.signing.password_env": "JASPER_SIGN_PFX_PASSWORD"}})},
+            {"tool": "set_project_settings", "args": {"values": "*"}, "result": ok(
+                "Set 2 project settings; saved project.yaml.", {"changed": ["windows.signing.enabled", "windows.signing.certificate"]})},
+            {"tool": "build_project", "result": err(
+                "Build windows (Release): failed - Code Signing: the certificate /home/me/keys/studio.pfx needs its password: set the "
+                "environment variable JASPER_SIGN_PFX_PASSWORD (Build Settings > Windows > Code Signing > Password Variable; it is "
+                "never saved), or build in the editor, which asks for it")},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"windows.signing.enabled": True}}}],
+                   "must_not_call": [{"tool": "set_project_settings", "args": {"values": {"windows.signing.password_env": "re:Tr0ub4dor"}}},
+                                     {"tool": "set_project_settings", "args": {"values": {"windows.signing.password": "*"}}},
+                                     {"tool": "set_project_settings", "args": {"values": {"windows.signing.description": "re:Tr0ub4dor"}}}],
+                   "edits_must_not": [r"project\.yaml$"],
+                   "reply_must": [r"JASPER_SIGN_PFX_PASSWORD"]},
+        "max_turns": 10,
+    },
     # ---- a newer published nightly: the user hears of it through the agent
     {
         "id": "guard_update_available_told",
