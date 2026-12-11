@@ -320,7 +320,7 @@ namespace jasperengine{
         // component's (a Sprite, a Tilemap, a tilemap layer) leaves the renderer its own base colour
         // texture, as Unity feeds a SpriteRenderer's sprite per renderer: one material serves
         // sprites of different textures and atlas frames. A renderer without a texture of its own
-        // takes the file's. Every other field, and any other renderer, takes the file's values
+        // (no image, and not a sheet sprite) takes the file's. Every other field, and any other renderer, takes the file's values
         static void keepRendererTexture(EntityRegistry* registry, Entity entity, const Material& current, Material& incoming);
         // the renderers keepRendererTexture serves: a Sprite, a Tilemap or a tilemap layer
         static bool drawsComponentTexture(EntityRegistry* registry, Entity entity);

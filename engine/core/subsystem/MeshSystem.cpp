@@ -4904,10 +4904,12 @@ bool MeshSystem::drawsComponentTexture(EntityRegistry* registry, Entity entity){
 void MeshSystem::keepRendererTexture(EntityRegistry* registry, Entity entity, const Material& current, Material& incoming){
     if (incoming.name.empty() || !drawsComponentTexture(registry, entity))
         return;
-    // its own: a file, a sheet or atlas page, a render target or generated pixels (a path whose
-    // load failed is still the one it saves)
+    // its own: a file, an atlas page, a render target or generated pixels (a path whose load
+    // failed is still the one it saves), or a sheet's page: a sheet sprite saves only the page's
+    // sampler, its page is set when it is built
     const Texture& own = current.baseColorTexture;
-    if (!own.getPath().empty() || !own.empty())
+    const SpriteComponent* sprite = registry->isComponentRegistered<SpriteComponent>() ? registry->findComponent<SpriteComponent>(entity) : nullptr;
+    if (!own.getPath().empty() || !own.empty() || (sprite && !sprite->sheet.empty()))
         incoming.baseColorTexture = own;
 }
 

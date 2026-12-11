@@ -506,7 +506,7 @@ TEST(ProjectPrefabMaterials, ASharedMaterialKeepsEachSpritesTexture) {
     fs::create_directories(root / ".jasperengine");
     std::ofstream(root / "project.yaml") << "name: sharedsprites\n";
     writeSharedMaterial(root, RED);
-    writeTextures(root, {"textures/file.png", "textures/body.png", "textures/arm.png", "textures/tiles.png", "textures/cube.png"});
+    writeTextures(root, {"textures/file.png", "textures/body.png", "textures/arm.png", "textures/tiles.png", "textures/cube.png", "sheets/hero.png"});
     const char* SPRITE_PREFAB = "prefabs/Body.prefab";
 
     {
@@ -516,16 +516,25 @@ TEST(ProjectPrefabMaterials, ASharedMaterialKeepsEachSpritesTexture) {
         SceneProject* sceneProject = project->getScene(sceneId);
         ASSERT_NE(sceneProject, nullptr) << error;
         Scene* scene = sceneProject->scene;
-        auto make = [&](const std::string& name, const std::string& texture, bool sprite, bool tilemap) {
+        auto make = [&](const std::string& name, const std::string& texture, bool sprite, bool tilemap, const std::string& sheet = {}) {
             const Entity entity = scene->createEntity();
             scene->setEntityName(entity, name);
             scene->addComponent<Transform>(entity);
             sceneProject->entities.push_back(entity);
             MeshComponent mesh;
             mesh.numSubmeshes = 1;
-            if (!texture.empty()) mesh.submeshes[0].material.baseColorTexture.setPath(texture);
+            Texture& own = mesh.submeshes[0].material.baseColorTexture;
+            if (!texture.empty()) own.setPath(texture);
+            if (!sheet.empty()) {
+                own.setMinFilter(TextureFilter::NEAREST);
+                own.setMagFilter(TextureFilter::NEAREST);
+            }
             scene->addComponent<MeshComponent>(entity, mesh);
-            if (sprite) scene->addComponent<SpriteComponent>(entity, SpriteComponent());
+            if (sprite) {
+                SpriteComponent component;
+                component.sheet = AssetRef(sheet);
+                scene->addComponent<SpriteComponent>(entity, std::move(component));
+            }
             if (tilemap) scene->addComponent<TilemapComponent>(entity, TilemapComponent());
             return entity;
         };
@@ -534,8 +543,10 @@ TEST(ProjectPrefabMaterials, ASharedMaterialKeepsEachSpritesTexture) {
         const Entity bare = make("Bare", "", true, false);
         const Entity ground = make("Ground", "textures/tiles.png", false, true);
         const Entity cube = make("Cube", "textures/cube.png", false, false);
+        // a sheet sprite before its first build: its page comes from the sheet, its sampler is its own
+        const Entity sheet = make("Sheet", "", true, false, "sheets/hero.png");
         const Material file = readSharedMaterial(root);
-        for (Entity entity : {body, arm, bare, ground, cube}) {
+        for (Entity entity : {body, arm, bare, ground, cube, sheet}) {
             ASSERT_TRUE(CommandHandle::get(sceneId)->addCommandNoMerge(new LinkMaterialCmd(project.get(), sceneId, entity,
                 ComponentType::MeshComponent, "submeshes[0].material", 0, file)));
         }
@@ -545,22 +556,20 @@ TEST(ProjectPrefabMaterials, ASharedMaterialKeepsEachSpritesTexture) {
             EXPECT_EQ(materialOf(scene, ground).baseColorTexture.getPath(), "textures/tiles.png") << when << ": a tilemap";
             EXPECT_EQ(materialOf(scene, bare).baseColorTexture.getPath(), "textures/file.png") << when << ": no texture of its own";
             EXPECT_EQ(materialOf(scene, cube).baseColorTexture.getPath(), "textures/file.png") << when << ": a mesh takes the file's";
+            EXPECT_EQ(materialOf(scene, sheet).baseColorTexture.getPath(), "") << when << ": a sheet sprite's page is its sheet's";
+            EXPECT_EQ(materialOf(scene, sheet).baseColorTexture.getMinFilter(), TextureFilter::NEAREST) << when;
             EXPECT_EQ(materialOf(scene, body).baseColorFactor, RED) << when << ": the rest is the file's";
             EXPECT_EQ(materialOf(scene, body).name.path, SHARED) << when;
             EXPECT_TRUE(project->isMaterialFileLinked(sceneId, body, 0)) << when;
         };
         expectLinked("linked");
 
-        // undo of the Cube's and Bare's links, then of the Body's: its own material again; redo links it again
-        ASSERT_TRUE(CommandHandle::get(sceneId)->undo());
-        ASSERT_TRUE(CommandHandle::get(sceneId)->undo());
-        ASSERT_TRUE(CommandHandle::get(sceneId)->undo());
-        ASSERT_TRUE(CommandHandle::get(sceneId)->undo());
-        ASSERT_TRUE(CommandHandle::get(sceneId)->undo());
+        // undo of every link back to the Body's: its own material again; redo links it again
+        for (int i = 0; i < 6; i++) ASSERT_TRUE(CommandHandle::get(sceneId)->undo());
         EXPECT_EQ(materialOf(scene, body).baseColorTexture.getPath(), "textures/body.png") << "undone";
         EXPECT_TRUE(materialOf(scene, body).name.empty()) << "undone";
         EXPECT_FALSE(project->isMaterialFileLinked(sceneId, body, 0)) << "undone";
-        for (int i = 0; i < 5; i++) ASSERT_TRUE(CommandHandle::get(sceneId)->redo());
+        for (int i = 0; i < 6; i++) ASSERT_TRUE(CommandHandle::get(sceneId)->redo());
         expectLinked("redone");
 
         // the file turns blue and is read again (its hot reload, Stop): the colour follows, the textures stay
@@ -606,7 +615,11 @@ TEST(ProjectPrefabMaterials, ASharedMaterialKeepsEachSpritesTexture) {
         const Entity bare = named(scene, sceneProject->entities, "Bare");
         const Entity ground = named(scene, sceneProject->entities, "Ground");
         const Entity cube = named(scene, sceneProject->entities, "Cube");
-        ASSERT_TRUE(body != NULL_ENTITY && arm != NULL_ENTITY && bare != NULL_ENTITY && ground != NULL_ENTITY && cube != NULL_ENTITY) << when;
+        const Entity sheet = named(scene, sceneProject->entities, "Sheet");
+        ASSERT_TRUE(body != NULL_ENTITY && arm != NULL_ENTITY && bare != NULL_ENTITY && ground != NULL_ENTITY && cube != NULL_ENTITY &&
+                    sheet != NULL_ENTITY) << when;
+        EXPECT_NE(materialOf(scene, sheet).baseColorTexture.getPath(), "textures/file.png") << when << ": a sheet sprite";
+        EXPECT_EQ(materialOf(scene, sheet).baseColorTexture.getMinFilter(), TextureFilter::NEAREST) << when << ": its sampler stays";
         EXPECT_EQ(materialOf(scene, body).baseColorTexture.getPath(), "textures/body.png") << when << ": the prefab instance";
         EXPECT_EQ(materialOf(scene, arm).baseColorTexture.getPath(), "textures/arm.png") << when;
         EXPECT_EQ(materialOf(scene, ground).baseColorTexture.getPath(), "textures/tiles.png") << when;
