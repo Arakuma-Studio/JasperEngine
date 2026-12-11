@@ -476,11 +476,49 @@ TEST(ModuleUsage, BundlesNeedASigningKeyOrProtectContent) {
     usage = ModuleUsageDetector::analyze(scan);
     EXPECT_EQ(modules(usage), "bundles");
     EXPECT_EQ(usage.firstEvidence("bundles"), "Project Settings > Player > Build: Protect Content");
-    // the full, ui and core variants carry it; the lite ones do not
+    // the full, ui and core variants carry it, and lite3d and lite2d have a twin with it
     for (const PlayerVariant& variant : PlayerRuntimes::variants()) {
         const bool has = std::find(variant.modules.begin(), variant.modules.end(), "bundles") != variant.modules.end();
-        EXPECT_EQ(has, variant.name == "full" || variant.name == "ui" || variant.name == "core") << variant.name;
+        const bool twin = variant.name == "lite3d-bundles" || variant.name == "lite2d-bundles";
+        EXPECT_EQ(has, variant.name == "full" || variant.name == "ui" || variant.name == "core" || twin) << variant.name;
     }
+}
+
+// content-bundles.md, Deviations: a 2D or light 3D game with bundles takes the lite variant with the
+// module (685 KiB more) rather than core (13.6 MB more); without that runtime installed, the next one
+// that has the module; a game without bundles still takes plain lite2d
+TEST(PlayerVariants, ABundlesGameTakesTheLiteVariantWithTheModule) {
+    EXPECT_EQ(PlayerRuntimes::variantFor({"physics2d", "navigation", "bundles"}).name, "lite2d-bundles");
+    EXPECT_EQ(PlayerRuntimes::variantFor({"physics3d", "navigation", "bundles"}).name, "lite3d-bundles");
+    // of the two with as many modules, the later (smaller) one
+    EXPECT_EQ(PlayerRuntimes::variantFor({"bundles"}).name, "lite2d-bundles");
+    EXPECT_EQ(PlayerRuntimes::variantFor({"physics2d", "navigation"}).name, "lite2d");
+    EXPECT_EQ(PlayerRuntimes::variantFor({"physics3d"}).name, "lite3d");
+    EXPECT_EQ(PlayerRuntimes::variantFor({"voxel", "bundles"}).name, "core");
+
+    // every release runtime installed, each its variant's modules, larger as variants.json lists them
+    // (the measured order: core 50.9 MB, lite3d-bundles, lite2d-bundles 37.3, lite3d, lite2d 36.6)
+    std::vector<PlayerInfo> installed;
+    uint64_t bytes = 100;
+    for (const PlayerVariant& variant : PlayerRuntimes::variants()) {
+        PlayerInfo info;
+        info.id = PlayerRuntimes::runtimeId("linux", "x64", "glcore", false, variant.suffix);
+        info.features = variant.modules;
+        info.shippedBytes = bytes--;
+        installed.push_back(info);
+    }
+    auto without = [&](const std::string& suffix) {
+        std::vector<PlayerInfo> out;
+        for (const PlayerInfo& info : installed)
+            if (info.id != PlayerRuntimes::runtimeId("linux", "x64", "glcore", false, suffix)) out.push_back(info);
+        return out;
+    };
+    const std::vector<std::string> game2D = {"physics2d", "navigation", "bundles"};
+    EXPECT_EQ(PlayerRuntimes::smallestWith(installed, game2D)->id, "linux-x64-glcore-release-lite2d-bundles");
+    EXPECT_EQ(PlayerRuntimes::smallestWith(without("lite2d-bundles"), game2D)->id, "linux-x64-glcore-release-core")
+        << "lite3d-bundles has no 2D physics: the next with the module is core";
+    EXPECT_EQ(PlayerRuntimes::smallestWith(installed, {"physics2d", "navigation"})->id, "linux-x64-glcore-release-lite2d");
+    EXPECT_EQ(PlayerRuntimes::smallestWith(installed, {"physics3d", "bundles"})->id, "linux-x64-glcore-release-lite3d-bundles");
 }
 
 TEST(ModuleUsage, StripEngineCodeOffNeedsEveryModule) {
@@ -761,7 +799,7 @@ TEST(PlayerVariants, TheSmallestVariantHoldingTheModules) {
     EXPECT_EQ(PlayerRuntimes::variantFor({"htmlui", "video", "voxel"}).name, "full");
     for (const PlayerVariant& variant : variants) {
         const bool has = std::find(variant.modules.begin(), variant.modules.end(), "voxel") != variant.modules.end();
-        EXPECT_EQ(has, variant.name != "lite3d" && variant.name != "lite2d") << variant.name;
+        EXPECT_EQ(has, variant.name.rfind("lite", 0) != 0) << variant.name;
     }
     for (const PlayerVariant& variant : variants)
         for (const std::string& module : variant.modules)
@@ -792,7 +830,7 @@ TEST(PlayerVariants, TerrainWorldInFullUiAndCore) {
     EXPECT_EQ(PlayerRuntimes::variantFor({"htmlui", "video", "terrainworld"}).name, "full");
     for (const PlayerVariant& variant : PlayerRuntimes::variants()) {
         const bool has = std::find(variant.modules.begin(), variant.modules.end(), "terrainworld") != variant.modules.end();
-        EXPECT_EQ(has, variant.name != "lite3d" && variant.name != "lite2d") << variant.name;
+        EXPECT_EQ(has, variant.name.rfind("lite", 0) != 0) << variant.name;
     }
 }
 

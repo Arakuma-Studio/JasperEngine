@@ -4,7 +4,7 @@ image of docker/runtime.Dockerfile:
 
     tools/build.sh linux                      # the editor install (build/linux/editor-install)
     tools/build.sh players                    # Linux runtimes; PLAYER_PLATFORM=web for the web ones
-    tools/build.sh exec runtime python3 tools/ci/test_player_cli.py [--only linux,audio,components,variants,web,bundles-web,bundles-off,model-capacity,fallback]
+    tools/build.sh exec runtime python3 tools/ci/test_player_cli.py [--only linux,audio,components,variants,web,bundles-web,bundles-off,bundles-lite,model-capacity,fallback]
 
 - linux (AC1): `jasperengine-editor build --platform linux` of tools/fixtures/unified-lighting
   with each Linux backend whose runtime is installed (--backends), timed (R28: <= 20 s with a warm
@@ -51,6 +51,8 @@ image of docker/runtime.Dockerfile:
 - bundles-off (content-bundles.md, Deviations: the S34 module bundles): tools/fixtures/bundles
   without its signing key and bundle definitions, built with the lite release player, which leaves the
   module out; the game runs and its Bundles.list() and Bundles.info() answer not_available.
+- bundles-lite: the same fixture with a bundle signing key builds with lite2d-bundles (the lite2d player with the
+  module), runs, and Bundles.list() names its embedded base.
 - fallback (AC3): tools/fixtures/prefab-runtime (C++ scripts) reports `method: compile` and
   `compile_reason: C++ scripts (...)`, and here fails with `needs a C++ toolchain`; with
   --method prebuilt it fails listing the reasons.
@@ -315,6 +317,37 @@ def check_bundles_off(args, players: Path, out: Path) -> None:
     if game.returncode != 0:
         raise Failure(f"bundles-off: the player exited {game.returncode}:\n{log[-3000:]}")
     print(f"ok: bundles-off: {player[0] if player else '?'} has no bundles module; Bundles.list() answers not_available")
+
+
+def check_bundles_lite(args, players: Path, out: Path) -> None:
+    """content-bundles.md, Deviations (the S34 module bundles): tools/fixtures/bundles WITH a bundle signing key (so the
+    module is needed) and nothing else of a larger variant is built with the smallest installed Linux release player
+    that has the module, the lite2d one with it (lite2d-bundles); the game runs and Bundles.list() names its embedded
+    base."""
+    installed = {p.name for p in players.iterdir()} if players.is_dir() else set()
+    backend = next((b for b in args.backends.split(",") if f"linux-x64-{b}-release-lite2d-bundles" in installed), None)
+    if not backend:
+        raise Failure(f"no linux-x64-<backend>-release-lite2d-bundles runtime in {players}: PLAYER_VARIANTS=lite2d-bundles tools/build.sh players")
+    project = fresh_copy(FIXTURES / "bundles", out / "bundles-lite-project")
+    secret = out / "bundles-lite-key" / "game.jbkey"
+    shutil.rmtree(secret.parent, ignore_errors=True)
+    env = {**editor_env(players), "JASPER_BUNDLE_SIGNING_KEY": str(secret), "SOURCE_DATE_EPOCH": "1000"}
+    run(["dbus-run-session", "--", args.editor, "bundle", "create-key", "--project", project, "--secret", secret], env=env)
+    with Xvfb():
+        result = run(["dbus-run-session", "--", args.editor, "build", "--project", project, "--platform", "linux", "--backend", backend,
+                      "--method", "prebuilt", "--out", out / "bundles-lite"], env=env)
+        player = lines(result, "player")
+        if player != [f"linux-x64-{backend}-release-lite2d-bundles"] or "bundles" not in lines(result, "modules")[0].split():
+            raise Failure(f"bundles-lite: the build did not take the lite2d player with the bundles module:\n{result.stdout[-3000:]}")
+        exe = Path(lines(result, "executable")[0])
+        game = run([exe, "--headless", "--after-ready", "--quit-after", "30", "--fixed-fps", "60"], cwd=exe.parent, timeout=600, check=False)
+    log = game.stdout + game.stderr
+    for needle in ("Bundles: 1 embedded, 0 files in", "[bundles] bundle base 1000 embedded active"):
+        if needle not in log:
+            raise Failure(f"bundles-lite: the game did not log {needle!r} (exit {game.returncode}):\n{log[-3000:]}")
+    if game.returncode != 0:
+        raise Failure(f"bundles-lite: the player exited {game.returncode}:\n{log[-3000:]}")
+    print(f"ok: bundles-lite: built with {player[0]}; Bundles.list() names the embedded base")
 
 
 def set_web_threads(project: Path, on: bool) -> None:
@@ -767,7 +800,7 @@ def main() -> int:
     parser.add_argument("--players", type=Path, default=REPO / "build/players")
     parser.add_argument("--out", type=Path, default=REPO / "build/player-cli")
     parser.add_argument("--backends", default="glcore,gles3,vulkan")
-    parser.add_argument("--only", default="linux,audio,components,variants,web,bundles-web,bundles-off,model-capacity,fallback")
+    parser.add_argument("--only", default="linux,audio,components,variants,web,bundles-web,bundles-off,bundles-lite,model-capacity,fallback")
     parser.add_argument("--skip", default="", help="checks of --only left out (audio without a development player)")
     parser.add_argument("--write-goldens", action="store_true")
     parser.add_argument("--titleart-off-build", type=Path, default=REPO / "build/linux/engine-titleart-off",
@@ -778,7 +811,7 @@ def main() -> int:
         return 1
     args.out.mkdir(parents=True, exist_ok=True)
     checks = {"linux": check_linux, "audio": check_audio, "components": check_components, "variants": check_variants, "web": check_web,
-              "bundles-web": check_bundles_web, "bundles-off": check_bundles_off, "model-capacity": check_model_capacity, "fallback": check_fallback, "titleart-off": check_titleart_off}
+              "bundles-web": check_bundles_web, "bundles-off": check_bundles_off, "bundles-lite": check_bundles_lite, "model-capacity": check_model_capacity, "fallback": check_fallback, "titleart-off": check_titleart_off}
     try:
         skipped = [name for name in args.skip.split(",") if name]
         for name in (*args.only.split(","), *skipped):
