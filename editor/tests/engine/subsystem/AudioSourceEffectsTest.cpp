@@ -505,6 +505,41 @@ TEST_F(AudioSourceEffectTails, ATailFollowsTheSourcesVolumeAndPause) {
     EXPECT_GT(level(from + 0.02, now()), 0.0f) << "and it goes on after the pause";
 }
 
+// A ringing tail plays on its group's bus: the group's mute and volume reach it, and the Master bus's
+// pause (AudioSystem.pauseAll; a group has no pause of its own) holds it and lets it go on
+TEST_F(AudioSourceEffectTails, ATailFollowsItsGroupsMuteVolumeAndPause) {
+    AudioSource sound = echoShot();
+    sound.play();
+    // the mixer's frame too: group values reach their buses there (the test mixes by itself)
+    auto mixerFrame = [](double) { AudioMixer::update(0.02, 0.0); };
+    listen(0.22, mixerFrame);
+    const float dry = level(0.02, 0.08);
+    ASSERT_GT(level(0.12, 0.18), dry * 0.25f) << "the first repeat rang";
+
+    ASSERT_TRUE(AudioMixer::setGroupMute("A", true));
+    double from = now();
+    listen(0.08, mixerFrame);
+    EXPECT_EQ(loudestFrom(from + 0.04), 0.0f) << "group A muted: its tail is silent";
+    ASSERT_TRUE(AudioMixer::setGroupMute("A", false));
+
+    // -6.02 dB: half; repeat 3 (0.3 to 0.4 s) is dry / 8, so dry / 16 heard
+    ASSERT_TRUE(AudioMixer::setTarget(AudioMixer::findGroupId("A") + "/volume", -6.0206f));
+    listen(0.10, mixerFrame);
+    const float expected = dry / 16.0f;
+    EXPECT_NEAR(level(0.34, 0.38), expected, expected * 0.1f) << "group A at half: the tail at half";
+    ASSERT_TRUE(AudioMixer::setTarget(AudioMixer::findGroupId("A") + "/volume", 0.0f));
+
+    AudioMixer::setMasterPaused(true);
+    from = now();
+    listen(0.3, mixerFrame);
+    EXPECT_EQ(loudestFrom(from + 0.04), 0.0f) << "the Master bus paused: the tail holds";
+    EXPECT_GT(soloud().getVoiceCount(), buses) << "held, not ended";
+    AudioMixer::setMasterPaused(false);
+    from = now();
+    listen(0.1, mixerFrame);
+    EXPECT_GT(level(from + 0.02, now()), 0.0f) << "and it goes on after the pause";
+}
+
 // A source without a tail effect (none, a low-pass, a bypassed echo with a low-pass) ends as before:
 // the same voice count frame by frame. Printed too, for the run without REQ-47 to compare.
 TEST_F(AudioSourceEffectTails, AFilterOnlySourceEndsAsWithoutEffects) {
