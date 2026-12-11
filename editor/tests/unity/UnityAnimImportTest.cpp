@@ -9,7 +9,8 @@
 // settings; a muscle-only clip refused; a controller with sub-state machines, every transition
 // kind, Solo, 1D / 2D / nested blend trees and a masked additive layer, its motions and mask
 // imported beside it through the fixture project's GUIDs and reused on a second import; a mask's
-// body parts and transform list.
+// body parts and transform list. #986: mirror_x through a controller's clips, and the mirror a
+// reused clip has.
 
 #include <gtest/gtest.h>
 
@@ -88,6 +89,35 @@ namespace {
             if (path.filename() == name) return text;
         }
         return std::string();
+    }
+
+    // a report clip's mirror_x; "absent" when it has none
+    UnityAnimJson mirrorOf(const UnityAnimJson& clip) {
+        return clip.contains("mirror_x") ? clip["mirror_x"] : UnityAnimJson("absent");
+    }
+
+    // every position x and quaternion y, z of `imported` against the clip importAnimFile makes
+    // with `mirrorX`: whether they all match; `nonZero` counts the values that tell the mirrors apart
+    bool transformKeysMatch(const ClipData& imported, const fs::path& unityFile, bool mirrorX, int& nonZero) {
+        AnimImportOptions reference;
+        reference.mirrorX = mirrorX;
+        const AnimImportResult expected = importAnimFile(unityFile, reference);
+        EXPECT_TRUE(expected.ok) << expected.error;
+        bool match = expected.ok;
+        for (const ClipTrackData& track : expected.clip.tracks) {
+            if (track.channel != ClipChannel::Position && track.channel != ClipChannel::Rotation) continue;
+            const ClipTrackData* got = trackNamed(imported, track.path, track.channel);
+            if (!got || got->keys.size() != track.keys.size()) return false;
+            for (size_t k = 0; k < track.keys.size(); k++) {
+                for (size_t c = 0; c < track.keys[k].value.size() && c < got->keys[k].value.size(); c++) {
+                    const float want = track.keys[k].value[c];
+                    const bool mirrorable = track.channel == ClipChannel::Position ? c == 0 : (c == 1 || c == 2);
+                    if (mirrorable && std::fabs(want) > 1e-4f) nonZero++;
+                    match = match && std::fabs(got->keys[k].value[c] - want) < 1e-4f;
+                }
+            }
+        }
+        return match;
     }
 
 }
@@ -337,6 +367,114 @@ TEST(UnityControllerImportTest, StatesTransitionsBlendTrees) {
     const anim::ControllerParseResult second = anim::parseController(again.files.front().second);
     ASSERT_TRUE(second.ok);
     EXPECT_EQ(stateNamed(second.data.layers[0].machine, "Idle")->motion.clip.guid, idle->motion.clip.guid);
+}
+
+// #986: mirror_x reaches every clip a controller imports (its states, blend tree children and the
+// other layer's state); the default mirrors X as before; a reused clip says which mirror its
+// transform keys match, with a note when it is not this import's, and null once it was changed
+TEST(UnityControllerImportTest, MirrorXReachesEveryClipAndReuseSaysWhich) {
+    UnityImportTemp assets;
+    const char* clipNames[] = {"Walk.anim", "Run.anim", "Idle.anim"};
+    AssetImportOptions options;
+    options.file = UNITY_ANIMATIONS / "Hero.controller";
+    options.engineAssets = assets.root;
+
+    // the default: X mirrored
+    options.dest = assets.root / "hero" / "Hero.controller";
+    const AssetImportResult mirrored = importUnityAnimationAsset(options);
+    ASSERT_TRUE(mirrored.ok) << mirrored.error;
+    for (const char* name : clipNames) {
+        SCOPED_TRACE(name);
+        const anim::ClipParseResult parsed = anim::parseClip(importedText(mirrored, name));
+        ASSERT_TRUE(parsed.ok());
+        int nonZero = 0;
+        EXPECT_TRUE(transformKeysMatch(*parsed.data, UNITY_ANIMATIONS / name, true, nonZero));
+    }
+
+    // mirror_x false: every clip with Unity's X
+    options.dest = assets.root / "pets" / "Pet.controller";
+    options.mirrorX = false;
+    const AssetImportResult plain = importUnityAnimationAsset(options);
+    ASSERT_TRUE(plain.ok) << plain.error;
+    ASSERT_EQ(plain.files.size(), 5u) << plain.report.dump(2);
+    int told = 0;
+    for (const char* name : clipNames) {
+        SCOPED_TRACE(name);
+        const anim::ClipParseResult parsed = anim::parseClip(importedText(plain, name));
+        ASSERT_TRUE(parsed.ok());
+        int nonZero = 0;
+        EXPECT_TRUE(transformKeysMatch(*parsed.data, UNITY_ANIMATIONS / name, false, nonZero));
+        int unused = 0;
+        if (nonZero > 0) {
+            EXPECT_FALSE(transformKeysMatch(*parsed.data, UNITY_ANIMATIONS / name, true, unused)) << "the mirror changes this clip";
+        }
+        told += nonZero;
+    }
+    ASSERT_GT(told, 0) << "the fixture clips have X values the mirror changes";
+    ASSERT_EQ(plain.report["clips"].size(), 3u);
+    for (const UnityAnimJson& c : plain.report["clips"]) {
+        EXPECT_FALSE(c["reused"].get<bool>()) << c.dump();
+        EXPECT_EQ(mirrorOf(c), UnityAnimJson(false)) << c.dump();
+    }
+    for (const auto& [path, text] : plain.files) {
+        ASSERT_TRUE(io::writeFileAtomic(path, text).written());
+    }
+
+    auto reusedMirrorNotes = [](const AssetImportResult& result) {
+        int count = 0;
+        for (const UnityAnimJson& note : result.report["notes"]) {
+            if (note.value("code", std::string()) == "reused-mirror") count++;
+        }
+        return count;
+    };
+
+    // the default beside them: the unmirrored clips are reused as they are, and said to be
+    options.dest = assets.root / "pets" / "Pet 2.controller";
+    options.mirrorX = true;
+    const AssetImportResult other = importUnityAnimationAsset(options);
+    ASSERT_TRUE(other.ok) << other.error;
+    EXPECT_EQ(other.files.size(), 1u) << other.report.dump(2);
+    for (const UnityAnimJson& c : other.report["clips"]) {
+        EXPECT_TRUE(c["reused"].get<bool>()) << c.dump();
+        EXPECT_EQ(mirrorOf(c), UnityAnimJson(false)) << c.dump();
+    }
+    EXPECT_EQ(reusedMirrorNotes(other), 3) << other.report["notes"].dump(2);
+
+    // the same mirror again: reused, nothing to say
+    options.dest = assets.root / "pets" / "Pet 3.controller";
+    options.mirrorX = false;
+    const AssetImportResult same = importUnityAnimationAsset(options);
+    ASSERT_TRUE(same.ok) << same.error;
+    for (const UnityAnimJson& c : same.report["clips"]) {
+        EXPECT_TRUE(c["reused"].get<bool>()) << c.dump();
+        EXPECT_EQ(mirrorOf(c), UnityAnimJson(false)) << c.dump();
+    }
+    EXPECT_EQ(reusedMirrorNotes(same), 0) << same.report["notes"].dump(2);
+
+    // a reused clip edited since: its mirror cannot be told
+    anim::ClipParseResult edited = anim::parseClip(importedText(plain, "Walk.anim"));
+    ASSERT_TRUE(edited.ok());
+    ClipTrackData* moved = nullptr;
+    for (ClipTrackData& track : edited.data->tracks) {
+        if (track.channel == ClipChannel::Position && !track.keys.empty()) moved = &track;
+    }
+    ASSERT_TRUE(moved);
+    moved->keys.back().value[1] += 0.5f;
+    ASSERT_TRUE(io::writeFileAtomic(assets.root / "pets" / "Walk.anim", anim::writeClip(*edited.data)).written());
+    options.dest = assets.root / "pets" / "Pet 4.controller";
+    const AssetImportResult changed = importUnityAnimationAsset(options);
+    ASSERT_TRUE(changed.ok) << changed.error;
+    bool walkUnknown = false;
+    for (const UnityAnimJson& c : changed.report["clips"]) {
+        EXPECT_TRUE(c["reused"].get<bool>()) << c.dump();
+        if (c["path"] == "pets/Walk.anim") {
+            walkUnknown = mirrorOf(c).is_null();
+        } else {
+            EXPECT_EQ(mirrorOf(c), UnityAnimJson(false)) << c.dump();
+        }
+    }
+    EXPECT_TRUE(walkUnknown) << changed.report["clips"].dump(2);
+    EXPECT_EQ(reusedMirrorNotes(changed), 1) << changed.report["notes"].dump(2);
 }
 
 // AC34

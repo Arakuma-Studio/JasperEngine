@@ -155,6 +155,7 @@
 #include <mutex>
 #include <atomic>
 #include <algorithm>
+#include <cctype>
 #include <cassert>
 #include <unordered_set>
 #include "audio/AudioAnalysis.h"
@@ -3874,11 +3875,12 @@ void editor::ProjectWindow::duplicateSelection() {
     }
 }
 
-void editor::ProjectWindow::importUnityAnimations(const std::vector<fs::path>& files, const fs::path& directory) {
+void editor::ProjectWindow::importUnityAnimations(const std::vector<fs::path>& files, const fs::path& directory, bool mirrorX) {
     for (const fs::path& file : files) {
         unity::AssetImportOptions options;
         options.file = file;
         options.dest = unity::freeImportPath(directory, file);
+        options.mirrorX = mirrorX;
         const unity::AssetImportResult result = unity::importUnityAnimationIntoProject(project, options);
         const std::string name = editor::FileUtils::pathToUtf8(file.filename());
         if (!result.ok) {
@@ -3897,6 +3899,38 @@ void editor::ProjectWindow::importUnityAnimations(const std::vector<fs::path>& f
         }
     }
     scanDirectory(currentPath);
+}
+
+void editor::ProjectWindow::offerUnityAnimationImport(const std::vector<fs::path>& files, const fs::path& directory) {
+    std::string names;
+    bool curves = false;
+    for (const fs::path& file : files) {
+        names += (names.empty() ? "" : ", ") + editor::FileUtils::pathToUtf8(file.filename());
+        std::string ext = file.extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        curves = curves || ext == ".anim" || ext == ".controller";
+    }
+    const std::string message = names + (files.size() == 1 ? " is a Unity asset" : " are Unity assets") +
+        " (YAML), which JasperEngine does not read. Import as JasperEngine assets (the clips and masks a controller uses come along)? "
+        "No copies the files as they are.";
+    auto copyRaw = [this, files, directory]() {
+        std::vector<std::string> raw;
+        for (const fs::path& file : files) raw.push_back(file.string());
+        project->getProjectCommandHistory()->addCommand(new CopyFileCmd(project, raw, directory.string(), true));
+        scanDirectory(currentPath);
+    };
+    if (!curves) {
+        editor::getEditorHost().registerConfirmAlert("Import Unity Animation", message,
+                                                     [this, files, directory]() { importUnityAnimations(files, directory, true); }, copyRaw);
+        return;
+    }
+    ConfirmCheckbox mirror;
+    mirror.label = "Mirror X (convert Unity's left-handed 3D)";
+    mirror.tooltip = "Unity is left-handed: on, the clips' X is mirrored for 3D. Turn it off for 2D rigs (sprites), whose X stays as in Unity.";
+    mirror.agentNote = "for the other value import with edit_animation or edit_animator_controller create {unity, mirror_x}";
+    editor::getEditorHost().registerCheckboxConfirmAlert("Import Unity Animation", message, mirror,
+                                                         [this, files, directory](bool mirrorX) { importUnityAnimations(files, directory, mirrorX); },
+                                                         copyRaw);
 }
 
 void editor::ProjectWindow::importExternalPaths(const std::vector<std::string>& sourcePaths, const fs::path& targetDirectory) {
@@ -3935,20 +3969,7 @@ void editor::ProjectWindow::importExternalPaths(const std::vector<std::string>& 
     }
 
     if (!unityAssets.empty()) {
-        std::string names;
-        for (const fs::path& file : unityAssets) names += (names.empty() ? "" : ", ") + editor::FileUtils::pathToUtf8(file.filename());
-        editor::getEditorHost().registerConfirmAlert(
-            "Import Unity Animation",
-            names + (unityAssets.size() == 1 ? " is a Unity asset" : " are Unity assets") +
-                " (YAML), which JasperEngine does not read. Import as JasperEngine assets (the clips and masks a controller uses come along)? "
-                "No copies the files as they are.",
-            [this, unityAssets, targetDirectory]() { importUnityAnimations(unityAssets, targetDirectory); },
-            [this, unityAssets, targetDirectory]() {
-                std::vector<std::string> raw;
-                for (const fs::path& file : unityAssets) raw.push_back(file.string());
-                project->getProjectCommandHistory()->addCommand(new CopyFileCmd(project, raw, targetDirectory.string(), true));
-                scanDirectory(currentPath);
-            });
+        offerUnityAnimationImport(unityAssets, targetDirectory);
     }
 
     if (validPaths.empty()) {

@@ -101,6 +101,12 @@ void EditorHost::registerConfirmAlert(std::string, std::string, std::function<vo
     }
 }
 
+void EditorHost::registerCheckboxConfirmAlert(std::string, std::string, ConfirmCheckbox checkbox, std::function<void(bool)> onYes, std::function<void()>) {
+    if (onYes) {
+        onYes(checkbox.value);
+    }
+}
+
 void EditorHost::registerThreeButtonAlert(std::string, std::string, std::function<void()> onYes, std::function<void()>, std::function<void()>) {
     if (onYes) {
         onYes();

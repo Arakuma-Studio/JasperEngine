@@ -638,8 +638,12 @@ namespace jasperengine::editor {
         // the folder Assets > Create makes things in
         fs::path createTargetDirectory() const;
         // Unity YAML .anim / .controller / .mask files as engine assets in `directory` (S94 F35,
-        // F36): each one undo step, numbered past existing names, its report in the Console
-        void importUnityAnimations(const std::vector<fs::path>& files, const fs::path& directory);
+        // F36): each one undo step, numbered past existing names, its report in the Console;
+        // mirrorX: the clips' X mirrored (Unity's left-handed 3D), off for 2D rigs
+        void importUnityAnimations(const std::vector<fs::path>& files, const fs::path& directory, bool mirrorX);
+        // asks before importUnityAnimations, with the Mirror X choice when a file has curves (an
+        // .anim or a .controller); No copies the files as they are
+        void offerUnityAnimationImport(const std::vector<fs::path>& files, const fs::path& directory);
         // why a Lua script can't be created in `directory` ("" when it can): outside the Lua directory
         std::string luaScriptRefusal(const fs::path& directory) const;
         // Assets > Create > Pose Animation: a .poseanim with one neutral pose (Pose Animation window)

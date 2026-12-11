@@ -1104,11 +1104,22 @@ bool importUnityAnimatorAsset(const CallPtr& call, Project* project, const fs::p
     if (!args.contains("create") || !args["create"].is_object()) return false;
     const Json& create = args["create"];
     const std::string ext = std::string(".") + kind;
+    const bool controller = std::string(kind) == "controller";
     for (auto it = create.begin(); it != create.end(); ++it) {
-        if (it.key() != "unity") {
-            call->fail("create: unknown key \"" + it.key() + "\" (create is true, or {unity: \"<absolute Unity " + ext + " path>\"}).");
+        if (it.key() == "mirror_x" && controller) continue;
+        if (it.key() == "mirror_x") {
+            call->fail("create.mirror_x applies to a Unity .controller (the clips it imports); a mask has no curves to mirror.");
             return true;
         }
+        if (it.key() != "unity") {
+            call->fail("create: unknown key \"" + it.key() + "\" (create is true, or {unity: \"<absolute Unity " + ext + " path>\"" +
+                       (controller ? ", mirror_x?" : "") + "}).");
+            return true;
+        }
+    }
+    if (create.contains("mirror_x") && !create["mirror_x"].is_boolean()) {
+        call->fail("create.mirror_x must be true (the default: Unity's left-handed X mirrored, for 3D) or false (2D rigs).");
+        return true;
     }
     for (const char* other : {"ops", "from_player", "default", "body_parts", "root_hierarchy", "paths", "from_model", "preview_model"}) {
         if (args.contains(other)) {
@@ -1130,6 +1141,7 @@ bool importUnityAnimatorAsset(const CallPtr& call, Project* project, const fs::p
     unity::AssetImportOptions options;
     options.file = file;
     options.dest = absolute;
+    options.mirrorX = create.value("mirror_x", true);
     const unity::AssetImportResult result = unity::importUnityAnimationIntoProject(project, options);
     if (!result.ok) {
         call->fail("create.unity: " + result.error);
@@ -1141,9 +1153,16 @@ bool importUnityAnimatorAsset(const CallPtr& call, Project* project, const fs::p
     std::string text = stored + ": imported " + result.report.value("source", std::string()) + " (" + std::to_string(files.size()) +
                        " file(s), one project undo step)";
     const size_t unmapped = result.report.contains("unmapped") ? result.report["unmapped"].size() : 0;
+    std::string next;
+    for (const Json& note : result.report.value("notes", Json::array())) {
+        if (note.value("code", std::string()) != "reused-mirror") continue;
+        next += (next.empty() ? "" : "; ") + note.value("message", std::string());
+        text += "\n" + note.value("message", std::string());
+    }
     if (unmapped) {
-        out["next"] = "unity.unmapped lists what has no engine equivalent: fix each with edit_animator_controller ops (a model's clip: "
-                      "set_state {clip: \"<model>#<clip>\"} once the model is in the project)";
+        next += std::string(next.empty() ? "" : "; ") +
+                "unity.unmapped lists what has no engine equivalent: fix each with edit_animator_controller ops (a model's clip: "
+                "set_state {clip: \"<model>#<clip>\"} once the model is in the project)";
         text += "; " + std::to_string(unmapped) + " unmapped item(s): see unity.unmapped";
         size_t shown = 0;
         for (const Json& miss : result.report["unmapped"]) {
@@ -1151,6 +1170,7 @@ bool importUnityAnimatorAsset(const CallPtr& call, Project* project, const fs::p
             text += "\n" + miss.value("what", std::string()) + ": " + miss.value("reason", std::string());
         }
     }
+    if (!next.empty()) out["next"] = next;
     call->ok(text, out);
     return true;
 }
@@ -1821,7 +1841,7 @@ void registerAnimatorTools(McpRegistry& registry) {
             "from_player: a state per Animation Player clip.";
         tool.inputSchema = object({
             {"path", assetPath("")},
-            {"create", any("true, or {unity: an absolute Unity .controller}")},
+            {"create", any("true, or {unity: an absolute Unity .controller, mirror_x: false for 2D}")},
             {"from_player", entityRef("A GameObject with an Animation Player.")},
             {"ops", array(anyObject("{op, ...fields}"), "")},
             {"scene", sceneRef()}

@@ -553,8 +553,8 @@ Extend before adding (AGENTS.md "Adding an MCP tool"). Reflection-driven fields 
   - **`apply_material_preset`** descends (F23).
   - **`edit_animation`:** `create: {unity: "<abs .anim>", mirror_x}` (F35), and `root_motion` gets
     the F32 fields.
-  - **`edit_animator_controller` `create: {unity}`** and **`edit_avatar_mask` `create: {unity}`**
-    (F36).
+  - **`edit_animator_controller` `create: {unity, mirror_x}`** and **`edit_avatar_mask` `create: {unity}`**
+    (F36; `mirror_x` on the controller since #986).
   - **`set_model_import_settings`:** F40 and F43 keys.
   - **`get_model_info`:** `drawn_by` and `first_frame_differs` (F40, F45).
   - **`set_texture_import_settings`:** `import_mode: layers` (F48).
