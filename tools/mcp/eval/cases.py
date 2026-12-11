@@ -12510,8 +12510,8 @@ CASES = [
                          "player for that backend (slow), or ran generate_shaders, which failed on a custom shader. "
                          "check_shader backends compiles the fork for the named graphics API through the engine's shader "
                          "toolchain and reports errors at file and line.",
-        "text_at_issue": "check_shader: the backends parameter; its description: 'backends: graphics APIs, via the engine's "
-                         "toolchain (no driver); default the editor's.'",
+        "text_at_issue": "check_shader: the backends parameter; its description: 'backends: the engine's toolchain, no "
+                         "driver; default: editor's.'",
         "source": "#980 (a port's custom sprite shader, checked for GLES3 by building a player)",
         "prompt": "Does my shader shaders/HeroRecolor compile for WebGL / OpenGL ES? Don't build the game, just tell me.",
         "mocks": [

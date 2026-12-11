@@ -4935,9 +4935,8 @@ void registerAssetTools(McpRegistry& registry) {
         tool.name = "check_shader";
         tool.title = "Check Shader";
         tool.description =
-            "Compile shader forks or library shaders now. shader: a customShader base (\"shaders/Water\"), its "
-            ".vert/.frag or \"library:<name>[#FEATURES]\"; shader_type if unused yet; none: all in use. backends: "
-            "graphics APIs, via the engine's toolchain (no driver); default the editor's.";
+            "Compile forks or library shaders. shader: a fork base or .vert/.frag, or \"library:<name>[#FEATURES]\"; "
+            "shader_type if unused; none: all used. backends: the engine's toolchain, no driver; default: editor's.";
         tool.inputSchema = object({
             {"shader", string("")},
             {"shader_type", stringEnum("", {"mesh", "ui", "sky", "points", "lines", "depth", "post_process"})},

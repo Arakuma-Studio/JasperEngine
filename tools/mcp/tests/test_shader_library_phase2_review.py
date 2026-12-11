@@ -347,16 +347,14 @@ async def test_generate_shaders_compiles_project_forks(ed: Editor):
     project"), by the key get_build_info lists for it."""
     async with project_scene(ed, "test_generate_shaders_compiles_project_forks", with_texture=False) as SCENE:
         await sprite_fork(ed, "SpriteForkGen")
+        # (it stays in the build: a build keeps its last scene)
         await ed.call("edit_build_scenes", action="add", scene=SCENE)
-        try:
-            await ed.call("save_scene")
-            shaders = (await ed.call("get_build_info", include_shaders=True))["shaders"]
-            fork_keys = [s["key"] for s in shaders if "SpriteForkGen" in s["name"]]
-            ed.check(fork_keys, f"the fork's variant is in the build list: {[s['name'] for s in shaders]}")
-            out = ed.scratch.root / "sprite-fork-shaders"
-            r = await ed.call("generate_shaders", output_dir=str(out), backends=["opengles"], format="binary",
-                              shaders=fork_keys, timeout_seconds=600)
-            ed.check_eq(r["status"], "succeeded", f"{r}"[:800])
-            ed.check(len(list(out.rglob("*.sdat"))) == len(fork_keys), f"one file a key: {sorted(p.name for p in out.rglob('*'))}")
-        finally:
-            await ed.call("edit_build_scenes", action="remove", scene=SCENE)
+        await ed.call("save_scene")
+        shaders = (await ed.call("get_build_info", include_shaders=True))["shaders"]
+        fork_keys = [s["key"] for s in shaders if "SpriteForkGen" in s["name"]]
+        ed.check(fork_keys, f"the fork's variant is in the build list: {[s['name'] for s in shaders]}")
+        out = ed.scratch.root / "sprite-fork-shaders"
+        raw = await ed.call_raw("generate_shaders", {"output_dir": str(out), "backends": ["opengles"], "format": "binary",
+                                                     "shaders": fork_keys, "timeout_seconds": 600}, timeout=700)
+        ed.check(not raw.is_error and raw.value.get("status") == "succeeded", f"the project's fork generates: {raw.text[:1500]}")
+        ed.check(len(list(out.rglob("*.sdat"))) == len(fork_keys), f"one file a key: {sorted(p.name for p in out.rglob('*'))}")
