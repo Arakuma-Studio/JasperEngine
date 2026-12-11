@@ -203,7 +203,7 @@ TEST_F(MicrophonePlaybackTest, NothingARealMicrophoneRecordedLeaves) {
     ASSERT_EQ(Microphone::createClip("take", -1.0, -1.0, error), "microphone:take") << error;
 
     // audio_session's microphone result: its fields, none of them samples
-    const nlohmann::json report = microphoneReport(Microphone::getStatus());
+    const nlohmann::json report = editor::microphoneReport(Microphone::getStatus());
     const std::set<std::string> fields = {"declared", "permission", "source", "recording", "seconds", "buffer_seconds", "loop",
                                           "position", "sample_rate", "level", "peak", "stop_reason", "clips"};
     std::set<std::string> got;

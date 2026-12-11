@@ -162,21 +162,26 @@ local Repeater = { properties = {} }
 
 function Repeater:init()
     self.frame = 0
+    self.recorded = 0
+    self.granted = false
     RegisterEngineEvent(self, "onUpdate")
     Microphone.requestPermission(function(granted, permission)
         print("mic permission " .. permission)
-        if granted then
-            local ok, why = Microphone.start({ seconds = 5 })
-            print("mic start " .. tostring(ok) .. " " .. tostring(why))
-        end
+        self.granted = granted
     end)
 end
 
 function Repeater:onUpdate()
-    if not Microphone.isRecording then return end
     self.frame = self.frame + 1
+    -- tried every 10 frames until it records: play start runs frames before the agent feeds the test source
+    if self.granted and self.recorded == 0 and not Microphone.isRecording and self.frame % 10 == 0 then
+        local ok, why = Microphone.start({ seconds = 5 })
+        print("mic start " .. tostring(ok) .. " " .. tostring(why))
+    end
+    if not Microphone.isRecording then return end
+    self.recorded = self.recorded + 1
     -- the frame that starts it records nothing yet: 60 frames of 1/60 s after it
-    if self.frame == 61 then
+    if self.recorded == 61 then
         print(string.format("mic level %.2f", Microphone.level))
         Microphone.stop()
         local clip = Microphone.createClip("take")
@@ -210,7 +215,7 @@ async def test_microphone_repeats_the_test_tone(ed: Editor):
     await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True)
     fed = await ed.call("audio_session", action="microphone", feed={"hz": 440, "level": 0.5})
     ed.check_eq((fed["declared"], fed["permission"]), (True, "granted"), f"{fed}")
-    await ed.call("wait", frames=75)
+    await ed.call("wait", frames=90)
     mic = await ed.call("audio_session", action="microphone")
     lines = [e["message"] for e in await ed.console_since("last", limit=200) if e.get("message", "").startswith("mic ")]
     ed.check("mic permission granted" in lines, f"{lines}")
