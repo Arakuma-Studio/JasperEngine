@@ -178,8 +178,10 @@ async def test_child_ui_scene_lays_out_for_the_play_resolution(ed: Editor):
         await ed.call("set_child_scene", scene=main, child=hud, start_active=True)
         await ed.call("save_scene", scene=main, path="PortraitMain.scene")
 
-        # 1080x2400: the canvas 2784 wide at that aspect, and Expand's UI size the same
-        portrait = [2784, round(2784 * 2400 / 1080)]
+        def portrait(width, height):
+            # Fit Width: the canvas 2784 wide at the view's aspect, and Expand's UI size the same
+            return [2784, round(2784 * height / width)]
+
         results = {}
         for front in ("main", "hud", "switched"):
             await ed.call("focus_window", window="scene", scene=hud if front == "hud" else main)
@@ -190,15 +192,32 @@ async def test_child_ui_scene_lays_out_for_the_play_resolution(ed: Editor):
                     await ed.call("wait", frames=2)
                     await ed.call("configure_game_view", resolution="1080x2400")
                 await ed.call("wait", frames=3)
-                results[front] = (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0]
+                results[front] = ((1080, 2400), (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0])
             finally:
                 await ed.call("play", action="stop")
-        for front, got in results.items():
-            ed.check_eq([round(v) for v in got["canvas"]], portrait, f"{front}: the game canvas: {results}")
-            ed.check_eq([round(v) for v in got["ui"]], portrait, f"{front}: the UI size: {results}")
+
+        # sizes changed in quick succession while playing, the main thread held between them (the
+        # reporter's machine under load): each settles once frames have run
+        await ed.call("play", action="start", scene=main)
+        try:
+            steps = ((720, 1560), (1080, 2400), (2400, 1080), (720, 1560), (1080, 1920), (720, 1560))
+            for index, (width, height) in enumerate(steps):
+                await ed.call("configure_game_view", resolution=f"{width}x{height}")
+                await ed.call("eval_lua", code="local x = 0 for i = 1, 20000000 do x = x + i end return x > 0")
+                if index % 2 == 0:
+                    continue
+                await ed.call("wait", frames=3)
+                results[f"rapid{index}"] = ((width, height), (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0])
+        finally:
+            await ed.call("play", action="stop")
+
+        for front, ((width, height), got) in results.items():
+            expected = portrait(width, height)
+            ed.check_eq([round(v) for v in got["canvas"]], expected, f"{front}: the game canvas: {results}")
+            ed.check_eq([round(v) for v in got["ui"]], expected, f"{front}: the UI size: {results}")
             for panel in ("backdrop", "safe"):
-                ed.check(abs(got[panel][1] - portrait[1]) <= 1 and abs(got[panel][0] - portrait[0]) <= 1,
-                         f"{front}: {panel} covers the portrait UI: {results}")
+                ed.check(abs(got[panel][1] - expected[1]) <= 1 and abs(got[panel][0] - expected[0]) <= 1,
+                         f"{front}: {panel} covers the UI: {results}")
     finally:
         await ed.call("configure_game_view", resolution="free")
         await ed.call("set_project_settings", values={"graphics.ui_scale": {"mode": "follow_game_canvas"}})
