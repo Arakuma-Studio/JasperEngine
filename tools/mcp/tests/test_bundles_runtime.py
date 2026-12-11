@@ -404,7 +404,7 @@ async def test_protected_content_in_a_real_player(ed: Editor):
         clear = real.scratch.root / "clear-game"
         r = await real.call("build_project", output_dir=str(clear), mode="player", platform="linux", timeout_seconds=1200)
         real.check_eq(r["status"], "succeeded", f"{r}")
-        real.check_eq(r.get("protection"), "none", f"{r}")
+        real.check_eq(r["result"].get("protection"), "none", f"{r}")
         found = _markers_in(_shipped_files(clear))
         real.check_eq(sorted(found), sorted(MARKERS), f"the unprotected build holds the markers: {found}")
 
@@ -413,7 +413,7 @@ async def test_protected_content_in_a_real_player(ed: Editor):
         out = real.scratch.root / "protected-game"
         r = await real.call("build_project", output_dir=str(out), mode="player", platform="linux", timeout_seconds=1200)
         real.check_eq(r["status"], "succeeded", f"{r}")
-        real.check_eq(r.get("protection"), "basic", f"{r}")
+        real.check_eq(r["result"].get("protection"), "basic", f"{r}")
         shipped = _shipped_files(out)
         # (the scratch folder's own path holds no marker, so a name found is a shipped file's)
         real.check_eq(_markers_in(shipped), {}, "AC19: no marker in any shipped file of the protected build")
