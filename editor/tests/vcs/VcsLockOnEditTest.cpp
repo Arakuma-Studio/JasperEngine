@@ -227,7 +227,9 @@ TEST_F(VcsLockOnEditTest, UndoTheEditUndoesOnlyItsOwnEdit) {
     EXPECT_TRUE(history()->isApplied(hero));
 
     // with nothing on top of it, Undo the Edit takes exactly the edit that asked
-    if (!openPrompts().empty()) ASSERT_TRUE(answer("edit_without_lock"));
+    if (!openPrompts().empty()) {
+        ASSERT_TRUE(answer("edit_without_lock"));
+    }
     const uint64_t villain = editMeta("assets/villain.png");
     frames();
     ASSERT_TRUE(EditorModal::topModal(info));
