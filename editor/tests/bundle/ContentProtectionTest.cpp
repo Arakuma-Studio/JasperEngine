@@ -533,8 +533,11 @@ TEST(ProtectedLua, TreeCompilesToBytecodeThatKeepsPathAndLine) {
         // files under the Lua root that are not Lua stay as they are
         EXPECT_EQ(fileText(lua / "data" / "level.json"), "{\"markerJson\": 1}");
         const std::string message = chunkError(chunk);
-        if (strip) EXPECT_FALSE(holds(message, "games/Mini.lua:4:")) << message;
-        else EXPECT_TRUE(holds(message, "games/Mini.lua:4: boom markerString")) << message;
+        if (strip) {
+            EXPECT_FALSE(holds(message, "games/Mini.lua:4:")) << message;
+        } else {
+            EXPECT_TRUE(holds(message, "games/Mini.lua:4: boom markerString")) << message;
+        }
     }
     // a script that does not compile fails with its path and line
     jasperengine::test::TestTempDir broken("protected-lua-broken");
@@ -580,7 +583,9 @@ TEST(ProtectedPack, DecryptOnReadOverheadIsReported) {
     auto timeReads = [&](const fs::path& file, bool encrypted) {
         jb::BundlePack pack;
         EXPECT_EQ(pack.openFile(file, &error), jb::PackStatus::Ok) << error;
-        if (encrypted) EXPECT_EQ(pack.unlock(jb::makeContentCipher(key.key), &error), jb::PackStatus::Ok) << error;
+        if (encrypted) {
+            EXPECT_EQ(pack.unlock(jb::makeContentCipher(key.key), &error), jb::PackStatus::Ok) << error;
+        }
         std::vector<uint8_t> out;
         double best = 1e9;
         for (int round = 0; round < 5; round++) {
@@ -599,7 +604,9 @@ TEST(ProtectedPack, DecryptOnReadOverheadIsReported) {
     const double slack = editor::test::perfSlack();
     // R63's bound is on a real read (R36's, which decompresses and hashes too); this one is the
     // cipher's share alone on a stored entry, held to the measured speed with room
-    if (slack > 0.0) EXPECT_LT(encryptedMs - clearMs, megabytes / 300.0 * 1000.0 * slack);
+    if (slack > 0.0) {
+        EXPECT_LT(encryptedMs - clearMs, megabytes / 300.0 * 1000.0 * slack);
+    }
 }
 
 }
