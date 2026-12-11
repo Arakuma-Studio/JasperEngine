@@ -54,6 +54,9 @@ namespace jasperengine::editor{
         // Hands every dirty map over and waits. False when a write failed: it stays with the writer
         // and is retried at the next flush, so the caller keeps the scene modified (R31).
         bool flushAll();
+        // Names every dirty map on stderr and drops it, writing nothing: a Project destroyed after the
+        // engine's shutdown, when the write path's statics are gone
+        void abandonAll();
 
         // How many maps wait for their debounce
         size_t pendingCount() const;
