@@ -41,12 +41,13 @@ image of docker/runtime.Dockerfile:
   other's (pngdiff --tolerance 24 --max-fraction 0.01), and in the web players (pthreads and
   single-thread), by the browser gate.
 - bundles-web (docs/specs/content-bundles.md AC12, R32): tools/fixtures/bundles (a menu and a
-  download-only minigame bundle), signed with a key made here, built for the web with base only, and
+  download-only minigame bundle), signed with a key made here, built for the web (the pthreads
+  player) with base only, and
   its minigame exported for the web; in the browser gate (tools/web/gates/prebuilt-bundles.json) the
   game downloads the bundle with Http.download from another origin (CORS, as a game's server) into
   data://bundles/ (IndexedDB), mounts it and plays its scene, and after a reload finds it there at
-  start. With a 4 MiB file in the bundle, the page's memory (measureUserAgentSpecificMemory) is
-  compared with a build that downloads nothing: the cost of a downloaded bundle on the web.
+  start. With a 4 MiB file in the bundle, the page's memory (measureUserAgentSpecificMemory) and its
+  site's storage are printed beside a build that downloads nothing: what a downloaded bundle costs.
 - fallback (AC3): tools/fixtures/prefab-runtime (C++ scripts) reports `method: compile` and
   `compile_reason: C++ scripts (...)`, and here fails with `needs a C++ toolchain`; with
   --method prebuilt it fails listing the reasons.
@@ -419,14 +420,21 @@ class CorsHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-# what the page holds in memory, JavaScript and WebAssembly (cross-origin isolated pages only)
-MEMORY_EVAL = ("(async () => { const m = performance.measureUserAgentSpecificMemory ? await performance.measureUserAgentSpecificMemory() : null;"
-               " return {bytes: m ? m.bytes : null, heap: performance.memory ? performance.memory.usedJSHeapSize : null}; })()")
+# what the page holds: its memory (JavaScript and WebAssembly; cross-origin isolated pages only) and
+# its site's storage (IndexedDB), as a JSON text (each part's error in its place when it has none)
+MEMORY_EVAL = ("(async () => { const out = {};"
+               " try { out.bytes = (await performance.measureUserAgentSpecificMemory()).bytes; } catch (e) { out.bytesError = String(e); }"
+               " try { out.heap = performance.memory.usedJSHeapSize; } catch (e) { out.heapError = String(e); }"
+               " try { out.storage = (await navigator.storage.estimate()).usage; } catch (e) { out.storageError = String(e); }"
+               " return JSON.stringify(out); })()")
 
 
 def page_memory(output: str) -> dict:
-    found = re.search(r"browser_gate: eval .* = (\{.*\})$", output, re.MULTILINE)
-    return json.loads(found.group(1)) if found else {}
+    found = re.search(r"^browser_gate: eval .* = (\".*\")$", output, re.MULTILINE)
+    try:
+        return json.loads(json.loads(found.group(1))) if found else {}
+    except (ValueError, TypeError):
+        return {}
 
 
 def check_bundles_web(args, players: Path, out: Path) -> None:
@@ -442,6 +450,8 @@ def check_bundles_web(args, players: Path, out: Path) -> None:
         builds = {}
         for name, url in (("bundles-web", f"http://127.0.0.1:{server.server_address[1]}/minigame.jbundle"), ("bundles-web-none", "none")):
             project = fresh_copy(FIXTURES / "bundles", out / f"{name}-project")
+            # the pthreads player: bundle reads on worker threads go through the main thread's file system
+            set_web_threads(project, True)
             (project / "data" / "bundle-url.txt").write_text(url + "\n")
             # incompressible: the bundle's download is about this size
             (project / "data" / "blob.bin").write_bytes(hashlib.shake_256(b"bundles-web").digest(4 * 1024 * 1024))
@@ -478,10 +488,10 @@ def check_bundles_web(args, players: Path, out: Path) -> None:
             memory[name] = page_memory(result.stdout)
         print("ok: bundles-web: downloaded into data://bundles/ (IndexedDB), mounted, its scene played; found there at the next start")
         mounted, none = memory["bundles-web"], memory["bundles-web-none"]
-        for key in ("bytes", "heap"):
-            if mounted.get(key) is not None and none.get(key) is not None:
-                print(f"bundles-web memory ({key}): {mounted[key]} with the {size}-byte bundle in data://bundles/, {none[key]} without: "
-                      f"{mounted[key] - none[key]:+d} bytes")
+        print(f"bundles-web page after the mount and a restart: {mounted}; a build that downloads nothing: {none}")
+        for key in ("bytes", "heap", "storage"):
+            if isinstance(mounted.get(key), int) and isinstance(none.get(key), int):
+                print(f"bundles-web {key}: {mounted[key] - none[key]:+d} bytes with the {size}-byte bundle in data://bundles/")
     finally:
         server.shutdown()
 
