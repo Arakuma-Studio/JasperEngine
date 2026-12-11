@@ -5468,6 +5468,7 @@
 		4A534E53D433D225AD59C037 /* ContentKeyVault.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E537A82988B11B0E20D /* ContentKeyVault.cpp */; };
 		4A534E5345DDC3AC280F6A44 /* ContentKeyVault.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E537A82988B11B0E20D /* ContentKeyVault.cpp */; };
 		4A534E47E4DD049721C0C4DA /* ContentKeyVault.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4751B3616386E2F603 /* ContentKeyVault.h */; };
+		4A534E47A66017ABD52417D9 /* ContentKeyRoutine.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E473BA2BA5B68DBCD19 /* ContentKeyRoutine.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10389,6 +10390,7 @@
 		4A534E4723E03F948CCFE23B /* LuaContentViews.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LuaContentViews.h; sourceTree = "<group>"; };
 		4A534E537A82988B11B0E20D /* ContentKeyVault.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ContentKeyVault.cpp; sourceTree = "<group>"; };
 		4A534E4751B3616386E2F603 /* ContentKeyVault.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ContentKeyVault.h; sourceTree = "<group>"; };
+		4A534E473BA2BA5B68DBCD19 /* ContentKeyRoutine.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ContentKeyRoutine.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -17245,6 +17247,7 @@
 				4A534E477F5595616BB91F2D /* Bundles.h */,
 				4A534E537A82988B11B0E20D /* ContentKeyVault.cpp */,
 				4A534E4751B3616386E2F603 /* ContentKeyVault.h */,
+				4A534E473BA2BA5B68DBCD19 /* ContentKeyRoutine.h */,
 			);
 			path = bundle;
 			sourceTree = "<group>";
@@ -18321,6 +18324,7 @@
 				4A534E477C411CEF6E9314F1 /* Bundles.h in Headers */,
 				4A534E472F9B84B6926B8F81 /* LuaContentViews.h in Headers */,
 				4A534E47E4DD049721C0C4DA /* ContentKeyVault.h in Headers */,
+				4A534E47A66017ABD52417D9 /* ContentKeyRoutine.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
