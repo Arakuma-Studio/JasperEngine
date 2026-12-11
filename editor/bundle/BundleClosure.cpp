@@ -425,6 +425,9 @@ namespace {
             const LuaPaths named = luaPaths(text);
             for (const std::string& literal : named.literals) {
                 std::string target = literalTarget(literal);
+                // a dotted module name kept as data and required later (JasperArcade's
+                // DuoObjects.TYPES = {Door = "duo.objects.DuoDoor"}, require(TYPES[t])): the module's file
+                if (target.empty() && literal.find('.') != std::string::npos && bundleModuleShaped(literal)) target = requireTarget(literal);
                 if (!target.empty()) out.refs.push_back({std::move(target), {path, literal, BundleReasonKind::Literal, std::string(), 0}, BundleNeed::Optional});
             }
             for (const LuaNamedPattern& pattern : named.patterns) {

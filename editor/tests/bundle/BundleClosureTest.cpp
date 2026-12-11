@@ -166,7 +166,11 @@ namespace {
                       "local hud = \"asset://ui/a_hud.html\"\n"
                       "local levels = \"data/a_levels.json\"\n"
                       "function GameA.hat(name) return \"Sprites/Hats/\" .. name .. \".png\" end\n"
+                      // module names kept as data, required by a key known at run time (JasperArcade's DuoObjects.TYPES)
+                      "local TYPES = { spawn = \"games.a.spawn\", none = \"games.a.missing\" }\n"
+                      "function GameA.make(kind) return require(TYPES[kind]) end\n"
                       "return GameA\n");
+            dir.write("scripts/games/a/spawn.lua", "return {}\n");
             dir.write("scripts/games/b/GameB.lua",
                       "local Util = require(\"shared.util\")\n"
                       "local tex = \"textures/shared.png\"\n"
@@ -276,7 +280,7 @@ TEST_F(BundleClosureTest, EachBundleHoldsExactlyWhatItsScenesReach) {
         "assets/textures/from_json.png", "assets/textures/hud.png", "assets/textures/shared.png",
         "assets/ui/a_hud.html",
         "prefabs/BulletA.prefab", "prefabs/EnemyA.prefab", "prefabs/Wheel.prefab",
-        "scripts/games/a/GameA.lua", "scripts/lua/shared/deep.lua", "scripts/shared/util.lua"}));
+        "scripts/games/a/GameA.lua", "scripts/games/a/spawn.lua", "scripts/lua/shared/deep.lua", "scripts/shared/util.lua"}));
 
     const BundleContents* b = closure.find("minigame-b");
     ASSERT_NE(b, nullptr);
@@ -297,6 +301,7 @@ TEST_F(BundleClosureTest, EachBundleHoldsExactlyWhatItsScenesReach) {
     EXPECT_EQ(shared->reason.via, "scripts/games/a/GameA.lua");
     EXPECT_EQ(shared->reason.line, 3u);
     EXPECT_EQ(fileOf(*b, "scripts/shared/util.lua").alsoIn, std::vector<std::string>{"minigame-a"});
+    EXPECT_EQ(fileOf(*a, "scripts/games/a/spawn.lua").reason.field, "games.a.spawn");
     // a String property of a script names a module (require) or a file the script loads
     const BundleContentFile& config = fileOf(*b, "scripts/games/b/BConfig.lua");
     EXPECT_EQ(config.reason.kind, "script_property");
@@ -395,7 +400,8 @@ TEST_F(BundleClosureTest, RequireChainsLiteralsAndPatterns) {
     const BundleClosure closure = computeBundleClosure(*project, input());
     const BundleContents& a = *closure.find("minigame-a");
     const BundleContents& b = *closure.find("minigame-b");
-    EXPECT_EQ(a.luaFiles, (std::vector<std::string>{"scripts/games/a/GameA.lua", "scripts/lua/shared/deep.lua", "scripts/shared/util.lua"}));
+    EXPECT_EQ(a.luaFiles, (std::vector<std::string>{"scripts/games/a/GameA.lua", "scripts/games/a/spawn.lua", "scripts/lua/shared/deep.lua",
+                                                    "scripts/shared/util.lua"}));
     const BundleContentFile* deep = a.findFile("scripts/lua/shared/deep.lua");
     ASSERT_NE(deep, nullptr);
     EXPECT_EQ(deep->reason.kind, "lua_require");
