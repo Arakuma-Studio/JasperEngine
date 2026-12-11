@@ -120,6 +120,10 @@ namespace jasperengine::editor {
         // empty keystore: the debug keystore
         std::string keystorePassword;
         std::string keyPassword;
+        // Windows Code Signing: the certificate's password the editor asked for this build (never
+        // saved); not given: the variable windows.signing.password_env names
+        bool signingPasswordGiven = false;
+        std::string signingPassword;
         // iOS: the simulator's unsigned .app instead of an archive
         bool iosSimulator = false;
         // the Build Profile the build resolves (docs/specs/build-profiles.md); "" none: today's build.
@@ -219,6 +223,11 @@ namespace jasperengine::editor {
         std::string engineLibraryId;
         std::vector<std::string> engineLibraryReasons;
         std::string engineLibraryNext;
+        // Windows Code Signing: the tool, the files it signed (relative to the output) and those signed
+        // already that it left alone
+        std::string signingTool;
+        std::vector<std::string> signedFiles;
+        std::vector<std::string> signingKept;
     };
 
     struct ExportProgress {
@@ -489,6 +498,11 @@ namespace jasperengine::editor {
         bool writeContentManifest(bool prebuilt);
         bool finalizeLinux();
         bool finalizeWindows();
+        // Build Settings > Windows > Code Signing: what stops it before anything is built ("" none or
+        // off), and the signing of every .exe and .dll below `root` once nothing changes them any more
+        // (a prebuilt build's content manifest takes their signed hashes); a no-op when it is off
+        std::string windowsSigningBlocker() const;
+        bool signWindowsBuild(const fs::path& root, bool prebuilt);
         bool finalizeMacOS();
         bool finalizeWeb();
         bool finalizeAndroid();

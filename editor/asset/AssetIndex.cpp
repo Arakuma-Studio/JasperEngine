@@ -68,12 +68,27 @@ namespace {
     // 4: .vfx Visual Effects are referrers (VFX R105)
     // 5: inline styles, RCSS decorators, Lua paths joined from literals and runtime-built ones (#261)
     // 6: Lua paths joined inside a call's arguments (#261)
-    constexpr int indexCacheVersion = 6;
+    // 7: runtime-built paths say whether they are broad, for Referenced Only builds (#261)
+    constexpr int indexCacheVersion = 7;
 
     std::string indexExtension(const std::string& path) {
         std::string ext = fs::path(path).extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return ext;
+    }
+
+    // the Lua calls that load an asset by a path a script may build (the bindings': textures,
+    // sounds, models, data assets), by the name before their "("
+    bool isRuntimeAssetLoader(const std::string& callee) {
+        static const char* const loaders[] = {"Texture", "loadTextureFromFile", "loadSound", "loadModel", "loadGLTF", "loadOBJ", "setTexture",
+                                              "setShaderTexture", "setShaderCubeTexture", "setNormalTexture", "setHeaderTexture",
+                                              "setFillTexture", "setBarTexture", "DataAsset.load"};
+        const size_t cut = callee.find_last_of(".:");
+        const std::string last = cut == std::string::npos ? callee : callee.substr(cut + 1);
+        for (const char* loader : loaders) {
+            if (callee == loader || (std::string(loader).find('.') == std::string::npos && last == loader)) return true;
+        }
+        return false;
     }
 
     std::string indexJoinRelative(const std::string& root, const std::string& path) {
@@ -353,11 +368,24 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
                         while (!prefix.empty() && (prefix[0] == '\'' || prefix[0] == '"' || std::isspace(static_cast<unsigned char>(prefix[0])))) prefix.erase(0, 1);
                     }
                     suffix = suffix.substr(0, suffix.find_first_of("'\")?#"));
-                    const std::string fromRoot = TextReferences::assetRootTarget(prefix);
-                    // a folder below the root and a folder or a name in it ("/ui/" alone is half a project)
+                    // from the assets root ("/x", "asset://x"); else assets-relative, as the engine's
+                    // loaders take it, but only when the string reaches one of them or ends in an
+                    // asset's extension ("score: " .. n is no path)
+                    const bool scheme = prefix.compare(0, 8, "asset://") == 0 || prefix.compare(0, 8, "ASSET://") == 0;
+                    const bool rootAbsolute = scheme || (!prefix.empty() && prefix[0] == '/' && prefix.compare(0, 2, "//") != 0);
+                    const std::string fromRoot = scheme ? prefix.substr(8) : rootAbsolute ? prefix.substr(1) : prefix;
+                    if (!fromRoot.empty() && !TextReferences::isLocalTarget(fromRoot)) continue;
+                    const bool loaded = std::any_of(chain.callees.begin(), chain.callees.end(), isRuntimeAssetLoader);
+                    const size_t dot = suffix.rfind('.');
+                    const AssetTypeInfo* suffixType = dot == std::string::npos ? nullptr : AssetTypes::find(fs::path("assets/x" + suffix.substr(dot)), fs::path("assets"));
+                    const bool assetSuffix = suffixType && suffixType->type != AssetType::Unknown && suffixType->type != AssetType::Script;
+                    if (!rootAbsolute && !loaded && !assetSuffix) continue;
+                    // a folder below the root and a folder or a name in it; a shorter one ("/ui/",
+                    // "/" .. x) is broad: find_references ignores it, a build keeps all it can name
                     const size_t slash = fromRoot.find('/');
-                    if (fromRoot.empty() || slash == std::string::npos || slash == 0 || slash + 1 >= fromRoot.size()) continue;
-                    runtimePaths->push_back({(roots.assetsDir.empty() || roots.assetsDir == "." ? std::string() : roots.assetsDir + "/") + fromRoot, suffix, chain.line});
+                    const bool broad = slash == std::string::npos || slash == 0 || slash + 1 >= fromRoot.size();
+                    if (broad && fromRoot.empty() && !loaded && !assetSuffix) continue;
+                    runtimePaths->push_back({(roots.assetsDir.empty() || roots.assetsDir == "." ? std::string() : roots.assetsDir + "/") + fromRoot, suffix, chain.line, broad});
                 }
                 for (const TextReference& reference : TextReferences::scanLua(text)) {
                     const std::string module = TextReferences::luaModulePath(reference.target);
@@ -814,14 +842,25 @@ fs::path AssetIndex::cacheFile() const {
     return projectPath / ".jasperengine" / "assetdb" / "deps.json";
 }
 
+std::vector<AssetIndex::RuntimePath> AssetIndex::runtimePathsOf(const Guid& referrer) const {
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto found = referrers.find(referrer);
+    return found == referrers.end() ? std::vector<RuntimePath>() : found->second.runtimePaths;
+}
+
+bool AssetIndex::RuntimePath::matches(const std::string& path) const {
+    return path.size() >= prefix.size() + suffix.size() && path.compare(0, prefix.size(), prefix) == 0 &&
+           path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
 std::vector<AssetIndex::RuntimePathMatch> AssetIndex::runtimePathsTo(const std::string& targetPath, size_t limit, size_t& total) const {
     std::vector<RuntimePathMatch> found;
     total = 0;
     std::lock_guard<std::mutex> lock(mutex);
     for (const auto& [guid, referrer] : referrers) {
         for (const RuntimePath& pattern : referrer.runtimePaths) {
-            if (targetPath.size() < pattern.prefix.size() + pattern.suffix.size() || targetPath.compare(0, pattern.prefix.size(), pattern.prefix) != 0 ||
-                targetPath.compare(targetPath.size() - pattern.suffix.size(), pattern.suffix.size(), pattern.suffix) != 0) continue;
+            if (pattern.broad) continue;
+            if (!pattern.matches(targetPath)) continue;
             found.push_back({referrer.path, pattern});
         }
     }
@@ -855,7 +894,7 @@ void AssetIndex::loadCache() {
         }
         if (item.contains("rp")) {
             for (const Json& pattern : item["rp"]) {
-                referrer.runtimePaths.push_back({pattern.value("p", std::string()), pattern.value("s", std::string()), pattern.value("l", 1u)});
+                referrer.runtimePaths.push_back({pattern.value("p", std::string()), pattern.value("s", std::string()), pattern.value("l", 1u), pattern.value("b", false)});
             }
         }
         referrers[guid] = std::move(referrer);
@@ -878,7 +917,7 @@ void AssetIndex::saveCache() const {
             item["e"] = edges;
             if (!referrer.runtimePaths.empty()) {
                 Json patterns = Json::array();
-                for (const RuntimePath& pattern : referrer.runtimePaths) patterns.push_back({{"p", pattern.prefix}, {"s", pattern.suffix}, {"l", pattern.line}});
+                for (const RuntimePath& pattern : referrer.runtimePaths) patterns.push_back({{"p", pattern.prefix}, {"s", pattern.suffix}, {"l", pattern.line}, {"b", pattern.broad}});
                 item["rp"] = patterns;
             }
             list.push_back(item);

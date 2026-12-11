@@ -68,6 +68,8 @@ const char* const LEGACY_PROTOCOL_VERSIONS[] = {
 
 constexpr const char* META_PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion";
 constexpr const char* META_CLIENT_INFO = "io.modelcontextprotocol/clientInfo";
+// The name a client gives itself on a tools/call (`call --client`): Play start's saves (#598)
+constexpr const char* META_DECLARED_CLIENT = "jasper/client";
 constexpr const char* META_CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
 constexpr const char* META_SERVER_INFO = "io.modelcontextprotocol/serverInfo";
 
@@ -1115,6 +1117,10 @@ void McpServer::handleToolsCall(const SessionPtr& session, const Json& id, const
         return true;
     });
     call->setClient(McpUndo::clientName(clientName), id.dump());
+    if (params.contains("_meta") && params["_meta"].is_object()) {
+        const Json& declared = params["_meta"].value(META_DECLARED_CLIENT, Json());
+        if (declared.is_string()) call->setDeclaredClient(declared.get<std::string>());
+    }
     call->setChangesGated(gated);
 
     if (params.contains("_meta") && params["_meta"].is_object() && params["_meta"].contains("progressToken")) {
@@ -1576,6 +1582,9 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
         origin.callId = call->requestId();
         origin.tool = def.name;
         origin.call = call->serial();
+        const McpUndo::CallClient who = McpUndo::callClient(*call);
+        origin.who = who.key;
+        origin.whoLabel = who.label;
         call->setUndoOrigin(std::move(origin));
     }
 

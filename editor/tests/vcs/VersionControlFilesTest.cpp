@@ -73,6 +73,12 @@ TEST(VersionControlFiles, OlderIgnoreFileWithUserLinesBetweenTheEditors) {
     EXPECT_EQ(out, managedVcsText(block) + "/MyCache/\n\nmy.local\n");
 }
 
+TEST(VersionControlFiles, IgnoresTheAtomicWritersTemporaryFiles) {
+    // git lists the folder while the editor's ".<name>.<pid>-<n>.je-tmp" exists and stats it after
+    // the rename took it away: "git add -A" then fails with "unable to stat"; an ignored file is never stat'ed
+    EXPECT_TRUE(vcsfiles::knownGeneratedLines(FileKind::Ignore).count("*.je-tmp"));
+}
+
 TEST(VersionControlFiles, EveryVariantsLinesAreKnown) {
     for (bool lfs : {false, true}) {
         for (bool lockScenes : {false, true}) {

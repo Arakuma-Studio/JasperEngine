@@ -9,11 +9,13 @@
 #include "ScriptTestHarness.h"
 #include "support/EditorTestSupport.h"
 
+#include "script/LuaReload.h"
 #include "script/ScriptBase.h"
 #include "script/ScriptMessages.h"
 #include "component/CameraComponent.h"
 #include "object/GameObject.h"
 #include "pixelart/ScreenTransition.h"
+#include "script/LuaReload.h"
 
 #include <algorithm>
 #include <cstring>
@@ -546,6 +548,95 @@ TEST_F(ScriptLifecycleTest, HandlesKeptAcrossASceneLoadGoStale) {
     EXPECT_EQ(lua(staleChecks), "stale");
     pixelart::ScreenTransition::stop();
     lua("kept = nil");
+    Engine::removeAllScenes();
+}
+
+// A Scene object a script keeps (`self.scene` in a module, a coroutine's argument) goes stale with
+// its scene as a handle does (engine/libs/luabridge3/PATCHES.md, change 12): it still answers in the
+// unload's own onDestroy, then raises; a hot reload keeps its instance's live one; the persistent
+// scene and an additive scene taken off screen (removeChildScene) are not unloaded; the same Scene
+// played again gives a live one and the kept one stays stale
+TEST_F(ScriptLifecycleTest, SceneObjectsKeptAcrossASceneLoadGoStale) {
+    const std::string holder =
+        "local Keeper = require('SceneKeeper')\n"
+        "local M = {}\n"
+        "function M:init()\n"
+        "  Keeper.scene = self.scene\n"
+        "  Keeper.waiting = coroutine.create(function(scene)\n"
+        "    coroutine.yield()\n"
+        "    return pcall(function() return scene:findEntity('Player') end)\n"
+        "  end)\n"
+        "  coroutine.resume(Keeper.waiting, self.scene)\n"
+        "end\n"
+        "function M:onDestroy() log[#log + 1] = 'destroy' .. tostring(Keeper.scene.exists) .. tostring(Keeper.scene:findEntity('Player') == self.entity) end\n"
+        "function M:onReload() log[#log + 1] = 'reload' .. tostring(self.scene.exists) .. tostring(self.scene:findEntity('Player') == self.entity) end\n"
+        "return M\n";
+    writeScript("SceneKeeper", "return {}\n");
+    writeScript("SceneHolder", holder);
+    Scene* first = newScene();
+    Scene* second = newScene();
+    Scene* hud = newScene();
+    const Entity player = entity(first, "Player");
+    addScript(first, player, "SceneHolder");
+    entity(second, "Other");
+    entity(hud, "Hud");
+    SceneManager::setPersistentSceneFactory(nullptr, nullptr);
+    // the same Scene each time, its GameObjects kept: as the editor plays a scene again
+    SceneManager::registerScene(1, "First", [first]() {
+        LuaBinding::cleanupLuaScripts(first);
+        LuaBinding::initializeLuaScripts(first);
+        Engine::setScene(first);
+    });
+    SceneManager::registerScene(2, "Second", [second]() {
+        LuaBinding::cleanupLuaScripts(second);
+        LuaBinding::initializeLuaScripts(second);
+        Engine::setScene(second);
+    });
+    SceneManager::registerScene(3, "Hud", []() {}, [hud]() { SceneManager::setScenePtr(3, hud); }, {3});
+    const std::string playerId = std::to_string(player);
+
+    ASSERT_TRUE(SceneManager::loadScene("First"));
+    EXPECT_EQ(lua("local K = require('SceneKeeper'); keptScene, waiting = K.scene, K.waiting; sceneKeys = {[keptScene] = 1}; "
+                  "return tostring(keptScene.exists) .. tostring(keptScene:findEntity('Player') == " + playerId + ")"),
+              "truetrue");
+    // a hot reload keeps the instance, and its scene
+    clearLog();
+    ScriptEntry& entry = first->findComponent<ScriptComponent>(player)->scripts[0];
+    const lua_reload::Report report = lua_reload::reloadScript(L(), "SceneHolder.lua", holder, {{first, player, &entry}}, {});
+    ASSERT_FALSE(report.keptOld) << report.error;
+    EXPECT_EQ(takeLog(), "reloadtruetrue");
+    // an additive scene shown, then taken off screen: not unloaded
+    ASSERT_TRUE(SceneManager::addChildScene("Hud"));
+    setScene("hudScene", hud);
+    ASSERT_TRUE(SceneManager::removeChildScene("Hud"));
+    setScene("persistentKept", SceneManager::ensurePersistentScene());
+
+    ASSERT_TRUE(SceneManager::loadScene("Second"));
+    SceneManager::applyPendingLoad();
+    ASSERT_EQ(SceneManager::getCurrentSceneName(), "Second");
+    EXPECT_EQ(takeLog(), "destroytruetrue") << "the Scene still answers in the unload's own onDestroy";
+    ASSERT_TRUE(first->isEntityCreated(player)) << "the replaced Scene is still alive, with its data";
+    EXPECT_EQ(lua(
+        "local ok, message = pcall(keptScene.findEntity, keptScene, 'Player')\n"
+        "assert(not ok and tostring(message):find('Scene no longer exists: it was unloaded', 1, true), 'a call: ' .. tostring(message))\n"
+        "assert(keptScene.exists == false, 'exists')\n"
+        "ok, message = pcall(GameObject, keptScene, " + playerId + ")\n"
+        "assert(not ok and tostring(message):find('a Scene that was unloaded', 1, true), 'an argument: ' .. tostring(message))\n"
+        "assert(keptScene == keptScene and sceneKeys[keptScene] == 1 and tostring(keptScene) ~= nil, 'kept, compared, a key, printed')\n"
+        "local resumed, ok2, message2 = coroutine.resume(waiting)\n"
+        "assert(resumed and not ok2 and tostring(message2):find('it was unloaded', 1, true), 'the coroutine: ' .. tostring(message2))\n"
+        "assert(hudScene.exists and hudScene:findEntity('Hud') ~= 0, 'removeChildScene is no unload')\n"
+        "assert(persistentKept.exists and persistentKept:getEntityList() ~= nil, 'the persistent scene')\n"
+        "return 'ok'"), "ok");
+
+    // the same Scene again, the Player with the same id: the new init's Scene is live
+    ASSERT_TRUE(SceneManager::loadScene("First"));
+    SceneManager::applyPendingLoad();
+    ASSERT_EQ(SceneManager::getCurrentSceneName(), "First");
+    EXPECT_EQ(lua("local K = require('SceneKeeper'); return tostring(K.scene.exists) .. tostring(K.scene:findEntity('Player') == " + playerId +
+                  ") .. tostring(keptScene.exists)"),
+              "truetruefalse");
+    lua("keptScene, waiting, sceneKeys, hudScene, persistentKept = nil, nil, nil, nil, nil");
     Engine::removeAllScenes();
 }
 
@@ -1359,6 +1450,7 @@ TEST_F(ScriptLifecycleTest, CppOverridesLearnedWhenSent) {
 // S95 AC-7 (ledger S27, "a later instance read a stale class-table field"): fields a script sets
 // on its table at the top level are per instance, for two instances of the file and for one
 // GameObject.instantiate makes later, even after another instance changed its own
+// per instance in the default mode (Shared Script Modules off); SharedScriptModules* below pin the other
 TEST_F(ScriptLifecycleTest, TopLevelClassFieldsPerInstance) {
     writeScript("Limits",
         "local M = {}\n"
@@ -1385,6 +1477,131 @@ TEST_F(ScriptLifecycleTest, TopLevelClassFieldsPerInstance) {
     frame();
     EXPECT_EQ(takeLog(), "A(Clone):5,5,true,true") << "a copy made after A changed its fields starts from the file's values";
     EXPECT_EQ(lua("return GameObject(testScene, " + std::to_string(a) + "):getScript('Limits').LIMIT"), "6");
+}
+
+namespace {
+    // Shared Script Modules (#565) on for one test, off again whatever happens
+    struct SharedScriptModulesOn {
+        SharedScriptModulesOn() { LuaBinding::setSharedScriptModules(true); }
+        ~SharedScriptModulesOn() { LuaBinding::setSharedScriptModules(false); }
+        SharedScriptModulesOn(const SharedScriptModulesOn&) = delete;
+        SharedScriptModulesOn& operator=(const SharedScriptModulesOn&) = delete;
+    };
+
+    // a file in a subfolder: storeRuns counts its runs, `count` is a file-level local, LIMIT and
+    // cache are fields of the class table
+    const char* const SHARED_STORE =
+        "storeRuns = (storeRuns or 0) + 1\n"
+        "local count = 0\n"
+        "local Store = { LIMIT = 5, cache = {} }\n"
+        "function Store.bump() count = count + 1; return count end\n"
+        "function Store.kind() return 'old' end\n"
+        "function Store:init()\n"
+        "    log[#log + 1] = self.gameObject.name .. ':' .. Store.bump() .. ',' .. tostring(self.LIMIT) .. ',' ..\n"
+        "        tostring(rawequal(require('core.Store'), Store)) .. ',' .. tostring(rawequal(require('core/Store'), Store))\n"
+        "    Store.LIMIT = Store.LIMIT + 1\n"
+        "    self.cache[self.gameObject.name] = true\n"
+        "    self.hp = 100\n"
+        "end\n"
+        "return Store\n";
+
+    void addStoreScript(Scene* scene, Entity e, const std::string& path) {
+        ScriptEntry entry;
+        entry.type = ScriptType::LUA;
+        entry.path = path;
+        entry.className = "Store";
+        entry.enabled = true;
+        ScriptComponent component;
+        component.scripts.push_back(entry);
+        scene->addComponent<ScriptComponent>(e, component);
+    }
+}
+
+TEST_F(ScriptLifecycleTest, SharedScriptModulesOffEveryInstanceAndRequireHaveTheirOwn) {
+    std::filesystem::create_directories(dir / "core");
+    writeScript("core/Store", SHARED_STORE);
+    lua("storeRuns = nil");
+    Scene* scene = newScene();
+    addStoreScript(scene, entity(scene, "A"), "core/Store.lua");
+    addStoreScript(scene, entity(scene, "B"), "core/Store.lua");
+    LuaBinding::initializeLuaScripts(scene);
+    EXPECT_EQ(takeLog(), "A:1,5,false,false B:1,5,false,false") << "each instance runs the file, require makes copies of its own";
+}
+
+TEST_F(ScriptLifecycleTest, SharedScriptModulesOneModuleForInstancesAndRequire) {
+    SharedScriptModulesOn on;
+    std::filesystem::create_directories(dir / "core");
+    writeScript("core/Store", SHARED_STORE);
+    lua("storeRuns = nil");
+    Scene* scene = newScene();
+    const Entity a = entity(scene, "A");
+    const Entity b = entity(scene, "B");
+    addStoreScript(scene, a, "core/Store.lua");
+    addStoreScript(scene, b, "core/Store.lua");
+    addStoreScript(scene, entity(scene, "C"), "./core/../core/Store.lua");
+    setScene("testScene", scene);
+    LuaBinding::initializeLuaScripts(scene);
+    EXPECT_EQ(takeLog(), "A:1,5,true,true B:2,6,true,true C:3,7,true,true")
+        << "one run: the file-level local and the class fields are shared; require, by either spelling, returns the class";
+    EXPECT_EQ(lua("return storeRuns"), "1");
+    const std::string sa = "GameObject(testScene, " + std::to_string(a) + "):getScript('Store')";
+    const std::string sb = "GameObject(testScene, " + std::to_string(b) + "):getScript('Store')";
+    EXPECT_EQ(lua("local m = require('core.Store'); return m.LIMIT .. ' ' .. tostring(m.cache.A and m.cache.B and m.cache.C)"), "8 true");
+    EXPECT_EQ(lua("local x, y = " + sa + ", " + sb + "; x.hp = 1; return tostring(rawequal(x, y)) .. ' ' .. y.hp"), "false 100")
+        << "self fields stay per instance";
+    EXPECT_EQ(lua("return " + sa + ".gameObject.name .. " + sb + ".gameObject.name"), "AB");
+    EXPECT_EQ(lua("local m = require('core.Store'); return tostring(rawget(m, 'gameObject')) .. ' ' .. tostring(rawget(m, 'enabled'))"),
+              "nil nil") << "an instance's engine members are not in the module require() callers share";
+}
+
+TEST_F(ScriptLifecycleTest, SharedScriptModulesRequiredFirstAndResetBetweenPlays) {
+    SharedScriptModulesOn on;
+    std::filesystem::create_directories(dir / "core");
+    writeScript("core/Store", SHARED_STORE);
+    lua("storeRuns = nil");
+    EXPECT_EQ(lua("Pre = require('core.Store'); Pre.LIMIT = 50; return storeRuns"), "1");
+    Scene* first = newScene();
+    addStoreScript(first, entity(first, "A"), "core/Store.lua");
+    LuaBinding::initializeLuaScripts(first);
+    EXPECT_EQ(takeLog(), "A:1,50,true,true") << "the attached script takes the module require() made";
+    EXPECT_EQ(lua("return storeRuns"), "1");
+
+    // Play stops and starts again
+    LuaBinding::cleanupLuaScripts(first);
+    LuaBinding::clearLoadedProjectModules();
+    Scene* second = newScene();
+    addStoreScript(second, entity(second, "A"), "core/Store.lua");
+    LuaBinding::initializeLuaScripts(second);
+    EXPECT_EQ(takeLog(), "A:1,5,true,true") << "a new run starts from the file";
+    EXPECT_EQ(lua("return storeRuns .. ' ' .. tostring(rawequal(require('core.Store'), Pre))"), "2 false");
+    lua("Pre = nil");
+}
+
+TEST_F(ScriptLifecycleTest, SharedScriptModulesReloadRunsTheFileOnce) {
+    SharedScriptModulesOn on;
+    std::filesystem::create_directories(dir / "core");
+    writeScript("core/Store", SHARED_STORE);
+    lua("storeRuns = nil");
+    Scene* scene = newScene();
+    const Entity a = entity(scene, "A");
+    const Entity b = entity(scene, "B");
+    addStoreScript(scene, a, "core/Store.lua");
+    addStoreScript(scene, b, "core/Store.lua");
+    setScene("testScene", scene);
+    LuaBinding::initializeLuaScripts(scene);
+    takeLog();
+
+    std::string code = SHARED_STORE;
+    code.replace(code.find("return 'old'"), std::strlen("return 'old'"), "return 'new'");
+    const lua_reload::Report report = lua_reload::reloadScript(L(), "core/Store.lua", code,
+        {{scene, a, &scene->getComponent<ScriptComponent>(a).scripts[0]}, {scene, b, &scene->getComponent<ScriptComponent>(b).scripts[0]}}, {});
+    ASSERT_FALSE(report.keptOld) << report.error;
+    EXPECT_EQ(report.instances, 2);
+    EXPECT_EQ(lua("return storeRuns"), "2") << "the new code ran once for both instances";
+    const std::string sa = "GameObject(testScene, " + std::to_string(a) + "):getScript('Store')";
+    const std::string sb = "GameObject(testScene, " + std::to_string(b) + "):getScript('Store')";
+    EXPECT_EQ(lua("local m = require('core.Store'); return m.kind() .. " + sa + ".kind() .. " + sb + ".kind() .. ' ' .. m.LIMIT .. ' ' .. "
+                  "tostring(m.cache.A and m.cache.B)"), "newnewnew 7 true") << "the one table patched in place, its data kept";
 }
 
 }  // namespace ScriptLifecycleTest_cpp

@@ -133,6 +133,8 @@ bool editor::Project::takeProjectLock(const fs::path& path) {
         owner["started"] = localClock(std::time(nullptr), "%Y-%m-%dT%H:%M:%S");
         owner["editor_version"] = JASPERENGINE_EDITOR_VERSION;
         lock->writeOwnerInfo(owner.dump(2) + "\n");
+        // the project this editor leaves (a project switch): closed cleanly, its lock file goes
+        if (projectLock) projectLock->releaseAndRemove();
         projectLock = std::move(lock);
         return true;
     }
@@ -161,6 +163,13 @@ bool editor::Project::takeProjectLock(const fs::path& path) {
     projectLockMessage = "\"" + info.projectName + "\" is already open in another JasperEngine editor (PID " +
             std::to_string(info.pid) + " on host \"" + info.host + "\"" + (info.since.empty() ? std::string() : ", since " + info.since) +
             "). Two editors on one project overwrite each other's changes.";
+    // the lock, not the pid, says who has it: a pid gone while its lock is held means a process
+    // it started still holds it (#594)
+    if (info.pid > 0 && info.host == hostName() && !io::isProcessRunning(info.pid)) {
+        projectLockMessage += " PID " + std::to_string(info.pid) + " is no longer running, but the lock is still held: "
+                              "a process that editor started still has " + FileUtils::pathToUtf8(lockFile) + " open. "
+                              "End that process to free the project.";
+    }
 
     if (ignoreProjectLock) {
         Out::warning("%s Opened anyway (--ignore-lock).", projectLockMessage.c_str());
@@ -583,5 +592,7 @@ void editor::Project::endProjectSession(bool keepBackups) {
         SceneBackups::removeOwnedBy(projectPath, io::currentProcessId());
     }
     autosaveScenes.clear();
+    // a clean end leaves no editor.lock behind (#594); a crash leaves one the next editor takes over
+    if (projectLock) projectLock->releaseAndRemove();
     projectLock.reset();
 }

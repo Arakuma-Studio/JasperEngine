@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: MIT
 
 // ShaderType::HTMLUI: both variants cross-compile for every backend with the reflection
-// RmlRenderer looks up by name, and the shader pool knows the type's names. CPU only.
+// RmlRenderer looks up by name, and the shader pool knows the type's names. HTMLUI_PRIM's text
+// slot index, from the quad's instance stream, is bounded in the GLES3 source (an index past a
+// uniform array is undefined there). CPU only.
 
 #include "pool/ShaderPool.h"
 #include "shader/ShaderVariantCompiler.h"
 
 #include <gtest/gtest.h>
 
+#include <regex>
 #include <string>
 
 using namespace jasperengine;
@@ -39,6 +42,22 @@ namespace {
             }
         }
         return nullptr;
+    }
+
+    // an index expression with its temporaries' definitions in the source substituted, a few
+    // levels deep (SPIRV-Cross names them _<n>)
+    std::string expandIndex(const std::string& source, const std::string& expression, int depth){
+        if (depth == 0)
+            return expression;
+        std::string expanded = expression;
+        static const std::regex temporary("\\b_[0-9]+\\b");
+        for (std::sregex_iterator it(expression.begin(), expression.end(), temporary), end; it != end; ++it){
+            const std::regex definition("\\b" + it->str() + "\\s*=\\s*([^;]+);");
+            std::smatch found;
+            if (std::regex_search(source, found, definition))
+                expanded += " {" + expandIndex(source, found[1].str(), depth - 1) + "}";
+        }
+        return expanded;
     }
 
 }
@@ -91,6 +110,34 @@ TEST(HtmlUIShaderTest, CompilesAllBackends){
             }
         }
     }
+}
+
+// the quad's slot (int(v_params.z + 0.5) - 1) indexes u_fs_htmluiSlots' text[4]: every
+// non-constant index into the flattened block is bounded by a min() or clamp()
+TEST(HtmlUIShaderTest, PrimTextSlotIsBoundedOnGles){
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader library";
+    ShaderData data;
+    std::string error;
+    std::string log;
+    ASSERT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::HTMLUI_PRIM, 0), ShaderBackend::GLES3, nullptr, data, &error, &log))
+        << error << "\n" << log;
+    const ShaderStage* fragment = findStage(data, ShaderStageType::FRAGMENT);
+    ASSERT_NE(fragment, nullptr);
+    const std::string& source = fragment->source;
+
+    static const std::regex access("u_fs_htmluiSlots\\[([^\\]]+)\\]");
+    static const std::regex constant("^\\s*[0-9]+\\s*$");
+    int dynamic = 0;
+    for (std::sregex_iterator it(source.begin(), source.end(), access), end; it != end; ++it){
+        const std::string index = (*it)[1].str();
+        if (std::regex_match(index, constant))
+            continue;
+        dynamic++;
+        const std::string expanded = expandIndex(source, index, 4);
+        EXPECT_TRUE(expanded.find("min(") != std::string::npos || expanded.find("clamp(") != std::string::npos)
+            << "an unbounded index into u_fs_htmluiSlots: " << it->str() << " = " << expanded;
+    }
+    EXPECT_GT(dynamic, 0) << "no non-constant index into u_fs_htmluiSlots in the GLES3 source:\n" << source;
 }
 
 TEST(HtmlUIShaderTest, ShaderPoolNames){

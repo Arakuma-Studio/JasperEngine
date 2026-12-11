@@ -1614,6 +1614,8 @@ void Engine::updateGpuCreation(){
     drawSemaphore.acquire();
     SystemRender::updateGpuCreation();
     ShaderWarmup::update();
+    // a slow creation says how far it is (nothing per shader, nothing when it is quick)
+    ShaderPool::updateCreationProgress(getSystemTime());
     drawSemaphore.release();
 }
 
@@ -3318,10 +3320,12 @@ void Engine::systemViewDestroyed(){
     // the screen transition's program is made again on its next use
     pixelart::ScreenTransition::releaseGpu();
 
-    //TODO: must destroy all scenes (even if not a layer)
     for (int i = 0; i < scenes.size(); i++){
         scenes[i]->releaseGpu();
     }
+    // and every other scene alive (kept by a script, a transition, the editor's Play): one shown
+    // after the loss would keep the lost context's handles, which can name other objects then
+    Scene::releaseLiveScenesGpu();
     // the frame that brings the view back measured the time without it
     clampNextDelta = true;
 
@@ -3337,6 +3341,16 @@ void Engine::systemViewDestroyed(){
     clearPools();
 
     drawSemaphore.release();
+}
+
+void Engine::releaseSceneGpuOfLostContext(Scene* scene){
+    if (!viewLoaded || !scene)
+        return;
+    viewLoaded = false;
+    releasingScenesGpu = true;
+    scene->releaseGpu();
+    releasingScenesGpu = false;
+    viewLoaded = true;
 }
 
 void Engine::releaseScenesGpu(const std::vector<Scene*>& list){

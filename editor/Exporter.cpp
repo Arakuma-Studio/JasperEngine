@@ -1455,6 +1455,13 @@ void editor::Exporter::runExport() {
             return;
         }
     }
+    // Code Signing's tools and password, before the compile (nothing when it is off)
+    if (buildMode && config.mode == ExportMode::Desktop && hostBuildPlatform() == BuildPlatform::Windows) {
+        if (const std::string blocker = windowsSigningBlocker(); !blocker.empty()) {
+            setError(blocker);
+            return;
+        }
+    }
     // a build's tree is prepared once the modules it compiles are known (below); the rest write here now
     if (!buildMode && !checkTargetDir()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
@@ -1569,6 +1576,8 @@ void editor::Exporter::runExport() {
             : collectWebArtifacts();
         if (!collected) return;
         if (isCancelled()) { setError("Build cancelled"); return; }
+        // the copied executable is final here (nothing when Code Signing is off)
+        if (config.mode == ExportMode::Desktop && hostBuildPlatform() == BuildPlatform::Windows && !signWindowsBuild(config.destinationDir, false)) return;
 
         if (config.mode == ExportMode::Web && config.webMultithreaded) {
             // the same project again, with pthreads, in a build tree of its own
@@ -4186,6 +4195,9 @@ void editor::Exporter::measureBuildContent(const fs::path& contentRoot) {
     leftOutAssets.erase(std::unique(leftOutAssets.begin(), leftOutAssets.end(),
                                     [](const BuildReportStripped& a, const BuildReportStripped& b) { return a.path == b.path; }), leftOutAssets.end());
     buildReport.stripped = leftOutAssets;
+    buildReport.runtimeKept.clear();
+    for (const RuntimePathKept& kept : strippingPlan.runtimePathsKept())
+        buildReport.runtimeKept.push_back({kept.script, kept.line, kept.pattern, kept.broad, kept.count, kept.bytes});
     std::map<std::string, std::pair<std::string, uint64_t>> cooked = cookedModelSizes;
     for (const auto& [file, source] : BuildReport::cookedTextures(contentRoot / "assets", project->getAssetsPath())) cooked[file] = source;
     for (const auto& [file, source] : cookedAudioSizes) cooked[file] = source;
@@ -5053,6 +5065,8 @@ bool editor::Exporter::planAssetStripping() {
         return false;
     }
     if (!strippingPlan.referencedOnly()) return true;
+    // a runtime-built path too short to tell what it loads keeps all under it: said, with its cost
+    for (const std::string& message : strippingPlan.broadRuntimePathWarnings()) warn("W-RUNTIME-PATH-BROAD", message);
     // REQ-12: the FBX files the build ships are imported (copyAssets copies their .glb), and the
     // textures an import links ship beside it
     const fs::path projectPath = project->getProjectPath();

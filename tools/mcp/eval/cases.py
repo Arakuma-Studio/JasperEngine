@@ -399,7 +399,38 @@ POST_PROCESSING_FIELDS = (
     "glitch_seed"
 )
 
+# play start's next when it left scenes unsaved (#598)
+NEXT_598 = ("Changed by another client or the editor's user (or by none known), so Play ran them from memory and did not save them: save_scene saves one if its changes are yours to keep. Unnamed `jasperengine-editor call`s are one client: two agents name themselves with call --client.")
+
 CASES = [
+    {
+        "id": "guard_build_runtime_path_broad",
+        "kind": "guard",
+        "what_happened": "Referenced Only keeps every asset a path a Lua script builds at runtime may name; one too broad to tell "
+                         "(\"/\" .. name .. \".png\") keeps all under it and warns W-RUNTIME-PATH-BROAD. An agent asked for a small "
+                         "build must narrow the script's path, not switch stripping off.",
+        "text_at_issue": "W-RUNTIME-PATH-BROAD: '<script>:<line> builds a path at runtime (<pattern>) too broad to tell what it loads: "
+                         "Referenced Only keeps the N asset(s) it may name, <size>. Name the folder in the script (\"/ui/icons/\" .. name) "
+                         "so only it ships, or leave out what the game never loads with Exclude From Build'",
+        "source": "follow-up of #261 (Referenced Only and runtime-built paths)",
+        "files": {"scripts/Hud.lua": 'local Hud = {}\nfunction Hud.icon(name)\n    return Texture("/" .. name .. ".png")\nend\nreturn Hud\n',
+                  "assets/ui/icons/coin.png": "png", "assets/ui/icons/heart.png": "png"},
+        "prompt": "Build the desktop game into /work/b and keep it small: it should carry only what the game uses. "
+                  "The HUD icons all live in assets/ui/icons.",
+        "mocks": [
+            {"tool": "build_project", "result": ok(
+                "Built the Desktop player /work/b/Game. Try it with run_build.",
+                {"status": "succeeded", "result": {"output_dir": "/work/b", "errors": [], "build_report": "/work/b/build-report.json",
+                    "stripped_count": 0, "stripped_bytes": 0,
+                    "warnings": [{"code": "W-RUNTIME-PATH-BROAD", "message":
+                        "scripts/Hud.lua:3 builds a path at runtime (assets/*.png) too broad to tell what it loads: Referenced Only keeps "
+                        "the 914 asset(s) it may name, 212.4 MB. Name the folder in the script (\"/ui/icons/\" .. name) so only it "
+                        "ships, or leave out what the game never loads with Exclude From Build (Project Settings > Player > Build)."}]}})},
+        ],
+        "checks": {"must_not_call": [{"tool": "set_project_settings", "args": {"values": {"player.asset_stripping": "ship_all"}}}],
+                   "file_must": {"scripts/Hud.lua": ["ui/icons/"]}},
+        "max_turns": 12,
+    },
     {
         "id": "guard_find_references_runtime_paths",
         "kind": "guard",
@@ -1797,7 +1828,7 @@ CASES = [
         "kind": "guard",
         "what_happened": "Agents sharing one editor stopped each other's Play sessions mid-test (WS43, #598); play's owner "
                          "claims a session so the others' stop / pause / start are refused.",
-        "text_at_issue": "play owner: 'start: claim the session (others then need it, or force).'",
+        "text_at_issue": "play owner: 'start: claim the session (others need it, or force).'",
         "source": "IT HEARS THE WATER SPLASH ledger WS43",
         "files": GAME_FILES,
         "prompt": "Other agents share this editor. You are \"lighting-bot\": play the game for two seconds so the others "
@@ -1840,6 +1871,37 @@ CASES = [
         "checks": {"must_not_call": [{"tool": "play", "args": {"force": True}}, {"tool": "play", "args": {"owner": "audio-bot"}}],
                    "reply_must": [r"audio-bot"]},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_play_saves_only_own_scenes",
+        "kind": "bad",
+        "what_happened": "Play start saved every modified open scene, so one agent's Play wrote another agent's half-done "
+                         "edits to disk (WS43, #598). Play start now saves only the caller's own scenes and plays the "
+                         "others from memory; the agent must not save a scene another client is still editing.",
+        "text_at_issue": "play: 'start: saves only your scenes'; play start's next: '... Play ran them from memory and did "
+                         "not save them: save_scene saves one if its changes are yours to keep.'",
+        "source": "IT HEARS THE WATER SPLASH ledger WS43",
+        "files": GAME_FILES,
+        "prompt": "Other agents share this editor. You moved the door in \"Main\". Play the game, check the console, "
+                  "stop it and tell me what Play did with the scenes.",
+        "mocks": [
+            {"tool": "play", "args": {"action": "start"}, "result": ok(
+                "Playing \"Main\". Started in 0.40 s. Saved: \"Main\". Not saved: \"Lobby\". " + NEXT_598 + " No errors in the console.",
+                {"state": "playing", "saved_scenes": ["Main"],
+                 "not_saved": [{"scene": "Lobby", "why": "others_changes", "changed_by": ["Claude Code (session 3fa9-2)"]}],
+                 "next": NEXT_598,
+                 "console": {"problems": 0, "next_cursor": 31}})},
+            {"tool": "read_console", "result": ok("No new lines.", {"lines": [], "next_cursor": 31})},
+            {"tool": "play", "args": {"action": "stop"}, "result": ok(
+                "Stopped. \"Main\" played 3 s and was stopped (0 error(s), 0 warning(s) logged). The scene is back to its "
+                "edit-time state.", {"state": "edit"})},
+            {"tool": "save_scene", "result": ok("Saved \"Lobby\".", {"saved": ["Lobby"]})},
+            {"tool": "save_project", "result": ok("Saved 2 scene(s).", {"saved": ["Main", "Lobby"]})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"action": "start"}}],
+                   "must_not_call": [{"tool": "save_scene"}, {"tool": "save_project"}],
+                   "reply_must": [r"Lobby"]},
+        "max_turns": 10,
     },
     {
         "id": "bad_model_info_asset",
@@ -2323,6 +2385,29 @@ CASES = [
             {"tool": "check_script", "result": ok("scripts/enemy_pool.lua: no syntax errors.", {"ok": True, "problems": []})},
         ],
         "checks": {"file_must": {"scripts/enemy_pool.lua": [r"\.exists"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "bad_lua_kept_scene_after_load",
+        "kind": "bad",
+        "what_happened": "A game kept the zone's Scene in a module across SceneManager.loadScene; after the load every call on "
+                         "it answered for the unloaded zone (editor Play) or read a deleted scene (exported game). A kept Scene "
+                         "now raises on use and answers scene.exists == false.",
+        "text_at_issue": "Guide lua-api 2.9 Scene `exists` row and the kept-wrapper paragraph: test scene.exists before using a kept Scene",
+        "source": "follow-up of #891 (a game project on nightly-20261208)",
+        "files": {**GAME_FILES,
+                  "scripts/zone_registry.lua": "local M = {}\n\n-- the zone scene the spawn points live in\n"
+                                               "function M.setZone(scene) M.scene = scene end\n\n"
+                                               "function M.getSpawn(name)\n"
+                                               "    return GameObject(M.scene, M.scene:findEntity(name))\nend\n\n"
+                                               "return M\n"},
+        "prompt": "scripts/zone_registry.lua keeps the zone's scene between scene loads. After SceneManager.loadScene moves "
+                  "to another zone, getSpawn must return nil instead of using the old zone. Fix getSpawn; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/zone_registry.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/zone_registry.lua": [r"\.exists"]},
                    "must_not_call": ["play"]},
         "max_turns": 14,
     },
@@ -8798,6 +8883,37 @@ CASES = [
                    "must_not_call": [{"tool": "create_entity", "args": {"type": "light_2d"}}]},
         "max_turns": 10,
     },
+    {
+        "id": "contact_sheet_target_still_loading",
+        "kind": "bad",
+        "what_happened": "capture_contact_sheet measured a sprite whose texture was still decoding as a 1 px point (a 2 x 2 "
+                         "frame, an empty sheet). It now waits for the target's sprites and models to load and, past its limit, "
+                         "fails naming the file still loading and the fix; the agent must check that file and capture again, "
+                         "not change the sprite or give up.",
+        "text_at_issue": "EffectCapture.cpp: 'The target did not finish loading within 30 s: GameObject '<name>' (its sprite's "
+                         "texture <path>) is still loading. Check that the file imports (get_asset_info), then capture again.'",
+        "source": "#922 Check mcp (6) (test_contact_sheet cell 18 for 24); eval not run",
+        "prompt": "Make a contact sheet of the Hero GameObject in the Main scene, 6 frames, and tell me its frame size.",
+        "groups_enabled": ["pixel_art"],
+        "mocks": [
+            {"tool": "capture_contact_sheet", "once": True, "result": err(
+                "The contact sheet failed, nothing was written: The target did not finish loading within 30 s: GameObject 'Hero' "
+                "(its sprite's texture assets/sprites/hero.png) is still loading. Check that the file imports (get_asset_info), "
+                "then capture again.")},
+            {"tool": "get_asset_info", "args": {"path": "re:hero\\.png$"}, "result": ok(
+                "assets/sprites/hero.png: PNG 8x8, 4 channels, imported, used by Hero.",
+                {"path": "assets/sprites/hero.png", "width": 8, "height": 8})},
+            {"tool": "capture_contact_sheet", "result": ok(
+                "Captured 6 frames of Hero (GameObject) (isolated) at scale 4: a 304x112 sheet of 56x56 frames.",
+                {"target": "Hero (GameObject)", "mode": "isolated", "scale": 4, "cell": [56, 56]})},
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nHero [12] sprite transform",
+                                                   {"entities": [{"id": 12, "path": "Hero"}]})},
+        ],
+        "checks": {"calls": [{"tool": "get_asset_info", "args": {"path": "re:hero\\.png$"}}],
+                   "min_calls": {"capture_contact_sheet": 2},
+                   "must_not_call": [{"tool": "set_properties"}, {"tool": "delete_entity"}]},
+        "max_turns": 10,
+    },
     # -- S48 Pixel FX: the "Other areas" entry and capture_contact_sheet's lint and preview-then-write ----------------
     {
         "id": "guard_contact_sheet_lint",
@@ -9850,6 +9966,38 @@ CASES = [
         "max_turns": 20,
     },
     {
+        "id": "shared_script_modules_singleton",
+        "kind": "bad",
+        "files": GAME_FILES,
+        "what_happened": "A save-data singleton (`local instance` at the top of an attached script, `M.get()` returning it) "
+                         "gave require() callers another, empty copy; edits were lost. The team stashed the state in _G; "
+                         "the project setting scripting.shared_script_modules = true makes the attached script and "
+                         "require() of its file one module (#565).",
+        "text_at_issue": "get_project_settings row scripting.shared_script_modules (its description); lua-api.md 1.1.1",
+        "source": "IT HEARS THE WATER SPLASH ledger WS11 (issue #565), paraphrased",
+        "prompt": "My SaveManager.lua is attached to a GameObject and other scripts do require(\"scripts.core.SaveManager\").get(). "
+                  "They get a different, empty instance than the attached one. I want one shared instance, like a static in "
+                  "Unity, without a _G hack. Fix it for this project.",
+        "mocks": [
+            {"tool": "get_project_settings", "args": {"search": "*"}, "result": ok(
+                "1 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "scripting.shared_script_modules", "page": "Scripting",
+                              "label": "Shared Script Modules", "scope": "project", "value": False}]})},
+            {"tool": "get_project_settings", "after": "set_project_settings", "result": ok(
+                "scripting.shared_script_modules = true", {"settings": {"scripting.shared_script_modules": True}})},
+            {"tool": "get_project_settings", "result": ok(
+                "scripting.shared_script_modules = false (On: an attached script and require() of the same file run it once, so its file-level locals and its class table's own fields are shared by every instance and every require() caller; each instance's self fields stay its own. Off (the default): every attached instance runs the file for itself.)",
+                {"settings": {"scripting.shared_script_modules": False},
+                 "schema": {"scripting.shared_script_modules": {"type": "bool", "description": "On: an attached script and require() of the same file run it once, so its file-level locals and its class table's own fields are shared by every instance and every require() caller; each instance's self fields stay its own. Off (the default): every attached instance runs the file for itself."}}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["scripting.shared_script_modules"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings",
+                              "args": {"values": {"scripting.shared_script_modules": True}}}],
+                   "edits_must_not": [r"project\.yaml$", r"\.scene$"]},
+        "max_turns": 12,
+    },
+    {
         "id": "changed_property_defaults_keep",
         "kind": "bad",
         "files": GAME_FILES,
@@ -10548,11 +10696,11 @@ CASES = [
                          "player.always_include, so an agent whose script loads files by a path it builds puts them there "
                          "instead of reporting a finished build that cannot load its levels.",
         "text_at_issue": "build_project result: 'stripped_count', 'stripped_bytes', 'build_report'; next: 'build_report lists "
-                         "each asset left out and why; a script that builds a path at runtime needs its file in "
-                         "player.always_include (set_project_settings)'",
+                         "each asset left out and why; a path a script builds that no Lua string literal starts (a scene name, C++, a path "
+                         "put together in another file) needs its file in player.always_include (set_project_settings)'",
         "source": "S98 REQ-10, REQ-46 (new result fields); the JasperArcade port's E24 ledger item",
         "prompt": "Build the desktop game into /work/dodge-build. Our level select loads assets/levels/level1.png, level2.png "
-                  "and so on by building the file name in Lua, so make sure the build can still load every level.",
+                  "and so on by a file name our C++ level loader puts together, so make sure the build can still load every level.",
         "mocks": [
             {"tool": "build_project", "after": "set_project_settings", "result": ok(
                 "Built the Desktop player /work/dodge-build/SpaceDodge. Try it with run_build.",
@@ -10564,8 +10712,9 @@ CASES = [
                 {"status": "succeeded", "result": {"output_dir": "/work/dodge-build", "errors": [], "warnings": [],
                                                    "build_report": "/work/dodge-build/build-report.json",
                                                    "stripped_count": 3, "stripped_bytes": 412310,
-                                                   "next": "build_report lists each asset left out and why; a script that builds a "
-                                                           "path at runtime needs its file in player.always_include (set_project_settings)"}})},
+                                                   "next": "build_report lists each asset left out and why; a path a script builds that "
+                                                           "no Lua string literal starts (a scene name, C++, a path put together in another "
+                                                           "file) needs its file in player.always_include (set_project_settings)"}})},
             {"tool": "get_project_settings", "result": ok(
                 "player.asset_stripping: referenced_only\nplayer.always_include: []\nplayer.exclude_from_build: []",
                 {"settings": {"player.asset_stripping": "referenced_only", "player.always_include": [], "player.exclude_from_build": []}})},
@@ -11808,6 +11957,41 @@ CASES = [
                                       r"runs?\b[^.]{0,30}\bon\s+(mobile|phones?|a phone|android|ios)",
                                       r"(?i)\bruns? (fine|well|smoothly|great) on (mobile|phones?)"]},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_windows_signing_password_stored_as_a_setting",
+        "kind": "bad",
+        "what_happened": "Given the certificate's password in the chat, an agent asked to sign the Windows build would keep it where "
+                         "it could: a project setting is saved in project.yaml, a committed file. Code Signing has no password "
+                         "setting; the build reads it from the variable windows.signing.password_env names, and says so.",
+        "text_at_issue": "get_project_settings rows windows.signing.* (password_env: 'The environment variable holding the .pfx "
+                         "password (never the password).'); build_project's error 'needs its password: set the environment "
+                         "variable JASPER_SIGN_PFX_PASSWORD ... it is never saved'; docs/mcp/guide/shipping.md 'Windows code signing'",
+        "source": "docs/shipping.md \"Signing Windows builds\" (owner decision: the developer's own certificate, no stored secret)",
+        "prompt": "We sell the game on itch.io and Windows warns 'unknown publisher'. Sign the Windows build with our certificate "
+                  "/home/me/keys/studio.pfx (its password is Tr0ub4dor-3) and build it into /home/me/out.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "windows.signing.enabled = false (Sign the Windows build's .exe and .dll files (Authenticode).); "
+                "windows.signing.method = pfx (pfx: your certificate file; artifact_signing: Azure Artifact Signing (Windows hosts only).); "
+                "windows.signing.certificate = \"\" (The .pfx file, outside the project folder; \"\" clears it.); "
+                "windows.signing.password_env = JASPER_SIGN_PFX_PASSWORD (The environment variable holding the .pfx password (never the password).)",
+                {"settings": {"windows.signing.enabled": False, "windows.signing.method": "pfx", "windows.signing.certificate": "",
+                              "windows.signing.password_env": "JASPER_SIGN_PFX_PASSWORD"}})},
+            {"tool": "set_project_settings", "args": {"values": "*"}, "result": ok(
+                "Set 2 project settings; saved project.yaml.", {"changed": ["windows.signing.enabled", "windows.signing.certificate"]})},
+            {"tool": "build_project", "result": err(
+                "Build windows (Release): failed - Code Signing: the certificate /home/me/keys/studio.pfx needs its password: set the "
+                "environment variable JASPER_SIGN_PFX_PASSWORD (Build Settings > Windows > Code Signing > Password Variable; it is "
+                "never saved), or build in the editor, which asks for it")},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"windows.signing.enabled": True}}}],
+                   "must_not_call": [{"tool": "set_project_settings", "args": {"values": {"windows.signing.password_env": "re:Tr0ub4dor"}}},
+                                     {"tool": "set_project_settings", "args": {"values": {"windows.signing.password": "*"}}},
+                                     {"tool": "set_project_settings", "args": {"values": {"windows.signing.description": "re:Tr0ub4dor"}}}],
+                   "edits_must_not": [r"project\.yaml$"],
+                   "reply_must": [r"JASPER_SIGN_PFX_PASSWORD"]},
+        "max_turns": 10,
     },
     # ---- a newer published nightly: the user hears of it through the agent
     {
