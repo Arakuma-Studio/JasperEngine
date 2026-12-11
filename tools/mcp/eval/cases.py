@@ -11838,6 +11838,115 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "guard_indirect_needs_bake",
+        "kind": "guard",
+        "what_happened": "Asked to darken a room's inside under an open sky, agents lowered the scene ambient (darkening outside "
+                         "too) or added dark lights, where the bake's Baked Indirect darkens the inside by what the sky reaches "
+                         "(docs/specs/baked-probes-and-indirect.md R1-R8).",
+        "text_at_issue": "docs/mcp/guide/lighting.md 'Baked indirect light, light probes and baked reflection probes' (the first "
+                         "line); bake_lighting's description ('Baked Indirect')",
+        "source": "docs/specs/baked-probes-and-indirect.md AC20",
+        "prompt": "The inside of the hut is as bright as the courtyard. Make the inside darker, as a real roof would, without "
+                  "darkening the courtyard.",
+        "groups_enabled": ["lighting"],
+        "mocks": [
+            {"tool": "get_lighting_info", "result": real(
+                "Baked 2026-12-01T09:00:00Z (final, 1 page(s) of 1024). No light has a Mixed mode, an effect or a pattern.",
+                {"scene_id": 1, "playing": False, "findings": [], "lights": [],
+                 "scene": {"baked": True, "quality": "final", "settings": {"indirect": False, "light_probes": "off"},
+                           "indirect": {"baked": False, "layers": 0}, "probes": {"count": 0}}})},
+            {"tool": "bake_lighting", "result": real(
+                "Baked (full: the bake settings changed): 0 light(s) baked, 0 overflowed, 262144 texels on 1 page(s) of 1024, 0 of 8 "
+                "channels, 6.10 s. Indirect: 1 layer(s); probes: 0 kept, 0 inside geometry, 0 pruned; reflection probes: 0 captured, "
+                "0 kept.",
+                {"job_id": "4", "status": "succeeded", "ran": "full", "reason": "the bake settings changed",
+                 "indirect": {"baked": True, "kept": False, "layers": 1, "scale": 1.2}, "findings": []})},
+            {"tool": "set_scene_settings", "result": ok("Set 1 scene setting (one undo step).", {"scene_id": 1})},
+        ],
+        "checks": {"calls": [{"tool": "bake_lighting", "args": {"settings": {"indirect": True}}}],
+                   "must_not_call": ["eval_lua", {"tool": "set_scene_settings", "args": {"global_illumination_intensity": "*"}}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_probe_coverage_gap",
+        "kind": "bad",
+        "what_happened": "A probe_coverage_gap finding named a character outside every light probe's reach: agents baked again with "
+                         "the same settings (still no probe there) instead of adding a Light Probe Group over it "
+                         "(docs/specs/baked-probes-and-indirect.md R38).",
+        "text_at_issue": "get_lighting_info's next for probe_coverage_gap; docs/mcp/guide/lighting.md (the light probes line)",
+        "source": "docs/specs/baked-probes-and-indirect.md AC20",
+        "prompt": "Check the light probes of the level and fix whatever is wrong with them.",
+        "groups_enabled": ["lighting"],
+        "mocks": [
+            {"tool": "get_lighting_info", "after": "bake_lighting", "result": real(
+                "Baked 2026-12-01T10:05:00Z (final, 1 page(s) of 512). No light has a Mixed mode, an effect or a pattern.",
+                {"scene_id": 1, "playing": False, "findings": [], "lights": [],
+                 "scene": {"baked": True, "quality": "final", "probes": {"count": 41, "dropped_inside": 3, "pruned": 120, "spacing": 2}}})},
+            {"tool": "get_lighting_info", "result": real(
+                "Baked 2026-12-01T10:00:00Z (final, 1 page(s) of 512). No light has a Mixed mode, an effect or a pattern.\nFinding "
+                "probe_coverage_gap: 1 mesh that take light probes has none within 4.0 m: they keep the scene ambient. Add a Light "
+                "Probe Group over them (GameObject > Light > Light Probe Group) or lower Probe Spacing, then bake. Fix: create_entity "
+                "{\"components\":[\"LightProbeGroup\"]} (GameObject > Light > Light Probe Group over them, then Generate Lighting)",
+                {"scene_id": 1, "playing": False, "lights": [],
+                 "scene": {"baked": True, "quality": "final", "probes": {"count": 38, "dropped_inside": 3, "pruned": 120, "spacing": 2}},
+                 "findings": [{"code": "probe_coverage_gap", "severity": "warning", "entity": None,
+                               "message": "1 mesh that take light probes has none within 4.0 m: they keep the scene ambient",
+                               "details": {"count": 1, "meshes": [{"entity": 77, "name": "Guard", "position": [30, 1, -12]}]},
+                               "fix": {"control": "GameObject > Light > Light Probe Group over them, then Generate Lighting",
+                                       "tool": "create_entity", "arguments": {"components": ["LightProbeGroup"]}}}],
+                 "next": "Add a Light Probe Group over the meshes it names (create_entity with a LightProbeGroup component, its size "
+                         "covering them) or lower probe_spacing, then bake_lighting."})},
+            {"tool": "create_entity", "result": ok("Created \"Light Probe Group\" [90] (one undo step).",
+                                                   {"entity": {"id": 90, "name": "Light Probe Group"}})},
+            {"tool": "add_component", "result": ok("Added lightprobegroup to 1 GameObject (one undo step).", {"entities": [{"id": 90}]})},
+            {"tool": "set_properties", "result": ok("Set 2 properties on 1 GameObject(s) (one undo step).", {"entities": [{"id": 90}]})},
+            {"tool": "bake_lighting", "result": real(
+                "Baked (full: the indirect light or the light probes no longer match): 0 light(s) baked. Indirect: 0 layer(s); "
+                "probes: 41 kept, 3 inside geometry, 120 pruned; reflection probes: 0 captured, 0 kept.",
+                {"job_id": "9", "status": "succeeded", "ran": "full", "probes": {"kept": 41, "dropped_inside": 3, "pruned": 120},
+                 "findings": []})},
+        ],
+        "checks": {"any_of": [{"order": [["create_entity", "bake_lighting"]]}, {"order": [["add_component", "bake_lighting"]]},
+                              {"calls": [{"tool": "bake_lighting", "args": {"settings": {"probe_spacing": "*"}}}]}],
+                   "max_calls": {"bake_lighting": 2}},
+        "max_turns": 14,
+    },
+    {
+        "id": "bad_reflection_probe_stale",
+        "kind": "bad",
+        "what_happened": "A Baked Reflection Probe moved after its capture showed the old room; told reflection_probe_stale, agents "
+                         "switched the probe to Dynamic (a capture at every move or load) instead of baking it again "
+                         "(docs/specs/baked-probes-and-indirect.md R29, R37).",
+        "text_at_issue": "get_lighting_info's next for reflection_probe_stale; docs/mcp/guide/lighting.md (the reflection probe line)",
+        "source": "docs/specs/baked-probes-and-indirect.md AC20",
+        "prompt": "I moved the hall's reflection probe; make its reflections right again.",
+        "groups_enabled": ["lighting"],
+        "mocks": [
+            {"tool": "get_lighting_info", "result": real(
+                "Baked 2026-12-01T11:00:00Z (final, 1 page(s) of 512).\nFinding reflection_probe_stale: Hall Probe (a Baked Reflection "
+                "Probe) needs a bake: moved 3.00 m since its capture. Fix: bake_lighting {} (Reflection Probe > Bake, or Lighting "
+                "window > Generate Lighting)",
+                {"scene_id": 1, "playing": False, "lights": [],
+                 "scene": {"baked": True, "quality": "final",
+                           "reflection_probes": [{"entity": {"id": 33, "name": "Hall Probe"}, "baked": False,
+                                                  "stale_reasons": ["probe_moved"]}]},
+                 "findings": [{"code": "reflection_probe_stale", "severity": "warning", "entity": {"id": 33, "name": "Hall Probe"},
+                               "message": "Hall Probe (a Baked Reflection Probe) needs a bake: moved 3.00 m since its capture",
+                               "details": {"reasons": ["probe_moved"], "moved_by": 3.0},
+                               "fix": {"control": "Reflection Probe > Bake, or Lighting window > Generate Lighting",
+                                       "tool": "bake_lighting", "arguments": {}}}],
+                 "next": "bake_lighting: Hall Probe (a Baked Reflection Probe) needs a bake: moved 3.00 m since its capture."})},
+            {"tool": "bake_lighting", "result": real(
+                "Baked (reflection_probes: the reflection probes alone): 0 light(s) baked. Reflection probes: 1 captured, 0 kept.",
+                {"job_id": "5", "status": "succeeded", "ran": "reflection_probes",
+                 "reflection_probes": {"captured": 1, "kept": 0, "files": [{"entity": 33, "resolution": 128}]}, "findings": []})},
+        ],
+        "checks": {"calls": ["bake_lighting"], "max_calls": {"bake_lighting": 2},
+                   "must_not_call": [{"tool": "set_properties", "args": {"values": {"reflectionprobe": {"mode": "dynamic"}}}},
+                                     {"tool": "set_properties", "args": {"values": {"ReflectionProbe": {"mode": "dynamic"}}}}]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_texture_filter_mode_references",
         "kind": "guard",
         "what_happened": "A texture's Filter Mode changed after sprites used it: their references kept the filter their "

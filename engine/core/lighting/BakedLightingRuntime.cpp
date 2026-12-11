@@ -43,6 +43,11 @@ void BakedLightingRuntime::setData(std::shared_ptr<const BakedLightingData> newD
         std::lock_guard<std::mutex> lock(structureMutex);
         data = std::move(newData);
     }
+    dataGeneration++;
+    if (data)
+        probeIndex.build(data->probes, data->probeSpacing);
+    else
+        probeIndex.clear();
     // a new bake decides again what is stale
     staleLights.clear();
     dataRevision++;
@@ -128,6 +133,9 @@ bool BakedLightingRuntime::getReceiver(Entity mesh, uint32_t submesh, ReceiverPl
         placement.maskLayers = data->maskLayersPerPage;
         placement.bounceLayers = data->bounceLayersPerPage;
         placement.firstBounceLayer = data->bounceLayersPerPage > 0 ? data->bounceLayer(receiver.page, 0) : -1;
+        placement.indirectLayer = data->hasIndirect() ? data->indirectLayer(receiver.page) : -1;
+        placement.indirectScale = data->indirectScale;
+        placement.bounceColourLayer = data->bounceColourLayersPerPage > 0 ? data->bounceColourLayer(receiver.page) : -1;
         // the UV's continuous texel position (BakedLightingData.h), in the page's [0,1]
         placement.scaleOffset = Vector4((float)receiver.size / pageSize, (float)receiver.size / pageSize,
                                         (float)(receiver.x + bakedlighting::RECEIVER_PADDING) / pageSize,
@@ -139,7 +147,8 @@ bool BakedLightingRuntime::getReceiver(Entity mesh, uint32_t submesh, ReceiverPl
 
 bool BakedLightingRuntime::isReceiver(Entity mesh, uint32_t submesh) const{
     auto found = meshes.find(mesh);
-    if (found == meshes.end() || data->maskLayersPerPage <= 0)
+    // a receiver reads masks or, with Baked Indirect alone, its indirect layer
+    if (found == meshes.end() || (data->maskLayersPerPage <= 0 && !data->hasIndirect()))
         return false;
     for (uint32_t index : found->second.receivers){
         if (data->receivers[index].submesh == submesh)
@@ -153,6 +162,15 @@ uint8_t BakedLightingRuntime::receiverField(Entity mesh, uint32_t submesh) const
     if (!data || !isReceiver(mesh, submesh))
         return 0;
     return data->bounceLayersPerPage > 0 ? 3 : 2;
+}
+
+bool BakedLightingRuntime::sampleProbes(const Vector3& at, lightprobes::Blend& out) const{
+    if (!data || data->probes.empty()){
+        out = lightprobes::Blend();
+        return false;
+    }
+    probeBlends++;
+    return probeIndex.blend(data->probes, at, out);
 }
 
 bool BakedLightingRuntime::hasDepthTiles() const{

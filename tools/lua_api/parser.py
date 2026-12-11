@@ -2609,6 +2609,17 @@ OVERRIDES.update({
         'overloads': [([('text', 'string'), ('scale?', 'integer')], 'integer, integer')]},
 })
 
+# light probes (GameObjectClassesLua.cpp, docs/specs/baked-probes-and-indirect.md R57): sample is a lua_CFunction
+OVERRIDES.update({
+    ('LightProbes', 'sample'): {
+        'doc': ["The light the scene's baked light probes give a surface at `position` facing `normal` (default up),",
+                'linear RGB to multiply by albedo; the scene ambient where no probe reaches.'],
+        'overloads': [([('scene', 'Scene'), ('position', 'Vector3'), ('normal?', 'Vector3')], 'Vector3')]},
+    ('LightProbes', 'count'): {
+        'doc': ["The baked light probes the scene's bake holds (0 without a bake or probes)."],
+        'overloads': [([('scene', 'Scene')], 'integer')]},
+})
+
 # grid tilemaps (S50, TilemapClassesLua.cpp): multiple results and name-or-index terrains
 _TERRAIN = 'string|integer'
 OVERRIDES.update({

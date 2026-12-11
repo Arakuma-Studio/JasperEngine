@@ -336,6 +336,7 @@ namespace {
         if (TextureFallback::hasFlag(info, "cpu")) flags |= TEXTURE_FLAG_CPU_READABLE;
         if (TextureFallback::hasFlag(info, "streamable")) flags |= TEXTURE_FLAG_STREAMABLE;
         if (info.faces == 6) flags |= TEXTURE_FLAG_CUBE;
+        if (TextureFallback::hasFlag(info, "ggx")) flags |= TEXTURE_FLAG_GGX;
         return flags;
     }
 
