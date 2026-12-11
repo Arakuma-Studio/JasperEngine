@@ -386,6 +386,10 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      # the editor tree's ninja deps, before the HTML UI tests add their units to it (docs/testing.md "Build speed")
+      - name: Header fan-out limits
+        run: tools/ci/logged.sh linux-fanout 'tools/build.sh exec linux python3 -I tools/check_fanout.py'
+
       - name: Third-party notices in the install
         if: env.MAIN_STAGE != 'true'
         run: tools/ci/logged.sh linux-notices 'python3 tools/ci/check-notices.py --installed build/linux/editor-install/bin'
