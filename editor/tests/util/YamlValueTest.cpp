@@ -104,11 +104,31 @@ TEST(YamlValue, ANodeBuiltFromAValueSharesNothing) {
     TextureImportSettings settings;
     settings.unknown = YAML::Node(YAML::NodeType::Map);
     settings.unknown["future_key"] = 7;
+    // assigned into a document (a struct's serialize)
     YAML::Node section;
     section["unknown"] = settings.unknown;
     section["unknown"]["future_key"] = 8;
     EXPECT_EQ(futureKey(settings.unknown), 7);
     EXPECT_EQ(futureKey(section["unknown"]), 8);
+    // direct-initialised
+    YAML::Node direct(settings.unknown);
+    direct["future_key"] = 9;
+    EXPECT_EQ(futureKey(settings.unknown), 7);
+}
+
+// the unknown keys are kept verbatim: a copy's save writes the original's bytes, tags and flow style too
+TEST(YamlValue, ACopySavesTheUnknownKeysVerbatim) {
+    const YAML::Node meta = YAML::Load("future_tagged: !future {a: 1, b: [2, 3]}\nfuture_flow: [x, y]\n");
+    TextureImportSettings original;
+    ASSERT_TRUE(TextureImportSettings::parse(meta, original));
+    const TextureImportSettings copy = original;
+    TextureImportSettings assigned;
+    assigned = original;
+    const std::string saved = YAML::Dump(original.serialize());
+    EXPECT_NE(saved.find("!future"), std::string::npos) << saved;
+    EXPECT_NE(saved.find("[x, y]"), std::string::npos) << saved;
+    EXPECT_EQ(YAML::Dump(copy.serialize()), saved);
+    EXPECT_EQ(YAML::Dump(assigned.serialize()), saved);
 }
 
 }  // namespace util_YamlValueTest_cpp
