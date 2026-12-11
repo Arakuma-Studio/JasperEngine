@@ -97,6 +97,13 @@ namespace jasperengine {
         // go to the loose files. A RangeReader open on it keeps reading it.
         static void unmountContentPack();
         static const JPak* contentPack();
+        // A protected build's content pack (docs/specs/content-bundles.md R50): pack format version 2,
+        // encrypted, found or mounted as content.jpak is and opened by the content key vault
+        // (bundle/ContentKeyVault.h). It serves the build's files in place of a .jpak, under the
+        // bundles' layer. A build without one pays nothing for it.
+        static bool hasProtectedContent();
+        // why a protected content pack was found and could not be opened ("" when none failed)
+        static std::string protectedContentError();
         // Changes whenever what is mounted changes (mountContentPack, unmountContentPack), never
         // otherwise: a cache of what the content holds (a lookup that found nothing, an index read
         // once) keeps the value it was made at and is made again when it differs. One atomic load.

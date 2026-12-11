@@ -261,11 +261,16 @@ namespace jasperengine::editor {
         for (const auto& item : items) order.push_back(item.get());
         std::sort(order.begin(), order.end(), [](const Item* a, const Item* b) { return a->path < b->path; });
 
-        // the layout: blobs from after the envelope, each aligned, then the index
+        if (!options.clearBlock.empty() && (options.sign || options.clearBlock.size() > BundlePack::MAX_CLEAR_BLOCK_BYTES)) {
+            error = "a clear block goes only into an unsigned pack, and holds at most 64 KiB";
+            return false;
+        }
+
+        // the layout: the clear block and the blobs from after the envelope, each aligned, then the index
         const uint64_t dataStart = packAlignUp(BundlePack::HEADER_BYTES + envelopeBytes.size());
         std::vector<uint64_t> offsets;
         offsets.reserve(order.size());
-        uint64_t at = dataStart;
+        uint64_t at = options.clearBlock.empty() ? dataStart : dataStart + 12 + options.clearBlock.size();
         for (const Item* item : order) {
             at = packAlignUp(at);
             offsets.push_back(at);
@@ -358,6 +363,11 @@ namespace jasperengine::editor {
         const std::vector<uint8_t> zeros(BundlePack::ALIGNMENT, 0);
         auto padTo = [&](uint64_t offset) { return put(zeros.data(), static_cast<size_t>(offset - written)); };
         bool ok = put(header.data(), header.size()) && put(envelopeBytes.data(), envelopeBytes.size());
+        if (ok && !options.clearBlock.empty()) {
+            std::vector<uint8_t> blockHead(BundlePack::CLEAR_BLOCK_MAGIC, BundlePack::CLEAR_BLOCK_MAGIC + sizeof(BundlePack::CLEAR_BLOCK_MAGIC));
+            packPut32(blockHead, static_cast<uint32_t>(options.clearBlock.size()));
+            ok = padTo(dataStart) && put(blockHead.data(), blockHead.size()) && put(options.clearBlock.data(), options.clearBlock.size());
+        }
         for (size_t i = 0; ok && i < order.size(); i++) {
             const Item& item = *order[i];
             ok = padTo(offsets[i]);

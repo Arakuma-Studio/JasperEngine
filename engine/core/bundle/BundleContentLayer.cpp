@@ -237,4 +237,87 @@ long BundleContentLayer::readIndex(std::string_view key, const std::function<voi
     return read;
 }
 
+PackContentLayer::PackContentLayer(std::shared_ptr<const BundlePack> pack, std::string who): source(std::move(pack)), name(std::move(who)) {}
+
+void PackContentLayer::failed(std::string_view key, const std::string& error) const {
+    const std::string reason = name + ": " + std::string(key) + " is corrupt (" + error + "): install the game again";
+    Log::error("%s", reason.c_str());
+    corruption->report(-1, reason);
+}
+
+ResourcePack::ContentLayer::Hit PackContentLayer::contains(std::string_view key) const {
+    return source->find(key) ? Hit::Served : Hit::Build;
+}
+
+ResourcePack::ContentLayer::Hit PackContentLayer::size(std::string_view key, uint64_t& out) const {
+    const PackEntry* entry = source->find(key);
+    if (!entry) return Hit::Build;
+    out = entry->unpackedSize;
+    return Hit::Served;
+}
+
+ResourcePack::ContentLayer::Hit PackContentLayer::read(std::string_view key, std::vector<unsigned char>& out) const {
+    const PackEntry* entry = source->find(key);
+    if (!entry) return Hit::Build;
+    std::string error;
+    if (source->read(*entry, out, &error)) return Hit::Served;
+    out.clear();
+    failed(key, error);
+    return Hit::Failed;
+}
+
+ResourcePack::ContentLayer::Hit PackContentLayer::readOwned(std::string_view key, std::unique_ptr<unsigned char[]>& out, unsigned int& outSize) const {
+    const PackEntry* entry = source->find(key);
+    if (!entry) return Hit::Build;
+    if (entry->unpackedSize > UINT_MAX) {
+        failed(key, "larger than a whole read takes");
+        return Hit::Failed;
+    }
+    // (one byte more, as the other packs give: a reader may terminate the text)
+    std::unique_ptr<unsigned char[]> data(new unsigned char[static_cast<size_t>(entry->unpackedSize) + 1]);
+    std::string error;
+    if (!source->read(*entry, data.get(), &error)) {
+        failed(key, error);
+        return Hit::Failed;
+    }
+    out = std::move(data);
+    outSize = static_cast<unsigned int>(entry->unpackedSize);
+    return Hit::Served;
+}
+
+ResourcePack::ContentLayer::Hit PackContentLayer::view(std::string_view key, std::span<const uint8_t>& out) const {
+    const PackEntry* entry = source->find(key);
+    if (!entry) return Hit::Build;
+    // an encrypted entry is never viewed in place: the caller reads it
+    return source->view(*entry, out, nullptr) ? Hit::Served : Hit::Failed;
+}
+
+ResourcePack::ContentLayer::Hit PackContentLayer::openRange(std::string_view key, std::shared_ptr<const ResourcePack::ContentRange>& out) const {
+    const PackEntry* entry = source->find(key);
+    if (!entry) return Hit::Build;
+    if (entry->method == PackMethod::Stored) {
+        out = std::make_shared<LayerEntryRange>(source, entry, corruption, -1, name + ": " + std::string(key));
+        return Hit::Served;
+    }
+    std::vector<uint8_t> bytes;
+    std::string error;
+    if (!source->read(*entry, bytes, &error)) {
+        failed(key, error);
+        return Hit::Failed;
+    }
+    out = std::make_shared<LayerMemoryRange>(std::move(bytes));
+    return Hit::Served;
+}
+
+void PackContentLayer::list(const std::string& prefix, std::vector<ResourcePack::DirEntry>& out) const {
+    const std::vector<PackEntry>& entries = source->entries();
+    auto it = std::lower_bound(entries.begin(), entries.end(), prefix, [](const PackEntry& entry, const std::string& wanted) { return entry.path < wanted; });
+    for (; it != entries.end() && it->path.compare(0, prefix.size(), prefix) == 0; ++it) layerAddChild(it->path, prefix, out);
+}
+
+long PackContentLayer::readIndex(std::string_view, const std::function<void(const std::string& text)>&) const {
+    // the build's own copy: ResourcePack reads it as any other file
+    return -1;
+}
+
 }  // namespace jasperengine::bundle

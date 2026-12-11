@@ -7,6 +7,11 @@
 // its report; and a player build of a project with a signing key ships base and its Include In
 // Build bundles, stored once, with one manifest each (R11). Nothing here runs for a project
 // without a signing key (R7).
+//
+// Protect Content (R50 to R62) is decided here too (prepareProtection): a release build or bundle
+// export of a project that sets it ships its Lua as bytecode, encrypts its bundles and catalog, and
+// a player build stores its content in one encrypted pack with the key hidden in the build. Without
+// it nothing of that runs (R57).
 
 #include "Exporter.h"
 
@@ -17,7 +22,10 @@
 #include "bundle/BundleExport.h"
 #include "bundle/BundleKeys.h"
 #include "bundle/BundlePackWriter.h"
+#include "bundle/BundleContentCipher.h"
 #include "bundle/BundleSigning.h"
+#include "bundle/ContentKeyVaultWriter.h"
+#include "bundle/ContentProtection.h"
 #include "bundle/LuaApiScan.h"
 #include "component/AudioSourceComponent.h"
 #include "component/ScriptComponent.h"
@@ -25,6 +33,7 @@
 #include "cook/BuildReport.h"
 #include "io/AtomicFile.h"
 #include "model/ModelImportSettings.h"
+#include "platform/AndroidPackager.h"
 #include "pool/ShaderPool.h"
 #include "serialization/CookedScene.h"
 #include "texture/CookedTextures.h"
@@ -36,6 +45,7 @@
 #include "json.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <fstream>
 #include <future>
 #include <iterator>
@@ -187,6 +197,12 @@ bool editor::Exporter::cookBundle(const BundlePlan& plan, const std::string& nam
 bool editor::Exporter::exportBundle(const BundlePlan& plan, const std::string& name, uint64_t stamp, const BundleSigningKey& key) {
     CookedBundle cooked;
     if (!cookBundle(plan, name, stamp, cooked)) return false;
+    // R55: the analyses read the source (cookBundle); the bundle ships the bytecode
+    std::string error;
+    if (protection && !compileLuaTree(cooked.contentDir / "lua", protection->stripLuaLineNumbers, error)) {
+        setError("Bundle '" + name + "': a script does not compile: " + error);
+        return false;
+    }
     setProgressRaw("Packing bundle '" + name + "'...", 0.9f);
 
     BundlePackOptions options;
@@ -194,6 +210,30 @@ bool editor::Exporter::exportBundle(const BundlePlan& plan, const std::string& n
     options.envelope.buildStamp = stamp;
     options.envelope.platform = cooked.manifest.platform;
     options.envelope.shaderLanguage = cooked.manifest.shaderLanguage;
+    // R50 to R52, R54: encrypted with the project's current content key, or with a key of its own
+    // (derived from the project's secret, the bundle's name and the stamp, so an export of the same
+    // stamp gives the same bytes, R10), written beside the bundle and into no build
+    jasperengine::bundle::CipherKey cipherKey{};
+    bool encrypted = false;
+    if (cooked.manifest.ownKey) {
+        std::vector<uint8_t> label(name.begin(), name.end());
+        label.push_back(0);
+        for (int i = 0; i < 8; i++) label.push_back(static_cast<uint8_t>(stamp >> (8 * i)));
+        jasperengine::bundle::CipherKey secret{};
+        std::memcpy(secret.data(), key.seed.data(), secret.size());
+        cipherKey = jasperengine::bundle::deriveKey(secret, "jasperengine.bundle.own-key", label);
+        jasperengine::bundle::wipe(secret);
+        encrypted = true;
+    } else if (protection) {
+        cipherKey = protection->keys.front().key;
+        encrypted = true;
+    }
+    if (encrypted) {
+        options.envelope.keyId = jasperengine::bundle::ownKeyId(cipherKey);
+        options.cipher = jasperengine::bundle::makeContentCipher(cipherKey);
+        const jasperengine::bundle::CipherKey nonceKey = cipherKey;
+        options.nonces = [nonceKey](std::string_view path, std::span<const uint8_t, 32> sha) { return jasperengine::bundle::contentNonce(nonceKey, path, sha); };
+    }
     // R27: signed with the project's key; the seed stays in `key`, wiped when the export ends
     const BundleSigningKey* signing = &key;
     options.sign = [signing](const Sha256::Digest& digest, jasperengine::bundle::PackSignature& signature, std::string&) {
@@ -202,7 +242,6 @@ bool editor::Exporter::exportBundle(const BundlePlan& plan, const std::string& n
         return true;
     };
     BundlePackWriter writer(options);
-    std::string error;
     if (!writer.add(bundles::packInputs(cooked.contentDir, cooked.heldInMemory), error)) {
         setError("Bundle '" + name + "': " + error);
         return false;
@@ -233,8 +272,21 @@ bool editor::Exporter::exportBundle(const BundlePlan& plan, const std::string& n
     BundlePackStats stats;
     if (!writer.write(output, stats, error)) {
         setError("Bundle '" + name + "': " + error);
+        jasperengine::bundle::wipe(cipherKey);
         return false;
     }
+    // R54: the key the game's server hands out, beside the bundle, as Bundles.unlock takes it
+    if (cooked.manifest.ownKey) {
+        std::string text = bundlekeys::hex(cipherKey.data(), cipherKey.size()) + "\n";
+        const io::WriteResult written = io::writeFileAtomic(config.destinationDir / FileUtils::pathFromUtf8(fileName + ".key"), text);
+        jasperengine::bundle::wipe(std::span<uint8_t>(reinterpret_cast<uint8_t*>(text.data()), text.size()));
+        if (!written.ok()) {
+            jasperengine::bundle::wipe(cipherKey);
+            setError("Bundle '" + name + "': its key file: " + io::describeWriteError(written));
+            return false;
+        }
+    }
+    jasperengine::bundle::wipe(cipherKey);
 
     // R13: the report
     ExportedBundle exported;
@@ -297,7 +349,9 @@ bool editor::Exporter::exportBundle(const BundlePlan& plan, const std::string& n
     entry.data = manifest.data;
     exported.catalog = config.destinationDir / FileUtils::pathFromUtf8(jasperengine::bundle::catalogFileName(target.platform, target.backend));
     std::string warning;
-    if (!bundles::updateCatalog(exported.catalog, target, entry, key, bundlekeys::publicKeys(project->getProjectPath()), warning, error)) {
+    // R65: encrypted with the current content key under Protect Content, never a bundle's own
+    if (!bundles::updateCatalog(exported.catalog, target, entry, key, bundlekeys::publicKeys(project->getProjectPath()),
+                                protection ? &protection->keys.front().key : nullptr, warning, error)) {
         setError(error);
         return false;
     }
@@ -352,6 +406,13 @@ void editor::Exporter::runBundleExport() {
     if (!bundlekeys::loadSigningKey(project->getProjectPath(), key, error)) {
         setError("Cannot export bundles: " + error);
         return;
+    }
+    // R50: a release export of a project with Protect Content is encrypted, its Lua bytecode
+    if (!prepareProtection(BuildMethod::Prebuilt)) return;
+    {
+        // the result names a build's protection, not an export's
+        std::lock_guard<std::mutex> lock(progressMutex);
+        result.protection.clear();
     }
 
     setProgressRaw("Planning the bundles...", 0.05f);
@@ -415,10 +476,12 @@ void editor::Exporter::runBundleExport() {
         }
         if (!exportBundle(plan, name, stamp, key)) {
             bundleCook.reset();
+            protection.reset();
             return;
         }
     }
     bundleCook.reset();
+    protection.reset();
     setProgressRaw("Bundles exported", 1.0f);
     {
         std::lock_guard<std::mutex> lock(progressMutex);
@@ -526,5 +589,83 @@ bool editor::Exporter::writeEmbeddedBundles(const std::vector<CookedBundle>& emb
         return false;
     }
     Out::info("Bundles in this build: %zu (stamp %llu)", names.size(), (unsigned long long)stamp);
+    return true;
+}
+
+bool editor::Exporter::prepareProtection(BuildMethod method) {
+    protection.reset();
+    const bool development = config.developmentBuild || config.buildType == "Debug";
+    const ProtectionLevel level = protectionLevel(settings->isProtectContent(), development, method);
+    {
+        std::lock_guard<std::mutex> lock(progressMutex);
+        result.protection = protectionLevelName(level);
+    }
+    if (level == ProtectionLevel::None) return true;
+    if (config.contentOnly) {
+        setError("Patch And Run patches a Development Build's content, and this is a release build with Protect Content (Project Settings > "
+                 "Player > Build): turn on Development Build to patch, or make a full build");
+        return false;
+    }
+    auto plan = std::make_shared<BuildProtection>();
+    plan->level = level;
+    plan->stamp = bundles::exportStamp(config.bundleStamp);
+    plan->stripLuaLineNumbers = settings->isStripLuaLineNumbers();
+    std::string error;
+    if (!bundlekeys::loadContentKeys(project->getProjectPath(), plan->keys, error)) {
+        setError("Protect Content: " + error);
+        return false;
+    }
+    // R61: an Android release build is bound to the certificates it may be installed with
+    if (config.platform == BuildPlatform::Android && config.bundle.empty()) {
+        const AndroidProjectSettings& android = settings->getAndroidProjectSettings();
+        if (!parseCertificateDigests(android.allowedSigningCertificates, plan->certificates, error)) {
+            setError("Protect Content: " + error);
+            return false;
+        }
+        const size_t listed = plan->certificates.size();
+        platform::AndroidPackage package;
+        package.settings = android;
+        package.keystore = android.keystorePath.empty() || android.keystorePath.is_absolute() ? android.keystorePath
+                                                                                             : project->getProjectPath() / android.keystorePath;
+        package.keystoreAlias = android.keystoreAlias;
+        package.keystorePassword = config.keystorePassword;
+        package.keyPassword = config.keyPassword;
+        package.workDir = config.targetDir / "android-signing";
+        std::vector<BuildWarning> warnings;
+        jasperengine::bundle::CertificateDigest own{};
+        bool bound = false;
+        if (!platform::androidSigningCertificate(package, commandRunner, warnings, own, bound, error)) {
+            setError("Protect Content: " + error);
+            return false;
+        }
+        if (!bound) {
+            // a debug-signed build is not bound (W-ANDROID-DEBUG-KEY at packaging says it is not for release)
+            plan->certificates.clear();
+        } else {
+            if (std::find(plan->certificates.begin(), plan->certificates.end(), own) == plan->certificates.end()) plan->certificates.push_back(own);
+            if (config.androidFormat == AndroidFormat::Aab && config.androidRunAbi.empty() &&
+                (listed == 0 || (listed == 1 && plan->certificates.size() == 1)))
+                warn("W-ANDROID-PLAY-SIGNING-CERT",
+                     "this App Bundle's content opens only on a device whose app is signed with the upload keystore's certificate, and Google "
+                     "Play re-signs it with its app signing key: add the SHA-256 of Play Console > Test and release > App integrity > App "
+                     "signing key certificate to Project Settings > Android > Allowed Signing Certificates, or the game stops at start "
+                     "on every device");
+        }
+    }
+    protection = plan;
+    Out::info("Protect Content: %s (content key %s, %zu key%s carried%s)", protectionLevelLabel(level), plan->keys.front().id.c_str(),
+              plan->keys.size(), plan->keys.size() == 1 ? "" : "s",
+              plan->certificates.empty() ? "" : (", bound to " + std::to_string(plan->certificates.size()) + " signing certificate(s)").c_str());
+    return true;
+}
+
+bool editor::Exporter::protectCompiledContent() {
+    if (!protection) return true;
+    setProgressRaw("Protecting the content...", 0.93f);
+    std::string error;
+    if (!compileLuaTree(config.destinationDir / "lua", protection->stripLuaLineNumbers, error)) {
+        setError("Protect Content: a script does not compile: " + error);
+        return false;
+    }
     return true;
 }

@@ -72,6 +72,7 @@ namespace jasperengine::editor {
     struct BundlePlan;
     struct CookedBundle;
     struct BundleSigningKey;
+    struct BuildProtection;
     struct EngineLibraryRequest;
     struct EngineLibrarySelection;
     struct EngineLibraryEnvironment;
@@ -256,6 +257,9 @@ namespace jasperengine::editor {
         // player build shipped (base and the Include In Build ones; empty without a signing key)
         std::vector<ExportedBundle> bundles;
         std::vector<std::string> embeddedBundles;
+        // content-bundles R44, R58: the protection the build applied ("none", "basic", "stronger"),
+        // from what it did; "" for a bundle export or a source export
+        std::string protection;
     };
 
     struct ExportProgress {
@@ -420,6 +424,15 @@ namespace jasperengine::editor {
         // manifest, then the build's cook restricted to their union
         bool prepareEmbeddedBundles(std::vector<CookedBundle>& embedded, uint64_t& stamp);
         bool writeEmbeddedBundles(const std::vector<CookedBundle>& embedded, uint64_t stamp);
+        // content-bundles R50 to R62: what Protect Content gives this build or bundle export (null:
+        // none, so every step runs as it did before the feature, R57)
+        std::shared_ptr<const BuildProtection> protection;
+        // decides it at a build's start: a release build of a project with Protect Content loads the
+        // content keys (R53) and, on Android, the certificates it binds to (R61); false with the error set
+        bool prepareProtection(BuildMethod method);
+        // a protected Compile build's content beside its executable: Lua as bytecode, then one
+        // encrypted pack (R50, R55)
+        bool protectCompiledContent();
         // the Build Profile's Scene List as scene ids and the scenes they involve (absent: no list)
         std::optional<std::vector<uint32_t>> profileSceneIds() const;
         // game.json as writeGameConfig writes it, without copying the icon
