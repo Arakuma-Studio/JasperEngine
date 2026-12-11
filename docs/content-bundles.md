@@ -394,6 +394,9 @@ function BundleMenu:download(row, onMounted)
     self.progress = 0
     Http.download(folderOf(self.catalogUrl) .. row.file, row.path, {
         owner = self,
+        -- a request's default timeout (Http.timeout, 30 s) is for the whole download: a 40 MB
+        -- minigame on a slow link needs longer. No limit, and a broken download resumes next time
+        timeout = 0, resume = true, keepPartial = true,
         onProgress = function(req, received, total)
             if total > 0 then self.progress = received / total end
         end,
@@ -671,7 +674,15 @@ The check reads names, not behaviour. It does not see:
 The last two are what `---@compat` is for. A module whose returned value the analysis cannot follow
 (it returns a function, a call's result or a table with a metatable, or stores its table elsewhere)
 has open exports: no name can be missing from it, so only `---@compat` breaks bundles against it.
-The export report repeats this list. Before you upload, `bundle check` with the new files and the
+The export report repeats this list.
+
+It sees too much in one case: a field that other files assign and read (`App.scene = self.scene` in
+one script, `App.scene` in another) is a name the module never exports, so it is missing from every
+copy, and the first copy of the module that changes breaks every bundle that reads it (and refuses
+them, for a single-copy module). Declare such fields in the module's own table:
+`local App = { inBackground = false, scene = false }`.
+
+Before you upload, `bundle check` with the new files and the
 ones players have prints every break it finds.
 
 Inside the game, `package.loaded[name]` is the instance the calling script's bundle sees, and
@@ -886,7 +897,8 @@ For the curious; the detail is in docs/specs/content-bundles.md.
   over the header, the envelope and the index. The bundle's manifest is the entry `bundle.json`:
   name, stamp, version, platform, shader language, texture families, content format, player
   modules, C++ classes, scenes, prefabs by GUID, Data, the project settings, String Tables, and per
-  Lua file its uses, exports, compat and single-copy mark.
+  Lua file its uses, exports, compat, single-copy mark and the SHA-256 of its source (copies of one
+  source are one module, whatever the pack stores of them).
 - **`.jcatalog`**: a 116-byte header (`JCAT`, version, flags, the signer's key id, the signature,
   a nonce) and the catalog's JSON, encrypted with Protect Content. The signature covers every byte
   of the file but itself.
