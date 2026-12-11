@@ -5,12 +5,17 @@
 
 #include "../../procmat/NodeLibrary.h"
 #include "../../procmat/PassPlanner.h"
+#include "../../procmat/ProceduralBake.h"
 #include "../../procmat/ProceduralMaterialKind.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <set>
 
 namespace GraphProcMatTest_cpp {
 
@@ -333,6 +338,247 @@ TEST_F(GraphProcMatTest, ShapesAndImagesHaveBounds) {
     const graph::NodeTypeDesc* blend = graph::GraphRegistry::nodeType(*graph::GraphRegistry::get().kind(PROCEDURAL_MATERIAL_KIND), "blend2");
     ASSERT_TRUE(blend && blend->dynamicPorts);
     EXPECT_FALSE(blend->dynamicPorts(graph::Json{{"generic_size", 1e300}}).empty());
+}
+
+// ---- #607: a hand-edited file is checked as a bake will read it, when it is read
+
+namespace {
+
+    // a .procmat as a hand edit leaves it, read as every reader of a file reads it
+    graph::Graph graphProcMatFile(const graph::Json& nodes, const graph::Json& edges) {
+        const graph::Json file = {{"formatVersion", 1}, {"kind", PROCEDURAL_MATERIAL_KIND}, {"kindVersion", 1}, {"nextId", 20}, {"nodes", nodes}, {"edges", edges}};
+        graph::LoadReport report;
+        graph::Graph loaded = graph::load(file.dump(), report);
+        EXPECT_TRUE(report.ok) << "a load never refuses a graph for what it says: " << report.error;
+        return loaded;
+    }
+
+    graph::Json graphProcMatEdge(const char* id, const char* fromNode, const std::string& fromPort, const char* toNode, const std::string& toPort) {
+        return {{"id", id}, {"from", {{"node", fromNode}, {"port", fromPort}}}, {"to", {{"node", toNode}, {"port", toPort}}}};
+    }
+
+    const graph::Issue* graphProcMatError(const std::vector<graph::Issue>& issues, const std::string& code) {
+        for (const graph::Issue& issue : issues) {
+            if (issue.code == code && issue.severity == graph::Severity::Error) return &issue;
+        }
+        return nullptr;
+    }
+
+    std::string graphProcMatCodes(const std::vector<graph::Issue>& issues) {
+        std::string codes;
+        for (const graph::Issue& issue : issues) codes += std::string(codes.empty() ? "" : ", ") + graph::severityName(issue.severity) + " " + issue.code + ": " + issue.message;
+        return codes;
+    }
+
+    std::string graphProcMatOutPort(const NodeLibrary& library, const char* type) {
+        for (const graph::Port& port : nodePorts(*library.descriptor(type), 1)) {
+            if (port.direction == graph::PortDirection::Out) return port.id;
+        }
+        return {};
+    }
+
+}
+
+// The kinds S23's validation already refused on main, pinned at the file readers' layer (the watcher's
+// import, write_file, get_graph and validate_graph, check, bake all read a file through validateFile): each
+// is an error when the file is read, not first at bake
+TEST_F(GraphProcMatTest, HandEditedGraphsAreErrorsWhenRead) {
+    const graph::Json output = {{"id", "out"}, {"type", MATERIAL_OUTPUT_NODE}};
+    const graph::Json toOutput = graph::Json::array({graphProcMatEdge("e1", "n1", "output", "out", "base_color")});
+    struct Case {
+        const char* what;
+        graph::Graph file;
+        const char* code;
+        const char* node;
+    };
+    const std::string blendOut = graphProcMatOutPort(*library, "blend");
+    const std::string circleOut = graphProcMatOutPort(*library, "sdcircle");
+    std::vector<Case> cases;
+    cases.push_back({"an unknown node type", graphProcMatFile({{{"id", "n1"}, {"type", "perln"}}, output}, toOutput), "unknown-node-type", "n1"});
+    cases.push_back({"a connection to a node that is gone",
+                     graphProcMatFile({{{"id", "n1"}, {"type", "perlin"}}, output}, graph::Json::array({graphProcMatEdge("e1", "n9", "output", "out", "base_color")})), "dangling-edge", "n9"});
+    cases.push_back({"a connection to a port that is not there",
+                     graphProcMatFile({{{"id", "n1"}, {"type", "perlin"}}, output}, graph::Json::array({graphProcMatEdge("e1", "n1", "output", "out", "colour")})), "dangling-edge", "out"});
+    cases.push_back({"a connection of the wrong type",
+                     graphProcMatFile({{{"id", "n1"}, {"type", "sdcircle"}}, output}, graph::Json::array({graphProcMatEdge("e1", "n1", circleOut, "out", "base_color")})), "type-mismatch", "out"});
+    cases.push_back({"a cycle", graphProcMatFile({{{"id", "n1"}, {"type", "blend"}}, {{"id", "n2"}, {"type", "blend"}}, output},
+                                                 {graphProcMatEdge("e1", "n1", blendOut, "n2", "s1"), graphProcMatEdge("e2", "n2", blendOut, "n1", "s1"),
+                                                  graphProcMatEdge("e3", "n2", blendOut, "out", "base_color")}),
+                     "cycle", "n1"});
+    cases.push_back({"a parameter out of range (the game's perlin scale_x)",
+                     graphProcMatFile({{{"id", "n1"}, {"type", "perlin"}, {"params", {{"scale_x", 100}}}}, output}, toOutput), "param-range", "n1"});
+    cases.push_back({"an unknown parameter key", graphProcMatFile({{{"id", "n1"}, {"type", "perlin"}, {"params", {{"scale_q", 1}}}}, output}, toOutput),
+                     "unknown-param", "n1"});
+    for (const Case& c : cases) {
+        const std::vector<graph::Issue> issues = graph::validateFile(c.file);
+        const graph::Issue* error = graphProcMatError(issues, c.code);
+        ASSERT_TRUE(error) << c.what << ": " << graphProcMatCodes(issues);
+        EXPECT_EQ(error->nodeId, c.node) << c.what;
+    }
+}
+
+// What only the bake refused on main (its plan), now an error of the file as read; an edit's validation
+// never plans (S90 R7), so it stays out of it
+TEST_F(GraphProcMatTest, WhatTheBakeRefusesIsAnErrorWhenAFileIsRead) {
+    const graph::Graph noOutput = graphProcMatFile(graph::Json::array({{{"id", "n1"}, {"type", "perlin"}}}), graph::Json::array());
+    const graph::Graph unconnected = graphProcMatFile({{{"id", "n1"}, {"type", "perlin"}}, {{"id", "out"}, {"type", MATERIAL_OUTPUT_NODE}}}, graph::Json::array());
+    // a node that reads its input as a texture, with nothing on that input: validate only warns
+    std::string reader, readerOut;
+    for (const auto& [id, descriptor] : library->descriptors()) {
+        if (NodeLibrary::leftOutReason(id)) continue;
+        std::string required, out;
+        std::set<std::string> defaulted;
+        for (const graph::Json& input : expandedInputs(descriptor, 1)) {
+            if (input.contains("default")) defaulted.insert(input.value("name", std::string()));
+        }
+        for (const graph::Port& port : nodePorts(descriptor, 1)) {
+            // (an input with a default is required only when it is read as a texture)
+            if (port.direction == graph::PortDirection::In && !port.optional && defaulted.count(port.id) && required.empty()) required = port.id;
+            if (port.direction == graph::PortDirection::Out && out.empty() && (port.type == "rgba" || port.type == "rgb" || port.type == "f")) out = port.id;
+        }
+        if (required.empty() || out.empty()) continue;
+        reader = id;
+        readerOut = out;
+        break;
+    }
+    ASSERT_FALSE(reader.empty()) << "the library has a node that reads an input as a texture";
+    const graph::Graph textureless = graphProcMatFile({{{"id", "n1"}, {"type", reader}}, {{"id", "out"}, {"type", MATERIAL_OUTPUT_NODE}}},
+                                                      graph::Json::array({graphProcMatEdge("e1", "n1", readerOut, "out", "base_color")}));
+    // the planner names the node by its type only, and a second (unwired) node has it: `node` is best effort, absent here
+    const graph::Graph twoReaders = graphProcMatFile({{{"id", "n1"}, {"type", reader}}, {{"id", "n2"}, {"type", reader}}, {{"id", "out"}, {"type", MATERIAL_OUTPUT_NODE}}},
+                                                     graph::Json::array({graphProcMatEdge("e1", "n1", readerOut, "out", "base_color")}));
+    struct Case {
+        const char* what;
+        const graph::Graph* file;
+        const char* code;
+        const char* node;
+    };
+    for (const Case& c : {Case{"no Material Output", &noOutput, "no-output", ""}, Case{"nothing on the Material Output", &unconnected, "no-output", "out"},
+                          Case{"an input read as a texture left unconnected", &textureless, "does-not-bake", "n1"},
+                          Case{"the same, with a second node of that type", &twoReaders, "does-not-bake", ""}}) {
+        EXPECT_FALSE(graphProcMatError(graph::validate(*c.file), c.code)) << c.what << ": an edit's validation does not plan";
+        const std::vector<graph::Issue> issues = graph::validateFile(*c.file);
+        const graph::Issue* error = graphProcMatError(issues, c.code);
+        ASSERT_TRUE(error) << c.what << ": " << graphProcMatCodes(issues);
+        EXPECT_EQ(error->nodeId, c.node) << c.what << " (" << reader << "): " << error->message;
+        EXPECT_FALSE(error->suggestion.empty()) << c.what << ": the error names the fix";
+        // the bake's refusal is the same text, so the build's warning and check say what bake says
+        const std::string text = graphErrorsText("assets/m.procmat", issues);
+        EXPECT_NE(text.find(error->message), std::string::npos) << text;
+        EXPECT_NE(text.find(error->suggestion), std::string::npos) << text;
+    }
+}
+
+// Old graphs stay valid: the starter, the committed fixture and every catalog preset on a Material
+// Output pass the file check; its cost is what a load pays (printed, not asserted)
+TEST_F(GraphProcMatTest, ValidGraphsStayValidAndTheCheckIsCheap) {
+    EXPECT_TRUE(graph::validateFile(starterProceduralMaterial("0123456789abcdef0123456789abcdef")).empty());
+    const std::filesystem::path brick = std::filesystem::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/procmat-baked/assets/brick_wall.procmat";
+    std::ifstream in(brick, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    ASSERT_FALSE(text.empty()) << brick;
+    graph::LoadReport report;
+    const graph::Graph brickWall = graph::load(text, report);
+    ASSERT_TRUE(report.ok) << report.error;
+    const int runs = 20;
+    auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < runs; i++) {
+        const std::vector<graph::Issue> issues = graph::validateFile(brickWall);
+        if (i == 0) {
+            EXPECT_TRUE(graphProcMatCodes(issues).empty()) << graphProcMatCodes(issues);
+        }
+    }
+    const double brickMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / runs;
+    std::printf("[ procmat ] validateFile(brick_wall.procmat, %zu nodes, %zu edges): %.3f ms\n", brickWall.nodes.size(), brickWall.edges.size(), brickMs);
+
+    // every node type as the product adds it (edit_graph's and the window's addNode: the type's defaults, never a
+    // catalog entry's values), on a Material Output: what a user's graph holds passes the build's check
+    int checked = 0, needsInput = 0;
+    double slowest = 0.0, total = 0.0;
+    std::string slowestId;
+    int ownParams = 0;
+    for (const auto& [id, descriptor] : library->descriptors()) {
+        if (NodeLibrary::leftOutReason(id)) continue;
+        // its own parameters first, alone: a node the material check below skips still holds what addNode wrote
+        graph::Graph alone = graphProcMatFile(graph::Json::array(), graph::Json::array());
+        graph::apply(alone, {"addNode", {{"node", {{"type", id}, {"position", {0, 0}}}}}});
+        for (const graph::Issue& issue : graph::validate(alone)) {
+            if (issue.code == "param-range" || issue.code == "unknown-param") {
+                ADD_FAILURE() << id << " as addNode makes it holds " << issue.code << ": " << issue.message;
+            }
+        }
+        ownParams++;
+        std::string out;
+        bool required = false;
+        for (const graph::Port& port : nodePorts(descriptor, 1)) {
+            required = required || (port.direction == graph::PortDirection::In && !port.optional);
+            if (port.direction == graph::PortDirection::Out && out.empty() && (port.type == "rgba" || port.type == "rgb" || port.type == "f")) out = port.id;
+        }
+        // a node that needs an input or draws no colour is no material by itself
+        if (required || out.empty()) {
+            needsInput++;
+            continue;
+        }
+        graph::Graph file = graphProcMatFile(graph::Json::array({{{"id", "out"}, {"type", MATERIAL_OUTPUT_NODE}}}), graph::Json::array());
+        const graph::GraphOp added = graph::apply(file, {"addNode", {{"node", {{"type", id}, {"position", {0, 0}}}}}});
+        const std::string node = added.args.value("id", std::string());
+        graph::apply(file, {"connect", {{"from", {{"node", node}, {"port", out}}}, {"to", {{"node", "out"}, {"port", "base_color"}}}}});
+        start = std::chrono::steady_clock::now();
+        const std::vector<graph::Issue> issues = graph::validateFile(file);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        total += ms;
+        if (ms > slowest) {
+            slowest = ms;
+            slowestId = id;
+        }
+        for (const graph::Issue& issue : issues) {
+            if (issue.severity == graph::Severity::Error) {
+                ADD_FAILURE() << id << " as addNode makes it reports " << issue.code << ": " << issue.message;
+            }
+        }
+        checked++;
+    }
+    EXPECT_EQ(ownParams, checked + needsInput) << "every node type's own parameters are checked";
+    EXPECT_GT(checked, 100) << "most node types are a material by themselves";
+    std::printf("[ procmat ] validateFile over %d node types as addNode makes them (%d need an input): %.1f ms in all, slowest %s %.3f ms\n", checked,
+                needsInput, total, slowestId.c_str(), slowest);
+}
+
+// #607: a graph an older import's default went into (iching's columns 0, before the importer settled
+// defaults inside their range: test_import_mm_nodes.py): the error names the node, the parameter, its
+// range and the repair
+TEST_F(GraphProcMatTest, AnOldOutOfRangeDefaultSaysItsRepair) {
+    const graph::Graph old = graphProcMatFile({{{"id", "n1"}, {"type", "iching"}, {"params", {{"columns", 0}}}}, {{"id", "out"}, {"type", MATERIAL_OUTPUT_NODE}}},
+                                              graph::Json::array({graphProcMatEdge("e1", "n1", graphProcMatOutPort(*library, "iching"), "out", "base_color")}));
+    const std::vector<graph::Issue> issues = graph::validateFile(old);
+    const graph::Issue* error = graphProcMatError(issues, "param-range");
+    ASSERT_TRUE(error) << graphProcMatCodes(issues);
+    EXPECT_EQ(error->nodeId, "n1");
+    EXPECT_NE(error->message.find("'columns' = 0 is outside [2.0, 32.0]"), std::string::npos) << error->message;
+    EXPECT_EQ(error->suggestion, "set 'columns' to a value in [2.0, 32.0]");
+}
+
+// The catalog entries whose values name parameters their type no longer has (arc_pavement's columns, blend2's
+// amount, sdshow's cx, 29 types in all) never reach a file: addNode writes the type's own defaults
+TEST_F(GraphProcMatTest, AStaleCatalogEntryNeverReachesAFile) {
+    for (const char* id : {"arc_pavement", "blend2", "sdshow", "perlin"}) {
+        const GraphProcMatJson* entry = library->catalogEntry(id);
+        ASSERT_TRUE(entry && entry->contains("parameters")) << id;
+        graph::Graph file = graphProcMatFile(graph::Json::array(), graph::Json::array());
+        const graph::GraphOp added = graph::apply(file, {"addNode", {{"node", {{"type", id}, {"position", {0, 0}}}}}});
+        const graph::Node* node = file.findNode(added.args.value("id", std::string()));
+        ASSERT_TRUE(node) << id;
+        const std::string saved = graph::save(file);
+        for (auto it = node->params.begin(); it != node->params.end(); ++it) {
+            const graph::NodeTypeDesc* type = graph::GraphRegistry::nodeType(*graph::GraphRegistry::get().kind(PROCEDURAL_MATERIAL_KIND), id);
+            ASSERT_TRUE(type);
+            EXPECT_TRUE(std::any_of(type->params.begin(), type->params.end(), [&](const graph::ParamDesc& p) { return p.name == it.key(); }))
+                << id << " saved '" << it.key() << "', which its type does not declare: " << saved;
+        }
+        for (const graph::Issue& issue : graph::validate(file)) {
+            EXPECT_NE(issue.code, "unknown-param") << id << ": " << issue.message;
+        }
+    }
 }
 
 }  // namespace GraphProcMatTest_cpp

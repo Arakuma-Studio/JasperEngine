@@ -19,7 +19,9 @@
 #include "yaml-cpp/yaml.h"
 
 #include <algorithm>
+#include <chrono>
 #include <functional>
+#include <limits>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -95,33 +97,38 @@ std::vector<std::string> editor::AssetStrippingPlan::broadRuntimePathWarnings() 
     return messages;
 }
 
-editor::AssetStrippingPlan editor::AssetStrippingPlan::make(Project& project) {
+struct editor::AssetStrippingPlan::Builder::State {
     AssetStrippingPlan plan;
-    plan.settings = project.getAssetStripping();
-    const AssetIndex::Roots roots = project.getAssetRoots();
-    plan.assetsDir = roots.assetsDir;
-    if (!plan.referencedOnly()) return plan;
-
-    AssetIndex& index = project.getAssetIndex();
-    index.waitUntilReady();
-    const AssetDatabase& database = project.getAssetDatabase();
-    const fs::path projectPath = project.getProjectPath();
-
+    AssetIndex::Roots roots;
+    AssetIndex* index = nullptr;
+    const AssetDatabase* database = nullptr;
+    fs::path projectPath;
     std::vector<std::string> queue;
-    auto add = [&](std::string path) {
+    size_t next = 0;
+    // the sources and Always Include matches (gathered by the first step), then the queue
+    bool seeded = false;
+    std::vector<std::string> seeds;
+    size_t nextSeed = 0;
+    std::vector<std::string> shippedLua;
+    bool runtimePathsDone = false;
+    bool finished = false;
+
+    void add(std::string path) {
         const size_t hash = path.find('#');
         if (hash != std::string::npos) path.erase(hash);
         path = strippingJoin(std::string(), path);
         if (path.empty() || path == "." || path == ".." || path.rfind("../", 0) == 0) return;
         if (plan.kept.insert(path).second) queue.push_back(path);
-    };
-    auto exists = [&](const std::string& path) {
+    }
+
+    bool exists(const std::string& path) const {
         std::error_code ec;
         return fs::exists(projectPath / FileUtils::pathFromUtf8(path), ec);
-    };
+    }
+
     // D3: a literal that names a file keeps it: relative to the assets folder (what the engine's
     // loaders take), to the project, or to the Lua folder; "asset://" and "lua://" name their root
-    auto addLiteral = [&](std::string literal) {
+    void addLiteral(std::string literal) {
         if (literal.empty() || literal.size() > 1024 || literal.find_first_of("\n\r\\") != std::string::npos) return;
         literal = literal.substr(0, literal.find('?'));
         std::vector<std::string> bases = {roots.assetsDir, std::string(), roots.luaDir};
@@ -140,73 +147,30 @@ editor::AssetStrippingPlan editor::AssetStrippingPlan::make(Project& project) {
                 return;
             }
         }
-    };
-    auto follow = [&](const DepEdge& edge) {
+    }
+
+    void follow(const DepEdge& edge) {
         if (!edge.target.isNull()) {
-            const AssetDatabase::Resolution found = database.resolve(edge.target, edge.targetPath, edge.expected, true);
+            const AssetDatabase::Resolution found = database->resolve(edge.target, edge.targetPath, edge.expected, true);
             if (found.found()) {
                 add(found.path);
                 return;
             }
         }
         if (!edge.targetPath.empty() && exists(edge.targetPath)) add(edge.targetPath);
-    };
-
-    // the build's scenes and what project.yaml names (its scene list and standalone prefabs as
-    // edges; the window icon, the audio mixer and every other path as literals)
-    for (const SceneProject& scene : project.getScenes()) {
-        // a scene opened without being listed is in no build (S98 REQ-28)
-        if (!scene.filepath.empty() && scene.inBuild) add(FileUtils::pathToGenericUtf8(project.normalizeToProjectRelative(projectPath / scene.filepath)));
-    }
-    // a scene never saved ships as the editor holds it (S98 REQ-4), and the index has no file of it
-    for (SceneProject& scene : project.getScenes()) {
-        if (!scene.filepath.empty() || !scene.scene || !scene.inBuild) continue;
-        AssetRefSchema::forEachAssetRef(*scene.scene, [&](AssetRef& ref, const AssetRefSite& site) {
-            DepEdge edge;
-            edge.target = ref.guid;
-            edge.targetPath = AssetIndex::toProjectRelative(roots, site.base, ref.path);
-            edge.expected = site.expected;
-            follow(edge);
-        });
-    }
-    for (const DepEdge& edge : index.dependenciesOf(AssetIndex::projectReferrer(), 1)) follow(edge);
-    try {
-        std::function<void(const YAML::Node&)> walk = [&](const YAML::Node& node) {
-            if (node.IsScalar()) addLiteral(node.Scalar());
-            else if (node.IsSequence()) for (const YAML::Node& item : node) walk(item);
-            else if (node.IsMap()) for (const auto& item : node) walk(item.second);
-        };
-        walk(YAML::LoadFile(FileUtils::pathToUtf8(projectPath / "project.yaml")));
-    } catch (const std::exception&) {
-        // an unreadable project.yaml names nothing more
-    }
-    // Lua and C++ sources ship whole, so what they name counts (and data files, which ship)
-    std::vector<std::string> seeds;
-    database.forEachAsset([&](const AssetDatabase::AssetInfo& info) {
-        const bool source = info.type == AssetType::Script ||
-                            (info.type == AssetType::Data && FileUtils::pathFromUtf8(info.path).extension() == ".json");
-        if (source || buildglob::firstMatch(plan.settings.alwaysInclude, info.path)) seeds.push_back(info.path);
-    });
-    std::vector<std::string> shippedLua;
-    for (const std::string& path : seeds) {
-        const fs::path absolute = projectPath / FileUtils::pathFromUtf8(path);
-        if (FileUtils::pathFromUtf8(path).extension() == ".lua") {
-            if (EditorScripts::isEditorOnlyScript(absolute, projectPath)) continue;
-            shippedLua.push_back(path);
-        }
-        add(path);
     }
 
     // a path a shipped script builds at runtime ("/ui/icons/" .. name .. ".png") names no asset the
     // index can follow: every strippable asset it may name ships, a broad pattern's whole prefix
     // with them (losing an asset a game loads is worse than shipping a few it does not)
-    std::vector<std::pair<std::string, AssetIndex::RuntimePath>> patterns;
-    for (const std::string& script : shippedLua) {
-        AssetDatabase::AssetInfo info;
-        if (!database.getInfo(FileUtils::pathFromUtf8(script), info)) continue;
-        for (const AssetIndex::RuntimePath& pattern : index.runtimePathsOf(info.guid)) patterns.emplace_back(script, pattern);
-    }
-    if (!patterns.empty()) {
+    void keepRuntimePaths() {
+        std::vector<std::pair<std::string, AssetIndex::RuntimePath>> patterns;
+        for (const std::string& script : shippedLua) {
+            AssetDatabase::AssetInfo info;
+            if (!database->getInfo(FileUtils::pathFromUtf8(script), info)) continue;
+            for (const AssetIndex::RuntimePath& pattern : index->runtimePathsOf(info.guid)) patterns.emplace_back(script, pattern);
+        }
+        if (patterns.empty()) return;
         std::vector<RuntimePathKept> found(patterns.size());
         for (size_t p = 0; p < patterns.size(); p++) {
             found[p].script = patterns[p].first;
@@ -214,7 +178,7 @@ editor::AssetStrippingPlan editor::AssetStrippingPlan::make(Project& project) {
             found[p].pattern = patterns[p].second.prefix + "*" + patterns[p].second.suffix;
             found[p].broad = patterns[p].second.broad;
         }
-        database.forEachAsset([&](const AssetDatabase::AssetInfo& info) {
+        database->forEachAsset([&](const AssetDatabase::AssetInfo& info) {
             // (what Exclude From Build leaves out does not ship, so it is not counted)
             if (!isStrippable(info.path, plan.assetsDir) || buildglob::firstMatch(plan.settings.exclude, info.path)) return;
             bool matched = false;
@@ -236,12 +200,15 @@ editor::AssetStrippingPlan editor::AssetStrippingPlan::make(Project& project) {
         });
     }
 
-    for (size_t i = 0; i < queue.size(); i++) {
-        const std::string path = queue[i];
+    // one file of the closure: its index edges, the literals of a source, a bitmap font's files
+    void visit(const std::string& path) {
         AssetDatabase::AssetInfo info;
-        const bool known = database.getInfo(FileUtils::pathFromUtf8(path), info);
+        const bool known = database->getInfo(FileUtils::pathFromUtf8(path), info);
+        // a Preset is editor-only (a Preset Manager row names it in project.yaml): what it references
+        // is no root of a build (scene-check-presets-build-content R33)
+        if (known && info.type == AssetType::Preset) return;
         if (known && AssetIndex::isReferrerType(info.type, path)) {
-            for (const DepEdge& edge : index.dependenciesOf(info.guid, 1)) follow(edge);
+            for (const DepEdge& edge : index->dependenciesOf(info.guid, 1)) follow(edge);
         }
         std::string extension = FileUtils::pathToUtf8(FileUtils::pathFromUtf8(path).extension());
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -259,5 +226,103 @@ editor::AssetStrippingPlan editor::AssetStrippingPlan::make(Project& project) {
             }
         }
     }
-    return plan;
+};
+
+editor::AssetStrippingPlan::Builder::Builder(Project& project) : state(std::make_unique<State>()) {
+    State& s = *state;
+    s.plan.settings = project.getAssetStripping();
+    s.roots = project.getAssetRoots();
+    s.plan.assetsDir = s.roots.assetsDir;
+    if (!s.plan.referencedOnly()) {
+        s.finished = true;
+        return;
+    }
+    s.index = &project.getAssetIndex();
+    s.index->waitUntilReady();
+    s.database = &project.getAssetDatabase();
+    s.projectPath = project.getProjectPath();
+
+    // the build's scenes and what project.yaml names (its scene list and standalone prefabs as
+    // edges; the window icon, the audio mixer and every other path as literals)
+    for (const SceneProject& scene : project.getScenes()) {
+        // a scene opened without being listed is in no build (S98 REQ-28)
+        if (!scene.filepath.empty() && scene.inBuild) s.add(FileUtils::pathToGenericUtf8(project.normalizeToProjectRelative(s.projectPath / scene.filepath)));
+    }
+    // a scene never saved ships as the editor holds it (S98 REQ-4), and the index has no file of it
+    for (SceneProject& scene : project.getScenes()) {
+        if (!scene.filepath.empty() || !scene.scene || !scene.inBuild) continue;
+        AssetRefSchema::forEachAssetRef(*scene.scene, [&](AssetRef& ref, const AssetRefSite& site) {
+            DepEdge edge;
+            edge.target = ref.guid;
+            edge.targetPath = AssetIndex::toProjectRelative(s.roots, site.base, ref.path);
+            edge.expected = site.expected;
+            s.follow(edge);
+        });
+    }
+    for (const DepEdge& edge : s.index->dependenciesOf(AssetIndex::projectReferrer(), 1)) s.follow(edge);
+    try {
+        std::function<void(const YAML::Node&)> walk = [&](const YAML::Node& node) {
+            if (node.IsScalar()) s.addLiteral(node.Scalar());
+            else if (node.IsSequence()) for (const YAML::Node& item : node) walk(item);
+            else if (node.IsMap()) for (const auto& item : node) walk(item.second);
+        };
+        walk(YAML::LoadFile(FileUtils::pathToUtf8(s.projectPath / "project.yaml")));
+    } catch (const std::exception&) {
+        // an unreadable project.yaml names nothing more
+    }
+}
+
+editor::AssetStrippingPlan::Builder::~Builder() = default;
+
+bool editor::AssetStrippingPlan::Builder::step(double budgetMs) {
+    State& s = *state;
+    if (s.finished) return true;
+    const auto start = std::chrono::steady_clock::now();
+    auto over = [&]() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >= budgetMs; };
+    // Lua and C++ sources ship whole, so what they name counts (and data files, which ship)
+    if (!s.seeded) {
+        s.database->forEachAsset([&](const AssetDatabase::AssetInfo& info) {
+            const bool source = info.type == AssetType::Script ||
+                                (info.type == AssetType::Data && FileUtils::pathFromUtf8(info.path).extension() == ".json");
+            if (source || buildglob::firstMatch(s.plan.settings.alwaysInclude, info.path)) s.seeds.push_back(info.path);
+        });
+        s.seeded = true;
+        if (over()) return false;
+    }
+    while (s.nextSeed < s.seeds.size()) {
+        const std::string& path = s.seeds[s.nextSeed++];
+        const fs::path absolute = s.projectPath / FileUtils::pathFromUtf8(path);
+        if (FileUtils::pathFromUtf8(path).extension() == ".lua") {
+            if (EditorScripts::isEditorOnlyScript(absolute, s.projectPath)) continue;
+            s.shippedLua.push_back(path);
+        }
+        s.add(path);
+        if (over()) return false;
+    }
+    if (!s.runtimePathsDone) {
+        s.keepRuntimePaths();
+        s.runtimePathsDone = true;
+        if (over()) return false;
+    }
+    while (s.next < s.queue.size()) {
+        const std::string path = s.queue[s.next++];
+        s.visit(path);
+        if (over() && s.next < s.queue.size()) return false;
+    }
+    s.finished = true;
+    return true;
+}
+
+bool editor::AssetStrippingPlan::Builder::done() const {
+    return state->finished;
+}
+
+editor::AssetStrippingPlan editor::AssetStrippingPlan::Builder::take() {
+    return std::move(state->plan);
+}
+
+editor::AssetStrippingPlan editor::AssetStrippingPlan::make(Project& project) {
+    Builder builder(project);
+    builder.step(std::numeric_limits<double>::infinity());
+    return builder.take();
 }

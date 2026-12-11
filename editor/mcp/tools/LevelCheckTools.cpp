@@ -1,12 +1,14 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// check_level (docs/specs/S106-level-design.md R123, R124, R126, R128, R129, §6.7; group tilemaps;
-// agent guide docs/mcp/guide/tilemaps.md "Checking a level"): the rules of tilemap/LevelCheck.h on
-// a scene, a Level World, a Level or a Grid. Read-only. The result lists the findings
-// {id, rule, status, kind, entity or layer and cells, message, fix}, a per-rule summary, the verdict
-// and `next` naming the worst finding's fix; a FAIL verdict sets `cli_exit` 1, so
-// `jasperengine-editor call check_level` exits non-zero on it (R126).
+// check_level (docs/specs/S106-level-design.md R123, R124, R126, R128, R129, §6.7; the Scene Check,
+// docs/specs/scene-check-presets-build-content.md R1-R5, R18; group core; agent guide
+// docs/mcp/guide/tilemaps.md "Checking a level"): the rules of tilemap/LevelCheck.h on a scene, a Level
+// World, a Level or a Grid, narrowed to the visible part or the selection (only). The result lists the
+// findings {id, rule, status, kind, entity or layer and cells, message, fix, fixable, cant_fix}, a
+// per-rule summary, the verdict and `next`; a FAIL verdict sets `cli_exit` 1, so
+// `jasperengine-editor call check_level` exits non-zero on it (R126). fix previews a fix plan; the
+// same call with output: true applies it as one undo step and checks again.
 
 #include "McpTools.h"
 #include "LevelCheckTools.h"
@@ -16,6 +18,7 @@
 #include "mcp/McpRefs.h"
 #include "mcp/McpRegistry.h"
 #include "mcp/McpSchema.h"
+#include "mcp/McpServer.h"
 
 #include "Project.h"
 #include "component/GridComponent.h"
@@ -96,6 +99,8 @@ namespace {
         if (finding.nearest) out["nearest"] = Json::array({finding.nearest->x, finding.nearest->y});
         out["message"] = finding.message;
         out["fix"] = finding.fix;
+        out["fixable"] = finding.fixable();
+        if (!finding.fixable()) out["cant_fix"] = finding.fix;
         return out;
     }
 
@@ -132,6 +137,55 @@ namespace {
                     return;
                 }
                 options.rules.push_back(rule.get<std::string>());
+            }
+        }
+        if (has(args, "only")) {
+            if (!args["only"].is_string() || !lc::onlyFromName(args["only"].get<std::string>(), options.only)) {
+                failProblem(call, {"invalid_value", "only", "only is \"scene\", \"visible\" or \"selection\"", "use one of: scene, visible, selection"});
+                return;
+            }
+        }
+        if (has(args, "epsilon")) {
+            if (!args["epsilon"].is_number() || args["epsilon"].get<double>() < 0.0 || args["epsilon"].get<double>() > 1000.0) {
+                failProblem(call, {"invalid_value", "epsilon", "epsilon is a number from 0 to 1000", "pass e.g. 0.001"});
+                return;
+            }
+            options.epsilon = (float)args["epsilon"].get<double>();
+        }
+        std::vector<std::string> fixes;
+        if (has(args, "fix")) {
+            if (!args["fix"].is_array()) {
+                failProblem(call, {"invalid_value", "fix", "fix is a list of finding ids, rule ids or \"all\"", "pass e.g. [\"all\"]"});
+                return;
+            }
+            for (const Json& item : args["fix"]) {
+                if (!item.is_string()) {
+                    failProblem(call, {"invalid_value", "fix", "a fix is named by a string", "pass finding ids, rule ids or \"all\""});
+                    return;
+                }
+                fixes.push_back(item.get<std::string>());
+            }
+        }
+        if (has(args, "output") && !args["output"].is_boolean()) {
+            failProblem(call, {"invalid_value", "output", "output must be true or false", "output: true applies the fix"});
+            return;
+        }
+        const bool output = has(args, "output") && args["output"].get<bool>();
+        if (output && fixes.empty()) {
+            failProblem(call, {"invalid_value", "output", "output applies a fix, and no fix was given", "add fix: [\"all\"] (or finding ids, rule ids), first without output to preview"});
+            return;
+        }
+        if (output && project->isAnyScenePlaying()) {
+            failProblem(call, {"not_while_playing", "output", "fixes are not applied while a scene plays (the check works)",
+                               "stop play first (play {action: \"stop\"}), then call again with output"});
+            return;
+        }
+        // a fix edits the scene: the busy policy of an edit (the check itself always runs)
+        if (output) {
+            const std::string busy = McpServer::get().busyRefusal(ToolActivity::Edit);
+            if (!busy.empty()) {
+                call->fail(busy);
+                return;
             }
         }
         const bool reachable = std::find(options.rules.begin(), options.rules.end(), "reachable") != options.rules.end();
@@ -176,7 +230,7 @@ namespace {
             }
         }
 
-        const lc::Result result = lc::run(project, sceneProject->id, options);
+        lc::Result result = lc::run(project, sceneProject->id, options);
         if (!result.ok()) {
             Problem p{result.error.kind, result.error.field, result.error.message, result.error.fix};
             if (p.kind == "unknown_level") p.fix += ": " + scopeChoices(sceneProject);
@@ -184,7 +238,51 @@ namespace {
             return;
         }
 
+        // R3: the plan on this run; output applies it as one undo step and checks again
+        Json fixData;
+        std::string fixText;
+        std::string fixNext;
+        if (!fixes.empty()) {
+            const lc::FixPlan plan = lc::planFixes(result, fixes);
+            if (!plan.unknown.empty()) {
+                std::string ids;
+                for (size_t i = 0; i < result.findings.size() && i < 10; i++) ids += (ids.empty() ? "" : ", ") + result.findings[i].id;
+                if (result.findings.size() > 10) ids += ", ...";
+                failProblem(call, {"not_found", "fix", "\"" + plan.unknown.front() + "\" matches no finding of the current state",
+                                   "fix by a finding id of this check, a rule id or \"all\"; ids from this check: " + (ids.empty() ? std::string("none") : ids)});
+                return;
+            }
+            Json planned = Json::array();
+            for (const lc::FixAction& fix : plan.fixes) planned.push_back({{"id", fix.id}, {"action", fix.action}});
+            Json notFixable = Json::array();
+            for (const auto& [id, reason] : plan.notFixable) notFixable.push_back({{"id", id}, {"reason", reason}});
+            fixData["fix_plan"] = planned;
+            if (!notFixable.empty()) fixData["not_fixable"] = notFixable;
+            if (!output) {
+                fixText = " Fix plan: " + std::to_string(plan.count()) + " fix(es); nothing changed.";
+                fixNext = plan.fixes.empty() ? "Nothing to apply: the selected findings need a person (not_fixable says what to do)."
+                                             : "Preview only, nothing changed: the same call with output: true applies these " +
+                                                   std::to_string(plan.count()) + " fix(es) as one undo step.";
+            } else if (plan.fixes.empty()) {
+                fixText = " Nothing applied: the selected findings need a person.";
+                fixNext = "Fix the not_fixable findings by hand (each one's reason says how).";
+            } else {
+                const std::string stepName = lc::fixStepName(result, plan);
+                std::string error;
+                if (!lc::applyFixes(project, sceneProject->id, result, plan, error)) {
+                    failProblem(call, {"apply_failed", "fix", error, "call check_level again and fix from its result"});
+                    return;
+                }
+                Json fixed = Json::array();
+                for (const lc::FixAction& fix : plan.fixes) fixed.push_back(fix.id);
+                fixData["applied"] = {{"undo_step", stepName}, {"fixed", fixed}};
+                fixText = " Applied " + std::to_string(plan.count()) + " fix(es) as \"" + stepName + "\" (one undo step); checked again:";
+                result = lc::run(project, sceneProject->id, options);
+            }
+        }
+
         Json scope = {{"kind", lc::scopeKindName(result.scopeKind)}};
+        if (options.only != lc::Only::Scene) scope["only"] = lc::onlyName(options.only);
         if (options.scope != NULL_ENTITY) scope["entity"] = McpRefs::entityJson(sceneProject, options.scope);
         Json rules = Json::array();
         std::string ruleText;
@@ -202,21 +300,31 @@ namespace {
                      {"rules", rules},
                      {"findings", findings}};
         if (result.findings.size() > kFindingsListed) data["findings_omitted"] = result.findings.size() - kFindingsListed;
+        for (auto it = fixData.begin(); fixData.is_object() && it != fixData.end(); ++it) data[it.key()] = it.value();
         if (result.start != NULL_ENTITY) {
             data["start"] = McpRefs::entityJson(sceneProject, result.start);
             if (result.startCell) data["start"]["cell"] = Json::array({result.startCell->x, result.startCell->y});
         }
 
         const std::string where = options.scope != NULL_ENTITY ? "\"" + McpRefs::entityPath(sceneProject, options.scope) + "\"" : "scene \"" + sceneProject->name + "\"";
-        std::string text = "check_level " + where + ": " + lc::statusName(result.verdict) + ", " + std::to_string(fails) + " FAIL, " +
+        std::string text = "check_level " + where + ":" + fixText + " " + lc::statusName(result.verdict) + ", " + std::to_string(fails) + " FAIL, " +
                            std::to_string(warns) + " WARN (" + ruleText + ").";
         for (size_t i = 0; i < result.findings.size() && i < kFindingsInText; i++) {
             const lc::Finding& finding = result.findings[i];
             text += std::string("\n- ") + lc::statusName(finding.status) + " " + finding.id + ": " + finding.message;
         }
         if (result.findings.size() > kFindingsInText) text += "\n- ... " + std::to_string(result.findings.size() - kFindingsInText) + " more in findings";
-        if (const lc::Finding* worst = result.worst()) {
-            const std::string next = "Fix " + worst->id + " first: " + worst->fix + ". Then call check_level again.";
+        size_t fixable = 0;
+        for (const lc::Finding& finding : result.findings) fixable += finding.fixable() ? 1 : 0;
+        std::string next = fixNext;
+        if (next.empty() && fixable > 0) {
+            next = "check_level {fix: [\"all\"]} previews " + std::to_string(fixable) + " fix(es) (add output: true to apply as one undo step)";
+            if (const lc::Finding* worst = result.worst(); worst && !worst->fixable()) next += "; " + worst->id + " needs a person: " + worst->fix;
+            next += ".";
+        } else if (next.empty()) {
+            if (const lc::Finding* worst = result.worst()) next = "Fix " + worst->id + " first: " + worst->fix + ". Then call check_level again.";
+        }
+        if (!next.empty()) {
             data["next"] = next;
             text += "\n" + next;
         }
@@ -231,7 +339,7 @@ void addCheckLevelHint(Json& result, SceneProject* sceneProject, Entity edited) 
     if (!sceneProject || !sceneProject->scene || edited == NULL_ENTITY) return;
     const Entity target = levelcheck::checkScopeOf(sceneProject->scene, edited);
     const std::string hint = "Check the level: check_level {\"scene\": " + std::to_string(sceneProject->id) + ", \"entity\": \"" +
-                             McpRefs::entityPath(sceneProject, target) + "\"} (tool_groups: tilemaps).";
+                             McpRefs::entityPath(sceneProject, target) + "\"} (fix: [\"all\"] fixes what it can).";
     const std::string before = result.contains("next") && result["next"].is_string() ? result["next"].get<std::string>() : std::string();
     // a call with both a values op and a place op asks for the same check once
     if (before.find(hint) != std::string::npos) return;
@@ -246,13 +354,18 @@ void registerLevelCheckTools(McpRegistry& registry) {
     tool.name = "check_level";
     tool.title = "Check Level";
     tool.description =
-        "Checks a scene, or a Level World, Level or Grid (entity): references, fields, bounds, coverage, collision, seams, "
-        "limits; reachable (only when listed in rules) walks start to targets by movement. Findings PASS/WARN/FAIL with "
-        "fixes; next names the worst. Read-only. Rules: jasper://docs/tilemaps.";
+        "Scene Check of a scene or entity (Level World, Level, Grid); only: visible or selection. References, missing assets, "
+        "stacked duplicates, zero scale, tilemap rules; empty_objects, reachable when listed. fix [ids, rules, all] previews; "
+        "output:true applies (one undo step). "
+        "jasper://docs/tilemaps.";
     tool.inputSchema = object({
         {"scene", sceneRef()},
         {"entity", entityRef()},
+        {"only", withDefault(stringEnum("", {"scene", "visible", "selection"}), "scene")},
         {"rules", array(stringEnum("", levelcheck::ruleIds()), "")},
+        {"epsilon", number("")},
+        {"fix", array(string(""), "")},
+        {"output", boolean("")},
         {"movement", object({
             {"mode", stringEnum("", {"platformer", "top_down"})},
             {"jump_height", integer("")},
@@ -261,8 +374,7 @@ void registerLevelCheckTools(McpRegistry& registry) {
         {"start", entityRef()},
         {"targets", entities()}
     });
-    tool.annotations.readOnly = true;
-    tool.annotations.idempotent = true;
+    tool.annotations.destructive = true;
     tool.allowedWhilePlaying = true;
     tool.activity = ToolActivity::Read;
     tool.handler = levelchecktools::checkLevelTool;
