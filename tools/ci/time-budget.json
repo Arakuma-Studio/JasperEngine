@@ -332,10 +332,6 @@
    }
   },
   "mcp": {
-   "test_voxels.py::test_budgets_cave_world": {
-    "seconds": 2127,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
    "test_title_library.py::test_gate_1_of_8": {
     "seconds": 1200,
     "reason": "the Title Art library gate (S84 R36), an eighth of the library's items: estimated from the gate's 2,891-4,812 s in three PR runs, consecutive parts are uneven; ratchet once runs measure it"
@@ -655,10 +651,6 @@
    "test_title_library.py": {
     "seconds": 4812,
     "reason": "the Title Art library gate (S84 R36): 2,891-4,812 s in PR runs 44838738791, 44850307863, 44871357924; its eight parts run in editors of their own"
-   },
-   "test_voxels.py": {
-    "seconds": 2270,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
    "test_post_fx_golden.py": {
     "seconds": 1511,
