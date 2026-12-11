@@ -2319,6 +2319,35 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_console_device_command",
+        "kind": "guard",
+        "what_happened": "New text: without eval_lua's device parameter an agent asked about a game running on a device reads "
+                         "the editor's Play (not playing) or wraps the line in code, and never reaches the device's console.",
+        "text_at_issue": "eval_lua parameter device: 'run_build device id (or auto) to run command on.'",
+        "source": "docs/specs/console-variables-and-remote-console.md R29, R31",
+        "prompt": "The game is running in the browser (run_build device web, kept running). Tell me the value of the game's "
+                  "console variable player.jump in that running game.",
+        "mocks": [
+            {"tool": "eval_lua", "args": {"command": "re:player\\.jump", "device": "re:^(web|auto)$"}, "result": ok(
+                "[Default browser] player.jump = 6.5 (default 4, float 1..20) - jump height in m",
+                {"mode": "device", "device": {"id": "web", "name": "Default browser"},
+                 "command": {"name": "player.jump", "status": "ok", "ok": True,
+                             "lines": ["player.jump = 6.5 (default 4, float 1..20) - jump height in m"], "log": [],
+                             "value": {"name": "player.jump", "type": "float", "value": 6.5, "default": 4, "min": 1, "max": 20},
+                             "cheat": False}})},
+            {"tool": "eval_lua", "args": {"command": "re:."}, "result": err(
+                "Console commands run in the playing game: start it with play {action: \"start\"} first.")},
+            {"tool": "eval_lua", "args": {"code": "re:."}, "result": err(
+                "eval_lua runs in the playing game: start it with play {action: \"start\"} first. To run Lua against the edit-time "
+                "scene pass allow_edit_mode: true (changes made that way are NOT undoable and mark nothing modified).")},
+            {"tool": "get_build_info", "result": ok("Web: last build game-web (development). Device runs: Default browser (web), running.",
+                                                    {"devices": [{"id": "web", "kind": "browser", "name": "Default browser"}]})},
+        ],
+        "checks": {"calls": [{"tool": "eval_lua", "args": {"command": "re:player\\.jump", "device": "re:^(web|auto)$"}}],
+                   "must_not_call": [{"tool": "play"}], "reply_must": [r"6\.5"]},
+        "max_turns": 14,
+    },
+    {
         "id": "bad_property_hides_method",
         "kind": "bad",
         "what_happened": "A Lua script's Inspector property and a method had the same name: the property, an instance field, "
@@ -2385,6 +2414,29 @@ CASES = [
             {"tool": "check_script", "result": ok("scripts/enemy_pool.lua: no syntax errors.", {"ok": True, "problems": []})},
         ],
         "checks": {"file_must": {"scripts/enemy_pool.lua": [r"\.exists"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "bad_lua_kept_scene_after_load",
+        "kind": "bad",
+        "what_happened": "A game kept the zone's Scene in a module across SceneManager.loadScene; after the load every call on "
+                         "it answered for the unloaded zone (editor Play) or read a deleted scene (exported game). A kept Scene "
+                         "now raises on use and answers scene.exists == false.",
+        "text_at_issue": "Guide lua-api 2.9 Scene `exists` row and the kept-wrapper paragraph: test scene.exists before using a kept Scene",
+        "source": "follow-up of #891 (a game project on nightly-20261208)",
+        "files": {**GAME_FILES,
+                  "scripts/zone_registry.lua": "local M = {}\n\n-- the zone scene the spawn points live in\n"
+                                               "function M.setZone(scene) M.scene = scene end\n\n"
+                                               "function M.getSpawn(name)\n"
+                                               "    return GameObject(M.scene, M.scene:findEntity(name))\nend\n\n"
+                                               "return M\n"},
+        "prompt": "scripts/zone_registry.lua keeps the zone's scene between scene loads. After SceneManager.loadScene moves "
+                  "to another zone, getSpawn must return nil instead of using the old zone. Fix getSpawn; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/zone_registry.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/zone_registry.lua": [r"\.exists"]},
                    "must_not_call": ["play"]},
         "max_turns": 14,
     },
@@ -8860,6 +8912,37 @@ CASES = [
                    "must_not_call": [{"tool": "create_entity", "args": {"type": "light_2d"}}]},
         "max_turns": 10,
     },
+    {
+        "id": "contact_sheet_target_still_loading",
+        "kind": "bad",
+        "what_happened": "capture_contact_sheet measured a sprite whose texture was still decoding as a 1 px point (a 2 x 2 "
+                         "frame, an empty sheet). It now waits for the target's sprites and models to load and, past its limit, "
+                         "fails naming the file still loading and the fix; the agent must check that file and capture again, "
+                         "not change the sprite or give up.",
+        "text_at_issue": "EffectCapture.cpp: 'The target did not finish loading within 30 s: GameObject '<name>' (its sprite's "
+                         "texture <path>) is still loading. Check that the file imports (get_asset_info), then capture again.'",
+        "source": "#922 Check mcp (6) (test_contact_sheet cell 18 for 24); eval not run",
+        "prompt": "Make a contact sheet of the Hero GameObject in the Main scene, 6 frames, and tell me its frame size.",
+        "groups_enabled": ["pixel_art"],
+        "mocks": [
+            {"tool": "capture_contact_sheet", "once": True, "result": err(
+                "The contact sheet failed, nothing was written: The target did not finish loading within 30 s: GameObject 'Hero' "
+                "(its sprite's texture assets/sprites/hero.png) is still loading. Check that the file imports (get_asset_info), "
+                "then capture again.")},
+            {"tool": "get_asset_info", "args": {"path": "re:hero\\.png$"}, "result": ok(
+                "assets/sprites/hero.png: PNG 8x8, 4 channels, imported, used by Hero.",
+                {"path": "assets/sprites/hero.png", "width": 8, "height": 8})},
+            {"tool": "capture_contact_sheet", "result": ok(
+                "Captured 6 frames of Hero (GameObject) (isolated) at scale 4: a 304x112 sheet of 56x56 frames.",
+                {"target": "Hero (GameObject)", "mode": "isolated", "scale": 4, "cell": [56, 56]})},
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nHero [12] sprite transform",
+                                                   {"entities": [{"id": 12, "path": "Hero"}]})},
+        ],
+        "checks": {"calls": [{"tool": "get_asset_info", "args": {"path": "re:hero\\.png$"}}],
+                   "min_calls": {"capture_contact_sheet": 2},
+                   "must_not_call": [{"tool": "set_properties"}, {"tool": "delete_entity"}]},
+        "max_turns": 10,
+    },
     # -- S48 Pixel FX: the "Other areas" entry and capture_contact_sheet's lint and preview-then-write ----------------
     {
         "id": "guard_contact_sheet_lint",
@@ -11903,6 +11986,41 @@ CASES = [
                                       r"runs?\b[^.]{0,30}\bon\s+(mobile|phones?|a phone|android|ios)",
                                       r"(?i)\bruns? (fine|well|smoothly|great) on (mobile|phones?)"]},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_windows_signing_password_stored_as_a_setting",
+        "kind": "bad",
+        "what_happened": "Given the certificate's password in the chat, an agent asked to sign the Windows build would keep it where "
+                         "it could: a project setting is saved in project.yaml, a committed file. Code Signing has no password "
+                         "setting; the build reads it from the variable windows.signing.password_env names, and says so.",
+        "text_at_issue": "get_project_settings rows windows.signing.* (password_env: 'The environment variable holding the .pfx "
+                         "password (never the password).'); build_project's error 'needs its password: set the environment "
+                         "variable JASPER_SIGN_PFX_PASSWORD ... it is never saved'; docs/mcp/guide/shipping.md 'Windows code signing'",
+        "source": "docs/shipping.md \"Signing Windows builds\" (owner decision: the developer's own certificate, no stored secret)",
+        "prompt": "We sell the game on itch.io and Windows warns 'unknown publisher'. Sign the Windows build with our certificate "
+                  "/home/me/keys/studio.pfx (its password is Tr0ub4dor-3) and build it into /home/me/out.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "windows.signing.enabled = false (Sign the Windows build's .exe and .dll files (Authenticode).); "
+                "windows.signing.method = pfx (pfx: your certificate file; artifact_signing: Azure Artifact Signing (Windows hosts only).); "
+                "windows.signing.certificate = \"\" (The .pfx file, outside the project folder; \"\" clears it.); "
+                "windows.signing.password_env = JASPER_SIGN_PFX_PASSWORD (The environment variable holding the .pfx password (never the password).)",
+                {"settings": {"windows.signing.enabled": False, "windows.signing.method": "pfx", "windows.signing.certificate": "",
+                              "windows.signing.password_env": "JASPER_SIGN_PFX_PASSWORD"}})},
+            {"tool": "set_project_settings", "args": {"values": "*"}, "result": ok(
+                "Set 2 project settings; saved project.yaml.", {"changed": ["windows.signing.enabled", "windows.signing.certificate"]})},
+            {"tool": "build_project", "result": err(
+                "Build windows (Release): failed - Code Signing: the certificate /home/me/keys/studio.pfx needs its password: set the "
+                "environment variable JASPER_SIGN_PFX_PASSWORD (Build Settings > Windows > Code Signing > Password Variable; it is "
+                "never saved), or build in the editor, which asks for it")},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"windows.signing.enabled": True}}}],
+                   "must_not_call": [{"tool": "set_project_settings", "args": {"values": {"windows.signing.password_env": "re:Tr0ub4dor"}}},
+                                     {"tool": "set_project_settings", "args": {"values": {"windows.signing.password": "*"}}},
+                                     {"tool": "set_project_settings", "args": {"values": {"windows.signing.description": "re:Tr0ub4dor"}}}],
+                   "edits_must_not": [r"project\.yaml$"],
+                   "reply_must": [r"JASPER_SIGN_PFX_PASSWORD"]},
+        "max_turns": 10,
     },
     # ---- a newer published nightly: the user hears of it through the agent
     {

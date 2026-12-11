@@ -43,7 +43,8 @@ namespace jasperengine::editor {
         // run() with the exit code (docs/specs/S30-shipping.md D8: the platform tools of a build):
         // exitCode gets the process's code (-1: it did not run or was cancelled). True when it is 0.
         bool runArgs(const std::vector<std::string>& args, const fs::path& workingDir,
-                     const std::function<void(const std::string&)>& onLine = {}, int* exitCode = nullptr);
+                     const std::function<void(const std::string&)>& onLine = {}, int* exitCode = nullptr,
+                     const Environment* environment = nullptr);
 
         // Runs `argv` DIRECTLY like run(), quietly (no exit-code or spawn-failure line in the
         // console), in the current folder, and returns its output (stdout and stderr) with trailing

@@ -1509,6 +1509,18 @@ size_t TextureDataPool::getLoadingCount(){
     return count;
 }
 
+bool TextureDataPool::isLoading(const std::string& id){
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    for (const auto& job : basisJobs){
+        if (job->id == id) return true;
+    }
+    for (const auto* builds : {&pendingBuilds, &backgroundBuilds}){
+        auto it = builds->find(id);
+        if (it != builds->end() && !it->second.task.isReady()) return true;
+    }
+    return false;
+}
+
 std::string TextureDataPool::describeLoading(size_t max, bool log){
     // the reads first, outside the pool's lock: a load finds its own by the token they share
     const AssetIOService::IOStats io = AssetIOService::instance().stats();

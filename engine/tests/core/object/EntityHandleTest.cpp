@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// A GameObject handle that outlives what it names. Kept by Lua past its scene's deletion (a module
+// A GameObject handle, or a Scene object, that outlives what it names. Kept by Lua past its scene's deletion (a module
 // table across a scene load, the port's S335) its scene pointer dangles: every call was a
 // use-after-free. Kept past its GameObject's destruction (WS44) each call logged an engine error
 // even inside pcall. Both now raise a Lua error before the call, nothing logged; `exists`,
@@ -197,6 +197,9 @@ TEST(EntityHandle, AHandleOfAnUnloadedSceneIsStaleWhileTheSceneLives){
     const GameObject cppFresh(&scene, entity);
     EXPECT_TRUE(cppFresh.existsInLoadedScene());
     EXPECT_FALSE(cppKept.existsInLoadedScene());
+    // the new Play's Scene object, as its scripts get it: the one kept from before the unload is
+    // stale too (change 12) and is refused as GameObject's argument
+    luabridge::setGlobal(L, &scene, "handleScene");
     EXPECT_EQ(runHandleLua(R"(
         local fresh = GameObject(handleScene, handleEntity)
         assert(fresh.exists and fresh.name == "Player", "a handle made after the unload")
@@ -255,6 +258,74 @@ TEST(EntityHandle, AStaleHandleIsRefusedAsAnArgumentAndCannotBeLaundered){
     )"), "");
     EXPECT_EQ(scene.getEntityName(entity), "Other");
     EXPECT_TRUE(log.errors().size() >= 2u) << "setParent and the parent setter said they took no GameObject";
+}
+
+// A Scene object Lua keeps (a module's `self.scene`, a closure's local) past its scene's unload
+// answered for the unloaded scene, the editor's case (its Play keeps a replaced scene alive):
+// stale once unloaded, as a handle is (engine/libs/luabridge3/PATCHES.md, change 12)
+TEST(EntityHandle, ASceneKeptByAScriptIsStaleOnceUnloaded){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    Scene scene;
+    const Entity entity = makeTransformEntity(scene);
+    scene.setEntityName(entity, "Player");
+    luabridge::setGlobal(L, &scene, "keptScene");
+    setEntityGlobal(entity);
+    // (exists last: without change 12 there is no Scene.exists, and the stale calls below are the red)
+    EXPECT_EQ(runHandleLua(R"(
+        assert(keptScene:getEntityName(handleEntity) == "Player" and GameObject(keptScene, handleEntity).exists)
+        sceneKeys = {[keptScene] = true}
+        assert(keptScene.exists == true, "exists before the unload")
+    )"), "");
+
+    ScriptRuntime::unloadScenes({&scene});
+    ASSERT_TRUE(scene.isEntityCreated(entity)) << "the Scene and its data are still there";
+    LogCapture log;
+    EXPECT_EQ(runHandleLua(R"(
+        local ok, message = pcall(keptScene.getEntityName, keptScene, handleEntity)
+        assert(not ok and tostring(message):find("Scene no longer exists: it was unloaded", 1, true), "an EntityRegistry member: " .. tostring(message))
+        ok, message = pcall(function() return keptScene:findEntity("Player") end)
+        assert(not ok and tostring(message):find("it was unloaded", 1, true), "findEntity: " .. tostring(message))
+        ok, message = pcall(function() return keptScene.sceneTime end)
+        assert(not ok and tostring(message):find("it was unloaded", 1, true), "a property: " .. tostring(message))
+        ok, message = pcall(GameObject, keptScene, handleEntity)
+        assert(not ok and tostring(message):find("a Scene that was unloaded", 1, true), "an argument: " .. tostring(message))
+        assert(keptScene.exists == false, "exists")
+        -- kept, compared, a table key, printed: nothing raises
+        assert(keptScene == keptScene and sceneKeys[keptScene] and tostring(keptScene):find("Scene", 1, true))
+    )"), "");
+    // a push after the unload (the same Scene playing again) is live
+    luabridge::setGlobal(L, &scene, "freshScene");
+    EXPECT_EQ(runHandleLua(R"(
+        assert(freshScene.exists and freshScene:getEntityName(handleEntity) == "Player", "a later push")
+        assert(keptScene.exists == false, "the kept one stays stale")
+        keptScene, freshScene, sceneKeys = nil, nil, nil
+    )"), "");
+    EXPECT_EQ(log.errors().size(), 0u) << log.describeErrors();
+}
+
+// The exported game's case: the Scene a script kept was deleted by the load; every call read freed
+// memory (an ASan run reports a heap-use-after-free on main). Refused from what the push stored
+TEST(EntityHandle, ASceneKeptByAScriptAfterItsDeletionIsRefusedWithoutReadingIt){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    Scene* scene = new Scene();
+    const Entity entity = makeTransformEntity(*scene);
+    scene->setEntityName(entity, "Player");
+    luabridge::setGlobal(L, scene, "goneScene");
+    setEntityGlobal(entity);
+    delete scene;
+
+    EXPECT_EQ(runHandleLua(R"(
+        local ok, message = pcall(goneScene.getEntityName, goneScene, handleEntity)
+        assert(not ok and tostring(message):find("Scene no longer exists: it was deleted", 1, true), "getEntityName: " .. tostring(message))
+        ok, message = pcall(function() return goneScene:findEntity("Player") end)
+        assert(not ok and tostring(message):find("it was deleted", 1, true), "findEntity: " .. tostring(message))
+        ok, message = pcall(GameObject, goneScene, handleEntity)
+        assert(not ok and tostring(message):find("a Scene that was deleted", 1, true), "an argument: " .. tostring(message))
+        assert(goneScene.exists == false and tostring(goneScene) ~= nil)
+        goneScene = nil
+    )"), "");
 }
 
 }  // namespace EntityHandleTest_cpp

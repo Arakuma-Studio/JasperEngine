@@ -3084,6 +3084,8 @@ for _coll, _body, _contact in (('Collision', 'Rigidbody', 'ContactPoint'), ('Col
         'doc': ['Contact point `index` (0-based, an error out of range). Allocates nothing, unlike `contacts`.'],
         'overloads': [([('index', 'integer')], _contact)]}
 PROPERTY_OVERRIDES[('Collision2D', 'otherRigidbody')] = ('Rigidbody2D|nil', False)
+# a kept Scene (LuaBridge change 12): false once it was unloaded or deleted, read from its push
+PROPERTY_OVERRIDES[('Scene', 'exists')] = ('boolean', True)
 # S106 TilemapLayer.valueTable (engine/core/script/binding/stubs/TilemapLayer.lua)
 PROPERTY_OVERRIDES[('TilemapLayer', 'valueTable')] = ('TilemapValueInfo[]', True)
 
@@ -4497,6 +4499,29 @@ OVERRIDES[('DebugOverlay', 'resetCheatsUsed')] = {
 OVERRIDES[('DebugOverlay', 'getCommands')] = {
     'doc': ['Every command listed, sorted by name.'],
     'overloads': [([], 'ConsoleCommandInfo[]')]}
+# console variables (docs/specs/console-variables-and-remote-console.md R14)
+OVERRIDES[('DebugOverlay', 'addVariable')] = {
+    'doc': ['Adds a console variable: a typed value the console reads by its name and sets with `name value`',
+            '(clamped to min/max, and said), never saved. A cheat variable goes back to its default when Console',
+            'Commands turns off and when Play stops. It goes with `owner` (default: the `self` of the calling',
+            'script method). Its handle, or nil and the reason.'],
+    'overloads': [([('spec', 'ConsoleVariableSpec')], 'ConsoleVariable?, string?')]}
+OVERRIDES[('DebugOverlay', 'getVariable')] = {
+    'doc': ['A variable\'s value (nil when there is none).'],
+    'overloads': [([('name', 'string')], 'number|boolean|string|Vector3|nil')]}
+OVERRIDES[('DebugOverlay', 'setVariable')] = {
+    'doc': ['Sets a variable as the game\'s own code: parsed, clamped and called back like a typed line, but silent',
+            '(no log line) and never a cheat. The result says whether it clamped.'],
+    'overloads': [([('name', 'string'), ('value', 'number|boolean|string|Vector3')], 'ConsoleResult')]}
+OVERRIDES[('DebugOverlay', 'removeVariable')] = {
+    'doc': ['Removes a variable; false when there is no variable of that name.'],
+    'overloads': [([('name', 'string')], 'boolean')]}
+OVERRIDES[('DebugOverlay', 'getVariables')] = {
+    'doc': ['Every variable as `help` describes it, sorted by name.'],
+    'overloads': [([], 'ConsoleCommandInfo[]')]}
+OVERRIDES[('DebugOverlay', 'differences')] = {
+    'doc': ['The variables off their default (the console\'s `differences`).'],
+    'overloads': [([], 'ConsoleDifference[]')]}
 
 # Culling Groups and Simulation Culling (engine/core/script/binding/CullingClassesLua.cpp): the
 # lua_CFunctions taking 1-based indices, GameObjects or ids, Lua lists and functions
