@@ -401,44 +401,36 @@ async def test_inspector_neighbours_and_create_level(ed: Editor):
 RULES = "assets/art/levels.tilerules"
 
 
-async def console_rows(ed: Editor) -> list:
-    """(text, screen point) of each Console row, top first: the rows the Console lists, matched to the
-    rows it draws"""
-    shown = await ed.call("focus_window", window="console")
-    ed.check(shown["shown"], f"the Console is shown: {shown}")
-    texts = [row["text"] for row in shown["console"]["rows"]]
-    await ui_input.frames(ed, 2)
-    items = [i for i in (await ed.call("find_ui_item", label="##row", window="Console")).get("items", []) if i.get("visible", True)]
-    items.sort(key=lambda i: i["rect"]["y"])
-    ed.check_eq(len(items), len(texts), f"every listed row is drawn: {texts}")
-    return [(text, ui(ed).centre(item["rect"])) for text, item in zip(texts, items)]
+async def scene_check_state(ed: Editor) -> dict:
+    return (await ed.call("editor_status"))["ui"]["scene_check"]
 
 
-async def run_check_level(ed: Editor, name: str) -> list:
-    """The Inspector's Check Level clicked with `name` selected, on a cleared Console: its rows"""
-    await ed.call("clear_console")
+async def run_check_level(ed: Editor, name: str) -> dict:
+    """The Inspector's Check Level clicked with `name` selected: the Scene Check window's state"""
     await select(ed, name)
     await ed.call("focus_window", window="inspector")
     await ui_input.frames(ed, 4)
     await ui(ed).click_revealed("Check Level", "Inspector")
     await ui_input.frames(ed, 6)
-    rows = await console_rows(ed)
-    ed.check(any(text.startswith("Check Level \"") and ": FAIL," in text for text, _ in rows), f"{name}: the summary line: {[t for t, _ in rows]}")
-    return rows
+    state = await scene_check_state(ed)
+    ed.check(state["open"], f"{name}: Check Level opens the Scene Check window: {state}")
+    return state
 
 
-def row_of(ed: Editor, rows: list, start: str) -> tuple:
-    found = [row for row in rows if row[0].startswith(start)]
-    ed.check(len(found) == 1, f"one Console line starting {start!r}: {[t for t, _ in rows]}")
-    return found[0]
+async def finding_row(ed: Editor, finding_id: str) -> tuple:
+    """The screen point of a finding's row in the Scene Check window (its UI probe item)"""
+    rect = await probe(ed, "sceneCheck.row." + finding_id)
+    return point(ed, *centre(rect))
 
 
 async def test_inspector_check_level(ed: Editor):
-    """R123, R128: Check Level on the Level, Level World and Grid Inspectors runs the default rules on
-    that GameObject and lists one Console line a finding and a summary; a click on a finding's line
-    selects the GameObject it is about, and frames its cells in the Scene view when it names cells"""
+    """R123, R128 and scene-check-presets-build-content R24: Check Level on the Level, Level World and Grid
+    Inspectors opens the Scene Check window on that GameObject with its findings; a double-click on a
+    finding's row selects the GameObject it is about, and frames its cells in the Scene view when it names
+    cells"""
     await make_world(ed, "free")
     sid = STATE["scene"]
+    await ed.call("tool_groups", enable=["editor_ux"])
     # in A's Grid: a Values layer without a collider (collision FAIL) read by a Rule layer without
     # rules, so its Solid cells get no tile (coverage WARN, with the cells)
     await ed.call("edit_tile_rules", path=RULES, output=True, values=[{"name": "Solid", "collision": "solid"}],
@@ -451,35 +443,73 @@ async def test_inspector_check_level(ed: Editor):
                   code="local v = TilemapLayer(scene, scene:findEntity('Logic'))\nv:fillValue(30, 15, 35, 17, 'Solid')\nreturn 1")
     expected = await ed.call("check_level", scene=sid, entity="A")
     ed.check_eq(sorted(f["id"].split("/")[0] for f in expected["findings"]), ["collision", "coverage"], f"the fixture's findings: {expected['findings']}")
+    collision = next(f["id"] for f in expected["findings"] if f["rule"] == "collision")
+    coverage = next(f["id"] for f in expected["findings"] if f["rule"] == "coverage")
 
-    # the Level's Inspector: one line a finding, then the summary
-    rows = await run_check_level(ed, "A")
-    collision = row_of(ed, rows, "Check Level [FAIL] collision/no_values_collider/")
-    coverage = row_of(ed, rows, "Check Level [WARN] coverage/no_tile_for_value/")
-    ed.check("World/A" in row_of(ed, rows, "Check Level \"")[0], "the summary names the Level")
-    await shot(ed, "check-level-console")
-    # a click on the collision line selects the Values layer it is about
-    await ui(ed).click(collision[1])
+    # the Level's Inspector: the window scoped to it, with the same findings
+    state = await run_check_level(ed, "A")
+    ed.check_eq(state.get("scope"), "World/A", "the window checks the Level")
+    ed.check_eq(sorted(state["findings"]), sorted([collision, coverage]))
+    await shot(ed, "check-level-window")
+
+    async def selected(name: str):
+        async def check() -> bool:
+            got = await ed.call("get_selection", scene=sid)
+            return [e["name"] for e in got["entities"]] == [name]
+        return check
+
+    # a double-click on the collision row selects the Values layer it is about
+    await ui(ed).double_click(await finding_row(ed, collision), until=await selected("Logic"))
     await ui_input.frames(ed, 4)
     selection = await ed.call("get_selection", scene=sid)
-    ed.check_eq([e["name"] for e in selection["entities"]], ["Logic"], "the collision line selects the Values layer")
-    # a click on the coverage line selects the Rule layer and frames its cells
+    ed.check_eq([e["name"] for e in selection["entities"]], ["Logic"], "the collision row selects the Values layer")
+    # a double-click on the coverage row selects the Rule layer and frames its cells
     before = (await ed.call("set_scene_camera", scene=sid)).get("camera")
-    await ui(ed).click(coverage[1])
+
+    async def framed() -> bool:
+        return (await ed.call("set_scene_camera", scene=sid)).get("camera") != before
+
+    await ui(ed).double_click(await finding_row(ed, coverage), until=framed)
     await ui_input.frames(ed, 6)
     selection = await ed.call("get_selection", scene=sid)
-    ed.check_eq([e["name"] for e in selection["entities"]], ["Walls"], "the coverage line selects the Rule layer")
+    ed.check_eq([e["name"] for e in selection["entities"]], ["Walls"], "the coverage row selects the Rule layer")
     after = (await ed.call("set_scene_camera", scene=sid)).get("camera")
     ed.check(before != after, f"and frames its cells: {before} {after}")
     await shot(ed, "check-level-framed-cells")
 
     # the Level World's and the Grid's Inspectors check their own scope
-    rows = await run_check_level(ed, "World")
-    ed.check(row_of(ed, rows, "Check Level \"")[0].startswith("Check Level \"World\""), f"the World's summary: {[t for t, _ in rows]}")
-    row_of(ed, rows, "Check Level [FAIL] collision/no_values_collider/")
-    rows = await run_check_level(ed, "A Grid")
-    ed.check(row_of(ed, rows, "Check Level \"")[0].startswith("Check Level \"World/A/A Grid\""), f"the Grid's summary: {[t for t, _ in rows]}")
-    row_of(ed, rows, "Check Level [WARN] coverage/no_tile_for_value/")
+    state = await run_check_level(ed, "World")
+    ed.check_eq(state.get("scope"), "World")
+    ed.check(collision in state["findings"], f"the World's findings: {state['findings']}")
+    state = await run_check_level(ed, "A Grid")
+    ed.check_eq(state.get("scope"), "World/A/A Grid")
+    ed.check(coverage in state["findings"], f"the Grid's findings: {state['findings']}")
+
+    if os.environ.get("JE_EVIDENCE_DIR"):
+        # a component header's Presets popup (scene-check-presets-build-content R24), for the evidence
+        await select(ed, "A")
+        await ed.call("focus_window", window="inspector")
+        await ui_input.frames(ed, 4)
+        rect = await probe(ed, "component.presets.level")
+        await ui(ed).click(point(ed, *centre(rect)))
+        await ui_input.frames(ed, 6)
+        await shot(ed, "presets-popup")
+        await ui(ed).key("Escape")
+        # a .preset picked in the Project window shows its Inspector
+        saved = await ed.call("copy_component", scene=sid, entity="A", component="level", save_preset="Presets/Room.preset",
+                              exclude=["color"])
+        await ed.call("tool_groups", enable=["editor_ux"])
+        await ed.call("edit_bookmarks", action="add", ref=saved["preset"]["path"])
+        await ed.call("edit_bookmarks", action="navigate", index=0)
+        await ed.call("focus_window", window="project")
+        await ui_input.frames(ed, 8)
+        names = [n for n in ed.ui_items() if n.startswith("project.file.Room")]
+        if names:
+            await ui(ed).click(point(ed, *centre(ed.ui_items()[names[0]])))
+            await ui_input.frames(ed, 8)
+            await shot(ed, "preset-inspector")
+        else:
+            print("evidence: no project.file.Room item:", sorted(n for n in ed.ui_items() if n.startswith("project.")))
 
 
 # ---------------------------------------------------------------- ui_input: an item under the window's edge (#794)

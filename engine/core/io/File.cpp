@@ -97,6 +97,9 @@ unsigned int File::open(const char *aFilename, bool write){
         if (!write) StrippedAssets::explainMissing(aFilename);
         return FileErrors::FILE_NOT_FOUND;
     }
+    // editor Play: a file a build would leave out (scene-check-presets-build-content R14); the
+    // check first, so a player (never checking) builds no string per open
+    if (!write && StrippedAssets::checking()) StrippedAssets::noteLoad(aFilename);
     return FileErrors::FILEDATA_OK;
 }
 
