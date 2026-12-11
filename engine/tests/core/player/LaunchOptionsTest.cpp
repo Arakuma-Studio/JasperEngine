@@ -10,6 +10,7 @@
 #include "PlatformConfig.h"
 #include "TempDir.h"
 
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -278,6 +279,44 @@ TEST(InputScriptRun, WebFetchesUrlsNotContentPaths) {
     EXPECT_FALSE(isFetchedUrl("tests/Input/menu.input.json"));
     EXPECT_FALSE(isFetchedUrl("asset://demo/attract.input.json"));
     EXPECT_FALSE(isFetchedUrl("data://input/menu.input.json"));
+}
+
+// console-variables-and-remote-console AC11 (R18, R33): --remote-console takes the token; without
+// it player::launch reads JASPERENGINE_REMOTE_CONSOLE, which the editor sets for a player of this
+// computer (a command line is readable by other processes)
+TEST(LaunchOptions, RemoteConsoleTokenFromOptionOrEnvironment) {
+    EXPECT_EQ(ok({"--remote-console", "0123456789abcdef0123456789abcdef"}).remoteConsoleToken, "0123456789abcdef0123456789abcdef");
+    EXPECT_EQ(ok({"--remote-console=abcdabcdabcdabcd"}).remoteConsoleToken, "abcdabcdabcdabcd");
+    EXPECT_TRUE(ok({}).remoteConsoleToken.empty());
+    EXPECT_NE(refused({"--remote-console"}).find("needs a value"), std::string::npos);
+    EXPECT_NE(refused({"--remote-console="}).find("--remote-console needs the token"), std::string::npos);
+
+    PlatformConfig saved = platformConfig();
+#if defined(_WIN32)
+    _putenv_s("JASPERENGINE_REMOTE_CONSOLE", "fromtheenvironment0001");
+#else
+    setenv("JASPERENGINE_REMOTE_CONSOLE", "fromtheenvironment0001", 1);
+#endif
+    EXPECT_EQ(launch({}, ParseMode::Strict), -1);
+    EXPECT_EQ(RunControl::options().remoteConsoleToken, "fromtheenvironment0001");
+    const char* left = std::getenv("JASPERENGINE_REMOTE_CONSOLE");
+    EXPECT_TRUE(left == nullptr || left[0] == '\0') << "read, then gone: a process the game starts does not inherit it";
+#if defined(_WIN32)
+    _putenv_s("JASPERENGINE_REMOTE_CONSOLE", "fromtheenvironment0001");
+#else
+    setenv("JASPERENGINE_REMOTE_CONSOLE", "fromtheenvironment0001", 1);
+#endif
+    EXPECT_EQ(launch({"--remote-console", "fromtheoption00000001"}, ParseMode::Strict), -1);
+    EXPECT_EQ(RunControl::options().remoteConsoleToken, "fromtheoption00000001") << "the option wins";
+#if defined(_WIN32)
+    _putenv_s("JASPERENGINE_REMOTE_CONSOLE", "");
+#else
+    unsetenv("JASPERENGINE_REMOTE_CONSOLE");
+#endif
+    EXPECT_EQ(launch({}, ParseMode::Strict), -1);
+    EXPECT_TRUE(RunControl::options().remoteConsoleToken.empty());
+    RunControl::reset();
+    platformConfig() = saved;
 }
 
 }  // namespace LaunchOptionsTest_cpp
