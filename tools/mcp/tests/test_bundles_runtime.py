@@ -428,11 +428,15 @@ function Menu:start()
         print("binary load " .. tostring(chunk) .. " " .. tostring(err))
     elseif args[1] == "play" then
         SceneManager.loadScene("Mini")
-    elseif args[1] == "unlock" then
-        local result, err = Bundles.unlock("bonus", args[2])
+    elseif args[1] == "unlock" or args[1] == "remember" then
+        local result, err = Bundles.unlock("bonus", args[2], {{remember = args[1] == "remember"}})
         if err then print("unlock error " .. err.code) return end
         print("unlocked " .. table.concat(result.activated, ","))
         SceneManager.loadScene("Bonus")
+    elseif args[1] == "bonus" then
+        SceneManager.loadScene("Bonus")
+    elseif args[1] == "forget" then
+        print("forgot " .. tostring(Bundles.forget("bonus")))
     end
 end
 return Menu
@@ -510,11 +514,42 @@ async def test_protected_content_in_a_real_player(ed: Editor):
         menu_path = [p for p in project.rglob("Menu.lua") if not any(part.startswith(".") for part in p.relative_to(project).parts)][0]
         menu_rel = menu_path.relative_to(project).as_posix()
 
-        # R57's other side: the same build without Protect Content holds every marker
+        # R57: without Protect Content the build is what it was before the feature. Build A: the project as a
+        # project without this feature's keys and settings (the content keys taken out of its list); build B: the
+        # content keys listed and every protection setting present but off. Every shipped file is the same.
+        signing_file = project / "EditorSettings" / "BundleSigning.yaml"
+        listed = signing_file.read_text()
+        kept, skipping = [], False
+        for line in listed.splitlines(keepends=True):
+            if line.startswith("contentKey:") or line.startswith("contentKeys:"):
+                skipping = line.startswith("contentKeys:")
+                continue
+            if skipping and line.startswith((" ", "-")):
+                continue
+            skipping = False
+            kept.append(line)
+        signing_file.write_text("".join(kept))
         clear = real.scratch.root / "clear-game"
         r = await real.call("build_project", output_dir=str(clear), mode="player", platform="linux", timeout_seconds=1200)
         real.check_eq(r["status"], "succeeded", f"{r}")
         real.check_eq(r["result"].get("protection"), "none", f"{r}")
+        signing_file.write_text(listed)
+        await real.call("set_project_settings", values={"player.protect_content": False, "player.strip_lua_line_numbers": True,
+                                                        "android.allowed_signing_certificates": ["ab" * 32]})
+        await real.call("save_project")
+        clear_again = real.scratch.root / "clear-game-settings-off"
+        r = await real.call("build_project", output_dir=str(clear_again), mode="player", platform="linux", timeout_seconds=1200)
+        real.check_eq(r["status"], "succeeded", f"{r}")
+        real.check_eq(r["result"].get("protection"), "none", f"{r}")
+        compared = 0
+        for path in sorted(p for p in clear.rglob("*") if p.is_file() and p.name != "build-report.json"):
+            twin = clear_again / path.relative_to(clear)
+            real.check(twin.is_file() and twin.read_bytes() == path.read_bytes(), f"R57: {path.relative_to(clear)} differs with the settings off")
+            compared += 1
+        real.check_eq(sorted(p.relative_to(clear_again) for p in clear_again.rglob("*") if p.is_file() and p.name != "build-report.json"),
+                      sorted(p.relative_to(clear) for p in clear.rglob("*") if p.is_file() and p.name != "build-report.json"))
+        real.check(compared > 10, f"R57 compared {compared} files")
+        # and the unprotected build holds every marker
         found = _markers_in(_shipped_files(clear))
         real.check_eq(sorted(found), sorted(MARKERS), f"the unprotected build holds the markers: {found}")
 
@@ -613,6 +648,28 @@ async def test_protected_content_in_a_real_player(ed: Editor):
         real.check(not any(own_key.encode() in p.read_bytes() for p in folder.rglob("*") if p.is_file()),
                    "the key is in no file of the data folder")
 
+        # AC20 remember: kept sealed, the next start with no key has the bundle active before the start scene, its
+        # scene plays; the key is in no file of the data folder; after forget the next start has it locked
+        log = await play("remember", own_key)
+        seen("unlocked bonus", log)
+        log = await play("bonus")
+        seen("bundle bonus active", log)
+        seen("protected bonus plays", log)
+        raw_key = bytes.fromhex(own_key)
+        # (logs left out: the test hands the key over on the command line, which a log may echo)
+        for path in (p for p in folder.parent.rglob("*") if p.is_file() and ".log" not in p.name):
+            data = path.read_bytes()
+            real.check(raw_key not in data and own_key.encode() not in data and own_key.upper().encode() not in data,
+                       f"the remembered key is in {path} as plain bytes")
+        log = await play("forget")
+        seen("forgot true", log)
+        log = await play()
+        seen("bundle bonus locked", log)
+
+        # bundle check --base reads the protected build's embedded manifests with the project's keys
+        checked = await cli("bundle", "check", str(mini), "--base", str(out), "--project", str(project))
+        real.check("active: base" in checked.stdout and "active: minigame" in checked.stdout, f"bundle check: {checked.stdout}")
+
         # a copy of the pack run by another player (a changed key block): stopped, never read
         tampered = real.scratch.root / "tampered-game"
         shutil.copytree(out, tampered)
@@ -628,3 +685,123 @@ async def test_protected_content_in_a_real_player(ed: Editor):
                                           capture_output=True, text=True, timeout=120, env={k: v for k, v in os.environ.items() if k != "DISPLAY"})
         real.check_eq(stopped.returncode, 5, f"EXIT_CONTENT_MISMATCH: {stopped.stdout[-1500:]} {stopped.stderr[-1500:]}")
         real.check("This copy of the game has been modified" in stopped.stderr, f"the changed key block stops the game: {stopped.stderr[-2000:]}")
+
+
+COMPILED_MENU = 'local Menu = {}\nfunction Menu:start() print("compiled protected menu " .. File.readText("asset://data/menu.txt")) end\nreturn Menu\n'
+
+
+def _routine_shares(source: str) -> list:
+    """The shares content_keys.cpp computes and what each entry XORs them to, by running its statements (the
+    forms ContentKeyVaultWriter emits); a statement of another form fails the test rather than being skipped"""
+    found = []
+    for body in re.findall(r"void jasperContentKeyEntry\d+\(uint8_t\* out\) \{(.*?)\n\}", source, re.S):
+        state = {name: [0] * 32 for name in ("s0", "s1", "s2")}
+        for line in body.splitlines():
+            line = line.strip()
+            if not line or line.startswith(("volatile", "for (", "s0[i] = 0", "s1[i] = 0", "s2[i] = 0", "}")):
+                continue
+            m = re.fullmatch(r"(s\d)\[(\d+)\] = (0x[0-9a-f]{2})u;", line)
+            if m:
+                state[m[1]][int(m[2])] = int(m[3], 16)
+                continue
+            m = re.fullmatch(r"(s\d)\[(\d+)\] = static_cast<uint8_t>\((.*)\);", line)
+            assert m, f"an unknown statement: {line}"
+            s, t, expr = state[m[1]], int(m[2]), m[3]
+            v = s[t]
+            if (r := re.fullmatch(r"s\d\[\d+\] \^ 0x([0-9a-f]{2})u", expr)):
+                v ^= int(r[1], 16)
+            elif (r := re.fullmatch(r"s\d\[\d+\] \+ 0x([0-9a-f]{2})u", expr)):
+                v += int(r[1], 16)
+            elif (r := re.fullmatch(r"\(s\d\[\d+\] << (\d)\) \| \(s\d\[\d+\] >> \d\)", expr)):
+                v = (v << int(r[1])) | (v >> (8 - int(r[1])))
+            elif (r := re.fullmatch(r"s\d\[\d+\] ([\^+-]) s\d\[(\d+)\]", expr)):
+                o = s[int(r[2])]
+                v = v ^ o if r[1] == "^" else v + o if r[1] == "+" else v - o
+            else:
+                raise AssertionError(f"an unknown operation: {expr}")
+            s[t] = v & 0xFF
+        shares = [bytes(state[name]) for name in ("s0", "s1", "s2")]
+        found.append((shares, bytes(a ^ b ^ c for a, b, c in zip(*shares))))
+    return found
+
+
+async def test_protected_compile_build_in_a_real_game(ed: Editor):
+    """R59's Stronger level: a protected Compile build compiles its generated key routine, starts from its encrypted
+    pack and plays its start scene; no content key, share or combined share is in any shipped file; another stamp
+    generates another routine"""
+    if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
+        skip("set JASPER_SLOW_BUILD=1 to compile a game and run it")
+    secret = ed.scratch.root / "compile-keys" / "game.jbkey"
+    compile_root = Path(harness.compile_env("test_bundles_runtime_compile", local=True)["XDG_CACHE_HOME"]) / "jasperengine" / "compile-builds"
+
+    def env_for(stamp: int) -> dict:
+        return {**harness.compile_env("test_bundles_runtime_compile", local=True), "JASPER_BUNDLE_SIGNING_KEY": str(secret),
+                "SOURCE_DATE_EPOCH": str(stamp)}
+
+    def routine() -> str:
+        found = sorted(compile_root.rglob("content_keys.cpp"), key=lambda p: p.stat().st_mtime)
+        ed.check(found, f"a generated content_keys.cpp under {compile_root}")
+        return found[-1].read_text()
+
+    async def compile_build(game: Editor, out: Path) -> dict:
+        job = await game.call("build_project", mode="player", platform="linux", output_dir=str(out), method="compile",
+                              build_jobs=harness.build_jobs(), timeout_seconds=30)
+        while job["status"] == "running":
+            await asyncio.sleep(10)
+            job = await game.call("get_job", job_id=job["job_id"])
+        game.check_eq(job["status"], "succeeded", f"{job}")
+        game.check_eq(job["result"]["method_used"], "compile", f"{job}")
+        game.check_eq(job["result"].get("protection"), "stronger", f"{job}")
+        return job
+
+    async with Editor(create=True, name="Compiled Protected", env=env_for(1500)) as game:
+        project = game.project
+        (project / "data").mkdir(parents=True, exist_ok=True)
+        (project / "data" / "menu.txt").write_text("compiled-menu")
+        await game.call("sync_files")
+        await game.call("create_entity", name="MenuProbe", type="empty")
+        await game.call("create_script", kind="lua", name="Menu", entity="MenuProbe", content=COMPILED_MENU)
+        saved = await game.call("save_project", untitled_scene_dir="scenes")
+        await game.call("edit_build_scenes", action="set_start", scene=saved["scenes_in_build"][0]["id"])
+        await game.call("tool_groups", enable=["shipping"])
+        made = await asyncio.to_thread(subprocess.run, harness.editor_command() + ["bundle", "create-key", "--project", str(project)],
+                                       capture_output=True, text=True, timeout=300, env=dict(os.environ, **env_for(1500)))
+        game.check_eq(made.returncode, 0, f"{made.stdout} {made.stderr}")
+        await game.call("set_project_settings", values={"player.protect_content": True})
+        await game.call("save_project")
+
+        out = game.scratch.root / "compiled-game"
+        job = await compile_build(game, out)
+        first = routine()
+        shipped = [p for p in out.rglob("*") if p.is_file() and "licenses" not in p.relative_to(out).parts and p.name != "THIRD-PARTY-NOTICES.txt"]
+        names = sorted(p.relative_to(out).as_posix() for p in shipped)
+        game.check("content.jpak" in names and not any(n.startswith(("lua/", "assets/", "scenes/")) for n in names) and "game.json" not in names,
+                   f"one encrypted pack beside the executable: {names}")
+        data = b"".join(p.read_bytes() for p in shipped)
+        keys = json.loads(secret.read_text())["content"]
+        game.check(keys, "the content key")
+        shares = _routine_shares(first)
+        game.check_eq(len(shares), len(keys), "one routine entry per content key")
+        for key in keys:
+            game.check(bytes.fromhex(key["key"]) not in data and key["key"].encode() not in data, "AC22: the content key is in no shipped file")
+            game.check(key["key"] not in first, "the content key is no text of the generated routine")
+        for entry_shares, combined in shares:
+            for share in entry_shares + [combined]:
+                game.check(share not in data, f"AC22: a share of the routine ({share.hex()[:8]}...) is in a shipped file")
+                game.check(share.hex() not in first, "a share is no text of the generated routine")
+
+        run = await game.call("run_build", path=str(out), headless=True, quit_after=300, log_lines=400)
+        log = "\n".join(run.get("log", [])) if isinstance(run.get("log"), list) else json.dumps(run)
+        game.check("compiled protected menu compiled-menu" in log, f"the compiled game plays from its encrypted pack: {log[-3000:]}")
+        project_copy = ed.scratch.root / "compiled-project"
+        shutil.copytree(project, project_copy, ignore=shutil.ignore_patterns(".jasperengine"))
+
+    # another build of the project, another stamp: another routine (and the same game plays)
+    async with Editor(project=project_copy, env=env_for(2600)) as again:
+        await again.call("tool_groups", enable=["shipping"])
+        out = again.scratch.root / "compiled-game-again"
+        await compile_build(again, out)
+        second = routine()
+        again.check(second != first, "two compile builds with different stamps generate different key routines")
+        again.check([combined for _, combined in _routine_shares(second)] != [combined for _, combined in shares],
+                    "the routine's values differ too, not only its text")
