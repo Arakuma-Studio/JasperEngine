@@ -1639,6 +1639,7 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   | nightly-htmlui-asan | HTML UI tests, ASan and UBSan (Debug) | htmlui, twice as asan-core is unit-core (1.7) | 2.7G |
   | nightly-tsan | both unit-test trees under TSan (Debug) | asan-core and asan-editor (2.69) | 4G |
   | nightly-texture-formats-vulkan | the core tests on Vulkan | unit-core (0.43) | 0.7G |
+  | nightly-draw-range-check | the core tests with `JASPERENGINE_DRAW_RANGE_CHECK=ON` | unit-core (0.43) | 0.7G |
   | nightly-unity | unity build of the editor and the engine | linux (0.95) | 1.6G |
   | nightly-unity-core-tests | unity build of the core tests | unit-core (0.43) | 0.7G |
   | nightly-unity-editor-tests | unity build of the editor tests | unit-editor (0.89) | 1.4G |
@@ -1758,7 +1759,8 @@ it; the next run's `changes` reads it.
 ### The nightly and releases
 
 - **Nightly** (`nightly.yml`, 03:17 UTC, or dispatched): the slow configurations (HTML UI on Vulkan
-  and under ASan, TSan, texture formats on lavapipe, the unity builds of the editor, the engine and
+  and under ASan, TSan, texture formats on lavapipe, the core GPU tests with the draw range check
+  (`docs/crash-diagnostics.md`), the unity builds of the editor, the engine and
   both unit-test trees, the pthreads web gate, prebuilt player parity, the Windows engine and its core tests built on
   D3D11 and Vulkan, `windows-engine`) and the whole MCP CI suite, which also refreshes the coverage map (below, "Plan
   inputs") and the nightly's own shard timings (the `mcp-timings` cache). Its MCP shards' editors run with glibc's heap
