@@ -125,8 +125,14 @@ FILTER_LIMIT = 60000        # a longer --gtest_filter runs everything instead (a
 # run 43737549764), so two jobs each compile half its objects, take the other's through the cache and
 # run half its suites (tools/ci/unit_split.py). Not on a push to main, which runs no test: the first part
 # alone keeps the cache, and the second compiled its half (up to 2,083 objects, 10 min of an 8x16) into a
-# volume it never commits, while the first went on without it (push runs 46205691910, 46210728723)
-UNIT_PARTS = {"core": 1, "editor": 2}
+# volume it never commits, while the first went on without it (push runs 46205691910, 46210728723).
+# The core tests' run is most of theirs (48 of 64 min, run 48820313378): its parts run half the suites
+# each, balanced by their recorded seconds (tools/ci/unit-timings.json)
+UNIT_PARTS = {"core": 2, "editor": 2}
+# the htmlui lane's jobs: its tests are most of it (58 of 69 min, run 48820313378), so (but on a push,
+# which runs none) two jobs each build the tree from the lane's cache and run half the suites by their
+# recorded seconds (tools/build.sh HTMLUI_SHARD); the first saves the cache
+HTMLUI_PARTS = 2
 # the test lanes the merge queue leaves to the advisory run while ADVISORY_LANES names them (and the
 # test runs reported apart from their job, report.TEST_REPORTS)
 QUEUE_DEFERRABLE = ("unit", "asan", "htmlui", "mcp", "smoke")
@@ -1251,7 +1257,7 @@ STATE_MAX_AGE = 300         # a runner state older than this (s) means no overfl
 OVERFLOW = {
     "je-mac": ("macos", ("macos", "ios")),
     "je-linux": ("linux", ("linux", "asan-editor", "unit-editor-1", "unit-editor-2", "asan-core", "smoke", "htmlui",
-                           "android", "web", "unit-core", "lint")),
+                           "htmlui-1", "htmlui-2", "android", "web", "unit-core", "unit-core-1", "unit-core-2", "lint")),
     "je-win": ("windows", ("windows-engine-d3d11", "windows-engine-glcore")),
 }
 # the jobs of one plan a runner takes (it runs them one after the other): the Mac builds ios in 12 min
@@ -1288,7 +1294,7 @@ NAMESPACE_FORCE = "namespace"
 # 55 and android's 44 (docs/testing.md "Job setup"), fits it; the nightly's parity (87) is the one near it.
 # Namespace queues a job past the concurrency limit, so a smaller shape only costs a job its speed
 NAMESPACE_SHAPES = {"lint": "4x8", "website": "2x4", "linux": "8x16", "unit-": "8x16", "asan-core": "8x16", "asan-editor": "8x16",
-                    "htmlui": "8x16", "smoke": "8x16", "web": "8x16", "android": "8x16", "mcp-": "4x8",
+                    "htmlui": "8x16", "htmlui-": "8x16", "smoke": "8x16", "web": "8x16", "android": "8x16", "mcp-": "4x8",
                     "linux-clang": "8x16", "prebuilt-enginelib-linux": "8x16",
                     "windows-editor": "8x16", "windows-engine-glcore": "8x16", "macos": "8x14", "ios": "8x14",
                     # the nightly's and the release build's (WORKFLOW_JOBS): the same caps
@@ -1303,9 +1309,10 @@ NAMESPACE_DEFAULT_SHAPE = {"linux": "4x8", "windows": "8x16", "macos": "8x14"}
 # (K:\cache; Namespace's docs show only Ubuntu, PR 621 probed it), one per leg as its ccache entry was;
 # not windows-compile (875 compiles, a 0.38 GB entry), nor ios (its Xcode cache is the nightly's Actions
 # cache entry), nor lint
-NAMESPACE_CACHE = {"linux": "linux", "unit-core": "unit-core", "unit-editor": "unit-editor", "unit-editor-": "unit-editor",
+NAMESPACE_CACHE = {"linux": "linux", "unit-core": "unit-core", "unit-core-": "unit-core", "unit-editor": "unit-editor",
+                   "unit-editor-": "unit-editor",
                    "asan-core": "asan-core",
-                   "asan-editor": "asan-editor", "htmlui": "htmlui", "smoke": "smoke", "web": "web", "android": "android",
+                   "asan-editor": "asan-editor", "htmlui": "htmlui", "htmlui-": "htmlui", "smoke": "smoke", "web": "web", "android": "android",
                    "mcp-": "mcp", "macos": "macos", "windows-editor": "windows-editor",
                    "windows-engine-glcore": "windows-engine-glcore", "windows-engine-d3d11": "windows-engine-d3d11",
                    "windows-engine-vulkan": "windows-engine-vulkan",
@@ -1391,8 +1398,9 @@ def namespace_labels(job: str, os_: str, commit: str = "main"):
     nightly's own: from main only) or "queue" (the merge queue's: each group's branch is its own
     gh-readonly-queue/main/pr-<N>-<sha>, which no allow-commit-from label can name, so none; a job without
     one commits, PR 621's probe), and never when commit is "" (route), for a nightly job that reads a CI
-    lane's (NIGHTLY_CI_CACHE), nor for the second editor unit part (UNIT_PARTS), which compiles half the
-    objects and runs no ccache-save: the first part's trim holds both halves."""
+    lane's (NIGHTLY_CI_CACHE), nor for a unit part but the first (UNIT_PARTS), which compiles half the
+    objects and runs no ccache-save: the first part's trim holds both halves; nor for an htmlui part
+    but the first (HTMLUI_PARTS), which builds what the first does."""
     machine = f"{NAMESPACE_MACHINE[os_]}-{by_job(NAMESPACE_SHAPES, job) or NAMESPACE_DEFAULT_SHAPE[os_]}"
     tag = NIGHTLY_CI_CACHE.get(job) or (job if job in NIGHTLY_OWN_CACHE + RELEASE_OWN_CACHE else by_job(NAMESPACE_CACHE, job))
     if not tag:
@@ -1403,7 +1411,7 @@ def namespace_labels(job: str, os_: str, commit: str = "main"):
     if os_ == "linux":
         labels.append("nscloud-container-image-cache")
     part = job.rsplit("-", 1)[-1]
-    if not commit or job in NIGHTLY_CI_CACHE or (job.startswith("unit-") and part.isdigit() and part != "1"):
+    if not commit or job in NIGHTLY_CI_CACHE or (job.startswith(("unit-", "htmlui-")) and part.isdigit() and part != "1"):
         labels.append("nscloud-cache-exp-do-not-commit")
     return labels
 
@@ -1421,9 +1429,12 @@ def planned_jobs(doc: dict) -> dict[str, str]:
     """Every job the plan runs, with its OS, by its runs_on name."""
     lanes = doc["lanes"]
     jobs: dict[str, str] = {}
-    for name in ("lint", "linux", "htmlui", "smoke", "web", "android", *PATH_LANES, WEBSITE_JOB):
+    for name in ("lint", "linux", "smoke", "web", "android", *PATH_LANES, WEBSITE_JOB):
         if lanes[name]["run"]:
             jobs[name] = "linux"
+    if lanes["htmlui"]["run"]:
+        # (a plan without htmlui_jobs: one job)
+        jobs.update({j: "linux" for j in doc.get("htmlui_jobs") or ["htmlui"]})
     if lanes["unit"]["run"]:
         jobs.update({f"unit-{j}": "linux" for j in doc["unit_jobs"]})
     jobs.update({f"asan-{j}": "linux" for j in doc["asan_jobs"]})
@@ -1633,6 +1644,17 @@ def unit_job_names(unit_run: dict, split: bool = True) -> list[str]:
     return [j["job"] for j in unit_jobs(unit_run, split)]
 
 
+def htmlui_jobs(split: bool = True) -> list[dict]:
+    """The htmlui lane's matrix: shard K/N of its tests a job (HTMLUI_PARTS), or one job (a push)."""
+    if not split or HTMLUI_PARTS == 1:
+        return [{"job": "htmlui", "shard": ""}]
+    return [{"job": f"htmlui-{k}", "shard": f"{k}/{HTMLUI_PARTS}"} for k in range(1, HTMLUI_PARTS + 1)]
+
+
+def htmlui_job_names(run: bool, split: bool = True) -> list[str]:
+    return [j["job"] for j in htmlui_jobs(split)] if run else []
+
+
 def asan_jobs(asan_run: dict) -> list[dict]:
     """The asan lane's matrix: a job per planned test binary (in one job the cold core build, its tests
     and the editor's build left the editor's tests no time: merge-queue runs 44582666848, 44487933891)."""
@@ -1664,7 +1686,10 @@ def github_output(doc: dict, unit_run: dict) -> str:
               # its filters: the unit lane's, or every test for the lane's own settings and definition
               f"asan_filter_core={doc['asan_filter']['core']}",
               f"asan_filter_editor={doc['asan_filter']['editor']}",
-              f"htmlui_filter={doc['htmlui_filter']}", f"mcp_shards={json.dumps(doc['mcp']['shards'], separators=(',', ':'))}",
+              f"htmlui_filter={doc['htmlui_filter']}",
+              # the htmlui lane's matrix: its shards, side by side (one job on a push)
+              f"htmlui_jobs={json.dumps(htmlui_jobs(doc.get('event') != 'push'), separators=(',', ':'))}",
+              f"mcp_shards={json.dumps(doc['mcp']['shards'], separators=(',', ':'))}",
               # the windows lane's matrix: its legs (windows_legs)
               f"windows_parts={json.dumps(doc.get('windows_parts', []), separators=(',', ':'))}",
               # the jobs that run but skip a test run of theirs (lanes or report.TEST_REPORTS)
@@ -1836,6 +1861,7 @@ def main(argv: list[str]) -> int:
                "asan_run": result["asan_run"], "asan_filter": result["asan_filter"],
                "asan_jobs": asan_job_names(planned_asan_run(result["lanes"], result["asan_run"])),
                "htmlui_filter": result["htmlui_filter"],
+               "htmlui_jobs": htmlui_job_names(result["lanes"]["htmlui"]["run"], args.event != "push"),
                "windows_parts": windows_legs(args.event, plan, result, windows_inputs(
                    root, plan["files"] if plan else [], definition(plan, WINDOWS_JOB), (plan or {}).get("base") or base),
                    args.full_selection, force if args.trigger == "workflow_dispatch" else ()),

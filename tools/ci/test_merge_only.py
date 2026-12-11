@@ -7,6 +7,7 @@ and in a source, commits after the merge, no green head, an API failure), its Gi
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
@@ -358,7 +359,9 @@ class Planner(unittest.TestCase):
         self.assertEqual([n for n, e in doc["lanes"].items() if e["run"]], ["changes", "lint"])
         why = doc["lanes"]["linux"]["why"]
         self.assertIn(f"merge-only update of {self.green[:7]} (green Check in run 777)", why)
-        self.assertEqual((doc["unit_jobs"], doc["asan_jobs"], doc["mcp"]["shards"], doc["blocking"]), ([], [], [], []))
+        # (no unit or HTML UI part is planned, so none runs with 0 tests)
+        self.assertEqual((doc["unit_jobs"], doc["htmlui_jobs"], doc["asan_jobs"], doc["mcp"]["shards"], doc["blocking"]),
+                         ([], [], [], [], []))
         self.assertIn("run_linux=false", gh.splitlines())
         self.assertIn("unit_jobs=[]", gh.splitlines())
         self.assertIn(f"note: merge-only: {why}", out)
@@ -368,6 +371,20 @@ class Planner(unittest.TestCase):
         self.assertFalse(doc["merge_only"]["light"])
         self.assertTrue(doc["lanes"]["linux"]["run"], doc["lanes"]["linux"])
         self.assertIn("note: merge-only: PR_MERGE_ONLY is off: the full plan", out)
+
+    def test_check_passes_with_every_other_lane_skipped(self):
+        doc, out, gh = self.plan()
+        # ci.yml's Check job needs, as the light run leaves them
+        jobs = ("changes", "lint", "linux", "unit", "htmlui", "mcp", "web", "android", "windows", "windows-compile",
+                "macos", "ios", "linux-clang", "website")
+        needs = self.tmp / "needs.json"
+        needs.write_text(json.dumps({j: {"result": "success" if j in ("changes", "lint") else "skipped", "outputs": {}}
+                                     for j in jobs}))
+        gate = pl.load_module(HERE / "check_gate.py", "test_merge_only_check_gate")
+        text = io.StringIO()
+        code = gate.gate(needs, self.tmp / "out" / "lanes.json", None, list(tpl.ADVISORY), out=text)
+        self.assertEqual(code, 0, text.getvalue())
+        self.assertIn("ok (not planned: merge-only update of", text.getvalue())
 
     def test_the_report_says_so(self):
         doc, out, gh = self.plan()

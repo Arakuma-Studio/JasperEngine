@@ -125,6 +125,15 @@ namespace {
                  .group = "Log"),
         JE_FIELD(DebugSettings, logStackTraces, .enumDesc = &kDebugStackTracesEnum, .flags = OmitIfDefault, .label = "Log Stack Traces",
                  .tooltip = "Which Log.* lines of Lua scripts carry a Lua stack trace (Lua errors always do).", .group = "Log"),
+        JE_FIELD(DebugSettings, logEvents, .flags = OmitIfDefault, .label = "Log Events",
+                 .tooltip = "Logs every Event and CancellableEvent dispatch and the engine events scripts listen to (category events: "
+                            "sender, listeners, arguments, who cancelled) from the start of Play. Development builds only. "
+                            "set_log_level and the Console's Events button turn it on too.",
+                 .group = "Log"),
+        JE_FIELD(DebugSettings, draw, .enumDesc = &kDebugModeEnum, .flags = OmitIfDefault, .label = "Debug Draw",
+                 .tooltip = "Debug.drawLine, drawRay, drawWireBox, drawWireSphere and drawText: in the editor's Play and Debug-type "
+                            "exports (Development Builds), every build (Always) or none (Never). Off, a call costs one test.",
+                 .group = "Scripts"),
     };
 
 }

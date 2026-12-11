@@ -525,6 +525,24 @@ TEST(ModuleUsage, PhysicsDebugDrawingNeedsRuntimeShaders) {
     EXPECT_FALSE(withLua("local hit = Physics.raycast(self.scene, Ray(Vector3(0, 0, 0), Vector3(0, 1, 0)))").needs("runtimeshaders"));
 }
 
+// script-debugging R29 (AC7): Debug.draw* draw a LineRenderer's lines, as Physics.debugDraw does,
+// when the build has Debug Draw on; Debug.breakPlay, clear and drawEnabled reach no shader
+TEST(ModuleUsage, DebugDrawNeedsRuntimeShaders) {
+    EXPECT_TRUE(withLua("Debug.drawLine(a, b)").needs("runtimeshaders"));
+    EXPECT_TRUE(withLua("Debug.drawWireSphere(self.target, 1)").needs("runtimeshaders"));
+    EXPECT_TRUE(withLua("Debug.drawText(p, 'hp')").needs("runtimeshaders"));
+    EXPECT_FALSE(withLua("Debug.breakPlay()").needs("runtimeshaders"));
+    EXPECT_FALSE(withLua("if Debug.drawEnabled then Debug.clear() end").needs("runtimeshaders"));
+    ModuleScan scan = empty();
+    scan.debugDrawInBuilds = false;
+    scan.luaScripts.push_back({"lua/gizmos.lua", "Debug.drawLine(a, b)\nDebug.drawRay(a, b)\nDebug.drawWireBox(a, b)"});
+    EXPECT_FALSE(ModuleUsageDetector::analyze(scan).needs("runtimeshaders")) << "Debug Draw off in the build";
+    scan.debugDrawInBuilds = true;
+    const ModuleUsage usage = ModuleUsageDetector::analyze(scan);
+    EXPECT_TRUE(usage.needs("runtimeshaders"));
+    EXPECT_EQ(usage.firstEvidence("runtimeshaders"), "lua/gizmos.lua:1: drawLine");
+}
+
 // spatial-queries AC23: the query debug draw draws lines (runtimeshaders); the queries need no
 // runtime shaders, and reach the physics modules exactly as Physics.raycast / Physics2D.raycast do
 // (functions bound only in builds with that backend)
