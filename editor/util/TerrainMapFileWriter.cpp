@@ -85,14 +85,23 @@ TerrainMapFileWriter::~TerrainMapFileWriter(){
     drainTask.wait();
 
     // Writes still queued (a drain the job system's shutdown cancelled) and those that kept
-    // failing: written synchronously now — a since-resolved disk problem (freed space, fixed
-    // permissions) still persists the sculpt. Out may already be torn down this late in
-    // shutdown, so report irrecoverable losses to stderr.
+    // failing. Out may already be torn down this late in shutdown, so losses go to stderr.
     for (auto& [path, job] : jobs){
         if (failedJobs.find(path) == failedJobs.end())
             failedJobs[path] = std::move(job);
     }
     jobs.clear();
+    // After the engine's shutdown (the editor's exit, where Project::endProjectSession wrote and
+    // retried them already) nothing is written: the write path reads statics and thread_locals
+    // destroyed by now. Before it, written synchronously: a since-resolved disk problem (freed
+    // space, fixed permissions) still persists the sculpt.
+    const bool engineRunning = jobs::hasSystem() && !jobs::system().isShuttingDown();
+    if (!engineRunning){
+        for (const auto& [path, job] : failedJobs){
+            std::fprintf(stderr, "[ERROR] Terrain map not written at exit: %s\n", path.c_str());
+        }
+        return;
+    }
     for (const auto& [path, job] : failedJobs){
         if (!writeJob(path, job)){
             std::fprintf(stderr, "[ERROR] Terrain map lost, could not be written: %s\n", path.c_str());
