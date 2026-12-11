@@ -290,9 +290,11 @@ namespace {
 
 }
 
-#define JASPER_COMPONENT_WRAPPER(Type, Component) {#Type, &wrapperHasComponent<Component>, &pushWrapper<Type>}
+#define JASPER_COMPONENT_WRAPPER(Type, Component) {#Type, &wrapperHasComponent<Component>, &pushWrapper<Type>, false}
+// its (scene, entity) constructor adds the component when the GameObject has none
+#define JASPER_ADDING_WRAPPER(Type, Component) {#Type, &wrapperHasComponent<Component>, &pushWrapper<Type>, true}
 // a wrapper of the GameObject itself, not of one component
-#define JASPER_OBJECT_WRAPPER(Type) {#Type, nullptr, &pushWrapper<Type>}
+#define JASPER_OBJECT_WRAPPER(Type) {#Type, nullptr, &pushWrapper<Type>, false}
 
 const std::vector<LuaBinding::LuaWrapperType>& LuaBinding::getWrapperTypes() {
     static const std::vector<LuaWrapperType> types = {
@@ -301,9 +303,9 @@ const std::vector<LuaBinding::LuaWrapperType>& LuaBinding::getWrapperTypes() {
         // a builder of a Mesh's shape: every Mesh would be one
         JASPER_OBJECT_WRAPPER(Primitive),
         JASPER_COMPONENT_WRAPPER(Camera, CameraComponent),
-        JASPER_COMPONENT_WRAPPER(CameraFollow, CameraFollowComponent),
-        JASPER_COMPONENT_WRAPPER(CameraShaker, CameraShakerComponent),
-        JASPER_COMPONENT_WRAPPER(PixelPerfectCamera, PixelPerfectCameraComponent),
+        JASPER_ADDING_WRAPPER(CameraFollow, CameraFollowComponent),
+        JASPER_ADDING_WRAPPER(CameraShaker, CameraShakerComponent),
+        JASPER_ADDING_WRAPPER(PixelPerfectCamera, PixelPerfectCameraComponent),
         JASPER_COMPONENT_WRAPPER(Light, LightComponent),
         JASPER_COMPONENT_WRAPPER(Light2D, Light2DComponent),
         JASPER_COMPONENT_WRAPPER(ShadowCaster2D, ShadowCaster2DComponent),
@@ -313,21 +315,21 @@ const std::vector<LuaBinding::LuaWrapperType>& LuaBinding::getWrapperTypes() {
         JASPER_COMPONENT_WRAPPER(Model, ModelComponent),
         JASPER_COMPONENT_WRAPPER(MeshPolygon, MeshPolygonComponent),
         JASPER_COMPONENT_WRAPPER(Sprite, SpriteComponent),
-        JASPER_COMPONENT_WRAPPER(SpriteSkin, SpriteSkinComponent),
-        JASPER_COMPONENT_WRAPPER(SpriteBatch, SpriteBatchComponent),
-        JASPER_COMPONENT_WRAPPER(SortingGroup, SortingGroupComponent),
+        JASPER_ADDING_WRAPPER(SpriteSkin, SpriteSkinComponent),
+        JASPER_ADDING_WRAPPER(SpriteBatch, SpriteBatchComponent),
+        JASPER_ADDING_WRAPPER(SortingGroup, SortingGroupComponent),
         JASPER_COMPONENT_WRAPPER(Terrain, TerrainComponent),
         JASPER_COMPONENT_WRAPPER(Tilemap, TilemapComponent),
         JASPER_COMPONENT_WRAPPER(TilemapLayer, TilemapLayerComponent),
-        JASPER_COMPONENT_WRAPPER(Grid, GridComponent),
+        JASPER_ADDING_WRAPPER(Grid, GridComponent),
         JASPER_COMPONENT_WRAPPER(Lattice, LatticeComponent),
         JASPER_COMPONENT_WRAPPER(Points, PointsComponent),
         JASPER_COMPONENT_WRAPPER(LineRenderer, LineRendererComponent),
         JASPER_COMPONENT_WRAPPER(TrailRenderer, TrailRendererComponent),
-        JASPER_COMPONENT_WRAPPER(DecalProjector, DecalProjectorComponent),
-        JASPER_COMPONENT_WRAPPER(Outline, OutlineComponent),
+        JASPER_ADDING_WRAPPER(DecalProjector, DecalProjectorComponent),
+        JASPER_ADDING_WRAPPER(Outline, OutlineComponent),
         JASPER_COMPONENT_WRAPPER(VertexColors, VertexColorsComponent),
-        JASPER_COMPONENT_WRAPPER(VisualEffect, VisualEffectComponent),
+        JASPER_ADDING_WRAPPER(VisualEffect, VisualEffectComponent),
         JASPER_COMPONENT_WRAPPER(TitleArt, TitleArtRendererComponent),
         JASPER_COMPONENT_WRAPPER(Bone, BoneComponent),
         JASPER_COMPONENT_WRAPPER(Fog, FogComponent),
@@ -343,7 +345,7 @@ const std::vector<LuaBinding::LuaWrapperType>& LuaBinding::getWrapperTypes() {
         JASPER_COMPONENT_WRAPPER(AudioSource, AudioSourceComponent),
         JASPER_COMPONENT_WRAPPER(VideoPlayer, VideoPlayerComponent),
         JASPER_COMPONENT_WRAPPER(RectTransform, RectTransformComponent),
-        JASPER_COMPONENT_WRAPPER(CanvasGroup, CanvasGroupComponent),
+        JASPER_ADDING_WRAPPER(CanvasGroup, CanvasGroupComponent),
         JASPER_COMPONENT_WRAPPER(LayoutGroup, LayoutGroupComponent),
         JASPER_COMPONENT_WRAPPER(Polygon, PolygonComponent),
         JASPER_COMPONENT_WRAPPER(Text, TextComponent),
@@ -353,9 +355,9 @@ const std::vector<LuaBinding::LuaWrapperType>& LuaBinding::getWrapperTypes() {
         JASPER_COMPONENT_WRAPPER(Scrollbar, ScrollbarComponent),
         JASPER_COMPONENT_WRAPPER(Progressbar, ProgressbarComponent),
         JASPER_COMPONENT_WRAPPER(InputField, InputFieldComponent),
-        JASPER_COMPONENT_WRAPPER(OnScreenStick, OnScreenStickComponent),
-        JASPER_COMPONENT_WRAPPER(OnScreenButton, OnScreenButtonComponent),
-        JASPER_COMPONENT_WRAPPER(TouchArea, TouchAreaComponent),
+        JASPER_ADDING_WRAPPER(OnScreenStick, OnScreenStickComponent),
+        JASPER_ADDING_WRAPPER(OnScreenButton, OnScreenButtonComponent),
+        JASPER_ADDING_WRAPPER(TouchArea, TouchAreaComponent),
 #if JASPERENGINE_HTMLUI
         JASPER_COMPONENT_WRAPPER(UIDocument, UIDocumentComponent),
 #endif
@@ -377,10 +379,10 @@ const std::vector<LuaBinding::LuaWrapperType>& LuaBinding::getWrapperTypes() {
         JASPER_COMPONENT_WRAPPER(NavMeshLink, NavMeshLinkComponent),
         JASPER_COMPONENT_WRAPPER(NavMeshModifier, NavMeshModifierComponent),
         JASPER_COMPONENT_WRAPPER(NavGrid, NavGridComponent),
-        JASPER_COMPONENT_WRAPPER(HitStopExempt, HitStopExemptComponent),
-        JASPER_COMPONENT_WRAPPER(SimulationCulling, SimulationCullingComponent),
+        JASPER_ADDING_WRAPPER(HitStopExempt, HitStopExemptComponent),
+        JASPER_ADDING_WRAPPER(SimulationCulling, SimulationCullingComponent),
 #if JASPERENGINE_DIALOGUE_ENABLED
-        JASPER_COMPONENT_WRAPPER(DialogueRunner, DialogueRunnerComponent),
+        JASPER_ADDING_WRAPPER(DialogueRunner, DialogueRunnerComponent),
 #endif
 #ifdef JASPERENGINE_PHYSICS_2D
         JASPER_COMPONENT_WRAPPER(Rigidbody2D, Rigidbody2DComponent),
@@ -396,10 +398,10 @@ const std::vector<LuaBinding::LuaWrapperType>& LuaBinding::getWrapperTypes() {
         JASPER_COMPONENT_WRAPPER(WheelCollider, WheelColliderComponent),
         JASPER_COMPONENT_WRAPPER(VehicleDrivetrain, VehicleDrivetrainComponent),
 #endif
-        JASPER_COMPONENT_WRAPPER(Animator, AnimatorComponent),
-        JASPER_COMPONENT_WRAPPER(AnimationPlayer, AnimationPlayerComponent),
-        JASPER_COMPONENT_WRAPPER(PoseAnimator, PoseAnimatorComponent),
-        JASPER_COMPONENT_WRAPPER(VertexAnimator, VertexAnimatorComponent),
+        JASPER_ADDING_WRAPPER(Animator, AnimatorComponent),
+        JASPER_ADDING_WRAPPER(AnimationPlayer, AnimationPlayerComponent),
+        JASPER_ADDING_WRAPPER(PoseAnimator, PoseAnimatorComponent),
+        JASPER_ADDING_WRAPPER(VertexAnimator, VertexAnimatorComponent),
         JASPER_COMPONENT_WRAPPER(ParticleSystem, ParticleSystemComponent),
         JASPER_COMPONENT_WRAPPER(Action, ActionComponent),
         JASPER_COMPONENT_WRAPPER(Tween, TweenComponent),
@@ -421,6 +423,7 @@ const std::vector<LuaBinding::LuaWrapperType>& LuaBinding::getWrapperTypes() {
 }
 
 #undef JASPER_COMPONENT_WRAPPER
+#undef JASPER_ADDING_WRAPPER
 #undef JASPER_OBJECT_WRAPPER
 
 const LuaBinding::LuaWrapperType* LuaBinding::findWrapperType(const std::string& name, bool ignoreCase) {

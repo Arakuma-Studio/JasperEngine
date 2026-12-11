@@ -685,7 +685,7 @@ TEST(LuaHierarchy, HasComponentAndGetComponent){
 // was refused because the names were hand-kept lists apart from the bound classes. A bound class
 // without a case here fails; each component wrapper finds its component (getComponent,
 // hasComponent, Scene:hasComponent, a typed reference) as an object of its own class, and adds
-// nothing to a GameObject without it
+// nothing to a GameObject without it, a typed reference included (its constructor would)
 TEST(LuaHierarchy, EveryWrapperClassIsAComponentType){
     lua_State* L = LuaBinding::getLuaState();
     ASSERT_NE(L, nullptr);
@@ -852,6 +852,16 @@ TEST(LuaHierarchy, EveryWrapperClassIsAComponentType){
             assert(WRAPPED ~= nil and WRAPPED.entity == WITH, "the wrapper of the GameObject")
         )");
         EXPECT_FALSE(c.has(scene, without)) << "a call added the component";
+        // a typed script reference to a GameObject without the component reads, never adds
+        const Signature before = scene.getSignature(without);
+        if (LuaBinding::pushEntityHandleByType(L, &scene, without, c.name)){
+            lua_pop(L, 1);
+        } else {
+            refused += std::string("\n") + c.name + ": a typed reference to a GameObject without the component pushed nothing";
+        }
+        if (!(scene.getSignature(without) == before)){
+            refused += std::string("\n") + c.name + ": a typed reference added components to a GameObject without its component";
+        }
         if (!error.empty()){
             refused += std::string("\n") + c.name + ": " + error;
             continue;

@@ -1650,6 +1650,10 @@ bool LuaBinding::pushEntityHandleByType(lua_State* L, jasperengine::Scene* scene
             Log::warn("pushEntityHandleByType: unknown type '%s', falling back to EntityHandle", ptrTypeName.c_str());
         }
         type = findWrapperType("EntityHandle");
+    } else if (type->addsComponent && !type->has(scene, entity)) {
+        // its constructor would add the component: a reference reads the scene, never changes it
+        Log::warn("pushEntityHandleByType: entity %u has no %s, falling back to EntityHandle", (unsigned)entity, type->name);
+        type = findWrapperType("EntityHandle");
     }
     return type->push(L, scene, entity);
 }

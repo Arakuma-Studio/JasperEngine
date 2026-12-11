@@ -222,7 +222,9 @@ the names `getComponent` takes (`Camera`, `Sprite`, `Animator`, `Rigidbody2D`...
 `Primitive` and `EntityHandle`.
 An unknown name falls back to `EntityHandle` (with a warning in the log).
 
-The wrapper only wraps the entity; it does not check the entity really has that component.
+The wrapper only wraps the entity; it does not check the entity really has that component. A wrapper
+that would add its component when made (`Animator`, `Grid`, `CanvasGroup`, `SortingGroup`...) is an
+`EntityHandle` instead (with a warning in the log) for a GameObject without it: a reference never changes the scene.
 Pick the type that matches the referenced object (a sprite -> `"Sprite"`, a label -> `"Text"`,
 a sound -> `"AudioSource"`).
 
