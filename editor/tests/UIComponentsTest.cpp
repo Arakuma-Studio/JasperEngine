@@ -84,6 +84,7 @@ namespace {
             Engine::onGamepadButtonDown.remove("uicomponents");
             Engine::onGamepadAxisMove.remove("uicomponents");
             HtmlUIClock::reset();
+            UISystem::setDefaultFont("");
             Engine::setCanvasSize(previousCanvasWidth, previousCanvasHeight);
             EngineTestAccess::setViewLoaded(previousViewLoaded);
             cameras.clear();
@@ -356,8 +357,10 @@ TEST_F(UIComponentsTest, NinePatchMultiplierScalesTheCornersOnly) {
     img.patchMarginRight = 12;
     img.patchMarginTop = 8;
     img.patchMarginBottom = 6;
-    RectTransformComponent& layout = scene->getComponent<RectTransformComponent>(e);
-    ASSERT_TRUE(ui().createImagePatches(img, uic(e), layout));
+    start();
+    img.needUpdatePatches = true;
+    frame();
+    ASSERT_FALSE(img.needUpdatePatches) << "the patches were built";
     Attribute* position = uic(e).buffer.getAttribute(AttributeType::POSITION);
     Attribute* uv = uic(e).buffer.getAttribute(AttributeType::TEXCOORD1);
     ASSERT_NE(position, nullptr);
@@ -374,7 +377,9 @@ TEST_F(UIComponentsTest, NinePatchMultiplierScalesTheCornersOnly) {
         uvsAtOne.push_back(uic(e).buffer.getVector2(uv, i));
     }
     img.pixelsPerUnitMultiplier = 0.5f;
-    ASSERT_TRUE(ui().createImagePatches(img, uic(e), layout));
+    img.needUpdatePatches = true;
+    frame();
+    ASSERT_FALSE(img.needUpdatePatches);
     EXPECT_EQ(uic(e).buffer.getVector3(position, 4), Vector3(20, 16, 0));
     EXPECT_EQ(uic(e).buffer.getVector3(position, 6), Vector3(76, 38, 0));
     for (unsigned int i = 0; i < 16; i++) {
