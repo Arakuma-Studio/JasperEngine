@@ -129,27 +129,36 @@ bool UISystem::createImagePatches(ImageComponent& img, UIComponent& ui, RectTran
 
     Attribute* atrVertex = ui.buffer.getAttribute(AttributeType::POSITION);
 
+    // the corners on screen: the margins over Pixels Per Unit Multiplier (#981); the UVs below cut
+    // the texture at the margins as they are
+    const float w = static_cast<float>(layout.width);
+    const float h = static_cast<float>(layout.height);
+    const float left = screenPatchMargin(img, img.patchMarginLeft);
+    const float right = w - screenPatchMargin(img, img.patchMarginRight);
+    const float top = screenPatchMargin(img, img.patchMarginTop);
+    const float bottom = h - screenPatchMargin(img, img.patchMarginBottom);
+
     ui.buffer.addVector3(atrVertex, Vector3(0, 0, 0)); //0
-    ui.buffer.addVector3(atrVertex, Vector3(layout.width, 0, 0)); //1
-    ui.buffer.addVector3(atrVertex, Vector3(layout.width,  layout.height, 0)); //2
-    ui.buffer.addVector3(atrVertex, Vector3(0,  layout.height, 0)); //3
+    ui.buffer.addVector3(atrVertex, Vector3(w, 0, 0)); //1
+    ui.buffer.addVector3(atrVertex, Vector3(w, h, 0)); //2
+    ui.buffer.addVector3(atrVertex, Vector3(0, h, 0)); //3
 
-    ui.buffer.addVector3(atrVertex, Vector3(img.patchMarginLeft, img.patchMarginTop, 0)); //4
-    ui.buffer.addVector3(atrVertex, Vector3(layout.width-img.patchMarginRight, img.patchMarginTop, 0)); //5
-    ui.buffer.addVector3(atrVertex, Vector3(layout.width-img.patchMarginRight,  layout.height-img.patchMarginBottom, 0)); //6
-    ui.buffer.addVector3(atrVertex, Vector3(img.patchMarginLeft,  layout.height-img.patchMarginBottom, 0)); //7
+    ui.buffer.addVector3(atrVertex, Vector3(left, top, 0)); //4
+    ui.buffer.addVector3(atrVertex, Vector3(right, top, 0)); //5
+    ui.buffer.addVector3(atrVertex, Vector3(right, bottom, 0)); //6
+    ui.buffer.addVector3(atrVertex, Vector3(left, bottom, 0)); //7
 
-    ui.buffer.addVector3(atrVertex, Vector3(img.patchMarginLeft, 0, 0)); //8
-    ui.buffer.addVector3(atrVertex, Vector3(0, img.patchMarginTop, 0)); //9
+    ui.buffer.addVector3(atrVertex, Vector3(left, 0, 0)); //8
+    ui.buffer.addVector3(atrVertex, Vector3(0, top, 0)); //9
 
-    ui.buffer.addVector3(atrVertex, Vector3(layout.width-img.patchMarginRight, 0, 0)); //10
-    ui.buffer.addVector3(atrVertex, Vector3(layout.width, img.patchMarginTop, 0)); //11
+    ui.buffer.addVector3(atrVertex, Vector3(right, 0, 0)); //10
+    ui.buffer.addVector3(atrVertex, Vector3(w, top, 0)); //11
 
-    ui.buffer.addVector3(atrVertex, Vector3(layout.width-img.patchMarginRight, layout.height, 0)); //12
-    ui.buffer.addVector3(atrVertex, Vector3(layout.width, layout.height-img.patchMarginBottom, 0)); //13
+    ui.buffer.addVector3(atrVertex, Vector3(right, h, 0)); //12
+    ui.buffer.addVector3(atrVertex, Vector3(w, bottom, 0)); //13
 
-    ui.buffer.addVector3(atrVertex, Vector3(img.patchMarginLeft, layout.height, 0)); //14
-    ui.buffer.addVector3(atrVertex, Vector3(0, layout.height-img.patchMarginBottom, 0)); //15
+    ui.buffer.addVector3(atrVertex, Vector3(left, h, 0)); //14
+    ui.buffer.addVector3(atrVertex, Vector3(0, bottom, 0)); //15
 
     Attribute* atrTexcoord = ui.buffer.getAttribute(AttributeType::TEXCOORD1);
 
@@ -291,12 +300,17 @@ std::string UISystem::getFontId(const TextComponent& text) const{
 
 namespace {
 
-    // game-ui-localization.md R14: a Text without a font uses the game language's first font
+    // a Text without a font: the game language's first font (game-ui-localization.md R14), else
+    // the project's Default Font (#984) unless it failed to load, else "" (the engine font)
     std::string primaryFontOf(const TextComponent& text){
-        if (!text.font[0].empty() || !Localization::isActive())
+        if (!text.font[0].empty())
             return text.font[0];
-        const std::vector<std::string> fonts = Localization::getLanguageFonts(Localization::getLanguage());
-        return fonts.empty() ? std::string() : fonts.front();
+        if (Localization::isActive()){
+            const std::vector<std::string> fonts = Localization::getLanguageFonts(Localization::getLanguage());
+            if (!fonts.empty())
+                return fonts.front();
+        }
+        return UISystem::getUsableDefaultFont();
     }
 
 }
@@ -377,6 +391,18 @@ bool UISystem::loadFontAtlas(TextComponent& text, UIComponent& ui, RectTransform
 
         const std::string primary = primaryFontOf(text);
         text.stbtext = FontPool::get(fontId, primary, fallbacks, effectiveFontSize(text), options);
+        // a Default Font that cannot be opened (deleted, moved outside the editor): one warning,
+        // then every Text without a font takes the engine font (#984)
+        if (text.stbtext && !text.stbtext->isLoaded() && !primary.empty() && primary == defaultFont){
+            FontPool::release(text.stbtext);
+            Log::warn("Default Font \"%s\" cannot be loaded: Texts without a font use the engine font", primary.c_str());
+            defaultFontFailed = true;
+            defaultFontGeneration++;
+            fontId = getFontId(text, options);
+            text.stbtext = FontPool::get(fontId);
+            if (!text.stbtext)
+                text.stbtext = FontPool::get(fontId, primaryFontOf(text), fallbacks, effectiveFontSize(text), options);
+        }
         if (!text.stbtext) {
             Log::error("Cannot load font atlas from: %s", primary.c_str());
             return false;
@@ -1239,33 +1265,39 @@ void UISystem::updateButton(Entity entity, ButtonComponent& button, ImageCompone
 }
 
 void UISystem::updatePanel(Entity entity, PanelComponent& panel, ImageComponent& img, UIComponent& ui, RectTransformComponent& layout){
+    // the patch margins as drawn (Pixels Per Unit Multiplier, #981)
+    const unsigned int marginLeft = drawnPatchMargin(img, img.patchMarginLeft);
+    const unsigned int marginRight = drawnPatchMargin(img, img.patchMarginRight);
+    const unsigned int marginTop = drawnPatchMargin(img, img.patchMarginTop);
+    const unsigned int marginBottom = drawnPatchMargin(img, img.patchMarginBottom);
+
     if (panel.minWidth > layout.width){
         panel.minWidth = layout.width;
     }
     if (panel.minHeight > layout.height){
         panel.minHeight = layout.height;
     }
-    if (panel.minWidth < (img.patchMarginLeft + img.patchMarginRight + 1)){
-        panel.minWidth = static_cast<unsigned int>(img.patchMarginLeft + img.patchMarginRight + 1);
+    if (panel.minWidth < (marginLeft + marginRight + 1)){
+        panel.minWidth = static_cast<unsigned int>(marginLeft + marginRight + 1);
     }
-    if (panel.minHeight < (img.patchMarginTop + img.patchMarginBottom + 1)){
-        panel.minHeight = static_cast<unsigned int>(img.patchMarginTop + img.patchMarginBottom + 1);
+    if (panel.minHeight < (marginTop + marginBottom + 1)){
+        panel.minHeight = static_cast<unsigned int>(marginTop + marginBottom + 1);
     }
 
     if (panel.headerimage != NULL_ENTITY && scene->findComponent<RectTransformComponent>(panel.headerimage)){
         RectTransformComponent& headerimagelayout = scene->getComponent<RectTransformComponent>(panel.headerimage);
 
         if (panel.defaultHeaderMargin){
-            panel.headerMarginLeft = img.patchMarginLeft;
-            panel.headerMarginRight = img.patchMarginRight;
-            panel.headerMarginTop = img.patchMarginBottom;
-            panel.headerMarginBottom = img.patchMarginBottom;
+            panel.headerMarginLeft = marginLeft;
+            panel.headerMarginRight = marginRight;
+            panel.headerMarginTop = marginBottom;
+            panel.headerMarginBottom = marginBottom;
         }
 
         headerimagelayout.anchorOffsetLeft = panel.headerMarginLeft;
         headerimagelayout.anchorOffsetTop = panel.headerMarginTop;
         headerimagelayout.anchorOffsetRight = -panel.headerMarginRight;
-        headerimagelayout.anchorOffsetBottom = img.patchMarginTop - panel.headerMarginBottom;
+        headerimagelayout.anchorOffsetBottom = marginTop - panel.headerMarginBottom;
     }
 
     if (panel.headertext != NULL_ENTITY && scene->findComponent<TextComponent>(panel.headertext)){
@@ -1590,6 +1622,12 @@ InputFieldComponent* UISystem::findInputFieldForTextChild(Entity textEntity) con
 }
 
 void UISystem::updateInputField(Entity entity, InputFieldComponent& inputfield, ImageComponent& img, UIComponent& ui, RectTransformComponent& layout){
+    // the patch margins as drawn (Pixels Per Unit Multiplier, #981)
+    const unsigned int marginLeft = drawnPatchMargin(img, img.patchMarginLeft);
+    const unsigned int marginRight = drawnPatchMargin(img, img.patchMarginRight);
+    const unsigned int marginTop = drawnPatchMargin(img, img.patchMarginTop);
+    const unsigned int marginBottom = drawnPatchMargin(img, img.patchMarginBottom);
+
     if (inputfield.text == NULL_ENTITY || !scene->findComponent<TextComponent>(inputfield.text)){
         return;
     }
@@ -1621,12 +1659,12 @@ void UISystem::updateInputField(Entity entity, InputFieldComponent& inputfield, 
     textui.color = storedColor;
 
     if (layout.height == 0){
-        layout.height = textlayout.height + img.patchMarginTop + img.patchMarginBottom;
+        layout.height = textlayout.height + marginTop + marginBottom;
         layout.needUpdateSizes = true;
     }
 
-    int heightArea = layout.height - img.patchMarginTop - img.patchMarginBottom;
-    int widthArea = layout.width - img.patchMarginRight - img.patchMarginLeft - inputfield.cursorWidth;
+    int heightArea = layout.height - marginTop - marginBottom;
+    int widthArea = layout.width - marginRight - marginLeft - inputfield.cursorWidth;
 
     float cursorPixelX = inputFieldCursorPixelX(text, inputfield.cursorIndex);
     if (cursorPixelX - inputfield.scrollOffset > widthArea){
@@ -1642,8 +1680,8 @@ void UISystem::updateInputField(Entity entity, InputFieldComponent& inputfield, 
         inputfield.scrollOffset = 0;
     }
 
-    float textX = static_cast<float>(img.patchMarginLeft) - inputfield.scrollOffset;
-    float textY = static_cast<float>(img.patchMarginTop) + (heightArea / 2.0f) - (textlayout.height / 2.0f);
+    float textX = static_cast<float>(marginLeft) - inputfield.scrollOffset;
+    float textY = static_cast<float>(marginTop) + (heightArea / 2.0f) - (textlayout.height / 2.0f);
 
     Vector3 textPosition = Vector3(textX, textY, 0);
     if (texttransform.position != textPosition){
@@ -1721,7 +1759,7 @@ void UISystem::updateInputField(Entity entity, InputFieldComponent& inputfield, 
             cursor.points.push_back({Vector3(inputfield.cursorWidth, cursorHeight, 0), Vector4(1.0, 1.0, 1.0, 1.0)});
 
             float cursorX = textX + cursorPixelX;
-            float cursorY = static_cast<float>(img.patchMarginTop) + (heightArea / 2.0f) - (cursorHeight / 2.0f);
+            float cursorY = static_cast<float>(marginTop) + (heightArea / 2.0f) - (cursorHeight / 2.0f);
 
             cursorui.color = inputfield.cursorColor;
             cursortransform.position = Vector3(cursorX, cursorY, 0.0);
@@ -1761,7 +1799,10 @@ void UISystem::blinkCursorInputField(double dt, InputFieldComponent& inputfield,
 }
 
 void UISystem::setInputFieldCursorFromLocalX(InputFieldComponent& inputfield, TextComponent& text, ImageComponent& img, float localX, bool extendSelection){
-    float clickTextX = localX - img.patchMarginLeft + inputfield.scrollOffset;
+    // the patch margins as drawn (Pixels Per Unit Multiplier, #981)
+    const unsigned int marginLeft = drawnPatchMargin(img, img.patchMarginLeft);
+
+    float clickTextX = localX - marginLeft + inputfield.scrollOffset;
     inputfield.cursorIndex = inputFieldFindCursorIndexFromX(text, clickTextX);
     if (!extendSelection){
         inputfield.selectionAnchor = inputfield.cursorIndex;
@@ -2272,12 +2313,17 @@ Rect UISystem::getAnchorReferenceRect(const RectTransformComponent& layout, cons
         boxRect = parentcontainer->boxes[layout.containerBoxIndex].rect;
     }
 
+    // Children Inside Margins (#982): the parent Image's patch margins, as drawn (#981), inset the box
     ImageComponent* parentimage = scene->findComponent<ImageComponent>(layoutParent);
-    if (parentimage && !layout.ignoreScissor){
-        boxRect.setX(boxRect.getX() + parentimage->patchMarginLeft);
-        boxRect.setWidth(boxRect.getWidth() - parentimage->patchMarginRight - parentimage->patchMarginLeft);
-        boxRect.setY(boxRect.getY() + parentimage->patchMarginTop);
-        boxRect.setHeight(boxRect.getHeight() - parentimage->patchMarginBottom - parentimage->patchMarginTop);
+    if (parentimage && parentimage->childrenInsideMargins && !layout.ignoreScissor){
+        const float left = screenPatchMargin(*parentimage, parentimage->patchMarginLeft);
+        const float right = screenPatchMargin(*parentimage, parentimage->patchMarginRight);
+        const float top = screenPatchMargin(*parentimage, parentimage->patchMarginTop);
+        const float bottom = screenPatchMargin(*parentimage, parentimage->patchMarginBottom);
+        boxRect.setX(boxRect.getX() + left);
+        boxRect.setWidth(boxRect.getWidth() - right - left);
+        boxRect.setY(boxRect.getY() + top);
+        boxRect.setHeight(boxRect.getHeight() - bottom - top);
     }
 
     if (worldPosition){
@@ -2804,6 +2850,30 @@ void UISystem::updateTextEffects(double dt){
     }
 }
 
+std::string UISystem::defaultFont;
+bool UISystem::defaultFontFailed = false;
+uint64_t UISystem::defaultFontGeneration = 1;
+
+void UISystem::setDefaultFont(const std::string& path){
+    if (path == defaultFont && !defaultFontFailed)
+        return;
+    defaultFont = path;
+    defaultFontFailed = false;
+    defaultFontGeneration++;
+}
+
+const std::string& UISystem::getDefaultFont(){
+    return defaultFont;
+}
+
+std::string UISystem::getUsableDefaultFont(){
+    return defaultFontFailed ? std::string() : defaultFont;
+}
+
+uint64_t UISystem::getDefaultFontGeneration(){
+    return defaultFontGeneration;
+}
+
 void UISystem::setReducedMotion(bool reducedMotion){
     UISystem::reducedMotion = reducedMotion;
 }
@@ -3143,6 +3213,12 @@ void UISystem::createOrUpdateUiComponent(RectTransformComponent& layout, Entity 
                 if (languageChanged && text.font[0].empty() && text.loaded)
                     text.needReloadAtlas = true;
             }
+            // the project's Default Font changed (or failed): a Text without a font follows it
+            if (text.defaultFontGeneration != defaultFontGeneration){
+                text.defaultFontGeneration = defaultFontGeneration;
+                if (text.font[0].empty() && text.loaded)
+                    text.needReloadAtlas = true;
+            }
 
             // a Text Effect needs a colour per vertex: another buffer layout and shader variant
             const bool vertexColor = scene->findComponent<TextEffectComponent>(entity) != nullptr;
@@ -3290,14 +3366,20 @@ void UISystem::getPanelEdges(const PanelComponent& panel, const RectTransformCom
 }
 
 Rect UISystem::fitOnPanel(Rect uiRect, Entity parentPanel){
+    // the patch margins as drawn (Pixels Per Unit Multiplier, #981)
+    const unsigned int marginLeft = drawnPatchMargin(panelimage, panelimage.patchMarginLeft);
+    const unsigned int marginRight = drawnPatchMargin(panelimage, panelimage.patchMarginRight);
+    const unsigned int marginTop = drawnPatchMargin(panelimage, panelimage.patchMarginTop);
+    const unsigned int marginBottom = drawnPatchMargin(panelimage, panelimage.patchMarginBottom);
+
     Transform& paneltransform =  scene->getComponent<Transform>(parentPanel);
     RectTransformComponent& panellayout =  scene->getComponent<RectTransformComponent>(parentPanel);
     ImageComponent& panelimage =  scene->getComponent<ImageComponent>(parentPanel);
 
-    float x = paneltransform.worldPosition.x + (panelimage.patchMarginLeft * paneltransform.worldScale.x);
-    float y = paneltransform.worldPosition.y + (panelimage.patchMarginTop * paneltransform.worldScale.y);
-    float width = (panellayout.width - (panelimage.patchMarginLeft + panelimage.patchMarginRight)) * paneltransform.worldScale.x;
-    float height = (panellayout.height - (panelimage.patchMarginTop + panelimage.patchMarginBottom)) * paneltransform.worldScale.y;
+    float x = paneltransform.worldPosition.x + (marginLeft * paneltransform.worldScale.x);
+    float y = paneltransform.worldPosition.y + (marginTop * paneltransform.worldScale.y);
+    float width = (panellayout.width - (marginLeft + marginRight)) * paneltransform.worldScale.x;
+    float height = (panellayout.height - (marginTop + marginBottom)) * paneltransform.worldScale.y;
 
     return uiRect.fitOnRect(Rect(x, y, width, height));
 }

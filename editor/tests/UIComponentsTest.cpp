@@ -27,6 +27,8 @@
 #include "registry/EntityCloner.h"
 #include "input/TextEntry.h"
 #include "Stream.h"
+#include "localization/Localization.h"
+#include "util/STBText.h"
 
 #include <cmath>
 #include <cstdio>
@@ -341,6 +343,147 @@ TEST_F(UIComponentsTest, LuaRectTransformSettersRoundFractions) {
     EXPECT_NE(luaError(rt + "rt:getRectTransformComponent().height = 1 / 0").find("height"), std::string::npos);
     EXPECT_EQ(layout.width, 13u) << "a refused value changes nothing";
     EXPECT_EQ(layout.anchorOffsetLeft, 5);
+}
+
+// #981: Pixels Per Unit Multiplier 1 draws the 9-patch exactly as before (the margins as the
+// corners, unsigned arithmetic's values); 0.5 doubles the corners on screen and keeps the UVs
+TEST_F(UIComponentsTest, NinePatchMultiplierScalesTheCornersOnly) {
+    const Entity e = element("Patch", 0, 0, 100, 50);
+    std::vector<unsigned char> pixels(40 * 20 * 4, 255);
+    uic(e).texture = Texture("patch40x20", TextureData(40, 20, 40 * 20 * 4, ColorFormat::RGBA, 4, pixels.data()));
+    ImageComponent& img = scene->getComponent<ImageComponent>(e);
+    img.patchMarginLeft = 10;
+    img.patchMarginRight = 12;
+    img.patchMarginTop = 8;
+    img.patchMarginBottom = 6;
+    RectTransformComponent& layout = scene->getComponent<RectTransformComponent>(e);
+    ASSERT_TRUE(ui().createImagePatches(img, uic(e), layout));
+    Attribute* position = uic(e).buffer.getAttribute(AttributeType::POSITION);
+    Attribute* uv = uic(e).buffer.getAttribute(AttributeType::TEXCOORD1);
+    ASSERT_NE(position, nullptr);
+    ASSERT_EQ(uic(e).buffer.getCount(), 16u);
+    // today's vertices: (margin, margin) and (size - margin) in unsigned, then to float
+    const Vector3 legacy[16] = {
+        {0, 0, 0}, {100, 0, 0}, {100, 50, 0}, {0, 50, 0},
+        {10, 8, 0}, {(float)(100u - 12u), 8, 0}, {(float)(100u - 12u), (float)(50u - 6u), 0}, {10, (float)(50u - 6u), 0},
+        {10, 0, 0}, {0, 8, 0}, {(float)(100u - 12u), 0, 0}, {100, 8, 0},
+        {(float)(100u - 12u), 50, 0}, {100, (float)(50u - 6u), 0}, {10, 50, 0}, {0, (float)(50u - 6u), 0}};
+    std::vector<Vector2> uvsAtOne;
+    for (unsigned int i = 0; i < 16; i++) {
+        EXPECT_EQ(uic(e).buffer.getVector3(position, i), legacy[i]) << "vertex " << i << " at multiplier 1";
+        uvsAtOne.push_back(uic(e).buffer.getVector2(uv, i));
+    }
+    img.pixelsPerUnitMultiplier = 0.5f;
+    ASSERT_TRUE(ui().createImagePatches(img, uic(e), layout));
+    EXPECT_EQ(uic(e).buffer.getVector3(position, 4), Vector3(20, 16, 0));
+    EXPECT_EQ(uic(e).buffer.getVector3(position, 6), Vector3(76, 38, 0));
+    for (unsigned int i = 0; i < 16; i++) {
+        EXPECT_EQ(uic(e).buffer.getVector2(uv, i), uvsAtOne[i]) << "uv " << i << " is the texture's cut, whatever the multiplier";
+    }
+}
+
+// #982: a child anchored to a 9-patch Image's whole box is laid out inside its drawn margins only
+// with Children Inside Margins (the stored default: old scenes and Lua-made Images), else against
+// the whole rect (Unity's, what the editor makes)
+TEST_F(UIComponentsTest, ChildrenInsideMarginsDecidesTheChildsBox) {
+    const Entity parent = element("Frame", 0, 0, 200, 100);
+    ImageComponent& img = scene->getComponent<ImageComponent>(parent);
+    img.patchMarginLeft = img.patchMarginRight = img.patchMarginTop = img.patchMarginBottom = 20;
+    const Entity child = element("Icon", 0, 0, 10, 10, parent);
+    RectTransformComponent& childLayout = scene->getComponent<RectTransformComponent>(child);
+    childLayout.anchorPreset = AnchorPreset::FULL_LAYOUT;
+    childLayout.usingAnchors = true;
+    start();
+    EXPECT_TRUE(img.childrenInsideMargins);
+    EXPECT_TRUE(img.clipChildren);
+    EXPECT_EQ(childLayout.width, 160u);
+    EXPECT_EQ(childLayout.height, 60u);
+    EXPECT_FLOAT_EQ(scene->getComponent<Transform>(child).position.x, 20.0f);
+    img.pixelsPerUnitMultiplier = 2.0f;   // margins drawn at 10
+    frame();
+    EXPECT_EQ(childLayout.width, 180u);
+    EXPECT_EQ(childLayout.height, 80u);
+    img.childrenInsideMargins = false;
+    frame();
+    EXPECT_EQ(childLayout.width, 200u);
+    EXPECT_EQ(childLayout.height, 100u);
+    EXPECT_FLOAT_EQ(scene->getComponent<Transform>(child).position.x, 0.0f);
+    // an Image made from Lua keeps the old layout until told
+    setScene("scn", scene);
+    EXPECT_EQ(lua("local i = Image(scn); return tostring(i.childrenInsideMargins) .. ' ' .. tostring(i.clipChildren) .. ' ' .. i.pixelsPerUnitMultiplier"),
+              "true true 1.0");
+    lua("local i = Image(scn, " + std::to_string(parent) + "); i.childrenInsideMargins = true; i.clipChildren = false; i.pixelsPerUnitMultiplier = 0");
+    EXPECT_TRUE(img.childrenInsideMargins);
+    EXPECT_FALSE(img.clipChildren);
+    EXPECT_FLOAT_EQ(img.pixelsPerUnitMultiplier, 0.01f) << "below 0.01 takes 0.01";
+}
+
+// #984: a Text without a font takes the game language's font, else the project's Default Font,
+// else the engine font; its own font always wins
+TEST_F(UIComponentsTest, DefaultFontResolutionOrder) {
+    const Entity e = entity(scene, "Label");
+    scene->addComponent<RectTransformComponent>(e, {});
+    scene->addComponent<UIComponent>(e, {});
+    scene->addComponent<TextComponent>(e, {});
+    TextComponent& text = scene->getComponent<TextComponent>(e);
+    UISystem::setDefaultFont("");
+    EXPECT_EQ(ui().getFontId(text).rfind("font|", 0), 0u) << ui().getFontId(text);
+    UISystem::setDefaultFont("fonts/Title.ttf");
+    EXPECT_EQ(ui().getFontId(text).rfind("fonts/Title.ttf|", 0), 0u) << ui().getFontId(text);
+    LocalizationManifest manifest;
+    manifest.languages = {"en", "ja"};
+    manifest.fonts["ja"] = {"fonts/Japanese.ttf"};
+    Localization::setManifest(manifest);
+    ASSERT_TRUE(Localization::setLanguage("ja"));
+    EXPECT_EQ(ui().getFontId(text).rfind("fonts/Japanese.ttf|", 0), 0u) << "the language's font comes before the default";
+    ASSERT_TRUE(Localization::setLanguage("en"));
+    EXPECT_EQ(ui().getFontId(text).rfind("fonts/Title.ttf|", 0), 0u) << "a language without fonts takes the default";
+    text.font[0] = "fonts/Own.ttf";
+    EXPECT_EQ(ui().getFontId(text).rfind("fonts/Own.ttf|", 0), 0u);
+    Localization::resetForTesting();
+    UISystem::setDefaultFont("");
+}
+
+// #984: every Text without a font follows a Default Font change in a running scene; one that
+// cannot be loaded warns once (not per Text, not per frame) and those Texts take the engine font
+TEST_F(UIComponentsTest, DefaultFontChangeAndMissingFile) {
+    UISystem::setDefaultFont("");
+    auto text = [&](const std::string& name, const std::string& font) {
+        const Entity e = entity(scene, name);
+        scene->addComponent<RectTransformComponent>(e, {});
+        scene->addComponent<UIComponent>(e, {});
+        scene->addComponent<TextComponent>(e, {});
+        TextComponent& t = scene->getComponent<TextComponent>(e);
+        t.text = name;
+        t.font[0] = font;
+        return e;
+    };
+    const Entity a = text("A", "");
+    text("B", "");
+    const Entity own = text("Own", "fonts/own-missing.ttf");
+    start();
+    frame();
+    TextComponent& ta = scene->getComponent<TextComponent>(a);
+    ASSERT_TRUE(ta.loaded);
+    const std::shared_ptr<STBText> ownFont = scene->getComponent<TextComponent>(own).stbtext;
+    auto warnings = [&]() {
+        size_t n = 0;
+        for (const std::string& line : system.logLines) n += line.find("Default Font") != std::string::npos ? 1 : 0;
+        return n;
+    };
+    const size_t before = warnings();
+    UISystem::setDefaultFont("fonts/missing-default.ttf");
+    for (int i = 0; i < 5; i++) frame();
+    EXPECT_EQ(warnings() - before, 1u) << "one warning for two Texts over five frames";
+    EXPECT_TRUE(ta.loaded);
+    EXPECT_EQ(ui().getFontId(ta).rfind("font|", 0), 0u) << "the engine font after the failure: " << ui().getFontId(ta);
+    EXPECT_EQ(UISystem::getDefaultFont(), "fonts/missing-default.ttf") << "the setting is kept";
+    EXPECT_EQ(scene->getComponent<TextComponent>(own).stbtext, ownFont) << "a Text with its own font is left alone";
+    // set again (the file came back, or another one): tried again
+    UISystem::setDefaultFont("fonts/missing-other.ttf");
+    frame();
+    EXPECT_EQ(warnings() - before, 2u);
+    UISystem::setDefaultFont("");
 }
 
 // ---- no swallowing (the Doriax flaw's control)

@@ -2864,6 +2864,9 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     // absent = Follow Game Canvas (projects from before the Canvas Scaler stay unchanged)
     if (project->getUIScale() != CanvasScalerSettings())
         root["uiScale"] = encodeCanvasScaler(project->getUIScale());
+    // absent = the engine font (#984)
+    if (!project->getUIDefaultFont().empty())
+        root["uiDefaultFont"] = project->getUIDefaultFont();
     root["textureStrategy"] = textureStrategyToString(project->getTextureStrategy());
     root["vsync"] = project->isVSyncEnabled();
     // absent = on (projects from before Dynamic Batching)
@@ -3857,6 +3860,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
     }
 
     project->setUIScale(decodeCanvasScaler(node["uiScale"]));
+    project->setUIDefaultFont(node["uiDefaultFont"] && node["uiDefaultFont"].IsScalar() ? node["uiDefaultFont"].Scalar() : std::string());
 
     if (node["textureStrategy"]) {
         project->setTextureStrategy(decodeEnum(node, "textureStrategy", StreamSchema::textureStrategy()));

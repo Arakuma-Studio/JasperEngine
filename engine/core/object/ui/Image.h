@@ -42,6 +42,16 @@ namespace jasperengine{
         void setTextureScaleFactor(float textureScaleFactor);
         float getTextureScaleFactor() const;
 
+        // Unity's Pixels Per Unit Multiplier: the margins draw on screen divided by it (at least 0.01)
+        void setPixelsPerUnitMultiplier(float multiplier);
+        float getPixelsPerUnitMultiplier() const;
+
+        // children laid out inside the patch margins / clipped to them (#982)
+        void setChildrenInsideMargins(bool inside);
+        bool isChildrenInsideMargins() const;
+        void setClipChildren(bool clip);
+        bool isClipChildren() const;
+
         void setColor(Vector4 color);
         void setColor(const float red, const float green, const float blue, const float alpha);
         void setColor(const float red, const float green, const float blue);

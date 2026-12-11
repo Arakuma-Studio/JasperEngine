@@ -18,6 +18,7 @@
 #include "component/ModelComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/MeshComponent.h"
+#include "component/ImageComponent.h"
 #include "component/Transform.h"
 #include "model/MeshAsset.h"
 #include "subsystem/MeshSystem.h"
@@ -646,6 +647,34 @@ TEST(CookedScene, MaterialKeepsPaletteBindings) {
     EXPECT_EQ(palettes[0].second, binding);
     EXPECT_EQ(palettes[0].second.source.guid.str(), "0123456789abcdef0123456789abcdef");
     EXPECT_EQ(after.submeshes[0].material, mesh.submeshes[0].material);
+}
+
+// #981, #982: an Image the editor made (both margin flags false, Unity's) ships as made, a
+// multiplier with it; one at the stored defaults (an old scene's) reads back true
+TEST(CookedScene, ImageMarginFlagsAndMultiplierShip) {
+    DecodedScene source = emptyScene();
+    Scene* scene = source.scene->scene;
+    const Entity made = scene->createEntity();
+    const Entity old = scene->createEntity();
+    for (Entity entity : {made, old}) {
+        ProjectUtils::addEntityComponent(scene, entity, ComponentType::ImageComponent, source.scene->entities, YAML::Node());
+    }
+    ImageComponent& image = scene->getComponent<ImageComponent>(made);
+    image.childrenInsideMargins = false;
+    image.clipChildren = false;
+    image.pixelsPerUnitMultiplier = 0.55f;
+
+    DecodedScene loaded;
+    std::string error;
+    ASSERT_TRUE(roundTrip(scene, {made, old}, loaded, error)) << error;
+    const ImageComponent& after = loaded.scene->scene->getComponent<ImageComponent>(made);
+    EXPECT_FALSE(after.childrenInsideMargins);
+    EXPECT_FALSE(after.clipChildren);
+    EXPECT_FLOAT_EQ(after.pixelsPerUnitMultiplier, 0.55f);
+    const ImageComponent& kept = loaded.scene->scene->getComponent<ImageComponent>(old);
+    EXPECT_TRUE(kept.childrenInsideMargins);
+    EXPECT_TRUE(kept.clipChildren);
+    EXPECT_FLOAT_EQ(kept.pixelsPerUnitMultiplier, 1.0f);
 }
 
 // #592: Tiling and Offset ship in the cooked scene; a material at the defaults reads none back

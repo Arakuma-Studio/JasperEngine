@@ -1114,6 +1114,8 @@ namespace jasperengine::editor{
         TextureFilterMode defaultFilterMode = TextureFilterMode::Bilinear;
         // graphics.bitmapTextCacheMiB (S51 R12): the styled glyph cache's budget, 0 = the platform's
         int bitmapTextCacheMiB = 0;
+        // uiDefaultFont (#984): Project Settings > UI > Default Font, assets-relative, "" none
+        std::string uiDefaultFont;
         HtmlUiRenderSettings htmlUiRender;
         // graphics.gpu_instancing, quality.shadow_lod_bias (spec S55)
         DrawSubmissionSettings drawSubmission;
@@ -2181,6 +2183,16 @@ namespace jasperengine::editor{
         // HTML5 and 8 MiB on desktop; applied at once and written into exports
         void setBitmapTextCacheMiB(int mib);
         int getBitmapTextCacheMiB() const;
+        // Default Font (#984): the TrueType/OpenType font of every Text that names none, assets-
+        // relative ("" the engine font); applied at once to the open scenes and written into exports
+        void setUIDefaultFont(const std::string& path);
+        const std::string& getUIDefaultFont() const { return uiDefaultFont; }
+        // the Default Font follows its file's move (true when it changed; project.yaml is saved)
+        bool moveUIDefaultFontHint(const std::filesystem::path& oldPath, const std::filesystem::path& newPath);
+        // a Default Font as stored: "" stays ""; a TrueType/OpenType file inside the assets folder,
+        // given assets- or project-relative or absolute, becomes assets-relative. False (error names
+        // the fix) for a missing file, one outside the assets folder or a bitmap font
+        bool normalizeUIDefaultFont(const std::string& input, std::string& out, std::string& error) const;
         static bool isValidHtmlUiMsaaSamples(int samples);
         // HTML UI rendering (S16): htmlUiGlyphAtlasMiB (clamped into its range, 0 = the
         // platform's default), htmlUiSdfPrimitives, htmlUiTransformAwareText, and S93's

@@ -17062,10 +17062,13 @@ bool RenderSystem::applyPassScissor(Entity entity, Signature signature, Transfor
         }
     }
 
-    // an Image clips its children to its patch margins, except a Button's: its label is clipped by
-    // the Button's ancestors only (a short 9-patch button would cut its glyphs, as Unity never does)
-    if (signature.test(scene->getComponentId<ImageComponent>()) && !signature.test(scene->getComponentId<ButtonComponent>())){
-        ImageComponent& img = scene->getComponent<ImageComponent>(entity);
+    // an Image with Clip Children clips its children to its patch margins (#982), except a Button's:
+    // its label is clipped by the Button's ancestors only (a short 9-patch button would cut its
+    // glyphs, as Unity never does)
+    ImageComponent* clipping = signature.test(scene->getComponentId<ImageComponent>()) && !signature.test(scene->getComponentId<ButtonComponent>())
+        ? &scene->getComponent<ImageComponent>(entity) : nullptr;
+    if (clipping && clipping->clipChildren){
+        ImageComponent& img = *clipping;
 
         *scissor.rect = getScissorRect(layout, img, transform, colorPassViewport);
         // applied or not: a clipped away element still passes the empty rect down
@@ -17079,10 +17082,11 @@ bool RenderSystem::applyPassScissor(Entity entity, Signature signature, Transfor
 }
 
 Rect RenderSystem::getScissorRect(RectTransformComponent& layout, ImageComponent& img, Transform& transform, const Rect& passViewport){
-    float localLeft = (float) img.patchMarginLeft;
-    float localTop = (float) img.patchMarginTop;
-    float localRight = (float) layout.width - (float) img.patchMarginRight;
-    float localBottom = (float) layout.height - (float) img.patchMarginBottom;
+    // the margins as drawn (Pixels Per Unit Multiplier, #981)
+    float localLeft = screenPatchMargin(img, img.patchMarginLeft);
+    float localTop = screenPatchMargin(img, img.patchMarginTop);
+    float localRight = (float) layout.width - screenPatchMargin(img, img.patchMarginRight);
+    float localBottom = (float) layout.height - screenPatchMargin(img, img.patchMarginBottom);
 
     if (localRight < localLeft)
         localRight = localLeft;

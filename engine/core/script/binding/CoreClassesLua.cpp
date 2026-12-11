@@ -7,6 +7,7 @@
 // complete where Scene:setCamera takes it (LuaBridge change 12)
 #include "object/Camera.h"
 #include "LuaBinding.h"
+#include "pixelart/BitmapFont.h"
 #include <optional>
 #include "log/Logger.h"
 
@@ -2632,6 +2633,14 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticFunction("canvasToUI", &UIStatics::canvasToUI)
         .addStaticFunction("uiToCanvas", &UIStatics::uiToCanvas)
         .addStaticProperty("reducedMotion", &UISystem::isReducedMotion, &UISystem::setReducedMotion)
+        // Project Settings > UI > Default Font at runtime (#984; not saved): the TrueType/OpenType
+        // font of every Text that names none, "" the engine font
+        .addStaticProperty("defaultFont", +[]() -> std::string { return UISystem::getDefaultFont(); },
+                           +[](const std::string& path, lua_State* L) {
+            if (pixelart::isBitmapFontPath(path))
+                luaL_error(L, "UI.defaultFont: %s is a bitmap font; the default is a TrueType or OpenType font (name a bitmap font on each Text)", path.c_str());
+            UISystem::setDefaultFont(path);
+        })
         // ui-components: the scene's selection (Unity's EventSystem.currentSelectedGameObject):
         // a GameObject or nil
         .addStaticFunction("getSelected", +[](Scene* scene) -> std::optional<GameObject> {

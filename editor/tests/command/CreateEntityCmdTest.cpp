@@ -13,6 +13,9 @@
 #include "Project.h"
 #include "command/CommandHandle.h"
 #include "command/type/AddComponentCmd.h"
+#include "command/type/CreatePrefabCmd.h"
+#include "command/type/ImportPrefabCmd.h"
+#include "command/type/PropertyCmd.h"
 #include "command/type/CreateEntityCmd.h"
 #include "command/type/DeleteEntityCmd.h"
 #include "command/type/MeshChangeCmd.h"
@@ -20,6 +23,7 @@
 #include "asset/AssetIndex.h"
 #include "asset/AssetOps.h"
 #include "component/ButtonComponent.h"
+#include "component/ImageComponent.h"
 #include "component/MeshComponent.h"
 #include "component/OnScreenControlComponents.h"
 #include "component/RectTransformComponent.h"
@@ -32,6 +36,7 @@
 #include "subsystem/MeshSystem.h"
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
+#include "subsystem/UISystem.h"
 #include "window/InspectorWindow.h"
 
 #include <gtest/gtest.h>
@@ -42,6 +47,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -425,6 +431,123 @@ TEST_F(CreateEntityCmdTest, CreatePrimitiveAppliesToEverySelectedMesh) {
     ASSERT_TRUE(history()->undo());
     for (size_t i = 0; i < boxes.size(); i++)
         EXPECT_EQ(scene->scene->getComponent<MeshComponent>(boxes[i]).buffer.getCount(), boxVertices) << "GameObject " << i << " back";
+}
+
+
+// #982: an Image or Button the editor makes (GameObject > UI, create_entity, create_ui, Add
+// Component) is Unity's: its children are not laid out inside its margins nor clipped. The
+// widgets built on an Image keep both. The values hold through undo/redo, a save and a reload
+TEST_F(CreateEntityCmdTest, NewImagesAreUnityLikeThroughSaveAndReload) {
+    auto flags = [&](Entity entity) {
+        const ImageComponent& image = scene->scene->getComponent<ImageComponent>(entity);
+        return std::make_pair(image.childrenInsideMargins, image.clipChildren);
+    };
+    const Entity image = create(EntityCreationType::IMAGE, "Image");
+    const Entity button = create(EntityCreationType::BUTTON, "Button");
+    EXPECT_EQ(flags(image), std::make_pair(false, false));
+    EXPECT_EQ(flags(button), std::make_pair(false, false));
+    for (EntityCreationType type : {EntityCreationType::PANEL, EntityCreationType::INPUT_FIELD, EntityCreationType::PROGRESSBAR,
+                                    EntityCreationType::SCROLLBAR}) {
+        EXPECT_EQ(flags(create(type, "Widget")), std::make_pair(true, true)) << static_cast<int>(type);
+    }
+    const Entity added = create(EntityCreationType::EMPTY, "Added");
+    ASSERT_TRUE(history()->addCommandNoMerge(new AddComponentCmd(project.get(), scene->id, added, ComponentType::ImageComponent)));
+    EXPECT_EQ(flags(added), std::make_pair(false, false));
+    history()->undo();
+    EXPECT_EQ(scene->scene->findComponent<ImageComponent>(added), nullptr);
+    history()->redo();
+    EXPECT_EQ(flags(added), std::make_pair(false, false)) << "redo adds it as new again";
+
+    std::string error;
+    ASSERT_TRUE(project->saveSceneNow(scene->id, {}, &error)) << error;
+    const fs::path file = scene->filepath.is_relative() ? dir.path() / scene->filepath : scene->filepath;
+    const std::string sceneName = scene->name;
+    closeProject(*project);
+    project = std::make_unique<Project>();
+    project->setSkipProjectLock(true);
+    ASSERT_TRUE(project->loadProject(dir.path(), false));
+    scene = nullptr;
+    for (SceneProject& candidate : project->getScenes()) {
+        if (!candidate.filepath.empty() && !candidate.scene) project->loadScene(candidate.filepath, false, false, true);
+    }
+    for (SceneProject& candidate : project->getScenes()) {
+        if (candidate.scene && candidate.name == sceneName) scene = &candidate;
+    }
+    ASSERT_NE(scene, nullptr) << file.generic_string();
+    auto named = [&](const std::string& name) {
+        for (Entity entity : scene->entities) {
+            if (scene->scene->getEntityName(entity) == name) return entity;
+        }
+        return NULL_ENTITY;
+    };
+    ASSERT_NE(named("Image"), NULL_ENTITY);
+    EXPECT_EQ(flags(named("Image")), std::make_pair(false, false)) << "reloaded";
+    EXPECT_EQ(flags(named("Button")), std::make_pair(false, false));
+    EXPECT_EQ(flags(named("Added")), std::make_pair(false, false));
+    EXPECT_EQ(flags(named("Widget")), std::make_pair(true, true));
+}
+
+// #982: the editor's Unity values go into a prefab and its instances; an instance's change of one
+// is an override that survives Apply, and an old prefab's Image (true) stays true in its instances
+TEST_F(CreateEntityCmdTest, ImageMarginFlagsGoThroughPrefabs) {
+    const Entity image = create(EntityCreationType::IMAGE, "Badge");
+    const char* path = "prefabs/Badge.prefab";
+    ASSERT_TRUE(history()->addCommandNoMerge(new CreatePrefabCmd(project.get(), scene->id, path,
+        Stream::encodeEntity(image, scene->scene, project.get(), scene))));
+    auto* import = new ImportPrefabCmd(project.get(), scene->id, path);
+    ASSERT_TRUE(history()->addCommandNoMerge(import));
+    const Entity instance = import->getRootEntity();
+    ASSERT_NE(instance, NULL_ENTITY);
+    const ImageComponent& copy = scene->scene->getComponent<ImageComponent>(instance);
+    EXPECT_FALSE(copy.childrenInsideMargins);
+    EXPECT_FALSE(copy.clipChildren);
+    ASSERT_TRUE(history()->addCommandNoMerge(new PropertyCmd<bool>(project.get(), scene->id, instance, ComponentType::ImageComponent,
+                                                                    "clipChildren", true)));
+    const std::set<std::string> overridden = project->getOverriddenProperties(scene->id, instance, ComponentType::ImageComponent);
+    EXPECT_TRUE(overridden.count("clipChildren")) << overridden.size() << " overrides";
+    ASSERT_TRUE(project->applyPropertyOverride(scene->id, instance, ComponentType::ImageComponent, {"clipChildren"}));
+    Prefab* asset = project->getPrefab(path);
+    ASSERT_NE(asset, nullptr);
+    const ImageComponent& stored = asset->registry->getComponent<ImageComponent>(asset->root);
+    EXPECT_TRUE(stored.clipChildren) << "applied";
+    EXPECT_FALSE(stored.childrenInsideMargins) << "and nothing else";
+}
+
+// #984: the Default Font follows its file's move in the Project window (project.yaml rewritten),
+// is a reference of project.yaml (Find References, Referenced Only) and reaches the UI system
+TEST_F(CreateEntityCmdTest, DefaultFontFollowsItsFileAndShips) {
+    fs::create_directories(dir.path() / "assets/fonts");
+    std::ofstream(dir.path() / "assets/fonts/Title.ttf", std::ios::binary) << "ttf";
+    std::ofstream(dir.path() / "assets/fonts/Pixel.bitmapfont", std::ios::binary) << "{}";
+    project->onAssetFilesChanged(project->getAssetDatabase().importAssets(dir.path() / "assets/fonts"));
+    std::string path, error;
+    ASSERT_TRUE(project->normalizeUIDefaultFont("assets/fonts/Title.ttf", path, error)) << error;
+    EXPECT_EQ(path, "fonts/Title.ttf") << "project-relative given, assets-relative stored";
+    EXPECT_FALSE(project->normalizeUIDefaultFont("fonts/Pixel.bitmapfont", path, error));
+    EXPECT_NE(error.find("bitmap"), std::string::npos) << error;
+    EXPECT_FALSE(project->normalizeUIDefaultFont("fonts/Nope.ttf", path, error));
+    ASSERT_TRUE(project->normalizeUIDefaultFont("fonts/Title.ttf", path, error)) << error;
+    project->setUIDefaultFont(path);
+    EXPECT_EQ(UISystem::getDefaultFont(), "fonts/Title.ttf");
+    project->saveProject();
+    project->getAssetIndex().updateReferrer("project.yaml");
+    project->getAssetIndex().waitUntilReady();
+    const Guid guid = project->getAssetDatabase().getAssetGuid(dir.path() / "assets/fonts/Title.ttf");
+    const std::vector<DepEdge> users = project->getAssetIndex().referencesTo(guid, "assets/fonts/Title.ttf", false, 100);
+    EXPECT_TRUE(std::any_of(users.begin(), users.end(), [](const DepEdge& edge) { return edge.field.find("uiDefaultFont") != std::string::npos; }))
+        << users.size() << " references";
+    AssetStrippingSettings stripping;
+    stripping.mode = AssetStrippingMode::ReferencedOnly;
+    project->setAssetStripping(stripping);
+    EXPECT_EQ(AssetStrippingPlan::make(*project).leftOutReason("assets/fonts/Title.ttf"), "");
+
+    ASSERT_TRUE(AssetOps::move(*project, dir.path() / "assets/fonts/Title.ttf", dir.path() / "assets/fonts/Heading.ttf").ok);
+    EXPECT_EQ(project->getUIDefaultFont(), "fonts/Heading.ttf");
+    EXPECT_EQ(UISystem::getDefaultFont(), "fonts/Heading.ttf");
+    std::ifstream in(dir.path() / "project.yaml", std::ios::binary);
+    const std::string yaml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_NE(yaml.find("uiDefaultFont: fonts/Heading.ttf"), std::string::npos) << yaml;
+    project->setUIDefaultFont("");
 }
 
 }

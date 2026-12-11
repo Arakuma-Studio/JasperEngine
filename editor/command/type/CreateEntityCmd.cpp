@@ -246,6 +246,7 @@ bool editor::CreateEntityCmd::execute(){
         scene->addComponent<RectTransformComponent>(entity, {});
         scene->addComponent<UIComponent>(entity, {});
         scene->addComponent<ImageComponent>(entity, {});
+        ProjectUtils::setupNewImage(scene->getComponent<ImageComponent>(entity));
 
         RectTransformComponent& layout = scene->getComponent<RectTransformComponent>(entity);
         layout.width = 100;
@@ -282,6 +283,7 @@ bool editor::CreateEntityCmd::execute(){
         scene->addComponent<UIComponent>(entity, {});
         scene->addComponent<ButtonComponent>(entity, {});
         scene->addComponent<ImageComponent>(entity, {});
+        ProjectUtils::setupNewImage(scene->getComponent<ImageComponent>(entity));
 
         RectTransformComponent& layout = scene->getComponent<RectTransformComponent>(entity);
         layout.width = 150;

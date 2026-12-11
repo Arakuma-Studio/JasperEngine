@@ -4487,6 +4487,10 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             luabridge::overload<const std::string&,TextureData>(&Image::setTexture),
             luabridge::overload<Framebuffer*>(&Image::setTexture))
         .addProperty("textureScaleFactor", &Image::getTextureScaleFactor, &Image::setTextureScaleFactor)
+        // #981, #982 (an Image made here starts with both true: the layout scripts had before)
+        .addProperty("pixelsPerUnitMultiplier", &Image::getPixelsPerUnitMultiplier, &Image::setPixelsPerUnitMultiplier)
+        .addProperty("childrenInsideMargins", &Image::isChildrenInsideMargins, &Image::setChildrenInsideMargins)
+        .addProperty("clipChildren", &Image::isClipChildren, &Image::setClipChildren)
         .addProperty("color", &Image::getColor, (void(Image::*)(Vector4))&Image::setColor)
         .addFunction("setColor", 
             luabridge::overload<const float, const float, const float>(&Image::setColor),

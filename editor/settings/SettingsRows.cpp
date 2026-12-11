@@ -3758,6 +3758,27 @@ std::vector<Setting> mcpSettingsTable() {
                         [](Project& p) { return p.isSimulateTouchFromMouse(); },
                         [](Project& p, bool v) { p.setSimulateTouchFromMouse(v); }));
 
+        // ---- UI (#984)
+        {
+            Setting s;
+            s.key = "ui.default_font";
+            s.type = "string";
+            s.description = "Default Font: the .ttf/.otf (assets-relative) of every Text that names no font, after the game "
+                            "language's font; \"\" (default) the engine font. Applies to open scenes at once and ships in builds.";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->getUIDefaultFont()); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                if (!value.is_string()) {
+                    error = "must be a font path string (\"\" for the engine font)";
+                    return false;
+                }
+                std::string path;
+                if (!ctx.project()->normalizeUIDefaultFont(value.get<std::string>(), path, error)) return false;
+                if (apply) ctx.project()->setUIDefaultFont(path);
+                return true;
+            };
+            add(std::move(s));
+        }
+
         // ---- time (Unity's Project Settings > Time, S95 REQ-13)
         {
             Setting s;
@@ -5354,6 +5375,7 @@ const Placement placements[] = {
     {"input.actions", "Input", "", "Default Actions Asset", "input actions bindings controls keyboard gamepad touch inputactions"},
     {"input.deadzone", "Input", "", "Default Deadzone", "input stick axis analog gamepad dead zone"},
     {"input.simulate_touch_from_mouse", "Input", "", "Simulate Touch From Mouse", "input touch mouse finger emulate simulate mobile"},
+    {"ui.default_font", "UI", "", "Default Font", "font text default typeface ttf otf tmp"},
     {"time.fixed_timestep", "Time", "", "Fixed Timestep", "time fixed step fixeddeltatime physics hz rate onfixedupdate"},
     {"time.maximum_delta_time", "Time", "", "Maximum Allowed Timestep", "time maximum delta frame cap clamp spiral"},
     {"time.smooth_start_frames", "Time", "", "Smooth Start Frames", "time smooth start load scene hitch teleport delta cap frames"},
@@ -5693,6 +5715,7 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
         {"Dialogue", SettingsScope::Project, 21, "dialogue conversation npc dialog lines choices handlers prefixes variables speakers"},
         {"Time", SettingsScope::Project, 22, "time fixed timestep step physics rate maximum delta"},
         {"Preset Manager", SettingsScope::Project, 23, "presets default preset component values filter add component"},
+        {"UI", SettingsScope::Project, 24, "ui default font text"},
         {"General", SettingsScope::Preference, 0, "editor auto save backup html ui"},
         {"Code Editor", SettingsScope::Preference, 1, "font"},
         {"Asset Pipeline", SettingsScope::Preference, 2, "refresh watcher hot reload"},
