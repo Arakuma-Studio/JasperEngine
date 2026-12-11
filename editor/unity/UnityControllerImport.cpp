@@ -71,7 +71,7 @@ namespace {
 
     ReusedMirror reusedMirror(const ClipData& existing, const ClipData& fresh) {
         bool same = false, opposite = false;
-        auto near = [](float a, float b) { return std::fabs(a - b) <= 1e-4f * std::max(1.0f, std::max(std::fabs(a), std::fabs(b))); };
+        auto approxEqual = [](float a, float b) { return std::fabs(a - b) <= 1e-4f * std::max(1.0f, std::max(std::fabs(a), std::fabs(b))); };
         for (const ClipTrackData& track : fresh.tracks) {
             if (track.channel != ClipChannel::Position && track.channel != ClipChannel::Rotation) continue;
             const int index = existing.findTrack(track.path, track.channel);
@@ -81,15 +81,15 @@ namespace {
             for (size_t k = 0; k < track.keys.size(); k++) {
                 const std::vector<float>& a = track.keys[k].value;
                 const std::vector<float>& b = other.keys[k].value;
-                if (a.size() != b.size() || !near(track.keys[k].time, other.keys[k].time)) return ReusedMirror::Changed;
+                if (a.size() != b.size() || !approxEqual(track.keys[k].time, other.keys[k].time)) return ReusedMirror::Changed;
                 for (size_t c = 0; c < a.size(); c++) {
                     // the components the mirror negates: position x, quaternion y and z (UnityAnimImport.h)
                     const bool mirrored = track.channel == ClipChannel::Position ? c == 0 : (c == 1 || c == 2);
                     if (!mirrored) {
-                        if (!near(a[c], b[c])) return ReusedMirror::Changed;
-                    } else if (!near(a[c], 0.0f) || !near(b[c], 0.0f)) {
-                        if (near(a[c], b[c])) same = true;
-                        else if (near(a[c], -b[c])) opposite = true;
+                        if (!approxEqual(a[c], b[c])) return ReusedMirror::Changed;
+                    } else if (!approxEqual(a[c], 0.0f) || !approxEqual(b[c], 0.0f)) {
+                        if (approxEqual(a[c], b[c])) same = true;
+                        else if (approxEqual(a[c], -b[c])) opposite = true;
                         else return ReusedMirror::Changed;
                     }
                 }
