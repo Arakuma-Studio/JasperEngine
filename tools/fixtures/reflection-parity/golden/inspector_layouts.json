@@ -1934,6 +1934,14 @@
   },
   {
    "component": "mesh",
+   "group": "Lighting",
+   "kind": "Enum",
+   "label": "Light Probes",
+   "path": "lightProbeUsage",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
    "group": "Submesh 0",
    "kind": "Material",
    "label": "Material",
@@ -4818,6 +4826,14 @@
   },
   {
    "component": "mesh",
+   "group": "Lighting",
+   "kind": "Enum",
+   "label": "Light Probes",
+   "path": "lightProbeUsage",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
    "group": "Submesh 0",
    "kind": "Material",
    "label": "Material",
@@ -5056,6 +5072,14 @@
    "kind": "Bool",
    "label": "Contribute Baked Lighting",
    "path": "contributeBakedLighting",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Lighting",
+   "kind": "Enum",
+   "label": "Light Probes",
+   "path": "lightProbeUsage",
    "read_only": false
   },
   {
@@ -7776,6 +7800,14 @@
   },
   {
    "component": "mesh",
+   "group": "Lighting",
+   "kind": "Enum",
+   "label": "Light Probes",
+   "path": "lightProbeUsage",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
    "group": "Submesh 0",
    "kind": "Material",
    "label": "Material",
@@ -8176,6 +8208,14 @@
    "kind": "Bool",
    "label": "Contribute Baked Lighting",
    "path": "contributeBakedLighting",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Lighting",
+   "kind": "Enum",
+   "label": "Light Probes",
+   "path": "lightProbeUsage",
    "read_only": false
   },
   {
@@ -8844,6 +8884,14 @@
    "kind": "Bool",
    "label": "Contribute Baked Lighting",
    "path": "contributeBakedLighting",
+   "read_only": false
+  },
+  {
+   "component": "mesh",
+   "group": "Lighting",
+   "kind": "Enum",
+   "label": "Light Probes",
+   "path": "lightProbeUsage",
    "read_only": false
   },
   {

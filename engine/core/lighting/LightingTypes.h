@@ -71,6 +71,20 @@ namespace jasperengine {
         FINAL     // 16 samples a texel, bounce light
     };
 
+    // Lighting window > Light Probes (docs/specs/baked-probes-and-indirect.md R10): which probes a bake
+    // places. Stored as ints: append only.
+    enum class LightProbeBakeMode : uint8_t {
+        OFF,     // no light probes
+        GROUPS,  // the Light Probe Groups' grids alone
+        AUTO     // a sparse grid over the bake's bounds, plus the groups
+    };
+
+    // Mesh > Lighting > Light Probes (R16, Unity's MeshRenderer.lightProbeUsage). Stored as ints: append only.
+    enum class LightProbeUsage : int {
+        BLEND_PROBES,   // a moving mesh takes its ambient from the probes near it
+        OFF             // it keeps the scene ambient
+    };
+
     // The limits of the scene's bake settings (S105 R83; SceneSettings holds the values)
     namespace bakedlighting {
         inline constexpr float MIN_TEXELS_PER_METER = 1.0f;
@@ -84,6 +98,20 @@ namespace jasperengine {
         inline constexpr int FINAL_SAMPLES = 16;            // visibility rays a texel and light (R21)
         inline constexpr int PREVIEW_SAMPLES = 1;
         inline constexpr float POSITION_TOLERANCE = 0.01f;  // metres a baked light may sit off its baked place (R11)
+
+        // docs/specs/baked-probes-and-indirect.md R1, R10, R23
+        inline constexpr int MAX_INDIRECT_BOUNCES = 4;
+        inline constexpr int MIN_SKY_SAMPLES = 16;
+        inline constexpr int MAX_SKY_SAMPLES = 1024;
+        inline constexpr float MIN_INDIRECT_RESOLUTION = 0.5f;   // gather points a metre
+        inline constexpr float MAX_INDIRECT_RESOLUTION = 32.0f;
+        inline constexpr float MIN_PROBE_SPACING = 0.5f;         // metres
+        inline constexpr float MAX_PROBE_SPACING = 16.0f;
+        inline constexpr int MIN_MAX_PROBES = 64;
+        inline constexpr int MAX_MAX_PROBES = 16384;
+        inline constexpr int MIN_REFLECTION_BOUNCES = 1;
+        inline constexpr int MAX_REFLECTION_BOUNCES = 3;
+        inline constexpr int PROBE_BLEND_COUNT = 8;              // probes a renderer blends (R17)
     }
 
 }

@@ -57,6 +57,7 @@
 #include "component/AudioSnapshotComponent.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
+#include "component/LightProbeGroupComponent.h"
 #include "component/VisualEffectComponent.h"
 #include "component/WorldMarkerComponent.h"
 #include "component/PixelPerfectCameraComponent.h"
@@ -1572,6 +1573,7 @@ void copyComponents(EntityRegistry* source, Entity sourceEntity, Scene* target, 
     copyComponent<AudioSnapshotComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<AudioListenerComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<AudioReverbZoneComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<LightProbeGroupComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<VisualEffectComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<TitleArtRendererComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<SpriteComponent>(source, sourceEntity, signature, target, targetEntity, ctx);

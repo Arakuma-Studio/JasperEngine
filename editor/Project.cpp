@@ -508,8 +508,13 @@ editor::Project::~Project(){
     FbxImporter::setDefaultUsedMaterialsOrder(false);
     // and its New Scenes physics: a scene made with no project open starts off
     Physics2D::setNewSceneSweeps(false, false);
-    // closing the project: a map waiting for its debounce reaches its file (T1 R30)
-    TerrainMapPersistence::get().flushAll();
+    // closing the project: a map waiting for its debounce reaches its file (T1 R30), while the engine
+    // runs. One destroyed after Engine::systemShutdown (the editor's, a static App's, at exit) writes
+    // nothing: the write path reads statics and thread_locals destroyed by then. endProjectSession
+    // wrote the maps before; what is left is named on stderr
+    const bool engineRunning = jobs::hasSystem() && !jobs::system().isShuttingDown();
+    if (engineRunning) TerrainMapPersistence::get().flushAll();
+    else TerrainMapPersistence::get().abandonAll();
     // the poller and the worker read nothing of the project, but its backups go with it
     vcsService->close();
     removeVcsBackups();
@@ -528,7 +533,7 @@ editor::Project::~Project(){
     // tests' Projects). One destroyed after Engine::systemShutdown, the editor's (a static App's,
     // after the engine's own statics), leaves them to the process exit; a CLI command releases
     // them before its engine guard shuts the engine down
-    if (jobs::hasSystem() && !jobs::system().isShuttingDown()){
+    if (engineRunning){
         destroying = true;
         deleteScenes();
     }
@@ -892,6 +897,8 @@ SceneResources editor::Project::collectResourcesInRegistry(EntityRegistry* regis
 
     visitComponents(registry->getComponentArray<ReflectionProbeComponent>(), [&](ReflectionProbeComponent& probe) {
         addTexture(probe.texture, false);
+        // docs/specs/baked-probes-and-indirect.md R61: a Baked probe's cube ships with its scene
+        addTexture(probe.bakedTexture, false);
     });
 
     visitComponents(registry->getComponentArray<ModelComponent>(), [&](ModelComponent& model) {

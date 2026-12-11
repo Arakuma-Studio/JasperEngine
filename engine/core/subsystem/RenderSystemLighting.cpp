@@ -435,6 +435,8 @@ LightDataTail RenderSystem::resolveLightDataTail(ShaderData& shaderData){
             tail.lights2D = (int16_t)member.offset;
         else if (name == "bakedPlacement")
             tail.baked = (int16_t)member.offset;
+        else if (name == "bakedIndirect")
+            tail.bakedIndirect = (int16_t)member.offset;
         else if (name == "bakedLights" || name.rfind("bakedLights[", 0) == 0)
             tail.bakedLights = (int16_t)member.offset;
         else if (name == "bakedLights2" || name.rfind("bakedLights2[", 0) == 0)
@@ -485,19 +487,22 @@ void RenderSystem::applyObjectLights(ObjectRender& render, int slotVS, unsigned 
     // bit 31 of the masked bits (the post colour's, never in them) tells the Tiled form, bit 1
     // (UV1's, never in them) a 'Dlo' variant's list (orderObjectLights: directional only) and
     // bit 0 (unlit's, never in a lit draw's) the records form
+    // (docs/specs/baked-probes-and-indirect.md R8: a draw that adds the bake's indirect light itself
+    // drops the scene ambient from its SH; bit 2, never in the masked bits, tells it)
+    const bool indirectHere = drawsBakedIndirect(mesh, properties, submesh);
     const uint32_t lightBits = static_cast<uint32_t>(properties & (shaderPropertyBit(3) | shaderPropertyBit(28) | shaderPropertyBit(29) | shaderPropertyBit(30))) |
                                (tiled ? 0x80000000u : 0u) | ((properties & ShaderPool::getDirectionalOnlyProperty()) ? 0x2u : 0u) |
-                               (records ? 0x1u : 0u);
+                               (records ? 0x1u : 0u) | (indirectHere ? 0x4u : 0u);
     if (lightBits != builtLightBits){
         if (records){
             // the vertex stage's block (mixed and vertex lighting) keeps the block form
             if (slotVS != -1)
-                buildObjectLights(mesh, properties, objectLightsBlock);
-            buildObjectLightRecords(mesh, properties, lightRecordsBlock);
+                buildObjectLights(mesh, properties, objectLightsBlock, indirectHere);
+            buildObjectLightRecords(mesh, properties, lightRecordsBlock, indirectHere);
         }else if (tiled){
             // the vertex stage's block holds the object's vertex lights alone (its pixel lights
             // are the tiles'); the fragment stage's the SH ambient and the pass's grid
-            buildObjectLights(mesh, properties & ~shaderPropertyBit(3), objectLightsBlock);
+            buildObjectLights(mesh, properties & ~shaderPropertyBit(3), objectLightsBlock, indirectHere);
             tiledObjectLightsBlock.counts = Vector4(0.0f, objectLightsBlock.data[0].y, 0.0f, 0.0f);
             const uint32_t layerBit = mesh.lights.layerBit;
             int layer = 0;
@@ -506,9 +511,15 @@ void RenderSystem::applyObjectLights(ObjectRender& render, int slotVS, unsigned 
             tiledObjectLightsBlock.counts.z = (float)layer;
             const TiledLightsView* tiles = ps().tiledLights.get();
             tiledObjectLightsBlock.counts.w = (tiles && tiles->masks) ? 1.0f : 0.0f;
-            // the lights over the cap are the tiles' now: the scene ambient alone
+            // the lights over the cap are the tiles' now: the object's ambient alone (the scene's, or
+            // docs/specs/baked-probes-and-indirect.md R18's light probes, or none where the draw adds the
+            // bake's indirect light)
+            const bool picked = mesh.lights.epoch != 0;
+            const bool dropAmbient = picked && indirectHere;
+            const bool shEnvironment = dropAmbient || (picked && mesh.lights.environmentFromSh);
             for (int c = 0; c < 3; c++)
-                tiledObjectLightsBlock.sh[c] = lightListAmbientSH[c];
+                tiledObjectLightsBlock.sh[c] = dropAmbient ? Vector4(0.0f, 0.0f, 0.0f, 0.0f)
+                                                           : (picked ? mesh.lights.ambientSh[c] : lightListAmbientSH[c]);
             if (tiles && tiles->uploaded){
                 tiledObjectLightsBlock.tileGrid = tiles->tileGrid;
                 tiledObjectLightsBlock.tileCount = tiles->tileCount;
@@ -517,8 +528,12 @@ void RenderSystem::applyObjectLights(ObjectRender& render, int slotVS, unsigned 
                 tiledObjectLightsBlock.tileGrid = Vector4(0.0f, 0.0f, 65536.0f, 65536.0f);
                 tiledObjectLightsBlock.tileCount = Vector4(1.0f, 1.0f, 0.0f, 0.0f);
             }
+            // R20: tileCount.zw are the Tiled form's counts.zw (includes/lights.glsl objectEnvironment)
+            tiledObjectLightsBlock.tileCount.z = shEnvironment ? 1.0f : 0.0f;
+            // (no light is folded in the Tiled form: the tiles hold every light)
+            tiledObjectLightsBlock.tileCount.w = 0.0f;
         }else{
-            buildObjectLights(mesh, properties, objectLightsBlock);
+            buildObjectLights(mesh, properties, objectLightsBlock, indirectHere);
         }
         builtLightBits = lightBits;
     }

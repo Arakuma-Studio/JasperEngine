@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <thread>
@@ -142,6 +143,41 @@ TEST_F(TerrainMapPersistenceTest, FlushPoints) {
     commitEdit(1.0f);
     EXPECT_TRUE(TerrainMapPersistence::get().flushAll());
     EXPECT_EQ(decodedFile(), bytesOf(HEIGHT_MAP));
+}
+
+// R30: the end of the session (quit, project switch) writes the maps waiting for their debounce. The
+// editor's Project is a static App's: left to ~Project, a quit wrote them during the process exit,
+// through statics of the write path destroyed before it (SIGSEGV at exit)
+TEST_F(TerrainMapPersistenceTest, EndingTheSessionWritesTheMaps) {
+    commitEdit();
+    ASSERT_EQ(TerrainMapPersistence::get().pendingCount(), 1u);
+    project->endProjectSession();
+    EXPECT_EQ(TerrainMapPersistence::get().pendingCount(), 0u);
+    EXPECT_EQ(decodedFile(), bytesOf(HEIGHT_MAP));
+}
+
+// What is still waiting once the engine has shut down (a quit that did not end the session) is
+// named on stderr and not written: ~Project and the writer's static teardown would reach the write
+// path's statics and thread_locals after their destruction. In a child process: the job system
+// stops there, and the writer's destructor runs at its exit
+TEST_F(TerrainMapPersistenceTest, NothingIsWrittenAfterTheEngineShutDown) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    // (the child numbers its map file on its own: the reports are matched by folder and name)
+    EXPECT_EXIT({
+        commitEdit();
+        const fs::path heightFile = fileOf(HEIGHT_MAP);
+        const fs::path late = dir.path() / "late-write.png";
+        jobs::shutdown();
+        // queued on a stopped job system: no drain runs it, it waits for the writer's teardown
+        TerrainMapFileWriter::get().enqueue(late, 4, 4, 4, 1, std::vector<unsigned char>(4 * 4 * 4, 120));
+        project.reset();
+        const bool untouched = fileText(heightFile) == onDisk && TerrainMapPersistence::get().pendingCount() == 0;
+        // (no TearDown in the child)
+        std::error_code ec;
+        fs::remove_all(dir.path(), ec);
+        std::exit(untouched ? 0 : 1);
+    }, ::testing::ExitedWithCode(0),
+        "not written at exit: .*terrain_maps/terrain_edit_.*_height_.*\\.png.*not written at exit: .*late-write\\.png");
 }
 
 // AC22 (R31): a failed write stays with the writer, keeps the scene modified, and says which file

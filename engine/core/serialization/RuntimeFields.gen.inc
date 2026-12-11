@@ -641,6 +641,7 @@ const FieldEntry kStruct_Material_fields[] = {
     JE_RF(Material, colorWrite, 0x2d920d74u, Int),
     JE_RF(Material, extraPass, 0x872968e1u, Struct),
     JE_RF(Material, emissiveStrength, 0x86ae0918u, Float),
+    JE_RF(Material, emissionGI, 0x30bf0c31u, Enum),
     JE_RF(Material, uvTransform, 0xa3351b67u, Struct),
     JE_RF(Material, pbr, 0x96a2be22u, Struct),
 };
@@ -1221,6 +1222,7 @@ const FieldEntry kBody_MeshComponent_fields[] = {
     JE_RF(MeshComponent, renderInReflectionProbes, 0x189dfb8fu, Bool),
     JE_RF(MeshComponent, contributeBakedLighting, 0x32f1f888u, Bool),
     JE_RF(MeshComponent, lightmapScale, 0x0c906e1eu, Float),
+    JE_RF(MeshComponent, lightProbeUsage, 0x4f1f0a0bu, Enum),
     JE_RF(MeshComponent, transparent, 0xec94f958u, Bool),
     JE_RF(MeshComponent, autoTransparency, 0x70c3bb7bu, Bool),
     JE_RF(MeshComponent, cullingMode, 0x9693d699u, Enum),
@@ -2146,6 +2148,7 @@ const FieldEntry kBody_ReflectionProbeComponent_fields[] = {
     JE_RF(ReflectionProbeComponent, includeSky, 0x6fb4bb71u, Bool),
     JE_RF(ReflectionProbeComponent, cullingMask, 0x01d0ee54u, LayerMask),
     JE_RF(ReflectionProbeComponent, texture, 0xfd8ca5d3u, Texture),
+    JE_RF(ReflectionProbeComponent, bakedTexture, 0xd1341042u, Texture),
 };
 const StructTable kBody_ReflectionProbeComponent{"reflectionprobe", kBody_ReflectionProbeComponent_fields, std::size(kBody_ReflectionProbeComponent_fields)};
 
@@ -2772,11 +2775,6 @@ const FieldEntry kBody_CameraFollowComponent_fields[] = {
     JE_RF(CameraFollowComponent, boundsMin, 0x87bf6d7eu, Vector3),
     JE_RF(CameraFollowComponent, boundsMax, 0x99ac021cu, Vector3),
     JE_RF(CameraFollowComponent, unscaledTime, 0x9618f0d3u, Bool),
-    JE_RF(CameraFollowComponent, avoidObstacles, 0x98f89e32u, Bool),
-    JE_RF(CameraFollowComponent, obstacleRadius, 0x17c4844cu, Float),
-    JE_RF(CameraFollowComponent, obstacleLayers, 0xcdb8ecc0u, LayerMask),
-    JE_RF(CameraFollowComponent, obstacleMinDistance, 0x40af4211u, Float),
-    JE_RF(CameraFollowComponent, obstacleRecoverTime, 0x2c10adbbu, Float),
 };
 const StructTable kBody_CameraFollowComponent{"camerafollow", kBody_CameraFollowComponent_fields, std::size(kBody_CameraFollowComponent_fields)};
 
@@ -3224,21 +3222,11 @@ const FieldEntry kBody_VisualEffectComponent_fields[] = {
 };
 const StructTable kBody_VisualEffectComponent{"visualeffect", kBody_VisualEffectComponent_fields, std::size(kBody_VisualEffectComponent_fields)};
 
-const FieldEntry kBody_WorldMarkerComponent_fields[] = {
-    JE_RF(WorldMarkerComponent, enabled, 0x7b4774f6u, Bool),
-    JE_RF_ENTITY(WorldMarkerComponent, target, 0xea267730u, Entity),
-    JE_RF(WorldMarkerComponent, targetPoint, 0x9acd68e6u, Vector3),
-    JE_RF(WorldMarkerComponent, worldOffset, 0x51ee8cc8u, Vector3),
-    JE_RF_ENTITY(WorldMarkerComponent, camera, 0x7c276386u, Entity),
-    JE_RF(WorldMarkerComponent, offscreen, 0x77eb584eu, Enum),
-    JE_RF(WorldMarkerComponent, padding, 0x8dd0962eu, Float),
-    JE_RF_ENTITY(WorldMarkerComponent, arrow, 0x43c21d4eu, Entity),
-    JE_RF(WorldMarkerComponent, fadeByDistance, 0xb13dabedu, Bool),
-    JE_RF(WorldMarkerComponent, fadeStart, 0x0f31f519u, Float),
-    JE_RF(WorldMarkerComponent, fadeEnd, 0x0e5a9ae8u, Float),
-    JE_RF(WorldMarkerComponent, lifetime, 0x1bb09a76u, Float),
+const FieldEntry kBody_LightProbeGroupComponent_fields[] = {
+    JE_RF(LightProbeGroupComponent, size, 0x71b60f7du, Vector3),
+    JE_RF(LightProbeGroupComponent, spacing, 0xabe44cfdu, Float),
 };
-const StructTable kBody_WorldMarkerComponent{"worldmarker", kBody_WorldMarkerComponent_fields, std::size(kBody_WorldMarkerComponent_fields)};
+const StructTable kBody_LightProbeGroupComponent{"lightprobegroup", kBody_LightProbeGroupComponent_fields, std::size(kBody_LightProbeGroupComponent_fields)};
 
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
@@ -3379,7 +3367,7 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(ObjectLayerComponent, "objectlayer", 0x93a5cdb7u),
     JE_RF_COMPONENT(MapImportComponent, "mapimport", 0x76851128u),
     JE_RF_COMPONENT(VisualEffectComponent, "visualeffect", 0x0a70f310u),
-    JE_RF_COMPONENT(WorldMarkerComponent, "worldmarker", 0x3e48d6d1u),
+    JE_RF_COMPONENT(LightProbeGroupComponent, "lightprobegroup", 0x93217782u),
     JE_RF_COMPONENTS_END
 };
 

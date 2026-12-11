@@ -32,6 +32,7 @@
 #include "component/FogZoneComponent.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
+#include "component/LightProbeGroupComponent.h"
 #include "component/VisualEffectComponent.h"
 #include "component/WorldMarkerComponent.h"
 #include "component/ForceFieldComponent.h"
@@ -284,6 +285,8 @@ EntityRegistry::EntityRegistry() {
     registerComponent<MapImportComponent>(ComponentOrder::Insertion, "MapImportComponent");
     // docs/specs/VFX-visual-effects.md R24, R104: appended, so no ComponentType moves (registered without the module too)
     registerComponent<VisualEffectComponent>(ComponentOrder::Insertion, "VisualEffectComponent");
+    // docs/specs/baked-probes-and-indirect.md R11: appended, so no ComponentType moves
+    registerComponent<LightProbeGroupComponent>(ComponentOrder::Insertion, "LightProbeGroupComponent");
     // indicators-camera-avoidance-stick-response R8: appended, so no ComponentType moves
     registerComponent<WorldMarkerComponent>(ComponentOrder::Insertion, "WorldMarkerComponent");
     // complete: markChangedComponent may look into it

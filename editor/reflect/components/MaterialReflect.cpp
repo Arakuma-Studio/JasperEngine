@@ -295,6 +295,9 @@ namespace {
         detail::makeField<MaterialPass>("extraPass", &extraPassRef,
                                         FieldMeta{.flags = ListWhole, .updateFlags = kMeshReload | kTexture | UpdateFlags_Shader_Uniforms, .peek = &extraPassPeek}),
         JE_FIELD(Material, emissiveStrength),
+        // docs/specs/baked-probes-and-indirect.md R2: bake data, no reload
+        JE_FIELD(Material, emissionGI, .enumDesc = &enums::kMaterialEmissionGI, .label = "Global Illumination",
+                 .tooltip = "Baked: this material's emission lights the scene's Baked Indirect and light probes (needs a bake). None: it only glows."),
         detail::makeField<MaterialUvTransform>("uvTransform", &uvTransformRef,
                                                FieldMeta{.ops = &ops::Value<MaterialUvTransform>, .structDesc = &kUvTransformStruct, .label = "Tiling and Offset",
                                                          .peek = &uvTransformPeek}),
