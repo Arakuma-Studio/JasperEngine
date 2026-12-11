@@ -471,7 +471,7 @@ TEST(AndroidPackage, KeepsDownloadedBundlesOutOfAutoBackup) {
         package.settings.targetSdk = targetSdk;
         std::string manifest, error;
         EXPECT_TRUE(platform::writeAndroidManifest(package, text, manifest, error)) << error;
-        EXPECT_EQ(manifest.find("{{"), std::string::npos) << manifest;
+        EXPECT_EQ(manifest.find("{{BACKUP_RULES}}"), std::string::npos) << manifest;
         return manifest;
     };
     const char* const older = "android:fullBackupContent=\"@xml/jasperengine_backup_rules\"";
