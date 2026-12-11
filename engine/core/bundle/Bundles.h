@@ -71,6 +71,11 @@ namespace jasperengine {
         bool remember = false;                 // keep that key for later starts
     };
 
+    struct BundleUnlockOptions {
+        bool remember = false;                 // keep the key for later starts
+        std::string apply;                     // "next_start" | "when_mounted"; "" the project's Apply Updates
+    };
+
     // One Lua file a When Mounted mount hot reloaded, or tried to
     struct BundleReload {
         std::string path;                      // as require reads it: "shared/Economy.lua"
@@ -103,6 +108,12 @@ namespace jasperengine {
         std::vector<BundleStopped> stopped;
         std::vector<BundleStopped> kept;
         std::vector<std::string> scenes;       // scene names it made loadable
+        // When Mounted: the pack keys now served by another copy (the newer one)
+        std::vector<std::string> replaced;
+        // "next_frame": what a When Mounted unlock brings besides its own new paths (the copies it
+        // replaces, Lua reloads, settings) is applied at the next safe point; its callback gets that
+        // result. "" when nothing is scheduled
+        std::string applies;
     };
 
     // One row of Bundles.compare (R66)
@@ -155,8 +166,14 @@ namespace jasperengine {
         // this is a safe point, else it mounts At Next Start with restart_required
         static BundleMountResult mountNow(const std::string& path, const BundleMountOptions& options);
 
-        // R54: a locked bundle's key, from the game's server
+        // R54: a locked bundle's key, from the game's server. Its own new paths are readable when
+        // it returns; under When Mounted (options.apply, else the project's Apply Updates) the rest
+        // is applied at the next safe point as a mount's is (result.applies = "next_frame"), and
+        // `callback` gets that result; otherwise `callback` (when given) gets this one. A wrong key
+        // answers bad_key at once
         static BundleMountResult unlock(const std::string& name, const std::string& key, bool remember);
+        static BundleMountResult unlock(const std::string& name, const std::string& key, const BundleUnlockOptions& options,
+                                        MountCallback callback);
         static BundleError forget(const std::string& name);
         // deletes that name's files (one mounted now stays until the game ends)
         static BundleError remove(const std::string& name);

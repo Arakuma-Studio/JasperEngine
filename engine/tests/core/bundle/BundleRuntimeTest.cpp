@@ -233,6 +233,17 @@ namespace {
         RunningScene& operator=(const RunningScene&) = delete;
     };
 
+    // a bundle's own key as the game gives it: 64 hex digits
+    std::string ownKeyText(const CipherKey& key) {
+        static const char digits[] = "0123456789abcdef";
+        std::string out;
+        for (uint8_t byte : key) {
+            out += digits[byte >> 4];
+            out += digits[byte & 15];
+        }
+        return out;
+    }
+
     constexpr const char* kCoin = "0123456789abcdef0123456789abcdef";
     constexpr const char* kEconomy = "lua/shared/Economy.lua";
 
@@ -1040,6 +1051,62 @@ TEST_F(BundleRuntimeTest, RemoveDeletesTheBuildsThatWereThereNotALaterDownloadTo
     EXPECT_EQ(fileStatus("alpha", 300), "active");
     EXPECT_EQ(content("asset://alpha.txt"), "alpha 300");
 #endif
+}
+
+// R54, R19: a locked bundle unlocked When Mounted makes its own new files readable at once, and
+// at the next safe point serves its newer copies of files an active bundle served, and says so; At
+// Next Start nothing already resolved changes
+TEST_F(BundleRuntimeTest, UnlockingWhenMountedAppliesTheCopiesItReplacesAtTheNextSafePoint) {
+    SceneManager::clearAll();
+    makeBuild({{"assets/menu.txt", "embedded"}, {"assets/shared.txt", "embedded"}});
+    CipherKey key{};
+    for (size_t i = 0; i < key.size(); i++) key[i] = static_cast<uint8_t>(i * 7 + 3);
+    TestBundleSpec vip = spec("vip", 300, {{"assets/shared.txt", "vip", true}, {"assets/vip.txt", "vip only"}});
+    vip.ownKey = key;
+    writeBundle("vip.jbundle", vip);
+    startBundles();
+    ASSERT_EQ(statusOf("vip"), "locked");
+    bool called = false;
+    BundleMountResult got;
+    auto callback = [&](const BundleMountResult& result) {
+        called = true;
+        got = result;
+    };
+
+    // At Next Start: its new file now, the file already served stays as it was
+    BundleUnlockOptions nextStart;
+    nextStart.apply = "next_start";
+    BundleMountResult now = Bundles::unlock("vip", ownKeyText(key), nextStart, callback);
+    EXPECT_FALSE(now.error) << now.error.message;
+    EXPECT_TRUE(now.applies.empty());
+    EXPECT_EQ(content("asset://vip.txt"), "vip only");
+    ASSERT_TRUE(pumpUntil([&]() { return called; }));
+    EXPECT_TRUE(got.replaced.empty());
+    EXPECT_EQ(content("asset://shared.txt"), "embedded");
+
+    // When Mounted: the rest at the next safe point, through the mount's apply
+    restart();
+    ASSERT_EQ(statusOf("vip"), "locked");
+    BundleUnlockOptions whenMounted;
+    whenMounted.apply = "when_mounted";
+    called = false;
+    now = Bundles::unlock("vip", ownKeyText(key), whenMounted, callback);
+    EXPECT_FALSE(now.error) << now.error.message;
+    EXPECT_EQ(now.applies, "next_frame");
+    EXPECT_EQ(content("asset://vip.txt"), "vip only");
+    EXPECT_EQ(content("asset://shared.txt"), "embedded") << "replacing what is served waits for the safe point";
+    ASSERT_TRUE(pumpUntil([&]() { return called; }));
+    EXPECT_FALSE(got.error) << got.error.message;
+    EXPECT_EQ(got.status, "active");
+    EXPECT_EQ(got.replaced, (std::vector<std::string>{"assets/shared.txt"}));
+    EXPECT_EQ(content("asset://shared.txt"), "vip");
+
+    // a wrong key answers at once
+    restart();
+    std::string wrong = ownKeyText(key);
+    wrong[0] = wrong[0] == '0' ? '1' : '0';
+    EXPECT_EQ(Bundles::unlock("vip", wrong, whenMounted, nullptr).error.code, "bad_key");
+    EXPECT_EQ(jobs::mainQueueSize(), 0u);
 }
 
 class BundleRuntimeBench : public BundleRuntimeTest {};

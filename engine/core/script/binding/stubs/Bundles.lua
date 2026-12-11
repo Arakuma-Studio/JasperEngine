@@ -68,6 +68,8 @@
 ---@field stopped BundleStopped[] # When Mounted: bundles the new table refuses, no longer active (their running scenes keep running)
 ---@field kept BundleStopped[] # When Mounted: bundles the new table would refuse, kept as they were until the next start
 ---@field scenes string[] # scenes it made loadable (SceneManager.loadScene)
+---@field replaced string[] # When Mounted: files now served by a newer copy (pack keys)
+---@field applies? "next_frame" # Bundles.unlock When Mounted: the rest is applied at the next safe point (its callback gets that result)
 
 ---One bundle of a catalog against what the device has
 ---@class BundleCompareRow
@@ -124,13 +126,18 @@ function Bundles.compare(catalog) end
 ---@param callback? fun(result: BundleMountResult|nil, err: BundleError|nil)
 function Bundles.mount(path, options, callback) end
 
----Gives a locked bundle its key (from the game's server) and mounts it
+---Gives a locked bundle its key (from the game's server) and mounts it: its own new files are readable when it
+---returns. When Mounted (options.apply, else Project Settings > Player > Bundles > Apply Updates), the rest it brings
+---(newer copies of files in use, Lua hot reloads, settings) is applied between two frames once nothing loads:
+---result.applies is "next_frame" and callback(result, err) gets that result, as Bundles.mount's callback does (or
+---restart_required when no such point comes). A wrong key gives bad_key at once
 ---@param name string
 ---@param key string # 64 hex digits
----@param options? {remember: boolean?} # keep the key for later starts
+---@param options? {remember: boolean?, apply: ("next_start"|"when_mounted")?} # remember: keep the key for later starts
+---@param callback? fun(result: BundleMountResult|nil, err: BundleError|nil)
 ---@return BundleMountResult|nil
 ---@return BundleError|nil
-function Bundles.unlock(name, key, options) end
+function Bundles.unlock(name, key, options, callback) end
 
 ---Drops a remembered key: the bundle is locked from the next start
 ---@param name string

@@ -111,7 +111,7 @@ namespace {
     }
 
     void bundlesLuaMountResult(lua_State* L, const BundleMountResult& result) {
-        lua_createtable(L, 0, 12);
+        lua_createtable(L, 0, 14);
         bundlesLuaField(L, "name", result.name);
         bundlesLuaField(L, "stamp", result.stamp);
         bundlesLuaField(L, "status", result.status);
@@ -131,6 +131,9 @@ namespace {
         lua_setfield(L, -2, "kept");
         bundlesLuaStrings(L, result.scenes);
         lua_setfield(L, -2, "scenes");
+        bundlesLuaStrings(L, result.replaced);
+        lua_setfield(L, -2, "replaced");
+        if (!result.applies.empty()) bundlesLuaField(L, "applies", result.applies);
     }
 
     // result, or nil and the error
@@ -238,6 +241,32 @@ namespace {
         return options;
     }
 
+    // callback(result, err) on the main thread, from the function at `index` (none: null)
+    Bundles::MountCallback bundlesLuaCallback(lua_State* L, int index, const char* caller) {
+        if (lua_isnoneornil(L, index)) return nullptr;
+        luaL_checktype(L, index, LUA_TFUNCTION);
+        lua_pushvalue(L, index);
+        const int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+        const uint64_t state = LuaBinding::getLuaStateGeneration();
+        return [ref, state, caller](const BundleMountResult& result) {
+            lua_State* main = LuaBinding::getLuaState();
+            // a Lua state made since the call does not hold this function
+            if (!main || LuaBinding::getLuaStateGeneration() != state) return;
+            lua_rawgeti(main, LUA_REGISTRYINDEX, ref);
+            luaL_unref(main, LUA_REGISTRYINDEX, ref);
+            if (result.error) {
+                bundlesLuaError(main, result.error);
+            } else {
+                bundlesLuaMountResult(main, result);
+                lua_pushnil(main);
+            }
+            if (LuaBinding::pcallWithTraceback(main, 2, 0) != LUA_OK) {
+                LuaBinding::logLuaError("%s: the callback failed: %s", caller, LuaBinding::getLuaStackErrorString(main, -1).c_str());
+                lua_pop(main, 1);
+            }
+        };
+    }
+
     // Bundles.mount(path [, options] [, callback]): callback(result, err) on the main thread
     int bundlesLuaMount(lua_State* L) {
         const std::string path = luaL_checkstring(L, 1);
@@ -249,45 +278,32 @@ namespace {
             if (!lua_isnoneornil(L, 2)) luaL_checktype(L, 2, LUA_TTABLE);
             options = bundlesLuaMountOptions(L, 2);
         }
-        Bundles::MountCallback callback;
-        if (!lua_isnoneornil(L, callbackIndex)) {
-            luaL_checktype(L, callbackIndex, LUA_TFUNCTION);
-            lua_pushvalue(L, callbackIndex);
-            const int ref = luaL_ref(L, LUA_REGISTRYINDEX);
-            const uint64_t state = LuaBinding::getLuaStateGeneration();
-            callback = [ref, state](const BundleMountResult& result) {
-                lua_State* main = LuaBinding::getLuaState();
-                // a Lua state made since the call does not hold this function
-                if (!main || LuaBinding::getLuaStateGeneration() != state) return;
-                lua_rawgeti(main, LUA_REGISTRYINDEX, ref);
-                luaL_unref(main, LUA_REGISTRYINDEX, ref);
-                int arguments = 2;
-                if (result.error) {
-                    bundlesLuaError(main, result.error);
-                } else {
-                    bundlesLuaMountResult(main, result);
-                    lua_pushnil(main);
-                }
-                if (LuaBinding::pcallWithTraceback(main, arguments, 0) != LUA_OK) {
-                    LuaBinding::logLuaError("Bundles.mount: the callback failed: %s", LuaBinding::getLuaStackErrorString(main, -1).c_str());
-                    lua_pop(main, 1);
-                }
-            };
-        }
-        Bundles::mount(path, options, std::move(callback));
+        Bundles::mount(path, options, bundlesLuaCallback(L, callbackIndex, "Bundles.mount"));
         return 0;
     }
 
+    // Bundles.unlock(name, key [, options] [, callback]): options.remember, options.apply
     int bundlesLuaUnlock(lua_State* L) {
         const std::string name = luaL_checkstring(L, 1);
         const std::string key = luaL_checkstring(L, 2);
-        bool remember = false;
-        if (lua_istable(L, 3)) {
+        BundleUnlockOptions options;
+        int callbackIndex = 4;
+        if (lua_isfunction(L, 3)) {
+            callbackIndex = 3;
+        } else if (lua_istable(L, 3)) {
             lua_getfield(L, 3, "remember");
-            remember = lua_toboolean(L, -1) != 0;
+            options.remember = lua_toboolean(L, -1) != 0;
+            lua_pop(L, 1);
+            lua_getfield(L, 3, "apply");
+            if (!lua_isnil(L, -1)) {
+                const char* apply = lua_tostring(L, -1);
+                if (!apply || (std::strcmp(apply, "next_start") != 0 && std::strcmp(apply, "when_mounted") != 0))
+                    luaL_error(L, "Bundles: options.apply is \"next_start\" or \"when_mounted\"");
+                options.apply = apply;
+            }
             lua_pop(L, 1);
         }
-        return bundlesLuaMountReturn(L, Bundles::unlock(name, key, remember));
+        return bundlesLuaMountReturn(L, Bundles::unlock(name, key, options, bundlesLuaCallback(L, callbackIndex, "Bundles.unlock")));
     }
 
     // true, or nil and the error
