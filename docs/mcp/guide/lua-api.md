@@ -93,7 +93,7 @@ an exported build's shutdown): `onApplicationQuit` to every script, then `onDisa
 
 | Step | What happens |
 |---|---|
-| Instance creation | Every Script component entry has an instance, enabled or not (Unity components exist when disabled), also on inactive GameObjects. The file's chunk is executed once **per instance** (compiled once, run per attached script); the instance gets its methods from the returned module table. So file-level `local` variables are per instance; `require`d modules are shared. `require` of an attached script's own file runs it once more as a module of its own: what it returns, and its file-level locals, are not any attached instance's (a `local instance` singleton read through `require` is another, empty one). |
+| Instance creation | Every Script component entry has an instance, enabled or not (Unity components exist when disabled), also on inactive GameObjects. The file's chunk is executed once **per instance** (compiled once, run per attached script); the instance gets its methods from the returned module table. So file-level `local` variables are per instance; `require`d modules are shared. `require` of an attached script's own file runs it once more as a module of its own: what it returns, and its file-level locals, are not any attached instance's (a `local instance` singleton read through `require` is another, empty one). Project setting `scripting.shared_script_modules` = true (1.1.1) runs each file once instead. |
 | Fields set | `self.__name` (class name), `self.scene` (Scene userdata), `self.entity` (integer Entity id), then every property `self.<name>` = Inspector value (so a property hides a method of the same name: `check_script` and `check --lua` warn). |
 | References | After all instances of the scene exist, entity-reference properties are resolved (second pass). So in `init()` all references are valid, but the referenced script's own `init()` may not have run yet. |
 | Lifecycle | `init`, `onEnable`, `start`, ... as above. Register events in `init` (or `onEnable`, unregistering in `onDisable`). |
@@ -132,7 +132,8 @@ of these names is an error (the script does not run until it is renamed).
 
 Update methods (`onUpdate`, `onFixedUpdate`, `onPostUpdate`, input events) are called **only if
 registered** with `RegisterEngineEvent`, and are skipped while the script's GameObject is
-inactive or the script disabled. `RegisterEvent` (component/physics events) is not guarded.
+inactive or the script disabled. A function named like an Engine event that is still not
+registered when the script's `start` has ended is logged at Info level, once per script and Play. `RegisterEvent` (component/physics events) is not guarded.
 Disabling a script does not stop what it started (tweens, sounds); deactivating its GameObject
 pauses its updates. Unity names (`Awake`, `Start`, `Update`, `OnEnable`, ...) are never called:
 `check_script` warns about them.
@@ -159,6 +160,31 @@ The editor reads `properties` by executing the file in an isolated Lua state of 
 (engine globals there are inert stand-ins, see [checks](../checks.md)), and the game runs it
 again for every instance, so keep the top level free of side effects (only define the table
 and functions) and the defaults plain values.
+
+### 1.1.1 Shared Script Modules
+
+Project Settings > Scripting > Shared Script Modules (`scripting.shared_script_modules`, off unless a
+project turns it on; a Play or a game started after the change uses it):
+
+| | Off (default) | On |
+|---|---|---|
+| An attached script's file | runs once per instance | runs once per run (Play, game) |
+| File-level `local`s | per instance | shared by every instance and `require` caller |
+| The class table (`M.x = ...`, `M.cache`) | per instance | one table, shared |
+| `require` of an attached script's file | a copy of its own | the same class table, whatever spelling (`"a.b"`, `"a/b"`) |
+| `self.x = v` | per instance | per instance |
+
+```lua
+local hp = 100          -- on: ONE hp for every enemy; keep per-instance state in self.hp
+local Enemy = { cache = {} }
+function Enemy:init()
+    self.hp = 100       -- per instance in both modes
+    Enemy.cache[self.entity] = true   -- on: every instance writes the same table
+end
+return Enemy
+```
+
+A hot reload patches the one table in place (functions replaced, data kept). A Play's stop clears it.
 
 ### 1.2 `properties` entries
 
@@ -782,6 +808,7 @@ Graphy), details in `jasper://docs/debugging`:
 | `showConsole()`, `hideConsole()`, `toggleConsole()` | fn | no-ops (warned once) while not enabled |
 | `consoleVisible` | ro | |
 | `statsMode` | rw | `DebugOverlay.STATS_OFF`, `STATS_FPS`, `STATS_FULL` (another value raises an error) |
+| `consoleTab` | rw | `"console"` or `"variables"` (the Variables tab; another value raises an error) |
 | `getStats()` | fn | `{fps, frameMs, frameMsAvg, frameMsMin, frameMsMax, frameMs1PercentLow, drawCalls, instances, triangles, processMemoryBytes, luaMemoryBytes, audioVoices, audioVoicesMax, bodies2D, bodies3D, entities, scenes, coroutines, timers, htmlUiDrawCalls}`; works while not enabled |
 | `addCommand{name, description, aliases, args, cheat, run, complete, owner}` | fn | a typed console command: `args` `{name, type, optional, default, min, max, choices}` (`string`, `int`, `float`, `bool`, `enum`, `vector3`, `gameobject`, `rest`); `run(args, call)` gets them by name and position, `call:print(...)`, `call:fail(msg)`, its return is the result's `value`; `true` or `false, reason` |
 | `addCommand(name, description, fn [, owner])` | fn | the old form: `fn(args)` gets a list of strings; names `[a-z0-9_.-]`; removed with its script (`owner`, default the calling method's `self`) |
@@ -789,6 +816,9 @@ Graphy), details in `jasper://docs/debugging`:
 | `completeCommand(line [, cursor])`, `getCommands()`, `removeCommand(name)` | fn | `{replacement, candidates, start}`; `{name, description, usage, aliases, cheat, builtIn, args}` each |
 | `commandsEnabled` | rw | Project Settings > Debug > Console Commands: the field, agents and `--command` may type commands |
 | `cheatsUsed`, `onCheatUsed`, `resetCheatsUsed()` | ro, event, fn | a `cheat = true` command ended ok (the event fires once, with its name) |
+| `addVariable{name, type, default, min, max, choices, description, cheat, onChanged, owner}` | fn | a console variable (`string`, `int`, `float`, `bool`, `enum`, `vector3`; never saved): its handle (`.value` rw, `.name`, `.default`, `:reset()`, `:isDefault()`) or `nil, reason`; typing its name prints it, `name value` sets it clamped to `min`/`max`; `onChanged(value, previous)`; a `cheat` one reverts when Console Commands turns off and at Play stop |
+| `getVariable(name)`, `setVariable(name, value)`, `removeVariable(name)` | fn | the value (nil when none); the result table (silent, never a cheat; `value.clamped`); true when it went |
+| `getVariables()`, `differences()` | fn | the variables as `help` describes them; `{name, value, default, cheat}` of each off its default |
 
 `Debug` (static): script debugging, details in `jasper://docs/debugging` (sections 10-12):
 
@@ -1342,6 +1372,7 @@ Entities are plain integers (`0` = none).
 
 | Method / property | Notes |
 |---|---|
+| `exists` | ro: false once the scene was unloaded or deleted (a Scene kept across a scene load); never raises |
 | `findEntity(name)` / `findEntity(name, parent)` | -> Entity (0 if not found) |
 | `findByTag(tag)` / `findEntityByTag(tag)` | -> Entity |
 | `findAllByTag(tag)` / `findEntitiesByTag(tag)` | -> table of Entity |
@@ -2269,6 +2300,13 @@ table across a scene load), raises a Lua error on any call ("GameObject 12 no lo
 was destroyed" / "...: its scene was unloaded"), which `pcall` catches; nothing is logged. Only
 `exists` (false then), `entity`, `scene` (nil once the scene is unloaded) and `entityOwned` still
 answer. Test `go.exists` before using a kept wrapper, or `GameObject(scene, id).exists` for an id.
+A wrapper kept past its scene's unload is refused as an argument too (`GameObject.destroy(go)`,
+`other:addChild(go)`, `obj.parent = go`): the call raises "...: its scene was unloaded" or takes it
+as no GameObject; one C++ hands a script after the unload is live.
+A Scene kept the same way (`self.scene` stored in a module, a coroutine's local) raises "Scene no
+longer exists: it was unloaded" (or "...: it was deleted") on any call or when passed as an argument,
+from the end of its unload's `onDestroy` calls; storing, comparing and printing it never raise. Test
+`scene.exists` before using a kept Scene.
 
 ### 4.1 EntityHandle (base of everything)
 
@@ -2905,7 +2943,7 @@ controller does not have warn once and do nothing.
 | `poseFrameRate` | rw, fps (0 = smooth): held poses, every track on whole steps from its previous key, transitions step too; root motion, the root bone's translation and events stay at the true time |
 | `setFloat(name, v [, dampTime, deltaTime])`, `getFloat` | with damping: Unity's SmoothDamp towards `v` over `dampTime` s |
 | `setInteger`, `getInteger`, `setBool`, `getBool` | `getBool` on a trigger: true while it is set and no transition took it yet |
-| `setTrigger(name [, maxAge])`, `resetTrigger(name)` | a trigger stays set until a transition uses it, however late (Unity's rule); with `maxAge` (seconds of the Animator's time) one that no transition took by then is reset: a jump set in mid-air does not fire on landing |
+| `setTrigger(name [, maxAge])`, `resetTrigger(name)` | a trigger stays set until a transition uses it, however late (Unity's rule); with `maxAge` > 0 (seconds of the Animator's time) one that no transition took by then is reset: a jump set in mid-air does not fire on landing; `maxAge` 0: only the Animator's next update can take it, else it is dropped (a one-frame intent); a negative `maxAge` is the same as none |
 | `getParameterIndex(name)`, `getParameterCount()`, `getParameterName(i)` | 0-based; -1 / `""` when unknown |
 | `hasState(state [, layer])` | bool: the controller has the state (a name or `"Layer.Machine.State"`, in any layer or in `layer`); `play` / `crossFade` of a missing one only warn once |
 | `play(state [, layer, normalizedTime])` | at once; `state` a name or `"Layer.Machine.State"`; `normalizedTime` < 0 keeps the current time when it is the current state |
@@ -2923,7 +2961,7 @@ controller does not have warn once and do nothing.
 | `setLookAt(position [, weight])` | the first look_at constraint |
 | `isIKReached(constraint)` | the last solve left the end within 1 mm of its target (look_at: the aim within 0.1 degree; foot_ik: on ground it found), measured on the final pose: false for a partial weight, a soft limit, a clamp, a target out of reach, weight 0, a disabled or culled Animator, an unknown name |
 | `setIKSoften(constraint, soften)`, `setIKHingeAxis(constraint, axis)`, `setIKTwist(constraint, degrees)`, `setIKAimOffset(constraint, offset)` | the constraint's fields: `soften` 0..1 (0: a hard limit), `axis` the middle bone's local hinge (`Vector3(0, 0, 0)`: auto), `offset` the eyes from the last bone |
-| `hasBone(bone)`, `getBonePosition(bone)`, `getBoneRotation(bone)` | world space, from the last evaluated pose (bone GameObjects keep their pose: read it here); `bone` is a humanoid slot (snake_case: `hips`, `spine`, `chest`, `upper_chest`, `neck`, `head`, `left_shoulder`, `left_upper_arm`, `left_lower_arm`, `left_hand`, `left_upper_leg`, `left_lower_leg`, `left_foot`, `left_toes` and their `right_` twins; a humanoid rig only), a path below the Animator's GameObject (`"Armature/mixamorig:Hips/mixamorig:Spine"`), or the name of one bone when no other bone has it (`"mixamorig:RightHand"`); an unknown bone warns once and gives zero / identity, `hasBone` false |
+| `hasBone(bone)`, `getBonePosition(bone)`, `getBoneRotation(bone)` | world space, from the last evaluated pose (bone GameObjects keep their pose: read it here); `bone` is a humanoid slot (snake_case: `hips`, `spine`, `chest`, `upper_chest`, `neck`, `head`, `left_shoulder`, `left_upper_arm`, `left_lower_arm`, `left_hand`, `left_upper_leg`, `left_lower_leg`, `left_foot`, `left_toes` and their `right_` twins; a humanoid rig only), a path below the Animator's GameObject (`"Armature/mixamorig:Hips/mixamorig:Spine"`), or the name of one bone when no other bone has it (`"mixamorig:RightHand"`); the getters give `nil` until the Animator's rig is bound (while its model loads) and for a bone the rig does not have (warned once, naming the nearest names the rig has), as Unity's `GetBoneTransform` gives null: test with `hasBone` or `if p then`; `hasBone` answers false there without a warning |
 | `speed`, `applyRootMotion` | rw |
 | `legacyRootDrift` | rw bool: with `applyRootMotion` off, clips with a `root_motion` block keep their drift instead of playing in place (set on Animators saved before that rule) |
 | `getDeltaPosition()`, `getDeltaRotation()` | the last update's root motion (world space) |
@@ -3121,7 +3159,7 @@ overrides the shaker's `unscaledTime`, the fades override the preset's.
 
 | `CameraShake` (static, a dot) | Notes |
 |---|---|
-| `shake(preset [, options])` | a `ShakeInstance` on every global Camera Shaker (Global on, enabled, active, every running scene); invalid with a warning when there is none |
+| `shake(preset [, options])` | a `ShakeInstance` on every global Camera Shaker (Global on, enabled, active, every running scene); with none, an invalid handle and a warning on every such call (as `shakeAt`, `kick`, `addTrauma`): add a Camera Shaker (Global on) to the camera that should shake |
 | `shakeAt(position, radius, preset [, options])` | the same, strength and roughness scaled by `max(0, 1 - d / radius)` (d from the shaker, x/y only in 2D); none at d >= radius |
 | `addTrauma(amount)` | every global shaker; trauma in [0, 1], shake = trauma ^ power, decaying linearly |
 | `kick(amplitudePx, seconds)` | a pixel kick (pixelfx's hit shake: whole pixels, decaying) on every global shaker; a `ShakeInstance` |
@@ -3624,7 +3662,8 @@ or `CharacterController(scene, entity)`. World units (metres).
 
 | Member | Kind | Notes |
 |---|---|---|
-| `move(motionV3)` | method | sweeps by motion now (no gravity), writes the Transform; returns `CollisionFlags` bits |
+| `move(motionV3)` | method | sweeps by motion now (no gravity), writes the Transform; returns `CollisionFlags` bits and the part of motion it did not make (Vector3) |
+| `moveKinematic(motionV3)` | method | a scripted path (mantle, ladder, elevator, cutscene) instead of `move`: no step-up, floor stick, steep-slope stop, gravity or `minMoveDistance`; still collides, slides, pushes and reports hits; same returns. 3D only |
 | `simpleMove(speedV3)` | method | speed.y ignored, own gravity; returns `isGrounded` |
 | `trySetSize(height, radius, centerV3)` | method | false (old size kept) when it does not fit there |
 | `center` | rw `Vector3` | setting `center`, `height`, `radius` goes through `trySetSize` |
@@ -4551,11 +4590,11 @@ Rigidbody wrappers by index.
 28. **Unity method names are not called**: `Awake` -> `init`, `Start` -> `start`, `OnEnable` ->
     `onEnable`, `Update` -> `onUpdate` registered with `RegisterEngineEvent(self, "onUpdate")`
     (`FixedUpdate` -> `onFixedUpdate`, `LateUpdate` -> `onPostUpdate`). `check_script` warns.
-29. **Singletons: module tables are per instance.** A Unity `static Instance` has no direct
-    equivalent (each attached script runs its file again): use `GameObject.persistSingleton(self)`
-    for a persistent manager, or keep shared state in a `require`d module table that no
-    GameObject has attached: `require` of an attached script's file returns a copy of its own,
-    not the attached instance.
+29. **Singletons: module tables are per instance** (unless `scripting.shared_script_modules`, 1.1.1).
+    A Unity `static Instance` has no direct equivalent (each attached script runs its file again):
+    use `GameObject.persistSingleton(self)` for a persistent manager, or keep shared state in a
+    `require`d module table that no GameObject has attached: `require` of an attached script's file
+    returns a copy of its own, not the attached instance.
 30. **After `DontDestroyOnLoad`**, wrappers of the object kept outside the script's own fields
     name the old scene once it moved: use `self.gameObject` or wrap again (2.8.1).
 31. **Event handlers cannot wait.** `onUpdate`, input events, `init`, `onEnable`, `onDisable`

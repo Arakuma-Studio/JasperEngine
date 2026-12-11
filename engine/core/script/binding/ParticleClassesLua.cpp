@@ -17,6 +17,7 @@
 #include "LuaBridge.h"
 #include "LuaBridgeAddon.h"
 
+#include "Engine.h"
 #include "Log.h"
 #include "Scene.h"
 #include "component/ParticleSystemComponent.h"
@@ -73,10 +74,12 @@ namespace {
             if (name == "startRotationZ") return "main.startRotation";
             if (name == "duration" || name == "looping" || name == "prewarm" || name == "startDelay" || name == "maxParticles" ||
                 name == "simulationSpace" || name == "simulationSpeed" || name == "scalingMode" || name == "useUnscaledTime" ||
-                name == "stopAction" || name == "emitterVelocityMode" || name == "cullingMode")
+                name == "stopAction" || name == "emitterVelocityMode" || name == "cullingMode" ||
+                name == "maxInstances" || name == "whenLimited" || name == "fallbackEffect")
                 return name;   // the effect's own fields (Unity puts them in Main)
             if (name == "randomSeed") return "seed";
         }
+        if (module == "shape" && name == "shapeType") return "shape.shape";
         if (module == "noise" && name == "strengthX") return "noise.strength";
         if ((module == "sizeOverLifetime" || module == "sizeBySpeed") && name == "x") return module + ".size";
         if ((module == "sizeOverLifetime" || module == "sizeBySpeed") && (name == "y" || name == "z")) return module + ".size" + (name == "y" ? "Y" : "Z");
@@ -328,6 +331,12 @@ namespace {
             return luabridge::LuaRef(L, m->isPresent(document) && m->isEnabled(document));
         if (self.module == "emission" && name == "burstCount")
             return luabridge::LuaRef(L, (int)document.emission.bursts.size());
+        // Unity's shape.skinnedMeshRenderer: the component's GameObject (docs/specs/particle-limits-paths-skinned-shape.md R27)
+        if (self.module == "shape" && name == "skinnedMeshRenderer"){
+            const Entity target = systemOf(self).getSkinnedMeshRenderer();
+            if (target == NULL_ENTITY || !self.scene->isEntityCreated(target)) return luabridge::LuaRef(L);
+            return luabridge::LuaRef(L, GameObject(self.scene, target));
+        }
         const std::string path = pathOf(self.module, name);
         // "<curve>Multiplier": the curve's multiplier (its constant in Constant mode)
         const std::string suffix = "Multiplier";
@@ -407,6 +416,26 @@ namespace {
         if (!key.isString() || !alive(self)) return luabridge::LuaRef(L);
         const std::string name = key.unsafe_cast<std::string>();
         ParticleSystem system = systemOf(self);
+        // the instance limit belongs to the .particles asset: a write here would copy the effect
+        // inline, which is never counted, and so switch the limit off for this system
+        // (docs/specs/particle-limits-paths-skinned-shape.md R27): read-only
+        if (self.module == "main" && (name == "maxInstances" || name == "whenLimited" || name == "fallbackEffect")){
+            Log::error("ParticleSystem.main.%s is the .particles asset's and read-only from a script (a write would make this system's "
+                       "effect inline, which is never counted): edit the asset (Inspector, edit_particle_effect)", name.c_str());
+            return luabridge::LuaRef(L);
+        }
+        if (self.module == "shape" && name == "skinnedMeshRenderer"){
+            if (value.isNil()){
+                system.setSkinnedMeshRenderer(NULL_ENTITY);
+            }else if (value.isInstance<GameObject>()){
+                GameObject* target = value.unsafe_cast<GameObject*>();
+                if (target && target->getScene() == self.scene) system.setSkinnedMeshRenderer(target->getEntity());
+                else Log::error("ParticleSystem.shape.skinnedMeshRenderer: a GameObject of the same scene");
+            }else{
+                Log::error("ParticleSystem.shape.skinnedMeshRenderer: a GameObject, or nil for this one");
+            }
+            return luabridge::LuaRef(L);
+        }
         particles::ParticleEffectDocument document = system.getEffectDocument();
         const particles::ModuleDesc* m = particles::ParticleModules::find(self.module);
         if (name == "enabled" && self.module == "inheritVelocity"){
@@ -634,6 +663,43 @@ void LuaBinding::registerParticleClasses(lua_State* L){
             t["rampStep"] = p.rampStep == 255 ? -1 : (int)p.rampStep;
             return t;
         })
+        // the Path (docs/specs/particle-limits-paths-skinned-shape.md R27), as VisualEffect's: each
+        // end a Vector3 (world) or a GameObject it follows; a Spline GameObject; back to Authored
+        .addFunction("setPathEndpoints", +[](ParticleSystem* self, lua_State* L) -> bool {
+            Vector3 points[2];
+            Entity objects[2] = {NULL_ENTITY, NULL_ENTITY};
+            for (int k = 0; k < 2; k++){
+                const int index = 2 + k;
+                if (luabridge::isInstance<GameObject>(L, index)){
+                    GameObject* object = luabridge::Stack<GameObject*>::get(L, index).value();
+                    if (!object || object->getScene() != self->getScene()){
+                        Log::warn("ParticleSystem:setPathEndpoints: a GameObject of the same scene");
+                        return false;
+                    }
+                    objects[k] = object->getEntity();
+                }else if (luabridge::isInstance<Vector3>(L, index)){
+                    points[k] = luabridge::Stack<Vector3>::get(L, index).value();
+                }else{
+                    Log::warn("ParticleSystem:setPathEndpoints(from, to): each a Vector3 or a GameObject");
+                    return false;
+                }
+            }
+            self->setPathEndpoints(points[0], objects[0], points[1], objects[1]);
+            return true;
+        })
+        .addFunction("setPath", +[](ParticleSystem* self, GameObject* spline) -> bool {
+            if (!spline || spline->getScene() != self->getScene()){
+                Log::warn("ParticleSystem:setPath: a GameObject of the same scene with a Spline");
+                return false;
+            }
+            return self->setPathSpline(spline->getEntity());
+        })
+        .addFunction("clearPath", +[](ParticleSystem* self) { self->clearPath(); })
+        // the live systems of this scene playing the asset this one plays (R2; 0 inline)
+        .addProperty("instanceCount", +[](const ParticleSystem* self) -> int { return (int)self->getInstanceCount(); })
+        .addStaticFunction("getInstanceCount", +[](const std::string& asset) -> int {
+            return (int)ParticleSystem::getInstanceCount(Engine::getScene(), asset);
+        })
         // Unity's Clear(withChildren = true)
         .addFunction("clear", +[](ParticleSystem* self, lua_State* L) {
             self->clear(lua_gettop(L) < 2 || lua_isnil(L, 2) || lua_toboolean(L, 2) != 0);
@@ -658,7 +724,9 @@ void LuaBinding::registerParticleClasses(lua_State* L){
     enumNamespace(L, "ParticleSystemInheritVelocityMode", {{"Initial", "initial"}, {"Current", "current"}});
     enumNamespace(L, "ParticleSystemShapeType", {{"Sphere", "sphere"}, {"Hemisphere", "hemisphere"}, {"Cone", "cone"}, {"Box", "box"},
                                                  {"Circle", "circle"}, {"Donut", "donut"}, {"Edge", "edge"}, {"Rectangle", "rectangle"}, {"Mesh", "mesh"},
-                                                 {"Path", "path"}});
+                                                 {"Path", "path"}, {"SkinnedMeshRenderer", "skinnedMeshRenderer"}});
+    // the instance limit (docs/specs/particle-limits-paths-skinned-shape.md R27)
+    enumNamespace(L, "ParticleSystemWhenLimited", {{"Skip", "skip"}, {"StealOldest", "stealOldest"}, {"UseFallback", "useFallback"}});
     enumNamespace(L, "ParticleSystemShapeMultiModeValue", {{"Random", "random"}, {"Loop", "loop"}, {"PingPong", "pingPong"}, {"BurstSpread", "burstSpread"}});
     enumNamespace(L, "ParticleSystemAnimationMode", {{"Grid", "grid"}, {"Sprites", "sprites"}});
     enumNamespace(L, "ParticleSystemAnimationType", {{"WholeSheet", "wholeSheet"}, {"SingleRow", "singleRow"}});

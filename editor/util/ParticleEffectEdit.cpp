@@ -30,6 +30,10 @@ bool ParticleEffectEdit::readAsset(const std::string& assetPath, particles::Part
     if (diagnostics) *diagnostics = asset.diagnostics;
     if (!asset.document) return false;
     document = *asset.document;
+    // the fallback chain through the other files (docs/specs/particle-limits-paths-skinned-shape.md R5)
+    if (diagnostics) {
+        for (particles::Diagnostic& d : particles::ParticleEffectLibrary::fallbackDiagnostics(assetPath, document)) diagnostics->push_back(std::move(d));
+    }
     return true;
 }
 
@@ -42,6 +46,7 @@ bool ParticleEffectEdit::read(const ParticleSystemComponent& particles, particle
     if (diagnostics) {
         diagnostics->clear();
         particles::ParticleEffectCodec::validate(document, *diagnostics);
+        for (particles::Diagnostic& d : particles::ParticleEffectLibrary::fallbackDiagnostics(std::string(), document)) diagnostics->push_back(std::move(d));
     }
     return true;
 }

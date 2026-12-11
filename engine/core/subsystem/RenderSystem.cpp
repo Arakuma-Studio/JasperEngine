@@ -229,10 +229,57 @@ namespace {
         return sizeof(float) * 4;
     }
 
+    // The palette rows a skinned vertex input fetches: one past the largest joint index the
+    // skinning shader computes from it (includes/skinning.glsl: int(a_boneIds[k] * normAdjust.x),
+    // the input fetched as getVertexFormat maps it: UNSIGNED_SHORT always normalized, the other
+    // small integers when the attribute says so). 0 when its bytes are not on the CPU (a
+    // released buffer: the palette keeps the rows an earlier load gave it).
+    uint64_t skinPaletteRows(const Buffer& buffer, const Attribute& attribute, float normAdjust){
+        size_t size = 0;
+        double scale = 1.0;
+        switch (attribute.getDataType()){
+        case AttributeDataType::BYTE: size = 1; scale = attribute.getNormalized() ? 1.0 / 127.0 : 1.0; break;
+        case AttributeDataType::UNSIGNED_BYTE: size = 1; scale = attribute.getNormalized() ? 1.0 / 255.0 : 1.0; break;
+        case AttributeDataType::SHORT: size = 2; scale = attribute.getNormalized() ? 1.0 / 32767.0 : 1.0; break;
+        case AttributeDataType::UNSIGNED_SHORT: size = 2; scale = 1.0 / 65535.0; break;
+        case AttributeDataType::INT: case AttributeDataType::UNSIGNED_INT: case AttributeDataType::FLOAT: size = 4; break;
+        default: return 0;
+        }
+        const unsigned char* data = buffer.getData();
+        if (!data)
+            return 0;
+        const unsigned int elements = std::min(attribute.getElements(), 4u);
+        const size_t stride = buffer.getStride() ? buffer.getStride() : size * attribute.getElements();
+        double largest = 0.0;
+        for (size_t v = 0; v < attribute.getCount(); v++){
+            for (unsigned int e = 0; e < elements; e++){
+                const size_t at = attribute.getOffset() + v * stride + e * size;
+                if (at + size > buffer.getSize())
+                    return 0;
+                double value = 0.0;
+                switch (attribute.getDataType()){
+                case AttributeDataType::BYTE: value = (double)(int8_t)data[at]; break;
+                case AttributeDataType::UNSIGNED_BYTE: value = (double)data[at]; break;
+                case AttributeDataType::SHORT: { int16_t x; std::memcpy(&x, data + at, sizeof(x)); value = x; break; }
+                case AttributeDataType::UNSIGNED_SHORT: { uint16_t x; std::memcpy(&x, data + at, sizeof(x)); value = x; break; }
+                case AttributeDataType::INT: { int32_t x; std::memcpy(&x, data + at, sizeof(x)); value = x; break; }
+                case AttributeDataType::UNSIGNED_INT: { uint32_t x; std::memcpy(&x, data + at, sizeof(x)); value = x; break; }
+                default: { float x; std::memcpy(&x, data + at, sizeof(x)); value = x; break; }
+                }
+                largest = std::max(largest, value * scale * (double)normAdjust);
+            }
+        }
+        // (int() truncates; a NaN or a value past the palette's limit asks for more than it can hold)
+        if (!(largest < (double)ARRAY_INDEX_LIMIT))
+            return (uint64_t)ARRAY_INDEX_LIMIT + 1;
+        return (uint64_t)largest + 1;
+    }
+
     bool bindSkinningResource(ObjectRender& render, ShaderData& shader, MeshComponent& mesh){
         JE_GPU_ALLOC_SCOPE(Meshes, "Skinning");
-        // the palette is the skin's (MeshSystem sizes it at the model load); a skinned mesh whose
-        // model has not given it one yet draws with one identity row, never past its resource
+        // the palette is the skin's (MeshSystem sizes it at the model load), with a row for every
+        // joint the vertices name (RenderSystem::loadMesh); a skinned mesh no model has given
+        // one draws with identity rows, never past its resource
         if (mesh.bonesMatrix.stored() == 0)
             mesh.bonesMatrix.resize(1);
         const uint32_t rows = static_cast<uint32_t>(mesh.bonesMatrix.stored());
@@ -7509,6 +7556,35 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     }
     // their colour passes bind them over the submeshes' own attributes (back when the load ends)
     VertexColorAttributes vertexColorAttributes(mesh);
+
+    // A skinned draw fetches the palette row of every joint index its vertices name: a palette
+    // shorter than them (a primitive with joints and no skin, a mesh made with bone ids and no
+    // palette, ids past the skin's joints) gets identity rows up to the largest, as the rows a
+    // skin's joints have before a pose; fetching past it is undefined (GLES's texelFetch, the
+    // storage buffer elsewhere). (A Vertex Animation's influences are not a palette's: under one,
+    // or for a .vat.glb, the mesh does not draw skinned, getSubmeshShaderInputs.)
+    if (mesh.vat.variant == VatVariant::NONE && !mesh.vatMesh){
+        uint64_t skinRows = 0;
+        for (unsigned int skinned = 0; skinned < mesh.numSubmeshes; skinned++){
+            const LodAttribute boneIds = findSubmeshAttribute(mesh.submeshes[skinned], buffers, AttributeType::BONEIDS);
+            if (!boneIds.attribute)
+                continue;
+            const Submesh& submesh = mesh.submeshes[skinned];
+            const float normAdjust = submesh.hasSkinningNormalization ? submesh.normAdjustJoint : mesh.normAdjustJoint;
+            skinRows = std::max(skinRows, skinPaletteRows(*boneIds.buffer, *boneIds.attribute, normAdjust));
+        }
+        if (skinRows > ARRAY_INDEX_LIMIT){
+            Log::error("Cannot load mesh entity %u: its vertices name joint %llu or more, past the %zu a palette holds",
+                       entity, (unsigned long long)ARRAY_INDEX_LIMIT, ARRAY_INDEX_LIMIT);
+            for (BufferRender* created : buffersCreatedThisLoad)
+                created->destroyBuffer();
+            return false;
+        }
+        if (skinRows > mesh.bonesMatrix.stored()){
+            mesh.bonesMatrix.resize((size_t)skinRows);
+            mesh.needUpdateBones = true;
+        }
+    }
 
     if (instmesh){
         // Now buffer size is zero than it needed to be calculated

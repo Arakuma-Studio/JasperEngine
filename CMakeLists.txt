@@ -631,6 +631,8 @@ include_directories (${CMAKE_CURRENT_SOURCE_DIR})
 include_directories (SYSTEM ${JASPERENGINE_ROOT}/libs/sokol)
 include_directories (SYSTEM ${JASPERENGINE_ROOT}/libs/json)
 include_directories (SYSTEM ${JASPERENGINE_ROOT}/libs/tinygltf)
+# the Model Audit reads OBJ files as the engine's loader does (model/ModelHeader.cpp)
+include_directories (SYSTEM ${JASPERENGINE_ROOT}/libs/tinyobjloader)
 # the native plugins export checks XML fragments (util/NativeExportAndroid.cpp, NativeExportApple.cpp)
 include_directories (SYSTEM ${JASPERENGINE_ROOT}/libs/tinyxml2)
 include_directories (SYSTEM ${JASPERENGINE_ROOT}/libs/lua)
@@ -934,10 +936,12 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/platform/AndroidSdkTemplate.cpp
     ${EDITOR_DIR}/platform/AndroidIcons.cpp
     ${EDITOR_DIR}/platform/WindowsResources.cpp
+    ${EDITOR_DIR}/platform/WindowsSigning.cpp
     ${EDITOR_DIR}/platform/MacBundle.cpp
     ${EDITOR_DIR}/platform/IosProject.cpp
     ${EDITOR_DIR}/platform/DeviceList.cpp
     ${EDITOR_DIR}/platform/DeviceCommands.cpp
+    ${EDITOR_DIR}/platform/DeviceConsole.cpp
     ${EDITOR_DIR}/platform/DeviceRecords.cpp
     ${EDITOR_DIR}/platform/DeviceLogPump.cpp
     ${EDITOR_DIR}/platform/DeviceRunner.cpp
@@ -1159,6 +1163,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/CrashHandler.cpp
     ${EDITOR_DIR}/util/CrashGroups.cpp
     ${EDITOR_DIR}/util/EditorDiagnostics.cpp
+    ${EDITOR_DIR}/util/UpdateCheck.cpp
     ${EDITOR_DIR}/util/GraphicUtils.cpp
     ${EDITOR_DIR}/util/CameraTextureLink.cpp
     ${EDITOR_DIR}/util/FluidTextureLink.cpp
@@ -2062,8 +2067,9 @@ function(configure_jasperengine_editor_target target_name)
 
     if(WIN32)
         # dbghelp resolves the crash-report backtrace; ws2_32 is the MCP HTTP server's Winsock;
-        # dwrite lists the system fonts (editor/titleart/fonts/SystemFontList.cpp).
-        target_link_libraries(${target_name} PRIVATE dbghelp ws2_32 dwrite)
+        # dwrite lists the system fonts (editor/titleart/fonts/SystemFontList.cpp); bcrypt makes the
+        # remote console's run tokens (editor/platform/DeviceConsole.cpp).
+        target_link_libraries(${target_name} PRIVATE dbghelp ws2_32 dwrite bcrypt)
     else()
         # -rdynamic names the editor's own frames in the crash backtrace, at about 10 MB of
         # symbol table. A Release build stays lean and is resolved with addr2line instead.

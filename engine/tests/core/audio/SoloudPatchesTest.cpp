@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 
 #include "audio/SoloudEngineFile.h"
+#include "support/AllocationCounter.h"
 
 #include "soloud.h"
 #include "soloud_bus.h"
@@ -24,6 +25,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -383,6 +385,155 @@ TEST(SoloudBus, AVoiceQueuedIntoABusIsMixedInTheNextCall) {
     EXPECT_LE(atABlock, 2);
     for (unsigned int first : {300u, 735u, 1000u}) {
         EXPECT_EQ(onsetAfter(first), atABlock) << "after a first call of " << first << " frames";
+    }
+}
+
+// ---- virtual voices: a voice the mix does not read keeps its time ------------------------------
+
+namespace {
+
+    // a 16-bit mono WAV of `frames` at `level`
+    std::vector<unsigned char> heldLevelBytes(unsigned int frames, float level) {
+        return patchWavBytes(1, frames, [level](unsigned int, unsigned int) { return level; });
+    }
+
+    // 2 s of a rising ramp: its frame f is 0.9 x f / its length, so a sample says where it is
+    constexpr unsigned int kHeldRampFrames = 2 * kPatchRate;
+    float heldRamp(unsigned int frame) { return 0.9f * (float)frame / (float)kHeldRampFrames; }
+
+    // A long ramp at a low volume for 1 s, held behind one loud looping voice (one voice mixed at
+    // once) when `held`, then the loud one stops: out[100] of the second mix call after that (the
+    // first ramps the channel volume in). Without `held` it is the ramp heard all along, the reference.
+    float heldRampSample(SoLoud::AudioSource& ramp, bool held) {
+        std::vector<unsigned char> loudBytes = heldLevelBytes(kPatchRate, 0.5f);
+        SoLoud::Wav loud;
+        EXPECT_EQ(loud.loadMem(loudBytes.data(), (unsigned int)loudBytes.size(), true, false), SoLoud::SO_NO_ERROR);
+        NullSoloud mixer;
+        mixer.soloud.setMaxActiveVoiceCount(held ? 1 : 2);
+        const SoLoud::handle blocker = mixer.play(loud);
+        mixer.soloud.setLooping(blocker, true);
+        mixer.soloud.setVolume(blocker, held ? 1.0f : 0.0f);
+        const SoLoud::handle voice = mixer.play(ramp);
+        mixer.soloud.setVolume(voice, 0.5f);
+        mixer.mix(kPatchRate);
+        mixer.soloud.stop(blocker);
+        mixer.mix(735);
+        const std::vector<float> out = mixer.mix(735);
+        EXPECT_TRUE(mixer.soloud.isValidVoiceHandle(voice));
+        return out[100];
+    }
+
+    // how many of the ramp's frames the held voice is behind the reference (negative: ahead)
+    long heldRampFramesBehind(SoLoud::AudioSource& ramp) {
+        const float reference = heldRampSample(ramp, false);
+        const float held = heldRampSample(ramp, true);
+        // the reference is at frame 1 s + 735 + 100 now, and the ramp is proportional to its frame
+        const double now = (double)kPatchRate + 735.0 + 100.0;
+        return reference > 0.0f ? (long)std::lround((reference - held) / reference * now) : 1000000;
+    }
+
+}
+
+// Past the voices mixed at once a one-shot is silent and ends on time; upstream held it still and
+// played it when a voice freed (red: two of the six were still waiting at 0.15 s)
+TEST(SoloudVirtualVoices, AOneShotPastTheMixedVoicesEndsOnTime) {
+    std::vector<unsigned char> bytes = heldLevelBytes(kPatchRate / 10, 0.1f);
+    SoLoud::Wav clip;
+    ASSERT_EQ(clip.loadMem(bytes.data(), (unsigned int)bytes.size(), true, false), SoLoud::SO_NO_ERROR);
+    NullSoloud mixer;
+    mixer.soloud.setMaxActiveVoiceCount(4);
+    std::vector<SoLoud::handle> voices;
+    for (int i = 0; i < 6; i++) voices.push_back(mixer.play(clip));
+    mixer.mix(kPatchRate * 15 / 100);
+    int playing = 0;
+    for (SoLoud::handle voice : voices) playing += mixer.soloud.isValidVoiceHandle(voice) ? 1 : 0;
+    EXPECT_EQ(playing, 0) << "0.1 s one-shots, 0.15 s later";
+}
+
+// Promoted, a held voice is heard from where it would be; upstream went on from where it was held
+// (red: from its start). A Wav moves its offset, a WavStream seeks when it is mixed again
+TEST(SoloudVirtualVoices, AHeldVoiceIsHeardFromWhereItWouldBe) {
+    std::vector<unsigned char> bytes = patchWavBytes(1, kHeldRampFrames, [](unsigned int f, unsigned int) { return heldRamp(f); });
+    SoLoud::Wav wav;
+    ASSERT_EQ(wav.loadMem(bytes.data(), (unsigned int)bytes.size(), true, false), SoLoud::SO_NO_ERROR);
+    EXPECT_NEAR(heldRampFramesBehind(wav), 0, 8) << "in memory";
+    SoLoud::WavStream stream;
+    ASSERT_EQ(stream.loadMem(bytes.data(), (unsigned int)bytes.size(), true, false), SoLoud::SO_NO_ERROR);
+    EXPECT_NEAR(heldRampFramesBehind(stream), 0, 8) << "streamed";
+}
+
+// The start delay counts down while held, and a held voice under a paused bus stands still with it
+TEST(SoloudVirtualVoices, AHeldVoiceWaitsItsDelayAndItsPausedBus) {
+    std::vector<unsigned char> bytes = heldLevelBytes(kPatchRate / 10, 0.1f);
+    SoLoud::Wav clip;
+    ASSERT_EQ(clip.loadMem(bytes.data(), (unsigned int)bytes.size(), true, false), SoLoud::SO_NO_ERROR);
+    std::vector<unsigned char> loudBytes = heldLevelBytes(kPatchRate, 0.5f);
+    SoLoud::Wav loud;
+    ASSERT_EQ(loud.loadMem(loudBytes.data(), (unsigned int)loudBytes.size(), true, false), SoLoud::SO_NO_ERROR);
+    {
+        NullSoloud mixer;
+        mixer.soloud.setMaxActiveVoiceCount(1);
+        const SoLoud::handle blocker = mixer.play(loud);
+        mixer.soloud.setLooping(blocker, true);
+        const SoLoud::handle held = mixer.soloud.play(clip, 0.2f, 0.0f, true);
+        mixer.track(clip);
+        mixer.soloud.setDelaySamples(held, kPatchRate / 5);
+        mixer.soloud.setPause(held, false);
+        mixer.mix(kPatchRate / 4);
+        EXPECT_TRUE(mixer.soloud.isValidVoiceHandle(held)) << "0.2 s of delay and 0.1 s of sound: at 0.25 s it plays";
+        mixer.mix(kPatchRate / 10);
+        EXPECT_FALSE(mixer.soloud.isValidVoiceHandle(held)) << "and at 0.35 s it has ended";
+    }
+    {
+        NullSoloud mixer;
+        // the bus and the loud voice are mixed; the clip into the paused bus is held
+        mixer.soloud.setMaxActiveVoiceCount(2);
+        SoLoud::Bus bus;
+        bus.setAutoStop(false);
+        const SoLoud::handle busVoice = mixer.soloud.play(bus);
+        mixer.soloud.setPause(busVoice, true);
+        const SoLoud::handle blocker = mixer.play(loud);
+        mixer.soloud.setLooping(blocker, true);
+        mixer.track(clip);
+        const SoLoud::handle held = bus.play(clip, 0.2f);
+        mixer.mix(kPatchRate / 2);
+        EXPECT_TRUE(mixer.soloud.isValidVoiceHandle(held)) << "its bus is paused";
+        mixer.soloud.setPause(busVoice, false);
+        mixer.mix(kPatchRate / 5);
+        EXPECT_FALSE(mixer.soloud.isValidVoiceHandle(held)) << "its bus plays: it ends on time";
+        mixer.soloud.stop(busVoice);
+    }
+}
+
+// What the voices the mix does not read cost a mix call (512 frames), and that it allocates nothing.
+// Printed, never asserted against time
+TEST(SoloudVirtualVoicesBench, MixWithHeldVoices) {
+    std::vector<unsigned char> bytes = heldLevelBytes(kPatchRate * 10, 0.1f);
+    SoLoud::Wav clip;
+    ASSERT_EQ(clip.loadMem(bytes.data(), (unsigned int)bytes.size(), true, false), SoLoud::SO_NO_ERROR);
+    for (int held : {0, 500, 1000}) {
+        NullSoloud mixer;
+        mixer.soloud.setMaxActiveVoiceCount(16);
+        for (int i = 0; i < 16 + held; i++) mixer.play(clip);
+        std::vector<float> out(512);
+        mixer.soloud.mix(out.data(), 512);
+        std::vector<double> times;
+        times.reserve(200);
+        uint64_t allocations = 0;
+        for (int call = 0; call < 200; call++) {
+            const testsupport::ThreadAllocationCount counted;
+            const auto t0 = std::chrono::steady_clock::now();
+            mixer.soloud.mix(out.data(), 512);
+            times.push_back(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
+            allocations += counted.count();
+        }
+        std::sort(times.begin(), times.end());
+        std::printf("[bench] soloud mix of 512 frames, 16 mixed + %4d held voices: %8.1f us (median), allocations %llu\n", held,
+                    times[times.size() / 2], (unsigned long long)allocations);
+        std::fflush(stdout);
+        if (testsupport::countsAllocations()) {
+            EXPECT_EQ(allocations, 0u);
+        }
     }
 }
 

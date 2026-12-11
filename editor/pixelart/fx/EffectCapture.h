@@ -7,6 +7,7 @@
 //   undoable), stepped from t = 0 at a fixed 1/60 s with its random seeds pinned and the shader
 //   time pinned at each frame, drawn by an orthographic camera at one framebuffer pixel per art
 //   pixel (1 / pixels per unit) over the target's bounds and twice the margin, on transparent black;
+//   the bounds are measured, and frames drawn, once its sprites, models and textures have loaded (kLoadWaitSeconds);
 // - scene: the target's whole scene through its camera. Stopped, a copy of the scene stepped as
 //   above; playing, the paused game stepped at a fixed 1/60 s (Project::step) and its scenes drawn.
 // The lints' extra captures (spill's seeds 2, 3 and 7, two fresh captures of 0.37 x duration for
@@ -168,6 +169,8 @@ namespace jasperengine::editor::pixelart::fx {
         static constexpr double kStep = 1.0 / 60.0;
         static constexpr double kFrameBudgetMs = 12.0;
         static constexpr double kTimeoutSeconds = 120.0;
+        // the copies' sprites, models and textures wait this long for their loads
+        static constexpr double kLoadWaitSeconds = 30.0;
 
         EffectCapture(CaptureSettings settings, std::unique_ptr<CaptureTarget> target);
         ~EffectCapture();

@@ -92,6 +92,10 @@ A usage error prints in the warning colour with the usage; an unknown name sugge
 | `timescale [x]` | sets `Engine.timeScale`, 0 to 100 (no argument: prints it); a cheat |
 | `scene <name...>` | `SceneManager.loadScene(name)`; a cheat |
 | `lua <code...>` | runs Lua, printing the results (`lua 1+1` prints 2); only with **Allow Lua Commands** (`debug.overlay_allow_lua`: `development` (default), `always`, `never`); a cheat |
+| `find <text>` | the commands and variables whose name or description holds the text |
+| `differences` | every variable off its default, `name = value (default d)` |
+| `reset <name\|prefix*>` | a variable, every one starting with the prefix, or all (`reset *`), back to its default |
+| `toggle <name> [values...]` | flips a bool, steps an enum, or steps through the values given (`toggle spawn.rate 1 2 4`) |
 
 Your own commands, from a script, with typed arguments:
 
@@ -148,11 +152,57 @@ honest-player signal, not anti-cheat.
 status `disabled`. The game's own `DebugOverlay.executeCommand` calls always run, and a script can
 turn the rest on: `DebugOverlay.commandsEnabled = true`.
 
+**Console variables** are typed values the console reads and sets by name, for tuning a running
+game without a rebuild. A script declares one:
+
+```lua
+function M:init()
+    self.jump = DebugOverlay.addVariable{name = "player.jump", type = "float", default = 4, min = 1, max = 20,
+        description = "jump height in m", onChanged = function(value, previous) self:applyJump(value) end}
+end
+```
+
+Types: `string`, `int`, `float`, `bool`, `enum` (`choices`), `vector3`; without `type` the default's
+kind decides (a number is a float). Typing the bare name prints the value, default and range
+(`player.jump = 4 (default 4, float 1..20) - jump height in m`); `player.jump 6.5` sets it. A number
+past `min`/`max` is clamped and the line says so (`player.jump = 20 (clamped: 25 is above max 20)`);
+a word that is not the type is a usage error. `onChanged(value, previous)` runs after each change.
+`cheat = true` makes a change count as a cheat (`cheatsUsed`), and such a variable goes back to its
+default when Console Commands turns off and when Play stops. Values are never saved: they last until
+reset, their script goes, or the game ends. The handle reads and writes `jump.value` (a write is
+`DebugOverlay.setVariable`: clamped and called back like a typed line, but silent and never a cheat),
+`jump.default`, `jump:reset()`, `jump:isDefault()`. Also `DebugOverlay.getVariable(name)`,
+`setVariable(name, value)` (the result table: `value.clamped` says whether it clamped),
+`removeVariable(name)`, `getVariables()` and `differences()`. C++: `console::addVariable`,
+`console::variable`, `console::setVariable` (`debug/ConsoleCommands.h`).
+
+**The Variables tab** of the console lists the variables grouped by their dotted prefix (`player.jump`
+under **player**; names without a dot under **General**): a dot marks one off its default; a bool has
+an On/Off toggle, an enum a button that steps, a number with a range a slider (applied 4 times a
+second while dragged), anything else a field applied on Enter; **Reset** and **Reset All** put them
+back, and the filter searches names and descriptions. Each control runs the console line it stands
+for, so Console Commands gates it like the command field. The values are runtime state, as Inspector
+edits in Play: there is no undo; Reset is the way back.
+
 **`--command "<line>"`** runs a line in a player after its `Engine ready:` line (repeatable, one a
 frame; the web player takes `?command=...`), in players where Console Commands allows it (development
 players by default; elsewhere it exits 2). Each result is logged (`[command] give gold 10: ok`); one
 that is not `ok` logs an error, so `--fail-on-error` exits 3. With `--quit-after`, frames count from
 the last command.
+
+**The remote console.** A development build that Build And Run or `run_build` started on this
+computer, an Android device or emulator, an iOS Simulator or the browser takes console lines from the
+editor: the Console window's device strip has a **Command** field next to Stop and Screenshot (Tab
+completes from the device, Up/Down recall), and agents call `eval_lua {command, device}`. The output
+comes back in the device's log (category `device`). The player listens on 127.0.0.1 only, at a port it
+says in its log (`Remote console: listening on 127.0.0.1:<port>`), and answers only the editor's run:
+each run gets a fresh token that no other process can read (the environment on this computer and the
+iOS Simulator, a file in the app's private folder on Android, traded for a one-shot launch code by the
+web page). Android goes through `adb forward`; the web page relays the lines through the editor's web
+server. Console Commands gates the lines as it gates agents. An answer is final: a line the game did
+not take within 5 s (held at a breakpoint, loading, in the background) says it did not run, and it
+never runs later. A release player has no remote console (`--remote-console` is
+ignored there and it logs that it has none); build a Development Build.
 
 ## 5. The stats panel
 
@@ -261,6 +311,12 @@ does not wait, and only no new call starts. Do not hold a lock the listener take
   returns `command: {name, status, ok, lines, log, value, error, usage, cheat}`; `eval_lua {command:
   "help"}` lists the commands in `command.value`. Not `eval_lua {code: "DebugOverlay.executeCommand(...)"}`:
   that hides the result.
+- Variables: `eval_lua {command: "player.jump 6"}` sets one; a clamped set's result has `next` naming
+  `help <name>` (its range). `differences` lists what was changed, `reset player.*` puts it back.
+- A game on a device: start it with `run_build {device: "host", keep_running: true}` (or another
+  device id from `get_build_info devices: true`), then `eval_lua {command: "help", device: "host"}`;
+  `device: "auto"` picks the only running one. The result is the device's own (`mode: "device"`); no
+  Play is needed.
 - In Play: `eval_lua "return DebugOverlay.getStats()"` reads FPS and draw calls;
   `eval_lua "return Log.getEntries(20, {LogLevel.ERROR})"` reads errors with their traces;
   `eval_lua "DebugOverlay.showConsole()"` then `screenshot` shows the console; `send_input` with the
@@ -273,6 +329,8 @@ does not wait, and only no new call starts. Do not hold a lock the listener take
 |---|---|
 | Not enabled | per log line: the log's own cost, then one lock and one copy into the buffer (nothing with a buffer of 0); per frame: a branch per input event (the frame-time ring is the profiler's, recorded anyway) |
 | Enabled, nothing shown | the same; the overlay Scene stays loaded but is neither updated nor drawn |
+| Variables | no storage until the first `addVariable`; the Variables tab rebuilds only when a variable comes or goes and updates a row only when its value changed |
+| Remote console | a player without a token (every run the editor did not start, every release player) opens no socket and starts no thread; a development player with one: one thread waiting on its loopback port and one atomic load a frame; release players compile none of it |
 | Console open | rows appended as lines come (a full rebuild only when a filter, the search or collapse changes); stats text at 4 Hz and the graph at 10 Hz |
 | Memory | the buffer's slots, reserved at start so a line never allocates: about 250 KB for 500 lines and the 1,000 waiting for the main thread (longer lines grow their slot once), plus the overlay document while shown |
 

@@ -42,6 +42,11 @@ namespace jasperengine::editor {
             std::string prefix;
             std::string suffix;
             uint32_t line = 1;
+            // too short to tell which assets ("/ui/" .. x, an assets-relative name .. ".png"):
+            // find_references ignores it, a Referenced Only build keeps all it can name
+            bool broad = false;
+
+            bool matches(const std::string& projectRelative) const;
         };
         // A pattern of a script that matches a path
         struct RuntimePathMatch {
@@ -78,7 +83,9 @@ namespace jasperengine::editor {
         // the exporter checks the saved build)
         std::vector<DepEdge> fileEdgesOf(const Guid& referrer) const;
 
-        // The scripts' runtime-built paths that may name `targetPath`, up to `limit`; `total` counts them all
+        // A script's runtime-built paths, broad ones included
+        std::vector<RuntimePath> runtimePathsOf(const Guid& referrer) const;
+        // The scripts' runtime-built paths (not the broad ones) that may name `targetPath`, up to `limit`; `total` counts them all
         std::vector<RuntimePathMatch> runtimePathsTo(const std::string& targetPath, size_t limit, size_t& total) const;
 
         // The path of a referrer (project.yaml for projectReferrer())

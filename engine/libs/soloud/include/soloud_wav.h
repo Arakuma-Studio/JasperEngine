@@ -44,6 +44,8 @@ namespace SoLoud
 		virtual unsigned int getAudio(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize);
 		virtual result rewind();
 		virtual bool hasEnded();
+		// JasperEngine local patch: a held voice moves its offset, no copy
+		virtual bool skipHeld(unsigned int aFrames);
 	};
 
 	class Wav : public AudioSource

@@ -137,6 +137,7 @@ YAML::Node AppSettings::settingsData;
 YAML::Node AppSettings::loadedSettings;
 bool AppSettings::autosaveEnabled = true;
 bool AppSettings::networkOffline = false;
+bool AppSettings::checkForUpdates = true;
 bool AppSettings::uncompressedTexturePreviews = false;
 int AppSettings::autosaveIntervalSeconds = AppSettings::defaultAutosaveInterval;
 std::vector<hub::RecentProject> AppSettings::recentProjects;
@@ -449,6 +450,9 @@ bool AppSettings::applySettings(const YAML::Node& node) {
         // Network: the editor's own requests (Lospec)
         if (settingsData["network"] && settingsData["network"]["offline"]) {
             networkOffline = settingsData["network"]["offline"].as<bool>();
+        }
+        if (settingsData["network"] && settingsData["network"]["check_for_updates"] && settingsData["network"]["check_for_updates"].IsScalar()) {
+            checkForUpdates = settingsData["network"]["check_for_updates"].as<bool>(true);
         }
         if (settingsData["textures"] && settingsData["textures"]["uncompressed_previews"] && settingsData["textures"]["uncompressed_previews"].IsScalar()) {
             setUncompressedTexturePreviews(settingsData["textures"]["uncompressed_previews"].as<bool>(false));
@@ -813,6 +817,7 @@ bool AppSettings::saveSettings() {
 
         YAML::Node networkNode;
         networkNode["offline"] = networkOffline;
+        if (!checkForUpdates) networkNode["check_for_updates"] = false;
         settingsData["network"] = networkNode;
         if (uncompressedTexturePreviews) {
             settingsData["textures"]["uncompressed_previews"] = true;
@@ -1892,6 +1897,14 @@ bool AppSettings::isNetworkOffline() {
 
 void AppSettings::setNetworkOffline(bool offline) {
     networkOffline = offline;
+}
+
+bool AppSettings::getCheckForUpdates() {
+    return checkForUpdates;
+}
+
+void AppSettings::setCheckForUpdates(bool check) {
+    checkForUpdates = check;
 }
 
 bool AppSettings::getUncompressedTexturePreviews() {
