@@ -41,8 +41,8 @@ namespace jasperengine {
 
         // An index the content holds (the asset map, the cooked texture and model indexes...):
         // `each` gets the text of every copy of it, oldest first, so a reader that keeps the
-        // later entry per key merges them; how many copies there were (0: none). Today the one
-        // copy Data::open finds; the place mounted bundles' copies come in (content bundles R26).
+        // later entry per key merges them; how many copies there were (0: none). Without bundles the
+        // one copy Data::open finds; with bundles every active bundle's copy (content bundles R26).
         static size_t readIndex(const std::string& path, const std::function<void(const std::string& text)>& each);
 
         // ResourcePack::contentGeneration: what a cache of the content compares

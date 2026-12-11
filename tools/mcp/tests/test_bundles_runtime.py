@@ -1,0 +1,299 @@
+"""Content bundles in a real player (docs/specs/content-bundles.md AC5, AC6, AC7, AC10's end-to-end half, AC11):
+a game built with `base` only downloads and mounts a minigame bundle and plays its scene; the newest copy of a
+shared file wins whatever order the files come in; a newer base file replaces the embedded menu and an older
+one is ignored; an older bundle that uses a name the newest copy of a shared module lost runs its own copy
+while the newer bundle runs the newest, and is refused (needs_update) when the module is single-copy; a release player refuses an unsigned bundle; a base file whose menu fails twice at start is
+disabled and the embedded menu runs again.
+
+The project is made here (menu, a download-only minigame and a bonus bundle, a shared Lua module, a shared
+text file), the bundles are exported with the CLI at fixed stamps above the player build's (SOURCE_DATE_EPOCH),
+and the run's prebuilt glcore release runtime plays them headless. Needs JASPER_SLOW_BUILD=1, like
+test_build_profiles.py::test_profile_runs_in_a_real_player.
+"""
+
+import asyncio
+import functools
+import http.server
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import build_cache
+import harness
+from harness import Editor, skip
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_build_method import png_bytes  # noqa: E402
+
+CI = True
+PREBUILT_PLAYERS = ["glcore-release"]
+EDITOR = {"create": True, "name": "Bundles Runtime"}
+# a player build, six bundle exports and sixteen headless runs
+TIMEOUT = 5400
+
+PLAYER_STAMP = 1000
+
+ECONOMY = 'local M = {}\nfunction M.name() return "economy-%s" end\nreturn M\n'
+# the minigame's build of the module has a function the others lack (AC7)
+ECONOMY_OLD = 'local M = {}\nfunction M.name() return "economy-%s" end\nfunction M.oldName() return "old-%s" end\nreturn M\n'
+
+MENU = """local Menu = {}
+function Menu:start()
+    local E = require("shared.Economy")
+    print("menu economy=" .. E.name() .. " shared=" .. tostring(File.readText("asset://data/shared.txt")))
+    print("menu label=" .. tostring(File.readText("asset://data/menu.txt")))
+    for _, b in ipairs(Bundles.list()) do
+        print("bundle " .. b.name .. " " .. b.stamp .. " " .. b.source .. " " .. b.status)
+        if #b.privateModules > 0 then print("private " .. b.name .. " " .. table.concat(b.privateModules, ",")) end
+    end
+    local args = System.args or {}
+    if args[1] == "download" then
+        local path = Bundles.directory .. args[3]
+        Http.download(args[2], path, function(response)
+            if not response.ok then print("download failed " .. response.error) return end
+            Bundles.mount(path, {}, function(result, err)
+                if err then print("mount error " .. err.code .. ": " .. err.message) return end
+                print("mounted " .. table.concat(result.activated, ",") .. " scenes=" .. table.concat(result.scenes, ","))
+                SceneManager.loadScene("Mini")
+            end)
+        end)
+    elseif args[1] == "play" then
+        SceneManager.loadScene("Mini")
+    elseif args[1] == "bonus" then
+        SceneManager.loadScene("Bonus")
+    end
+end
+return Menu
+"""
+
+BROKEN_MENU = MENU.replace("function Menu:start()\n", "function Menu:start()\n    error(\"menu is broken\")\n", 1)
+
+MINI = """local Mini = {}
+function Mini:start()
+    local E = require("shared.Economy")
+    print("mini economy=" .. E.name() .. " old=" .. E.oldName() .. " shared=" .. tostring(File.readText("asset://data/shared.txt"))
+          .. " text=" .. tostring(File.readText("asset://data/mini.txt")))
+    self.texture = Texture("art/mini.png")
+    RegisterEngineEvent(self, "onUpdate")
+end
+function Mini:onUpdate()
+    if not self.texture then return end
+    local result = self.texture:load()
+    if self.texture:getWidth() > 0 then
+        print("mini texture width=" .. self.texture:getWidth())
+        self.texture = nil
+    elseif result.errorMessage ~= "" then
+        print("mini texture failed: " .. result.errorMessage)
+        self.texture = nil
+    end
+end
+return Mini
+"""
+
+BONUS = """local Bonus = {}
+function Bonus:start()
+    print("bonus economy=" .. require("shared.Economy").name() .. " shared=" .. tostring(File.readText("asset://data/shared.txt")))
+end
+return Bonus
+"""
+
+
+async def test_bundles_in_a_real_player(ed: Editor):
+    """AC5, AC6, AC10, AC11 end to end on the release glcore player"""
+    if os.environ.get("JASPER_SLOW_BUILD", "") in ("", "0"):
+        skip("set JASPER_SLOW_BUILD=1 to build and run a real player (the run builds its prebuilt runtime once)")
+    await build_cache.player_runtime(ed, "glcore", "release")
+    secret = ed.scratch.root / "keys" / "game.jbkey"
+    env = {**build_cache.player_env("glcore", "release"), "JASPER_BUNDLE_SIGNING_KEY": str(secret),
+           "SOURCE_DATE_EPOCH": str(PLAYER_STAMP)}
+    async with Editor(create=True, name="Bundles Real", env=env) as real:
+        project = real.project
+        cli_env = dict(os.environ, **env)
+
+        async def cli(*args: str) -> subprocess.CompletedProcess:
+            run = await asyncio.to_thread(subprocess.run, harness.editor_command() + list(args), capture_output=True, text=True,
+                                          timeout=1200, env=cli_env)
+            real.check_eq(run.returncode, 0, f"{args}: stdout {run.stdout[-3000:]} stderr {run.stderr[-3000:]}")
+            return run
+
+        def write(relative: str, text: str) -> None:
+            path = project / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+        async def export(name: str, stamp: int) -> Path:
+            out = real.scratch.root / f"export-{name}-{stamp}"
+            await cli("build", "--project", str(project), "--platform", "linux", "--bundle", name, "--stamp", str(stamp), "--out", str(out))
+            files = list(out.glob(f"{name}-linux*.jbundle"))
+            real.check_eq(len(files), 1, f"one bundle file in {out}: {list(out.iterdir())}")
+            return files[0]
+
+        # the project: a menu, a download-only minigame and a bonus bundle, sharing a module and a file
+        await real.call("tool_groups", enable=["shipping"])
+        write("data/shared.txt", "shared-base")
+        write("data/menu.txt", "menu-embedded")
+        write("data/mini.txt", "mini-only")
+        (project / "art").mkdir(parents=True, exist_ok=True)
+        (project / "art" / "mini.png").write_bytes(png_bytes(8, 8, (40, 200, 40)))
+        await real.call("sync_files")
+        await real.call("create_scene", name="Menu", path="scenes/Menu.scene", close_previous=True, unsaved="discard", in_build=True)
+        await real.call("create_entity", name="MenuProbe", type="empty")
+        await real.call("create_script", kind="lua", name="Menu", entity="MenuProbe", content=MENU)
+        await real.call("create_scene", name="Mini", path="scenes/Mini.scene", in_build=True)
+        await real.call("select_scene", scene="Mini")
+        await real.call("create_entity", name="MiniProbe", type="empty")
+        await real.call("create_script", kind="lua", name="Mini", entity="MiniProbe", content=MINI)
+        await real.call("create_entity", scene="Mini", name="MiniSprite", type="sprite",
+                        values={"sprite": {"width": 8, "height": 8}, "mesh": {"submeshes[0].material.baseColorTexture": "art/mini.png"}})
+        await real.call("create_scene", name="Bonus", path="scenes/Bonus.scene", in_build=True)
+        await real.call("select_scene", scene="Bonus")
+        await real.call("create_entity", name="BonusProbe", type="empty")
+        await real.call("create_script", kind="lua", name="Bonus", entity="BonusProbe", content=BONUS)
+        # the project's Lua folder: where create_script put the menu (the harness keeps new projects flat)
+        menus = [p for p in project.rglob("Menu.lua") if not any(part.startswith(".") for part in p.relative_to(project).parts)]
+        real.check_eq(len(menus), 1, f"one Menu.lua: {menus}")
+        lua = menus[0].parent.relative_to(project).as_posix()
+        lua = "" if lua == "." else lua + "/"
+        write(lua + "shared/Economy.lua", ECONOMY % "base")
+        await real.call("sync_files")
+        await real.call("save_project")
+        await real.call("edit_bundle", action="create", name="minigame", values={"scenes": ["scenes/Mini.scene"]})
+        await real.call("edit_bundle", action="create", name="bonus", values={"scenes": ["scenes/Bonus.scene"]})
+        await cli("bundle", "create-key", "--project", str(project))
+
+        # the player build: base only, stamp PLAYER_STAMP
+        out = real.scratch.root / "game"
+        r = await real.call("build_project", output_dir=str(out), mode="player", platform="linux", timeout_seconds=1200)
+        real.check_eq(r["status"], "succeeded", f"{r}")
+        index = json.loads((out / "bundles" / "index.json").read_text())
+        real.check_eq(index["bundles"], ["base"], "the minigame and bonus bundles are download-only")
+        real.check_eq(index["stamp"], PLAYER_STAMP)
+
+        # the bundles, each a later build of the project
+        write("data/shared.txt", "shared-2000")
+        write(lua + "shared/Economy.lua", ECONOMY_OLD % ("2000", "2000"))
+        mini = await export("minigame", 2000)
+        write("data/shared.txt", "shared-3000")
+        write(lua + "shared/Economy.lua", ECONOMY % "3000")
+        bonus = await export("bonus", 3000)
+        write("data/menu.txt", "menu-500")
+        older_base = await export("base", 500)
+        write("data/menu.txt", "menu-4000")
+        newer_base = await export("base", 4000)
+        write(lua + "Menu.lua", BROKEN_MENU)
+        broken_base = await export("base", 5000)
+        write(lua + "Menu.lua", MENU)
+        write(lua + "shared/Economy.lua", "---@single_copy\n" + ECONOMY % "3000")
+        single_bonus = await export("bonus", 3100)
+        write(lua + "shared/Economy.lua", ECONOMY % "3000")
+
+        async def play(*args: str, frames: int = 600) -> str:
+            run = await real.call("run_build", path=str(out), headless=True, quit_after=frames, log_lines=800,
+                                  args=(["--", *args] if args else []))
+            return "\n".join(run.get("log", [])) if isinstance(run.get("log"), list) else json.dumps(run)
+
+        # R34's other side: the folder the game reads bundles from, named at start
+        log = await play()
+        found = re.search(r"Bundles: 1 embedded, 0 files in (.+?); active: base 1000 \(embedded\)", log)
+        real.check(found is not None, f"the start names its bundles folder: {log[-4000:]}")
+        folder = Path(found.group(1))
+        folder = folder if folder.is_absolute() else out / folder
+        real.check_in("menu label=menu-embedded", log)
+        real.check_in("menu economy=economy-base shared=shared-base", log)
+
+        def seen(needle: str, log: str) -> None:
+            # on a miss, the game's lines (its prints, the bundles' and every error) rather than the log's head
+            lines = [line for line in log.splitlines() if re.search(r"ERROR|error|Bundles|^menu|^mini|^bonus|^bundle|^private|^mounted", line)]
+            real.check(needle in log, f"{needle!r} not in the game's log:\n" + "\n".join(lines)[-6000:])
+
+        def place(**files: Path) -> None:
+            folder.mkdir(parents=True, exist_ok=True)
+            for leftover in list(folder.glob("*.jbundle")) + [folder / "bundle-state.json"]:
+                leftover.unlink(missing_ok=True)
+            for name, source in files.items():
+                shutil.copyfile(source, folder / f"{name}.jbundle")
+
+        # AC5: downloaded (Http.download into Bundles.directory) and mounted while the game runs
+        place()
+        served = real.scratch.root / "served"
+        served.mkdir(exist_ok=True)
+        shutil.copyfile(mini, served / mini.name)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(served)))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}/{mini.name}"
+            log = await play("download", url, mini.name, frames=900)
+        finally:
+            server.shutdown()
+        seen("mounted minigame scenes=Mini", log)
+        seen("menu economy=economy-base", log)
+        # the embedded module lacks what the minigame uses: the minigame runs its own copy (R21)
+        seen("mini economy=economy-2000 old=old-2000", log)
+        seen("text=mini-only", log)
+        seen("mini texture width=8", log)
+
+        # AC5: the same file there before the start
+        place(minigame=mini)
+        log = await play("play")
+        seen("bundle minigame 2000 file active", log)
+        seen("mini economy=economy-2000 old=old-2000 shared=shared-2000 text=mini-only", log)
+        seen("mini texture width=8", log)
+
+        # AC6: the newer copy of the shared file and module, whichever file comes first
+        for first, second in ((("a", bonus), ("b", mini)), (("a", mini), ("b", bonus))):
+            place(**{first[0]: first[1], second[0]: second[1]})
+            log = await play()
+            seen("menu economy=economy-3000 shared=shared-3000", log)
+
+        # AC7: the minigame uses Economy.oldName, which the newest copy (bonus 3000) lacks: its scene runs its own
+        # copy, the bonus scene the newest, and Bundles.list() names the private module
+        place(minigame=mini, bonus=bonus)
+        log = await play("play")
+        seen("private minigame lua/shared/Economy.lua", log)
+        seen("mini economy=economy-2000 old=old-2000 shared=shared-3000", log)
+        log = await play("bonus")
+        seen("bonus economy=economy-3000 shared=shared-3000", log)
+        # AC7: with ---@single_copy the minigame is not mounted and needs an update
+        place(minigame=mini, bonus=single_bonus)
+        log = await play("play")
+        seen("bundle minigame 2000 file needs_update", log)
+        real.check("mini economy=" not in log, f"the refused bundle's scene did not play: {log[-3000:]}")
+
+        # AC6: a newer base replaces the embedded menu at the next start, an older one is ignored
+        place(base=older_base)
+        log = await play()
+        seen("menu label=menu-embedded", log)
+        seen("bundle base 500 file superseded", log)
+        place(base=newer_base)
+        log = await play()
+        seen("menu label=menu-4000", log)
+        seen("bundle base 4000 file active", log)
+
+        # AC10: a release player refuses an unsigned bundle
+        unsigned = real.scratch.root / "unsigned.jbundle"
+        data = bytearray(mini.read_bytes())
+        data[12] &= ~2   # the signed flag: no trailer follows the index
+        unsigned.write_bytes(bytes(data[:-80]))
+        place(minigame=unsigned)
+        log = await play("play")
+        seen("bad_signature", log)
+        seen("is not signed", log)
+        real.check("mini economy=" not in log, f"the unsigned bundle's scene did not play: {log[-3000:]}")
+
+        # AC11: a base whose menu fails at start is disabled after two starts; the third runs the embedded menu
+        place(base=broken_base)
+        for start in range(2):
+            log = await play()
+            seen("menu is broken", log)
+            seen("counts a failed start", log)
+        seen("is disabled from the next start", log)
+        log = await play()
+        real.check("menu is broken" not in log, f"the third start runs the embedded menu: {log[-3000:]}")
+        seen("menu label=menu-embedded", log)
+        seen("bundle base 5000 file disabled", log)

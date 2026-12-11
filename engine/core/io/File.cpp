@@ -119,6 +119,9 @@ unsigned int File::open(const char *aFilename, bool write){
             packed = std::move(entry);
             return FileErrors::FILEDATA_OK;
         }
+        // a mounted bundle's copy that failed its check: the build's older copy does not stand in
+        if (entry->reader.refused())
+            return FileErrors::FILE_NOT_FOUND;
     }
     return openOnDisk(aFilename, write);
 }

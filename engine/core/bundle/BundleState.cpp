@@ -172,7 +172,7 @@ Probation BundleState::status(const BundleFileId& id) const {
     return record ? record->status : Probation::Unseen;
 }
 
-StartCheck BundleState::checkStart(const std::vector<BundleFile>& files) {
+StartCheck BundleState::checkStart(const std::vector<BundleStateFile>& files) {
     StartCheck check;
     present = files;
 
@@ -195,22 +195,22 @@ StartCheck BundleState::checkStart(const std::vector<BundleFile>& files) {
 
     const size_t before = bundles.size();
     bundles.erase(std::remove_if(bundles.begin(), bundles.end(), [&](const BundleRecord& record) {
-        return std::none_of(files.begin(), files.end(), [&](const BundleFile& file) { return file.id == record.id; });
+        return std::none_of(files.begin(), files.end(), [&](const BundleStateFile& file) { return file.id == record.id; });
     }), bundles.end());
     if (bundles.size() != before) dirty = true;
 
-    for (const BundleFile& file : files) {
+    for (const BundleStateFile& file : files) {
         if (status(file.id) == Probation::Disabled) check.disabled.push_back(file);
         else check.usable.push_back(file);
     }
     return check;
 }
 
-StartBegin BundleState::beginStart(const std::vector<BundleFile>& active) {
+StartBegin BundleState::beginStart(const std::vector<BundleStateFile>& active) {
     StartBegin begin;
     probation.clear();
     sceneLoadedAt.reset();
-    for (const BundleFile& file : active) {
+    for (const BundleStateFile& file : active) {
         BundleRecord* record = findRecord(file.id);
         if (!record) {
             BundleRecord added;
@@ -252,7 +252,7 @@ HealthReport BundleState::becomeHealthy() {
     }
     // R31: the files this one replaced were kept only so the game could fall back to them
     for (const BundleFileId& id : report.healthy) {
-        for (const BundleFile& file : present) {
+        for (const BundleStateFile& file : present) {
             if (file.id.name == id.name && file.id.stamp < id.stamp &&
                 std::find(report.deletableFiles.begin(), report.deletableFiles.end(), file.file) == report.deletableFiles.end())
                 report.deletableFiles.push_back(file.file);

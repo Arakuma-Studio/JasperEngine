@@ -24,7 +24,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-    BundleFile bundleFile(const std::string& name, int64_t stamp, uint64_t size = 1000) {
+    BundleStateFile bundleFile(const std::string& name, int64_t stamp, uint64_t size = 1000) {
         return {{name, stamp, size}, name + "-" + std::to_string(stamp) + ".jbundle"};
     }
 
@@ -58,7 +58,7 @@ namespace {
     };
 
     // A start whose bundles were all on probation and became healthy through markHealthy
-    void startHealthy(BundleState& state, const std::vector<BundleFile>& present, const std::vector<BundleFile>& active) {
+    void startHealthy(BundleState& state, const std::vector<BundleStateFile>& present, const std::vector<BundleStateFile>& active) {
         state.checkStart(present);
         state.beginStart(active);
         state.markHealthy();
@@ -69,7 +69,7 @@ namespace {
 TEST_F(BundleStateTest, FirstStartPutsANewFileOnProbationAndWritesItDownBeforeMounting) {
     BundleState state;
     EXPECT_EQ(state.load(statePath()).kind, StateLoad::Kind::Missing);
-    const BundleFile a = bundleFile("base", 100);
+    const BundleStateFile a = bundleFile("base", 100);
     const StartCheck check = state.checkStart({a});
     ASSERT_EQ(check.usable.size(), 1u);
     EXPECT_TRUE(check.disabled.empty());
@@ -93,7 +93,7 @@ TEST_F(BundleStateTest, FirstStartPutsANewFileOnProbationAndWritesItDownBeforeMo
 
 TEST_F(BundleStateTest, TenSecondsAfterTheStartSceneWithoutAnErrorMakeItHealthy) {
     BundleState state = run();
-    const BundleFile a = bundleFile("base", 100);
+    const BundleStateFile a = bundleFile("base", 100);
     state.checkStart({a});
     state.beginStart({a});
 
@@ -118,7 +118,7 @@ TEST_F(BundleStateTest, TenSecondsAfterTheStartSceneWithoutAnErrorMakeItHealthy)
 
 TEST_F(BundleStateTest, MarkHealthyEndsProbationAtOnce) {
     BundleState state = run();
-    const BundleFile a = bundleFile("base", 100);
+    const BundleStateFile a = bundleFile("base", 100);
     state.checkStart({a});
     state.beginStart({a});
     EXPECT_EQ(state.markHealthy().healthy.size(), 1u);
@@ -130,7 +130,7 @@ TEST_F(BundleStateTest, MarkHealthyEndsProbationAtOnce) {
 }
 
 TEST_F(BundleStateTest, AScriptErrorInTheWindowFailsTheStartOnce) {
-    const BundleFile a = bundleFile("base", 100);
+    const BundleStateFile a = bundleFile("base", 100);
     {
         BundleState state = run();
         state.checkStart({a});
@@ -156,7 +156,7 @@ TEST_F(BundleStateTest, AScriptErrorInTheWindowFailsTheStartOnce) {
 
 TEST_F(BundleStateTest, AScriptErrorBeforeTheStartSceneLoadsCounts) {
     BundleState state = run();
-    const BundleFile a = bundleFile("base", 100);
+    const BundleStateFile a = bundleFile("base", 100);
     state.checkStart({a});
     state.beginStart({a});
     EXPECT_EQ(state.onScriptError(0.5).counted.size(), 1u);
@@ -164,7 +164,7 @@ TEST_F(BundleStateTest, AScriptErrorBeforeTheStartSceneLoadsCounts) {
 
 TEST_F(BundleStateTest, AScriptErrorAfterTheWindowElapsedDoesNotCount) {
     BundleState state = run();
-    const BundleFile a = bundleFile("base", 100);
+    const BundleStateFile a = bundleFile("base", 100);
     state.checkStart({a});
     state.beginStart({a});
     state.onStartSceneLoaded(0.0);
@@ -175,7 +175,7 @@ TEST_F(BundleStateTest, AScriptErrorAfterTheWindowElapsedDoesNotCount) {
 }
 
 TEST_F(BundleStateTest, ACrashBeforeHealthyCountsAtTheNextStart) {
-    const BundleFile a = bundleFile("base", 100);
+    const BundleStateFile a = bundleFile("base", 100);
     {
         BundleState state = run();
         state.checkStart({a});
@@ -197,7 +197,7 @@ TEST_F(BundleStateTest, ACrashBeforeHealthyCountsAtTheNextStart) {
 }
 
 TEST_F(BundleStateTest, ACleanExitIsNotAFailure) {
-    const BundleFile a = bundleFile("base", 100);
+    const BundleStateFile a = bundleFile("base", 100);
     {
         BundleState state = run();
         state.checkStart({a});
@@ -215,7 +215,7 @@ TEST_F(BundleStateTest, ACleanExitIsNotAFailure) {
 }
 
 TEST_F(BundleStateTest, ASuspendIsNotAFailureAndAResumeWritesTheStartDownAgain) {
-    const BundleFile a = bundleFile("base", 100);
+    const BundleStateFile a = bundleFile("base", 100);
     {
         BundleState state = run();
         state.checkStart({a});
@@ -237,8 +237,8 @@ TEST_F(BundleStateTest, ASuspendIsNotAFailureAndAResumeWritesTheStartDownAgain) 
 }
 
 TEST_F(BundleStateTest, TwoFailedStartsDisableAFileAndThePreviousOneStaysUsable) {
-    const BundleFile old = bundleFile("base", 100);
-    const BundleFile fresh = bundleFile("base", 200);
+    const BundleStateFile old = bundleFile("base", 100);
+    const BundleStateFile fresh = bundleFile("base", 200);
     {
         BundleState state = run();
         startHealthy(state, {old}, {old});
@@ -270,7 +270,7 @@ TEST_F(BundleStateTest, TwoFailedStartsDisableAFileAndThePreviousOneStaysUsable)
 }
 
 TEST_F(BundleStateTest, ASecondScriptErrorDisablesInThatSession) {
-    const BundleFile a = bundleFile("menu", 100);
+    const BundleStateFile a = bundleFile("menu", 100);
     {
         BundleState state = run();
         state.checkStart({a});
@@ -287,7 +287,7 @@ TEST_F(BundleStateTest, ASecondScriptErrorDisablesInThatSession) {
 }
 
 TEST_F(BundleStateTest, EnablePutsADisabledFileBackOnProbationWithNoFailedStart) {
-    const BundleFile a = bundleFile("menu", 100);
+    const BundleStateFile a = bundleFile("menu", 100);
     // the last of these starts finds it disabled and mounts nothing
     for (int start = 0; start <= kFailedStartsToDisable; start++) {
         BundleState state = run();
@@ -309,9 +309,9 @@ TEST_F(BundleStateTest, EnablePutsADisabledFileBackOnProbationWithNoFailedStart)
 }
 
 TEST_F(BundleStateTest, AFailedStartCountsAgainstEveryBundleOnProbation) {
-    const BundleFile healthy = bundleFile("base", 100);
-    const BundleFile a = bundleFile("minigame-a", 300);
-    const BundleFile b = bundleFile("minigame-b", 400);
+    const BundleStateFile healthy = bundleFile("base", 100);
+    const BundleStateFile a = bundleFile("minigame-a", 300);
+    const BundleStateFile b = bundleFile("minigame-b", 400);
     {
         BundleState state = run();
         startHealthy(state, {healthy}, {healthy});
@@ -337,8 +337,8 @@ TEST_F(BundleStateTest, AFailedStartCountsAgainstEveryBundleOnProbation) {
 }
 
 TEST_F(BundleStateTest, AFileMountedWhileTheGameRunsIsNotOnProbationInThatSession) {
-    const BundleFile base = bundleFile("base", 100);
-    const BundleFile mounted = bundleFile("minigame-n", 500);
+    const BundleStateFile base = bundleFile("base", 100);
+    const BundleStateFile mounted = bundleFile("minigame-n", 500);
     {
         BundleState state = run();
         startHealthy(state, {base}, {base});
@@ -360,10 +360,10 @@ TEST_F(BundleStateTest, AFileMountedWhileTheGameRunsIsNotOnProbationInThatSessio
 }
 
 TEST_F(BundleStateTest, AHealthyFileReportsTheOlderFilesOfItsNameForDeletion) {
-    const BundleFile v1 = bundleFile("base", 100);
-    const BundleFile v2 = bundleFile("base", 200);
-    const BundleFile v3 = bundleFile("base", 300);
-    const BundleFile other = bundleFile("minigame-n", 50);
+    const BundleStateFile v1 = bundleFile("base", 100);
+    const BundleStateFile v2 = bundleFile("base", 200);
+    const BundleStateFile v3 = bundleFile("base", 300);
+    const BundleStateFile other = bundleFile("minigame-n", 50);
     {
         BundleState state = run();
         startHealthy(state, {v1, other}, {v1, other});
@@ -389,7 +389,7 @@ TEST_F(BundleStateTest, AHealthyFileReportsTheOlderFilesOfItsNameForDeletion) {
 }
 
 TEST_F(BundleStateTest, ACorruptStateIsAnEmptyStateAndIsReported) {
-    const BundleFile a = bundleFile("base", 100);
+    const BundleStateFile a = bundleFile("base", 100);
     const std::vector<std::string> damaged = {
         "{not json",
         "[1, 2]",
@@ -435,8 +435,8 @@ TEST_F(BundleStateTest, TheFileRoundTripsAndKeepsKeysOfANewerPlayer) {
     // another size is another file
     EXPECT_EQ(state.status({"base", 100, 999}), Probation::Unseen);
 
-    const BundleFile base = {{"base", 100, 1000}, "base-100.jbundle"};
-    const BundleFile n = {{"minigame-n", 7, 9}, "n.jbundle"};
+    const BundleStateFile base = {{"base", 100, 1000}, "base-100.jbundle"};
+    const BundleStateFile n = {{"minigame-n", 7, 9}, "n.jbundle"};
     state.checkStart({base, n});
     state.beginStart({base, n});
     const nlohmann::json saved = nlohmann::json::parse(stateText());
@@ -450,8 +450,8 @@ TEST_F(BundleStateTest, TheFileRoundTripsAndKeepsKeysOfANewerPlayer) {
 }
 
 TEST_F(BundleStateTest, AFileThatIsGoneLosesItsRecord) {
-    const BundleFile a = bundleFile("base", 100);
-    const BundleFile b = bundleFile("minigame-n", 100);
+    const BundleStateFile a = bundleFile("base", 100);
+    const BundleStateFile b = bundleFile("minigame-n", 100);
     {
         BundleState state = run();
         startHealthy(state, {a, b}, {a, b});
@@ -475,7 +475,7 @@ TEST_F(BundleStateTest, NothingIsWrittenWithoutAChange) {
     }
     EXPECT_FALSE(dir.exists(kStateFileName));
 
-    const BundleFile a = bundleFile("base", 100);
+    const BundleStateFile a = bundleFile("base", 100);
     {
         BundleState state = run();
         startHealthy(state, {a}, {a});
@@ -496,7 +496,7 @@ TEST_F(BundleStateTest, NothingIsWrittenWithoutAChange) {
 }
 
 TEST_F(BundleStateTest, AFailedWriteIsReportedAndTriedAgainAtTheNextChange) {
-    const BundleFile a = bundleFile("base", 100);
+    const BundleStateFile a = bundleFile("base", 100);
     BundleState state = run();
     state.checkStart({a});
     io::setAtomicFileFaultInjector([](std::string_view step, const fs::path&) {
