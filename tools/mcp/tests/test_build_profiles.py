@@ -853,7 +853,7 @@ async def lua_later(ed: Editor, code: str, result: str) -> object:
     once the code set it"""
     await ed.call("eval_lua", code=f"_G.{result} = nil Timer.nextFrame(function() {code} end)")
     r = await ed.call_raw("wait", {"until": f"_G.{result} ~= nil", "timeout_seconds": 60})
-    ed.check(not r.get("isError"), f"the game ran it: {r}")
+    ed.check(not r.is_error, f"the game ran it: {r.text}")
     return (await ed.call("eval_lua", code=f"return _G.{result}"))["values"][0]
 
 
@@ -906,7 +906,7 @@ async def test_bundle_simulate_not_installed_in_play(ed: Editor):
             ed.check_eq(await lua_later(ed, f"local d = Data() _G.code = d:open('{only_bonus}')", "code"), 0)
             ed.check_eq(await lua_later(ed, "_G.loaded = SceneManager.loadScene('Bonus')", "loaded"), True)
             r = await ed.call_raw("wait", {"until": "SceneManager.getCurrentSceneName() == 'Bonus'", "timeout_seconds": 60})
-            ed.check(not r.get("isError"), f"the scene loads from the project: {r}")
+            ed.check(not r.is_error, f"the scene loads from the project: {r.text}")
         finally:
             await ed.call("play", action="stop")
 
@@ -944,7 +944,7 @@ async def test_bundle_play_trace(ed: Editor):
         try:
             ed.check_eq(await lua_later(ed, "_G.loaded = SceneManager.loadScene('Bonus')", "loaded"), True)
             r = await ed.call_raw("wait", {"until": "SceneManager.getCurrentSceneName() == 'Bonus'", "timeout_seconds": 60})
-            ed.check(not r.get("isError"), f"{r}")
+            ed.check(not r.is_error, f"{r.text}")
             # the path exists only at run time: no literal or pattern of any script names it
             ed.check_eq(await lua_later(ed, "local d = Data() _G.code = d:open(string.reverse('txt.terces/atadsunob'))", "code"), 0)
             await ed.console_since(None)
