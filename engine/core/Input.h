@@ -191,6 +191,7 @@
 #include <string>
 #include "Export.h"
 #include "math/Vector2.h"
+#include "math/Vector3.h"
 #include "System.h"
 
 // Gamepads with their own edge and level state at once (more connect and are ignored)
@@ -493,6 +494,37 @@ namespace jasperengine {
         // Unity's Input.deviceOrientation: how the device is held (FaceUp/FaceDown on iOS),
         // Unknown where nothing reports it (desktops, flat Android devices)
         static DeviceOrientation getDeviceOrientation();
+
+        // ---- the accelerometer (Unity's Input.acceleration; docs/specs/input-device-awareness.md,
+        // "Device motion"): g, Unity's convention (x right, y up, z toward the viewer; face up
+        // (0, 0, -1))
+        // a sample in the device's frame (Engine::systemAcceleration): the window's last one is the
+        // frame's, and stays until another comes
+        static void addAccelerationSample(const Vector3& deviceG);
+        // the frame's sample, turned into the interface's frame while compensateSensors. Reading it
+        // starts the sensor (nothing runs before): (0, 0, 0) until the first sample, a few frames
+        // later on a device (getAccelerationEventCount() > 0 then)
+        static Vector3 getAcceleration();
+        // samples in the frame's window; reading it starts the sensor as getAcceleration does
+        static int getAccelerationEventCount();
+        // the platform has an accelerometer, or a sample came (an input script, the editor's
+        // simulation); asking does not start it
+        static bool hasAccelerometer();
+        // a sample came since the Play (Input::reset) began
+        static bool hasAccelerationSample();
+        // Unity's Input.compensateSensors, true by default (reset with the Play)
+        static void setCompensateSensors(bool compensate);
+        static bool getCompensateSensors();
+        // for the editor's views, without starting the sensor: the frame's sample as the device
+        // gave it, the value getAcceleration reads, and whether the sensor runs
+        static Vector3 getDeviceAcceleration();
+        static Vector3 peekAcceleration();
+        static bool isAccelerometerActive();
+        // Engine::systemPause / systemResume: the sensor stops while the app is paused and starts
+        // again on resume when it ran
+        static void pauseSensors(bool paused);
+        // the sensor stops once the game has not read it for this many unscaled seconds
+        static constexpr double ACCELEROMETER_IDLE_SECONDS = 3.0;
 
         static size_t findTouchIndex(int pointer);
         static size_t findGamepadIndex(int id);

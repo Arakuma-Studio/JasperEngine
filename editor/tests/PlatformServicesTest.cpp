@@ -31,6 +31,7 @@
 #include <filesystem>
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <thread>
 #include <regex>
@@ -66,8 +67,22 @@ namespace {
         std::vector<bool> keepScreenOn;
         std::vector<FramePacing> pacings;
         std::vector<std::string> opened;
+        // the accelerometer: whether there is one, what Input asked, the samples a poll delivers
+        bool accelerometer = false;
+        int displayRotation = 0;
+        std::vector<bool> accelerometerActive;
+        int accelerometerPolls = 0;
+        std::vector<Vector3> accelerometerSamples;
 
         int getScreenWidth() override { return width; }
+        bool hasAccelerometer() override { return accelerometer; }
+        void setAccelerometerActive(bool active) override { accelerometerActive.push_back(active); }
+        void pollAccelerometer() override {
+            accelerometerPolls++;
+            for (const Vector3& sample : accelerometerSamples) Engine::systemAcceleration(sample.x, sample.y, sample.z);
+            accelerometerSamples.clear();
+        }
+        int getDisplayRotation() override { return displayRotation; }
         int getScreenHeight() override { return height; }
         std::vector<std::string> getPreferredLocales() override { return locales; }
         std::string getRegionOverride() override { return region; }
@@ -302,6 +317,169 @@ TEST(PlatformRules, DeviceAndInterfaceOrientationAgree) {
                 << "rotation " << rotation << (naturalPortrait ? " phone" : " tablet");
         }
     }
+}
+
+// ---- the accelerometer (#967; docs/specs/input-device-awareness.md "Device motion") ----------
+
+namespace {
+
+    void expectNearVector(const Vector3& actual, const Vector3& expected, const std::string& what) {
+        EXPECT_NEAR(actual.x, expected.x, 0.01f) << what;
+        EXPECT_NEAR(actual.y, expected.y, 0.01f) << what;
+        EXPECT_NEAR(actual.z, expected.z, 0.01f) << what;
+    }
+
+}
+
+// The Android emulator's `adb emu sensor set acceleration x:y:z` (m/s^2, the natural frame of a
+// natural-portrait phone, gravity included) and what Input.acceleration reads in each screen
+// orientation: upright and turned 30 degrees right as the player sees it, with compensateSensors
+// on (Unity's default: turned with the screen) and off (the device's frame)
+TEST(PlatformRules, AccelerationOfTheEmulatorRows) {
+    struct Row { ScreenOrientation orientation; Vector3 injected; Vector3 compensated; };
+    const Row rows[] = {
+        {P, Vector3(0.0f, 9.81f, 0.0f), Vector3(0.0f, -1.0f, 0.0f)},
+        {P, Vector3(-4.905f, 8.496f, 0.0f), Vector3(0.5f, -0.866f, 0.0f)},
+        {LL, Vector3(9.81f, 0.0f, 0.0f), Vector3(0.0f, -1.0f, 0.0f)},
+        {LL, Vector3(8.496f, 4.905f, 0.0f), Vector3(0.5f, -0.866f, 0.0f)},
+        {PU, Vector3(0.0f, -9.81f, 0.0f), Vector3(0.0f, -1.0f, 0.0f)},
+        {PU, Vector3(4.905f, -8.496f, 0.0f), Vector3(0.5f, -0.866f, 0.0f)},
+        {LR, Vector3(-9.81f, 0.0f, 0.0f), Vector3(0.0f, -1.0f, 0.0f)},
+        {LR, Vector3(-8.496f, -4.905f, 0.0f), Vector3(0.5f, -0.866f, 0.0f)},
+    };
+    for (const Row& row : rows) {
+        const Vector3 device = PlatformRules::accelerationFromReaction(row.injected);
+        const int rotation = PlatformRules::rotationOf(row.orientation);
+        const std::string what = std::string(PlatformRules::orientationName(row.orientation)) + " " + row.injected.toString();
+        expectNearVector(PlatformRules::compensateAcceleration(device, rotation, true), row.compensated, what + " compensated");
+        expectNearVector(PlatformRules::compensateAcceleration(device, rotation, false), row.injected * (-1.0f / 9.80665f), what + " device");
+    }
+    // face up reads the same in every orientation
+    for (ScreenOrientation orientation : {P, LL, PU, LR}) {
+        const Vector3 device = PlatformRules::accelerationFromReaction(Vector3(0.0f, 0.0f, 9.81f));
+        expectNearVector(PlatformRules::compensateAcceleration(device, PlatformRules::rotationOf(orientation), true),
+                         Vector3(0.0f, 0.0f, -1.0f), PlatformRules::orientationName(orientation));
+    }
+}
+
+TEST(PlatformRules, AccelerationTurnsByTheDisplayRotation) {
+    const Vector3 v(0.1f, 0.2f, 0.3f);
+    // a quarter turn counterclockwise: the screen's right is the device's up (Unity: (-y, x, z))
+    EXPECT_EQ(PlatformRules::compensateAcceleration(v, 90, true), Vector3(-0.2f, 0.1f, 0.3f));
+    EXPECT_EQ(PlatformRules::compensateAcceleration(v, 180, true), Vector3(-0.1f, -0.2f, 0.3f));
+    EXPECT_EQ(PlatformRules::compensateAcceleration(v, 270, true), Vector3(0.2f, -0.1f, 0.3f));
+    EXPECT_EQ(PlatformRules::compensateAcceleration(v, 0, true), v);
+    // the nearest quarter, and window.orientation's -90
+    EXPECT_EQ(PlatformRules::compensateAcceleration(v, 80, true), PlatformRules::compensateAcceleration(v, 90, true));
+    EXPECT_EQ(PlatformRules::compensateAcceleration(v, -90, true), PlatformRules::compensateAcceleration(v, 270, true));
+    // a natural-landscape tablet shown in its natural landscape (Android rotation 0): its frame is
+    // the screen's already, whatever Screen.orientation calls it
+    EXPECT_EQ(PlatformRules::compensateAcceleration(v, 0, true), v);
+    for (int rotation : {0, 90, 180, 270}) EXPECT_EQ(PlatformRules::compensateAcceleration(v, rotation, false), v);
+    EXPECT_EQ(PlatformRules::rotationOf(AUTO), 0);
+    EXPECT_EQ(PlatformRules::accelerationFromReaction(Vector3(0.0f, 0.0f, PlatformRules::STANDARD_GRAVITY)), Vector3(0.0f, 0.0f, -1.0f));
+}
+
+namespace {
+
+    void accelerometerFrames(int frames) {
+        for (int i = 0; i < frames; i++) {
+            Input::beginFrame(1.0 / 60.0);
+            Input::endFrame();
+        }
+    }
+
+}
+
+// "A disabled feature costs nothing": no read, no sensor; the first read starts it, reads (0, 0, 0)
+// until its first sample, which the next latch takes; it stops after 3 s without a read
+TEST_F(PlatformServicesTest, AccelerometerRunsOnlyWhileTheGameReadsIt) {
+    Input::reset();
+    system.accelerometer = true;
+    accelerometerFrames(10);
+    EXPECT_TRUE(Input::hasAccelerometer());
+    EXPECT_TRUE(system.accelerometerActive.empty()) << "asking hasAccelerometer starts nothing";
+    EXPECT_EQ(system.accelerometerPolls, 0);
+    EXPECT_FALSE(Input::isAccelerometerActive());
+
+    EXPECT_EQ(Input::getAcceleration(), Vector3(0.0f, 0.0f, 0.0f));
+    EXPECT_EQ(Input::getAccelerationEventCount(), 0);
+    ASSERT_EQ(system.accelerometerActive, std::vector<bool>{true});
+    system.accelerometerSamples = {Vector3(0.2f, 0.0f, -0.9f), Vector3(0.5f, 0.0f, -0.866f)};
+    accelerometerFrames(1);
+    EXPECT_EQ(system.accelerometerPolls, 1);
+    EXPECT_EQ(Input::getAcceleration(), Vector3(0.5f, 0.0f, -0.866f));
+    EXPECT_EQ(Input::getAccelerationEventCount(), 2);
+    // a level: a frame without a sample keeps it
+    accelerometerFrames(1);
+    EXPECT_EQ(Input::getAcceleration(), Vector3(0.5f, 0.0f, -0.866f));
+    EXPECT_EQ(Input::getAccelerationEventCount(), 0);
+
+    // compensateSensors: turned with the interface (LandscapeLeft: 90), or the device's frame
+    system.displayRotation = 90;
+    EXPECT_EQ(Input::getAcceleration(), Vector3(0.0f, 0.5f, -0.866f));
+    Input::setCompensateSensors(false);
+    EXPECT_EQ(Input::getAcceleration(), Vector3(0.5f, 0.0f, -0.866f));
+    EXPECT_EQ(Input::getDeviceAcceleration(), Vector3(0.5f, 0.0f, -0.866f));
+
+    // unread for 3 s: it stops; a read starts it again
+    const int polls = system.accelerometerPolls;
+    accelerometerFrames(200);
+    EXPECT_EQ(system.accelerometerActive, (std::vector<bool>{true, false}));
+    EXPECT_FALSE(Input::isAccelerometerActive());
+    EXPECT_LE(system.accelerometerPolls, polls + 181);
+    const int stoppedPolls = system.accelerometerPolls;
+    accelerometerFrames(10);
+    EXPECT_EQ(system.accelerometerPolls, stoppedPolls) << "a stopped sensor is not polled";
+    Input::getAcceleration();
+    EXPECT_EQ(system.accelerometerActive, (std::vector<bool>{true, false, true}));
+
+    // Play stop: stopped, compensateSensors back to its default
+    Input::reset();
+    EXPECT_EQ(system.accelerometerActive, (std::vector<bool>{true, false, true, false}));
+    EXPECT_TRUE(Input::getCompensateSensors());
+    EXPECT_EQ(Input::getDeviceAcceleration(), Vector3(0.0f, 0.0f, 0.0f));
+}
+
+TEST_F(PlatformServicesTest, AccelerometerStopsWhileTheAppIsPaused) {
+    Input::reset();
+    system.accelerometer = true;
+    Input::getAcceleration();
+    ASSERT_EQ(system.accelerometerActive, std::vector<bool>{true});
+    Engine::systemPause();
+    EXPECT_EQ(system.accelerometerActive, (std::vector<bool>{true, false}));
+    // a read while paused starts nothing
+    Input::getAcceleration();
+    EXPECT_EQ(system.accelerometerActive.size(), 2u);
+    Engine::systemResume();
+    EXPECT_EQ(system.accelerometerActive, (std::vector<bool>{true, false, true}));
+    Input::reset();
+
+    // a sensor that never ran stays off across a pause
+    system.accelerometerActive.clear();
+    Engine::systemPause();
+    Engine::systemResume();
+    EXPECT_TRUE(system.accelerometerActive.empty());
+    Input::reset();
+}
+
+TEST_F(PlatformServicesTest, AccelerometerOfDesktopsAndInjectedSamples) {
+    Input::reset();
+    // a desktop: none, (0, 0, 0)
+    EXPECT_FALSE(Input::hasAccelerometer());
+    EXPECT_EQ(Input::getAcceleration(), Vector3(0.0f, 0.0f, 0.0f));
+    // a sample (an input script, the web's first devicemotion event) shows there is one
+    Engine::systemAcceleration(0.0f, -1.0f, 0.0f);
+    EXPECT_TRUE(Input::hasAccelerometer());
+    EXPECT_TRUE(Input::hasAccelerationSample());
+    Input::beginFrame();
+    EXPECT_EQ(Input::getAcceleration(), Vector3(0.0f, -1.0f, 0.0f));
+    // not a number: dropped
+    Engine::systemAcceleration(std::nanf(""), 0.0f, 0.0f);
+    Input::beginFrame();
+    EXPECT_EQ(Input::getAcceleration(), Vector3(0.0f, -1.0f, 0.0f));
+    Input::reset();
+    EXPECT_FALSE(Input::hasAccelerometer());
 }
 
 TEST(PlatformRules, IosMasks) {
@@ -860,6 +1038,36 @@ TEST(EditorPlatform, SimulatedDeviceTurnsForTheGamesRequests) {
     editor::Platform::setSimulatedLanguage("");
     EXPECT_EQ(platform.getDeviceType(), DeviceType::Desktop);
     EXPECT_EQ(platform.getDeviceOrientation(), DeviceOrientation::Unknown);
+}
+
+// The Game view's Tilt: a simulated device has an accelerometer, lying face up until moved; the
+// game's first read gets it, a later Tilt goes to the game while it reads
+TEST(EditorPlatform, SimulatedDeviceHasAnAccelerometer) {
+    Project project;
+    editor::Platform platform(&project);
+    System* previous = SystemTestAccess::swap(&platform);
+    Input::reset();
+    EXPECT_FALSE(platform.hasAccelerometer());
+    EXPECT_EQ(platform.getDisplayRotation(), 0);
+    const DeviceProfile* pixel = findDeviceProfile("pixel_8");
+    ASSERT_NE(pixel, nullptr);
+    editor::Platform::setSimulatedDevice(pixel, P);
+    EXPECT_TRUE(Input::hasAccelerometer());
+    editor::Platform::setShownOrientation(LL);
+    EXPECT_EQ(platform.getDisplayRotation(), 90);
+    editor::Platform::setShownOrientation(P);
+
+    EXPECT_EQ(Input::getAcceleration(), Vector3(0.0f, 0.0f, 0.0f));
+    Input::beginFrame();
+    EXPECT_EQ(Input::getAcceleration(), Vector3(0.0f, 0.0f, -1.0f));
+    editor::Platform::setSimulatedAcceleration(Vector3(0.5f, 0.0f, -0.866f));
+    Input::beginFrame();
+    EXPECT_EQ(Input::getAcceleration(), Vector3(0.5f, 0.0f, -0.866f));
+
+    Input::reset();
+    editor::Platform::setSimulatedAcceleration(Vector3(0.0f, 0.0f, -1.0f));
+    editor::Platform::setSimulatedDevice(nullptr, P);
+    SystemTestAccess::swap(previous);
 }
 
 // ---- the generated project's platform sources ------------------------------------------------

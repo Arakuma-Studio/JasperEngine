@@ -17,9 +17,13 @@
 #include "util/PlatformRules.h"
 #include "util/StringUtils.h"
 
+#include <android/looper.h>
+#include <android/sensor.h>
 #include <android/window.h>
+#include <dlfcn.h>
 #include <game-activity/GameActivity.h>
 #include <swappy/swappyGL.h>
+#include "Engine.h"
 
 static int android_read(void* cookie, char* buf, int size) {
     return AAsset_read((AAsset*)cookie, buf, size);
@@ -437,7 +441,107 @@ int callPlatformInt(jmethodID method, bool withActivity, int fallback){
 
 jasperengine::DeviceOrientation lastDeviceOrientation = jasperengine::DeviceOrientation::Unknown;
 
+// Input.acceleration: the NDK's sensor queue on the game thread's looper, which the activity's native
+// loop polls. Its callback drains the queue (an unread queue would wake the loop again at once) into
+// the samples pollAccelerometer hands to the engine before the next input latch.
+struct AndroidAccelerometer {
+    bool looked = false;
+    ASensorManager* manager = nullptr;
+    const ASensor* sensor = nullptr;
+    ASensorEventQueue* queue = nullptr;
+    bool enabled = false;
+    std::vector<jasperengine::Vector3> samples;     // m/s^2, as the sensor reports them
+};
+AndroidAccelerometer accelerometer;
+// at most this many samples wait between two frames (a frame that took long keeps the latest)
+constexpr size_t ACCELEROMETER_MAX_SAMPLES = 32;
+// 60 Hz, as Unity samples it; under Android 12's 200 Hz cap that needs a permission
+constexpr int32_t ACCELEROMETER_PERIOD_US = 16667;
+
+void drainAccelerometer(){
+    if (!accelerometer.queue) return;
+    ASensorEvent events[8];
+    ssize_t count = 0;
+    while ((count = ASensorEventQueue_getEvents(accelerometer.queue, events, 8)) > 0){
+        for (ssize_t i = 0; i < count; i++){
+            if (events[i].type != ASENSOR_TYPE_ACCELEROMETER) continue;
+            if (accelerometer.samples.size() >= ACCELEROMETER_MAX_SAMPLES)
+                accelerometer.samples.erase(accelerometer.samples.begin());
+            accelerometer.samples.emplace_back(events[i].acceleration.x, events[i].acceleration.y, events[i].acceleration.z);
+        }
+    }
+}
+
+int accelerometerEvents(int fd, int events, void* data){
+    drainAccelerometer();
+    return 1;
+}
+
+// ASensorManager_getInstanceForPackage is API 26, and ASensorManager_getInstance is deprecated from
+// there: both are looked up, so the minSdk 21 build links and warns about neither
+ASensorManager* sensorManager(const std::string& package){
+    if (accelerometer.looked) return accelerometer.manager;
+    accelerometer.looked = true;
+    void* library = dlopen("libandroid.so", RTLD_NOW);
+    if (!library) return nullptr;
+    auto forPackage = reinterpret_cast<ASensorManager* (*)(const char*)>(dlsym(library, "ASensorManager_getInstanceForPackage"));
+    auto legacy = reinterpret_cast<ASensorManager* (*)()>(dlsym(library, "ASensorManager_getInstance"));
+    if (forPackage) accelerometer.manager = forPackage(package.c_str());
+    else if (legacy) accelerometer.manager = legacy();
+    if (accelerometer.manager)
+        accelerometer.sensor = ASensorManager_getDefaultSensor(accelerometer.manager, ASENSOR_TYPE_ACCELEROMETER);
+    return accelerometer.manager;
+}
+
 } // namespace
+
+bool JasperEngineAndroid::hasAccelerometer(){
+    return sensorManager(getAppIdentifier()) && accelerometer.sensor;
+}
+
+void JasperEngineAndroid::setAccelerometerActive(bool active){
+    if (!active){
+        if (accelerometer.enabled)
+            ASensorEventQueue_disableSensor(accelerometer.queue, accelerometer.sensor);
+        accelerometer.enabled = false;
+        accelerometer.samples.clear();
+        return;
+    }
+    if (accelerometer.enabled || !hasAccelerometer()) return;
+    if (!accelerometer.queue){
+        ALooper* looper = ALooper_forThread();
+        if (!looper) return;
+        accelerometer.queue = ASensorManager_createEventQueue(accelerometer.manager, looper, ALOOPER_POLL_CALLBACK,
+                                                              accelerometerEvents, nullptr);
+        if (!accelerometer.queue) return;
+    }
+    if (ASensorEventQueue_enableSensor(accelerometer.queue, accelerometer.sensor) < 0){
+        jasperengine::Log::warn("The accelerometer did not start: Input.acceleration stays (0, 0, 0)");
+        return;
+    }
+    ASensorEventQueue_setEventRate(accelerometer.queue, accelerometer.sensor,
+                                   std::max(ASensor_getMinDelay(accelerometer.sensor), ACCELEROMETER_PERIOD_US));
+    accelerometer.enabled = true;
+    accelerometer.samples.clear();
+    // a sample the sensor already has is the read's (usually none yet: the first comes a period later)
+    drainAccelerometer();
+    pollAccelerometer();
+}
+
+void JasperEngineAndroid::pollAccelerometer(){
+    if (!accelerometer.enabled) return;
+    drainAccelerometer();
+    for (const jasperengine::Vector3& sample : accelerometer.samples){
+        const jasperengine::Vector3 g = jasperengine::PlatformRules::accelerationFromReaction(sample);
+        jasperengine::Engine::systemAcceleration(g.x, g.y, g.z);
+    }
+    accelerometer.samples.clear();
+}
+
+int JasperEngineAndroid::getDisplayRotation(){
+    const int rotation = NativeEngine::getInstance()->getDisplayRotation();
+    return rotation < 0 ? 0 : rotation;
+}
 
 bool JasperEngineAndroid::platformOpenURL(const std::string& url){
     JniData& jniData = NativeEngine::getInstance()->getJniData();

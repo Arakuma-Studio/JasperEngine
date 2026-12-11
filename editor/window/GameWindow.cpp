@@ -28,6 +28,7 @@
 #include "device/Device.h"
 #include "device/QualityResolver.h"
 #include "Platform.h"
+#include "Input.h"
 #include "Screen.h"
 #include "util/PlatformRules.h"
 #include "window/DeviceProfiles.h"
@@ -1387,6 +1388,9 @@ void editor::GameWindow::drawDeviceMenu() {
             }
             ImGui::EndMenu();
         }
+        if (ImGui::MenuItem("Tilt...", nullptr, false, device != nullptr))
+            tiltOpen = true;
+        ImGui::SetItemTooltip("The simulated device's accelerometer (Input.acceleration); pick a device first");
         ImGui::EndCombo();
     }
     ImGui::SetItemTooltip("Device simulation: the phone or tablet the game sees (System.getDeviceModel, Screen.dpi, "
@@ -1455,6 +1459,36 @@ void editor::GameWindow::drawDeviceMenu() {
             saveSettings();
             ImGui::CloseCurrentPopup();
         }
+        ImGui::EndPopup();
+    }
+
+    if (tiltOpen) {
+        ImGui::OpenPopup("Simulated Tilt##GameTilt");
+        tiltOpen = false;
+    }
+    if (ImGui::BeginPopup("Simulated Tilt##GameTilt")) {
+        // the device's own frame in g, as Input.acceleration reads it with compensateSensors off
+        ImGui::TextUnformatted("Accelerometer in g, the device's frame (x right, y up, z toward you):");
+        Vector3 acceleration = simulation.acceleration;
+        bool changed = false;
+        ImGui::SetNextItemWidth(Theme::dpi(220.0f));
+        changed |= ImGui::SliderFloat("X##GameTilt", &acceleration.x, -1.0f, 1.0f, "%.2f");
+        ImGui::SetNextItemWidth(Theme::dpi(220.0f));
+        changed |= ImGui::SliderFloat("Y##GameTilt", &acceleration.y, -1.0f, 1.0f, "%.2f");
+        ImGui::SetNextItemWidth(Theme::dpi(220.0f));
+        changed |= ImGui::SliderFloat("Z##GameTilt", &acceleration.z, -1.0f, 1.0f, "%.2f");
+        if (ImGui::Button("Face Up##GameTilt")) {
+            acceleration = Vector3(0.0f, 0.0f, -1.0f);
+            changed = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Upright##GameTilt")) {
+            acceleration = Vector3(0.0f, -1.0f, 0.0f);
+            changed = true;
+        }
+        if (changed)
+            Platform::setSimulatedAcceleration(acceleration);
+        ImGui::TextDisabled("%s", Input::isAccelerometerActive() ? "The game reads it now." : "The game reads it once Play reads Input.acceleration.");
         ImGui::EndPopup();
     }
 

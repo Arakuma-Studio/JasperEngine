@@ -259,7 +259,49 @@ extern "C" {
     void jasper_web_pen_pressure(float pressure) {
         jasperengine::Input::setPenPressure(pressure);
     }
+
+    // devicemotion's accelerationIncludingGravity (jasper_motion_listen): m/s^2 in the device's frame
+    EMSCRIPTEN_KEEPALIVE
+    void jasper_web_acceleration(double x, double y, double z) {
+        const jasperengine::Vector3 g = jasperengine::PlatformRules::accelerationFromReaction(
+            jasperengine::Vector3((float)x, (float)y, (float)z));
+        jasperengine::Engine::systemAcceleration(g.x, g.y, g.z);
+    }
 }
+
+// Input.acceleration on the web: devicemotion's accelerationIncludingGravity (m/s^2 in the device's
+// frame, the force against gravity as Android reports it), listened to only while the game reads it.
+// Browsers send it in a secure context (https) only. iOS Safari asks the player first
+// (DeviceMotionEvent.requestPermission, from a gesture): the first tap, click or key after the read
+// asks. Nothing comes before (nor on desktops), and Input.hasAccelerometer stays false until a sample.
+EM_JS(void, jasper_motion_listen, (int on), {
+    var gestures = ['touchend', 'click', 'keydown'];
+    var stopAsking = function() {
+        if (!Module.jasperMotionAsk) return;
+        gestures.forEach(function(type) { window.removeEventListener(type, Module.jasperMotionAsk, true); });
+        Module.jasperMotionAsk = null;
+    };
+    if (!on) {
+        if (Module.jasperMotion) window.removeEventListener('devicemotion', Module.jasperMotion);
+        Module.jasperMotion = null;
+        stopAsking();
+        return;
+    }
+    if (Module.jasperMotion || typeof DeviceMotionEvent === 'undefined') return;
+    Module.jasperMotion = function(e) {
+        var g = e.accelerationIncludingGravity;
+        if (!g || typeof g.x !== 'number' || typeof g.y !== 'number' || typeof g.z !== 'number') return;
+        ccall('jasper_web_acceleration', null, ['number', 'number', 'number'], [g.x, g.y, g.z]);
+    };
+    window.addEventListener('devicemotion', Module.jasperMotion);
+    if (typeof DeviceMotionEvent.requestPermission === 'function') {
+        Module.jasperMotionAsk = function() {
+            stopAsking();
+            DeviceMotionEvent.requestPermission().catch(function() {});
+        };
+        gestures.forEach(function(type) { window.addEventListener(type, Module.jasperMotionAsk, true); });
+    }
+});
 
 // Screen.safeArea on the web: a hidden fixed <div id="jasper-safe-area"> padded by the page's
 // env(safe-area-inset-*) (non-zero with viewport-fit=cover on phones with a notch) gives the
@@ -1921,6 +1963,19 @@ void JasperEngineWeb::applyOrientationPolicy(jasperengine::ScreenOrientation req
             console.debug('Screen.orientation: ' + e.message);
         });
     }, lock);
+}
+
+void JasperEngineWeb::setAccelerometerActive(bool active){
+    jasper_motion_listen(active ? 1 : 0);
+}
+
+int JasperEngineWeb::getDisplayRotation(){
+    // screen.orientation.angle: the content turned counterclockwise from the natural orientation
+    // (90 is Android's ROTATION_90); the older window.orientation where it is missing (-90 = 270)
+    return EM_ASM_INT({
+        if (screen.orientation && typeof screen.orientation.angle === 'number') return screen.orientation.angle;
+        return typeof window.orientation === 'number' ? window.orientation : 0;
+    });
 }
 
 jasperengine::ScreenOrientation JasperEngineWeb::getScreenOrientation(){

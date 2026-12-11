@@ -728,6 +728,17 @@ static Json httpJson() {
             {"cancelled", stats.cancelled}, {"offline", Http::isOfflineSimulated()}, {"last_failures", failures}};
 }
 
+// The accelerometer (send_input accelerometer, the Game view's Tilt), 4 decimals
+static Json accelerationJson() {
+    auto vec = [](const Vector3& v) {
+        auto r = [](float f) { return std::round(f * 10000.0) / 10000.0; };
+        return Json::array({r(v.x), r(v.y), r(v.z)});
+    };
+    return {{"value", vec(Input::peekAcceleration())}, {"device", vec(Input::getDeviceAcceleration())},
+            {"has", Input::hasAccelerometer()}, {"active", Input::isAccelerometerActive()},
+            {"compensate", Input::getCompensateSensors()}};
+}
+
 // The platform side of the running game: lifecycle, frame pacing, orientation, the simulated
 // device and language, and what the game asked the system for (URLs, vibrations)
 Json platformJson() {
@@ -756,7 +767,10 @@ Json platformJson() {
         {"haptics", Platform::getHapticCount()},
         // send_input app view_lost / view_restored of this Play
         {"lifecycle", {{"view_lost", Platform::getViewLostCount()}, {"view_restored", Platform::getViewRestoredCount()},
-                       {"view", Platform::isViewLostSimulated() ? "lost" : "loaded"}}}
+                       {"view", Platform::isViewLostSimulated() ? "lost" : "loaded"}}},
+        // Input.acceleration as the game reads it (read here without starting the sensor) and as
+        // the device gives it; active: the game reads it
+        {"acceleration", accelerationJson()}
     };
     if (Platform::getOpenedUrlCount() > (int)urls.size()) out["opened_url_count"] = Platform::getOpenedUrlCount();
     return out;
@@ -4222,7 +4236,7 @@ void registerPlayTools(McpRegistry& registry) {
             "\ngamepad: gamepad (0), button (a, dpad_up) + action, or axis (left_x..right_trigger) + "
             "value, x, y/target: warp cursor, or action connect|disconnect\ninput_action: name Map/Action, action press|down|up|value, value\naction|axis|axis_delta: name + "
             "phase (press|down|up)|value|delta\napp: action pause|resume|focus_lost|focus_gained|low_memory|hide|show|view_lost|view_restored|orientation "
-            "(+orientation)|back\nwait: frames, ms, or until (Lua; frames caps)\nshot: name. release_all.\n"
+            "(+orientation)|back\naccelerometer: x, y, z (g, device frame)\nwait: frames, ms, or until (Lua; frames caps)\nshot: name. release_all.\n"
             "space: canvas px, normalized/safe_area 0..1, view = Game view px. "
             "down holds until up/release_all.";
         tool.inputSchema = object({

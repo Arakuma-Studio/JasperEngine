@@ -302,6 +302,46 @@ TEST_F(InputRecorderTest, DropsAMouseMoveThatGoesNowhere){
     EXPECT_EQ(moves, (std::vector<uint32_t>{0, 5})) << trace(*script);
 }
 
+// #967: an accelerometer sample is recorded once per frame (the frame's last: the one its latch
+// takes), not when it repeats the last value, and a replay gives the game the same value each frame
+TEST_F(InputRecorderTest, RecordsTheAccelerometerOncePerFrame){
+    std::string error;
+    ASSERT_TRUE(InputRecorder::begin(options(), error)) << error;
+    std::vector<Vector3> recorded;
+    Engine::systemAcceleration(0.1f, 0.0f, -1.0f);
+    Engine::systemAcceleration(0.2f, 0.0f, -1.0f);     // the same frame: only this one stays
+    runFrame();
+    recorded.push_back(Input::getDeviceAcceleration());
+    Engine::systemAcceleration(0.2f, 0.0f, -1.0f);     // unchanged: nothing to replay
+    runFrame();
+    recorded.push_back(Input::getDeviceAcceleration());
+    runFrame();
+    recorded.push_back(Input::getDeviceAcceleration());
+    Engine::systemAcceleration(0.5f, 0.0f, -0.866f);
+    runFrame();
+    recorded.push_back(Input::getDeviceAcceleration());
+    std::shared_ptr<ParsedScript> script = stop();
+    std::vector<std::string> samples;
+    for (const ScriptAction& a : script->actions) {
+        if (a.type == ActionType::Accelerometer)
+            samples.push_back(std::to_string(a.frame) + " " + Vector3(a.value, a.value2, a.value3).toString());
+    }
+    EXPECT_EQ(samples, (std::vector<std::string>{"0 " + Vector3(0.2f, 0.0f, -1.0f).toString(),
+                                                 "3 " + Vector3(0.5f, 0.0f, -0.866f).toString()})) << trace(*script);
+    std::string written;
+    ASSERT_TRUE(writeScript(*script, written, error)) << error;
+    EXPECT_NE(written.find(R"("type":"accelerometer","x":0.5,"y":0.0,"z":-0.866)"), std::string::npos) << written;
+
+    Input::reset();
+    auto player = std::make_shared<ScriptPlayer>(script, PlayerHost(), PlayOptions());
+    ScriptRunner::start(player);
+    for (size_t i = 0; i < recorded.size(); i++) {
+        runFrame();
+        EXPECT_EQ(Input::getDeviceAcceleration(), recorded[i]) << "frame " << i;
+    }
+    Input::reset();
+}
+
 TEST_F(InputRecorderTest, RecordsEachBackOnce){
     std::vector<std::string> heard;
     Engine::onBack.add("core-tests-input-recorder", std::function<void(const std::string&)>([&](const std::string& source) { heard.push_back(source); }));

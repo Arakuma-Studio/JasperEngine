@@ -531,3 +531,28 @@ double PlatformRules::hiddenUpdateFps(int targetFrameRate, int vSyncCount, doubl
         fps = (double)targetFrameRate;
     return std::clamp(fps, 1.0, MAX_HIDDEN_FPS);
 }
+
+Vector3 PlatformRules::accelerationFromReaction(const Vector3& metersPerSecond2){
+    return metersPerSecond2 * (-1.0f / STANDARD_GRAVITY);
+}
+
+int PlatformRules::rotationOf(ScreenOrientation orientation){
+    switch (orientation){
+        case ScreenOrientation::LandscapeLeft: return 90;
+        case ScreenOrientation::PortraitUpsideDown: return 180;
+        case ScreenOrientation::LandscapeRight: return 270;
+        default: return 0;
+    }
+}
+
+Vector3 PlatformRules::compensateAcceleration(const Vector3& device, int rotationDegrees, bool compensate){
+    if (!compensate) return device;
+    const int r = ((rotationDegrees % 360) + 360) % 360;
+    // the interface turned counterclockwise by a quarter: its right is the device's up
+    switch ((r + 45) / 90 % 4){
+        case 1: return Vector3(-device.y, device.x, device.z);
+        case 2: return Vector3(-device.x, -device.y, device.z);
+        case 3: return Vector3(device.y, -device.x, device.z);
+        default: return device;
+    }
+}

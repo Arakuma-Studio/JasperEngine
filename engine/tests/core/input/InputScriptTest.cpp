@@ -123,6 +123,7 @@ TEST(InputScriptFormat, RoundTripsEveryEventType){
         {"frame": 12, "type": "app", "action": "hide"},
         {"frame": 12, "type": "app", "action": "show"},
         {"frame": 13, "type": "app", "action": "orientation", "orientation": "landscape_left"},
+        {"frame": 13, "type": "accelerometer", "x": 0.5, "y": -0.25, "z": -0.8125},
         {"frame": 13, "type": "shot", "name": "01_menu"},
         {"frame": 13, "type": "wait", "until": "Player ~= nil", "frames": 90},
         {"frame": 14, "type": "release_all"}
@@ -131,7 +132,7 @@ TEST(InputScriptFormat, RoundTripsEveryEventType){
         "simulate_touch": true, "platform": "linux-x64", "probes": ["Player"], "my_tool": {"kept": true},
         "checkpoints": [{"frame": 60, "hash": "6c1f0e9a2b7d4c13", "probes": [[1.0029, 0, 3.5]], "values": {"score": 10}}])";
     std::shared_ptr<ParsedScript> first = parsed(recordingFile(events, header));
-    ASSERT_EQ(first->events, 41u);
+    ASSERT_EQ(first->events, 42u);
 
     std::string written, error;
     ASSERT_TRUE(writeScript(*first, written, error)) << error;
@@ -206,6 +207,9 @@ TEST(InputScriptFormat, RejectsBadFilesNamingTheFix){
                    "space \"view\" is the editor's window and cannot be stored: use normalized, canvas or safe_area");
     expectRejected(scriptFile("[]", R"(, "space": "view")"), "cannot be stored");
     expectRejected(scriptFile(R"([{"type": "wait"}])"), "wait needs frames, ms or until");
+    expectRejected(scriptFile(R"([{"type": "accelerometer", "x": 0.5, "y": 0}])"), "accelerometer needs x, y and z");
+    expectRejected(scriptFile(R"([{"type": "accelerometer", "x": "left", "y": 0, "z": -1}])"), "accelerometer needs x, y and z");
+    expectRejected(scriptFile(R"([{"type": "accelerometer", "x": 40, "y": 0, "z": -1}])"), "at most 16");
     expectRejected(R"({"format": "jasperengine-input", "version": 1, "kind": "script", "events": [{"type": "key",)", "not valid JSON");
     expectRejected(R"({"format": "something-else", "version": 1, "kind": "script", "events": []})", "format must be");
 
@@ -435,6 +439,19 @@ TEST_F(InputScriptPlayerTest, AppBackReportsWhoTookIt){
     ASSERT_EQ(game.report().backs.size(), 1u);
     EXPECT_EQ(game.report().backs[0].route, "game");
     EXPECT_FALSE(Input::getKeyDown(D_KEY_ESCAPE));
+}
+
+// #967: a script tilts the device as the platform's sensor does (Engine::systemAcceleration), a level
+TEST_F(InputScriptPlayerTest, AccelerometerIsALevelTheNextLatchTakes){
+    auto script = parsed(scriptFile(R"([{"type": "accelerometer", "x": 0.5, "y": 0, "z": -0.866}, {"type": "wait", "frames": 3}])"));
+    ScriptPlayer player(script, PlayerHost(), PlayOptions());
+    runFrame(player, 0);
+    EXPECT_TRUE(Input::hasAccelerometer());
+    EXPECT_EQ(Input::getDeviceAcceleration(), Vector3(0.5f, 0.0f, -0.866f));
+    runFrame(player, 1);
+    runFrame(player, 2);
+    EXPECT_EQ(Input::getDeviceAcceleration(), Vector3(0.5f, 0.0f, -0.866f)) << "it stays until another sample";
+    Input::reset();
 }
 
 TEST_F(InputScriptPlayerTest, GamepadWarpNeedsTheGamepadCursor){

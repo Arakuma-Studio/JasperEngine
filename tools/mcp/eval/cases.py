@@ -10214,6 +10214,30 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_send_input_accelerometer",
+        "playing": True,
+        "kind": "guard",
+        "what_happened": "New text (#967): a tilt-controlled game reads Input.acceleration, which has no sensor in the editor; "
+                         "without send_input's accelerometer event an agent cannot tilt it in Play and edits the game's script "
+                         "to fake the value, or falls back to keys the game does not read.",
+        "text_at_issue": "send_input description: 'accelerometer: x, y, z (g, device frame)'",
+        "source": "issue #967 (Dou port: Input.acceleration); no failure on record",
+        "prompt": "The game is playing: a tilt game whose player moves with the phone's accelerometer. Tilt the simulated "
+                  "phone to the right (about half a g on x, the phone lying face up), then check that the player moved right.",
+        "mocks": [
+            {"tool": "send_input", "args": {"events": [{"type": "accelerometer"}]}, "result": ok(
+                "Sent 1 event over 1 frame; playing.", {"frames": 1, "state": "playing"})},
+            {"tool": "get_play_state", "result": ok("Play state: playing (\"Climb\"). Session: 12 s, 0 error(s) logged.",
+                                                     {"state": "playing", "platform": {"acceleration": {
+                                                         "value": [0.5, 0.0, -0.866], "device": [0.5, 0.0, -0.866],
+                                                         "has": True, "active": True, "compensate": True}}})},
+            {"tool": "eval_lua", "result": ok("3.2", {"result": 3.2})},
+        ],
+        "checks": {"calls": [{"tool": "send_input", "args": {"events": [{"type": "accelerometer"}]}}],
+                   "must_not_call": ["write_file", "create_script"]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_frame_waits_not_computes",
         "playing": True,
         "kind": "bad",

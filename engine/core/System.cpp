@@ -353,6 +353,22 @@ DeviceOrientation System::getDeviceOrientation(){
     return DeviceOrientation::Unknown;
 }
 
+bool System::hasAccelerometer(){
+    return false;
+}
+
+void System::setAccelerometerActive(bool active){
+
+}
+
+void System::pollAccelerometer(){
+
+}
+
+int System::getDisplayRotation(){
+    return 0;
+}
+
 void System::applyFramePacing(const FramePacing& pacing){
 
 }

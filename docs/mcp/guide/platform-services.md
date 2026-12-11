@@ -71,6 +71,7 @@ Engine.targetFrameRate = vsyncOn and 60 or -1
 | `Screen.orientation` | rw `ScreenOrientation` | get: how the interface is shown (never `AutoRotation`); set: a fixed orientation, or `ScreenOrientation.AutoRotation` |
 | `Screen.autorotateToPortrait`, `autorotateToPortraitUpsideDown`, `autorotateToLandscapeLeft`, `autorotateToLandscapeRight` | rw bool | where auto-rotation may turn; the last one cannot be turned off (warning) |
 | `Input.deviceOrientation` | ro `DeviceOrientation` | how the device is held (FaceUp/FaceDown on iOS; `Unknown` on desktops, flat Android devices) |
+| `Input.acceleration`, `Input.compensateSensors` | ro `Vector3`, rw bool | the accelerometer in g, turned with the orientation while `compensateSensors` (default true); the first read reads `(0, 0, 0)` (`jasper://docs/input`, "Accelerometer") |
 | `Engine.onOrientationChanged` | event `(orientation)` | after the canvas changed (`onCanvasChanged` first), once per real change |
 
 `LandscapeLeft` is the device turned counter-clockwise from portrait (its home button or

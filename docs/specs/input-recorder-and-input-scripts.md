@@ -740,3 +740,7 @@ wait until clicked, shot). Red controls are named per criterion.
   nothing. Measured on release glcore players (`tools/build.sh players`, this branch before and after,
   the same image): lite3d `.text` 23,854,482 -> 23,600,946 bytes (-253,536; `.rodata` -9,888); the full
   player, which keeps the module, 40,666,306 -> 40,665,538.
+- **R10, R2 accelerometer (#967).** `Engine::systemAcceleration` is a recorder site too, and
+  `accelerometer {x, y, z}` (g, the device's frame) an event of files and `send_input`: a frame keeps
+  its last sample, a sample that repeats the last value at 4 decimals is not kept, and a replay
+  blocks the real sensor as it blocks other device input (`input-device-motion.md` R12, R14).

@@ -35,7 +35,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"MinMaxGradient", 0xd41b5db4u},
         {"Ease", 0x9897fd4eu},
         {"LayerMask", 0xc0bc567fu},
-        {"Input", 0xf69d1bb9u},
+        {"Input", 0x42e0f06fu},
         {"InputActionEvent", 0x0f075b4cu},
         {"InputBinding", 0xca780f92u},
         {"InputAction", 0x82b8c81bu},

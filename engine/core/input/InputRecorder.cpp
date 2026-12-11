@@ -51,6 +51,8 @@ namespace {
         uint32_t truncatedFrame = 0;     // the frame the cap stopped it on: where its replay ends
         bool pointerKnown = false;       // where the last recorded mouse event left the pointer
         float pointerX = 0.0f, pointerY = 0.0f;
+        bool accelerationKnown = false;  // the last recorded accelerometer sample
+        float accelerationX = 0.0f, accelerationY = 0.0f, accelerationZ = 0.0f;
         size_t bytes = 0;
         bool truncated = false;
         std::vector<std::string> probePaths;
@@ -257,6 +259,13 @@ std::shared_ptr<ParsedScript> RecordedInput::toScript() const{
                 a.string = addString(textAt(e.text));
                 label = "app orientation";
                 break;
+            case RecordKind::Acceleration:
+                a.type = ActionType::Accelerometer;
+                a.value = static_cast<float>(recorderRound4(e.x));
+                a.value2 = static_cast<float>(recorderRound4(e.y));
+                a.value3 = static_cast<float>(recorderRound4(e.value));
+                label = "accelerometer";
+                break;
             case RecordKind::Forced:
                 a.type = static_cast<ActionType>(e.code);
                 a.string = addString(textAt(e.text));
@@ -293,6 +302,7 @@ bool InputRecorder::begin(const RecordOptions& options, std::string& error){
     s.bytes = 0;
     s.truncated = false;
     s.pointerKnown = false;
+    s.accelerationKnown = false;
     s.checkpoints.clear();
     // the probes, chosen now (R17)
     const std::vector<Scene*> scenes = Engine::getSceneLayers();
@@ -356,7 +366,18 @@ bool InputRecorder::record(const RecordedEvent& event, std::string_view text){
             s.pointerX = event.x;
             s.pointerY = event.y;
         }
-        if (s.recording && !unmoved && !(event.kind == RecordKind::KeyDown && (event.flags & 1))) {
+        // an accelerometer sample equal to the last one at the file's 4 decimals changes nothing
+        bool unchangedAcceleration = false;
+        if (s.recording && event.kind == RecordKind::Acceleration) {
+            unchangedAcceleration = s.accelerationKnown && recorderRound4(event.x) == recorderRound4(s.accelerationX) &&
+                                    recorderRound4(event.y) == recorderRound4(s.accelerationY) &&
+                                    recorderRound4(event.value) == recorderRound4(s.accelerationZ);
+            s.accelerationKnown = true;
+            s.accelerationX = event.x;
+            s.accelerationY = event.y;
+            s.accelerationZ = event.value;
+        }
+        if (s.recording && !unmoved && !unchangedAcceleration && !(event.kind == RecordKind::KeyDown && (event.flags & 1))) {
             RecordedInput& buffer = *s.buffer;
             const uint32_t frame = static_cast<uint32_t>(Engine::getTotalGameFrames() - s.startFrames);
             // consecutive mouse moves of a frame: the last one (all of them while the pointer is captured)
@@ -364,6 +385,9 @@ bool InputRecorder::record(const RecordedEvent& event, std::string_view text){
             RecordedEvent* slot = nullptr;
             if (event.kind == RecordKind::MouseMove && last && last->kind == RecordKind::MouseMove && last->frame == frame &&
                 Engine::getMouseMode() != MouseMode::CAPTURED) {
+                slot = last;
+            } else if (event.kind == RecordKind::Acceleration && last && last->kind == RecordKind::Acceleration && last->frame == frame) {
+                // the frame's last sample is the one its latch takes
                 slot = last;
             } else if (s.bytes + sizeof(RecordedEvent) + (text.empty() ? 0 : text.size() + sizeof(uint32_t)) > s.options.maxBytes) {
                 s.recording = false;

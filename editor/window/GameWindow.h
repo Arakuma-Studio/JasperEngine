@@ -64,6 +64,7 @@ namespace jasperengine::editor {
         // the Device menu's Custom language field
         char customLanguage[32] = {0};
         bool customLanguageOpen = false;
+        bool tiltOpen = false;
         // the Device menu's Custom... device fields
         CustomDeviceSettings customDeviceEdit;
         bool customDeviceOpen = false;
