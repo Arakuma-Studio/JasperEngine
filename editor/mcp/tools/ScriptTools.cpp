@@ -1291,7 +1291,10 @@ void checkScriptTool(const CallPtr& call) {
         // Syntax, then the properties the Inspector will show: like the Inspector and the CLI, this
         // runs the chunk's top level in an isolated Lua state, not the game's
         lua_State* L = ProjectChecks::newIsolatedLuaState(project->getLuaPath(), ProjectChecks::engineLuaGlobals());
-        const ProjectChecks::LuaScriptCheck check = ProjectChecks::checkLuaScript(code, name, L);
+        // a game test file declares its cases with the Test API run_tests binds (#972)
+        const fs::path testRoot = file.empty() ? fs::path() : ProjectChecks::gameTestRootOf(project->getProjectPath(), file);
+        const ProjectChecks::LuaScriptCheck check = testRoot.empty() ? ProjectChecks::checkLuaScript(code, name, L)
+                                                                     : ProjectChecks::checkGameTestScript(code, name, L, testRoot);
         ProjectChecks::closeIsolatedLuaState(L);
         data["ok"] = check.findings.empty();
         data["findings"] = ProjectChecks::toJson(check.findings);

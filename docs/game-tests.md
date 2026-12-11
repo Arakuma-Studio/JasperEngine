@@ -34,6 +34,9 @@ The `Test` table of a test file (`engine/core/script/binding/stubs/Test.lua` has
 `Test.case`, `Test.config`, `Test.setup`, `Test.teardown`, `Test.check`, `Test.assert`,
 `Test.equal`, `Test.near`, `Test.fail`, `Test.skip`, `Test.waitFrames`, `Test.waitGameSeconds`,
 `Test.waitUntil`, `Test.capture`, `Test.expectError`, `Test.log`, `Test.target`.
+`check` (and `check_script` on a test file) runs a test file's top level with this table, so it
+reports syntax errors and misuse at load (a `Test.check` outside a case, a refused option, a
+duplicate name) without running a case.
 
 - **Play Mode** cases run each in a fresh Play session: the case's scene (default the start scene),
   the fixed delta `1/fixedFps`, `math.randomseed(seed)` before any script's `init`, the Game view at
