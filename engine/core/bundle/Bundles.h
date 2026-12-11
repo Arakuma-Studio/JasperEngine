@@ -117,9 +117,16 @@ namespace jasperengine {
         int64_t installedStamp = 0;
         int64_t catalogStamp = 0;
         bool ownKey = false;
-        std::string status;                    // not_installed, update_available, up_to_date, installed_newer, disabled, incompatible
-        std::string code;                      // with incompatible: needs_app_update | wrong_platform
+        // not_installed, update_available, up_to_date, installed_newer, disabled, incompatible,
+        // installed_unusable (this build is on the device and refused there: do not download it again)
+        std::string status;
+        // with incompatible: needs_app_update | wrong_platform; with installed_unusable: the device
+        // file's status (needs_update, corrupt, bad_signature ...)
+        std::string code;
         std::string reason;
+        std::string installedStatus;           // the status of the device's build of that name ("" none)
+        // where to download it: "data://bundles/<name>-<stamp>.jbundle", one file per build (R31)
+        std::string path;
     };
 
     class JASPERENGINE_API Bundles {

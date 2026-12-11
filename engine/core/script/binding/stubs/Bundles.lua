@@ -81,9 +81,11 @@
 ---@field installedStamp integer # 0: none in use
 ---@field catalogStamp integer
 ---@field ownKey boolean # it needs its own key (Bundles.unlock)
----@field status "not_installed"|"update_available"|"up_to_date"|"installed_newer"|"disabled"|"incompatible"
----@field code? "needs_app_update"|"wrong_platform" # with incompatible
+---@field status "not_installed"|"update_available"|"up_to_date"|"installed_newer"|"disabled"|"incompatible"|"installed_unusable" # installed_unusable: this build is on the device and refused there (code says why): do not download it again
+---@field code? string # with incompatible: "needs_app_update"|"wrong_platform"; with installed_unusable: the device file's status (needs_update, corrupt, ...)
 ---@field reason? string
+---@field installedStatus? string # the status of the device's build of that name; nil when it has none
+---@field path string # where to download it: "data://bundles/<name>-<stamp>.jbundle", one file per build
 
 ---Content bundles: scenes and their content exported apart, mounted from Bundles.directory.
 ---A failing call returns nil and a BundleError.
@@ -106,7 +108,8 @@ function Bundles.get(name) end
 ---@return BundleError|nil
 function Bundles.info(path) end
 
----Compares a catalog (its bytes, or a data:// path to the .jcatalog file) with what is installed: what to download
+---Compares a catalog (its bytes, or a data:// path to the .jcatalog file) with what is installed: what to download.
+---Download a row's file to row.path (never over the file in use), then Bundles.mount(row.path)
 ---@param catalog string
 ---@return BundleCompareRow[]|nil
 ---@return BundleError|nil

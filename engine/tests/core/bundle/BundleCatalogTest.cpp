@@ -259,6 +259,36 @@ TEST(BundleCatalog, CompareRowsCarryWhatTheGameDecidesWith) {
     EXPECT_EQ(row.installedStamp, 0);
     EXPECT_TRUE(row.ownKey);
     EXPECT_FALSE(rows[0].ownKey);
+    // one file per build, so a download never replaces the file in use (R31)
+    EXPECT_EQ(row.downloadFile, "minigame-n-100.jbundle");
+    EXPECT_EQ(downloadFileName("base", 4000), "base-4000.jbundle");
+    EXPECT_TRUE(row.installedStatus.empty());
+}
+
+// R66: the catalog's exact build on the device is never offered for download again: waiting for
+// its key it is up to date, refused there it says why (installed_unusable)
+TEST(BundleCatalog, CompareTheExactBuildOnTheDeviceIsNeverAnUpdate) {
+    InstalledBundle locked{"minigame-n", 50, false, {{50, InstalledFileState::Active}, {100, InstalledFileState::Locked}}, "active"};
+    const CompareRow waiting = compareOne(catalogEntry("minigame-n", 100), {locked});
+    EXPECT_EQ(waiting.status, CompareStatus::UpToDate);
+    EXPECT_EQ(waiting.installedStatus, "active");
+
+    InstalledFile refused{100, InstalledFileState::Unusable, "needs_update", "'minigame-n' uses lua/shared/Economy.lua ...: export it again"};
+    const CompareRow unusable = compareOne(catalogEntry("minigame-n", 100), {{"minigame-n", 0, false, {refused}, "needs_update"}});
+    EXPECT_EQ(unusable.status, CompareStatus::InstalledUnusable);
+    EXPECT_STREQ(compareStatusName(unusable.status), "installed_unusable");
+    EXPECT_EQ(unusable.fileStatus, "needs_update");
+    EXPECT_EQ(unusable.reason, refused.reason);
+    EXPECT_EQ(unusable.installedStatus, "needs_update");
+
+    refused.status = "corrupt";
+    const CompareRow corrupt = compareOne(catalogEntry("minigame-n", 100), {{"minigame-n", 50, false, {{50, InstalledFileState::Active}, refused}}});
+    EXPECT_EQ(corrupt.status, CompareStatus::InstalledUnusable);
+    EXPECT_EQ(corrupt.fileStatus, "corrupt");
+    // another build refused is no reason not to offer this one
+    refused.stamp = 80;
+    EXPECT_EQ(compareOne(catalogEntry("minigame-n", 100), {{"minigame-n", 50, false, {{50, InstalledFileState::Active}, refused}}}).status,
+              CompareStatus::UpdateAvailable);
 }
 
 TEST(BundleCatalog, CompareRefusesACatalogOfAnotherPlatform) {

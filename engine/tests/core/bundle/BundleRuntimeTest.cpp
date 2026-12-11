@@ -716,6 +716,10 @@ TEST_F(BundleRuntimeTest, StartupProtectionDisablesABundleThatFailsTwoStarts) {
 TEST_F(BundleRuntimeTest, CompareReadsASignedCatalogAgainstWhatIsInstalled) {
     makeBuild({{"assets/menu.txt", "embedded"}});
     writeBundle("mini.jbundle", spec("mini", 300, {{"assets/mini.txt", "mini"}}));
+    // the catalog's build of gamma is on the device and refused there: not to be downloaded again
+    TestBundleSpec gamma = spec("gamma", 400, {{"assets/gamma.txt", "gamma"}});
+    gamma.manifest.platform = "android";
+    writeBundle("gamma-400.jbundle", gamma);
     startBundles();
 
     BundleCatalog catalog;
@@ -729,7 +733,8 @@ TEST_F(BundleRuntimeTest, CompareReadsASignedCatalogAgainstWhatIsInstalled) {
         out.contentFormat = format;
         return out;
     };
-    catalog.entries = {entry("base", 500, "1.15"), entry("mini", 300, "1.15"), entry("next", 900, "2.0"), entry("other", 100, "1.15")};
+    catalog.entries = {entry("base", 500, "1.15"), entry("mini", 300, "1.15"), entry("next", 900, "2.0"), entry("other", 100, "1.15"),
+                       entry("gamma", 400, "1.15")};
     const std::string text = catalog.toJson();
     std::vector<uint8_t> file = encodeCatalogFile(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()), 0, CipherNonce{});
     const std::vector<uint8_t> unsignedFile = file;
@@ -744,12 +749,26 @@ TEST_F(BundleRuntimeTest, CompareReadsASignedCatalogAgainstWhatIsInstalled) {
     EXPECT_EQ(status, (std::map<std::string, std::string>{{"base", "update_available"},
                                                            {"mini", "up_to_date"},
                                                            {"next", "incompatible:needs_app_update"},
-                                                           {"other", "not_installed"}}));
+                                                           {"other", "not_installed"},
+                                                           {"gamma", "installed_unusable:wrong_platform"}}));
+    for (const BundleCompareRow& row : rows) {
+        // one download target per build, beside the file in use (R31)
+        EXPECT_EQ(row.path, "data://bundles/" + row.name + "-" + std::to_string(row.catalogStamp) + ".jbundle");
+        if (row.name == "mini") {
+            EXPECT_EQ(row.installedStatus, "active");
+        }
+        if (row.name == "gamma") {
+            EXPECT_EQ(row.installedStatus, "wrong_platform");
+        }
+        if (row.name == "other") {
+            EXPECT_EQ(row.installedStatus, "");
+        }
+    }
 
     EXPECT_EQ(Bundles::compare(unsignedFile, rows).code, "bad_signature");
     ASSERT_TRUE(testsupport::writeTestFile(dir.path() / "catalog.jcatalog", file));
     EXPECT_FALSE(Bundles::compareFile("data://catalog.jcatalog", rows));
-    EXPECT_EQ(rows.size(), 4u);
+    EXPECT_EQ(rows.size(), 5u);
 }
 
 // R19 When Mounted: a newer base mounted while the game runs serves its copies at once (the
@@ -994,6 +1013,33 @@ TEST_F(BundleRuntimeTest, PathsOnlyASupersededEmbeddedBundleHoldsAreNotServed) {
     restart();
     EXPECT_EQ(content("asset://dir/old.txt"), "old");
     EXPECT_TRUE(ContentFiles::exists("asset://dir/old.txt"));
+}
+
+// R31: Bundles.remove deletes the builds that are there when it is called: a mounted one stays
+// readable until the game ends, and a file downloaded to the same path afterwards is kept
+TEST_F(BundleRuntimeTest, RemoveDeletesTheBuildsThatWereThereNotALaterDownloadToTheSamePath) {
+    makeBuild({{"assets/menu.txt", "embedded"}});
+    writeBundle("alpha.jbundle", spec("alpha", 200, {{"assets/alpha.txt", "alpha 200"}}));
+    startBundles();
+    ASSERT_EQ(statusOf("alpha"), "active");
+    EXPECT_FALSE(Bundles::remove("alpha"));
+    EXPECT_EQ(content("asset://alpha.txt"), "alpha 200") << "a mounted bundle stays until the game ends";
+
+#if defined(_WIN32)
+    // Windows deletes no open file: the removed build goes once nothing holds it
+    EXPECT_TRUE(std::filesystem::exists(folder() / "alpha.jbundle"));
+    restart();
+    EXPECT_FALSE(std::filesystem::exists(folder() / "alpha.jbundle"));
+#else
+    // deleted at once; the game downloads a newer build to the same path in the same session
+    EXPECT_FALSE(std::filesystem::exists(folder() / "alpha.jbundle"));
+    writeBundle("alpha.jbundle", spec("alpha", 300, {{"assets/alpha.txt", "alpha 300"}}));
+    BundleRuntime::end();
+    EXPECT_TRUE(std::filesystem::exists(folder() / "alpha.jbundle")) << "the file downloaded after remove is not the one removed";
+    startBundles();
+    EXPECT_EQ(fileStatus("alpha", 300), "active");
+    EXPECT_EQ(content("asset://alpha.txt"), "alpha 300");
+#endif
 }
 
 class BundleRuntimeBench : public BundleRuntimeTest {};

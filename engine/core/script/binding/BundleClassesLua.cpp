@@ -194,7 +194,7 @@ namespace {
         lua_createtable(L, static_cast<int>(rows.size()), 0);
         for (size_t i = 0; i < rows.size(); i++) {
             const BundleCompareRow& row = rows[i];
-            lua_createtable(L, 0, 13);
+            lua_createtable(L, 0, 15);
             bundlesLuaField(L, "name", row.name);
             bundlesLuaField(L, "file", row.file);
             bundlesLuaField(L, "version", row.version);
@@ -207,6 +207,8 @@ namespace {
             bundlesLuaField(L, "status", row.status);
             if (!row.code.empty()) bundlesLuaField(L, "code", row.code);
             if (!row.reason.empty()) bundlesLuaField(L, "reason", row.reason);
+            if (!row.installedStatus.empty()) bundlesLuaField(L, "installedStatus", row.installedStatus);
+            bundlesLuaField(L, "path", row.path);
             bundlesLuaData(L, row.data);
             lua_setfield(L, -2, "data");
             lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));

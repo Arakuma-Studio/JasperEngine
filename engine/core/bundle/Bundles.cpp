@@ -185,14 +185,36 @@ namespace {
         return !in.bad();
     }
 
-    bundle::InstalledFileState bundlesInstalledState(const bundle::BundleSession& session, const bundle::SessionFile& file) {
-        if (file.candidate < 0) return bundle::InstalledFileState::Other;
-        switch (session.table->statuses()[size_t(file.candidate)].status) {
-            case bundle::BundleStatus::Active: return bundle::InstalledFileState::Active;
-            case bundle::BundleStatus::PendingRestart: return bundle::InstalledFileState::PendingRestart;
-            case bundle::BundleStatus::Disabled: return bundle::InstalledFileState::Disabled;
-            default: return bundle::InstalledFileState::Other;
+    // what a file of data://bundles/ is for Bundles.compare: in use, waiting, or refused and why
+    bundle::InstalledFile bundlesInstalledFile(const bundle::BundleSession& session, const bundle::SessionFile& file) {
+        bundle::InstalledFile out;
+        out.stamp = static_cast<int64_t>(file.check.envelope.buildStamp);
+        auto unusable = [&out](const std::string& status, const std::string& reason) {
+            out.state = bundle::InstalledFileState::Unusable;
+            out.status = status;
+            out.reason = reason;
+        };
+        if (file.candidate < 0) {
+            // never a candidate: waiting for its key, or refused before the table saw it
+            if (file.check.status == bundle::kLocked || file.check.status == bundle::kBadKey) out.state = bundle::InstalledFileState::Locked;
+            else unusable(file.check.ok() ? std::string(bundle::kCorrupt) : file.check.status, file.check.reason);
+            return out;
         }
+        std::string corrupt;
+        if (session.corruption->find(file.candidate, corrupt)) {
+            unusable(bundle::kCorrupt, corrupt);
+            return out;
+        }
+        const bundle::CandidateStatus& status = session.table->statuses()[size_t(file.candidate)];
+        switch (status.status) {
+            case bundle::BundleStatus::Active: out.state = bundle::InstalledFileState::Active; break;
+            case bundle::BundleStatus::PendingRestart: out.state = bundle::InstalledFileState::PendingRestart; break;
+            case bundle::BundleStatus::Disabled: out.state = bundle::InstalledFileState::Disabled; break;
+            case bundle::BundleStatus::Locked: out.state = bundle::InstalledFileState::Locked; break;
+            case bundle::BundleStatus::Superseded: out.state = bundle::InstalledFileState::Other; break;
+            default: unusable(bundle::statusName(status.status), status.reason); break;
+        }
+        return out;
     }
 
 }
@@ -310,7 +332,12 @@ BundleError Bundles::compare(const std::vector<uint8_t>& catalog, std::vector<Bu
         if (!file.check.envelopeRead || file.removed) continue;
         bundle::InstalledBundle& entry = installed[file.check.envelope.name];
         entry.name = file.check.envelope.name;
-        entry.files.push_back({static_cast<int64_t>(file.check.envelope.buildStamp), bundlesInstalledState(*session, file)});
+        entry.files.push_back(bundlesInstalledFile(*session, file));
+    }
+    // the status of the device's build of each name: the one in use, else the newest (list()'s order)
+    for (const BundleInfo& info : list()) {
+        const auto it = installed.find(info.name);
+        if (it != installed.end() && (it->second.status.empty() || info.status == "active")) it->second.status = info.status;
     }
     std::vector<bundle::InstalledBundle> device;
     for (auto& [name, entry] : installed) device.push_back(std::move(entry));
@@ -357,8 +384,10 @@ BundleError Bundles::compare(const std::vector<uint8_t>& catalog, std::vector<Bu
         out.catalogStamp = row.catalogStamp;
         out.ownKey = row.ownKey;
         out.status = bundle::compareStatusName(row.status);
-        out.code = bundle::compatibilityCodeName(row.code);
+        out.code = row.status == bundle::CompareStatus::InstalledUnusable ? row.fileStatus : std::string(bundle::compatibilityCodeName(row.code));
         out.reason = row.reason;
+        out.installedStatus = row.installedStatus;
+        out.path = std::string(DIRECTORY) + row.downloadFile;
         rows.push_back(std::move(out));
     }
     return {};
@@ -490,17 +519,10 @@ BundleError Bundles::remove(const std::string& name) {
     for (bundle::SessionFile& file : session->files) {
         if (file.removed || file.check.name() != name) continue;
         any = true;
-        file.removed = true;
+        // R31: a mounted bundle stays until the game ends; the file is the build that is here now,
+        // not one downloaded to the same path later
         const bool mounted = file.candidate >= 0 && session->table->statuses()[size_t(file.candidate)].status == bundle::BundleStatus::Active;
-        if (mounted) {
-            // R31: a mounted bundle stays until the game ends
-            session->removeAtEnd.push_back(file.check.path);
-            continue;
-        }
-        file.check.pack.reset();
-        std::error_code ec;
-        std::filesystem::remove(file.check.path, ec);
-        if (ec) session->removeAtEnd.push_back(file.check.path);
+        bundle::sessionRemoveFile(*session, file, mounted);
     }
     if (!any) return {"not_in_bundle_directory", "no file of bundle '" + name + "' is in " + DIRECTORY};
     bundle::sessionSyncData();

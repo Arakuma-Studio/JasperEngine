@@ -46,9 +46,23 @@ namespace {
         return *layers;
     }
 
-    std::vector<std::filesystem::path>& runtimeRetiredRemovals() {
-        static auto* files = new std::vector<std::filesystem::path>();
+    std::vector<PendingRemoval>& runtimeRetiredRemovals() {
+        static auto* files = new std::vector<PendingRemoval>();
         return *files;
+    }
+
+    // deletes the file of a removal while it is still that build (true: nothing left to do)
+    bool runtimeRemoveIfSame(const PendingRemoval& removal) {
+        std::error_code ec;
+        const uint64_t size = std::filesystem::file_size(removal.path, ec);
+        if (ec) return !std::filesystem::exists(removal.path, ec);
+        BundlePack pack;
+        const bool same = pack.openFile(removal.path) == PackStatus::Ok && pack.envelope().name == removal.id.name &&
+                          static_cast<int64_t>(pack.envelope().buildStamp) == removal.id.stamp && size == removal.id.size;
+        pack.close();
+        if (!same) return true;
+        std::filesystem::remove(removal.path, ec);
+        return !ec;
     }
 
     uint64_t runtimeSessionCounter = 0;
@@ -621,16 +635,29 @@ void sessionHealthy(BundleSession& session, const HealthReport& report) {
     sessionSyncData();
 }
 
+void sessionRemoveFile(BundleSession& session, SessionFile& file, bool mounted) {
+    file.removed = true;
+    const PendingRemoval removal{file.check.path, runtimeStateFile(file.check).id};
+#if defined(_WIN32)
+    // Windows deletes no open file: a mounted one goes when the game ends
+    if (mounted) {
+        session.removeAtEnd.push_back(removal);
+        return;
+    }
+#endif
+    // an open file is deleted at once elsewhere, its reads go on (R31: a mounted bundle stays
+    // until the game ends)
+    if (!mounted) file.check.pack.reset();
+    if (!runtimeRemoveIfSame(removal)) session.removeAtEnd.push_back(removal);
+}
+
 BundleStart BundleRuntime::start(const BundleStartOptions& options) {
     BundleStart out;
     // what the session before the one ending now published is no longer read
     runtimeRetiredLayers().clear();
     end();
-    for (auto it = runtimeRetiredRemovals().begin(); it != runtimeRetiredRemovals().end();) {
-        std::error_code ec;
-        std::filesystem::remove(*it, ec);
-        it = ec ? it + 1 : runtimeRetiredRemovals().erase(it);
-    }
+    for (auto it = runtimeRetiredRemovals().begin(); it != runtimeRetiredRemovals().end();)
+        it = runtimeRemoveIfSame(*it) ? runtimeRetiredRemovals().erase(it) : it + 1;
 
     // R34: the one check a game without bundles makes
     if (!ContentFiles::exists("content://bundles/index.json")) return out;
@@ -748,11 +775,8 @@ void BundleRuntime::end() {
     if (session.luaViews && luaContentViews() == session.luaViews.get()) setLuaContentViews(nullptr);
     for (std::unique_ptr<BundleContentLayer>& layer : session.layers) runtimeRetiredLayers().push_back(std::move(layer));
     // a deleted file a reader still holds open stays on Windows until the next start
-    for (const std::filesystem::path& path : session.removeAtEnd) {
-        std::error_code ec;
-        std::filesystem::remove(path, ec);
-        if (ec) runtimeRetiredRemovals().push_back(path);
-    }
+    for (const PendingRemoval& removal : session.removeAtEnd)
+        if (!runtimeRemoveIfSame(removal)) runtimeRetiredRemovals().push_back(removal);
     sessionSyncData();
     slot.reset();
 }

@@ -61,14 +61,25 @@ function Menu:start()
     end
     local args = System.args or {}
     if args[1] == "download" then
-        local path = Bundles.directory .. args[3]
-        Http.download(args[2], path, function(response)
-            if not response.ok then print("download failed " .. response.error) return end
-            Bundles.mount(path, {}, function(result, err)
-                if err then print("mount error " .. err.code .. ": " .. err.message) return end
-                print("mounted " .. table.concat(result.activated, ",") .. " scenes=" .. table.concat(result.scenes, ","))
-                SceneManager.loadScene("Mini")
-            end)
+        -- the catalog says what to download and where (R66): one file per build, beside the one in use
+        local catalog = "data://downloaded.jcatalog"
+        Http.download(args[2] .. "/" .. args[3], catalog, function(got)
+            if not got.ok then print("download failed " .. got.error) return end
+            local rows, cerr = Bundles.compare(catalog)
+            if not rows then print("compare error " .. cerr.code .. ": " .. cerr.message) return end
+            for _, row in ipairs(rows) do
+                print("compare " .. row.name .. " " .. row.status .. " " .. row.path)
+                if row.status == "not_installed" or row.status == "update_available" then
+                    Http.download(args[2] .. "/" .. row.file, row.path, function(response)
+                        if not response.ok then print("download failed " .. response.error) return end
+                        Bundles.mount(row.path, {}, function(result, err)
+                            if err then print("mount error " .. err.code .. ": " .. err.message) return end
+                            print("mounted " .. table.concat(result.activated, ",") .. " scenes=" .. table.concat(result.scenes, ","))
+                            SceneManager.loadScene("Mini")
+                        end)
+                    end)
+                end
+            end
         end)
     elseif args[1] == "play" then
         SceneManager.loadScene("Mini")
@@ -278,14 +289,17 @@ async def test_bundles_in_a_real_player(ed: Editor):
         served = real.scratch.root / "served"
         served.mkdir(exist_ok=True)
         shutil.copyfile(mini, served / mini.name)
+        catalogs = list(mini.parent.glob("bundles-linux*.jcatalog"))
+        real.check_eq(len(catalogs), 1, f"the export wrote its catalog: {list(mini.parent.iterdir())}")
+        shutil.copyfile(catalogs[0], served / catalogs[0].name)
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(served)))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            url = f"http://127.0.0.1:{server.server_address[1]}/{mini.name}"
-            log = await play("download", url, mini.name, frames=900)
+            log = await play("download", f"http://127.0.0.1:{server.server_address[1]}", catalogs[0].name, frames=900)
         finally:
             server.shutdown()
+        seen("compare minigame not_installed data://bundles/minigame-2000.jbundle", log)
         seen("mounted minigame scenes=Mini", log)
         seen("menu economy=economy-base", log)
         # the embedded module lacks what the minigame uses: the minigame runs its own copy (R21)
@@ -375,7 +389,8 @@ async def test_bundles_in_a_real_player(ed: Editor):
             seen("before tag=Untagged", log)
             applied = re.search(r"^.*applied status=active reloaded=(.*) failed=(.*)$", log, re.M)
             real.check(applied is not None, f"the mount was applied: {log[-4000:]}")
-            real.check("shared/Label.lua" in applied.group(1).split(","), f"the menu module was hot reloaded: {applied.group(0)}")
+            real.check(any(path.endswith("shared/Label.lua") for path in applied.group(1).split(",")),
+                       f"the menu module was hot reloaded: {applied.group(0)}")
             real.check("shared/Fragile.lua(" in applied.group(2), f"the module that does not compile kept its old code: {applied.group(0)}")
             seen("after label=label-6000 count=2 fragile=fragile-old", log)
             seen("after tag=Bonus", log)
