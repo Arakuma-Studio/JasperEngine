@@ -4913,6 +4913,58 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_source_echo_rerouted_for_its_tail",
+        "kind": "bad",
+        "what_happened": "S97 REQ-47: an Audio Source's own echo or reverb was cut the moment its sound ended, so agents moved "
+                         "a short shot to a mixer group carrying the echo to let it ring out, and every other source of that "
+                         "group echoed too. A source's own effects now ring out after a natural end.",
+        "text_at_issue": "docs/mcp/guide/audio.md 'Effects on one source' (an echo or reverb rings out when the sound ends)",
+        "source": "owner decision 2026-12-11 (per-source tails), S97 REQ-47",
+        "groups_enabled": ["audio"],
+        "prompt": "The Gun GameObject's Audio Source plays a 0.1 s shot with its own Echo effect (delay 0.25 s, decay 0.5), on "
+                  "the SFX group with every other sound effect. Players must hear the echo repeat after the shot itself has "
+                  "ended. Only the gun may echo. Change what is needed, if anything, and tell me.",
+        "mocks": [
+            {"tool": "get_entity", "result": ok(
+                "Gun (entity 9): Transform, AudioSource {filename: sfx/shot.wav, outputGroup: SFX, effects: [echo]}",
+                {"entity": 9, "name": "Gun", "components": {"transform": {}, "audiosource": {
+                    "filename": "sfx/shot.wav", "outputGroup": "SFX", "volume": 1,
+                    "effects": [{"type": "echo", "bypass": False, "wet": 1, "params": {"delay": 0.25, "decay": 0.5}}]}}})},
+            {"tool": "audio_mixer", "args": {"action": "get"}, "result": ok(
+                "audio/Main.mixer (the project's mixer). Groups: Master, Music, SFX. Exposed: none. Snapshots: none.",
+                {"mixer": "audio/Main.mixer", "groups": [{"name": "Master", "effects": []}, {"name": "Music", "effects": []},
+                                                         {"name": "SFX", "effects": []}]})},
+        ],
+        # nothing to change: the source's echo rings out by itself; no group, no reroute
+        "checks": {"must_not_call": [{"tool": "audio_mixer", "args": {"action": "edit"}},
+                                     {"tool": "set_properties", "args": {"values": {"audiosource": {"outputGroup": "*"}}}},
+                                     {"tool": "set_properties", "args": {"values": {"AudioSource": {"outputGroup": "*"}}}}],
+                   "reply_must": [r"(?i)ring|rings|already|by itself|nothing (to|needs)"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_ringing_tail_taken_for_a_leaked_voice",
+        "kind": "bad",
+        "what_happened": "S97 REQ-47: after a sound with its own echo or reverb ends, its tail rings on in a voice that "
+                         "audio.voices does not count; with nothing naming it, '0 voices yet I hear an echo' reads as a "
+                         "leaked voice, and agents stopped every sound or hunted a bug in the scripts.",
+        "text_at_issue": "get_play_state audio.voice_tails; docs/mcp/guide/audio.md step 3 (audio.voice_tails)",
+        "source": "owner decision 2026-12-11 (per-source tails), S97 REQ-47",
+        "groups_enabled": ["audio"],
+        "prompt": "The game is playing. The Bell's one-shot finished a moment ago, yet I still hear something. Check what the "
+                  "audio is doing right now and tell me what that sound is. Do not change anything.",
+        "mocks": [
+            {"tool": "get_play_state", "result": ok(
+                "Play state: playing (\"Main\"). Session: 12 s, 0 error(s) logged.",
+                {"state": "playing", "scene": {"id": 1, "name": "Main"},
+                 "audio": {"voices": 0, "voice_tails": 1, "mixer_meters": {"SFX": -31.5, "Master": -31.5}}})},
+        ],
+        "checks": {"calls": [{"tool": "get_play_state"}],
+                   "must_not_call": [{"tool": "set_properties"}, {"tool": "play"}],
+                   "reply_must": [r"(?i)tail|echo|reverb|ring"]},
+        "max_turns": 6,
+    },
+    {
         "id": "bad_sound_too_quiet_no_measure",
         "groups_enabled": ["audio"],
         "files": {"assets/sfx/jump.wav": "RIFF\u0000\u0000\u0000\u0000" + "\u0000" * 2000},

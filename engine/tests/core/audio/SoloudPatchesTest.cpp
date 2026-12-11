@@ -14,10 +14,14 @@
 #include <gtest/gtest.h>
 
 #include "audio/SoloudEngineFile.h"
+#include "audio/SourceEffects.h"
+#include "component/AudioSourceComponent.h"
 #include "support/AllocationCounter.h"
 
 #include "soloud.h"
+#include "soloud_biquadresonantfilter.h"
 #include "soloud_bus.h"
+#include "soloud_echofilter.h"
 #include "soloud_wav.h"
 #include "soloud_wavstream.h"
 
@@ -30,6 +34,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -535,6 +540,211 @@ TEST(SoloudVirtualVoicesBench, MixWithHeldVoices) {
             EXPECT_EQ(allocations, 0u);
         }
     }
+}
+
+
+// ---- effect tails (S97 REQ-47) ------------------------------------------------------------------
+
+namespace {
+
+    // 0.1 s of a steady 0.5: through an echo of 0.1 s, its repeats are steady too
+    constexpr unsigned int kTailDryFrames = kPatchRate / 10;
+
+    std::vector<unsigned char> tailDryBytes() {
+        return patchWavBytes(1, kTailDryFrames, [](unsigned int, unsigned int) { return 0.5f; });
+    }
+
+    // the mean level of out over [from, to) seconds
+    float tailLevel(const std::vector<float>& out, double from, double to) {
+        const size_t a = (size_t)(from * kPatchRate), b = std::min(out.size(), (size_t)(to * kPatchRate));
+        double sum = 0.0;
+        for (size_t i = a; i < b; i++) sum += std::fabs(out[i]);
+        return b > a ? (float)(sum / (double)(b - a)) : 0.0f;
+    }
+
+    // One voice of `clip` mixed in 735-frame calls for `frames`: the output, and after each call
+    // whether its handle is valid and how many voices SoLoud has
+    struct TailTrace {
+        std::vector<float> out;
+        std::vector<int> valid;
+        std::vector<unsigned int> voices;
+        // the frame at the end of the call after which the handle was no longer valid (-1: never)
+        int endedAt = -1;
+        SoLoud::handle tail = 0;
+        int tailEndedAt = -1;
+        unsigned int tailsWhileRinging = 0;
+    };
+
+    TailTrace traceTail(SoLoud::Wav& clip, unsigned int frames, bool setTail, float tailSeconds) {
+        TailTrace trace;
+        NullSoloud mixer;
+        const SoLoud::handle voice = mixer.play(clip);
+        if (setTail) mixer.soloud.setVoiceTail(voice, tailSeconds);
+        trace.out.assign(frames, 0.0f);
+        for (unsigned int at = 0; at < frames; at += 735) {
+            const unsigned int n = std::min(735u, frames - at);
+            mixer.soloud.mix(trace.out.data() + at, n);
+            const bool valid = mixer.soloud.isValidVoiceHandle(voice);
+            trace.valid.push_back(valid ? 1 : 0);
+            trace.voices.push_back(mixer.soloud.getVoiceCount());
+            if (!valid && trace.endedAt < 0) {
+                trace.endedAt = (int)(at + n);
+                trace.tail = mixer.soloud.getVoiceTail(voice);
+                if (trace.tail) trace.tailsWhileRinging = mixer.soloud.getTailVoiceCount();
+            }
+            if (trace.tail && trace.tailEndedAt < 0 && !mixer.soloud.isValidVoiceHandle(trace.tail)) trace.tailEndedAt = (int)(at + n);
+        }
+        return trace;
+    }
+
+}
+
+// After its natural end a voice with a tail plays its echo to the end under a new handle; the one the
+// game held ends at the dry end, as it does without a tail. Red before the patch: no setVoiceTail
+// (the echo was deleted with the voice at the dry end)
+TEST(SoloudEffectTails, AnEchoRingsOutUnderANewHandle) {
+    std::vector<unsigned char> bytes = tailDryBytes();
+    SoLoud::Wav clip;
+    ASSERT_EQ(clip.loadMem(bytes.data(), (unsigned int)bytes.size(), true, false), SoLoud::SO_NO_ERROR);
+    SoLoud::EchoFilter echo;
+    echo.setParams(0.1f, 0.5f, 0.0f);
+    clip.setFilter(0, &echo);
+    const TailTrace trace = traceTail(clip, kPatchRate * 13 / 10, true, 1.0f);
+
+    // the dry sound's last block is written in the call that ends at 5145 (SoloudMix.AVoicePlaysItsLastBlockToTheEnd)
+    EXPECT_EQ(trace.endedAt, 5145) << "the handle the game holds ends where the dry sound does";
+    ASSERT_NE(trace.tail, 0u) << "its tail plays on under a new handle";
+    EXPECT_EQ(trace.tailsWhileRinging, 1u);
+    const float dry = tailLevel(trace.out, 0.02, 0.08);
+    ASSERT_GT(dry, 0.1f);
+    for (int k = 1; k <= 6; k++) {
+        const float expected = dry * std::pow(0.5f, (float)k);
+        EXPECT_NEAR(tailLevel(trace.out, 0.1 * k + 0.02, 0.1 * k + 0.08), expected, expected * 0.05f) << "repeat " << k << " at " << 0.1 * k << " s";
+    }
+    // 1 s after the dry sound's last block (4608): its last tenth fades, then it stops
+    EXPECT_GE(trace.tailEndedAt, 4608 + (int)kPatchRate) << "the tail lasts its 1 s";
+    EXPECT_LE(trace.tailEndedAt, 4608 + (int)kPatchRate + 512 + 735) << "and ends then";
+    float after = 0.0f;
+    for (size_t i = (size_t)std::max(0, trace.tailEndedAt); i < trace.out.size(); i++) after = std::max(after, std::fabs(trace.out[i]));
+    EXPECT_EQ(after, 0.0f) << "silence after the tail";
+    EXPECT_LT(tailLevel(trace.out, 1.09, 1.1), dry * 0.002f) << "the fade's end is under -54 dB";
+}
+
+// A voice without a tail ends at the same call, with the same voices over time and the same output,
+// as without the patch: unset, set to 0, or through a filter that has no tail
+TEST(SoloudEffectTails, AVoiceWithoutATailEndsWhereItDid) {
+    std::vector<unsigned char> bytes = tailDryBytes();
+    SoLoud::Wav plain;
+    ASSERT_EQ(plain.loadMem(bytes.data(), (unsigned int)bytes.size(), true, false), SoLoud::SO_NO_ERROR);
+    const TailTrace unset = traceTail(plain, kPatchRate / 4, false, 0.0f);
+    const TailTrace zero = traceTail(plain, kPatchRate / 4, true, 0.0f);
+    SoLoud::Wav filtered;
+    ASSERT_EQ(filtered.loadMem(bytes.data(), (unsigned int)bytes.size(), true, false), SoLoud::SO_NO_ERROR);
+    SoLoud::BiquadResonantFilter lowpass;
+    lowpass.setParams(SoLoud::BiquadResonantFilter::LOWPASS, 2000.0f, 1.0f);
+    filtered.setFilter(0, &lowpass);
+    const TailTrace filter = traceTail(filtered, kPatchRate / 4, false, 0.0f);
+
+    // its last block (frames 4096..4607) is written in the call ending at 5145, and it stops there
+    EXPECT_EQ(unset.endedAt, 5145);
+    EXPECT_EQ(unset.tail, 0u);
+    EXPECT_EQ(zero.valid, unset.valid);
+    EXPECT_EQ(zero.voices, unset.voices);
+    EXPECT_EQ(zero.out, unset.out) << "a tail of 0 changes nothing";
+    EXPECT_EQ(filter.valid, unset.valid);
+    EXPECT_EQ(filter.voices, unset.voices);
+    EXPECT_EQ(filter.tail, 0u);
+}
+
+// A tail is the cheapest voice: past the voices mixed at once it is the one held, and a held tail
+// ends; with every voice taken, a new play takes the tail's voice, not the oldest one
+TEST(SoloudEffectTails, ATailIsTheVoiceHeldAndTheVoiceTaken) {
+    std::vector<unsigned char> bytes = tailDryBytes();
+    SoLoud::Wav clip;
+    ASSERT_EQ(clip.loadMem(bytes.data(), (unsigned int)bytes.size(), true, false), SoLoud::SO_NO_ERROR);
+    SoLoud::EchoFilter echo;
+    echo.setParams(0.1f, 0.5f, 0.0f);
+    clip.setFilter(0, &echo);
+    std::vector<unsigned char> loopBytes = heldLevelBytes(kPatchRate, 0.5f);
+    SoLoud::Wav loop;
+    ASSERT_EQ(loop.loadMem(loopBytes.data(), (unsigned int)loopBytes.size(), true, false), SoLoud::SO_NO_ERROR);
+    {
+        NullSoloud mixer;
+        mixer.soloud.setMaxActiveVoiceCount(2);
+        const SoLoud::handle loud = mixer.play(loop);
+        mixer.soloud.setLooping(loud, true);
+        const SoLoud::handle voice = mixer.play(clip);
+        mixer.soloud.setVoiceTail(voice, 1.0f);
+        mixer.mix(kPatchRate * 15 / 100);
+        const SoLoud::handle tail = mixer.soloud.getVoiceTail(voice);
+        ASSERT_NE(tail, 0u) << "at 0.15 s the echo rings";
+        // a quiet voice comes: by volume the tail (1) would be mixed and it (0.1) held
+        const SoLoud::handle quiet = mixer.play(loop);
+        mixer.soloud.setLooping(quiet, true);
+        mixer.soloud.setVolume(quiet, 0.1f);
+        mixer.mix(735);
+        EXPECT_FALSE(mixer.soloud.isValidVoiceHandle(tail)) << "the tail is the voice left out, and it ends";
+        EXPECT_TRUE(mixer.soloud.isValidVoiceHandle(quiet));
+        EXPECT_EQ(mixer.soloud.getTailVoiceCount(), 0u);
+    }
+    {
+        NullSoloud mixer;
+        std::vector<SoLoud::handle> loops;
+        auto playLoop = [&]() {
+            const SoLoud::handle handle = mixer.soloud.play(loop, 0.01f);
+            mixer.soloud.setLooping(handle, true);
+            loops.push_back(handle);
+        };
+        mixer.track(loop);
+        for (int i = 0; i < 8; i++) playLoop();
+        const SoLoud::handle voice = mixer.play(clip);
+        mixer.soloud.setVoiceTail(voice, 1.0f);
+        while (mixer.soloud.getVoiceCount() < VOICE_COUNT) playLoop();
+        mixer.mix(kPatchRate * 15 / 100);
+        const SoLoud::handle tail = mixer.soloud.getVoiceTail(voice);
+        ASSERT_NE(tail, 0u);
+        const SoLoud::handle newest = mixer.soloud.play(loop, 0.01f);
+        EXPECT_NE(newest, 0u);
+        EXPECT_FALSE(mixer.soloud.isValidVoiceHandle(tail)) << "the new voice takes the tail's";
+        EXPECT_TRUE(mixer.soloud.isValidVoiceHandle(loops.front())) << "not the oldest's";
+    }
+}
+
+// How long a source's effects ring out (SourceEffects::tailSeconds): an echo and a reverb to -60 dB,
+// a flanger its delay, in series added, at most 10 s; nothing for an effect that is off or a filter
+TEST(SoloudEffectTails, TailLengthsFollowTheEffects) {
+    using jasperengine::AudioSourceComponent;
+    using jasperengine::AudioSourceEffectDef;
+    using jasperengine::SourceEffects;
+    auto tail = [](std::vector<AudioSourceEffectDef> effects) {
+        AudioSourceComponent audio;
+        audio.effects = std::move(effects);
+        return SourceEffects::tailSeconds(audio, 48000.0f);
+    };
+    auto effect = [](const char* type, std::map<std::string, float> params, bool bypass = false, float wet = 1.0f) {
+        AudioSourceEffectDef def;
+        def.type = type;
+        def.params = std::move(params);
+        def.bypass = bypass;
+        def.wet = wet;
+        return def;
+    };
+    // decay 0.5: 6 dB a repeat, -60 dB after 10 repeats
+    EXPECT_NEAR(tail({effect("echo", {{"delay", 0.1f}, {"decay", 0.5f}})}), 1.0f, 1e-5f);
+    // decay 0.2: 7 dB a repeat, 5 repeats
+    EXPECT_NEAR(tail({effect("echo", {{"delay", 0.25f}, {"decay", 0.2f}})}), 1.25f, 1e-5f);
+    EXPECT_EQ(tail({effect("echo", {{"delay", 0.1f}, {"decay", 0.0f}})}), 0.0f);
+    EXPECT_EQ(tail({effect("echo", {{"delay", 0.1f}}, true)}), 0.0f) << "bypassed";
+    EXPECT_EQ(tail({effect("echo", {{"delay", 0.1f}}, false, 0.0f)}), 0.0f) << "wet 0";
+    EXPECT_EQ(tail({effect("echo", {{"delay", 0.1f}, {"decay", 1.0f}})}), SourceEffects::maxTailSeconds) << "a decay of 1 never dies";
+    EXPECT_EQ(tail({effect("echo", {{"delay", 2.0f}, {"decay", 0.9f}})}), SourceEffects::maxTailSeconds) << "131 s, capped";
+    const float room = (float)((3.0 * 1640.0 / -std::log10(0.84) + 10.0 * 1655.0) / 48000.0);
+    EXPECT_NEAR(tail({effect("reverb", {})}), room, 1e-4f) << "room size 0.5";
+    EXPECT_EQ(tail({effect("reverb", {{"freeze", 1.0f}})}), SourceEffects::maxTailSeconds);
+    EXPECT_NEAR(tail({effect("flanger", {{"delay", 0.005f}})}), 0.005f, 1e-6f);
+    EXPECT_EQ(tail({effect("lowpass", {{"cutoff", 500.0f}}), effect("highpass", {}), effect("distortion", {}), effect("bassboost", {})}), 0.0f);
+    EXPECT_NEAR(tail({effect("lowpass", {}), effect("echo", {{"delay", 0.1f}, {"decay", 0.5f}}), effect("reverb", {})}), 1.0f + room, 1e-4f)
+        << "in series they add up";
 }
 
 }  // namespace SoloudPatchesTest_cpp

@@ -1,7 +1,7 @@
 // (c) JasperDev and contributors
 // SPDX-License-Identifier: MIT
 
-// An Audio Source's own effects (docs/specs/S97-audio-gaps.md REQ-1 to REQ-4, REQ-36; AC1 to AC6):
+// An Audio Source's own effects (docs/specs/S97-audio-gaps.md REQ-1 to REQ-4, REQ-36, REQ-47; AC1 to AC6, AC30):
 // the voices of one source go through its effects and no other source's do, a structure change
 // waits for the next start while values reach the live voices at once, timed changes follow the
 // mixer's curves, and a source with no effect on plays the pool's sample itself. On SoLoud's null
@@ -41,28 +41,28 @@ namespace {
 
     namespace fs = std::filesystem;
 
-    // a 16-bit mono PCM WAV of a sine
-    void writeSourceEffectTone(const fs::path& path, double seconds, double frequency, int rate) {
+    // a 16-bit PCM WAV of a sine, the same on each of its channels
+    void writeSourceEffectTone(const fs::path& path, double seconds, double frequency, int rate, uint16_t channels = 1) {
         fs::create_directories(path.parent_path());
         const uint32_t samples = (uint32_t)(seconds * rate);
         std::ofstream out(path, std::ios::binary);
         auto u32 = [&out](uint32_t v) { out.write(reinterpret_cast<const char*>(&v), 4); };
         auto u16 = [&out](uint16_t v) { out.write(reinterpret_cast<const char*>(&v), 2); };
         out.write("RIFF", 4);
-        u32(36 + samples * 2);
+        u32(36 + samples * 2 * channels);
         out.write("WAVEfmt ", 8);
         u32(16);
         u16(1);
-        u16(1);
+        u16(channels);
         u32((uint32_t)rate);
-        u32((uint32_t)rate * 2);
-        u16(2);
+        u32((uint32_t)rate * 2 * channels);
+        u16((uint16_t)(2 * channels));
         u16(16);
         out.write("data", 4);
-        u32(samples * 2);
+        u32(samples * 2 * channels);
         for (uint32_t i = 0; i < samples; i++) {
             const double value = 0.5 * std::sin(2.0 * M_PI * frequency * i / rate);
-            u16((uint16_t)(int16_t)std::lround(value * 32767.0));
+            for (uint16_t c = 0; c < channels; c++) u16((uint16_t)(int16_t)std::lround(value * 32767.0));
         }
     }
 
@@ -137,6 +137,67 @@ namespace {
     };
 
     class AudioSourceEffects : public SourceEffectsFixture {};
+
+    // Effect tails (REQ-47): what the output carries after a short sound's natural end, read from
+    // the mix itself (the meters' release would blur the repeats). Each 20 ms frame is the scene's
+    // audio update, then the mix; `heard` keeps the output's first channel.
+    class AudioSourceEffectTails : public SourceEffectsFixture {
+    protected:
+        std::vector<float> heard;
+        unsigned int rate = 0;
+        unsigned int buses = 0;
+
+        void SetUp() override {
+            SourceEffectsFixture::SetUp();
+            // 0.1 s of 5 kHz, mono and stereo (the reverb is a stereo filter)
+            writeSourceEffectTone(root / "assets" / "shot.wav", 0.1, 5000.0, 48000);
+            writeSourceEffectTone(root / "assets" / "shot2.wav", 0.1, 5000.0, 48000, 2);
+            ASSERT_TRUE(AudioSystem::init());
+            rate = soloud().getBackendSamplerate();
+            buses = soloud().getActiveVoiceCount();
+        }
+
+        // `seconds` of frames; `during` runs before each frame's update, at the time heard so far
+        template <typename During>
+        void listen(double seconds, const During& during) {
+            const unsigned int channels = std::max(1u, soloud().getBackendChannels());
+            const unsigned int frames = rate / 50;
+            std::vector<float> buffer((size_t)frames * channels);
+            for (double t = 0.0; t < seconds - 1e-9; t += 0.02) {
+                during(now());
+                scene->getSystem<AudioSystem>()->update(0.02);
+                soloud().mix(buffer.data(), frames);
+                for (unsigned int f = 0; f < frames; f++) heard.push_back(buffer[(size_t)f * channels]);
+            }
+        }
+        void listen(double seconds) {
+            listen(seconds, [](double) {});
+        }
+
+        double now() const { return rate ? (double)heard.size() / rate : 0.0; }
+
+        // the mean level over [from, to) seconds, and the loudest sample from `from` on
+        float level(double from, double to) const {
+            const size_t a = (size_t)(from * rate), b = std::min(heard.size(), (size_t)(to * rate));
+            double sum = 0.0;
+            for (size_t i = a; i < b; i++) sum += std::fabs(heard[i]);
+            return b > a ? (float)(sum / (double)(b - a)) : 0.0f;
+        }
+        float loudestFrom(double from) const {
+            float loudest = 0.0f;
+            for (size_t i = (size_t)(from * rate); i < heard.size(); i++) loudest = std::max(loudest, std::fabs(heard[i]));
+            return loudest;
+        }
+
+        // a 0.1 s shot through an echo of 0.1 s and decay 0.5 (repeats every 0.1 s, 6 dB quieter)
+        AudioSource echoShot() {
+            AudioSource sound(scene);
+            sound.loadSound("shot.wav");
+            sound.setOutputGroup("A");
+            sound.addEffect("echo").setParameter("delay", 0.1f);
+            return sound;
+        }
+    };
     class AudioSourceEffectsBench : public SourceEffectsFixture {};
 
 }
@@ -343,6 +404,132 @@ TEST_F(AudioSourceEffectsBench, LowPassCostOn32Voices) {
         EXPECT_LE(ratio, 1.15 * slack) << "REQ-36: the wrapper over SoLoud's native per-voice filter";
         EXPECT_LE(wrapperMicros, ceilingMicros * slack) << "REQ-36: the block's ceiling";
     }
+}
+
+
+// ---- effect tails (REQ-47, owner decision 2026-12-11) ---------------------------------------------
+
+// A short shot's echo repeats after the shot ends, each repeat 6 dB under the one before, until -60 dB
+// (1 s); the sound itself has ended (isPlaying false, no voice counted). Red before REQ-47: silence
+// from the shot's end (its voice and its echo were freed together)
+TEST_F(AudioSourceEffectTails, AnEchoRingsOutAfterTheSoundEnds) {
+    AudioSource sound = echoShot();
+    sound.play();
+    bool playing = true;
+    unsigned int voices = 99;
+    listen(1.5, [&](double t) {
+        if (t > 0.19 && t < 0.21) {
+            playing = sound.isPlaying();
+            voices = AudioSystem::getVoiceCount();
+        }
+    });
+    const float dry = level(0.02, 0.08);
+    ASSERT_GT(dry, 0.05f);
+    for (int k = 1; k <= 5; k++) {
+        const float expected = dry * std::pow(0.5f, (float)k);
+        EXPECT_NEAR(level(0.1 * k + 0.02, 0.1 * k + 0.08), expected, expected * 0.1f) << "repeat " << k << " at " << 0.1 * k << " s";
+    }
+    EXPECT_FALSE(playing) << "the sound ended at 0.1 s: the echo is not the source playing";
+    EXPECT_EQ(voices, 0u) << "nor a voice of the budget";
+    EXPECT_EQ(loudestFrom(1.25), 0.0f) << "the tail is over 1 s after the end (and a block)";
+    EXPECT_EQ(soloud().getActiveVoiceCount(), buses) << "and its voice is gone";
+}
+
+// A reverb decays after the sound ends, to -60 dB of its combs and allpasses (room size 0.5: 1.7 s)
+TEST_F(AudioSourceEffectTails, AReverbRingsOutAfterTheSoundEnds) {
+    AudioSource sound(scene);
+    sound.loadSound("shot2.wav");
+    sound.setOutputGroup("A");
+    sound.addEffect("reverb");
+    sound.play();
+    listen(2.2);
+    const float during = level(0.0, 0.1);
+    ASSERT_GT(during, 0.0f);
+    EXPECT_GT(level(0.3, 0.5), during * 0.01f) << "0.2 s after the end the room still sounds";
+    EXPECT_GT(level(1.0, 1.2), 0.0f) << "and at 1 s";
+    EXPECT_EQ(loudestFrom(1.95), 0.0f) << "over after its 1.7 s";
+    EXPECT_EQ(soloud().getActiveVoiceCount(), buses);
+}
+
+// stop(), as Unity's Stop, and destroying the GameObject cut a ringing tail at once and leave no voice
+TEST_F(AudioSourceEffectTails, StopAndDestroyCutATail) {
+    AudioSource sound = echoShot();
+    sound.play();
+    listen(0.3);
+    const float dry = level(0.02, 0.08);
+    ASSERT_GT(level(0.22, 0.28), dry * 0.1f) << "the second repeat rings";
+    sound.stop();
+    const double stoppedAt = now();
+    listen(0.1);
+    EXPECT_EQ(loudestFrom(stoppedAt + 0.02), 0.0f) << "stop() cuts it";
+    EXPECT_EQ(soloud().getActiveVoiceCount(), buses);
+
+    {
+        AudioSource other = echoShot();
+        other.play();
+        const double from = now();
+        listen(0.3);
+        ASSERT_GT(level(from + 0.22, from + 0.28), dry * 0.1f) << "the second repeat rings";
+        scene->destroyEntity(other.getEntity());
+    }
+    const double destroyedAt = now();
+    listen(0.1);
+    EXPECT_EQ(loudestFrom(destroyedAt + 0.02), 0.0f) << "destroying the GameObject cuts it";
+    EXPECT_EQ(soloud().getActiveVoiceCount(), buses) << "no voice left behind";
+}
+
+// A ringing tail takes the source's volume and the game's pause (AudioListener.pause) when they change
+TEST_F(AudioSourceEffectTails, ATailFollowsTheSourcesVolumeAndPause) {
+    AudioSource sound = echoShot();
+    sound.play();
+    listen(0.22);
+    const float dry = level(0.02, 0.08);
+    ASSERT_GT(level(0.12, 0.18), dry * 0.25f) << "the first repeat rang";
+    sound.setVolume(0.0);
+    double from = now();
+    listen(0.08);
+    EXPECT_EQ(loudestFrom(from + 0.04), 0.0f) << "volume 0 silences the tail";
+    sound.setVolume(1.0);
+    listen(0.04);
+    from = now();
+    listen(0.04);
+    EXPECT_GT(level(from, now()), 0.0f) << "and it comes back with the volume";
+    AudioSystem::setListenerPaused(true);
+    from = now();
+    listen(0.4);
+    EXPECT_EQ(loudestFrom(from + 0.04), 0.0f) << "the game's pause holds it";
+    EXPECT_GT(soloud().getVoiceCount(), buses) << "held (paused voices are not active), not ended";
+    AudioSystem::setListenerPaused(false);
+    from = now();
+    listen(0.1);
+    EXPECT_GT(level(from + 0.02, now()), 0.0f) << "and it goes on after the pause";
+}
+
+// A source without a tail effect (none, a low-pass, a bypassed echo with a low-pass) ends as before:
+// the same voice count frame by frame. Printed too, for the run without REQ-47 to compare.
+TEST_F(AudioSourceEffectTails, AFilterOnlySourceEndsAsWithoutEffects) {
+    auto trace = [&](int effects) {
+        AudioSource sound(scene);
+        sound.loadSound("shot.wav");
+        sound.setOutputGroup("A");
+        if (effects >= 1) sound.addEffect("lowpass").setParameter("cutoff", 2000.0f);
+        if (effects >= 2) {
+            AudioSourceEffect echo = sound.addEffect("echo");
+            echo.setParameter("delay", 0.1f);
+            echo.setBypass(true);
+        }
+        sound.play();
+        std::string counts;
+        listen(0.3, [&](double) { counts += std::to_string(soloud().getActiveVoiceCount() - buses); });
+        return counts;
+    };
+    const std::string none = trace(0);
+    const std::string lowpass = trace(1);
+    const std::string bypassed = trace(2);
+    std::printf("[tails] voices by frame: none %s, low-pass %s, low-pass + bypassed echo %s\n", none.c_str(), lowpass.c_str(), bypassed.c_str());
+    std::fflush(stdout);
+    EXPECT_EQ(lowpass, none);
+    EXPECT_EQ(bypassed, none);
 }
 
 }  // namespace AudioSourceEffectsTest_cpp

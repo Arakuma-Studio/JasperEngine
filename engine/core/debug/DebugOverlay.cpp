@@ -873,7 +873,8 @@ namespace {
         setStatValue("Triangles", std::to_string(stats.triangles));
         setStatValue("Memory", stats.processMemoryBytes ? formatBytes(stats.processMemoryBytes) : std::string("-"));
         setStatValue("Lua", formatBytes(stats.luaMemoryBytes));
-        setStatValue("Audio", std::to_string(stats.audioVoices) + " / " + std::to_string(stats.audioVoicesMax) + " voices");
+        setStatValue("Audio", std::to_string(stats.audioVoices) + " / " + std::to_string(stats.audioVoicesMax) + " voices" +
+                              (stats.audioVoiceTails ? ", " + std::to_string(stats.audioVoiceTails) + " tails" : std::string()));
         setStatValue("Bodies 2D/3D", std::to_string(stats.bodies2D) + " / " + std::to_string(stats.bodies3D));
         setStatValue("Entities", std::to_string(stats.entities));
         setStatValue("Scenes", std::to_string(stats.scenes));

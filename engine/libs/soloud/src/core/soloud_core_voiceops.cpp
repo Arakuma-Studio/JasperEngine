@@ -149,7 +149,8 @@ namespace SoLoud
 	{
 		SOLOUD_ASSERT(aVoice < VOICE_COUNT);
 		SOLOUD_ASSERT(mInsideAudioThreadMutex);
-		mVoice[aVoice]->mOverallVolume = mVoice[aVoice]->mSetVolume * m3dData[aVoice].m3dVolume;
+		// x mTailGain: the fade of an effect tail's end (JasperEngine local patch; 1 otherwise)
+		mVoice[aVoice]->mOverallVolume = mVoice[aVoice]->mSetVolume * m3dData[aVoice].m3dVolume * mVoice[aVoice]->mTailGain;
 		if (mVoice[aVoice]->mFlags & AudioSourceInstance::PAUSED)
 		{
 			int i;

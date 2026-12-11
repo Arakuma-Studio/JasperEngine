@@ -90,6 +90,7 @@ void statusAction(const CallPtr& call) {
                  {"cursor", AudioCapture::cursor()}, {"duration_s", seconds}, {"voices", AudioSystem::getVoiceCount()},
                  {"armed", arm.armed ? Json{{"capture", arm.capture}, {"max_seconds", arm.maxSeconds}, {"stems", arm.stems}} : Json(nullptr)},
                  {"sessions", list}};
+    if (const unsigned int tails = AudioSystem::getVoiceTailCount()) data["voice_tails"] = tails;
     if (!sessions.empty() && !AudioCapture::isActive()) data["next"] = "audio_session report";
     call->ok("Output " + data["output_mode"].get<std::string>() + (AudioCapture::isActive() ? ", capturing " + live : std::string(", not capturing")) +
              (arm.armed ? std::string(", next Play armed") : std::string()) + ", " + std::to_string(sessions.size()) + " session(s)." + lines, data);
