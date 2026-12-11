@@ -430,6 +430,31 @@ TEST(AndroidPackage, DebuggableOnlyInDevelopmentBuilds) {
     EXPECT_FALSE(platform::androidRuntimeHasDebuggableMarker(dir.path()));
 }
 
+// The remote console's listener needs INTERNET on Android, even on loopback: a Development Build
+// declares it, once; a release package keeps exactly the project's permissions
+// (docs/specs/console-variables-and-remote-console.md R22, AC12)
+TEST(AndroidPackage, DevelopmentPackageDeclaresInternet) {
+    std::ifstream in(fs::path(JASPER_TEST_REPO_DIR) / "engine/platform/android/player/AndroidManifest.template.xml");
+    ASSERT_TRUE(in);
+    const std::string templateText((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    platform::AndroidPackage package;
+    package.label = "Game";
+    package.applicationId = "com.example.game";
+    std::string manifest, error;
+    const std::string internet = "<uses-permission android:name=\"android.permission.INTERNET\" />";
+    package.debug = false;
+    ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
+    EXPECT_EQ(manifest.find("android.permission.INTERNET"), std::string::npos) << manifest;
+    package.debug = true;
+    ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
+    const size_t at = manifest.find(internet);
+    ASSERT_NE(at, std::string::npos) << manifest;
+    EXPECT_LT(at, manifest.find("<application"));
+    package.settings.extraPermissions = {"android.permission.INTERNET"};
+    ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
+    EXPECT_EQ(manifest.find(internet, manifest.find(internet) + 1), std::string::npos) << "once: " << manifest;
+}
+
 // Android 16 (target API 36) ignores the orientation lock of apps on large screens unless they
 // declare a game (red before: no appCategory, so a portrait game rotated on tablets and foldables).
 // The editor adds it, not the runtime's template, so older runtimes get it; a template that already

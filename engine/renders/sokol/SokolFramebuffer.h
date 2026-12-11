@@ -10,6 +10,8 @@
 
 #include "sokol_gfx.h"
 
+#include <cstdint>
+
 namespace jasperengine{
     struct FramebufferDesc;
 
@@ -50,6 +52,12 @@ namespace jasperengine{
         static const int RESOLVE_VIEWS = 4;
         ResolveView resolveViews[RESOLVE_VIEWS];
         int nextResolveView;
+
+        // the render context its views and images were made in (SystemRender::getContextId): those
+        // of a lost context are neither created nor destroyed here, as sokol may have handed their
+        // ids to other objects
+        uint64_t context = 0;
+        bool isCurrent() const;
 
         void initializeAttachments(size_t faces);
 

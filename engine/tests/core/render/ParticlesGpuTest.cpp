@@ -7,7 +7,7 @@
 // particles in a ground mist taking the meshes' height fog (docs/specs/S101-vapor.md AC8); the port's
 // render rows: a culled world-space system comes back when its emitter does (R138), a depth-writing
 // blend drops its clear corners (R176), a missing texture is read once (R410), the Pixel Art
-// module's per-corner placeholder (R458), the Renderer's Filter Mode (R231). Each
+// module's per-corner placeholder (R458) and Render Mode Pixel's refused record stream, the Renderer's Filter Mode (R231). Each
 // system is seeked to a fixed time with a fixed seed and paused, so every frame draws the same
 // particles. Goldens in engine/tests/core/golden/particles_*.png, made on glcore
 // (JASPER_TEST_UPDATE_GOLDEN=1) and matched on the other backends within the cross-backend bound.
@@ -25,8 +25,11 @@
 #include "object/environment/Fog.h"
 #include "particles/ParticleEffectCodec.h"
 #include "particles/ParticleEffectLibrary.h"
+#include "particles/ParticleRender.h"
 #include "render/ShaderRender.h"
+#include "render/SystemRender.h"
 #include "shader/ShaderBuildTypes.h"
+#include "sokol/SokolSystem.h"
 #include "subsystem/ParticleSubsystem.h"
 #include "subsystem/ParticleSystemState.h"
 #include "subsystem/RenderSystem.h"
@@ -1025,6 +1028,40 @@ TEST_F(ParticlesGpu, ThePixelRecordIsPerInstanceOnlyWithItsStream){
     EXPECT_EQ(moduleSystem.getParticleCount(), 40u);
     EXPECT_EQ(perInstance(moduleSystem), 0) << "the Pixel Art module's billboards read the placeholder per instance";
     EXPECT_EQ(perInstance(pixel), 1) << "Render Mode Pixel streams a record per particle";
+}
+
+// Render Mode Pixel reads its record per instance from a 64-byte placeholder its stream replaces:
+// a record stream the frame's stream budget refuses (Vulkan's staging buffer, a buffer not made)
+// leaves the placeholder bound, so that frame draws nothing rather than 40 records read past it
+TEST_F(ParticlesGpu, ARefusedPixelStreamDrawsNothingFromThePlaceholder){
+    JASPER_REQUIRE_GPU();
+    struct RestoreBudgets{
+        ~RestoreBudgets(){ SokolSystem::restoreBudgets(); }
+    } restoreBudgets;
+    ParticleSystem& pixel = system(Vector3(0.0f, 1.0f, 0.0f), burst(R"("renderMode": "pixel")", "", 40));
+    ASSERT_TRUE(render(0.5));
+    ASSERT_EQ(pixel.getParticleCount(), 40u);
+    const particles::ParticleSystemState* state = scene.getSystem<ParticleSubsystem>()->getState(pixel.getEntity());
+    ASSERT_NE(state, nullptr);
+    // what a frame streams: the instance records, then the pixel records, its last upload
+    GpuEnvironment::drawFrames(1);
+    const uint64_t frameBytes = SystemRender::getStreamBytesLastFrame();
+    ASSERT_GE(frameBytes, 40u * (sizeof(particles::ParticleInstance) + sizeof(particles::ParticlePixelInstance)));
+    // (drawnViews: the draws of the last frame)
+    const uint32_t drawnBefore = state->drawnViews;
+    ASSERT_GT(drawnBefore, 0u);
+    const uint64_t skippedBefore = SystemRender::getStreamSkippedUploads();
+
+    // room for every upload of the frame but the last
+    SokolSystem::overrideBudget(SokolSystem::STREAM_BUDGET, frameBytes - 1, true);
+    GpuEnvironment::drawFrames(2);
+    EXPECT_GE(SystemRender::getStreamSkippedUploads(), skippedBefore + 2) << "the budget refused nothing";
+    EXPECT_EQ(state->drawnViews, 0u) << "a frame without the pixel records drew the system from the placeholder";
+
+    // within the budget again it draws
+    SokolSystem::restoreBudgets();
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(state->drawnViews, drawnBefore);
 }
 
 // the port's R231: point-filtered textures drew bilinear unless the Pixel Art module was on; the

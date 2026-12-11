@@ -127,6 +127,9 @@ void SokolCamera::startRenderPass(FramebufferRender* framebuffer, size_t face){
     RenderBackendTime::Scope backendTime;   // (tests: the backend's share of a frame)
     pass.swapchain = {};
     pass.attachments = attachmentsOf(framebuffer, face);
+    // a target of a lost render context gives no views: the pass is skipped, where empty
+    // attachments would begin a swapchain pass
+    pass.swapchain.invalid = pass.attachments.colors[0].id == SG_INVALID_ID && pass.attachments.depth_stencil.id == SG_INVALID_ID;
     if (multisample){
         // the samples resolve into the framebuffer at the end and are dropped
         sg_pass resolved = pass;

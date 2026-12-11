@@ -19,6 +19,7 @@ Runs in one new empty project; tests run in order and share the editor.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 
 import harness
@@ -31,6 +32,7 @@ EDITOR = {"create": True, "name": "Particle Preview CI"}
 TIMEOUT = 1500
 
 TOOLS = ("preview_particle_effect", "bake_particle_sheet")
+HERO = harness.REPO / "tools" / "fixtures" / "pose-animation" / "assets" / "models" / "hero_animated.gltf"
 CHECK_KEYS = {"id", "kind", "status", "round", "measured", "threshold", "threshold_source", "limited_by", "at", "fix_hint", "method"}
 
 
@@ -95,6 +97,49 @@ async def test_same_request_same_bytes_and_capacity(ed: Editor):
 
     reseeded = await ed.call("preview_particle_effect", path="assets/fx/over.particles", frames=0, seed=9)
     ed.check(reseeded["state_hash"] != first.value["state_hash"], "another seed is another run")
+
+
+async def test_path_and_skinned(ed: Editor):
+    """docs/specs/particle-limits-paths-skinned-shape.md AC15: path_endpoints binds a Path-shape effect (births between
+    the two points; without it the unit segment, said in scene_context); skinned_model emits from an animated model's
+    surface, the same request twice giving the same state_hash."""
+    beam = {"duration": 1, "looping": True, "seed": 3, "maxParticles": 200,
+            "modules": {"main": {"startLifetime": 5, "startSpeed": 0, "startSize": 0.1, "gravityModifier": 0},
+                        "emission": {"rateOverTime": 60}, "shape": {"shape": "path", "radius": 0}}}
+    await make_effect(ed, "assets/fx/beam.particles", beam)
+    alone = await ed.call("preview_particle_effect", path="assets/fx/beam.particles", frames=0, seconds=1)
+    ed.check_eq(alone["metrics"]["scene_context"]["path"], "unit_segment: pass path_endpoints")
+    ed.check(alone["metrics"]["bounds"]["max"][0] > 0.8, f"the unit segment along +X: {alone['metrics']['bounds']}")
+    bound = await ed.call("preview_particle_effect", path="assets/fx/beam.particles", frames=0, seconds=1, path_endpoints=[[0, 0, 0], [0, 4, 0]])
+    ed.check_eq(bound["metrics"]["scene_context"]["path"], "bound")
+    box = bound["metrics"]["bounds"]
+    ed.check(box["max"][1] > 3.5 and box["max"][0] < 0.2 and box["min"][0] > -0.2, f"births between the endpoints: {box}")
+    err = await ed.call("preview_particle_effect", path="assets/fx/beam.particles", frames=0, path_endpoints=[[0, 0, 0]], expect_error=True)
+    ed.check_in("path_endpoints", err)
+
+    (ed.project / "assets" / "models").mkdir(parents=True, exist_ok=True)
+    shutil.copy(HERO, ed.project / "assets" / "models" / "hero_animated.gltf")
+    await ed.call("sync_files")
+    aura = {"duration": 1, "looping": True, "seed": 4, "maxParticles": 400,
+            "modules": {"main": {"startLifetime": 2, "startSpeed": 0, "startSize": 0.05, "gravityModifier": 0},
+                        "emission": {"rateOverTime": 120},
+                        "shape": {"shape": "skinnedMeshRenderer", "emitFrom": "triangle", "followBone": True}}}
+    await make_effect(ed, "assets/fx/aura.particles", aura)
+    unbound = await ed.call("preview_particle_effect", path="assets/fx/aura.particles", frames=0, seconds=1)
+    ed.check_eq(unbound["metrics"]["scene_context"]["skinned_mesh"], "none: pass skinned_model")
+    args = {"path": "assets/fx/aura.particles", "frames": 2, "seconds": 1, "skinned_model": "assets/models/hero_animated.gltf"}
+    first = await ed.call_raw("preview_particle_effect", args)
+    second = await ed.call_raw("preview_particle_effect", args)
+    ed.check(not first.is_error and first.images, f"preview: {first.text[:400]}")
+    ed.check_eq(first.value["metrics"]["scene_context"]["skinned_mesh"], "skinned_model")
+    ed.check(first.value["metrics"]["count"]["emitted"] > 50, f"emitted: {first.value['metrics']['count']}")
+    box = first.value["metrics"]["bounds"]
+    ed.check(box["max"][1] - box["min"][1] > 0.5, f"births over the model's height, not at a point: {box}")
+    ed.check_eq(first.value["state_hash"], second.value["state_hash"], "the same request, the same run")
+    ed.check(first.images[0][0] == second.images[0][0], "the same filmstrip bytes")
+    err = await ed.call("preview_particle_effect", path="assets/fx/aura.particles", frames=0, skinned_model="assets/models/none.gltf",
+                        expect_error=True)
+    ed.check_in("skinned_model", err)
 
 
 async def test_invisible_and_fail_on(ed: Editor):

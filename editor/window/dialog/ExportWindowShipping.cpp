@@ -22,6 +22,10 @@
 #include "platform/AndroidTools.h"
 #include "platform/ExternalTools.h"
 #include "platform/IosProject.h"
+#include "platform/WindowsSigning.h"
+#include "settings/SettingsRegistry.h"
+#include "util/FileDialogs.h"
+#include "util/FileUtils.h"
 #include "command/type/ProjectSettingsValuesCmd.h"
 #include "toolchains/ToolchainInstallTask.h"
 #include "toolchains/Toolchains.h"
@@ -728,6 +732,217 @@ void ExportWindow::drawKeystorePasswordDialog() {
     if (EditorModal::button("Cancel", "cancel", ImVec2(width, 0))) {
         std::fill(std::begin(m_keystorePassword), std::end(m_keystorePassword), '\0');
         std::fill(std::begin(m_keyPassword), std::end(m_keyPassword), '\0');
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+// ---------------------------------------------------------------- Windows Code Signing
+
+bool ExportWindow::showsWindowsSigning() const {
+    if (m_mode == ExportMode::Player) return shipPlatform() == ShipPlatform::Windows;
+    return m_mode == ExportMode::Desktop && hostBuildPlatform() == ShipPlatform::Windows;
+}
+
+bool ExportWindow::setSigningValue(const char* key, const std::string& value) {
+    return setSigningValue(key, mcp::Json(value));
+}
+
+bool ExportWindow::setSigningValue(const char* key, bool value) {
+    return setSigningValue(key, mcp::Json(value));
+}
+
+bool ExportWindow::setSigningValue(const char* key, const mcp::Json& value) {
+    // the row's own check first: a refused value says why and adds no undo step
+    m_signingError.clear();
+    SettingsContext context;
+    context.projectPtr = m_project;
+    const SettingRow* row = SettingsRegistry::get().find(key);
+    if (!row || !row->set || !row->set(context, value, false, m_signingError)) {
+        if (m_signingError.empty()) m_signingError = std::string(key) + " is not a setting";
+        return false;
+    }
+    if (row->get && row->get(context) == value) return true;
+    auto* command = new ProjectSettingsValuesCmd(m_project, {{key, value}}, "Set Code Signing");
+    command->setNoMerge();
+    m_project->getProjectCommandHistory()->addCommand(command);
+    m_signingStatusTime = -1.0;
+    return true;
+}
+
+void ExportWindow::drawSigningTextRow(const char* label, const char* key, const char* field, const std::string& value, const char* hint,
+                                      const char* tooltip) {
+    beginRow(label);
+    std::array<char, 1024>& buffer = m_signingText[key];
+    // the project's value, unless it is being typed into (an undo shows at once)
+    if (m_signingEditing != key) std::snprintf(buffer.data(), buffer.size(), "%s", value.c_str());
+    ImGui::SetNextItemWidth(-1);
+    const std::string id = std::string("##") + key;
+    const bool edited = EditorModal::inputTextWithHint(id.c_str(), field, hint, buffer.data(), buffer.size());
+    if (ImGui::IsItemActive()) m_signingEditing = key;
+    else if (m_signingEditing == key) m_signingEditing.clear();
+    if (tooltip && *tooltip) ImGui::SetItemTooltip("%s", tooltip);
+    // a person's edit lands when the field is left; an agent's (respond_dialog) at once
+    if (ImGui::IsItemDeactivatedAfterEdit() || (edited && !ImGui::IsItemActive())) setSigningValue(key, std::string(buffer.data()));
+}
+
+void ExportWindow::drawWindowsSigningSection() {
+    const WindowsCodeSigning& signing = m_project->getWindowsProjectSettings().signing;
+    const bool artifact = signing.method == "artifact_signing";
+    ImGui::PushID("CodeSigning");
+    textfit::wrappedDisabled("Signs the game's .exe and .dll files with your certificate, so Windows names you as the publisher of a game "
+                             "downloaded outside Steam (itch.io, your site). No password or credential is saved in the project.");
+    if (ImGui::BeginTable("code_signing", 2, ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(140.0f));
+        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+
+        beginRow("Sign Build");
+        bool enabled = signing.enabled;
+        if (EditorModal::checkbox("##SignBuild", "signing_enabled", &enabled)) setSigningValue("windows.signing.enabled", enabled);
+        ImGui::SetItemTooltip("Authenticode-sign every .exe and .dll of the Windows build, then verify each signature.");
+
+        ImGui::BeginDisabled(!signing.enabled);
+        beginRow("Method");
+        static const std::vector<std::string> methods = {"Certificate file (.pfx)", "Azure Artifact Signing"};
+        int method = artifact ? 1 : 0;
+        ImGui::SetNextItemWidth(-1);
+        if (EditorModal::combo("##SignMethod", "signing_method", &method, methods))
+            setSigningValue("windows.signing.method", std::string(method == 1 ? "artifact_signing" : "pfx"));
+
+        if (!artifact) {
+            beginRow("Certificate");
+            const float browseWidth = ImGui::CalcTextSize("Browse...").x + ImGui::GetStyle().FramePadding.x * 2;
+            std::array<char, 1024>& buffer = m_signingText["windows.signing.certificate"];
+            if (m_signingEditing != "windows.signing.certificate")
+                std::snprintf(buffer.data(), buffer.size(), "%s", FileUtils::pathToUtf8(signing.certificate).c_str());
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - browseWidth - ImGui::GetStyle().ItemSpacing.x);
+            const bool edited = EditorModal::inputTextWithHint("##SignCertificate", "signing_certificate", "C:/keys/studio.pfx", buffer.data(), buffer.size());
+            if (ImGui::IsItemActive()) m_signingEditing = "windows.signing.certificate";
+            else if (m_signingEditing == "windows.signing.certificate") m_signingEditing.clear();
+            ImGui::SetItemTooltip("Your code-signing certificate with its private key (.pfx or .p12), kept outside the project folder.");
+            if (ImGui::IsItemDeactivatedAfterEdit() || (edited && !ImGui::IsItemActive()))
+                setSigningValue("windows.signing.certificate", std::string(buffer.data()));
+            ImGui::SameLine();
+            if (ImGui::Button("Browse...##SignCertificate")) {
+                const std::string picked = FileDialogs::openFileDialogFiltered(FileUtils::pathToUtf8(signing.certificate.parent_path()),
+                                                                               "Certificates", "pfx,p12");
+                if (!picked.empty()) setSigningValue("windows.signing.certificate", picked);
+            }
+            drawSigningTextRow("Password Variable", "windows.signing.password_env", "signing_password_env", signing.passwordEnv,
+                               WindowsCodeSigning::kDefaultPasswordEnv,
+                               "The environment variable that holds the certificate's password: the command line and MCP builds read "
+                               "it; a build in the editor asks for the password when it is not set. The password is never saved.");
+        } else {
+            drawSigningTextRow("Endpoint", "windows.signing.endpoint", "signing_endpoint", signing.endpoint, "https://eus.codesigning.azure.net",
+                               "Your Artifact Signing account's regional endpoint (Azure portal > the account > Overview > Account URI).");
+            drawSigningTextRow("Account Name", "windows.signing.account_name", "signing_account_name", signing.accountName, "", "");
+            drawSigningTextRow("Certificate Profile", "windows.signing.certificate_profile", "signing_certificate_profile",
+                               signing.certificateProfile, "", "");
+        }
+        const std::string defaultStamp = platform::defaultTimestampUrl(signing.method);
+        drawSigningTextRow("Timestamp Server", "windows.signing.timestamp_url", "signing_timestamp_url", signing.timestampUrl, defaultStamp.c_str(),
+                           "An RFC 3161 timestamp keeps the signature valid after the certificate expires. Empty: the default shown; "
+                           "none: no timestamp.");
+        drawSigningTextRow("Description", "windows.signing.description", "signing_description", signing.description, "(optional)",
+                           "The program name in the signature (signtool /d).");
+        drawSigningTextRow("Description URL", "windows.signing.description_url", "signing_description_url", signing.descriptionUrl,
+                           "(optional) https://...", "A web page about the program, in the signature (signtool /du).");
+        ImGui::EndDisabled();
+
+        beginRow("");
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        if (!artifact)
+            ImGui::TextUnformatted("Signed with signtool on Windows, osslsigncode on Linux and macOS. Set the password variable before "
+                                   "building from the command line or MCP; in the editor Build asks for it when the variable is not set.");
+        else
+            ImGui::TextUnformatted("Signed on Windows only, with signtool and Microsoft's Artifact Signing dlib. Sign in with az login or the "
+                                   "AZURE_* environment variables (Azure's credential chain): no credential is saved.");
+        ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
+
+        if (signing.enabled) {
+            // the tools and the password variable, looked up again every few seconds (not each frame)
+            const double now = ImGui::GetTime();
+            if (m_signingStatusTime < 0.0 || now - m_signingStatusTime > 3.0) {
+                platform::SigningRequest request;
+                request.settings = signing;
+                request.projectDir = m_project->getProjectPath();
+                // the editor asks for a password the variable does not give
+                request.passwordGiven = true;
+                m_signingStatus = platform::signingBlocker(request);
+                m_signingStatusTime = now;
+            }
+            beginRow("Status");
+            ImGui::PushTextWrapPos(0.0f);
+            if (m_signingStatus.empty()) {
+                const bool windowsHost = hostBuildPlatform() == ShipPlatform::Windows;
+                ImGui::TextColored(okColor, ICON_FA_CIRCLE_CHECK " Ready: the build is signed with %s and each signature verified",
+                                   windowsHost ? "signtool" : "osslsigncode");
+            } else {
+                ImGui::TextColored(warningColor, ICON_FA_TRIANGLE_EXCLAMATION " %s", m_signingStatus.c_str());
+            }
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::EndTable();
+    }
+    if (!m_signingError.empty()) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), ICON_FA_CIRCLE_XMARK " %s", m_signingError.c_str());
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::PopID();
+}
+
+bool ExportWindow::takeSigningPassword(ExportConfig& config, bool overwriteTarget) {
+    const WindowsCodeSigning& signing = m_project->getWindowsProjectSettings().signing;
+    const bool windowsBuild = config.platform == ShipPlatform::Windows &&
+                              (config.mode == ExportMode::Player || (config.mode == ExportMode::Desktop && hostBuildPlatform() == ShipPlatform::Windows));
+    if (!windowsBuild || config.contentOnly || !signing.enabled || signing.method != "pfx" ||
+        (!signing.passwordEnv.empty() && std::getenv(signing.passwordEnv.c_str())))
+        return true;
+    if (!m_signingPasswordEntered) {
+        m_askSigningPassword = true;
+        m_pendingOverwrite = overwriteTarget;
+        return false;
+    }
+    config.signingPasswordGiven = true;
+    config.signingPassword = m_signingPassword;
+    std::fill(std::begin(m_signingPassword), std::end(m_signingPassword), '\0');
+    m_signingPasswordEntered = false;
+    return true;
+}
+
+void ExportWindow::drawSigningPasswordDialog() {
+    if (m_askSigningPassword) {
+        ImGui::OpenPopup("Certificate Password##ExportSigning");
+        m_askSigningPassword = false;
+    }
+    ImGui::SetNextWindowSizeConstraints(Theme::dpi(ImVec2(420.0f, 0.0f)), ImVec2(Theme::dpi(420.0f), FLT_MAX));
+    if (!EditorModal::begin("Certificate Password##ExportSigning", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
+        return;
+    const WindowsCodeSigning& signing = m_project->getWindowsProjectSettings().signing;
+    const std::string text = "Signing with " + FileUtils::pathToUtf8(signing.certificate) + ". The password is used for this build only and "
+                             "never saved; set " + signing.passwordEnv + " to skip this question.";
+    EditorModal::message(text);
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextUnformatted(text.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::Spacing();
+    ImGui::SetNextItemWidth(-1);
+    EditorModal::inputTextWithHint("##SigningPassword", "signing_password", "Certificate password", m_signingPassword, sizeof(m_signingPassword),
+                                   ImGuiInputTextFlags_Password);
+    ImGui::Spacing();
+    const float width = Theme::dpi(120.0f);
+    ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - width * 2.0f - ImGui::GetStyle().ItemSpacing.x);
+    if (EditorModal::button("Build", "ok", ImVec2(width, 0))) {
+        ImGui::CloseCurrentPopup();
+        m_signingPasswordEntered = true;
+        startConfiguredExport(m_pendingOverwrite);
+    }
+    ImGui::SameLine();
+    if (EditorModal::button("Cancel", "cancel", ImVec2(width, 0))) {
+        std::fill(std::begin(m_signingPassword), std::end(m_signingPassword), '\0');
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();

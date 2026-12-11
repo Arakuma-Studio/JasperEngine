@@ -27,6 +27,10 @@ namespace jasperengine::editor {
     struct LuaConcatenation {
         std::vector<std::optional<std::string>> parts;
         uint32_t line = 1;      // 1-based, of its first operand
+        // the calls it is an argument of, by the name before "(" ("Texture", "loadSound",
+        // "DataAsset.load"), directly or
+        // through a local assigned it once
+        std::vector<std::string> callees;
     };
 
     class TextReferences {

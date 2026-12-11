@@ -96,7 +96,7 @@ namespace {
         {"Mesh Optimization Audit", "window.meshAudit"}, {"Build Report", "window.buildReport"}, {"Crash Reports", "window.crashReports"}, {"Animation Statistics", "window.animationStatistics"},
         {"Sprite Preview", "window.spritePreview"}, {"Skinning Editor", "window.skinningEditor"}, {"Palette", "window.palette"}, {"Tile Palette", "window.tilePalette"},
         {"Tileset Editor", "window.tilesetEditor"}, {"Tile Rules", "window.tileRules"}, {"Title Designer", "window.titleDesigner"},
-        {"Localization Tables", "window.localizationTables"}, {"Dialogue", "window.dialogue"}, {"Test Runner", "window.testRunner"}, {"Vertex Paint", "window.vertexPaint"},
+        {"Localization Tables", "window.localizationTables"}, {"Dialogue", "window.dialogue"}, {"Test Runner", "window.testRunner"}, {"Scene Check", "window.sceneCheck"}, {"Vertex Paint", "window.vertexPaint"},
     };
 
     // A label drawn with the matched ranges highlighted

@@ -9,7 +9,8 @@ test_lifecycle.py covers the scripts and is out of the CI suite.
 
 A GameObject handle kept across those loads (a game project on nightly-20261208: `exists` stayed
 true and its fields read after engine.scene_unloaded, the replaced Play scene being still alive)
-answers `exists == false` and raises on use, and stays so once A is built again with a Mover.
+answers `exists == false` and raises on use, and stays so once A is built again with a Mover; so
+does the Scene object taken from it (LuaBridge change 12).
 """
 
 from __future__ import annotations
@@ -36,12 +37,14 @@ return p.x, p.y, p.z, mover.rotation == Quaternion(), GameObject.find('Lamp') ~=
     object('Sparks', 'ParticleSystem').particleCount
 """
 
-KEEP = "reentryKept = GameObject.find('Mover') return reentryKept.exists"
+KEEP = "reentryKept = GameObject.find('Mover') reentrySceneKept = reentryKept.scene return reentryKept.exists, reentrySceneKept.exists"
 
 KEPT = """
 local ok, message = pcall(function() return reentryKept.name end)
+local sceneOk, sceneMessage = pcall(function() return reentrySceneKept:findEntity('Mover') end)
 return reentryKept.exists, reentryKept.scene == nil, not ok and tostring(message):find('its scene was unloaded', 1, true) ~= nil,
-    GameObject.find('Mover').exists
+    GameObject.find('Mover').exists, reentrySceneKept.exists,
+    not sceneOk and tostring(sceneMessage):find('Scene no longer exists', 1, true) ~= nil, GameObject.find('Mover').scene.exists
 """
 
 
@@ -66,7 +69,7 @@ async def test_reentry_rebuilds_scene(ed: Editor):
         ed.check_eq((await ed.call("eval_lua", code=STATE))["values"], saved, "the saved state at Play start")
 
         for reload in ("SceneManager.loadScene('ReentryB')", "SceneManager.loadScene(SceneManager.currentSceneName)"):
-            ed.check_eq((await ed.call("eval_lua", code=KEEP))["values"], [True], f"a handle kept before {reload}")
+            ed.check_eq((await ed.call("eval_lua", code=KEEP))["values"], [True, True], f"a handle and a Scene kept before {reload}")
             await ed.call("eval_lua", code=DISTURB)
             await ed.call("wait", frames=2)
             disturbed = (await ed.call("eval_lua", code=STATE))["values"]
@@ -80,8 +83,8 @@ async def test_reentry_rebuilds_scene(ed: Editor):
                 await ed.call("eval_lua", code="SceneManager.loadScene('ReentryA')")
                 await ed.call("wait", frames=3)
             ed.check_eq((await ed.call("eval_lua", code=STATE))["values"], saved, f"A built anew after {reload}")
-            ed.check_eq((await ed.call("eval_lua", code=KEPT))["values"], [False, True, True, True],
-                        f"the handle kept across {reload} is stale, the new Mover's is not")
+            ed.check_eq((await ed.call("eval_lua", code=KEPT))["values"], [False, True, True, True, False, True, True],
+                        f"the handle and the Scene kept across {reload} are stale, the new Mover's are not")
     finally:
-        await ed.call("eval_lua", code="reentryKept = nil")
+        await ed.call("eval_lua", code="reentryKept = nil reentrySceneKept = nil")
         await ed.call("play", action="stop")

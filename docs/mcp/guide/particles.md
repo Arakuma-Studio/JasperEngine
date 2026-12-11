@@ -47,8 +47,10 @@ for a given seed and frame-rate independent.
 
 - A **curve value** (MinMaxCurve) is a number, or `{mode: twoConstants, constant, constantMax}`,
   `{mode: curve, curve: [[time, value(, inTangent, outTangent)], ...], multiplier}` or
-  `twoCurves` with `curveMax`; `driver` (normalizedAge, age, speed, emitterTime, random) with
-  `driverMin`/`driverMax` and `wrap` picks what the time axis follows.
+  `twoCurves` with `curveMax`; `driver` (normalizedAge, age, speed, emitterTime, random,
+  distanceToPathEnd) with `driverMin`/`driverMax` and `wrap` picks what the time axis follows.
+  `distanceToPathEnd` is each particle's distance in units to the bound path's end: a beam that
+  thins or fades towards its target. Simulated only.
 - `{mode: ease, ease: quadOut, constant: 0, constantMax: 2}` eases from `constant` to `constantMax`
   along a preset (linear, quadIn ... bounceInOut, step). It is stored as `mode: curve` with its
   `curve` and the `ease` preset, so an older engine reads it as that curve; a patch of `ease`,
@@ -76,9 +78,12 @@ for a given seed and frame-rate independent.
   `octaves`; Texture Sheet `flipU`/`flipV`; burst counts as curves over the emitter's time; the
   gradient mode `randomColor`; Renderer `velocityAligned` billboards, `meshAlignment`
   (simulation, view, world, local, facing, velocity) and `textureTiling` [x, y, offset x, offset y].
-- Shape `shape: path` emits along the effect's path, which the host binds per system (a Visual
-  Effect layer; `ParticleSystem::setPath` in C++); an effect alone runs on the unit segment from the
-  origin along +X. `radius` and `radiusThickness` make a ring around the path (particles leave
+- Shape `shape: path` emits along the effect's path. A Particle System binds it with its Path:
+  `edit_particle_effect {entity, path_binding: {mode: endpoints, from, to}}` (each end `[x, y, z]`
+  in world space or a GameObject it follows: a beam or tether between two moving objects) or
+  `{mode: spline, spline}`; `null` goes back to the effect's own. A Visual Effect layer binds its
+  own. Unbound, an effect runs on the unit segment from the origin along +X and its diagnostics
+  say `path_unbound`. `radius` and `radiusThickness` make a ring around the path (particles leave
   outward); `arcMode` picks where along it: random, `loop`/`pingPong` at `arcSpeed` path lengths a
   second (the phase of the birth in the cycle: a loop repeats when speed x duration is whole), or
   `burstSpread`; `arcSpread` holds it to steps. The **Follow Path** module (`followPath`) moves each
@@ -89,6 +94,12 @@ for a given seed and frame-rate independent.
 - Renderer `renderMode: ring` draws a flat ring as a mesh particle (`ringOuterRadius`,
   `ringInnerRadius` (0: a disc), `ringArc` degrees, `ringSegments`; `meshAlignment: view` faces the
   camera); the particle's size, rotation and colour apply as on any mesh.
+- Shape `shape: skinnedMeshRenderer` emits from an animated mesh's surface as it is posed now
+  (`emitFrom` vertex or triangle). Bind the GameObject with `edit_particle_effect {entity,
+  skinned_mesh_renderer}` (a skinned Mesh, or a model's root: the first one in its children; none:
+  the system's own GameObject; unbound: `skinned_mesh_unbound`). `followBone` with
+  `followBoneStrength` (0 to 1) and `followBoneOverLifetime` (over normalized age) keeps each
+  particle on the bone it was born on: fire or sparks that stay on a moving limb. Simulated only.
 - A sub-emitter entry's `followParent` keeps its children moving with the particle that spawned
   them (`followRotation`, `followScale` also turn and scale them with it): trails and halos on
   moving particles.
@@ -101,6 +112,18 @@ for a given seed and frame-rate independent.
   0.5 shifts nothing) and `distortionStrength`. It shows the scene colour, which holds the opaque
   objects and the sky only, so transparent objects behind it vanish where it is whole; use the
   alpha blend. A camera without a scene colour copy (reflection probes) draws it undistorted.
+
+## Instance limits
+
+- `maxInstances` (1 to 255; 0: no limit) caps the Particle Systems playing one `.particles` asset
+  at once, over every running scene (as Sound Events); an inline effect is never counted. A start past it (play, Play On
+  Awake, emit, a play trigger) does what `whenLimited` says: `skip` (it stays stopped),
+  `stealOldest` (the default: the one that started first stops and clears, its stop action runs) or
+  `useFallback` (it plays `fallbackEffect`, a cheaper `.particles`, whose own limit applies in turn).
+- A chain that comes back is refused as `fallback_cycle`; a fallback missing, unreadable or not
+  compiling is `fallback_missing` and skips that start. Both name `fallbackEffect`.
+- `get_particle_stats` lists `instances_by_effect` (live, limit, skipped, stolen, fell_back) and
+  each system's `effect_playing`; spawn the effect N times in Play and read them to check a limit.
 
 ## Editing
 
@@ -124,10 +147,11 @@ for a given seed and frame-rate independent.
   selected systems play there too; the panel's Playback Time slider scrubs). `trigger` takes
   `name`: the effect's triggers and Trigger sub-emitters of that name.
 - `get_particle_stats` reports particle_count (sub-emitter children included), time, ticks, the world budget, simulate/render µs,
-  culled; `capture_particles {entity, time, camera: scene|game}` seeks and returns an image.
+  culled, `instances_by_effect`; `capture_particles {entity, time, camera: scene|game}` seeks and returns an image.
 - Both report `seed` (the one in use, also what a seedless effect drew for this play) and `state_hash`:
   put the seed in the effect (`edit_particle_effect {patch: {seed}}`) and the same time gives the
   same hash, which is how to tell that two runs are the same one.
+- A seek replays the ticks with the bindings (path, skinned pose) as they are now.
 - `with_children: true` on `control_particles` and `capture_particles` acts on every Particle System
   of the GameObject's subtree, so a multi-system effect plays, seeks and captures as a whole.
 - `get_particle_migration_report` lists the old particle systems (Points + Particle System action)
@@ -160,6 +184,10 @@ see the effect in its scene, from its camera.
   say an effect runs on a phone from it: device sign-off is manual.
 - `scene_context` lists what the private scene does not have: colliders, force fields, the world
   budget, triggers. Preview the effect in its scene (Play, `capture_particles`) for those.
+- A path-reading effect runs on `path_endpoints: [[x, y, z], [x, y, z]]` (the effect's space), an
+  entity preview on each system's own Path, else on the unit segment (`scene_context.path`). The
+  Skinned Mesh Renderer shape needs `skinned_model` (a model with a skin and an animation, its
+  first one playing from 0 and drawn in the cells; `scene_context.skinned_mesh`).
 - `overdraw_map: true` adds a GPU heat row under the cells (layers as a ramp) and
   `metrics.overdraw.heat`, a cross-check of the analytic layers.
 - `fail_on: fail|warn` makes the result an error at that verdict (`jasperengine-editor call` exits
@@ -207,6 +235,12 @@ first, said once): `ps.main.startSpeed = 4` (any curve value: a number, `MinMaxC
 `burstCount`); the enums are tables of the effect's names (`ParticleSystemShapeType.Cone`,
 `ParticleSystemSimulationSpace.World`, ...). `ps:play(true)` / `ps:stop(true, ParticleSystemStopBehavior.StopEmittingAndClear)` /
 `ps:clear(true)` take the children too; `GameObject:getParticleSystemsInChildren()`.
+
+`ps:setPathEndpoints(from, to)` (each a Vector3 or a GameObject it follows), `ps:setPath(splineObject)`
+and `ps:clearPath()` bind the Path as VisualEffect's do; `ps.shape.skinnedMeshRenderer = character`;
+`ps.main.maxInstances`, `ps.main.whenLimited` (`ParticleSystemWhenLimited.UseFallback`),
+`ps.main.fallbackEffect` (read-only: the limit is the asset's); `ps.instanceCount` (live instances of the asset it plays) and
+`ParticleSystem.getInstanceCount("fx/boom.particles")`.
 
 Properties: `isPlaying`, `isPaused`, `isEmitting`, `particleCount` (with its sub-emitter children), `time`, `playbackSpeed`,
 `seed` (0: a new seed each play), `playOnAwake`, `effect` (asset path, "" inline),
@@ -283,7 +317,8 @@ For pixel-art games (docs/particles-pixel.md has the walkthrough).
 - `collision.settleSpeed`: a hit slower than it rests the particle until it dies.
 - `{"simulationMode": "analytic"}`: every particle computed on the GPU from its slot and the time
   (exact loops and seeks, no CPU cost per particle). It takes constant start values, constant
-  rate, at most 4 bursts, the simple shapes and the Path shape (every arc mode), constant velocity,
+  rate, at most 4 bursts, the simple shapes and the Path shape (every arc mode; a moved binding
+  rebuilds its path block, a still one does not), constant velocity,
   force and drag, colour and size over lifetime, constant rotation speed, Follow Path, a Grid sheet,
   Pixel Art and the billboard and Pixel renderers; anything else is refused as
   `analytic_unsupported` with its path. No events.

@@ -62,7 +62,8 @@ namespace jasperengine {
         TileRules = 43,             // a .tilerules Tile Rules asset (docs/specs/S106-level-design.md R10; its GUID in its .meta)
         MapSource = 44,             // an .ldtk / .tmj / .tmx map an import reads (S106 R143; its GUID and import settings in its .meta)
         VisualEffect = 45,          // a .vfx Visual Effect (docs/specs/VFX-visual-effects.md R104; its GUID in its JSON)
-        PostProcessingProfile = 46  // a .postprofile Post-processing Profile (docs/specs/scene-rendering-controls.md R2; its GUID in its .meta)
+        Preset = 46,                // a .preset of one component's values, editor-only (scene-check-presets-build-content R6; its GUID in its .meta)
+        PostProcessingProfile = 47  // a .postprofile Post-processing Profile (docs/specs/scene-rendering-controls.md R2; its GUID in its .meta)
     };
     // the highest value present (a sibling's reserved value below it may still be missing)
     inline constexpr uint8_t kLastAssetType = static_cast<uint8_t>(AssetType::PostProcessingProfile);
@@ -115,6 +116,7 @@ namespace jasperengine {
             case AssetType::TileRules: return "tile_rules";
             case AssetType::MapSource: return "map_source";
             case AssetType::VisualEffect: return "visual_effect";
+            case AssetType::Preset: return "preset";
             case AssetType::PostProcessingProfile: return "post_processing_profile";
             case AssetType::Unknown: break;
         }

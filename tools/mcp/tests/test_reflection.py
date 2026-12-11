@@ -31,6 +31,7 @@ from pathlib import Path
 import yaml
 
 import harness
+import stored_rotations
 from harness import Editor
 
 CI = True
@@ -216,6 +217,15 @@ def code_golden_as_now(golden: str) -> str:
     return "".join(line for i, line in enumerate(lines) if i not in dropped)
 
 
+def golden_rotations_by_name(golden: str) -> str:
+    """A golden captured before scene format 13 / prefab version 12 as this editor writes it: its
+    rotations by name and its version line (all the 12 -> 13 migration changes in these files)"""
+    golden = stored_rotations.named(golden)
+    golden = re.sub(r"\AformatVersion: 12\n", "formatVersion: 13\n", golden)
+    # a prefab's version, and the one a scene's prefab instance records
+    return re.sub(r"(?m)^(\s*)version: 11$", r"\1version: 12", golden)
+
+
 MAX_VALUES_BLOCK = re.compile(r"(?m)^maxValues:\n(?:  .*\n)*")
 
 
@@ -332,7 +342,7 @@ async def resave(ed: Editor, project: Path, name: str, mismatches: list[str], so
                 break
         actual = without_migrated_main_camera(normalized_scene(text), GOLDEN / name / (rel + ".golden"))
         compare_or_update(GOLDEN / name / (rel + ".golden"), actual, f"{name}/{rel}", mismatches,
-                          golden_filter=lambda golden: max_values_as_now(scene_golden_as_now(golden), actual))
+                          golden_filter=lambda golden: max_values_as_now(golden_rotations_by_name(scene_golden_as_now(golden)), actual))
     prefabs = sorted(p.relative_to(project).as_posix() for p in project.rglob("*.prefab")
                      if ".jasperengine" not in p.parts)
     for rel in prefabs:
@@ -341,7 +351,7 @@ async def resave(ed: Editor, project: Path, name: str, mismatches: list[str], so
         await ed.call("prefab_mode", action="close", unsaved="discard")
         text = (project / rel).read_text(encoding="utf-8")
         compare_or_update(GOLDEN / name / (rel + ".golden"), without_camera_clips(text), f"{name}/{rel}", mismatches,
-                          golden_filter=scene_golden_as_now)
+                          golden_filter=lambda golden: golden_rotations_by_name(scene_golden_as_now(golden)))
     await ed.call("save_project")
     compare_or_update(GOLDEN / name / "project.yaml.golden", (project / "project.yaml").read_text(encoding="utf-8"),
                       f"{name}/project.yaml", mismatches)

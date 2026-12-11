@@ -220,6 +220,19 @@ void editor::CommandHistory::markSaved(){
     if (index > 0){
         list[index - 1].cmd->setNoMerge();
     }
+    changedBy.clear();
+}
+
+std::string editor::CommandHistory::notChangedOnlyBy(const std::string& who, std::vector<std::string>* names) const{
+    if (changedBy.empty()){
+        return "untracked";
+    }
+    std::string why;
+    for (const auto& [key, label] : changedBy){
+        if (names) names->push_back(label);
+        if (key != who) why = "others_changes";
+    }
+    return why;
 }
 
 uint64_t editor::CommandHistory::peekNextId(){
@@ -328,8 +341,14 @@ void editor::CommandHistory::captureName(UndoEntry& entry) const{
     entry.cmd->label = CommandNames::clip(name);
 }
 
-void editor::CommandHistory::notifyModified(bool structural, bool selectionOnly) const{
+void editor::CommandHistory::notifyModified(bool structural, bool selectionOnly){
     // a selection change modifies no scene (and starts no prefab stage Auto Save)
+    // Play's steps go at Stop with the play state; a selection changes nothing in the file
+    if (!selectionOnly && !inPlaySession){
+        const UndoOrigin& origin = UndoOriginScope::current();
+        const std::string key = undoEditorKey(origin);
+        changedBy[key] = key == kUndoEditorUser ? std::string("the editor's user") : origin.whoLabel;
+    }
     if (onSceneModified && !selectionOnly){
         onSceneModified(sceneId, structural);
     }

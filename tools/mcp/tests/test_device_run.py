@@ -1,4 +1,5 @@
-"""Build And Run on a device (docs/specs/build-and-run-on-device.md AC3-AC5, AC8, AC13).
+"""Build And Run on a device (docs/specs/build-and-run-on-device.md AC3-AC5, AC8, AC13), and the
+remote console into a device run (docs/specs/console-variables-and-remote-console.md AC14).
 
 No device and no Android SDK are needed: the editor finds stand-ins first. A fake SDK (ANDROID_HOME)
 holds build-tools whose aapt2, zipalign and apksigner write a placeholder APK (the packaging itself
@@ -17,7 +18,10 @@ import shutil
 import struct
 import sys
 import tempfile
+import socket
+import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -59,6 +63,12 @@ if args[:1] == ["install"]:
     print("Success")
     sys.exit(0)
 if args[:1] == ["push"]:
+    if os.path.isfile(args[1]):
+        # one file (the remote console's token): kept under its device name
+        os.makedirs(os.path.join(state, "pushed_files"), exist_ok=True)
+        shutil.copy(args[1], os.path.join(state, "pushed_files", os.path.basename(args[2])))
+        print("pushed")
+        sys.exit(0)
     target = os.path.join(state, "pushed", os.path.basename(args[1].rstrip("/")))
     shutil.rmtree(target, ignore_errors=True)
     shutil.copytree(args[1], target)
@@ -67,8 +77,17 @@ if args[:1] == ["push"]:
 if args[:1] == ["pull"]:
     shutil.copy(os.path.join(state, "screen.png"), args[2])
     sys.exit(0)
+if args[:2] == ["forward", "--remove"]:
+    sys.exit(0)
+if args[:1] == ["forward"]:
+    # the test's stand-in for the device's remote console listens on this computer: the same port
+    print(open(os.path.join(state, "console_port")).read().strip())
+    sys.exit(0)
 if args[:1] == ["logcat"]:
     print("--------- beginning of main")
+    if flag("console_port"):
+        port = open(os.path.join(state, "console_port")).read().strip()
+        print("11-20 10:00:00.050  4242  4250 I JasperEngine: Remote console: listening on 127.0.0.1:" + port, flush=True)
     print("11-20 10:00:00.100  4242  4250 I JasperEngine: Engine ready: every scene loaded and no shader build pending (frame 3)", flush=True)
     print("11-20 10:00:00.200  4242  4250 W JasperEngine: a warning of the game", flush=True)
     if flag("crash"):
@@ -80,6 +99,13 @@ if args[:1] == ["logcat"]:
         time.sleep(1)
 if args[:1] == ["shell"]:
     command = " ".join(args[1:])
+    if command.startswith("run-as ") and ".je-remote-console" in command:
+        # the app copies the pushed token into its own files folder: what the player then reads
+        import re
+        pushed = re.search(r"console-[0-9a-f]+", command).group(0)
+        shutil.copy(os.path.join(state, "pushed_files", pushed), os.path.join(state, "device_token"))
+        open(os.path.join(state, "device_token_script"), "w").write(command)
+        sys.exit(0)
     if command.startswith("getprop"):
         print("Pixel 7")
         print("x86_64,arm64-v8a")
@@ -373,7 +399,8 @@ async def test_build_info_lists_devices(ed: Editor):
     ed.check("devices" not in await ed.call("get_build_info"), "only when asked: probing spawns processes")
 
 
-async def test_web_build_and_run_serves_with_isolation(ed: Editor):
+async def setup_web(ed: Editor) -> None:
+    """The fake web runtimes (release and development) installed once"""
     info = await ed.call("get_build_info")
     page = ("<!doctype html><html><head><title>{{JASPERENGINE_TITLE}}</title>{{JASPERENGINE_HEAD_INCLUDE}}</head>"
             "<body><canvas id=\"canvas\"></canvas>{{JASPERENGINE_LOADER}}</body></html>\n")
@@ -386,12 +413,42 @@ async def test_web_build_and_run_serves_with_isolation(ed: Editor):
                                                                                     "web", "wasm32", "gles3", flavour, files)),
                               timeout_seconds=120)
             ed.check_eq(r["status"], "succeeded", f"{r}")
+
+
+def claim(base: str, url: str) -> tuple[int, str]:
+    """The page's trade of its URL's one-shot launch code for the run's token: (HTTP status, token)"""
+    code = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("editor-launch", [""])[0]
+    request = urllib.request.Request(base + "/__jasper/claim", json.dumps({"code": code}).encode(),
+                                     {"Content-Type": "application/json", "Origin": base})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as answer:
+            return answer.status, json.loads(answer.read())["token"]
+    except urllib.error.HTTPError as e:
+        return e.code, ""
+
+
+def page_post(base: str, path: str, body: bytes, token: str | None):
+    """A post as the page makes it (its own origin), with the run's token unless None"""
+    headers = {"Content-Type": "application/json", "Origin": base}
+    if token is not None:
+        headers["X-Jasper-Token"] = token
+    return urllib.request.urlopen(urllib.request.Request(base + path, body, headers), timeout=10)
+
+
+async def test_web_build_and_run_serves_with_isolation(ed: Editor):
+    await setup_web(ed)
     await setup_android(ed)
     out = ed.scratch.root / "game-web"
     r = await ed.call("build_project", mode="web", development=True, run_device="web", output_dir=str(out), timeout_seconds=600)
     ed.check_eq(r["status"], "succeeded", f"{r}")
     url = r["result"]["device"]["url"]
     ed.check(url.startswith("http://127.0.0.1:86") and "editor-port=" in url, url)
+    base = url.split("/index.html")[0]
+    # the URL (a browser's command line, the run's result) holds a one-shot launch code, never the
+    # token (console-variables-and-remote-console R18, review finding 7)
+    ed.check("editor-token" not in url and "editor-launch=" in url, url)
+    status, token = claim(base, url)
+    ed.check(status == 200 and len(token) == 32 and token not in url, f"the page trades the code for the token: {status} {url}")
     ed.check_in("/__jasper/log", (out / "index.html").read_text(), "a development page carries the reporter")
     base = url.split("/index.html")[0]
     with urllib.request.urlopen(url) as answer:
@@ -412,7 +469,14 @@ async def test_web_build_and_run_serves_with_isolation(ed: Editor):
         ed.fail("a post from another origin is taken")
     except urllib.error.HTTPError as e:
         ed.check_eq(e.code, 403)
-    with urllib.request.urlopen(urllib.request.Request(base + "/__jasper/log", body, {"Content-Type": "application/json", "Origin": base})) as answer:
+    # (a deliberate change, console-variables-and-remote-console R19: the right Origin alone no longer
+    # does; another process can send one, it cannot know the run's token)
+    try:
+        page_post(base, "/__jasper/log", body, None)
+        ed.fail("a post without the run's token is taken")
+    except urllib.error.HTTPError as e:
+        ed.check_eq(e.code, 403)
+    with page_post(base, "/__jasper/log", body, token) as answer:
         ed.check_in("commands", json.loads(answer.read()))
     for _ in range(50):
         entries = (await ed.call("read_console", categories=["device"], limit=200))["entries"]
@@ -425,6 +489,158 @@ async def test_web_build_and_run_serves_with_isolation(ed: Editor):
     r = await ed.call("build_project", mode="web", output_dir=str(ed.scratch.root / "game-web-release"), timeout_seconds=600)
     ed.check_eq(r["status"], "succeeded", f"{r}")
     ed.check("/__jasper/log" not in (ed.scratch.root / "game-web-release" / "index.html").read_text(), "no reporter in a release page")
+
+
+class FakeDeviceConsole:
+    """The device player's remote console, played by the test on this computer: the token the editor
+    set on the device (adb shell setprop) first, then one canned answer per request"""
+
+    def __init__(self):
+        self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.server.bind(("127.0.0.1", 0))
+        self.server.listen(4)
+        self.port = self.server.getsockname()[1]
+        self.tokens: list[str] = []
+        self.requests: list[dict] = []
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def expected_token(self) -> str:
+        """The token the editor left in the app's own files folder (the fake adb's run-as copy)"""
+        path = ADB_DIR / "device_token"
+        return path.read_text().strip() if path.exists() else ""
+
+    def serve(self):
+        while True:
+            try:
+                client, _ = self.server.accept()
+            except OSError:
+                return
+            with client:
+                stream = client.makefile("rwb")
+                hello = json.loads(stream.readline() or b"{}")
+                self.tokens.append(hello.get("token", ""))
+                if not hello.get("token") or hello.get("token") != self.expected_token():
+                    stream.write(b'{"ok": false, "error": "bad token"}\n')
+                    stream.flush()
+                    continue
+                stream.write(b'{"ok": true}\n')
+                stream.flush()
+                line = stream.readline()
+                if not line:
+                    continue
+                request = json.loads(line)
+                self.requests.append(request)
+                if "complete" in request:
+                    answer = {"id": request["id"], "completion": {"replacement": "player.jump ", "candidates": ["player.jump"], "start": 0}}
+                else:
+                    answer = {"id": request["id"], "result": {
+                        "name": "player.jump", "status": "ok", "ok": True, "lines": ["player.jump = 20 (clamped: 25 is above max 20)"],
+                        "log": [], "cheat": False,
+                        "value": {"name": "player.jump", "value": 20, "previous": 4, "default": 4, "clamped": True, "min": 1, "max": 20}}}
+                stream.write((json.dumps(answer) + "\n").encode())
+                stream.flush()
+
+    def close(self):
+        self.server.close()
+
+
+async def test_remote_console_android(ed: Editor):
+    """console-variables AC14: the token goes to the app's private files by run-as, the device's port is
+    read from its log and forwarded with adb, and eval_lua {command, device} returns the device's result
+    with the clamp's next"""
+    await setup_android(ed)
+    fake = FakeDeviceConsole()
+    (ADB_DIR / "console_port").write_text(str(fake.port))
+    try:
+        clear_calls()
+        await build_and_run(ed)
+        token = fake.expected_token()
+        ed.check(len(token) == 32, f"a 128-bit token in the app's files: {shell_calls(calls())}")
+        # never a system property (every app reads debug.*) nor any process's argument (review finding 1)
+        ed.check(not any(token in " ".join(c) for c in calls()), "the token is in no adb argument")
+        ed.check(not any("jasperengine.console" in " ".join(c) for c in calls()), "no console property")
+        script = (ADB_DIR / "device_token_script").read_text()
+        ed.check("umask 077" in script and "files/.je-remote-console" in script, f"written by run-as, private: {script}")
+        ed.check(any(s.startswith("rm -f ") and "/data/local/tmp/jasper/" in s and "console-" in s for s in shell_calls(calls())),
+                 "the pushed copy is deleted")
+        r = await ed.call_raw("eval_lua", {"command": "player.jump 25", "device": DEVICE})
+        ed.check(not r.is_error, r.text)
+        ed.check_eq((r.value["mode"], r.value["device"]["id"], r.value["command"]["value"]["value"]), ("device", DEVICE, 20), f"{r.value}")
+        ed.check(r.text.startswith(f"[{MODEL}] player.jump = 20 (clamped"), r.text)
+        ed.check_in("help player.jump", r.value.get("next", ""), "a clamp's next names the help command")
+        ed.check_eq(fake.tokens[-1], token, "the run's token")
+        ed.check_eq(fake.requests[-1]["command"], "player.jump 25")
+        forwards = [c for c in calls() if "forward" in c]
+        ed.check(forwards and forwards[0][-3:] == ["forward", "tcp:0", f"tcp:{fake.port}"], f"adb forward of the device's port: {forwards}")
+        # a second build is a second run: a new token
+        await build_and_run(ed)
+        ed.check(fake.expected_token() != token, "every run its own token")
+        msg = await ed.check_error("eval_lua", {"command": "help", "device": "emulator-9999"}, contains="No game runs on device")
+        ed.check_in(DEVICE, msg, "the error lists the running devices")
+    finally:
+        (ADB_DIR / "console_port").unlink(missing_ok=True)
+        fake.close()
+
+
+async def test_remote_console_web(ed: Editor):
+    """console-variables AC14: the page takes the queued console request with its log post (only with
+    the run's token), runs it, and its posted answer is eval_lua's result"""
+    await setup_web(ed)
+    await setup_android(ed)
+    r = await ed.call("build_project", mode="web", development=True, run_device="web", output_dir=str(ed.scratch.root / "game-web-console"),
+                      timeout_seconds=600)
+    ed.check_eq(r["status"], "succeeded", f"{r}")
+    url = r["result"]["device"]["url"]
+    base = url.split("/index.html")[0]
+    status, token = claim(base, url)
+    ed.check_eq(status, 200, "the page claims its token")
+    asked = asyncio.ensure_future(ed.call_raw("eval_lua", {"command": "differences", "device": "web"}))
+    request = None
+    for _ in range(100):
+        with page_post(base, "/__jasper/log", b'{"lines": []}', token) as answer:
+            for command in json.loads(answer.read())["commands"]:
+                if isinstance(command, dict) and command.get("kind") == "console":
+                    request = command
+        if request:
+            break
+        await asyncio.sleep(0.1)
+    ed.check(request is not None and request["request"]["command"] == "differences", f"the request reaches the page: {request}")
+    result = {"name": "differences", "status": "ok", "ok": True, "lines": ["player.jump = 9 (default 4)"], "log": [], "cheat": False,
+              "value": [{"name": "player.jump", "value": 9, "default": 4, "cheat": False}]}
+    try:
+        page_post(base, "/__jasper/console", json.dumps({"id": request["id"], "result": result}).encode(), None)
+        ed.fail("an answer without the run's token is taken")
+    except urllib.error.HTTPError as e:
+        ed.check_eq(e.code, 403)
+    with page_post(base, "/__jasper/console", json.dumps({"id": request["id"], "result": result}).encode(), token):
+        pass
+    r = await asyncio.wait_for(asked, 20)
+    ed.check(not r.is_error, r.text)
+    ed.check_eq((r.value["mode"], r.value["device"]["id"], r.value["command"]["lines"]), ("device", "web", ["player.jump = 9 (default 4)"]),
+                f"{r.value}")
+    # a second claim of the code (another process read the browser's command line and traded it
+    # first) revokes the token: the page channel closes and the run's log says why
+    with page_post(base, "/__jasper/log", b'{"lines": []}', token):
+        pass
+    r = await ed.call("build_project", mode="web", development=True, run_device="web", output_dir=str(ed.scratch.root / "game-web-console"),
+                      timeout_seconds=600)
+    url = r["result"]["device"]["url"]
+    status, stolen = claim(base, url)
+    ed.check_eq(status, 200, "the first claimer gets it")
+    status, _ = claim(base, url)
+    ed.check_eq(status, 403, "the page's own claim comes second")
+    try:
+        page_post(base, "/__jasper/log", b'{"lines": []}', stolen)
+        ed.fail("a revoked token is still taken")
+    except urllib.error.HTTPError as e:
+        ed.check_eq(e.code, 403)
+    for _ in range(50):
+        entries = (await ed.call("read_console", categories=["device"], limit=100))["entries"]
+        if any("another process claimed this page's token" in e["message"] for e in entries):
+            break
+        await asyncio.sleep(0.1)
+    ed.check(any("another process claimed this page's token" in e["message"] for e in entries), "the run's log says why")
 
 
 async def test_build_settings_run_device_row(ed: Editor):

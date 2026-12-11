@@ -27,6 +27,7 @@
 #include "command/type/ParticleEffectAssetCmd.h"
 #include "command/type/PropertyCmd.h"
 #include "component/ParticleSystemComponent.h"
+#include "component/SplineComponent.h"
 #include "particles/AnalyticParticles.h"
 #include "io/watch/FileWatchService.h"
 #include "particles/ParticleEffectPreview.h"
@@ -189,6 +190,10 @@ bool readTarget(const EffectTarget& target, ParticleEffectDocument& document, st
                           ? ParticleEffectEdit::read(target.scene->scene->getComponent<ParticleSystemComponent>(target.entity), document, &diagnostics)
                           : ParticleEffectEdit::readAsset(target.asset, document, &diagnostics);
     if (read) addAnalyticDiagnostics(document, diagnostics);
+    // what the GameObject's bindings leave out (docs/specs/particle-limits-paths-skinned-shape.md R10, R17)
+    if (read && target.entity != NULL_ENTITY) {
+        for (Diagnostic& d : ParticleSubsystem::bindingDiagnostics(target.scene->scene, target.entity)) diagnostics.push_back(std::move(d));
+    }
     return read;
 }
 
@@ -315,9 +320,9 @@ bool moduleFieldsJson(const Json& keys, Json& out, std::string& error) {
 
 // Applies `patch` to the target's effect as one undo step (the scene's for a GameObject, the
 // project's for an asset); the diagnostics of a refused patch come back in `diagnostics`
-bool editTarget(const CallPtr& call, const EffectTarget& target, const Ordered& patch, const std::string& undoName,
-                std::vector<Diagnostic>& diagnostics, bool& changed) {
-    changed = false;
+// The patch as a command (null: it changes nothing); false, with the call failed, when refused.
+// A fallback chain the patch closes is refused too (docs/specs/particle-limits-paths-skinned-shape.md R24)
+bool buildEdit(const CallPtr& call, const EffectTarget& target, const Ordered& patch, std::vector<Diagnostic>& diagnostics, Command*& command) {
     bool refused = false;
     auto edit = [&](ParticleEffectDocument& document) {
         if (!ParticleEffectCodec::applyMergePatch(document, patch, diagnostics)) {
@@ -326,18 +331,28 @@ bool editTarget(const CallPtr& call, const EffectTarget& target, const Ordered& 
         }
         const size_t first = diagnostics.size();
         addAnalyticDiagnostics(document, diagnostics);
+        for (Diagnostic& d : particles::ParticleEffectLibrary::fallbackDiagnostics(target.asset, document)) diagnostics.push_back(std::move(d));
         for (size_t i = first; i < diagnostics.size(); i++) {
             if (diagnostics[i].severity == Diagnostic::Severity::Error) refused = true;
         }
         return !refused;
     };
-    Command* command = target.entity != NULL_ENTITY ? ParticleEffectEdit::build(target.project, target.scene->id, {target.entity}, edit)
-                                                    : ParticleEffectEdit::buildAsset(target.project, target.asset, edit);
+    command = target.entity != NULL_ENTITY ? ParticleEffectEdit::build(target.project, target.scene->id, {target.entity}, edit)
+                                           : ParticleEffectEdit::buildAsset(target.project, target.asset, edit);
     if (refused) {
         delete command;
+        command = nullptr;
         call->fail("The patch was refused (" + firstError(diagnostics) + "); nothing changed.", Json{{"diagnostics", diagnosticsJson(diagnostics)}});
         return false;
     }
+    return true;
+}
+
+bool editTarget(const CallPtr& call, const EffectTarget& target, const Ordered& patch, const std::string& undoName,
+                std::vector<Diagnostic>& diagnostics, bool& changed) {
+    changed = false;
+    Command* command = nullptr;
+    if (!buildEdit(call, target, patch, diagnostics, command)) return false;
     if (!command) return true;
     std::string error;
     const bool ran = target.entity != NULL_ENTITY ? runSceneCommand(target.scene->id, command, error, undoName)
@@ -490,9 +505,104 @@ void getEffectTool(const CallPtr& call) {
     call->ok(text, data);
 }
 
+// The GameObject's bindings an edit sets beside its patch (docs/specs/particle-limits-paths-skinned-shape.md
+// R24): path_binding and skinned_mesh_renderer, read and checked; false with the call failed
+struct BindingEdit {
+    bool path = false;
+    VisualEffectPathBinding binding;
+    bool skinned = false;
+    Entity skinnedMeshRenderer = NULL_ENTITY;
+};
+
+bool readBindings(const CallPtr& call, const EffectTarget& target, BindingEdit& out) {
+    const Json& args = call->args();
+    out.path = args.contains("path_binding");
+    out.skinned = args.contains("skinned_mesh_renderer");
+    if (!out.path && !out.skinned) return true;
+    if (target.entity == NULL_ENTITY) {
+        call->fail("path_binding and skinned_mesh_renderer are a GameObject's: give entity (the Particle System), not path.");
+        return false;
+    }
+    std::string error;
+    auto object = [&](const Json& ref, const char* field, Entity& entity) {
+        entity = McpRefs::resolveEntity(target.scene, ref, error);
+        if (entity == NULL_ENTITY) {
+            call->fail(std::string(field) + ": " + error);
+            return false;
+        }
+        return true;
+    };
+    if (out.path && !args["path_binding"].is_null()) {
+        const Json& b = args["path_binding"];
+        if (!b.is_object()) {
+            call->fail("path_binding is {mode: endpoints, from, to} (each end [x, y, z] in world space or a GameObject), {mode: spline, spline}, "
+                       "or null for the effect's own path.");
+            return false;
+        }
+        const std::string mode = b.value("mode", std::string(b.contains("spline") ? "spline" : "endpoints"));
+        if (mode == "authored") {
+            out.binding = VisualEffectPathBinding();
+        } else if (mode == "endpoints") {
+            out.binding.mode = VisualEffectPathMode::Endpoints;
+            for (const char* key : {"from", "to"}) {
+                if (!b.contains(key)) {
+                    call->fail(std::string("path_binding.") + key + " is missing: a point [x, y, z] (world space) or a GameObject.");
+                    return false;
+                }
+                const Json& end = b[key];
+                Vector3& point = key[0] == 'f' ? out.binding.from : out.binding.to;
+                Entity& follow = key[0] == 'f' ? out.binding.fromObject : out.binding.toObject;
+                if (end.is_array() && end.size() == 3 && end[0].is_number() && end[1].is_number() && end[2].is_number()) {
+                    point = Vector3(end[0].get<float>(), end[1].get<float>(), end[2].get<float>());
+                } else if (!object(end, (std::string("path_binding.") + key).c_str(), follow)) {
+                    return false;
+                }
+            }
+        } else if (mode == "spline") {
+            out.binding.mode = VisualEffectPathMode::Spline;
+            if (!b.contains("spline") || !object(b["spline"], "path_binding.spline", out.binding.spline)) {
+                if (!b.contains("spline")) call->fail("path_binding.spline is missing: a GameObject with a Spline.");
+                return false;
+            }
+            if (!target.scene->scene->findComponent<SplineComponent>(out.binding.spline)) {
+                call->fail("path_binding.spline: \"" + target.scene->scene->getEntityName(out.binding.spline) + "\" has no Spline; give a GameObject "
+                           "with one.");
+                return false;
+            }
+        } else {
+            call->fail("path_binding.mode is authored, endpoints or spline.");
+            return false;
+        }
+    }
+    if (out.skinned && !args["skinned_mesh_renderer"].is_null()) {
+        if (!object(args["skinned_mesh_renderer"], "skinned_mesh_renderer", out.skinnedMeshRenderer)) return false;
+        if (!ParticleSubsystem::hasSkinnedMesh(target.scene->scene, out.skinnedMeshRenderer)) {
+            call->fail("skinned_mesh_renderer: \"" + target.scene->scene->getEntityName(out.skinnedMeshRenderer) +
+                       "\" has no skinned Mesh (on it or in its children); give a GameObject with one, such as a loaded animated model's root.");
+            return false;
+        }
+    }
+    return true;
+}
+
+Json bindingJson(const EffectTarget& target) {
+    const ParticleSystemComponent& particles = target.scene->scene->getComponent<ParticleSystemComponent>(target.entity);
+    const VisualEffectPathBinding& b = particles.path;
+    Json path = {{"mode", b.mode == VisualEffectPathMode::Endpoints ? "endpoints" : b.mode == VisualEffectPathMode::Spline ? "spline" : "authored"}};
+    if (b.mode == VisualEffectPathMode::Endpoints) {
+        path["from"] = b.fromObject != NULL_ENTITY ? McpRefs::entityJson(target.scene, b.fromObject) : Json::array({b.from.x, b.from.y, b.from.z});
+        path["to"] = b.toObject != NULL_ENTITY ? McpRefs::entityJson(target.scene, b.toObject) : Json::array({b.to.x, b.to.y, b.to.z});
+    } else if (b.mode == VisualEffectPathMode::Spline) {
+        path["spline"] = McpRefs::entityJson(target.scene, b.spline);
+    }
+    return {{"path_binding", path},
+            {"skinned_mesh_renderer", particles.skinnedMeshRenderer != NULL_ENTITY ? McpRefs::entityJson(target.scene, particles.skinnedMeshRenderer) : Json()}};
+}
+
 void editEffectTool(const CallPtr& call) {
     const Json& args = call->args();
-    if (!args.contains("patch") || !args["patch"].is_object()) {
+    const bool bindings = args.contains("path_binding") || args.contains("skinned_mesh_renderer");
+    if ((!args.contains("patch") && !bindings) || (args.contains("patch") && !args["patch"].is_object())) {
         call->fail("patch is a JSON merge patch (RFC 7386) of the keyed effect: {\"modules\": {\"emission\": {\"rateOverTime\": 20}}, \"duration\": 3}; "
                    "null removes a key (a module: removes it).");
         return;
@@ -500,6 +610,50 @@ void editEffectTool(const CallPtr& call) {
     EffectTarget target;
     // a dry run predicts the edit, so it is refused where the edit is (a playing scene)
     if (!resolveEffectTarget(call, target, true)) return;
+    BindingEdit binding;
+    if (!readBindings(call, target, binding)) return;
+    if (bindings) {
+        // the patch and the bindings: one undo step of the scene
+        std::vector<Diagnostic> diagnostics;
+        Command* effectEdit = nullptr;
+        if (args.contains("patch") && !buildEdit(call, target, toOrdered(args["patch"]), diagnostics, effectEdit)) return;
+        if (args.value("dry_run", false)) {
+            delete effectEdit;
+            Json data = targetJson(target);
+            data["dry_run"] = true;
+            data["changed"] = false;
+            data["diagnostics"] = diagnosticsJson(diagnostics);
+            call->ok("The edit would apply (dry run: nothing changed).", data);
+            return;
+        }
+        auto multi = std::make_unique<MultiPropertyCmd>();
+        if (effectEdit) multi->addCommand(std::unique_ptr<Command>(effectEdit));
+        const ParticleSystemComponent& particles = target.scene->scene->getComponent<ParticleSystemComponent>(target.entity);
+        if (binding.path && binding.binding != particles.path)
+            multi->addPropertyCmd<VisualEffectPathBinding>(target.project, target.scene->id, target.entity, ComponentType::ParticleSystemComponent, "path", binding.binding);
+        if (binding.skinned && binding.skinnedMeshRenderer != particles.skinnedMeshRenderer)
+            multi->addPropertyCmd<Entity>(target.project, target.scene->id, target.entity, ComponentType::ParticleSystemComponent, "skinnedMeshRenderer",
+                                          binding.skinnedMeshRenderer);
+        const bool changed = !multi->empty();
+        if (changed) {
+            std::string error;
+            if (!runSceneCommand(target.scene->id, multi.release(), error, "Edit Particle Effect")) {
+                call->fail(error);
+                return;
+            }
+        }
+        ParticleEffectDocument document;
+        std::vector<Diagnostic> now;
+        readTarget(target, document, now);
+        Json data = targetJson(target);
+        data["changed"] = changed;
+        data["modules"] = moduleKeys(document);
+        data["diagnostics"] = diagnosticsJson(now);
+        data.update(bindingJson(target));
+        call->ok(std::string(changed ? "Edited the effect and its bindings (one undo step)." : "The edit changed nothing.") +
+                 (now.empty() ? std::string() : " " + std::to_string(now.size()) + " diagnostic(s), first: " + firstError(now)), data);
+        return;
+    }
     if (args.value("dry_run", false)) {
         // the patch on a copy: what it would do, nothing changed and no undo step
         ParticleEffectDocument document;
@@ -614,7 +768,19 @@ Json statsJson(ParticleSubsystem& particles, Entity entity) {
             {"simulate_us", s.simulateMicros}, {"render_us", s.renderMicros}, {"culled", s.culled}, {"playing", s.playing},
             {"paused", s.paused}, {"emitting", s.emitting}, {"sorted_views", s.sortedViews}, {"drawn_views", s.drawnViews},
             {"rays_last_tick", s.raysLastTick}, {"bytes_per_particle", s.bytesPerParticle},
-            {"simulation_mode", s.analytic ? "analytic" : "simulated"}, {"pixel", s.pixel}, {"analytic_slots", s.analyticSlots}};
+            {"simulation_mode", s.analytic ? "analytic" : "simulated"}, {"pixel", s.pixel}, {"analytic_slots", s.analyticSlots},
+            {"effect_playing", s.effectPlaying}, {"fallback", s.fallback}};
+}
+
+// the scene's limited effects (docs/specs/particle-limits-paths-skinned-shape.md R25)
+Json instancesJson(ParticleSubsystem& particles) {
+    static const char* const policies[] = {"skip", "stealOldest", "useFallback"};
+    Json out = Json::array();
+    for (const ParticleInstanceStats& s : particles.getInstanceStats()) {
+        out.push_back({{"path", s.path}, {"live", s.live}, {"max_instances", s.maxInstances}, {"when_limited", policies[std::min<int>((int)s.whenLimited, 2)]},
+                       {"skipped", s.skipped}, {"stolen", s.stolen}, {"fell_back", s.fellBack}});
+    }
+    return out;
 }
 
 void replyControl(const CallPtr& call, const EffectTarget& target, ParticleSubsystem& particles, const std::string& action, bool editMode,
@@ -813,7 +979,8 @@ void statsTool(const CallPtr& call) {
     const particles::WorldStats& world = particles->getWorldStats();
     Json data = {{"systems", systems},
                  {"world", {{"emitters", world.emitters}, {"particle_count", world.live}, {"budget", world.budget}, {"ticks", world.ticks},
-                            {"units", world.units}, {"simulate_us", world.simulateMicros}, {"over_budget", world.overBudget}}}};
+                            {"units", world.units}, {"simulate_us", world.simulateMicros}, {"over_budget", world.overBudget}}},
+                 {"instances_by_effect", instancesJson(*particles)}};
     call->ok(std::to_string(systems.size()) + " particle system(s), " + std::to_string(world.live) + " live particles in the world.", data);
 }
 
@@ -954,6 +1121,20 @@ bool previewRequest(const CallPtr& call, const Json& args, ParticlePreviewReques
     if (!error.empty() || !ParticlePreviewSource::complete(project, args, scope, request, error)) {
         call->fail(error);
         return false;
+    }
+    // skinned_model: an asset of the project, as the engine loads it (assets-relative)
+    if (!request.skinnedModel.empty()) {
+        fs::path file;
+        if (!McpRefs::resolveProjectPath(project, request.skinnedModel, file, error, false)) {
+            call->fail("skinned_model: " + error);
+            return false;
+        }
+        if (!project->isInsideAssetsPath(file.string())) file = project->resolveAssetPath(request.skinnedModel);
+        if (!project->isInsideAssetsPath(file.string()) || !fs::exists(file)) {
+            call->fail("skinned_model: no model at \"" + request.skinnedModel + "\" in the assets folder (a .gltf or .glb with a skin and an animation).");
+            return false;
+        }
+        request.skinnedModel = project->normalizeToAssetsRelative(file).generic_string();
     }
     return true;
 }
@@ -1250,8 +1431,10 @@ void registerParticleTools(McpRegistry& registry) {
         "{\"rateOverTime\": 20}}}; null removes a key (a module: removes it). A value is a number, or {mode: twoConstants, "
         "constant, constantMax}, {mode: curve, curve: [[t, v], ...], multiplier}; colours [r, g, b, a] sRGB. An asset's edit "
         "changes every system using it. A patch that leaves the effect invalid is refused with its diagnostics.",
-        object(withTarget({{"patch", anyObject("The merge patch.")}, {"dry_run", withDefault(boolean("Validate only: no change, no undo step."), false)}}),
-               std::vector<std::string>{"patch"}), editEffectTool, false);
+        object(withTarget({{"patch", anyObject("The merge patch.")}, {"dry_run", withDefault(boolean("Validate only: no change, no undo step."), false)},
+                           {"path_binding", anyObject("entity only: {mode: endpoints, from, to} (points or GameObjects) or {mode: spline, spline}; null: the effect's own.")},
+                           {"skinned_mesh_renderer", entityRef("entity only: the skinned GameObject the skinnedMeshRenderer shape emits from.")}}),
+               std::vector<std::string>{}), editEffectTool, false);
     add("add_particle_module", "Add Particle Module",
         "Add (or re-enable) a module of an effect, with optional fields: emission, shape, startVelocity, velocityOverLifetime, "
         "limitVelocity, forceOverLifetime, colorOverLifetime, colorBySpeed, sizeOverLifetime, sizeBySpeed, rotationOverLifetime, "
@@ -1279,7 +1462,7 @@ void registerParticleTools(McpRegistry& registry) {
         controlTool, false);
     add("get_particle_stats", "Particle Statistics",
         "Live statistics of one Particle System (entity) or every one of the scene: particle_count, capacity, budget share, "
-        "ticks, dropped time, simulate/render microseconds, culled, sorted views; and the world's totals.",
+        "ticks, dropped time, simulate/render microseconds, culled, sorted views; the world's totals and live instances per effect.",
         object({{"entity", entityRef()}, {"scene", sceneRef()}}), statsTool, true);
     add("capture_particles", "Capture Particle Effect",
         "Seek a Particle System to time (seconds) and capture the view (camera: scene or game) as an image; the system stays "
@@ -1311,19 +1494,21 @@ void registerParticleTools(McpRegistry& registry) {
         tool.title = "Preview Particle Effect";
         tool.description =
             "Run an effect (path, or entity: its subtree) deterministically in a private scene, changing nothing: a filmstrip "
-            "(frames, default 6; 0: none), metrics and checks with fix hints. Cost is an estimate, never measured on a device. "
+            "(frames; 0: none), metrics and checks. Cost is an estimate, never measured on a device. "
             "capture_particles shows it in its scene instead.";
         tool.inputSchema = object(withRun({
-            {"times", array(number(""), "Seconds, instead of frames.")},
+            {"times", array(number(""), "")},
             {"frames", withDefault(integer("", 0, 24), 6)},
             {"view", withDefault(stringEnum("", {"three_quarter", "front", "side", "top", "pixel"}), "three_quarter")},
             {"scale", integer("")},   // the pixel view's, 1 to 8: the handler checks it (the listed schema stays lean)
             {"background", withDefault(stringEnum("", {"dark", "light", "checker"}), "dark")},
-            {"overdraw_map", withDefault(boolean("Adds a GPU heat row."), false)},
+            {"overdraw_map", withDefault(boolean(""), false)},
             {"platform", withDefault(stringEnum("", {"mobile", "web", "desktop"}), "mobile")},
             {"fail_on", stringEnum("", {"fail", "warn"})},
-            {"reference", string("Image shown as the last cell.")},
-            {"save_path", string("Also write the PNG.")},
+            {"reference", string("")},
+            {"save_path", string("")},
+            {"path_endpoints", array(array(number(""), ""), "")},
+            {"skinned_model", assetPath("")},
             {"wait", withDefault(boolean(""), true)},
             {"timeout_seconds", withDefault(number("", 1, 3600), 120)}}), std::vector<std::string>{});
         tool.annotations.readOnly = true;

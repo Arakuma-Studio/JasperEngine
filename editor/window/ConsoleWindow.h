@@ -8,6 +8,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <vector>
 #include <string>
@@ -55,6 +56,16 @@ namespace jasperengine::editor {
         // Opens a file location of a message (a build-tree copy maps back to its project file):
         // Preferences > External Tools > External Script Editor when external, else the Code Editor
         static void openLocation(const SourceLocation& location, bool external);
+
+        // the device strip's command field of each device (console-variables-and-remote-console
+        // R23): its text, keys and the remote console's answers in flight; the access is what its
+        // input's callback gets
+        struct DeviceCommandField;
+        struct DeviceCommandFieldAccess {
+            DeviceCommandField* field = nullptr;
+            std::string deviceId;
+            int callback(ImGuiInputTextCallbackData* data);
+        };
 
     private:
 
@@ -122,6 +133,8 @@ namespace jasperengine::editor {
         // its state, Stop and Screenshot
         void showDeviceStrip();
         std::set<std::string> crashActions;  // the device runs whose "crashed" line selects its fatal line
+        void showDeviceCommandField(const std::string& deviceId, const std::string& deviceName, bool running);
+        std::map<std::string, std::shared_ptr<DeviceCommandField>> deviceCommandFields;
         void showList(float height);
         void showDetails();
         void copyAllToClipboard() const;
@@ -140,6 +153,10 @@ namespace jasperengine::editor {
         // A line a feature owns, by the text it starts with (the Pixel Art Check's summaries,
         // S42 R25): clicking one runs its action with the message. A null action removes it.
         static void setMessageAction(const std::string& prefix, std::function<void(const std::string& message)> action);
+        // A command on a feature's lines (Check Build Content's Add to Always Include): an item of
+        // the row menu and a button of the details pane; `enabled` (may be null) greys it out
+        static void addMessageCommand(const std::string& prefix, const std::string& label, std::function<bool(const std::string& message)> enabled,
+                                      std::function<void(const std::string& message)> run);
         // Takes what was logged since the last frame from the log (Out), then draws
         void show();
         void setOpen(bool open);

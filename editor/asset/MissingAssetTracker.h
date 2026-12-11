@@ -50,6 +50,13 @@ namespace jasperengine::editor {
             std::vector<Referrer> referrers;
         };
 
+        // Whether an edge's target is missing, by the rules the groups use (a path-healed
+        // reference is not); `resolved` gets the database's answer. The Scene Check's
+        // missing_asset rule runs it on an open scene's in-memory edges
+        static bool isMissing(const AssetDatabase& database, const DepEdge& edge, AssetDatabase::Resolution* resolved = nullptr);
+        // The edge's referrer as the groups list it (ownerPath and ownerType left empty)
+        static Referrer referrerOf(const DepEdge& edge);
+
         // Recomputes everything when the database or the index changed since the last call
         void update(const AssetDatabase& database, const AssetIndex& index, bool force = false);
 

@@ -117,7 +117,7 @@ namespace {
                                           {"local", "Local", 3}, {"facing", "Facing", 4}, {"velocity", "Velocity", 5}};
     const EnumOption kShapeTypes[] = {{"sphere", "Sphere", 0}, {"hemisphere", "Hemisphere", 1}, {"cone", "Cone", 2}, {"box", "Box", 3},
                                       {"circle", "Circle", 4}, {"donut", "Donut", 5}, {"edge", "Edge", 6}, {"rectangle", "Rectangle", 7}, {"mesh", "Mesh", 8},
-                                      {"path", "Path", 9}};
+                                      {"path", "Path", 9}, {"skinnedMeshRenderer", "Skinned Mesh Renderer", 10}};
     const EnumOption kEmitFrom[] = {{"volume", "Volume", 0}, {"shell", "Shell", 1}, {"edge", "Edge", 2}, {"base", "Base", 3}, {"vertex", "Vertex", 4}, {"triangle", "Triangle", 5}};
     const EnumOption kMeshSourceTypes[] = {{"primitive", "Primitive", 0}, {"model", "Model", 1}, {"gameObject", "This GameObject's Mesh", 2}};
     const EnumOption kPrimitives[] = {{"quad", "Quad", 0}, {"cube", "Cube", 1}, {"sphere", "Sphere", 2}, {"cylinder", "Cylinder", 3},
@@ -159,6 +159,7 @@ namespace {
     const EnumOption kDitherSpaces[] = {{"screen", "Screen", 0}, {"particle", "Particle", 1}};
     const EnumOption kSecondaryModes[] = {{"rampOffset", "Ramp Offset", 0}, {"color", "Color", 1}};
     const EnumOption kSimulationModes[] = {{"simulated", "Simulated", 0}, {"analytic", "Analytic", 1}};
+    const EnumOption kWhenLimited[] = {{"skip", "Skip", 0}, {"stealOldest", "Steal Oldest", 1}, {"useFallback", "Use Fallback", 2}};
     const EnumOption kTriggerActions[] = {{"none", "Nothing", 0}, {"play", "Play", 1}, {"pause", "Pause", 2}, {"stop", "Stop", 3},
                                           {"stopAndClear", "Stop and Clear", 4}};
 
@@ -310,11 +311,14 @@ namespace {
         auto& f = d.fields.fields;
         f.push_back(enumField("shape", "Shape", JE_ACC(ShapeModule, shape), kShapeTypes));
         f.push_back(shownIf(enumField("emitFrom", "Emit from", JE_ACC(ShapeModule, emitFrom), kEmitFrom),
-                            JE_IF(ShapeModule, m.shape == ShapeType::Cone || m.shape == ShapeType::Box || m.shape == ShapeType::Mesh)));
+                            JE_IF(ShapeModule, m.shape == ShapeType::Cone || m.shape == ShapeType::Box || m.shape == ShapeType::Mesh ||
+                                               m.shape == ShapeType::SkinnedMeshRenderer)));
         f.push_back(shownIf(ranged(field("radius", "Radius", FieldType::Float, JE_ACC(ShapeModule, radius)), 0.0f, 1.0e6f),
-                            JE_IF(ShapeModule, m.shape != ShapeType::Box && m.shape != ShapeType::Rectangle && m.shape != ShapeType::Mesh)));
+                            JE_IF(ShapeModule, m.shape != ShapeType::Box && m.shape != ShapeType::Rectangle && m.shape != ShapeType::Mesh &&
+                                               m.shape != ShapeType::SkinnedMeshRenderer)));
         f.push_back(shownIf(ranged(field("radiusThickness", "Radius Thickness", FieldType::Float, JE_ACC(ShapeModule, radiusThickness)), 0.0f, 1.0f),
-                            JE_IF(ShapeModule, m.shape != ShapeType::Box && m.shape != ShapeType::Rectangle && m.shape != ShapeType::Mesh && m.shape != ShapeType::Edge)));
+                            JE_IF(ShapeModule, m.shape != ShapeType::Box && m.shape != ShapeType::Rectangle && m.shape != ShapeType::Mesh && m.shape != ShapeType::Edge &&
+                                               m.shape != ShapeType::SkinnedMeshRenderer)));
         auto radial = JE_IF(ShapeModule, m.shape == ShapeType::Sphere || m.shape == ShapeType::Hemisphere || m.shape == ShapeType::Cone ||
                                          m.shape == ShapeType::Circle || m.shape == ShapeType::Donut || m.shape == ShapeType::Edge);
         f.push_back(shownIf(enumField("radiusMode", "Radius Mode", JE_ACC(ShapeModule, radiusMode), kShapeMultiModes, FieldFlag_None,
@@ -347,9 +351,21 @@ namespace {
         f.push_back(shownIf(ranged(field("donutRadius", "Donut Radius", FieldType::Float, JE_ACC(ShapeModule, donutRadius)), 0.0f, 1.0e6f), JE_IF(ShapeModule, m.shape == ShapeType::Donut)));
         f.push_back(shownIf(field("boxThickness", "Box Thickness", FieldType::Vector3, JE_ACC(ShapeModule, boxThickness)), JE_IF(ShapeModule, m.shape == ShapeType::Box)));
         f.push_back(shownIf(structField("mesh", "Mesh", JE_ACC(ShapeModule, mesh), &meshSourceDesc()), JE_IF(ShapeModule, m.shape == ShapeType::Mesh)));
-        f.push_back(field("position", "Position", FieldType::Vector3, JE_ACC(ShapeModule, position)));
-        f.push_back(field("rotation", "Rotation", FieldType::Vector3, JE_ACC(ShapeModule, rotation), FieldFlag_Degrees));
-        f.push_back(field("scale", "Scale", FieldType::Vector3, JE_ACC(ShapeModule, scale)));
+        // the skinned shape's particles stay with the bone they were born on (R15)
+        auto skinned = JE_IF(ShapeModule, m.shape == ShapeType::SkinnedMeshRenderer);
+        f.push_back(shownIf(field("followBone", "Follow Bone", FieldType::Bool, JE_ACC(ShapeModule, followBone), FieldFlag_None,
+                                  "each particle moves with the bone it was born on (the Particle System's Skinned Mesh Renderer)"), skinned));
+        f.push_back(shownIf(ranged(field("followBoneStrength", "Strength", FieldType::Float, JE_ACC(ShapeModule, followBoneStrength), FieldFlag_None,
+                                         "the share of the bone's motion a particle takes each tick"), 0.0f, 1.0f),
+                            JE_IF(ShapeModule, m.shape == ShapeType::SkinnedMeshRenderer && m.followBone)));
+        f.push_back(shownIf(ranged(field("followBoneOverLifetime", "Over Lifetime", FieldType::MinMaxCurve, JE_ACC(ShapeModule, followBoneOverLifetime),
+                                         FieldFlag_None, "times Strength, over the particle's normalized age"), 0.0f, 1.0f),
+                            JE_IF(ShapeModule, m.shape == ShapeType::SkinnedMeshRenderer && m.followBone)));
+        // the skinned surface is where the mesh is: the shape's own transform does not apply
+        auto placed = JE_IF(ShapeModule, m.shape != ShapeType::SkinnedMeshRenderer);
+        f.push_back(shownIf(field("position", "Position", FieldType::Vector3, JE_ACC(ShapeModule, position)), placed));
+        f.push_back(shownIf(field("rotation", "Rotation", FieldType::Vector3, JE_ACC(ShapeModule, rotation), FieldFlag_Degrees), placed));
+        f.push_back(shownIf(field("scale", "Scale", FieldType::Vector3, JE_ACC(ShapeModule, scale)), placed));
         f.push_back(ranged(field("randomizeDirection", "Randomize Direction", FieldType::Float, JE_ACC(ShapeModule, randomizeDirection)), 0.0f, 1.0f));
         f.push_back(ranged(field("spherizeDirection", "Spherize Direction", FieldType::Float, JE_ACC(ShapeModule, spherizeDirection)), 0.0f, 1.0f));
         f.push_back(ranged(field("randomizePosition", "Randomize Position", FieldType::Float, JE_ACC(ShapeModule, randomizePosition)), 0.0f, 1.0e6f));
@@ -819,6 +835,19 @@ namespace {
         f.push_back(shownIf(ranged(field("lodEmissionScale", "LOD Emission", FieldType::MinMaxCurve, JE_ACC(ParticleEffectDocument, lod.emissionScale), FieldFlag_Advanced), 0.0f, 1.0f), lod));
         f.push_back(shownIf(ranged(field("lodRenderThinning", "LOD Drawn Share", FieldType::MinMaxCurve, JE_ACC(ParticleEffectDocument, lod.renderThinning), FieldFlag_Advanced), 0.0f, 1.0f), lod));
         f.push_back(shownIf(ranged(field("lodMaxDistance", "LOD Max Distance", FieldType::Float, JE_ACC(ParticleEffectDocument, lod.maxDistance), FieldFlag_Advanced), 0.0f, 1.0e7f), lod));
+        // the instance limit (docs/specs/particle-limits-paths-skinned-shape.md R1): Sound Events' max_instances and steal
+        f.push_back(ranged(field("maxInstances", "Max Instances", FieldType::Int, JE_ACC(ParticleEffectDocument, maxInstances), FieldFlag_None,
+                                 "Particle Systems playing this .particles at once in a scene (0: no limit); an inline effect is not counted"),
+                           0, (float)kMaxEffectInstances));
+        f.push_back(shownIf(enumField("whenLimited", "When Limited", JE_ACC(ParticleEffectDocument, whenLimited), kWhenLimited, FieldFlag_None,
+                                      "a system starting with Max Instances playing: stays stopped, stops the one that started first, "
+                                      "or plays the Fallback Effect"),
+                            JE_IF(ParticleEffectDocument, m.maxInstances > 0 || m.whenLimited != WhenLimited::StealOldest)));
+        f.push_back(shownIf(field("fallbackEffect", "Fallback Effect", FieldType::String, JE_ACC(ParticleEffectDocument, fallbackEffect), FieldFlag_AssetPath,
+                                  "the cheaper .particles Use Fallback plays (its own limit applies in turn)"),
+                            JE_IF(ParticleEffectDocument, m.whenLimited == WhenLimited::UseFallback || !m.fallbackEffect.empty())));
+        f.push_back(field("fallbackEffectGuid", "Fallback Effect GUID", FieldType::String, JE_ACC(ParticleEffectDocument, fallbackEffectGuid),
+                          FieldFlag_Guid | FieldFlag_Hidden));
         f.push_back(ranged(field("designPixelsPerUnit", "Design Pixels Per Unit", FieldType::Float, JE_ACC(ParticleEffectDocument, designPixelsPerUnit),
                                  FieldFlag_Hidden, "the project Pixels Per Unit a pixel preset was made for"), 0.0f, 100000.0f));
         return s;
@@ -1094,7 +1123,8 @@ const std::vector<EnumOption>& ParticleModules::gradientModes(){
 
 const std::vector<EnumOption>& ParticleModules::curveDrivers(){
     static const std::vector<EnumOption> v = {{"normalizedAge", "Normalized Age", 0}, {"age", "Age (s)", 1}, {"speed", "Speed", 2},
-                                              {"emitterTime", "Emitter Time", 3}, {"random", "Random", 4}};
+                                              {"emitterTime", "Emitter Time", 3}, {"random", "Random", 4},
+                                              {"distanceToPathEnd", "Distance to Path End", 5}};
     return v;
 }
 
@@ -1248,7 +1278,7 @@ namespace {
                 std::string none;
                 const std::string key = field.key;
                 const ParticleModules::AssetKind kind = key == "model" ? ParticleModules::AssetKind::Model
-                                                      : key == "effect" ? ParticleModules::AssetKind::Effect
+                                                      : key == "effect" || key == "fallbackEffect" ? ParticleModules::AssetKind::Effect
                                                       : key == "soundEvent" ? ParticleModules::AssetKind::SoundEvent : ParticleModules::AssetKind::Texture;
                 visit(value, guid ? *guid : none, kind, path);
             }else if (field.type == FieldType::MinMaxGradient){

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ComponentValuesCmd.h"
+#include "preset/Preset.h"
 #include "component/ActionComponent.h"
 #include "component/AnimationComponent.h"
 #include "component/MeshComponent.h"
@@ -301,10 +302,20 @@ bool editor::ComponentValuesCmd::execute(){
         std::vector<std::string> skip;
         YAML::Node source = clip ? clip->value :
             (type == ComponentType::ScriptComponent ? scriptDefaults(scene, target.entity) : defaults);
-        EntityClipboard::applyComponentValue(scene, target.entity, type, prepareValue(scene, target.entity, type, source, skip));
+        YAML::Node value = prepareValue(scene, target.entity, type, source, skip);
+        for (const std::string& key : keptKeys) {
+            keepKey(value, target.before, key.c_str());
+            skip.push_back(key);
+        }
+        // a preset's references: the target's own stay (the preset holds none), every one the
+        // reflection tables and the script properties name, lists included
+        if (keepReferences) presets::keepEntityReferences(type, value, target.before);
+        EntityClipboard::applyComponentValue(scene, target.entity, type, value);
         Catalog::markChanged(scene, target.entity, type);
 
-        if (clip) {
+        if (keepReferences) {
+            // nothing to remap: the references are the target's own
+        } else if (clip) {
             // The copied GameObject becomes this one; other references follow the paste rules
             std::unordered_map<Entity, Entity> self{{clip->entity, target.entity}};
             ClipboardRemap remap;
@@ -346,6 +357,9 @@ bool editor::ComponentValuesCmd::execute(){
 
 std::string editor::ComponentValuesCmd::describe() const{
     const std::string subject = " (" + CommandNames::entities(project, sceneId, editedEntities()) + ")";
+    if (!stepName.empty()) {
+        return stepName + subject;
+    }
     if (!clip) {
         return "Reset " + editedLabel() + subject;
     }

@@ -31,6 +31,12 @@ namespace jasperengine::editor::platform {
                                  const std::string& subdir, const std::string& hint);
 
         static ToolLocation steamcmd();
+        // Authenticode (Build Settings > Windows > Code Signing): signtool on Windows (PATH, else the
+        // newest Windows SDK's), osslsigncode elsewhere; Microsoft's Artifact Signing dlib for signtool
+        // (JASPER_ARTIFACT_SIGNING_DLIB, else where its Client Tools install it)
+        static ToolLocation signtool();
+        static ToolLocation osslsigncode();
+        static ToolLocation artifactSigningDlib();
         static ToolLocation rcodesign();
         static ToolLocation codesign();
         static ToolLocation xcodebuild();

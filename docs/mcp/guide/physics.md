@@ -706,9 +706,11 @@ fixed step there), never from a contact callback.
 - `onControllerColliderHit(hit)` in its Lua scripts (and `PhysicsSystem.onControllerColliderHit`)
   gets each body or controller a move touched: `hit.entity`, `point`, `normal`, `moveDirection`,
   `moveLength`.
-- A scripted climb or mantle: `cc:move` the path's step each frame (it adds no gravity) with
-  `stepOffset = 0` for the climb, so geometry stops it instead of the Transform teleporting
-  through. Check the path first with `Physics.capsuleCast` (the capsule's sphere centres).
+- A scripted path (a climb, a mantle, a ladder, an elevator, a cutscene): `cc:moveKinematic` the
+  path's step each frame, not the Transform (a teleport through geometry) nor `cc:move` (it steps
+  up, sticks to floors and stops at steep slopes). It has no gravity, step-up, floor stick, slope
+  stop or `minMoveDistance`, collides and slides, pushes and reports hits as `move`; both return
+  the flags and the part of the step a wall or ceiling blocked. 3D only.
 - Write its Transform to teleport it. A new `height`/`radius`/`center` while playing is tried
   at once (`cc:trySetSize(h, r, c)` returns false and keeps the old one when it would not fit).
 - `PhysicsSystem:setRootMotion(entity, worldVelocity, yawRate)` (S21's Animator) moves and turns

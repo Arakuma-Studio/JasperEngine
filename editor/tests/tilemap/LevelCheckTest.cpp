@@ -23,7 +23,11 @@
 #include "command/CommandHistory.h"
 #include "command/type/CreatePrefabCmd.h"
 #include "command/type/DeleteEntityCmd.h"
+#include "command/type/MultiPropertyCmd.h"
 #include "component/GridComponent.h"
+#include "component/MeshComponent.h"
+#include "component/SpriteComponent.h"
+#include "component/ParticleSystemComponent.h"
 #include "component/LevelComponent.h"
 #include "component/LevelWorldComponent.h"
 #include "component/ObjectLayerComponent.h"
@@ -37,8 +41,11 @@
 #include "tilemap/TileRulesPool.h"
 #include "tilemap/Tileset.h"
 #include "tilemap/TilesetPool.h"
+#include "window/SceneCheckWindow.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -141,6 +148,9 @@ namespace {
             fs::create_directories(root / "prefabs");
             std::ofstream(root / "project.yaml") << "name: levelcheck\nluaDir: lua\n";
             std::ofstream(root / "lua" / "guard.lua", std::ios::binary) << kGuard;
+            // the files the layers name are there (their data comes from the pools): the Scene
+            // Check's missing_asset rule finds a reference to a file the project lacks
+            for (const char* file : {kRules, kWaterRules, kTileset}) std::ofstream(root / file, std::ios::binary) << "{}\n";
             project = std::make_unique<Project>();
             project->setSkipProjectLock(true);
             ASSERT_TRUE(project->loadProject(root, false));
@@ -380,7 +390,10 @@ TEST_F(LevelCheck, AnEmptyScenePassesEveryDefaultRule) {
     EXPECT_TRUE(result.findings.empty());
     std::vector<std::string> ran;
     for (const lc::RuleSummary& rule : result.rules) ran.push_back(rule.rule);
-    EXPECT_EQ(ran, (std::vector<std::string>{"references", "fields", "bounds", "coverage", "collision", "seams", "limits"}));
+    // the Scene Check's rules run by default too (scene-check-presets-build-content R1); empty_objects
+    // and reachable only when named
+    EXPECT_EQ(ran, (std::vector<std::string>{"references", "fields", "bounds", "coverage", "collision", "seams", "limits",
+                                             "missing_asset", "stacked_duplicates", "zero_scale"}));
     EXPECT_EQ(result.worst(), nullptr);
 }
 
@@ -830,6 +843,363 @@ TEST_F(LevelCheck, ReachableOnAScene) {
     result = lc::run(project.get(), sceneId, options);
     EXPECT_TRUE(result.findings.empty()) << "top down: through the one-wide gap";
     EXPECT_EQ(result.verdict, lc::Status::Pass);
+}
+
+// ---- the Scene Check (docs/specs/scene-check-presets-build-content.md R1-R5, AC1-AC3, AC16)
+
+class SceneCheck : public LevelCheck {
+protected:
+    // a Sprite GameObject (Mesh and Sprite, as the create menu makes it)
+    Entity sprite(const std::string& name, Vector3 position, Entity parent = NULL_ENTITY, unsigned width = 1) {
+        const Entity entity = make(name, parent, position);
+        scene()->addComponent<MeshComponent>(entity, MeshComponent{});
+        SpriteComponent component;
+        component.width = width;
+        component.height = width;
+        scene()->addComponent<SpriteComponent>(entity, component);
+        return entity;
+    }
+
+    lc::Result checkWith(std::vector<std::string> rules, lc::Only only = lc::Only::Scene) {
+        lc::Options options;
+        options.rules = std::move(rules);
+        options.only = only;
+        return lc::run(project.get(), sceneId, options);
+    }
+};
+
+// R1 stacked_duplicates: a later copy with the same components, values and transform (within
+// epsilon) is flagged and the first stays; another value, parent or position is no copy (R5: the
+// same id run after run)
+TEST_F(SceneCheck, StackedDuplicatesFlagTheLaterCopy) {
+    sprite("Crate", Vector3(2, 3, 0));
+    const Entity copy = sprite("Crate (1)", Vector3(2.0004f, 3, 0));
+    sprite("Wider", Vector3(2, 3, 0), NULL_ENTITY, 2);
+    sprite("Elsewhere", Vector3(5, 3, 0));
+    sprite("Crate (2)", Vector3(2, 3, 0), make("Holder"));
+    const lc::Result result = checkWith({"stacked_duplicates"});
+    ASSERT_TRUE(result.ok()) << result.error.message;
+    ASSERT_EQ(kinds(result), (std::vector<std::string>{"stacked_duplicates/duplicate"}));
+    EXPECT_EQ(result.findings[0].entity, copy);
+    EXPECT_EQ(result.findings[0].status, lc::Status::Warn);
+    EXPECT_TRUE(result.findings[0].fixable());
+    EXPECT_NE(result.findings[0].message.find("\"Crate\""), std::string::npos) << result.findings[0].message;
+    lc::Options tight;
+    tight.rules = {"stacked_duplicates"};
+    tight.epsilon = 0.0001f;
+    EXPECT_TRUE(lc::run(project.get(), sceneId, tight).findings.empty()) << "a tighter epsilon tells them apart";
+    EXPECT_EQ(checkWith({"stacked_duplicates"}).findings[0].id, result.findings[0].id);
+}
+
+// R1 zero_scale: on something that draws, or that has children; a lone marker is fine
+TEST_F(SceneCheck, ZeroScaleNeedsSomethingToDraw) {
+    const Entity flat = sprite("Flat", Vector3(0, 0, 0));
+    scene()->getComponent<Transform>(flat).scale = Vector3(1, 0, 1);
+    scene()->getComponent<Transform>(make("Marker")).scale = Vector3(0, 0, 0);
+    const Entity parent = make("Parent");
+    make("Child", parent);
+    scene()->getComponent<Transform>(parent).scale = Vector3(0, 1, 1);
+    const lc::Result result = checkWith({"zero_scale"});
+    ASSERT_EQ(kinds(result), (std::vector<std::string>{"zero_scale/axis", "zero_scale/axis"}));
+    EXPECT_EQ(result.findings[0].entity, flat);
+    EXPECT_EQ(result.findings[1].entity, parent);
+    EXPECT_EQ(result.findings[0].status, lc::Status::Fail);
+    EXPECT_NE(result.findings[0].message.find("on y"), std::string::npos) << result.findings[0].message;
+}
+
+// R1 empty_objects: only when named; a referenced marker and a parent are not empty
+TEST_F(SceneCheck, EmptyObjectsOnlyWhenNamed) {
+    const Entity empty = make("Empty");
+    const Entity door = make("Door");
+    const Entity guard = makeGuard("Guard");
+    prop(guard, "door").value = EntityReference{door, 0};
+    make("Leaf", make("Group"));
+    const lc::Result defaults = check();
+    EXPECT_TRUE(defaults.findings.empty()) << "not a default rule: " << (defaults.findings.empty() ? std::string() : defaults.findings[0].id);
+    const lc::Result result = checkWith({"empty_objects"});
+    ASSERT_EQ(kinds(result), (std::vector<std::string>{"empty_objects/empty", "empty_objects/empty"}));
+    EXPECT_EQ(result.findings[0].entity, empty);
+    EXPECT_EQ(scene()->getEntityName(result.findings[1].entity), "Leaf");
+}
+
+// R1 missing_asset: a GameObject naming a file the project lacks, with the field and the path
+TEST_F(SceneCheck, MissingAssetPerGameObject) {
+    const Entity grid = makeGrid("Grid");
+    makeValues("Present", grid);
+    const Entity gone = makeValues("Gone", grid, "gone.tilerules");
+    const lc::Result result = checkWith({"missing_asset"});
+    ASSERT_TRUE(result.ok()) << result.error.message;
+    ASSERT_EQ(kinds(result), (std::vector<std::string>{"missing_asset/missing_reference"}));
+    EXPECT_EQ(result.findings[0].entity, gone);
+    EXPECT_EQ(result.findings[0].status, lc::Status::Fail);
+    EXPECT_FALSE(result.findings[0].fixable()) << "a person restores or relinks it";
+    EXPECT_NE(result.findings[0].message.find("gone.tilerules"), std::string::npos) << result.findings[0].message;
+}
+
+// R2, R3: fix all is one undo step; undo restores every change, redo applies them again
+TEST_F(SceneCheck, FixAllIsOneUndoStep) {
+    sprite("Crate", Vector3(1, 1, 0));
+    sprite("Crate (1)", Vector3(1, 1, 0));
+    const Entity flat = sprite("Flat", Vector3(4, 0, 0));
+    scene()->getComponent<Transform>(flat).scale = Vector3(2, 0, 1);
+    const Entity guard = makeGuard("Guard");
+    prop(guard, "speed").value = 12.0f;
+    const size_t entitiesBefore = sceneProject()->entities.size();
+
+    lc::Result result = checkWith({"stacked_duplicates", "zero_scale", "fields"});
+    ASSERT_EQ(kinds(result), (std::vector<std::string>{"fields/out_of_range", "stacked_duplicates/duplicate", "zero_scale/axis"}));
+    const lc::FixPlan plan = lc::planFixes(result, {"all"});
+    ASSERT_EQ(plan.count(), 3u);
+    EXPECT_TRUE(plan.unknown.empty());
+    EXPECT_EQ(lc::fixStepName(result, plan), "Scene Check: Fix 3 problems");
+    const size_t position = history()->position();
+    std::string error;
+    ASSERT_TRUE(lc::applyFixes(project.get(), sceneId, result, plan, error)) << error;
+    EXPECT_EQ(history()->position(), position + 1) << "one undo step";
+    EXPECT_TRUE(checkWith({"stacked_duplicates", "zero_scale", "fields"}).findings.empty());
+    EXPECT_EQ(sceneProject()->entities.size(), entitiesBefore - 1);
+    EXPECT_EQ(scene()->getComponent<Transform>(flat).scale, Vector3(2, 1, 1));
+    EXPECT_FLOAT_EQ(std::get<float>(prop(guard, "speed").value), 10.0f);
+
+    ASSERT_TRUE(history()->undo());
+    EXPECT_EQ(kinds(checkWith({"stacked_duplicates", "zero_scale", "fields"})),
+              (std::vector<std::string>{"fields/out_of_range", "stacked_duplicates/duplicate", "zero_scale/axis"}));
+    EXPECT_EQ(sceneProject()->entities.size(), entitiesBefore);
+    ASSERT_TRUE(history()->redo());
+    EXPECT_TRUE(checkWith({"stacked_duplicates", "zero_scale", "fields"}).findings.empty());
+}
+
+// R2, R3: by rule and by id; a dead reference is cleared; what cannot be fixed says why
+TEST_F(SceneCheck, FixByRuleAndById) {
+    const Entity guard = makeGuard("Guard");
+    const Entity target = make("Target");
+    prop(guard, "door").value = EntityReference{target, 0};
+    scene()->destroyEntity(target);
+    auto& entities = sceneProject()->entities;
+    entities.erase(std::remove(entities.begin(), entities.end(), target), entities.end());
+    const Entity flat = sprite("Flat", Vector3(0, 0, 0));
+    scene()->getComponent<Transform>(flat).scale = Vector3(0, 1, 1);
+    const Entity other = sprite("Other", Vector3(3, 0, 0));
+    scene()->getComponent<Transform>(other).scale = Vector3(1, 1, 0);
+
+    lc::Result result = checkWith({"references", "zero_scale"});
+    ASSERT_EQ(kinds(result), (std::vector<std::string>{"references/destroyed_reference", "zero_scale/axis", "zero_scale/axis"}));
+    // by id: only that one
+    lc::FixPlan plan = lc::planFixes(result, {result.findings[1].id});
+    ASSERT_EQ(plan.count(), 1u);
+    EXPECT_EQ(lc::fixStepName(result, plan), "Scene Check: Set scale x of \"Flat\" to 1");
+    std::string error;
+    ASSERT_TRUE(lc::applyFixes(project.get(), sceneId, result, plan, error)) << error;
+    result = checkWith({"references", "zero_scale"});
+    ASSERT_EQ(kinds(result), (std::vector<std::string>{"references/destroyed_reference", "zero_scale/axis"}));
+    // by rule
+    plan = lc::planFixes(result, {"references"});
+    ASSERT_EQ(plan.count(), 1u);
+    ASSERT_TRUE(lc::applyFixes(project.get(), sceneId, result, plan, error)) << error;
+    EXPECT_EQ(std::get<EntityReference>(prop(guard, "door").value).entity, NULL_ENTITY);
+    result = checkWith({"references", "zero_scale"});
+    // the cleared required door is now unset: a person must pick one
+    ASSERT_EQ(kinds(result), (std::vector<std::string>{"references/required_unset", "zero_scale/axis"}));
+    plan = lc::planFixes(result, {"all"});
+    EXPECT_EQ(plan.count(), 1u);
+    ASSERT_EQ(plan.notFixable.size(), 1u);
+    EXPECT_EQ(plan.notFixable[0].first, result.findings[0].id);
+    EXPECT_FALSE(plan.notFixable[0].second.empty());
+}
+
+// R3: an id the run does not have is reported back
+TEST_F(SceneCheck, UnknownFixIdNamesTheIds) {
+    sprite("Crate", Vector3(1, 1, 0));
+    sprite("Crate (1)", Vector3(1, 1, 0));
+    const lc::Result result = checkWith({"stacked_duplicates"});
+    const lc::FixPlan plan = lc::planFixes(result, {"stacked_duplicates/duplicate/Nope", "zero_scale"});
+    EXPECT_EQ(plan.unknown, (std::vector<std::string>{"stacked_duplicates/duplicate/Nope"})) << "a rule id is never unknown";
+    EXPECT_TRUE(plan.fixes.empty());
+}
+
+// R4: the selection and its children only
+TEST_F(SceneCheck, SelectionOnlyNarrowsFindings) {
+    const Entity group = make("Group");
+    const Entity inside = sprite("Inside", Vector3(0, 0, 0), group);
+    scene()->getComponent<Transform>(inside).scale = Vector3(0, 1, 1);
+    const Entity outside = sprite("Outside", Vector3(0, 0, 0));
+    scene()->getComponent<Transform>(outside).scale = Vector3(0, 1, 1);
+    project->setSelectedEntity(sceneId, group);
+    lc::Result result = checkWith({"zero_scale"}, lc::Only::Selection);
+    ASSERT_EQ(result.findings.size(), 1u);
+    EXPECT_EQ(result.findings[0].entity, inside);
+    EXPECT_EQ(checkWith({"zero_scale"}).findings.size(), 2u);
+}
+
+// R4: an inactive GameObject is not visible; without a Scene view camera every active one is
+TEST_F(SceneCheck, VisibleOnlySkipsInactiveAndOffscreen) {
+    const Entity shown = sprite("Shown", Vector3(0, 0, 0));
+    scene()->getComponent<Transform>(shown).scale = Vector3(0, 1, 1);
+    const Entity hidden = sprite("Hidden", Vector3(0, 0, 0));
+    scene()->getComponent<Transform>(hidden).scale = Vector3(0, 1, 1);
+    scene()->setEntityActive(hidden, false);
+    const lc::Result result = checkWith({"zero_scale"}, lc::Only::Visible);
+    ASSERT_EQ(result.findings.size(), 1u);
+    EXPECT_EQ(result.findings[0].entity, shown);
+}
+
+// R28: 5,000 GameObjects (50 of them stacked copies) under 100 ms with the default rules; every copy
+// costs a comparison of all its components' values, which the budget's 1 % of copies bounds
+TEST_F(SceneCheck, FiveThousandObjectsUnderBudget) {
+    for (int i = 0; i < 5000; i++) {
+        const int j = i < 4950 ? i : i - 4950;
+        sprite("Tile " + std::to_string(i), Vector3((float)(j % 100) * 2.0f, (float)(j / 100) * 2.0f, 0));
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const lc::Result result = check();
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    ASSERT_TRUE(result.ok()) << result.error.message;
+    EXPECT_EQ(result.findings.size(), 50u) << "each copy";
+    std::printf("[ PERF ] Scene Check of 5000 GameObjects: %.1f ms (budget 100 ms)\n", ms);
+    // each rule's share, to see where the time goes
+    for (const std::string& rule : lc::ruleIds()) {
+        if (lc::isOptInRule(rule)) continue;
+        const auto ruleStart = std::chrono::steady_clock::now();
+        check(NULL_ENTITY, {rule});
+        std::printf("[ PERF ]   %s: %.1f ms\n", rule.c_str(),
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ruleStart).count());
+    }
+    if (editor::test::perfSlack() > 0.0) {
+        EXPECT_LT(ms, 100.0 * editor::test::perfSlack());
+    }
+}
+
+// R23: the window's Fix All of Kind fixes that rule only, in one undo step, and lists what it fixed
+TEST_F(SceneCheck, WindowFixAllOfKindFixesOnlyThatRule) {
+    sprite("Crate", Vector3(1, 1, 0));
+    sprite("Crate (1)", Vector3(1, 1, 0));
+    const Entity flat = sprite("Flat", Vector3(4, 0, 0));
+    scene()->getComponent<Transform>(flat).scale = Vector3(0, 1, 1);
+    const Entity thin = sprite("Thin", Vector3(8, 0, 0));
+    scene()->getComponent<Transform>(thin).scale = Vector3(1, 0, 1);
+    SceneCheckWindow window(project.get());
+    window.openFor(sceneId, NULL_ENTITY);
+    window.setRules({"stacked_duplicates", "zero_scale"});
+    ASSERT_NE(window.result(), nullptr);
+    ASSERT_EQ(kinds(*window.result()), (std::vector<std::string>{"stacked_duplicates/duplicate", "zero_scale/axis", "zero_scale/axis"}));
+    const size_t position = history()->position();
+    ASSERT_TRUE(window.fixKind("zero_scale")) << window.getNotice();
+    EXPECT_EQ(history()->position(), position + 1) << "one undo step";
+    EXPECT_EQ(kinds(*window.result()), (std::vector<std::string>{"stacked_duplicates/duplicate"}));
+    EXPECT_EQ(window.getFixed().size(), 2u) << "listed as Fixed";
+    ASSERT_TRUE(window.fixAll());
+    EXPECT_TRUE(window.result()->findings.empty());
+    EXPECT_FALSE(window.fixAll()) << "nothing left to fix";
+}
+
+// R24: the Inspector's Check Level opens the window on its GameObject only
+TEST_F(SceneCheck, WindowOpenForEntityScopesTheCheck) {
+    const Entity gridA = makeGrid("Grid A");
+    const Entity logicA = makeValues("Logic A", gridA);
+    setValue(logicA, 0, 0, 1);
+    const Entity gridB = makeGrid("Grid B", NULL_ENTITY, Vector3(500, 0, 0));
+    const Entity logicB = makeValues("Logic B", gridB);
+    setValue(logicB, 0, 0, 1);
+    SceneCheckWindow window(project.get());
+    window.openFor(sceneId, gridA);
+    ASSERT_NE(window.result(), nullptr);
+    EXPECT_TRUE(window.isOpen());
+    EXPECT_EQ(window.getScope(), gridA);
+    ASSERT_EQ(kinds(*window.result()), (std::vector<std::string>{"collision/no_values_collider"}));
+    EXPECT_EQ(window.result()->findings[0].entity, logicA);
+    window.clearScope();
+    EXPECT_EQ(window.result()->count(lc::Status::Fail), 2u) << "the whole scene again";
+}
+
+// Review fix: two stacked GameObjects are duplicates only when their whole subtrees match: a copy
+// with other children is no duplicate; a pasted-twice group (a Transform-only root) is one
+TEST_F(SceneCheck, DuplicatesCompareWholeSubtrees) {
+    const Entity shelf = sprite("Shelf", Vector3(3, 0, 0));
+    sprite("Book", Vector3(0, 1, 0), shelf);
+    const Entity other = sprite("Shelf (1)", Vector3(3, 0, 0));
+    sprite("Vase", Vector3(0, 1, 0), other, 2);
+    sprite("Lamp", Vector3(1, 1, 0), other);
+    EXPECT_TRUE(checkWith({"stacked_duplicates"}).findings.empty()) << "other children: no duplicate";
+
+    const Entity group = make("Props", NULL_ENTITY, Vector3(9, 0, 0));
+    sprite("Crate", Vector3(0, 0, 0), group);
+    const Entity pasted = make("Props (1)", NULL_ENTITY, Vector3(9, 0, 0));
+    sprite("Crate", Vector3(0, 0, 0), pasted);
+    const lc::Result result = checkWith({"stacked_duplicates"});
+    ASSERT_EQ(kinds(result), (std::vector<std::string>{"stacked_duplicates/duplicate"})) << "the group pasted twice";
+    EXPECT_EQ(result.findings[0].entity, pasted);
+    EXPECT_TRUE(result.findings[0].fixable());
+}
+
+// Review fix: a copy something references is not deleted by a fix (the finding names the referrer)
+TEST_F(SceneCheck, ReferencedCopyIsNotFixable) {
+    sprite("Crate", Vector3(1, 1, 0));
+    const Entity copy = sprite("Crate (1)", Vector3(1, 1, 0));
+    const Entity guard = makeGuard("Guard");
+    prop(guard, "door").value = EntityReference{copy, 0};
+    const lc::Result result = checkWith({"stacked_duplicates"});
+    ASSERT_EQ(result.findings.size(), 1u);
+    EXPECT_FALSE(result.findings[0].fixable()) << "Fix All must not delete it";
+    EXPECT_NE(result.findings[0].fix.find("\"Guard\""), std::string::npos) << result.findings[0].fix;
+    EXPECT_TRUE(lc::planFixes(result, {"all"}).fixes.empty());
+}
+
+// Review fix: a duplicate inside a prefab instance is the prefab's: not fixed in the scene
+TEST_F(SceneCheck, PrefabMemberCopyIsNotFixable) {
+    Scene* s = scene();
+    const Entity rack = make("Rack");
+    sprite("Box", Vector3(0, 0, 0), rack);
+    sprite("Box (1)", Vector3(0, 0, 0), rack);
+    const fs::path path = fs::path("prefabs") / "Rack.prefab";
+    ASSERT_TRUE(history()->addCommandNoMerge(new CreatePrefabCmd(project.get(), sceneId, path, Stream::encodeEntity(rack, s, project.get(), sceneProject()))));
+    ASSERT_TRUE(history()->addCommandNoMerge(new DeleteEntityCmd(project.get(), sceneId, rack)));
+    const Entity grid = makeGrid("Grid");
+    const Entity objects = makeObjectLayer("Objects", grid);
+    const std::vector<Entity> placed = place(path, objects, {CellCoord{1, 1}});
+    ASSERT_EQ(placed.size(), 1u);
+    const lc::Result result = checkWith({"stacked_duplicates"});
+    ASSERT_EQ(result.findings.size(), 1u) << "the instance's stacked boxes";
+    EXPECT_FALSE(result.findings[0].fixable());
+    EXPECT_NE(result.findings[0].fix.find("Rack.prefab"), std::string::npos) << result.findings[0].fix;
+}
+
+// Review fix: undoing Fix All gives the scene back exactly (every GameObject, id and value)
+TEST_F(SceneCheck, UndoRestoresTheExactScene) {
+    const Entity crate = sprite("Crate", Vector3(1, 1, 0));
+    sprite("Lid", Vector3(0, 1, 0), crate);
+    const Entity copy = sprite("Crate (1)", Vector3(1, 1, 0));
+    sprite("Lid", Vector3(0, 1, 0), copy);
+    const Entity flat = sprite("Flat", Vector3(5, 0, 0));
+    scene()->getComponent<Transform>(flat).scale = Vector3(1, 0, 1);
+    const std::string before = YAML::Dump(Stream::encodeSceneProject(project.get(), sceneProject()));
+    const lc::Result result = checkWith({"stacked_duplicates", "zero_scale"});
+    const lc::FixPlan plan = lc::planFixes(result, {"all"});
+    ASSERT_EQ(plan.count(), 2u) << "the copy (with its lid) and the flat scale";
+    std::string error;
+    ASSERT_TRUE(lc::applyFixes(project.get(), sceneId, result, plan, error)) << error;
+    EXPECT_FALSE(scene()->isEntityCreated(copy));
+    EXPECT_NE(YAML::Dump(Stream::encodeSceneProject(project.get(), sceneProject())), before);
+    ASSERT_TRUE(history()->undo());
+    EXPECT_EQ(YAML::Dump(Stream::encodeSceneProject(project.get(), sceneProject())), before) << "undo restores the scene exactly";
+}
+
+// Review fix: references held in lists (a particle system's collision planes, a script's list of
+// targets) keep a Transform-only GameObject from being an empty object
+TEST_F(SceneCheck, EmptyObjectsSeeReferencesInLists) {
+    const Entity plane = make("Plane");
+    const Entity emitter = make("Emitter");
+    ParticleSystemComponent particles;
+    particles.collisionPlanes = {plane};
+    scene()->addComponent<ParticleSystemComponent>(emitter, particles);
+    const Entity point = make("Point");
+    const Entity guard = makeGuard("Guard");
+    ScriptPropertyList waypoints;
+    waypoints.items = {EntityReference{point, 0}};
+    prop(guard, "waypoints").value = waypoints;
+    const Entity lone = make("Lone");
+    const lc::Result result = checkWith({"empty_objects"});
+    ASSERT_EQ(result.findings.size(), 1u) << (result.findings.empty() ? std::string() : result.findings[0].id);
+    EXPECT_EQ(result.findings[0].entity, lone);
 }
 
 }

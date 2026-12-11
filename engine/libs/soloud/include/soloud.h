@@ -463,6 +463,8 @@ namespace SoLoud
 		void calcActiveVoices_internal();
 		// Map resample buffers to active voices
 		void mapResampleBuffers_internal();
+		// JasperEngine local patch: the voices this mix does not read keep their time
+		void advanceHeldVoices_internal(unsigned int aSamples);
 		// Perform mixing for a specific bus
 		void mixBus_internal(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize, float *aScratch, unsigned int aBus, float aSamplerate, unsigned int aChannels, unsigned int aResampler);
 		// Find a free voice, stopping the oldest if no free voice is found.

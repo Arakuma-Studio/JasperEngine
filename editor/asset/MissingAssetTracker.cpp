@@ -21,6 +21,37 @@ const MissingAssetTracker::Group* MissingAssetTracker::findGroup(const Guid& gui
     return nullptr;
 }
 
+MissingAssetTracker::Referrer MissingAssetTracker::referrerOf(const DepEdge& edge) {
+    Referrer referrer;
+    referrer.owner = edge.referrer;
+    referrer.entity = edge.entity;
+    referrer.entityPath = edge.entityPath;
+    referrer.component = edge.component;
+    const size_t slash = edge.field.find('/');
+    referrer.field = slash == std::string::npos ? edge.field : edge.field.substr(slash + 1);
+    if (!edge.component.empty() && referrer.field.compare(0, edge.component.size() + 1, edge.component + ".") == 0) {
+        referrer.field = referrer.field.substr(edge.component.size() + 1);
+    }
+    referrer.locator = edge.field;
+    referrer.kind = edge.kind;
+    return referrer;
+}
+
+bool MissingAssetTracker::isMissing(const AssetDatabase& database, const DepEdge& edge, AssetDatabase::Resolution* resolved) {
+    // prefabs never bind by path (editor/project/PREFABS.md §3)
+    const bool allowPath = edge.expected != AssetType::Prefab;
+    const AssetDatabase::Resolution resolution = !edge.target.isNull()
+        ? database.resolve(edge.target, edge.targetPath, edge.expected, allowPath)
+        : database.resolve(Guid(), edge.targetPath, edge.expected, false);
+    if (resolved) *resolved = resolution;
+    if (resolution.found()) return false;
+    // a shader fork's assets-relative spelling ("shaders/x" for "assets/shaders/x") is not missing:
+    // the editor, exports and games all find it (the rule of Project::findShaderFile). What it
+    // resolves to stays out of resolve(), or every load would rewrite the reference.
+    if (edge.expected == AssetType::Shader && database.resolveInAssetsDir(edge.targetPath).found()) return false;
+    return true;
+}
+
 void MissingAssetTracker::update(const AssetDatabase& database, const AssetIndex& index, bool force) {
     // the overlay (unsaved edits) is part of the index's answers, so a forced update follows them
     if (!force && database.getVersion() == databaseVersion && index.getVersion() == indexVersion) {
@@ -35,42 +66,20 @@ void MissingAssetTracker::update(const AssetDatabase& database, const AssetIndex
         if (isTextEdge(edge.kind)) {
             return; // path references in source text: listed when a rename breaks them (R14)
         }
-        Referrer referrer;
-        referrer.owner = edge.referrer;
+        Referrer referrer = referrerOf(edge);
         referrer.ownerPath = index.referrerPath(edge.referrer);
         AssetDatabase::AssetInfo owner;
         if (database.getInfo(edge.referrer, owner)) referrer.ownerType = owner.type;
-        referrer.entity = edge.entity;
-        referrer.entityPath = edge.entityPath;
-        referrer.component = edge.component;
-        const size_t slash = edge.field.find('/');
-        referrer.field = slash == std::string::npos ? edge.field : edge.field.substr(slash + 1);
-        if (!edge.component.empty() && referrer.field.compare(0, edge.component.size() + 1, edge.component + ".") == 0) {
-            referrer.field = referrer.field.substr(edge.component.size() + 1);
-        }
-        referrer.locator = edge.field;
-        referrer.kind = edge.kind;
 
-        // prefabs never bind by path (editor/project/PREFABS.md §3)
-        const bool allowPath = edge.expected != AssetType::Prefab;
-        const AssetDatabase::Resolution resolution = !edge.target.isNull()
-            ? database.resolve(edge.target, edge.targetPath, edge.expected, allowPath)
-            : database.resolve(Guid(), edge.targetPath, edge.expected, false);
-        if (resolution.by == AssetDatabase::ResolvedBy::PathFallback) {
-            ResolvedByPath& entry = healed[{edge.target, edge.targetPath}];
-            entry.referencedGuid = edge.target;
-            entry.currentGuid = resolution.guid;
-            entry.path = resolution.path;
-            entry.referrers.push_back(referrer);
-            return;
-        }
-        if (resolution.found()) {
-            return;
-        }
-        // a shader fork's assets-relative spelling ("shaders/x" for "assets/shaders/x") is not missing:
-        // the editor, exports and games all find it (the rule of Project::findShaderFile). What it
-        // resolves to stays out of resolve(), or every load would rewrite the reference.
-        if (edge.expected == AssetType::Shader && database.resolveInAssetsDir(edge.targetPath).found()) {
+        AssetDatabase::Resolution healedTo;
+        if (!isMissing(database, edge, &healedTo)) {
+            if (healedTo.by == AssetDatabase::ResolvedBy::PathFallback) {
+                ResolvedByPath& entry = healed[{edge.target, edge.targetPath}];
+                entry.referencedGuid = edge.target;
+                entry.currentGuid = healedTo.guid;
+                entry.path = healedTo.path;
+                entry.referrers.push_back(referrer);
+            }
             return;
         }
         // a reference written before GUIDs names its asset by path: the GUID that asset got when

@@ -354,6 +354,12 @@ changes are kept in `shortcuts.yaml` in the editor's settings folder and apply t
 |---|---|---|
 | Run Pixel Art Check | F5 | Pixel Art Check |
 
+## Scene Check
+
+| Command | Shortcut | Context |
+|---|---|---|
+| Run Scene Check | F5 | Scene Check |
+
 ## Pixel Art Cleanup
 
 | Command | Shortcut | Context |

@@ -9,6 +9,7 @@
 #include "ScriptMessages.h"
 #include "LuaBinding.h"
 #include "ScriptScheduler.h"
+#include "LuaReload.h"
 #include "Engine.h"
 #include "util/SubscriptionOwnerIndex.h"
 #include "Scene.h"
@@ -22,6 +23,8 @@
 #include "lua.hpp"
 
 #include <algorithm>
+#include <set>
+#include <string>
 
 using namespace jasperengine;
 
@@ -39,6 +42,19 @@ namespace {
 
     // scenes awakening now (a script's init can start another scene)
     int awakeningScenes = 0;
+
+    // Lua instances whose start ran, to check once their start coroutine ended, from the next
+    // frame's flushStarts on (a registration later in that frame is not a missing one): a method
+    // named like an engine event but never registered is never called by the engine (owner
+    // decision 2026-12-08)
+    struct EventCheck {
+        const void* instance = nullptr;
+        uint64_t generation = 0;
+        TaskId start = 0;
+    };
+    std::vector<EventCheck> eventChecks;
+    // "<script path>#<method>" told this Play (quitAll ends a Play)
+    std::set<std::string> unregisteredWarned;
 
     bool isStarted(Scene* scene) {
         return scene && std::find(startedScenes.begin(), startedScenes.end(), scene) != startedScenes.end();
@@ -108,7 +124,7 @@ namespace {
 
     // Lua `start` runs as an engine coroutine (it may Coroutine.wait); false when the script
     // has no Lua start (C++ scripts go through call)
-    bool startLuaCoroutine(Scene* scene, Entity entity, size_t index) {
+    bool startLuaCoroutine(Scene* scene, Entity entity, size_t index, TaskId* started = nullptr) {
         // A private UI preview runs a bounded, non-yielding start on the guarded Lua state.
         if (LuaBinding::isPreviewContext()) return false;
         ScriptComponent* scripts = scene->findComponent<ScriptComponent>(entity);
@@ -126,7 +142,8 @@ namespace {
         if (lua_isfunction(L, -1)) {
             lua_pushvalue(L, top + 1);   // self
             // errors are logged as coroutine errors (with the coroutine's traceback)
-            ScriptScheduler::startCoroutine(L, top + 1, top + 2, 1, "start");
+            const TaskId id = ScriptScheduler::startCoroutine(L, top + 1, top + 2, 1, "start");
+            if (started) *started = id;
         }
         lua_settop(L, top);
         return true;
@@ -277,6 +294,115 @@ namespace {
         }
     }
 
+    // The functions of a Lua instance named like an engine event (Engine.<name>, what
+    // RegisterEngineEvent takes) that it did not register: the instance's table and its classes
+    // (__index tables), each name once. The scan's one place: a rule that skips a function goes here
+    std::vector<std::string> unregisteredEngineEvents(lua_State* L, int self) {
+        self = lua_absindex(L, self);
+        std::vector<std::string> names;
+        lua_pushvalue(L, self);
+        for (int depth = 0; depth < 8 && lua_istable(L, -1); depth++) {
+            const int table = lua_gettop(L);
+            lua_pushnil(L);
+            while (lua_next(L, table) != 0) {
+                if (lua_type(L, -2) == LUA_TSTRING && lua_isfunction(L, -1)) {
+                    const char* key = lua_tostring(L, -2);
+                    if (key[0] == 'o' && key[1] == 'n' && std::find(names.begin(), names.end(), key) == names.end()) {
+                        names.push_back(key);
+                    }
+                }
+                lua_pop(L, 1);
+            }
+            // the class: the metatable's __index when it is a table; an instance whose class
+            // inherits (LuaBinding::luaInstanceIndex, its metatable has __members) has a closure
+            // there whose first upvalue is the class
+            if (!lua_getmetatable(L, table)) {
+                break;
+            }
+            lua_pushstring(L, "__index");
+            lua_rawget(L, -2);
+            if (lua_iscfunction(L, -1)) {
+                lua_pushstring(L, "__members");
+                lua_rawget(L, -3);
+                const bool instanceIndex = lua_istable(L, -1);
+                lua_pop(L, 1);
+                if (!instanceIndex || !lua_getupvalue(L, -1, 1)) {
+                    lua_pushnil(L);
+                }
+                lua_remove(L, -2);
+            }
+            lua_remove(L, -2);
+            lua_remove(L, table);
+        }
+        lua_pop(L, 1);
+        if (names.empty()) {
+            return names;
+        }
+        std::vector<std::string> unregistered;
+        const std::vector<lua_reload::Registration> registered = lua_reload::registrations(L, self);
+        lua_getglobal(L, "Engine");
+        const int engine = lua_gettop(L);
+        for (const std::string& name : names) {
+            bool isEvent = false;
+            if (lua_istable(L, engine)) {
+                // an engine event is a userdata (a function is not one)
+                isEvent = LuaBinding::protectedGetField(L, engine, name.c_str()) && lua_isuserdata(L, -1);
+                lua_pop(L, 1);
+            }
+            const bool done = std::any_of(registered.begin(), registered.end(),
+                                          [&](const lua_reload::Registration& r) { return r.method == name; });
+            if (isEvent && !done) {
+                unregistered.push_back(name);
+            }
+        }
+        lua_pop(L, 1);
+        return unregistered;
+    }
+
+    // The checks whose start has ended; a script class says it once per Play and method. A
+    // registration by a base class's init counts: registrations are recorded on the instance
+    // (self), whoever's code made them
+    void runEventChecks() {
+        lua_State* L = LuaBinding::getLuaState();
+        if (eventChecks.empty() || !L) {
+            return;
+        }
+        std::vector<EventCheck> due;
+        due.swap(eventChecks);
+        for (const EventCheck& check : due) {
+            auto found = states.find(check.instance);
+            if (found == states.end() || found->second.destroyed) {
+                continue;
+            }
+            if (check.start != 0 && !ScriptCoroutine(check.start).isDone()) {
+                // start still waits (Coroutine.wait): it may register when it resumes
+                eventChecks.push_back(check);
+                continue;
+            }
+            const ScriptState& state = found->second;
+            ScriptEntry* entry = ScriptRuntime::findEntry(state.scene, state.entity, check.instance);
+            if (!entry || entry->type != ScriptType::LUA || entry->instanceGeneration != check.generation) {
+                continue;
+            }
+            const std::string script = entry->path.path.empty() ? entry->className : entry->path.path;
+            const int top = lua_gettop(L);
+            lua_rawgeti(L, LUA_REGISTRYINDEX, static_cast<int>(reinterpret_cast<intptr_t>(check.instance)));
+            if (lua_istable(L, -1)) {
+                for (const std::string& name : unregisteredEngineEvents(L, -1)) {
+                    if (!unregisteredWarned.insert(script + "#" + name).second) {
+                        continue;
+                    }
+                    // Info, not a warning: a handler a manager calls by hand is legitimate, and a
+                    // console counting warnings (--strict, CI) must stay clean
+                    Log::print("Script '%s' defines %s but does not register it: it runs only if something calls it. Call "
+                               "RegisterEngineEvent(self, \"%s\") in its init to have the engine call it",
+                               script.c_str(), name.c_str(), name.c_str());
+                }
+            }
+            lua_settop(L, top);
+        }
+    }
+
     void dropQueuedStarts(Scene* scene) {
         startQueue.erase(std::remove_if(startQueue.begin(), startQueue.end(), [scene](const void* instance) {
             auto state = states.find(instance);
@@ -301,6 +427,8 @@ void ScriptRuntime::forgetInstance(const void* instance) {
     }
     states.erase(instance);
     startQueue.erase(std::remove(startQueue.begin(), startQueue.end(), instance), startQueue.end());
+    eventChecks.erase(std::remove_if(eventChecks.begin(), eventChecks.end(),
+                                     [instance](const EventCheck& check) { return check.instance == instance; }), eventChecks.end());
 }
 
 ScriptEntry* ScriptRuntime::findEntry(Scene* scene, Entity entity, const void* instance, size_t* index) {
@@ -392,6 +520,9 @@ void ScriptRuntime::flushStarts() {
 }
 
 void ScriptRuntime::flushStarts(Scene* onlyScene) {
+    if (!onlyScene) {
+        runEventChecks();
+    }
     if (startQueue.empty()) {
         return;
     }
@@ -436,7 +567,12 @@ void ScriptRuntime::flushStarts(Scene* onlyScene) {
         const uint64_t owner = eventOwnerOf(*entry);
         const bool canvasChanged = state.viewChangesAtInit != Engine::getViewChangeCount();
         // a Lua start runs as a coroutine, so it can wait; C++ start is a plain call
-        if (!startLuaCoroutine(scene, entity, index)) {
+        TaskId startId = 0;
+        if (startLuaCoroutine(scene, entity, index, &startId)) {
+            if (const ScriptEntry* started = entryAt(scene, entity, index)) {
+                eventChecks.push_back({instance, started->instanceGeneration, startId});
+            }
+        } else {
             call(scene, entity, index, ScriptMessage::Start);
         }
         // its engine events were held from its init to here (Unity: start before the first
@@ -503,6 +639,9 @@ void ScriptRuntime::quitAll() {
         }
     }
     unloadScenes(scenes);
+    // the end of a Play: the next one warns again
+    eventChecks.clear();
+    unregisteredWarned.clear();
 }
 
 void ScriptRuntime::broadcast(ScriptMessage m, const std::function<int(lua_State*)>& pushArgs,

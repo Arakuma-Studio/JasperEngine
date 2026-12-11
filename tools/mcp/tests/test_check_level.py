@@ -1,6 +1,6 @@
 """check_level (docs/specs/S106-level-design.md R123, R124, R126, R127, R128, R129, §6.7, AC23;
-editor/mcp/tools/LevelCheckTools.cpp, editor/tilemap/LevelCheck.cpp): hidden until the tilemaps group
-is enabled; on a Level World built through MCP each rule's finding (references, fields, bounds,
+editor/mcp/tools/LevelCheckTools.cpp, editor/tilemap/LevelCheck.cpp): listed by default (the Scene Check moved
+it to core, docs/specs/scene-check-presets-build-content.md R18, AC4, with its scene rules, scopes and fixes); on a Level World built through MCP each rule's finding (references, fields, bounds,
 coverage, collision, seams, limits) and PASS once fixed; `reachable` only when named, on a platformer
 and a top-down fixture; the typed errors; the same call gives the same result; `place` results point
 at check_level; the command line exits non-zero on a FAIL verdict and 0 on PASS.
@@ -153,12 +153,9 @@ return {a:getValue(3, 1), a:getValue(1, 2), b:getValue(0, 1)}
     return sid
 
 
-async def test_hidden_until_enabled(ed: Editor):
+async def test_listed_by_default(ed: Editor):
     default = {t.name for t in await ed.tools(groups=None)}
-    ed.check("check_level" not in default, "check_level is hidden by default (S106 AC23)")
-    await ed.call("tool_groups", enable=["tilemaps"])
-    listed = {t.name for t in await ed.tools(groups=None)}
-    ed.check("check_level" in listed, "listed once tool_groups enables tilemaps")
+    ed.check("check_level" in default, "check_level is a core tool (scene-check-presets-build-content R18)")
 
 
 async def test_errors_are_typed(ed: Editor):
@@ -267,8 +264,9 @@ async def test_each_rule_finds_its_problem_and_passes_once_fixed(ed: Editor):
     # everything fixed: the default rules pass on the scene, and the same call answers the same (R129)
     final = await check(ed, sid)
     ed.check_eq([final["verdict"], kinds(final)], ["PASS", []])
-    ed.check_eq([r["rule"] for r in final["rules"]], ["references", "fields", "bounds", "coverage", "collision", "seams", "limits"],
-                "every rule but reachable by default")
+    ed.check_eq([r["rule"] for r in final["rules"]], ["references", "fields", "bounds", "coverage", "collision", "seams", "limits",
+                                                      "missing_asset", "stacked_duplicates", "zero_scale"],
+                "every rule but empty_objects and reachable by default")
     ed.check_eq(await check(ed, sid), final, "the same call, the same result")
 
 
@@ -355,3 +353,60 @@ return 0
     await values(ed, sid, "layer('RoomLogic'):setValue(3, 2, 0)\nreturn 0")
     ed.check_eq((await check(ed, sid, entity="Room", rules=["reachable"], movement={"mode": "top_down"}))["verdict"], "PASS",
                 "through the one-wide gap")
+
+
+async def test_scene_check_fixes_in_one_undo_step(ed: Editor):
+    """scene-check-presets-build-content R1-R4, R18, AC4: on a scene of its own, a stacked copy, a zero
+    scale and a dead reference are found; fix: ["all"] previews (nothing changes); output: true fixes
+    them as one undo step and checks again; undo brings them back; only: "selection" narrows; an
+    unknown id names this check's ids"""
+    sid = (await ed.call("create_scene", name="SceneCheck", type="3D"))["scene"]["id"]
+    for name in ("Crate", "Crate Copy"):
+        await ed.call("create_entity", scene=sid, type="cube", name=name, select=False, position=[1, 0, 1])
+    await ed.call("create_entity", scene=sid, type="cube", name="Flat", select=False, position=[5, 0, 0])
+    await ed.call("set_transform", scene=sid, entity="Flat", scale=[1, 0, 1])
+    await ed.call("create_entity", scene=sid, type="empty", name="Watcher", select=False)
+    await ed.call("create_script", scene=sid, kind="lua", name="Watcher", content=GUARD, entity="Watcher")
+    await ed.call("create_entity", scene=sid, type="empty", name="Doomed", select=False)
+    await ed.call("set_script_properties", scene=sid, entity="Watcher", values={"door": "Doomed"})
+    await ed.call("eval_lua", scene=sid, allow_edit_mode=True, code="scene:destroyEntity(scene:findEntity('Doomed'))\nreturn 1")
+
+    rules = ["references", "stacked_duplicates", "zero_scale"]
+    found = await ed.call("check_level", scene=sid, rules=rules)
+    ed.check_eq(kinds(found), ["references/destroyed_reference", "stacked_duplicates/duplicate", "zero_scale/axis"], f"{found['findings']}")
+    ed.check(all(f["fixable"] for f in found["findings"]), "all three can be fixed")
+    ed.check_in('fix: ["all"]', found["next"], "next offers the fixes")
+    ed.check_eq(found["findings"][1]["entity"]["name"], "Crate Copy", "the later copy is the duplicate")
+
+    await ed.call("select_entities", scene=sid, entities=["Flat"])
+    narrowed = await ed.call("check_level", scene=sid, rules=rules, only="selection")
+    ed.check_eq(kinds(narrowed), ["zero_scale/axis"], "only the selection")
+
+    preview = await ed.call("check_level", scene=sid, rules=rules, fix=["all"])
+    ed.check_eq(len(preview["fix_plan"]), 3, f"the plan: {preview.get('fix_plan')}")
+    ed.check_eq(kinds(preview), kinds(found), "a preview changes nothing")
+
+    bad = await ed.call_raw("check_level", {"scene": sid, "rules": rules, "fix": ["zero_scale/axis/Nope"]}, timeout=120)
+    ed.check(bad.is_error, "an unknown id fails")
+    ed.check_in("stacked_duplicates/duplicate/Crate Copy", bad.text, "and names this check's ids")
+
+    applied = await ed.call("check_level", scene=sid, rules=rules, fix=["all"], output=True)
+    ed.check_eq(applied["applied"]["undo_step"], "Scene Check: Fix 3 problems")
+    # the cleared door is a required reference now unset: a person picks one (not fixable)
+    ed.check_eq(kinds(applied), ["references/required_unset"], "checked again after the fix")
+    ed.check(not applied["findings"][0]["fixable"] and applied["findings"][0]["cant_fix"], f"{applied['findings'][0]}")
+    names = {e["name"] for e in (await ed.call("find_entities", scene=sid, name="Crate*"))["entities"]}
+    ed.check("Crate Copy" not in names and "Crate" in names, f"the copy is deleted, the first stays: {names}")
+
+    await ed.call("undo", scene=sid)
+    ed.check_eq(kinds(await ed.call("check_level", scene=sid, rules=rules)), kinds(found), "one undo brings all three back")
+
+    # only: "visible": a GameObject far outside the Scene view's camera is left out
+    await ed.call("create_entity", scene=sid, type="cube", name="Far", select=False, position=[100000, 0, 0])
+    await ed.call("set_transform", scene=sid, entity="Far", scale=[1, 0, 1])
+    await ed.call("frame_entity", scene=sid, entity="Flat")
+    await ed.call("wait", frames=4)
+    everywhere = [f["entity"]["name"] for f in (await ed.call("check_level", scene=sid, rules=["zero_scale"]))["findings"]]
+    visible = [f["entity"]["name"] for f in (await ed.call("check_level", scene=sid, rules=["zero_scale"], only="visible"))["findings"]]
+    ed.check("Far" in everywhere and "Far" not in visible, f"visible leaves out what the camera does not see: {everywhere} / {visible}")
+    ed.check("Flat" in visible, f"and keeps what it sees: {visible}")

@@ -27,8 +27,8 @@ namespace jasperengine{
         // handle (a module table holding a GameObject) after its scene was deleted, and `scene` is
         // then dangling. Copies and moves keep it, as they keep `scene`
         std::weak_ptr<char> sceneLifetime;
-        // The scene's unload count when the handle was bound (Scene::getUnloadCount): to a
-        // script the handle is stale once the scene was unloaded, though the Scene may still be
+        // The scene's unload count when the handle was bound or copied (Scene::getUnloadCount): to
+        // a script the handle is stale once the scene was unloaded, though the Scene may still be
         // alive (hasLoadedScene)
         uint32_t sceneUnloads = 0;
 
@@ -36,6 +36,9 @@ namespace jasperengine{
         // outlive it) and did not destroy it (GameObject.destroy). Only then may the
         // handle's destructor touch the scene.
         bool ownsLiveEntity() const;
+
+        // what a copy or a move records in sceneUnloads (see the .cpp)
+        uint32_t unloadsForCopy() const;
 
     public:
         EntityHandle(Scene* scene);
@@ -134,6 +137,12 @@ namespace jasperengine{
     // before the call touches the scene. Declared beside the class so every source binding a
     // handle class sees it. Pushes the message and returns true to refuse
     JASPERENGINE_API bool luabridgeRefuseSelf(lua_State* L, const EntityHandle* handle);
+
+    // A handle as an argument of a bound call or a property's value (PATCHES.md, change 11): one a
+    // script kept past its scene's unload or deletion is refused (its message, else null), so it
+    // never enters C++ to be copied (a copy is stamped live: unloadsForCopy). A destroyed
+    // GameObject of a loaded scene still passes (GameObject.destroy of it does nothing)
+    JASPERENGINE_API const char* luabridgeRefuseArgument(const EntityHandle* handle);
 }
 
 #endif //ENTITYHANDLE_H

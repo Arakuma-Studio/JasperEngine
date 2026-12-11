@@ -162,6 +162,9 @@ namespace jasperengine::pixelart {
 
         static bool isActive();
         static bool isCovered();
+        // fully covered and holding: nothing under the cover is seen this frame (Engine: the shader
+        // creation's covered budget, spec S32 deviation 8)
+        static bool isHolding();
         static float getCoverage();
         static TransitionPhase getPhase();
         static TransitionKind getKind();

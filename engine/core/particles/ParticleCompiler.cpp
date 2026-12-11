@@ -378,6 +378,7 @@ namespace {
 
     bool on(bool present, bool enabled){ return present && enabled; }
 
+
     // R = Ry * Rx * Rz of Euler degrees (Z first, then X, then Y), column-major 3x3
     void eulerMatrix(const Vector3& degrees, float m[9]){
         const float x = degrees.x * kDegToRad, y = degrees.y * kDegToRad, z = degrees.z * kDegToRad;
@@ -644,6 +645,12 @@ namespace {
             case ShapeType::Edge: p.kind = SpawnShapeKind::Edge; break;
             // along the bound path (VFX R11): radius and thickness make its ring, the arc's mode its place
             case ShapeType::Path: p.kind = SpawnShapeKind::Path; break;
+            // on the animated surface the host hands in (R14): positions come out in simulation
+            // space, so the shape's own transform stays the identity
+            case ShapeType::SkinnedMeshRenderer:
+                p.kind = SpawnShapeKind::SkinnedMesh;
+                p.emitFrom = s.emitFrom == ShapeEmitFrom::Vertex ? ShapeEmitFrom::Vertex : ShapeEmitFrom::Triangle;
+                return;
             case ShapeType::Box:
             case ShapeType::Rectangle:
                 // the scale is the size of the box
@@ -916,7 +923,36 @@ void ParticleCompiler::shapeOutline(const ShapeModule& s, std::vector<Vector3>& 
             // the host binds the path: the effect alone runs on the unit segment along +X
             segment(Vector3(0.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f));
             break;
+        case ShapeType::SkinnedMeshRenderer:
+            // the skinned mesh shows itself
+            break;
     }
+}
+
+bool ParticleCompiler::usesDriver(const ParticleEffectDocument& d, CurveDriver driver){
+    bool found = false;
+    auto scan = [&](auto&& self, const StructDesc& desc, const void* owner) -> void {
+        for (const FieldDesc& f : desc.fields){
+            if (found) return;
+            if (f.visible && !f.visible(owner)) continue;
+            const void* v = f.field(owner);
+            if (f.type == FieldType::MinMaxCurve){
+                const MinMaxCurve& c = *static_cast<const MinMaxCurve*>(v);
+                found = c.usesCurve() && c.driver == driver;
+            }else if (f.type == FieldType::MinMaxGradient){
+                const MinMaxGradient& g = *static_cast<const MinMaxGradient*>(v);
+                found = (g.usesGradient() || g.mode == GradientValueMode::Ramp) && g.driver == driver;
+            }else if (f.type == FieldType::Struct){
+                self(self, *f.element, v);
+            }else if (f.type == FieldType::Array && f.element){
+                for (size_t i = 0; i < f.array.size(v) && !found; i++) self(self, *f.element, f.array.at(const_cast<void*>(v), i));
+            }
+        }
+    };
+    for (const ModuleDesc& m : ParticleModules::all()){
+        if (m.isPresent(d) && m.isEnabled(d)) scan(scan, m.fields, m.module(d));
+    }
+    return found;
 }
 
 std::shared_ptr<CompiledEffect> ParticleCompiler::compile(const ParticleEffectDocument& document, const CompileEnvironment& environment){
@@ -1051,6 +1087,15 @@ void ParticleCompiler::compile(const ParticleEffectDocument& d, const CompileEnv
     prog.pathShape = on(d.shape.present, d.shape.enabled) && d.shape.shape == ShapeType::Path;
     prog.followPath = followOn;
     if (followOn) need({ChPathU});
+    prog.usesPathEndDistance = ParticleCompiler::usesDriver(d, CurveDriver::DistanceToPathEnd);
+    // the Skinned Mesh Renderer shape and Follow Bone (docs/specs/particle-limits-paths-skinned-shape.md R14, R15)
+    prog.skinnedShape = on(d.shape.present, d.shape.enabled) && d.shape.shape == ShapeType::SkinnedMeshRenderer;
+    prog.followBone = prog.skinnedShape && d.shape.followBone && d.shape.followBoneStrength > 0.0f && !d.shape.followBoneOverLifetime.isZero();
+    if (prog.followBone){
+        need({ChBone});
+        prog.followBoneStrength = std::clamp(d.shape.followBoneStrength, 0.0f, 1.0f);
+        prog.followBoneCurve = cx.curve(d.shape.followBoneOverLifetime, ModuleId::Shape, 22);
+    }
     {
         // the renderer draws along the velocity: the animated part is kept for it (the total
         // velocity, Unity's)
@@ -1112,6 +1157,8 @@ void ParticleCompiler::compile(const ParticleEffectDocument& d, const CompileEnv
         ShapeParams shape;
         compileShape(cx, shape);
         prog.spawnOps.push_back({OpCode::SpawnShape, cx.pool.add(shape)});
+        // Distance to Path End reads the path's end in the shape's space, placed in the emitter
+        std::memcpy(prog.pathEndTransform, shape.transform, sizeof(prog.pathEndTransform));
 
         VelocityParams vel;
         vel.startSpeed = cx.curve(d.main.startSpeed, ModuleId::Main, 1, 1.0f, true);
@@ -1838,7 +1885,7 @@ const char* channelName(Channel channel){
         "startSizeZ", "quatX", "quatY", "quatZ", "quatW", "angVelX", "angVelY", "angVelZ", "colorR", "colorG", "colorB",
         "colorA", "accelX", "accelY", "accelZ", "frame", "noiseSize", "planeNX", "planeNY", "planeNZ", "planeD", "planeTick",
         "trailSlot", "animVelX", "animVelY", "animVelZ", "parentId", "followQuatX", "followQuatY", "followQuatZ", "followQuatW",
-        "followSize", "settled", "pathU"};
+        "followSize", "settled", "pathU", "bone"};
     return channel < ChCount ? names[channel] : "?";
 }
 

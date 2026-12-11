@@ -224,6 +224,10 @@ namespace jasperengine{
         // writes what the transition owns for the current state; animate eases colour and scale
         // over fadeDuration (the Transform's scale is written by the update only)
         void applyButtonVisual(Entity entity, ButtonComponent& button, UIComponent& ui, bool animate);
+        // Sprite Swap: the state's texture when it is ready, else the Normal one until it is
+        void applyButtonTexture(Entity entity, ButtonComponent& button, UIComponent& ui);
+        // the Buttons whose state texture was still loading: shown once it is; nothing when none waits
+        void updateButtonTextureLoads();
         void updateButton(Entity entity, ButtonComponent& button, ImageComponent& img, UIComponent& ui, RectTransformComponent& layout);
         // the running colour and scale fades (UI clock); nothing when none runs
         void updateButtonTransitions();
@@ -244,6 +248,7 @@ namespace jasperengine{
         // the selected GameObject was destroyed (onComponentRemoved): the history is asked next
         bool selectionDestroyed = false;
         std::vector<Entity> transitioningButtons;
+        std::vector<Entity> buttonsAwaitingTexture;
         // the editor's edit mode: no selection, no scale
         bool editMode = false;
 

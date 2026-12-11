@@ -51,7 +51,9 @@ vec4 mixStopColors(float t, int numStops){
 
 void main() {
     int func = int(gradient.funcAndCount.x + 0.5);
-    int numStops = int(gradient.funcAndCount.y + 0.5);
+    // bounded by the arrays: an index past a uniform array is undefined on GLES3 (some drivers do
+    // not clamp it), so no count may reach past them whatever the block holds
+    int numStops = clamp(int(gradient.funcAndCount.y + 0.5), 0, MAX_NUM_STOPS);
     vec2 p = gradient.pv.xy;
     vec2 v = gradient.pv.zw;
 

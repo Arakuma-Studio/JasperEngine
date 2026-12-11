@@ -25,6 +25,7 @@
 // CLI): runCpu. Main thread only.
 
 #include "particles/ParticleEffect.h"
+#include "particles/ParticlePath.h"
 #include "particles/ParticleEffectChecks.h"
 #include "particles/ParticleQaSettings.h"
 #include "math/Matrix4.h"
@@ -44,6 +45,10 @@ namespace jasperengine::editor {
         particles::ParticleEffectDocument document;    // what it plays (its exposed values applied)
         Matrix4 transform;                             // relative to the subtree's root
         uint32_t seed = 0;                             // the component's pinned seed (0: none)
+        // its Path binding resolved at the request, in its shape's space (docs/specs/
+        // particle-limits-paths-skinned-shape.md R26): what the private system runs on
+        bool hasPath = false;
+        particles::ParticlePath path;
     };
 
     struct ParticlePreviewRequest {
@@ -71,6 +76,13 @@ namespace jasperengine::editor {
         ParticleQaSettings qa;
         std::map<std::string, int> rounds;   // consecutive FAILs before this run, by check id
         PoseImage reference;            // drawn as one more cell, labelled "reference"
+        // path_endpoints: every system reading a path runs between these two points (the run's
+        // space, the subtree root's), over each system's own binding (R26)
+        bool hasPathEndpoints = false;
+        Vector3 pathFrom, pathTo;
+        // skinned_model: a model loaded into the private scenes, its first animation playing from
+        // 0 at the run's time, the Skinned Mesh Renderer of every system with that shape
+        std::string skinnedModel;
     };
 
     class ParticleEffectPreview {

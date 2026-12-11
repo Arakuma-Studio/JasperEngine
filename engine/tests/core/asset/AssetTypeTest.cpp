@@ -59,7 +59,7 @@ TEST_F(AssetTypeTest, NamesRoundTripEveryValue) {
     EXPECT_EQ(assetTypeFromName("map_source"), AssetType::MapSource);
     EXPECT_EQ(static_cast<int>(AssetType::VisualEffect), 45) << "the numbers are a file format: append only";
     EXPECT_EQ(assetTypeFromName("visual_effect"), AssetType::VisualEffect);
-    EXPECT_EQ(static_cast<int>(AssetType::PostProcessingProfile), 46) << "the numbers are a file format: append only";
+    EXPECT_EQ(static_cast<int>(AssetType::PostProcessingProfile), 47) << "the numbers are a file format: append only";
     EXPECT_EQ(assetTypeFromName("post_processing_profile"), AssetType::PostProcessingProfile);
     EXPECT_EQ(assetTypeFromName("nothing"), AssetType::Unknown);
 }

@@ -394,9 +394,11 @@ world:removeFocus(player)
 
 ## Checking
 
-**Check Level** on the Inspector of a Level, a Level World or a Grid looks for what usually breaks a
-level and lists each finding in the Console as PASS, WARN or FAIL with its fix; click a line to
-select the GameObject it names, or frame the cells it lists in the Scene view:
+**Check Level** on the Inspector of a Level, a Level World or a Grid opens the Scene Check window
+(Window > General > Scene Check, [editor/scene-check.md](editor/scene-check.md)) on that GameObject:
+it lists each finding as WARN or FAIL with its fix, fixes the ones it can (one undo step), and a
+double-click selects the GameObject a finding names, or frames the cells it lists in the Scene view.
+It looks for what usually breaks a level:
 
 - a script property marked `required` left unset, or a reference to a GameObject that is gone
   (FAIL), or into another scene (WARN);

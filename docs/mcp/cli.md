@@ -46,6 +46,7 @@ Options go **before** the tool name; everything after it belongs to the tool (ex
 | `--image-dir D` | where images go (default `.`) |
 | `--no-wait` | return a job the call started while it still runs (exit 0), for an editor that stays open; with a one-shot editor it is a usage error (exit 2) |
 | `--wait-job` | accepted for old scripts: waiting is the default ([Jobs](#jobs)) |
+| `--client NAME` | who the calls are; else `JASPER_MCP_CLIENT`. `play` start saves only the scenes its own client changed (others play unsaved); every `call` without a name is one client, so two agents that share an editor each name themselves |
 
 ## Which editor answers
 
