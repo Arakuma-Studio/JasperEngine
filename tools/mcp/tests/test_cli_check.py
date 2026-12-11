@@ -15,7 +15,8 @@ run reads every cook from the cache with the same findings, --files checks only 
 bare `check` has no model category.
 
 Game test files (#972): `check` loads a Tests/*.test.lua with the Test API run_tests binds, declaring its cases
-without running them (project-wide, --files and --hook); its syntax errors and load-time misuse stay errors.
+without running them (project-wide, --files and --hook); its syntax errors and load-time misuse stay errors, and a
+case's scene computed in the file (#979) is checked as the session would open it.
 """
 
 from __future__ import annotations
@@ -225,6 +226,11 @@ async def test_game_test_files(ed: Editor):
         (good / "Tests" / "tests.yaml").write_text("version: 1\ntargets: [editor]\n")
         (good / "Tests" / "helpers" / "util.lua").write_text('return {name = "util"}\n')
         (good / "Tests" / "menu.test.lua").write_text(GAME_TEST)
+        # #979: a scene given through a variable is the case's: check opens it as the session would
+        (good / "scenes").mkdir()
+        (good / "scenes" / "Main.scene").write_text("name: Main\n")
+        (good / "Tests" / "scene.test.lua").write_text('local SCENE = "scenes/" .. "Main.scene"\nTest.config{scene = SCENE}\n'
+                                                       'Test.case("in Main", function(t) end)\n')
         bad = root / "bad"
         shutil.copytree(good, bad)
 
@@ -238,6 +244,8 @@ async def test_game_test_files(ed: Editor):
 
         (bad / "Tests" / "syntax.test.lua").write_text('Test.config{tags = {"smoke"}}\n\nTest.case("broken", function(t)\n    local x = = 1\nend)\n')
         (bad / "Tests" / "misuse.test.lua").write_text('Test.config{tags = {"smoke"}}\nTest.check(true, "outside a case")\n')
+        (bad / "Tests" / "scene.test.lua").write_text('local SCENE = "scenes/" .. "Nowhere.scene"\nTest.config{scene = SCENE}\n'
+                                                      'Test.case("in a missing scene", function(t) end)\n')
         (bad / "scripts" / "NotATest.lua").write_text('local M = {}\nTest.config{tags = {"smoke"}}\nreturn M\n')
         run = check(bad, "--lua")
         ed.check_eq(run.returncode, 1, f"the broken files fail: {run.stdout[-1500:]} {run.stderr[-1500:]}")
@@ -248,6 +256,8 @@ async def test_game_test_files(ed: Editor):
         ed.check(any(line.startswith("scripts/NotATest.lua:2: error: runtime error at load:") for line in lines),
                  f"a script outside the test root has no Test: {lines}")
         ed.check(not any(line.startswith("Tests/menu.test.lua") for line in lines), f"the valid test file still passes: {lines}")
+        ed.check(any(line.startswith("Tests/scene.test.lua:3: error:") and 'no scene "scenes/Nowhere.scene"' in line for line in lines),
+                 f"a missing scene given through a variable, at its case: {lines}")
         given = check(bad, "--files", "Tests/misuse.test.lua")
         ed.check_eq(given.returncode, 1, f"--files on the misuse: {given.stdout[-1500:]}")
         ed.check(any(line.startswith("Tests/misuse.test.lua:2: error:") for line in given.stdout.splitlines()), given.stdout[-1500:])

@@ -358,6 +358,7 @@ namespace jasperengine::gametest {
         bool runnerError = false;        // R17: the runner could not run it
         bool bodyFailed = false;         // setup ended the case: the body does not run
         bool hung = false;
+        bool restarted = false;          // its session started again with the file's computed options
         double interruptSeconds = 10.0;
         Logger::SinkId sink = 0;
         // R9: the recording a replay case feeds its session from frame 0
@@ -916,7 +917,7 @@ TestRunner::~TestRunner() {
 }
 
 std::string TestRunner::currentCase() const {
-    return (phase == Phase::Starting || phase == Phase::Running || phase == Phase::Ending) && index < plan.size() ? plan[index].id
+    return (phase == Phase::Starting || phase == Phase::Restarting || phase == Phase::Running || phase == Phase::Ending) && index < plan.size() ? plan[index].id
                                                                                                                  : std::string();
 }
 
@@ -957,7 +958,19 @@ void TestRunner::cancel() {
         }
         host->endSession();
         phase = Phase::Ending;
+    } else if (phase == Phase::Restarting) {
+        phase = Phase::Ending;
     }
+}
+
+namespace {
+
+    // what a session starts with: a difference needs a new session
+    bool sessionOptionsDiffer(const CaseSpec& a, const CaseSpec& b) {
+        return a.scene != b.scene || a.data != b.data || a.replay != b.replay || a.fixedFps != b.fixedFps || a.width != b.width ||
+               a.height != b.height || a.seed != b.seed;
+    }
+
 }
 
 bool TestRunner::frame() {
@@ -1029,14 +1042,42 @@ bool TestRunner::frame() {
                 finishCase();
                 break;
             }
+            // #979: the static listing reads literals only; what the file computed (a variable, a
+            // shared module) is the case's
+            const CaseSpec& planned = plan[index];
+            if (reg->spec.mode != planned.mode) {
+                s.runnerError = true;
+                s.fail("error", "mode must be a string literal in Test.config or Test.case: the runner sorts Edit and Play cases before the file runs",
+                       "", reg->spec.line);
+                finishCase();
+                break;
+            }
+            if (!s.restarted && sessionOptionsDiffer(planned, reg->spec)) {
+                restartCase();
+                break;
+            }
             s.result.spec.tags = reg->spec.tags;
             s.result.spec.expectErrors = reg->spec.expectErrors;
             s.result.spec.line = reg->spec.line;
+            s.result.spec.timeoutFrames = reg->spec.timeoutFrames;
+            s.result.spec.platforms = reg->spec.platforms;
             if (!reg->spec.skip.empty()) {
                 s.skipped = true;
                 s.result.skipReason = reg->spec.skip;
                 finishCase();
                 break;
+            }
+            {
+                const std::string targetName = options.target.editor ? "editor" : options.target.platform;
+                const std::vector<std::string>& platforms = reg->spec.platforms;
+                if (!platforms.empty() && std::find(platforms.begin(), platforms.end(), targetName) == platforms.end()) {
+                    s.skipped = true;
+                    std::string list;
+                    for (const std::string& name : platforms) list += (list.empty() ? "" : ", ") + name;
+                    s.result.skipReason = "not on " + targetName + " (platforms: " + list + ")";
+                    finishCase();
+                    break;
+                }
             }
             s.frameBase = host->gameFrames();
             s.timeBase = host->gameTime();
@@ -1063,6 +1104,23 @@ bool TestRunner::frame() {
             s.step = CaseRunState::Step::Setup;
             phase = Phase::Running;
             runCaseFrame();
+            break;
+        }
+        case Phase::Restarting: {
+            if (!host->sessionEnded()) break;
+            CaseRunState& s = *current;
+            std::string error;
+            const bool replayLoaded = s.result.spec.replay.empty() || loadReplay(s, error);
+            if (replayLoaded && host->beginSession(s.result.spec, error)) {
+                phase = Phase::Starting;
+                break;
+            }
+            // the session is over: the case ends without one
+            s.runnerError = true;
+            s.fail("error", error, "", s.result.spec.line);
+            s.result.status = Status::Error;
+            s.result.wallMs = (host->wallSeconds() - s.wallStart) * 1000.0;
+            phase = Phase::Ending;
             break;
         }
         case Phase::Running:
@@ -1145,6 +1203,25 @@ void TestRunner::beginCase() {
         return;
     }
     phase = Phase::Starting;
+}
+
+void TestRunner::restartCase() {
+    CaseRunState& s = *current;
+    bool duplicate = false;
+    const TestChunk::Registered* reg = s.chunk->find(s.result.spec.name, duplicate);
+    CaseSpec& spec = s.result.spec;
+    spec.scene = reg->spec.scene;
+    spec.data = reg->spec.data;
+    spec.replay = reg->spec.replay;
+    spec.fixedFps = reg->spec.fixedFps;
+    spec.width = reg->spec.width;
+    spec.height = reg->spec.height;
+    spec.seed = reg->spec.seed;
+    s.restarted = true;
+    s.replayScript.reset();
+    s.chunk.reset();
+    host->endSession();
+    phase = Phase::Restarting;
 }
 
 bool TestRunner::loadReplay(CaseRunState& s, std::string& error) {
