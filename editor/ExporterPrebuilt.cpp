@@ -941,6 +941,41 @@ bool editor::Exporter::packContent() {
     return true;
 }
 
+// content-bundles R50, R55: a protected Compile build's content beside its executable
+bool editor::Exporter::protectCompiledContent() {
+    if (!protection) return true;
+    setProgressRaw("Protecting the content...", 0.93f);
+    std::string error;
+    if (!compileLuaTree(contentDir / "lua", protection->stripLuaLineNumbers, error)) {
+        setError("Protect Content: a script does not compile: " + error);
+        return false;
+    }
+    // the manifest goes into the pack with the rest (R50)
+    if (!writeContentManifest(false)) return false;
+    std::vector<std::string> exclude = {"content.jpak"};
+    for (const std::string& file : filesBelow(contentDir)) {
+        if (file.rfind("licenses/", 0) == 0 || file == "THIRD-PARTY-NOTICES.txt") exclude.push_back(file);
+        // the executable, its libraries and the platform's files beside it stay loose
+        if (fs::path(file).parent_path().empty() && file != "game.json" && file != "icon.png" && file != "content-manifest.json")
+            exclude.push_back(file);
+    }
+    uint64_t packed = 0;
+    // no key block: the routine generated into the game's sources rebuilds the keys (R59)
+    if (!writeProtectedPack(contentDir, contentDir / "content.jpak", exclude, std::string(), false, packed, error)) {
+        setError("Content pack: " + error);
+        return false;
+    }
+    std::error_code ec;
+    for (const std::string& file : filesBelow(contentDir)) {
+        if (std::find(exclude.begin(), exclude.end(), file) != exclude.end()) continue;
+        fs::remove(contentDir / editor::FileUtils::pathFromUtf8(file), ec);
+    }
+    for (const char* dir : {"assets", "lua", "scenes", "prefabs", "bundles"}) fs::remove_all(contentDir / dir, ec);
+    std::lock_guard<std::mutex> lock(progressMutex);
+    result.contentManifest.clear();
+    return true;
+}
+
 bool editor::Exporter::keepBuildSymbols(const fs::path& executable) {
     // a release build's link split them off (JASPERENGINE_SPLIT_SYMBOLS); a Debug build keeps
     // its own in the binary
