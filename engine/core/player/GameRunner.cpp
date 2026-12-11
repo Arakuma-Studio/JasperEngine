@@ -244,17 +244,20 @@ namespace {
         if (!started.active) return;
         if (!started.settings.is_null()) {
             // R18: game.json's fields but the scene and prefab lists and the start scene, which
-            // only the build and its base carry
+            // only the build and its base carry, kept as they are (a JSON round trip of the running
+            // config would link PlayerConfig::toJson, about 60 KiB, into every player: R37)
             nlohmann::json merged = started.settings;
-            const nlohmann::json own = state.game.toJson();
-            for (const char* key : {"scenes", "prefabs", "startScene"}) {
-                if (own.contains(key)) merged[key] = own[key];
-                else merged.erase(key);
-            }
+            for (const char* key : {"scenes", "prefabs", "startScene"}) merged.erase(key);
             PlayerConfig newest;
             std::string error;
-            if (PlayerConfig::fromJson(merged, newest, error)) state.game = std::move(newest);
-            else Log::error("Bundles: the settings of the newest bundle do not read (%s): game.json's apply", error.c_str());
+            if (PlayerConfig::fromJson(merged, newest, error)) {
+                newest.scenes = std::move(state.game.scenes);
+                newest.prefabs = std::move(state.game.prefabs);
+                newest.startScene = state.game.startScene;
+                state.game = std::move(newest);
+            } else {
+                Log::error("Bundles: the settings of the newest bundle do not read (%s): game.json's apply", error.c_str());
+            }
         }
         mergeBundleContent(state.game, started.scenes, started.prefabs);
         if (started.startScene != 0) state.game.startScene = started.startScene;
