@@ -50,6 +50,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
@@ -2470,6 +2471,111 @@ TEST_F(AudioSourceTest, AFarAway3DOneShotEndsOnTime) {
     EXPECT_FALSE(sound.isPlaying());
     EXPECT_EQ(stops, 1);
     EXPECT_EQ(AudioSystem::getVoiceCount(), 0u);
+}
+
+
+// ================================================================== the Pitch Shifter (S97 REQ-48 to REQ-54)
+
+namespace {
+
+    // the fundamental of channel 0 of interleaved stereo, Hz: the first lag whose normalised
+    // autocorrelation is within 10 % of the best, refined by a parabola
+    double pitchShiftHeardHz(const std::vector<float>& stereo, size_t first, size_t frames, double rate) {
+        const int minLag = (int)(rate / 1000.0);
+        const int maxLag = (int)(rate / 50.0);
+        std::vector<double> score((size_t)maxLag + 2, 0.0);
+        double best = 0.0;
+        for (int lag = minLag - 1; lag <= maxLag + 1; lag++) {
+            double dot = 0.0, e0 = 0.0, e1 = 0.0;
+            for (size_t i = 0; i < frames; i++) {
+                const double a = stereo[(first + i) * 2];
+                const double b = stereo[(first + i + (size_t)lag) * 2];
+                dot += a * b;
+                e0 += a * a;
+                e1 += b * b;
+            }
+            score[(size_t)lag] = dot / std::sqrt(e0 * e1 + 1e-30);
+            if (lag >= minLag && lag <= maxLag) best = std::max(best, score[(size_t)lag]);
+        }
+        int lag = minLag;
+        while (lag < maxLag && score[(size_t)lag] < 0.9 * best) lag++;
+        while (lag < maxLag && score[(size_t)lag + 1] > score[(size_t)lag]) lag++;
+        const double left = score[(size_t)lag - 1], middle = score[(size_t)lag], right = score[(size_t)lag + 1];
+        const double denominator = left - 2.0 * middle + right;
+        return rate / ((double)lag + (denominator != 0.0 ? 0.5 * (left - right) / denominator : 0.0));
+    }
+
+    const char* pitchShiftMixer = R"({"format": "jasperengine.mixer", "groups": [
+        {"id": "00000001", "name": "Master"},
+        {"id": "00000002", "name": "Voice", "parent": "00000001",
+         "effects": [{"id": "0000000e", "type": "pitchshift", "params": {"pitch": 0.5}}]}]})";
+
+}
+
+TEST(AudioMixerIOTest, APitchShifterIsAKnownEffectAndKeepsVersionOne) {
+    std::vector<std::string> warnings;
+    AudioMixerDef def;
+    std::string error;
+    ASSERT_TRUE(AudioMixerIO::parse(pitchShiftMixer, def, &error, &warnings)) << error;
+    EXPECT_TRUE(warnings.empty()) << warnings.front();
+    ASSERT_EQ(def.groups[1].effects.size(), 1u);
+    EXPECT_EQ(AudioEffects::typeName(def.groups[1].effects[0].type), "pitchshift");
+    const AudioEffectInfo* byLabel = AudioEffects::find("Pitch Shifter");
+    ASSERT_NE(byLabel, nullptr) << "Unity's name finds it";
+    EXPECT_STREQ(byLabel->name, "pitchshift");
+    EXPECT_NE(AudioEffects::findPerSource("pitchshift"), nullptr) << "an Audio Source can hold it";
+    // an optional new type: no version bump (an older engine keeps it in the file, inactive)
+    const std::string written = AudioMixerIO::write(def);
+    EXPECT_NE(written.find("\"version\": 1"), std::string::npos) << written;
+    EXPECT_NE(written.find("\"type\": \"pitchshift\""), std::string::npos) << written;
+    EXPECT_NE(written.find("\"pitch\": 0.5"), std::string::npos) << written;
+}
+
+TEST_F(AudioMixerRuntimeTest, APitchShifterGroupKeepsTheSpeedAndReportsItsDelay) {
+    loadMixer(pitchShiftMixer);
+    audioMixerWriteTone(root / "assets" / "voice220.wav", 1.5, 220.0);
+    AudioSource voice = source("voice220.wav", "Voice");
+    voice.play();
+    scene->getSystem<AudioSystem>()->update(0.0);
+    const double rate = soloud().getBackendSamplerate();
+    const size_t frames = (size_t)rate;
+    std::vector<float> out(frames * 2);
+    std::vector<float> block(512 * 2);
+    for (size_t done = 0; done < frames; done += 512) {
+        const unsigned int count = (unsigned int)std::min<size_t>(512, frames - done);
+        soloud().mix(block.data(), count);
+        std::copy(block.begin(), block.begin() + count * 2, out.begin() + (std::ptrdiff_t)(done * 2));
+    }
+    // an octave down, and the clip still plays at its speed: it has not ended after 1 s of 1.5 s
+    EXPECT_NEAR(pitchShiftHeardHz(out, (size_t)(0.3 * rate), (size_t)(0.4 * rate), rate), 110.0, 1.1);
+    EXPECT_TRUE(voice.isPlaying());
+
+    // its average delay counts in the group's latency (audio_mixer get latency_ms, getOutputLatency)
+    const unsigned int delay = AudioMixer::getGroupLatencyFrames("Voice");
+    EXPECT_GE(delay, (unsigned int)std::lround(0.015 * rate));
+    EXPECT_LE(delay, (unsigned int)std::lround(0.025 * rate));
+    AudioMixerEffect shifter(AudioMixer::findEffectId("Voice", "pitchshift"));
+    ASSERT_TRUE(shifter.isValid());
+    ASSERT_TRUE(shifter.setParameter("pitch", 1.0f));
+    EXPECT_EQ(AudioMixer::getGroupLatencyFrames("Voice"), 0u) << "at pitch 1 it is off: no delay";
+    ASSERT_TRUE(shifter.setParameter("pitch", 1.85f));
+    EXPECT_GT(AudioMixer::getGroupLatencyFrames("Voice"), 0u);
+    shifter.setBypass(true);
+    EXPECT_EQ(AudioMixer::getGroupLatencyFrames("Voice"), 0u) << "bypassed: no delay";
+}
+
+TEST_F(AudioLuaTest, LuaMovesAPitchShiftersPitchOverTime) {
+    loadMixer(pitchShiftMixer);
+    ASSERT_EQ(luaL_dostring(L,
+        "local shifter = AudioMixer.getGroup('Voice'):getEffect('pitchshift')\n"
+        "assert(shifter ~= nil and shifter.type == 'pitchshift')\n"
+        "assert(shifter:getParameter('pitch') == 0.5)\n"
+        "assert(shifter:setParameter('pitch', 1.5, 1) == true)\n"), LUA_OK) << lua_tostring(L, -1);
+    AudioMixer::update(0.5, 0.5);
+    AudioMixerEffect shifter(AudioMixer::findEffectId("Voice", "pitchshift"));
+    float pitch = 0.0f;
+    ASSERT_TRUE(shifter.getParameter("pitch", pitch));
+    EXPECT_NEAR(pitch, 1.0f, 1e-4f) << "linearly, as Unity moves it";
 }
 
 }  // namespace AudioMixerTest_cpp

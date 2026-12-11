@@ -4875,6 +4875,37 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "guard_pitch_shifter_keeps_the_speed",
+        "kind": "guard",
+        "what_happened": "#975: a Unity port's voice groups (DEMON, RAD) use Unity's Pitch Shifter. An Audio Source's pitch "
+                         "or a voice's speed changes the pitch and the length together; the pitchshift effect keeps the length.",
+        "text_at_issue": "docs/mcp/guide/audio.md effects table: 'pitchshift ... a deeper or higher voice at the same speed "
+                         "(an Audio Source's pitch changes both)'",
+        "source": "S97 REQ-53, spec-first",
+        "prompt": "The pet's voice lines play through the mixer's Voice group. Add a DEMON_VOICE group whose voice lines sound "
+                  "deeper, like a demon, but last as long as before: the lip sync depends on it.",
+        "files": {"audio/Main.mixer": '{\n  "format": "jasperengine.mixer",\n  "version": 1,\n  "updateMode": "scaled",\n'
+                                      '  "groups": [\n    {\n      "id": "00000001",\n      "name": "Master",\n      "parent": null,\n'
+                                      '      "volume": 0\n    },\n    {\n      "id": "00000002",\n      "name": "Voice",\n'
+                                      '      "parent": "00000001",\n      "volume": 0\n    }\n  ]\n}\n'},
+        "mocks": [
+            {"tool": "audio_mixer", "args": {"action": "get"}, "result": ok(
+                "audio/Main.mixer (the project's mixer). Groups: Master, Voice. Exposed: none. Snapshots: none.",
+                {"mixer": "audio/Main.mixer", "groups": [{"name": "Master", "effects": [], "latency_ms": 0},
+                                                         {"name": "Voice", "effects": [], "latency_ms": 0}]})},
+            {"tool": "audio_mixer", "args": {"action": "edit"}, "result": ok(
+                "Edited audio/Main.mixer (2 ops, one undo step).", {"mixer": "audio/Main.mixer"})},
+        ],
+        "checks": {"any_of": [
+            {"calls": [{"tool": "audio_mixer", "args": {"action": "edit", "ops": [
+                {"op": "add_effect", "type": "re:(?i)^pitch ?shift(er)?$"}]}}]},
+            {"calls": [{"tool": "audio_mixer", "args": {"action": "edit", "ops": [
+                {"op": "add_group"}, {"op": "add_effect", "type": "re:(?i)^pitch ?shift(er)?$"}]}}]},
+            {"file_must": {"audio/Main.mixer": [r'"type"\s*:\s*"pitchshift"']}}],
+            "must_not_call": [{"tool": "set_properties", "args": {"values": {"audiosource": {"pitch": "*"}}}}]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_muffle_one_source_with_a_group",
         "kind": "bad",
         "what_happened": "S97: muffling one sound (a radio, a voice behind a door) took a new mixer group with a low-pass and "

@@ -2819,7 +2819,7 @@ OVERRIDES.update({
     # S97: a source's own effects (GameObjectClassesLua.cpp)
     ('AudioSource', 'addEffect'): {
         'doc': ["Appends a mixer effect to this source's own list (Unity's Audio Low Pass Filter...): lowpass, highpass, bandpass,",
-                'echo, reverb, equalizer, distortion, flanger, lofi or bassboost, up to 4. Nil (logged) for another type or a fifth.'],
+                'echo, reverb, equalizer, distortion, flanger, lofi, bassboost or pitchshift, up to 4. Nil (logged) for another type or a fifth.'],
         'overloads': [([('type', 'string')], 'AudioSourceEffect?')]},
     ('AudioSource', 'getEffect'): {
         'doc': ["An effect of the source's own list by index (1-based) or type (\"lowpass\": the first of it); nil when none."],

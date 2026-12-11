@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
@@ -258,18 +259,72 @@ TEST_F(AudioSourceEffects, EmptyOrBypassedPlaysTheSampleDirectly) {
     AudioSource bypassed = source("A");
     bypassed.addEffect("lowpass").setParameter("cutoff", 500.0f);
     bypassed.getEffect(1).setBypass(true);
+    // a Pitch Shifter at pitch 1 (its default) is off too (REQ-50)
+    AudioSource unshifted = source("A");
+    ASSERT_TRUE(unshifted.addEffect("pitchshift").isValid());
 
     plain.play();
     off.play();
     bypassed.play();
+    unshifted.play();
     off.playOneShot("tone5k.wav");
     run(0.1);
     const AudioSourceComponent& audio = plain.getComponent<AudioSourceComponent>();
     ASSERT_TRUE(audio.sample);
-    EXPECT_EQ(soloud().countAudioSource(*audio.sample), 4) << "every voice plays the pool's sample: no wrapper";
+    EXPECT_EQ(soloud().countAudioSource(*audio.sample), 5) << "every voice plays the pool's sample: no wrapper";
     EXPECT_EQ(filterBuilds(), builds) << "no filter made";
     EXPECT_FALSE(off.getComponent<AudioSourceComponent>().effectRuntime);
     EXPECT_FALSE(bypassed.getComponent<AudioSourceComponent>().effectRuntime);
+    EXPECT_FALSE(unshifted.getComponent<AudioSourceComponent>().effectRuntime);
+}
+
+// REQ-48, REQ-49: one source's voice through its own Pitch Shifter (the #968 voice repeater's case:
+// a clip on an Audio Source, no mixer group)
+TEST_F(AudioSourceEffects, APitchShifterMovesTheSourcesPitchAndKeepsItsSpeed) {
+    writeSourceEffectTone(root / "assets" / "voice240.wav", 1.5, 240.0, 48000);
+    AudioSource sound(scene);
+    sound.loadSound("voice240.wav");
+    sound.setOutputGroup("A");
+    AudioSourceEffect shifter = sound.addEffect("pitchshift");
+    ASSERT_TRUE(shifter.isValid());
+    ASSERT_TRUE(shifter.setParameter("pitch", 0.75f));
+    sound.play();
+    scene->getSystem<AudioSystem>()->update(0.0);
+    const double rate = soloud().getBackendSamplerate();
+    const size_t frames = (size_t)rate;
+    std::vector<float> out(frames * 2);
+    std::vector<float> block(512 * 2);
+    for (size_t done = 0; done < frames; done += 512) {
+        const unsigned int count = (unsigned int)std::min<size_t>(512, frames - done);
+        soloud().mix(block.data(), count);
+        std::copy(block.begin(), block.begin() + count * 2, out.begin() + (std::ptrdiff_t)(done * 2));
+    }
+    // the fundamental of channel 0: the first lag whose normalised autocorrelation is within 10 %
+    // of the best, refined by a parabola
+    const size_t first = (size_t)(0.3 * rate), length = (size_t)(0.4 * rate);
+    const int minLag = (int)(rate / 1000.0), maxLag = (int)(rate / 50.0);
+    std::vector<double> score((size_t)maxLag + 2, 0.0);
+    double best = 0.0;
+    for (int lag = minLag - 1; lag <= maxLag + 1; lag++) {
+        double dot = 0.0, e0 = 0.0, e1 = 0.0;
+        for (size_t i = 0; i < length; i++) {
+            const double a = out[(first + i) * 2];
+            const double b = out[(first + i + (size_t)lag) * 2];
+            dot += a * b;
+            e0 += a * a;
+            e1 += b * b;
+        }
+        score[(size_t)lag] = dot / std::sqrt(e0 * e1 + 1e-30);
+        if (lag >= minLag && lag <= maxLag) best = std::max(best, score[(size_t)lag]);
+    }
+    int lag = minLag;
+    while (lag < maxLag && score[(size_t)lag] < 0.9 * best) lag++;
+    while (lag < maxLag && score[(size_t)lag + 1] > score[(size_t)lag]) lag++;
+    const double denominator = score[(size_t)lag - 1] - 2.0 * score[(size_t)lag] + score[(size_t)lag + 1];
+    const double offset = denominator != 0.0 ? 0.5 * (score[(size_t)lag - 1] - score[(size_t)lag + 1]) / denominator : 0.0;
+    EXPECT_NEAR(rate / ((double)lag + offset), 180.0, 1.8) << "240 Hz x 0.75";
+    EXPECT_TRUE(sound.isPlaying()) << "the 1.5 s clip plays at its speed";
+    EXPECT_TRUE(sound.getComponent<AudioSourceComponent>().effectRuntime) << "its voice plays through the effect";
 }
 
 // REQ-36 (revised, spec Deviations): 32 voices of one clip, each with a 500 Hz low-pass, mixed one

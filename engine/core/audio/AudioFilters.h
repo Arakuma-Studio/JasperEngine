@@ -69,6 +69,32 @@ namespace jasperengine {
         SoLoud::FilterInstance* createInstance() override;
     };
 
+    // A pitch shifter that keeps the duration (docs/specs/S97-audio-gaps.md REQ-48 to REQ-54): two
+    // taps read a delay line at the pitch's speed and take turns through short crossfades, each
+    // splice lined up with the waveform by a cross-correlation search, so voiced sound does not comb.
+    // At pitch 1 or wet 0 it passes the signal untouched; a silent input costs only a scan.
+    class PitchShiftFilter : public SoLoud::Filter {
+    public:
+        enum Attribute { WET = 0, PITCH, ATTRIBUTE_COUNT };
+        float pitch = 1.0f;
+        // the rate its instances size their delay line for, before any mix: up to twice the larger
+        // of it and 48 kHz runs at full length, a higher one shortens the windows (never allocates)
+        float sampleRate = 48000.0f;
+
+        // frames that went through the taps, and splices made, by all its instances (tests)
+        std::atomic<unsigned long long> shiftedFrames{0};
+        std::atomic<unsigned int> splices{0};
+
+        // its off values and delays: AudioEffects::pitchShiftOff, pitchShiftLatency, pitchShiftTail
+
+        int getParamCount() override;
+        const char* getParamName(unsigned int index) override;
+        unsigned int getParamType(unsigned int index) override;
+        float getParamMax(unsigned int index) override;
+        float getParamMin(unsigned int index) override;
+        SoLoud::FilterInstance* createInstance() override;
+    };
+
     // The frames a group's meter passes on for a live loudness measurement: a lock-free ring, one
     // producer (the audio thread) and one consumer (the main thread). It holds the first two channels,
     // what a mixer bus has, interleaved; a block that does not fit is dropped.

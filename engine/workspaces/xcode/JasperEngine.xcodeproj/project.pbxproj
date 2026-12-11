@@ -5445,6 +5445,8 @@
 		4A534E478CE334F18ABDBB13 /* LuaBreakpoints.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4773E074511994B7E7 /* LuaBreakpoints.h */; };
 		4A534E47B11212391C4288A0 /* LuaHooks.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47526ABA7F1E98C666 /* LuaHooks.h */; };
 		4A534E4715622EE03398E355 /* LuaValueSummary.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4774926307D8820F2A /* LuaValueSummary.h */; };
+		4A534E47D2CA12CAD34C70CC /* PitchShiftFilter.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E470D26905394DB9725 /* PitchShiftFilter.cpp */; settings = {COMPILER_FLAGS = "-ffp-contract=off"; }; };
+		4A534E47D5D476186B82020D /* PitchShiftFilter.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E470D26905394DB9725 /* PitchShiftFilter.cpp */; settings = {COMPILER_FLAGS = "-ffp-contract=off"; }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10351,6 +10353,7 @@
 		4A534E4773E074511994B7E7 /* LuaBreakpoints.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LuaBreakpoints.h; sourceTree = "<group>"; };
 		4A534E47526ABA7F1E98C666 /* LuaHooks.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LuaHooks.h; sourceTree = "<group>"; };
 		4A534E4774926307D8820F2A /* LuaValueSummary.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LuaValueSummary.h; sourceTree = "<group>"; };
+		4A534E470D26905394DB9725 /* PitchShiftFilter.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = PitchShiftFilter.cpp; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -11930,6 +11933,7 @@
 				4A534E53EF84D2340239D35A /* TimelineAudio.cpp */,
 				4A534E472C361D2083EA2902 /* SourceEffects.cpp */,
 				4A534E474EF3A626395839CB /* SourceEffects.h */,
+				4A534E470D26905394DB9725 /* PitchShiftFilter.cpp */,
 			);
 			path = audio;
 			sourceTree = "<group>";
@@ -21113,6 +21117,7 @@
 				4A534E474E19993EF4E8B0F9 /* LuaBreakpoints.cpp in Sources */,
 				4A534E47C6AF0E4EC651A686 /* LuaValueSummary.cpp in Sources */,
 				4A534E472E0A8A326CAD264A /* DebugClassesLua.cpp in Sources */,
+				4A534E47D2CA12CAD34C70CC /* PitchShiftFilter.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22272,6 +22277,7 @@
 				4A534E473B460C730E71B79E /* LuaBreakpoints.cpp in Sources */,
 				4A534E471EA6BB56B6612640 /* LuaValueSummary.cpp in Sources */,
 				4A534E471D3B2292F251A939 /* DebugClassesLua.cpp in Sources */,
+				4A534E47D5D476186B82020D /* PitchShiftFilter.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
