@@ -13,6 +13,7 @@
 #include "bundle/BundleClosure.h"
 #include "bundle/BundleDefinition.h"
 #include "bundle/BundleKeys.h"
+#include "bundle/BundlePlay.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -44,6 +45,10 @@ namespace jasperengine::editor {
         std::vector<BundleDiagnostic> warnings;
         // what stops its export, each naming its fix: the definition's findings, then the closure's
         std::vector<BundleDiagnostic> errors;
+        // R40: this user's Simulate Not Installed (never base)
+        bool simulateNotInstalled = false;
+        // R41: what its scenes opened in Play that it does not hold now (the Play trace), by path
+        std::vector<PlayTraceEntry> playTraceMissing;
     };
 
     struct BundleSigningInfo {

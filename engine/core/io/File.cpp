@@ -9,6 +9,7 @@
 
 #include "File.h"
 
+#include "ContentReads.h"
 #include "ResourcePack.h"
 #include "System.h"
 #include "StrippedAssets.h"
@@ -112,6 +113,11 @@ FILE *File::getFilePtr() {
 unsigned int File::open(const char *aFilename, bool write){
     if (!aFilename)
         return FileErrors::INVALID_PARAMETER;
+#ifdef JASPERENGINE_EDITOR
+    // the editor's Play trace (content bundles R41); a player has no such call
+    if (!write)
+        ContentReads::opened(aFilename);
+#endif
     if (!write && ResourcePack::contains(aFilename)){
         auto entry = std::make_shared<Packed>();
         if (entry->reader.open(aFilename)){

@@ -1531,6 +1531,7 @@ set(JASPERENGINE_SRCS
     core/bundle/BundleContentCipher.cpp
     core/bundle/BundleContentLayer.cpp
     core/bundle/BundleManifest.cpp
+    core/bundle/BundlePlayHost.cpp
     core/bundle/BundleRuntime.cpp
     core/bundle/Bundles.cpp
     core/bundle/BundleSources.cpp
@@ -1814,6 +1815,7 @@ set(JASPERENGINE_SRCS
     core/graph/Graph.cpp
     core/graph/GraphRegistry.cpp
     core/io/AssetIOService.cpp
+    core/io/ContentReads.cpp
     core/io/Data.cpp
     core/io/File.cpp
     core/io/FileData.cpp

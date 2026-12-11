@@ -187,6 +187,15 @@ jobs::detail::BodyContext& jobs::detail::currentBody(){
     return threadState.body;
 }
 
+void jobs::detail::markSubmitted(Runnable* item){
+#ifdef JASPERENGINE_EDITOR
+    if (threadState.body.mark)
+        item->flags |= kFlagMarked;
+#else
+    (void)item;
+#endif
+}
+
 int jobs::detail::currentSlotIndex(ThreadKind kind, const char* name){
     ThreadState& state = threadState;
     if (state.slot >= 0)
@@ -268,6 +277,9 @@ jobs::detail::BodyScope::BodyScope(jobs::detail::Scheduler* scheduler, const Run
     state.body.cancel = cancel;
     state.body.channel = channel;
     state.body.inBody = true;
+#ifdef JASPERENGINE_EDITOR
+    state.body.mark = (item->flags & kFlagMarked) != 0;
+#endif
 
     owner = scheduler;
     worker = state.workerOf == scheduler ? state.workerIndex : -1;
@@ -785,6 +797,8 @@ void jobs::detail::Scheduler::publishJob(Job* job){
 void jobs::detail::Scheduler::publishBatch(Job* const* jobs, size_t count, Lane lane, GateClass gateClass){
     if (count == 0)
         return;
+    for (size_t i = 0; i < count; i++)
+        markSubmitted(jobs[i]);
     if (lane == Lane::Background){
         LaneQueue& queue = gateClass == GateClass::Heavy ? backgroundHeavy : backgroundDefault;
         Runnable* items[kMaxHelpersPerRun];
@@ -1924,10 +1938,12 @@ std::vector<float> jobs::detail::Scheduler::workerHistory(int worker) const{
 // ---- exported detail entry points
 
 void jobs::detail::publishTask(jobs::detail::Scheduler* scheduler, TaskState* task, const TaskRef* deps, size_t depCount){
+    markSubmitted(task);
     scheduler->publishTask(task, deps, depCount);
 }
 
 void jobs::detail::publishJob(jobs::detail::Scheduler* scheduler, Job* job){
+    markSubmitted(job);
     job->lane = scheduler->clampLane(job->lane);
     scheduler->publishJob(job);
 }
@@ -1941,6 +1957,7 @@ JobSystem* jobs::detail::systemOf(TaskState* task){
 }
 
 void jobs::detail::publishCounterJob(JobSystem* system, CounterQueue* queue, Job* job, Lane lane){
+    markSubmitted(job);
     schedulerOf(system)->publishCounterJob(queue, job, lane);
 }
 
@@ -2125,6 +2142,16 @@ bool isExecutingJob(){
 
 bool isInChannelJob(){
     return threadState.body.channel != nullptr;
+}
+
+bool threadMark(){
+    return threadState.body.mark;
+}
+
+bool setThreadMark(bool mark){
+    const bool previous = threadState.body.mark;
+    threadState.body.mark = mark;
+    return previous;
 }
 
 void setProfilerHooks(const ProfilerHooks& value){

@@ -455,7 +455,7 @@ async def bundle_setup(ed: Editor) -> dict:
         await ed.call("select_scene", scene="Bonus")
         await ed.call("create_entity", name="Icons", type="empty")
         await ed.call("create_script", kind="lua", name="BonusIcons", scene="Bonus", entity="Icons", content=(
-            "local BonusIcons = {}\nfunction BonusIcons:start()\n    self.icon = self.name .. \".png\"\nend\nreturn BonusIcons\n"))
+            "local BonusIcons = {}\nfunction BonusIcons:start()\n    self.icon = tostring(self.name) .. \".png\"\nend\nreturn BonusIcons\n"))
         await ed.call("save_project")
     return scenes
 
@@ -826,3 +826,169 @@ async def test_bundles_export_and_ship(ed: Editor):
             for texture in textures:
                 await ed.call_raw("delete_entities", {"scene": scene, "entities": [f"Bundle_{texture}"]})
         await ed.call("save_project")
+
+
+async def bundle_key_and_export(ed: Editor, name: str) -> Path:
+    """a signing key made as a person makes it (`bundle create-key`), and `name` exported for linux into the Play data
+    folder's bundles/ (data://bundles/ in Play)"""
+    secret = ed.scratch.root / "play-keys" / "game.jbkey"
+    variables = {k: v for k, v in os.environ.items() if k != "JASPER_BUNDLE_SIGNING_KEY"}
+    made = await asyncio.to_thread(subprocess.run, harness.editor_command() + ["bundle", "create-key", "--project", str(ed.project),
+                                                                             "--secret", str(secret)],
+                                   capture_output=True, text=True, timeout=300, env=variables)
+    ed.check_eq(made.returncode, 0, f"stdout {made.stdout[-2000:]} stderr {made.stderr[-2000:]}")
+    exported = await build(ed, ed.scratch.root / "play-bundles", bundle=name, platform="linux")
+    file = Path(exported["bundles"][0]["file"])
+    folder = ed.project / ".jasperengine" / "user" / "rundata" / "bundles"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / file.name).write_bytes(file.read_bytes())
+    return folder / file.name
+
+
+async def bundle_play_cleanup(ed: Editor, placed: list[Path]) -> None:
+    for file in placed:
+        file.unlink(missing_ok=True)
+    (ed.project / "EditorSettings" / "BundleSigning.yaml").unlink(missing_ok=True)
+    (ed.project / ".jasperengine" / "user" / "bundles.yaml").unlink(missing_ok=True)
+    (ed.project / ".jasperengine" / "bundle-play-trace.json").unlink(missing_ok=True)
+    for entry in (await ed.call("edit_bundle", action="list"))["bundles"]:
+        if not entry.get("implicit"):
+            await ed.call("edit_bundle", action="delete", name=entry["name"])
+
+
+async def lua_later(ed: Editor, code: str, result: str) -> object:
+    """runs `code` in the game's next frame (the game's own work, as a scene script's) and returns the global `result`
+    once the code set it"""
+    await ed.call("eval_lua", code=f"_G.{result} = nil Timer.nextFrame(function() {code} end)")
+    r = await ed.call_raw("wait", {"until": f"_G.{result} ~= nil", "timeout_seconds": 60})
+    ed.check(not r.is_error, f"the game ran it: {r.text}")
+    return (await ed.call("eval_lua", code=f"return _G.{result}"))["values"][0]
+
+
+async def test_bundle_simulate_not_installed_in_play(ed: Editor):
+    """AC13, R40: in Play with Simulate Not Installed (per user, edit_bundle simulate_not_installed) the bundle is not
+    listed, its scene fails to load with the player's error and a file only it holds does not open, naming the bundle;
+    after the game mounts a signed .jbundle of it from data://bundles/ (verified for real) it is listed, its scene loads
+    and the file opens. Stop resets it: the next Play has it not installed again. Without the toggle every bundle is
+    listed as the project's content."""
+    await bundle_setup(ed)
+    await ed.call("edit_bundle", action="create", name="bonus", values={"scenes": ["scenes/Bonus.scene"], "data": [{"key": "title", "value": "Bonus Round"}]})
+    placed: list[Path] = []
+    try:
+        placed.append(await bundle_key_and_export(ed, "bonus"))
+        only_bonus = next(ed.project.rglob("BonusIcons.lua")).relative_to(ed.project).as_posix()
+        names = "local n = {} for _, b in ipairs(Bundles.list()) do n[#n + 1] = b.name .. ':' .. b.source end return n"
+
+        # the toggle is the user's, not the project's: no bundle file changes, no undo step
+        before = (ed.project / BUNDLES / "bonus.bundle").read_text()
+        r = await ed.call("edit_bundle", action="set", name="bonus", simulate_not_installed=True)
+        ed.check_eq(r["simulate_not_installed"], True)
+        ed.check_in("data://bundles/", r.get("next", ""), "says how the game gets it back")
+        ed.check_eq((ed.project / BUNDLES / "bonus.bundle").read_text(), before)
+        ed.check_in("bonus", (ed.project / ".jasperengine" / "user" / "bundles.yaml").read_text())
+        ed.check_eq((await ed.call("edit_bundle", action="get", name="bonus"))["simulate_not_installed"], True)
+        await ed.check_error("edit_bundle", action="set", name="base", simulate_not_installed=True, contains="base is always installed")
+        ed.check_eq(bundle_named(ed, await ed.call("get_build_info"), "bonus")["simulate_not_installed"], True)
+
+        await ed.call("play", action="start", scene="Menu")
+        try:
+            ed.check_eq((await ed.call("eval_lua", code=names))["values"][0], ["base:embedded"])
+            ed.check_eq((await ed.call("eval_lua", code="return Bundles.get('bonus') == nil"))["values"][0], True)
+            await ed.console_since(None)
+            ed.check_eq(await lua_later(ed, "_G.loaded = SceneManager.loadScene('Bonus')", "loaded"), False)
+            opened = await lua_later(ed, f"local d = Data() _G.code = d:open('{only_bonus}')", "code")
+            ed.check(opened != 0, f"a file only bonus holds does not open: {opened}")
+            lines = [str(line.get("message")) for line in await ed.console_since(limit=200)]
+            ed.check(any("SceneManager: scene 'Bonus' not found" in line for line in lines), f"the player's error: {lines}")
+            ed.check(any(f"{only_bonus} is in bundle 'bonus', which is not installed" in line for line in lines), f"{lines}")
+
+            # a file of another name than the folder's is refused naming the fix; the real one mounts
+            bad = await lua_later(ed, "Bundles.mount('data://elsewhere/x.jbundle', function(r, e) _G.mountError = e.code end)", "mountError")
+            ed.check_eq(bad, "not_in_bundle_directory")
+            mounted = await lua_later(ed, f"Bundles.mount('data://bundles/{placed[0].name}', function(r, e) "
+                                          "_G.mounted = r and table.concat(r.activated, ',') or ('error ' .. e.code .. ': ' .. e.message) end)",
+                                      "mounted")
+            ed.check_eq(mounted, "bonus")
+            ed.check_eq((await ed.call("eval_lua", code=names))["values"][0], ["base:embedded", "bonus:file"])
+            ed.check_eq((await ed.call("eval_lua", code="return Bundles.get('bonus').data.title"))["values"][0], "Bonus Round")
+            ed.check_eq(await lua_later(ed, f"local d = Data() _G.code = d:open('{only_bonus}')", "code"), 0)
+            ed.check_eq(await lua_later(ed, "_G.loaded = SceneManager.loadScene('Bonus')", "loaded"), True)
+            r = await ed.call_raw("wait", {"until": "SceneManager.currentSceneName == 'Bonus'", "timeout_seconds": 60})
+            ed.check(not r.is_error, f"the scene loads from the project: {r.text}")
+        finally:
+            await ed.call("play", action="stop")
+
+        # Stop resets the simulated mount; the file stays in the project's Play data
+        await ed.call("play", action="start", scene="Menu")
+        try:
+            ed.check_eq((await ed.call("eval_lua", code=names))["values"][0], ["base:embedded"])
+        finally:
+            await ed.call("play", action="stop")
+        ed.check(placed[0].is_file(), "data:// is kept between Play sessions")
+
+        await ed.call("edit_bundle", action="set", name="bonus", simulate_not_installed=False)
+        await ed.call("play", action="start", scene="Menu")
+        try:
+            ed.check_eq((await ed.call("eval_lua", code=names))["values"][0], ["base:embedded", "bonus:embedded"])
+        finally:
+            await ed.call("play", action="stop")
+    finally:
+        await bundle_play_cleanup(ed, placed)
+
+
+async def test_bundle_play_trace(ed: Editor):
+    """AC13, R41: a file a bundle's scene opens through a path the analysis cannot see (computed in full) is listed after
+    Stop in the Console and in get_build_info's play_trace_missing of that bundle, kept in .jasperengine/; Build Settings >
+    Bundles > Warnings > Add To Extra Paths adds it (one undo step) and the entry goes"""
+    await bundle_setup(ed)
+    await ed.call("edit_bundle", action="create", name="bonus", values={"scenes": ["scenes/Bonus.scene"]})
+    secret = ed.project / "bonusdata" / "secret.txt"
+    secret.parent.mkdir(parents=True, exist_ok=True)
+    secret.write_text("only the bonus scene reads this")
+    await ed.call("sync_files")
+    try:
+        ed.check("play_trace_missing" not in bundle_named(ed, await ed.call("get_build_info"), "bonus"), "nothing traced yet")
+        await ed.call("play", action="start", scene="Menu")
+        try:
+            ed.check_eq(await lua_later(ed, "_G.loaded = SceneManager.loadScene('Bonus')", "loaded"), True)
+            r = await ed.call_raw("wait", {"until": "SceneManager.currentSceneName == 'Bonus'", "timeout_seconds": 60})
+            ed.check(not r.is_error, f"{r.text}")
+            # the path exists only at run time: no literal or pattern of any script names it
+            ed.check_eq(await lua_later(ed, "local d = Data() _G.code = d:open(string.reverse('txt.terces/atadsunob'))", "code"), 0)
+            await ed.console_since(None)
+        finally:
+            await ed.call("play", action="stop")
+        lines = [str(line.get("message")) for line in await ed.console_since(limit=200)]
+        warned = [line for line in lines if line.startswith("Play trace: bundle 'bonus' opened")]
+        ed.check(len(warned) == 1 and "bonusdata/secret.txt" in warned[0], f"one warning for the bundle: {lines}")
+        bonus = bundle_named(ed, await ed.call("get_build_info"), "bonus")
+        traced = bonus.get("play_trace_missing", [])
+        ed.check_in({"path": "bonusdata/secret.txt", "scene": "Bonus", "extra_path": "bonusdata/secret.txt"}, traced)
+        ed.check_eq(bonus.get("play_trace_missing_count"), len(traced), f"{traced}")
+        index = [entry["path"] for entry in traced].index("bonusdata/secret.txt")
+        ed.check_in("bonusdata/secret.txt", (ed.project / ".jasperengine" / "bundle-play-trace.json").read_text(), "kept for later sessions")
+        base = bundle_named(ed, await ed.call("get_build_info"), "base")
+        ed.check("play_trace_missing" not in base, f"the menu opened nothing base lacks: {base}")
+
+        await ed.call("run_command", id="file.buildSettings")
+        d = None
+        for _ in range(40):
+            d = (await ed.call("editor_status")).get("dialog")
+            if d and d.get("title") == "Build Settings":
+                break
+            await asyncio.sleep(0.25)
+        ed.check(d and d.get("title") == "Build Settings", f"Build Settings opens: {d}")
+        try:
+            await ed.call("respond_dialog", values={"bundle": "bonus"})
+            await ed.call("respond_dialog", choice=f"bundle_add_to_extra_paths_{index}")
+        finally:
+            await ed.call("respond_dialog", choice="cancel")
+        ed.check_in("bonusdata/secret.txt", (ed.project / BUNDLES / "bonus.bundle").read_text(), "Add To Extra Paths saved the path")
+        after = [entry["path"] for entry in bundle_named(ed, await ed.call("get_build_info"), "bonus").get("play_trace_missing", [])]
+        ed.check("bonusdata/secret.txt" not in after, f"the bundle holds it now: {after}")
+        await ed.call("undo", scope="project")
+        again = [entry["path"] for entry in bundle_named(ed, await ed.call("get_build_info"), "bonus").get("play_trace_missing", [])]
+        ed.check_in("bonusdata/secret.txt", again, "undo brings the entry back")
+    finally:
+        secret.unlink(missing_ok=True)
+        await bundle_play_cleanup(ed, [])

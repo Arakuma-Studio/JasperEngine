@@ -59,6 +59,7 @@ namespace jasperengine { namespace jobs {
             kFlagIoGated = 1u << 4,      // released by an AssetIOService read
             kFlagDetached = 1u << 5,     // enqueueDetached: runs even in the shutdown drain
             kFlagInternal = 1u << 6,     // a counter visit or strand drain (not a job body itself)
+            kFlagMarked = 1u << 7,       // submitted from a marked thread (jobs::threadMark): its body is marked
         };
 
         enum class RunnableKind : uint8_t {

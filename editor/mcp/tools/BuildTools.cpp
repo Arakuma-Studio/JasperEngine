@@ -51,6 +51,7 @@
 #include "BuildDevices.h"
 #include "bundle/BundleDefinition.h"
 #include "bundle/BundlePanelData.h"
+#include "bundle/BundlePlay.h"
 #include "pool/ShaderPool.h"
 #include "util/Base64.h"
 #include "util/FileUtils.h"
@@ -1993,6 +1994,7 @@ void getBuildInfoTool(const CallPtr& call) {
         const std::vector<BundlePanelInfo> infos = bundlepanel::describe(*project, project->defaultBuildPlatform());
         Json list = Json::array();
         size_t errors = 0;
+        size_t traceMissing = 0;
         for (const BundlePanelInfo& info : infos) {
             std::vector<const BundlePanelFile*> largest;
             for (const BundlePanelFile& file : info.files) largest.push_back(&file);
@@ -2009,10 +2011,25 @@ void getBuildInfoTool(const CallPtr& call) {
             Json errorList = Json::array();
             for (const BundleDiagnostic& error : info.errors) errorList.push_back({{"code", error.code}, {"message", error.message}});
             errors += info.errors.size();
-            list.push_back({{"name", info.name}, {"scenes", info.scenes}, {"extra_paths", info.extraPaths}, {"include_in_build", info.includeInBuild},
-                            {"key", bundles::keyName(info.key)}, {"file_count", info.files.size()}, {"bytes_estimate", info.bytes},
-                            {"also_in_bytes", info.alsoInBytes}, {"top_files", top}, {"warning_count", info.warnings.size()},
-                            {"warnings", warnings}, {"errors", errorList}});
+            // R41: what its scenes opened in Play that it does not hold, with the glob Add To Extra Paths adds
+            std::vector<std::string> tracedPaths;
+            for (const PlayTraceEntry& entry : info.playTraceMissing) tracedPaths.push_back(entry.path);
+            Json traced = Json::array();
+            for (size_t i = 0; i < info.playTraceMissing.size() && i < 20; i++) {
+                const PlayTraceEntry& entry = info.playTraceMissing[i];
+                traced.push_back({{"path", entry.path}, {"scene", entry.scene}, {"extra_path", bundleplay::extraPathFor(entry.path, tracedPaths)}});
+            }
+            traceMissing += info.playTraceMissing.size();
+            Json item = {{"name", info.name}, {"scenes", info.scenes}, {"extra_paths", info.extraPaths}, {"include_in_build", info.includeInBuild},
+                         {"key", bundles::keyName(info.key)}, {"file_count", info.files.size()}, {"bytes_estimate", info.bytes},
+                         {"also_in_bytes", info.alsoInBytes}, {"top_files", top}, {"warning_count", info.warnings.size()},
+                         {"warnings", warnings}, {"errors", errorList}};
+            if (info.name != BundleDefinition::BASE) item["simulate_not_installed"] = info.simulateNotInstalled;
+            if (!info.playTraceMissing.empty()) {
+                item["play_trace_missing"] = traced;
+                item["play_trace_missing_count"] = info.playTraceMissing.size();
+            }
+            list.push_back(item);
             bundleText += (bundleText.empty() ? "" : "; ") + info.name + " " + std::to_string(info.files.size()) + " file(s) ~" +
                           BuildReport::formatBytes(info.bytes) + (info.includeInBuild ? " in build" : " download only") +
                           (info.errors.empty() ? std::string() : ", " + std::to_string(info.errors.size()) + " error(s): " + info.errors.front().message);
@@ -2032,6 +2049,11 @@ void getBuildInfoTool(const CallPtr& call) {
         bundleText = " Bundles (sizes are source estimates): " + bundleText + "." +
                      (signing.hasKey ? std::string() : " No signing key: bundles cannot be exported until the user creates one (Build Settings > Bundles).");
         if (errors) bundleNext = "each bundle error names its fix (edit_bundle edits bundles)";
+        if (traceMissing) {
+            bundleText += " Play opened " + std::to_string(traceMissing) + " file(s) a bundle does not hold (play_trace_missing).";
+            bundleNext = (bundleNext.empty() ? std::string() : bundleNext + "; ") +
+                         "a build of the bundle lacks each play_trace_missing file: edit_bundle set extra_paths adds its extra_path";
+        }
         if (!bundleArg.empty()) {
             const BundlePanelInfo* chosen = nullptr;
             for (const BundlePanelInfo& info : infos)
