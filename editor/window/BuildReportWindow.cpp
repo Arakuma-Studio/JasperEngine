@@ -510,7 +510,33 @@ void BuildReportWindow::drawLeftOutTab() {
                 ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(BuildReport::formatBytes(entry.bytes).c_str());
                 ImGui::TableSetColumnIndex(2); ImGui::TextUnformatted(entry.reason.c_str());
                 if (entry.reason == "unreferenced" && ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Nothing the build ships references it. A script that loads it by a path it builds needs it in Always Include.");
+                    ImGui::SetTooltip("Nothing the build ships references it. A script that loads it by a path no Lua literal starts (a scene name, C++, a path put together in another file) needs it in Always Include.");
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Separator();
+    }
+    // what Referenced Only kept because a script may load it by a path it builds at runtime
+    if (!report.runtimeKept.empty()) {
+        ImGui::TextDisabled("Kept: possibly loaded by a path built at runtime");
+        if (ImGui::BeginTable("build_report_runtime_kept", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingFixedFit)) {
+            ImGui::TableSetupColumn("Script", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+            ImGui::TableSetupColumn("Path", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+            ImGui::TableSetupColumn("Assets");
+            ImGui::TableSetupColumn("Size");
+            ImGui::TableHeadersRow();
+            int row = 0;
+            for (const BuildReportRuntimeKept& entry : report.runtimeKept) {
+                ImGui::PushID(row++);
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                const std::string where = entry.script + ":" + std::to_string(entry.line);
+                if (ImGui::Selectable(where.c_str())) project->setInspectedAssets({FileUtils::pathFromUtf8(entry.script)});
+                ImGui::TableSetColumnIndex(1);
+                ImGui::TextUnformatted((entry.pattern + (entry.broad ? " (too broad: everything under it)" : "")).c_str());
+                ImGui::TableSetColumnIndex(2); ImGui::Text("%llu", (unsigned long long)entry.count);
+                ImGui::TableSetColumnIndex(3); ImGui::TextUnformatted(BuildReport::formatBytes(entry.bytes).c_str());
                 ImGui::PopID();
             }
             ImGui::EndTable();

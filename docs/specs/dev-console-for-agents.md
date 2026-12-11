@@ -575,3 +575,7 @@ stated. Each fails without the change because the API does not exist, plus the r
   htmlui-off` (the engine library and its sample project with the HTML UI module off) compiles and
   links `ConsoleCommands.cpp`, its Lua bindings and the overlay's no-HTML-UI branch, which forwards
   every command call to the registry; no new script was added.
+- **Console variables and a remote console come in with `console-variables-and-remote-console.md`.** Section 2
+  ruled out console variables (with them a variable registry) and a remote console into a running device;
+  the owner asked for both. Variables are entries of this registry (no persistence: that line stands), and
+  the device channel is the transport section 8 foresaw, calling `console::execute(line, Source::Agent)`.

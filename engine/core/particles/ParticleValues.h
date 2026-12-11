@@ -51,7 +51,10 @@ namespace jasperengine { namespace particles {
         Age,            // seconds since birth
         Speed,          // the particle's speed (units per second)
         EmitterTime,    // the emitter's time over its duration (0 to 1)
-        Random          // a value in [0, 1) fixed per particle
+        Random,         // a value in [0, 1) fixed per particle
+        // the particle's distance (simulation-space units) to the end of the bound path
+        // (docs/specs/particle-limits-paths-skinned-shape.md R11)
+        DistanceToPathEnd
     };
 
     // How a driver value outside [driverMin, driverMax] maps into the curve's [0, 1]

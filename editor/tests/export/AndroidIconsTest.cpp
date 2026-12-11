@@ -258,4 +258,21 @@ TEST(AndroidIcons, LauncherIconInsideAnExcludedFolder) {
     expectDensities(dir / "res", "ic_launcher");
 }
 
+// review finding 4: the compiled (Android Studio) route declares INTERNET for a Development Build, whose
+// remote console listens on 127.0.0.1 (console-variables-and-remote-console R22), as the prebuilt
+// packager does; a release build of a game without networking keeps none
+TEST(AndroidProject, DevelopmentManifestDeclaresInternet) {
+    for (const bool development : {false, true}) {
+        TestTempDir dir(development ? "android-internet-dev" : "android-internet-release");
+        auto project = androidIconsProjectIn(dir / "game");
+        const fs::path target = dir / "export";
+        std::string error;
+        androidIconsTemplateIn(target);
+        Exporter exporter;
+        ASSERT_TRUE(ExporterTestAccess::writeAndroidProjectSettings(exporter, project.get(), target, error, development)) << error;
+        const std::string manifest = TestTempDir::read(target / "workspaces" / "androidstudio" / "app" / "src" / "main" / "AndroidManifest.xml");
+        EXPECT_EQ(manifest.find("android.permission.INTERNET") != std::string::npos, development) << manifest;
+    }
+}
+
 }  // namespace android_icons_test

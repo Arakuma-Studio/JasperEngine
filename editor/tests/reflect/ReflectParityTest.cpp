@@ -76,6 +76,33 @@ using namespace jasperengine::editor::test;
 
 // (a named namespace, tests included: a unity build merges the test sources)
 
+    // The frozen data are the hand-written codecs' text, a rotation as [w, x, y, z]; since scene
+    // format 13 a rotation is written {x, y, z, w} by name (#579, the format's only change here): a
+    // named one is compared as the four numbers it was, so every other byte still is
+    std::string frozenRotations(const std::string& text) {
+        std::string out;
+        size_t at = 0;
+        for (size_t open = text.find("{x: "); open != std::string::npos; open = text.find("{x: ", at)) {
+            const size_t close = text.find('}', open);
+            if (close == std::string::npos) break;
+            std::string values[4];
+            const char* keys[4] = {"x: ", "y: ", "z: ", "w: "};
+            size_t pos = open + 1;
+            bool named = true;
+            for (int i = 0; i < 4 && named; i++) {
+                named = text.compare(pos, 3, keys[i]) == 0;
+                const size_t end = i < 3 ? text.find(", ", pos) : close;
+                named = named && end != std::string::npos && end <= close;
+                if (named) values[i] = text.substr(pos + 3, end - pos - 3);
+                pos = end + 2;
+            }
+            out += text.substr(at, open - at);
+            out += named ? "[" + values[3] + ", " + values[0] + ", " + values[1] + ", " + values[2] + "]" : text.substr(open, close + 1 - open);
+            at = close + 1;
+        }
+        return out + text.substr(at);
+    }
+
     constexpr int kSamples = 500;
     // the samples a golden file keeps in full (the rest, in its digest only)
     constexpr int kFullSamples = 8;
@@ -91,14 +118,16 @@ using namespace jasperengine::editor::test;
         }
 
         // what the samples were made from: in the digest only
-        void note(const std::string& text) {
+        void note(const std::string& named) {
+            const std::string text = frozenRotations(named);
             for (const char c : text) digest = (digest ^ static_cast<unsigned char>(c)) * 1099511628211ull;
             digest = (digest ^ 0xffu) * 1099511628211ull;
         }
 
         // false (and a failure with the difference) when a sample kept in full is not the text
-        bool check(int sample, const std::string& text) {
-            note(text);
+        bool check(int sample, const std::string& named) {
+            note(named);
+            const std::string text = frozenRotations(named);
             if (sample >= kFullSamples) return true;
             if (updating) {
                 samples[sample] = text;

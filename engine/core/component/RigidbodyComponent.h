@@ -196,6 +196,9 @@ namespace jasperengine{
         // the velocities the following set: a part stops with them unless a script changed them
         Vector3 followedLinearVelocity;
         Vector3 followedAngularVelocity;
+        // the part of followedLinearVelocity that a followed turn about the origin gives the centre
+        // of mass when the position is not followed (it stops with the turn)
+        Vector3 followedTurnVelocity;
         // pose before the last step, drawn towards the current one
         Vector3 previousPosition;
         Quaternion previousRotation;

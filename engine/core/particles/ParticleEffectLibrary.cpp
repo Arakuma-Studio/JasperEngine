@@ -5,8 +5,10 @@
 
 #include "Log.h"
 #include "io/Data.h"
+#include "particles/AnalyticParticles.h"
 #include "particles/ParticleEffectCodec.h"
 
+#include <algorithm>
 #include <map>
 
 using namespace jasperengine;
@@ -81,6 +83,53 @@ uint64_t ParticleEffectLibrary::version(const std::string& path){
     const Library& lib = library();
     auto it = lib.assets.find(path);
     return it != lib.assets.end() ? it->second.version : 0;
+}
+
+std::vector<Diagnostic> ParticleEffectLibrary::fallbackDiagnostics(const std::string& path, const ParticleEffectDocument& document){
+    std::vector<Diagnostic> out;
+    std::vector<std::string> chain;
+    if (!path.empty())
+        chain.push_back(path);
+    const ParticleEffectDocument* current = &document;
+    std::string currentName = path.empty() ? std::string("this effect") : path;
+    while (current && current->whenLimited == WhenLimited::UseFallback && !current->fallbackEffect.empty()){
+        const std::string next = current->fallbackEffect;
+        if (std::find(chain.begin(), chain.end(), next) != chain.end()){
+            std::string route;
+            for (const std::string& step : chain) route += step + " -> ";
+            Diagnostic cycle{Diagnostic::Severity::Error, "fallbackEffect", "the fallback chain comes back: " + route + next};
+            cycle.code = "fallback_cycle";
+            cycle.fix = "set fallbackEffect of " + currentName + " to an effect that does not lead back, or its whenLimited to skip";
+            out.push_back(std::move(cycle));
+            break;
+        }
+        const EffectAsset& asset = get(next);
+        if (!asset.document){
+            Diagnostic missing{Diagnostic::Severity::Warning, "fallbackEffect",
+                               "the Fallback Effect " + next + (current == &document ? std::string() : " (of " + currentName + ")") +
+                               " cannot be read: a start past Max Instances is skipped"};
+            missing.code = "fallback_missing";
+            missing.fix = "set fallbackEffect of " + currentName + " to an existing .particles";
+            out.push_back(std::move(missing));
+            break;
+        }
+        // one that reads but would not compile (its errors, or Analytic's refusals) plays nothing
+        std::vector<Diagnostic> problems;
+        ParticleEffectCodec::validate(*asset.document, problems);
+        if (asset.document->simulationMode == SimulationMode::Analytic) AnalyticParticles::validate(*asset.document, problems);
+        if (ParticleEffectCodec::hasErrors(problems)){
+            Diagnostic broken{Diagnostic::Severity::Warning, "fallbackEffect",
+                              "the Fallback Effect " + next + " does not compile (" + ParticleEffectCodec::format(problems) + "): a start past Max Instances is skipped"};
+            broken.code = "fallback_missing";
+            broken.fix = "fix " + next + ", or set fallbackEffect of " + currentName + " to another .particles";
+            out.push_back(std::move(broken));
+            break;
+        }
+        chain.push_back(next);
+        currentName = next;
+        current = asset.document.get();
+    }
+    return out;
 }
 
 }  // namespace jasperengine::particles

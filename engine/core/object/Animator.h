@@ -7,6 +7,7 @@
 #include "EntityHandle.h"
 #include "component/AnimatorComponent.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -57,8 +58,9 @@ namespace jasperengine{
         // a Bool, or a Trigger: true while it is set and no transition has taken it yet
         bool getBool(const std::string& name) const;
         // a trigger stays set until a transition that tests it is taken (Unity's rule), however
-        // late; with maxAge, one no transition took within maxAge seconds of the Animator's time
-        // is reset then (maxAge <= 0: no limit)
+        // late; with maxAge > 0, one no transition took within maxAge seconds of the Animator's
+        // time is reset then; maxAge 0: the next update's transitions take it or it is reset at that
+        // update's end (owner decision 2026-12-08, #556: 0 was no limit); maxAge < 0: no limit
         void setTrigger(const std::string& name);
         void setTrigger(const std::string& name, float maxAge);
         void resetTrigger(const std::string& name);
@@ -147,15 +149,18 @@ namespace jasperengine{
         void setLookAt(const Vector3& position);
         void setLookAt(const Vector3& position, float weight);
 
-        // the evaluated pose of a bone, world space; zero / identity when the bone is unknown
-        // (warned once) or nothing was evaluated yet. A bone is a humanoid slot name (snake_case:
+        // the evaluated pose of a bone, world space (Unity's GetBoneTransform). Empty (nil in Lua)
+        // until the rig is bound (while the model loads), and for a bone the rig does not
+        // have: that one is warned once with the nearest names the rig has (owner decision
+        // 2026-12-08, #587: it gave zero / identity). hasBone answers false, without a warning, in
+        // every case these are empty for. A bone is a humanoid slot name (snake_case:
         // hips, spine, chest, upper_chest, neck, head, left_shoulder, left_upper_arm,
         // left_lower_arm, left_hand, left_upper_leg, left_lower_leg, left_foot, left_toes and
         // their right_ twins), a path relative to the Animator's GameObject
         // ("Armature/Hips/Spine"), or the name of one bone when no other bone of the rig has it
         // ("mixamorig:RightHand")
-        Vector3 getBonePosition(const std::string& bone) const;
-        Quaternion getBoneRotation(const std::string& bone) const;
+        std::optional<Vector3> getBonePosition(const std::string& bone) const;
+        std::optional<Quaternion> getBoneRotation(const std::string& bone) const;
         bool hasBone(const std::string& bone) const;
 
         void setSpeed(float speed);
@@ -184,7 +189,7 @@ namespace jasperengine{
     private:
         anim::AnimatorInstance* runtime() const;
         void unknown(const std::string& what, const std::string& name) const;
-        // an unknown bone, warned once with the names a bone can have
+        // an unknown bone, warned once with the nearest names the rig has
         void unknownBone(const std::string& bone) const;
         // a layer index of the bound controller; else the layer (`name`, or the index) is warned
         // as an unknown one

@@ -44,6 +44,14 @@
 # soloud.h declares OutputDebugStringA, which SOLOUD_ASSERT calls on MSVC, instead of including
 # <windows.h> (include/soloud.h): the engine's public headers include soloud.h, and windows.h's macros
 # (near, far, min, max, ERROR, TRANSPARENT...) broke the engine sources that include them.
+# Virtual voices: a voice the mix does not read (past mMaxActiveVoices, or 3D-inaudible) keeps its time
+# (src/core/soloud.cpp advanceHeldVoices_internal, once per mix_internal; AudioSourceInstance::skipHeld and
+# applyHeld with mHeldFrames and mPendingFrames in include/soloud_audiosource.h and
+# src/core/soloud_audiosource.cpp; WavInstance::skipHeld moves its offset, WavStreamInstance seeks once
+# when mixed again): upstream left it where it was, so a one-shot past Max Real Voices played late and a
+# far 3D sound went on from where it went silent. Its start delay counts down, a loop wraps at its loop
+# point, one that does not loop ends at its end (stopVoice_internal, as a natural end), and under a paused
+# bus it stands still.
 
 include_directories ("${CMAKE_CURRENT_SOURCE_DIR}/include")
 

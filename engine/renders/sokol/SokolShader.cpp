@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "SokolShader.h"
+#include "render/RenderContext.h"
+#include "render/SystemRender.h"
 #include "SokolAsyncCreate.h"
 #include "SokolPipelineCache.h"
 
@@ -18,10 +20,12 @@ using namespace jasperengine;
 SokolShader::SokolShader(){
 }
 
-SokolShader::SokolShader(const SokolShader& rhs): shaderId(rhs.shaderId.load(std::memory_order_acquire)){
+SokolShader::SokolShader(const SokolShader& rhs): shaderId(rhs.shaderId.load(std::memory_order_acquire)),
+        context(rhs.context.load(std::memory_order_acquire)){
 }
 
 SokolShader& SokolShader::operator=(const SokolShader& rhs){
+    context.store(rhs.context.load(std::memory_order_acquire), std::memory_order_release);
     shaderId.store(rhs.shaderId.load(std::memory_order_acquire), std::memory_order_release);
     return *this;
 }
@@ -329,6 +333,7 @@ bool SokolShader::createShader(ShaderData& shaderData){
 
     // created off the render thread where the backend allows (spec S32): pending until then
     const sg_shader shader = Engine::isAsyncThread() ? SokolCmdQueue::add_command_make_shader(shader_desc) : SokolAsyncCreate::makeShader(shader_desc);
+    context.store(SystemRender::getContextId(), std::memory_order_release);
     shaderId.store(shader.id, std::memory_order_release);
 
     return shader.id != SG_INVALID_ID && (isCreated() || isPending());
@@ -338,6 +343,10 @@ void SokolShader::destroyShader(){
     std::lock_guard<std::mutex> lock(destroyMutex);
     // (one thread's: another's destroy of the same shader finds it gone)
     const sg_shader shader = {shaderId.exchange(SG_INVALID_ID, std::memory_order_acq_rel)};
+    // one of a lost context went with it, and its pipelines with the cache (its id may be another
+    // shader's now): only forgotten
+    if (!isCurrentRenderContext(context.load(std::memory_order_acquire)))
+        return;
 
     // the dynamic pipelines made with it first (they reference the shader)
     SokolPipelineCache::releaseShader(shader);
@@ -379,6 +388,10 @@ bool SokolShader::isFailed(){
     return queryState() == SG_RESOURCESTATE_FAILED;
 }
 
+// (none for one of a lost context: not created, and no pipeline is made or found with it)
 sg_shader SokolShader::get(){
-    return {shaderId.load(std::memory_order_acquire)};
+    const uint32_t id = shaderId.load(std::memory_order_acquire);
+    if (!isCurrentRenderContext(context.load(std::memory_order_acquire)))
+        return {SG_INVALID_ID};
+    return {id};
 }

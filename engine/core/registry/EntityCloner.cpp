@@ -817,6 +817,10 @@ void prepare<ParticleSystemComponent>(ParticleSystemComponent& particles, Entity
             plane = ctx.remap(plane);
         }
         particles.legacyFrom = ctx.remap(particles.legacyFrom);
+        particles.skinnedMeshRenderer = ctx.remap(particles.skinnedMeshRenderer);
+        particles.path.spline = ctx.remap(particles.path.spline);
+        particles.path.fromObject = ctx.remap(particles.path.fromObject);
+        particles.path.toObject = ctx.remap(particles.path.toObject);
         return;
     }
     // the copy simulates on its own (its runtime is made at its first update)
@@ -826,6 +830,11 @@ void prepare<ParticleSystemComponent>(ParticleSystemComponent& particles, Entity
         plane = ctx.remap(plane);
     }
     particles.legacyFrom = ctx.remap(particles.legacyFrom);
+    // the bindings name GameObjects of the copied tree (docs/specs/particle-limits-paths-skinned-shape.md R28)
+    particles.skinnedMeshRenderer = ctx.remap(particles.skinnedMeshRenderer);
+    particles.path.spline = ctx.remap(particles.path.spline);
+    particles.path.fromObject = ctx.remap(particles.path.fromObject);
+    particles.path.toObject = ctx.remap(particles.path.toObject);
     particles.onCollision.clear();
     particles.onParticleDeath.clear();
     particles.onSubEmit.clear();
@@ -971,6 +980,8 @@ void prepare<VisualEffectComponent>(VisualEffectComponent& effect, Entity, Clone
     // (VfxSystem keys them by GameObject) at its first update
     for (VisualEffectPathBinding& binding : effect.paths) {
         binding.spline = ctx.remap(binding.spline);
+        binding.fromObject = ctx.remap(binding.fromObject);
+        binding.toObject = ctx.remap(binding.toObject);
     }
     effect.needUpdate = true;
     effect.timeKeyed = false;

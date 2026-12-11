@@ -271,3 +271,34 @@ async def test_load_findings(ed: Editor):
     found = model["load_diagnostics"]
     ed.check(any(d["severity"] == "error" and d["extension"] == "VENDOR_required_test" and not d["cook_fixes"] for d in found),
              f"load_diagnostics: {found}")
+
+
+async def test_obj_models_get_the_open_surface_check(ed: Editor):
+    """#585's gap: an OBJ is never cooked, so its open edges were never checked. inspect_models reads it
+    from the file: a box without its top is a hole (a warning that says where), a card is open by
+    design (information); an OBJ still has no settings to set or dry run."""
+    ed.require_tools(*TOOLS)
+    pillar, card = "assets/models/kit_pillar.obj", "assets/models/kit_card.obj"
+    (ed.project / pillar).write_text(
+        "o Pillar\nv 0 0 0\nv 1 0 0\nv 1 4 0\nv 0 4 0\nv 0 0 1\nv 1 0 1\nv 1 4 1\nv 0 4 1\n"
+        "f 1 4 3 2\nf 5 6 7 8\nf 1 2 6 5\nf 2 3 7 6\nf 1 5 8 4\n")
+    (ed.project / card).write_text(
+        "o Card\nv -1 0 0\nv 1 0 0\nv 1 2 0\nv -1 2 0\nv 0 0 -1\nv 0 0 1\nv 0 2 1\nv 0 2 -1\nf 1 2 3 4\nf 5 6 7 8\n")
+    await ed.call("sync_files", paths=[pillar, card])
+    r = await ed.call("inspect_models", paths=[pillar, card])
+    models = {m["path"]: m for m in r["models"]}
+    ed.check_eq(models[pillar]["status"], "source", "an OBJ loads from its file")
+    ed.check_eq(models[pillar]["triangles"], 10, "its triangles as the loader draws them")
+    ed.check_eq([(i["code"], i["severity"]) for i in models[pillar]["issues"]], [("mesh-open-edges", "warning")],
+                f"the hole and nothing about cooks: {models[pillar]['issues']}")
+    ed.check_in("4 open edges in 1 loop, at its top (y 4)", models[pillar]["issues"][0]["message"])
+    ed.check("settings" not in models[pillar], "no import settings")
+    ed.check_eq([(i["code"], i["severity"]) for i in models[card]["issues"]], [("mesh-open-edges", "info")],
+                f"a card is open by design: {models[card]['issues']}")
+    ed.check(r["totals"]["warnings"] >= 1, f"the warning counts: {r['totals']}")
+    everything = await ed.call("inspect_models", limit=500)
+    ed.check({pillar, card} <= {m["path"] for m in everything["models"]}, "every model lists the OBJ files too")
+    message = await ed.call("set_model_import_settings", paths=[pillar], settings={"weld_vertices": False}, expect_error=True)
+    ed.check("is an OBJ model" in message, message)
+    message = await ed.call("inspect_models", paths=[pillar], settings={"weld_vertices": False}, expect_error=True)
+    ed.check("is an OBJ model" in message, message)

@@ -121,7 +121,7 @@ namespace jasperengine::editor{
             }else if constexpr (std::is_same_v<T, Vector4>){
                 return "(" + number(value.x) + ", " + number(value.y) + ", " + number(value.z) + ", " + number(value.w) + ")";
             }else if constexpr (std::is_same_v<T, Quaternion>){
-                return "(" + number(value.w) + ", " + number(value.x) + ", " + number(value.y) + ", " + number(value.z) + ")";
+                return "(x: " + number(value.x) + ", y: " + number(value.y) + ", z: " + number(value.z) + ", w: " + number(value.w) + ")";
             }else{
                 return "(edited)";
             }

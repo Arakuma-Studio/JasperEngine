@@ -98,6 +98,9 @@ namespace {
             {{AssetType::MapSource, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".ldtk", ".tmj", ".tmx"}},
             // Visual Effects (docs/specs/VFX-visual-effects.md R105): their GUID in their JSON, as .titleart
             {{AssetType::VisualEffect, AssetIdentity::InFile, AssetPathBase::Assets, false, false}, {".vfx"}},
+            // Presets (scene-check-presets-build-content R6): one component's values, editor-only; the
+            // file holds no GUID, its .meta does
+            {{AssetType::Preset, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".preset"}},
         };
         return table;
     }

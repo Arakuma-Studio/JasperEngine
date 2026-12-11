@@ -268,6 +268,10 @@ namespace jasperengine::editor{
         inline static bool isProceduralMaterialFile(const std::string& path) {
             return fileExtension(path) == ".procmat";
         }
+        // a component Preset (scene-check-presets-build-content R33): editor-only, no build ships it
+        inline static bool isPresetFile(const std::string& path) {
+            return fileExtension(path) == ".preset";
+        }
 
         // a dialogue graph (dialogue-graphs.md R30): a graph file with its GUID in its JSON
         inline static bool isDialogueFile(const std::string& path) {

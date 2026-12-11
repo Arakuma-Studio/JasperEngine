@@ -23,7 +23,7 @@ namespace{
         return *warned;
     }
 
-    // one warning per unknown name (or unreadable file, or missing shaker) per Play
+    // one warning per unknown name (or unreadable file, or a paused game) per Play
     void warnOnce(const std::string& key, const std::string& message){
         if (shakeWarnedKeys().insert(key).second){
             Log::warn("%s", message.c_str());
@@ -45,7 +45,15 @@ namespace{
         }
     }
 
-    ShakeInstanceHandle shakeEveryGlobal(const ShakeSource& source, const ShakeOptions& options, bool fromPoint,
+    // a call that reaches no shaker says so each time (owner decision 2026-12-08, #586): a script calling it
+    // every frame repeats one identical line, which the Console's Collapse merges and the log's
+    // per-message rate limit bounds
+    void warnNoGlobalShaker(const char* call){
+        Log::warn("%s: nothing shook: no global Camera Shaker (add a Camera Shaker component to the camera that should "
+                  "shake, with Global on)", call);
+    }
+
+    ShakeInstanceHandle shakeEveryGlobal(const char* call, const ShakeSource& source, const ShakeOptions& options, bool fromPoint,
                                          const Vector3& point, float radius){
         camera::ShakePreset preset;
         if (!CameraShake::resolveSource(source, preset)) return ShakeInstanceHandle();
@@ -65,8 +73,7 @@ namespace{
             warnOnce("#paused-shakers", "CameraShake: the game is paused, a shake asked now is dropped (it does not wait "
                      "for the resume)");
         }else if (!any){
-            warnOnce("#no-global-shaker", "CameraShake: no global Camera Shaker to shake (add a Camera Shaker to the camera, "
-                     "with Global on)");
+            warnNoGlobalShaker(call);
         }
         return handle;
     }
@@ -255,7 +262,7 @@ ShakeInstanceHandle CameraShake::shake(const ShakeSource& preset){
 }
 
 ShakeInstanceHandle CameraShake::shake(const ShakeSource& preset, const ShakeOptions& options){
-    return shakeEveryGlobal(preset, options, false, Vector3(0, 0, 0), 0.0f);
+    return shakeEveryGlobal("CameraShake.shake", preset, options, false, Vector3(0, 0, 0), 0.0f);
 }
 
 ShakeInstanceHandle CameraShake::shakeAt(const Vector3& position, float radius, const ShakeSource& preset){
@@ -263,17 +270,22 @@ ShakeInstanceHandle CameraShake::shakeAt(const Vector3& position, float radius, 
 }
 
 ShakeInstanceHandle CameraShake::shakeAt(const Vector3& position, float radius, const ShakeSource& preset, const ShakeOptions& options){
-    return shakeEveryGlobal(preset, options, true, position, radius);
+    return shakeEveryGlobal("CameraShake.shakeAt", preset, options, true, position, radius);
 }
 
 ShakeInstanceHandle CameraShake::kick(float amplitudePx, float seconds){
-    return shake(ShakeSource(camera::makeKickPreset(amplitudePx, seconds)));
+    return shakeEveryGlobal("CameraShake.kick", ShakeSource(camera::makeKickPreset(amplitudePx, seconds)), ShakeOptions(), false,
+                            Vector3(0, 0, 0), 0.0f);
 }
 
 void CameraShake::addTrauma(float amount){
+    bool any = false;
+    int paused = 0;
     forEachGlobalShaker([&](Scene* scene, Entity entity){
+        any = true;
         CameraControlSystem::addTrauma(scene->getComponent<CameraShakerComponent>(entity), amount);
-    });
+    }, &paused);
+    if (!any && paused == 0) warnNoGlobalShaker("CameraShake.addTrauma");
 }
 
 void CameraShake::stopAll(){

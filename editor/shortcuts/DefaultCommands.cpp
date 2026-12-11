@@ -270,6 +270,8 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.menu("window.profiler", "Profiler", AppMenuCommand::ToggleProfiler, C::Editor, "Ctrl+7");
     b.menu("window.console", "Console", AppMenuCommand::ToggleConsole, C::Editor, "Ctrl+Shift+C");
     b.menu("window.bookmarks", "Bookmarks", AppMenuCommand::ToggleBookmarks);
+    b.menu("window.sceneCheck", "Scene Check", AppMenuCommand::ToggleSceneCheck).description =
+        "Check the scene for dead references, missing assets, stacked duplicates and zero scale, and fix them";
     b.menu("window.localizationTables", "Localization Tables", AppMenuCommand::ToggleLocalizationTables).description =
         "String Tables: keys, translations, coverage and this Play's misses";
     b.menu("window.savedData", "Saved Data", AppMenuCommand::ToggleSavedData);
@@ -640,6 +642,11 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
         "Apply the selected finding's fix (one undo step)";
     b.add("pixelArtCheck.fixAll", "Fix All Pixel Art Findings", C::PixelArtCheck).description =
         "Preview every fix of the check, then apply them as one undo step";
+    // The Scene Check window (scene-check-presets-build-content R23): while it has focus
+    b.group = "Scene Check";
+    b.add("sceneCheck.run", "Run Scene Check", C::SceneCheck, "F5").description = "Check the scene again with the window's scope and rules";
+    b.add("sceneCheck.fixAll", "Fix All Scene Check Findings", C::SceneCheck).description =
+        "Apply every fix the Scene Check can make, as one undo step";
     // The Pixel Art Cleanup window (S46)
     b.group = "Pixel Art Cleanup";
     b.add("pixelArtCleanup.write", "Write Pixel Art Cleanup", C::PixelArtCleanup, "Ctrl+Enter").description =

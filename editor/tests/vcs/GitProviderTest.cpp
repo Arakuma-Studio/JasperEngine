@@ -228,6 +228,25 @@ TEST(GitProvider, FsmonitorIgnored) {
     EXPECT_TRUE(fs::exists(marker));
 }
 
+TEST(GitProvider, AtomicWriteTemporariesAreNotChanges) {
+    // a project whose .gitignore lacks "*.je-tmp" (older, or the user's own): the editor's atomic
+    // writes come and go beside their targets and are no change to list
+    VcsSandbox box;
+    const fs::path repo = box.gitRepo("repo", {{"project.yaml", "a\n"}});
+    writeFile(repo / ".project.yaml.123-4.je-tmp", "a2\n");
+    fs::create_directories(repo / "assets");
+    writeFile(repo / "assets" / ".a.png.meta.7-1.je-tmp", "m\n");
+    writeFile(repo / "u.txt", "untracked\n");
+    writeFile(repo / "mine.je-tmp", "not the writer's name\n");
+
+    GitProvider provider(box.config(repo, repo));
+    const VcsSnapshot snapshot = gitProviderStatusOf(provider);
+    std::set<std::string> paths;
+    for (const VcsChange& change : snapshot.entries) paths.insert(change.path);
+    EXPECT_EQ(paths, (std::set<std::string>{"u.txt", "mine.je-tmp"}));
+    EXPECT_EQ(snapshot.findDir("assets"), nullptr);
+}
+
 TEST(GitProvider, ProjectInASubdirectory) {
     VcsSandbox box;
     const fs::path repo = box.gitRepo("repo", {{"outside.txt", "o\n"}, {"game/inside.txt", "i\n"}});

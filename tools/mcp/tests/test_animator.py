@@ -280,6 +280,18 @@ async def test_play_mode(ed: Editor):
         await ed.call("wait", game_seconds=2.0)
         state = (await live(ed))["layers"][0]["state"]
         ed.check(not state.endswith("Hit"), f"the trigger fired once: {state}")
+        # #556, owner decision 2026-12-08: trigger_max_age 0 is the next update only; Jump leaves
+        # only Locomotion, so in Idle nothing takes it and it is dropped, not fired after
+        await ed.call("control_animator", entity="Hero", parameters={"Speed": 0})
+        await ed.call("wait", game_seconds=0.5)
+        r = await ed.call("control_animator", entity="Hero", triggers=["Jump"], trigger_max_age=0)
+        ed.check_eq(r["live"]["parameters"]["Jump"], True, "set until the next update")
+        await ed.call("wait", frames=2)
+        ed.check_eq((await live(ed))["parameters"]["Jump"], False, "dropped by the update that could not take it")
+        await ed.call("control_animator", entity="Hero", parameters={"Speed": 1})
+        await ed.call("wait", game_seconds=0.5)
+        state = (await live(ed))["layers"][0]["state"]
+        ed.check(state.endswith("Locomotion"), f"the dropped Jump fired nothing in Locomotion: {state}")
         # a montage on the upper body: A then B, its event reaches the script
         r = await ed.call("control_animator", entity="Hero", montage={"path": MONTAGE})
         ed.check(r["live"].get("montage", {}).get("path", "").endswith("wave.montage"), f"the montage plays: {json.dumps(r['live'])[:600]}")

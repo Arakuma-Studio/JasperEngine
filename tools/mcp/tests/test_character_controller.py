@@ -2,7 +2,7 @@
 R42). The component is added like any other, never next to a Rigidbody: add_component and
 edit_colliders refuse the pair. In Play, a Lua script walks it with simpleMove up a stairs fixture
 (6 steps of 0.2 m risers and 0.3 m treads) to the top, and get_runtime_entity reports it grounded
-there with BELOW.
+there with BELOW; move and moveKinematic return the part of a motion the step under it blocked.
 
 Scene CC3D (3D). Play runs with auto_pause and a fixed 1/60 s step, so frames are exact.
 """
@@ -21,6 +21,7 @@ function Walker3D:init()
     walkSpeed = 0
     hits = 0
     self.cc = CharacterController(self.scene, self.entity)
+    walkerCC = self.cc
     RegisterEngineEvent(self, "onFixedUpdate")
 end
 
@@ -121,5 +122,10 @@ async def test_play_climbs_the_stairs(ed: Editor):
         ed.check(position[0] > 1.8, f"past the last riser: {position}")
         hits = (await ed.call("eval_lua", code="return hits"))["values"][0]
         ed.check(hits > 0, f"onControllerColliderHit ran: {hits}")
+        # #560: move and moveKinematic return the flags and the part of the motion the step blocked
+        got = (await ed.call("eval_lua", code="local f, r = walkerCC:moveKinematic(Vector3(0, -1, 0)); "
+                                              "local g, q = walkerCC:move(Vector3(0, -1, 0)); return f, r.y, g, q.y"))["values"]
+        ed.check(got[0] & 4 and got[2] & 4, f"BELOW from both: {got}")
+        ed.check(abs(got[1] + 1) < 0.05 and abs(got[3] + 1) < 0.05, f"the metre down blocked by the step: {got}")
     finally:
         await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)

@@ -452,6 +452,9 @@ Out of scope:
   `coverage` (their `MSFT_screencoverage`); a runtime that does not read it selects them by `error`
   like generated levels. The loader's owner of `JE_mesh_lods` reading (s42-lod) decides whether to
   use it.
+- **R20, R22 and OBJ (#585):** the Audit and `inspect_models` list OBJ files too (status `source`):
+  nothing cooks them, so their open edges are read from the file (`readObjHeader`, cached by path,
+  size and time) with the cook's rule. An OBJ has no settings, cook or LOD columns.
 
 ## Decisions (s41-loader: R1-R7, R15, R27, R28's decoder size)
 

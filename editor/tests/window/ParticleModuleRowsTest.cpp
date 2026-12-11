@@ -8,6 +8,7 @@
 #include "window/ParticleModuleRows.h"
 
 #include "particles/ParticleEffectCodec.h"
+#include "particles/ParticleModules.h"
 
 #include <gtest/gtest.h>
 
@@ -16,6 +17,41 @@ namespace ParticleModuleRowsTest_cpp {
 using namespace jasperengine;
 using namespace jasperengine::editor;
 using namespace jasperengine::particles;
+
+// docs/specs/particle-limits-paths-skinned-shape.md R21, R23 (AC17): the instance limit's rows are
+// the Main section's (the effect's own fields), Fallback Effect an asset field shown with Use
+// Fallback; the Shape module's Follow Bone rows show with the Skinned Mesh Renderer shape
+TEST(ParticleModuleRows, LimitAndSkinnedRowsAreInTheTables) {
+    const StructDesc& effect = ParticleModules::documentFields();
+    const FieldDesc* max = effect.find("maxInstances");
+    const FieldDesc* when = effect.find("whenLimited");
+    const FieldDesc* fallback = effect.find("fallbackEffect");
+    ASSERT_TRUE(max && when && fallback);
+    EXPECT_STREQ(max->label, "Max Instances");
+    EXPECT_STREQ(when->label, "When Limited");
+    EXPECT_STREQ(fallback->label, "Fallback Effect");
+    EXPECT_TRUE(fallback->flags & FieldFlag_AssetPath);
+    ParticleEffectDocument d;
+    EXPECT_FALSE(fallback->visible(&d)) << "hidden until Use Fallback";
+    d.maxInstances = 3;
+    d.whenLimited = WhenLimited::UseFallback;
+    EXPECT_TRUE(when->visible(&d));
+    EXPECT_TRUE(fallback->visible(&d));
+    EXPECT_EQ(particlerows::nonDefaultFields(d), (std::set<std::string>{"effect.maxInstances", "effect.whenLimited"}));
+
+    const ModuleDesc& shape = ParticleModules::get(ModuleId::Shape);
+    const FieldDesc* follow = shape.fields.find("followBone");
+    const FieldDesc* strength = shape.fields.find("followBoneStrength");
+    ASSERT_TRUE(follow && strength);
+    EXPECT_STREQ(follow->label, "Follow Bone");
+    EXPECT_FALSE(follow->visible(&d.shape));
+    d.shape.shape = ShapeType::SkinnedMeshRenderer;
+    EXPECT_TRUE(follow->visible(&d.shape));
+    EXPECT_FALSE(strength->visible(&d.shape)) << "Strength with Follow Bone on";
+    d.shape.followBone = true;
+    EXPECT_TRUE(strength->visible(&d.shape));
+    EXPECT_FALSE(shape.fields.find("position")->visible(&d.shape)) << "the skinned surface takes no shape transform";
+}
 
 TEST(ParticleModuleRows, OnlyValuesOffTheirDefaultsAreMarked) {
     ParticleEffectDocument d;

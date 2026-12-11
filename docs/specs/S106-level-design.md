@@ -1273,3 +1273,6 @@ beside M2 to M5; M7 needs M2 and M6.
 - **R131 (eval).** Of the eleven cases, `bad_autotile_by_hand_instead_of_rules`, `bad_import_entities_then_replace_by_hand`
   and `guard_upgrade_an_earlier_import` pass without S106's guide and description text too: the tools' parameter names
   (`prefabs`, `upgrade`), the layer kinds `get_tilemap` reports and the preview's own `next` already carry the decision.
+- **R123 (group).** `check_level` moved from the `tilemaps` group to `core`, and gained fixes, scopes and
+  scene-wide rules: `scene-check-presets-build-content.md` (R1-R5, R18), approved by the owner's request for that
+  feature. The Inspector's Check Level now opens the Scene Check window instead of writing the Console (its R24).

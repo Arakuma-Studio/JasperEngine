@@ -25,7 +25,11 @@ goes wrong, and the rules code that writes files or adds serialized data follows
 - **One editor per project.** Opening a project another editor has open shows
   *"MyGame" is already open in another JasperEngine editor (PID 4242 on host "ws1", since 09:12).*
   with **Cancel** and **Open Anyway**. The lock is `.jasperengine/user/editor.lock`; the
-  operating system releases it when that editor exits or crashes, so a stale lock never blocks.
+  operating system releases it when that editor exits or crashes, so a stale lock never blocks:
+  the next editor takes over the file a crashed one left. An editor that closes the project
+  (quits, opens another one) deletes the file. The PID in the file is only for the message; a
+  lock still held after that PID ended (a process it started still has it) keeps the project
+  locked, and the message says so.
   On a network share without file locks the editor warns once and opens the project unlocked.
 - **Editor settings are shared safely.** Two editors saving the global `settings.yaml` merge
   their changes (each writes only the settings it changed; recent projects are merged). A
@@ -74,9 +78,14 @@ the generated code and `SceneManager.loadScene("Level1")`).
   start scene when it has none. A file read in an older format is migrated in memory and not
   marked modified, so Save All leaves it as it is; MCP `save_scene all migrated` writes every
   scene and prefab file read in an older format in the current one.
-- **Rotations are stored w first.** A `.scene` or `.prefab` file stores a rotation as
-  `[w, x, y, z]`; the MCP tools take and return `[x, y, z, w]` (a value copied from a file needs
-  its first number moved to the end).
+- **Rotations are stored by name.** A `.scene` or `.prefab` file (and the clipboard) stores a
+  rotation as `{x: 0, y: 0.7071068, z: 0, w: 0.7071068}`, as Unity does; the MCP tools take that
+  form, `[x, y, z, w]` or `{"euler": [x, y, z]}`. Files written before scene format 13 and prefab
+  version 12 hold four numbers `[w, x, y, z]`: they are read in that order and written named by
+  the next save. Four numbers in a newer file are not read (their order is ambiguous): the load
+  report names the file, line and key, and the value is kept as written at a component's top level
+  or dropped below it (the save is then refused, as for any dropped value). Lua's and C++'s
+  `Quaternion(w, x, y, z)` and the cooked scenes keep the w-first order on purpose.
 - **Every failed save says why**, in an alert and in the Console, whatever the route.
 
 ## Auto Save and crash recovery
@@ -133,6 +142,12 @@ Data** lists what would go, with **Cancel** (default), **Save As…** (the origi
 data) and **Save Anyway**. Save All saves the clean documents and asks about each degraded one.
 Prefab Mode's Auto Save pauses for such a prefab. Play and Export save modified scenes first,
 so they stop and say why.
+
+An MCP client's Play start saves only the modified scenes that client alone changed (its undo
+steps since the last save); a scene another client or the editor's user changed, or one changed
+outside the undo history, plays from memory and stays modified, never written (`play` start's
+`not_saved`). The toolbar's Play saves every modified scene. Auto Save does not run in Play, so a
+crash during Play loses that scene's changes since its last Auto Save backup.
 
 Play and exported builds are made from the scene in memory, so kept unknown components are not
 in them: *Level1.scene: 2 components this editor does not know are kept in the file but not in

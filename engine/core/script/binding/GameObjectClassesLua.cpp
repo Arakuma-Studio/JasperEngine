@@ -209,6 +209,12 @@ bool jasperengine::luabridgeRefuseSelf(lua_State* L, const EntityHandle* handle)
     return true;
 }
 
+const char* jasperengine::luabridgeRefuseArgument(const EntityHandle* handle){
+    if (handle->hasLoadedScene())
+        return nullptr;
+    return "a GameObject that no longer exists: its scene was unloaded (a handle kept across a scene load); test go.exists first";
+}
+
 // The Lua BitmapFont (docs/specs/S51-pixel-fonts.md R29): a loaded bitmap font's metrics and its
 // layout, in whole font pixels
 namespace {
@@ -574,7 +580,9 @@ Entity entityOf(const luabridge::LuaRef& value, const char* field){
 bool luaObjectArg(lua_State* L, int index, Scene*& scene, Entity& entity, std::string* scriptClass = nullptr){
     if (luabridge::isInstance<EntityHandle>(L, index)){
         auto handle = luabridge::get<EntityHandle*>(L, index);
-        if (!handle || !handle.value()){
+        // one a script kept past its scene's unload is no object: its id may name another
+        // GameObject of the Scene playing again (LuaBridge change 11 refuses it in typed decodes)
+        if (!handle || !handle.value() || !handle.value()->hasLoadedScene()){
             return false;
         }
         scene = handle.value()->getScene();
@@ -658,6 +666,24 @@ static int luaGameObjectXYZ(lua_State* L){
     }
     return luaPushXYZ(L, (self->*getter)());
 }
+
+#ifdef JASPERENGINE_PHYSICS_3D
+// CharacterController:move / moveKinematic(motion) -> CollisionFlags, and the part of motion it
+// did not make (Vector3: what blocked it)
+template<int (CharacterController::*mover)(const Vector3&, Vector3*)>
+static int luaCharacterMove(lua_State* L){
+    CharacterController* self = luaNumericSelf<CharacterController>(L);
+    const auto motion = luabridge::Stack<Vector3>::get(L, 2);
+    if (!motion){
+        luaL_error(L, "expected a Vector3 motion");
+    }
+    Vector3 remaining;
+    const int flags = (self->*mover)(*motion, &remaining);
+    lua_pushinteger(L, flags);
+    (void)luabridge::Stack<Vector3>::push(L, remaining);
+    return 2;
+}
+#endif
 
 // GameObject:setParent / parent = : any GameObject handle, a script instance or nil (the root)
 static void luaSetParent(GameObject* self, const luabridge::LuaRef& value, bool worldPositionStays){
@@ -5123,7 +5149,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("getInteger", &Animator::getInteger)
         .addFunction("setBool", &Animator::setBool)
         .addFunction("getBool", &Animator::getBool)
-        // with maxAge: reset when no transition took it within maxAge seconds (else it waits for one)
+        // no maxAge (or < 0): waits for a transition however late (Unity's latch); maxAge > 0: reset
+        // when no transition took it within maxAge seconds of the Animator's time; maxAge 0: the next
+        // Animator update's transitions take it or it is dropped then (a one-frame intent)
         .addFunction("setTrigger",
             luabridge::overload<const std::string&>(&Animator::setTrigger),
             luabridge::overload<const std::string&, float>(&Animator::setTrigger))
@@ -5225,8 +5253,16 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setLookAt",
             luabridge::overload<const Vector3&>(&Animator::setLookAt),
             luabridge::overload<const Vector3&, float>(&Animator::setLookAt))
+        // true when getBonePosition / getBoneRotation give this bone now; false (no warning) for a
+        // bone the rig does not have and until the Animator's rig is bound
         .addFunction("hasBone", &Animator::hasBone)
+        // world position of the bone's last evaluated pose, or nil: nil until the Animator's rig is
+        // bound, i.e. while its model loads, and for a bone the rig does not have (warned once, with
+        // the nearest names); test with hasBone or `if p then`
         .addFunction("getBonePosition", &Animator::getBonePosition)
+        // world rotation of the bone's last evaluated pose, or nil: nil until the Animator's rig is
+        // bound, i.e. while its model loads, and for a bone the rig does not have (warned once, with
+        // the nearest names); test with hasBone or `if r then`
         .addFunction("getBoneRotation", &Animator::getBoneRotation)
         .addProperty("speed", &Animator::getSpeed, &Animator::setSpeed)
         // fps (0 = smooth): every track holds on whole steps from its previous key, transitions
@@ -5623,7 +5659,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addConstructor <void (Scene*, Entity)> ()
         .addProperty("valid", &CharacterController::isValid)
         .addProperty("enabled", &CharacterController::isEnabled, &CharacterController::setEnabled)
-        .addFunction("move", &CharacterController::move)
+        .addFunction("move", &luaCharacterMove<&CharacterController::move>)
+        .addFunction("moveKinematic", &luaCharacterMove<&CharacterController::moveKinematic>)
         .addFunction("simpleMove", &CharacterController::simpleMove)
         .addFunction("trySetSize", &CharacterController::trySetSize)
         .addProperty("center", &CharacterController::getCenter, &CharacterController::setCenter)

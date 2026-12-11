@@ -110,7 +110,26 @@ namespace jasperengine{
         // R11): the spline sampled now (`samples` 2 to 32) into the system's runtime, which keeps
         // it (EmitterRuntime::setPath); clearPath goes back to the unit segment along +X
         void setPath(const spline::SplineData& path, unsigned int samples = particles::kPathDefaultSamples);
+        // back to the unit segment, the component's Path to Authored too
         void clearPath();
+
+        // ---- the component's Path (docs/specs/particle-limits-paths-skinned-shape.md R6, R27),
+        // what a script sets as VisualEffect does: Endpoints between two points or GameObjects (an
+        // object's world position each frame; NULL_ENTITY: the point), or a Spline GameObject
+        void setPathEndpoints(const Vector3& from, Entity fromObject, const Vector3& to, Entity toObject);
+        // false (and a warning) when `spline` has no Spline
+        bool setPathSpline(Entity spline);
+        VisualEffectPathBinding getPathBinding() const;
+        void setPathBinding(const VisualEffectPathBinding& binding);
+
+        // ---- the Skinned Mesh Renderer shape's GameObject (R12); NULL_ENTITY: this one
+        void setSkinnedMeshRenderer(Entity target);
+        Entity getSkinnedMeshRenderer() const;
+
+        // ---- the instance limit (R2): this scene's live systems playing the asset this one plays
+        // (0 for an inline effect), and the same for any asset path in a scene
+        unsigned int getInstanceCount() const;
+        static unsigned int getInstanceCount(Scene* scene, const std::string& asset);
 
         // ---- deprecated (the old Action and its setters)
         void start();

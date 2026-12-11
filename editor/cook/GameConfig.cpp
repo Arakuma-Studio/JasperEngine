@@ -91,6 +91,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.fixedTimestep = settings.getFixedTimestep();
     game.maximumDeltaTime = settings.getMaximumDeltaTime();
     game.smoothStartFrames = settings.getSmoothStartFrames();
+    game.sharedScriptModules = settings.isSharedScriptModules();
     game.inputActions = settings.getInputActionsEnginePath();
     game.navigation = settings.getNavigationSettings().settings;
     game.voxelMaxDimension = settings.getVoxelSettings().maxDimension;

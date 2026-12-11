@@ -3,8 +3,9 @@
 A mesh whose texture is still loading draws without it (the texture before, or a stand-in). The editor's
 screenshot (and the player's waited capture, and Engine::areScenesLoaded, the ready line) wait
 until no texture is loading; past the call's timeout_seconds the screenshot fails and names the
-loads (it used to shoot whatever was there after 6 s). JASPER_TEXTURE_LOAD_DELAY_MS holds every
-async texture decode of this editor that long.
+loads (it used to shoot whatever was there after 6 s). A contact sheet waits likewise for the sprite
+it measures (it framed a 1 px point). JASPER_TEXTURE_LOAD_DELAY_MS holds every async texture decode
+of this editor that long.
 """
 
 from __future__ import annotations
@@ -116,6 +117,42 @@ async def test_timeout_names_the_pending_texture(ed: Editor):
     img, _ = await shoot(ed, "scene")
     share = share_near(img, (230, 30, 30))
     ed.check(share > 0.5, f"the Scene view shows the red texture after all ({share:.0%} of the centre red)")
+
+
+async def test_contact_sheet_waits_for_a_sprites_texture(ed: Editor):
+    """A contact sheet measures and draws its target once the sprite's quad and texture are there: made while
+    its texture loads, the sheet is the one a capture after the load gives, frame and pixels (it measured a
+    1 px point and framed 2 x 2)"""
+    # its texture's held decode must be the only one, inside the capture's 30 s: these tests run before
+    # test_tools_read_an_unbuilt_sprites_material, whose dozen held decodes queue for minutes on a runner
+    # with one Heavy slot; this wait (no texture load left) only covers a small leftover
+    await shoot(ed, "scene", timeout_seconds=60)
+    scene = (await ed.call("create_scene", name="SheetWait", type="2D"))["scene"]["id"]
+    await ed.call("select_scene", scene=scene)
+    entity, since = await unbuilt_sprite(ed, scene, "SheetSprite", fx=False)
+    args = {"target": {"entity": entity, "scene": scene}, "frames": 1, "margin": 0}
+    first = await ed.call_raw("capture_contact_sheet", args, timeout=300)
+    ed.check(not first.is_error, f"capture_contact_sheet: {first.text[:600]}")
+    waited = time.monotonic() - since
+    after = await ed.call_raw("capture_contact_sheet", args, timeout=300)
+    ed.check(not after.is_error and first.images and after.images, f"both captures give a sheet: {after.text[:600]}")
+    loaded = after.value or {}
+    ed.check(loaded.get("cell") != [2, 2], f"the loaded sprite is more than a point: {loaded.get('cell')}")
+    ed.check_eq((first.value or {}).get("cell"), loaded.get("cell"), f"the frame of the sprite made {waited:.1f} s before, as once loaded")
+    # the picture too, not only its size: never the texture's stand-in
+    ed.check(first.images[0][0] == after.images[0][0], f"the sheet of the sprite made {waited:.1f} s before is the loaded one's, byte for byte")
+
+
+async def test_contact_sheet_load_wait_is_bounded(ed: Editor):
+    """Past its load limit (1 ms here: any wait) the capture fails and names the texture it waited for, and how to go on"""
+    env = {"JASPER_TEXTURE_LOAD_DELAY_MS": str(DELAY_MS), "JASPER_TEST_CAPTURE_LOAD_LIMIT_MS": "1"}
+    async with Editor(create=True, name="Contact Sheet Load Limit", env=env) as limited:
+        scene = (await limited.call("create_scene", name="SheetLimit", type="2D"))["scene"]["id"]
+        await limited.call("select_scene", scene=scene)
+        entity, _ = await unbuilt_sprite(limited, scene, "SheetLimit", fx=False)
+        text = await limited.call("capture_contact_sheet", target={"entity": entity, "scene": scene}, frames=1, expect_error=True, timeout=300)
+        limited.check("did not finish loading within" in text and "unbuilt-sheetlimit.png" in text and "get_asset_info" in text,
+                      f"the error names the texture and the fix: {text}")
 
 
 # A Sprite whose texture is still loading has no quad yet (MeshSystem builds it once the texture

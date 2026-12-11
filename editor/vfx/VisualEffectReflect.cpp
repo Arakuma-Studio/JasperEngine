@@ -12,6 +12,7 @@
 
 #include "component/VisualEffectComponent.h"
 #include "vfx/VisualEffectOverrides.h"
+#include "vfx/VisualEffectReflect.h"
 
 namespace jasperengine::editor::reflect {
 
@@ -67,12 +68,19 @@ namespace {
         JE_FIELD(VisualEffectPathBinding, mode, .enumDesc = &kVisualEffectPathMode, .flags = OmitIfDefault,
                  .tooltip = "Authored: the path as drawn. Endpoints: moved, turned and scaled so its ends land on From and To. "
                             "Spline: follows a GameObject's Spline."),
-        JE_FIELD(VisualEffectPathBinding, from, .flags = OmitIfDefault, .unit = Unit::Meters, .tooltip = "Endpoints: where the path starts, world space.",
+        JE_FIELD(VisualEffectPathBinding, from, .flags = OmitIfDefault, .unit = Unit::Meters,
+                 .tooltip = "Endpoints: where the path starts, world space (with a From Object: in that object's space).",
                  .enabledIf = &vfxPathIsEndpoints),
-        JE_FIELD(VisualEffectPathBinding, to, .flags = OmitIfDefault, .unit = Unit::Meters, .tooltip = "Endpoints: where the path ends, world space.",
+        JE_FIELD(VisualEffectPathBinding, to, .flags = OmitIfDefault, .unit = Unit::Meters,
+                 .tooltip = "Endpoints: where the path ends, world space (with a To Object: in that object's space).",
                  .enabledIf = &vfxPathIsEndpoints),
         JE_FIELD(VisualEffectPathBinding, spline, .ops = &ops::Entity, .flags = OmitIfDefault, .tooltip = "Spline: the GameObject with the Spline.",
                  .enabledIf = &vfxPathIsSpline),
+        // (docs/specs/particle-limits-paths-skinned-shape.md R7): a tether between two moving objects
+        JE_FIELD(VisualEffectPathBinding, fromObject, .ops = &ops::Entity, .flags = OmitIfDefault, .label = "From Object",
+                 .tooltip = "Endpoints: the start follows this GameObject (From is then an offset in its space).", .enabledIf = &vfxPathIsEndpoints),
+        JE_FIELD(VisualEffectPathBinding, toObject, .ops = &ops::Entity, .flags = OmitIfDefault, .label = "To Object",
+                 .tooltip = "Endpoints: the end follows this GameObject (To is then an offset in its space).", .enabledIf = &vfxPathIsEndpoints),
     };
 
     // the entries of `overrides` (saved; listed only as "overrides.<name>")
@@ -86,7 +94,6 @@ namespace {
 
 }
 
-JE_REFLECT_STRUCT_TRAITS(VisualEffectPathBinding, kVisualEffectPathBindingStruct);
 const StructDesc kVisualEffectPathBindingStruct = JE_STRUCT_DESC(VisualEffectPathBinding, "VisualEffectPathBinding", kVisualEffectPathFields);
 JE_REFLECT_STRUCT_TRAITS(VisualEffectOverride, kVisualEffectOverrideStruct);
 const StructDesc kVisualEffectOverrideStruct = JE_STRUCT_DESC(VisualEffectOverride, "VisualEffectOverride", kVisualEffectOverrideFields);

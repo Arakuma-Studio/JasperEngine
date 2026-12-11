@@ -937,11 +937,14 @@ namespace {
         return !texture.empty() && (!texture.getId().empty() || texture.isFramebuffer());
     }
 
-    // set and ready to draw: one still loading (Async Loading) or failed shows the Normal texture
-    bool buttonTextureReady(Texture& texture){
+    // Finished when set and ready to draw. One already on the GPU is asked no load(): its pixels
+    // are freed after the upload, and load() would read and decode its file again.
+    ResourceLoadState buttonTextureState(Texture& texture){
         if (!hasButtonTexture(texture))
-            return false;
-        return texture.isFramebuffer() || texture.load().state == ResourceLoadState::Finished;
+            return ResourceLoadState::NotStarted;
+        if (texture.isFramebuffer() || texture.isReady())
+            return ResourceLoadState::Finished;
+        return texture.load().state;
     }
 
 }
@@ -1035,15 +1038,7 @@ void UISystem::applyButtonVisual(Entity entity, ButtonComponent& button, UICompo
         }
     }
 
-    if (buttonOwnsUITexture(button)){
-        // a state without its own texture (or one still loading) keeps the normal one
-        Texture* stateTexture = buttonStateTexture(button, state);
-        const Texture& target = (stateTexture && buttonTextureReady(*stateTexture)) ? *stateTexture : button.textureNormal;
-        if (ui.texture != target){
-            ui.texture = target;
-            ui.needUpdateTexture = true;
-        }
-    }
+    applyButtonTexture(entity, button, ui);
 
     const Vector4 targetColor = buttonStateColor(button, state);
     const float targetScale = editMode ? 1.0f : buttonStateScale(button, state);
@@ -1073,6 +1068,39 @@ void UISystem::applyButtonVisual(Entity entity, ButtonComponent& button, UICompo
         // the Transform is written by the update only (this may run inside a draw or a raycast)
         if (std::find(transitioningButtons.begin(), transitioningButtons.end(), entity) == transitioningButtons.end())
             transitioningButtons.push_back(entity);
+    }
+}
+
+void UISystem::applyButtonTexture(Entity entity, ButtonComponent& button, UIComponent& ui){
+    if (!buttonOwnsUITexture(button))
+        return;
+    // a state without its own texture (or one still loading) keeps the normal one
+    Texture* stateTexture = buttonStateTexture(button, buttonState(button, ui));
+    const ResourceLoadState stateLoad = stateTexture ? buttonTextureState(*stateTexture) : ResourceLoadState::NotStarted;
+    const Texture& target = (stateLoad == ResourceLoadState::Finished) ? *stateTexture : button.textureNormal;
+    if (ui.texture != target){
+        ui.texture = target;
+        ui.needUpdateTexture = true;
+    }
+    // nothing else asks again when the load ends: no state change may come for a long time
+    if (stateLoad == ResourceLoadState::Loading &&
+        std::find(buttonsAwaitingTexture.begin(), buttonsAwaitingTexture.end(), entity) == buttonsAwaitingTexture.end())
+        buttonsAwaitingTexture.push_back(entity);
+}
+
+void UISystem::updateButtonTextureLoads(){
+    if (buttonsAwaitingTexture.empty())
+        return;
+    // a copy: applyButtonTexture puts back the ones still loading
+    std::vector<Entity> entities;
+    entities.swap(buttonsAwaitingTexture);
+    for (Entity entity : entities){
+        if (!isLiveUIEntity(entity))
+            continue;
+        ButtonComponent* button = scene->findComponent<ButtonComponent>(entity);
+        UIComponent* ui = scene->findComponent<UIComponent>(entity);
+        if (button && ui)
+            applyButtonTexture(entity, *button, *ui);
     }
 }
 
@@ -3934,6 +3962,7 @@ void UISystem::update(double dt){
     // Select On Enable and a lost selection, then the state fades (UI clock)
     updateSelection(pickedOnEnable);
     updateButtonTransitions();
+    updateButtonTextureLoads();
 }
 
 bool UISystem::hasPendingImages() const{

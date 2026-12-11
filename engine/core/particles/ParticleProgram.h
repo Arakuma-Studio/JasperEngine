@@ -58,6 +58,9 @@ namespace jasperengine { namespace particles {
         ChFollowSize,
         ChSettled,                    // 1 once a collision made the particle rest (Settle Speed, S49 R14)
         ChPathU,                      // Follow Path: the path position the particle was born at (VFX R11)
+        // uint32: the joint of the Skinned Mesh Renderer a particle was born on, for Follow Bone
+        // (docs/specs/particle-limits-paths-skinned-shape.md R14, R15)
+        ChBone,
         ChCount
     };
     inline constexpr uint32_t kNoParent = 0xffffffffu;
@@ -72,7 +75,7 @@ namespace jasperengine { namespace particles {
 
     JASPERENGINE_API const char* channelName(Channel channel);
     // Channels holding uint32 values (the rest are floats)
-    constexpr bool isIntegerChannel(Channel c){ return c == ChSpawnIndex || c == ChStartColor || c == ChPlaneTick || c == ChTrailSlot || c == ChParentId; }
+    constexpr bool isIntegerChannel(Channel c){ return c == ChSpawnIndex || c == ChStartColor || c == ChPlaneTick || c == ChTrailSlot || c == ChParentId || c == ChBone; }
 
     // ---------------------------------------------------------------- compiled values
 
@@ -142,7 +145,7 @@ namespace jasperengine { namespace particles {
         uint32_t params;      // byte offset of its block in the program's pool
     };
 
-    enum class SpawnShapeKind : uint8_t { Point, Sphere, Hemisphere, Cone, Box, Circle, Donut, Edge, Rectangle, Mesh, Path };
+    enum class SpawnShapeKind : uint8_t { Point, Sphere, Hemisphere, Cone, Box, Circle, Donut, Edge, Rectangle, Mesh, Path, SkinnedMesh };
 
     struct ShapeParams {
         SpawnShapeKind kind = SpawnShapeKind::Point;
@@ -574,6 +577,16 @@ namespace jasperengine { namespace particles {
         // the Path shape and Follow Path read the bound path (VFX R11; the Analytic 'Pth' variant)
         bool pathShape = false;
         bool followPath = false;
+        // a curve or colour value is driven by Distance to Path End: the runtime works out the
+        // path's end each tick (pathEndTransform: the shape's space into the emitter's)
+        bool usesPathEndDistance = false;
+        float pathEndTransform[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+        // the Skinned Mesh Renderer shape (EmitterInput::skin), and Follow Bone (ChBone; its
+        // Strength and Over Lifetime, read per particle by the runtime's bone stage)
+        bool skinnedShape = false;
+        bool followBone = false;
+        float followBoneStrength = 1.0f;
+        CurveParam followBoneCurve;
         // a Follow Parent child (ChParentId; ChFollowQuat* with rotation, ChFollowSize with scale)
         bool followsParent = false;
         bool followsRotation = false;

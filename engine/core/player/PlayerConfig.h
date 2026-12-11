@@ -115,6 +115,9 @@ namespace jasperengine::player {
         double maximumDeltaTime = 0.25;
         // Smooth Start Frames (Time.smoothStartFrames): 0 off
         int smoothStartFrames = 0;
+        // Project Settings > Scripting > Shared Script Modules (#565, LuaBinding::setSharedScriptModules);
+        // "scripting" written only when on
+        bool sharedScriptModules = false;
         // the String Tables' manifest ("l10n/manifest.json") when the game has any (game-ui-localization.md D5)
         std::string localization;
         // the project's assets directory, project-relative ("assets"; empty: the project root),

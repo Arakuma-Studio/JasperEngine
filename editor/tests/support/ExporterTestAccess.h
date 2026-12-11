@@ -24,12 +24,14 @@ namespace jasperengine::editor {
 
         // a source export's Android Studio project written into targetDir (its workspaces/ and
         // platform/ copied there first); the export's error on failure
-        static bool writeAndroidProjectSettings(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error) {
+        static bool writeAndroidProjectSettings(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error,
+                                                bool development = false) {
             exporter.project = project;
             // the settings an export reads (startExport sets them: the project, or a Build Profile's snapshot)
             exporter.settings = project;
             exporter.config.mode = ExportMode::SourceCode;
             exporter.config.targetDir = targetDir;
+            exporter.config.developmentBuild = development;
             const bool ok = exporter.writeAndroidProjectSettings();
             error = exporter.getProgress().errorMessage;
             return ok;
@@ -37,11 +39,13 @@ namespace jasperengine::editor {
 
         // a source export's Xcode workspace written into targetDir (its workspaces/xcode copied there
         // first); the export's error on failure
-        static bool writeAppleProjectSettings(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error) {
+        static bool writeAppleProjectSettings(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error,
+                                              bool development = false) {
             exporter.project = project;
             exporter.settings = project;
             exporter.config.mode = ExportMode::SourceCode;
             exporter.config.targetDir = targetDir;
+            exporter.config.developmentBuild = development;
             const bool ok = exporter.writeAppleProjectSettings();
             error = exporter.getProgress().errorMessage;
             return ok;
