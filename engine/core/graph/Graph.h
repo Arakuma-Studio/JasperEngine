@@ -176,7 +176,11 @@ namespace jasperengine::graph {
         std::string suggestion; // what to do instead ("did you mean 'value'?"), "" when nothing is known
     };
 
+    // What an edit is checked against: cheap enough for every slider move and wire
     JASPERENGINE_API std::vector<Issue> validate(const Graph& graph);
+    // What a whole file read from disk is checked against (a load, a re-import, check, a tool reading
+    // it, a build): validate() and, when that finds no error, the kind's fileChecks
+    JASPERENGINE_API std::vector<Issue> validateFile(const Graph& graph);
     JASPERENGINE_API const char* severityName(Severity severity);
     JASPERENGINE_API Json toJson(const Issue& issue);
 

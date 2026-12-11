@@ -1234,3 +1234,8 @@ Each milestone is one PR that leaves `main` shippable.
   agent guide has 8 bytes left above its required headroom (`tools/mcp/budget.json`), fewer than the
   entry needs. The route is the Tool groups line (`lighting`) and `bake_lighting`'s description,
   which names `jasper://docs/lighting`.
+- **Out of scope no longer: light probes, coloured bounce and multiple bounces** (owner request).
+  `docs/specs/baked-probes-and-indirect.md` adds Baked Indirect (sky visibility, emissive surfaces and up to four
+  coloured bounces in extra layers of this spec's array texture), Light Probes for moving objects, and Baked
+  Reflection Probes. This spec's per-light grey bounce (R45-R49) and "a moving object keeps the scene's ambient
+  light" (§2) stand only for a bake without them.

@@ -64,6 +64,10 @@ namespace jasperengine::player {
         // --command (repeatable; web: ?command=... repeated): console lines run in order, one a
         // frame, from the ready frame (RunControl)
         std::vector<std::string> commands;
+        // --remote-console TOKEN (or the JASPERENGINE_REMOTE_CONSOLE environment variable, which
+        // player::launch reads when the option is absent): a development player listens for the
+        // editor's console lines (docs/specs/console-variables-and-remote-console.md R15-R18)
+        std::string remoteConsoleToken;
         // --perf-summary: the Performance summary's JSON file, written at quit and at each window
         // end (the web prints it instead: ?perf-summary=1)
         std::filesystem::path perfSummary;

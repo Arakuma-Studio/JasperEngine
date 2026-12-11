@@ -58,6 +58,9 @@ namespace jasperengine::editor {
         void setProject(const std::filesystem::path& root, const Walk& walk, const Keeps& keeps);
         // Walks the project on a worker now, so the first files() takes no walk
         void prime();
+        // prime()'s walk is still running: files() now would wait for it (a reader that can come back
+        // next frame asks this first)
+        bool priming() const;
         void clear();
 
         // Every file, sorted. Applies the journal, or walks (on this thread) when it cannot.

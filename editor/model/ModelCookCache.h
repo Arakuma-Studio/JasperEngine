@@ -95,6 +95,9 @@ namespace jasperengine::editor {
         // drawn hard" (one normal per triangle). A record of an older cook has neither.
         std::vector<std::string> openMeshes;
         std::vector<std::string> facetedMeshes;
+        // the lines of openMeshes whose loops are holes in a closed shape (MeshSurfaceStats::
+        // holed): the Audit warns of them. A record of an older cook has none.
+        std::vector<std::string> holedMeshes;
         double cookMs = 0.0;
 
         // "None" or "Up to 0.02% of the model's size"
@@ -130,6 +133,10 @@ namespace jasperengine::editor {
         bool load(const std::string& key, ModelCookRecord& record);
         bool readArtifact(const std::string& key, std::vector<uint8_t>& bytes) const;
         bool store(const std::string& key, const std::vector<uint8_t>& glb, const ModelCookRecord& record, std::string& error);
+        // A record of its own beside the artifacts (<key><suffix>, e.g. an OBJ's surface checks):
+        // written atomically, swept with them
+        bool loadRecord(const std::string& key, const char* suffix, Json& out) const;
+        bool storeRecord(const std::string& key, const char* suffix, const Json& record, std::string& error);
 
         uint64_t totalBytes() const;
         // drops least recently used artifacts until the cache fits its cap; returns bytes freed

@@ -198,6 +198,20 @@ namespace SoLoud
 		virtual result rewind();
 		// Get information. Returns 0 by default.
 		virtual float getInfo(unsigned int aInfoKey);
+
+		// JasperEngine local patch: a voice the mix does not read (past the most voices mixed at
+		// once, or 3D-inaudible) keeps its time (Soloud::advanceHeldVoices_internal).
+		// Source frames it owes, below one frame (a skip takes whole frames)
+		double mHeldFrames;
+		// Frames skipped while held that the source has not caught up with yet (applyHeld does)
+		double mPendingFrames;
+		// Moves the source on by aFrames source frames without output; true when a voice that does not
+		// loop got to its end (it has ended). Base: the frames wait for applyHeld, and a stream of
+		// unknown length never ends while held.
+		virtual bool skipHeld(unsigned int aFrames);
+		// Catches the source up with mPendingFrames before the mix reads it again. Base: reads and
+		// drops them (wrapping a loop at its loop point), the generic "tape" way.
+		virtual void applyHeld(float *aScratch, unsigned int aScratchSize);
 	};
 
 	class Soloud;

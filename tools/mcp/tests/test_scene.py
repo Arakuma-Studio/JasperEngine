@@ -1,6 +1,10 @@
 """Scene and entity MCP contracts, each arranged in its own tiny scene."""
 
 import math
+import os
+from pathlib import Path
+
+import yaml
 
 from harness import Editor
 
@@ -232,6 +236,70 @@ async def test_components(ed: Editor):
     ed.check_eq(await value(ed, sid, empty, "rigidbody", "type"), "dynamic")
 
 
+
+async def test_component_presets(ed: Editor):
+    """scene-check-presets-build-content R19-R21, AC9: copy_component saves a preset (exclude stored), paste_component
+    applies it to two lights in one undo step keeping the excluded property, a mismatch names the preset's component,
+    and the Preset Manager's default applies on add_component"""
+    sid = await scene(ed, "Presets")
+    sun = await create(ed, sid, "Sun", "directional_light")
+    await ed.call("set_properties", scene=sid, entity=sun, values={"light": {"intensity": 6, "color": [1, 0.5, 0.25]}})
+    saved = await ed.call("copy_component", scene=sid, entity=sun, component="light", save_preset="Presets/Sun.preset", exclude=["color"])
+    ed.check_eq([saved["preset"]["component"], saved["preset"]["excluded"]], ["light", ["color"]], f"{saved}")
+    path = saved["preset"]["path"]
+    ed.check((ed.project / path).is_file(), f"the preset file: {path}")
+    await ed.check_error("copy_component", scene=sid, entity=sun, component="light", save_preset="Presets/Bad.preset", exclude=["nope"],
+                         contains="intensity")
+
+    lamps = [await create(ed, sid, name, "point_light") for name in ("Lamp A", "Lamp B")]
+    await ed.call("set_properties", scene=sid, entities=lamps, values={"light": {"intensity": 1, "color": [0, 1, 0]}})
+    applied = await ed.call("paste_component", scene=sid, entities=lamps, preset=path)
+    ed.check_in("intensity", applied["changed"], f"{applied}")
+    for lamp in lamps:
+        ed.check_eq(await value(ed, sid, lamp, "light", "intensity"), 6)
+        ed.check_eq([round(c, 3) for c in (await value(ed, sid, lamp, "light", "color"))[:3]], [0, 1, 0], "an excluded property is kept")
+    await ed.call("undo", scene=sid)
+    ed.check_eq([await value(ed, sid, lamp, "light", "intensity") for lamp in lamps], [1, 1], "one undo reverts both")
+
+    box = await create(ed, sid, "Box", "cube")
+    await ed.check_error("paste_component", scene=sid, entity=box, preset=path, contains="is a Light preset")
+
+    await ed.call("set_project_settings", values={"editor.preset_manager": [{"component": "light", "preset": path, "filter": "Torch*"}]})
+    got = (await ed.call("get_project_settings", keys=["editor.preset_manager"]))["settings"]["editor.preset_manager"]
+    ed.check_eq([got[0]["component"], got[0]["filter"]], ["light", "Torch*"])
+    torch = await create(ed, sid, "Torch 1")
+    other = await create(ed, sid, "Candle")
+    added = await ed.call("add_component", scene=sid, entities=[torch, other], component="light")
+    ed.check_eq(len(added.get("presets_applied", [])), 1, f"the filter picks Torch only: {added}")
+    ed.check_eq(await value(ed, sid, torch, "light", "intensity"), 6)
+    ed.check(await value(ed, sid, other, "light", "intensity") != 6, "Candle gets the plain default")
+    # create_entity applies the default too: to the components it adds, and under what its type sets
+    # itself (a point light keeps its type and intensity)
+    torch2 = await create(ed, sid, "Torch 2", "empty", components=["light"])
+    ed.check_eq(await value(ed, sid, torch2, "light", "intensity"), 6, "create_entity's components get the default preset")
+    torch3 = await create(ed, sid, "Torch 3", "point_light")
+    ed.check_eq(await value(ed, sid, torch3, "light", "intensity"), 30, "a point light's own intensity wins")
+    await ed.check_error("set_project_settings", values={"editor.preset_manager": [{"component": "camera", "preset": path}]},
+                         contains="is a Light preset")
+    if os.environ.get("JE_EVIDENCE_DIR"):
+        await preset_screenshots(ed, sid, sun)
+    await ed.call("set_project_settings", values={"editor.preset_manager": []})
+
+
+async def preset_screenshots(ed: Editor, sid: int, sun: int) -> None:
+    """The component headers' Presets buttons and the Preset Manager page, for a change's evidence
+    (JE_EVIDENCE_DIR set; not part of what the test checks)"""
+    out = Path(os.environ["JE_EVIDENCE_DIR"]) / "presets"
+    out.mkdir(parents=True, exist_ok=True)
+    await ed.call("tool_groups", enable=["editor_ux"])
+    await ed.call("select_entities", scene=sid, entities=[sun])
+    await ed.call("focus_window", window="inspector")
+    await ed.call("wait", frames=6)
+    await ed.screenshot("editor", out / "presets-buttons.png", focus=False, max_width=0)
+    await ed.call("run_command", id="edit.projectSettings", payload="Preset Manager")
+    await ed.call("wait", frames=6)
+    await ed.screenshot("editor", out / "preset-manager.png", focus=False, max_width=0)
+
 async def test_model_and_material_link(ed: Editor):
     sid = await scene(ed, "MaterialIsolation")
     path = ed.project / "assets/materials/Linked.material"
@@ -287,3 +355,82 @@ async def test_rotations_are_unit_quaternions(ed: Editor):
     quat = (await value(ed, sid, cube, "transform", "rotation"))["quat"]
     ed.check(abs(math.sqrt(sum(c * c for c in quat)) - 1) < 1e-5, f"stored normalized: {quat}")
     ed.check(abs(quat[2] - math.sqrt(0.5)) < 1e-4, f"the same rotation: {quat}")
+
+
+TURN_STORED = [0.4823573, 0.1215465, -0.8648481, -0.0677909]   # [w, x, y, z]: a scene file before format 13
+TURN = [0.1215465, -0.8648481, -0.0677909, 0.4823573]          # [x, y, z, w]: the tools' order
+TURN_NAMED = dict(zip("xyzw", TURN))
+OLD_TURN_SCENE = f"""formatVersion: 12
+id: 57901
+name: OldTurn
+scene:
+  backgroundColor: [0.2, 0.2, 0.2, 1]
+sceneType: scene_3d
+mainCamera: 0
+entities:
+  - type: Entity
+    entity: 1001
+    name: Turned
+    components:
+      transform:
+        position: [0, 0, 0]
+        rotation: {TURN_STORED}
+        scale: [1, 1, 1]
+      rigidbody:
+        type: static
+        colliders:
+          - type: box
+            rotation: {TURN_STORED}
+"""
+
+
+def near(got, want, at=1e-5):
+    if isinstance(want, dict):
+        return isinstance(got, dict) and got.keys() == want.keys() and all(abs(got[k] - want[k]) < at for k in want)
+    return isinstance(got, list) and len(got) == len(want) and all(abs(a - b) < at for a, b in zip(got, want))
+
+
+async def test_rotation_one_convention(ed: Editor):
+    """#579 (owner decision 2026-12-08): one rotation through every text boundary. A scene of format 12
+    reads its [w, x, y, z] as written; the tools return [x, y, z, w], their scene-encoding views
+    (detail="yaml", a whole collider list) and the saved file name the components {x, y, z, w}, which
+    the tools take back as they are; Lua keeps Quaternion(w, x, y, z). Red on main: the views and the
+    file held [w, x, y, z], and four numbers in a collider list were read in that order."""
+    await scene(ed, "Turns")   # the project exists once the editor made a scene (a lone run of this test)
+    (ed.project / "scenes").mkdir(exist_ok=True)
+    (ed.project / "scenes/OldTurn.scene").write_text(OLD_TURN_SCENE, encoding="utf-8")
+    sid = (await ed.call("open_scene", scene="scenes/OldTurn.scene"))["scene"]["id"]
+
+    got = (await value(ed, sid, "Turned", "transform", "rotation"))["quat"]
+    ed.check(near(got, TURN), f"the file's [w, x, y, z] read in that order: {got}")
+    yaml_view = (await ed.call("get_entity", scene=sid, entity="Turned", detail="yaml", components=["transform"]))
+    named = yaml_view["components"]["transform"]["rotation"]
+    ed.check(near(named, TURN_NAMED), f"detail=yaml names the components: {named}")
+    colliders = await value(ed, sid, "Turned", "rigidbody", "colliders")
+    ed.check(near(colliders[0]["rotation"], TURN_NAMED), f"a whole collider list names them: {colliders}")
+
+    # the named form goes back into the tools as it is
+    await ed.call("set_transform", scene=sid, entity="Turned", rotation={"euler": [0, 0, 0]})
+    await ed.call("set_transform", scene=sid, entity="Turned", rotation=named)
+    got = (await value(ed, sid, "Turned", "transform", "rotation"))["quat"]
+    ed.check(near(got, TURN), f"set_transform took the named form: {got}")
+    await ed.check_error("set_properties", scene=sid, entity="Turned",
+                         values={"rigidbody": {"colliders": [{"type": "box", "rotation": TURN}]}}, contains="by name")
+    colliders = await value(ed, sid, "Turned", "rigidbody", "colliders")
+    ed.check(near(colliders[0]["rotation"], TURN_NAMED), f"the refused list changed nothing: {colliders}")
+
+    # Lua: Quaternion(w, x, y, z) and the w, x, y, z fields, as game scripts call them
+    lua = (await ed.call("eval_lua", scene=sid, allow_edit_mode=True,
+                         code="local r = GameObject(scene, scene:findEntity('Turned')).rotation return r.w, r.x, r.y, r.z"))["values"]
+    ed.check(near(lua, TURN_STORED), f"Lua reads w, x, y, z by name: {lua}")
+    made = (await ed.call("eval_lua", scene=sid, allow_edit_mode=True,
+                          code="local q = Quaternion(0.4823573, 0.1215465, -0.8648481, -0.0677909) return q.x, q.y, q.z, q.w"))["values"]
+    ed.check(near(made, TURN), f"Quaternion(w, x, y, z) stays the constructor's order: {made}")
+
+    await ed.call("save_scene", scene=sid)
+    text = (ed.project / "scenes/OldTurn.scene").read_text(encoding="utf-8")
+    ed.check(text.startswith("formatVersion: 13\n"), f"saved in format 13: {text[:40]}")
+    saved = yaml.safe_load(text)["entities"][0]["components"]
+    ed.check(near(saved["transform"]["rotation"], TURN_NAMED), f"saved by name: {saved['transform']}")
+    ed.check("            rotation: {x: 0.1215465, y: -0.8648481, z: -0.0677909, w: 0.4823573}\n" in text,
+             f"the untouched collider's exact text, by name:\n{text}")

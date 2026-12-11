@@ -19,6 +19,7 @@
 
 #include "Engine.h"
 #include "Scene.h"
+#include "buffer/ExternalBuffer.h"
 #include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
 #include "component/Transform.h"
@@ -387,6 +388,64 @@ TEST_F(VertexColorRenderGpu, FaceColorsDrawHardEdges){
     EXPECT_EQ(binding->attributes.count(AttributeType::POSITION), 1u);
     EXPECT_EQ(binding->attributes.count(AttributeType::NORMAL), 1u);
     expectGolden("vertex_color_face_hard_edges");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// A mesh's colours equal to its positions, each in a stream of its own: MeshBufferPool shares the
+// equal bytes as one GPU buffer, and every input of the draw reads its stream from offset 0. Each
+// vertex draws its own colour, not the next vertex's (in one bind slot sokol laid the colour out
+// after the position: FaceColorsDrawHardEdges's split copies did so unseen, its draw mode shows no
+// normal). The Draw Mode Vertex Color's R channel shows the colour unlit: R is x across the quad.
+TEST_F(VertexColorRenderGpu, InputsOfEqualBytesDrawTheirOwnVertex){
+    JASPER_REQUIRE_GPU();
+    camera.setOrtho(0.0f, 1.0f, 0.0f, 1.0f, -10.0f, 10.0f);
+    camera.setPosition(0.0f, 0.0f, 5.0f);
+    camera.setTarget(0.0f, 0.0f, 0.0f);
+    // the unit quad, and a fifth vertex no triangle uses: shifted, the quad's last corner reads it
+    // (defined bytes) rather than past the buffer
+    std::vector<float> positions = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+    std::vector<float> colors = positions;
+    std::vector<float> normals;
+    for (int v = 0; v < 5; v++)
+        normals.insert(normals.end(), {0.0f, 0.0f, 1.0f});
+    Mesh quad(&scene);
+    MeshComponent& mesh = quad.getComponent<MeshComponent>();
+    mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
+    mesh.numSubmeshes = 1;
+    mesh.buffer.clear();
+    struct Stream { const char* name; AttributeType type; std::vector<float>* data; };
+    const Stream streams[] = {{"positions", AttributeType::POSITION, &positions}, {"colors", AttributeType::COLOR, &colors},
+                              {"normals", AttributeType::NORMAL, &normals}};
+    for (int s = 0; s < 3; s++){
+        ExternalBuffer& buffer = mesh.eBuffers[s];
+        buffer.setName(streams[s].name);
+        buffer.setType(BufferType::VERTEX_BUFFER);
+        buffer.setUsage(BufferUsage::IMMUTABLE);
+        buffer.setStride(3 * sizeof(float));
+        buffer.setData(reinterpret_cast<unsigned char*>(streams[s].data->data()), streams[s].data->size() * sizeof(float));
+        buffer.addAttribute(streams[s].type, AttributeDataType::FLOAT, 3, 0);
+        buffer.setRenderAttributes(true);
+    }
+    mesh.numExternalBuffers = 3;
+    std::vector<uint16_t> indices = {0, 1, 2, 0, 2, 3};
+    mesh.indices.clear();
+    mesh.indices.setValues(0, mesh.indices.getAttribute(AttributeType::INDEX), indices.size(), (char*)&indices[0], sizeof(uint16_t));
+    scene.getSystem<MeshSystem>()->calculateMeshAABB(mesh);
+    quad.setMaterial(Material());
+
+    render().setDrawMode(ViewDrawMode::VERTEX_COLOR, ViewVertexColorChannel::R);
+    ASSERT_TRUE(settle()) << "the quad never loaded";
+    const std::vector<uint8_t> rgba = capture();
+    Framebuffer& target = GpuEnvironment::target();
+    const int width = (int)target.getWidth();
+    const int height = (int)target.getHeight();
+    ASSERT_EQ(rgba.size(), (size_t)width * (size_t)height * 4u);
+    // at mid height (either row order): x = 0.1 and x = 0.9; shifted, they read 0.9 and 0.5
+    auto redAt = [&](float x){
+        return (int)rgba[((size_t)(height / 2) * (size_t)width + (size_t)(x * (float)width)) * 4u];
+    };
+    EXPECT_NEAR(redAt(0.1f), 26, 20) << "the left of the quad draws its own vertices' colours (x = 0.1)";
+    EXPECT_NEAR(redAt(0.9f), 230, 20) << "the right of the quad draws its own vertices' colours (x = 0.9)";
     EXPECT_NO_ENGINE_ERRORS();
 }
 

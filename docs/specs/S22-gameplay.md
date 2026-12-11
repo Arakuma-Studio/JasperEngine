@@ -676,6 +676,12 @@ Recorded during implementation (branch `feat/s22-gameplay`).
   - upstream's `test_water.py` waited inside one Lua call for `Water.getTime()` to move. The
     clock is now latched once a frame (R29), so it waits frames instead.
   - R37 on C (not enforced): 100 bodies × 4 columns take 0.075 ms a step.
+- **CharacterController.moveKinematic (Owner decision 2026-12-08, #560).** Unity has no such
+  call; a scripted path (a mantle, a ladder) moved the Transform and went through geometry. It is
+  `move` without the step-up, the floor stick, the steep-slope stop and `minMoveDistance`: it still
+  collides and slides (Jolt's CharacterVirtual update), pushes bodies and reports hits as `move`,
+  and resets simpleMove's fall speed. `move` and it also return the part of the motion that was
+  blocked. 3D only: the 2D controller has none.
 
 ## 11. Upstream absorption (SYNC#4)
 

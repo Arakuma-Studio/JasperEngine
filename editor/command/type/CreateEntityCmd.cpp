@@ -3,6 +3,7 @@
 
 #include "pixelart/BitmapFont.h"
 #include "CreateEntityCmd.h"
+#include "preset/Preset.h"
 #include "component/MeshComponent.h"
 #include "component/GridComponent.h"
 #include "component/TilemapLayerComponent.h"
@@ -47,6 +48,7 @@
 #include "component/PositionTweenComponent.h"
 #include "component/ProgressbarComponent.h"
 #include "component/ReflectionProbeComponent.h"
+#include "component/LightProbeGroupComponent.h"
 #include "component/Rigidbody2DComponent.h"
 #include "component/RigidbodyComponent.h"
 #include "component/RotateTracksComponent.h"
@@ -771,6 +773,11 @@ bool editor::CreateEntityCmd::execute(){
         scene->addComponent<ReflectionProbeComponent>(entity, {});
         updateFlags |= Catalog::getComponentStructuralUpdateFlags(ComponentType::ReflectionProbeComponent);
 
+    }else if (type == EntityCreationType::LIGHT_PROBE_GROUP){
+
+        scene->addComponent<Transform>(entity, {});
+        scene->addComponent<LightProbeGroupComponent>(entity, {});
+
     }else if (type == EntityCreationType::UI_DOCUMENT){
 
         // the document file is chosen in the Inspector (Source)
@@ -1198,6 +1205,25 @@ bool editor::CreateEntityCmd::execute(){
         scene->addEntityChild(parent, entity, false);
     }
 
+    // the default presets of the components just made, before the type's own settings
+    if (applyDefaultPresets) {
+        if (!presetsResolved) {
+            presetsResolved = true;
+            for (ComponentType componentType : Catalog::findComponents(scene, entity)) {
+                const DefaultPreset* row = nullptr;
+                std::shared_ptr<const Preset> preset = presets::defaultFor(project, scene, entity, componentType, &row);
+                if (!preset) continue;
+                std::string error;
+                const std::string name = row ? row->path : std::string("default preset");
+                std::unique_ptr<Command> apply(presets::buildApply(project, sceneId, {entity}, *preset, name,
+                                                                   presets::changedFromDefault(scene, entity, componentType), error));
+                if (apply) presetApplies.push_back(std::move(apply));
+                else editor::Out::warning("Preset Manager: %s not applied to \"%s\": %s", name.c_str(), entityName.c_str(), error.c_str());
+            }
+        }
+        for (const std::unique_ptr<Command>& apply : presetApplies) apply->execute();
+    }
+
     // Apply all property setters
     for (const auto& [componentType, properties] : propertySetters) {
         for (const auto& [propertyName, propertySetter] : properties) {
@@ -1240,6 +1266,7 @@ bool editor::CreateEntityCmd::execute(){
 void editor::CreateEntityCmd::undo(){
     SceneProject* sceneProject = project->getScene(sceneId);
 
+    for (auto it = presetApplies.rbegin(); it != presetApplies.rend(); ++it) (*it)->undo();
     if (sceneProject){
         if (addToPrefab){
             for (const auto& child : childEntities){

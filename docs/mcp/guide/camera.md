@@ -69,7 +69,8 @@ self.gameObject:getCameraShaker():shake("assets/shakes/boom.shake", {seed = 7, u
   own instance.
   - The returned `ShakeInstance` groups those instances. Setters change all of them. Getters read
     the first one still alive.
-  - With no global shaker, the handle is invalid and one warning is logged.
+  - With no global shaker, the handle is invalid and every such call (`shake`, `shakeAt`, `kick`,
+    `addTrauma`) logs a warning naming it.
   - `CameraShaker:shake` reaches one shaker, whatever its `global` flag.
 - **Presets.** A preset is one of:
   - a built-in name (the table below);

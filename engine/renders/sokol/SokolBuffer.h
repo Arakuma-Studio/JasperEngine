@@ -7,6 +7,8 @@
 #include "render/Render.h"
 #include "sokol_gfx.h"
 
+#include <cstdint>
+
 namespace jasperengine{
     class SokolBuffer{
 
@@ -16,6 +18,10 @@ namespace jasperengine{
         // usage the live buffer was created with: a sokol buffer keeps it for life,
         // so a usage change means the buffer has to be recreated
         BufferUsage createdUsage = BufferUsage::IMMUTABLE;
+        // the render context it was made in (SystemRender::getContextId): one of a lost context is
+        // neither created nor destroyed here, as sokol may have handed its id to another buffer
+        uint64_t context = 0;
+        bool isCurrent() const;
 
     public:
         SokolBuffer();
@@ -32,7 +38,12 @@ namespace jasperengine{
         BufferUsage getCreatedUsage() const;
 
         sg_buffer get() const;
+        // it holds an id (of whichever context: get() gives none for a lost one)
+        bool hasId() const;
         sg_view getView() const;
+
+        // the memory stats let go of the buffers a context's end took with it (SokolSystem::shutdown)
+        static void forgetTracked();
     };
 }
 

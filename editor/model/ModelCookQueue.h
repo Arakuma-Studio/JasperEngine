@@ -49,6 +49,8 @@ namespace jasperengine::editor {
 
     // The model files of the cook (.gltf, .glb, .fbx)
     bool isModelSource(const std::string& path);
+    // An .obj: loads from its file, no cook, no import settings
+    bool isObjModel(const std::string& path);
 
     struct ModelCookState {
         ModelCookStatus status = ModelCookStatus::None;
@@ -65,8 +67,9 @@ namespace jasperengine::editor {
         int64_t sourceTime = 0;
     };
 
-    // Every model source of the project, asset-relative
-    std::vector<std::string> projectModelSources(const Project& project);
+    // Every model source of the project, asset-relative; with `withObj` its .obj files too (the
+    // Model Audit's rows)
+    std::vector<std::string> projectModelSources(const Project& project, bool withObj = false);
     // The settings of a model as stored (none: the defaults); false with the reason when malformed
     bool modelSettingsOf(const Project& project, const std::string& assetPath, ModelImportSettings& out, std::string* error = nullptr);
     // What a cook of one model for one family reads, gathered on the main thread: its settings

@@ -11,6 +11,7 @@
 #include "component/LightComponent.h"
 #include "external/IconsFontAwesome6.h"
 #include "lighting/BakedLightingData.h"
+#include "lighting/LightBakeCollector.h"
 #include "lighting/LightBakeEditor.h"
 #include "lighting/LightModeRules.h"
 #include "lighting/LightingActions.h"
@@ -176,6 +177,10 @@ void LightingWindow::drawBakeBar(SceneProject& sceneProject) {
         ImGui::SetItemTooltip("A quick full bake: 1 sample a texel, no bounce light");
         if (ImGui::MenuItem("Bake Everything")) lightingui::startBake(project, sceneId, LightBakeRunMode::FULL);
         ImGui::SetItemTooltip("A full final bake of every Mixed light, whatever changed");
+        // docs/specs/baked-probes-and-indirect.md R47
+        if (ImGui::MenuItem("Bake Reflection Probes", nullptr, false, !LightBakeCollector::bakedReflectionProbes(*sceneProject.scene).empty()))
+            lightingui::startReflectionBake(project, sceneId);
+        ImGui::SetItemTooltip("Capture the Baked Reflection Probes again, keeping the rest of the bake");
         ImGui::Separator();
         if (ImGui::MenuItem("Clear Baked Data...", nullptr, false, !sceneProject.scene->getBakedLighting().empty())) askClear = true;
         ImGui::EndPopup();
@@ -226,55 +231,78 @@ void LightingWindow::drawSettings(SceneProject& sceneProject) {
         else fixError.clear();
     };
     ImGui::BeginDisabled(playing);
-    if (ImGui::BeginTable("##LightingSettings", 2, ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("##label", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Texels Per Meter").x + Theme::dpi(16.0f));
-        ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch);
-        for (const lightingui::BakeSettingRow& row : lightingui::bakeSettingRows()) {
-            ImGui::PushID(row.property);
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(row.label);
-            ImGui::SetItemTooltip("%s (needs a bake)", row.help);
-            ImGui::TableNextColumn();
-            ImGui::SetNextItemWidth(-1.0f);
-            const bool editing = editingSetting == row.property;
-            const double current = editing ? editingValue : lightingui::bakeSetting(project, sceneId, row.property);
-            const std::vector<int> allowed = lightingui::allowedSettingValues(row.property);
-            if (!allowed.empty()) {
-                const std::string shown = std::to_string((int)current) + (row.property == std::string("bake_bounce_channels") && current == 0.0 ? " (no bounce)" : "");
-                if (ImGui::BeginCombo("##value", shown.c_str())) {
-                    for (int value : allowed) {
-                        const std::string label = std::to_string(value) + (row.property == std::string("bake_bounce_channels") && value == 0 ? " (no bounce)" : "");
-                        if (ImGui::Selectable(label.c_str(), value == (int)current)) apply(row.property, value);
-                    }
-                    ImGui::EndCombo();
-                }
-            } else if (row.isFloat) {
-                float value = (float)current;
-                const float lowest = bakedlighting::snapTexelsPerMeter(0.0f), highest = bakedlighting::snapTexelsPerMeter(1e9f);
-                if (ImGui::DragFloat("##value", &value, 0.25f, lowest, highest, "%.1f", ImGuiSliderFlags_AlwaysClamp)) {
-                    editingSetting = row.property;
-                    editingValue = value;
-                }
-            } else {
-                int value = (int)current;
-                const int lowest = bakedlighting::snapBounceSamples(0), highest = bakedlighting::snapBounceSamples(INT_MAX);
-                if (ImGui::DragInt("##value", &value, 1.0f, lowest, highest, "%d", ImGuiSliderFlags_AlwaysClamp)) {
-                    editingSetting = row.property;
-                    editingValue = value;
-                }
-            }
-            // a drag or a typed value is one undo step, when it ends
-            if (ImGui::IsItemDeactivated() && editingSetting == row.property) {
-                if (ImGui::IsItemDeactivatedAfterEdit()) apply(row.property, editingValue);
-                editingSetting.clear();
-            }
-            ImGui::SetItemTooltip("%s (needs a bake)", row.help);
-            ImGui::PopID();
+    // a table per section (docs/specs/baked-probes-and-indirect.md R47: Baked Indirect, Light Probes,
+    // Reflection Probes after S105's shadow mask settings)
+    bool table = false;
+    std::string tableId = "##LightingSettings";
+    auto beginTable = [&]() {
+        table = ImGui::BeginTable(tableId.c_str(), 2, ImGuiTableFlags_SizingStretchProp);
+        if (table) {
+            ImGui::TableSetupColumn("##label", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Indirect Resolution").x + Theme::dpi(16.0f));
+            ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch);
         }
-        ImGui::EndTable();
+    };
+    beginTable();
+    for (const lightingui::BakeSettingRow& row : lightingui::bakeSettingRows()) {
+        if (row.section) {
+            if (table) ImGui::EndTable();
+            ImGui::SeparatorText(row.section);
+            tableId = std::string("##LightingSettings") + row.section;
+            beginTable();
+        }
+        if (!table) continue;
+        ImGui::PushID(row.property);
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(row.label);
+        ImGui::SetItemTooltip("%s (needs a bake)", row.help);
+        ImGui::TableNextColumn();
+        ImGui::SetNextItemWidth(-1.0f);
+        const bool editing = editingSetting == row.property;
+        const double current = editing ? editingValue : lightingui::bakeSetting(project, sceneId, row.property);
+        const std::vector<int> allowed = lightingui::allowedSettingValues(row.property);
+        if (row.isBool) {
+            bool value = current != 0.0;
+            if (ImGui::Checkbox("##value", &value)) apply(row.property, value ? 1.0 : 0.0);
+        } else if (row.names) {
+            int value = (int)current;
+            if (ImGui::Combo("##value", &value, row.names)) apply(row.property, value);
+        } else if (!allowed.empty()) {
+            const std::string shown = std::to_string((int)current) + (row.property == std::string("bake_bounce_channels") && current == 0.0 ? " (no bounce)" : "");
+            if (ImGui::BeginCombo("##value", shown.c_str())) {
+                for (int value : allowed) {
+                    const std::string label = std::to_string(value) + (row.property == std::string("bake_bounce_channels") && value == 0 ? " (no bounce)" : "");
+                    if (ImGui::Selectable(label.c_str(), value == (int)current)) apply(row.property, value);
+                }
+                ImGui::EndCombo();
+            }
+        } else if (row.isFloat) {
+            float value = (float)current;
+            const float lowest = row.maximum > row.minimum ? row.minimum : bakedlighting::snapTexelsPerMeter(0.0f);
+            const float highest = row.maximum > row.minimum ? row.maximum : bakedlighting::snapTexelsPerMeter(1e9f);
+            if (ImGui::DragFloat("##value", &value, 0.25f, lowest, highest, "%.1f", ImGuiSliderFlags_AlwaysClamp)) {
+                editingSetting = row.property;
+                editingValue = value;
+            }
+        } else {
+            int value = (int)current;
+            const int lowest = row.maximum > row.minimum ? (int)row.minimum : bakedlighting::snapBounceSamples(0);
+            const int highest = row.maximum > row.minimum ? (int)row.maximum : bakedlighting::snapBounceSamples(INT_MAX);
+            if (ImGui::DragInt("##value", &value, 1.0f, lowest, highest, "%d", ImGuiSliderFlags_AlwaysClamp)) {
+                editingSetting = row.property;
+                editingValue = value;
+            }
+        }
+        // a drag or a typed value is one undo step, when it ends
+        if (ImGui::IsItemDeactivated() && editingSetting == row.property) {
+            if (ImGui::IsItemDeactivatedAfterEdit()) apply(row.property, editingValue);
+            editingSetting.clear();
+        }
+        ImGui::SetItemTooltip("%s (needs a bake)", row.help);
+        ImGui::PopID();
     }
+    if (table) ImGui::EndTable();
     ImGui::EndDisabled();
 }
 
@@ -322,6 +350,31 @@ void LightingWindow::drawStatus(SceneProject& sceneProject) {
     const LightBakeMemory memory = last && last->ok ? last->memory : LightBakeMemory{bytes, bytes, bytes};
     lwRow("Memory", "desktop " + lwBytes(memory.desktop) + ", mobile " + lwBytes(memory.mobile) + ", web " + lwBytes(memory.web));
     lwRow("On disk", diskBytes ? lwBytes(diskBytes) : std::string("-"));
+    // docs/specs/baked-probes-and-indirect.md R47
+    if (data->hasIndirect()) {
+        const uint64_t layerBytes = (uint64_t)data->pageSize * (uint64_t)data->pageSize * 4u * (uint64_t)data->pageCount;
+        lwRow("Baked Indirect", std::to_string(data->pageCount) + " layer" + (data->pageCount == 1 ? "" : "s") + ", " + lwBytes(layerBytes));
+    } else {
+        lwRow("Baked Indirect", data->settings.indirect ? std::string("none (a preview, or no receiver)") : std::string("off"));
+    }
+    if (data->settings.lightProbes != LightProbeBakeMode::OFF) {
+        std::snprintf(text, sizeof(text), "%zu kept, %u inside geometry, %u pruned, %.1f m apart", data->probes.size(), data->probesDropped,
+                      data->probesPruned, data->probeSpacing);
+        lwRow("Light Probes", text);
+    }
+    if (!data->reflectionProbes.empty()) {
+        const LightBakeStaleness* status = bakes.staleness(project, sceneId);
+        size_t staleProbes = 0;
+        if (status) {
+            for (const LightBakeReflectionStatus& probe : status->reflectionProbes) staleProbes += probe.reasons != 0 ? 1 : 0;
+        }
+        std::snprintf(text, sizeof(text), "%zu baked, %zu need a bake", data->reflectionProbes.size(), staleProbes);
+        lwRow("Reflection Probes", text);
+    }
+    if (data->bakeSeconds > 0.0) {
+        std::snprintf(text, sizeof(text), "%.1f s", data->bakeSeconds);
+        lwRow("Bake time", text);
+    }
     if (report) {
         // the numbers of this session's last bake (R28's report)
         std::snprintf(text, sizeof(text), "%s, %u re-traced, %.1f s%s%s", last->ran.c_str(), report->lightsRetraced, last->seconds,

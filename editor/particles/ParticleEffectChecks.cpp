@@ -406,6 +406,8 @@ qa::Json ParticleEffectChecks::metrics(const ParticleMeasurements& m, const std:
     if (m.looping && m.loopSeam >= 0.0) temporal["loop_seam"] = round3(m.loopSeam);
     // the private scene simulates the effect alone
     Json sceneContext = {{"collision_world", "skipped"}, {"force_fields", "skipped"}, {"world_budget", "not_applied"}, {"triggers", "none_sent"}};
+    if (!m.path.empty()) sceneContext["path"] = m.path == "bound" ? "bound" : "unit_segment: pass path_endpoints";
+    if (!m.skinnedMesh.empty()) sceneContext["skinned_mesh"] = m.skinnedMesh == "model" ? "skinned_model" : "none: pass skinned_model";
     return {{"count", count}, {"bounds", bounds}, {"overdraw", overdraw}, {"visibility", visibility}, {"temporal", temporal},
             {"cost", cost(m, platform)}, {"scene_context", sceneContext}};
 }

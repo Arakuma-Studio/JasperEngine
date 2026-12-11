@@ -10,12 +10,14 @@
 #include "util/UIUtils.h"
 #include "App.h"
 #include "Out.h"
+#include "EditorHost.h"
 #include "AppSettings.h"
 #include "Backend.h"
 #include "Theme.h"
 #include "Project.h"
 #include "util/ExternalCodeEditor.h"
 #include "util/FileUtils.h"
+#include "platform/DeviceConsole.h"
 #include "platform/DeviceRunner.h"
 #include "thread/ThreadUtil.h"
 #include <cmath>
@@ -27,6 +29,19 @@ namespace {
     std::map<std::string, std::function<void(const std::string&)>>& messageActions() {
         static std::map<std::string, std::function<void(const std::string&)>> actions;
         return actions;
+    }
+
+    // the commands a feature offers on its lines: the row menu and the details pane's buttons
+    struct ConsoleMessageCommand {
+        std::string prefix;
+        std::string label;
+        std::function<bool(const std::string&)> enabled;
+        std::function<void(const std::string&)> run;
+    };
+
+    std::vector<ConsoleMessageCommand>& messageCommands() {
+        static std::vector<ConsoleMessageCommand> commands;
+        return commands;
     }
 
     std::string hotReloadAsset(const std::string& message) {
@@ -63,7 +78,11 @@ namespace {
 
 }
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
 #include <cstring>
+#include <thread>
 #include <unordered_map>
 
 #include "imgui_internal.h"
@@ -860,6 +879,14 @@ void ConsoleWindow::showList(float height) {
         if (ImGui::MenuItem(ICON_FA_CLIPBOARD_LIST " Copy All", nullptr, false, !rows.empty())) {
             copyAllToClipboard();
         }
+        // a feature's commands on its line (Add to Always Include)
+        bool separated = false;
+        for (const ConsoleMessageCommand& command : messageCommands()) {
+            if (!log || log->message.rfind(command.prefix, 0) != 0) continue;
+            if (!separated) ImGui::Separator();
+            separated = true;
+            if (ImGui::MenuItem(command.label.c_str(), nullptr, false, !command.enabled || command.enabled(log->message))) command.run(log->message);
+        }
         const std::vector<SourceLocation> targets = log ? linkTargets(*log) : std::vector<SourceLocation>();
         if (!targets.empty()) {
             ImGui::Separator();
@@ -945,6 +972,17 @@ void ConsoleWindow::showDetails() {
                 if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) openLocation(targets[i], false);
                 ImGui::PopID();
             }
+        }
+        // a feature's commands on this line, as buttons
+        bool first = true;
+        for (const ConsoleMessageCommand& command : messageCommands()) {
+            if (log->message.rfind(command.prefix, 0) != 0) continue;
+            if (first) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + Theme::dpi(8.0f));
+            else ImGui::SameLine();
+            first = false;
+            ImGui::BeginDisabled(command.enabled && !command.enabled(log->message));
+            if (ImGui::SmallButton(command.label.c_str())) command.run(log->message);
+            ImGui::EndDisabled();
         }
         ImGui::PushStyleColor(ImGuiCol_FrameBg, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
@@ -1074,6 +1112,8 @@ void ConsoleWindow::showDeviceStrip() {
         }
         ImGui::SetItemTooltip("Saved in Recordings/Device/ of the project");
         ImGui::EndDisabled();
+        ImGui::SameLine();
+        showDeviceCommandField(run.device.id, run.device.name, state.running);
         if (!state.running) {
             ImGui::SameLine();
             if (ImGui::SmallButton(ICON_FA_XMARK)) platform::DeviceRuns::get().dismiss(run.device.id);
@@ -1102,12 +1142,134 @@ void ConsoleWindow::showDeviceStrip() {
     ImGui::Separator();
 }
 
+namespace {
+
+    // one remote-console request of the device command field, answered off the UI thread
+    struct DeviceConsoleAsk {
+        std::atomic<bool> done{false};
+        bool ok = false;
+        nlohmann::json answer;
+        std::string error;
+    };
+
+}
+
+struct ConsoleWindow::DeviceCommandField {
+    platform::deviceconsole::CommandField keys;
+    std::array<char, 1024> text{};
+    std::shared_ptr<DeviceConsoleAsk> completion;
+    // what the field shows next frame (a completion arrived, history walked): written by the
+    // input's callback, the only place ImGui takes a change of an active field
+    bool replace = false;
+    std::string replacement;
+    int replacementCursor = 0;
+};
+
+namespace {
+
+    // `failed` (on the main thread) gets why a request did not reach the game
+    std::shared_ptr<DeviceConsoleAsk> askDevice(const std::string& deviceId, nlohmann::json request,
+                                                std::function<void(const std::string& error)> failed = {}) {
+        auto ask = std::make_shared<DeviceConsoleAsk>();
+        jasperengine::thread::spawnNamed("je-device-console", [ask, deviceId, request, failed]() {
+            ask->ok = platform::DeviceRuns::get().console(deviceId, request, ask->answer, ask->error);
+            ask->done = true;
+            if (!ask->ok && failed) getEditorHost().enqueueMainThreadTask([failed, error = ask->error]() { failed(error); });
+        }).detach();
+        return ask;
+    }
+
+    int deviceFieldCallback(ImGuiInputTextCallbackData* data) {
+        auto* field = static_cast<ConsoleWindow::DeviceCommandFieldAccess*>(data->UserData);
+        return field ? field->callback(data) : 0;
+    }
+
+}
+
+int ConsoleWindow::DeviceCommandFieldAccess::callback(ImGuiInputTextCallbackData* data) {
+    DeviceCommandField& f = *field;
+    const std::string line(data->Buf, static_cast<size_t>(data->BufTextLen));
+    auto replaceText = [data](const std::string& text, int cursor) {
+        data->DeleteChars(0, data->BufTextLen);
+        data->InsertChars(0, text.c_str());
+        data->CursorPos = data->SelectionStart = data->SelectionEnd = std::clamp(cursor, 0, data->BufTextLen);
+    };
+    if (data->EventFlag == ImGuiInputTextFlags_CallbackCompletion) {
+        if (f.keys.tab(line, static_cast<size_t>(data->CursorPos), ImGui::GetTime()))
+            f.completion = askDevice(deviceId, {{"complete", line}, {"cursor", data->CursorPos}});
+    } else if (data->EventFlag == ImGuiInputTextFlags_CallbackHistory) {
+        const std::string shown = f.keys.walk(data->EventKey == ImGuiKey_UpArrow ? -1 : 1, line);
+        replaceText(shown, static_cast<int>(shown.size()));
+    } else if (data->EventFlag == ImGuiInputTextFlags_CallbackAlways && f.replace) {
+        f.replace = false;
+        replaceText(f.replacement, f.replacementCursor);
+    }
+    return 0;
+}
+
+// R23: Enter sends the line (the device's log brings its echo and output); Tab asks the device to
+// complete; Up/Down walk what was sent
+void ConsoleWindow::showDeviceCommandField(const std::string& deviceId, const std::string& deviceName, bool running) {
+    std::shared_ptr<DeviceCommandField>& slot = deviceCommandFields[deviceId];
+    if (!slot) slot = std::make_shared<DeviceCommandField>();
+    DeviceCommandField& f = *slot;
+    // a completion that came back: applied when the line is still the one asked about
+    if (f.completion && f.completion->done.load()) {
+        const std::shared_ptr<DeviceConsoleAsk> ask = std::move(f.completion);
+        if (!ask->ok || !ask->answer.contains("completion")) {
+            f.keys.cancelCompletion();
+            if (!ask->ok) Out::error("[%s] remote console: %s", deviceName.c_str(), ask->error.c_str());
+        } else {
+            const platform::deviceconsole::CommandField::Applied applied = f.keys.completed(ask->answer["completion"], f.text.data());
+            if (applied.changed) {
+                f.replace = true;
+                f.replacement = applied.line;
+                f.replacementCursor = static_cast<int>(applied.cursor);
+                // (an inactive field takes the text directly)
+                std::snprintf(f.text.data(), f.text.size(), "%s", applied.line.c_str());
+            }
+            if (!applied.listed.empty()) Out::info("[%s] %s", deviceName.c_str(), applied.listed.c_str());
+        }
+    }
+    ImGui::SetNextItemWidth(Theme::dpi(260.0f));
+    ImGui::BeginDisabled(!running);
+    DeviceCommandFieldAccess access{&f, deviceId};
+    const ImGuiInputTextFlags flags = ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackCompletion |
+                                      ImGuiInputTextFlags_CallbackHistory | ImGuiInputTextFlags_CallbackAlways;
+    if (ImGui::InputTextWithHint("##device-command", "Command (Tab completes)", f.text.data(), f.text.size(), flags, &deviceFieldCallback, &access)) {
+        const std::string line = f.keys.submit(f.text.data());
+        f.text[0] = '\0';
+        if (!line.empty()) {
+            // what failed on the way is said here; the game's own output is in its log
+            askDevice(deviceId, {{"command", line}}, [name = deviceName](const std::string& error) {
+                Out::error("[%s] remote console: %s", name.c_str(), error.c_str());
+            });
+        }
+        // Enter leaves the field: back into it for the next line
+        ImGui::SetKeyboardFocusHere(-1);
+    }
+    ImGui::SetItemTooltip("A console line for the game on %s (its development build's remote console); Tab completes, Up/Down recall", deviceName.c_str());
+    ImGui::EndDisabled();
+}
+
 bool ConsoleWindow::hasSelectedMessage() const {
     return selectedLog() != nullptr;
 }
 
 void ConsoleWindow::copySelectedMessage() {
     if (const LogData* log = selectedLog()) ImGui::SetClipboardText(log->message.c_str());
+}
+
+void ConsoleWindow::addMessageCommand(const std::string& prefix, const std::string& label, std::function<bool(const std::string& message)> enabled,
+                                      std::function<void(const std::string& message)> run) {
+    for (ConsoleMessageCommand& command : messageCommands()) {
+        if (command.prefix == prefix && command.label == label) {
+            command.enabled = std::move(enabled);
+            command.run = std::move(run);
+            return;
+        }
+    }
+    messageCommands().push_back({prefix, label, std::move(enabled), std::move(run)});
 }
 
 void ConsoleWindow::setMessageAction(const std::string& prefix, std::function<void(const std::string& message)> action) {

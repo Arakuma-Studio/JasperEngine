@@ -39,6 +39,7 @@ namespace{
         {ViewDrawMode::BAKED_SHADOW_MASK, "baked_shadow_mask", "Baked Shadow Mask"},
         {ViewDrawMode::LIGHTMAP_TEXEL_DENSITY, "lightmap_texel_density", "Lightmap Texel Density"},
         {ViewDrawMode::BAKED_BOUNCE, "baked_bounce", "Baked Bounce"},
+        {ViewDrawMode::LIGHT_PROBES, "light_probes", "Light Probes"},
     };
 
     struct ChannelName{

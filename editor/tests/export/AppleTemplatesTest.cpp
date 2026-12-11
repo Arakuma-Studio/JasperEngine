@@ -291,4 +291,29 @@ TEST(AppleTemplates, EngineApiSyncSkipsSdkBundles) {
     EXPECT_FALSE(Project::isEngineApiSkippedDir("engine/core/framework"));
 }
 
+// review finding 5: a Development Build compiled through the Xcode workspace has the remote console
+// (RemoteConsole.cpp in both engine targets, JASPERENGINE_REMOTE_CONSOLE=1 defined); a release build
+// defines nothing, so the source compiles to nothing (console-variables-and-remote-console D6)
+TEST(AppleTemplates, DevelopmentXcodeBuildsHaveTheRemoteConsole) {
+    const std::string templatePbx = readTemplateFile(repo / "engine/workspaces/xcode/JasperEngine.xcodeproj/project.pbxproj");
+    EXPECT_NE(templatePbx.find("RemoteConsole.cpp in Sources"), std::string::npos) << "listed in the engine targets";
+    for (const bool development : {false, true}) {
+        jasperengine::test::TestTempDir dir(development ? "apple-remote-console-dev" : "apple-remote-console-release");
+        fs::create_directories(dir / "game" / "assets");
+        std::ofstream(dir / "game" / "project.yaml") << "name: Remote\nassetsDir: assets\nluaDir: assets\n";
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(dir / "game", false));
+        const fs::path target = dir / "export";
+        fs::create_directories(target / "workspaces");
+        fs::copy(repo / "engine/workspaces/xcode", target / "workspaces" / "xcode", fs::copy_options::recursive);
+        fs::create_directories(target / "project" / "assets");
+        Exporter exporter;
+        std::string error;
+        ASSERT_TRUE(ExporterTestAccess::writeAppleProjectSettings(exporter, &project, target, error, development)) << error;
+        const std::string pbx = readTemplateFile(target / "workspaces/xcode/JasperEngine.xcodeproj/project.pbxproj");
+        EXPECT_EQ(pbx.find("\"JASPERENGINE_REMOTE_CONSOLE=1\"") != std::string::npos, development) << (development ? "development" : "release");
+    }
+}
+
 }  // namespace AppleTemplatesTest_cpp

@@ -263,11 +263,20 @@ async def test_a_slow_scene_load_is_not_game_time(ed: Editor):
     await ed.call("create_script", kind="lua", name="SlowInit", content=SLOW_INIT, scene=slow, entity=probe)
     await ed.call("save_scene", scene=slow)
 
-    log, _, time = await play_slow_load(ed, first)
+    # The frame cap raised above the load's 0.4 s hold, so a frame given the load's duration shows it
+    # whole: under a lower cap a runner's stalled frame (the first draws after a load are real time)
+    # reads the same as the load, the cap.
+    cap_before = (await ed.call("get_project_settings", keys=["time.maximum_delta_time"]))["settings"]["time.maximum_delta_time"]
+    await ed.call("set_project_settings", values={"time.maximum_delta_time": 1.0})
+    log, init_frame, time = await play_slow_load(ed, first)
     ed.check_eq(time["smooth"], 0, "Smooth Start Frames is off by default")
-    for frame, (delta, unscaled, steps, _) in enumerate(log):
-        ed.check(delta < time["cap"] - 1e-6 and unscaled < time["cap"] - 1e-6, f"update {frame} after the load got its duration: {log}")
-        ed.check(steps <= 6, f"update {frame} after the load ran catch-up fixed steps: {log}")
+    # the load ran before its frame counted: init+2 is the frame that measured it (without #574's clamp
+    # it gets the 0.4 s). The other frames' deltas are the runner's own frame times, not judged here.
+    measured = [entry for entry in log if entry[3] - init_frame == 2]
+    ed.check_eq(len(measured), 1, f"an update in the frame that measured the load: {log}, init at {init_frame}")
+    for delta, unscaled, steps, frame in measured:
+        ed.check(delta < 0.3 and unscaled < 0.3, f"frame {frame} after the load got its 0.4 s: {log}, init at {init_frame}")
+        ed.check(steps * time["step"] < 0.3, f"frame {frame} after the load ran its catch-up fixed steps: {log}, init at {init_frame}")
 
     await ed.call("set_project_settings", values={"time.smooth_start_frames": 3})
     got = (await ed.call("get_project_settings", keys=["time.smooth_start_frames"]))["settings"]
@@ -281,4 +290,4 @@ async def test_a_slow_scene_load_is_not_game_time(ed: Editor):
         ed.check(delta <= time["step"] + 1e-6 and steps <= 1, f"frame {frame} of the smooth start is capped at the fixed step: {log}")
     ed.check_eq((await ed.call("eval_lua", code="return Time.smoothStartFrames", allow_edit_mode=True))["values"][0], 0,
                 "Play stop gives the editor the default back")
-    await ed.call("set_project_settings", values={"time.smooth_start_frames": 0})
+    await ed.call("set_project_settings", values={"time.smooth_start_frames": 0, "time.maximum_delta_time": cap_before})

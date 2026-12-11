@@ -18,7 +18,8 @@ Projects made before the rename are migrated once with
 | Edit > Duplicate (Ctrl+D) on assets: copies beside the originals named `hero 1.png`, the copies selected | none (new); Copy then Paste in the same folder made such a copy |
 | The Project window's Create menu (toolbar "+", right-click > Create on empty space, a file, a folder, a folder of the tree), the same as Assets > Create, into the right-clicked folder | a Create menu without scripts, only in the folder shown ([docs/editor/project-window.md](editor/project-window.md)) |
 | Maximize On Play (the Game view toolbar; F11, on macOS Control+Cmd+F; Edit > Maximize On Play) | the toolbar toggle only |
-| Preset (a saved set of a component's settings) | a Title Art **Look** (`.titlelook`): a saved style of one title layer, applied by Apply Look (none before) |
+| Preset (a saved set of a component's settings) | **Preset** (`.preset`): one component's values and its excluded properties, from the component header's Presets button (Save Current To..., a click applies one as one undo step); its asset references keep their GUIDs, GameObject references are left out. For a Title Art layer's style, a Title Art **Look** (`.titlelook`, Apply Look) |
+| Preset Manager (Default Presets) | Project Settings > **Preset Manager**: a default preset per component type, with a name filter; Add Component and `add_component` apply the first matching row (`editor.preset_manager`) |
 | Preset Library | the **Title Library** (Looks, Color Schemes, Templates in the Title Designer's Library) (none before) |
 | Swatches / Color Presets | a Title Art **Color Scheme** (`.titlecolors`): colours by role, applied without changing the style (none before) |
 | Console window | Output window |
@@ -106,6 +107,9 @@ Projects made before the rename are migrated once with
 | `ParticleSystem.MinMaxCurve`, `MinMaxGradient`, `ParticleSystemCurveMode`, `ParticleSystemGradientMode` | `MinMaxCurve`, `MinMaxGradient`, `MinMaxCurveMode`, `MinMaxGradientMode` (Lua) |
 | none (Effekseer's easing of a value) | `MinMaxCurve` mode Ease: start, end and an `EaseType` preset (`MinMaxCurve.ease(start, end, EaseType.QUAD_OUT)`), stored as its curve |
 | none (Effekseer's Ring renderer) | Renderer Render Mode Ring (Outer and Inner Radius, Arc, Segments), drawn as a mesh particle |
+| `ParticleSystem.shape.skinnedMeshRenderer`, Shape `SkinnedMeshRenderer` (Emit from Vertex, Edge, Triangle) | the same names: Shape Skinned Mesh Renderer (Vertex or Triangle) and the component's Skinned Mesh Renderer GameObject; Follow Bone (Strength, Over Lifetime) keeps a particle on its birth bone |
+| none (a cap on live instances of an effect) | the effect's Max Instances, When Limited (Skip, Steal Oldest, Use Fallback) and Fallback Effect, as a Sound Event's instance limit |
+| none (a particle effect between two moving objects) | the Particle System's Path (the Visual Effect path binding: Endpoints between points or GameObjects, Spline) and the curve driver Distance to Path End |
 | none (Effekseer's trigger and "inherit position: always") | the effect's Triggers (`sendTrigger(name)`: Play, Pause, Stop, Stop and Clear) and a sub-emitter's Follow Parent (Rotation, Scale) |
 | DOTween's ease with an `AnimationCurve` (`SetEase(curve)`) | the Tween's Ease "Curve" (`EaseType.CURVE`, `TweenComponent.curve`, `tween.curve`) |
 | `LineRenderer.positionCount`, `SetPosition(index, position)`, `GetPosition`, `SetPositions`, `loop`, `useWorldSpace` (0-based indices, as Unity) | none (new): the engine had independent segments only (`addLine`, still there as `mode` Segments) |

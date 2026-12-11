@@ -72,6 +72,10 @@ namespace jasperengine {
 
         // once a frame, before the scenes draw: finishes and publishes within the budget
         static void update();
+        // the frames from now are hidden (a screen transition's held cover, spec S32 deviation):
+        // update() publishes within this budget instead of the Main Thread Budget, and in GL's
+        // deferred mode takes every program due instead of one a frame; 0: visible again
+        static void setCoveredBudgetMs(double ms);
         static bool isIdle();
         // update() until idle or the timeout (tests, the benchmark's start); true when idle
         static bool waitIdle(double timeoutMs);

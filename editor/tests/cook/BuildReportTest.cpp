@@ -252,6 +252,7 @@ TEST(BuildReportTest, TextRoundTrips) {
     report.addFile(odd);
     report.leftOut = {{"textures/big.psd", 900, "cooked_texture"}};
     report.budgets = {{"all", "textures", 1048576, 4000}};
+    report.runtimeKept = {{"scripts/Hud.lua", 2, "assets/ui/icons/*.png", false, 2, 17}, {"scripts/Hud.lua", 5, "assets/bg/*", true, 40, 9000}};
     report.reachability = std::map<std::string, BuildReportReach>{
         {"project.yaml", {"", "", "root", ""}},
         {"scenes/Main.scene", {"project.yaml", "project/scenes[0].filepath", "scene_list", ""}},
@@ -272,6 +273,12 @@ TEST(BuildReportTest, TextRoundTrips) {
     EXPECT_EQ(read.reachability->at("textures/a\tb.png").object, "Root/\u00c9cran");
     EXPECT_EQ(read.leftOut.size(), 1u);
     EXPECT_EQ(read.budgets.size(), 1u);
+    ASSERT_EQ(read.runtimeKept.size(), 2u);
+    EXPECT_EQ(read.runtimeKept[1].pattern, "assets/bg/*");
+    EXPECT_TRUE(read.runtimeKept[1].broad);
+    EXPECT_FALSE(read.runtimeKept[0].broad);
+    EXPECT_EQ(read.runtimeKept[1].count, 40u);
+    EXPECT_EQ(read.runtimeKept[1].line, 5u);
     // a report without a file list, and text that is no report
     BuildReport old;
     ASSERT_TRUE(BuildReport::parse(editor::test::readText(editor::test::fixture("build-report/v1-largest-only.json")), old));

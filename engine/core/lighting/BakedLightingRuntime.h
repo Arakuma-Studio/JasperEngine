@@ -22,6 +22,7 @@
 #include "ecs/Entity.h"
 #include "lighting/BakedLightingData.h"
 #include "lighting/LightingTypes.h"
+#include "lighting/LightProbes.h"
 #include "math/Vector4.h"
 
 #include <cstddef>
@@ -54,6 +55,10 @@ namespace jasperengine {
             int maskLayers = 0;         // mask layers of a page
             int firstBounceLayer = -1;  // its page's first bounce layer; -1: no bounce light baked
             int bounceLayers = 0;
+            // docs/specs/baked-probes-and-indirect.md R7, R8: its page's indirect layer; -1: none
+            int indirectLayer = -1;
+            float indirectScale = 0.0f;
+            int bounceColourLayer = -1;     // docs/specs/baked-probes-and-indirect.md R63, -1: grey bounce
             // lightmap UV to the page's normalised texture coordinate: uv * xy + zw
             Vector4 scaleOffset;
         };
@@ -99,6 +104,21 @@ namespace jasperengine {
         bool hasDepthTiles() const;
         // a receiver mesh that samples now (one of its submeshes is a receiver and it has not moved)
         bool isSamplingReceiver(Entity mesh) const;
+
+        // docs/specs/baked-probes-and-indirect.md R8, R16-R18: the bake's indirect layers and probes
+        bool hasIndirect() const { return data && data->hasIndirect(); }
+        bool hasProbes() const { return data && !data->probes.empty(); }
+        // a mesh that samples the bake's indirect light (a sampling receiver of a bake with indirect
+        // layers): its ambient is the indirect light, not the probes
+        bool samplesIndirect(Entity mesh) const { return hasIndirect() && isSamplingReceiver(mesh); }
+        // R17: the probes' blend at a point; false (out the zero SH) when no probe is in reach
+        bool sampleProbes(const Vector3& at, lightprobes::Blend& out) const;
+        // how far a probe reaches (0: no probes)
+        float getProbeReach() const { return probeIndex.getReach(); }
+        // counts setData calls: what every mesh's ambient was picked from changed
+        uint64_t getDataGeneration() const { return dataGeneration; }
+        // the probe blends run (tests: a still mesh blends none)
+        uint64_t getProbeBlends() const { return probeBlends; }
         // R23, R32: on a mesh that samples, a light's mean coverage (0..1, weighted by its
         // receivers' texels; 0 for a light listed for its bounce alone); NOT_LISTED when no list of
         // the mesh holds the light; NO_RESTRICTION when the mesh does not sample
@@ -145,6 +165,9 @@ namespace jasperengine {
         uint64_t dataRevision = 0;
         uint64_t stateRevision = 0;
         uint64_t guardChecks = 0;
+        lightprobes::Index probeIndex;
+        uint64_t dataGeneration = 0;
+        mutable uint64_t probeBlends = 0;
 
         void resolve();
         // a guard: true when the entry's state changed

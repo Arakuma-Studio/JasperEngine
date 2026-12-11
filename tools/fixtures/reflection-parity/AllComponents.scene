@@ -3531,10 +3531,26 @@ entities:
             value: 1.5
   - type: Entity
     entity: 1121
-    name: LaunchPadComponent
+    name: LightProbeGroupComponent
     components:
       transform:
         position: [120, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      lightprobegroup:
+        size: [6, 3, 8]
+        spacing: 0.75
+  - type: Entity
+    entity: 1122
+    name: LaunchPadComponent
+    components:
+      transform:
+        position: [121, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3552,11 +3568,11 @@ entities:
         refireDelay: 0.75
         layers: 5
   - type: Entity
-    entity: 1122
+    entity: 1123
     name: LaunchPad2DComponent
     components:
       transform:
-        position: [121, 0, 0]
+        position: [122, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3574,11 +3590,11 @@ entities:
         refireDelay: 1.25
         layers: 3
   - type: Entity
-    entity: 1123
+    entity: 1124
     name: AreaEffectorComponent
     components:
       transform:
-        position: [122, 0, 0]
+        position: [123, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3598,11 +3614,11 @@ entities:
         angularDrag: 0.25
         forceTarget: collider
   - type: Entity
-    entity: 1124
+    entity: 1125
     name: AreaEffector2DComponent
     components:
       transform:
-        position: [123, 0, 0]
+        position: [124, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3622,11 +3638,11 @@ entities:
         angularDrag: 0.5
         forceTarget: collider
   - type: Entity
-    entity: 1125
+    entity: 1126
     name: SurfaceEffectorComponent
     components:
       transform:
-        position: [124, 0, 0]
+        position: [125, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3643,11 +3659,11 @@ entities:
         forceScale: 0.5
         direction: [0, 0, -1]
   - type: Entity
-    entity: 1126
+    entity: 1127
     name: SurfaceEffector2DComponent
     components:
       transform:
-        position: [125, 0, 0]
+        position: [126, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true

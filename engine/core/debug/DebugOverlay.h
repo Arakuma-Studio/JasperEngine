@@ -68,6 +68,12 @@ namespace jasperengine {
         static void toggleConsole();
         static bool isConsoleVisible();
 
+        // the console's tab: the log and the command field, or the console variables
+        // (docs/specs/console-variables-and-remote-console.md R12); kept while the overlay runs
+        enum class ConsoleTab { Console, Variables };
+        static void setConsoleTab(ConsoleTab tab);
+        static ConsoleTab getConsoleTab();
+
         // Off, Fps or Full (another value is refused with a warning)
         static void setStatsMode(DebugOverlaySettings::Stats mode);
         static DebugOverlaySettings::Stats getStatsMode();

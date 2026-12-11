@@ -795,8 +795,9 @@ TEST_F(EffectStateful, UniformBlocksAreAppliedWhole){
                 {"u_fs_effectRipples", sizeof(EffectInstance::ripples)}};
             for (const auto& [block, applied] : fixed){
                 unsigned int declared = 0;
-                if (data.getUniformBlockMembers(block, declared) && declared > 0)
+                if (data.getUniformBlockMembers(block, declared) && declared > 0){
                     EXPECT_EQ(declared, applied) << what << ": " << block;
+                }
             }
             // the parameters: the variant's own block, never empty once declared
             unsigned int declared = 0;

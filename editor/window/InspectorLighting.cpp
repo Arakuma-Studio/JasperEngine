@@ -21,6 +21,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <string>
 
 using namespace jasperengine;
@@ -59,6 +60,37 @@ void editor::InspectorWindow::drawLightBakeStatus(SceneProject* sceneProject, En
     if (ImGui::Button("Bake##light_bake")) lightingui::startBake(project, sceneProject->id, LightBakeRunMode::DIRTY);
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Generate Lighting: bake this scene's stale and new Mixed lights (Window > Rendering > Lighting)");
+}
+
+void editor::InspectorWindow::drawBakedReflectionProbeStatus(SceneProject* sceneProject, Entity entity){
+    if (sceneProject->playState != ScenePlayState::STOPPED) return;
+    LightBakeEditor& bakes = LightBakeEditor::get();
+    const LightBakeStaleness* staleness = bakes.staleness(project, sceneProject->id);
+    const LightBakeReflectionStatus* status = staleness ? staleness->findReflectionProbe(entity) : nullptr;
+    const bool running = bakes.isRunning(sceneProject->id);
+    std::string text = "Not baked";
+    if (status && status->reasons == 0){
+        text = "Baked";
+    }else if (status && !(status->reasons & REFLECTION_STALE_NOT_BAKED)){
+        char moved[64];
+        std::snprintf(moved, sizeof(moved), "moved %.2f m", status->movedBy);
+        text = std::string("Needs a bake: ") + ((status->reasons & REFLECTION_STALE_PROBE_MOVED) ? std::string(moved)
+                                                : std::string(reflectionStaleReasonNames(status->reasons).front()));
+    }
+    propertyHeader("");
+    const ImVec4 color = running || (status && status->reasons == 0) ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : Theme::Colors::WarningText;
+    const float buttonWidth = ImGui::CalcTextSize("Bake").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+    const float textRight = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - buttonWidth - ImGui::GetStyle().ItemSpacing.x;
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushTextWrapPos(textRight);
+    ImGui::TextColored(color, "%s", running ? "Baking..." : text.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), textRight + ImGui::GetStyle().ItemSpacing.x));
+    ImGui::BeginDisabled(running);
+    if (ImGui::Button("Bake##reflection_bake")) lightingui::startReflectionBake(project, sceneProject->id);
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Bake Reflection Probes: capture this scene's Baked probes from the static scene (Window > Rendering > Lighting)");
 }
 
 void editor::InspectorWindow::drawMeshLightmapHelp(SceneProject* sceneProject, Entity entity){

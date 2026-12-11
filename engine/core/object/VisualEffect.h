@@ -97,6 +97,10 @@ namespace jasperengine{
         bool setGradient(const std::string& name, const Gradient& gradient);
         // R29: this play's path bindings; false (and a warning) when the effect has no such path
         bool setPathEndpoints(const std::string& path, const Vector3& from, const Vector3& to);
+        // the same with ends that follow GameObjects (NULL_ENTITY: the point; with an object the point
+        // is an offset in its space): the component's Path Binding, resolved every frame
+        // (docs/specs/particle-limits-paths-skinned-shape.md R7)
+        bool setPathEndpoints(const std::string& path, const Vector3& from, Entity fromObject, const Vector3& to, Entity toObject);
         bool setPath(const std::string& path, GameObject* spline);
         bool clearPath(const std::string& path);
 

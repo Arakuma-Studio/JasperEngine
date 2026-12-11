@@ -1353,6 +1353,21 @@ else()
     set(JASPERENGINE_TEST_RUNNER_DEFAULT OFF)
 endif()
 option(JASPERENGINE_TEST_RUNNER "Compile the project test runner (--run-tests)" ${JASPERENGINE_TEST_RUNNER_DEFAULT})
+# A diagnostic of draws that read past their buffers (renders/sokol/SokolDrawRangeCheck.h, issue #347):
+# off, nothing of it is compiled. The environment variable of the same name, when set, decides at
+# every configure, so the game an editor configures (an exported Compile build) inherits it
+option(JASPERENGINE_DRAW_RANGE_CHECK "Check every draw's vertex, index and instance ranges against its buffers and log the ones that read past" OFF)
+if(NOT "$ENV{JASPERENGINE_DRAW_RANGE_CHECK}" STREQUAL "")
+    set(JASPERENGINE_DRAW_RANGE_CHECK "$ENV{JASPERENGINE_DRAW_RANGE_CHECK}" CACHE BOOL "" FORCE)
+endif()
+if(JASPERENGINE_DRAW_RANGE_CHECK)
+    message(STATUS "JasperEngine: draw range check ON")
+endif()
+# The remote console (core/debug/RemoteConsole, docs/specs/console-variables-and-remote-console.md D6):
+# where the profiler is on by default (the editor, the unit tests, Debug and Development Builds); a
+# release player compiles none of it, and its sites to nothing
+option(JASPERENGINE_REMOTE_CONSOLE "Compile the remote console (console lines from the editor into a running development build)"
+    ${JASPERENGINE_PROFILER_DEFAULT})
 # Tracy remote profiling of a running development game (desktop and Android, libs/tracy)
 option(JASPERENGINE_TRACY "Send the profiler's zones, frames and plots to Tracy" OFF)
 if(JASPERENGINE_TRACY)
@@ -1696,6 +1711,8 @@ set(JASPERENGINE_SRCS
     core/lighting/LightEffects.cpp
     core/lighting/LightPatterns.cpp
     core/lighting/LightPresets.cpp
+    # light probes at run time (docs/specs/baked-probes-and-indirect.md R17)
+    core/lighting/LightProbes.cpp
     core/picking/BinnedSah.cpp
     core/picking/MeshBvh.cpp
     core/picking/MeshBvhSimd_avx2.cpp
@@ -2367,6 +2384,9 @@ list(APPEND JASPERENGINE_SRCS core/object/voxel/GroundQuery.cpp)
 if(JASPERENGINE_TEST_RUNNER AND NOT JASPERENGINE_INPUT_SCRIPTS)
     message(FATAL_ERROR "JASPERENGINE_TEST_RUNNER needs JASPERENGINE_INPUT_SCRIPTS: replay cases run input scripts")
 endif()
+if(JASPERENGINE_REMOTE_CONSOLE)
+    list(APPEND JASPERENGINE_SRCS core/debug/RemoteConsole.cpp)
+endif()
 if(JASPERENGINE_TEST_RUNNER)
     list(APPEND JASPERENGINE_SRCS core/test/TestOptions.cpp core/test/TestResults.cpp core/test/TestRunner.cpp core/test/TestScan.cpp
                                   core/player/PlayerTests.cpp)
@@ -2449,6 +2469,7 @@ set(RENDER_SOKOL_SRC
     renders/sokol/SokolPassRecorder.cpp
     renders/sokol/SokolTraceHub.cpp
     renders/sokol/SokolVramTracker.cpp
+    renders/sokol/SokolDrawRangeCheck.cpp
 )
 
 # The engine build a C++ script library must be made for (ToolchainFingerprint.h): the
@@ -2641,10 +2662,12 @@ target_compile_definitions(jasperengine
         JASPERENGINE_BACKEND_TIME=$<OR:$<BOOL:${JASPERENGINE_TESTS}>,$<BOOL:${JASPERENGINE_HTMLUI_TESTS}>>
         JASPERENGINE_AUDIO_CAPTURE=$<BOOL:${JASPERENGINE_AUDIO_CAPTURE}>
         JASPERENGINE_DEVELOPMENT_BUILD=$<OR:$<BOOL:${JASPERENGINE_DEVELOPMENT_BUILD}>,$<CONFIG:Debug>>
+        JASPERENGINE_REMOTE_CONSOLE=$<BOOL:${JASPERENGINE_REMOTE_CONSOLE}>
         # missing-translation capture (game-ui-localization.md D8): where the profiler is on by default
         # (the editor, Development Builds, Debug, the unit tests) and in the HTML UI tests
         JASPERENGINE_L10N_CAPTURE=$<OR:$<BOOL:${JASPERENGINE_PROFILER_DEFAULT}>,$<BOOL:${JASPERENGINE_HTMLUI_TESTS}>>
         JASPERENGINE_TRACY=$<BOOL:${JASPERENGINE_TRACY}>
+        JASPERENGINE_DRAW_RANGE_CHECK=$<BOOL:${JASPERENGINE_DRAW_RANGE_CHECK}>
         JASPERENGINE_NAVIGATION=$<BOOL:${JASPERENGINE_NAVIGATION}>
         JASPERENGINE_TERRAIN_WORLD=$<BOOL:${JASPERENGINE_TERRAIN_WORLD}>
         JASPERENGINE_SOUND_LAYER=$<BOOL:${JASPERENGINE_SOUND_LAYER}>
@@ -2698,6 +2721,10 @@ if(WIN32)
     # mfplat.dll and mfreadwrite.dll are loaded at run time (Windows N editions lack them without
     # the Media Feature Pack, platform/win/MediaFoundationBackend.cpp); mfuuid is static GUIDs
     target_link_libraries(jasperengine PRIVATE winhttp iphlpapi mfuuid ole32)
+    # the remote console's loopback listener (Winsock)
+    if(JASPERENGINE_REMOTE_CONSOLE)
+        target_link_libraries(jasperengine PRIVATE ws2_32)
+    endif()
 elseif(APPLE)
     target_link_libraries(jasperengine PRIVATE "-framework Foundation" "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")

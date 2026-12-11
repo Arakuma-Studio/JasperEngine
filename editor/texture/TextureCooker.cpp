@@ -3,7 +3,9 @@
 
 #include "TextureCooker.h"
 
+#include "texture/IBLEnvironment.h"
 #include "texture/Ktx2.h"
+#include "texture/MipChain.h"
 #include "texture/TextureData.h"
 #include "texture/TextureDecode.h"
 #include "texture/TextureFallback.h"
@@ -70,6 +72,49 @@ namespace {
         if (!Ktx2::write(desc, out, error, 9, zstdCompress))
             out.clear();
         return out;
+    }
+
+    // Convolution Type Specular (docs/specs/baked-probes-and-indirect.md R27): the six faces' levels
+    // become IBLEnvironment's GGX chain of the level-0 size, down to one texel
+    bool prefilterSpecularLevels(PreparedTexture& prepared, std::string& error){
+        if (prepared.faces.size() != 6 || prepared.layout != PreparedTexture::Layout::RGBA8 || prepared.levelCount() < 1 ||
+                prepared.width != prepared.height || prepared.width < 1){
+            error = "Convolution Type Specular needs a square colour cube (RGBA8 faces)";
+            return false;
+        }
+        const int size = prepared.width;
+        std::array<TextureData, 6> faces;
+        for (int f = 0; f < 6; f++){
+            MipLevel& base = prepared.faces[(size_t)f][0];
+            // (a view of the prepared pixels: no copy owns them)
+            TextureData face(base.width, base.height, (unsigned int)base.pixels.size(), ColorFormat::RGBA, 4, base.pixels.data());
+            face.setDataOwned(false);
+            faces[(size_t)f] = face;
+        }
+        // at most the runtime's levels (the shader reads lod roughness * ENV_GGX_LODS); a face under 128
+        // texels has fewer, its roughest level then standing for the rougher ones
+        int levels = 1;
+        while ((size >> levels) >= 1 && levels < IBLEnvironment::SPECULAR_MIPS) levels++;
+        std::vector<std::vector<uint8_t>> chain;
+        if (!IBLEnvironment::prefilterSpecular(faces, size, levels, chain)){
+            error = "the cube's faces could not be read for its specular convolution";
+            return false;
+        }
+        for (int f = 0; f < 6; f++){
+            std::vector<MipLevel> levelsOfFace((size_t)levels);
+            for (int level = 0; level < levels; level++){
+                const int side = std::max(size >> level, 1);
+                const size_t faceBytes = (size_t)side * (size_t)side * 4;
+                MipLevel& out = levelsOfFace[(size_t)level];
+                out.width = side;
+                out.height = side;
+                out.pixels.assign(chain[(size_t)level].begin() + (std::ptrdiff_t)(faceBytes * (size_t)f),
+                                  chain[(size_t)level].begin() + (std::ptrdiff_t)(faceBytes * (size_t)(f + 1)));
+            }
+            prepared.faces[(size_t)f] = std::move(levelsOfFace);
+        }
+        prepared.hasAlpha = false;
+        return true;
     }
 
     std::atomic<uint64_t> textureSourceDecodes{0};
@@ -150,6 +195,7 @@ std::string TextureCooker::flagsText(uint32_t flags){
     add(TEXTURE_FLAG_CPU_READABLE, "cpu");
     add(TEXTURE_FLAG_STREAMABLE, "streamable");
     add(TEXTURE_FLAG_CUBE, "cube");
+    add(TEXTURE_FLAG_GGX, "ggx");
     return text;
 }
 
@@ -391,6 +437,11 @@ TextureCookResult TextureCooker::cook(TextureCookCache& cache, const TextureCook
         face.releaseImageData();
     if (!preparedOk)
         return result;
+    // docs/specs/baked-probes-and-indirect.md R27: Convolution Type Specular, the GGX chain in place of
+    // the mips (every level down to one texel), before the levels are encoded
+    const bool ggx = cube && plan.resolved.convolution == TextureConvolution::Specular;
+    if (ggx && !prefilterSpecularLevels(prepared, result.error))
+        return result;
     if (cancelled && cancelled()){
         result.cancelled = true;
         result.error = "cancelled";
@@ -403,8 +454,10 @@ TextureCookResult TextureCooker::cook(TextureCookCache& cache, const TextureCook
     if (plan.resolved.preserveCoverage) flags |= TEXTURE_FLAG_COVERAGE;
     if (prepared.layout == PreparedTexture::Layout::RGBAF) flags |= TEXTURE_FLAG_DISPLAY_ENCODED;
     if (plan.resolved.cpuReadable) flags |= TEXTURE_FLAG_CPU_READABLE;
-    if (plan.resolved.streamable && !plan.resolved.cpuReadable && prepared.levelCount() > 1) flags |= TEXTURE_FLAG_STREAMABLE;
+    // (a GGX chain keeps every level: dropping the sharp ones would bind rough levels as sharp)
+    if (plan.resolved.streamable && !plan.resolved.cpuReadable && !ggx && prepared.levelCount() > 1) flags |= TEXTURE_FLAG_STREAMABLE;
     if (cube) flags |= TEXTURE_FLAG_CUBE;
+    if (ggx) flags |= TEXTURE_FLAG_GGX;
 
     TextureEncodeRequest encode;
     encode.prepared = &prepared;
@@ -424,8 +477,9 @@ TextureCookResult TextureCooker::cook(TextureCookCache& cache, const TextureCook
         return result;
     }
     std::vector<uint8_t> cpuCopy;
-    const bool needsCpuCopy = cube && (gpuFormatInfo(plan.choice.format).compressed || plan.choice.codec != TextureCodec::Raw ||
-                                       prepared.layout != PreparedTexture::Layout::RGBA8);
+    // (a prefiltered cube is bound as it is: nothing prefilters it on the CPU at load)
+    const bool needsCpuCopy = cube && !ggx && (gpuFormatInfo(plan.choice.format).compressed || plan.choice.codec != TextureCodec::Raw ||
+                                               prepared.layout != PreparedTexture::Layout::RGBA8);
     if (needsCpuCopy){
         cpuCopy = makeCpuCopy(prepared, result.error);
         if (cpuCopy.empty())

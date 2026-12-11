@@ -81,6 +81,18 @@ namespace jasperengine::editor {
         std::string reason;
     };
 
+    // What a path a shipped Lua script builds at runtime kept under Referenced Only (its pattern:
+    // project-relative, '*' the runtime part), how many assets and their bytes on disk; broad: too
+    // short to tell, everything under its prefix kept
+    struct BuildReportRuntimeKept {
+        std::string script;
+        uint32_t line = 1;
+        std::string pattern;
+        bool broad = false;
+        uint64_t count = 0;
+        uint64_t bytes = 0;
+    };
+
     // A light a .lightbake ships without the data of, because it was not BAKED as the build ran
     // (docs/specs/S105-baked-dynamic-lighting.md R86): the game draws it as a Realtime light
     struct BuildReportUnbakedLight {
@@ -88,6 +100,16 @@ namespace jasperengine::editor {
         std::string scene;          // the shipped scene(s) referencing it
         uint64_t entity = 0;
         std::string name;           // its GameObject
+    };
+
+    // Windows Code Signing: what signed the build and which of its files (absent when it was off)
+    struct BuildReportSigning {
+        std::string method;                 // "pfx", "artifact_signing"
+        std::string tool;                   // "signtool", "osslsigncode"
+        std::string timestamp;              // the RFC 3161 server ("" none)
+        std::vector<std::string> files;     // signed and verified, build paths
+        std::vector<std::string> kept;      // signed already (a vendor's DLL), left as they were
+        bool empty() const { return files.empty() && kept.empty(); }
     };
 
     class BuildReport {
@@ -111,8 +133,11 @@ namespace jasperengine::editor {
         std::vector<BuildReportBudget> budgets;
         // S98 REQ-10: the assets Asset Stripping and Exclude From Build left out, in path order
         std::vector<BuildReportStripped> stripped;
+        // what runtime-built paths kept under Referenced Only (absent when empty), in script order
+        std::vector<BuildReportRuntimeKept> runtimeKept;
         // S105 R86 (absent when empty: a build without baked lighting writes the report it did)
         std::vector<BuildReportUnbakedLight> lightsWithoutBakedData;
+        BuildReportSigning signing;
         // a web build's download estimate (S99 R10: webDownloadGzipBytes); 0 for other builds
         uint64_t downloadBytesGzip = 0;
 

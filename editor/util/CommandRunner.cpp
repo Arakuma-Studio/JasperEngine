@@ -726,8 +726,8 @@ bool editor::CommandRunner::launchDetached(const fs::path& exe, const fs::path& 
 }
 
 bool editor::CommandRunner::runArgs(const std::vector<std::string>& args, const fs::path& workingDir,
-                                    const std::function<void(const std::string&)>& onLine, int* exitCode) {
-    const bool ok = run(args, workingDir, onLine);
+                                    const std::function<void(const std::string&)>& onLine, int* exitCode, const Environment* environment) {
+    const bool ok = run(args, workingDir, onLine, environment);
     if (exitCode) *exitCode = lastExitCode;
     return ok;
 }

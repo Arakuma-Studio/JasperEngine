@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ModelPool.h"
+#include "io/StrippedAssets.h"
 #include "ObjModelData.h"
 
 #include "tiny_gltf.h"
@@ -56,7 +57,10 @@ uint32_t ModelPool::generation(const std::string& id){
 std::shared_ptr<tinygltf::Model> ModelPool::getGLTF(const std::string& id){
     std::lock_guard<std::recursive_mutex> lock(getPoolMutex());
     auto it = getMap().find(id);
-    return it == getMap().end() ? nullptr : it->second;
+    if (it == getMap().end()) return nullptr;
+    // a pooled model the game takes again is a load a build must serve too (StrippedAssets)
+    if (it->second) StrippedAssets::noteLoad(id);
+    return it->second;
 }
 
 std::shared_ptr<tinygltf::Model> ModelPool::addGLTF(const std::string& id, std::shared_ptr<tinygltf::Model> model){
@@ -74,7 +78,9 @@ std::shared_ptr<tinygltf::Model> ModelPool::addGLTF(const std::string& id, std::
 std::shared_ptr<ObjModelData> ModelPool::getObj(const std::string& id){
     std::lock_guard<std::recursive_mutex> lock(getPoolMutex());
     auto it = getObjMap().find(id);
-    return it == getObjMap().end() ? nullptr : it->second;
+    if (it == getObjMap().end()) return nullptr;
+    if (it->second) StrippedAssets::noteLoad(id);
+    return it->second;
 }
 
 std::shared_ptr<ObjModelData> ModelPool::addObj(const std::string& id, std::shared_ptr<ObjModelData> model){

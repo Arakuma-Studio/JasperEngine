@@ -14,6 +14,8 @@
 
 namespace jasperengine::editor {
 
+    class ModelCookCache;
+
     struct ModelHeader {
         long long triangles = 0;
         long long vertices = 0;
@@ -33,9 +35,26 @@ namespace jasperengine::editor {
         std::vector<std::string> usedExtensions;
         std::vector<std::string> buffers;   // external buffer files, relative to the model
         uint64_t fileBytes = 0;             // the file and its external buffers
+        // an OBJ's surface checks, as a cook records a glTF's (ModelCookRecord::openMeshes,
+        // holedMeshes): no cook measures an OBJ
+        std::vector<std::string> openMeshes;
+        std::vector<std::string> holedMeshes;
     };
 
     // `file` is a .gltf or .glb; false with the reason when it is not readable glTF
     bool readModelHeader(const std::filesystem::path& file, ModelHeader& out, std::string& error);
+    // An .obj, read as MeshSystem::loadOBJ reads it (tinyobj's triangles; a face with a position out
+    // of range left out) and measured as the one mesh games draw: triangles, vertices (one per
+    // distinct position, texture coordinate and normal), bytes as the engine holds them, and its
+    // open edges (ModelCooker::measureSurface). Kept by path, size and time: an unchanged file is
+    // read once. With `cache` (the project's model cook cache) the reading is also kept there,
+    // keyed by the file's bytes and kObjSurfaceVersion: the editor and `check --models` read
+    // each other's.
+    bool readObjHeader(const std::filesystem::path& file, ModelHeader& out, std::string& error, ModelCookCache* cache = nullptr);
+
+    // bumped when what readObjHeader keeps changes: the measurement or its rule
+    // (ModelCooker::measureSurface, MeshSurfaceStats::holed and kHoleSpanShare, openSurfaceLine's
+    // words) or the counts; every OBJ is then measured again
+    constexpr int kObjSurfaceVersion = 1;
 
 }

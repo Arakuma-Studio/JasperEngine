@@ -300,6 +300,7 @@ private:
     static bool autosaveEnabled;
     static int autosaveIntervalSeconds;
     static bool networkOffline;
+    static bool checkForUpdates;
     static bool uncompressedTexturePreviews;
     // settingsData parsed into the members
     static bool applySettings(const YAML::Node& node);
@@ -658,6 +659,11 @@ public:
     // makes no network request of its own (Lospec, S43 R8) and says so before trying
     static bool isNetworkOffline();
     static void setNetworkOffline(bool offline);
+
+    // Preferences > General > Network > Check for Updates (settings.yaml network.check_for_updates,
+    // written only when off): a published nightly says when a newer one is out (util/UpdateCheck.h)
+    static bool getCheckForUpdates();
+    static void setCheckForUpdates(bool check);
 
     // Preferences > General > Textures > Uncompressed Desktop Previews (settings.yaml
     // textures.uncompressed_previews): the editor's own desktop cooks are uncompressed, for a

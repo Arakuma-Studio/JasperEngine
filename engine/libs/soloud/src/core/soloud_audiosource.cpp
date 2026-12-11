@@ -102,6 +102,8 @@ namespace SoLoud
 		mDelaySamples = 0;
 		mOverallVolume = 0;
 		mOverallRelativePlaySpeed = 1;
+		mHeldFrames = 0;
+		mPendingFrames = 0;
 	}
 
 	AudioSourceInstance::~AudioSourceInstance()
@@ -180,6 +182,32 @@ namespace SoLoud
 		return SO_NO_ERROR;
 	}
 
+
+	bool AudioSourceInstance::skipHeld(unsigned int aFrames)
+	{
+		mPendingFrames += aFrames;
+		return false;
+	}
+
+	void AudioSourceInstance::applyHeld(float *aScratch, unsigned int aScratchSize)
+	{
+		unsigned int left = (unsigned int)mPendingFrames;
+		mPendingFrames = 0;
+		const unsigned int chunk = mChannels ? aScratchSize / mChannels : 0;
+		while (left > 0 && chunk > 0)
+		{
+			const unsigned int want = left < chunk ? left : chunk;
+			unsigned int got = hasEnded() && !(mFlags & LOOPING) ? 0 : getAudio(aScratch, want, want);
+			if (got < want && (mFlags & LOOPING) && seek(mLoopPoint, aScratch, aScratchSize) == SO_NO_ERROR)
+			{
+				mLoopCount++;
+				got += getAudio(aScratch, want - got, want - got);
+			}
+			if (got == 0)
+				break;
+			left -= got;
+		}
+	}
 
 	AudioSource::AudioSource() 
 	{ 

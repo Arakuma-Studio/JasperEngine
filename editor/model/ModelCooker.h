@@ -64,12 +64,41 @@ namespace jasperengine::editor {
     // welded by position: the edges one triangle uses, and the soft edges (two triangles meeting
     // between 1 degree and the Smoothing Angle) whose corners take another normal on each side
     struct MeshSurfaceStats {
+        // the open edges that touch, as one loop: their bounds, and the area a face spanning
+        // them would have (the magnitude of their vector area)
+        struct OpenLoop {
+            size_t edges = 0;
+            float min[3] = {0.0f, 0.0f, 0.0f};
+            float max[3] = {0.0f, 0.0f, 0.0f};
+            float area = 0.0f;
+        };
         size_t edges = 0;
         size_t openEdges = 0;
         size_t softEdges = 0;
         size_t splitSoftEdges = 0;
+        std::vector<OpenLoop> loops;
+        float surfaceArea = 0.0f;
+        float min[3] = {0.0f, 0.0f, 0.0f};
+        float max[3] = {0.0f, 0.0f, 0.0f};
+        // A face spanning each loop would cover less than this share of the surface: the loops
+        // are holes in a closed shape (a pillar without a cap: 6%, a crate without its lid: 20%,
+        // a sphere less a triangle: under 1%). A sheet's loop runs round the sheet itself, so
+        // its span is about its whole area: a plane, a wall quad, a leaf, a terrain patch and
+        // a card's crossed quads are 70% or more. A short pipe (radius over 0.35 of its length)
+        // reads as a sheet.
+        static constexpr float kHoleSpanShare = 0.35f;
+        // A loop flat on the mesh's lowest face, within this share of its height, is an open base
+        // and no hole: kit meshes leave the face that stands on the floor out on purpose, and a
+        // hole a player sees is on a side or on top. Up is the mesh's +Y as it is drawn: glTF's
+        // by its spec, an FBX's import turns its geometry Y up (FbxImporter: target_axes, Modify
+        // Geometry), an OBJ draws its file's. A loop that also climbs a side is no base.
+        static constexpr float kBaseHeightShare = 0.01f;
         // nearly every soft edge drawn hard (one normal per triangle), on enough of them to tell
         bool faceted() const { return softEdges >= 8 && splitSoftEdges * 20 >= softEdges * 19; }
+        // a loop that is not an open base, and every loop spanning under kHoleSpanShare of
+        // the surface (the hole in a closed shape the Audit warns of)
+        bool holed() const;
+        bool isBase(const OpenLoop& loop) const;
     };
 
     class ModelCooker {
@@ -92,6 +121,9 @@ namespace jasperengine::editor {
         // `positions` and `normals` hold three floats a corner, three corners a triangle; without
         // normals no soft edge is counted
         static MeshSurfaceStats measureSurface(const std::vector<float>& positions, const std::vector<float>& normals, float smoothingAngle);
+        // The Audit's line of a mesh with open edges: "Pillar: 16 open edges in 1 loop, at its
+        // top (y 4)", where each loop is (at most three named)
+        static std::string openSurfaceLine(const std::string& name, const MeshSurfaceStats& stats);
 
         // The bits each lossy level keeps: position, texture coordinate, normal/tangent, colour
         struct QuantizationBits { int position = 0, uv = 0, normal = 0, color = 0; };

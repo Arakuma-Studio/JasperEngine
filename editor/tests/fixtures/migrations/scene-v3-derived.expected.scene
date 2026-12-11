@@ -1,4 +1,4 @@
-formatVersion: 12
+formatVersion: 13
 id: 4103
 name: Derived
 scene:
@@ -52,10 +52,10 @@ entities:
     components:
       transform:
         position: [2, 0, 0]
-        rotation: [1, 0, 0, 0]
+        rotation: {x: 0, y: 0, z: 0, w: 1}
         scale: [2, 2, 2]
         visible: true
-        billboardRotation: [1, 0, 0, 0]
+        billboardRotation: {x: 0, y: 0, z: 0, w: 1}
         billboard: false
         fakeBillboard: false
         cylindricalBillboard: false
@@ -66,10 +66,10 @@ entities:
         components:
           transform:
             position: [0, 1, 0]
-            rotation: [1, 0, 0, 0]
+            rotation: {x: 0, y: 0, z: 0, w: 1}
             scale: [1, 1, 1]
             visible: true
-            billboardRotation: [1, 0, 0, 0]
+            billboardRotation: {x: 0, y: 0, z: 0, w: 1}
             billboard: false
             fakeBillboard: false
             cylindricalBillboard: false

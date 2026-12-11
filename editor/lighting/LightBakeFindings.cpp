@@ -3,6 +3,8 @@
 
 #include "lighting/LightBakeFindings.h"
 
+#include "lighting/LightProbes.h"
+
 #include "lighting/LightBakeCollector.h"
 
 #include "Project.h"
@@ -180,7 +182,9 @@ namespace jasperengine::editor {
     }
 
     uint64_t lightBakeMemoryBytes(const BakedLightingData& data){
-        return (uint64_t)data.layers.size() + (uint64_t)data.depth.size() * sizeof(uint16_t);
+        // (docs/specs/baked-probes-and-indirect.md R43: the indirect layers are in `layers`; a probe is
+        // 64 bytes in memory)
+        return (uint64_t)data.layers.size() + (uint64_t)data.depth.size() * sizeof(uint16_t) + (uint64_t)data.probes.size() * 64u;
     }
 
 
@@ -488,6 +492,87 @@ namespace jasperengine::editor {
                     " times a second below half brightness, which can trouble photosensitive players",
                 Json{{"flashes_per_second", flashes}},
                 lbfSetFix("Light > Effect > Rate", entity, "Light", Json{{"effectRate", 3.0f * stepsPerFlash}}));
+        }
+
+        // docs/specs/baked-probes-and-indirect.md R36: indirect_stale
+        const LightBakeStaleness* staleness = input.staleness;
+        if (staleness && staleness->indirectWanted && staleness->indirectReasons != 0){
+            Json reasons = Json::array();
+            for (const char* name : indirectStaleReasonNames(staleness->indirectReasons)) reasons.push_back(name);
+            const bool notBaked = (staleness->indirectReasons & INDIRECT_STALE_NOT_BAKED) != 0;
+            add("indirect_stale", LightBakeFindingSeverity::Warning, NULL_ENTITY,
+                notBaked ? std::string("Baked Indirect or Light Probes are on and the scene's final bake has none: receivers and moving "
+                                       "objects keep the scene ambient until the next bake")
+                         : std::string("The bake's indirect light and light probes no longer match the scene (") + indirectStaleReasonNames(staleness->indirectReasons).front() +
+                               "): they show the lighting of the last bake until the next",
+                Json{{"reasons", reasons}}, lbfBakeFix());
+        }
+
+        // R37: reflection_probe_stale
+        if (staleness){
+            for (const LightBakeReflectionStatus& status : staleness->reflectionProbes){
+                if (status.reasons == 0) continue;
+                Json reasons = Json::array();
+                for (const char* name : reflectionStaleReasonNames(status.reasons)) reasons.push_back(name);
+                Json details{{"reasons", reasons}};
+                std::string why;
+                if (status.reasons & REFLECTION_STALE_NOT_BAKED){
+                    why = "it has no baked texture: no mesh reflects it";
+                }else if (status.reasons & REFLECTION_STALE_PROBE_MOVED){
+                    details["moved_by"] = status.movedBy;
+                    why = "moved " + lbfNumber(status.movedBy, 2) + " m since its capture";
+                }else{
+                    why = std::string(reflectionStaleReasonNames(status.reasons).front()) + " since its capture";
+                }
+                add("reflection_probe_stale", LightBakeFindingSeverity::Warning, status.entity,
+                    lbfName(scene, status.entity) + " (a Baked Reflection Probe) needs a bake: " + why, std::move(details),
+                    LightBakeFix{"Reflection Probe > Bake, or Lighting window > Generate Lighting", "bake_lighting", Json::object()});
+            }
+        }
+
+        // R38: probe_coverage_gap, the meshes that take probes with none in reach
+        if (data && !data->probes.empty()){
+            lightprobes::Index index;
+            index.build(data->probes, data->probeSpacing);
+            std::set<std::pair<Entity, uint32_t>> receivers;
+            if (data->hasIndirect()){
+                for (const BakedReceiver& receiver : data->receivers) receivers.insert({receiver.entity, 0});
+            }
+            Json gaps = Json::array();
+            size_t count = 0;
+            for (size_t i = 0; i < meshes->size(); i++){
+                const MeshComponent& mesh = meshes->getComponentFromIndex(i);
+                const Entity entity = meshes->getEntity(i);
+                if (!mesh.enabled || !mesh.receiveLights || mesh.lightProbeUsage != LightProbeUsage::BLEND_PROBES || mesh.numSubmeshes == 0) continue;
+                if (receivers.count({entity, 0})) continue;
+                AABB bounds;
+                if (!LightBakeCollector::worldBounds(scene, entity, mesh, bounds)) continue;
+                lightprobes::Blend blend;
+                if (index.blend(data->probes, bounds.getCenter(), blend)) continue;
+                count++;
+                if (gaps.size() < 32){
+                    const Vector3 c = bounds.getCenter();
+                    gaps.push_back(Json{{"entity", entity}, {"name", scene.getEntityName(entity)}, {"position", Json::array({c.x, c.y, c.z})}});
+                }
+            }
+            if (count > 0){
+                add("probe_coverage_gap", LightBakeFindingSeverity::Warning, NULL_ENTITY,
+                    std::to_string(count) + " mesh" + (count == 1 ? "" : "es") + " that take light probes " + (count == 1 ? "has" : "have") +
+                        " none within " + lbfNumber(index.getReach(), 1) + " m: they keep the scene ambient. Add a Light Probe Group over "
+                        "them (GameObject > Light > Light Probe Group) or lower Probe Spacing, then bake",
+                    Json{{"meshes", gaps}, {"count", count}},
+                    LightBakeFix{"GameObject > Light > Light Probe Group over them, then Generate Lighting", "create_entity",
+                                 Json{{"components", Json::array({"LightProbeGroup"})}}});
+            }
+        }
+
+        // R39: probes_over_max, from the last bake
+        if (last && !last->probeGroupsOverMax.empty()){
+            Json groups = Json::array();
+            for (Entity group : last->probeGroupsOverMax) groups.push_back(group);
+            add("probes_over_max", LightBakeFindingSeverity::Error, last->probeGroupsOverMax.front(),
+                "The Light Probe Groups alone place more probes than Max Light Probes: raise it, or a group's Spacing",
+                Json{{"groups", groups}}, lbfSettingFix("Max Light Probes", "max_probes", bakedlighting::MAX_MAX_PROBES));
         }
 
         std::stable_sort(out.begin(), out.end(), [](const LightBakeFinding& a, const LightBakeFinding& b){

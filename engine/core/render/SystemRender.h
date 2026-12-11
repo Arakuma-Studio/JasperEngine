@@ -10,6 +10,7 @@
 #include "texture/TextureFormat.h"
 #include <stddef.h>
 #include <stdint.h>
+#include <atomic>
 #include <functional>
 #include <string>
 #include <vector>
@@ -50,6 +51,8 @@ namespace jasperengine{
         static void setup();
         // a new id each setup: a GPU handle made before means nothing after it
         static uint64_t getContextId();
+        // the counter getContextId reads (isCurrentRenderContext reads it inline)
+        static const std::atomic<uint64_t>& getContextCounter();
 
         // GPU objects of a kind alive now, and the most there can be
         static int getResourcesInUse(GpuResourceKind kind);
@@ -83,6 +86,12 @@ namespace jasperengine{
         static uint64_t getStreamBytesLimit();
         static bool hasStreamStagingLimit();
         static uint64_t getStreamSkippedUploads();
+#if JASPERENGINE_DRAW_RANGE_CHECK
+        // (the draw range diagnostic, sokol/SokolDrawRangeCheck.h) the draws and uploads that read past
+        // their buffers so far, and the entity whose draws follow (named in the log)
+        static uint64_t getDrawRangeViolations();
+        static void setDrawRangeOwner(uint32_t entity, const std::string& name);
+#endif
         // the frame's descriptor sets in Vulkan's per-frame descriptor buffer against
         // Engine::GpuResourceLimits::descriptorBytes (0 on the other backends): the last
         // committed frame's bytes, the most a frame needed, the limit, whether the draws past
@@ -213,6 +222,9 @@ namespace jasperengine{
         static void updateGpuCreation();
         static GpuCreationStats getGpuCreationStats();
         static bool isGpuCreationIdle();
+        // the frames from now are hidden under a screen transition's cover: shaders and pipelines
+        // are published within this budget (ms; 0: visible, the Main Thread Budget)
+        static void setGpuCreationCoveredBudget(double ms);
         // updates until idle or the timeout (tests, the benchmark): true when idle
         static bool waitGpuCreationIdle(double timeoutMs);
         // the GPU is a software rasterizer (llvmpipe, softpipe, SwiftShader): what is drawn costs

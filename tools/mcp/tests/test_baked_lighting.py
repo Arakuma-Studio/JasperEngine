@@ -4,7 +4,8 @@ until the patterns land), creates a preset's light on the surface under the Scen
 and applies one to a light, each one undo step, and an unknown id lists the ids; get_lighting_info's
 sample_effect gives min < max for a candle and min == max without an effect, without Play, and a 30 Hz
 strobe gets the effect_flash_rate finding with its fix; GameObject > Light > Presets runs the same
-command. The bake tools join this file with M2.
+command. The bake tools join this file with M2; baked indirect light, light probes and Baked Reflection Probes
+(docs/specs/baked-probes-and-indirect.md) join the room's tests.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import subprocess
 
 import harness
 from harness import Editor
-from htmlui_pixels import image_difference
+from htmlui_pixels import decode_png, image_difference
 
 CI = True
 EDITOR = {"create": True}
@@ -273,6 +274,183 @@ async def test_play_demotes_a_moved_baked_light(ed: Editor):
         ed.check(demoted, f"a light_demoted finding: {info['findings']}")
     finally:
         await ed.call("play", action="stop")
+
+
+async def test_indirect_probes_and_baked_reflection_probe(ed: Editor):
+    """docs/specs/baked-probes-and-indirect.md AC17, AC18: the open room bakes the sky's indirect light, light
+    probes and a Baked Reflection Probe in one bake; get_lighting_info samples them; a moved probe is stale
+    and mode reflection_probes recaptures it alone; a mesh far from every probe is a coverage gap"""
+    r = await room(ed)
+    probe = (await ed.call("create_entity", scene=r["scene"], type="reflection_probe", name="Room Probe", position=[0, 1.5, 0]))["entity_id"]
+    await ed.call("set_properties", scene=r["scene"], entity=probe, values={"reflectionprobe": {"mode": "baked"}})
+    info = await ed.call("get_lighting_info", scene=r["scene"])
+    stale = [f for f in info["findings"] if f["code"] == "reflection_probe_stale"]
+    ed.check(stale and "not_baked" in stale[0]["details"]["reasons"], f"an unbaked Baked probe: {info['findings']}")
+    ed.check("bake_lighting" in info.get("next", ""), f"next names the bake: {info.get('next')}")
+
+    baked = await ed.call("bake_lighting", scene=r["scene"], mode="full",
+                          settings={"indirect": True, "light_probes": "auto", "probe_spacing": 2, "sky_samples": 64}, timeout_seconds=600)
+    ed.check_eq(baked["status"], "succeeded")
+    ed.check(baked["indirect"]["baked"] and baked["indirect"]["layers"] >= 1, f"the indirect layers: {baked['indirect']}")
+    ed.check(baked["probes"]["kept"] > 0, f"probes kept: {baked['probes']}")
+    ed.check_eq(baked["reflection_probes"]["captured"], 1, f"the probe captured: {baked['reflection_probes']}")
+    ed.check_eq(len(baked["reflection_probes"]["files"]), 1)
+
+    info = await ed.call("get_lighting_info", scene=r["scene"], sample_probe={"position": [0, 1, 0]},
+                         sample_lightmap={"entity": r["meshes"][0], "position": [0, 0, 0]})
+    block = info["scene"]
+    ed.check(block["indirect"]["baked"] and block["probes"]["count"] > 0, f"the scene block: {block}")
+    ed.check(block["bake_seconds"] >= 0 and "memory_budget" in block, f"time and budget: {block}")
+    ed.check([p["baked"] for p in block["reflection_probes"]] == [True], f"the probe is baked: {block['reflection_probes']}")
+    probe_sample = info["probe_sample"]
+    ed.check(probe_sample["in_reach"] and 0.0 < probe_sample["sky_visibility"] <= 1.0, f"the probes' blend: {probe_sample}")
+    lightmap = info["lightmap_sample"]
+    ed.check(lightmap["indirect"] is not None and max(lightmap["indirect"]) > 0.0, f"the floor's indirect texel: {lightmap}")
+    ed.check(0.0 < lightmap["sky_visibility"] < 1.0, f"the walls hide part of the sky: {lightmap}")
+    ed.check(not [f for f in info["findings"] if f["code"] in ("indirect_stale", "reflection_probe_stale")], f"fresh: {info['findings']}")
+    lua = await ed.call("eval_lua", scene=r["scene"], allow_edit_mode=True,
+                        code="local v = LightProbes.sample(scene, Vector3(0, 1, 0)) return LightProbes.count(scene), v.x + v.y + v.z")
+    ed.check(lua["values"][0] == block["probes"]["count"] and lua["values"][1] > 0.0, f"Lua samples the same probes: {lua['values']}")
+
+    await ed.call("set_properties", scene=r["scene"], entity=probe, values={"transform": {"position": [2, 1.5, 0]}})
+    info = await ed.call("get_lighting_info", scene=r["scene"])
+    stale = [f for f in info["findings"] if f["code"] == "reflection_probe_stale"]
+    ed.check(stale and "probe_moved" in stale[0]["details"]["reasons"], f"a moved probe is stale: {info['findings']}")
+    again = await ed.call("bake_lighting", scene=r["scene"], mode="reflection_probes", timeout_seconds=300)
+    ed.check_eq(again["ran"], "reflection_probes", f"the probe alone: {again}")
+    ed.check_eq(again["reflection_probes"]["captured"], 1)
+    info = await ed.call("get_lighting_info", scene=r["scene"])
+    ed.check(info["scene"]["indirect"]["baked"], "the indirect light stays")
+    ed.check(not [f for f in info["findings"] if f["code"] == "reflection_probe_stale"], f"fresh again: {info['findings']}")
+
+    far = (await ed.call("create_entity", scene=r["scene"], type="cube", name="Far Crate", position=[60, 0.5, 0]))["entity_id"]
+    info = await ed.call("get_lighting_info", scene=r["scene"])
+    gap = [f for f in info["findings"] if f["code"] == "probe_coverage_gap"]
+    ed.check(gap and far in [m["entity"] for m in gap[0]["details"]["meshes"]], f"the far crate has no probe: {info['findings']}")
+    ed.check_eq(gap[0]["fix"]["tool"], "create_entity")
+    await ed.call("delete_entities", scene=r["scene"], entities=[far])
+
+    # R50's draw mode, with probes baked: it draws something else than Shaded
+    await ed.call("set_scene_camera", scene=r["scene"], display={"draw_mode": "shaded"})
+    shaded = await ed.screenshot("scene", max_width=320)
+    await ed.call("set_scene_camera", scene=r["scene"], display={"draw_mode": "light_probes"})
+    shot = await ed.screenshot("scene", max_width=320)
+    # (thin circles: every pixel compared)
+    ed.check(image_difference(shaded, shot, step=1) > 0.2, "light_probes differs from Shaded")
+    await ed.call("set_scene_camera", scene=r["scene"], display={"draw_mode": "shaded"})
+
+
+def disc_bounds(spheres: bytes, empty: bytes, left: bool) -> tuple[float, float, float]:
+    """(centre x, centre y, radius) of the sphere in one half of the view: the pixels that change when it is hidden"""
+    w, h, ch, rows = decode_png(spheres)
+    w2, h2, ch2, rows2 = decode_png(empty)
+    assert (w, h) == (w2, h2), f"sizes differ: {w}x{h} vs {w2}x{h2}"
+    xs, ys = [], []
+    for y in range(h):
+        for x in range(0, w // 2) if left else range(w // 2, w):
+            if sum(abs(rows[y][x * ch + k] - rows2[y][x * ch2 + k]) for k in range(3)) > 24:
+                xs.append(x)
+                ys.append(y)
+    assert len(xs) > 50, f"no sphere found in the {'left' if left else 'right'} half ({len(xs)} pixels changed)"
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    return (x0 + x1) / 2, (y0 + y1) / 2, min(x1 - x0, y1 - y0) / 2
+
+
+def mean_in_disc(png: bytes, cx: float, cy: float, radius: float) -> list[float]:
+    w, h, ch, rows = decode_png(png)
+    total, count = [0, 0, 0], 0
+    for y in range(max(0, int(cy - radius)), min(h, int(cy + radius) + 1)):
+        for x in range(max(0, int(cx - radius)), min(w, int(cx + radius) + 1)):
+            if (x - cx) ** 2 + (y - cy) ** 2 <= radius * radius:
+                for k in range(3):
+                    total[k] += rows[y][x * ch + k]
+                count += 1
+    assert count, f"an empty disc at {cx},{cy} r {radius}"
+    return [t / count for t in total]
+
+
+async def test_baked_probe_matches_gpu_capture(ed: Editor):
+    """docs/specs/baked-probes-and-indirect.md R24 to R28: a closed room of emissive walls, each its own colour,
+    seen in a mirror sphere and a rough one. The bake's CPU capture, cooked to a GGX chain (Convolution Type
+    Specular) the runtime binds as it is, draws the spheres as the GPU's own capture of the same room does
+    (mode Static, no texture: captured and prefiltered at load), the mirror's centre included, which a swapped
+    cube face would not"""
+    scene = (await ed.call("create_scene", name="Mirror Room", type="3D"))["scene"]["id"]
+    await ed.call("select_scene", scene=scene)
+    # only the walls' emission lights the room: no sun, no sky, no ambient
+    await ed.call("delete_entities", scene=scene, entities=["Directional Light", "Skybox"])
+    await ed.call("set_scene_settings", scene=scene, settings={"global_illumination_intensity": 0})
+    # inside 6 m: each wall 0.2 m thick, its inner face at 3 m from the centre
+    walls = []
+    for name, position, scale, emission in (
+            ("+X", [3.1, 0, 0], [0.2, 6.4, 6.4], [1, 0, 0]), ("-X", [-3.1, 0, 0], [0.2, 6.4, 6.4], [0, 1, 0]),
+            ("+Y", [0, 3.1, 0], [6.4, 0.2, 6.4], [1, 1, 1]), ("-Y", [0, -3.1, 0], [6.4, 0.2, 6.4], [1, 0, 1]),
+            ("+Z", [0, 0, 3.1], [6.4, 6.4, 0.2], [0, 0, 1]), ("-Z", [0, 0, -3.1], [6.4, 6.4, 0.2], [1, 1, 0])):
+        wall = (await ed.call("create_entity", scene=scene, type="cube", name=f"Wall {name}", position=position,
+                              scale=scale, select=False))["entity_id"]
+        await ed.call("set_properties", scene=scene, entity=wall, values={"mesh": {
+            "contributeBakedLighting": True, "renderInReflectionProbes": True,
+            "submeshes[0].material.baseColorFactor": [0, 0, 0, 1], "submeshes[0].material.metallicFactor": 0,
+            "submeshes[0].material.roughnessFactor": 1, "submeshes[0].material.emissiveFactor": emission}})
+        walls.append(wall)
+    probe = (await ed.call("create_entity", scene=scene, type="reflection_probe", name="Room Probe", position=[0, 0, 0],
+                           select=False))["entity_id"]
+    await ed.call("set_properties", scene=scene, entity=probe, values={"reflectionprobe": {
+        "mode": "baked", "boxSize": [6, 6, 6], "includeSky": False}})
+    # the spheres stay out of both captures: the bake sees only contributors, the GPU capture every mesh in probes
+    spheres = []
+    for name, x, roughness in (("Mirror", -0.75, 0.0), ("Rough", 0.75, 0.5)):
+        sphere = (await ed.call("create_entity", scene=scene, type="sphere", name=name, position=[x, 0, -1],
+                                select=False))["entity_id"]
+        await ed.call("set_properties", scene=scene, entity=sphere, values={"mesh": {
+            "receiveIBL": True, "renderInReflectionProbes": False,
+            "submeshes[0].material.baseColorFactor": [1, 1, 1, 1], "submeshes[0].material.metallicFactor": 1,
+            "submeshes[0].material.roughnessFactor": roughness}})
+        spheres.append(sphere)
+    # looking down -Z from inside: the wall behind the camera is +Z (blue)
+    await ed.call("set_scene_camera", scene=scene, position=[0, 0, 2.4], target=[0, 0, -1],
+                  display={"draw_mode": "shaded", "show_grid_3d": False, "hide_light_icons": True, "hide_selection_outline": True})
+
+    baked = await ed.call("bake_lighting", scene=scene, mode="full", quality="final", timeout_seconds=600)
+    ed.check_eq(baked["status"], "succeeded")
+    ed.check_eq(baked["reflection_probes"]["captured"], 1, f"the probe captured: {baked['reflection_probes']}")
+    files = baked["reflection_probes"]["files"]
+    ed.check(len(files) == 1 and (ed.project / files[0]["file"]).is_file(), f"the probe's cube is written: {files}")
+    got = await ed.call("get_entity", scene=scene, entity=probe, components=["reflectionprobe"])
+    ed.check(got["components"]["reflectionprobe"].get("bakedTexture"), f"bakedTexture set: {got['components']}")
+
+    out = ed.scratch.root / "baked-probe"
+    with_baked = await ed.screenshot("scene", out / "baked.png", scene=scene, max_width=480)
+    await ed.call("set_properties", scene=scene, entities=spheres, values={"mesh": {"enabled": False}})
+    empty = await ed.screenshot("scene", out / "empty.png", scene=scene, max_width=480)
+    await ed.call("set_properties", scene=scene, entities=spheres, values={"mesh": {"enabled": True}})
+
+    await ed.call("set_properties", scene=scene, entity=probe, values={"reflectionprobe": {"mode": "static"}})
+    await ed.call("wait", frames=10)
+    with_static = await ed.screenshot("scene", out / "static.png", scene=scene, max_width=480)
+
+    # 20 of 255 a channel: the bake's faces are 8-bit sRGB PNGs, cooked to BC1 (5:6:5 endpoints), and the GPU
+    # capture filters its own faces (bilinear seams, its prefilter's sample pattern); a swapped face or a wrong
+    # roughness level moves a mean by a whole wall's colour, far more
+    # The rough sphere's 40: its level of the chain comes from two prefilters, the cook's CPU GGX for the bake
+    # and the GPU capture's probefilter pass for Static, which differ by about 30 of 255 at roughness 0.5
+    # (measured on the CI image's software rasteriser) with the same faces
+    for name, left, tolerance in (("mirror", True, 20), ("rough", False, 40)):
+        cx, cy, radius = disc_bounds(with_baked, empty, left)
+        inner = radius * 0.7  # off the silhouette's antialiased edge
+        a = mean_in_disc(with_baked, cx, cy, inner)
+        b = mean_in_disc(with_static, cx, cy, inner)
+        ed.check(all(abs(x - y) <= tolerance for x, y in zip(a, b)),
+                 f"the {name} sphere: Baked {[round(v) for v in a]} vs Static {[round(v) for v in b]}, +-{tolerance}")
+        if left:
+            # the mirror's centre shows one wall, the same one as the GPU's capture shows there: a swapped
+            # face shows another wall's colour (each wall its own)
+            small = max(2.0, radius * 0.1)
+            centre_baked = mean_in_disc(with_baked, cx, cy, small)
+            centre_static = mean_in_disc(with_static, cx, cy, small)
+            ed.check(max(centre_baked) > 150, f"the mirror's centre shows a wall's colour: {[round(v) for v in centre_baked]}")
+            ed.check(all(abs(x - y) <= 40 for x, y in zip(centre_baked, centre_static)),
+                     f"the mirror's centre, Baked {[round(v) for v in centre_baked]} vs Static {[round(v) for v in centre_static]}")
 
 
 async def test_cli_bake_wait_job(ed: Editor):

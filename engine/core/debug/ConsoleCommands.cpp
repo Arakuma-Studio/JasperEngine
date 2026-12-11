@@ -41,6 +41,25 @@ namespace jasperengine::console {
         static Result run(const std::string& line, Source source);
     };
 
+    // a console variable: its rules (the argument spec its values parse with), default and value
+    struct VariableState {
+        VariableSpec spec;
+        ArgSpec arg;
+        ArgValue value;
+        ArgValue defaultValue;
+    };
+
+    // what a variable's line and the built-ins that work on variables do (Call's friend: a read
+    // is not a cheat, a bad value is a usage result)
+    struct VariableOps {
+        static void run(Call& call, const std::shared_ptr<VariableState>& state);
+        // parses, clamps and stores `text` (the callback runs): the result's lines, value or usage;
+        // true when the value changed. Nothing is logged.
+        static bool assign(const std::shared_ptr<VariableState>& state, const std::string& text, Result& result);
+        static void usage(Call& call, const std::string& problem, const std::string& usageText);
+        static void setCheat(Call& call, bool cheat);
+    };
+
 }
 
 namespace jasperengine::console {
@@ -58,6 +77,8 @@ namespace {
         std::vector<CommandSpec> builtIns;
         std::set<std::string> warnedShadows;
         int depth = 0;
+        uint64_t generation = 1;        // an entry added or removed
+        uint64_t valueGeneration = 1;   // a variable's value changed
     };
 
     // allocated by the first registration or execution (spec R22)
@@ -583,6 +604,186 @@ namespace {
         return std::string();
     }
 
+
+    // ---- console variables
+
+    bool variableType(ArgType type){
+        return type == ArgType::String || type == ArgType::Int || type == ArgType::Float || type == ArgType::Bool ||
+               type == ArgType::Enum || type == ArgType::Vector3;
+    }
+
+    // nine significant digits: 0.1 stays 0.1, a tuned 123456.5 keeps its half
+    std::string variableNumberText(double value){
+        char text[64];
+        std::snprintf(text, sizeof(text), "%.9g", value);
+        return text;
+    }
+
+    std::string zeroText(const VariableSpec& spec){
+        switch (spec.type){
+            case ArgType::Int:
+            case ArgType::Float: return "0";
+            case ArgType::Bool: return "false";
+            case ArgType::Enum: return spec.choices.empty() ? std::string() : spec.choices.front();
+            case ArgType::Vector3: return "0,0,0";
+            default: return std::string();
+        }
+    }
+
+    // `text` as the variable's type, not clamped (a range is the set's business); false with the
+    // problem ("value must be ...")
+    bool parseVariableValue(const VariableState& v, const std::string& text, ArgValue& out, std::string& problem){
+        if (v.spec.type == ArgType::String){
+            out = ArgValue();
+            out.type = ArgType::String;
+            out.given = true;
+            out.text = text;
+            return true;
+        }
+        ArgSpec loose = v.arg;
+        loose.min = -std::numeric_limits<double>::infinity();
+        loose.max = std::numeric_limits<double>::infinity();
+        return parseArg(loose, text, out, problem);
+    }
+
+    // Int and Float into the range; true when the value moved
+    bool clampValue(const VariableState& v, ArgValue& value){
+        const double low = v.arg.min, high = v.arg.max;
+        if (value.type == ArgType::Float){
+            const double clamped = std::min(std::max(value.f, low), high);
+            if (clamped == value.f)
+                return false;
+            value.f = clamped;
+            return true;
+        }
+        if (value.type == ArgType::Int){
+            if (std::isfinite(low) && static_cast<double>(value.i) < low){
+                value.i = static_cast<int64_t>(std::ceil(low));
+                value.f = static_cast<double>(value.i);
+                return true;
+            }
+            if (std::isfinite(high) && static_cast<double>(value.i) > high){
+                value.i = static_cast<int64_t>(std::floor(high));
+                value.f = static_cast<double>(value.i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool sameVariableValue(const ArgValue& a, const ArgValue& b){
+        switch (a.type){
+            case ArgType::Int: return a.i == b.i;
+            case ArgType::Float: return a.f == b.f;
+            case ArgType::Bool: return a.b == b.b;
+            case ArgType::Vector3: return !(a.v != b.v);
+            default: return a.text == b.text;
+        }
+    }
+
+    bool variableIsDefault(const VariableState& v){
+        return sameVariableValue(v.value, v.defaultValue);
+    }
+
+    // "float 1..20", "enum (low, high)", "bool"
+    std::string variableKindText(const VariableState& v){
+        std::string text = typeName(v.spec.type);
+        if (v.spec.type == ArgType::Enum){
+            text += " (";
+            for (size_t i = 0; i < v.spec.choices.size(); i++)
+                text += (i ? ", " : "") + v.spec.choices[i];
+            text += ")";
+        }
+        if (std::isfinite(v.arg.min) || std::isfinite(v.arg.max))
+            text += " " + (std::isfinite(v.arg.min) ? variableNumberText(v.arg.min) : std::string()) + ".." +
+                    (std::isfinite(v.arg.max) ? variableNumberText(v.arg.max) : std::string());
+        return text;
+    }
+
+    // "player.jump = 4.5 (default 4, float 1..20, cheat) - jump height"
+    std::string variableReadLine(const VariableState& v){
+        std::string line = v.spec.name + " = " + valueText(v.value) + " (default " + valueText(v.defaultValue) + ", " + variableKindText(v) +
+                           (v.spec.cheat ? ", cheat" : "") + ")";
+        if (!v.spec.description.empty())
+            line += " - " + v.spec.description;
+        return line;
+    }
+
+    nlohmann::json variableJson(const VariableState& v){
+        nlohmann::json out = {{"name", v.spec.name}, {"type", typeName(v.spec.type)}, {"value", valueJson(v.value)},
+                              {"default", valueJson(v.defaultValue)}, {"cheat", v.spec.cheat}, {"description", v.spec.description}};
+        if (std::isfinite(v.arg.min))
+            out["min"] = v.arg.min;
+        if (std::isfinite(v.arg.max))
+            out["max"] = v.arg.max;
+        if (v.spec.type == ArgType::Enum)
+            out["choices"] = v.spec.choices;
+        return out;
+    }
+
+    // stores a new value and calls the variable back (it may go meanwhile: the state is shared)
+    void storeValue(const std::shared_ptr<VariableState>& state, const ArgValue& value){
+        const ArgValue previous = state->value;
+        state->value = value;
+        state->value.given = true;
+        if (registryStorage)
+            registryStorage->valueGeneration++;
+        if (state->spec.onChanged)
+            state->spec.onChanged(state->value, previous);
+    }
+
+    std::shared_ptr<VariableState> findVariable(Registry& r, const std::string& name){
+        for (const CommandSpec& spec : r.game){
+            if (spec.variable && spec.name == name)
+                return spec.variable;
+        }
+        return nullptr;
+    }
+
+    std::vector<std::shared_ptr<VariableState>> allVariables(Registry& r){
+        std::vector<std::shared_ptr<VariableState>> out;
+        for (const CommandSpec& spec : r.game){
+            if (spec.variable)
+                out.push_back(spec.variable);
+        }
+        std::sort(out.begin(), out.end(), [](const auto& a, const auto& b){ return a->spec.name < b->spec.name; });
+        return out;
+    }
+
+    std::vector<std::string> variableNames(const std::string& prefix){
+        std::vector<std::string> out;
+        if (!registryStorage)
+            return out;
+        for (const auto& state : allVariables(*registryStorage)){
+            if (startsWithNoCase(state->spec.name, prefix))
+                out.push_back(state->spec.name);
+        }
+        return out;
+    }
+
+    // the cheat variables back to their defaults (Console Commands off, the session's end)
+    void revertCheatVariables(){
+        if (!registryStorage)
+            return;
+        for (const auto& state : allVariables(*registryStorage)){
+            if (state->spec.cheat && !variableIsDefault(*state))
+                storeValue(state, state->defaultValue);
+        }
+    }
+
+    // the first word a variable's value completes with (enum choices, bool words)
+    std::vector<std::string> variableValueCandidates(const VariableState& v){
+        if (v.spec.type == ArgType::Enum)
+            return v.spec.choices;
+        if (v.spec.type == ArgType::Bool)
+            return boolWords();
+        return {};
+    }
+
+    std::vector<std::string> completeVariableName(int argIndex, const std::string& prefix, const std::vector<std::string>&){
+        return argIndex == 0 ? variableNames(prefix) : std::vector<std::string>();
+    }
+
     // ---- built-in commands
 
     ArgSpec argOf(const char* name, ArgType type, bool optional){
@@ -602,6 +803,12 @@ namespace {
     }
 
     std::string helpLine(const CommandSpec& spec){
+        if (spec.variable){
+            std::string line = spec.name + " = " + valueText(spec.variable->value);
+            if (!spec.description.empty())
+                line += " - " + spec.description;
+            return line + (spec.cheat ? " (variable, cheat)" : " (variable)");
+        }
         std::string line = spec.name;
         if (!spec.description.empty())
             line += " - " + spec.description;
@@ -666,8 +873,12 @@ namespace {
         }
         call.print(helpLine(*spec));
         call.print("Usage: " + usageOf(*spec));
-        for (const ArgSpec& arg : spec->args)
-            call.print(argLine(arg));
+        if (spec->variable){
+            call.print("  " + variableReadLine(*spec->variable));
+        }else{
+            for (const ArgSpec& arg : spec->args)
+                call.print(argLine(arg));
+        }
         call.setValue(describe(*spec));
     }
 
@@ -803,6 +1014,150 @@ namespace {
             spec.run = &runLua;
             add(std::move(spec));
         }
+        {
+            CommandSpec spec;
+            spec.name = "find";
+            spec.description = "lists the commands and variables whose name or description holds the text";
+            spec.args = {argOf("text", ArgType::Rest, false)};
+            spec.run = [](Call& call){
+                const std::string text = consoleLower(call.args()[0].text);
+                nlohmann::json all = nlohmann::json::array();
+                for (const CommandSpec* spec : console::list()){
+                    if (consoleLower(spec->name).find(text) == std::string::npos && consoleLower(spec->description).find(text) == std::string::npos)
+                        continue;
+                    call.print(helpLine(*spec));
+                    all.push_back(describe(*spec));
+                }
+                if (all.empty())
+                    call.print("no command or variable matches '" + call.args()[0].text + "'");
+                call.setValue(all);
+            };
+            add(std::move(spec));
+        }
+        {
+            CommandSpec spec;
+            spec.name = "differences";
+            spec.description = "lists the variables that are not at their default";
+            spec.maxArgs = 0;
+            spec.run = [](Call& call){
+                nlohmann::json all = nlohmann::json::array();
+                for (const auto& state : allVariables(registry())){
+                    if (variableIsDefault(*state))
+                        continue;
+                    call.print(state->spec.name + " = " + valueText(state->value) + " (default " + valueText(state->defaultValue) + ")");
+                    all.push_back({{"name", state->spec.name}, {"value", valueJson(state->value)}, {"default", valueJson(state->defaultValue)},
+                                   {"cheat", state->spec.cheat}});
+                }
+                if (all.empty())
+                    call.print("every variable has its default");
+                call.setValue(all);
+            };
+            add(std::move(spec));
+        }
+        {
+            CommandSpec spec;
+            spec.name = "reset";
+            spec.description = "puts a variable, or every one starting with a prefix (name*; * = all), back to its default";
+            spec.args = {argOf("variable", ArgType::String, false)};
+            spec.complete = &completeVariableName;
+            spec.run = [](Call& call){
+                const std::string& typed = call.args()[0].text;
+                const std::string target = consoleLower(typed);
+                Registry& r = registry();
+                std::vector<std::shared_ptr<VariableState>> chosen;
+                if (!target.empty() && target.back() == '*'){
+                    const std::string prefix = target.substr(0, target.size() - 1);
+                    for (const auto& state : allVariables(r)){
+                        if (state->spec.name.compare(0, prefix.size(), prefix) == 0)
+                            chosen.push_back(state);
+                    }
+                    if (chosen.empty()){
+                        call.fail("no variable starts with '" + prefix + "'");
+                        return;
+                    }
+                }else if (std::shared_ptr<VariableState> state = findVariable(r, target)){
+                    chosen.push_back(state);
+                }else{
+                    const std::string suggestion = closest(target, variableNames(""));
+                    call.fail("no variable '" + typed + "'" + (suggestion.empty() ? std::string() : " (did you mean '" + suggestion + "'?)"));
+                    return;
+                }
+                nlohmann::json names = nlohmann::json::array();
+                for (const auto& state : chosen){
+                    if (variableIsDefault(*state))
+                        continue;
+                    storeValue(state, state->defaultValue);
+                    names.push_back(state->spec.name);
+                }
+                if (chosen.size() == 1)
+                    call.print(chosen[0]->spec.name + " = " + valueText(chosen[0]->value));
+                else
+                    call.print("reset " + std::to_string(names.size()) + " of " + std::to_string(chosen.size()) + " variables");
+                call.setValue(names);
+            };
+            add(std::move(spec));
+        }
+        {
+            CommandSpec spec;
+            spec.name = "toggle";
+            spec.description = "flips a bool variable, steps an enum to its next choice, or steps through the values given";
+            spec.args = {argOf("variable", ArgType::String, false), argOf("values", ArgType::Rest, true)};
+            spec.complete = &completeVariableName;
+            spec.run = [](Call& call){
+                const std::string& typed = call.args()[0].text;
+                const std::shared_ptr<VariableState> state = findVariable(registry(), consoleLower(typed));
+                if (!state){
+                    const std::string suggestion = closest(consoleLower(typed), variableNames(""));
+                    call.fail("no variable '" + typed + "'" + (suggestion.empty() ? std::string() : " (did you mean '" + suggestion + "'?)"));
+                    return;
+                }
+                VariableState& v = *state;
+                const std::vector<std::string> values(call.words().size() > 1 ? call.words().begin() + 1 : call.words().end(), call.words().end());
+                ArgValue next = v.value;
+                std::string problem;
+                if (values.empty()){
+                    if (v.spec.type == ArgType::Bool){
+                        next.b = !v.value.b;
+                        next.text = next.b ? "true" : "false";
+                    }else if (v.spec.type == ArgType::Enum){
+                        const auto at = std::find(v.spec.choices.begin(), v.spec.choices.end(), v.value.text);
+                        next.text = at == v.spec.choices.end() || at + 1 == v.spec.choices.end() ? v.spec.choices.front() : *(at + 1);
+                    }else{
+                        VariableOps::usage(call, "toggle: a " + std::string(typeName(v.spec.type)) + " variable steps through the values given (toggle " +
+                                                 v.spec.name + " 1 2 4).", "toggle <variable> [values...]");
+                        return;
+                    }
+                }else{
+                    // the value after the current one in the list, the first when it is not there
+                    std::vector<ArgValue> parsed;
+                    for (const std::string& word : values){
+                        ArgValue value;
+                        if (!parseVariableValue(v, word, value, problem)){
+                            VariableOps::usage(call, "toggle: " + problem, "toggle <variable> [values...]");
+                            return;
+                        }
+                        clampValue(v, value);
+                        parsed.push_back(value);
+                    }
+                    size_t at = 0;
+                    for (size_t i = 0; i < parsed.size(); i++){
+                        if (sameVariableValue(parsed[i], v.value)){
+                            at = (i + 1) % parsed.size();
+                            break;
+                        }
+                    }
+                    next = parsed[at];
+                }
+                const ArgValue previous = v.value;
+                const bool changed = !sameVariableValue(previous, next);
+                if (changed)
+                    storeValue(state, next);
+                call.print(v.spec.name + " = " + valueText(state->value));
+                call.setValue({{"name", v.spec.name}, {"value", valueJson(state->value)}, {"previous", valueJson(previous)}});
+                VariableOps::setCheat(call, changed && v.spec.cheat);
+            };
+            add(std::move(spec));
+        }
     }
 
     // ---- completion
@@ -825,6 +1180,94 @@ namespace {
         candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
         if (candidates.size() > maxCandidates)
             candidates.resize(maxCandidates);
+    }
+
+    // a command or a variable into the registry (`who` names the API in the refusal)
+    bool addSpec(CommandSpec spec, std::string* error, const char* who){
+        Registry& r = registry();
+        std::string problem = specProblem(spec);
+        if (problem.empty() && spec.name == "help")
+            problem = "'help' is a built-in command that cannot be replaced";
+        if (problem.empty()){
+            for (const std::string& alias : spec.aliases){
+                if (alias == "help"){
+                    problem = "alias 'help' is taken by 'help'";
+                    break;
+                }
+            }
+        }
+        // names and aliases of the others (the game command of this name is being replaced)
+        auto holderOf = [&r, &spec](const std::string& word, bool asAlias) -> std::string {
+            for (const CommandSpec& other : r.game){
+                if (other.name == spec.name)
+                    continue;
+                if ((asAlias && other.name == word) || std::find(other.aliases.begin(), other.aliases.end(), word) != other.aliases.end())
+                    return other.name;
+            }
+            if (asAlias){
+                for (const CommandSpec& other : r.builtIns){
+                    if (other.name == word && !shadowed(r, other))
+                        return other.name;
+                }
+            }
+            return std::string();
+        };
+        if (problem.empty()){
+            const std::string holder = holderOf(spec.name, false);
+            if (!holder.empty())
+                problem = "'" + spec.name + "' is taken by '" + holder + "' (an alias)";
+        }
+        // a command replaces a command and a variable a variable; neither takes the other's name
+        if (problem.empty()){
+            for (const CommandSpec& existing : r.game){
+                if (existing.name == spec.name && static_cast<bool>(existing.variable) != static_cast<bool>(spec.variable)){
+                    problem = "'" + spec.name + "' is taken by the " + (existing.variable ? "variable" : "command") + " '" + spec.name +
+                              "' (remove it first)";
+                    break;
+                }
+            }
+        }
+        if (problem.empty()){
+            for (const std::string& alias : spec.aliases){
+                const std::string holder = holderOf(alias, true);
+                if (!holder.empty()){
+                    problem = "alias '" + alias + "' is taken by '" + holder + "'";
+                    break;
+                }
+            }
+        }
+        if (!problem.empty()){
+            Log::error("%s: %s.", who, problem.c_str());
+            if (error)
+                *error = problem;
+            return false;
+        }
+        spec.builtIn = false;
+        r.generation++;
+        for (const CommandSpec& builtIn : r.builtIns){
+            if (builtIn.name == spec.name && r.warnedShadows.insert(spec.name).second)
+                Log::warn("console: '%s' now runs the game's command; the built-in returns when it is removed", spec.name.c_str());
+        }
+        for (CommandSpec& existing : r.game){
+            if (existing.name == spec.name){
+                existing = std::move(spec);
+                return true;
+            }
+        }
+        r.game.push_back(std::move(spec));
+        return true;
+    }
+
+    // the game entries `drop` picks leave (the counter moves when one did)
+    template <typename Drop>
+    void removeGame(Drop drop){
+        if (!registryStorage)
+            return;
+        std::vector<CommandSpec>& game = registryStorage->game;
+        const size_t before = game.size();
+        game.erase(std::remove_if(game.begin(), game.end(), drop), game.end());
+        if (game.size() != before)
+            registryStorage->generation++;
     }
 
 }
@@ -862,6 +1305,84 @@ void Call::setValue(nlohmann::json value){
 void Call::setScriptValue(std::shared_ptr<void> value){
     if (result)
         result->scriptValue = std::move(value);
+}
+
+
+// ---------------------------------------------------------------- variables
+
+void VariableOps::usage(Call& call, const std::string& problem, const std::string& usageText){
+    if (!call.result)
+        return;
+    call.result->status = Status::Usage;
+    call.result->error = problem;
+    call.result->usage = usageText;
+}
+
+void VariableOps::setCheat(Call& call, bool cheat){
+    if (call.result)
+        call.result->cheat = cheat;
+}
+
+void VariableOps::run(Call& call, const std::shared_ptr<VariableState>& state){
+    VariableState& v = *state;
+    const ArgValue& given = call.args()[0];
+    if (!given.given){
+        // a read changes nothing: not a cheat
+        setCheat(call, false);
+        call.print(variableReadLine(v));
+        call.setValue(variableJson(v));
+        return;
+    }
+    // one word, but a string takes the rest of the line ("a b" quoted is one word)
+    std::string text = given.text;
+    if (call.words().size() == 1){
+        text = call.words()[0];
+    }else if (v.spec.type != ArgType::String){
+        usage(call, v.spec.name + ": takes one value (got " + std::to_string(call.words().size()) + " words).", v.spec.name + " [value]");
+        return;
+    }
+    Result assigned;
+    const bool changed = assign(state, text, assigned);
+    if (!assigned.ok()){
+        usage(call, assigned.error, assigned.usage);
+        return;
+    }
+    for (const std::string& line : assigned.lines)
+        call.print(line);
+    call.setValue(assigned.value);
+    setCheat(call, changed && v.spec.cheat);
+}
+
+bool VariableOps::assign(const std::shared_ptr<VariableState>& state, const std::string& text, Result& result){
+    VariableState& v = *state;
+    result.command = v.spec.name;
+    ArgValue parsed;
+    std::string problem;
+    if (!parseVariableValue(v, text, parsed, problem)){
+        result.status = Status::Usage;
+        result.error = v.spec.name + ": " + problem;
+        result.usage = v.spec.name + " [value]";
+        return false;
+    }
+    const ArgValue unclamped = parsed;
+    const bool clamped = clampValue(v, parsed);
+    const ArgValue previous = v.value;
+    const bool changed = !sameVariableValue(previous, parsed);
+    std::string line = v.spec.name + " = " + valueText(parsed);
+    result.value = {{"name", v.spec.name}, {"value", valueJson(parsed)}, {"previous", valueJson(previous)},
+                    {"default", valueJson(v.defaultValue)}, {"clamped", clamped}};
+    if (clamped){
+        const bool above = unclamped.type == ArgType::Int ? static_cast<double>(unclamped.i) > v.arg.max : unclamped.f > v.arg.max;
+        line += " (clamped: " + text + " is " + (above ? "above max " + variableNumberText(v.arg.max) : "below min " + variableNumberText(v.arg.min)) + ")";
+        if (std::isfinite(v.arg.min))
+            result.value["min"] = v.arg.min;
+        if (std::isfinite(v.arg.max))
+            result.value["max"] = v.arg.max;
+    }
+    result.lines.push_back(line);
+    if (changed)
+        storeValue(state, parsed);
+    return changed;
 }
 
 // ---------------------------------------------------------------- execution
@@ -966,7 +1487,6 @@ Result Executor::run(const std::string& line, Source source){
 
     // a copy: the command may remove itself
     const std::function<void(Call&)> function = spec->run;
-    const bool cheat = spec->cheat;
     const std::string name = spec->name;
 
     call.result = &result;
@@ -996,7 +1516,9 @@ Result Executor::run(const std::string& line, Source source){
         Log::error("%s: %s", name.c_str(), result.error.c_str());
     }else if (result.status == Status::Error && !errorLogged){
         Log::error("%s: %s", name.c_str(), result.error.c_str());
-    }else if (result.ok() && cheat && !cheatFlag){
+    }else if (result.status == Status::Usage){
+        Log::warn("%s Usage: %s", result.error.c_str(), result.usage.c_str());
+    }else if (result.ok() && result.cheat && !cheatFlag){
         cheatFlag = true;
         if (Events::onCheatUsed.hasSubscribers())
             Events::onCheatUsed.call(name);
@@ -1007,90 +1529,188 @@ Result Executor::run(const std::string& line, Source source){
 // ---------------------------------------------------------------- registry
 
 bool add(CommandSpec spec, std::string* error){
+    spec.variable.reset();
+    return addSpec(std::move(spec), error, "DebugOverlay.addCommand");
+}
+
+void remove(const std::string& name){
+    removeGame([&name](const CommandSpec& c){ return c.name == name; });
+}
+
+void removeByTag(const std::string& substring){
+    if (substring.empty())
+        return;
+    removeGame([&substring](const CommandSpec& c){ return !c.ownerTag.empty() && c.ownerTag.find(substring) != std::string::npos; });
+}
+
+void removeOwned(){
+    removeGame([](const CommandSpec& c){ return !c.ownerTag.empty(); });
+}
+
+bool addVariable(VariableSpec spec, std::string* error){
     Registry& r = registry();
-    std::string problem = specProblem(spec);
-    if (problem.empty() && spec.name == "help")
-        problem = "'help' is a built-in command that cannot be replaced";
-    if (problem.empty()){
-        for (const std::string& alias : spec.aliases){
-            if (alias == "help"){
-                problem = "alias 'help' is taken by 'help'";
-                break;
-            }
-        }
-    }
-    // names and aliases of the others (the game command of this name is being replaced)
-    auto holderOf = [&r, &spec](const std::string& word, bool asAlias) -> std::string {
-        for (const CommandSpec& other : r.game){
-            if (other.name == spec.name)
-                continue;
-            if ((asAlias && other.name == word) || std::find(other.aliases.begin(), other.aliases.end(), word) != other.aliases.end())
-                return other.name;
-        }
-        if (asAlias){
-            for (const CommandSpec& other : r.builtIns){
-                if (other.name == word && !shadowed(r, other))
-                    return other.name;
-            }
-        }
-        return std::string();
-    };
-    if (problem.empty()){
-        const std::string holder = holderOf(spec.name, false);
-        if (!holder.empty())
-            problem = "'" + spec.name + "' is taken by '" + holder + "' (an alias)";
+    auto state = std::make_shared<VariableState>();
+    std::string problem;
+    if (!validName(spec.name)){
+        problem = "'" + spec.name + "' is not a variable name (lower-case letters, digits, '_', '-' and '.', 1-48 characters)";
+    }else if (!variableType(spec.type)){
+        problem = "'" + spec.name + "': a variable is a string, int, float, bool, enum or vector3";
+    }else if (spec.type == ArgType::Enum && spec.choices.empty()){
+        problem = "'" + spec.name + "': an enum variable needs its choices";
+    }else if (spec.min > spec.max){
+        problem = "'" + spec.name + "' has min above max";
     }
     if (problem.empty()){
-        for (const std::string& alias : spec.aliases){
-            const std::string holder = holderOf(alias, true);
-            if (!holder.empty()){
-                problem = "alias '" + alias + "' is taken by '" + holder + "'";
-                break;
-            }
+        state->arg.name = "value";
+        state->arg.type = spec.type;
+        state->arg.min = spec.min;
+        state->arg.max = spec.max;
+        state->arg.choices = spec.choices;
+        const std::string defaultText = spec.defaultValue.empty() ? zeroText(spec) : spec.defaultValue;
+        std::string why;
+        if (spec.type == ArgType::String){
+            state->defaultValue.type = ArgType::String;
+            state->defaultValue.given = true;
+            state->defaultValue.text = defaultText;
+        }else if (!parseArg(state->arg, defaultText, state->defaultValue, why)){
+            problem = "'" + spec.name + "': the default " + why;
         }
     }
     if (!problem.empty()){
-        Log::error("DebugOverlay.addCommand: %s.", problem.c_str());
+        Log::error("DebugOverlay.addVariable: %s.", problem.c_str());
         if (error)
             *error = problem;
         return false;
     }
-    spec.builtIn = false;
-    for (const CommandSpec& builtIn : r.builtIns){
-        if (builtIn.name == spec.name && r.warnedShadows.insert(spec.name).second)
-            Log::warn("console: '%s' now runs the game's command; the built-in returns when it is removed", spec.name.c_str());
+    state->spec = spec;
+    state->value = state->defaultValue;
+    // a game variable replaced keeps its value when the new rules take it (a reloaded script)
+    if (const std::shared_ptr<VariableState> existing = findVariable(r, spec.name)){
+        ArgValue kept;
+        std::string ignored;
+        if (existing->spec.type == spec.type && parseVariableValue(*state, valueText(existing->value), kept, ignored) && !clampValue(*state, kept))
+            state->value = kept;
     }
-    for (CommandSpec& existing : r.game){
-        if (existing.name == spec.name){
-            existing = std::move(spec);
-            return true;
-        }
+    CommandSpec command;
+    command.name = spec.name;
+    command.description = spec.description;
+    command.usage = spec.name + " [value]";
+    command.args = {argOf("value", ArgType::Rest, true)};
+    command.cheat = spec.cheat;
+    command.ownerTag = spec.ownerTag;
+    command.variable = state;
+    command.run = [state](Call& call){ VariableOps::run(call, state); };
+    command.complete = [state](int argIndex, const std::string&, const std::vector<std::string>&){
+        return argIndex == 0 ? variableValueCandidates(*state) : std::vector<std::string>();
+    };
+    return addSpec(std::move(command), error, "DebugOverlay.addVariable");
+}
+
+const ArgValue* variable(const std::string& name){
+    if (!registryStorage)
+        return nullptr;
+    const std::shared_ptr<VariableState> state = findVariable(*registryStorage, consoleLower(name));
+    return state ? &state->value : nullptr;
+}
+
+Result setVariable(const std::string& name, const std::string& text){
+    Result result;
+    const std::string key = consoleLower(name);
+    if (!Log::isMainThread()){
+        result.status = Status::Error;
+        result.error = "main thread only";
+        return result;
     }
-    r.game.push_back(std::move(spec));
-    return true;
+    const std::shared_ptr<VariableState> state = registryStorage ? findVariable(*registryStorage, key) : nullptr;
+    if (!state){
+        result.status = Status::Unknown;
+        result.command = key;
+        const std::string suggestion = closest(key, variableNames(""));
+        result.error = "no variable '" + name + "'" + (suggestion.empty() ? std::string() : " (did you mean '" + suggestion + "'?)");
+        return result;
+    }
+    VariableOps::assign(state, text, result);
+    return result;
 }
 
-void remove(const std::string& name){
+const ArgValue* variableDefault(const std::string& name){
     if (!registryStorage)
-        return;
-    std::vector<CommandSpec>& game = registryStorage->game;
-    game.erase(std::remove_if(game.begin(), game.end(), [&name](const CommandSpec& c){ return c.name == name; }), game.end());
+        return nullptr;
+    const std::shared_ptr<VariableState> state = findVariable(*registryStorage, consoleLower(name));
+    return state ? &state->defaultValue : nullptr;
 }
 
-void removeByTag(const std::string& substring){
-    if (!registryStorage || substring.empty())
-        return;
-    std::vector<CommandSpec>& game = registryStorage->game;
-    game.erase(std::remove_if(game.begin(), game.end(), [&substring](const CommandSpec& c){
-        return !c.ownerTag.empty() && c.ownerTag.find(substring) != std::string::npos;
-    }), game.end());
-}
-
-void removeOwned(){
+std::vector<const CommandSpec*> variables(){
+    std::vector<const CommandSpec*> out;
     if (!registryStorage)
-        return;
-    std::vector<CommandSpec>& game = registryStorage->game;
-    game.erase(std::remove_if(game.begin(), game.end(), [](const CommandSpec& c){ return !c.ownerTag.empty(); }), game.end());
+        return out;
+    for (const CommandSpec& spec : registryStorage->game){
+        if (spec.variable)
+            out.push_back(&spec);
+    }
+    std::sort(out.begin(), out.end(), [](const CommandSpec* a, const CommandSpec* b){ return a->name < b->name; });
+    return out;
+}
+
+std::string valueText(const ArgValue& value){
+    switch (value.type){
+        case ArgType::Int: return std::to_string(value.i);
+        case ArgType::Float: return variableNumberText(value.f);
+        case ArgType::Bool: return value.b ? "true" : "false";
+        case ArgType::Vector3: return variableNumberText(value.v.x) + "," + variableNumberText(value.v.y) + "," + variableNumberText(value.v.z);
+        default: return value.text;
+    }
+}
+
+nlohmann::json valueJson(const ArgValue& value){
+    switch (value.type){
+        case ArgType::Int: return value.i;
+        case ArgType::Float: return value.f;
+        case ArgType::Bool: return value.b;
+        case ArgType::Vector3: return nlohmann::json::array({value.v.x, value.v.y, value.v.z});
+        default: return value.text;
+    }
+}
+
+uint64_t generation(){
+    return registryStorage ? registryStorage->generation : 0;
+}
+
+uint64_t valueGeneration(){
+    return registryStorage ? registryStorage->valueGeneration : 0;
+}
+
+nlohmann::json resultJson(const Result& result){
+    nlohmann::json log = nlohmann::json::array();
+    for (const LogLine& entry : result.log)
+        log.push_back({{"level", logLevelName(entry.level)}, {"message", entry.message}});
+    nlohmann::json out = {{"name", result.command}, {"status", statusName(result.status)}, {"ok", result.ok()},
+                          {"lines", result.lines}, {"log", log}, {"value", result.value}, {"cheat", result.cheat}};
+    if (!result.error.empty())
+        out["error"] = result.error;
+    if (!result.usage.empty())
+        out["usage"] = result.usage;
+    return out;
+}
+
+nlohmann::json completionJson(const Completion& completion){
+    return {{"replacement", completion.replacement}, {"candidates", completion.candidates}, {"start", completion.start}};
+}
+
+std::string clampHint(const nlohmann::json& result){
+    if (!result.is_object() || !result.contains("value") || !result["value"].is_object())
+        return std::string();
+    const nlohmann::json& value = result["value"];
+    if (!value.value("clamped", false) || !value.contains("name") || !value["name"].is_string())
+        return std::string();
+    auto text = [](const nlohmann::json& number){
+        return number.is_number_integer() ? std::to_string(number.get<int64_t>()) : number.is_number() ? variableNumberText(number.get<double>()) : number.dump();
+    };
+    const std::string name = value["name"].get<std::string>();
+    std::string range;
+    if (value.contains("min") || value.contains("max"))
+        range = " (range " + (value.contains("min") ? text(value["min"]) : std::string()) + ".." + (value.contains("max") ? text(value["max"]) : std::string()) + ")";
+    return name + " was clamped to " + text(value["value"]) + range + ": help " + name + " shows its range";
 }
 
 const CommandSpec* find(const std::string& nameOrAlias){
@@ -1138,8 +1758,16 @@ nlohmann::json describe(const CommandSpec& spec){
             item["choices"] = arg.choices;
         args.push_back(item);
     }
-    return {{"name", spec.name}, {"description", spec.description}, {"usage", usageOf(spec)}, {"aliases", spec.aliases},
-            {"cheat", spec.cheat}, {"builtIn", spec.builtIn}, {"args", args}};
+    nlohmann::json out = {{"name", spec.name}, {"description", spec.description}, {"usage", usageOf(spec)}, {"aliases", spec.aliases},
+                          {"cheat", spec.cheat}, {"builtIn", spec.builtIn}, {"args", args}};
+    if (spec.variable){
+        nlohmann::json variable = variableJson(*spec.variable);
+        variable.erase("name");
+        variable.erase("cheat");
+        variable.erase("description");
+        out["variable"] = variable;
+    }
+    return out;
 }
 
 Result execute(const std::string& line, Source source){
@@ -1214,7 +1842,10 @@ Completion complete(const std::string& line, size_t cursor){
 // ---------------------------------------------------------------- the gate, cheats, session
 
 void setCommandsEnabled(bool enabled){
-    enabledFlag.store(enabled, std::memory_order_relaxed);
+    const bool was = enabledFlag.exchange(enabled, std::memory_order_relaxed);
+    // the cheat gate turned off: what the cheats changed goes back
+    if (was && !enabled && Log::isMainThread())
+        revertCheatVariables();
 }
 
 bool commandsEnabled(){
@@ -1238,6 +1869,7 @@ void endSession(){
     if (!registryStorage)
         return;
     removeOwned();
+    revertCheatVariables();
     registryStorage->warnedShadows.clear();
 }
 

@@ -17,6 +17,7 @@
 #include "profiler/Profile.h"
 #include "render/GpuWorkerContext.h"
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -188,6 +189,9 @@ namespace {
         std::vector<Task> finished;
         bool stopping = false;
         int delayMs = 0;
+        // JASPER_ASYNC_SHADERS_PUBLISH_MS (the covered frames' benchmark): every publish of a
+        // deferred program takes this long, as on a driver that compiles when its status is read
+        int publishMs = 0;
 
         std::unordered_map<uint32_t, std::unique_ptr<ShaderJob>> shaders;
         // the ids of `shaders`, for isPending from another thread (the async loading thread's
@@ -216,6 +220,8 @@ namespace {
         uint64_t frame = 0;
         double frameMainMs = 0.0;
         double frameSpentMs = 0.0;          // update()'s publishing in this frame, against the budget
+        // the budget of a frame nothing visible needs smooth (setCoveredBudgetMs); 0 while visible
+        double coveredBudgetMs = 0.0;
         GpuCreationStats stats;
 
         std::string vkCachePath;
@@ -718,6 +724,8 @@ void SokolAsyncCreate::setup(){
     s.caps = sgj_async_query_caps();
     const char* delay = std::getenv("JASPER_ASYNC_SHADERS_DELAY_MS");
     s.delayMs = delay ? std::max(0, std::atoi(delay)) : 0;
+    const char* publish = std::getenv("JASPER_ASYNC_SHADERS_PUBLISH_MS");
+    s.publishMs = publish ? std::max(0, std::atoi(publish)) : 0;
 
     const std::string forced = forcedMode();
     GpuCreationMode mode = GpuCreationMode::Sync;
@@ -1151,7 +1159,10 @@ namespace {
             s.completed.push_back(Completion{pipeline, task.id});
         }
 
-        // what the GL driver and Metal finished (asked without waiting)
+        // what the GL driver and Metal finished (asked without waiting). A visible frame takes one
+        // deferred program (its link status may be the driver's whole compile); a covered frame
+        // takes every one due, and publishes them within its larger budget
+        const bool covered = s.coveredBudgetMs > 0.0;
         bool deferredTaken = false;
         for (auto& [id, job] : s.shaders){
             if (job->stage != Stage::Running)
@@ -1163,7 +1174,7 @@ namespace {
             if (job->path == Path::GlIssued){
                 if (s.mode == GpuCreationMode::GlParallel){
                     ready = unlimited || sgj_gl_is_complete(&job->issued);
-                }else if (unlimited || (!deferredTaken && s.frame >= job->issuedFrame + DEFERRED_FRAMES)){
+                }else if (unlimited || ((covered || !deferredTaken) && s.frame >= job->issuedFrame + DEFERRED_FRAMES)){
                     // one a frame: a driver that compiled nothing meanwhile waits in one frame for one
                     ready = true;
                     deferredTaken = true;
@@ -1186,7 +1197,7 @@ namespace {
         }
 
         // published in completion order, within the budget; one at least
-        const double budget = s.settings.mainThreadBudgetMs;
+        const double budget = std::max((double)s.settings.mainThreadBudgetMs, s.coveredBudgetMs);
         size_t published = 0;
         while (!s.completed.empty()){
             if (!unlimited && published > 0 && msSince(start) >= budget)
@@ -1196,6 +1207,8 @@ namespace {
             if (next.pipeline){
                 publishPipeline(s, next.id);
             }else{
+                if (s.publishMs > 0 && s.mode == GpuCreationMode::GlDeferred)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(s.publishMs));
                 publishShader(s, next.id);
             }
             published++;
@@ -1297,6 +1310,10 @@ void SokolAsyncCreate::waitFor(sg_shader shader){
             std::this_thread::sleep_for(std::chrono::microseconds(200));
     }
     noteWait(start, "shader", label);
+}
+
+void SokolAsyncCreate::setCoveredBudgetMs(double ms){
+    state().coveredBudgetMs = std::max(0.0, ms);
 }
 
 bool SokolAsyncCreate::isIdle(){

@@ -1,8 +1,11 @@
 """Fixed-step play control and standalone process adapters; no game project is required."""
 
 import asyncio
+import json
+import os
 import shutil
 import stat
+import subprocess
 from pathlib import Path
 
 import harness
@@ -83,6 +86,120 @@ async def test_play_owner_across_clients():
         ed.check("play_owner" not in await ed.call("editor_status"), "no owner, none reported")
         failed, text = await by_other("play", {"action": "stop"})
         ed.check(not failed, f"an unowned session is shared: {text}")
+
+
+async def test_play_saves_only_its_clients_scenes():
+    """#598 (owner decision 2026-12-08): an MCP client's play start saves only the modified scenes that client alone
+    changed; the others play from memory and stay modified, listed in not_saved with who changed them. A client is a
+    stateful session (stdio, an HTTP Mcp-Session-Id), else the name a `call --client` gives, else every unnamed
+    one-shot `call` together."""
+    port = free_port()
+    async with Editor(create=True, name="Play Saves", extra_args=["--http-port", str(port)]) as ed:
+        await wait_for_port(port)
+        other = HttpSession(port, token=harness.HTTP_TOKEN)
+        await asyncio.to_thread(other.initialize)
+
+        async def stdio(tool: str, args: dict) -> dict:
+            return await ed.call(tool, **args)
+
+        async def http(tool: str, args: dict) -> dict:
+            answer = await asyncio.to_thread(other.request, "tools/call", {"name": tool, "arguments": args})
+            result = answer.response["result"]
+            ed.check(not result.get("isError"), f"{tool} {args} by the HTTP client: {result}")
+            return result.get("structuredContent") or {}
+
+        def call_cli(name: str | None = None, env_name: str | None = None):
+            """One `jasperengine-editor call` process per call, as an agent scripting the CLI runs them."""
+            async def run(tool: str, args: dict) -> dict:
+                env = {k: v for k, v in os.environ.items() if k not in ("JASPER_MCP_URL", "JASPER_MCP_CLIENT")}
+                if env_name:
+                    env["JASPER_MCP_CLIENT"] = env_name
+                argv = [*harness.editor_command(), "call", "--port", str(port), "--token", harness.HTTP_TOKEN, "--json",
+                        *(["--client", name] if name else []), tool, json.dumps(args)]
+                p = await asyncio.to_thread(subprocess.run, argv, env=env, capture_output=True, text=True, timeout=300)
+                envelope = json.loads(p.stdout.strip().splitlines()[-1]) if p.stdout.strip() else {}
+                ed.check(p.returncode == 0 and envelope.get("ok"), f"call {tool} {args}: {p.returncode} {p.stdout[-800:]} {p.stderr[-800:]}")
+                structured = envelope.get("structured") or {}
+                # a reply that names a job: `call` waits for it and prints get_job's, the reply inside
+                return structured["result"] if isinstance(structured.get("result"), dict) and "job_id" in structured else structured
+            return run
+
+        scenes = {}
+        for name in ("Main", "Side1", "Side2", "Child"):
+            scenes[name] = (await ed.call("create_scene", name=name, type="3D", path=f"scenes/{name}"))["scene"]["id"]
+        await ed.call("create_entity", scene=scenes["Main"], type="camera", name="Main Camera", position=[0, 2, 8])
+        await ed.call("set_main_camera", scene=scenes["Main"], entity="Main Camera")
+        await ed.call("set_child_scene", scene=scenes["Main"], child=scenes["Child"], start_active=True)
+        await ed.call("save_scene", all=True)
+
+        def on_disk(scene: str, entity: str) -> bool:
+            return entity in (ed.project / "scenes" / f"{scene}.scene").read_text()
+
+        count = [0]
+
+        async def edit(client, scene: str) -> str:
+            count[0] += 1
+            entity = f"Edit{count[0]}"
+            await client("create_entity", {"scene": scenes[scene], "type": "empty", "name": entity})
+            return entity
+
+        async def play(client, what: str, saved: list[str], not_saved: dict[str, int]) -> dict:
+            started = await client("play", {"action": "start", "scene": scenes["Main"]})
+            ed.check_eq(sorted(started.get("saved_scenes", [])), sorted(saved), f"{what}: saved_scenes {started}")
+            got = {entry["scene"]: entry for entry in started.get("not_saved", [])}
+            ed.check_eq(sorted(got), sorted(not_saved), f"{what}: not_saved {started}")
+            for scene, editors in not_saved.items():
+                ed.check_eq(len(got[scene]["changed_by"]), editors, f"{what}: who changed {scene}: {got[scene]}")
+            if not_saved:
+                ed.check("save_scene" in started.get("next", ""), f"{what}: next says how to save: {started}")
+            return started
+
+        async def reset(client):
+            await client("play", {"action": "stop"})
+            await ed.call("save_scene", all=True)
+
+        # two stateful clients: each Play saves its own scene only; the other's plays from memory
+        mine, theirs = await edit(stdio, "Side1"), await edit(http, "Side2")
+        await play(stdio, "stdio plays", ["Side1"], {"Side2": 1})
+        ed.check(on_disk("Side1", mine) and not on_disk("Side2", theirs), "only the stdio client's scene was written")
+        await stdio("play", {"action": "stop"})
+        await play(http, "HTTP plays", ["Side2"], {})
+        ed.check(on_disk("Side2", theirs), "the HTTP client's Play saved its own scene")
+        await reset(http)
+
+        # a stateful client and a bare `call`
+        mine, theirs = await edit(stdio, "Side1"), await edit(call_cli(), "Side2")
+        await play(call_cli(), "bare call plays", ["Side2"], {"Side1": 1})
+        ed.check(on_disk("Side2", theirs) and not on_disk("Side1", mine), "the bare call saved only its own")
+        await reset(stdio)
+
+        # two bare `call`s are one client: today's implicit save of its own edits
+        first, second = await edit(call_cli(), "Side1"), await edit(call_cli(), "Side2")
+        await play(call_cli(), "bare calls", ["Side1", "Side2"], {})
+        ed.check(on_disk("Side1", first) and on_disk("Side2", second), "every bare call's scene saved")
+        await reset(stdio)
+
+        # named calls (--client, JASPER_MCP_CLIENT) are separate clients
+        alpha, beta = await edit(call_cli("alpha"), "Side1"), await edit(call_cli(env_name="beta"), "Side2")
+        await play(call_cli(env_name="alpha"), "alpha plays", ["Side1"], {"Side2": 1})
+        ed.check(on_disk("Side1", alpha) and not on_disk("Side2", beta), "alpha saved only its own")
+        await reset(stdio)
+
+        # one scene two clients changed is nobody's to save: it plays from memory, both named
+        mine, theirs = await edit(stdio, "Side1"), await edit(http, "Side1")
+        await play(stdio, "shared scene", [], {"Side1": 2})
+        ed.check(not on_disk("Side1", mine) and not on_disk("Side1", theirs), "the shared scene was not written")
+        await reset(stdio)
+
+        # another client's change to a scene the played one loads: in the game, not on disk
+        theirs = await edit(http, "Child")
+        await play(stdio, "child scene", [], {"Child": 1})
+        running = await ed.call("list_runtime_entities", scene=scenes["Child"], name_contains=theirs)
+        ed.check(any(e.get("name") == theirs for e in running.get("entities", [])), f"Play runs the unsaved change: {running}")
+        ed.check(not on_disk("Child", theirs), "the child scene was not written")
+        await stdio("play", {"action": "stop"})
+        state = {s["id"]: s for s in (await ed.call("list_scenes"))["scenes"]}
+        ed.check(state[scenes["Child"]].get("modified"), f"the unsaved child scene stays modified: {state[scenes['Child']]}")
 
 
 async def test_wait_advances_exact_frames(ed: Editor):

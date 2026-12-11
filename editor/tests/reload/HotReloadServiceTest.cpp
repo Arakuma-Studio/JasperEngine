@@ -18,6 +18,7 @@
 #include "graph/GraphRegistry.h"
 #include "io/watch/FileWatchService.h"
 #include "pool/TextureDataPool.h"
+#include "procmat/ProceduralMaterialKind.h"
 #include "reload/HotReloadService.h"
 #include "reload/handlers/ReloadHandlers.h"
 #include "subsystem/MeshSystem.h"
@@ -29,6 +30,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <functional>
@@ -493,6 +495,68 @@ TEST_F(HotReloadServiceTests, NoAssetPollWithoutTheWatcher) {
     EXPECT_EQ(database.getPath(guid).generic_string(), "assets/hr/still.png") << "something polled";
     project.refreshAssetDatabase(true);
     EXPECT_EQ(database.getPath(guid).generic_string(), "assets/hr/still_moved.png");
+}
+
+// #607: a .procmat edited while the editor was closed says what the bake will refuse when the project
+// opens (the next MCP call's problems, the Console once), and the watcher's import of a change says it too
+TEST_F(HotReloadServiceTests, AGraphEditedWhileClosedIsReportedWhenTheProjectOpens) {
+    procmat::registerProceduralMaterialKind();
+    const fs::path file = project.getProjectPath() / "assets" / "mats" / "offline.procmat";
+    const std::string noOutput = R"({"formatVersion": 1, "kind": "procedural_material", "kindVersion": 1, "nextId": 3,
+        "nodes": [{"id": "n1", "type": "perlin", "position": [0, 0]}], "edges": []})";
+    hotReloadServiceWriteText(file, noOutput);
+    // the project opens again
+    service.detach();
+    service.attach(project);
+    Json reported = Json::array();
+    const auto hasNoOutput = [](const Json& problems) {
+        return std::any_of(problems.begin(), problems.end(), [](const Json& p) {
+            return p.value("path", std::string()) == "assets/mats/offline.procmat" && p.value("code", std::string()) == "no-output" && p.value("severity", std::string()) == "error";
+        });
+    };
+    EXPECT_TRUE(pumpUntil([&]() {
+        for (const Json& problem : service.takeLateProblems()) reported.push_back(problem);
+        return hasNoOutput(reported);
+    }, std::chrono::milliseconds(15000))) << "the open check reports it: " << reported.dump();
+    for (const Json& problem : reported) {
+        if (problem.value("code", std::string()) == "no-output") {
+            EXPECT_FALSE(problem.value("suggestion", std::string()).empty()) << "with the fix";
+        }
+    }
+    // the watcher's import of the same file: the same error
+    Json imported = Json::array();
+    reload::addGraphFileProblems(project, file, imported);
+    EXPECT_TRUE(hasNoOutput(imported)) << imported.dump();
+}
+
+// #607: the Console's line comes once per content (the open check, then the watcher only for a change),
+// and a project without graph files costs the open check nothing
+TEST_F(HotReloadServiceTests, AGraphsErrorsReachTheConsoleOncePerContent) {
+    EXPECT_TRUE(pumpUntil([&]() { return !service.graphScanRunning(); }, std::chrono::milliseconds(15000)));
+    EXPECT_EQ(service.graphFilesScanned(), 0u) << "no graph file, nothing read";
+    procmat::registerProceduralMaterialKind();
+    const fs::path file = project.getProjectPath() / "assets" / "mats" / "logged.procmat";
+    const auto withScale = [](int scale) {
+        return R"({"formatVersion": 1, "kind": "procedural_material", "kindVersion": 1, "nextId": 5, "nodes": [
+            {"id": "n1", "type": "perlin", "position": [0, 0], "params": {"scale_x": )" + std::to_string(scale) + R"(}},
+            {"id": "n2", "type": "material_output", "position": [300, 0]}],
+            "edges": [{"id": "e3", "from": {"node": "n1", "port": "output"}, "to": {"node": "n2", "port": "base_color"}}]})";
+    };
+    hotReloadServiceWriteText(file, withScale(100));
+    const fs::path root = project.getProjectPath();
+    reload::GraphFileFindings found = reload::graphFileFindings(root, file);
+    EXPECT_NE(found.consoleLine.find("node 'n1'"), std::string::npos) << found.consoleLine;
+    EXPECT_NE(found.consoleLine.find("scale_x"), std::string::npos) << found.consoleLine;
+    EXPECT_TRUE(reload::logGraphFindings(found));
+    EXPECT_FALSE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "the same content: not again";
+    hotReloadServiceWriteText(file, withScale(200));
+    EXPECT_TRUE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "a new content with errors: again";
+    hotReloadServiceWriteText(file, withScale(8));
+    found = reload::graphFileFindings(root, file);
+    EXPECT_TRUE(found.consoleLine.empty());
+    EXPECT_FALSE(reload::logGraphFindings(found));
+    hotReloadServiceWriteText(file, withScale(200));
+    EXPECT_TRUE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "broken again after a fix: told again";
 }
 
 // dialogue-graphs.md R12, AC9: a dialogue edited while a runner plays it: the presented line's new

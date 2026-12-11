@@ -14,6 +14,7 @@
 #include "LuaBridge.h"
 #include "LuaBridgeAddon.h"
 
+#include "Log.h"
 #include "Scene.h"
 #include "math/Curve.h"
 #include "math/Quaternion.h"
@@ -235,7 +236,29 @@ void LuaBinding::registerVisualEffectClasses(lua_State *L){
         .addFunction("setFloat", &VisualEffect::setFloat)
         .addFunction("setColor", &VisualEffect::setColor)
         .addFunction("setGradient", &VisualEffect::setGradient)
-        .addFunction("setPathEndpoints", &VisualEffect::setPathEndpoints)
+        // each end a Vector3 (world) or a GameObject it follows (particle-limits-paths-skinned-shape.md R7)
+        .addFunction("setPathEndpoints", +[](VisualEffect* self, const std::string& path, lua_State* L) -> bool {
+            Vector3 points[2];
+            Entity objects[2] = {NULL_ENTITY, NULL_ENTITY};
+            for (int k = 0; k < 2; k++){
+                const int index = 3 + k;
+                if (luabridge::isInstance<GameObject>(L, index)){
+                    GameObject* object = luabridge::Stack<GameObject*>::get(L, index).value();
+                    if (!object || object->getScene() != self->getScene()){
+                        Log::warn("VisualEffect:setPathEndpoints: a GameObject of the same scene");
+                        return false;
+                    }
+                    objects[k] = object->getEntity();
+                }else if (luabridge::isInstance<Vector3>(L, index)){
+                    points[k] = luabridge::Stack<Vector3>::get(L, index).value();
+                }else{
+                    Log::warn("VisualEffect:setPathEndpoints(path, from, to): each end a Vector3 or a GameObject");
+                    return false;
+                }
+            }
+            if (objects[0] == NULL_ENTITY && objects[1] == NULL_ENTITY) return self->setPathEndpoints(path, points[0], points[1]);
+            return self->setPathEndpoints(path, points[0], objects[0], points[1], objects[1]);
+        })
         .addFunction("setPath", &VisualEffect::setPath)
         .addFunction("clearPath", &VisualEffect::clearPath)
         .addFunction("onFinished", &VisualEffect::onFinished)

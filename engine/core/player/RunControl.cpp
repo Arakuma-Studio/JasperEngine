@@ -8,6 +8,7 @@
 #include "player/PlayerTests.h"
 #endif
 #include "debug/ConsoleCommands.h"
+#include "debug/RemoteConsole.h"
 #include "audio/AudioCapture.h"
 #include "manager/SceneManager.h"
 #include "subsystem/AudioSystem.h"
@@ -215,6 +216,15 @@ void RunControl::engineStarted() {
     if (s.options.fixedFps > 0.0 && s.options.afterReady) {
         Engine::pauseGameEvents(true);
         s.heldUntilReady = true;
+    }
+    // the editor's remote console (console-variables-and-remote-console R15, R16): a development
+    // player listens; a release player has none and says so (the editor's error names it)
+    if (!s.options.remoteConsoleToken.empty()) {
+#if JASPERENGINE_REMOTE_CONSOLE
+        console::remote::start(s.options.remoteConsoleToken);
+#else
+        Log::warn("%s", console::remote::RELEASE_LINE);
+#endif
     }
     // a test run owns the errors (project-test-runner R11, R27): --fail-on-error waits
     if (s.options.failOnError && !s.options.runTests && s.errorSink == 0 && Logger::isInitialized())

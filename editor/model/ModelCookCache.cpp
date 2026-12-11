@@ -144,7 +144,7 @@ Json ModelCookRecord::toJson() const{
             {"passThrough", passThrough}, {"requiredExtensions", requiredExtensions}, {"sourceExtensions", sourceExtensions},
             {"keptOrder", keptOrder}, {"warnings", warnings}, {"diagnostics", diagnosticsJson}, {"transcoded", transcoded},
             {"authoredLodPrimitives", authoredLodPrimitives}, {"secondUvLevels", secondUvLevels}, {"openMeshes", openMeshes},
-            {"facetedMeshes", facetedMeshes}, {"cookMs", cookMs}};
+            {"facetedMeshes", facetedMeshes}, {"holedMeshes", holedMeshes}, {"cookMs", cookMs}};
 }
 
 bool ModelCookRecord::fromJson(const Json& json, ModelCookRecord& out){
@@ -186,6 +186,7 @@ bool ModelCookRecord::fromJson(const Json& json, ModelCookRecord& out){
             out.secondUvLevels.push_back(levels.is_number_unsigned() ? levels.get<uint32_t>() : 0);
     out.openMeshes = stringsOf(json, "openMeshes");
     out.facetedMeshes = stringsOf(json, "facetedMeshes");
+    out.holedMeshes = stringsOf(json, "holedMeshes");
     out.cookMs = json.value("cookMs", 0.0);
     return !out.key.empty();
 }
@@ -360,6 +361,28 @@ bool ModelCookCache::store(const std::string& key, const std::vector<uint8_t>& g
     }
     if (sweepNow)
         sweep();
+    return true;
+}
+
+bool ModelCookCache::loadRecord(const std::string& key, const char* suffix, Json& out) const{
+    std::vector<uint8_t> bytes;
+    if (!readAll(artifactPath(key, suffix), bytes))
+        return false;
+    out = Json::parse(bytes.begin(), bytes.end(), nullptr, false);
+    if (out.is_discarded() || !out.is_object())
+        return false;
+    touch(artifactPath(key, suffix));
+    return true;
+}
+
+bool ModelCookCache::storeRecord(const std::string& key, const char* suffix, const Json& record, std::string& error){
+    io::AtomicWriteOptions options;
+    options.durability = io::Durability::Cache;
+    const io::WriteResult result = io::writeFileAtomic(artifactPath(key, suffix), record.dump(1), options);
+    if (!result.ok()){
+        error = result.message;
+        return false;
+    }
     return true;
 }
 

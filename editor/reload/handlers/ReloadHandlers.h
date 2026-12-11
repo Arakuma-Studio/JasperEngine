@@ -60,7 +60,21 @@ namespace jasperengine::editor::reload {
     // Editor's) reload for those and for `documents` (the editor's own writes: write_file; removed
     // files, whoever removed them); a full reload has every open document look at its file
     void reloadGraphs(Context& ctx, const std::vector<std::filesystem::path>& external, const std::vector<std::filesystem::path>& documents);
+    // (graph::validateFile's: what the kind's consumer, a bake, refuses too) and logs its errors
     void addGraphFileProblems(Project& project, const std::filesystem::path& path, Json& problems);
+    // One graph file as it is on disk (#607), on any thread: its problems as addGraphFileProblems
+    // reports them, and the Console's line when it has errors (empty when none)
+    struct GraphFileFindings {
+        std::string relative;           // empty: not a regular readable file
+        uint64_t contentHash = 0;
+        Json problems = Json::array();
+        std::string consoleLine;
+    };
+    GraphFileFindings graphFileFindings(const std::filesystem::path& projectRoot, const std::filesystem::path& path);
+    // The Console's error line, once per file content (main thread): true when it logged; a file without
+    // errors is forgotten
+    bool logGraphFindings(const GraphFileFindings& found);
+    void forgetLoggedGraphs();
     // .palette files (S43 R3): Palette Swap, Palette Quantize and the ramp strips made from them
     void reloadPalettes(Context& ctx, const std::vector<std::filesystem::path>& files);
     // .mesh files another program changed (S98 F1): the Mesh Renderers showing them read them again

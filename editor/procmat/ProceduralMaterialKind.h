@@ -42,6 +42,11 @@ namespace jasperengine::editor::procmat {
     // `checkRange` adds out-of-range values, which a planner must refuse and the validator leaves to S23.
     std::vector<std::string> checkNodeParameters(const Json& descriptor, const graph::Node& node, bool checkRange);
 
+    // #607: what a bake refuses that graph::validate does not see (no Material Output or nothing on it, a
+    // graph the planner refuses), as issues naming the node and the fix: the kind's fileChecks, which
+    // graph::validateFile runs on a file read from disk and an edit never runs (it plans the graph)
+    void bakeFileIssues(const graph::Graph& graph, const std::shared_ptr<const NodeLibrary>& library, std::vector<graph::Issue>& issues);
+
     // A node's stored values as the generator reads them: names resolved to enum indices
     Json generatorParameters(const Json& descriptor, const graph::Node& node);
     int genericSizeOf(const graph::Node& node);

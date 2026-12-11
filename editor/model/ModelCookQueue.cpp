@@ -53,7 +53,13 @@ bool editor::isModelSource(const std::string& path){
     return ModelCooker::isCookableModel(path);
 }
 
-std::vector<std::string> editor::projectModelSources(const Project& project){
+bool editor::isObjModel(const std::string& path){
+    std::string extension = fs::path(path).extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c){ return (char)std::tolower(c); });
+    return extension == ".obj";
+}
+
+std::vector<std::string> editor::projectModelSources(const Project& project, bool withObj){
     std::vector<std::string> paths;
     const fs::path assets = project.getAssetsPath().lexically_normal();
     // an earlier export left in the project ships nothing, its cooks neither (Exporter: W-EXPORT-FOLDER-SKIPPED)
@@ -67,7 +73,7 @@ std::vector<std::string> editor::projectModelSources(const Project& project){
         const std::string relative = (project.getProjectPath() / info.path).lexically_normal().lexically_relative(assets).generic_string();
         if (relative.empty() || relative == "." || relative.rfind("..", 0) == 0)
             return;
-        if (isModelSource(relative))
+        if (isModelSource(relative) || (withObj && isObjModel(relative)))
             paths.push_back(relative);
     });
     std::sort(paths.begin(), paths.end());

@@ -39,7 +39,8 @@ TYPES = {
 
 # the effect's own fields Unity puts in Main (ParticleClassesLua.cpp pathOf)
 MAIN_EFFECT_FIELDS = ["duration", "looping", "prewarm", "startDelay", "maxParticles", "simulationSpace", "simulationSpeed",
-                      "scalingMode", "useUnscaledTime", "stopAction", "emitterVelocityMode", "cullingMode"]
+                      "scalingMode", "useUnscaledTime", "stopAction", "emitterVelocityMode", "cullingMode",
+                      "maxInstances", "whenLimited", "fallbackEffect"]
 
 # fields kept only so old files load, which nothing reads: not offered to scripts' authors
 NOT_LISTED = {("trails", "generateLightingData")}
@@ -47,6 +48,7 @@ NOT_LISTED = {("trails", "generateLightingData")}
 # Unity's names a field also answers to: (proxy, alias, field)
 ALIASES = [
     ("main", "startSizeX", "startSize"), ("main", "startRotationZ", "startRotation"), ("noise", "strengthX", "strength"),
+    ("shape", "shapeType", "shape"),
     ("sizeOverLifetime", "x", "size"), ("sizeOverLifetime", "y", "sizeY"), ("sizeOverLifetime", "z", "sizeZ"),
     ("sizeBySpeed", "x", "size"), ("sizeBySpeed", "y", "sizeY"), ("sizeBySpeed", "z", "sizeZ"),
     ("rotationOverLifetime", "x", "angularVelocityX"), ("rotationOverLifetime", "y", "angularVelocityY"),
@@ -123,6 +125,9 @@ def main() -> int:
                 lines.append(f"---@field {alias}Multiplier number")
         if proxy == "emission":
             lines.append("---@field burstCount integer")
+        if proxy == "shape":
+            # the component's GameObject, not an effect field (ParticleClassesLua.cpp)
+            lines.append("---@field skinnedMeshRenderer GameObject|nil")
         lines.append("")
     # the ParticleSystem class's module fields are its binding stub's (ParticleSystem.lua: the lua_api
     # parser's PROPERTY_OVERRIDES type them as these classes); declared here too, LuaLS reports

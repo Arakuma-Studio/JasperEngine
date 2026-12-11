@@ -163,7 +163,7 @@ the installed ones, with Remove and Install from file.
 
 | Platform | Backends | Arch | What the build makes |
 |---|---|---|---|
-| Windows | d3d11, glcore, vulkan | x64 | `<Game>.exe` (its icon and version resource patched in), `content/` |
+| Windows | d3d11, glcore, vulkan | x64 | `<Game>.exe` (its icon and version resource patched in; signed with your certificate when [Code Signing](#signing-windows-builds) is on), `content/` |
 | Linux | glcore, gles3, vulkan | x64 | `<Game>` (executable), `<Game>.desktop`, the content |
 | macOS | metal, glcore | universal | `<Game>.app` (Info.plist, icon, signed when `codesign` or `rcodesign` is set up; warning `W-MAC-UNSIGNED` otherwise) |
 | Android | gles3 | universal (arm64-v8a, armeabi-v7a, x86_64; no 32-bit x86: an old project's x86 is dropped with a warning) | `<Game>.aab`, `<Game>-<abi>.apk` or `<Game>.apk`, signed |
@@ -353,8 +353,27 @@ folders; a plain folder path names everything below it). Exclude From Build appl
 modes and wins over Always Include. The Project window's context menu adds or removes the
 selection with **Exclude From Build** and **Always Include in Build** (each one undo step).
 
-A path a script builds at runtime (`"level" .. n .. ".png"`) is the one reference the build
-cannot see: put those files in Always Include. The Build Report (Window > Analysis > Build Report,
+A path a Lua script builds at runtime names no file the build can follow, so Referenced Only
+keeps every asset it may name (more ships, never less):
+
+- a concatenation that starts with a literal from the assets root (`"/ui/icons/" .. name ..
+  ".png"`, `"asset://sfx/" .. id`), the same rule `find_references` lists as `runtime_paths`;
+- an assets-relative one (`"levels/level" .. n .. ".png"`) when it is handed to a loader
+  (`Texture`, `loadTextureFromFile`, `loadSound`, `loadModel`, `loadGLTF`, `loadOBJ`, the
+  `set...Texture` setters, `DataAsset.load`), directly or through a local assigned it once, or
+  when its literal end is an asset's extension. Text such as `"score: " .. n` is never a path;
+- a literal that a local assigned once holds counts as written (`local DIR = "/ui/"` then
+  `DIR .. "icons/" .. name`).
+
+The pattern must name a folder below the assets folder and a folder or a name start in it. A
+shorter one (`"/" .. name`, `"/ui/" .. name`, `name .. ".png"`) is too broad to tell: the build
+keeps everything it may name and warns `W-RUNTIME-PATH-BROAD` with the script, line, count and
+size; name the folder in the script, or leave out what the game never loads with Exclude From
+Build. The Build Report lists every pattern under "Kept: possibly loaded by a path built at
+runtime" (`runtime_paths_kept` in `build-report.json`). What the index cannot see still needs
+Always Include: scene names (`SceneManager.loadScene(name .. n)`; the build's scene list
+decides), `require` (Lua sources ship whole), paths C++ or a data file builds, and paths put
+together across files or functions. The Build Report (Window > Analysis > Build Report,
 `build-report.json` next to the build) lists every asset left out with its size and its reason
 (`unreferenced`, or `excluded: <glob>`), and `build_project` gives `stripped_count` and
 `stripped_bytes`. A **Development Build** also lists them in `content-manifest.json`: when the
@@ -506,6 +525,64 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   editor needs an OpenGL 4.1 driver: when it cannot get one it says so in a message box and
   `editor.log`.
 
+## Signing Windows builds
+
+A Windows game downloaded from a web page (itch.io, your own site) carries Windows' "mark of the web",
+and an unsigned executable then meets SmartScreen's "Windows protected your PC" with an *unknown
+publisher*. Signing it with your own code-signing certificate names you as the publisher, and
+SmartScreen's warning goes once the certificate has earned reputation (at once for some certificate
+types, after downloads for others). A game installed by Steam is not marked from the web and needs no
+signature for this. The editor signs with your certificate; it never ships one of its own.
+
+**Build Settings > Windows > Code Signing** (`windows.signing.*` in project.yaml; every edit is one undo
+step), off by default:
+
+| Row | Key | What |
+|---|---|---|
+| Sign Build | `windows.signing.enabled` | sign every `.exe` and `.dll` of the build |
+| Method | `windows.signing.method` | `pfx` (Certificate file (.pfx)) or `artifact_signing` (Azure Artifact Signing) |
+| Certificate | `windows.signing.certificate` | the `.pfx`/`.p12` with its private key, **outside the project folder** (refused inside it: it would be committed with the project, or shipped) |
+| Password Variable | `windows.signing.password_env` | the environment variable that holds the certificate's password (default `JASPER_SIGN_PFX_PASSWORD`) |
+| Endpoint, Account Name, Certificate Profile | `windows.signing.endpoint`, `.account_name`, `.certificate_profile` | Azure Artifact Signing: the account's regional endpoint (`https://eus.codesigning.azure.net`...), the account and its certificate profile |
+| Timestamp Server | `windows.signing.timestamp_url` | an RFC 3161 server; empty: `http://timestamp.digicert.com` (Artifact Signing: `http://timestamp.acs.microsoft.com`); `none`: no timestamp, and the signature then lapses with the certificate |
+| Description, Description URL | `windows.signing.description`, `.description_url` | optional: the program's name and web page in the signature |
+
+**Secrets are never saved.** No row holds a password: project.yaml names the variable only. A build from
+the command line (`jasperengine-editor build`, `call build_project`) or MCP reads the password from that
+variable in its environment, and fails, naming the variable, when it is not set; a build from Build
+Settings asks for it when the variable is not set, and keeps it for that build only. The build log shows
+each signing command with `<$JASPER_SIGN_PFX_PASSWORD>` where the password goes. osslsigncode reads it
+from an owner-only file removed after the signing; signtool takes it on its command line only, which
+other programs of the same Windows user can read while it runs. Azure Artifact Signing stores nothing:
+Microsoft's dlib signs in with Azure's own credential chain (`az login`, or `AZURE_CLIENT_ID`,
+`AZURE_TENANT_ID`, `AZURE_CLIENT_SECRET` in the environment; `DefaultAzureCredential`), and your account
+needs the *Artifact Signing Certificate Profile Signer* role.
+
+**Tools, per computer.** Each is found in Preferences > External Tools first, then on `PATH`; a missing
+one fails the build at its start with what to install.
+
+| Building on | Certificate file (.pfx) | Azure Artifact Signing |
+|---|---|---|
+| Windows | `signtool.exe` (Preferences > External Tools > SignTool, `PATH`, else the newest Windows SDK's `Windows Kits\10\bin\<version>\x64`) | `signtool.exe` with Microsoft's dlib (`signtool sign /dlib Azure.CodeSigning.Dlib.dll /dmdf <metadata.json>`, the route Microsoft documents): install the Artifact Signing Client Tools (`winget install -e --id Microsoft.Azure.ArtifactSigningClientTools`), or set `JASPER_ARTIFACT_SIGNING_DLIB` to its x64 `Azure.CodeSigning.Dlib.dll`; the build writes the metadata JSON (endpoint, account, profile) and deletes it after |
+| Linux, macOS | `osslsigncode` (`apt install osslsigncode`, `brew install osslsigncode`) | refused: Microsoft documents its dlib for Windows only. Build on Windows, or sign with a certificate file |
+
+**What is signed.** Every `.exe` and `.dll` the build ships, a prebuilt player's and a Compile build's
+(a Compile build of a Windows game is made on Windows), after the last change to it (the icon and
+version resources), each signature then verified: `signtool verify /pa` on Windows, `osslsigncode verify`
+elsewhere, against the system's CA certificates (`JASPER_SIGN_VERIFY_CAFILE` names another PEM of roots,
+for a certificate your company's own CA issued). A signature that does not verify fails the build, naming
+the file and the tool's words. A DLL already signed (a vendor's) keeps its own signature. The build lists
+what it signed: `signed` in `build_project`'s result, `signed:` lines of `jasperengine-editor build`, and
+`signed` in `build-report.json` (`tool`, `method`, `timestamp`, `files`, `kept`); a prebuilt build's
+`content-manifest.json` takes the signed files' hashes. With Sign Build off nothing of this runs, and the
+build's files are what they were before Code Signing existed.
+
+**Check a signed build.** On Windows: the file's Properties > Digital Signatures, or
+`signtool verify /pa /v <Game>.exe`, or PowerShell's `Get-AuthenticodeSignature <Game>.exe` (`Valid`).
+Elsewhere: `osslsigncode verify -in <Game>.exe`. A self-signed certificate (for trying the setting out)
+verifies only where its root is trusted: `JASPER_SIGN_VERIFY_CAFILE=<its PEM>` for osslsigncode, the
+Trusted Root store on Windows. It never helps with SmartScreen.
+
 ## Native plugins in prebuilt builds
 
 A prebuilt build never drops `plugins/native` or a native setting silently. For the platform it
@@ -581,6 +658,7 @@ Every player takes the same options (the web from its URL query, `?quit-after=30
 | `--screenshot file.png` / `--screenshot-frame N` | write that frame (the last one by default); a frame drawn with shaders still being made or textures still loading waits for them (the game held), up to 120 s, then exits 4 naming them |
 | `--fail-on-error` | exit 3 when an error is logged |
 | `--command "<line>"` | run a console command after "Engine ready:" (repeatable, one a frame; `?command=...` on the web); each result is logged (`[command] give gold 10: ok`) and one that is not ok logs an error; development players, or Project Settings > Debug > Console Commands: Always, else exit 2; `--quit-after` counts from the last command |
+| `--remote-console TOKEN` | a development player listens on 127.0.0.1 for console lines from the editor holding TOKEN (Build And Run passes it in the environment variable `JASPERENGINE_REMOTE_CONSOLE` instead, which the player reads when the option is absent); a release player ignores it and logs that it has none |
 | `--ready-timeout S` | exit 6 when not ready after S seconds |
 | `--resolution WxH`, `--scene <name\|id>`, `--content <dir>`, `--verify-content`, `--silent-audio`, `--log-level` | |
 | `--audio-capture <dir>` | A desktop development player writes one audio capture session into `<dir>/<id>/`, on the deterministic driver; any other player exits 2. |

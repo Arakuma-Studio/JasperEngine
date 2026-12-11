@@ -279,8 +279,15 @@ namespace jasperengine::editor {
         static YAML::Node encodeVector4(const Vector4& vec);
         static Vector4 decodeVector4(const YAML::Node& node);
 
+        // {x, y, z, w} by name, as Unity writes them: four numbers alone cannot say their order
         static YAML::Node encodeQuaternion(const Quaternion& quat);
-        static Quaternion decodeQuaternion(const YAML::Node& node);
+        // The named form; anything else (four numbers included) is an invalid value: the fallback
+        static Quaternion decodeQuaternion(const YAML::Node& node, const Quaternion& fallback = Quaternion::IDENTITY);
+        // The four numbers [w, x, y, z] of a scene before format 13 or a prefab before version 12:
+        // only their migrations read it
+        static bool decodeQuaternionWXYZ(const YAML::Node& node, Quaternion& out);
+        // What an invalid rotation's issue says it expected (MCP tells its own refusals by it)
+        static const char* const QUATERNION_EXPECTED;
 
         static YAML::Node encodeShaderUniforms(const ShaderUniformValues& uniforms);
         static ShaderUniformValues decodeShaderUniforms(const YAML::Node& node);

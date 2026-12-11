@@ -274,7 +274,8 @@ YAML::Node reflect::detail::quatToYaml(const FieldDesc&, const void* value, cons
 }
 
 bool reflect::detail::quatFromYaml(const FieldDesc&, const YAML::Node& node, void* value, const DecodeContext&, std::string&) {
-    *static_cast<Quaternion*>(value) = Stream::decodeQuaternion(node);
+    Quaternion& quat = *static_cast<Quaternion*>(value);
+    quat = Stream::decodeQuaternion(node, quat);
     return true;
 }
 
