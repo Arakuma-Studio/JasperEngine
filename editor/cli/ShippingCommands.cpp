@@ -657,7 +657,8 @@ namespace {
             "  check       a player's resolution over the given bundles and, with --base D, the bundles the build\n"
             "              folder D embeds: the active build of each name, every bundle's status, which bundle serves\n"
             "              each path several hold, and every break of the Lua check with its reason. It takes a\n"
-            "              player with every module and C++ script class\n"
+            "              player with every module and C++ script class; a protected build's pack opens with the\n"
+            "              content keys of --project\n"
             "  create-key  the project's signing key: its public key listed in EditorSettings/BundleSigning.yaml as\n"
             "              the signing one, its secret added to --secret F (default: JASPER_BUNDLE_SIGNING_KEY, else\n"
             "              the file this computer uses for the project, else bundle-keys/<project>.jbkey in the\n"
@@ -718,7 +719,7 @@ namespace {
     }
 
     // the manifests a build folder embeds (R11): bundles/ beside its content, loose or in content.jpak
-    bool bundleCliEmbedded(const fs::path& dir, std::vector<bundle::BundleManifest>& out, std::string& error) {
+    bool bundleCliEmbedded(const fs::path& dir, const std::vector<BundleContentKey>& keys, std::vector<bundle::BundleManifest>& out, std::string& error) {
         std::error_code ec;
         auto parseAll = [&](const std::function<bool(const std::string&, std::string&)>& readText) {
             std::string text;
@@ -753,7 +754,26 @@ namespace {
             }
             if (it->path().filename() == "content.jpak") {
                 JPak pak;
-                if (!pak.openFile(it->path(), &error) || !pak.find("bundles/index.json")) continue;
+                if (!pak.openFile(it->path(), &error)) {
+                    // a protected build's pack (R50): opened with the project's content keys
+                    bundle::BundlePack pack;
+                    if (pack.openFile(it->path(), &error) != bundle::PackStatus::Ok) continue;
+                    for (const BundleContentKey& key : keys)
+                        if (pack.isLocked() && bundle::ownKeyId(key.key) == pack.envelope().keyId) pack.unlock(bundle::makeContentCipher(key.key));
+                    if (pack.isLocked()) {
+                        error = it->path().string() + " is a protected build's content pack: give --project with the secret key file that holds "
+                                "its content key";
+                        return false;
+                    }
+                    if (!pack.find("bundles/index.json")) continue;
+                    return parseAll([&](const std::string& relative, std::string& text) {
+                        std::vector<uint8_t> bytes;
+                        if (!pack.read(relative, bytes)) return false;
+                        text.assign(bytes.begin(), bytes.end());
+                        return true;
+                    });
+                }
+                if (!pak.find("bundles/index.json")) continue;
                 return parseAll([&](const std::string& relative, std::string& text) {
                     std::vector<uint8_t> bytes;
                     if (!pak.read(relative, bytes)) return false;
@@ -878,7 +898,7 @@ int ShippingCommands::runBundle(int argc, char** argv, const char* executableNam
 
     // R43: the keys `info` opens encrypted files with: --key's own key, the project's content keys
     std::vector<BundleContentKey> openingKeys;
-    if (action == "info") {
+    if (action == "info" || action == "check") {
         std::string error;
         if (!keyFile.empty()) {
             std::vector<uint8_t> text;
@@ -1050,6 +1070,8 @@ int ShippingCommands::runBundle(int argc, char** argv, const char* executableNam
                 failed = true;
                 continue;
             }
+            for (const BundleContentKey& key : openingKeys)
+                if (pack.isLocked() && bundle::ownKeyId(key.key) == pack.envelope().keyId) pack.unlock(bundle::makeContentCipher(key.key));
             auto manifest = std::make_shared<bundle::BundleManifest>();
             if (pack.isLocked() || !bundleCliManifest(pack, *manifest, error)) {
                 std::printf("refused: %s %s\n", file.string().c_str(), pack.isLocked() ? "locked: encrypted with a key this command was not given" : error.c_str());
@@ -1065,7 +1087,7 @@ int ShippingCommands::runBundle(int argc, char** argv, const char* executableNam
         if (!base.empty()) {
             std::vector<bundle::BundleManifest> embedded;
             std::string error;
-            if (!bundleCliEmbedded(base, embedded, error)) {
+            if (!bundleCliEmbedded(base, openingKeys, embedded, error)) {
                 std::fprintf(stderr, "bundle check: %s\n", error.c_str());
                 return 1;
             }

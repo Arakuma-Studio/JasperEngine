@@ -430,9 +430,13 @@ namespace jasperengine::editor {
         // decides it at a build's start: a release build of a project with Protect Content loads the
         // content keys (R53) and, on Android, the certificates it binds to (R61); false with the error set
         bool prepareProtection(BuildMethod method);
-        // a protected Compile build's content beside its executable: Lua as bytecode, then one
-        // encrypted pack (R50, R55)
-        bool protectCompiledContent();
+        // a protected Compile build's content (contentDir): Lua as bytecode, its manifest, then one
+        // encrypted pack at `packPath` (R50, R55); `packRootFiles` false leaves the files at the root
+        // but game.json and the icon loose (a desktop build's executable and libraries)
+        bool protectCompiledContent(const fs::path& packPath, bool packRootFiles);
+        // the export tree's content in a content root's layout (assets/, lua/, the cooked content at
+        // the root), the texture families `skip` names left out: what a protected Compile build packs
+        bool stageProtectedLayout(const fs::path& dir, const std::vector<std::string>& skip);
         // R50: every file below `dir` but `exclude` (paths below it) into one pack of format version
         // 2 at `output`, encrypted with the current content key; with the key block of a prebuilt
         // player of `playerId` in its clear part (R59: a Compile build has its generated routine instead)

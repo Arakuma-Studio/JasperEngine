@@ -18,6 +18,11 @@
 
 # glibc's crt1 defines it, and libc reads it to tell the stdio ABI the executable was built against
 linux executable _IO_stdin_used
+# glibc's environment pointer, when the executable reads it (a compiled game does): its copy relocation
+# exports it under its aliases, of which only the one the relocation names counts as copy-relocated
+linux executable environ
+linux executable _environ
+linux executable __environ
 # the std templates the executable instantiates and libstdc++.so also defines (std::string's members):
 # the linker exports them so the loader binds the library's uses and the executable's to one copy.
 # Hidden engine types make any instantiation over them hidden, so these name the standard library only

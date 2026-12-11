@@ -5474,6 +5474,7 @@
 		4A534E533FEA288479FE1EDD /* ContentReads.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E535F7619CC35A53A4A /* ContentReads.cpp */; };
 		4A534E47269D60AD3FBA8486 /* BundlePlayHost.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47B94EA0BF470B3FF0 /* BundlePlayHost.h */; };
 		4A534E47F65D50D30ADE9E3C /* ContentReads.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E478ADF3D3EB5019AFD /* ContentReads.h */; };
+		4A534E47A66017ABD52417D9 /* ContentKeyRoutine.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E473BA2BA5B68DBCD19 /* ContentKeyRoutine.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10399,6 +10400,7 @@
 		4A534E535F7619CC35A53A4A /* ContentReads.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ContentReads.cpp; sourceTree = "<group>"; };
 		4A534E47B94EA0BF470B3FF0 /* BundlePlayHost.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = BundlePlayHost.h; sourceTree = "<group>"; };
 		4A534E478ADF3D3EB5019AFD /* ContentReads.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ContentReads.h; sourceTree = "<group>"; };
+		4A534E473BA2BA5B68DBCD19 /* ContentKeyRoutine.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ContentKeyRoutine.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -17259,6 +17261,7 @@
 				4A534E4751B3616386E2F603 /* ContentKeyVault.h */,
 				4A534E53494D0D8F167F653A /* BundlePlayHost.cpp */,
 				4A534E47B94EA0BF470B3FF0 /* BundlePlayHost.h */,
+				4A534E473BA2BA5B68DBCD19 /* ContentKeyRoutine.h */,
 			);
 			path = bundle;
 			sourceTree = "<group>";
@@ -18337,6 +18340,7 @@
 				4A534E47E4DD049721C0C4DA /* ContentKeyVault.h in Headers */,
 				4A534E47269D60AD3FBA8486 /* BundlePlayHost.h in Headers */,
 				4A534E47F65D50D30ADE9E3C /* ContentReads.h in Headers */,
+				4A534E47A66017ABD52417D9 /* ContentKeyRoutine.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

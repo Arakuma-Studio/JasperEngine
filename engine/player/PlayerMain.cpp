@@ -24,6 +24,7 @@
 #include "util/Sha256.h"
 
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 
 #if defined(__APPLE__)
@@ -233,6 +234,19 @@ namespace {
                 std::string error;
                 if (!ResourcePack::mountContentPack(pack, &error) && ResourcePack::protectedContentError().empty())
                     return failContent("content.jpak: " + error);
+            }
+        }
+        // an APK's content is assets the file system does not see: its protected pack is found through them
+        if (!ResourcePack::contentPack() && !ResourcePack::hasProtectedContent() && ResourcePack::protectedContentError().empty() &&
+            System::hasInstance()) {
+            const std::string asset = platform.contentRoot + "/content.jpak";
+            if (FILE* probe = System::instance().platformFopen(asset.c_str(), "rb")) {
+                unsigned char head[12] = {};
+                const bool version2 = std::fread(head, 1, sizeof(head), probe) == sizeof(head) && std::memcmp(head, "JPAK\0\0\0\0", 8) == 0 &&
+                                      head[8] == 2 && head[9] == 0 && head[10] == 0 && head[11] == 0;
+                std::fclose(probe);
+                std::string error;
+                if (version2) ResourcePack::mountContentPack(std::filesystem::path(asset), &error);
             }
         }
         if (!ResourcePack::protectedContentError().empty()) {

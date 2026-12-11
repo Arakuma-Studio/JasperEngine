@@ -1434,6 +1434,14 @@ void editor::Exporter::runExport() {
     // Build Settings > Development Build, whichever front end exports
     if (project)
         config.developmentBuild = config.developmentBuild || settings->isDevelopmentBuild();
+    // content-bundles R50: protection is a player build's (Build Settings > Build, build_project mode
+    // player); this export would ship the content readable, so it is refused rather than made
+    if (project && !holdFinish && (config.mode == ExportMode::Desktop || config.mode == ExportMode::Web) &&
+        protectionLevel(settings->isProtectContent(), config.developmentBuild || config.buildType == "Debug", BuildMethod::Compile) != ProtectionLevel::None) {
+        setError("This project has Protect Content, which a player build applies: build it from Build Settings > Build (build_project mode "
+                 "player), make a Development Build, or turn Protect Content off (Project Settings > Player > Build)");
+        return;
+    }
     const bool buildMode = !shaderGenerationOnly && config.mode != ExportMode::SourceCode;
 
     // The cooked scenes describe the FBX imports that ship, so none may change mid-export
@@ -1575,6 +1583,24 @@ void editor::Exporter::runExport() {
     if (config.mode == ExportMode::SourceCode) {
         if (isCancelled()) { setError("Build cancelled"); return; }
         if (!collectSourceResourcePack()) return;
+    }
+
+    // content-bundles R50: a protected web Compile build preloads one encrypted pack instead of its
+    // content trees (engine/CMakeLists.txt: protected/content.jpak); none is left from an earlier build
+    if (buildMode && config.mode == ExportMode::Web) {
+        std::error_code ec;
+        removeAllNoFollow(getExportProjectRoot() / "protected", ec);
+        if (protection) {
+            if (isCancelled()) { setError("Build cancelled"); return; }
+            const fs::path layout = config.targetDir / "web-protected";
+            removeAllNoFollow(layout, ec);
+            contentDir = layout;
+            fs::create_directories(getExportProjectRoot() / "protected", ec);
+            if (!stageProtectedLayout(layout, {"je-cooked/desktop", "je-cooked/mobile", "je-cooked/android_etc2"}) ||
+                !protectCompiledContent(getExportProjectRoot() / "protected" / "content.jpak", true))
+                return;
+            for (const char* tree : {"assets", "lua", "content"}) removeAllNoFollow(getExportProjectRoot() / tree, ec);
+        }
     }
 
     if (buildMode && androidCompile) {

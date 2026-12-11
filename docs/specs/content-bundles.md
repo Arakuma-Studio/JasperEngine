@@ -1042,10 +1042,11 @@ and assert on log lines (the harness of `test_build_profiles.py::test_profile_ru
 - **A key of its own (R54) does not need Protect Content.** A bundle whose Key is Own is encrypted
   whether or not the project protects its content; its key is derived from the project's signing
   secret, the bundle's name and the stamp, so an export of the same stamp gives the same bytes.
-- **Protected Compile builds on the web and Android (R50, R59).** Their compile routes do not write
-  the protected pack yet: such a build is refused with what to do (the prebuilt player, a Development
-  Build, or Protect Content off) rather than shipped readable. Desktop Compile builds are protected
-  (Stronger).
+- **Protected Compile builds (R50, R59).** Every Compile build of a player (desktop, the web,
+  Android) compiles its generated key routine and packs its content: the desktop's beside the
+  executable, Android's at the assets root its library reads, the web's preloaded into its data at
+  `/content.jpak`. The Export window's older Desktop and Web exports, which are not player builds,
+  refuse a project with Protect Content and name the player build that protects it.
 - **What stays out of a protected build's folder (R50).** Its `build-report.json`, which names every
   shipped path, is written to the build cache instead; `content-manifest.json` is inside the pack.
   `icon.png` is packed as Pack Content packs it.
