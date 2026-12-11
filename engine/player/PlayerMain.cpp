@@ -265,7 +265,8 @@ namespace {
 
         if (!readContent("game.json", text)) return failContent("game.json is missing");
         if (!PlayerConfig::parse(text, game, error)) return failContent(error);
-        if (!options.scene.empty() && !game.findScene(options.scene)) {
+        // with content bundles a bundle file may hold the scene: runGame checks once they started
+        if (!options.scene.empty() && !game.findScene(options.scene) && !contentExists("bundles/index.json")) {
             std::fprintf(stderr, "--scene %s: no scene of that name or id; the game has", options.scene.c_str());
             for (const GameScene& scene : game.scenes) std::fprintf(stderr, " \"%s\" (%u)", scene.name.c_str(), scene.id);
             std::fprintf(stderr, "\n");

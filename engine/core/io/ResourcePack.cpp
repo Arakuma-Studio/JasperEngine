@@ -389,6 +389,13 @@ const ResourcePack::ContentLayer* ResourcePack::contentLayer() {
     return activeLayer();
 }
 
+bool ResourcePack::hidden(std::string_view path) {
+    const ContentLayer* layer = activeLayer();
+    if (!layer) return false;
+    const std::string key = getPackKey(std::string(path));
+    return !key.empty() && layer->hides(key);
+}
+
 bool ResourcePack::readBuild(const std::string& path, std::vector<unsigned char>& out) {
     std::string key;
     if (const JPak* pack = contentEntryPack(path, key)) {
@@ -459,7 +466,8 @@ bool ResourcePack::list(const std::string& dir, std::vector<DirEntry>& out) {
     // the mounted bundles' files under it, merged with the build's below (each name once)
     if (layer) layer->list(prefix, found);
     if (packs.content) {
-        for (const JPak::Entry& entry : packs.content->entries()) addPackChild(entry.path, prefix, found);
+        for (const JPak::Entry& entry : packs.content->entries())
+            if (!layer || !layer->hides(entry.path)) addPackChild(entry.path, prefix, found);
     }
     for (auto it = packs.entries.lower_bound(prefix); it != packs.entries.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it) {
         addPackChild(it->first, prefix, found);

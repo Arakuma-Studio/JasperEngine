@@ -142,6 +142,7 @@ const char* compareStatusName(CompareStatus status) {
         case CompareStatus::InstalledNewer: return "installed_newer";
         case CompareStatus::Disabled: return "disabled";
         case CompareStatus::Incompatible: return "incompatible";
+        case CompareStatus::InstalledUnusable: return "installed_unusable";
     }
     return "";
 }
@@ -153,6 +154,10 @@ const char* compatibilityCodeName(Compatibility::Code code) {
         case Compatibility::Code::WrongPlatform: return "wrong_platform";
     }
     return "";
+}
+
+std::string downloadFileName(const std::string& name, int64_t stamp) {
+    return name + "-" + std::to_string(stamp) + ".jbundle";
 }
 
 bool compare(const BundleCatalog& catalog, const CompareTarget& target, const std::vector<InstalledBundle>& installed,
@@ -176,6 +181,7 @@ bool compare(const BundleCatalog& catalog, const CompareTarget& target, const st
         row.data = entry.data;
         row.catalogStamp = entry.stamp;
         row.ownKey = entry.ownKey;
+        row.downloadFile = downloadFileName(entry.name, entry.stamp);
 
         const InstalledBundle* bundle = nullptr;
         for (const InstalledBundle& candidate : installed)
@@ -194,6 +200,7 @@ bool compare(const BundleCatalog& catalog, const CompareTarget& target, const st
             }
         }
         row.installedStamp = newest;
+        if (bundle) row.installedStatus = bundle->status;
 
         // in this order: a build the device disabled must not be downloaded again in a loop, and
         // what the device already has needs no compatibility verdict
@@ -209,6 +216,19 @@ bool compare(const BundleCatalog& catalog, const CompareTarget& target, const st
         }
         if (newest > entry.stamp) {
             row.status = CompareStatus::InstalledNewer;
+            rows.push_back(std::move(row));
+            continue;
+        }
+        // the build is here already: downloading it again changes nothing
+        if (exact && exact->state == InstalledFileState::Locked) {
+            row.status = CompareStatus::UpToDate;
+            rows.push_back(std::move(row));
+            continue;
+        }
+        if (exact && exact->state == InstalledFileState::Unusable) {
+            row.status = CompareStatus::InstalledUnusable;
+            row.fileStatus = exact->status;
+            row.reason = exact->reason;
             rows.push_back(std::move(row));
             continue;
         }

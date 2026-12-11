@@ -80,19 +80,55 @@ namespace {
         lua_setfield(L, -2, "privateModules");
     }
 
+    // {path, instances, warnings, error?} per file
+    void bundlesLuaReloads(lua_State* L, const std::vector<BundleReload>& reloads) {
+        lua_createtable(L, static_cast<int>(reloads.size()), 0);
+        for (size_t i = 0; i < reloads.size(); i++) {
+            const BundleReload& reload = reloads[i];
+            lua_createtable(L, 0, 4);
+            bundlesLuaField(L, "path", reload.path);
+            bundlesLuaField(L, "instances", static_cast<int64_t>(reload.instances));
+            bundlesLuaStrings(L, reload.warnings);
+            lua_setfield(L, -2, "warnings");
+            if (!reload.error.empty()) bundlesLuaField(L, "error", reload.error);
+            lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+        }
+    }
+
+    // {name, stamp, reason, runningScenes} per bundle
+    void bundlesLuaStopped(lua_State* L, const std::vector<BundleStopped>& bundles) {
+        lua_createtable(L, static_cast<int>(bundles.size()), 0);
+        for (size_t i = 0; i < bundles.size(); i++) {
+            const BundleStopped& stopped = bundles[i];
+            lua_createtable(L, 0, 4);
+            bundlesLuaField(L, "name", stopped.name);
+            bundlesLuaField(L, "stamp", stopped.stamp);
+            bundlesLuaField(L, "reason", stopped.reason);
+            bundlesLuaStrings(L, stopped.runningScenes);
+            lua_setfield(L, -2, "runningScenes");
+            lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+        }
+    }
+
     void bundlesLuaMountResult(lua_State* L, const BundleMountResult& result) {
-        lua_createtable(L, 0, 8);
+        lua_createtable(L, 0, 12);
         bundlesLuaField(L, "name", result.name);
         bundlesLuaField(L, "stamp", result.stamp);
         bundlesLuaField(L, "status", result.status);
         bundlesLuaStrings(L, result.activated);
         lua_setfield(L, -2, "activated");
-        bundlesLuaStrings(L, result.reloaded);
+        bundlesLuaReloads(L, result.reloaded);
         lua_setfield(L, -2, "reloaded");
-        bundlesLuaStrings(L, result.failedToReload);
+        bundlesLuaReloads(L, result.failedToReload);
         lua_setfield(L, -2, "failedToReload");
         bundlesLuaStrings(L, result.waitingForRestart);
         lua_setfield(L, -2, "waitingForRestart");
+        bundlesLuaStrings(L, result.settingsWaitingForRestart);
+        lua_setfield(L, -2, "settingsWaitingForRestart");
+        bundlesLuaStopped(L, result.stopped);
+        lua_setfield(L, -2, "stopped");
+        bundlesLuaStopped(L, result.kept);
+        lua_setfield(L, -2, "kept");
         bundlesLuaStrings(L, result.scenes);
         lua_setfield(L, -2, "scenes");
     }
@@ -158,7 +194,7 @@ namespace {
         lua_createtable(L, static_cast<int>(rows.size()), 0);
         for (size_t i = 0; i < rows.size(); i++) {
             const BundleCompareRow& row = rows[i];
-            lua_createtable(L, 0, 13);
+            lua_createtable(L, 0, 15);
             bundlesLuaField(L, "name", row.name);
             bundlesLuaField(L, "file", row.file);
             bundlesLuaField(L, "version", row.version);
@@ -171,6 +207,8 @@ namespace {
             bundlesLuaField(L, "status", row.status);
             if (!row.code.empty()) bundlesLuaField(L, "code", row.code);
             if (!row.reason.empty()) bundlesLuaField(L, "reason", row.reason);
+            if (!row.installedStatus.empty()) bundlesLuaField(L, "installedStatus", row.installedStatus);
+            bundlesLuaField(L, "path", row.path);
             bundlesLuaData(L, row.data);
             lua_setfield(L, -2, "data");
             lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));

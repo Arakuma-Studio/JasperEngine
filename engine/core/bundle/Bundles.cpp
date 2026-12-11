@@ -6,12 +6,14 @@
 #include "BundleCatalogFile.h"
 #include "BundleContentCipher.h"
 #include "BundleSession.h"
+#include "Log.h"
 #include "io/watch/FileWatcher.h"
 #include "jobs/JobSystem.h"
 #include "script/LuaBinding.h"
 #include "thread/MainThreadQueue.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -68,19 +70,14 @@ namespace {
         return table.statuses()[0];
     }
 
-    // what every mount checks before it reads anything: the file, the apply mode, the key
+    // what every mount checks before it reads anything: the file, the apply mode (R19: the call's,
+    // else the project's Apply Updates as the settings that won at start have it), the key
     bool bundlesPrepareMount(bundle::BundleSession& session, const std::string& path, const BundleMountOptions& options, std::filesystem::path& file,
-                             bundle::BundleVerifyOptions& verify, BundleMountResult& result) {
-        const bool whenMounted = options.apply == "when_mounted" ||
-                                 (options.apply.empty() && session.options.applyUpdates == player::PlayerConfig::ApplyUpdates::WhenMounted);
+                             bundle::BundleVerifyOptions& verify, bool& whenMounted, BundleMountResult& result) {
+        whenMounted = options.apply == "when_mounted" ||
+                      (options.apply.empty() && session.options.applyUpdates == player::PlayerConfig::ApplyUpdates::WhenMounted);
         if (!options.apply.empty() && options.apply != "next_start" && options.apply != "when_mounted") {
             result.error = {"not_available", "apply is \"next_start\" or \"when_mounted\", not \"" + options.apply + "\""};
-            return false;
-        }
-        // the next stage: BundleTable::mountWhenMounted and the hot reload of R19
-        if (whenMounted) {
-            result.error = {"not_available", "Apply Updates: When Mounted is not in this player yet: mount with {apply = \"next_start\"} "
-                                             "(the newer content is used from the next start)"};
             return false;
         }
         if (!bundle::sessionBundlePath(session, path, file)) {
@@ -135,6 +132,52 @@ namespace {
         return result;
     }
 
+    // R19 When Mounted: applied when nothing loads (`busy` empty); else the file is mounted At Next
+    // Start and the caller learns what kept the update from applying
+    BundleMountResult bundlesFinishWhenMounted(bundle::BundleSession& session, bundle::BundleFileCheck check, const BundleMountOptions& options,
+                                               const std::string& busy, double waited) {
+        if (busy.empty()) {
+            BundleMountResult result = bundle::sessionMountWhenMounted(session, std::move(check));
+            if (!options.key.empty() && options.remember) bundlesRemember(session, result, options.key);
+            return result;
+        }
+        BundleMountResult result = bundle::sessionMount(session, std::move(check));
+        if (!options.key.empty() && options.remember) bundlesRemember(session, result, options.key);
+        if (result.error) return result;
+        char seconds[32];
+        std::snprintf(seconds, sizeof(seconds), "%.1f", waited);
+        const std::string message = "Apply Updates: When Mounted applies an update only when nothing loads, and " + busy + " was in flight" +
+                                    (waited > 0.0 ? std::string(" for ") + seconds + " s" : std::string()) + ": bundle '" + result.name +
+                                    "' is mounted At Next Start (status " + result.status +
+                                    "); mount it again when nothing loads to apply it now, or restart the game";
+        Log::warn("Bundles: %s", message.c_str());
+        result.error = {"restart_required", message};
+        return result;
+    }
+
+    // R19 When Mounted, from Bundles::mount: at the start of a frame (jobs::postToMain), once
+    // nothing loads, at most BundleStartOptions::applyWaitSeconds after the file was verified
+    void bundlesApplyWhenSafe(uint64_t sessionId, std::shared_ptr<bundle::BundleFileCheck> check, BundleMountOptions options,
+                              Bundles::MountCallback callback, std::chrono::steady_clock::time_point since) {
+        BundleMountResult result;
+        bundle::BundleSession* session = bundle::bundleSession();
+        if (!session || session->id != sessionId) {
+            result.error = {"not_available", "the game's bundles ended before the mount finished: mount it again"};
+        } else {
+            const std::string busy = bundle::BundleRuntime::loadInFlight();
+            const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - since).count();
+            if (!busy.empty() && waited < session->options.applyWaitSeconds) {
+                jobs::postToMain([sessionId, check, options, callback, since]() { bundlesApplyWhenSafe(sessionId, check, options, callback, since); });
+                return;
+            }
+            result = bundlesFinishWhenMounted(*session, std::move(*check), options, busy, waited);
+        }
+        // called back where every other mount's callback runs
+        MainThreadQueue::post([callback, result]() {
+            if (callback) callback(result);
+        });
+    }
+
     bool bundlesReadFile(const std::filesystem::path& path, std::vector<uint8_t>& out) {
         std::ifstream in(path, std::ios::binary);
         if (!in) return false;
@@ -142,14 +185,36 @@ namespace {
         return !in.bad();
     }
 
-    bundle::InstalledFileState bundlesInstalledState(const bundle::BundleSession& session, const bundle::SessionFile& file) {
-        if (file.candidate < 0) return bundle::InstalledFileState::Other;
-        switch (session.table->statuses()[size_t(file.candidate)].status) {
-            case bundle::BundleStatus::Active: return bundle::InstalledFileState::Active;
-            case bundle::BundleStatus::PendingRestart: return bundle::InstalledFileState::PendingRestart;
-            case bundle::BundleStatus::Disabled: return bundle::InstalledFileState::Disabled;
-            default: return bundle::InstalledFileState::Other;
+    // what a file of data://bundles/ is for Bundles.compare: in use, waiting, or refused and why
+    bundle::InstalledFile bundlesInstalledFile(const bundle::BundleSession& session, const bundle::SessionFile& file) {
+        bundle::InstalledFile out;
+        out.stamp = static_cast<int64_t>(file.check.envelope.buildStamp);
+        auto unusable = [&out](const std::string& status, const std::string& reason) {
+            out.state = bundle::InstalledFileState::Unusable;
+            out.status = status;
+            out.reason = reason;
+        };
+        if (file.candidate < 0) {
+            // never a candidate: waiting for its key, or refused before the table saw it
+            if (file.check.status == bundle::kLocked || file.check.status == bundle::kBadKey) out.state = bundle::InstalledFileState::Locked;
+            else unusable(file.check.ok() ? std::string(bundle::kCorrupt) : file.check.status, file.check.reason);
+            return out;
         }
+        std::string corrupt;
+        if (session.corruption->find(file.candidate, corrupt)) {
+            unusable(bundle::kCorrupt, corrupt);
+            return out;
+        }
+        const bundle::CandidateStatus& status = session.table->statuses()[size_t(file.candidate)];
+        switch (status.status) {
+            case bundle::BundleStatus::Active: out.state = bundle::InstalledFileState::Active; break;
+            case bundle::BundleStatus::PendingRestart: out.state = bundle::InstalledFileState::PendingRestart; break;
+            case bundle::BundleStatus::Disabled: out.state = bundle::InstalledFileState::Disabled; break;
+            case bundle::BundleStatus::Locked: out.state = bundle::InstalledFileState::Locked; break;
+            case bundle::BundleStatus::Superseded: out.state = bundle::InstalledFileState::Other; break;
+            default: unusable(bundle::statusName(status.status), status.reason); break;
+        }
+        return out;
     }
 
 }
@@ -267,7 +332,12 @@ BundleError Bundles::compare(const std::vector<uint8_t>& catalog, std::vector<Bu
         if (!file.check.envelopeRead || file.removed) continue;
         bundle::InstalledBundle& entry = installed[file.check.envelope.name];
         entry.name = file.check.envelope.name;
-        entry.files.push_back({static_cast<int64_t>(file.check.envelope.buildStamp), bundlesInstalledState(*session, file)});
+        entry.files.push_back(bundlesInstalledFile(*session, file));
+    }
+    // the status of the device's build of each name: the one in use, else the newest (list()'s order)
+    for (const BundleInfo& info : list()) {
+        const auto it = installed.find(info.name);
+        if (it != installed.end() && (it->second.status.empty() || info.status == "active")) it->second.status = info.status;
     }
     std::vector<bundle::InstalledBundle> device;
     for (auto& [name, entry] : installed) device.push_back(std::move(entry));
@@ -314,8 +384,10 @@ BundleError Bundles::compare(const std::vector<uint8_t>& catalog, std::vector<Bu
         out.catalogStamp = row.catalogStamp;
         out.ownKey = row.ownKey;
         out.status = bundle::compareStatusName(row.status);
-        out.code = bundle::compatibilityCodeName(row.code);
+        out.code = row.status == bundle::CompareStatus::InstalledUnusable ? row.fileStatus : std::string(bundle::compatibilityCodeName(row.code));
         out.reason = row.reason;
+        out.installedStatus = row.installedStatus;
+        out.path = std::string(DIRECTORY) + row.downloadFile;
         rows.push_back(std::move(out));
     }
     return {};
@@ -337,8 +409,9 @@ void Bundles::mount(const std::string& path, const BundleMountOptions& options, 
     BundleMountResult refused;
     std::filesystem::path file;
     bundle::BundleVerifyOptions verify;
+    bool whenMounted = false;
     if (!session) refused.error = bundlesNoBundles();
-    if (!session || !bundlesPrepareMount(*session, path, options, file, verify, refused)) {
+    if (!session || !bundlesPrepareMount(*session, path, options, file, verify, whenMounted, refused)) {
         // an error is called back as a result is: on the main thread, after this call
         MainThreadQueue::post([callback, refused]() {
             if (callback) callback(refused);
@@ -347,8 +420,13 @@ void Bundles::mount(const std::string& path, const BundleMountOptions& options, 
     }
     // R36: verified off the main thread, mounted on it
     const uint64_t sessionId = session->id;
-    jobs::enqueueDetached([file, verify, sessionId, options, callback]() {
+    jobs::enqueueDetached([file, verify, sessionId, options, callback, whenMounted]() {
         auto check = std::make_shared<bundle::BundleFileCheck>(bundle::checkBundleFile(file, verify));
+        if (whenMounted) {
+            const auto since = std::chrono::steady_clock::now();
+            jobs::postToMain([check, sessionId, options, callback, since]() { bundlesApplyWhenSafe(sessionId, check, options, callback, since); });
+            return;
+        }
         MainThreadQueue::post([check, sessionId, options, callback]() {
             const BundleMountResult result = bundlesFinishMount(sessionId, std::move(*check), options);
             if (callback) callback(result);
@@ -365,7 +443,9 @@ BundleMountResult Bundles::mountNow(const std::string& path, const BundleMountOp
     }
     std::filesystem::path file;
     bundle::BundleVerifyOptions verify;
-    if (!bundlesPrepareMount(*session, path, options, file, verify, result)) return result;
+    bool whenMounted = false;
+    if (!bundlesPrepareMount(*session, path, options, file, verify, whenMounted, result)) return result;
+    if (whenMounted) return bundlesFinishWhenMounted(*session, bundle::checkBundleFile(file, verify), options, bundle::BundleRuntime::loadInFlight(), 0.0);
     return bundlesFinishMount(session->id, bundle::checkBundleFile(file, verify), options);
 }
 
@@ -439,17 +519,10 @@ BundleError Bundles::remove(const std::string& name) {
     for (bundle::SessionFile& file : session->files) {
         if (file.removed || file.check.name() != name) continue;
         any = true;
-        file.removed = true;
+        // R31: a mounted bundle stays until the game ends; the file is the build that is here now,
+        // not one downloaded to the same path later
         const bool mounted = file.candidate >= 0 && session->table->statuses()[size_t(file.candidate)].status == bundle::BundleStatus::Active;
-        if (mounted) {
-            // R31: a mounted bundle stays until the game ends
-            session->removeAtEnd.push_back(file.check.path);
-            continue;
-        }
-        file.check.pack.reset();
-        std::error_code ec;
-        std::filesystem::remove(file.check.path, ec);
-        if (ec) session->removeAtEnd.push_back(file.check.path);
+        bundle::sessionRemoveFile(*session, file, mounted);
     }
     if (!any) return {"not_in_bundle_directory", "no file of bundle '" + name + "' is in " + DIRECTORY};
     bundle::sessionSyncData();

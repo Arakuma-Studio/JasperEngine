@@ -9,9 +9,14 @@
 //
 // Status values: active, superseded, pending_restart, disabled, locked, needs_update,
 // needs_app_update, wrong_platform, bad_signature, bad_key, corrupt. Error codes: those, plus
-// restart_required and not_in_bundle_directory, and not_available for what this player does not
-// do (Apply Updates: When Mounted, a remembered key without the project content key). Every error
+// restart_required and not_in_bundle_directory, and not_available for what this player cannot do
+// (a game without bundles, a remembered key without the project content key). Every error
 // message names the fix.
+//
+// Apply Updates (R19): At Next Start adds what no active bundle has and leaves the rest for the
+// next start; When Mounted brings the running game to the table a start would build
+// (BundleRuntime.h says how and when). A When Mounted mount that finds no safe point in time
+// mounts At Next Start and answers restart_required, naming what was in flight.
 
 #include "Export.h"
 
@@ -66,15 +71,37 @@ namespace jasperengine {
         bool remember = false;                 // keep that key for later starts
     };
 
+    // One Lua file a When Mounted mount hot reloaded, or tried to
+    struct BundleReload {
+        std::string path;                      // as require reads it: "shared/Economy.lua"
+        int instances = 0;                     // live script instances (a module: 1 when it was loaded)
+        std::vector<std::string> warnings;
+        std::string error;                     // failed: why the old code was kept, "path:line: message"
+    };
+
+    // A running bundle a When Mounted mount's new table refuses
+    struct BundleStopped {
+        std::string name;
+        int64_t stamp = 0;
+        std::string reason;                    // why it is refused, and the fix
+        std::vector<std::string> runningScenes;    // its scenes still running on what they loaded
+    };
+
     struct BundleMountResult {
         BundleError error;
         std::string name;
         int64_t stamp = 0;
         std::string status;                    // the bundle's, after the mount
         std::vector<std::string> activated;    // bundles that became active
-        std::vector<std::string> reloaded;     // hot reloaded (When Mounted)
-        std::vector<std::string> failedToReload;
-        std::vector<std::string> waitingForRestart;
+        std::vector<BundleReload> reloaded;    // hot reloaded (When Mounted)
+        std::vector<BundleReload> failedToReload;   // kept their old code (When Mounted)
+        std::vector<std::string> waitingForRestart;  // bundles used from the next start
+        // When Mounted: the settings fixed at start that changed ("physics3D", "window", ...)
+        std::vector<std::string> settingsWaitingForRestart;
+        // When Mounted: active bundles the new table refuses: they stopped being active (a newer
+        // base breaks them), or they run as they were until the next start (kept)
+        std::vector<BundleStopped> stopped;
+        std::vector<BundleStopped> kept;
         std::vector<std::string> scenes;       // scene names it made loadable
     };
 
@@ -90,9 +117,16 @@ namespace jasperengine {
         int64_t installedStamp = 0;
         int64_t catalogStamp = 0;
         bool ownKey = false;
-        std::string status;                    // not_installed, update_available, up_to_date, installed_newer, disabled, incompatible
-        std::string code;                      // with incompatible: needs_app_update | wrong_platform
+        // not_installed, update_available, up_to_date, installed_newer, disabled, incompatible,
+        // installed_unusable (this build is on the device and refused there: do not download it again)
+        std::string status;
+        // with incompatible: needs_app_update | wrong_platform; with installed_unusable: the device
+        // file's status (needs_update, corrupt, bad_signature ...)
+        std::string code;
         std::string reason;
+        std::string installedStatus;           // the status of the device's build of that name ("" none)
+        // where to download it: "data://bundles/<name>-<stamp>.jbundle", one file per build (R31)
+        std::string path;
     };
 
     class JASPERENGINE_API Bundles {
@@ -112,11 +146,13 @@ namespace jasperengine {
         static BundleError compare(const std::vector<uint8_t>& catalog, std::vector<BundleCompareRow>& rows);
         static BundleError compareFile(const std::string& path, std::vector<BundleCompareRow>& rows);
 
-        // R19: verifies a file of data://bundles/ on a job, then mounts it on the main thread and
-        // calls back there (also for an error)
+        // R19: verifies a file of data://bundles/ on a job, then mounts it on the main thread (When
+        // Mounted: at the next safe point) and calls back there, where MainThreadQueue runs (also
+        // for an error)
         using MountCallback = std::function<void(const BundleMountResult& result)>;
         static void mount(const std::string& path, const BundleMountOptions& options, MountCallback callback);
-        // the same, all of it now on the calling (main) thread
+        // the same, all of it now on the calling (main) thread; When Mounted applies only when
+        // this is a safe point, else it mounts At Next Start with restart_required
         static BundleMountResult mountNow(const std::string& path, const BundleMountOptions& options);
 
         // R54: a locked bundle's key, from the game's server

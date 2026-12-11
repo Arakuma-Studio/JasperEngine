@@ -63,17 +63,23 @@ namespace jasperengine::bundle {
         Active,
         PendingRestart,
         Disabled,
-        Other,          // superseded, locked, corrupt ...: on the device, not in use
+        Locked,         // installed, waiting for its own key (R54)
+        Unusable,       // on the device and refused: needs_update, corrupt, bad_signature ... (its status says)
+        Other,          // superseded: on the device, not in use
     };
     struct InstalledFile {
         int64_t stamp = 0;
         InstalledFileState state = InstalledFileState::Other;
+        // Unusable: the file's status word and why
+        std::string status;
+        std::string reason;
     };
     struct InstalledBundle {
         std::string name;
         int64_t stampInUse = 0;                 // 0: none of that name is in use
         bool embedded = false;                  // the one in use is the build's
         std::vector<InstalledFile> files;       // its files in data://bundles/
+        std::string status;                     // the status of the device's build of that name ("" none)
     };
 
     // Whether this player can mount an entry (R25 decides; the caller supplies it)
@@ -95,6 +101,9 @@ namespace jasperengine::bundle {
         InstalledNewer,
         Disabled,
         Incompatible,
+        // the catalog's build is on the device and refused there (its status in fileStatus): not
+        // to download again (a deviation from R66's list, recorded in the spec)
+        InstalledUnusable,
     };
     JASPERENGINE_API const char* compareStatusName(CompareStatus status);
     // needs_app_update or wrong_platform; empty for Ok
@@ -113,8 +122,16 @@ namespace jasperengine::bundle {
         bool ownKey = false;
         CompareStatus status = CompareStatus::NotInstalled;
         Compatibility::Code code = Compatibility::Code::Ok;   // set when Incompatible
+        std::string fileStatus;                 // InstalledUnusable: the device file's status word
         std::string reason;
+        std::string installedStatus;            // the device's build of that name ("" none)
+        // where to download it in data://bundles/: unique per build, so the file in use (and the
+        // one startup protection falls back to, R31) is never overwritten
+        std::string downloadFile;
     };
+
+    // "<name>-<stamp>.jbundle"
+    JASPERENGINE_API std::string downloadFileName(const std::string& name, int64_t stamp);
 
     struct CompareTarget {
         std::string platform;
@@ -122,7 +139,10 @@ namespace jasperengine::bundle {
     };
 
     // R66: one row per entry, in the catalog's order. A catalog of another platform or backend
-    // gives no rows and false with `error`. A null `check` takes every entry as mountable.
+    // gives no rows and false with `error`. A null `check` takes every entry as mountable. When a
+    // file of the catalog's exact build is on the device the row is never not_installed or
+    // update_available: up_to_date when it is in use, waits for a restart or for its key,
+    // disabled when startup protection disabled it, installed_unusable when it is refused.
     JASPERENGINE_API bool compare(const BundleCatalog& catalog, const CompareTarget& target,
                                   const std::vector<InstalledBundle>& installed, const CompatibilityCheck& check,
                                   std::vector<CompareRow>& rows, std::string& error);
