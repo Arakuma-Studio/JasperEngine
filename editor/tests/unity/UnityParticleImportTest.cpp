@@ -49,12 +49,13 @@ namespace {
     // an empty engine project folder, removed at the end
     struct UnityParticleImportTempProject {
         fs::path root;
-        UnityParticleImportTempProject() {
+        // assetsDir: project.yaml's (empty: the assets are the project folder)
+        explicit UnityParticleImportTempProject(const std::string& assetsDir = std::string()) {
             static std::atomic<int> counter{0};
             std::random_device rd;
             root = fs::temp_directory_path() / ("jasper-unity-import-" + std::to_string(rd()) + "-" + std::to_string(counter++));
             fs::create_directories(root);
-            std::ofstream(root / "project.yaml") << "name: test\n";
+            std::ofstream(root / "project.yaml") << "name: test\n" << (assetsDir.empty() ? std::string() : "assetsDir: " + assetsDir + "\n");
         }
         ~UnityParticleImportTempProject() {
             std::error_code ec;
@@ -392,6 +393,33 @@ TEST(UnityParticleImportTest, MaterialsAndTextures) {
     bool alpha8 = false;
     for (const ImportJson& texture : result.report["textures"]) alpha8 = alpha8 || texture.value("alpha8", false);
     EXPECT_TRUE(alpha8);
+}
+
+// #1003: in a project whose assets folder is "assets", the default dest assets/fx: the effect names
+// its texture relative to the assets folder, where the runtime reads it (it named it "assets/fx/...",
+// which a game reads as assets/assets/fx/... and fails); a dest outside the assets folder is refused
+TEST(UnityParticleImportTest, TexturesAreNamedRelativeToTheAssetsFolder) {
+    UnityParticleImportTempProject project("assets");
+    const unity::ImportResult result = importFile(project, "Assets/Fx/Flame.prefab");
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_EQ(result.prefabs[0].rfind("assets/fx/", 0), 0u) << result.prefabs[0];
+    const YAML::Node prefab = YAML::LoadFile((project.root / result.prefabs[0]).string());
+    const RendererModule fire = unityParticleImportSystemOf(findMember(prefab["members"], "Flame")).renderer;
+    EXPECT_EQ(fire.texture, "fx/textures/flame.png");
+    EXPECT_TRUE(fs::is_regular_file(project.root / "assets" / fire.texture)) << "the runtime reads it from the assets folder";
+    bool reported = false;
+    for (const ImportJson& texture : result.report["textures"]) reported = reported || texture.value("file", std::string()) == "assets/fx/textures/flame.png";
+    for (const ImportJson& material : result.report["materials"]) reported = reported || material.value("texture", std::string()) == "assets/fx/textures/flame.png";
+    EXPECT_TRUE(reported) << "the report names it project-relative: " << result.report.dump();
+
+    unity::ImportOptions outside;
+    outside.file = UNITY / "Assets/Fx/Flame.prefab";
+    outside.engineProject = project.root;
+    outside.dest = "other/fx";
+    const unity::ImportResult refused = unity::importParticles(outside);
+    EXPECT_FALSE(refused.ok);
+    EXPECT_NE(refused.error.find("outside the project's assets folder (assets)"), std::string::npos) << refused.error;
+    EXPECT_FALSE(fs::exists(project.root / "other"));
 }
 
 TEST(UnityParticleImportTest, ShapeAxes) {

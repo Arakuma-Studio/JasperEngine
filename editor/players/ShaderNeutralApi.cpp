@@ -24,7 +24,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"RayReturn", 0xa1f1ddc8u},
         {"Ray", 0x3727652du},
         {"Angle", 0x213e3b03u},
-        {"Base64", 0x811c9dc5u},
+        {"Base64", 0xb1bee96du},
         {"Color", 0xc47156c1u},
         {"Keyframe", 0x73fa28f4u},
         {"AnimationCurve", 0xdac0a235u},
