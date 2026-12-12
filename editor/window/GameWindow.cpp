@@ -175,6 +175,47 @@ void editor::GameWindow::applySimulation() {
     // a resolution preset's dpi (Screen.dpi, Constant Physical Size); a device has its own
     Platform::setSimulatedDpi(device ? 0.0f : (settings.resolution.empty() ? 0.0f : settings.resolutionDpi));
     editPassDirty = true;
+    applyFixedSize();
+}
+
+bool editor::GameWindow::setViewSize(int newWidth, int newHeight) {
+    bool resized = false;
+    if (newWidth != width || newHeight != height) {
+        width = newWidth;
+        height = newHeight;
+        editPassDirty = true;
+        resized = true;
+    }
+    // the layout above is the simulated device's orientation now
+    const ScreenOrientation simulatedOrientation = Platform::getSimulation().orientation;
+    if (simulatedOrientation != layoutOrientation) {
+        layoutOrientation = simulatedOrientation;
+        editPassDirty = true;
+        resized = true;
+    }
+    // stopped, Screen.orientation (eval_lua in edit mode) is the layout; while playing App
+    // hands it to the engine with the size it goes with
+    if (project->getPlaySessionSceneId() == NULL_PROJECT_SCENE) {
+        Platform::setShownOrientation(layoutOrientation);
+    }
+    // the Scene view lays UI out for what this view shows (Canvas Scaler)
+    if (width > 0 && height > 0) {
+        // Screen.dpi as Play reads it (the device's, a resolution preset's, else the host's)
+        project->setEditViewSize((float)width, (float)height, Screen::getDpi());
+    }
+    // the simulated insets go with this size, before App hands it to the engine
+    if (resized) syncSafeArea();
+    return resized;
+}
+
+void editor::GameWindow::applyFixedSize() {
+    // the Recorder's size wins over a fixed resolution, as when the tab draws
+    if (overrideWidth > 0) return;
+    int fixedWidth = 0, fixedHeight = 0;
+    float dpi = 0.0f;
+    if (!getFixedResolution(fixedWidth, fixedHeight, dpi) || !setViewSize(fixedWidth, fixedHeight)) return;
+    // a paused game redraws only on demand: at this size now, not when the tab next draws
+    if (SceneProject* playing = project->getScene(project->getPlaySessionSceneId())) playing->needUpdateRender = true;
 }
 
 bool editor::GameWindow::getFixedResolution(int& fixedWidth, int& fixedHeight, float& dpi) const {
@@ -374,6 +415,7 @@ bool editor::GameWindow::turnDevice(ScreenOrientation orientation) {
     settings.orientation = (int)orientation;
     Platform::setSimulatedDevice(device, orientation);
     editPassDirty = true;
+    applyFixedSize();
     saveSettings();
     return true;
 }
@@ -1604,32 +1646,7 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
         } else {
             fitScale = 1.0f;
         }
-        bool resized = false;
-        if (newWidth != width || newHeight != height) {
-            width = newWidth;
-            height = newHeight;
-            editPassDirty = true;
-            resized = true;
-        }
-        // the layout above is the simulated device's orientation now
-        const ScreenOrientation simulatedOrientation = Platform::getSimulation().orientation;
-        if (simulatedOrientation != layoutOrientation) {
-            layoutOrientation = simulatedOrientation;
-            editPassDirty = true;
-            resized = true;
-        }
-        // stopped, Screen.orientation (eval_lua in edit mode) is the layout; while playing App
-        // hands it to the engine with the size it goes with
-        if (project->getPlaySessionSceneId() == NULL_PROJECT_SCENE) {
-            Platform::setShownOrientation(layoutOrientation);
-        }
-        // the Scene view lays UI out for what this view shows (Canvas Scaler)
-        if (width > 0 && height > 0) {
-            // Screen.dpi as Play reads it (the device's, a resolution preset's, else the host's)
-            project->setEditViewSize((float)width, (float)height, Screen::getDpi());
-        }
-        // the simulated insets go with this size, before App hands it to the engine
-        if (resized) syncSafeArea();
+        const bool resized = setViewSize(newWidth, newHeight);
 
         // Scale zooms into the image around its centre; the child clips the rest
         float zoom = std::clamp(settings.scale, MIN_SCALE, MAX_SCALE);
