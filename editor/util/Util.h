@@ -230,6 +230,11 @@ namespace jasperengine::editor{
             return fileExtension(path) == ".fogprofile";
         }
 
+        // Post-processing Profiles (docs/specs/scene-rendering-controls.md R2)
+        inline static bool isPostProcessingProfileFile(const std::string& path) {
+            return fileExtension(path) == ".postprofile";
+        }
+
         // Visual Effects (docs/specs/VFX-visual-effects.md R105)
         inline static bool isVfxFile(const std::string& path) {
             return fileExtension(path) == ".vfx";

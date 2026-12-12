@@ -76,6 +76,9 @@ namespace jasperengine {
         static const SoundEventAsset* load(const std::string& path, const std::string& json, std::string* error = nullptr);
         // Forgets every definition and its runtime (a project closed)
         static void clear();
+        // moves each time a pointer find() gave may have changed (a load, a reload, a clear): a
+        // holder of those pointers looks them up again
+        static uint64_t getGeneration();
 
         // Drops every bag, last clip, sequence position, play count and cooldown stamp, and the
         // seed. Play start, a game's start.

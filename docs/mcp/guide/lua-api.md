@@ -225,7 +225,7 @@ Wrapper class names accepted as `type` (case-insensitive): `GameObject`, `Camera
 `Light2D`, `ShadowCaster2D`, `CapsuleShadowCaster`, `Mesh`, `Primitive`, `Mirror`, `Terrain`, `Tilemap`, `Model`,
 `MeshPolygon`, `Points`, `LineRenderer`, `TrailRenderer`, `Sprite`, `AudioSource`, `RectTransform`,
 `LayoutGroup`, `Polygon`, `Text`, `Image`, `Button`, `Panel`, `Scrollbar`, `Progressbar`,
-`InputField`, `Bone`, `Fog`, `FogZone`, `LocalVolumetricFog`, `VolumetricClouds`, `Skybox`, `ReflectionProbe`, `FluidSimulation`, `Rigidbody2D`, `Joint2D`, `CharacterController2D`,
+`InputField`, `Bone`, `Fog`, `FogZone`, `PostProcessingVolume`, `LocalVolumetricFog`, `VolumetricClouds`, `Skybox`, `ReflectionProbe`, `FluidSimulation`, `Rigidbody2D`, `Joint2D`, `CharacterController2D`,
 `Rigidbody`, `Joint3D`, `CharacterController`, `Action`, `Tween`, `AlphaTween`, `ColorTween`, `PositionTween`,
 `RotationTween`, `ScaleTween`, `Animation`, `ParticleSystem`, `SpriteAnimation`,
 `KeyframeTracks`, `MorphTracks`, `LatticeTracks`, `RotateTracks`, `ScaleTracks`, `TranslateTracks`, `Spline`, `SplineExtrude`,
@@ -740,6 +740,7 @@ Maps of actions bound to controls, from an `.inputactions` asset (`jasper://docs
 | `InputActions.startRebind(action, bindingId, {groups, exclude, cancel, timeout}, fn(result))`, `cancelRebind()`, `isRebinding()` | `result.status` completed, canceled or timed_out; `result.path` |
 | `InputActions.getConflicts(action, bindingId)` | list of `{action, id, path, groups}` |
 | `InputActions.getBindingPath(id)`, `setOverride(id, path)`, `removeOverride(id)`, `saveOverrides()`, `loadOverrides()`, `resetOverrides()` | overrides persist in UserSettings |
+| `InputActions.setBindingProcessorOverride(id, {scale, invert, invertX, invertY})`, `getBindingProcessorOverride(id)`, `removeBindingProcessorOverride(id)` | a player's sensitivity and invert: `scale`, `invert` replace the asset's, `invertX`/`invertY` flip one component; saved, loaded and reset with the overrides |
 | `InputActions.getBinding(id)` | `InputBinding`: `id`, `path`, `displayName`, `composite`, `overridden`, `getDisplayName()`, `getGroups()`, `getParts()` |
 | `InputActions.getBindingDisplayName(id)`, `getControlDisplayName(path)`, `isControlBound(path)` | "Space", "Ctrl+S", "Left Stick" |
 | `InputActions.defaultDeadzone` | rw, 0.15 |
@@ -1402,7 +1403,7 @@ Entities are plain integers (`0` = none).
 | `physics2DPointsPerMeter`, `physics2DMaxRotation` (number, rw) | canvas points in a 2D metre (64; a change rebuilds the bodies where they are) and a 2D body's rotation per fixed step at most (45 degrees); `jasper://docs/physics` "World settings" |
 | `physics2DContactHertz`, `physics2DContactDampingRatio`, `physics2DContactPushSpeed`, `physics2DContactOffset`, `physics2DJointHertz`, `physics2DJointDampingRatio`, `physics2DBounceThreshold`, `physics2DMaxLinearSpeed` (number, rw); `physics2DWarmStarting`, `physics2DContinuous`, `physics2DSleep`, `physics2DContinuousChains`, `physics2DContinuousPairs` (bool, rw) | the 2D solver's tuning (Box2D's defaults) |
 | `physics3DVelocityIterations`, `physics3DPositionIterations`, `physics3DCollisionSteps` (integer, rw); `physics3DBounceThreshold`, `physics3DSleepThreshold`, `physics3DSpeculativeDistance` (number, rw) | the 3D solver's settings (Jolt's defaults); out of range values are clamped |
-| `ambientLight2DColor`, `ambientLight2DIntensity`, `ambientLight2DWithoutLights` (bool: the 2D ambient tints unlit 2D objects with no Light 2D in the scene too; on in new scenes, off in scenes saved before it), `light2DSteps` (0-16: each Light 2D's light in this many hard bands, 0 off), `globalIlluminationColor`, `globalIlluminationIntensity`, `ambientMode` (`AmbientMode.COLOR` / `GRADIENT`: Environment Lighting's source), `ambientSkyColor`, `ambientEquatorColor`, `ambientGroundColor` (the Gradient's colours, sRGB), `maxLightsPerObject` (1-16; the other lights reaching an object go into its ambient), `litQuality` (`LitQuality.STANDARD` / `HIGH`: the built-in Lit's specular anti-aliasing and direct-light energy compensation; new scenes are High, scenes saved before it Standard), `physicalLightEV100` (the exposure, -6..24, lights in lux, candela or lumen are drawn at: Sunny 15, Overcast 12, Interior 7, Night 2), `shadowQuality` (`ShadowQuality` AUTO/NONE (hard only)/LOW/MEDIUM/HIGH/ULTRA, the shadow quality tier), `shadowDistance` (metres, 0: the tier's), `shadowFadeFraction`, `shadowCascadeBlend`, `capsuleShadowsEnabled`, `capsuleShadowIntensity` (0..1), `capsuleShadowSoftness` (0..2; `jasper://docs/lighting`), `effectiveShadowTier` (read-only `ShadowTier` LOW/MEDIUM/HIGH/ULTRA; `jasper://docs/shadows`), `lightState`, `shadow2DQuality`, `sceneColorScale` (`SceneColorScale`: resolution of the scene-colour copy that shaders requiring scenecolor sample; `HALF` default), `htmlUiRenderMode` (`UIRenderMode.OVERLAY`, the default: the screen HTML UI documents composite after post-processing at the output resolution; `CAMERA`: in the camera pass, render scale and post apply; `OVERLAY_ABOVE_LAYERS`: as OVERLAY, once every scene has drawn, over the scene layers added after it), `htmlUiMsaaSamples` (their MSAA samples: 0 = the project's, 1, 2, 4, 8; the next frame makes the target again), `postProcessing` (a `PostProcessingSettings` copy: edit its fields, then assign it back, `local p = scene.postProcessing; p.tonemap = TonemapMode.ACES; p.fxaaEnabled = true; scene.postProcessing = p`; enums `TonemapMode` NONE/ACES/NEUTRAL/REINHARD/AGX, `MonochromeMode` GRAYSCALE/SEPIA, `CavityType` SCREEN/WORLD/BOTH (`cavityEnabled`, `cavityType`, ...: Blender-style edge highlights on 3D meshes), `depthOfFieldEnabled`, `depthOfFieldFocusDistance`, `depthOfFieldFocusRange`, `depthOfFieldFalloff`, `depthOfFieldRadius`, `depthOfFieldNearBlur` (depth of field), `VignetteFalloff` SMOOTHNESS/RADII (`vignetteStart`, `vignetteEnd`); fields as `get_scene_settings` `post_processing.<field>` in camelCase; `scene.postProcessing = PostProcessingSettings()` turns everything off; costs and presets: `jasper://docs/post-processing`), `postProcessPasses` (a list of `PostProcessPass`: `shader`, `enabled`, `scale` 0.1-1, `setUniform`/`getUniform`, `setTexture(uniform, path)`/`getTexture`; assign the list back; `jasper://docs/post-processing`), `enableUIEvents` | rw properties (partial list; also ssao*/ssr*/fixedResolution*/postProcess* rendering options) |
+| `ambientLight2DColor`, `ambientLight2DIntensity`, `ambientLight2DWithoutLights` (bool: the 2D ambient tints unlit 2D objects with no Light 2D in the scene too; on in new scenes, off in scenes saved before it), `light2DSteps` (0-16: each Light 2D's light in this many hard bands, 0 off), `globalIlluminationColor`, `globalIlluminationIntensity`, `ambientMode` (`AmbientMode.COLOR` / `GRADIENT`: Environment Lighting's source), `ambientSkyColor`, `ambientEquatorColor`, `ambientGroundColor` (the Gradient's colours, sRGB), `maxLightsPerObject` (1-16; the other lights reaching an object go into its ambient), `litQuality` (`LitQuality.STANDARD` / `HIGH`: the built-in Lit's specular anti-aliasing and direct-light energy compensation; new scenes are High, scenes saved before it Standard), `physicalLightEV100` (the exposure, -6..24, lights in lux, candela or lumen are drawn at: Sunny 15, Overcast 12, Interior 7, Night 2), `shadowQuality` (`ShadowQuality` AUTO/NONE (hard only)/LOW/MEDIUM/HIGH/ULTRA, the shadow quality tier), `shadowDistance` (metres, 0: the tier's), `shadowFadeFraction`, `shadowCascadeBlend`, `capsuleShadowsEnabled`, `capsuleShadowIntensity` (0..1), `capsuleShadowSoftness` (0..2; `jasper://docs/lighting`), `effectiveShadowTier` (read-only `ShadowTier` LOW/MEDIUM/HIGH/ULTRA; `jasper://docs/shadows`), `lightState`, `shadow2DQuality`, `sceneColorScale` (`SceneColorScale`: resolution of the scene-colour copy that shaders requiring scenecolor sample; `HALF` default), `htmlUiRenderMode` (`UIRenderMode.OVERLAY`, the default: the screen HTML UI documents composite after post-processing at the output resolution; `CAMERA`: in the camera pass, render scale and post apply; `OVERLAY_ABOVE_LAYERS`: as OVERLAY, once every scene has drawn, over the scene layers added after it), `htmlUiMsaaSamples` (their MSAA samples: 0 = the project's, 1, 2, 4, 8; the next frame makes the target again), `postProcessing` (a `PostProcessingSettings` copy: edit its fields, then assign it back, `local p = scene.postProcessing; p.tonemap = TonemapMode.ACES; p.fxaaEnabled = true; scene.postProcessing = p`; enums `TonemapMode` NONE/ACES/NEUTRAL/REINHARD/AGX, `MonochromeMode` GRAYSCALE/SEPIA, `CavityType` SCREEN/WORLD/BOTH (`cavityEnabled`, `cavityType`, ...: Blender-style edge highlights on 3D meshes), `depthOfFieldEnabled`, `depthOfFieldFocusDistance`, `depthOfFieldFocusRange`, `depthOfFieldFalloff`, `depthOfFieldRadius`, `depthOfFieldNearBlur` (depth of field), `VignetteFalloff` SMOOTHNESS/RADII (`vignetteStart`, `vignetteEnd`); fields as `get_scene_settings` `post_processing.<field>` in camelCase; `scene.postProcessing = PostProcessingSettings()` turns everything off; costs and presets: `jasper://docs/post-processing`), `resolvedPostProcessing` (read-only `PostProcessingSettings` copy: what the renderer's last frame used, the Post-processing Volumes resolved at the main camera, with the effects their ticked switches and strengths turn on switched on, at their neutral where none weighs anything; the scene's own without a volume with a profile), `postProcessPasses` (a list of `PostProcessPass`: `shader`, `enabled`, `scale` 0.1-1, `setUniform`/`getUniform`, `setTexture(uniform, path)`/`getTexture`; assign the list back; `jasper://docs/post-processing`), `enableUIEvents` | rw properties (partial list; also ssao*/ssr*/fixedResolution*/postProcess* rendering options) |
 | `defaultMeshShader`, `defaultUIShader`, `defaultSkyShader`, `defaultPointsShader`, `defaultLinesShader` (string, rw) | the scene's default shader of each type ("" built-in) |
 | `setDefaultShaderUniform(ShaderType.MESH, name, float/Vector2/3/4)`, `getDefaultShaderUniform(type, name)` (-> Vector4), `hasDefaultShaderUniform(type, name)`, `removeDefaultShaderUniform(type, name)` (-> bool) | a property value of that default shader, inherited by every object without a shader of its own (an object's own value wins; `ShaderType.MESH`/`UI`/`SKYBOX`/`POINTS`/`LINES`; other types log an error). A value changed every frame belongs in `Shader.setGlobal*` |
 | `getPhysicsSystem()`, `getAudioSystem()`, `getActionSystem()`, `getMeshSystem()`, `getRenderSystem()`, `getUISystem()` | subsystem objects (below) |
@@ -1525,6 +1526,26 @@ without one the main camera hears. `go:addAudioReverbZone()` / `getAudioReverbZo
 `width`). `AudioSourceComponent.occlusion`, `occlusionVolume`, `occlusionCutoff` (rw) and `occlusionAmount` (ro,
 0 open .. 1 blocked); `jasper://docs/audio` Audio Sources.
 
+Ambience (`jasper://docs/sound` Ambience): `go:addAmbienceZone()` / `getAmbienceZone()` / `removeAmbienceZone()` (an
+`AmbienceZoneComponent`: `enabled`, `shape` (`AmbienceZoneShape.SPHERE` / `BOX`), `radius`, `size` (Vector3), `priority`,
+`requireLineOfSight`, `events` (a table of Sound Event paths: a copy, assign the whole table; paths or GUIDs), `snapshot`,
+`fadeTime`). `Audio.setAmbience(events [, opts])` plays `events` (a Sound Event's path or GUID, a list of them; `{}` is
+silence) in place of the zones' choice, crossfaded over `opts.fade` (seconds, default 1) with `opts.snapshot`, until
+`Audio.setAmbience(nil [, {fade}])` hands back to the zones (default the active zone's Fade Time); it outlives scene
+loads (fading in again in the new scene) and ends at Play stop. `Audio.getAmbience()` -> `{zone = GameObject or nil,
+events = {path...}, fading, override, snapshot}`. `AudioSystem.stopAll()` silences the ambience until the zone changes or
+`Audio.setAmbience` is called; `Audio.stopAll()` leaves it. A scattered Sound Event played with `Audio.play` fires until
+`handle:stop()` (or `Audio.stopAll`).
+
+```lua run
+Audio.setAmbience({}, {fade = 0})
+assert(Audio.getAmbience().override == true)
+assert(#Audio.getAmbience().events == 0)
+Audio.setAmbience(nil)
+assert(Audio.getAmbience().override == false)
+assert(AmbienceZoneShape.BOX ~= AmbienceZoneShape.SPHERE)
+```
+
 `AudioMixer` (static, the project's Audio Mixer, Project Settings > Audio; `jasper://docs/audio`):
 `setFloat(name, value [, seconds [, opts]])` -> bool (an exposed parameter: a group volume in dB, an
 effect value; it overrides snapshots until `clearFloat(name)`), `getFloat(name)` -> number or nil,
@@ -1600,6 +1621,43 @@ local grounded = Physics.checkSphere(self.scene, feet, 0.2, Physics.DEFAULT_RAYC
 local hit = Physics.sphereCast(self.scene, self.gameObject.position, 0.3, Vector3(0, 0, 1), 10)
 if hit then Log.print(hit.gameObject.name .. " at " .. hit.distance) end
 ```
+
+A hit's `physicsMaterial` (a `PhysicsMaterial`, nil without one) is the material where it landed: a
+Mesh Collider slot's or a terrain layer's (`part` the slot or layer, -1 the collider's own), else the
+collider's, else the body's. Contacts: `ContactPoint.thisMaterial` / `otherMaterial` /
+`thisPart` / `otherPart`, `Collision.otherMaterial` (and the 2D twins), `Contact3D:getMaterial1()`.
+
+```lua
+-- footsteps: what is under the player
+local ground = Physics.raycast(self.scene, self.gameObject.position, Vector3(0, -1, 0), 2)
+if ground and ground.physicsMaterial then Log.print("on " .. ground.physicsMaterial.path) end
+```
+
+### 2.10.4 Launches and trajectories (Physics, Physics2D)
+
+| Name | Notes |
+|---|---|
+| `Physics.solveLaunch([scene,] from, to, options)` | options `{flightTime = s}` (always reaches) or `{speed = n, arc = "low" \| "high"}`; `gravity`, `drag`, `timeStep`, `rigidbody` (its gravity, damping and the fixed step: lands exactly). -> `velocity, flightTime`, or `nil, minSpeed` out of reach |
+| `Physics.predictTrajectory([scene,] position, velocity [, options])` | options `radius` (0: a ray), `gravity`, `drag`, `timeStep`, `maxTime` (10), `maxPoints` (1024), `layerMask`, the query options (triggers ignored by default) -> `points, hit, time` |
+| `Physics2D.solveLaunch`, `Physics2D.predictTrajectory` | the same in points (`Vector2`) |
+| `Physics.debugDrawColor` | `PhysicsDebugColor.BODY_TYPE` (default) or `PHYSICS_MATERIAL` (a colour per material in the debug lines) |
+
+```lua
+-- throw a grenade onto the target with the body's own gravity and damping
+local body = self.gameObject:getRigidbody()
+local velocity, flight = Physics.solveLaunch(self.gameObject.position, target, {speed = 14, arc = "high", rigidbody = body})
+if velocity then body.linearVelocity = velocity end
+local points, hit = Physics.predictTrajectory(self.scene, self.gameObject.position, Vector3(6, 8, 0), {radius = 0.2})
+```
+
+The components (`GameObject:getLaunchPad()`, `addLaunchPad()`, `removeLaunchPad()`, and
+`AreaEffector`, `SurfaceEffector`, `LaunchPad2D`, `AreaEffector2D`, `SurfaceEffector2D` alike; nil
+without one) have the Inspector fields as properties (`pad.mode = LaunchMode.FIXED_SPEED_HIGH_ARC`,
+`area.forceTarget = EffectorForceTarget.COLLIDER`), the pad `onLaunched` (`function(entity, velocity)`)
+and the read-only `reachable`, `minSpeed`, `targetPoint`, `launches`, `lastLaunched`, an effector's
+`bodies` (what it acted on in the last step). `CharacterController.affectedByEffectors`,
+`externalVelocity` (rw: what effectors and pads give it, moved by after each step) and `isLaunched`;
+the 2D controller has them too, with `mass`.
 
 ### 2.10.1 Water (static)
 
@@ -1789,6 +1847,8 @@ Profiler.enabled = true                      -- start recording (read it to know
 local s = Profiler.frameStats()              -- {drawCalls, instances, triangles, cpuMs, fps, gpuMs?, gpuPasses?}
 Profiler.gpuTiming = true                    -- time every render pass on the GPU (false again: the timers stop)
 for _, pass in ipairs(Profiler.frameStats().gpuPasses or {}) do Log.info(pass.name .. " " .. pass.ms) end
+local garbage = Profiler.frameStats().gcAllocBytes -- while recording: the Lua memory the last frame allocated
+local load = Profiler.lastLoadTiming()       -- {kind, scene, firstFrameMs, totalMs?, mainStallMs?, settledMs?, phases?} or nil
 local r = scene:getRenderStats()             -- by pass: mainDrawCalls, shadowDrawCalls, mainTriangles, instancedDraws...
 ```
 
@@ -1802,8 +1862,15 @@ local r = scene:getRenderStats()             -- by pass: mainDrawCalls, shadowDr
 - `Profiler.gpuTiming = true` keeps GPU timing on until it is set false or the game stops; while it
   is on, `frameStats().gpuPasses` lists `{name, ms}` per pass of the newest timed frame (the names
   `get_gpu_passes` gives). Where the backend has no GPU timer it stays false, with one warning.
+- `frameStats().gcAllocBytes` and `gcAllocCalls` are there only while the profiler records: the
+  Lua memory the last recorded frame allocated and its new allocations (GC Alloc).
+- `Profiler.lastLoadTiming()` is the last scene load (from `SceneManager.loadScene`) or startup
+  (`kind` `"startup"`: the game's launch, Play's start in the editor) that reached its first
+  frame: `firstFrameMs` from the request to the end of the first frame drawn after it, `totalMs`
+  to loaded, `settledMs` to nothing left uploading, `mainStallMs`, and `phases` `{name, startMs,
+  ms}`; nil before any.
 - In a release game (no profiler) the functions do nothing, `enabled` and `gpuTiming` stay false,
-  and `frameStats()` still works.
+  `frameStats()` still works, and `lastLoadTiming()` has `kind`, `scene` and `firstFrameMs` only.
 
 ### 2.14.1 Performance (static): gameplay frame times in every build
 
@@ -2281,7 +2348,7 @@ Class hierarchy (methods/properties are inherited):
 EntityHandle
  |- GameObject
  |   |- Camera, Light, Light2D, ShadowCaster2D, ReflectionProbe, LocalVolumetricFog, FogZone, Bone, Points, LineRenderer, Lattice,
- |   |  FluidSimulation, ParticleSystem, TrailRenderer
+ |   |  FluidSimulation, ParticleSystem, TrailRenderer, PostProcessingVolume
  |   |- Mesh
  |   |   |- Primitive -> Mirror
  |   |   |- Sprite, Tilemap, Model, MeshPolygon, Terrain
@@ -3010,7 +3077,10 @@ rw: `type` (`CameraType.*`), `enabled`, `nearClip`, `farClip`, `leftClip`, `righ
 height, the width follows the aspect; 0 off),
 `renderToTexture`, `transparentSort`, `depthTest`, `cullingMask`, `transparencyMode`
 (`TransparencyMode.SORTED` / `ORDER_INDEPENDENT`: weighted blended OIT for alpha-blended materials),
-`oitWeightScale` (`jasper://docs/lighting`).
+`oitWeightScale` (`jasper://docs/lighting`), and for a render-to-texture camera `updateMode`
+(`CameraUpdateMode.EVERY_FRAME`, `WHEN_VISIBLE`, `INTERVAL`, `VIA_SCRIPTING`), `updateInterval` (unscaled
+seconds, Interval) and `renderShadows`; `render()` renders it next frame whatever its mode (several calls
+before it: one render), the way to drive a Via Scripting camera (`jasper://docs/camera`).
 `enabled` false (or the GameObject inactive) renders nothing, as in Unity: the scene's camera then
 gives the display its UI only, and the Game view says No cameras rendering. `scene.camera` still names
 it, so a script turns it on again; read-only `rendering` says whether it renders this frame.
@@ -3020,7 +3090,7 @@ far)`, `setType(t)`, `setTarget(x, y, z)`, `disableTarget()`, `isUsingTarget()`,
 `getWorldUp()`, `getWorldRight()`, `screenToRay(x, y)`, `rotateView(a)`,
 `rotatePosition(a)`, `elevateView(a)`, `elevatePosition(a)`, `walkForward(d)`, `zoom(d)`,
 `slide(d)`, `slideForward(d)`, `slideUp(d)`, `getViewMatrix()`, `getProjectionMatrix()`,
-`getViewProjectionMatrix()`, `getDistanceFromTarget()`, `updateCamera()`.
+`getViewProjectionMatrix()`, `getDistanceFromTarget()`, `updateCamera()`, `render()`.
 `worldToScreenPoint(v3)` (Unity's `WorldToScreenPoint`) -> Vector3: x, y in canvas pixels from the
 top-left (as `screenToRay` and `Input` take them), z the distance in front of the camera in world
 units (below 0: behind it, x and y then mean nothing); `screenToWorldPoint(Vector3(x, y, distance))`
@@ -3173,6 +3243,35 @@ springs.enabled = false
 assert(not springs.enabled)
 ```
 
+### 4.9.7 Decals (static): runtime decals
+
+Impacts, footprints and splats spawned while the game runs (`jasper://docs/materials`, Runtime
+decals); never saved.
+
+- `Decals.spawn(material, point, normal, size, options)`: a decal box centred on `point`, projecting
+  along `-normal`; `size` a number (square, as deep as wide) or a `Vector3` (width, height, depth).
+  `material`: a texture path (drawn alpha-blended in the built-in Lit) or a `.material` used by a
+  mesh of the scene. options (all optional): `rotation` (degrees about the normal, 0), `lifetime`
+  (seconds of scene time, 0 = until recycled), `fade` (its last seconds, vertex alpha falling to 0:
+  seen on a blending material, as a texture path's; an opaque `.material` stays whole until the
+  end), `permanent` (never recycled or replaced), `maxAngle` (80), `scene` (default `Engine.scene`).
+  Returns an integer handle, or nil (the reason logged) when nothing in the box receives it: only
+  opaque unskinned meshes and Terrain do. Drawn from the next frame, when it joins the pool (a
+  decal dropped then recycled nothing); a malformed argument raises.
+- `Decals.remove(handle)` (false when not alive), `Decals.clear(scene?)`, `Decals.count(scene?)`,
+  `Decals.max()` (Max Decals under the Device Tier's cap), `Decals.isAlive(handle)`.
+- A full pool recycles the oldest non-permanent decal; a decal whose surface moves, turns off or
+  goes, whose terrain area is edited, or whose Terrain World tile leaves memory, is removed.
+
+```lua
+local hit = Physics.raycast(scene, Vector3(0, 5, 0), Vector3(0, -1, 0), 10)
+if hit.hit then
+    local id = Decals.spawn("Decals/hole.png", hit.point, hit.normal, 0.2, {lifetime = 20, fade = 2})
+    if id and Decals.isAlive(id) then Decals.remove(id) end
+end
+print(Decals.count(), Decals.max())
+```
+
 ### 4.9.1 CameraShake, CameraShaker, ShakeInstance, CameraFollow
 
 Camera shake (MilkShake's Shaker) and a small follow component. On a camera the shake is a view
@@ -3235,7 +3334,20 @@ overrides the shaker's `unscaledTime`, the fades override the preset's.
 | `lookAt`, `lookAtOffset` (Vector3), `rotationDamping` | rw; a `useTarget` camera gets its `target` set, others are turned |
 | `deadZone` (Vector2, world x/y; orthographic and UI cameras), `useBounds`, `boundsMin`, `boundsMax` | rw |
 | `unscaledTime`, `enabled` | rw |
+| `avoidObstacles`, `obstacleRadius`, `obstacleLayers` (layer mask), `obstacleRecoverTime` | rw; Obstacle Avoidance (3D): a sphere cast pulls the camera in at once, eases it out |
+| `obstacleMinDistance` | rw; never closer to the target; at or past the pivot distance (`offset - lookAtOffset`) raises an error naming the fix |
+| `isObstructed`, `obstructedBy` (GameObject or nil), `currentDistance`, `desiredDistance` | ro, this frame |
 | `snap()` | the next update places it without damping |
+
+| `WorldMarker` (EntityHandle) | Notes |
+|---|---|
+| `WorldMarker(scene, entity)` | adds the component when missing; `GameObject:getWorldMarker()` returns `nil` without one |
+| `target` | rw, a GameObject of any scene (a HUD scene's marker of a gameplay object), or `nil` (`targetPoint`) |
+| `targetPoint` (Vector3, of the main scene; setting it clears `target`), `worldOffset` (Vector3), `camera` (Camera or nil) | rw |
+| `offscreen` (`"hide"`, `"clamp_to_edge"`, `"clamp_to_ellipse"`), `padding` (UI units), `arrow` (a child GameObject or nil) | rw |
+| `fadeByDistance`, `fadeStart`, `fadeEnd`, `lifetime` (game seconds, 0 forever; setting it restarts the count), `enabled` | rw |
+| `isOnScreen`, `isClamped`, `isBehind`, `screenPosition` (canvas px, top-left), `arrowAngle` (degrees clockwise from up), `distance`, `alpha`, `age` | ro, this frame |
+| `WorldMarker.spawn(template, point, {lifetime, scene, parent})` | a copy of a GameObject with a World Marker (or an instance of a prefab path) aimed at a world point, destroyed after `lifetime`; `nil` when nothing was made |
 
 Camera Follow owns its Transform while enabled: a script that also moves it is overwritten
 (warned once). A target moved in `onPostUpdate`, a timer or a coroutine is followed in the same
@@ -4080,6 +4192,14 @@ makes a GameObject with one.
   the Transform's scale; also `setSize(x, y, z)`), `blendDistance` (0: a hard switch), `priority`,
   `weight`, `profile` (as Fog's); ro `currentWeight` (at the main camera). Its profile's fields
   blend over the scene's fog as the camera comes in.
+- `PostProcessingVolume` (GameObject, `PostProcessingVolume(scene)`, `jasper://docs/post-processing`):
+  rw `shape` (`PostProcessingVolumeShape.GLOBAL` everywhere, `BOX`, `SPHERE`), `size` (Vector3,
+  before the Transform's scale; also `setSize(x, y, z)`), `blendDistance` (metres, 0: a hard
+  switch), `priority`, `weight` (0..1: tween it to fade a volume), `profile` (a `.postprofile` path,
+  nil for none); ro `currentWeight` (at the main camera, 0 without a readable profile). The
+  profile's ticked fields blend over `scene.postProcessing` (a ticked effect switch or strength turns
+  the effect on in the scene, at its neutral outside the volume); `scene.resolvedPostProcessing` is what the renderer's
+  last frame used (read-only copy).
 
 ```lua
 local night = FogProfile.builtin("night")
@@ -4134,9 +4254,13 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
   `addStyleSheet(css[, name])`, `addStyleSheetFile(path)` (`.html` documents: CSS cascading after
   the document's own sheets, kept over reloads; returns a `UIStyleSheet`: rw `enabled`, ro `name`,
   `valid`, `remove()`; its rules' source is `injected:<name>:<line>`);
-  `setWorldAnchor(element, gameObjectOrVector3[, offset[, camera]])` (the element's `left` and `top`
-  follow the point through the camera each frame, hidden behind it: `jasper://docs/html-ui`, "Elements
-  over GameObjects"), `clearWorldAnchor(element)`, ro `worldAnchorCount`;
+  `setWorldAnchor(element, gameObjectOrVector3[, offset[, camera]][, options])` or `(element, target,
+  options)` (the element's `left` and `top` follow the point through the camera each frame, hidden
+  behind it; options `{offscreen = "hide"|"clamp", margin, maxDistance, occlusion, occlusionLayers,
+  offset, camera}` clamp it to the screen's edge and give it `data-offscreen`, `data-occluded`,
+  `data-in-range`, `--anchor-angle`, `--anchor-distance`: `jasper://docs/html-ui`, "Elements over
+  GameObjects"), `getWorldAnchorState(element)` (`{onscreen, offscreen, clamped, hidden, occluded,
+  inRange, angle, distance, x, y}` or nil), `clearWorldAnchor(element)`, ro `worldAnchorCount`;
   `load(file)`,
   `reload([{mode = "patch"|"rebuild"}])`, `show()`, `hide()`, `getElementById(id)`, `querySelector(sel)`,
   `querySelectorAll(sel)`, `createElement(tag)`, `createTextNode(text)`,
@@ -4438,6 +4562,7 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `FogColorMode` | `COLOR`, `SKY`, `LIT` |
 | `FogVolumeShape` | `BOX`, `SPHERE` |
 | `FogZoneShape` | `BOX`, `SPHERE` |
+| `PostProcessingVolumeShape` | `GLOBAL`, `BOX`, `SPHERE` |
 | `FogVolumeFalloff` | `LINEAR`, `EXPONENTIAL` |
 | `CloudsPreset` | `CUSTOM`, `SPARSE`, `CLOUDY`, `OVERCAST`, `STORMY` |
 | `CloudsRendering` | `AUTO`, `SKY_MAP`, `SCREEN` |
@@ -4492,6 +4617,7 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `MaterialColorWrite` | `AUTO` (-1), `NONE` (0), `R` (1), `G` (2), `B` (4), `A` (8), `RGB` (7), `ALL` (15); any sum of `R`, `G`, `B`, `A` |
 | `ShadowCaster2DShape` | `AUTO_QUAD`, `POLYGON` |
 | `TransparencyMode` | `SORTED`, `ORDER_INDEPENDENT` |
+| `CameraUpdateMode` | `EVERY_FRAME`, `WHEN_VISIBLE`, `INTERVAL`, `VIA_SCRIPTING` (`Camera.updateMode`) |
 | `ShadingModel` | `STANDARD`, `HAIR` |
 | `VertexColorUse` | `TINT`, `MASKS`, `OFF` (`Material.vertexColorUse`) |
 | `VertexColorTarget` | `NONE`, `OCCLUSION`, `ROUGHNESS_MULTIPLY`, `ROUGHNESS_REPLACE`, `METALLIC`, `EMISSION`, `OPACITY`, `ALBEDO_TINT` |

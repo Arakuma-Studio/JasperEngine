@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "MeshSystem.h"
+#include "physics/PhysicsSurfaces.h"
 #include "model/MeshAsset.h"
+#include "render/RuntimeDecals.h"
 #include "terrain/TerrainEditModule.h"
 #include "subsystem/FoliageSystem.h"
 #include "component/ActionComponent.h"
@@ -4955,6 +4957,12 @@ void MeshSystem::applyTerrainMapSettings(TerrainComponent& terrain){
     }
     // the terrain's heights are read back from its pixels
     terrain.heightMap.setReleaseDataAfterLoad(false);
+    // and its layers' physics materials from its blend weights (docs/specs/physics-gameplay-volumes.md R20)
+    if (PhysicsSurfaces::hasLayerMaterials(terrain)){
+        for (Texture& blendMap : terrain.blendMaps){
+            blendMap.setReleaseDataAfterLoad(false);
+        }
+    }
 }
 
 unsigned int MeshSystem::loadedVertexCount(const MeshComponent& mesh, const Submesh& submesh){
@@ -8978,6 +8986,9 @@ void MeshSystem::update(double dt){
     if (paused) {
         return;
     }
+
+    // runtime decals: clip results in, lifetimes, moved receivers, their meshes (nothing without any)
+    RuntimeDecals::update(scene);
 
     // the project's Pixels Per Unit changed: what takes it builds again (S41)
     const bool pixelsPerUnitChanged = Engine::getPixelsPerUnit() != builtPixelsPerUnit;

@@ -14,9 +14,11 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
+import wave
 from pathlib import Path
 
 import build_cache
@@ -64,8 +66,11 @@ async def test_tools_listed(ed: Editor):
     for name in PROFILER_TOOLS:
         ed.check(name in names, f"{name} is registered")
     for tool in ed.tool_list:
-        if tool.name in PROFILER_TOOLS:
+        # capture_profile's load mode loads a scene in Play (docs/specs/profiler-attribution.md R26)
+        if tool.name in PROFILER_TOOLS and tool.name != "capture_profile":
             ed.check(tool.annotations and tool.annotations.read_only_hint, f"{tool.name} is read-only")
+        if tool.name == "capture_profile":
+            ed.check(not (tool.annotations and tool.annotations.read_only_hint), "capture_profile is not read-only")
 
 
 async def test_render_stats(ed: Editor):
@@ -295,11 +300,194 @@ async def test_lua_profiler(ed: Editor):
     ed.check_eq(len(logged["entries"]), 1, f"logged once: {logged['entries']}")
 
 
-# ---------------------------------------------------------------------------- Performance sampler
-
 async def lua(ed: Editor, code: str):
     return (await ed.call("eval_lua", code=code))["values"][0]
 
+
+# ---------------------------------------------------------------------------- attribution
+# docs/specs/profiler-attribution.md: GC Alloc (AC5), Late Loads (AC13), the Load Profiler (AC14)
+
+async def test_gc_alloc(ed: Editor):
+    """A callback that makes 300 tables a frame is the top GC Alloc row of the worst allocating frame,
+    and next names it; without Deep Profile Lua next says to recapture with it; frameStats has the bytes."""
+    scene = await red_scene(ed)
+    await ed.call("play", action="start", scene=scene)
+    try:
+        await ed.call("eval_lua", code="""
+            local keep
+            local function churn()
+                local t = {}
+                for i = 1, 300 do t[i] = {i, i} end
+                keep = t
+                Timer.nextFrame(churn)
+            end
+            Timer.nextFrame(churn)
+            return true""")
+        deep = await ed.call("capture_profile", frames=10, gpu=False, deep_lua=True)
+        flat = await ed.call("get_cpu_profile", capture_id=deep["capture_id"], frame="worst_alloc", view="flat", sort="alloc",
+                             max_rows=50)
+        ed.check(flat["gc_alloc_bytes"] > 300 * 32, f"the frame's GC Alloc: {flat['gc_alloc_bytes']}")
+        lua_rows = [row for row in flat["rows"] if row["name"].startswith("Lua ") and row["alloc_count"] >= 300]
+        ed.check(lua_rows, f"a Deep Profile Lua row with its 300 tables: {flat['rows'][:8]}")
+        bytes_order = [row["alloc_bytes"] for row in flat["rows"]]
+        ed.check(bytes_order == sorted(bytes_order, reverse=True), f"sorted by alloc_bytes: {bytes_order[:8]}")
+        where = lua_rows[0]["name"].rsplit(" ", 1)[-1]
+        ed.check("next" in flat and where in flat["next"] and "allocated" in flat["next"], f"next names {where}: {flat.get('next')}")
+        tree = await ed.call("get_cpu_profile", capture_id=deep["capture_id"], frame="worst_alloc", sort="alloc")
+        ed.check(any(row.get("alloc_bytes", 0) > 0 for row in tree["rows"]), f"tree rows carry alloc_bytes: {tree['rows'][:5]}")
+
+        shallow = await ed.call("capture_profile", frames=5, gpu=False)
+        plain = await ed.call("get_cpu_profile", capture_id=shallow["capture_id"], frame="worst_alloc")
+        ed.check(plain["gc_alloc_bytes"] > 0 and "deep_lua: true" in plain.get("next", ""),
+                 f"without deep Lua: recapture with it: {plain.get('next')}")
+        await ed.check_error("get_cpu_profile", {"capture_id": shallow["capture_id"], "sort": "size"}, contains="alloc")
+
+        stats = await lua(ed, "Profiler.enabled = true; return true")
+        await ed.call("wait", frames=5)
+        alloc = await lua(ed, "local s = Profiler.frameStats(); Profiler.enabled = false; return s.gcAllocBytes or -1")
+        ed.check(stats and alloc > 0, f"frameStats().gcAllocBytes while recording: {alloc}")
+    finally:
+        await ed.call("play", action="stop")
+
+
+async def test_asset_loads_on_spikes(ed: Editor):
+    """A module required in the middle of Play (not referenced by the scene) is a late asset read of its
+    frame, counted again when read again, and next says how to load it before it is needed."""
+    scene = await red_scene(ed)
+    await ed.call("write_file", path="late_module.lua", content="return {answer = 42}\n")
+    await ed.call("play", action="start", scene=scene)
+    try:
+        armed = await ed.call("get_frame_times", window=30, asset_loads=True)
+        ed.check(armed["asset_reads"]["recording"], f"recording armed: {armed['asset_reads']}")
+        for _ in range(2):
+            await lua(ed, 'package.loaded["late_module"] = nil; return require("late_module").answer')
+            await ed.call("wait", frames=3)
+        r = await ed.call("get_frame_times", window=60, min_frame_ms=0, asset_loads=True)
+    finally:
+        await ed.call("play", action="stop")
+    late = [read for read in r["late_loads"]["reads"] if "late_module.lua" in read["path"]]
+    ed.check(len(late) >= 2, f"two late reads of the module: {r['late_loads']}")
+    ed.check(late[-1]["late"] and late[-1]["repeat"] >= 2, f"late, read again: {late[-1]}")
+    spiked = [load for spike in r["spikes"] for load in spike["loads"] if "late_module.lua" in load["path"]]
+    ed.check(spiked, "the read is on its frame's spike (min_frame_ms 0: every frame)")
+    ed.check("late_module.lua" in r.get("next", "") and "preload" in r["next"], f"next: {r.get('next')}")
+
+
+async def test_requested_loads_are_not_late(ed: Editor):
+    """What the game asked for is never a late load (review finding 6): a sound preloaded from Lua, a
+    scene added on top with addChildScene (its model's reads come frames later, from the load's
+    continuations), a scene preloaded with preloadScene, and a script reloaded in Play."""
+    scene = await red_scene(ed)
+    models = ed.project / "assets" / "models"
+    models.mkdir(parents=True, exist_ok=True)
+    sphere = harness.REPO / "engine" / "tests" / "core" / "fixtures" / "gltf" / "instancing" / "sphere.gltf"
+    for name in ("added.gltf", "preloaded.gltf"):
+        shutil.copy(sphere, models / name)
+    sounds = ed.project / "assets" / "sounds"
+    sounds.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(sounds / "beep.wav"), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(22050)
+        out.writeframes(b"\x00\x10" * 2205)
+    targets = {}
+    for name, model in (("AddedOnTop", "added.gltf"), ("PreloadedLater", "preloaded.gltf")):
+        made = await ed.call("create_scene", name=name, type="3D", in_build=True)
+        sid = made["scene"]["id"]
+        await ed.call("create_entity", scene=sid, type="model", model=f"assets/models/{model}", name="Thing", select=False)
+        await ed.call("save_scene", scene=sid, path=f"scenes/{name}.scene")
+        targets[name] = sid
+    await ed.call("write_file", path="reload_me.lua", content="return {n = 1}\n")
+    await ed.call("open_scene", scene=scene)
+    await ed.call("play", action="start", scene=scene)
+    try:
+        await ed.call("get_frame_times", window=30, asset_loads=True)
+        await lua(ed, 'return require("reload_me").n')
+        await ed.call("wait", frames=5)
+        await lua(ed, 'return AudioSystem.preload("assets/sounds/beep.wav")')
+        await lua(ed, 'SceneManager.preloadScene("PreloadedLater"); return true')
+        added = await lua(ed, 'return SceneManager.addChildScene("AddedOnTop")')
+        ed.check(added, "the stack was added")
+        await ed.call("wait", frames=60)
+        # (each spike lists its frame's reads; min_frame_ms 0 makes every frame of the window one)
+        all_reads = await ed.call("get_frame_times", window=90, min_frame_ms=0, asset_loads=True)
+        await ed.call("write_file", path="reload_me.lua", content="return {n = 2}\n")
+        await ed.call("reload_scripts")
+        await ed.call("wait", frames=10)
+        r = await ed.call("get_frame_times", window=600, asset_loads=True)
+    finally:
+        await ed.call("play", action="stop")
+    reads = r["late_loads"]["reads"]
+    for path in ("beep.wav", "added.gltf", "preloaded.gltf", "reload_me.lua"):
+        late = [read for read in reads if path in read["path"] and read["repeat"] > (1 if path == "reload_me.lua" else 0)]
+        ed.check(not late, f"{path} asked for, not late: {late}")
+    seen = {load["path"] for spike in all_reads.get("spikes", []) for load in spike["loads"]}
+    # (the models were loaded in Edit mode when their GameObjects were made, and the pool keeps them:
+    # only the sound is sure to be read again in Play)
+    ed.check(any("beep.wav" in p for p in seen), f"the sound was read (so not-late is not vacuous): {sorted(seen)[:20]}")
+
+
+async def test_load_timing(ed: Editor):
+    """capture_profile load: the Play session's startup, then a scene loaded in Play, phase by phase to
+    its first frame; Profiler.lastLoadTiming(); the errors name their fix."""
+    scene = await red_scene(ed)
+    if "load_target" not in S:
+        made = await ed.call("create_scene", name="ProfilerLoadTarget", type="3D", in_build=True)
+        target = made["scene"]["id"]
+        await ed.call("create_entity", scene=target, type="box", name="Crate", select=False)
+        await ed.call("create_entity", scene=target, type="camera", name="Main Camera", position=[0, 2, 6], select=False,
+                      values={"camera": {"target": [0, 0, 0]}})
+        await ed.call("save_scene", scene=target, path="scenes/ProfilerLoadTarget.scene")
+        S["load_target"] = target
+    await ed.check_error("capture_profile", {"load": {"startup": True}}, contains="play")
+    # the first frame is the Game view's frame presented: the view is shown
+    await ed.call("focus_window", window="game")
+    await ed.call("play", action="start", scene=scene)
+    try:
+        startup = await ed.call("capture_profile", load={"startup": True})
+        ed.check_eq(startup["kind"], "startup")
+        ed.check(startup["first_frame_ms"] is not None and startup["first_frame_ms"] >= (startup["total_ms"] or 0) > 0,
+                 f"startup: {startup}")
+        ed.check(startup["phases"] and startup["phases"][0]["name"] == "Play Start", f"phases: {startup['phases']}")
+        loaded = await ed.call("capture_profile", load={"scene": "ProfilerLoadTarget"})
+        names = [phase["name"] for phase in loaded["phases"]]
+        ed.check_eq(loaded["kind"], "scene")
+        for expected in ["Unload", "Build Scenes", "Load Assets", "First Frame"]:
+            ed.check(expected in names, f"{expected} in {names}")
+        ed.check(names.index("Unload") < names.index("Build Scenes") < names.index("Load Assets") < names.index("First Frame"),
+                 f"in order: {names}")
+        ed.check(loaded["first_frame_ms"] >= loaded["total_ms"] > 0, f"times: {loaded}")
+        ed.check("main_stall_ms" in loaded and "pending_at_first_frame" in loaded and "next" in loaded, f"reply: {loaded}")
+        timing = await lua(ed, "local t = Profiler.lastLoadTiming(); return {t.kind, t.scene, t.firstFrameMs, #t.phases}")
+        ed.check(timing[0] == "scene" and timing[1] == "ProfilerLoadTarget" and timing[2] > 0 and timing[3] >= 4,
+                 f"Profiler.lastLoadTiming(): {timing}")
+        await ed.check_error("capture_profile", {"load": {"scene": "No Such Scene"}}, contains="Scenes:")
+        # a load Stop cuts short (asked for, never applied) ends with the Stop: the next Play's
+        # startup is timed from its own start, not from the stale request (review blocker 1)
+        await lua(ed, 'SceneManager.loadScene("ProfilerLoadTarget"); return true')
+        await ed.call("play", action="stop")
+        await ed.call("wait", frames=10)
+        await ed.call("focus_window", window="game")
+        await ed.call("play", action="start", scene=scene)
+        fresh = await ed.call("capture_profile", load={"startup": True})
+        ed.check(fresh["phases"][0]["name"] == "Play Start" and fresh["phases"][0]["start_ms"] < 1.0 and not fresh["abandoned"],
+                 f"a fresh startup: {fresh['phases'][:2]}")
+        ed.check(fresh["first_frame_ms"] is not None and fresh["first_frame_ms"] < startup["first_frame_ms"] + 30000,
+                 f"timed from its own start: {fresh['first_frame_ms']}")
+    finally:
+        await ed.call("play", action="stop")
+    # Play without rendering presents no frame of the game: no first frame, the first simulated one
+    # apart (review blocker 2)
+    await ed.call("play", action="start", scene=scene, render=False)
+    try:
+        hidden = await ed.call("capture_profile", load={"startup": True})
+        ed.check(hidden["first_frame_ms"] is None and hidden["not_presented"] and (hidden["first_simulated_ms"] or 0) > 0,
+                 f"not presented: {hidden}")
+    finally:
+        await ed.call("play", action="stop", render=True)
+
+
+# ---------------------------------------------------------------------------- Performance sampler
 
 async def test_performance_in_play(ed: Editor):
     """AC9: Lua Performance samples Play; get_frame_times reports the frame thread's CPU and the

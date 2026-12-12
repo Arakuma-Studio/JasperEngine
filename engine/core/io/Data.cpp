@@ -9,6 +9,8 @@
 
 #include "Data.h"
 #include "ResourcePack.h"
+#include "jobs/JobSystem.h"
+#include "profiler/LoadTiming.h"
 
 #include <string.h>
 #include <memory>
@@ -122,6 +124,24 @@ unsigned int Data::open(unsigned char *aData, unsigned int aDataLength, bool aCo
 }
 
 unsigned int Data::open(const char *aFilename) {
+#if JASPERENGINE_PROFILER
+    // a synchronous asset read (docs/specs/profiler-attribution.md R9): while load timing records,
+    // except inside the asset I/O service's own read, which records itself
+    if (aFilename && loadtiming::isRecording() && !loadtiming::isSuppressed()) {
+        const loadtiming::ReadContext context = loadtiming::currentContext();
+        const uint64_t start = loadtiming::nowNs();
+        const unsigned int result = openPath(aFilename);
+        if (result == FileErrors::FILEDATA_OK) {
+            const double ms = (double)(loadtiming::nowNs() - start) / 1.0e6;
+            loadtiming::noteRead(aFilename, dataLength, start, ms, jobs::isMainThread() ? ms : 0.0, false, context);
+        }
+        return result;
+    }
+#endif
+    return openPath(aFilename);
+}
+
+unsigned int Data::openPath(const char *aFilename) {
     if (!aFilename)
         return FileErrors::INVALID_PARAMETER;
     if (dataOwned)

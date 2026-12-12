@@ -37,6 +37,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace jasperengine{
 
@@ -72,6 +73,12 @@ namespace jasperengine{
 
         void updateFollowers(float scaledDt, float unscaledDt);
         void followOne(Entity entity, CameraFollowComponent& follow, float dt);
+        // obstacle avoidance applies: on, a 3D follower, a build with 3D physics (else one warning)
+        bool avoidanceApplies(Entity entity, CameraFollowComponent& follow, const CameraComponent* camera);
+        // where the follower goes from `free` (world) once obstacles between `pivot` and it pulled it in
+        Vector3 avoidObstacles(Entity entity, CameraFollowComponent& follow, const Vector3& pivot, const Vector3& free, float dt, bool snap);
+        // the GameObjects the avoidance casts never hit (kept: no allocation per frame)
+        std::vector<Entity> obstacleIgnore;
         void updateShakers(float scaledDt, float unscaledDt);
         // steps the instances and the trauma, then applies the offset
         void stepShaker(Entity entity, const CameraShakerComponent& shaker, camera::ShakerRuntime& runtime,

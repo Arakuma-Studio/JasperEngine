@@ -13,6 +13,7 @@
 #include "component/ButtonComponent.h"
 #include "camera/ShakerRuntime.h"
 #include "component/CameraFollowComponent.h"
+#include "component/WorldMarkerComponent.h"
 #include "component/CameraShakerComponent.h"
 #include "component/CharacterController2DComponent.h"
 #include "component/CharacterControllerComponent.h"
@@ -53,6 +54,7 @@
 #include <atomic>
 #include <filesystem>
 #include <memory>
+#include "audio/Ambience.h"
 #include "audio/AudioAnalysis.h"
 #include "audio/AudioCapture.h"
 #include "audio/AudioMixer.h"
@@ -82,6 +84,9 @@
 #include "object/physics/Rigidbody2D.h"
 #include "subsystem/NavigationSystem.h"
 #include "subsystem/PhysicsSystem.h"
+#include "physics/PhysicsVolumes.h"
+#include "component/LaunchPadComponent.h"
+#include "component/EffectorComponents.h"
 #include "object/GameObject.h"
 #include "script/LuaBinding.h"
 #include "script/LuaHooks.h"
@@ -721,6 +726,21 @@ Json playAudioJson(Project* project) {
         }
     }
     if (!occluded.empty()) out["occluded"] = occluded;
+    // the ambience (docs/specs/ambience-zones.md R23): the zone that plays, its events and the zones passed over
+    const Ambience::Status ambience = Ambience::status();
+    if (ambience.running) {
+        Json events = Json::array();
+        for (const Ambience::EventStatus& event : ambience.events) {
+            events.push_back({{"event", event.event}, {"state", Ambience::stateName(event.state)},
+                              {"volume", std::round(event.volume * 1000.0f) / 1000.0f}, {"scatter", event.scatter}, {"voices", event.voices}});
+        }
+        Json candidates = Json::array();
+        for (const Ambience::Candidate& candidate : ambience.candidates) {
+            candidates.push_back({{"zone", entityJson(candidate.scene, candidate.zone)}, {"reason", Ambience::reasonName(candidate.reason)}});
+        }
+        out["ambience"] = {{"zone", entityJson(ambience.scene, ambience.zone)}, {"override", ambience.override}, {"snapshot", ambience.snapshot},
+                           {"fade_time", std::round(ambience.fadeTime * 1000.0f) / 1000.0f}, {"events", events}, {"candidates", candidates}};
+    }
     // the clips in memory (S97 REQ-15): what the cache holds, and the biggest five
     {
         std::vector<SoundPoolEntry> entries = SoundPool::getEntries();
@@ -2972,11 +2992,31 @@ Json shakerRuntimeJson(const CameraShakerComponent& shaker) {
             {"offset_position", McpValues::toJson(position)}, {"offset_rotation", McpValues::toJson(rotation)}};
 }
 
-Json followRuntimeJson(const CameraFollowComponent& follow) {
+Json followRuntimeJson(Scene* scene, const CameraFollowComponent& follow) {
     Json runtime = {{"velocity", McpValues::toJson(follow.velocity)}, {"desired", McpValues::toJson(follow.desired)},
                     {"placed", follow.placed}};
     if (follow.foreignWriteDetected) runtime["foreign_write"] = true;
     if (follow.targetPersistent) runtime["target_persistent"] = true;
+    // obstacle avoidance: what blocks the view now, and how far from the target the camera is
+    if (follow.avoidObstacles) {
+        runtime["obstructed"] = follow.obstructed;
+        if (follow.obstructed && follow.obstructedBy != NULL_ENTITY && scene->isEntityCreated(follow.obstructedBy))
+            runtime["obstructed_by"] = {{"entity", follow.obstructedBy}, {"name", scene->getEntityName(follow.obstructedBy)}};
+        runtime["distance"] = McpValues::number(follow.currentDistance);
+        runtime["desired_distance"] = McpValues::number(follow.desiredDistance);
+    }
+    return runtime;
+}
+
+// a World Marker this frame (indicators-camera-avoidance-stick-response R11): where its pivot is on
+// the canvas, on screen or clamped to the edge, the arrow's angle, the distance, the fade and age
+Json worldMarkerRuntimeJson(const WorldMarkerComponent& marker) {
+    Json runtime = {{"resolved", marker.resolved}, {"on_screen", marker.onScreen}, {"clamped", marker.clamped}, {"behind", marker.behind},
+                    {"screen_position", {McpValues::number(marker.screenPosition.x), McpValues::number(marker.screenPosition.y)}},
+                    {"arrow_angle", McpValues::number(marker.arrowAngle)}, {"distance", McpValues::number(marker.distance)},
+                    {"alpha", McpValues::number(marker.alpha)}};
+    if (marker.lifetime > 0.0f) runtime["age"] = McpValues::number(marker.age);
+    if (marker.targetScene) runtime["target_in_other_scene"] = true;
     return runtime;
 }
 
@@ -3037,6 +3077,16 @@ Json physicsContactsJson(SceneProject* sp, Entity entity) {
     }
 #endif
     const std::vector<std::string> callbacks = ScriptMessages::describeReceivers(scene, entity, PhysicsCallbacks::ALL_3D | PhysicsCallbacks::ALL_2D);
+    // docs/specs/physics-gameplay-volumes.md R18: the effectors that acted on it in the last step
+    // (bodies and Character Controllers)
+    const std::vector<Entity> effectors = physics->getVolumes().effectorsOn(entity);
+    if (!effectors.empty()) {
+        Json list = Json::array();
+        for (Entity effector : effectors) {
+            if (scene->isEntityCreated(effector)) list.push_back({{"entity", effector}, {"path", EntityPath::of(scene, effector)}});
+        }
+        out["effectors"] = list;
+    }
     if (!hasBody && callbacks.empty()) return out;
     if (hasBody) {
         Json list = Json::array();
@@ -3055,6 +3105,25 @@ Json physicsContactsJson(SceneProject* sp, Entity entity) {
 
 Json vec3Json(const Vector3& v) {
     return Json::array({v.x, v.y, v.z});
+}
+
+// docs/specs/physics-gameplay-volumes.md R18: a Launch Pad's last solve and launches, an
+// effector's bodies of the last step
+Json launchPadReadoutJson(Scene* scene, const LaunchPadRuntime& runtime, bool is2D) {
+    auto vec = [is2D](const Vector3& v) { return is2D ? Json::array({v.x, v.y}) : vec3Json(v); };
+    Json out = {{"target_point", vec(runtime.targetPoint)}, {"reachable", runtime.reachable}, {"velocity", vec(runtime.velocity)},
+                {"flight_time", runtime.flightTime}, {"min_speed", runtime.minSpeed}, {"launches", runtime.launches}};
+    out["last_launched"] = runtime.lastLaunched != NULL_ENTITY && scene->isEntityCreated(runtime.lastLaunched)
+        ? Json(EntityPath::of(scene, runtime.lastLaunched)) : Json(nullptr);
+    return out;
+}
+
+Json effectorReadoutJson(Scene* scene, const EffectorRuntime& runtime) {
+    Json bodies = Json::array();
+    for (Entity body : runtime.bodies) {
+        if (scene->isEntityCreated(body)) bodies.push_back({{"entity", body}, {"path", EntityPath::of(scene, body)}});
+    }
+    return Json{{"bodies", bodies}};
 }
 
 Json rigidbody3DReadoutsJson(Scene* scene, Entity entity) {
@@ -3164,7 +3233,9 @@ void getRuntimeEntityTool(const CallPtr& call) {
         if (type == ComponentType::CameraShakerComponent) {
             props["runtime"] = shakerRuntimeJson(sp->scene->getComponent<CameraShakerComponent>(entity));
         } else if (type == ComponentType::CameraFollowComponent) {
-            props["runtime"] = followRuntimeJson(sp->scene->getComponent<CameraFollowComponent>(entity));
+            props["runtime"] = followRuntimeJson(sp->scene, sp->scene->getComponent<CameraFollowComponent>(entity));
+        } else if (type == ComponentType::WorldMarkerComponent) {
+            props["runtime"] = worldMarkerRuntimeJson(sp->scene->getComponent<WorldMarkerComponent>(entity));
         }
         components[componentNameOf(type)] = props;
     }
@@ -3209,6 +3280,24 @@ void getRuntimeEntityTool(const CallPtr& call) {
     if ((only.empty() || only.count(ComponentType::RigidbodyComponent)) && sp->scene->findComponent<RigidbodyComponent>(entity)) {
         data["rigidbody"] = rigidbody3DReadoutsJson(sp->scene, entity);
     }
+    if (const LaunchPadComponent* pad = sp->scene->findComponent<LaunchPadComponent>(entity)) {
+        data["launch_pad"] = launchPadReadoutJson(sp->scene, pad->runtime, false);
+    }
+    if (const LaunchPad2DComponent* pad = sp->scene->findComponent<LaunchPad2DComponent>(entity)) {
+        data["launch_pad"] = launchPadReadoutJson(sp->scene, pad->runtime, true);
+    }
+    if (const AreaEffectorComponent* effector = sp->scene->findComponent<AreaEffectorComponent>(entity)) {
+        data["effector"] = effectorReadoutJson(sp->scene, effector->runtime);
+    }
+    if (const AreaEffector2DComponent* effector = sp->scene->findComponent<AreaEffector2DComponent>(entity)) {
+        data["effector"] = effectorReadoutJson(sp->scene, effector->runtime);
+    }
+    if (const SurfaceEffectorComponent* effector = sp->scene->findComponent<SurfaceEffectorComponent>(entity)) {
+        data["effector"] = effectorReadoutJson(sp->scene, effector->runtime);
+    }
+    if (const SurfaceEffector2DComponent* effector = sp->scene->findComponent<SurfaceEffector2DComponent>(entity)) {
+        data["effector"] = effectorReadoutJson(sp->scene, effector->runtime);
+    }
     // physics-contacts: what the body touches now and the contact callbacks its scripts define
     {
         const Json physics = physicsContactsJson(sp, entity);
@@ -3225,6 +3314,8 @@ void getRuntimeEntityTool(const CallPtr& call) {
     if (data.contains("selectable")) text += "\nselectable: " + data["selectable"].dump();
     if (data.contains("video")) text += "\nvideo: " + data["video"].dump();
     if (data.contains("joint2d")) text += "\njoint2d: " + data["joint2d"].dump();
+    if (data.contains("launch_pad")) text += "\nlaunch_pad: " + data["launch_pad"].dump();
+    if (data.contains("effector")) text += "\neffector: " + data["effector"].dump();
     if (data.contains("rigidbody2d")) text += "\nrigidbody2d: " + data["rigidbody2d"].dump();
     if (data.contains("physics")) text += "\nphysics: " + data["physics"].dump();
     if (data.contains("joint3d")) text += "\njoint3d: " + data["joint3d"].dump();

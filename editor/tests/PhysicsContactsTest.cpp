@@ -14,6 +14,8 @@
 #include "object/physics/Collision2D.h"
 #include "object/physics/Rigidbody.h"
 #include "object/physics/Rigidbody2D.h"
+#include "physics/PhysicsMaterial.h"
+#include "pool/PhysicsMaterialPool.h"
 #include "registry/PhysicsLayers.h"
 #include "script/ScriptBase.h"
 #include "script/ScriptMessages.h"
@@ -23,6 +25,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cmath>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -279,6 +282,50 @@ namespace {
         std::string go(Entity e) { return "GameObject(testScene, " + std::to_string(e) + ")"; }
     };
 
+}
+
+// docs/specs/physics-gameplay-volumes.md R24: Collision.otherMaterial and a contact point's
+// thisMaterial / otherMaterial in Lua, 3D and 2D: each side's own .physicsmaterial; nil on a side
+// without one
+TEST_F(PhysicsContactsTest, CollisionsCarryEachSidesPhysicsMaterial) {
+    auto material = [&](const std::string& name, float friction) {
+        PhysicsMaterialData data;
+        data.friction = friction;
+        const std::string path = (dir / name).generic_string();
+        std::ofstream(path) << physicsmaterial::write(data);
+        return path;
+    };
+    const std::string stone = material("stone.physicsmaterial", 0.8f);
+    const std::string felt = material("felt.physicsmaterial", 0.3f);
+    writeScript("Ball", std::string(LOGGER_LUA) +
+        "function M:onCollisionEnter(c) local p = c:getContact(0)\n"
+        "  hit3D = {other = c.otherMaterial and c.otherMaterial.path or 'nil', pThis = p.thisMaterial and p.thisMaterial.path or 'nil',\n"
+        "           pOther = p.otherMaterial and p.otherMaterial.path or 'nil', part = c.otherPart} end\n"
+        "function M:onCollisionEnter2D(c) local p = c:getContact(0)\n"
+        "  hit2D = {other = c.otherMaterial and c.otherMaterial.path or 'nil', pThis = p.thisMaterial and p.thisMaterial.path or 'nil',\n"
+        "           pOther = p.otherMaterial and p.otherMaterial.path or 'nil'} end\n"
+        "return M\n");
+    Collider3D floorBox = box(40, 1, 40);
+    floorBox.material = stone;
+    body3D("Floor", Vector3(0, -0.5f, 0), BodyType::STATIC, {floorBox});
+    Collider3D ball = sphere(0.5f);
+    ball.material = felt;
+    body3D("Ball", Vector3(0, 2, 0), BodyType::DYNAMIC, {ball}, false, "Ball");
+    // the 2D pair: a floor without a material of its own
+    const Entity floor2D = body2D("Floor2D", Vector3(1000, -16, 0), BodyType::STATIC);
+    box2D(floor2D, 2000, 32);
+    const Entity ball2D = body2D("Ball2D", Vector3(1000, 64, 0), BodyType::DYNAMIC, "Ball");
+    circle2D(ball2D, 16).material = felt;
+    start();
+    run(120);
+    EXPECT_EQ(lua("return hit3D and hit3D.other or 'none'"), stone);
+    EXPECT_EQ(lua("return hit3D and hit3D.pOther or 'none'"), stone);
+    EXPECT_EQ(lua("return hit3D and hit3D.pThis or 'none'"), felt);
+    EXPECT_EQ(number("hit3D.part"), -1.0) << "a collider without parts";
+    EXPECT_EQ(lua("return hit2D and hit2D.other or 'none'"), "nil") << "the floor has none";
+    EXPECT_EQ(lua("return hit2D and hit2D.pThis or 'none'"), felt);
+    PhysicsMaterialPool::invalidate(stone);
+    PhysicsMaterialPool::invalidate(felt);
 }
 
 // T1: a ball dropped on a static floor: one Enter, a Stay every step until it sleeps, no Exit;

@@ -25,6 +25,8 @@
 #include "memory/HeapTrim.h"
 #include "render/LayerViewCamera.h"
 #include "render/FogResolve.h"
+#include "render/PostProcessingResolve.h"
+#include "render/RuntimeDecals.h"
 #include "object/TerrainEdit.h"
 #include "object/VisualEffect.h"
 #include "component/TerrainComponent.h"
@@ -63,6 +65,7 @@
 #include "util/CrashHook.h"
 #include "util/Scheduler.h"
 #include "io/AtomicFile.h"
+#include "profiler/LoadTiming.h"
 #include "profiler/Profile.h"
 #include "subsystem/PhysicsSystem.h"
 #include "animation/AnimationClipDocument.h"
@@ -4332,6 +4335,15 @@ void editor::Project::setParticleWorldBudget(uint32_t budget){
     if (!settingsSnapshot) particles::ParticleWorld::setProjectBudget(budget);
 }
 
+uint32_t editor::Project::getMaxDecals() const{
+    return maxDecals;
+}
+
+void editor::Project::setMaxDecals(uint32_t max){
+    maxDecals = std::clamp(max, (uint32_t)minMaxDecals, (uint32_t)maxMaxDecals);
+    if (!settingsSnapshot) RuntimeDecals::setProjectMaxDecals(maxDecals);
+}
+
 const editor::ThreadingProjectSettings& editor::Project::getThreadingSettings() const{
     return threadingSettings;
 }
@@ -5277,7 +5289,8 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
     // may play; none in a project without one (R57)
     const std::vector<fs::path> effects = findProjectFiles([](const std::string& path) { return fs::path(path).extension() == ".vfx"; });
     if (!effects.empty()) {
-        const bool postColor = RenderSystem::getPostProcessingTiers(sceneProject->scene->getPostProcessing()).tailColor;
+        // (with what the scene's Post-processing Volumes turn on, as the renderer's pass set)
+        const bool postColor = RenderSystem::getPostProcessingTiers(PostProcessingScene::passSettings(sceneProject->scene)).tailColor;
         for (const fs::path& effect : effects) {
             std::ifstream file(getProjectPath() / effect, std::ios::binary);
             if (!file) {
@@ -7429,6 +7442,7 @@ void editor::Project::resetConfigs() {
     setLightMode(defaultLightMode);
     setThreadingSettings(ThreadingProjectSettings());
     setParticleWorldBudget(0);
+    setMaxDecals(defaultMaxDecals);
     setParticleQaSettings(ParticleQaSettings());
     setProcMatQaSettings(procmat::ProcMatQaSettings());
     setVfxQaSettings(vfxedit::VfxQaSettings());
@@ -8031,6 +8045,8 @@ void editor::Project::finalizeStop(SceneProject* mainSceneProject, std::vector<P
 
         // GameObject.destroy calls still pending; what the game made goes with the snapshot
         ObjectManager::forgetScene(sceneProject->scene);
+        // the runtime decals and their meshes (system entities the snapshot does not hold)
+        RuntimeDecals::clear(sceneProject->scene);
 
         // Stop scene audio before restoring snapshot to prevent stale SoLoud handles on the next play
         sceneProject->scene->getSystem<AudioSystem>()->stopSceneSounds();
@@ -10333,6 +10349,11 @@ void editor::Project::updateSceneRender(uint32_t sceneId){
         if (sceneProject->playState == ScenePlayState::STOPPED && sceneProject->scene && delta > 0.0)
             sceneProject->scene->advanceLightEffectsPreview(delta);
     }
+    // the Validate Albedo Draw Mode's range (Project Settings > Graphics > Material Checks), read at the draw
+    if (sceneProject->scene){
+        if (RenderSystem* render = sceneProject->scene->getSystem<RenderSystem>().get())
+            render->setValidateAlbedoRange(procMatQa.validateAlbedoMin / 255.0f, procMatQa.validateAlbedoMax / 255.0f);
+    }
     // what the Scene view hides (R22, R23) has no icon or gizmo there either
     JE_PROFILE_SCOPE("Scene View Gizmos");
     sceneProject->sceneRender->update(sceneProject->selectedEntities, sceneview::visibleEntities(*sceneProject, sceneProject->entities),
@@ -12218,6 +12239,7 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 }
                 // so Engine::onSceneLoaded fires, as for the exported start scene
                 SceneManager::setCurrentScene(sceneId);
+                loadtiming::phase("Start Scripts");
 
                 // By index, and guarded: a script here can call addChildScene(), which
                 // initializes another entry and appends to runtimeScenes. Initializing from
@@ -12252,6 +12274,7 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                     session->runtimeScenes[i].initializing = false;
                 }
                 SceneManager::endStartingScenes();
+                loadtiming::phase("Load Assets", false);
 
                 finalizeStart(sceneProject, session->runtimeScenes);
                 // the game's first frames: its scripts' start, its documents and pipelines
@@ -12394,6 +12417,8 @@ void editor::Project::retireReplacedRuntimeScenes() {
             }
             scene->getSystem<AudioSystem>()->stopSceneSounds();
             ObjectManager::forgetScene(scene);
+            // R39: an unloaded scene's runtime decals go now, as a player's deleted scene takes them
+            RuntimeDecals::clear(scene);
             // the unload ran their onDisable and onDestroy: this releases the instances
             if (conector.isLibraryConnected()) {
                 conector.cleanup(scene);
@@ -12553,6 +12578,10 @@ SceneResources editor::Project::collectPlaySceneResources(uint32_t sceneId) {
     return resources;
 }
 
+editor::SceneProject* editor::Project::findSceneProjectOfAddress(const void* scene) {
+    return scene ? findSceneProjectByScene(static_cast<Scene*>(const_cast<void*>(scene))) : nullptr;
+}
+
 editor::SceneProject* editor::Project::findSceneProjectByScene(Scene* scene) {
     for (auto& sp : scenes) {
         if (sp.scene == scene) return &sp;
@@ -12603,6 +12632,14 @@ void editor::Project::start(uint32_t sceneId, const std::string& saveFor) {
         editor::getEditorHost().registerAlert("Cannot Play", busyReason);
         return;
     }
+
+    // the editor's startup (the Load Profiler, docs/specs/profiler-attribution.md R13): from here to
+    // the first frame after the played scene loaded; from now on loads can be late
+    loadtiming::setGameplay(true);
+    // (a load an earlier Play left open is closed first: this start is timed from now)
+    loadtiming::abandonLoad();
+    loadtiming::beginLoad(loadtiming::Kind::Startup, sceneProject->name);
+    loadtiming::phase("Play Start");
 
     // Play's Lua may now be interrupted when it runs away (Preferences > Diagnostics)
     EditorDiagnostics::setPlaying(true, sceneProject->name);
@@ -12809,6 +12846,9 @@ void editor::Project::stop(uint32_t sceneId) {
         return;
     }
     const diag::BusyScope busy("Stopping Play", 120'000);
+    loadtiming::setGameplay(false);
+    // a load Stop cut short ends here, and recording with it (the Edit mode records nothing)
+    loadtiming::abandonLoad();
     EditorDiagnostics::setPlaying(false, sceneProject->name);
     if (sceneProject->playState != ScenePlayState::STOPPED) journalPlay("stop");
     finishShaderWarmupRecording();

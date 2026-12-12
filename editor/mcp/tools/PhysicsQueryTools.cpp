@@ -26,6 +26,13 @@
 #include "physics/PhysicsQueries2D.h"
 #include "physics/PhysicsQueries3D.h"
 #include "physics/PhysicsQueryReference.h"
+#include "physics/PhysicsSurfaces.h"
+#include "physics/AttachedColliders.h"
+#include "physics/PhysicsVolumes.h"
+#include "physics/LaunchSolver.h"
+#include "component/LaunchPadComponent.h"
+#include "component/RigidbodyComponent.h"
+#include "component/Rigidbody2DComponent.h"
 #include "terrain/FoliageTypes.h"
 #include "terrainworld/TerrainWorldTrees.h"
 #include "registry/PhysicsLayers.h"
@@ -297,11 +304,246 @@ void queryDrawnTool(const CallPtr& call, Project* project) {
     call->ok(text + ".", data);
 }
 
+// docs/specs/physics-gameplay-volumes.md R25: the hit's physics material (path, "(script)", null)
+// and the part that gave it (a Mesh Collider's submesh slot, a terrain layer)
+void addHitMaterial(Json& entry, Project* project, Scene* scene, const RayReturn& hit, bool is2D) {
+    const PhysicsMaterial material = is2D ? PhysicsSurfaces::materialOf2D(scene, hit.body, (int)hit.colliderIndex)
+                                          : PhysicsSurfaces::materialOf3D(scene, hit.body, (int)hit.colliderIndex, hit.part);
+    const std::string described = PhysicsSurfaces::describe(material);
+    // project-relative, as every asset path over MCP
+    entry["physics_material"] = described.empty() ? Json(nullptr)
+                              : Json(material.getPath().empty() ? described : McpValues::assetPathToJson(project, described));
+#ifdef JASPERENGINE_PHYSICS_3D
+    if (!is2D && hit.part >= 0) {
+        const RigidbodyComponent* body = scene->findComponent<RigidbodyComponent>(hit.body);
+        if (body && hit.colliderIndex < AttachedColliders::colliderCount(*body)) {
+            const Collider3DType type = AttachedColliders::colliderAt(*body, hit.colliderIndex).type;
+            entry[type == Collider3DType::HEIGHTFIELD ? "terrain_layer" : "submesh"] = hit.part;
+        }
+    }
+#endif
+}
+
+// The scene's bodies made for an Edit mode query (D7: as a Play's start does) and released after
+// (as Stop does), so the answer is the one Play would give; nothing when the bodies exist
+class EditTimeBodies {
+public:
+    explicit EditTimeBodies(PhysicsSystem* physics) : physics(physics) {
+        if (physics && physics->isEditTime()) {
+            made = true;
+            physics->setEditTime(false);
+            physics->loadBodies(true);
+        }
+    }
+    ~EditTimeBodies() {
+        if (made) {
+            physics->restartWorlds();
+            physics->setEditTime(true);
+        }
+    }
+    EditTimeBodies(const EditTimeBodies&) = delete;
+    EditTimeBodies& operator=(const EditTimeBodies&) = delete;
+private:
+    PhysicsSystem* physics = nullptr;
+    bool made = false;
+};
+
+// mode trajectory (R31): solve a launch and sweep its arc, in Play or Edit mode
+void queryTrajectoryTool(const CallPtr& call, Project* project) {
+    const Json& args = call->args();
+    std::string error;
+    const bool playing = project->getPlaySessionSceneId() != NULL_PROJECT_SCENE;
+    const Json sceneArg = args.contains("scene") ? args["scene"] : Json();
+    SceneProject* sp = playing ? w3::resolveRuntimeScene(project, sceneArg, error) : McpRefs::resolveScene(project, sceneArg, error);
+    if (!sp) {
+        call->fail(error);
+        return;
+    }
+    if (!sp->scene) {
+        call->fail(McpRefs::notOpenError(project, *sp));
+        return;
+    }
+    Scene* scene = sp->scene;
+    std::shared_ptr<PhysicsSystem> physics = scene->getSystem<PhysicsSystem>();
+    const bool is2D = args.contains("dimension") ? args["dimension"].get<std::string>() == "2d" : sp->sceneType != SceneType::SCENE_3D;
+#ifndef JASPERENGINE_PHYSICS_2D
+    if (is2D) { call->fail("This editor is built without 2D physics."); return; }
+#endif
+#ifndef JASPERENGINE_PHYSICS_3D
+    if (!is2D) { call->fail("This editor is built without 3D physics."); return; }
+#endif
+    auto resolve = [&](const Json& ref) {
+        return playing ? w3::resolveLiveEntity(project, sp, ref, error) : McpRefs::resolveEntity(sp, ref, error);
+    };
+
+    // a Launch Pad: its own target, mode, speed and flight time, from where it stands
+    Vector3 from, to, gravity;
+    LaunchOptions launch;
+    Entity pad = NULL_ENTITY;
+    if (args.contains("entity")) {
+        pad = resolve(args["entity"]);
+        if (pad == NULL_ENTITY) {
+            call->fail("entity: " + error);
+            return;
+        }
+        VolumePose pose;
+        const bool placed = PhysicsVolumes::worldPose(scene, pad, pose);
+        if (const LaunchPadComponent* component = scene->findComponent<LaunchPadComponent>(pad); component && !is2D && placed) {
+            PhysicsVolumes::targetPoint3D(scene, pad, *component, to);
+            launch = PhysicsVolumes::padOptions(component->mode, component->flightTime, component->speed);
+            from = pose.position;
+        } else if (const LaunchPad2DComponent* component2D = scene->findComponent<LaunchPad2DComponent>(pad); component2D && is2D && placed) {
+            PhysicsVolumes::targetPoint2D(scene, pad, *component2D, to);
+            launch = PhysicsVolumes::padOptions(component2D->mode, component2D->flightTime, component2D->speed);
+            from = Vector3(pose.position.x, pose.position.y, 0.0f);
+        } else {
+            call->fail(std::string("entity: ") + McpRefs::entityPath(sp, pad) + " has no " + (is2D ? "Launch Pad 2D" : "Launch Pad") +
+                       " (add_component " + (is2D ? "LaunchPad2D" : "LaunchPad") + "), or pass origin and to instead.");
+            return;
+        }
+    } else {
+        if (!readQueryVector(args, "origin", is2D, from, error)) {
+            call->fail(error + " Trajectory: origin and to (with speed + arc or flight_time), or entity (a Launch Pad).");
+            return;
+        }
+        {
+            if (!readQueryVector(args, "to", is2D, to, error)) {
+                call->fail(error + " Trajectory: to with speed + arc or flight_time.");
+                return;
+            }
+            const bool hasTime = args.contains("flight_time");
+            const bool hasSpeed = args.contains("speed");
+            if (hasTime == hasSpeed) {
+                call->fail("Give flight_time (always reaches) or speed with arc low|high, one of them.");
+                return;
+            }
+            if (!args[hasTime ? "flight_time" : "speed"].is_number()) {
+                call->fail(std::string(hasTime ? "flight_time" : "speed") + " must be a number (seconds or units per second).");
+                return;
+            }
+            if (hasTime) {
+                launch.mode = LaunchMode::FIXED_FLIGHT_TIME;
+                launch.flightTime = args["flight_time"].get<float>();
+            } else {
+                launch.speed = args["speed"].get<float>();
+                launch.mode = args.value("arc", std::string("low")) == "high" ? LaunchMode::FIXED_SPEED_HIGH_ARC : LaunchMode::FIXED_SPEED_LOW_ARC;
+            }
+        }
+    }
+    LaunchBodyIntegration integration = is2D ? PhysicsVolumes::bodyIntegration2D(scene, NULL_ENTITY, gravity)
+                                             : PhysicsVolumes::bodyIntegration3D(scene, NULL_ENTITY, gravity);
+    // a default Rigidbody's damping and Jolt's collision steps: what a thrown crate does
+    integration.apply(launch);
+    if (const char* why = LaunchSolver::invalidOptions(launch)) {
+        call->fail(std::string(why) + ".");
+        return;
+    }
+    const LaunchSolution solution = LaunchSolver::solve(from, to, gravity, launch);
+
+    QueryOptions options;
+    // a trajectory looks past triggers unless asked (the pad it starts in is one)
+    options.triggers = QueryTriggerInteraction::IGNORE;
+    std::vector<Entity> ignore;
+    if (args.contains("layer_mask") && !readQueryLayerMask(args["layer_mask"], options.layerMask, error)) {
+        call->fail(error);
+        return;
+    }
+    const std::string triggers = args.value("triggers", std::string("ignore"));
+    options.triggers = triggers == "use_global" ? QueryTriggerInteraction::USE_GLOBAL
+                     : triggers == "collide" ? QueryTriggerInteraction::COLLIDE : QueryTriggerInteraction::IGNORE;
+    const float radius = std::max(0.0f, args.value("radius", 0.0f));
+    TrajectoryOptions trajectory;
+    integration.apply(trajectory);
+    // swept a little past its landing
+    trajectory.maxTime = solution.flightTime * 1.5f + 0.5f;
+
+    std::vector<Vector3> points;
+    float hitTime = 0.0f;
+    RayReturn hit = Ray::NO_HIT;
+    Json hitJson = nullptr;
+    {
+        // Edit mode: the bodies Play would have, for this query only
+        EditTimeBodies bodies(physics.get());
+        if (args.contains("ignore")) {
+            for (const Json& ref : args["ignore"]) {
+                const Entity entity = resolve(ref);
+                if (entity == NULL_ENTITY) {
+                    call->fail("ignore: " + error);
+                    return;
+                }
+                ignore.push_back(entity);
+            }
+        }
+        if (pad != NULL_ENTITY) ignore.push_back(pad);
+        options.ignore = ignore.empty() ? nullptr : &ignore;
+#ifdef JASPERENGINE_PHYSICS_2D
+        if (is2D) {
+            physics->prepareQueries2D();
+            hit = PhysicsQueries2D::predictTrajectory(scene, Vector2(from.x, from.y), Vector2(solution.velocity.x, solution.velocity.y),
+                                                      Vector2(gravity.x, gravity.y), radius, trajectory, points, hitTime, options);
+        }
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+        if (!is2D) {
+            hit = PhysicsQueries3D::predictTrajectory(scene, from, solution.velocity, gravity, radius, trajectory, points, hitTime, options);
+        }
+#endif
+        if (hit.hit) {
+            // resolved while the bodies are there
+            hitJson = {{"entity", hit.body}, {"name", McpRefs::entityPath(sp, hit.body)}, {"collider", (int)hit.colliderIndex},
+                       {"point", McpValues::toJson(hit.point)}, {"normal", McpValues::toJson(hit.normal)}, {"time", McpValues::number(hitTime)}};
+            addHitMaterial(hitJson, project, scene, hit, is2D);
+        }
+    }
+
+    auto vec = [&](const Vector3& v) { return is2D ? Json::array({McpValues::number(v.x), McpValues::number(v.y)}) : McpValues::toJson(v); };
+    Json data = {{"dimension", is2D ? "2d" : "3d"}, {"mode", "trajectory"}, {"reachable", solution.reachable},
+                 {"velocity", vec(solution.velocity)}, {"flight_time", McpValues::number(solution.flightTime)},
+                 {"min_speed", McpValues::number(solution.minSpeed)}, {"apex", vec(solution.apex)}, {"from", vec(from)}};
+    data["to"] = vec(to);
+    // at most 32 points: the agent reads the shape, the Scene view draws every one
+    Json list = Json::array();
+    const size_t stride = std::max<size_t>(1, (points.size() + 31) / 32);
+    for (size_t i = 0; i < points.size(); i += stride) list.push_back(vec(points[i]));
+    if (!points.empty() && (points.size() - 1) % stride != 0) list.push_back(vec(points.back()));
+    data["points"] = list;
+    data["point_count"] = points.size();
+    std::string text;
+    if (hit.hit) {
+        data["hit"] = hitJson;
+        text = "The arc hits " + McpRefs::entityPath(sp, hit.body) + " after " + std::to_string(hitTime) + " s.";
+    } else {
+        data["hit"] = nullptr;
+        text = "The arc hits nothing in " + std::to_string(trajectory.maxTime) + " s.";
+    }
+    if (!solution.reachable) {
+        data["next"] = "Out of reach at speed " + std::to_string(launch.speed) + ": raise speed to at least min_speed (" +
+                       std::to_string(solution.minSpeed) + "), or use flight_time, which always reaches.";
+        text = "Unreachable: needs speed >= " + std::to_string(solution.minSpeed) + ". " + text;
+    }
+    if (args.value("draw", false) && playing && points.size() > 1) {
+        QueryLines lines;
+        for (size_t i = 0; i + 1 < points.size(); i++) lines.push_back({points[i], points[i + 1]});
+        physics->addTimedDebugLines(lines, QUERY_SHAPE_COLOR, QUERY_DRAW_SECONDS);
+        data["drawn_lines"] = lines.size();
+    }
+    call->ok(text, data);
+}
+
 void queryPhysicsTool(const CallPtr& call) {
     const Json& args = call->args();
     Project* project = call->ctx().project();
     if (project && args.value("dimension", std::string()) == "drawn") {
         queryDrawnTool(call, project);
+        return;
+    }
+    if (project && args.value("mode", std::string()) == "trajectory") {
+        queryTrajectoryTool(call, project);
+        return;
+    }
+    // every mode but trajectory casts or overlaps a shape (no default)
+    if (!args.contains("shape")) {
+        call->fail("shape is required: ray, sphere, box, capsule or point (mode trajectory takes none).");
         return;
     }
     if (!project || project->getPlaySessionSceneId() == NULL_PROJECT_SCENE) {
@@ -597,6 +839,7 @@ void queryPhysicsTool(const CallPtr& call) {
                           {"point", McpValues::toJson(hit.point)}, {"normal", McpValues::toJson(hit.normal)},
                           {"distance", McpValues::number(hit.distance)}};
             if (owner != hit.body) entry["body"] = McpRefs::entityPath(sp, hit.body);
+            addHitMaterial(entry, project, scene, hit, q.is2D);
             list.push_back(entry);
         }
         data["hits"] = list;
@@ -632,12 +875,13 @@ void registerPhysicsQueryTools(McpRegistry& registry) {
     tool.title = "Query Physics";
     tool.description =
         "The running game's colliders (Play only): ray/sphere/box/capsule/point cast, cast_all, overlap or check; verify "
-        "compares an overlap with a brute-force sweep. 2D in points. drawn: mesh/tree bounds, edit mode too.";
+        "compares an overlap with a brute-force sweep. 2D in points. drawn: mesh/tree bounds, edit mode too. trajectory: "
+        "a launch arc (to + speed or flight_time, or a Launch Pad entity), edit mode too.";
     tool.inputSchema = object({
         {"scene", sceneRef()},
         {"dimension", stringEnum("", {"2d", "3d", "drawn"})},
         {"shape", stringEnum("", {"ray", "sphere", "box", "capsule", "point"})},
-        {"mode", withDefault(stringEnum("", {"cast", "cast_all", "overlap", "check", "verify"}), "cast")},
+        {"mode", withDefault(stringEnum("", {"cast", "cast_all", "overlap", "check", "verify", "trajectory"}), "cast")},
         {"origin", vector},
         {"direction", vector},
         {"max_distance", number("")},
@@ -652,8 +896,13 @@ void registerPhysicsQueryTools(McpRegistry& registry) {
         {"ignore", entities()},
         {"triggers", stringEnum("", {"use_global", "ignore", "collide"})},
         {"hit_from_inside", boolean("")},
-        {"draw", boolean("")}
-    }, {"shape"});
+        {"draw", boolean("")},
+        {"to", vector},
+        {"speed", number("")},
+        {"arc", stringEnum("", {"low", "high"})},
+        {"flight_time", number("")},
+        {"entity", entityRef()}
+    });
     tool.group = "physics";
     tool.annotations.readOnly = true;
     tool.annotations.idempotent = true;

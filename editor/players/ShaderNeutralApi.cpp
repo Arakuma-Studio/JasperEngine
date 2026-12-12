@@ -21,7 +21,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"Plane", 0xdc3127fcu},
         {"AABB", 0xd4223d35u},
         {"OBB", 0xbf5e79a2u},
-        {"RayReturn", 0xa1f1ddc8u},
+        {"RayReturn", 0xf23b0ea9u},
         {"Ray", 0x3727652du},
         {"Angle", 0x213e3b03u},
         {"Base64", 0x811c9dc5u},
@@ -40,7 +40,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"InputBinding", 0xca780f92u},
         {"InputAction", 0x82b8c81bu},
         {"InputActionMap", 0xcddbff0bu},
-        {"InputActions", 0xcd452d01u},
+        {"InputActions", 0x8db61bfcu},
         {"Log", 0xeeef4a57u},
         {"LogCategory", 0xe96f7290u},
         {"System", 0x83950f95u},
@@ -56,7 +56,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"ControllerStateInfo", 0x4c569349u},
         // (spatial-queries' overlap*NonAlloc reviewed: GameObject ids into a table, nothing drawn;
         // raycastXY: numbers into a table)
-        {"Physics2D", 0x8b36388bu},
+        {"Physics2D", 0x0cb83107u},
         {"PhysicsSystem", 0x20f6cb78u},
         // S96: movePosition / moveRotation, attachToParentBody / attachedRigidbody, a joint's
         // gameObject and destroy (bodies and joints draw nothing); the numeric getters, setters and
@@ -67,11 +67,11 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"Joint2D", 0x85abe0c4u},
         {"Joint3D", 0x8c95c8b0u},
         {"Contact2D", 0x9896e5eau},
-        {"Contact3D", 0x1ed07a59u},
+        {"Contact3D", 0x1f37020du},
         {"Manifold2D", 0x44d54ffau},
         {"CollideShapeResult3D", 0x5fa5c569u},
-        {"CharacterController", 0x2db0f562u},
-        {"CharacterController2D", 0x1552b032u},
+        {"CharacterController", 0xf75ba330u},
+        {"CharacterController2D", 0xb6eb9cf4u},
         {"ControllerColliderHit", 0x8de113a0u},
         // S96: what the queries return (a collider's GameObject, body, index, tag and trigger flag)
         {"Collider", 0x0940b3f2u},
@@ -83,7 +83,8 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"MeshRaycast", 0x6b033ad7u},
         {"MeshOverlapHit", 0xc182acc9u},
         {"MeshRaycastHit", 0x79d628f8u},
-        {"Audio", 0xac3bc887u},
+        // (ambience-zones.md's setAmbience and getAmbience reviewed: which Sound Events play, nothing drawn)
+        {"Audio", 0x1cfd746fu},
         {"SoundHandle", 0x3606cf71u},
         // (S97's effects, Audio Source slots, load state and Load Type, Spatial Blend, AudioSystem.unload
         // reviewed: what a voice plays and how it is held; a slot is a child with a Transform and an

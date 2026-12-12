@@ -56,6 +56,9 @@ namespace jasperengine {
         // Before a step: every heightfield collider of an edited terrain takes the edit, and the
         // terrain's pending rectangle is cleared. Costs a pointer test per terrain otherwise.
         static void apply(Scene* scene, PhysicsSystem& physics);
+        // docs/specs/physics-gameplay-volumes.md R21: the heightfield squares under a painted
+        // rectangle take their dominant layer's material again (HeightFieldShape::SetMaterials)
+        static void refreshMaterials(Scene* scene, PhysicsSystem& physics);
     };
 
 }

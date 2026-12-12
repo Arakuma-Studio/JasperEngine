@@ -9,6 +9,7 @@
 #include "util/ProjectUtils.h"
 #include "component/CanvasGroupComponent.h"
 #include "component/OnScreenControlComponents.h"
+#include "component/WorldMarkerComponent.h"
 #include "model/ModelAudit.h"
 #include "McpTools.h"
 #include "FoliageTools.h"
@@ -1738,6 +1739,37 @@ bool applyCollider3D(const Target& target, Entity entity, const Json& spec, Coll
             return false;
         }
     }
+    // docs/specs/physics-gameplay-volumes.md R19, R32: a .physicsmaterial per submesh slot (null: the collider's)
+    if (has(spec, "physics_materials")) {
+        const Json& list = spec["physics_materials"];
+        if (!list.is_array() && !list.is_null()) {
+            error = "physics_materials must be a list of .physicsmaterial paths (null: the collider's), one per submesh slot.";
+            return false;
+        }
+        std::vector<std::string> parts;
+        if (list.is_array()) {
+            for (size_t i = 0; i < list.size(); i++) {
+                if (list[i].is_null() || (list[i].is_string() && list[i].get<std::string>().empty())) {
+                    parts.push_back("");
+                    continue;
+                }
+                std::string stored;
+                if (!list[i].is_string() || !McpValues::assetPathFromJson(target.project, list[i].get<std::string>(), stored, error) ||
+                        !PhysicsMaterialAssets::isPhysicsMaterialFile(stored)) {
+                    error = "physics_materials[" + std::to_string(i) + "] must be a .physicsmaterial path or null (edit_physics_material creates one).";
+                    return false;
+                }
+                parts.push_back(stored);
+            }
+        }
+        // trailing empties mean nothing: an empty list is the collider's material everywhere
+        while (!parts.empty() && parts.back().empty()) parts.pop_back();
+        if (!parts.empty() && shape.type != Collider3DType::MESH) {
+            error = "physics_materials is for a mesh collider (one per submesh slot); a heightfield takes its terrain layers' physics_material.";
+            return false;
+        }
+        shape.physicsMaterials = parts;
+    }
     // a capsule's half_height may be 0: a sphere of its radius (S96 REQ-24)
     if (shape.halfHeight < 0.0f || (shape.halfHeight == 0.0f && shape.type == Collider3DType::CYLINDER)) {
         error = "half_height must be 0 or more (0: a capsule is a sphere of its radius); a cylinder's must be positive.";
@@ -1756,6 +1788,13 @@ Json collider3DJson(const Target& target, const Collider3D& shape) {
                 {"rotation", McpValues::toJson(shape.rotation)}, {"density", shape.density}};
     if (shape.isTrigger) out["is_trigger"] = true;
     if (!shape.material.empty()) out["material"] = McpValues::assetPathToJson(target.project, shape.material);
+    if (!shape.physicsMaterials.empty()) {
+        Json parts = Json::array();
+        for (const std::string& path : shape.physicsMaterials) {
+            parts.push_back(path.empty() ? Json(nullptr) : Json(McpValues::assetPathToJson(target.project, path)));
+        }
+        out["physics_materials"] = parts;
+    }
     if (shape.source == Collider3DSource::RAW_VERTICES || shape.source == Collider3DSource::RAW_MESH) {
         out["vertices"] = shape.vertices.size();
         if (shape.source == Collider3DSource::RAW_MESH) out["triangles"] = shape.indices.size() / 3;
@@ -1784,7 +1823,7 @@ bool checkColliderFields(const Json& args, bool is2D, std::string& error) {
         "category_bits", "mask_bits", "group_index", "receiver"};
     static const std::vector<std::string> fields3D = {
         "shape", "fit", "center", "rotation", "size", "radius", "half_height", "top_radius", "bottom_radius", "vertices", "indices",
-        "source", "samples_size", "density", "is_trigger", "material", "friction", "restitution", "receiver"};
+        "source", "samples_size", "density", "is_trigger", "material", "physics_materials", "friction", "restitution", "receiver"};
     const std::vector<std::string>& fields = is2D ? fields2D : fields3D;
     for (const char* list : {"update", "add"}) {
         if (!has(args, list) || !args[list].is_array()) continue;
@@ -5277,6 +5316,7 @@ struct UiBuild {
     UndoStep* step = nullptr;
     int count = 0;
     bool layoutGroup = false;
+    bool worldMarker = false;
     // the GameObjects made by name, and the Explicit navigation targets that name one of them
     // (resolved once the whole tree exists)
     std::map<std::string, Entity> byName;
@@ -5292,7 +5332,8 @@ const std::vector<std::pair<const char*, EntityCreationType>>& uiTypes() {
         {"layout_group", EntityCreationType::LAYOUT_GROUP}, {"container", EntityCreationType::GAMEOBJECT},
         {"safe_area", EntityCreationType::SAFE_AREA},
         {"polygon", EntityCreationType::POLYGON}, {"onscreen_stick", EntityCreationType::ONSCREEN_STICK_FIXED},
-        {"onscreen_button", EntityCreationType::ONSCREEN_BUTTON}, {"touch_area", EntityCreationType::TOUCH_AREA}};
+        {"onscreen_button", EntityCreationType::ONSCREEN_BUTTON}, {"touch_area", EntityCreationType::TOUCH_AREA},
+        {"world_marker", EntityCreationType::WORLD_MARKER}};
     return table;
 }
 
@@ -5446,6 +5487,7 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
     }
     const Entity entity = create->getEntity();
     if (type == EntityCreationType::LAYOUT_GROUP) build.layoutGroup = true;
+    if (type == EntityCreationType::WORLD_MARKER) build.worldMarker = true;
     if (type == EntityCreationType::GAMEOBJECT &&
         !build.step->add(new AddComponentCmd(target.project, target.sceneId(), entity, ComponentType::RectTransformComponent))) {
         error = where + ": could not add the RectTransform.";
@@ -5605,6 +5647,81 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
             return false;
         }
     }
+    // a World Marker's settings (indicators-camera-avoidance-stick-response R8, D6)
+    if (has(node, "marker")) {
+        if (!scene->findComponent<WorldMarkerComponent>(entity) || !node["marker"].is_object()) {
+            error = where + ".marker {target, target_point, world_offset, camera, offscreen, padding, fade_by_distance, fade_start, "
+                    "fade_end, lifetime} is for world_marker.";
+            return false;
+        }
+        const Json& marker = node["marker"];
+        static const std::set<std::string> KEYS = {"target", "target_point", "world_offset", "camera", "offscreen", "padding",
+                                                   "fade_by_distance", "fade_start", "fade_end", "lifetime", "arrow"};
+        for (auto it = marker.begin(); it != marker.end(); ++it) {
+            if (!KEYS.count(it.key())) {
+                error = where + ".marker has target, target_point, world_offset, camera, offscreen, padding, fade_by_distance, "
+                        "fade_start, fade_end, lifetime and arrow, not \"" + it.key() + "\".";
+                return false;
+            }
+        }
+        for (const char* key : {"target", "camera"}) {
+            if (!has(marker, key)) continue;
+            std::string refError;
+            const Entity ref = resolveRef(target.scene, marker[key], refError);
+            if (ref == NULL_ENTITY) {
+                error = where + ".marker." + key + ": " + refError + " (a GameObject of this scene; one of another scene is set from "
+                        "Lua: marker.target = go)";
+                return false;
+            }
+            addProp<Entity>(*multi, target, entity, ComponentType::WorldMarkerComponent, key, ref);
+        }
+        for (const auto& [key, property] : {std::pair<const char*, const char*>{"target_point", "targetPoint"}, {"world_offset", "worldOffset"}}) {
+            Vector3 value;
+            if (!has(marker, key)) continue;
+            if (!readVec3(marker, key, value, error)) { error = where + ".marker." + error; return false; }
+            addProp<Vector3>(*multi, target, entity, ComponentType::WorldMarkerComponent, property, value);
+        }
+        if (has(marker, "offscreen")) {
+            static const std::vector<std::pair<const char*, WorldMarkerOffscreen>> modes = {
+                {"hide", WorldMarkerOffscreen::Hide}, {"clamp_to_edge", WorldMarkerOffscreen::ClampToEdge},
+                {"clamp_to_ellipse", WorldMarkerOffscreen::ClampToEllipse}};
+            WorldMarkerOffscreen mode;
+            if (!pickName(modes, lowerText(stringOr(marker, "offscreen", "")), mode, where + ".marker.offscreen", error)) return false;
+            addProp<WorldMarkerOffscreen>(*multi, target, entity, ComponentType::WorldMarkerComponent, "offscreen", mode);
+        }
+        for (const auto& [key, property] : {std::pair<const char*, const char*>{"padding", "padding"}, {"fade_start", "fadeStart"},
+                                            {"fade_end", "fadeEnd"}, {"lifetime", "lifetime"}}) {
+            if (!has(marker, key)) continue;
+            if (!marker[key].is_number() || !std::isfinite(marker[key].get<double>()) || marker[key].get<double>() < 0.0) {
+                error = where + ".marker." + key + " must be a number, 0 or more.";
+                return false;
+            }
+            addProp<float>(*multi, target, entity, ComponentType::WorldMarkerComponent, property, marker[key].get<float>());
+        }
+        // arrow: false makes a marker that only follows (a nameplate): no Arrow child
+        if (has(marker, "arrow")) {
+            if (!marker["arrow"].is_boolean()) {
+                error = where + ".marker.arrow must be true or false (false: no Arrow child).";
+                return false;
+            }
+            const WorldMarkerComponent* made = scene->findComponent<WorldMarkerComponent>(entity);
+            if (!marker["arrow"].get<bool>() && made && made->arrow != NULL_ENTITY) {
+                const Entity arrowEntity = made->arrow;
+                addProp<Entity>(*multi, target, entity, ComponentType::WorldMarkerComponent, "arrow", NULL_ENTITY);
+                if (!build.step->add(new DeleteEntityCmd(target.project, target.sceneId(), arrowEntity))) {
+                    error = where + ": could not remove the Arrow.";
+                    return false;
+                }
+            }
+        }
+        if (has(marker, "fade_by_distance")) {
+            if (!marker["fade_by_distance"].is_boolean()) {
+                error = where + ".marker.fade_by_distance must be true or false.";
+                return false;
+            }
+            addProp<bool>(*multi, target, entity, ComponentType::WorldMarkerComponent, "fadeByDistance", marker["fade_by_distance"].get<bool>());
+        }
+    }
     if (has(node, "placeholder")) {
         if (!scene->findComponent<InputFieldComponent>(entity)) {
             error = where + ".placeholder is for input_field.";
@@ -5690,6 +5807,9 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
         out["background"] = entityJson(target, stick->background);
         out["handle"] = entityJson(target, stick->handle);
     }
+    if (WorldMarkerComponent* marker = scene->findComponent<WorldMarkerComponent>(entity);
+            marker && marker->arrow != NULL_ENTITY && scene->isEntityCreated(marker->arrow))
+        out["arrow"] = entityJson(target, marker->arrow);
     if (has(node, "children")) {
         if (!node["children"].is_array()) {
             error = where + ".children must be an array of nodes.";
@@ -5760,6 +5880,14 @@ void createUiTool(const CallPtr& call) {
         text += " " + data["next"].get<std::string>();
     } else if (target.scene->sceneType != SceneType::SCENE_UI) {
         text += " Note: UI pointer events (button presses) reach a scene whose camera is a UI camera; a HUD usually lives in a UI scene (child scene).";
+    }
+    if (build.worldMarker) {
+        // where a marker is lives only in Play; a gameplay object of another scene is a script's to set
+        const std::string next = "In Play, get_runtime_entity {components: [\"worldmarker\"]} reads where the marker is "
+                                 "(on_screen, clamped, screen_position, arrow_angle); a target of another scene is set from Lua "
+                                 "(marker.target = go).";
+        data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + next : next;
+        text += " " + next;
     }
     Scene* scene = target.engineScene();
     if (uiMirrored(target) && (build.layoutGroup || (parent != NULL_ENTITY && scene->findComponent<LayoutGroupComponent>(parent)))) {
@@ -7298,15 +7426,15 @@ void registerWorldTools(McpRegistry& registry) {
 
     // ---------------------------------------------------------------- UI
     add("create_ui", "Create UI",
-        "Build a UI tree from one root node {type, name, layout, text, font_size, font, text_color, outline {width, "
+        "A UI tree from one root node {type, name, layout, text, font_size, font, text_color, outline {width, "
         "color}, shadow {offset, color, softness}, color, colors, texture, value, placeholder, direction, multiline, "
         "properties, children}. Types: panel (text = "
         "title), image, text, button (text = label, select_on_enable), input_field, progress_bar (value 0-1), scrollbar, "
-        "layout_group (direction), container, polygon, safe_area (fits Screen.safeArea); touch controls for Input actions: onscreen_stick, "
+        "layout_group (direction), container, polygon, safe_area (Screen.safeArea), world_marker (marker {target, "
+        "offscreen}: over a world target); Input touch controls: onscreen_stick, "
         "onscreen_button, touch_area. layout {anchor, size, position, pivot, margins}: px, y "
         "DOWN from the parent's top-left; an anchor (top_left, center, top_wide, ..., stretch) pins to the "
-        "parent (screen for roots), position offsets; stretch + margins [l,t,r,b] fills. Colors linear. canvas_group: true | {alpha, interactable, "
-        "blocks_raycasts, ignore_parent_groups, render_mode}.",
+        "parent (screen for roots), position offsets; stretch + margins [l,t,r,b] fills. Colors linear. canvas_group: true | {alpha, ...}.",
         object({
             {"scene", sceneRef()},
             {"parent", entityRef()},

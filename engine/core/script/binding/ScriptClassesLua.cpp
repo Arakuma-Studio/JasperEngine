@@ -35,6 +35,7 @@
 #include "component/FluidSimulationComponent.h"
 #include "component/FogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/ImageComponent.h"
 #include "component/InputFieldComponent.h"
 #include "component/OnScreenControlComponents.h"
@@ -307,6 +308,7 @@ namespace {
             {"Bone", hasComponent<BoneComponent>()},
             {"Fog", hasComponent<FogComponent>()},
             {"FogZone", hasComponent<FogZoneComponent>()},
+            {"PostProcessingVolume", hasComponent<PostProcessingVolumeComponent>()},
             {"Skybox", hasComponent<SkyboxComponent>()},
             {"ReflectionProbe", hasComponent<ReflectionProbeComponent>()},
             {"FluidSimulation", hasComponent<FluidSimulationComponent>()},

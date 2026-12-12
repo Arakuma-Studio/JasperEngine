@@ -125,6 +125,7 @@
 #include "picking/PickCache.h"
 #include "profiler/FrameTimes.h"
 #include "profiler/PerfSampler.h"
+#include "profiler/LoadTiming.h"
 #include "profiler/Profile.h"
 #if JASPERENGINE_PROFILER
 #include "profiler/EngineProfiling.h"
@@ -2384,6 +2385,12 @@ namespace {
 
 void Engine::systemInit(int argc, char* argv[], System* system, bool startProject){
     jobs::markMainThread();
+#ifndef JASPERENGINE_EDITOR
+    // a player's startup, to the first frame after its first scene loaded (the Load Profiler,
+    // docs/specs/profiler-attribution.md R13; the editor's startup is its Play start)
+    loadtiming::beginLoad(loadtiming::Kind::Startup, std::string());
+    loadtiming::phase("Engine Init");
+#endif
 
     System::setSystemInstance(system);
     // the thread that delivers async results (MainThreadQueue)
@@ -2447,6 +2454,7 @@ void Engine::systemInit(int argc, char* argv[], System* system, bool startProjec
 }
 
 void Engine::systemStartProject(){
+    loadtiming::phase("Project Init");
     #ifndef NO_LUA_INIT
     LuaBinding::init();
     // native plugins' init hooks (Apple +jasperInit) before any script can call them
@@ -2470,6 +2478,8 @@ const ShaderCreationSettings& Engine::getShaderCreationSettings(){
 }
 
 void Engine::systemViewLoaded(){
+    // within a player's startup, whatever phase it was in goes on after
+    const loadtiming::PhaseScope rendererSetup("Renderer Setup");
     SystemRender::setup();
     // which graphics API and context the game really runs on (support, and the checks that a
     // gles3 player runs on an OpenGL ES context)
@@ -2730,6 +2740,8 @@ bool Engine::isReadySignalled(){
 }
 
 void Engine::systemFramePresented(){
+    // the Load Profiler's first frame is the first present after a load's drawn frame
+    loadtiming::onFramePresented();
     if (!readySignalled || presentedSinceReady >= PRESENTED_FRAMES_SIGNAL)
         return;
     if (++presentedSinceReady == PRESENTED_FRAMES_SIGNAL)
@@ -3168,6 +3180,11 @@ void Engine::runFrame(bool draw){
                 scenes[i]->getSystem<UIDocumentSystem>()->updateWorldAnchors(true);
             }
         }
+        // the World Markers (indicators-camera-avoidance-stick-response R10): after every scene's
+        // cameras and the late pass, so a marker of a HUD scene sees this frame's gameplay camera
+        for (int i = 0; i < scenes.size(); i++) {
+            scenes[i]->getSystem<UISystem>()->updateWorldMarkers((float)frameDelta);
+        }
         // what was for this frame only (the virtual sources' deltas) goes
         Input::endFrame();
     } else if (paused && input::ScriptRunner::isActive()) {
@@ -3280,6 +3297,27 @@ void Engine::runFrame(bool draw){
 
     // Coroutine.waitForEndOfFrame: after the draw (nothing when the update did not run)
     ScriptScheduler::endOfFramePhase();
+
+    // the Load Profiler: the first frame after a load, then the frame its uploads settled (before
+    // updateLoading, so a load marked Loaded below counts its first frame from the next one)
+    // (an undrawn frame, a hidden window's, counts as simulated, never as the first frame: that is
+    // the present of a drawn one, Engine::systemFramePresented)
+    if (loadtiming::isLoadOpen()){
+        loadtiming::PendingWork pending;
+        bool loaded = false;
+        if (draw){
+            const GpuCreationStats creation = SystemRender::getGpuCreationStats();
+            pending.uploads = (uint32_t)SystemRender::getDeferredUploadCount();
+            pending.shaders = (uint32_t)creation.pendingShaders;
+            pending.pipelines = (uint32_t)creation.pendingPipelines;
+            pending.textures = (uint32_t)TextureDataPool::getLoadingCount();
+            loaded = areScenesLoaded(false);
+        }
+        loadtiming::onFrameCommitted(draw, loaded, pending);
+    }else if (loadtiming::recordingFlag.load(std::memory_order_relaxed)){
+        // an MCP lease running out
+        loadtiming::onFrameCommitted(false, false, loadtiming::PendingWork());
+    }
 
     // after the draw, so the new scenes are drawn loaded before the loading scene goes
     SceneManager::updateLoading();
@@ -3468,6 +3506,7 @@ bool Engine::isReleasingScenesGpu(){
 }
 
 void Engine::systemShutdown(){
+    loadtiming::abandonLoad();
 #ifndef JASPERENGINE_EDITOR
     // teardown is watched on its own window; the job system is not read past here
     if (engineOwnsDiagnostics) diag::watchdog::beginShutdownWatch();

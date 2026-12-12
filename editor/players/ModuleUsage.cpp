@@ -18,6 +18,7 @@
 #include "animation/AnimationClipIO.h"
 #include "component/ActionComponent.h"
 #include "component/AudioSnapshotComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/AudioSourceComponent.h"
 #include "util/LuaApiData.h"
 #include "player/PlayerModules.h"
@@ -28,6 +29,8 @@
 #include "component/CharacterController2DComponent.h"
 #include "component/CharacterControllerComponent.h"
 #include "component/WheelColliderComponent.h"
+#include "component/LaunchPadComponent.h"
+#include "component/EffectorComponents.h"
 #include "component/VehicleDrivetrainComponent.h"
 #include "component/Joint2DComponent.h"
 #include "component/Joint3DComponent.h"
@@ -407,6 +410,8 @@ namespace {
                 }
                 if (registry->findComponent<AudioSnapshotComponent>(entity) && registry->findComponent<ActionComponent>(entity))
                     add("soundlayer", content.label, "Mixer Snapshot action " + object);
+                // docs/specs/ambience-zones.md R17: its events play through the sound layer
+                if (registry->findComponent<AmbienceZoneComponent>(entity)) add("soundlayer", content.label, "Ambience Zone " + object);
                 if (has(registry->findComponent<UIDocumentComponent>(entity))) add("htmlui", content.label, "UI Document on " + object);
                 if (has(registry->findComponent<DialogueRunnerComponent>(entity))) add("dialogue", content.label, "Dialogue Runner on " + object);
                 if (has(registry->findComponent<VisualEffectComponent>(entity))) add("vfx", content.label, "Visual Effect on " + object);
@@ -425,6 +430,10 @@ namespace {
                 if (has(registry->findComponent<WheelColliderComponent>(entity))) add("physics3d", content.label, "Wheel Collider on " + object);
                 if (has(registry->findComponent<VehicleDrivetrainComponent>(entity))) add("physics3d", content.label, "Vehicle Drivetrain on " + object);
                 if (has(registry->findComponent<BuoyancyComponent>(entity))) add("physics3d", content.label, "Buoyancy on " + object);
+                // docs/specs/physics-gameplay-volumes.md
+                if (has(registry->findComponent<LaunchPadComponent>(entity))) add("physics3d", content.label, "Launch Pad on " + object);
+                if (has(registry->findComponent<AreaEffectorComponent>(entity))) add("physics3d", content.label, "Area Effector on " + object);
+                if (has(registry->findComponent<SurfaceEffectorComponent>(entity))) add("physics3d", content.label, "Surface Effector on " + object);
                 if (const TerrainComponent* terrain = registry->findComponent<TerrainComponent>(entity)) {
                     // T1 R54: a terrain a game may edit loads its maps for edits and uploads them
                     if (terrain->allowRuntimeEdits) add("terrainedit", content.label, "Allow Runtime Edits on " + object);
@@ -445,6 +454,9 @@ namespace {
                 if (has(registry->findComponent<Rigidbody2DComponent>(entity))) add("physics2d", content.label, "Rigidbody 2D on " + object);
                 if (has(registry->findComponent<Joint2DComponent>(entity))) add("physics2d", content.label, "Joint 2D on " + object);
                 if (has(registry->findComponent<CharacterController2DComponent>(entity))) add("physics2d", content.label, "Character Controller 2D on " + object);
+                if (has(registry->findComponent<LaunchPad2DComponent>(entity))) add("physics2d", content.label, "Launch Pad 2D on " + object);
+                if (has(registry->findComponent<AreaEffector2DComponent>(entity))) add("physics2d", content.label, "Area Effector 2D on " + object);
+                if (has(registry->findComponent<SurfaceEffector2DComponent>(entity))) add("physics2d", content.label, "Surface Effector 2D on " + object);
                 if (const VoxelVolumeComponent* volume = registry->findComponent<VoxelVolumeComponent>(entity)) {
                     // T6 R48
                     add("voxel", content.label, "Voxel Volume on " + object);

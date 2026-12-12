@@ -107,6 +107,8 @@ namespace jasperengine {
         static void registerGameplayClasses(lua_State *L);
         // S96: Physics / Physics2D shape queries, RaycastHit fields (PhysicsQueriesLua.cpp)
         static void registerPhysicsQueryClasses(lua_State *L);
+        // Launch Pads, effectors and the controllers' effector fields (PhysicsVolumesLua.cpp)
+        static void registerPhysicsVolumeClasses(lua_State *L);
         // spatial queries beside S96's: the NonAlloc overlaps, Physics.debugDrawQueries, MeshRaycast
         // overlaps (PhysicsQueryLua.cpp)
         static void registerSpatialQueryClasses(lua_State *L);
@@ -134,6 +136,8 @@ namespace jasperengine {
         static void registerSpringBonesClasses(lua_State *L);
         // DecalProjector (DecalProjectorLua.cpp, docs/specs/decal-projector.md)
         static void registerDecalProjectorClasses(lua_State *L);
+        // WorldMarker, object:getWorldMarker() (WorldMarkerLua.cpp, indicators-camera-avoidance-stick-response R8)
+        static void registerWorldMarkerClasses(lua_State *L);
         // VFX R100: VisualEffect, VisualEffectHandle, VisualEffectLoop, GameObject:getVisualEffect (VisualEffectLua.cpp)
         static void registerVisualEffectClasses(lua_State *L);
         // S94 F49: SpriteSkin (SpriteSkinLua.cpp)

@@ -66,6 +66,7 @@ namespace jasperengine{
 	class VehicleSystem;
 	class WaterSystem;
 	class PhysicsQueryDebug;
+	class PhysicsVolumes;
 	struct WaterSample;
 	class JoltPairFilter3D;
 	class ContactRecorder3D;
@@ -94,6 +95,7 @@ namespace jasperengine{
 		friend class CharacterController2DSystem;
 		friend class CharacterControllerSystem;
 		friend class WaterSystem;
+		friend class PhysicsVolumes;
 
 	private:
 		Vector2 gravity2D;
@@ -101,6 +103,8 @@ namespace jasperengine{
 
 		// the Water Volumes and the Buoyancies floating in them (S22 P3)
 		std::unique_ptr<WaterSystem> water;
+		// the Launch Pads and the Area and Surface Effectors (docs/specs/physics-gameplay-volumes.md)
+		std::unique_ptr<PhysicsVolumes> volumes;
 
 		bool interpolation;
 
@@ -821,6 +825,10 @@ namespace jasperengine{
 		// Physics.debugDrawQueries: this scene's recent queries (made on first use; null before)
 		PhysicsQueryDebug& getQueryDebug();
 		const PhysicsQueryDebug* findQueryDebug() const { return queryDebug.get(); }
+
+		// the Launch Pads and effectors of the scene (readouts: what acts on what)
+		PhysicsVolumes& getVolumes() { return *volumes; }
+		const PhysicsVolumes& getVolumes() const { return *volumes; }
 
 		// Told by ScriptMessages: a script defining contact messages appeared or went
 		static void onScriptReceiversChanged(Scene* scene, Entity entity);
