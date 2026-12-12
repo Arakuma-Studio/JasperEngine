@@ -37,4 +37,15 @@ TEST(NearestName, IdentifierFoldsCaseAndUnderscores){
     EXPECT_EQ(NearestIdentifierSuffix("zzz", keys), "");
 }
 
+TEST(NearestName, IdentifierNeverSuggestsTheRejectedName){
+    // a listed name the caller rejected (#991: "Unknown property \"scripts\" (did you mean 'scripts'?)")
+    const std::vector<std::string> names = {"scripts", "enabled"};
+    EXPECT_EQ(NearestIdentifier("scripts", names), "");
+    EXPECT_EQ(NearestIdentifierSuffix("scripts", names), "");
+    // another spelling of it is still suggested, and so is a near neighbour
+    EXPECT_EQ(NearestIdentifier("Scripts", names), "scripts");
+    const std::vector<std::string> both = {"script", "scripts"};
+    EXPECT_EQ(NearestIdentifier("scripts", both), "script");
+}
+
 }  // namespace NearestNameTest_cpp
