@@ -92,6 +92,9 @@ TEST(StreamSchema, CubeTextureFacesResaveWithoutLoss) {
     const Case cases[] = {
         {{"sky/px.png", "sky/nx.png", "", "sky/py.png", "sky/pz.png", "sky/nz.png"}, "true"},
         {{"sky/px.png", "sky/nx.png", "sky/ny.png", "sky/py.png", "sky/pz.png", "sky/nz.png"}, "false"},
+        // faces 0, 2 and 5: the empty ones stay where they are (a cube with an empty face is no cube
+        // map yet, Texture::setCubePath; it saved as a 2D texture of face 0, the other faces lost)
+        {{"sky/px.png", "", "sky/py.png", "", "", "sky/nz.png"}, "true"},
     };
     for (const Case& sky : cases) {
         std::string paths;
@@ -116,6 +119,18 @@ TEST(StreamSchema, CubeTextureFacesResaveWithoutLoss) {
         }
         EXPECT_EQ(encodeSceneText(again), saved);
     }
+
+    // and a 2D texture stays one
+    const std::string flat =
+        "formatVersion: 1\nid: 2026121201\nname: Flat\nscene:\n  backgroundColor: [0, 0, 0, 1]\nsceneType: scene_3d\nmainCamera: 0\n"
+        "entities:\n  - type: Entity\n    entity: 1001\n    name: Sky\n    components:\n      transform:\n        position: [0, 0, 0]\n"
+        "      skybox:\n        useDefaultTexture: false\n        texture:\n          textureType: 2D\n          source: path\n"
+        "          path: sky/flat.png\n";
+    DecodedScene decoded = decodeSceneText(flat, "Flat.scene");
+    const std::string saved = encodeSceneText(decoded);
+    EXPECT_NE(saved.find("textureType: 2D"), std::string::npos) << saved;
+    EXPECT_EQ(saved.find("CUBE"), std::string::npos) << saved;
+    EXPECT_EQ(encodeSceneText(decodeSceneText(saved, "Flat.scene")), saved);
 }
 
 TEST(StreamSchema, EveryComponentHasATable) {
