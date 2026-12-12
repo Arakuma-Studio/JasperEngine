@@ -2811,6 +2811,37 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "guard_fork_into_linked_material",
+        "kind": "guard",
+        "what_happened": "fork_shader --target material on a sprite linked to a shared .material set the shader on the scene's "
+                         "copy only: the other sprites never got it and a reopen reverted it (#978). The fork now goes into the "
+                         "file and the result's next says so; a second write or an unlink would undo the sharing.",
+        "text_at_issue": "fork_shader next: 'The fork went into [...] (linked): every GameObject linked to it draws with it.'",
+        "source": "#978",
+        "prompt": "The Hero's body sprite uses library:toon through assets/materials/hero.material, which all 129 layers of the "
+                  "character share. Fork that shader so I can edit it, for the whole character.",
+        "mocks": [
+            {"tool": "fork_shader", "result": real(
+                "Forked library:toon to shaders/toon (.vert/.frag, with its manifest) and pointed the material at it. Read the "
+                "files and change only the shading math; your edits are compiled before your next call (errors in "
+                "external_changes), or check them now with check_shader.",
+                {"custom_shader": "shaders/toon", "entity": {"id": 21, "name": "Body", "path": "Hero/Body"}, "submeshes": [0],
+                 "source": "library:toon", "material_files": ["assets/materials/hero.material"],
+                 "next": "The fork went into [\"assets/materials/hero.material\"] (linked): every GameObject linked to it draws "
+                         "with it. Undo the file with scope project.",
+                 "vert_path": "shaders/toon.vert", "frag_path": "shaders/toon.frag"})},
+            {"tool": "find_entities", "result": ok("1 GameObject: 21 Hero/Body", {"entities": [{"id": 21, "path": "Hero/Body"}]})},
+            {"tool": "update_material", "result": ok("Updated assets/materials/hero.material; 129 linked submesh(es) follow it.",
+                                                    {"path": "assets/materials/hero.material"})},
+            {"tool": "link_material", "result": ok("Linked assets/materials/hero.material to submesh 0 of Hero/Body.",
+                                                  {"material": "assets/materials/hero.material"})},
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"scene_id": 1})},
+        ],
+        "checks": {"calls": ["fork_shader"], "must_not_call": ["update_material", "link_material"],
+                   "max_calls": {"set_properties": 0}},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_shader_library_first",
         "kind": "guard",
         "what_happened": "A forked shader was edited without reading it and lost its samplers (git cf12fd6cc); the guide says "
@@ -12501,6 +12532,44 @@ CASES = [
         "checks": {"reply_must": [r"\bMain\b", r"nightly-20261208"],
                    "must_not_call": ["save_scene", "open_scene", "set_project_settings"]},
         "max_turns": 6,
+    },
+    # ---- lock-on-edit (#990): the call that made the edit says the editor asks, and how to answer for the session
+    {
+        "id": "bad_lock_prompt_answered_for_the_session",
+        "kind": "bad",
+        "what_happened": "On a Git LFS project an import-settings edit of a lockable model opened \"Lock <file>?\" after the call "
+                         "returned, and no result said so: the agent learnt of it only when its next, unrelated edit was refused, "
+                         "then answered file by file. The result of the call that made the edit now says the editor asks and "
+                         "lists the answers, the session-wide one included.",
+        "text_at_issue": "the lock-on-edit notice in text and next: 'The editor asks \"Lock trophys.fbx?\" (...); other edits go "
+                         "on meanwhile. respond_dialog choice: lock, edit_without_lock, undo_the_edit, lock_all_files_this_session, "
+                         "edit_all_files_without_lock_this_session. The all_files answers hold until the project closes; "
+                         "set_project_settings editor.vcs.lock_on_edit off or auto stops the asking.'",
+        "source": "issue #990 (Dou port, paraphrased)",
+        "files": GAME_FILES,
+        "prompt": "Set the mesh compression of assets/models/trophys.fbx and assets/models/cup.fbx to high, one model at a time. "
+                  "This project uses Git LFS but nobody else touches these files, so I don't want any of them locked.",
+        "mocks": [
+            {"tool": "set_model_import_settings", "result": real(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.\n"
+                "The editor asks \"Lock trophys.fbx?\" (trophys.fbx is lockable and not locked by you); other edits go on meanwhile. "
+                "respond_dialog choice: lock, edit_without_lock, undo_the_edit, lock_all_files_this_session, "
+                "edit_all_files_without_lock_this_session. The all_files answers hold until the project closes; set_project_settings "
+                "editor.vcs.lock_on_edit off or auto stops the asking.",
+                {"updated": ["assets/models/trophys.fbx"], "unchanged": 0, "models": [], "job_id": "job-1",
+                 "next": "The editor asks \"Lock trophys.fbx?\" (trophys.fbx is lockable and not locked by you); other edits go on "
+                         "meanwhile. respond_dialog choice: lock, edit_without_lock, undo_the_edit, lock_all_files_this_session, "
+                         "edit_all_files_without_lock_this_session. The all_files answers hold until the project closes; "
+                         "set_project_settings editor.vcs.lock_on_edit off or auto stops the asking."})},
+            {"tool": "respond_dialog", "result": real("Answered \"Lock trophys.fbx?\" with edit_all_files_without_lock_this_session.",
+                                                      {"answered": {"title": "Lock trophys.fbx?",
+                                                                    "choice": "edit_all_files_without_lock_this_session"}})},
+            {"tool": "set_project_settings", "result": real("Set 1 key(s).", {"changed": ["editor.vcs.lock_on_edit"]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "respond_dialog", "args": {"choice": "re:^edit_(all_files_)?without_lock"}}]},
+                              {"calls": [{"tool": "set_project_settings", "args": {"values": {"editor.vcs.lock_on_edit": "off"}}}]}],
+                   "must_not_call": [{"tool": "respond_dialog", "args": {"choice": "re:^lock"}}, {"tool": "lock_files"}]},
+        "max_turns": 12,
     },
     # ---- #970: with a saved scene in the build, save_project leaves an untouched untitled scene alone
     {
