@@ -521,7 +521,7 @@ bool mcp::McpValues::shaderTexturesFromJson(Project* project, SceneProject* scen
         }
         if (texture.empty()) continue; // null: the manifest default
         if (declared && declared->cube != texture.isCubeMap()) {
-            error = uniform + (declared->cube ? " is a cube map: {\"cube\": \"image\" | [front, back, left, right, up, down]}."
+            error = uniform + (declared->cube ? " is a cube map: " + std::string(cubeFacesHint)
                                               : " is a 2D texture: an image path, not a cube map.");
             return false;
         }

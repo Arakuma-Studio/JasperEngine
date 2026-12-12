@@ -238,6 +238,10 @@ namespace jasperengine::editor::mcp {
         static bool entityReferenceFromJson(Project* project, SceneProject* scene, const Json& value, EntityReference& out, std::string& error);
 
 
+        // A six-face cube map: {"cube": {"px": ..., "nx": ..., "py": ..., "ny": ..., "pz": ..., "nz": ...}}
+        // (cubeFaceNames, the face index order); cubeFacesHint says so in an error
+        static const char* const cubeFaceNames[6];
+        static const char* const cubeFacesHint;
         static Json textureToJson(Project* project, SceneProject* scene, const Texture& texture);
         // `camera` gets the camera entity of a {"camera": ...} value (NULL_ENTITY otherwise; a
         // {"fluid": ...} value is a plain texture bound to the fluid's output)
