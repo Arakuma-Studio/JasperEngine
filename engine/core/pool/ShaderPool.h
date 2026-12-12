@@ -304,8 +304,8 @@ namespace jasperengine{
         static std::string resolveUiEffect(const std::string& effectName);
         // the effect name of a UI effect's custom name (a project .frag: its stem)
         static std::string getUiEffectName(const std::string& customShader);
-        // Bumped when the custom shader registry is reset (clear, clearUnused): every id
-        // registered before is stale and must be registered again
+        // Bumped when the shaders are reset (clear, clearUnused) or the custom shader registry too
+        // (clearCustomShaders): what holds a shader or a custom id resolves it again
         static uint32_t getCustomShaderGeneration();
 
         // Frees the GPU handle of every cached forked-shader variant (library ids excepted)
@@ -380,10 +380,14 @@ namespace jasperengine{
         // ('Pxw', LINE_PIXEL_WIDTH). The hairline is (false, true) as before
         static uint64_t getLinesProperties(bool vertexColorVec3, bool vertexColorVec4, bool ribbon = false, bool texture = false, bool pixelWidth = false);
 
-		// necessary for engine shutdown
+		// the shaders (a view loss, Engine::clearPools); the custom shader registry stays, as the
+		// keys made before (a ShaderVariantCollection's, a component's) still name its shaders
 		static void clear();
-		// Destroys shaders no one else references and resets per-project state
-		// (missing/failed lists, custom shader registry)
+		// the custom shader registry: every id registered before is stale (a project change, engine
+		// shutdown)
+		static void clearCustomShaders();
+		// Destroys shaders no one else references and resets the missing/failed lists (a project
+		// change, a low-memory warning); the custom shader registry stays (clearCustomShaders)
 		static void clearUnused();
     };
 }
