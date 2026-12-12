@@ -28,20 +28,23 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <iterator>
 #include <vector>
 
 using namespace jasperengine;
 
-std::unordered_map<std::string, jobs::Task<std::shared_ptr<SoLoud::AudioSource>>> SoundPool::pendingBuilds;
+SoundPool::PendingBuilds SoundPool::pendingBuilds;
 std::unordered_set<std::string> SoundPool::failedBuilds;
 std::mutex SoundPool::cacheMutex;
 std::atomic<bool> SoundPool::shutdownRequested{false};
+std::atomic<size_t> SoundPool::pendingCount{0};
 
 namespace {
 
     // every sample made from a file (load jobs count too)
     std::atomic<uint64_t> decodeCounter{0};
     std::atomic<bool> loadsHeld{false};
+    std::atomic<uint64_t> collectPasses{0};
     // main thread, as the rest of the bookkeeping
     uint64_t unusedBudgetBytes = SoundPool::defaultUnusedBudget;
     uint64_t stampCounter = 0;
@@ -70,6 +73,16 @@ std::unordered_set<std::string>& SoundPool::getPendingPins(){
     return *pins;
 }
 
+std::unordered_set<std::string>& SoundPool::getFresh(){
+    static auto* ids = new std::unordered_set<std::string>();
+    return *ids;
+}
+
+std::unordered_set<std::string>& SoundPool::getPinsBeforePlay(){
+    static auto* ids = new std::unordered_set<std::string>();
+    return *ids;
+}
+
 std::unordered_set<std::string>& SoundPool::getDropOnRelease(){
     static auto* ids = new std::unordered_set<std::string>();
     return *ids;
@@ -94,14 +107,14 @@ void SoundPool::touch(const std::string& id){
     getInfo()[id].stamp = ++stampCounter;
 }
 
-void SoundPool::cached(const std::string& id){
+void SoundPool::cached(const std::string& id, bool trim){
     auto it = getMap().find(id);
     if (it == getMap().end() || !it->second) return;
     EntryInfo& info = getInfo()[id];
     info.bytes = sampleBytes(it->second.get());
     info.stamp = ++stampCounter;
     if (getPendingPins().erase(id)) getPinned()[id] = it->second;
-    trimUnused();
+    if (trim) trimUnused();
 }
 
 void SoundPool::trimUnused(){
@@ -115,7 +128,7 @@ void SoundPool::trimUnused(){
     size_t total = 0;
     for (const auto& [id, sample] : getMap()) {
         // (a null entry is a load on its way or one that failed)
-        if (!sample || sample.use_count() > 1) continue;
+        if (!sample || sample.use_count() > 1 || getFresh().count(id)) continue;
         if (getDropOnRelease().count(id)) {
             unloaded.push_back(id);
             continue;
@@ -182,6 +195,10 @@ size_t SoundPool::getLoadingCount(){
     return pendingBuilds.size();
 }
 
+uint64_t SoundPool::getCollectPasses(){
+    return collectPasses.load();
+}
+
 void SoundPool::holdLoads(bool hold){
     loadsHeld = hold;
 }
@@ -227,6 +244,25 @@ int SoundPool::unload(const std::string& filename, const AudioLoadType* requeste
         }
     }
     return dropped;
+}
+
+void SoundPool::beginPlayPins(){
+    getPinsBeforePlay().clear();
+    for (const auto& [id, sample] : getPinned()) getPinsBeforePlay().insert(id);
+    for (const std::string& id : getPendingPins()) getPinsBeforePlay().insert(id);
+}
+
+void SoundPool::endPlayPins(){
+    for (auto it = getPinned().begin(); it != getPinned().end();) {
+        if (getPinsBeforePlay().count(it->first)) ++it;
+        else it = getPinned().erase(it);
+    }
+    for (auto it = getPendingPins().begin(); it != getPendingPins().end();) {
+        if (getPinsBeforePlay().count(*it)) ++it;
+        else it = getPendingPins().erase(it);
+    }
+    getPinsBeforePlay().clear();
+    trimUnused();
 }
 
 std::shared_ptr<SoLoud::AudioSource> SoundPool::get(const std::string& id){
@@ -361,28 +397,19 @@ SoundLoadResult SoundPool::loadClip(const std::string& filename, AudioLoadType r
 
         auto it = pendingBuilds.find(id);
         if (it != pendingBuilds.end()) {
-            jobs::Task<std::shared_ptr<SoLoud::AudioSource>>& task = it->second;
-            if (!task.isReady() || loadsHeld.load()) {
+            if (!it->second.isReady() || loadsHeld.load()) {
                 result.state = ResourceLoadState::Loading;
                 return result;
             }
-            std::shared_ptr<SoLoud::AudioSource> sample;
-            try {
-                sample = task.get();
-                pendingBuilds.erase(it);
-            } catch (const std::exception& e) {
-                pendingBuilds.erase(it);
-                failedBuilds.insert(id);
-
+            std::string error;
+            if (!collect(it, error)) {
                 result.state = ResourceLoadState::Failed;
-                result.errorMessage = e.what();
+                result.errorMessage = error;
                 return result;
             }
-            // (cached takes no lock of the pool's)
-            shared = sample;
             result.state = ResourceLoadState::Finished;
-            result.data = shared;
-            cached(id);
+            result.data = getMap()[id];
+            touch(id);
             return result;
         }
 
@@ -400,6 +427,7 @@ SoundLoadResult SoundPool::loadClip(const std::string& filename, AudioLoadType r
             pendingBuilds[id] = jobs::submit([id, filename, loadType]() {
                 return loadSoundInternal(id, filename, loadType, true);
             }, options);
+            pendingCount = pendingBuilds.size();
         } else {
             // read on an asset reader thread, decoded on a Background job
             AssetIOService::ReadRequest request;
@@ -416,6 +444,7 @@ SoundLoadResult SoundPool::loadClip(const std::string& filename, AudioLoadType r
                     return decodeSound(id, filename, loadType, bytes.data(), (unsigned int)bytes.size(), true);
                 }
             );
+            pendingCount = pendingBuilds.size();
         }
     } else {
         try {
@@ -439,6 +468,53 @@ SoundLoadResult SoundPool::loadClip(const std::string& filename, AudioLoadType r
 
     result.state = ResourceLoadState::Loading;
     return result;
+}
+
+bool SoundPool::collect(PendingBuilds::iterator it, std::string& error){
+    const std::string id = it->first;
+    std::shared_ptr<SoLoud::AudioSource> sample;
+    try {
+        sample = it->second.get();
+    } catch (const std::exception& e) {
+        error = e.what();
+    }
+    pendingBuilds.erase(it);
+    pendingCount = pendingBuilds.size();
+    // made meanwhile on this thread (loadClipNow, a synchronous load): voices may play it already
+    auto cachedIt = getMap().find(id);
+    if (cachedIt != getMap().end() && cachedIt->second) return true;
+    if (!sample) {
+        if (error.empty()) error = "Sound file not loaded: " + id;
+        failedBuilds.insert(id);
+        return false;
+    }
+    // (cached takes no lock of the pool's); the requester's next loadClip takes it, or the budget does
+    getMap()[id] = sample;
+    getFresh().insert(id);
+    cached(id, false);
+    return true;
+}
+
+void SoundPool::collectFinished(){
+    // last frame's samples had their frame to be taken: from now on the budget applies to them
+    if (!getFresh().empty()) {
+        getFresh().clear();
+        trimUnused();
+    }
+    // an idle frame reads this counter and nothing else
+    if (pendingCount.load(std::memory_order_relaxed) == 0 || loadsHeld.load()) return;
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    collectPasses++;
+    for (auto it = pendingBuilds.begin(); it != pendingBuilds.end();) {
+        if (!it->second.isReady()) {
+            ++it;
+            continue;
+        }
+        auto next = std::next(it);
+        std::string error;
+        collect(it, error);
+        it = next;
+    }
 }
 
 SoundLoadResult SoundPool::loadClipNow(const std::string& filename, AudioLoadType requested){
@@ -615,6 +691,7 @@ void SoundPool::quiescePending(bool cancel){
         task.wait();
     }
     pendingBuilds.clear();
+    pendingCount = 0;
 }
 
 std::mutex& SoundPool::sizeMutex(){
@@ -791,6 +868,7 @@ void SoundPool::remove(const std::string& id){
             }
             pendingIt->second.wait();
             pendingBuilds.erase(pendingIt);
+            pendingCount = pendingBuilds.size();
             removedPending = true;
         }
         failedBuilds.erase(id);
@@ -802,6 +880,7 @@ void SoundPool::remove(const std::string& id){
             getMap().erase(it);
             getInfo().erase(id);
             getDropOnRelease().erase(id);
+            getFresh().erase(id);
         }
     }else if (!removedPending){
         if (Engine::isViewLoaded()){
@@ -829,7 +908,9 @@ void SoundPool::clear(){
     }
     getPinned().clear();
     getPendingPins().clear();
+    getPinsBeforePlay().clear();
     getDropOnRelease().clear();
+    getFresh().clear();
     getMap().clear();
     getInfo().clear();
     std::lock_guard<std::mutex> lock(sizeMutex());
