@@ -8,7 +8,9 @@
 
 #include <gtest/gtest.h>
 
+#include "AppSettings.h"
 #include "DebugSettings.h"
+#include "log/Logger.h"
 #include "Generator.h"
 #include "Project.h"
 #include "Stream.h"
@@ -45,6 +47,29 @@ namespace {
         return debug;
     }
 
+}
+
+// the logging preferences apply at every editor start and settings reload: they never turn the
+// opt-in events trace on (they did, so every editor traced its Lua events and a traced
+// Log.onMessageReceived took the place of Log.getEntries' newest entry), never undo a level set for
+// it at run time (set_log_level, the Console's Events button), and a level they give it applies
+TEST(DebugSettingsTest, LoggingPreferencesLeaveTheEventsTraceAlone) {
+    Logger::setCategoryLevel(logCategoryEvents(), LogLevel::Warn);
+    Logger::setCategoryLevel(logCategoryLua(), LogLevel::Error);
+    AppSettings::setLoggingSettings(LoggingSettings{});
+    EXPECT_EQ(Logger::categoryLevel(logCategoryEvents()), LogLevel::Warn);
+    EXPECT_FALSE(Logger::shouldLog(LogLevel::Info, logCategoryEvents()));
+    EXPECT_EQ(Logger::categoryLevel(logCategoryLua()), LogLevel::Info);
+
+    Logger::setCategoryLevel(logCategoryEvents(), LogLevel::Info);
+    AppSettings::setLoggingSettings(LoggingSettings{});
+    EXPECT_EQ(Logger::categoryLevel(logCategoryEvents()), LogLevel::Info) << "a run-time level survives a reload";
+
+    LoggingSettings quiet;
+    quiet.categoryLevels["events"] = "warn";
+    AppSettings::setLoggingSettings(quiet);
+    EXPECT_EQ(Logger::categoryLevel(logCategoryEvents()), LogLevel::Warn);
+    AppSettings::setLoggingSettings(LoggingSettings{});
 }
 
 TEST(DebugSettingsTest, DefaultsWriteNoNode) {
