@@ -115,6 +115,8 @@ namespace {
     constexpr size_t TOUCH_EDGE_RECORDS = D_INPUT_MAX_TOUCHES * 2;
     // a finger can begin and end several times in one window
     constexpr size_t ENDED_TOUCHES = D_INPUT_MAX_TOUCHES * 2;
+    // the fingers down, the ends carried from the last latch, the window's ends
+    constexpr size_t FRAME_TOUCHES = D_INPUT_MAX_TOUCHES + ENDED_TOUCHES * 2;
 
     float axisRest(int axis){
         return (axis == D_GAMEPAD_AXIS_LEFT_TRIGGER || axis == D_GAMEPAD_AXIS_RIGHT_TRIGGER) ? -1.0f : 0.0f;
@@ -156,7 +158,13 @@ namespace {
         double endedBeganAt[ENDED_TOUCHES] = {};
         double endedMovedAt[ENDED_TOUCHES] = {};
         size_t endedCount = 0;
-        Touch frameTouches[D_INPUT_MAX_TOUCHES + ENDED_TOUCHES];
+        // touches that began and ended in one window: the latch reports them BEGAN, these are
+        // their ENDED / CANCELED for the next latch (Unity's Began, then Ended a frame later)
+        Touch carriedEnds[ENDED_TOUCHES];
+        double carriedBeganAt[ENDED_TOUCHES] = {};
+        double carriedMovedAt[ENDED_TOUCHES] = {};
+        size_t carriedCount = 0;
+        Touch frameTouches[FRAME_TOUCHES];
         size_t frameTouchCount = 0;
         TouchEdgeRecord touchEdges[TOUCH_EDGE_RECORDS];
         size_t touchEdgesUsed = 0;
@@ -779,8 +787,9 @@ void Input::beginFrame(){
     std::copy(std::begin(s.pendingPressed), std::end(s.pendingPressed), s.framePressed);
     s.pendingPressed[0] = '\0';
 
-    // the frame's touches: the fingers down now, then the ones lifted in the window
-    if (s.touchCount > 0 || s.endedCount > 0 || s.frameTouchCount > 0){
+    // the frame's touches: the fingers down now, then the ends carried from the last latch, then
+    // the ones lifted in the window (one that also began in it is BEGAN now and ends next latch)
+    if (s.touchCount > 0 || s.endedCount > 0 || s.carriedCount > 0 || s.frameTouchCount > 0){
         const double now = s.inputTime;
         s.frameTouchCount = 0;
         for (size_t i = 0; i < s.touchCount; i++){
@@ -796,10 +805,30 @@ void Input::beginFrame(){
             record.latchPosition = record.position;
             record.beganInPending = false;
         }
+        for (size_t i = 0; i < s.carriedCount; i++){
+            Touch ended = s.carriedEnds[i];
+            ended.time = (float)(now - s.carriedBeganAt[i]);
+            ended.deltaTime = (float)(now - s.carriedMovedAt[i]);
+            s.frameTouches[s.frameTouchCount++] = ended;
+        }
+        s.carriedCount = 0;
         for (size_t i = 0; i < s.endedCount; i++){
             Touch ended = s.endedTouches[i];
             ended.time = (float)(now - s.endedBeganAt[i]);
-            ended.deltaTime = ended.began ? 0.0f : (float)(now - s.endedMovedAt[i]);
+            if (ended.began){
+                // its end waits a latch: still where it was lifted, began only in this frame
+                Touch carried = ended;
+                carried.began = false;
+                carried.delta = Vector2(0.0f, 0.0f);
+                carried.deltaPosition = carried.delta;
+                s.carriedBeganAt[s.carriedCount] = s.endedBeganAt[i];
+                s.carriedMovedAt[s.carriedCount] = now;
+                s.carriedEnds[s.carriedCount++] = carried;
+                ended.phase = TouchPhase::BEGAN;
+                ended.deltaTime = 0.0f;
+            }else{
+                ended.deltaTime = (float)(now - s.endedMovedAt[i]);
+            }
             s.frameTouches[s.frameTouchCount++] = ended;
         }
         s.endedCount = 0;
@@ -916,6 +945,7 @@ void Input::resetFrameState(){
 
     s.touchCount = 0;
     s.endedCount = 0;
+    s.carriedCount = 0;
     s.frameTouchCount = 0;
     for (TouchEdgeRecord& record : s.touchEdges)
         record = TouchEdgeRecord();
@@ -1108,7 +1138,7 @@ std::vector<Touch> Input::getFrameTouches(){
 
 bool Input::findTouchById(int fingerId, Touch& out){
     const InputState& s = state();
-    // a finger lifted and down again in the window is listed twice: the one down now wins
+    // a finger lifted and down again is listed twice: the one down now (listed first) wins
     for (size_t i = 0; i < s.frameTouchCount; i++){
         if (s.frameTouches[i].fingerId == fingerId && s.frameTouches[i].phase != TouchPhase::ENDED &&
                 s.frameTouches[i].phase != TouchPhase::CANCELED){
