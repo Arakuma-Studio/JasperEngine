@@ -742,7 +742,10 @@ std::string editor::Generator::buildInitSceneScriptsSource(const std::vector<Sce
     sourceContent += "using namespace jasperengine;\n";
 
     sourceContent += "\n";
-    sourceContent += "#if defined(_MSC_VER)\n";
+    // Exported only from the editor's Play library, which the editor loads and looks them up in. A
+    // game's executable calls them itself, and a release one exports nothing (content bundles R60):
+    // with them exported, every Windows Compile build of a release failed its symbol check
+    sourceContent += "#if defined(_MSC_VER) && defined(JASPERENGINE_EDITOR_PLUGIN)\n";
     sourceContent += "    #define PROJECT_API __declspec(dllexport)\n";
     sourceContent += "#else\n";
     sourceContent += "    #define PROJECT_API\n";
