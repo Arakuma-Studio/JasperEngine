@@ -203,10 +203,10 @@ namespace jasperengine {
     // A finger's phase in the frame's window (Input::getTouch). The Unity spellings (Began...)
     // are the same values (Lua: Input.TOUCH_BEGAN or TouchPhase.Began)
     enum class TouchPhase : int {
-        BEGAN = 0,      // touched the screen in the window (and is still down)
+        BEGAN = 0,      // touched the screen in the window (a quick tap: lifted in it too)
         MOVED,          // was down at the window's start and moved in it
         STATIONARY,     // was down at the window's start and did not move
-        ENDED,          // lifted in the window
+        ENDED,          // lifted in the window, or a quick tap's frame after its BEGAN
         CANCELED,       // interrupted in the window (systemTouchCancel): no release, no click
         Began = BEGAN,
         Moved = MOVED,
@@ -232,7 +232,7 @@ namespace jasperengine {
         Vector2 delta;              // canvas pixels moved in the window
         Vector2 startPosition;      // where it touched the screen
         float time = 0.0f;          // unscaled seconds since it touched the screen
-        bool began = false;         // it touched the screen in the window (also when it ENDED in it)
+        bool began = false;         // it touched the screen in the window (phase BEGAN)
         // Unity's names: the platform's finger id (an opaque small integer, stable while the
         // finger is down: Android pointer ids from 0, iOS slots from 1, browser identifiers),
         // the position change in the window, the unscaled seconds since the finger last moved
@@ -443,7 +443,8 @@ namespace jasperengine {
         static std::vector<Touch> getTouches();
         static size_t numTouches();
         // the frame's touches: the fingers down at the latch and the ones lifted or
-        // cancelled in the window, each with its phase
+        // cancelled in the window, each with its phase. A touch that began and ended in one
+        // window is BEGAN in this frame and ENDED (CANCELED) in the next, as in Unity
         static size_t getTouchCount();
         // a Touch with pointer and fingerId -1 when out of range
         static Touch getTouch(size_t index);
