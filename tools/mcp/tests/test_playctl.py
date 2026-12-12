@@ -360,7 +360,7 @@ async def test_held_game_shows_a_short_effect_after_input(ed: Editor):
     try:
         images, spans = set(), set()
         for run in range(10):
-            before = (await clock(ed))["game_time"]
+            before = await clock(ed)
             sent = await ed.call("send_input", events=TAP, frames_after=6)
             ed.check(sent["time"]["held"], f"run {run}: held after the input: {sent['time']}")
             # Elapsed wall time is the contract here: idle time must not end the effect.
@@ -370,14 +370,18 @@ async def test_held_game_shows_a_short_effect_after_input(ed: Editor):
             ed.check(DRIFT.search(shot.structured.get("next", "")) is None,
                      f"run {run}: a held game needs no hint: {shot.structured}")
             images.add(shot.images[0][0])
-            spans.add(round((await clock(ed))["game_time"] - before, 6))
+            # game_time is reported to the millisecond: frames are the exact count, game time follows them
+            after = await clock(ed)
+            frames = after["frames"] - before["frames"]
+            spans.add(frames)
+            ed.check(abs(after["game_time"] - before["game_time"] - frames / 60) < 0.0015, f"run {run}: {before} -> {after}")
             await ed.call("wait", frames=30)
             later = await shoot(ed)
             left = (await ed.call("eval_lua", code="return {flashLeft, Engine.deltatime}"))["values"]
             ed.check(centre_brightness(later.images[0][0]) < 50,
                      f"run {run}: the flash ended after 0.5 s: {later.structured} (flashLeft, deltatime: {left})")
         ed.check_eq(len(images), 1, "the same image on every run")
-        ed.check_eq(len(spans), 1, f"the same game time from the tap to the image: {spans}")
+        ed.check_eq(len(spans), 1, f"the same frames (each 1/60 s) from the tap to the image: {spans}")
     finally:
         await ed.call("play", action="stop", auto_pause=False, fixed_fps=0, time_scale=1)
 
