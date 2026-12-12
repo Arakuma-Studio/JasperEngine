@@ -28,6 +28,7 @@
 #include "input/TextEntry.h"
 #include "Stream.h"
 #include "localization/Localization.h"
+#include "localization/StringTableRuntime.h"
 #include "util/STBText.h"
 
 #include <cmath>
@@ -435,10 +436,18 @@ TEST_F(UIComponentsTest, DefaultFontResolutionOrder) {
     EXPECT_EQ(ui().getFontId(text).rfind("font|", 0), 0u) << ui().getFontId(text);
     UISystem::setDefaultFont("fonts/Title.ttf");
     EXPECT_EQ(ui().getFontId(text).rfind("fonts/Title.ttf|", 0), 0u) << ui().getFontId(text);
+    // an active localization needs a namespace: an empty table read from memory
+    Localization::registerReader(".fontorder", [](const std::string&, const std::string& language, std::string*) {
+        return l10n::StringTable::fromEntries(language, {});
+    });
     LocalizationManifest manifest;
+    manifest.defaultLanguage = "en";
+    manifest.rememberLanguage = false;
     manifest.languages = {"en", "ja"};
     manifest.fonts["ja"] = {"fonts/Japanese.ttf"};
+    manifest.namespaces.push_back({"ui", "en", {{"en", "ui.en.fontorder"}, {"ja", "ui.ja.fontorder"}}});
     Localization::setManifest(manifest);
+    ASSERT_TRUE(Localization::isActive());
     ASSERT_TRUE(Localization::setLanguage("ja"));
     EXPECT_EQ(ui().getFontId(text).rfind("fonts/Japanese.ttf|", 0), 0u) << "the language's font comes before the default";
     ASSERT_TRUE(Localization::setLanguage("en"));
