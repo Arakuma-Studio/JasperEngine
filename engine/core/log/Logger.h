@@ -171,8 +171,6 @@ namespace jasperengine {
         // a category): only its own level turns it on (the `events` trace)
         static LogCategory& registerCategory(std::string_view name, LogLevel defaultLevel, bool optIn = false);
         static bool isOptIn(const LogCategory& category);
-        // the level a category was registered with
-        static LogLevel registeredLevel(const LogCategory& category);
         static LogCategory* findCategory(std::string_view name);
         static size_t categoryCount();
         static LogCategory& categoryAt(size_t index);

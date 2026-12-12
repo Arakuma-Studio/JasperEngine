@@ -1445,11 +1445,13 @@ void AppSettings::setLoggingSettings(const LoggingSettings& settings) {
 }
 
 void AppSettings::applyLoggingSettings() {
-    // every category back to Info (an opt-in one, the events trace, back to its own level: off),
-    // then the ones the preferences change
+    // every category back to Info, then the ones the preferences change. An opt-in category (the
+    // events trace) is left as it is unless the preferences name it: these apply at every start and
+    // settings reload, and must neither turn the trace on nor undo a set_log_level or the Console's
+    // Events button
     for (size_t i = 0; i < Logger::categoryCount(); i++) {
         LogCategory& category = Logger::categoryAt(i);
-        Logger::setCategoryLevel(category, Logger::isOptIn(category) ? Logger::registeredLevel(category) : LogLevel::Info);
+        if (!Logger::isOptIn(category)) Logger::setCategoryLevel(category, LogLevel::Info);
     }
     for (const auto& [category, levelName] : loggingSettings.categoryLevels) {
         LogLevel level;

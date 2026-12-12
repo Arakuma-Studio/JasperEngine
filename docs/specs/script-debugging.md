@@ -535,9 +535,11 @@ Recorded after the implementation and its review; the requirements above say wha
   mutex, never held while Lua runs, so the two threads never write those fields together (TSan,
   `LuaHooksTest.AnAsyncArmDuringReArmsIsNeverLost`); a coroutine compares its hook with the settings
   `installHooks` recorded, not with the main thread's fields.
-- **R11, the logging preferences.** Applying the editor's logging preferences (at every start) put
-  every category back to Info, `events` included, so every editor traced. An opt-in category now
-  goes back to the level it was registered with (`Logger::registeredLevel`).
+- **R11, the logging preferences.** Applying the editor's logging preferences (at every start and
+  settings reload) put every category back to Info, `events` included, so every editor traced. They
+  now leave an opt-in category as it is unless the preferences name it: the trace is off by
+  default, and a level set at run time (`set_log_level`, the Console's Events button) survives a
+  reload.
 - **D11.** Conditions and log expressions compile once per breakpoint and Lua state (registry refs),
   with one environment table reused per hit, as written; the first implementation recompiled them.
 - **D13.** `ScriptBreakpoints` (not a vector on `Project`) holds the list and applies it on every
