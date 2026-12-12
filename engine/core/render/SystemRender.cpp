@@ -166,6 +166,14 @@ bool SystemRender::isGpuCreationIdle(){
     return SokolAsyncCreate::isIdle();
 }
 
+ShaderCacheInfo SystemRender::getShaderCacheInfo(){
+    return SokolAsyncCreate::getCacheInfo();
+}
+
+void SystemRender::clearShaderCache(){
+    SokolAsyncCreate::clearCache();
+}
+
 void SystemRender::setGpuCreationCoveredBudget(double ms){
     SokolAsyncCreate::setCoveredBudgetMs(ms);
 }

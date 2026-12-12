@@ -225,6 +225,10 @@ namespace jasperengine{
         // the frames from now are hidden under a screen transition's cover: shaders and pipelines
         // are published within this budget (ms; 0: visible, the Main Thread Budget)
         static void setGpuCreationCoveredBudget(double ms);
+        // the compiled-shader cache (Project Settings > Graphics > Shader Creation > Cache Compiled
+        // Shaders): its state, and a clear of its entries (the next launch compiles what it loaded)
+        static ShaderCacheInfo getShaderCacheInfo();
+        static void clearShaderCache();
         // updates until idle or the timeout (tests, the benchmark): true when idle
         static bool waitGpuCreationIdle(double timeoutMs);
         // the GPU is a software rasterizer (llvmpipe, softpipe, SwiftShader): what is drawn costs

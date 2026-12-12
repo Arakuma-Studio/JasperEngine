@@ -5874,6 +5874,9 @@ inline int sg_append_buffer(sg_buffer buf_id, const sg_range& data) { return sg_
         #define GL_EXTENSIONS 0x1F03
         #define GL_VERSION 0x1F02 // JasperEngine: glGetString's names for the add-ons (PATCHES.md)
         #define GL_RENDERER 0x1F01 // JasperEngine: (PATCHES.md)
+        #define GL_NUM_PROGRAM_BINARY_FORMATS 0x87FE // JasperEngine: program binaries (PATCHES.md)
+        #define GL_PROGRAM_BINARY_LENGTH 0x8741 // JasperEngine: program binaries (PATCHES.md)
+        #define GL_PROGRAM_BINARY_RETRIEVABLE_HINT 0x8257 // JasperEngine: program binaries (PATCHES.md)
         #define GL_NO_ERROR 0
         #define GL_REPLACE 0x1E01
         #define GL_KEEP 0x1E00
@@ -9306,6 +9309,10 @@ _SOKOL_PRIVATE void _sg_dummy_update_image(_sg_image_t* img, const sg_image_data
     /* JasperEngine: the GL 1.1 calls of sokol_gpu_timer_impl.h and sokol_async_impl.h (PATCHES.md) */ \
     _SG_XMACRO(glFlush,                           void, (void)) \
     _SG_XMACRO(glGetString,                       const GLubyte *, (GLenum name)) \
+    /* JasperEngine: program binaries, the compiled-shader cache of sokol_async_impl.h (PATCHES.md) */ \
+    _SG_XMACRO(glProgramBinary,                   void, (GLuint program, GLenum binaryFormat, const void * binary, GLsizei length)) \
+    _SG_XMACRO(glGetProgramBinary,                void, (GLuint program, GLsizei bufSize, GLsizei * length, GLenum * binaryFormat, void * binary)) \
+    _SG_XMACRO(glProgramParameteri,               void, (GLuint program, GLenum pname, GLint value)) \
     _SG_XMACRO(glBlendColor,                      void, (GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha)) \
     _SG_XMACRO(glTexParameterf,                   void, (GLenum target, GLenum pname, GLfloat param)) \
     _SG_XMACRO(glTexParameterfv,                  void, (GLenum target, GLenum pname, const GLfloat* params)) \

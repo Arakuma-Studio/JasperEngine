@@ -30,6 +30,8 @@ namespace {
                  .tooltip = "Exports ship the list, which the game creates at start. Its variants are built whatever this says."),
         JE_FIELD(ShaderCreationProjectSettings, holdFirstScene, .flags = OmitIfDefault, .label = "Hold First Scene",
                  .tooltip = "The game's scenes count as loaded only once the warm-up list is ready (the loading screen covers it)."),
+        JE_FIELD(ShaderCreationProjectSettings, cacheCompiledShaders, .flags = OmitIfDefault, .label = "Cache Compiled Shaders",
+                 .tooltip = "What the GPU driver compiles is kept in the cache folder, so the next launch on the same device loads it instead of compiling (GL and GLES program binaries, the Vulkan pipeline cache). Off: every shader is compiled from source at every launch."),
     };
 
 }

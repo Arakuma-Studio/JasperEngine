@@ -108,6 +108,7 @@ namespace jasperengine::editor {
         bool recordDuringPlay = false;       // the editor's Play records the warm-up list
         bool includeInBuilds = true;         // exports build and ship the list's variants
         bool holdFirstScene = true;          // a game's first scene waits for the list
+        bool cacheCompiledShaders = true;    // the compiled-shader cache (spec S32 deviation 9)
 
         // the budget into its range (a hand-edited project.yaml)
         void clamp(){
@@ -120,12 +121,14 @@ namespace jasperengine::editor {
             settings.mainThreadBudgetMs = mainThreadBudgetMs;
             settings.glWarmDraws = glWarmDraws;
             settings.holdFirstSceneForWarmup = holdFirstScene;
+            settings.cacheCompiledShaders = cacheCompiledShaders;
             return settings;
         }
         bool operator==(const ShaderCreationProjectSettings& other) const{
             return asyncCreation == other.asyncCreation && mainThreadBudgetMs == other.mainThreadBudgetMs &&
                    glWarmDraws == other.glWarmDraws && recordDuringPlay == other.recordDuringPlay &&
-                   includeInBuilds == other.includeInBuilds && holdFirstScene == other.holdFirstScene;
+                   includeInBuilds == other.includeInBuilds && holdFirstScene == other.holdFirstScene &&
+                   cacheCompiledShaders == other.cacheCompiledShaders;
         }
         bool operator!=(const ShaderCreationProjectSettings& other) const{ return !(*this == other); }
     };

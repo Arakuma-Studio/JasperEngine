@@ -2708,6 +2708,14 @@ void ProjectSettingsWindow::drawShaderCreationSettings() {
                 bool& b = *static_cast<bool*>(value);
                 if (projectBeginSettingsRow(field.label, b != *static_cast<const bool*>(base))) b = *static_cast<const bool*>(base);
                 ImGui::Checkbox(id.c_str(), &b);
+                // the editor's own cache directory (a game's: ShaderPool.clearShaderCache)
+                if (std::string(field.name) == "cacheCompiledShaders") {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Clear##CompiledShaderCache")) {
+                        const CommandDef* clear = CommandCatalog::editor().find("assets.clearCompiledShaderCache");
+                        if (clear && clear->run) clear->run(CommandArgs{});
+                    }
+                }
             } else {
                 float& f = *static_cast<float*>(value);
                 if (projectBeginSettingsRow(field.label, f != *static_cast<const float*>(base))) f = *static_cast<const float*>(base);

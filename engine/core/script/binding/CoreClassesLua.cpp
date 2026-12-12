@@ -3441,6 +3441,8 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticFunction("isGpuCreationIdle", &ShaderPool::isGpuCreationIdle)
         .addStaticFunction("getCreatedShaderCount", &ShaderPool::getCreatedShaderCount)
         .addStaticFunction("getShaderCreationTotal", &ShaderPool::getShaderCreationTotal)
+        .addStaticFunction("getCachedShaderCount", &ShaderPool::getCachedShaderCount)
+        .addStaticFunction("clearShaderCache", &ShaderPool::clearShaderCache)
         .addStaticFunction("isRuntimeCompilationSupported", &ShaderPool::isRuntimeCompilationSupported)
         .addStaticProperty("runtimeCompilation", &ShaderPool::isRuntimeCompilationEnabled, &ShaderPool::setRuntimeCompilationEnabled)
         .addStaticProperty("asyncCompilation", &ShaderPool::isAsyncCompilation, &ShaderPool::setAsyncCompilation)

@@ -92,6 +92,23 @@ void sgj_gl_discard(sgj_gl_program* prog);
 // glFinish on the calling thread's context: a program made on a worker context is complete
 // before the render thread's context uses it
 void sgj_gl_finish(void);
+// ---- GL family: program binaries (the compiled-shader cache, spec S32 deviation 9). On the
+// context that compiles (the worker's, or the render thread's)
+// the formats the context can return a program in (GL_NUM_PROGRAM_BINARY_FORMATS); 0 on WebGL2
+// (no program binaries) and where the driver keeps none (Mesa with its shader cache off)
+int sgj_gl_program_binary_formats(void);
+// sgj_gl_issue, with the program marked retrievable (GL_PROGRAM_BINARY_RETRIEVABLE_HINT) before its link
+bool sgj_gl_issue_retrievable(const sg_shader_desc* desc, sgj_gl_program* out);
+// a program made from a binary, its link status read; false, with nothing kept, when the driver
+// rejects it (another driver's or version's binary, a damaged one). The program goes to sgj_gl_adopt
+bool sgj_gl_load_binary(uint32_t format, const void* data, size_t size, sgj_gl_program* out);
+// the program of a shader slot sgj_gl_adopt or sgj_shader_create has made (0 if none)
+uint32_t sgj_gl_slot_program(void* slot);
+// a linked program's binary: without data, its size; with data (capacity at least that), the bytes
+// written and *format. 0 when the program has none
+size_t sgj_gl_get_binary(uint32_t program, void* data, size_t capacity, uint32_t* format);
+// the glGetProgramBinary calls made (tests: the cache off makes none)
+uint64_t sgj_gl_binary_get_count(void);
 
 // ---- GL family: a warm draw on the worker context. The render thread describes it from a
 // pipeline and the bindings an object draws with (plain GL names and values, so the worker never

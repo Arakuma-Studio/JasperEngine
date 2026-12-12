@@ -24,12 +24,16 @@ namespace jasperengine {
         static constexpr double FIRST_LINE_S = 2.0;
         static constexpr double LINE_INTERVAL_S = 5.0;
 
-        // the line to log now, or empty; createdShaders is a running total (GpuCreationStats)
-        std::string update(double nowSeconds, size_t pendingShaders, size_t pendingPipelines, uint64_t createdShaders){
+        // the line to log now, or empty; createdShaders and cachedShaders (those of them the
+        // compiled-shader cache gave) are running totals (GpuCreationStats)
+        std::string update(double nowSeconds, size_t pendingShaders, size_t pendingPipelines, uint64_t createdShaders,
+                           uint64_t cachedShaders = 0){
             const bool busy = pendingShaders > 0 || pendingPipelines > 0;
             // the running total starts again when the creation is set up again
             if (createdShaders < runStartCreated)
                 runStartCreated = createdShaders;
+            if (cachedShaders < runStartCached)
+                runStartCached = cachedShaders;
             if (!running){
                 if (!busy)
                     return std::string();
@@ -38,8 +42,10 @@ namespace jasperengine {
                 startSeconds = nowSeconds;
                 // what this frame published before it was seen pending is not counted
                 runStartCreated = createdShaders;
+                runStartCached = cachedShaders;
             }
             created = createdShaders - runStartCreated;
+            cached = cachedShaders - runStartCached;
             total = created + pendingShaders;
             seconds = nowSeconds - startSeconds;
             char line[160];
@@ -47,7 +53,9 @@ namespace jasperengine {
                 running = false;
                 if (!logged)
                     return std::string();
-                std::snprintf(line, sizeof(line), "[gpu] shaders ready: %llu in %.0f s", (unsigned long long)created, seconds);
+                const int length = std::snprintf(line, sizeof(line), "[gpu] shaders ready: %llu in %.0f s", (unsigned long long)created, seconds);
+                if (cached > 0 && length > 0 && (size_t)length < sizeof(line))
+                    std::snprintf(line + length, sizeof(line) - (size_t)length, " (%llu from the cache)", (unsigned long long)cached);
                 return line;
             }
             if (seconds < FIRST_LINE_S || (logged && nowSeconds - lastLineSeconds < LINE_INTERVAL_S))
@@ -64,6 +72,7 @@ namespace jasperengine {
         // the current run's (the last run's once nothing is pending; 0 before any)
         uint64_t getCreated() const { return created; }
         uint64_t getTotal() const { return total; }
+        uint64_t getCached() const { return cached; }
         bool isRunning() const { return running; }
 
     private:
@@ -72,6 +81,8 @@ namespace jasperengine {
         double startSeconds = 0.0;
         double lastLineSeconds = 0.0;
         uint64_t runStartCreated = 0;
+        uint64_t runStartCached = 0;
+        uint64_t cached = 0;
         uint64_t created = 0;
         uint64_t total = 0;
         double seconds = 0.0;

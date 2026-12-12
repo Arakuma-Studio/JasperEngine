@@ -5445,6 +5445,9 @@
 		4A534E478CE334F18ABDBB13 /* LuaBreakpoints.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4773E074511994B7E7 /* LuaBreakpoints.h */; };
 		4A534E47B11212391C4288A0 /* LuaHooks.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47526ABA7F1E98C666 /* LuaHooks.h */; };
 		4A534E4715622EE03398E355 /* LuaValueSummary.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4774926307D8820F2A /* LuaValueSummary.h */; };
+		4A534E474B4149CC06CCC564 /* ShaderBinaryCache.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47EEFDC3CB563B500D /* ShaderBinaryCache.cpp */; };
+		4A534E477D43CD805D5AA050 /* ShaderBinaryCache.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47EEFDC3CB563B500D /* ShaderBinaryCache.cpp */; };
+		4A534E47F37BD34DA38AD617 /* ShaderBinaryCache.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47DE25E60CFC63D391 /* ShaderBinaryCache.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10351,6 +10354,8 @@
 		4A534E4773E074511994B7E7 /* LuaBreakpoints.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LuaBreakpoints.h; sourceTree = "<group>"; };
 		4A534E47526ABA7F1E98C666 /* LuaHooks.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LuaHooks.h; sourceTree = "<group>"; };
 		4A534E4774926307D8820F2A /* LuaValueSummary.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LuaValueSummary.h; sourceTree = "<group>"; };
+		4A534E47EEFDC3CB563B500D /* ShaderBinaryCache.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ShaderBinaryCache.cpp; sourceTree = "<group>"; };
+		4A534E47DE25E60CFC63D391 /* ShaderBinaryCache.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ShaderBinaryCache.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -12920,6 +12925,8 @@
 				4A534E4731DF58B5F2623C02 /* FogResolve.h */,
 				4A534E473A4F730A91B9435C /* RenderContext.h */,
 				4A534E47393B9FF7861D57A2 /* ShaderCreationProgress.h */,
+				4A534E47EEFDC3CB563B500D /* ShaderBinaryCache.cpp */,
+				4A534E47DE25E60CFC63D391 /* ShaderBinaryCache.h */,
 			);
 			path = render;
 			sourceTree = "<group>";
@@ -18245,6 +18252,7 @@
 				4A534E478CE334F18ABDBB13 /* LuaBreakpoints.h in Headers */,
 				4A534E47B11212391C4288A0 /* LuaHooks.h in Headers */,
 				4A534E4715622EE03398E355 /* LuaValueSummary.h in Headers */,
+				4A534E47F37BD34DA38AD617 /* ShaderBinaryCache.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21113,6 +21121,7 @@
 				4A534E474E19993EF4E8B0F9 /* LuaBreakpoints.cpp in Sources */,
 				4A534E47C6AF0E4EC651A686 /* LuaValueSummary.cpp in Sources */,
 				4A534E472E0A8A326CAD264A /* DebugClassesLua.cpp in Sources */,
+				4A534E474B4149CC06CCC564 /* ShaderBinaryCache.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22272,6 +22281,7 @@
 				4A534E473B460C730E71B79E /* LuaBreakpoints.cpp in Sources */,
 				4A534E471EA6BB56B6612640 /* LuaValueSummary.cpp in Sources */,
 				4A534E471D3B2292F251A939 /* DebugClassesLua.cpp in Sources */,
+				4A534E477D43CD805D5AA050 /* ShaderBinaryCache.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

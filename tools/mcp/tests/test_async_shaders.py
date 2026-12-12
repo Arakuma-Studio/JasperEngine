@@ -27,6 +27,7 @@ SETTINGS = {
     "shader_creation.record_during_play": (False, True),
     "shader_creation.include_in_builds": (True, False),
     "shader_creation.hold_first_scene": (True, False),
+    "shader_creation.cache_compiled_shaders": (True, False),
 }
 
 S: dict = {}
@@ -80,6 +81,34 @@ async def test_render_stats_shader_creation(ed: Editor):
     warmup = stats["warmup"]
     ed.check_eq(sorted(warmup.keys()), ["active", "pipelines", "progress", "recording", "shaders"], "warmup fields")
     ed.check_eq(warmup["recording"], False, "not recording in edit mode")
+
+
+async def test_compiled_shader_cache(ed: Editor):
+    """The compiled-shader cache (spec S32 deviation 9) in get_render_stats.shader_creation.cache: on llvmpipe with
+    Mesa's cache it is on, its directory under the editor's cache path, the scene's programs counted; Clear Compiled
+    Shader Cache (run_command) empties it; Cache Compiled Shaders off says why it is off."""
+    await ball_scene(ed)
+    stats = await idle(ed)
+    cache = stats["cache"]
+    for key in ("enabled", "hits", "misses", "rejected", "entries", "bytes", "path"):
+        ed.check(key in cache, f"cache.{key}: {cache!r}")
+    ed.check(cache["enabled"], f"on with llvmpipe and Mesa's shader cache: {cache!r}")
+    ed.check("shadercache" in cache["path"], f"its directory: {cache['path']!r}")
+    ed.check(cache["hits"] + cache["misses"] > 0, f"the scene's programs went through it: {cache!r}")
+    await ed.call("run_command", id="assets.clearCompiledShaderCache")
+    for _ in range(100):
+        cache = (await ed.call("get_render_stats"))["shader_creation"]["cache"]
+        if cache["entries"] == 0:
+            break
+        await ed.call("wait", frames=5, timeout_seconds=60)
+    ed.check_eq(cache["entries"], 0, f"the clear emptied it: {cache!r}")
+    await ed.call("set_project_settings", values={"shader_creation.cache_compiled_shaders": False})
+    try:
+        cache = (await idle(ed))["cache"]
+        ed.check_eq(cache["enabled"], False, f"off: {cache!r}")
+        ed.check_eq(cache.get("reason"), "Cache Compiled Shaders is off", f"says why: {cache!r}")
+    finally:
+        await ed.call("set_project_settings", values={"shader_creation.cache_compiled_shaders": True})
 
 
 async def test_settings_rows(ed: Editor):
