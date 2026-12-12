@@ -13,6 +13,7 @@
 #include "object/TerrainEdit.h"
 #include "terrain/TerrainHoles.h"
 #include "subsystem/MeshSystem.h"
+#include "subsystem/TransformPropagation.h"
 #include "util/MeshTriangles.h"
 
 #ifdef JASPERENGINE_PHYSICS_3D
@@ -89,9 +90,14 @@ Matrix4 JoltShapeBuilder::meshToBodyMatrix(Scene* scene, Entity bodyEntity, Enti
         return Matrix4::scaleMatrix(entityWorldScale(scene, meshEntity));
     }
 
-    return bodyTransform->worldRotation.inverse().getRotationMatrix() *
-           Matrix4::translateMatrix(-bodyTransform->worldPosition) *
-           meshTransform->modelMatrix;
+    // world poses as the next transform pass makes them: a prebuilt player builds the bodies
+    // before any pass ran (a cooked scene holds no world values), and the body's own pose is
+    // resolved then but a child's mesh is not (#1040: the hull went to the world origin)
+    const TransformPose body = computeWorldPose(*scene, bodyEntity);
+    const TransformPose mesh = computeWorldPose(*scene, meshEntity);
+    return body.rotation.inverse().getRotationMatrix() *
+           Matrix4::translateMatrix(-body.position) *
+           mesh.modelMatrix;
 }
 
 Matrix4 JoltShapeBuilder::entityLinearMatrix(Scene* scene, Entity entity){

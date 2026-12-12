@@ -102,6 +102,74 @@ TEST(ScenePhysics, RawHullOnRawMesh) {
     EXPECT_NEAR(t.transform(body).position.y, 0.25f, 0.03f);
 }
 
+// A hull read from a child's mesh, its body made before any transform pass ran, as a prebuilt
+// player makes a cooked scene's bodies (the scene's start loads them for the scripts before its
+// first frame, ScriptRuntime::awakeScene): the hull is where the mesh is drawn, under moved,
+// turned and scaled parents (a Prefab instance nested in another's, #1040), for every body type,
+// on a child attached to its parent's body, and one level down. Nothing is left at the origin,
+// where a hull built from the mesh's unresolved matrix went.
+TEST(ScenePhysics, ChildMeshHullBeforeAnyTransformPass) {
+    struct Case {
+        const char* name;
+        bool nested;
+        BodyType type;
+        bool attached;
+    };
+    const Case cases[] = {
+        {"kinematic, nested", true, BodyType::KINEMATIC, false},
+        {"static, nested", true, BodyType::STATIC, false},
+        {"dynamic, nested", true, BodyType::DYNAMIC, false},
+        {"attached to the kinematic root's body, nested", true, BodyType::KINEMATIC, true},
+        {"kinematic, one level", false, BodyType::KINEMATIC, false},
+    };
+    for (const Case& c : cases) {
+        TestScene t;
+        // the scene's instance of the outer prefab
+        Entity outer = NULL_ENTITY;
+        if (c.nested) {
+            outer = t.entity(Vector3(-30, 2, 12));
+            t.setRotation(outer, axisAngle(Vector3(0, 1, 0), 0.6f));
+            t.setScale(outer, Vector3(2, 2, 2));
+        }
+        // the inner instance's root, with the body
+        const Entity root = t.entity(Vector3(6, 1, -4), outer);
+        t.setRotation(root, axisAngle(Vector3(0, 1, 0), -0.9f));
+        Entity owner = root;
+        if (c.attached) {
+            Collider3D& own = t.collider(root, Collider3DType::BOX, c.type);
+            own.width = 0.2f; own.height = 0.2f; own.depth = 0.2f;
+            owner = t.entity(Vector3(0, 0, 0), root);
+        }
+        // the model's GameObject and the node whose mesh the hull reads
+        const Entity model = t.entity(Vector3(0, 0, 0), owner);
+        const Entity node = t.box(Vector3(1, 1, 1), Vector3(1.5f, 0.5f, 0), model);
+        t.setScale(node, Vector3(1, 2, 1));
+        t.collider(owner, Collider3DType::CONVEX_HULL, c.type);
+        RigidbodyComponent& body = t.scene.getComponent<RigidbodyComponent>(owner);
+        body.colliders.back().source = Collider3DSource::ENTITY_MESH;
+        body.colliders.back().sourceEntity = node;
+        body.gravityFactor = 0.0f;
+        body.attachToParentBody = c.attached;
+
+        PhysicsSystem* physics = t.scene.getSystem<PhysicsSystem>().get();
+        physics->loadForScripts();
+        physics->fixedUpdate(1.0 / 60.0);
+        t.resolve();
+
+        // the top of the drawn box (turned about y only, so its top face is level)
+        const Vector3 top = t.transform(node).modelMatrix * Vector3(0, 0.5f, 0);
+        RayReturn hit = Ray(Vector3(top.x, top.y + 20.0f, top.z), Vector3(0, -40.0f, 0)).intersects(&t.scene, RayFilter::BODY_3D);
+        EXPECT_TRUE(hit.hit) << c.name;
+        if (hit.hit) {
+            EXPECT_NEAR(hit.point.y, top.y, 0.02f) << c.name;
+            // the body (an attached child's collider is its ancestor's body's)
+            EXPECT_TRUE(hit.body == root || hit.body == owner) << c.name << ": hit " << hit.body;
+        }
+        RayReturn origin = Ray(Vector3(0, 20.0f, 0), Vector3(0, -40.0f, 0)).intersects(&t.scene, RayFilter::BODY_3D);
+        EXPECT_FALSE(origin.hit) << c.name << ": a hull at (" << origin.point.x << ", " << origin.point.y << ", " << origin.point.z << ")";
+    }
+}
+
 // Plates and discs thinner than Jolt's 5 cm convex radius build (they used to fail): a thin
 // cylinder coin lands on a 6 cm box plate
 TEST(ScenePhysics, ThinBoxAndCylinder) {
