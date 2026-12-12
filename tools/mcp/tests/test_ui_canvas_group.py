@@ -272,6 +272,12 @@ async def test_export_script_added_flatten_group(ed: Editor):
         "player.window_width": 1280,
         "player.window_height": 720,
     })
+    # the Images the script makes draw with ui:Vc4, which no scene of the build holds (Groups, whose
+    # Images brought it, is out of the build since create_scene's in_build default, #881). A
+    # prebuilt runtime compiles it on the fly (its scripts need the runtime shader compiler); a game
+    # compiled from source with runtime shaders off gets it only from Build Settings > Shaders. The
+    # FLATTEN composite is left to the build's required keys, which is what this test checks
+    await ed.call("edit_build_shaders", add=["ui:Vc4"])
     out = ed.scratch.root / "export-flatten"
     t0 = time.monotonic()
     r = await ed.call("build_project", mode="desktop", output_dir=str(out), build_jobs=5, timeout_seconds=30)

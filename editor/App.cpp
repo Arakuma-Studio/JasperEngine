@@ -215,6 +215,7 @@
 #include "component/TrailRendererComponent.h"
 #include "subsystem/UISystem.h"
 #include "subsystem/UIDocumentSystem.h"
+#include "subsystem/VoxelSystem.h"
 #include "htmlui/HtmlUiAutoImport.h"
 #include "render/preview/PoseRender.h"
 #include "render/preview/VatPreviewRender.h"
@@ -4104,6 +4105,12 @@ void editor::App::playStarting(uint32_t) {
     if (pixelart::PixelArtMode::get().playHookRegistered()) pixelart::PixelArtMode::get().playStarting(&project);
 }
 
+void editor::App::applyPlayViewSize() {
+    // until the game's first frame the Engine's view is the last one drawn (a Scene view's)
+    Platform::setShownOrientation(gameWindow->getLayoutOrientation());
+    Platform::setSizes(gameWindow->getRenderWidth(), gameWindow->getRenderHeight());
+}
+
 void editor::App::setupRecorder() {
     recorder::Host host;
     auto playScene = [this]() -> SceneProject* { return project.getScene(project.getPlaySessionSceneId()); };
@@ -4806,6 +4813,8 @@ void editor::App::engineRender(){
             // A parsed model still has per-mesh work that only runs while drawing.
             auto rs = sp.scene->getSystem<RenderSystem>();
             if (rs && !rs->isAllLoaded()) active = true;
+            // A Voxel Volume's builds and uploads move on only in the scene's frames (T6 R15-R18)
+            if (auto vs = sp.scene->findSystem<VoxelSystem>(); vs && vs->hasPendingWork()) active = true;
             // isAllLoaded skips empty UIs, and an image builds its geometry only once its texture loads
             auto us = sp.scene->getSystem<UISystem>();
             if (us && us->hasPendingImages()) active = true;
