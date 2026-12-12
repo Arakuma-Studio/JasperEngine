@@ -147,6 +147,22 @@ async def test_script_init_reads_the_main_camera(ed: Editor):
         await ed.call("play", action="stop")
 
 
+SIZE_PROBE = """local SizeProbe = {}
+local function sample(self, tag)
+    local c = self.scene:getCanvasScaler().canvasSize
+    table.insert(sizeLog, {tag, c.x, c.y, Engine.canvasWidth, Engine.canvasHeight})
+end
+function SizeProbe:init()
+    sizeLog = {}
+    RegisterEngineEvent(self, "onCanvasChanged")
+    sample(self, "init")
+end
+function SizeProbe:start() sample(self, "start") end
+function SizeProbe:onCanvasChanged() sample(self, "canvas") end
+return SizeProbe
+"""
+
+
 PORTRAIT_LAYOUT = """local s = getScene('PortraitHud')
 local function rect(name)
     local r = RectTransform(s, s:findEntity(name))
@@ -156,7 +172,7 @@ local c = s:getCanvasScaler().canvasSize
 local safe = Screen.safeArea
 return {ui = {c.x, c.y}, canvas = {Engine.canvasWidth, Engine.canvasHeight}, backdrop = rect('Backdrop'),
         safe = rect('SafePanel'), screen_safe = {safe.width, safe.height}, holder = rect('HolderCopy'),
-        nested = rect('NestedSafe')}
+        nested = rect('NestedSafe'), seen = sizeLog}
 """
 
 
@@ -180,6 +196,9 @@ async def test_child_ui_scene_lays_out_for_the_play_resolution(ed: Editor):
         await ed.call("delete_entities", scene=hud, entity="Holder")
         await ed.call("instantiate_prefab", scene=hud, prefab="prefabs/PortraitHolder.prefab", name="HolderCopy")
         await ed.call("set_transform", scene=hud, entity="HolderCopy", scale=[0.8, 0.8, 1])
+        # what a script of the child scene sees from its init on (the reporter's sizes come from there)
+        probe = (await ed.call("create_entity", scene=hud, type="empty", name="SizeProbe"))["entity_id"]
+        await ed.call("create_script", kind="lua", name="SizeProbe", content=SIZE_PROBE, scene=hud, entity=probe)
         await ed.call("save_scene", scene=hud)
         main = (await ed.call("create_scene", name="PortraitMain", type="3D"))["scene"]["id"]
         camera = (await ed.call("create_entity", scene=main, type="camera", name="Main Camera", position=[0, 2, 8]))["entity_id"]
@@ -226,6 +245,12 @@ async def test_child_ui_scene_lays_out_for_the_play_resolution(ed: Editor):
             for what in ("canvas", "ui", "backdrop", "safe"):
                 ed.check(abs(got[what][0] - expected[0]) <= 1 and abs(got[what][1] - expected[1]) <= 1,
                          f"{front}: the {what} size is the view's: {results}")
+            # a script reads the Play size from its init on, as in the exported game (whose window size is
+            # known before any scene loads): never the Scene view's (#997)
+            if not front.startswith("rapid") and front != "switched":
+                for tag, ui_w, ui_h, canvas_w, canvas_h in got["seen"]:
+                    ed.check(abs(ui_w - expected[0]) <= 1 and abs(ui_h - expected[1]) <= 1 and abs(canvas_h - expected[1]) <= 1,
+                             f"{front}: the child scene's script saw the Play size at {tag}: {got['seen']}")
             # the nested panel fills its scaled holder (no insets): its layout is the holder's
             ed.check(abs(got["nested"][0] - got["holder"][0]) <= 1 and abs(got["nested"][1] - got["holder"][1]) <= 1,
                      f"{front}: the nested Safe Area panel fills its holder: {results}")
