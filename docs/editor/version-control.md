@@ -36,6 +36,8 @@ and who locked what in the Project window, the Hierarchy and the Inspector, comm
   file without the first line is yours and never rewritten (turning Version Control Files off
   leaves both files alone). Files of older editors, which had no end line, keep the lines you
   added once, below the new end line.
+- A game test's Data snapshots (`Tests/Data/`, `GameTests/Data/`) are always tracked, whatever the
+  editor's ignore lines say; only `.DS_Store`, `Thumbs.db` and `*.je-tmp` stay ignored there.
 - **Smart Merge**: Preferences > Version Control > Set Up Smart Merge registers the editor as the
   repository's merge driver for scenes and prefabs (`git config merge.jasperengine-scene.driver`).
   Each clone sets it up once; the status bar's tooltip says "Smart merge: not set up" until then.
