@@ -62,9 +62,11 @@ namespace jasperengine {
         }
         DrawSourceScope(const DrawSourceScope&) = delete;
         DrawSourceScope& operator=(const DrawSourceScope&) = delete;
+#if JASPERENGINE_PROFILER
     private:
         DrawSource saved;
         bool active = false;
+#endif
     };
 
 }

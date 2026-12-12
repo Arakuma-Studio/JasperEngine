@@ -18,16 +18,16 @@ std::atomic<bool> recordingFlag{false};
 
 namespace {
 
+#if JASPERENGINE_PROFILER
     constexpr size_t LOAD_TIMING_READ_RING = 2048;
     // the distinct paths whose repeats are counted before the count starts again from the ring
     constexpr size_t LOAD_TIMING_KEPT_PATHS = 8192;
-#if JASPERENGINE_PROFILER
     constexpr size_t LOAD_TIMING_KEPT_LOADS = 8;
+    constexpr size_t LOAD_TIMING_KEPT_ASSETS = 64;
 #else
     // a release build keeps the last load's first frame alone (R15)
     constexpr size_t LOAD_TIMING_KEPT_LOADS = 1;
 #endif
-    constexpr size_t LOAD_TIMING_KEPT_ASSETS = 64;
     // a load whose uploads have not settled this long after its first frame ends unsettled, and one
     // whose game presents no frame this long after it loaded ends not presented
     constexpr double LOAD_TIMING_SETTLE_LIMIT_MS = 10000.0;
@@ -113,12 +113,14 @@ namespace {
         open.phaseOpen = false;
     }
 
-    [[maybe_unused]] void openLoadPhase(LoadTimingOpenLoad& open, const std::string& name, bool mainThread, uint64_t now){
+#if JASPERENGINE_PROFILER
+    void openLoadPhase(LoadTimingOpenLoad& open, const std::string& name, bool mainThread, uint64_t now){
         open.phaseName = name;
         open.phaseStartNs = now;
         open.phaseMain = mainThread;
         open.phaseOpen = true;
     }
+#endif
 
     // the load's assets and main-thread stall, from the reads it made
     void summarizeLoad(LoadTimingState& s, LoadTimingOpenLoad& open){
