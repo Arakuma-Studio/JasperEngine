@@ -28,6 +28,7 @@
 #include "audio/AudioImport.h"
 
 #include "json.hpp"
+#include "util/YamlValue.h"
 #include "yaml-cpp/yaml.h"
 
 #include <cstdint>
@@ -115,7 +116,7 @@ namespace jasperengine::editor {
         // auto (the value-initialised one) or a SoundPool::loadTypeName; never changes the samples
         AudioLoadType loadType{};
         // the keys this version does not read (a later version's), in file order
-        YAML::Node unknown;
+        YamlValue unknown;
 
         // no key but `version` would be written
         bool isDefault() const;

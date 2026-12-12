@@ -13,6 +13,7 @@
 #include "math/Vector3.h"
 #include "registry/TagManager.h"
 
+#include "util/YamlValue.h"
 #include "yaml-cpp/yaml.h"
 
 #include <array>
@@ -123,7 +124,7 @@ namespace jasperengine::editor {
         std::set<Entity> pickLockedEntities;
 
         // keys of the scene's workspace entry this version does not know, written back as read
-        YAML::Node unknownKeys;
+        YamlValue unknownKeys;
 
         int paneCount() const { return layout == SceneViewLayout::QUAD ? 4 : (layout == SceneViewLayout::SPLIT ? 2 : 1); }
         // the panes of a layout as Unity arranges them: Split = Persp | Top, Quad = Top, Front,
