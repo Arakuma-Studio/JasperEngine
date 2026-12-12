@@ -206,6 +206,67 @@ TEST_F(EntityRegistryTest, FindEntityUnderAParent){
     EXPECT_EQ(registry.findEntity("Hand", root2), child2);
 }
 
+// #1025: a name with '/' no entity has is a path, as in GameObject.find; a bare name and an
+// entity's own name with '/' find what they found before
+TEST_F(EntityRegistryTest, FindEntityByPath){
+    const auto named = [this](const char* name, Entity parent){
+        const Entity entity = withTransform();
+        if (parent != NULL_ENTITY)
+            registry.addEntityChild(parent, entity, false);
+        registry.setEntityName(entity, name);
+        return entity;
+    };
+    // the reporter's shape: every UI prefab instance has its own SafeArea
+    const char* const roots[] = {"Boot", "MainMenu", "GameplayHUD", "Pause", "GameOver", "Shop"};
+    std::vector<Entity> safeAreas;
+    for (const char* root : roots)
+        safeAreas.push_back(named("SafeArea", named(root, NULL_ENTITY)));
+    EXPECT_EQ(registry.findEntity("SafeArea"), safeAreas[0]) << "a bare name: the lowest id, as before";
+    for (size_t i = 0; i < safeAreas.size(); i++){
+        EXPECT_EQ(registry.findEntity(std::string(roots[i]) + "/SafeArea"), safeAreas[i]) << roots[i];
+        EXPECT_EQ(registry.findEntity(std::string("/") + roots[i] + "/SafeArea"), safeAreas[i]) << roots[i];
+    }
+
+    const Entity level = named("Level", NULL_ENTITY);
+    const Entity room = named("Room", level);
+    const Entity door = named("Door", room);
+    EXPECT_EQ(registry.findEntity("Level/Room/Door"), door) << "three levels";
+    EXPECT_EQ(registry.findEntity("/Level/Room/Door"), door);
+    EXPECT_EQ(registry.findEntity("Room/Door"), door) << "a path may start at any depth";
+    EXPECT_EQ(registry.findEntity("/Room/Door"), Entity(NULL_ENTITY)) << "a leading '/': Room is not a root";
+    EXPECT_EQ(registry.findEntity("Level/Door"), Entity(NULL_ENTITY)) << "parents, not ancestors";
+
+    // two Wings, only the second has a Flap: the first path that resolves, not the first Wing
+    const Entity plane = named("Plane", NULL_ENTITY);
+    named("Wing", plane);
+    const Entity wing2 = named("Wing", plane);
+    const Entity flap = named("Flap", wing2);
+    EXPECT_EQ(registry.findEntity("Plane/Wing/Flap"), flap);
+    EXPECT_EQ(registry.findEntity("Wing/Flap"), flap);
+
+    // an entity's own name with '/' wins over the path
+    const Entity slashed = named("Room/Door", NULL_ENTITY);
+    EXPECT_EQ(registry.findEntity("Room/Door"), slashed) << "its exact name first";
+    EXPECT_EQ(registry.findEntity("Level/Room/Door"), door);
+
+    // misses: no entity, no log
+    LogCapture log;
+    EXPECT_EQ(registry.findEntity("Level/Nope/Door"), Entity(NULL_ENTITY));
+    EXPECT_EQ(registry.findEntity("Level/Room/"), Entity(NULL_ENTITY));
+    EXPECT_EQ(registry.findEntity("/"), Entity(NULL_ENTITY));
+    EXPECT_EQ(registry.findEntity("Nope/SafeArea"), Entity(NULL_ENTITY));
+    EXPECT_EQ(registry.findEntity("Level/Room", door), Entity(NULL_ENTITY));
+    EXPECT_EQ(log.count(D_LOG_ERROR, ""), 0u);
+
+    // under a parent: the path lies below it; a leading '/' starts at its direct children
+    EXPECT_EQ(registry.findEntity("Room/Door", level), door);
+    EXPECT_EQ(registry.findEntity("/Room/Door", level), door);
+    EXPECT_EQ(registry.findEntity("/Door", level), Entity(NULL_ENTITY)) << "Door is not a child of Level";
+    EXPECT_EQ(registry.findEntity("Level/Room/Door", level), Entity(NULL_ENTITY)) << "the parent itself is not in the path";
+    EXPECT_EQ(registry.findEntity("Wing/Flap", plane), flap);
+    EXPECT_EQ(registry.findEntity("MainMenu/SafeArea", level), Entity(NULL_ENTITY)) << "not below Level";
+}
+
 TEST_F(EntityRegistryTest, TagsMustBeDefinedToSearch){
     const Entity a = registry.createEntity();
     registry.setEntityTag(a, "Player");

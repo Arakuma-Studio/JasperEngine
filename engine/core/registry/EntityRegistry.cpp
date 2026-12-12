@@ -783,14 +783,64 @@ const std::string& EntityRegistry::getEntityNameRef(Entity entity) const {
     return entityManager.getNameRef(entity);
 }
 
+namespace {
+    // the lowest-id entity whose path below 'root' is 'path' (a name with '/'), NULL_ENTITY when none
+    Entity findEntityAtPath(const EntityRegistry& registry, const EntityManager& names, const std::string& path, Entity root) {
+        const size_t slash = path.rfind('/');
+        if (slash + 1 >= path.size()) {
+            return NULL_ENTITY; // "A/", "/": no name to find
+        }
+        return names.findByName(path.substr(slash + 1), [&registry, &path, root](Entity entity){
+            return registry.matchesEntityPath(entity, path, root);
+        });
+    }
+}
+
+// a name some entity has wins over a path: an entity named "A/B" (saved before paths) is still found
 Entity EntityRegistry::findEntity(const std::string& name) const {
-    return entityManager.findByName(name);
+    const Entity found = entityManager.findByName(name);
+    if (found != NULL_ENTITY || name.find('/') == std::string::npos) {
+        return found;
+    }
+    return findEntityAtPath(*this, entityManager, name, NULL_ENTITY);
 }
 
 Entity EntityRegistry::findEntity(const std::string& name, Entity parent) const {
-    return entityManager.findByName(name, [this, parent](Entity entity){
+    const Entity found = entityManager.findByName(name, [this, parent](Entity entity){
         return isParentOf(parent, entity);
     });
+    if (found != NULL_ENTITY || parent == NULL_ENTITY || name.find('/') == std::string::npos) {
+        return found;
+    }
+    return findEntityAtPath(*this, entityManager, name, parent);
+}
+
+bool EntityRegistry::matchesEntityPath(Entity entity, std::string_view path, Entity root) const {
+    const bool fromRoot = !path.empty() && path.front() == '/';
+    if (fromRoot) {
+        path.remove_prefix(1);
+    }
+    // the names from the last one up, each against the next ancestor
+    Entity current = entity;
+    size_t end = path.size();
+    while (true) {
+        const size_t slash = end == 0 ? std::string_view::npos : path.rfind('/', end - 1);
+        const size_t begin = slash == std::string_view::npos ? 0 : slash + 1;
+        if (current == NULL_ENTITY || current == root || !isEntityCreated(current) ||
+                std::string_view(getEntityNameRef(current)) != path.substr(begin, end - begin)) {
+            return false;
+        }
+        const Transform* transform = componentManager.findComponent<Transform>(current);
+        current = transform ? transform->parent : NULL_ENTITY;
+        if (slash == std::string_view::npos) {
+            break;
+        }
+        end = slash;
+    }
+    if (fromRoot) {
+        return current == root;
+    }
+    return root == NULL_ENTITY || current == root || (current != NULL_ENTITY && isParentOf(root, current));
 }
 
 void EntityRegistry::setEntityActive(Entity entity, bool active) {
