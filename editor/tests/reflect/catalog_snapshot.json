@@ -4424,6 +4424,7 @@
     "meshNodesMapping",
     "nodesIdMapping",
     "preserveHierarchy",
+    "rootBoneSource",
     "skeleton"
    ],
    "name": "ModelComponent",
@@ -4455,6 +4456,11 @@
     ],
     "preserveHierarchy": [
      0,
+     0,
+     true
+    ],
+    "rootBoneSource": [
+     16,
      0,
      true
     ],
@@ -4492,6 +4498,11 @@
     ],
     "preserveHierarchy": [
      0,
+     0,
+     true
+    ],
+    "rootBoneSource": [
+     16,
      0,
      true
     ],
@@ -27946,6 +27957,143 @@
    "type": 120,
    "type_of_key": 120,
    "type_of_name": 120
+  },
+  {
+   "display_name": "Spring Bones",
+   "enum_options": {},
+   "has_enabled": true,
+   "icon": "ef9cae",
+   "key": "springbones",
+   "known_keys": [
+    "chains",
+    "colliders",
+    "enabled",
+    "teleportDistance"
+   ],
+   "name": "SpringBonesComponent",
+   "properties_of_default": {
+    "chains": [
+     15,
+     0,
+     true
+    ],
+    "colliders": [
+     15,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "teleportDistance": [
+     2,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "chains": [
+     15,
+     0,
+     true
+    ],
+    "chains[].angleLimit": [
+     2,
+     0,
+     true
+    ],
+    "chains[].damping": [
+     2,
+     0,
+     true
+    ],
+    "chains[].drag": [
+     2,
+     0,
+     true
+    ],
+    "chains[].enabled": [
+     0,
+     0,
+     true
+    ],
+    "chains[].gravity": [
+     5,
+     0,
+     true
+    ],
+    "chains[].name": [
+     1,
+     0,
+     true
+    ],
+    "chains[].radius": [
+     2,
+     0,
+     true
+    ],
+    "chains[].rootBone": [
+     1,
+     0,
+     true
+    ],
+    "chains[].stiffness": [
+     2,
+     0,
+     true
+    ],
+    "colliders": [
+     15,
+     0,
+     true
+    ],
+    "colliders[].bone": [
+     1,
+     0,
+     true
+    ],
+    "colliders[].direction": [
+     13,
+     0,
+     true
+    ],
+    "colliders[].length": [
+     2,
+     0,
+     true
+    ],
+    "colliders[].offset": [
+     5,
+     0,
+     true
+    ],
+    "colliders[].radius": [
+     2,
+     0,
+     true
+    ],
+    "colliders[].shape": [
+     13,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "teleportDistance": [
+     2,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 121,
+   "type_of_key": 121,
+   "type_of_name": 121
   }
  ],
  "ease_options": [
@@ -32962,6 +33110,11 @@
     0,
     true
    ],
+   "rootBoneSource": [
+    16,
+    0,
+    true
+   ],
    "skeleton": [
     16,
     8,
@@ -35613,6 +35766,103 @@
     true
    ],
    "yawJitter": [
+    2,
+    0,
+    true
+   ]
+  },
+  "SpringBonesComponent": {
+   "chains": [
+    15,
+    0,
+    true
+   ],
+   "chains[N].angleLimit": [
+    2,
+    0,
+    true
+   ],
+   "chains[N].damping": [
+    2,
+    0,
+    true
+   ],
+   "chains[N].drag": [
+    2,
+    0,
+    true
+   ],
+   "chains[N].enabled": [
+    0,
+    0,
+    true
+   ],
+   "chains[N].gravity": [
+    5,
+    0,
+    true
+   ],
+   "chains[N].name": [
+    1,
+    0,
+    true
+   ],
+   "chains[N].radius": [
+    2,
+    0,
+    true
+   ],
+   "chains[N].rootBone": [
+    1,
+    0,
+    true
+   ],
+   "chains[N].stiffness": [
+    2,
+    0,
+    true
+   ],
+   "colliders": [
+    15,
+    0,
+    true
+   ],
+   "colliders[N].bone": [
+    1,
+    0,
+    true
+   ],
+   "colliders[N].direction": [
+    13,
+    0,
+    true
+   ],
+   "colliders[N].length": [
+    2,
+    0,
+    true
+   ],
+   "colliders[N].offset": [
+    5,
+    0,
+    true
+   ],
+   "colliders[N].radius": [
+    2,
+    0,
+    true
+   ],
+   "colliders[N].shape": [
+    13,
+    0,
+    true
+   ],
+   "enabled": [
+    0,
+    0,
+    true
+   ],
+   "teleportDistance": [
     2,
     0,
     true

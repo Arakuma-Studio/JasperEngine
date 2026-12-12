@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include "util/YamlValue.h"
 #include "yaml-cpp/yaml.h"
 
 #include <array>
@@ -221,7 +222,7 @@ namespace jasperengine::editor {
         std::optional<MaterialCreationMode> materialCreationMode;   // absent: Import
         std::array<ModelPlatformSettings, kModelFamilyCount> platforms;
         // keys this version does not know, kept as they were
-        YAML::Node unknown;
+        YamlValue unknown;
 
         // false with a reason on a malformed section (a wrong type, an unknown enum value); a
         // section of an older version is read as this one (version 1 is the first)

@@ -1,6 +1,9 @@
-"""Shader resource remapping, preset composition and opaque material previews."""
+"""Shader resource remapping, preset composition, opaque material previews, and a fresh library fork checked for
+another graphics API and generated with its project (#977, #980)."""
 
 from __future__ import annotations
+
+import time
 
 import yaml
 
@@ -282,3 +285,76 @@ async def test_preview_without_alpha_write_is_opaque(ed: Editor):
         alpha = [row[i] for row in rows for i in range(3, len(row), 4)]
         ed.check(0 in alpha, "thumbnail has a transparent background")
         ed.check(255 in alpha, "the material remains opaque even when its scene colorWrite omits alpha")
+
+
+
+async def sprite_fork(ed: Editor, name: str) -> dict:
+    """a box drawn with library:sprite, its material forked by fork_shader and left as it is"""
+    eid = await make_entity(ed, name)
+    await ed.call("set_properties", entity=eid, values={"mesh": {M + "shader": "library:sprite"}})
+    return await ed.call("fork_shader", source="library:sprite", target="material", entity=eid, name=name)
+
+
+async def test_fresh_sprite_fork_passes_its_check(ed: Editor):
+    """#977: a fresh fork of library:sprite passes check_shader as it is, as library:sprite does (its palette
+    textures are declared only while a palette feature is on)."""
+    async with project_scene(ed, "test_fresh_sprite_fork_passes_its_check", with_texture=False):
+        base = (await sprite_fork(ed, "SpriteFork"))["custom_shader"]
+        for shader in (base, "library:sprite"):
+            raw = await ed.call_raw("check_shader", {"shader": shader, "shader_type": "mesh"}, timeout=300)
+            ed.check(not raw.is_error, f"{shader} passes the editor's check: {raw.text[:800]}")
+            ed.check("backend" not in raw.value["results"][0], f"the default names no API: {raw.value!r}")
+
+
+async def test_check_shader_for_other_apis(ed: Editor):
+    """#980: check_shader backends compiles a project's fork for OpenGL ES and every other API, one row each; a
+    GLSL error is reported at its file and line; an unknown API names the valid ones."""
+    async with project_scene(ed, "test_check_shader_for_other_apis", with_texture=False):
+        made = await sprite_fork(ed, "SpriteForkApis")
+        base = made["custom_shader"]
+        started = time.monotonic()
+        raw = await ed.call_raw("check_shader", {"shader": base, "shader_type": "mesh", "backends": ["opengles"]}, timeout=300)
+        print(f"[timing] check_shader of one sprite fork for opengles: {time.monotonic() - started:.1f} s", flush=True)
+        ed.check(not raw.is_error, f"the fork compiles for OpenGL ES: {raw.text[:800]}")
+        ed.check_eq([(r["backend"], r["ok"]) for r in raw.value["results"]], [("opengles", True)], raw.text[:500])
+        ed.check("shader toolchain for opengles" in raw.text, f"what OK means off the device: {raw.text[:300]}")
+
+        started = time.monotonic()
+        every = await ed.call("check_shader", shader=base, shader_type="mesh", backends=["all"], timeout=600)
+        print(f"[timing] check_shader of one sprite fork for all: {time.monotonic() - started:.1f} s", flush=True)
+        ed.check_eq(sorted(r["backend"] for r in every["results"] if r["ok"]),
+                    ["d3d11", "metal-ios", "metal-macos", "opengl", "opengles", "vulkan"], f"{every!r}"[:800])
+        await ed.check_error("check_shader", shader=base, backends=["gles4"], contains="opengles")
+
+        frag = ed.project / made["frag_path"]
+        good = frag.read_text()
+        statement = "float brokenSpriteValue = undefinedSpriteValue;"
+        broken = good.rstrip("\n") + "\n" + statement + "\n"
+        line = broken.split("\n").index(statement) + 1
+        await ed.call("write_file", path=made["frag_path"], content=broken, timeout=300)
+        try:
+            raw = await ed.call_raw("check_shader", {"shader": base, "shader_type": "mesh", "backends": ["opengles"]}, timeout=300)
+            ed.check(raw.is_error, f"a broken fork fails the check: {raw.text[:500]}")
+            ed.check(any(f["path"] == made["frag_path"] and f["line"] == line and "undefinedSpriteValue" in f["message"]
+                         for f in raw.value["findings"]), f"the error at {made['frag_path']}:{line}: {raw.value['findings']}")
+            ed.check(f"line {line}:" in raw.text, f"the text names the line: {raw.text[:500]}")
+        finally:
+            await ed.call("write_file", path=made["frag_path"], content=good, timeout=300)
+
+
+async def test_generate_shaders_compiles_project_forks(ed: Editor):
+    """#980: generate_shaders compiles the open project's fork (it failed with "Custom shader requested without a
+    project"), by the key get_build_info lists for it."""
+    async with project_scene(ed, "test_generate_shaders_compiles_project_forks", with_texture=False) as SCENE:
+        await sprite_fork(ed, "SpriteForkGen")
+        # (it stays in the build: a build keeps its last scene)
+        await ed.call("edit_build_scenes", action="add", scene=SCENE)
+        await ed.call("save_scene")
+        shaders = (await ed.call("get_build_info", include_shaders=True))["shaders"]
+        fork_keys = [s["key"] for s in shaders if "SpriteForkGen" in s["name"]]
+        ed.check(fork_keys, f"the fork's variant is in the build list: {[s['name'] for s in shaders]}")
+        out = ed.scratch.root / "sprite-fork-shaders"
+        raw = await ed.call_raw("generate_shaders", {"output_dir": str(out), "backends": ["opengles"], "format": "binary",
+                                                     "shaders": fork_keys, "timeout_seconds": 600}, timeout=700)
+        ed.check(not raw.is_error and raw.value.get("status") == "succeeded", f"the project's fork generates: {raw.text[:1500]}")
+        ed.check(len(list(out.rglob("*.sdat"))) == len(fork_keys), f"one file a key: {sorted(p.name for p in out.rglob('*'))}")
