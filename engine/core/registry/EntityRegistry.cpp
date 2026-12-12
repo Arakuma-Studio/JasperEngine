@@ -117,6 +117,7 @@
 #include "component/WaterWakeComponent.h"
 #include "component/WheelColliderComponent.h"
 #include "component/VehicleDrivetrainComponent.h"
+#include "component/SpringBonesComponent.h"
 #include "script/AsyncOwner.h"
 
 #include <algorithm>
@@ -286,6 +287,8 @@ EntityRegistry::EntityRegistry() {
     registerComponent<VisualEffectComponent>(ComponentOrder::Insertion, "VisualEffectComponent");
     // docs/specs/baked-probes-and-indirect.md R11: appended, so no ComponentType moves
     registerComponent<LightProbeGroupComponent>(ComponentOrder::Insertion, "LightProbeGroupComponent");
+    // skeleton-sharing-spring-bones-variations.md R17: appended, so no ComponentType moves
+    registerComponent<SpringBonesComponent>(ComponentOrder::Insertion, "SpringBonesComponent");
     // complete: markChangedComponent may look into it
     std::lock_guard<std::mutex> lock(liveRegistriesMutex());
     liveRegistries().push_back(this);

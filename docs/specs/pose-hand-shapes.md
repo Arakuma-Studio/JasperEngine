@@ -104,4 +104,6 @@ pose tools: the same files as #114/#115/#116 in this change.
 
 ## Deviations
 
-None yet.
+- **Out of scope, tail springs.** Extra-bone and tail springs are no longer a job for a Lua jiggle script: the
+  Spring Bones component of `skeleton-sharing-spring-bones-variations.md` covers them (on any rig, after the Pose
+  Animator). Hand shapes themselves are unchanged.
