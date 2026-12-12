@@ -475,7 +475,7 @@ TEST_F(CreateEntityCmdTest, NewImagesAreUnityLikeThroughSaveAndReload) {
         if (candidate.scene && candidate.name == sceneName) scene = &candidate;
     }
     ASSERT_NE(scene, nullptr) << file.generic_string();
-    auto named = [&](const std::string& name) {
+    auto named = [&](const std::string& name) -> Entity {
         for (Entity entity : scene->entities) {
             if (scene->scene->getEntityName(entity) == name) return entity;
         }
