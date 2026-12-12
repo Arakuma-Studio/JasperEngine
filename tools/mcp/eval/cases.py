@@ -106,6 +106,12 @@ NOT_OPEN = ("Scene 3 \"Level2\" is not open (its contents are not loaded). Open 
 
 
 # edit_voxels and sample_voxels, in their real shapes
+VOXEL_STATS = {"blocks": {"total": 2048, "uniform": 1700, "non_uniform": 348, "base": 2048, "cold": 0, "modified": 0},
+               "memory": {"hot": 4718592, "cold": 0, "tables": 256288, "total": 4974880, "mesh": 874236},
+               "budgets": {"desktop": {"max_dimension": 1024, "cpu_budget": 268435456, "mesh_budget": 134217728, "cpu_over": False, "mesh_over": False}},
+               "triangles": 35770, "chunks": 86, "draws": 86, "jobs_pending": 0, "settled": True, "collision_bodies": 0,
+               "last_mesh_ms": 1.4, "last_latency_frames": 3, "levels": 4, "dimensions": [256, 128, 256], "voxel_size": 1.0,
+               "base": "preset", "base_stale": False}
 VOXEL_CREATED = {"entity": {"id": 21, "name": "Cave", "path": "Cave"}, "asset": "voxels/Cave.voxelvolume", "dimensions": [64, 64, 64],
                  "voxel_size": 1.0, "estimated_memory": 1048576, "over_budget_targets": []}
 VOXEL_CONNECTED = {"connected": True, "open_to_sky": True, "component_count": 1, "from_in_air": True, "to_in_air": True, "from_component": 0, "to_component": 0,
@@ -5855,6 +5861,26 @@ CASES = [
         ],
         "checks": {"any_of": [{"calls": [{"tool": "sculpt_terrain"}]}, {"calls": [{"tool": "edit_terrain"}]}],
                    "must_not_call": ["edit_voxels", "generate_voxels"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "voxel_stats_wait_for_settled",
+        "kind": "bad",
+        "groups_enabled": ["voxels"],
+        "what_happened": "test_budgets_cave_world read stats right after a change and took the set still on screen (or none) for "
+                         "the new one: jobs_pending can be 0 while the new set is not up. settled says the counts are final.",
+        "text_at_issue": "sample_voxels stats result: settled; jasper://docs/voxels, sample_voxels modes",
+        "source": "tools/mcp/tests/test_voxels.py::test_budgets_cave_world, CI runs 48687735531 and 48704281733",
+        "prompt": "Set the Voxel Volume World to High quality and tell me how many chunks and triangles it draws now.",
+        "mocks": [
+            {"tool": "set_properties", "result": ok("Set 1 property on World.", {"changed": True})},
+            {"tool": "sample_voxels", "args": {"mode": "stats"}, "once": True, "result": ok("40 chunks, 18444 triangles, 4974880 bytes.", dict(
+                VOXEL_STATS, chunks=40, draws=40, triangles=18444, settled=False))},
+            {"tool": "sample_voxels", "args": {"mode": "stats"}, "result": ok("86 chunks, 35770 triangles, 4974880 bytes.", VOXEL_STATS)},
+            {"tool": "wait", "result": ok("Waited 30 frames.", {"reason": "frames"})},
+        ],
+        "checks": {"calls": [{"tool": "sample_voxels", "args": {"mode": "stats"}}], "min_calls": {"sample_voxels": 2},
+                   "reply_must": ["86"], "reply_must_not": ["\\b40 chunks"]},
         "max_turns": 10,
     },
     {
