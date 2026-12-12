@@ -1,8 +1,8 @@
 """S42 AC12 (docs/specs/S42-pixel-art-mode.md R1, R25): Pixel Art Mode. With the mode off (the red control)
 an imported PNG gets no pixelArt, a new 2D scene has no camera of its own and nothing is logged. With
 it on, an added PNG under sprites/ or small with few colours gets pixelArt: true written with its
-type, an added photo-like PNG does not, an image the project already had keeps S14's import when the
-cook queue imports it again, a new 2D scene has a Main Camera with a Pixel Perfect Camera, the
+type, an added photo-like PNG does not, an image the project already had gets nothing from the cook
+queue while nothing uses it (S14 R2, Deviations 30: no pixelArt, no inferred settings), a new 2D scene has a Main Camera with a Pixel Perfect Camera, the
 import's check logs one Console warning naming a finding, and Play start logs one summary line.
 """
 
@@ -27,6 +27,13 @@ async def meta_text(ed: Editor, path: str) -> str:
             return meta.read_text()
         await ed.call("wait", frames=10)
     return (ed.project / f"{path}.meta").read_text() if (ed.project / f"{path}.meta").exists() else ""
+
+
+async def settled_meta(ed: Editor, path: str) -> str:
+    """the meta once the cook queue imported the image again: it writes nothing for an image nothing uses"""
+    await ed.call("reimport_textures", paths=[path], wait=True, timeout_s=300)
+    meta = ed.project / f"{path}.meta"
+    return meta.read_text() if meta.exists() else ""
 
 
 async def summaries(ed: Editor, since: int) -> list[str]:
@@ -65,7 +72,7 @@ async def test_mode_off_does_nothing(ed: Editor):
     await ed.call("get_project_summary")
     since = await cursor(ed)
     await import_png(ed, "sprites/off.png")
-    text = await meta_text(ed, "sprites/off.png")
+    text = await settled_meta(ed, "sprites/off.png")
     ed.check("pixelArt" not in text, f"the mode off writes no pixelArt: {text}")
     made = await ed.call("create_scene", name="Off", type="2D")
     tree = await ed.call("get_scene_tree", scene=made["scene"]["id"], format="json")
@@ -77,7 +84,7 @@ async def test_mode_off_does_nothing(ed: Editor):
 async def test_mode_on(ed: Editor):
     # an image the project has before the mode is on
     await import_png(ed, "art/before.png")
-    before = await meta_text(ed, "art/before.png")
+    before = await settled_meta(ed, "art/before.png")
     # the mode alone: the project keeps its letterbox canvas, so pixel_art_mode warns
     await ed.call("set_project_settings", values={"pixel_art.enabled": True})
     since = await cursor(ed)
@@ -116,14 +123,13 @@ async def test_mode_on(ed: Editor):
     text = await meta_text(ed, "art/small.png")
     ed.check("pixelArt: true" in text, f"a small image of 4 colours imports as pixel art: {text}")
     await import_png(ed, "backgrounds/photo.png", photo())
-    text = await meta_text(ed, "backgrounds/photo.png")
+    text = await settled_meta(ed, "backgrounds/photo.png")
     ed.check("pixelArt" not in text, f"a photo-like image keeps the usual import: {text}")
-    # the image the project had, its import settings gone and imported again: the cook queue's
-    # import is S14's, no pixelArt
+    # the image the project had, its import settings gone and imported again: nothing uses it, so the
+    # cook queue writes nothing (S14 Deviations 30), no pixelArt either
     guid = next(line for line in before.splitlines() if line.startswith("guid:"))
     (ed.project / "art" / "before.png.meta").write_text(guid + "\n")
     await ed.call("sync_files", paths=["art/before.png.meta"], full=False)
-    await ed.call("reimport_textures", paths=["art/before.png"], wait=True, timeout_s=300)
-    text = await meta_text(ed, "art/before.png")
-    ed.check("textureImporter" in text and "pixelArt" not in text, f"an image the project had is imported as S14 infers it: {text}")
+    text = await settled_meta(ed, "art/before.png")
+    ed.check("textureImporter" not in text and "pixelArt" not in text, f"an unused image the project had keeps its meta: {text}")
     await ed.call("set_project_settings", values={"pixel_art.enabled": False})

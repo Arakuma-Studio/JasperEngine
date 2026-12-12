@@ -15,6 +15,7 @@
 #include "lighting/BakedLightingData.h"
 #include "component/ParticleSystemComponent.h"
 #include "component/PointsComponent.h"
+#include "component/RectTransformComponent.h"
 #include "component/LineRendererComponent.h"
 #include "component/TrailRendererComponent.h"
 #include "component/SortingGroupComponent.h"
@@ -2465,6 +2466,8 @@ YAML::Node editor::Stream::encodeSceneDisplaySettings(const SceneDisplaySettings
         sceneNode["showFootTrails"] = ds.showFootTrails;
     if (ds.showTorsoDirection)
         sceneNode["showTorsoDirection"] = ds.showTorsoDirection;
+    if (ds.showSpringBones)
+        sceneNode["showSpringBones"] = ds.showSpringBones;
     if (ds.drawMode != ViewDrawMode::SHADED)
         sceneNode["drawMode"] = drawModeKey(ds.drawMode);
     if (ds.vertexColorChannel != ViewVertexColorChannel::RGB)
@@ -2525,6 +2528,7 @@ void editor::Stream::decodeSceneDisplaySettings(const YAML::Node& node, SceneDis
     ds.showRootMotion = node["showRootMotion"] ? YamlNumbers::as<bool>(node["showRootMotion"]) : false;
     ds.showFootTrails = node["showFootTrails"] ? YamlNumbers::as<bool>(node["showFootTrails"]) : false;
     ds.showTorsoDirection = node["showTorsoDirection"] ? YamlNumbers::as<bool>(node["showTorsoDirection"]) : false;
+    ds.showSpringBones = node["showSpringBones"] ? YamlNumbers::as<bool>(node["showSpringBones"]) : false;
     ds.drawMode = ViewDrawMode::SHADED;
     if (node["drawMode"] && node["drawMode"].IsScalar())
         drawModeFromKey(node["drawMode"].as<std::string>(), ds.drawMode);
@@ -5585,6 +5589,21 @@ void editor::Stream::decodeSceneProjectEntities(Project* project, SceneProject* 
     }
     sceneProject->reservedEntityIds.clear();
 
+    // Building a prefab instance over its prefab changes sizes and positions as an edit would, which
+    // asks the next layout to turn them back into anchor offsets under whatever canvas lays it out
+    // first. An instance root's placement is in the file in full (PREFABS.md, default overrides), and a
+    // stretched element's size and position only follow its anchors: their offsets are the file's
+    // (#997: a size saved for a landscape UI stayed one in a portrait Play, and a save wrote it). A
+    // member moved through a position override still takes its offsets from that position.
+    auto layouts = sceneProject->scene->getComponentArray<RectTransformComponent>();
+    for (size_t i = 0; i < layouts->size(); i++) {
+        RectTransformComponent& layout = layouts->getComponentFromIndex(i);
+        const bool stretched = layout.anchorPointLeft != layout.anchorPointRight && layout.anchorPointTop != layout.anchorPointBottom;
+        if (layout.needUpdateAnchorOffsets && (stretched || sceneProject->scene->findComponent<PrefabComponent>(layouts->getEntity(i)))) {
+            layout.needUpdateAnchorOffsets = false;
+        }
+    }
+
     CameraTextureLink::resolve(sceneProject->scene);
     reportUnknownSortingLayers(sceneProject->scene);
     // a broken Audio Source slot loads as an ordinary GameObject, never failing the load (S97 REQ-29)
@@ -7552,6 +7571,13 @@ YAML::Node editor::Stream::encodeCameraFollowComponent(const CameraFollowCompone
     node["boundsMin"] = encodeVector3(follow.boundsMin);
     node["boundsMax"] = encodeVector3(follow.boundsMax);
     node["unscaledTime"] = YamlNumbers::text(follow.unscaledTime);
+    // Obstacle Avoidance: each key only away from its default, so a scene that never used it saves as before
+    const CameraFollowComponent defaults;
+    if (follow.avoidObstacles != defaults.avoidObstacles) node["avoidObstacles"] = YamlNumbers::text(follow.avoidObstacles);
+    if (follow.obstacleRadius != defaults.obstacleRadius) encodeFinite(node, "obstacleRadius", follow.obstacleRadius);
+    if (follow.obstacleLayers != defaults.obstacleLayers) node["obstacleLayers"] = follow.obstacleLayers;
+    if (follow.obstacleMinDistance != defaults.obstacleMinDistance) encodeFinite(node, "obstacleMinDistance", follow.obstacleMinDistance);
+    if (follow.obstacleRecoverTime != defaults.obstacleRecoverTime) encodeFinite(node, "obstacleRecoverTime", follow.obstacleRecoverTime);
     return node;
 }
 
@@ -7575,6 +7601,11 @@ CameraFollowComponent editor::Stream::decodeCameraFollowComponent(const YAML::No
         follow.boundsMin = defaults.boundsMin;
         follow.boundsMax = defaults.boundsMax;
         follow.unscaledTime = defaults.unscaledTime;
+        follow.avoidObstacles = defaults.avoidObstacles;
+        follow.obstacleRadius = defaults.obstacleRadius;
+        follow.obstacleLayers = defaults.obstacleLayers;
+        follow.obstacleMinDistance = defaults.obstacleMinDistance;
+        follow.obstacleRecoverTime = defaults.obstacleRecoverTime;
         // a scene file names a GameObject of its own scene
         follow.targetPersistent = false;
     }
@@ -7601,5 +7632,10 @@ CameraFollowComponent editor::Stream::decodeCameraFollowComponent(const YAML::No
     if (node["boundsMin"]) follow.boundsMin = decodeVector3(node["boundsMin"]);
     if (node["boundsMax"]) follow.boundsMax = decodeVector3(node["boundsMax"]);
     if (node["unscaledTime"]) follow.unscaledTime = YamlNumbers::as<bool>(node["unscaledTime"]);
+    if (node["avoidObstacles"]) follow.avoidObstacles = YamlNumbers::as<bool>(node["avoidObstacles"]);
+    if (node["obstacleRadius"]) follow.obstacleRadius = std::max(0.0f, decodeFinite(node["obstacleRadius"], follow.obstacleRadius));
+    if (node["obstacleLayers"]) follow.obstacleLayers = decodeLayerMask(node["obstacleLayers"], follow.obstacleLayers);
+    if (node["obstacleMinDistance"]) follow.obstacleMinDistance = std::max(0.0f, decodeFinite(node["obstacleMinDistance"], follow.obstacleMinDistance));
+    if (node["obstacleRecoverTime"]) follow.obstacleRecoverTime = std::max(0.0f, decodeFinite(node["obstacleRecoverTime"], follow.obstacleRecoverTime));
     return follow;
 }

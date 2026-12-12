@@ -9,6 +9,7 @@
 #include "component/AudioSourceComponent.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/AnimatorComponent.h"
 #include "component/BuoyancyComponent.h"
 #include "component/CharacterController2DComponent.h"
@@ -34,6 +35,7 @@
 #include "component/SplineComponent.h"
 #include "component/SplineExtrudeComponent.h"
 #include "component/SplineInstantiateComponent.h"
+#include "component/SpringBonesComponent.h"
 #include "component/WaterExcluderComponent.h"
 #include "component/WaterVolumeComponent.h"
 #include "component/WaterWakeComponent.h"
@@ -76,6 +78,7 @@
 #include "component/TextEffectComponent.h"
 #include "component/TitleArtRendererComponent.h"
 #include "component/VisualEffectComponent.h"
+#include "component/WorldMarkerComponent.h"
 #include "subsystem/TitleArtSystem.h"
 #include "component/TilemapComponent.h"
 #include "component/TrailRendererComponent.h"
@@ -698,6 +701,7 @@ namespace {
         // S104: the Audio Listener's and Audio Reverb Zone's checkboxes
         rows.push_back(enabledRow<AudioListenerComponent>("audiolistener"));
         rows.push_back(enabledRow<AudioReverbZoneComponent>("audioreverbzone"));
+        rows.push_back(enabledRow<AmbienceZoneComponent>("ambiencezone"));
 
         rows.push_back(fogRow<FogField::Color>("color", "Color", "m_FogColor", C3, SRGB));
         rows.push_back(fogRow<FogField::Density>("density", "Density", "m_FogDensity", F));
@@ -747,6 +751,7 @@ namespace {
         rows.push_back(enabledRow<TextEffectComponent>("texteffect"));
         rows.push_back(enabledRow<VideoPlayerComponent>("videoplayer"));
         rows.push_back(enabledRow<SafeAreaComponent>("safearea"));
+        rows.push_back(enabledRow<WorldMarkerComponent>("worldmarker"));
         rows.push_back(enabledRow<CapsuleShadowCasterComponent>("capsuleshadowcaster"));
         rows.push_back(enabledRow<PixelPerfectCameraComponent>("pixelperfectcamera"));
         rows.push_back(enabledRow<SortingGroupComponent>("sortinggroup"));
@@ -783,6 +788,7 @@ namespace {
         rows.push_back(enabledRow<SplineAnimateComponent>("splineanimate"));
         rows.push_back(enabledRow<AnimatorComponent>("animator"));
         rows.push_back(enabledRow<SimulationCullingComponent>("simulationculling"));
+        rows.push_back(enabledRow<SpringBonesComponent>("springbones"));
 
         // the Title Art Renderer (S81 R40): its live layers' values and its numeric Exposed
         // parameters; S85's titleart.animationTime and animationSpeed

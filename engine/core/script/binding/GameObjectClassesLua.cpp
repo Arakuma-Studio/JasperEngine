@@ -12,6 +12,7 @@
 #include "component/AudioSnapshotComponent.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/ButtonComponent.h"
 #include "component/InputFieldComponent.h"
 #include "component/PanelComponent.h"
@@ -2057,6 +2058,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
     luabridge::getGlobalNamespace(L)
         .deriveClass<Skybox, EntityHandle>("Skybox")
         .addConstructor <void (Scene*), void (*) (Scene*, Entity)> ()
+        // six images in the order +X (right), -X (left), +Y (up), -Y (down), +Z (front), -Z (back): the
+        // Inspector's Positive X ... Negative Z slots (not Texture:setCubePaths' front, back, left, right, up, down)
         .addFunction("setTextures", 
             luabridge::overload<const std::string&,const std::string&,const std::string&,const std::string&,const std::string&,const std::string&>(&Skybox::setTextures),
             luabridge::overload<const std::string&,TextureData,TextureData,TextureData,TextureData,TextureData,TextureData>(&Skybox::setTextures))
@@ -2230,6 +2233,21 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             Scene* scene = self->getScene();
             if (scene->findComponent<AudioReverbZoneComponent>(self->getEntity())) scene->removeComponent<AudioReverbZoneComponent>(self->getEntity());
         })
+#if JASPERENGINE_SOUND_LAYER
+        // the Ambience Zone (docs/specs/ambience-zones.md R25): nil without one; add returns the one it has
+        .addFunction("getAmbienceZone", [] (GameObject* self) -> AmbienceZoneComponent* {
+            return self->getScene()->findComponent<AmbienceZoneComponent>(self->getEntity());
+        })
+        .addFunction("addAmbienceZone", [] (GameObject* self) -> AmbienceZoneComponent* {
+            Scene* scene = self->getScene();
+            if (!scene->findComponent<AmbienceZoneComponent>(self->getEntity())) scene->addComponent<AmbienceZoneComponent>(self->getEntity(), {});
+            return scene->findComponent<AmbienceZoneComponent>(self->getEntity());
+        })
+        .addFunction("removeAmbienceZone", [] (GameObject* self) {
+            Scene* scene = self->getScene();
+            if (scene->findComponent<AmbienceZoneComponent>(self->getEntity())) scene->removeComponent<AmbienceZoneComponent>(self->getEntity());
+        })
+#endif
 #ifdef JASPERENGINE_PHYSICS_2D
         // the Mixer Snapshot action's component (S40 R24), nil without one
         .addFunction("getAudioSnapshotComponent", [] (GameObject* self) -> AudioSnapshotComponent* {
@@ -3287,6 +3305,37 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("loadModel", &Model::loadModel)
         .addProperty("filename", &Model::getFilename)
         .addProperty("preserveHierarchy", &Model::isPreserveHierarchy, &Model::setPreserveHierarchy)
+        // Wear on Skeleton: the GameObject whose Model's bones the skins use (set: a GameObject or its id); nil: its own
+        .addProperty("rootBoneSource",
+            +[](const Model* self, lua_State* L) -> luabridge::LuaRef {
+                const Entity source = self->getRootBoneSource();
+                if (source == NULL_ENTITY || !self->getScene()->isEntityCreated(source)) return luabridge::LuaRef(L);
+                return luabridge::LuaRef(L, GameObject(self->getScene(), source));
+            },
+            +[](Model* self, luabridge::LuaRef value, lua_State* L) {
+                Entity source = NULL_ENTITY;
+                if (value.isNumber()){
+                    source = (Entity)value.unsafe_cast<lua_Integer>();
+                }else if (!value.isNil()){
+                    value.push(L);
+                    if (luabridge::isInstance<EntityHandle>(L, -1)){
+                        auto handle = luabridge::get<EntityHandle*>(L, -1);
+                        if (handle && handle.value()) source = handle.value()->getEntity();
+                    }
+                    lua_pop(L, 1);
+                    if (source == NULL_ENTITY){
+                        luaL_error(L, "Model.rootBoneSource: a GameObject, its id or nil");
+                        return;
+                    }
+                }
+                self->setRootBoneSource(source);
+            })
+        .addFunction("getUnmatchedBones", +[](const Model* self, lua_State* L) -> luabridge::LuaRef {
+            luabridge::LuaRef table = luabridge::newTable(L);
+            const std::vector<std::string> names = self->getUnmatchedBones();
+            for (size_t i = 0; i < names.size(); i++) table[(int)i + 1] = names[i];
+            return table;
+        })
         .addFunction("getAnimationCount", &Model::getAnimationCount)
         .addFunction("getAnimation", &Model::getAnimation)
         .addFunction("findAnimation", &Model::findAnimation)
@@ -5196,6 +5245,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         // the state's humanoid playback: left and right swapped / the legs reach the foot goals
         .addProperty("mirror", &AnimatorStateInfo::mirror)
         .addProperty("footIK", &AnimatorStateInfo::footIK)
+        // the state's Variations: the clip in play (0-based, -1 when none) and its path
+        .addProperty("variation", &AnimatorStateInfo::variation)
+        .addProperty("variationClip", &AnimatorStateInfo::variationClip)
         .endClass();
 
     // Unity's Animator: an Animator Controller's parameters, states, layers, montages, IK and root motion
@@ -5263,6 +5315,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("hasState",
             luabridge::constOverload<const std::string&>(&Animator::hasState),
             luabridge::constOverload<const std::string&, int>(&Animator::hasState))
+        .addFunction("setRandomSeed", &Animator::setRandomSeed)
         .addFunction("getLayerCount", &Animator::getLayerCount)
         .addFunction("getLayerName", &Animator::getLayerName)
         .addFunction("getLayerIndex", &Animator::getLayerIndex)
@@ -5485,6 +5538,56 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("boundsMax", &CameraFollow::getBoundsMax, &CameraFollow::setBoundsMax)
         .addProperty("unscaledTime", &CameraFollow::isUnscaledTime, &CameraFollow::setUnscaledTime)
         .addProperty("enabled", &CameraFollow::isEnabled, &CameraFollow::setEnabled)
+        // Obstacle Avoidance (3D): a sphere cast pulls the camera in front of what blocks the view
+        // on with no layer to hit is an error (as set_properties): nothing could block the camera
+        .addProperty("avoidObstacles", &CameraFollow::isAvoidObstacles,
+            +[](CameraFollow* self, lua_State* L){
+                const bool avoid = lua_toboolean(L, lua_gettop(L)) != 0;
+                if (avoid && self->getObstacleLayers() == 0)
+                    luaL_error(L, "CameraFollow.avoidObstacles: obstacleLayers is 0 (Nothing): set the layers walls are on first "
+                                  "(LayerMask.getMask(\"Default\"))");
+                self->setAvoidObstacles(avoid);
+            })
+        .addProperty("obstacleRadius", &CameraFollow::getObstacleRadius, &CameraFollow::setObstacleRadius)
+        // A layer mask (LayerMask.getMask); 0 while avoidObstacles is on is an error
+        .addProperty("obstacleLayers", &CameraFollow::getObstacleLayers,
+            +[](CameraFollow* self, lua_State* L){
+                const int index = lua_gettop(L);
+                if (!lua_isinteger(L, index))
+                    luaL_error(L, "CameraFollow.obstacleLayers: a layer mask (an integer, LayerMask.getMask)");
+                const uint32_t layers = (uint32_t)lua_tointeger(L, index);
+                if (layers == 0 && self->isAvoidObstacles())
+                    luaL_error(L, "CameraFollow.obstacleLayers: 0 (Nothing) leaves Avoid Obstacles nothing to hit: set the layers walls "
+                                  "are on, or turn avoidObstacles off first");
+                self->setObstacleLayers(layers);
+            })
+        // Never closer to the target than this; below the offset's length (else an error)
+        .addProperty("obstacleMinDistance", &CameraFollow::getObstacleMinDistance,
+            +[](CameraFollow* self, lua_State* L){
+                // the assigned value is on the top of the stack
+                const int index = lua_gettop(L);
+                if (lua_type(L, index) != LUA_TNUMBER)
+                    luaL_error(L, "CameraFollow.obstacleMinDistance: a number (world units)");
+                const float distance = (float)lua_tonumber(L, index);
+                const std::string problem = self->obstacleMinDistanceProblem(distance);
+                if (!problem.empty())
+                    luaL_error(L, "CameraFollow.obstacleMinDistance: %s", problem.c_str());
+                self->setObstacleMinDistance(distance);
+            })
+        // Seconds to go back out (99%) once clear
+        .addProperty("obstacleRecoverTime", &CameraFollow::getObstacleRecoverTime, &CameraFollow::setObstacleRecoverTime)
+        .addProperty("isObstructed", &CameraFollow::isObstructed)
+        // The GameObject blocking the view this frame, nil when clear
+        .addProperty("obstructedBy",
+            +[](const CameraFollow* self, lua_State* L) -> luabridge::LuaRef {
+                const Entity by = self->getObstructedBy();
+                Scene* scene = self->getScene();
+                if (by == NULL_ENTITY || !scene || !scene->isEntityCreated(by))
+                    return luabridge::LuaRef(L);
+                return luabridge::LuaRef(L, GameObject(scene, by));
+            })
+        .addProperty("currentDistance", &CameraFollow::getCurrentDistance)
+        .addProperty("desiredDistance", &CameraFollow::getDesiredDistance)
         .endClass();
 
     // Unity's VideoPlayer enums (docs/mcp/guide/video.md)

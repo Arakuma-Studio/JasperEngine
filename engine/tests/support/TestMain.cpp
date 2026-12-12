@@ -9,6 +9,7 @@
 #include "GpuEnvironment.h"
 #include "LogCapture.h"
 #include "TestPaths.h"
+#include "TestSystem.h"
 #if defined(JASPER_HTMLUI_TEST_SOURCE_DIR)
 #include "HtmlUI.h"
 #include "HtmlUIImageCache.h"
@@ -29,11 +30,15 @@
 
 namespace {
 
-    // the start of each test, for EXPECT_NO_ENGINE_ERRORS
+    // the start of each test, for EXPECT_NO_ENGINE_ERRORS; and an empty TestSystem log, so a
+    // test's countLogs and getLogs see its own lines only, whichever tests ran before it (a
+    // shard's filter changes which those are). After the mark: the summaries it flushes are
+    // the earlier test's
     class LogMarker : public ::testing::EmptyTestEventListener {
     public:
         void OnTestStart(const ::testing::TestInfo&) override{
             jasperengine::test::LogCapture::markTestStart();
+            jasperengine::test::TestSystem::get().clearLogs();
         }
     };
 

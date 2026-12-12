@@ -76,12 +76,13 @@ async def wait_job(ed: Editor, result: dict, timeout: float) -> dict:
 async def test_setup_and_move_the_image(ed: Editor):
     await ed.call("tool_groups", enable=["tilemaps", "assets_pipeline"])
     write_tiles(ed)
-    # the image is imported before any .tileset names it (dropped in, then made a tileset): its first
-    # cook writes S14's inference down, the default type with mips
+    # the image is imported before any .tileset names it (dropped in, then made a tileset): nothing uses
+    # it, so its first cook keeps S14's inference in memory (Deviations 30), the default type with mips
     await ed.call("sync_files", paths=[TEXTURE])
     await ed.call("reimport_textures", paths=[TEXTURE])
     first = await ed.call("get_texture_import_settings", path=TEXTURE)
-    ed.check_eq((first["stored"] or {}).get("type"), "default", f"imported before the tileset: {first['stored']}")
+    ed.check_eq(first["stored"], None, "imported before the tileset: nothing written")
+    ed.check_eq(first["inferred"]["type"], "default", f"inferred before the tileset: {first['inferred']}")
     ed.check(first["resolved"]["desktop"]["mipmaps"], f"with mips until a tileset names it: {first['resolved']['desktop']}")
     made = await ed.call("edit_tileset", path=TILESET, output=True, sources=[{"texture": TEXTURE, "tile_size": [16, 16], "skip_empty": False}])
     ed.check_in("now imports as a pixel-art Sprite", made.get("next", ""))

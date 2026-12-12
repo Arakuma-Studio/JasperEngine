@@ -62,7 +62,8 @@ Json dialogJson(const EditorDialogInfo& info) {
         dialog["fields"] = std::move(fields);
     }
     if (!info.error.empty()) dialog["error"] = info.error;
-    // a modal window that keeps concurrent edits (Project Settings): edits are not refused meanwhile
+    // a modal window that keeps concurrent edits (Project Settings) or a question about edits already
+    // made (lock-on-edit): edits are not refused meanwhile
     if (!info.blocksEdits) dialog["blocks_edits"] = false;
     return dialog;
 }
