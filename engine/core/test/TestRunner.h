@@ -104,12 +104,15 @@ namespace jasperengine::gametest {
         std::function<void(const CaseResult&)> onCaseDone;
 
     private:
-        enum class Phase { Next, Starting, Running, Ending, Done };
+        // Restarting: the file computed a session option (a scene in a variable) the static listing
+        // could not read; its session starts again with it
+        enum class Phase { Next, Starting, Restarting, Running, Ending, Done };
 
         void beginCase();
         void runCaseFrame();
         void finishCase();
         bool loadReplay(CaseRunState& s, std::string& error);
+        void restartCase();
         void reportReplay(CaseRunState& s);
         void endRun();
 
