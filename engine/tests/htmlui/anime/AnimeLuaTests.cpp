@@ -9,6 +9,7 @@
 
 #include "HtmlUIClock.h"
 #include "LuaBinding.h"
+#include "RmlRenderer.h"
 #include "htmlui/anim/Anime.h"
 #include "htmlui/anim/AnimLua.h"
 #include "object/ui/UIElementInternal.h"
@@ -466,8 +467,13 @@ TEST_F(AnimeLuaTest, UIElementHandlesFromLua){
 
     HtmlUIClock::setFixedTime(1.2);
     AnimEngine::instance().tick(HtmlUIClock::now());
-    // RmlUi computes transform states when it renders: a frame (the pinned clock does not move)
-    GpuEnvironment::drawFrames(1);
+    // RmlUi computes transform states when it renders, and a frame drawn while the UI's programs
+    // still compile is dropped before it does (a fresh shader cache): frames until the renderer
+    // is ready, then the frames runFrames draws after it (the pinned clock does not move)
+    HtmlUIContext* context = fixture.getScene().getSystem<UIDocumentSystem>()->getContext();
+    ASSERT_NE(context, nullptr);
+    ASSERT_TRUE(GpuEnvironment::runFrames([context](){ return context->getRenderer().isReady(); }))
+        << "the UI's programs never became ready";
     // the element API sees the transforms anime wrote
     EXPECT_NEAR(number("box:getBoundingClientRect().left"), 110, 1e-3);
     EXPECT_NEAR(number("box:getBoundingClientRect().width"), 100, 1e-3);
