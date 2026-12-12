@@ -346,7 +346,9 @@ TEST(AppleTemplates, TheXcodeWorkspaceDeclaresTheMicrophoneOnlyWhenTheGameUsesIt
             const std::string plist = readTemplateFile(target / plistFile);
             EXPECT_EQ(plist.find("<key>NSMicrophoneUsageDescription</key>\n\t<string>The pet repeats what you say.</string>") != std::string::npos,
                       declared) << plistFile << "\n" << plist;
-            if (!declared) EXPECT_EQ(plist.find("NSMicrophoneUsageDescription"), std::string::npos) << plistFile;
+            if (!declared) {
+                EXPECT_EQ(plist.find("NSMicrophoneUsageDescription"), std::string::npos) << plistFile;
+            }
         }
         const std::string entitlements = readTemplateFile(target / "platform/apple/macos/JasperEngine_macOS.entitlements");
         EXPECT_EQ(entitlements.find("com.apple.security.device.audio-input") != std::string::npos, declared) << entitlements;
