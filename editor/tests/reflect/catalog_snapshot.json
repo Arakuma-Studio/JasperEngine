@@ -4424,6 +4424,7 @@
     "meshNodesMapping",
     "nodesIdMapping",
     "preserveHierarchy",
+    "rootBoneSource",
     "skeleton"
    ],
    "name": "ModelComponent",
@@ -4455,6 +4456,11 @@
     ],
     "preserveHierarchy": [
      0,
+     0,
+     true
+    ],
+    "rootBoneSource": [
+     16,
      0,
      true
     ],
@@ -4492,6 +4498,11 @@
     ],
     "preserveHierarchy": [
      0,
+     0,
+     true
+    ],
+    "rootBoneSource": [
+     16,
      0,
      true
     ],
@@ -10796,74 +10807,74 @@
    "properties_of_default": {
     "fill": [
      16,
-     576460752303423488,
+     0,
      true
     ],
     "fillMarginBottom": [
      8,
-     576460752303423488,
+     0,
      true
     ],
     "fillMarginLeft": [
      8,
-     576460752303423488,
+     0,
      true
     ],
     "fillMarginRight": [
      8,
-     576460752303423488,
+     0,
      true
     ],
     "fillMarginTop": [
      8,
-     576460752303423488,
+     0,
      true
     ],
     "type": [
      13,
-     576460752303423488,
+     0,
      true
     ],
     "value": [
      2,
-     576460752303423488,
+     0,
      true
     ]
    },
    "properties_without_component": {
     "fill": [
      16,
-     576460752303423488,
+     0,
      true
     ],
     "fillMarginBottom": [
      8,
-     576460752303423488,
+     0,
      true
     ],
     "fillMarginLeft": [
      8,
-     576460752303423488,
+     0,
      true
     ],
     "fillMarginRight": [
      8,
-     576460752303423488,
+     0,
      true
     ],
     "fillMarginTop": [
      8,
-     576460752303423488,
+     0,
      true
     ],
     "type": [
      13,
-     576460752303423488,
+     0,
      true
     ],
     "value": [
      2,
-     576460752303423488,
+     0,
      true
     ]
    },
@@ -11141,84 +11152,84 @@
    "properties_of_default": {
     "bar": [
      16,
-     576460752303423488,
+     0,
      true
     ],
     "barMarginBottom": [
      8,
-     576460752303423488,
+     0,
      true
     ],
     "barMarginLeft": [
      8,
-     576460752303423488,
+     0,
      true
     ],
     "barMarginRight": [
      8,
-     576460752303423488,
+     0,
      true
     ],
     "barMarginTop": [
      8,
-     576460752303423488,
+     0,
      true
     ],
     "barSize": [
      2,
-     576460752303423488,
+     0,
      true
     ],
     "step": [
      2,
-     576460752303423488,
+     0,
      true
     ],
     "type": [
      13,
-     576460752303423488,
+     0,
      true
     ]
    },
    "properties_without_component": {
     "bar": [
      16,
-     576460752303423488,
+     0,
      true
     ],
     "barMarginBottom": [
      8,
-     576460752303423488,
+     0,
      true
     ],
     "barMarginLeft": [
      8,
-     576460752303423488,
+     0,
      true
     ],
     "barMarginRight": [
      8,
-     576460752303423488,
+     0,
      true
     ],
     "barMarginTop": [
      8,
-     576460752303423488,
+     0,
      true
     ],
     "barSize": [
      2,
-     576460752303423488,
+     0,
      true
     ],
     "step": [
      2,
-     576460752303423488,
+     0,
      true
     ],
     "type": [
      13,
-     576460752303423488,
+     0,
      true
     ]
    },
@@ -27948,126 +27959,134 @@
    "type_of_name": 120
   },
   {
-   "display_name": "Slider",
-   "enum_options": {
-    "direction": [
-     [
-      0,
-      "left_to_right",
-      "Left To Right"
-     ],
-     [
-      1,
-      "right_to_left",
-      "Right To Left"
-     ],
-     [
-      2,
-      "bottom_to_top",
-      "Bottom To Top"
-     ],
-     [
-      3,
-      "top_to_bottom",
-      "Top To Bottom"
-     ]
-    ]
-   },
-   "has_enabled": false,
-   "icon": "ef879e",
-   "key": "slider",
+   "display_name": "Spring Bones",
+   "enum_options": {},
+   "has_enabled": true,
+   "icon": "ef9cae",
+   "key": "springbones",
    "known_keys": [
-    "direction",
-    "fillRect",
-    "handleRect",
-    "interactable",
-    "maxValue",
-    "minValue",
-    "value",
-    "wholeNumbers"
+    "chains",
+    "colliders",
+    "enabled",
+    "teleportDistance"
    ],
-   "name": "SliderComponent",
+   "name": "SpringBonesComponent",
    "properties_of_default": {
-    "direction": [
-     13,
-     576460752303423488,
-     true
-    ],
-    "fillRect": [
-     16,
-     576460752303423488,
-     true
-    ],
-    "handleRect": [
-     16,
-     576460752303423488,
-     true
-    ],
-    "interactable": [
+    "chains": [
+     15,
      0,
-     576460752303423488,
      true
     ],
-    "maxValue": [
-     2,
-     576460752303423488,
-     true
-    ],
-    "minValue": [
-     2,
-     576460752303423488,
-     true
-    ],
-    "value": [
-     2,
-     576460752303423488,
-     true
-    ],
-    "wholeNumbers": [
+    "colliders": [
+     15,
      0,
-     576460752303423488,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "teleportDistance": [
+     2,
+     0,
      true
     ]
    },
    "properties_without_component": {
-    "direction": [
+    "chains": [
+     15,
+     0,
+     true
+    ],
+    "chains[].angleLimit": [
+     2,
+     0,
+     true
+    ],
+    "chains[].damping": [
+     2,
+     0,
+     true
+    ],
+    "chains[].drag": [
+     2,
+     0,
+     true
+    ],
+    "chains[].enabled": [
+     0,
+     0,
+     true
+    ],
+    "chains[].gravity": [
+     5,
+     0,
+     true
+    ],
+    "chains[].name": [
+     1,
+     0,
+     true
+    ],
+    "chains[].radius": [
+     2,
+     0,
+     true
+    ],
+    "chains[].rootBone": [
+     1,
+     0,
+     true
+    ],
+    "chains[].stiffness": [
+     2,
+     0,
+     true
+    ],
+    "colliders": [
+     15,
+     0,
+     true
+    ],
+    "colliders[].bone": [
+     1,
+     0,
+     true
+    ],
+    "colliders[].direction": [
      13,
-     576460752303423488,
-     true
-    ],
-    "fillRect": [
-     16,
-     576460752303423488,
-     true
-    ],
-    "handleRect": [
-     16,
-     576460752303423488,
-     true
-    ],
-    "interactable": [
      0,
-     576460752303423488,
      true
     ],
-    "maxValue": [
+    "colliders[].length": [
      2,
-     576460752303423488,
-     true
-    ],
-    "minValue": [
-     2,
-     576460752303423488,
-     true
-    ],
-    "value": [
-     2,
-     576460752303423488,
-     true
-    ],
-    "wholeNumbers": [
      0,
-     576460752303423488,
+     true
+    ],
+    "colliders[].offset": [
+     5,
+     0,
+     true
+    ],
+    "colliders[].radius": [
+     2,
+     0,
+     true
+    ],
+    "colliders[].shape": [
+     13,
+     0,
+     true
+    ],
+    "enabled": [
+     0,
+     0,
+     true
+    ],
+    "teleportDistance": [
+     2,
+     0,
      true
     ]
    },
@@ -33091,6 +33110,11 @@
     0,
     true
    ],
+   "rootBoneSource": [
+    16,
+    0,
+    true
+   ],
    "skeleton": [
     16,
     8,
@@ -34228,37 +34252,37 @@
   "ProgressbarComponent": {
    "fill": [
     16,
-    576460752303423488,
+    0,
     true
    ],
    "fillMarginBottom": [
     8,
-    576460752303423488,
+    0,
     true
    ],
    "fillMarginLeft": [
     8,
-    576460752303423488,
+    0,
     true
    ],
    "fillMarginRight": [
     8,
-    576460752303423488,
+    0,
     true
    ],
    "fillMarginTop": [
     8,
-    576460752303423488,
+    0,
     true
    ],
    "type": [
     13,
-    576460752303423488,
+    0,
     true
    ],
    "value": [
     2,
-    576460752303423488,
+    0,
     true
    ]
   },
@@ -34967,42 +34991,42 @@
   "ScrollbarComponent": {
    "bar": [
     16,
-    576460752303423488,
+    0,
     true
    ],
    "barMarginBottom": [
     8,
-    576460752303423488,
+    0,
     true
    ],
    "barMarginLeft": [
     8,
-    576460752303423488,
+    0,
     true
    ],
    "barMarginRight": [
     8,
-    576460752303423488,
+    0,
     true
    ],
    "barMarginTop": [
     8,
-    576460752303423488,
+    0,
     true
    ],
    "barSize": [
     2,
-    576460752303423488,
+    0,
     true
    ],
    "step": [
     2,
-    576460752303423488,
+    0,
     true
    ],
    "type": [
     13,
-    576460752303423488,
+    0,
     true
    ]
   },
@@ -35144,48 +35168,6 @@
    "visible": [
     0,
     0,
-    true
-   ]
-  },
-  "SliderComponent": {
-   "direction": [
-    13,
-    576460752303423488,
-    true
-   ],
-   "fillRect": [
-    16,
-    576460752303423488,
-    true
-   ],
-   "handleRect": [
-    16,
-    576460752303423488,
-    true
-   ],
-   "interactable": [
-    0,
-    576460752303423488,
-    true
-   ],
-   "maxValue": [
-    2,
-    576460752303423488,
-    true
-   ],
-   "minValue": [
-    2,
-    576460752303423488,
-    true
-   ],
-   "value": [
-    2,
-    576460752303423488,
-    true
-   ],
-   "wholeNumbers": [
-    0,
-    576460752303423488,
     true
    ]
   },
@@ -35784,6 +35766,103 @@
     true
    ],
    "yawJitter": [
+    2,
+    0,
+    true
+   ]
+  },
+  "SpringBonesComponent": {
+   "chains": [
+    15,
+    0,
+    true
+   ],
+   "chains[N].angleLimit": [
+    2,
+    0,
+    true
+   ],
+   "chains[N].damping": [
+    2,
+    0,
+    true
+   ],
+   "chains[N].drag": [
+    2,
+    0,
+    true
+   ],
+   "chains[N].enabled": [
+    0,
+    0,
+    true
+   ],
+   "chains[N].gravity": [
+    5,
+    0,
+    true
+   ],
+   "chains[N].name": [
+    1,
+    0,
+    true
+   ],
+   "chains[N].radius": [
+    2,
+    0,
+    true
+   ],
+   "chains[N].rootBone": [
+    1,
+    0,
+    true
+   ],
+   "chains[N].stiffness": [
+    2,
+    0,
+    true
+   ],
+   "colliders": [
+    15,
+    0,
+    true
+   ],
+   "colliders[N].bone": [
+    1,
+    0,
+    true
+   ],
+   "colliders[N].direction": [
+    13,
+    0,
+    true
+   ],
+   "colliders[N].length": [
+    2,
+    0,
+    true
+   ],
+   "colliders[N].offset": [
+    5,
+    0,
+    true
+   ],
+   "colliders[N].radius": [
+    2,
+    0,
+    true
+   ],
+   "colliders[N].shape": [
+    13,
+    0,
+    true
+   ],
+   "enabled": [
+    0,
+    0,
+    true
+   ],
+   "teleportDistance": [
     2,
     0,
     true

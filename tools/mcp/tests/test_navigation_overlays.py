@@ -181,7 +181,9 @@ async def set_color_by(ed: Editor, ui: Ui, sid: int, name: str) -> None:
 
 async def toggle_row(ed: Editor, ui: Ui, sid: int, label: str) -> None:
     await gizmos_menu(ed, ui, sid)
-    await ui.click_item("##    " + label)
+    # (the menu is taller than the editor window: its last rows scroll into view)
+    row = await ui.reveal("##    " + label)
+    await ui.click(ui.centre(row["rect"]))
     await ui.key("Escape")
 
 

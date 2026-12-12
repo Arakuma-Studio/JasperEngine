@@ -1,6 +1,10 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "Log.h"
+#include "animation/ModelWear.h"
+#include "animation/ModelWearEdit.h"
+#include "component/AnimatorComponent.h"
 #include "util/CppIdentifier.h"
 #include "util/TextFit.h"
 #include "TerrainQualityPanel.h"
@@ -1859,6 +1863,20 @@ void editor::InspectorWindow::handleComponentMenu(const char* popupId, SceneProj
             addMenuCommand(ComponentValuesCmd::buildReset(project, sceneProject->id, entities, cpType));
         }
         reasonTooltip(canReset, reason);
+        if (cpType == ComponentType::ModelComponent) {
+            // Wear on Skeleton (R12): the other selected models put on the selected character
+            Entity character = NULL_ENTITY;
+            std::vector<Entity> wearers;
+            std::string wearReason;
+            const bool canWear = !readOnly && modelwear::planWear(sceneProject->scene, project->getSelectedEntities(sceneProject->id), character,
+                                                                  wearers, wearReason);
+            if (ImGui::MenuItem(ICON_FA_SHIRT " Wear on Selected Character", nullptr, false, canWear)) {
+                if (Command* wear = modelwear::wearCommand(project, sceneProject->id, sceneProject->scene, character, wearers)) addMenuCommand(wear);
+            }
+            UIProbe::item("model.wear.menu");
+            if (canWear) ImGui::SetItemTooltip("The other selected models wear %s's skeleton", sceneProject->scene->getEntityName(character).c_str());
+            else reasonTooltip(false, wearReason);
+        }
         if (cpType == ComponentType::ModelComponent && entities.size() == 1) {
             // a model root: the Ragdoll wizard over its bones
             if (ImGui::MenuItem(ICON_FA_PERSON_FALLING " Create Ragdoll...")) {
@@ -6060,8 +6078,11 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                                     for (Entity& entity : entities) {
                                         PropertyData prop = Catalog::findProperty(sceneProject->scene, entity, cpType, id);
                                         Material* matRef = static_cast<Material*>(prop.ref);
-                                        if (*matRef != cachedMatDropMaterial) {
-                                            *matRef = cachedMatDropMaterial;
+                                        // as the link will be: a Sprite or Tilemap keeps its own texture (#978)
+                                        Material previewed = cachedMatDropMaterial;
+                                        MeshSystem::keepRendererTexture(sceneProject->scene, entity, matDropOriginals[entity], previewed);
+                                        if (*matRef != previewed) {
+                                            *matRef = previewed;
                                             MeshComponent* mesh = sceneProject->scene->findComponent<MeshComponent>(entity);
                                             if (mesh) {
                                                 auto pos = id.find('[');
@@ -6248,7 +6269,14 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
 
         // Entity picker popup
         auto pickerResult = drawEntityPickerPopup(pickerPopupId, settings.entityFilter, sceneProject, false, newValue, 0, settings.excludeEntities);
-        if (pickerResult.chosen) {
+        std::string pickRefusal;
+        if (pickerResult.chosen && settings.entityRefusal && pickerResult.entity != NULL_ENTITY) {
+            for (Entity entity : entities) {
+                if (pickRefusal.empty()) pickRefusal = settings.entityRefusal(entity, pickerResult.entity);
+            }
+            if (!pickRefusal.empty()) Log::warn("%s: %s", label.c_str(), pickRefusal.c_str());
+        }
+        if (pickerResult.chosen && pickRefusal.empty()) {
             for (Entity& entity : entities) {
                 cmd = new PropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, id, pickerResult.entity, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -6264,9 +6292,18 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                 const std::string otherScene = sameSceneDropProblem(*project, *entityPayload, sceneProject->id);
                 bool excluded = std::find(settings.excludeEntities.begin(), settings.excludeEntities.end(), droppedEntity) != settings.excludeEntities.end();
                 bool valid = otherScene.empty() && sceneProject->scene->isEntityCreated(droppedEntity) && !excluded;
+                std::string refusal;
+                if (valid && settings.entityRefusal) {
+                    for (Entity entity : entities) {
+                        if (refusal.empty()) refusal = settings.entityRefusal(entity, droppedEntity);
+                    }
+                    valid = refusal.empty();
+                }
 
                 if (!otherScene.empty()){
                     ImGui::SetTooltip("%s", otherScene.c_str());
+                }else if (!refusal.empty()){
+                    ImGui::SetTooltip("%s", refusal.c_str());
                 }else if (!valid && ImGui::IsItemHovered()){
                     ImGui::SetTooltip(excluded ? "Cannot reference this GameObject here" : "Invalid GameObject");
                 }
@@ -9015,6 +9052,59 @@ void editor::InspectorWindow::drawModelComponent(ComponentType cpType, SceneProj
     }
 
     propertyRow(RowPropertyType::LocalEntity, cpType, "skeleton", "Skeleton", sceneProject, entities);
+
+    // Wear on Skeleton (skeleton-sharing-spring-bones-variations.md R11): the character whose bones
+    // the skins use, and how many of the skins' joints matched
+    {
+        // only a GameObject with a Model, never the model itself or one that wears it (R1)
+        RowSettings wearSettings;
+        wearSettings.entityFilter.set(sceneProject->scene->getComponentId<ModelComponent>());
+        wearSettings.excludeEntities = entities;
+        Scene* wearScene = sceneProject->scene;
+        wearSettings.entityRefusal = [wearScene](Entity edited, Entity value) { return anim::wearSourceError(wearScene, edited, value); };
+        propertyRow(RowPropertyType::LocalEntity, cpType, "rootBoneSource", "Root Bone Source", sceneProject, entities, wearSettings);
+    }
+    if (entities.size() == 1) {
+        const ModelComponent& wearer = sceneProject->scene->getComponent<ModelComponent>(entities[0]);
+        if (wearer.rootBoneSource != NULL_ENTITY) {
+            // what the wear applied (MeshSystem::updateWear); matched again only while it is not applied
+            anim::WearMatch match;
+            if (wearer.wornSourceLost) {
+                match.error = "the Root Bone Source was destroyed: clear the field, then set it again";
+            } else if (wearer.wornSource == wearer.rootBoneSource) {
+                match.matched = wearer.wornMatched;
+                match.total = wearer.wornTotal;
+                match.byHumanoid = wearer.wornByHumanoid;
+                match.unmatched = wearer.wornUnmatched;
+                match.warnings = wearer.wornWarnings;
+            } else {
+                match = anim::matchWear(sceneProject->scene, entities[0], wearer.rootBoneSource);
+            }
+            propertyHeader("Matched Bones");
+            if (!match.error.empty()) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", match.error.c_str());
+            } else {
+                const bool warn = !match.unmatched.empty() || !match.warnings.empty();
+                if (warn) ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %d/%d", match.matched, match.total);
+                else ImGui::Text("%d/%d", match.matched, match.total);
+                UIProbe::item("model.wear.matched");
+                std::string tip = std::to_string(match.matched) + " of the skins' " + std::to_string(match.total) + " joints use \"" +
+                                  sceneProject->scene->getEntityName(wearer.rootBoneSource) + "\"'s bones";
+                if (match.byHumanoid > 0) tip += " (" + std::to_string(match.byHumanoid) + " by humanoid slot)";
+                tip += ".";
+                if (!match.unmatched.empty()) {
+                    tip += "\nUnmatched (they keep this model's own bones): ";
+                    for (size_t i = 0; i < match.unmatched.size(); i++) tip += (i ? ", " : "") + match.unmatched[i];
+                    tip += "\nRename them like the character's bones, or give both models a humanoid map (Avatar).";
+                }
+                for (const std::string& warning : match.warnings) tip += "\n" + warning;
+                tip += "\nWhile the character is inactive its bones stop moving, and so does what wears them.";
+                if (sceneProject->scene->findComponent<AnimatorComponent>(entities[0]))
+                    tip += "\nThis model's own Animator no longer moves what it shows: remove it.";
+                ImGui::SetItemTooltip("%s", tip.c_str());
+            }
+        }
+    }
 
     endTable();
 

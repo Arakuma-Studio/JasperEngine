@@ -16,8 +16,11 @@
 #include "AppSettings.h"
 #include "Engine.h"
 #include "Project.h"
+#include "object/Camera.h"
+#include "render/SceneRender.h"
 #include "component/LightComponent.h"
 #include "component/RigidbodyComponent.h"
+#include "component/SpringBonesComponent.h"
 #include "component/Transform.h"
 
 #include <filesystem>
@@ -103,6 +106,43 @@ TEST(SceneRenderGizmos, SystemEntitiesPerKind) {
     // the icons, the light shapes and the body wires: one renderer each
     EXPECT_LE(gizmoEntities, 3u) << "1,000 GameObjects with gizmos took " << gizmoEntities << " system entities";
     EXPECT_EQ(capture.count(D_LOG_ERROR, "No free system entity slot"), 0u);
+
+    sceneProject->selectedEntities.clear();
+    sceneProject->isModified = false;
+}
+
+// A Spring Bones collider's handles are picked only while Gizmos > Animation > Spring Bones draws them
+// (R35): with the gizmo off, a click on the collider selects through it instead of starting a drag.
+TEST(SceneRenderGizmos, SpringHandlesArePickedOnlyWithTheGizmoOn) {
+    Project* project = gizmoProject();
+    project->createNewScene("SpringHandles", SceneType::SCENE_3D);
+    const uint32_t sceneId = project->getSelectedSceneId();
+    SceneProject* sceneProject = project->getScene(sceneId);
+    ASSERT_TRUE(sceneProject && sceneProject->scene && sceneProject->sceneRender);
+    SceneRender* render = sceneProject->sceneRender;
+    project->updateSceneRender(sceneId);
+
+    const Vector3 centre = render->getCamera()->getWorldTarget();
+    const Entity owner = addObject(sceneProject, centre);
+    SpringBonesComponent springs;
+    SpringBoneCollider collider;
+    collider.radius = 0.5f;
+    springs.colliders.push_back(collider);
+    sceneProject->scene->addComponent<SpringBonesComponent>(owner, springs);
+    sceneProject->selectedEntities = {owner};
+
+    sceneProject->displaySettings.showSpringBones = true;
+    project->updateSceneRender(sceneId);
+    project->updateSceneRender(sceneId);
+    Vector3 handle;
+    ASSERT_TRUE(render->getSpringHandleWorld(owner, 0, handle));
+    Vector2 screen;
+    ASSERT_TRUE(render->worldToScreen(handle, screen));
+    EXPECT_EQ(render->hitTestSpringHandle(owner, screen.x, screen.y), 0) << "the centre handle under the mouse, the gizmo on";
+
+    sceneProject->displaySettings.showSpringBones = false;
+    project->updateSceneRender(sceneId);
+    EXPECT_EQ(render->hitTestSpringHandle(owner, screen.x, screen.y), -1) << "no handle with the gizmo off";
 
     sceneProject->selectedEntities.clear();
     sceneProject->isModified = false;

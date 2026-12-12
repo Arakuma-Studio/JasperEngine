@@ -286,6 +286,8 @@ namespace jasperengine::editor{
         VisualEffectComponent,
         // a box of baked light probes (docs/specs/baked-probes-and-indirect.md R11)
         LightProbeGroupComponent,
+        // hair, tails and cloth swinging after the animation (skeleton-sharing-spring-bones-variations.md R17)
+        SpringBonesComponent,
         // Unity's UI Slider (docs/specs/ui-slider.md)
         SliderComponent
     };

@@ -38,7 +38,9 @@ namespace jasperengine::editor::htmlui {
 
     class VideoImporter {
     public:
-        // a file a video importer must look at: any video extension (.webm, .mkv, .mp4, .mov, ...)
+        // a file a video importer must look at: any video extension (.webm, .mkv, .mp4, .mov, ...);
+        // an audio importer's extension (.ogg, .wav, .mp3, .flac) only when the file holds a
+        // picture (an Ogg with Theora), so a sound is imported as audio, never converted
         static bool isVideoFile(const std::filesystem::path& path);
         // the engine plays it as it is (the probe: AV1/Opus WebM or Matroska everywhere; an MP4/MOV
         // some export platform's decoders play, docs/superpowers/specs/2026-10-31-video-mp4-design.md

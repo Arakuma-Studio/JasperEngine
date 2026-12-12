@@ -63,6 +63,10 @@ applies CI's stricter rules:
   tools/ci/shadow.py judges the run's failures against;
 - rollback: --full-selection (ci.yml passes it when the repository variable CI_FULL_SELECTION is
   true) runs a PR's, the queue's or the advisory run's every lane whole for any change that builds.
+- merge-only update (pull_request, --pr-head): when the new head only merges main into a head whose Check
+  passed, plus regenerated files (tools/ci/merge_only.py says how it tells), only changes, lint and Check run,
+  and lanes.json's merge_only says why; the merge queue runs the full plan. Anything it cannot tell, and
+  --merge-only off (MERGE_ONLY_VARIABLE), is the full plan.
 
 MCP shards: `tools/mcp/shard.py plan` over `run_tests.py --list` of the files, by the committed
 timings of CI's PR and merge-queue shards (tools/mcp/ci-timings.json, refitted daily), then for the
@@ -238,6 +242,8 @@ PLANNER = "tools/ci/plan_lanes.py"
 PR_ADVISORY_VARIABLE = "PR_ADVISORY_LANES"
 # the repository variable that turns the selection off (ci.yml passes --full-selection when it is "true")
 FULL_SELECTION_VARIABLE = "CI_FULL_SELECTION"
+# off: a pull request's merge-only update (tools/ci/merge_only.py) runs its full plan too
+MERGE_ONLY_VARIABLE = "PR_MERGE_ONLY"
 TEST_NAME = re.compile(r"^test_\w+\.py::\w+$")
 # run_tests.py --list through uv and the harness's pinned packages (tools/ci/test_plan_lanes.py's
 # scratch test files import nothing, and list without them)
@@ -257,6 +263,7 @@ def load_module(path: Path, name: str):
 # (TEST_REPORTS: the test runs reported apart from their job)
 report = load_module(HERE / "report.py", "plan_lanes_report")
 plan_inputs = load_module(HERE / "plan_inputs.py", "plan_lanes_plan_inputs")
+merge_only = load_module(HERE / "merge_only.py", "plan_lanes_merge_only")
 
 
 def git(root: Path, *args: str) -> subprocess.CompletedProcess:
@@ -506,6 +513,20 @@ def leave_advisory_out(result: dict, advisory: set[str], who: str = "the merge q
             # shows on main after the merge, in the advisory run, which builds and runs it)
             if unbuilt:
                 result["unbuilt"].append(test_run)
+
+
+def merge_only_plan(result: dict, why: str) -> None:
+    """A pull request whose new head only merges main into a head that passed Check (merge_only.detect): lint as
+    planned (the lints and the generators' checks), every other lane off with why. The merge queue runs the full
+    plan before the change lands."""
+    lanes = result["lanes"]
+    for name in LANES[1:]:
+        if name != "lint":
+            lanes[name] = {"run": False, "why": why}
+    result.update(unit_run={"core": False, "editor": False}, unit_filter={"core": "", "editor": ""}, unit_ctest="",
+                  asan_run={"core": False, "editor": False}, asan_filter={"core": "", "editor": ""}, htmlui_filter="",
+                  mcp={"mode": "none", "files": [], "not_in_ci": []}, blocking=[], advisory_off=[], build_only=[],
+                  unbuilt=[], queue_off=[])
 
 
 def keep_advisory_only(result: dict, advisory: set[str]) -> None:
@@ -1751,6 +1772,9 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--pr-advisory", default="on", help=f"{PR_ADVISORY_VARIABLE}: off runs a pull request's blocking lanes only")
     ap.add_argument("--affected-tests", default="on", help=f"{AFFECTED_VARIABLE}: off leaves {', '.join(AFFECTED_LANES)} advisory "
                     "on a pull request and in the merge queue (the rollback of their selection blocking there)")
+    ap.add_argument("--pr-head", help="pull_request: the pull request's head (the merge commit's second parent), whose "
+                    "merge-only update of a head that passed Check runs light (tools/ci/merge_only.py)")
+    ap.add_argument("--merge-only", default="on", help=f"{MERGE_ONLY_VARIABLE}: off runs a merge-only update's full plan")
     ap.add_argument("--runner-disabled", default="", help=f"{DISABLED_VARIABLE}: overflow runner labels to leave alone, or all")
     ap.add_argument("--namespace", default="", help=f"{NAMESPACE_VARIABLE}: on, or the OSes ({' '.join(NAMESPACE_OSES)}) whose jobs "
                     "run on Namespace's runners; unset or off, none")
@@ -1799,6 +1823,14 @@ def main(argv: list[str]) -> int:
                         superseded_by=superseded, full_selection=args.full_selection, asan_definition=definition(plan),
                         pr_advisory=args.pr_advisory.strip().lower() != "off", macos_inputs=mac, enginelib_inputs=lib,
                         affected=args.affected_tests.strip().lower() != "off", website_inputs=site)
+        light = None
+        if args.event == "pull_request" and args.pr_head and not head_error:
+            light = {"light": False, "why": f"{MERGE_ONLY_VARIABLE} is off: the full plan", "previous": None, "run": None} \
+                if args.merge_only.strip().lower() == "off" else \
+                merge_only.detect(root, args.pr_head, base, merge_only.github_lookup(args.repo))
+            notes.append(f"merge-only: {light['why']}")
+            if light["light"]:
+                merge_only_plan(result, light["why"])
         force, bad_force = parse_force(args.self_hosted)
         notes += [f"self_hosted {b}" for b in bad_force]
         # (a rerun keeps the lanes, on GitHub's runners: route)
@@ -1839,6 +1871,8 @@ def main(argv: list[str]) -> int:
                # the ADVISORY_LANES lanes that count in this run's Check (AFFECTED_LANES)
                "blocking": result["blocking"],
                "superseded_by": superseded[0] if superseded else None,
+               # a pull request's merge-only update (merge_only.detect): light, why, the previous green head and its run
+               "merge_only": light,
                "engine_libs_override": engine_libs_override(args.event, plan, result, args.engine_libs_gate),
                "dispatch_advisory": result["dispatch_advisory"],
                "files": plan["files"] if plan else None,
