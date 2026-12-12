@@ -12,6 +12,7 @@
 #include "texture/Material.h"
 #include "texture/Texture.h"
 #include "shader/ShaderManifest.h"
+#include "shader/ShaderBuildTypes.h"
 #include "yaml-cpp/yaml.h"
 
 #include <functional>
@@ -281,6 +282,12 @@ namespace jasperengine::editor::mcp {
         static bool checkShaderReference(Project* project, const std::string& reference, ShaderType type, std::string& error);
         // The library shaders, "library:a, library:b"
         static std::string libraryShaderNamesText();
+        // A `backends` argument (generate_shaders, build_project, check_shader): a list or a
+        // comma-separated string of graphics API names (ShaderPool::parseShaderBackend) or
+        // "all". False with `error` naming the valid ones.
+        static bool shaderBackendsFromJson(const Json& value, std::set<ShaderBackend>& out, std::string& error);
+        // The graphics API names, "opengl, opengles, ..."
+        static std::string shaderBackendTokensText();
         // A manifest as list_shaders gives it
         static Json manifestToJson(const std::string& reference, const ShaderManifest& manifest, bool detail = true);
         // ShaderRequire_SceneDepth / _SceneColor bits as names: [], ["scenedepth"], ["scenecolor"] or both
