@@ -4104,6 +4104,12 @@ void editor::App::playStarting(uint32_t) {
     if (pixelart::PixelArtMode::get().playHookRegistered()) pixelart::PixelArtMode::get().playStarting(&project);
 }
 
+void editor::App::applyPlayViewSize() {
+    // until the game's first frame the Engine's view is the last one drawn (a Scene view's)
+    Platform::setShownOrientation(gameWindow->getLayoutOrientation());
+    Platform::setSizes(gameWindow->getRenderWidth(), gameWindow->getRenderHeight());
+}
+
 void editor::App::setupRecorder() {
     recorder::Host host;
     auto playScene = [this]() -> SceneProject* { return project.getScene(project.getPlaySessionSceneId()); };

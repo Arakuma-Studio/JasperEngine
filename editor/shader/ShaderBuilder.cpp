@@ -331,7 +331,8 @@ ShaderData editor::ShaderBuilder::compileShader(ShaderKey shaderKey, Project* pr
         std::string setupError;
         const std::string customShader = ShaderPool::getCustomShaderName(customId);
         if (!project && !ShaderReference::isLibrary(customShader) && !ShaderReference::isBuiltin(customShader)) {
-            setupError = "Custom shader requested without a project";
+            setupError = "Custom shader " + customShader + " needs its project: open the project (check_shader compiles its "
+                         "shaders for any backend)";
         } else {
             if (customShader.empty()) {
                 setupError = "Unknown custom shader id";

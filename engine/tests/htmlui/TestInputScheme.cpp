@@ -44,6 +44,9 @@ namespace {
             GpuEnvironment::setView(640, 360, 640, 360, Scaling::FITWIDTH);
             InputSchemeTracker::setOverride(std::nullopt);
             InputSchemeTracker::reset(false);
+            // HoverFollowsPointer counts the compiles its documents add: an earlier suite's
+            // compiles can fill the cache to its limit, where each new one evicts another
+            htmlui::compat::DocumentLoader::clearCache();
             fixture.reset(new SceneFixture());
             TestSystem::get().clearLogs();
         }

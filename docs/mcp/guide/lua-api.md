@@ -82,7 +82,11 @@ defines them (no registration):
 
 Order, deterministic: a scene load runs all `init` (parents before children, siblings in order,
 scripts in component order), then all `onEnable`, then the scene's HTML documents start;
-`start` follows at the next frame. A scene load first unloads the old scenes (their
+`start` follows at the next frame. A scene with child scenes: every scene's GameObjects exist
+before any script runs; the loaded scene's scripts run `init`/`onEnable` first, then each child
+scene's, depth-first in child-scene order; `start` runs at the next frame after all of them.
+A script that needs another scene's script reads it in `start`, never relying on that script's
+own `start` having run. A scene load first unloads the old scenes (their
 `onDisable`, then `onDestroy`), then the new ones `init`: a singleton clearing
 `Manager.instance` in `onDestroy` does not clobber the new one. `GameObject.instantiate`
 returns after the copies' `init` and `onEnable` ran. `go:setActive(true)` runs `init` (first
@@ -1520,6 +1524,26 @@ without one the main camera hears. `go:addAudioReverbZone()` / `getAudioReverbZo
 (an `AudioReverbZoneComponent`: `enabled`, `minDistance`, `maxDistance`, `outputGroup`, `wet`, `roomSize`, `damp`,
 `width`). `AudioSourceComponent.occlusion`, `occlusionVolume`, `occlusionCutoff` (rw) and `occlusionAmount` (ro,
 0 open .. 1 blocked); `jasper://docs/audio` Audio Sources.
+
+Ambience (`jasper://docs/sound` Ambience): `go:addAmbienceZone()` / `getAmbienceZone()` / `removeAmbienceZone()` (an
+`AmbienceZoneComponent`: `enabled`, `shape` (`AmbienceZoneShape.SPHERE` / `BOX`), `radius`, `size` (Vector3), `priority`,
+`requireLineOfSight`, `events` (a table of Sound Event paths: a copy, assign the whole table; paths or GUIDs), `snapshot`,
+`fadeTime`). `Audio.setAmbience(events [, opts])` plays `events` (a Sound Event's path or GUID, a list of them; `{}` is
+silence) in place of the zones' choice, crossfaded over `opts.fade` (seconds, default 1) with `opts.snapshot`, until
+`Audio.setAmbience(nil [, {fade}])` hands back to the zones (default the active zone's Fade Time); it outlives scene
+loads (fading in again in the new scene) and ends at Play stop. `Audio.getAmbience()` -> `{zone = GameObject or nil,
+events = {path...}, fading, override, snapshot}`. `AudioSystem.stopAll()` silences the ambience until the zone changes or
+`Audio.setAmbience` is called; `Audio.stopAll()` leaves it. A scattered Sound Event played with `Audio.play` fires until
+`handle:stop()` (or `Audio.stopAll`).
+
+```lua run
+Audio.setAmbience({}, {fade = 0})
+assert(Audio.getAmbience().override == true)
+assert(#Audio.getAmbience().events == 0)
+Audio.setAmbience(nil)
+assert(Audio.getAmbience().override == false)
+assert(AmbienceZoneShape.BOX ~= AmbienceZoneShape.SPHERE)
+```
 
 `AudioMixer` (static, the project's Audio Mixer, Project Settings > Audio; `jasper://docs/audio`):
 `setFloat(name, value [, seconds [, opts]])` -> bool (an exposed parameter: a group volume in dB, an
