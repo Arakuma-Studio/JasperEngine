@@ -99,6 +99,8 @@ namespace jasperengine {
         static LitQuality litQuality(LitQuality quality);
         static int textureQuality(int projectQuality);
         static bool bloom(bool enabled);
+        // Spring Bones run (the tier's Spring Bones cell is not Off)
+        static bool springBones();
         static bool ssao(bool enabled);
         // Cavity's World samples (S100) after the tier's cap: the tier never turns Cavity off
         static int cavityWorldSamples(int samples);

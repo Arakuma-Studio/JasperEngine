@@ -67,6 +67,7 @@ namespace jasperengine::voxel {
 
         // The builds to start now. The caller may run them in any order.
         void takeRequests(std::vector<MeshBuildRequest>& out);
+        bool hasRequests() const { return !pendingRequests.empty(); }
         // Requests no longer wanted, because an LOD set was cancelled: a queue may drop them. A
         // running job's result is still welcome in the cache.
         void takeCancelled(std::vector<MeshId>& out);

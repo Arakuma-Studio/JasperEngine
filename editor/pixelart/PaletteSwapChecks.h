@@ -14,6 +14,7 @@
 #include "pixelart/RgbaImage.h"
 #include "texture/Material.h"
 
+#include "util/YamlValue.h"
 #include "yaml-cpp/yaml.h"
 
 #include <cstdint>
@@ -59,7 +60,7 @@ namespace jasperengine::editor::pixelart {
     struct PaletteSwapTextureFix {
         std::string texture;            // assets-relative
         bool importChanged = false;
-        YAML::Node importSettings;      // the section to write at TextureImportSettings::metaKey
+        YamlValue importSettings;       // the section to write at TextureImportSettings::metaKey
         bool samplerChanged = false;
         Texture sampler;                // the material's base texture with Nearest filters
     };

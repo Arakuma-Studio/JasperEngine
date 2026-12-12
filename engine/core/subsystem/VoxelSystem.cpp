@@ -746,6 +746,9 @@ void VoxelSystem::pollActivations(VolumeState& state){
         }
         state.firstSetActive = true;
     }
+    // An activation starts the LOD set that waited for it (a quality or radius change while a set was
+    // in flight): its builds go now, as nothing else asks for them until the focus moves
+    if (state.scheduler.hasRequests()) flushRequests(state);
 }
 
 void VoxelSystem::updateVolume(VolumeState& state, VoxelVolumeComponent& component, double dt){
@@ -1105,6 +1108,18 @@ std::vector<std::shared_ptr<const voxel::MeshOut>> VoxelSystem::getVisibleMeshes
 std::map<voxel::BlockKey, voxel::MeshId> VoxelSystem::getVisibleBlocks(Entity owner) const{
     const VolumeState* state = stateOf(owner);
     return state ? state->scheduler.visible() : std::map<voxel::BlockKey, voxel::MeshId>{};
+}
+
+bool VoxelSystem::hasPendingWork() const{
+    if (states.empty()) return false;
+    if (queue && (queue->queued() > 0 || queue->inFlight() > 0)) return true;
+    for (const auto& item : states){
+        const voxel::ChangeSetScheduler& scheduler = item.second->scheduler;
+        if (!item.second->uploadQueue.empty() || scheduler.hasRequests()) return true;
+        // an edit set went on screen: the next update asks for the LOD set again (updateFocus)
+        if (item.second->store && scheduler.wantsLodRefresh() && scheduler.inFlight() == 0) return true;
+    }
+    return false;
 }
 
 void VoxelSystem::finishPendingWork(){
