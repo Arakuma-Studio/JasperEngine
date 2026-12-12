@@ -39,6 +39,8 @@ namespace {
         double bufferSeconds = 0.0;
         Microphone::StopReason stopReason = Microphone::StopReason::None;
         bool stopPending = false;
+        // the OS prompt is up: another request waits for its answer instead of asking again
+        bool asking = false;
         std::vector<Microphone::PermissionCallback> permissionCallbacks;
         Microphone::StopCallback onStopped;
         std::map<std::string, MicrophoneClip> clips;
@@ -195,7 +197,10 @@ void Microphone::requestPermission(PermissionCallback callback){
     if (callback) mic.permissionCallbacks.push_back(std::move(callback));
     if (!mic.declared) return;
     MicrophoneBackend* platform = microphoneBackend();
-    if (platform->getPermission() == MicrophonePermission::Undetermined) platform->requestPermission();
+    if (!mic.asking && platform->getPermission() == MicrophonePermission::Undetermined) {
+        mic.asking = true;
+        platform->requestPermission();
+    }
 }
 
 std::vector<std::string> Microphone::getDevices(){
@@ -404,6 +409,7 @@ void Microphone::update(double unscaledSeconds){
     if (!mic.permissionCallbacks.empty()) {
         const MicrophonePermission permission = getPermission();
         if (permission != MicrophonePermission::Undetermined) {
+            mic.asking = false;
             // a callback may ask again: it waits for the next answer
             std::vector<PermissionCallback> callbacks;
             callbacks.swap(mic.permissionCallbacks);
@@ -436,6 +442,7 @@ void Microphone::shutdown(StopReason reason){
     mic.bufferSeconds = 0.0;
     mic.stopPending = false;
     mic.stopReason = StopReason::None;
+    mic.asking = false;
     mic.backend.reset();
 }
 

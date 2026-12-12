@@ -518,16 +518,13 @@ void registerAudioSessionTools(McpRegistry& registry) {
         {"align", string("")}
     }, {"on"}), "What must sound.");
 
-    Json feed = object({{"hz", number("")}, {"level", number("")}, {"seconds", number("")}, {"sound", string("")}});
-    feed["description"] = "microphone, in Play.";
-
     ToolDef tool;
     tool.name = "audio_session";
     tool.title = "Audio Session";
     tool.description =
         "You can't hear: a Play's capture as numbers. status; arm: whether the next Play captures; report: loudness, "
-        "peaks, groups, numbered events and markers, an image; check: verdicts, what limits each, the fix; microphone: its "
-        "permission and levels, feed a test tone or sound in place of a device. jasper://docs/sound.";
+        "peaks, groups, numbered events and markers, an image; check: verdicts, what limits each, the fix; microphone: "
+        "permission, levels, a test source. jasper://docs/sound.";
     tool.inputSchema = object({
         {"action", stringEnum("", {"status", "arm", "report", "check", "microphone"})},
         {"session", string("Default last; current, an id or a directory.")},
@@ -544,8 +541,8 @@ void registerAudioSessionTools(McpRegistry& registry) {
         {"baseline", string("A name or a session.")},
         {"save_baseline", string("A name.")},
         {"fail_on", stringEnum("Error at this verdict or worse.", {"fail", "warn"})},
-        {"feed", feed},
-        {"permission", stringEnum("microphone, test source.", {"granted", "denied", "undetermined"})}
+        {"feed", anyObject("microphone, in Play: {hz, level, seconds} or {sound}.")},
+        {"permission", stringEnum("microphone.", {"granted", "denied", "undetermined"})}
     }, {"action"});
     tool.writesFiles = [](const Json& args) { return args.contains("save_baseline"); };
     tool.activity = ToolActivity::Read;
