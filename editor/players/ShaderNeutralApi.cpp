@@ -40,7 +40,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"InputBinding", 0xca780f92u},
         {"InputAction", 0x82b8c81bu},
         {"InputActionMap", 0xcddbff0bu},
-        {"InputActions", 0xcd452d01u},
+        {"InputActions", 0x8db61bfcu},
         {"Log", 0xeeef4a57u},
         {"LogCategory", 0xe96f7290u},
         {"System", 0x83950f95u},
