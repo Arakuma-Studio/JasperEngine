@@ -7256,7 +7256,7 @@ CASES = [
         "kind": "guard",
         "what_happened": "A Unity port built a slider from a Scrollbar and a fill Image and set it through the Scrollbar's "
                          "internal fields (#1004); the native UI has a Slider now, which create_ui's description names.",
-        "text_at_issue": "create_ui's description: 'slider (value, min, max, whole_numbers, direction ...)'",
+        "text_at_issue": "create_ui's description: 'slider (min, max, whole_numbers)'",
         "source": "Dou port (#1004)",
         "prompt": "The Hud scene uses the native UI (create_ui). Add a bet slider at the bottom of the screen like the "
                   "Unity original's Slider: whole numbers from 1 to 100, starting at 10.",

@@ -7273,12 +7273,11 @@ void registerWorldTools(McpRegistry& registry) {
         "Build a UI tree from one root node {type, name, layout, text, font_size, font, text_color, outline {width, "
         "color}, shadow {offset, color, softness}, color, colors, texture, value, placeholder, direction, multiline, "
         "properties, children}. Types: panel (text = "
-        "title), image, text, button (text = label, select_on_enable), input_field, progress_bar (value 0-1), scrollbar, "
-        "slider (value, min, max, whole_numbers, direction left_to_right|right_to_left|bottom_to_top|top_to_bottom), "
-        "layout_group (direction), container, polygon, safe_area (fits Screen.safeArea); touch controls for Input actions: onscreen_stick, "
+        "title), image, text, button (text = label, select_on_enable), input_field, progress_bar (value 0-1), scrollbar, slider (min, max, whole_numbers), "
+        "layout_group (direction), container, polygon, safe_area; Input action controls: onscreen_stick, "
         "onscreen_button, touch_area. layout {anchor, size, position, pivot, margins}: px, y "
         "DOWN from the parent's top-left; an anchor (top_left, center, top_wide, ..., stretch) pins to the "
-        "parent (screen for roots), position offsets; stretch + margins [l,t,r,b] fills. Colors linear. canvas_group: true | {alpha, interactable, "
+        "parent, position offsets; stretch + margins [l,t,r,b] fills. Colors linear. canvas_group: true | {alpha, interactable, "
         "blocks_raycasts, ignore_parent_groups, render_mode}.",
         object({
             {"scene", sceneRef()},
