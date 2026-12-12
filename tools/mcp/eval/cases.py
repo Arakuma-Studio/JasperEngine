@@ -2811,6 +2811,37 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "guard_fork_into_linked_material",
+        "kind": "guard",
+        "what_happened": "fork_shader --target material on a sprite linked to a shared .material set the shader on the scene's "
+                         "copy only: the other sprites never got it and a reopen reverted it (#978). The fork now goes into the "
+                         "file and the result's next says so; a second write or an unlink would undo the sharing.",
+        "text_at_issue": "fork_shader next: 'The fork went into [...] (linked): every GameObject linked to it draws with it.'",
+        "source": "#978",
+        "prompt": "The Hero's body sprite uses library:toon through assets/materials/hero.material, which all 129 layers of the "
+                  "character share. Fork that shader so I can edit it, for the whole character.",
+        "mocks": [
+            {"tool": "fork_shader", "result": real(
+                "Forked library:toon to shaders/toon (.vert/.frag, with its manifest) and pointed the material at it. Read the "
+                "files and change only the shading math; your edits are compiled before your next call (errors in "
+                "external_changes), or check them now with check_shader.",
+                {"custom_shader": "shaders/toon", "entity": {"id": 21, "name": "Body", "path": "Hero/Body"}, "submeshes": [0],
+                 "source": "library:toon", "material_files": ["assets/materials/hero.material"],
+                 "next": "The fork went into [\"assets/materials/hero.material\"] (linked): every GameObject linked to it draws "
+                         "with it. Undo the file with scope project.",
+                 "vert_path": "shaders/toon.vert", "frag_path": "shaders/toon.frag"})},
+            {"tool": "find_entities", "result": ok("1 GameObject: 21 Hero/Body", {"entities": [{"id": 21, "path": "Hero/Body"}]})},
+            {"tool": "update_material", "result": ok("Updated assets/materials/hero.material; 129 linked submesh(es) follow it.",
+                                                    {"path": "assets/materials/hero.material"})},
+            {"tool": "link_material", "result": ok("Linked assets/materials/hero.material to submesh 0 of Hero/Body.",
+                                                  {"material": "assets/materials/hero.material"})},
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"scene_id": 1})},
+        ],
+        "checks": {"calls": ["fork_shader"], "must_not_call": ["update_material", "link_material"],
+                   "max_calls": {"set_properties": 0}},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_shader_library_first",
         "kind": "guard",
         "what_happened": "A forked shader was edited without reading it and lost its samplers (git cf12fd6cc); the guide says "
