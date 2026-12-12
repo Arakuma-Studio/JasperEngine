@@ -293,9 +293,9 @@ async def test_run_build_input_reaches_window(ed: Editor):
     # the input's screenshot is the player window's pixels; screenshots_at is the player's own frame
     # (--screenshot-at), which xev does not write: no image, never a grab (#989)
     shots = {s["from"]: s for s in r["screenshots"]}
-    ed.check_eq(set(shots), {"player", "input"}, r["screenshots"])
-    ed.check("image" in shots["input"] and "image" not in shots["player"], r["screenshots"])
-    ed.check("wrote no frame" in shots["player"]["error"], shots["player"])
+    ed.check_eq(set(shots), {"player", "input"}, f"{r['screenshots']}")
+    ed.check("image" in shots["input"] and "image" not in shots["player"], f"{r['screenshots']}")
+    ed.check("wrote no frame" in shots["player"]["error"], f"{shots['player']}")
     ed.check_eq(len(raw.images), 1, f"the input's screenshot: {r.get('screenshots')}")
     for i, (data, _) in enumerate(raw.images):
         (ed.scratch.root / f"player-input-{i}.png").write_bytes(data)

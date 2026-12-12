@@ -288,5 +288,5 @@ async def test_script_list_names_its_tools(ed: Editor):
                 'local Patrol = {\n    properties = {\n        { name = "speed", type = "float", default = 3.0 },\n    }\n}\nreturn Patrol\n'))
     await ed.call("set_properties", scene=sid, entity=entity, values={"script": {"scripts[0].speed": 5}})
     scripts = (await ed.call("list_scripts", scene=sid, entity=entity))["scripts"]
-    ed.check_eq(len(scripts), 1, scripts)
-    ed.check_eq(next(p["value"] for p in scripts[0]["properties"] if p["name"] == "speed"), 5, scripts)
+    ed.check_eq(len(scripts), 1, f"{scripts}")
+    ed.check_eq(next(p["value"] for p in scripts[0]["properties"] if p["name"] == "speed"), 5, f"{scripts}")

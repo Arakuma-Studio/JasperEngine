@@ -621,7 +621,7 @@ async def test_run_build_process_handling(ed: Editor):
     ed.check_in(f"pwd={sleep_dir.resolve()}", r["log"], "runs in its own directory")
     # it writes no frame of its own (--screenshot-at): no image, never the screen (the editor) instead (#989)
     ed.check(not raw.images, f"no image: {r.get('screenshot')}")
-    ed.check(r["screenshot"] is None and "wrote no frame" in r["screenshot_error"], r)
+    ed.check(r["screenshot"] is None and "wrote no frame" in r["screenshot_error"], f"{r}")
 
     await ed.check_error("run_build", path=str(sleep_dir / "missing"), contains="No executable")
     await ed.check_error("run_build", path="relative", contains="absolute")
@@ -675,8 +675,8 @@ async def test_run_build_screenshots_are_the_players_frames(ed: Editor):
     ed.check(not raw.is_error, raw.text)
     r = raw.value
     print("[test] timed shots:", raw.text[:600])
-    ed.check_eq([s.get("from") for s in r["screenshots"]], ["player", "player"], r["screenshots"])
-    ed.check_eq(len(raw.images), 2, r["screenshots"])
+    ed.check_eq([s.get("from") for s in r["screenshots"]], ["player", "player"], f"{r['screenshots']}")
+    ed.check_eq(len(raw.images), 2, f"{r['screenshots']}")
     for data, _ in raw.images:
         width, height, rgba = pngdiff.decode(data)
         ed.check_eq((width, height, bytes(rgba[:4]), bytes(rgba[-4:])), (8, 4, bytes([255, 0, 0, 255]), bytes([255, 0, 0, 255])),
@@ -702,7 +702,7 @@ async def test_run_build_screenshots_are_the_players_frames(ed: Editor):
     print("[test] host:", raw.text[:600])
     ed.check(not raw.is_error, raw.text)
     ed.check(not raw.images, f"no image: {raw.value.get('screenshots')}")
-    ed.check("no window of the player" in raw.value["screenshots"][0]["error"], raw.value["screenshots"])
+    ed.check("no window of the player" in raw.value["screenshots"][0]["error"], f"{raw.value['screenshots']}")
 
 
 async def test_run_build_refuses_unrecorded_or_changed_players(ed: Editor):
@@ -1024,8 +1024,8 @@ async def test_prebuilt_player_timed_screenshots():
         ed.check(not raw.is_error, raw.text)
         print("[test] run_build:", raw.text[:1500])
         shots = raw.value["screenshots"]
-        ed.check_eq([s.get("from") for s in shots], ["player", "player"], shots)
-        ed.check(all("image" in s for s in shots), shots)
+        ed.check_eq([s.get("from") for s in shots], ["player", "player"], f"{shots}")
+        ed.check(all("image" in s for s in shots), f"{shots}")
         width, height, rgba = pngdiff.decode(raw.images[shots[-1]["image"]][0])
         (ed.scratch.root / "timed-shot.png").write_bytes(raw.images[shots[-1]["image"]][0])
         centre = 4 * ((height // 2) * width + width // 2)
