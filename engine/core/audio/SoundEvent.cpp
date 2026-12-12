@@ -49,12 +49,17 @@ bool SoundEventSpatial::operator==(const SoundEventSpatial& o) const {
            rolloff == o.rolloff && doppler == o.doppler;
 }
 
+bool SoundEventScatter::operator==(const SoundEventScatter& o) const {
+    return intervalMin == o.intervalMin && intervalMax == o.intervalMax && radiusMin == o.radiusMin && radiusMax == o.radiusMax &&
+           heightMin == o.heightMin && heightMax == o.heightMax;
+}
+
 bool SoundEventDef::operator==(const SoundEventDef& o) const {
     return mode == o.mode && clips == o.clips && avoidRepeat == o.avoidRepeat && pitchMin == o.pitchMin &&
            pitchMax == o.pitchMax && volumeMin == o.volumeMin && volumeMax == o.volumeMax && delayMin == o.delayMin &&
            delayMax == o.delayMax && outputGroupId == o.outputGroupId && outputGroupName == o.outputGroupName &&
            maxInstances == o.maxInstances && steal == o.steal && cooldownMs == o.cooldownMs && priority == o.priority &&
-           loop == o.loop && spatial == o.spatial && type == o.type && unknownKeys == o.unknownKeys;
+           loop == o.loop && spatial == o.spatial && scatter == o.scatter && type == o.type && unknownKeys == o.unknownKeys;
 }
 
 const char* SoundEventDef::modeName(SoundEventMode mode) {
@@ -160,6 +165,16 @@ double SoundEventRng::uniform() {
 
 double SoundEventRng::range(double min, double max) {
     return min + uniform() * (max - min);
+}
+
+SoundEventScatterDraw jasperengine::drawScatter(const SoundEventScatter& scatter, uint64_t seed, const std::string& key, uint64_t index) {
+    SoundEventRng rng(seed, "scatter:" + key, index);
+    SoundEventScatterDraw draw;
+    draw.interval = rng.range(scatter.intervalMin, scatter.intervalMax);
+    draw.angle = rng.range(0.0, 2.0 * 3.14159265358979323846);
+    draw.radius = rng.range(scatter.radiusMin, scatter.radiusMax);
+    draw.height = rng.range(scatter.heightMin, scatter.heightMax);
+    return draw;
 }
 
 #endif // JASPERENGINE_SOUND_LAYER

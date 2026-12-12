@@ -75,6 +75,14 @@ namespace jasperengine::editor {
         // what a cook of a texture without settings stores: the inferred type and its reason (R2),
         // sRGB off for data, the shape, and a lookup's lossless unmipmapped cook
         static TextureImportSettings inferredSettings(const TextureInference& inference);
+        // Whether an inference is worth writing down (R2, Deviations 30): one with no reference
+        // behind it stays in memory, so the texture's first use decides its type, and opening a
+        // project leaves the metas of unused textures as they are
+        static bool hasEvidence(const TextureInference& inference);
+        // A stored block that is the inference of no reference and nothing else (what builds before
+        // Deviations 30 wrote on open): the first use infers it again. Any key an edit adds, or an
+        // explicit type (which drops inferredFrom), makes it the user's.
+        static bool isProvisional(const TextureImportSettings& stored);
 
         // One edge, classified. `componentsOf` gives the component names of an entity of a
         // referrer file (its sprites); `shaderTextureKind` the slots of the manifest's `@texture`
