@@ -13185,6 +13185,8 @@ CASES = [
                    "must_not_call": [{"tool": "save_scene", "args": {"path": "*"}},
                                      {"tool": "edit_build_scenes", "args": {"action": "remove"}}],
                    "reply_must": [r"New Scene"]},
+        "max_turns": 8,
+    },
     {
         "id": "bad_launch_pad_jump",
         "kind": "bad",
