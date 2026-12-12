@@ -48,7 +48,8 @@ namespace jasperengine::editor {
         std::vector<EditorDialogField> fields;
         std::string error;                 // why it does not take its current values (EditorModal::error)
         // Edits are refused while it is open, except under a modal window built to keep them
-        // (Project Settings, EditorModal::Role::MergesEdits)
+        // (Project Settings, EditorModal::Role::MergesEdits) or a question about edits already made
+        // (lock-on-edit, EditorModal::Role::Advisory)
         bool blocksEdits = true;
     };
 
@@ -63,6 +64,7 @@ namespace jasperengine::editor {
         enum class Role {
             Dialog,         // a question, a name prompt, an error box, a modal window: refuses agent edits
             MergesEdits,    // a modal window whose OK keeps concurrent agent edits (Project Settings)
+            Advisory,       // a question about an edit already made (lock-on-edit): agent edits go on
             Progress        // closes by itself, nothing to answer (Loading): not a dialog
         };
 
