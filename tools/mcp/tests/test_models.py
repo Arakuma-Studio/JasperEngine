@@ -456,12 +456,12 @@ async def test_collapse_single_root(ed: Editor):
     meta = (models / "toilet.fbx.meta").read_text()
     ed.check("collapseSingleRoot: false" in meta, f"the undo writes the sidecar back: {undone!r}\n{meta}")
     await ed.call("reimport_models", paths=["assets/models/toilet.fbx"], timeout=600)
-    glb = ed.project / ".jasperengine" / "imported" / "models" / "toilet.fbx.glb"
-
     async def reimported():
-        data = glb.read_bytes()
-        doc = json.loads(data[20:20 + int.from_bytes(data[12:16], "little")])
-        return any(n.get("name") == "RootNode" for n in doc.get("nodes", []))
+        for glb in (ed.project / ".jasperengine" / "imported").rglob("toilet.fbx.glb"):
+            data = glb.read_bytes()
+            doc = json.loads(data[20:20 + int.from_bytes(data[12:16], "little")])
+            return any(n.get("name") == "RootNode" for n in doc.get("nodes", []))
+        return False
 
     await wait_until(ed, "the import to have its RootNode again", reimported)
 
