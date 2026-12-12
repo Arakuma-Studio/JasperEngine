@@ -38,7 +38,7 @@ async def test_auto_pause_freezes_between_calls(ed: Editor):
         after = await clock(ed)
         ed.check_eq(after["frames"], before["frames"])
         ed.check_eq(after["game_time"], before["game_time"])
-        dt = await ed.call("eval_lua", code="return Engine.fixedDeltatime")
+        dt = await ed.call("eval_lua", code="return Time.captureDeltaTime")
         ed.check(abs(dt["values"][0] - 1 / 60) < 1e-9, dt)
         await ed.call("play", action="stop")
         await ed.call("play", action="start")

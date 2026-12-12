@@ -581,7 +581,7 @@ parents to the first script that defines it (otherwise the game gets Escape or B
 | `maxDeltatime` | rw | cap of a frame's delta (default 0.25 s; values <= 0 are ignored with a warning): `Time.maximumDeltaTime` |
 | `updateTime` | rw | fixed step in seconds (default 1/60), Unity's `Time.fixedDeltaTime`. Also `Engine.setUpdateTimeMS(ms)` |
 | `timeScale` | rw | game speed (Unity's `Time.timeScale`): scales the frame delta, physics steps, actions, animations, tweens, particles. 1 = real time, 0 = frozen (frames still draw, `onUpdate` runs with delta 0). Clamped to [0, 100] |
-| `fixedDeltatime` | rw | when > 0, every frame advances exactly this many seconds (before `timeScale`) whatever the wall clock measured: reproducible runs. 0 (default) = measured frame time. NOT the fixed step (that is `updateTime`): Unity's `Time.captureDeltaTime` |
+| `fixedDeltatime` | rw | the capture frame time, `Time.captureDeltaTime` (prefer that name); 0 (default, and in an exported game) = measured frames; when > 0 every frame advances exactly this many seconds (before `timeScale`): captures, reproducible runs. NOT the fixed step: `Time.fixedDeltaTime`. Reading this name logs one warning per Play |
 | `gameTime` | ro | scaled seconds the update loop has run since the game started (not while paused or held); 0 when the editor's Play starts, before the scripts' `init` |
 | `frameCount` | ro | frames the update loop has run since the game started (not while paused or held); 0 when the editor's Play starts |
 | `interpolationAlpha` | ro | fixed-step interpolation factor: how far the frame is between the last fixed step and the next (bodies are drawn this far from their pose before the last step) |
@@ -1914,9 +1914,8 @@ Dialogue.variables.save("slot1")                                 -- values and v
   `run_dialogue` (jasper://docs/dialogue).
 ### 2.16 Time (static, Unity's Time)
 
-The game clocks under their Unity names. `Engine.deltatime` and the other `Engine` names stay;
-prefer `Time` in new code: its names are Unity's and they avoid the `Engine.updateTime` /
-`Engine.fixedDeltatime` trap.
+The game clocks under their Unity names. The old `Engine` names stay (the table below maps
+them); prefer `Time` in new code.
 
 | Name | Kind | Notes |
 |---|---|---|
@@ -1935,7 +1934,7 @@ prefer `Time` in new code: its names are Unity's and they avoid the `Engine.upda
 | `smoothStartFrames` | rw | frames after a scene load whose delta is capped at `fixedDeltaTime`: a slow frame (shaders being made, first draws) becomes slow motion instead of a jump. Starts at Project Settings > Time > Smooth Start Frames (`time.smooth_start_frames`, default 0: off); read at each load, so a script may set it before `SceneManager.loadScene` |
 | `maximumFixedStepsPerFrame` | rw | fixed steps a frame may run; 0 (default) automatic: as many as `maximumDeltaTime` lets through, whatever the time scale (none dropped at time scale 1), also the most a higher value gives. A lower cap drops the rest of a long frame (one warning per Play) |
 | `droppedFixedSteps` | ro | fixed steps the cap dropped since Play (or the game) started |
-| `captureDeltaTime` | rw | when > 0 every frame advances exactly this many seconds (before `timeScale`); 0 = measured frames |
+| `captureDeltaTime` | rw | when > 0 every frame advances exactly this many seconds (before `timeScale`); 0 (default, and in an exported game) = measured frames. Not the fixed step (`fixedDeltaTime`) |
 | `smoothDeltaTime` | ro | exponential average of `deltaTime` |
 | `inFixedTimeStep` | ro | true inside `onFixedUpdate`, the physics step and the coroutines waiting for it |
 
