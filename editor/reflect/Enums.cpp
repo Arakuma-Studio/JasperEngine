@@ -25,6 +25,7 @@
 #include "component/LightComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/PostProcessingVolumeComponent.h"
 #include "component/ReflectionProbeComponent.h"
 #include "component/SpriteComponent.h"
@@ -276,6 +277,11 @@ namespace {
         {v(PostProcessingVolumeShape::GLOBAL), "global", "Global", "PostProcessingVolumeShape::GLOBAL"},
         {v(PostProcessingVolumeShape::BOX), "box", "Box", "PostProcessingVolumeShape::BOX"},
         {v(PostProcessingVolumeShape::SPHERE), "sphere", "Sphere", "PostProcessingVolumeShape::SPHERE"},
+    };
+
+    constexpr EnumItem kAmbienceZoneShapeItems[] = {
+        {v(AmbienceZoneShape::SPHERE), "sphere", "Sphere", "AmbienceZoneShape::SPHERE"},
+        {v(AmbienceZoneShape::BOX), "box", "Box", "AmbienceZoneShape::BOX"},
     };
 
     constexpr EnumItem kJoint2DTypeItems[] = {
@@ -985,6 +991,7 @@ namespace jasperengine::editor::reflect::enums {
     const EnumDesc kFogVolumeFalloff{"FogVolumeFalloff", kFogVolumeFalloffItems, v(FogVolumeFalloff::LINEAR)};
     const EnumDesc kFogVolumeShape{"FogVolumeShape", kFogVolumeShapeItems, v(FogVolumeShape::BOX)};
     const EnumDesc kFogZoneShape{"FogZoneShape", kFogZoneShapeItems, v(FogZoneShape::BOX)};
+    const EnumDesc kAmbienceZoneShape{"AmbienceZoneShape", kAmbienceZoneShapeItems, v(AmbienceZoneShape::SPHERE)};
     const EnumDesc kPostProcessingVolumeShape{"PostProcessingVolumeShape", kPostProcessingVolumeShapeItems, v(PostProcessingVolumeShape::GLOBAL)};
     const EnumDesc kJoint2DType{"Joint2DType", kJoint2DTypeItems, v(Joint2DType::DISTANCE)};
     const EnumDesc kJoint3DType{"Joint3DType", kJoint3DTypeItems, v(Joint3DType::FIXED)};

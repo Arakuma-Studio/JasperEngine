@@ -106,6 +106,7 @@ namespace jasperengine::editor::reflect {
     extern const ComponentDesc kDecalProjectorDesc;
     extern const ComponentDesc kAudioListenerDesc;
     extern const ComponentDesc kAudioReverbZoneDesc;
+    extern const ComponentDesc kAmbienceZoneDesc;
     // editor/vfx/VisualEffectReflect.cpp (docs/specs/VFX-visual-effects.md R24, R106)
     extern const ComponentDesc kVisualEffectDesc;
     extern const ComponentDesc kVolumetricCloudsDesc;
@@ -147,6 +148,7 @@ namespace jasperengine::editor::reflect {
     extern const ComponentDesc kTextEffectDesc;
     extern const ComponentDesc kVideoPlayerDesc;
     extern const ComponentDesc kSafeAreaDesc;
+    extern const ComponentDesc kWorldMarkerDesc;
     extern const ComponentDesc kAudioSnapshotDesc;
     extern const ComponentDesc kWaterExcluderDesc;
     extern const ComponentDesc kWaterWakeDesc;

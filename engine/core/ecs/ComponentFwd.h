@@ -81,6 +81,7 @@ namespace jasperengine{
     struct AudioListenerComponent;
     struct AudioReverbZoneComponent;
     struct LightProbeGroupComponent;
+    struct AmbienceZoneComponent;
     struct TitleArtRendererComponent;
     struct ScaleTracksComponent;
     struct ScaleTweenComponent;
@@ -123,6 +124,7 @@ namespace jasperengine{
     struct VertexColorsComponent;   // V1
     struct VideoPlayerComponent;
     struct VisualEffectComponent;   // VFX R24
+    struct WorldMarkerComponent;    // indicators-camera-avoidance-stick-response R8
     struct VolumetricCloudsComponent;
     struct VoxelVolumeComponent;
     struct VehicleDrivetrainComponent;   // S96

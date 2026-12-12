@@ -33,6 +33,7 @@ namespace jasperengine::editor::reflect::enums {
     extern const EnumDesc kFogVolumeFalloff;
     extern const EnumDesc kFogVolumeShape;
     extern const EnumDesc kFogZoneShape;
+    extern const EnumDesc kAmbienceZoneShape;
     extern const EnumDesc kPostProcessingVolumeShape;
     extern const EnumDesc kJoint2DType;
     extern const EnumDesc kJoint3DType;
