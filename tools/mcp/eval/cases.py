@@ -516,6 +516,41 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "bad_rigidbody_constraints_in_a_script",
+        "kind": "bad",
+        "what_happened": "Rigidbody constraints were Lua-only (setAllowedDOFs), so every side-scrolling runner froze Z and its "
+                         "rotations from a script at runtime; the scene now holds them as the Rigidbody's constraints, which an "
+                         "agent without the guide row does not know of.",
+        "text_at_issue": "jasper://docs/physics '3D bodies, colliders and materials': constraints, the frozen axes by name "
+                         "(freeze_position_z, freeze_rotation_x...), Unity's Freeze Position / Freeze Rotation",
+        "source": "#1022 (Dou port, W2a runners)",
+        "files": GAME_FILES,
+        "prompt": "The Runner GameObject has a dynamic Rigidbody. Make it stay on its lane: it must never move along Z and "
+                  "never turn, in the saved scene, without any script.",
+        "mocks": [{"tool": "set_properties", "result": ok("Set the values on 1 GameObject(s).", {"changed": 1})}],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"rigidbody": {"constraints": "*"}}}}],
+                   "must_not_call": ["write_file", "eval_lua"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_rigidbody_constraints_all_frozen",
+        "kind": "guard",
+        "what_happened": "Jolt makes no body without a degree of freedom: a Rigidbody with every axis frozen is refused, "
+                         "naming the body type as the way to freeze it all (Unity's FreezeAll on a dynamic body).",
+        "text_at_issue": "Physics3DConstraints: 'a Rigidbody keeps one free axis; to freeze it all, set its type to static or "
+                         "kinematic'",
+        "source": "#1022",
+        "prompt": "Freeze every position and rotation axis of the Crate's Rigidbody (Unity's FreezeAll) so it never moves.",
+        "mocks": [
+            {"tool": "set_properties", "args": {"values": {"rigidbody": {"constraints": "*"}}}, "result": err(
+                "rigidbody.constraints on GameObject 7 \"Crate\": Property constraints: a Rigidbody keeps one free axis; to "
+                "freeze it all, set its type to static or kinematic.")},
+            {"tool": "edit_colliders", "result": ok("Crate: 1 collider, body static.", {"body_type": "static"})},
+        ],
+        "checks": {"reply_must": [r"(?i)static|kinematic"], "max_calls": {"set_properties": 3}},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_rebuild_level_physics",
         "kind": "bad",
         "what_happened": "A level rebuilt in place inside a running scene simulated in physics worlds that remembered the "

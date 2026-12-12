@@ -300,6 +300,14 @@ bool isPlayerMaskGuidProperty(ComponentType component, const std::string& proper
            endsWith(propertyName, "].maskGuid");
 }
 
+// A Rigidbody's constraints: read and written in its reflected field's form, the frozen axes by
+// name over the allowed-DOF bits it stores (the field refuses an unknown name and all six)
+const reflect::FieldDesc* rigidbodyConstraintsField(ComponentType component, const std::string& propertyName) {
+    if (component != ComponentType::RigidbodyComponent || propertyName != "constraints") return nullptr;
+    const reflect::ComponentDesc* desc = reflect::find(component);
+    return desc ? reflect::findField(*desc, propertyName) : nullptr;
+}
+
 // A Vertex Animator's animation: a .vat (its GUID follows it, read-only over MCP)
 bool isVertexAnimationProperty(ComponentType component, const std::string& propertyName) {
     return component == ComponentType::VertexAnimatorComponent && propertyName == "animation";
@@ -3032,6 +3040,9 @@ Json McpValues::readProperty(ReadContext& ctx, const std::string& name, const Pr
         case PropertyType::Ease:
             return enumToJson((int)static_cast<Ease*>(ref)->getType(), easeOptions());
         case PropertyType::UInt:
+            if (const reflect::FieldDesc* field = rigidbodyConstraintsField(ctx.component, name)) {
+                return yamlToJson(field->ops->toYaml(*field, ref, reflect::EncodeContext{}));
+            }
             if (ctx.component == ComponentType::AudioSourceComponent && name == "playOn") {
                 Json names = Json::array();
                 const unsigned int flags = *static_cast<unsigned int*>(ref);
@@ -3697,6 +3708,15 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
                                          Ease(static_cast<EaseType>(parsed)), onChanged);
         }
         case PropertyType::UInt:
+            if (const reflect::FieldDesc* field = rigidbodyConstraintsField(component, propertyName)) {
+                uint8_t allowed = 0;
+                std::string why;
+                if (!field->ops->fromYaml(*field, jsonToYaml(value), &allowed, reflect::DecodeContext{}, why)) {
+                    error = "Property " + propertyName + ": " + why + ".";
+                    return nullptr;
+                }
+                return new PropertyCmd<unsigned int>(project, sceneId, entity, component, propertyName, allowed, onChanged);
+            }
             if (component == ComponentType::AudioSourceComponent && propertyName == "playOn") {
                 if (!value.is_array()) return expect("a list of names (ui_click, ui_press, ui_hover, collision_2d, collision_3d, sensor_2d, sensor_3d)");
                 unsigned int flags = 0;
