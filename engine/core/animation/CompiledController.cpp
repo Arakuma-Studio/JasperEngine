@@ -267,6 +267,26 @@ namespace{
                 state.mirror = stateDef.mirror;
                 state.footIK = stateDef.footIK;
                 state.retarget = stateDef.retarget;
+                if (!stateDef.variations.empty() && state.motion.kind != CompiledMotion::Kind::Tree){
+                    const bool humanoid = stateDef.mirror || stateDef.footIK || stateDef.retarget;
+                    state.variationBegin = (uint32_t)out.variations.size();
+                    for (size_t v = 0; v < stateDef.variations.size(); v++){
+                        const StateVariationDef& variation = stateDef.variations[v];
+                        CompiledVariation compiled;
+                        compiled.weight = std::isfinite(variation.weight) ? std::min(std::max(variation.weight, 0.0f), VARIATION_WEIGHT_MAX) : 0.0f;
+                        if (!variation.clip.path.empty()) compiled.clip = clipSlot(variation.clip, humanoid);
+                        else compiled.weight = 0.0f;
+                        out.variations.push_back(compiled);
+                    }
+                    state.variationCount = (uint32_t)stateDef.variations.size();
+                    state.avoidRepeat = stateDef.avoidRepeat;
+                    state.pickOn = stateDef.pickOn;
+                }
+                state.variationParameter = parameter(stateDef.variationParameter, stateAt + ".variation_parameter", "variation parameter");
+                if (state.variationParameter >= 0 && def.parameters[(size_t)state.variationParameter].type != AnimatorParameterType::Int){
+                    warn(stateAt + ".variation_parameter", "variation parameter: \"" + stateDef.variationParameter + "\" is not an Int");
+                    state.variationParameter = -1;
+                }
                 state.nameHash = animatorNameHash(state.name);
                 state.fullPathHash = animatorNameHash(state.fullPath);
                 machineNodes[(size_t)index][stateDef.name] = {TransitionTargetKind::State, (int)out.states.size()};
