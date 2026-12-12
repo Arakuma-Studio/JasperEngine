@@ -35,6 +35,7 @@
 #include "component/AudioSnapshotComponent.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
+#include "component/LightProbeGroupComponent.h"
 #include "component/AmbienceZoneComponent.h"
 #include "asset/AssetMap.h"
 #include "component/ButtonComponent.h"
@@ -893,6 +894,12 @@ void LuaBinding::registerECSClasses(lua_State *L){
         .addProperty("roomSize", &AudioReverbZoneComponent::roomSize, &AudioReverbZoneComponent::roomSize)
         .addProperty("damp", &AudioReverbZoneComponent::damp, &AudioReverbZoneComponent::damp)
         .addProperty("width", &AudioReverbZoneComponent::width, &AudioReverbZoneComponent::width)
+        .endClass();
+    // docs/specs/baked-probes-and-indirect.md R11 (bake data: read where the bake places probes)
+    luabridge::getGlobalNamespace(L)
+        .beginClass<LightProbeGroupComponent>("LightProbeGroupComponent")
+        .addProperty("size", &LightProbeGroupComponent::size, &LightProbeGroupComponent::size)
+        .addProperty("spacing", &LightProbeGroupComponent::spacing, &LightProbeGroupComponent::spacing)
         .endClass();
 
 #if JASPERENGINE_SOUND_LAYER

@@ -64,6 +64,9 @@ are the `vcs` group: `tool_groups` enable `["vcs"]` lists them.
   projects) or Subversion locks. A file locked by someone else shows `lock: "locked_by_other"`
   and its owner; breaking it is `unlock_files` with `force: true` and `confirm: true`: tell them
   first.
+- Lock on Edit (`editor.vcs.lock_on_edit`: off, ask, auto) asks "Lock <file>?" after an edit of a
+  lockable file. The call that made the edit says so, with the `respond_dialog` choices. Other edits
+  go on meanwhile.
 - `sync_remote` runs `action` fetch, pull (fast-forward only) or push (never forced) as a job;
   pull and push need `confirm: true`. Credentials come from the user's own setup: a prompt is
   never shown, so a remote that asks for a password fails with git's message.

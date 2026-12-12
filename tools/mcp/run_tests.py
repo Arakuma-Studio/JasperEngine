@@ -132,6 +132,15 @@ async def _run_file(path: Path, filt: list[str], results_path: Path, url: str | 
     ed_skip: str | None = None
     results = []
 
+    async def close_editor(e: harness.Editor) -> None:
+        """Closes the file's editor; a crash as it exits is one more failed result of the file."""
+        await e.close()
+        if not e.exit_crash:
+            return
+        name = harness.exit_crash_test(f"{path.name}::")
+        print(f"FAIL {name} (0.0s)\n     " + e.exit_crash.replace("\n", "\n     "), flush=True)
+        results.append({"name": name, "status": "fail", "detail": e.exit_crash, "seconds": 0.0, "kind": "exit_crash"})
+
     async def get_editor() -> harness.Editor:
         nonlocal ed, ed_error, ed_skip
         if ed is not None:
@@ -193,10 +202,10 @@ async def _run_file(path: Path, filt: list[str], results_path: Path, url: str | 
                 await asyncio.wait_for(ed.session.send_ping(), 10)
             except Exception:  # noqa: BLE001
                 print(f"     [runner] editor unresponsive after {name}; restarting it", flush=True)
-                await ed.close()
+                await close_editor(ed)
                 ed = None
     if ed is not None:
-        await ed.close()
+        await close_editor(ed)
     # a chunk's test that the file no longer has: reported, never silently dropped
     for name in [n for n in (only or []) if n not in {t for t, _ in tests}]:
         detail = f"the plan names {path.name}::{name}, which the file does not have"
@@ -675,7 +684,9 @@ def main() -> int:
     if all_results and not (args.fake or args.url):
         with contextlib.suppress(OSError):
             TEST_SECONDS.parent.mkdir(parents=True, exist_ok=True)
-            TEST_SECONDS.write_text(json.dumps({**test_seconds, **{r["name"]: r["seconds"] for r in all_results}},
+            # (an exit crash is no test of its own)
+            TEST_SECONDS.write_text(json.dumps({**test_seconds, **{r["name"]: r["seconds"] for r in all_results
+                                                                   if r.get("kind") != "exit_crash"}},
                                                indent=1, sort_keys=True))
     shutil.rmtree(tmp, ignore_errors=True)
     setup = setup_report(setups)

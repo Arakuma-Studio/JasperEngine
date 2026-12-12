@@ -7,6 +7,7 @@
 #include "component/RectTransformComponent.h"
 #include "component/AudioSourceComponent.h"
 #include "component/FogComponent.h"
+#include "component/SpringBonesComponent.h"
 #include "component/VolumetricCloudsComponent.h"
 #include "component/AnimationPlayerComponent.h"
 #include "component/Joint2DComponent.h"
@@ -563,6 +564,16 @@ namespace {
     };
 
     // S105 (docs/specs/S105-baked-dynamic-lighting.md R10, R2, R42): stored as ints, append only
+    // docs/specs/baked-probes-and-indirect.md R2, R16, R22
+    constexpr EnumItem kMaterialEmissionGIItems[] = {
+        {v(MaterialEmissionGI::BAKED), "baked", "Baked", "MaterialEmissionGI::BAKED"},
+        {v(MaterialEmissionGI::NONE), "none", "None", "MaterialEmissionGI::NONE"},
+    };
+    constexpr EnumItem kLightProbeUsageItems[] = {
+        {v(LightProbeUsage::BLEND_PROBES), "blend_probes", "Blend Probes", "LightProbeUsage::BLEND_PROBES"},
+        {v(LightProbeUsage::OFF), "off", "Off", "LightProbeUsage::OFF"},
+    };
+
     constexpr EnumItem kLightBakeModeItems[] = {
         {v(LightBakeMode::REALTIME), "realtime", "Realtime", "LightBakeMode::REALTIME"},
         {v(LightBakeMode::MIXED), "mixed", "Mixed", "LightBakeMode::MIXED"},
@@ -794,6 +805,7 @@ namespace {
     constexpr EnumItem kReflectionProbeModeItems[] = {
         {v(ReflectionProbeMode::STATIC), "static", "Static", "ReflectionProbeMode::STATIC"},
         {v(ReflectionProbeMode::DYNAMIC), "dynamic", "Dynamic", "ReflectionProbeMode::DYNAMIC"},
+        {v(ReflectionProbeMode::BAKED), "baked", "Baked", "ReflectionProbeMode::BAKED"},
     };
 
     constexpr EnumItem kReflectionProbeUpdateModeItems[] = {
@@ -855,6 +867,11 @@ namespace {
     constexpr EnumItem kCapsuleCastShadowsItems[] = {
         {v(CapsuleCastShadows::ON), "on", "On", "CapsuleCastShadows::ON"},
         {v(CapsuleCastShadows::CAPSULES_ONLY), "capsules_only", "Capsules Only", "CapsuleCastShadows::CAPSULES_ONLY"},
+    };
+
+    constexpr EnumItem kSpringColliderShapeItems[] = {
+        {v(SpringColliderShape::SPHERE), "sphere", "Sphere", "SpringColliderShape::SPHERE"},
+        {v(SpringColliderShape::CAPSULE), "capsule", "Capsule", "SpringColliderShape::CAPSULE"},
     };
 
     // Unity's CapsuleCollider Direction names
@@ -1007,6 +1024,8 @@ namespace jasperengine::editor::reflect::enums {
     const EnumDesc kLightType{"LightType", kLightTypeItems, v(LightType::DIRECTIONAL)};
     const EnumDesc kAreaLightShape{"AreaLightShape", kAreaLightShapeItems, v(AreaLightShape::RECTANGLE)};
     const EnumDesc kLightBakeMode{"LightBakeMode", kLightBakeModeItems, v(LightBakeMode::REALTIME)};
+    const EnumDesc kMaterialEmissionGI{"MaterialEmissionGI", kMaterialEmissionGIItems, v(MaterialEmissionGI::BAKED)};
+    const EnumDesc kLightProbeUsage{"LightProbeUsage", kLightProbeUsageItems, v(LightProbeUsage::BLEND_PROBES)};
     const EnumDesc kLightEffect{"LightEffect", kLightEffectItems, v(LightEffect::NONE)};
     const EnumDesc kLightPattern{"LightPattern", kLightPatternItems, v(LightPattern::NONE)};
     const EnumDesc kLodFadeMode{"LodFadeMode", kLodFadeModeItems, v(LodFadeMode::CROSS_FADE)};
@@ -1047,6 +1066,7 @@ namespace jasperengine::editor::reflect::enums {
     const EnumDesc kTransparencyMode{"TransparencyMode", kTransparencyModeItems, v(TransparencyMode::SORTED)};
     const EnumDesc kCapsuleCastShadows{"CapsuleCastShadows", kCapsuleCastShadowsItems, v(CapsuleCastShadows::ON)};
     const EnumDesc kCapsuleDirection{"CapsuleDirection", kCapsuleDirectionItems, v(CapsuleDirection::Y_AXIS)};
+    const EnumDesc kSpringColliderShape{"SpringColliderShape", kSpringColliderShapeItems, v(SpringColliderShape::SPHERE)};
     const EnumDesc kTextureAlphaBorder{"TextureAlphaBorder", kTextureAlphaBorderItems, v(TextureAlphaBorder::AUTO), nullptr, kTextureAlphaBorderOrder};
     const EnumDesc kTextureFilter{"TextureFilter", kTextureFilterItems, v(TextureFilter::LINEAR)};
     const EnumDesc kInputFieldKeyboardType{"InputFieldKeyboardType", kInputFieldKeyboardTypeItems, v(InputFieldKeyboardType::DEFAULT)};

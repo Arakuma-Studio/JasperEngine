@@ -2180,6 +2180,20 @@ OVERRIDES.update({
 OVERRIDES[('Animator', 'setLayerMeshSpaceRotation')] = {'overloads': [([('layer', 'integer|string'), ('enabled', 'boolean')], '')]}
 OVERRIDES[('Animator', 'getLayerMeshSpaceRotation')] = {'overloads': [([('layer', 'integer|string')], 'boolean')]}
 
+# skeleton-sharing-spring-bones-variations.md R15, R39: read from the stack (a GameObject or its id,
+# a chain by index or name, a table of settings)
+OVERRIDES[('Model', 'getUnmatchedBones')] = {
+    'doc': ["The names of the skins' joints that found no bone of the Root Bone Source (they keep the model's own)."],
+    'overloads': [([], 'string[]')]}
+OVERRIDES[('SpringBones', 'getChain')] = {
+    'doc': ["A chain's settings by index (0-based) or name; an unknown chain is an error."],
+    'overloads': [([('chain', 'integer|string')], '{name: string, rootBone: string, enabled: boolean, stiffness: number, damping: number, '
+                                                  'gravity: Vector3, drag: number, angleLimit: number, radius: number}')]}
+OVERRIDES[('SpringBones', 'setChain')] = {
+    'doc': ["Sets the fields the table gives of a chain (by index, 0-based, or name), clamped to their ranges."],
+    'overloads': [([('chain', 'integer|string'), ('settings', '{enabled?: boolean, stiffness?: number, damping?: number, gravity?: Vector3, '
+                                                             'drag?: number, angleLimit?: number, radius?: number}')], '')]}
+
 # Line and Trail Renderers (lines and trails spec 6.6): the points by 0-based index (Unity's
 # SetPosition / GetPosition); an index out of range raises an error naming positionCount.
 # setPosition(x, y[, z]) is still the GameObject's own position
@@ -2609,6 +2623,17 @@ OVERRIDES.update({
         'overloads': [([('text', 'string'), ('scale?', 'integer')], 'integer, integer')]},
 })
 
+# light probes (GameObjectClassesLua.cpp, docs/specs/baked-probes-and-indirect.md R57): sample is a lua_CFunction
+OVERRIDES.update({
+    ('LightProbes', 'sample'): {
+        'doc': ["The light the scene's baked light probes give a surface at `position` facing `normal` (default up),",
+                'linear RGB to multiply by albedo; the scene ambient where no probe reaches.'],
+        'overloads': [([('scene', 'Scene'), ('position', 'Vector3'), ('normal?', 'Vector3')], 'Vector3')]},
+    ('LightProbes', 'count'): {
+        'doc': ["The baked light probes the scene's bake holds (0 without a bake or probes)."],
+        'overloads': [([('scene', 'Scene')], 'integer')]},
+})
+
 # grid tilemaps (S50, TilemapClassesLua.cpp): multiple results and name-or-index terrains
 _TERRAIN = 'string|integer'
 OVERRIDES.update({
@@ -3010,6 +3035,8 @@ PROPERTY_OVERRIDES = {
     ('Mesh', 'material'): ('Material', True),
     # the active GPU quirks' names
     ('Device', 'gpuQuirks'): ('string[]', True),
+    # Wear on Skeleton: a GameObject or its id; nil when the model wears its own skeleton
+    ('Model', 'rootBoneSource'): ('GameObject|nil', False),
     # the Particle System module views (binding/stubs/ParticleSystemModules.lua, from
     # tools/gen_particle_stubs.py): live views, not copies
     **{('ParticleSystem', _m): ('ParticleSystem' + _m[0].upper() + _m[1:] + 'Module', False) for _m in (
@@ -4535,6 +4562,38 @@ OVERRIDES[('DebugOverlay', 'getVariables')] = {
 OVERRIDES[('DebugOverlay', 'differences')] = {
     'doc': ['The variables off their default (the console\'s `differences`).'],
     'overloads': [([], 'ConsoleDifference[]')]}
+
+# Debug (engine/core/script/binding/DebugClassesLua.cpp, docs/specs/script-debugging.md): Debug Draw's
+# shapes and Debug.breakPlay, lua_CFunctions reading their optional arguments by type
+_DEBUG_STYLE = [('color?', 'Vector4|Vector3'), ('duration?', 'number'), ('depthTest?', 'boolean')]
+_DEBUG_DURATION = ('Duration 0 (default) lasts one fixed step (it stays while paused), seconds are unscaled, -1 lasts until the '
+                   'scene unloads. Play and development players only (Project Settings > Debug > Debug Draw); off, the call does nothing.')
+OVERRIDES[('Debug', 'drawLine')] = {
+    'doc': ['Draws a line in the world (Unity\'s Debug.DrawLine), white unless `color`; depth tested unless `depthTest` is false.',
+            _DEBUG_DURATION],
+    'overloads': [([('from', 'Vector3'), ('to', 'Vector3')] + _DEBUG_STYLE, '')]}
+OVERRIDES[('Debug', 'drawRay')] = {
+    'doc': ['Draws a ray `direction` long from `origin` (Unity\'s Debug.DrawRay).', _DEBUG_DURATION],
+    'overloads': [([('origin', 'Vector3'), ('direction', 'Vector3')] + _DEBUG_STYLE, '')]}
+OVERRIDES[('Debug', 'drawWireBox')] = {
+    'doc': ['Draws the edges of a box of `size` centred on `center`, turned by `rotation`.', _DEBUG_DURATION],
+    'overloads': [([('center', 'Vector3'), ('size', 'Vector3'), ('rotation?', 'Quaternion')] + _DEBUG_STYLE, ''),
+                  ([('center', 'Vector3'), ('size', 'Vector3')] + _DEBUG_STYLE, '')]}
+OVERRIDES[('Debug', 'drawWireSphere')] = {
+    'doc': ['Draws three circles of `radius` round `center`.', _DEBUG_DURATION],
+    'overloads': [([('center', 'Vector3'), ('radius', 'number')] + _DEBUG_STYLE, '')]}
+OVERRIDES[('Debug', 'drawText')] = {
+    'doc': ['Draws a label at a world position, facing the camera, at most 63 characters; on top of the scene unless',
+            '`depthTest` is true.', _DEBUG_DURATION],
+    'overloads': [([('position', 'Vector3'), ('text', 'string|number')] + _DEBUG_STYLE, '')]}
+OVERRIDES[('Debug', 'clear')] = {
+    'doc': ['Removes every shape Debug.draw* made, in every scene.'],
+    'overloads': [([], '')]}
+OVERRIDES[('Debug', 'breakPlay')] = {
+    'doc': ['Pauses the editor\'s Play at the end of this frame (Unity\'s Debug.Break) and logs the line it was called from,',
+            'with the locals (get_play_state breakpoint_hits). Does nothing in exported games.'],
+    'overloads': [([], '')]}
+PROPERTY_OVERRIDES[('Debug', 'drawEnabled')] = ('boolean', False)
 
 # Culling Groups and Simulation Culling (engine/core/script/binding/CullingClassesLua.cpp): the
 # lua_CFunctions taking 1-based indices, GameObjects or ids, Lua lists and functions

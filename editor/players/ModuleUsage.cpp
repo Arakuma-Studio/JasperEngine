@@ -519,7 +519,9 @@ namespace {
             if (auto it = tables.nameModules.find(name); it != tables.nameModules.end())
                 for (const std::string& module : it->second) add(module, where, name);
             if (tables.videoNames.count(name)) addVideo(where, name);
-            if (tables.shaderNames.count(name)) add("runtimeshaders", where, name);
+            // Debug.draw* (script-debugging R29): lines like Physics.debugDraw's, when the build draws them
+            if (tables.shaderNames.count(name) && (scan.debugDrawInBuilds || !ShaderNeutralApi::isDebugDrawName(name)))
+                add("runtimeshaders", where, name);
             for (const auto& [member, modules] : creatingMembers())
                 if (member == name)
                     for (const std::string& module : modules) add(module, where, name + " (creates bodies)");
@@ -695,6 +697,7 @@ ModuleScan ModuleUsageDetector::collect(Project* project) {
     const DebugSettings::Mode overlay = project->getDebugSettings().overlay;
     scan.debugOverlayInBuilds = overlay == DebugSettings::Mode::AllBuilds ||
                                 (overlay == DebugSettings::Mode::Development && project->isDevelopmentBuild());
+    scan.debugDrawInBuilds = project->getDebugSettings().drawEnabled(project->isDevelopmentBuild());
     for (const SceneScriptSource& script : project->getBuildCppScripts())
         if (!script.path.empty()) scan.cppScripts.push_back(script.path.generic_string());
     for (SceneProject& scene : project->getScenes()) {

@@ -5,8 +5,7 @@
 // REQ-30, AC24 (a)): a gizmo object per GameObject took a system entity each (light 2, camera 2,
 // sound 1, body 1), and the system range is 1..1000, so a large scene logged "No free system
 // entity slot" and lost its gizmos. A kind takes a fixed number of system entities now, whatever
-// the number of objects.
-//
+// the number of objects.//
 // The zone gizmos (docs/specs/ambience-zones.md R20, AC13): where the handles of a selected Ambience Zone
 // (sphere, turned and scaled box) and Audio Reverb Zone sit, what a drag along a handle's axis sets, the 2D
 // view's handles in XY, and nothing gathered without a selected zone.
@@ -20,13 +19,16 @@
 #include "AppSettings.h"
 #include "Engine.h"
 #include "Project.h"
+#include "object/Camera.h"
+#include "render/SceneRender.h"
 #include "component/LightComponent.h"
 #include "component/RigidbodyComponent.h"
+#include "component/SpringBonesComponent.h"
 #include "component/Transform.h"
-#include "component/AmbienceZoneComponent.h"
-#include "component/AudioReverbZoneComponent.h"
-#include "math/Ray.h"
 #include "render/gizmo/ZoneGizmos.h"
+#include "math/Ray.h"
+#include "component/AudioReverbZoneComponent.h"
+#include "component/AmbienceZoneComponent.h"
 
 #include <cmath>
 #include <filesystem>
@@ -118,6 +120,42 @@ TEST(SceneRenderGizmos, SystemEntitiesPerKind) {
     sceneProject->isModified = false;
 }
 
+// A Spring Bones collider's handles are picked only while Gizmos > Animation > Spring Bones draws them
+// (R35): with the gizmo off, a click on the collider selects through it instead of starting a drag.
+TEST(SceneRenderGizmos, SpringHandlesArePickedOnlyWithTheGizmoOn) {
+    Project* project = gizmoProject();
+    project->createNewScene("SpringHandles", SceneType::SCENE_3D);
+    const uint32_t sceneId = project->getSelectedSceneId();
+    SceneProject* sceneProject = project->getScene(sceneId);
+    ASSERT_TRUE(sceneProject && sceneProject->scene && sceneProject->sceneRender);
+    SceneRender* render = sceneProject->sceneRender;
+    project->updateSceneRender(sceneId);
+
+    const Vector3 centre = render->getCamera()->getWorldTarget();
+    const Entity owner = addObject(sceneProject, centre);
+    SpringBonesComponent springs;
+    SpringBoneCollider collider;
+    collider.radius = 0.5f;
+    springs.colliders.push_back(collider);
+    sceneProject->scene->addComponent<SpringBonesComponent>(owner, springs);
+    sceneProject->selectedEntities = {owner};
+
+    sceneProject->displaySettings.showSpringBones = true;
+    project->updateSceneRender(sceneId);
+    project->updateSceneRender(sceneId);
+    Vector3 handle;
+    ASSERT_TRUE(render->getSpringHandleWorld(owner, 0, handle));
+    Vector2 screen;
+    ASSERT_TRUE(render->worldToScreen(handle, screen));
+    EXPECT_EQ(render->hitTestSpringHandle(owner, screen.x, screen.y), 0) << "the centre handle under the mouse, the gizmo on";
+
+    sceneProject->displaySettings.showSpringBones = false;
+    project->updateSceneRender(sceneId);
+    EXPECT_EQ(render->hitTestSpringHandle(owner, screen.x, screen.y), -1) << "no handle with the gizmo off";
+
+    sceneProject->selectedEntities.clear();
+    sceneProject->isModified = false;
+}
 
 namespace {
 

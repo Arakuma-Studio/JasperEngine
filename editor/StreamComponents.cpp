@@ -171,6 +171,8 @@ YAML::Node editor::Stream::encodeMeshComponent(const MeshComponent& mesh, bool e
         node["contributeBakedLighting"] = YamlNumbers::text(mesh.contributeBakedLighting);
     if (mesh.lightmapScale != 1.0f)
         node["lightmapScale"] = YamlNumbers::text(mesh.lightmapScale);
+    if (mesh.lightProbeUsage != LightProbeUsage::BLEND_PROBES)
+        node["lightProbeUsage"] = StreamSchema::lightProbeUsage().toString(mesh.lightProbeUsage);
     // (S55) written when off
     if (!mesh.allowGpuInstancing)
         node["allowGpuInstancing"] = YamlNumbers::text(mesh.allowGpuInstancing);
@@ -308,6 +310,7 @@ MeshComponent editor::Stream::decodeMeshComponent(const YAML::Node& node, const 
     // omitted at their defaults (S105 R14); a scale out of 0.01..16 is clamped into it
     mesh.contributeBakedLighting = node["contributeBakedLighting"] ? YamlNumbers::as<bool>(node["contributeBakedLighting"]) : false;
     mesh.lightmapScale = std::clamp(decodeFinite(node["lightmapScale"], 1.0f), 0.01f, 16.0f);
+    mesh.lightProbeUsage = node["lightProbeUsage"] ? decodeEnum(node, "lightProbeUsage", StreamSchema::lightProbeUsage()) : LightProbeUsage::BLEND_PROBES;
     // omitted when true (scenes from before S55 allow it)
     mesh.allowGpuInstancing = node["allowGpuInstancing"] ? YamlNumbers::as<bool>(node["allowGpuInstancing"]) : true;
     // omitted when false (older scenes have none)
@@ -1140,6 +1143,8 @@ YAML::Node editor::Stream::encodeModelComponent(const ModelComponent& model) {
     if (model.preserveHierarchy) node["preserveHierarchy"] = true;
 
     node["skeleton"] = static_cast<uint32_t>(model.skeleton);
+    // Wear on Skeleton: written only when set, so files with models save as before
+    if (model.rootBoneSource != NULL_ENTITY) node["rootBoneSource"] = static_cast<uint32_t>(model.rootBoneSource);
 
     YAML::Node animsNode(YAML::NodeType::Sequence);
     for (const auto& anim : model.animations) {
@@ -1224,6 +1229,8 @@ ModelComponent editor::Stream::decodeModelComponent(const YAML::Node& node, cons
         }
     }
     if (node["skeleton"]) model.skeleton = static_cast<Entity>(YamlNumbers::as<uint32_t>(node["skeleton"]));
+    // a missing key reads as none, never as the old value (a cleared override decodes onto the prefab's)
+    model.rootBoneSource = node["rootBoneSource"] ? static_cast<Entity>(YamlNumbers::as<uint32_t>(node["rootBoneSource"])) : NULL_ENTITY;
 
     if (node["animations"]) {
         model.animations.clear();

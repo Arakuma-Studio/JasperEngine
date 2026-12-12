@@ -3,6 +3,8 @@
 
 #include "LinkMaterialCmd.h"
 
+#include "subsystem/MeshSystem.h"
+
 using namespace jasperengine;
 
 editor::LinkMaterialCmd::LinkMaterialCmd(Project* project, uint32_t sceneId, Entity entity, ComponentType componentType,
@@ -38,7 +40,12 @@ bool editor::LinkMaterialCmd::execute(){
     if (prop.ref) {
         prefabUndo.capture(project, sceneId, entity);
         Material* matRef = static_cast<Material*>(prop.ref);
-        *matRef = newMaterial;
+        // a Sprite or Tilemap keeps its own texture under a shared material (#978)
+        Material applied = newMaterial;
+        if (componentType == ComponentType::MeshComponent) {
+            MeshSystem::keepRendererTexture(sceneProject->scene, entity, *matRef, applied);
+        }
+        *matRef = applied;
         Catalog::updateEntity(sceneProject->scene, entity, prop.updateFlags);
 
         // The linked material is the user's now, not the model file's.

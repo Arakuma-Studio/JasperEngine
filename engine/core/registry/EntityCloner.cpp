@@ -57,11 +57,13 @@
 #include "component/AudioSnapshotComponent.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
+#include "component/LightProbeGroupComponent.h"
 #include "component/AmbienceZoneComponent.h"
 #include "component/VisualEffectComponent.h"
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/SortingGroupComponent.h"
 #include "component/OutlineComponent.h"
+#include "component/SpringBonesComponent.h"
 #include "component/DecalProjectorComponent.h"
 #include "component/SpriteBatchComponent.h"
 #include "component/HitStopExemptComponent.h"
@@ -708,6 +710,14 @@ void prepare<ModelComponent>(ModelComponent& model, Entity, CloneContext& ctx) {
     for (ModelSkinBinding& binding : model.skinBindings) {
         binding.mesh = ctx.remap(binding.mesh);
         for (Entity& joint : binding.joints) joint = ctx.remap(joint);
+        for (Entity& joint : binding.ownJoints) joint = ctx.remap(joint);
+    }
+    // Wear on Skeleton: a character cloned with its outfit is worn by the outfit's copy
+    model.rootBoneSource = ctx.remap(model.rootBoneSource);
+    model.wornSource = ctx.remap(model.wornSource);
+    for (auto& [own, followed] : model.wornFollow){
+        own = ctx.remap(own);
+        followed = ctx.remap(followed);
     }
 }
 
@@ -1103,6 +1113,18 @@ template<>
 void prepare<RectTransformComponent>(RectTransformComponent& layout, Entity, CloneContext& ctx) {
     layout.panel = ctx.remap(layout.panel);
     layout.needUpdateSizes = true;
+}
+
+template<>
+void prepare<SpringBonesComponent>(SpringBonesComponent& springs, Entity, CloneContext& ctx) {
+    if (ctx.move) {
+        // its swing goes on
+        return;
+    }
+    // the copy binds its own bones and starts from their animated pose
+    springs.runtime.reset();
+    springs.resetRequested = false;
+    springs.pendingImpulse = Vector3(0.0f, 0.0f, 0.0f);
 }
 
 template<>
@@ -1559,11 +1581,13 @@ void copyComponents(EntityRegistry* source, Entity sourceEntity, Scene* target, 
     copyComponent<AudioSnapshotComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<AudioListenerComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<AudioReverbZoneComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<LightProbeGroupComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<AmbienceZoneComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<VisualEffectComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<TitleArtRendererComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<SpriteComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<SpriteSkinComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<SpringBonesComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<SpriteAnimationComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<CameraComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<PixelPerfectCameraComponent>(source, sourceEntity, signature, target, targetEntity, ctx);

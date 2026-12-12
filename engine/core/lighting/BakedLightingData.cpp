@@ -33,6 +33,9 @@ namespace {
     constexpr size_t LIGHTBAKE_RECEIVER_BYTES = 4 + 4 + 64 + 16 + 4;
     constexpr size_t LIGHTBAKE_RECEIVER_LIGHT_BYTES = 4 + 1;
     constexpr size_t LIGHTBAKE_CONTRIBUTOR_BYTES = 4 + 8;
+    constexpr size_t LIGHTBAKE_PROBE_BYTES = 12 + 48 + 4 + 1;
+    constexpr size_t LIGHTBAKE_REFLECTION_BYTES = 4 + 12 + 8 + 4 + 4;
+    constexpr uint32_t LIGHTBAKE_MAX_PATH = 4096;
 
     class LightBakeWriter {
     public:
@@ -48,6 +51,16 @@ namespace {
             u32(bits);
         }
         void vec3(const Vector3& v) { f32(v.x); f32(v.y); f32(v.z); }
+        void vec4(const Vector4& v) { f32(v.x); f32(v.y); f32(v.z); f32(v.w); }
+        void f64(double v) {
+            uint64_t bits = 0;
+            std::memcpy(&bits, &v, 8);
+            u64(bits);
+        }
+        void text(const std::string& v) {
+            u32(static_cast<uint32_t>(v.size()));
+            bytes(reinterpret_cast<const uint8_t*>(v.data()), v.size());
+        }
         void bytes(const uint8_t* data, size_t size) { out.insert(out.end(), data, data + size); }
     private:
         std::vector<uint8_t>& out;
@@ -94,6 +107,30 @@ namespace {
             const float z = f32();
             return Vector3(x, y, z);
         }
+        Vector4 vec4() {
+            const float x = f32();
+            const float y = f32();
+            const float z = f32();
+            const float w = f32();
+            return Vector4(x, y, z, w);
+        }
+        double f64() {
+            const uint64_t bits = u64();
+            double v = 0.0;
+            std::memcpy(&v, &bits, 8);
+            return v;
+        }
+        // a string of at most `limit` bytes; failed past it
+        std::string text(uint32_t limit) {
+            const uint32_t size = u32();
+            if (failed || size > limit || !take(size)) {
+                failed = true;
+                return std::string();
+            }
+            std::string v(reinterpret_cast<const char*>(data.data() + at), size);
+            at += size;
+            return v;
+        }
         std::span<const uint8_t> span(size_t size) {
             if (!take(size)) return {};
             const std::span<const uint8_t> out = data.subspan(at, size);
@@ -131,6 +168,14 @@ namespace {
             return refuseLightBake(error, "mask layers per page " + std::to_string(data.maskLayersPerPage) + " is outside 0.." + std::to_string(LIGHTBAKE_MAX_MASK_LAYERS));
         if (data.bounceLayersPerPage < 0 || data.bounceLayersPerPage > LIGHTBAKE_MAX_BOUNCE_LAYERS)
             return refuseLightBake(error, "bounce layers per page " + std::to_string(data.bounceLayersPerPage) + " is outside 0.." + std::to_string(LIGHTBAKE_MAX_BOUNCE_LAYERS));
+        if (data.indirectLayersPerPage < 0 || data.indirectLayersPerPage > 1)
+            return refuseLightBake(error, "indirect layers per page " + std::to_string(data.indirectLayersPerPage) + " is outside 0..1");
+        if (data.bounceColourLayersPerPage < 0 || data.bounceColourLayersPerPage > 1 || (data.bounceColourLayersPerPage > 0 && data.bounceLayersPerPage == 0))
+            return refuseLightBake(error, "bounce colour layers per page " + std::to_string(data.bounceColourLayersPerPage) + " is outside 0..1 or without bounce layers");
+        if (!std::isfinite(data.indirectScale) || data.indirectScale < 0.0f)
+            return refuseLightBake(error, "the indirect scale is not a finite number of 0 or more");
+        if (static_cast<uint8_t>(data.settings.lightProbes) > static_cast<uint8_t>(LightProbeBakeMode::AUTO))
+            return refuseLightBake(error, "unknown light probe mode " + std::to_string(static_cast<int>(data.settings.lightProbes)));
         if (data.depthAtlasSize < 0 || data.depthAtlasSize > bakedlighting::MAX_DEPTH_ATLAS_SIZE)
             return refuseLightBake(error, "depth atlas size " + std::to_string(data.depthAtlasSize) + " is outside 0.." + std::to_string(bakedlighting::MAX_DEPTH_ATLAS_SIZE));
         if (data.depthAtlasSize > 0 && (data.depthTileSize <= 0 || data.depthTileSize + 2 > data.depthAtlasSize))
@@ -167,6 +212,19 @@ namespace {
             for (const BakedReceiverLight& entry : receiver.lights) {
                 if (entry.light >= data.lights.size()) return refuseLightBake(error, what + " names light " + std::to_string(entry.light) + " of " + std::to_string(data.lights.size()));
             }
+        }
+        for (size_t i = 0; i < data.probes.size(); i++) {
+            const BakedLightProbe& probe = data.probes[i];
+            bool finite = std::isfinite(probe.position.x) && std::isfinite(probe.position.y) && std::isfinite(probe.position.z) &&
+                          std::isfinite(probe.skyVisibility);
+            for (const Vector4& sh : probe.sh) finite = finite && std::isfinite(sh.x) && std::isfinite(sh.y) && std::isfinite(sh.z) && std::isfinite(sh.w);
+            if (!finite) return refuseLightBake(error, "light probe " + std::to_string(i) + " holds a number that is not finite");
+        }
+        if (!std::isfinite(data.probeSpacing) || data.probeSpacing < 0.0f || (!data.probes.empty() && data.probeSpacing <= 0.0f))
+            return refuseLightBake(error, "the light probes have no spacing");
+        for (const BakedReflectionProbe& probe : data.reflectionProbes) {
+            if (probe.texture.size() > LIGHTBAKE_MAX_PATH) return refuseLightBake(error, "a reflection probe's texture path is too long");
+            if (probe.resolution < 0) return refuseLightBake(error, "a reflection probe has a negative resolution");
         }
         if (data.layers.size() != lightBakeLayerBytes(data))
             return refuseLightBake(error, "the layers hold " + std::to_string(data.layers.size()) + " bytes, the atlas needs " + std::to_string(lightBakeLayerBytes(data)));
@@ -301,6 +359,19 @@ bool bakedlighting::encode(const BakedLightingData& data, FileForm form, Payload
     w.i32(data.depthAtlasSize);
     w.i32(data.depthTileSize);
 
+    // version 2: the settings of docs/specs/baked-probes-and-indirect.md and the indirect layers
+    w.u8(settings.indirect ? 1u : 0u);
+    w.i32(settings.indirectBounces);
+    w.i32(settings.skySamples);
+    w.f32(settings.indirectResolution);
+    w.u8(static_cast<uint8_t>(settings.lightProbes));
+    w.f32(settings.probeSpacing);
+    w.i32(settings.maxProbes);
+    w.i32(settings.reflectionBounces);
+    w.i32(data.indirectLayersPerPage);
+    w.f32(data.indirectScale);
+    w.i32(data.bounceColourLayersPerPage);
+
     w.u32(static_cast<uint32_t>(data.lights.size()));
     for (const BakedLight& light : data.lights) writeBakedLight(w, light);
 
@@ -320,6 +391,25 @@ bool bakedlighting::encode(const BakedLightingData& data, FileForm form, Payload
         }
     }
 
+    // version 2: the probes and the reflection probes
+    w.u32(static_cast<uint32_t>(data.probes.size()));
+    for (const BakedLightProbe& probe : data.probes) {
+        w.vec3(probe.position);
+        for (const Vector4& sh : probe.sh) w.vec4(sh);
+        w.f32(probe.skyVisibility);
+        w.u8(probe.group ? 1u : 0u);
+    }
+    w.f32(data.probeSpacing);
+    w.u32(static_cast<uint32_t>(data.reflectionProbes.size()));
+    for (const BakedReflectionProbe& probe : data.reflectionProbes) {
+        w.u32(probe.entity);
+        w.vec3(probe.position);
+        w.u64(probe.inputsHash);
+        w.i32(probe.resolution);
+        w.text(probe.texture);
+    }
+    w.u64(data.captureHash);
+
     if (editor) {
         w.u64(data.settingsHash);
         w.u32(static_cast<uint32_t>(data.contributors.size()));
@@ -332,6 +422,16 @@ bool bakedlighting::encode(const BakedLightingData& data, FileForm form, Payload
             w.f32(light.meanCoverage);
             w.u32(light.receivers);
         }
+        // version 2
+        w.u32(static_cast<uint32_t>(data.materials.size()));
+        for (const BakedContributorHash& material : data.materials) {
+            w.u32(material.entity);
+            w.u64(material.hash);
+        }
+        w.u64(data.ambientHash);
+        w.f64(data.bakeSeconds);
+        w.u32(data.probesDropped);
+        w.u32(data.probesPruned);
     }
 
     std::vector<uint8_t> raw;
@@ -384,6 +484,20 @@ bool bakedlighting::decode(std::span<const uint8_t> bytes, BakedLightingData& ou
     data.bounceLayersPerPage = r.i32();
     data.depthAtlasSize = r.i32();
     data.depthTileSize = r.i32();
+    // a version 1 file has none of docs/specs/baked-probes-and-indirect.md: its settings stay at their defaults
+    if (version >= 2) {
+        data.settings.indirect = r.u8() != 0;
+        data.settings.indirectBounces = r.i32();
+        data.settings.skySamples = r.i32();
+        data.settings.indirectResolution = r.f32();
+        data.settings.lightProbes = static_cast<LightProbeBakeMode>(r.u8());
+        data.settings.probeSpacing = r.f32();
+        data.settings.maxProbes = r.i32();
+        data.settings.reflectionBounces = r.i32();
+        data.indirectLayersPerPage = r.i32();
+        data.indirectScale = r.f32();
+        data.bounceColourLayersPerPage = r.i32();
+    }
     if (r.failed) return refuseLightBake(error, "the file is truncated");
     if (!validateLightBakeAtlas(data, error)) return false;
 
@@ -412,6 +526,32 @@ bool bakedlighting::decode(std::span<const uint8_t> bytes, BakedLightingData& ou
         }
     }
 
+    if (version >= 2) {
+        const uint32_t probeCount = r.u32();
+        if (r.failed || probeCount > r.left() / LIGHTBAKE_PROBE_BYTES) return refuseLightBake(error, "the file is truncated (light probes)");
+        data.probes.resize(probeCount);
+        for (BakedLightProbe& probe : data.probes) {
+            probe.position = r.vec3();
+            for (Vector4& sh : probe.sh) sh = r.vec4();
+            probe.skyVisibility = r.f32();
+            probe.group = r.u8() != 0;
+        }
+        data.probeSpacing = r.f32();
+        const uint32_t reflectionCount = r.u32();
+        if (r.failed || reflectionCount > r.left() / LIGHTBAKE_REFLECTION_BYTES) return refuseLightBake(error, "the file is truncated (reflection probes)");
+        data.reflectionProbes.resize(reflectionCount);
+        for (BakedReflectionProbe& probe : data.reflectionProbes) {
+            probe.entity = r.u32();
+            probe.position = r.vec3();
+            probe.inputsHash = r.u64();
+            probe.resolution = r.i32();
+            probe.texture = r.text(LIGHTBAKE_MAX_PATH);
+            if (r.failed) return refuseLightBake(error, "the file is truncated (a reflection probe)");
+        }
+        data.captureHash = r.u64();
+        if (r.failed) return refuseLightBake(error, "the file is truncated");
+    }
+
     if (flags & LIGHTBAKE_FLAG_EDITOR) {
         data.settingsHash = r.u64();
         const uint32_t contributorCount = r.u32();
@@ -425,6 +565,19 @@ bool bakedlighting::decode(std::span<const uint8_t> bytes, BakedLightingData& ou
             light.texels = r.u32();
             light.meanCoverage = r.f32();
             light.receivers = r.u32();
+        }
+        if (version >= 2) {
+            const uint32_t materialCount = r.u32();
+            if (r.failed || materialCount > r.left() / LIGHTBAKE_CONTRIBUTOR_BYTES) return refuseLightBake(error, "the file is truncated (materials)");
+            data.materials.resize(materialCount);
+            for (BakedContributorHash& material : data.materials) {
+                material.entity = r.u32();
+                material.hash = r.u64();
+            }
+            data.ambientHash = r.u64();
+            data.bakeSeconds = r.f64();
+            data.probesDropped = r.u32();
+            data.probesPruned = r.u32();
         }
     }
 
@@ -503,6 +656,14 @@ void bakedlighting::remapEntities(BakedLightingData& data, const std::unordered_
                                            [&](const BakedContributorHash& contributor) { return map.count(contributor.entity) == 0; }),
                             data.contributors.end());
     for (BakedContributorHash& contributor : data.contributors) contributor.entity = map.at(contributor.entity);
+    data.materials.erase(std::remove_if(data.materials.begin(), data.materials.end(),
+                                        [&](const BakedContributorHash& material) { return map.count(material.entity) == 0; }),
+                         data.materials.end());
+    for (BakedContributorHash& material : data.materials) material.entity = map.at(material.entity);
+    data.reflectionProbes.erase(std::remove_if(data.reflectionProbes.begin(), data.reflectionProbes.end(),
+                                               [&](const BakedReflectionProbe& probe) { return map.count(probe.entity) == 0; }),
+                                data.reflectionProbes.end());
+    for (BakedReflectionProbe& probe : data.reflectionProbes) probe.entity = map.at(probe.entity);
 }
 
 float bakedlighting::snapTexelsPerMeter(float value) {
@@ -515,6 +676,38 @@ int bakedlighting::snapMaskChannels(int value) { return snapBakeSetting(value, B
 int bakedlighting::snapBounceChannels(int value) { return snapBakeSetting(value, BAKE_BOUNCE_CHANNEL_COUNTS); }
 int bakedlighting::snapBounceSamples(int value) { return std::clamp(value, BAKE_MIN_BOUNCE_SAMPLES, BAKE_MAX_BOUNCE_SAMPLES); }
 int bakedlighting::snapDepthTileSize(int value) { return snapBakeSetting(value, BAKE_DEPTH_TILE_SIZES); }
+int bakedlighting::snapIndirectBounces(int value) { return std::clamp(value, 0, MAX_INDIRECT_BOUNCES); }
+int bakedlighting::snapSkySamples(int value) { return std::clamp(value, MIN_SKY_SAMPLES, MAX_SKY_SAMPLES); }
+float bakedlighting::snapIndirectResolution(float value) {
+    if (!std::isfinite(value)) return BakedLightingSettings().indirectResolution;
+    return std::clamp(value, MIN_INDIRECT_RESOLUTION, MAX_INDIRECT_RESOLUTION);
+}
+float bakedlighting::snapProbeSpacing(float value) {
+    if (!std::isfinite(value)) return BakedLightingSettings().probeSpacing;
+    return std::clamp(value, MIN_PROBE_SPACING, MAX_PROBE_SPACING);
+}
+int bakedlighting::snapMaxProbes(int value) { return std::clamp(value, MIN_MAX_PROBES, MAX_MAX_PROBES); }
+int bakedlighting::snapReflectionBounces(int value) { return std::clamp(value, MIN_REFLECTION_BOUNCES, MAX_REFLECTION_BOUNCES); }
+
+const char* bakedlighting::lightProbeBakeModeName(LightProbeBakeMode mode) {
+    switch (mode) {
+        case LightProbeBakeMode::OFF: return "off";
+        case LightProbeBakeMode::GROUPS: return "groups";
+        case LightProbeBakeMode::AUTO: return "auto";
+    }
+    return "off";
+}
+
+bool bakedlighting::lightProbeBakeModeFromName(std::string_view name, LightProbeBakeMode& mode) {
+    for (LightProbeBakeMode candidate : {LightProbeBakeMode::OFF, LightProbeBakeMode::GROUPS, LightProbeBakeMode::AUTO}) {
+        if (name == lightProbeBakeModeName(candidate)) {
+            mode = candidate;
+            return true;
+        }
+    }
+    return false;
+}
+
 
 std::string bakedlighting::settingProblem(std::string_view name, double value) {
     if (name.substr(0, 5) == "bake_") name.remove_prefix(5);
@@ -527,5 +720,20 @@ std::string bakedlighting::settingProblem(std::string_view name, double value) {
     if (name == "bounce_samples")
         return integer && value >= BAKE_MIN_BOUNCE_SAMPLES && value <= BAKE_MAX_BOUNCE_SAMPLES ? std::string() : "an integer from 16 to 256";
     if (name == "depth_tile_size") return isBakeSettingIn(value, BAKE_DEPTH_TILE_SIZES) ? std::string() : "32, 64 or 128";
+    // docs/specs/baked-probes-and-indirect.md R1, R10, R23 (light_probes is a name: the caller checks it)
+    if (name == "indirect") return value == 0.0 || value == 1.0 ? std::string() : "true or false";
+    if (name == "light_probes") return integer && value >= 0 && value <= 2 ? std::string() : "off, groups or auto";
+    if (name == "indirect_bounces")
+        return integer && value >= 0 && value <= MAX_INDIRECT_BOUNCES ? std::string() : "an integer from 0 to 4";
+    if (name == "sky_samples")
+        return integer && value >= MIN_SKY_SAMPLES && value <= MAX_SKY_SAMPLES ? std::string() : "an integer from 16 to 1024";
+    if (name == "indirect_resolution")
+        return std::isfinite(value) && value >= MIN_INDIRECT_RESOLUTION && value <= MAX_INDIRECT_RESOLUTION ? std::string() : "0.5 to 32";
+    if (name == "probe_spacing")
+        return std::isfinite(value) && value >= MIN_PROBE_SPACING && value <= MAX_PROBE_SPACING ? std::string() : "0.5 to 16";
+    if (name == "max_probes")
+        return integer && value >= MIN_MAX_PROBES && value <= MAX_MAX_PROBES ? std::string() : "an integer from 64 to 16384";
+    if (name == "reflection_bounces")
+        return integer && value >= MIN_REFLECTION_BOUNCES && value <= MAX_REFLECTION_BOUNCES ? std::string() : "an integer from 1 to 3";
     return "not a bake setting";
 }

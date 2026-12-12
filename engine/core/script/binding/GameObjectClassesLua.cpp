@@ -131,6 +131,9 @@
 #include "Collision.h"
 #include <stdexcept>
 #endif
+#include "lighting/BakedLightingRuntime.h"
+#include "lighting/LightProbes.h"
+#include "render/AmbientGradient.h"
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -408,6 +411,47 @@ namespace {
         return 1;
     }
 
+}
+
+// LightProbes.sample(scene, position [, normal]) (docs/specs/baked-probes-and-indirect.md R57): the
+// light the scene's baked probes give a surface of `normal` (default up) at `position`, light to
+// multiply by albedo as Lit takes it; the scene ambient where no probe reaches
+namespace {
+    int luaSampleLightProbes(lua_State* L){
+        auto scene = luabridge::get<Scene*>(L, 1);
+        if (!scene || !scene.value())
+            return luaL_error(L, "LightProbes.sample(scene, position [, normal]): the first argument is the scene (self.scene)");
+        auto position = luabridge::get<Vector3>(L, 2);
+        if (!position)
+            return luaL_argerror(L, 2, "a Vector3");
+        Vector3 normal(0.0f, 1.0f, 0.0f);
+        if (!lua_isnoneornil(L, 3)){
+            auto given = luabridge::get<Vector3>(L, 3);
+            if (!given)
+                return luaL_argerror(L, 3, "a Vector3 normal");
+            normal = *given;
+            if (normal.length() > 0.0f)
+                normal.normalize();
+        }
+        const Scene* s = scene.value();
+        Vector4 sh[3];
+        lightprobes::Blend blend;
+        const BakedLightingRuntime* baked = s->findBakedLightingRuntime();
+        // the scene ambient, and over it the probes as a moving mesh takes them (faded at their edge)
+        if (s->getAmbientMode() == AmbientMode::GRADIENT){
+            AmbientGradient::project(s->getAmbientSkyColorLinear(), s->getAmbientEquatorColorLinear(), s->getAmbientGroundColorLinear(), sh);
+        }else{
+            const Vector3 flat = s->getGlobalIlluminationColorLinear() * s->getGlobalIlluminationIntensity();
+            for (int c = 0; c < 3; c++) sh[c] = Vector4(0.0f, 0.0f, 0.0f, flat[c]);
+        }
+        if (baked && baked->sampleProbes(*position, blend)){
+            const Vector4 ambient[3] = {sh[0], sh[1], sh[2]};
+            lightprobes::fade(blend, ambient, sh);
+        }
+        if (!luabridge::push(L, bakedlighting::evaluateSh(sh, normal)))
+            lua_pushnil(L);
+        return 1;
+    }
 }
 
 // Layer masks read as Unity's int (Everything is -1) and take any integer, keeping its
@@ -1643,6 +1687,22 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addVariable("MIXED", LightBakeMode::MIXED)
         .endNamespace();
 
+    // light probes (docs/specs/baked-probes-and-indirect.md R57): a Mesh's Light Probes row, and the
+    // light the scene's baked probes give a surface at a point
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("LightProbeUsage")
+        .addVariable("BLEND_PROBES", LightProbeUsage::BLEND_PROBES)
+        .addVariable("OFF", LightProbeUsage::OFF)
+        .endNamespace();
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("LightProbes")
+        .addFunction("sample", &luaSampleLightProbes)
+        .addFunction("count", +[](Scene* scene) -> int {
+            const BakedLightingRuntime* baked = scene ? scene->findBakedLightingRuntime() : nullptr;
+            return baked && baked->getData() ? (int)baked->getData()->probes.size() : 0;
+        })
+        .endNamespace();
+
     // (C++'s OVERFLOWED: OVERFLOW is a macro of MSVC's math.h)
     luabridge::getGlobalNamespace(L)
         .beginNamespace("LightBakeState")
@@ -2665,6 +2725,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .beginNamespace("ReflectionProbeMode")
         .addVariable("STATIC", ReflectionProbeMode::STATIC)
         .addVariable("DYNAMIC", ReflectionProbeMode::DYNAMIC)
+        .addVariable("BAKED", ReflectionProbeMode::BAKED)
         .endNamespace();
 
     luabridge::getGlobalNamespace(L)
@@ -2885,6 +2946,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         // baked dynamic lighting (S105 R14), set in the editor
         .addProperty("contributeBakedLighting", &Mesh::isContributeBakedLighting)
         .addProperty("lightmapScale", &Mesh::getLightmapScale)
+        // docs/specs/baked-probes-and-indirect.md R57
+        .addProperty("lightProbeUsage", &Mesh::getLightProbeUsage, &Mesh::setLightProbeUsage)
         .addProperty("lodEnabled", &Mesh::isLodEnabled, &Mesh::setLodEnabled)
         .addProperty("lodBias", &Mesh::getLodBias, &Mesh::setLodBias)
         .addProperty("allowGpuInstancing", &Mesh::isAllowGpuInstancing, &Mesh::setAllowGpuInstancing)
@@ -3240,6 +3303,37 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("loadModel", &Model::loadModel)
         .addProperty("filename", &Model::getFilename)
         .addProperty("preserveHierarchy", &Model::isPreserveHierarchy, &Model::setPreserveHierarchy)
+        // Wear on Skeleton: the GameObject whose Model's bones the skins use (set: a GameObject or its id); nil: its own
+        .addProperty("rootBoneSource",
+            +[](const Model* self, lua_State* L) -> luabridge::LuaRef {
+                const Entity source = self->getRootBoneSource();
+                if (source == NULL_ENTITY || !self->getScene()->isEntityCreated(source)) return luabridge::LuaRef(L);
+                return luabridge::LuaRef(L, GameObject(self->getScene(), source));
+            },
+            +[](Model* self, luabridge::LuaRef value, lua_State* L) {
+                Entity source = NULL_ENTITY;
+                if (value.isNumber()){
+                    source = (Entity)value.unsafe_cast<lua_Integer>();
+                }else if (!value.isNil()){
+                    value.push(L);
+                    if (luabridge::isInstance<EntityHandle>(L, -1)){
+                        auto handle = luabridge::get<EntityHandle*>(L, -1);
+                        if (handle && handle.value()) source = handle.value()->getEntity();
+                    }
+                    lua_pop(L, 1);
+                    if (source == NULL_ENTITY){
+                        luaL_error(L, "Model.rootBoneSource: a GameObject, its id or nil");
+                        return;
+                    }
+                }
+                self->setRootBoneSource(source);
+            })
+        .addFunction("getUnmatchedBones", +[](const Model* self, lua_State* L) -> luabridge::LuaRef {
+            luabridge::LuaRef table = luabridge::newTable(L);
+            const std::vector<std::string> names = self->getUnmatchedBones();
+            for (size_t i = 0; i < names.size(); i++) table[(int)i + 1] = names[i];
+            return table;
+        })
         .addFunction("getAnimationCount", &Model::getAnimationCount)
         .addFunction("getAnimation", &Model::getAnimation)
         .addFunction("findAnimation", &Model::findAnimation)
@@ -5149,6 +5243,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         // the state's humanoid playback: left and right swapped / the legs reach the foot goals
         .addProperty("mirror", &AnimatorStateInfo::mirror)
         .addProperty("footIK", &AnimatorStateInfo::footIK)
+        // the state's Variations: the clip in play (0-based, -1 when none) and its path
+        .addProperty("variation", &AnimatorStateInfo::variation)
+        .addProperty("variationClip", &AnimatorStateInfo::variationClip)
         .endClass();
 
     // Unity's Animator: an Animator Controller's parameters, states, layers, montages, IK and root motion
@@ -5216,6 +5313,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("hasState",
             luabridge::constOverload<const std::string&>(&Animator::hasState),
             luabridge::constOverload<const std::string&, int>(&Animator::hasState))
+        .addFunction("setRandomSeed", &Animator::setRandomSeed)
         .addFunction("getLayerCount", &Animator::getLayerCount)
         .addFunction("getLayerName", &Animator::getLayerName)
         .addFunction("getLayerIndex", &Animator::getLayerIndex)

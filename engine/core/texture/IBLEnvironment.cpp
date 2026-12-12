@@ -298,6 +298,98 @@ namespace {
         }
     }
 
+    // The GGX-prefiltered chain of a linear cube chain (`chain` levels from baseSize down, at least
+    // `levels` of them): level k at roughness k / (SPECULAR_MIPS - 1), level 0 the base as it is, sRGB RGBA8,
+    // six faces a level (docs/specs/baked-probes-and-indirect.md R27 shares it with the texture cook)
+    void ggxLevels(const std::vector<CubeLevel>& chain, int baseSize, int levels, std::vector<std::vector<uint8_t>>& out){
+        out.assign((size_t)levels, std::vector<uint8_t>());
+        const float totalOmega = 4.0f * IBL_PI / (6.0f * baseSize * baseSize);
+        const int numSamples = 128;
+
+        std::vector<GGXSample> samples;
+
+        for (int level = 0; level < levels; level++){
+            int size = std::max(baseSize >> level, 1);
+            size_t levelBytes = (size_t)6 * size * size * 4;
+            out[level].resize(levelBytes);
+            unsigned char* levelPixels = out[level].data();
+
+            if (level == 0){
+                // roughness zero, just re-encode the base level
+                for (int f = 0; f < 6; f++){
+                    unsigned char* dst = levelPixels + (size_t)f * size * size * 4;
+                    const float* src = chain[0].faces[f].data();
+                    for (int i = 0; i < size * size; i++){
+                        dst[i * 4] = linearToSRGB8(src[i * 3]);
+                        dst[i * 4 + 1] = linearToSRGB8(src[i * 3 + 1]);
+                        dst[i * 4 + 2] = linearToSRGB8(src[i * 3 + 2]);
+                        dst[i * 4 + 3] = 255;
+                    }
+                }
+                continue;
+            }
+
+            // (the shader's convention: lod = roughness * ENV_GGX_LODS, whatever the chain's length)
+            float roughness = (float)level / (IBLEnvironment::SPECULAR_MIPS - 1);
+            buildGGXSamples(roughness, numSamples, samples);
+
+            // pick a source mip per sample to avoid undersampling (solid angle heuristic)
+            for (auto& sample : samples){
+                float omegaSample = 1.0f / (numSamples * sample.pdf);
+                float lod = 0.5f * log2f(omegaSample / totalOmega);
+                sample.lod = std::max(0.0f, std::min(lod, (float)(levels - 1)));
+            }
+
+            for (int f = 0; f < 6; f++){
+                unsigned char* dst = levelPixels + (size_t)f * size * size * 4;
+                for (int y = 0; y < size; y++){
+                    for (int x = 0; x < size; x++){
+                        Vec3f n = faceTexelDir(f, 2.0f * (x + 0.5f) / size - 1.0f, 2.0f * (y + 0.5f) / size - 1.0f);
+
+                        // tangent base around n
+                        Vec3f up = (fabsf(n.z) < 0.999f)? Vec3f{0.0f, 0.0f, 1.0f} : Vec3f{1.0f, 0.0f, 0.0f};
+                        Vec3f tx = {up.y * n.z - up.z * n.y, up.z * n.x - up.x * n.z, up.x * n.y - up.y * n.x};
+                        float txLen = sqrtf(tx.x*tx.x + tx.y*tx.y + tx.z*tx.z);
+                        tx.x /= txLen; tx.y /= txLen; tx.z /= txLen;
+                        Vec3f ty = {n.y * tx.z - n.z * tx.y, n.z * tx.x - n.x * tx.z, n.x * tx.y - n.y * tx.x};
+
+                        float color[3] = {0.0f, 0.0f, 0.0f};
+                        float totalWeight = 0.0f;
+
+                        for (const auto& sample : samples){
+                            Vec3f l = {
+                                tx.x * sample.l.x + ty.x * sample.l.y + n.x * sample.l.z,
+                                tx.y * sample.l.x + ty.y * sample.l.y + n.y * sample.l.z,
+                                tx.z * sample.l.x + ty.z * sample.l.y + n.z * sample.l.z
+                            };
+
+                            int srcLevel = std::min((int)(sample.lod + 0.5f), (int)chain.size() - 1);
+                            float c[3];
+                            sampleCube(chain[srcLevel], l, c);
+
+                            color[0] += c[0] * sample.weight;
+                            color[1] += c[1] * sample.weight;
+                            color[2] += c[2] * sample.weight;
+                            totalWeight += sample.weight;
+                        }
+
+                        if (totalWeight > 0.0f){
+                            color[0] /= totalWeight;
+                            color[1] /= totalWeight;
+                            color[2] /= totalWeight;
+                        }
+
+                        unsigned char* px = &dst[(y * size + x) * 4];
+                        px[0] = linearToSRGB8(color[0]);
+                        px[1] = linearToSRGB8(color[1]);
+                        px[2] = linearToSRGB8(color[2]);
+                        px[3] = 255;
+                    }
+                }
+            }
+        }
+    }
+
 }
 
 bool IBLEnvironment::canGenerate(std::array<TextureData,6>& faces){
@@ -409,93 +501,15 @@ bool IBLEnvironment::generate(const std::string& label, std::array<TextureData,6
     }
 
     // ---- GGX prefiltered map: one roughness per mip level ----
-    const float totalOmega = 4.0f * IBL_PI / (6.0f * SPECULAR_BASE_SIZE * SPECULAR_BASE_SIZE);
-    const int numSamples = 128;
-
+    std::vector<std::vector<uint8_t>> specLevels;
+    ggxLevels(chain, SPECULAR_BASE_SIZE, SPECULAR_MIPS, specLevels);
     void* specData[SPECULAR_MIPS];
     size_t specSize[SPECULAR_MIPS];
-
-    std::vector<GGXSample> samples;
-
     for (int level = 0; level < SPECULAR_MIPS; level++){
-        int size = SPECULAR_BASE_SIZE >> level;
-        size_t levelBytes = (size_t)6 * size * size * 4;
-        unsigned char* levelPixels = (unsigned char*)malloc(levelBytes);
+        unsigned char* levelPixels = (unsigned char*)malloc(specLevels[level].size());
+        std::memcpy(levelPixels, specLevels[level].data(), specLevels[level].size());
         specData[level] = levelPixels;
-        specSize[level] = levelBytes;
-
-        if (level == 0){
-            // roughness zero, just re-encode the base level
-            for (int f = 0; f < 6; f++){
-                unsigned char* dst = levelPixels + (size_t)f * size * size * 4;
-                const float* src = chain[0].faces[f].data();
-                for (int i = 0; i < size * size; i++){
-                    dst[i * 4] = linearToSRGB8(src[i * 3]);
-                    dst[i * 4 + 1] = linearToSRGB8(src[i * 3 + 1]);
-                    dst[i * 4 + 2] = linearToSRGB8(src[i * 3 + 2]);
-                    dst[i * 4 + 3] = 255;
-                }
-            }
-            continue;
-        }
-
-        float roughness = (float)level / (SPECULAR_MIPS - 1);
-        buildGGXSamples(roughness, numSamples, samples);
-
-        // pick a source mip per sample to avoid undersampling (solid angle heuristic)
-        for (auto& sample : samples){
-            float omegaSample = 1.0f / (numSamples * sample.pdf);
-            float lod = 0.5f * log2f(omegaSample / totalOmega);
-            sample.lod = std::max(0.0f, std::min(lod, (float)(SPECULAR_MIPS - 1)));
-        }
-
-        for (int f = 0; f < 6; f++){
-            unsigned char* dst = levelPixels + (size_t)f * size * size * 4;
-            for (int y = 0; y < size; y++){
-                for (int x = 0; x < size; x++){
-                    Vec3f n = faceTexelDir(f, 2.0f * (x + 0.5f) / size - 1.0f, 2.0f * (y + 0.5f) / size - 1.0f);
-
-                    // tangent base around n
-                    Vec3f up = (fabsf(n.z) < 0.999f)? Vec3f{0.0f, 0.0f, 1.0f} : Vec3f{1.0f, 0.0f, 0.0f};
-                    Vec3f tx = {up.y * n.z - up.z * n.y, up.z * n.x - up.x * n.z, up.x * n.y - up.y * n.x};
-                    float txLen = sqrtf(tx.x*tx.x + tx.y*tx.y + tx.z*tx.z);
-                    tx.x /= txLen; tx.y /= txLen; tx.z /= txLen;
-                    Vec3f ty = {n.y * tx.z - n.z * tx.y, n.z * tx.x - n.x * tx.z, n.x * tx.y - n.y * tx.x};
-
-                    float color[3] = {0.0f, 0.0f, 0.0f};
-                    float totalWeight = 0.0f;
-
-                    for (const auto& sample : samples){
-                        Vec3f l = {
-                            tx.x * sample.l.x + ty.x * sample.l.y + n.x * sample.l.z,
-                            tx.y * sample.l.x + ty.y * sample.l.y + n.y * sample.l.z,
-                            tx.z * sample.l.x + ty.z * sample.l.y + n.z * sample.l.z
-                        };
-
-                        int srcLevel = (int)(sample.lod + 0.5f);
-                        float c[3];
-                        sampleCube(chain[srcLevel], l, c);
-
-                        color[0] += c[0] * sample.weight;
-                        color[1] += c[1] * sample.weight;
-                        color[2] += c[2] * sample.weight;
-                        totalWeight += sample.weight;
-                    }
-
-                    if (totalWeight > 0.0f){
-                        color[0] /= totalWeight;
-                        color[1] /= totalWeight;
-                        color[2] /= totalWeight;
-                    }
-
-                    unsigned char* px = &dst[(y * size + x) * 4];
-                    px[0] = linearToSRGB8(color[0]);
-                    px[1] = linearToSRGB8(color[1]);
-                    px[2] = linearToSRGB8(color[2]);
-                    px[3] = 255;
-                }
-            }
-        }
+        specSize[level] = specLevels[level].size();
     }
 
     // ---- create GPU textures ----
@@ -523,5 +537,40 @@ bool IBLEnvironment::generate(const std::string& label, std::array<TextureData,6
         return false;
     }
 
+    return true;
+}
+
+bool IBLEnvironment::prefilterSpecular(std::array<TextureData,6>& faces, int baseSize, int levels, std::vector<std::vector<uint8_t>>& out){
+    out.clear();
+    if (baseSize < 1 || levels < 1)
+        return false;
+    std::vector<CubeLevel> chain((size_t)levels);
+    chain[0].size = baseSize;
+    for (int f = 0; f < 6; f++){
+        if (!resampleFaceLinear(faceView(faces, f), baseSize, chain[0].faces[f]))
+            return false;
+    }
+    for (int level = 1; level < levels; level++){
+        downsampleLevel(chain[level - 1], chain[level]);
+    }
+    ggxLevels(chain, baseSize, levels, out);
+    return true;
+}
+
+Vector3 IBLEnvironment::faceDirection(int face, float u, float v){
+    const Vec3f d = faceTexelDir(face, u, v);
+    return Vector3(d.x, d.y, d.z);
+}
+
+bool IBLEnvironment::linearFaces(std::array<TextureData,6>& faces, int size, std::vector<float>& out){
+    out.clear();
+    if (size < 1)
+        return false;
+    std::vector<float> face;
+    for (int f = 0; f < 6; f++){
+        if (!resampleFaceLinear(faceView(faces, f), size, face))
+            return false;
+        out.insert(out.end(), face.begin(), face.end());
+    }
     return true;
 }

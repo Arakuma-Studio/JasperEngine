@@ -26,6 +26,7 @@
 1043 sprite/sheet any
 1044 text/font[0] font
 1052 reflectionprobe/texture cubemap
+1052 reflectionprobe/bakedTexture cubemap
 1053 uidocument/filename ui_document
 1060 volumetricclouds/weatherMap texture
 1066 poseanimator/animation pose_animation
@@ -44,4 +45,4 @@
 1112 fogzone/profile fog_profile
 1119 mapimport/source map_source
 1120 visualeffect/effect visual_effect
-1121 ambiencezone/events[0] sound_event
+1123 ambiencezone/events[0] sound_event
