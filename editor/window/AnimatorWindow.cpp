@@ -751,7 +751,7 @@ bool AnimatorWindow::renameParameter(const std::string& from, const std::string&
             for (anim::ConditionDef& c : t.conditions) if (c.parameter == from) c.parameter = to;
         });
         forEachState(l.machine, [&](anim::StateDef& st){
-            for (std::string* sp : {&st.speedParameter, &st.timeParameter, &st.cycleOffsetParameter}) if (*sp == from) *sp = to;
+            for (std::string* sp : {&st.speedParameter, &st.timeParameter, &st.cycleOffsetParameter, &st.variationParameter}) if (*sp == from) *sp = to;
             forEachTree(st.motion, [&](anim::BlendTreeDef& tree){
                 if (tree.parameter == from) tree.parameter = to;
                 if (tree.parameterY == from) tree.parameterY = to;
@@ -1534,7 +1534,7 @@ void AnimatorWindow::drawGraph(){
         GraphCanvas::Node node;
         node.id = kStateBase + i;
         node.label = s.name;
-        node.subtitle = motionLabel(s.motion);
+        node.subtitle = stateSubtitle(s, prefix + s.name);
         node.position = ImVec2(s.position.x, s.position.y);
         node.size = ImVec2(180, 46);
         node.fill = s.name == defaultName ? kFillDefault : kFillState;
@@ -1997,7 +1997,9 @@ void AnimatorWindow::drawStateInspector(anim::ControllerDef& def, anim::StateDef
         }
         changed = true;
     }
+    const bool varied = !state.variations.empty() && !state.motion.isTree();
     if (!state.motion.isTree()){
+        ImGui::BeginDisabled(varied);
         char clip[512];
         std::snprintf(clip, sizeof(clip), "%s", state.motion.clip.path.c_str());
         if (ImGui::InputText("Clip", clip, sizeof(clip), ImGuiInputTextFlags_EnterReturnsTrue)){
@@ -2018,10 +2020,13 @@ void AnimatorWindow::drawStateInspector(anim::ControllerDef& def, anim::StateDef
             }
             ImGui::EndDragDropTarget();
         }
-        ImGui::SetItemTooltip("An .anim, or a model clip \"models/hero.gltf#Walk\" (drop an .anim from the Project window)");
+        ImGui::EndDisabled();
+        if (varied) ImGui::TextDisabled("Variations replace the Motion");
+        else ImGui::SetItemTooltip("An .anim, or a model clip \"models/hero.gltf#Walk\" (drop an .anim from the Project window)");
     }else{
         changed |= drawBlendTree(def, state.motion.tree.front(), 0);
     }
+    changed |= drawVariations(def, state);
     changed |= ImGui::DragFloat("Speed", &state.speed, 0.01f);
     changed |= comboParameter("Multiplier", def, state.speedParameter, true);
     changed |= ImGui::DragFloat("Cycle Offset", &state.cycleOffset, 0.01f, 0.0f, 1.0f);
@@ -2084,6 +2089,153 @@ void AnimatorWindow::drawStateInspector(anim::ControllerDef& def, anim::StateDef
         }
         renameState(from, renameTo);
     }
+}
+
+std::string AnimatorWindow::stateSubtitle(const anim::StateDef& state, const std::string& fullPath) const{
+    if (state.variations.empty() || state.motion.isTree()) return motionLabel(state.motion);
+    // the clip in play while it previews or plays: "Idle_Look (2/4)"
+    anim::AnimatorInstance* live = liveInstance();
+    if (live && (size_t)layer < live->layers.size()){
+        for (const anim::AnimatorInstance::StateInfo& info : {live->currentState(layer), live->nextState(layer)}){
+            if (info.fullPath != fullPath || info.variation < 0) continue;
+            std::string stem = fs::path(info.variationClip).stem().string();
+            const size_t hash = info.variationClip.rfind('#');
+            if (hash != std::string::npos) stem = info.variationClip.substr(hash + 1);
+            return stem + " (" + std::to_string(info.variation + 1) + "/" + std::to_string(info.variationCount) + ")";
+        }
+    }
+    return std::to_string(state.variations.size()) + " variation(s)";
+}
+
+bool AnimatorWindow::drawVariations(anim::ControllerDef& def, anim::StateDef& state){
+    bool changed = false;
+    const bool tree = state.motion.isTree();
+    ImGui::SeparatorText("Variations");
+    UIProbe::item("animator.state.variations");
+    ImGui::BeginDisabled(tree);
+    if (tree) ImGui::TextDisabled("Clip variations only: a Blend Tree state ignores them");
+    int moveFrom = -1, moveTo = -1, remove = -1;
+    if (!state.variations.empty() && ImGui::BeginTable("##variations", 4, ImGuiTableFlags_SizingStretchProp)){
+        ImGui::TableSetupColumn("##grip", ImGuiTableColumnFlags_WidthFixed, 18.0f);
+        ImGui::TableSetupColumn("Clip", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+        ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+        ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed, 22.0f);
+        for (size_t i = 0; i < state.variations.size(); i++){
+            anim::StateVariationDef& variation = state.variations[i];
+            ImGui::PushID((int)i);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            // drag the grip onto another row to move it there
+            ImGui::TextUnformatted(ICON_FA_GRIP_VERTICAL);
+            if (ImGui::BeginDragDropSource()){
+                const int from = (int)i;
+                ImGui::SetDragDropPayload("animator_variation_row", &from, sizeof(from));
+                ImGui::Text("%s", variation.clip.path.c_str());
+                ImGui::EndDragDropSource();
+            }
+            if (ImGui::BeginDragDropTarget()){
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("animator_variation_row")){
+                    moveFrom = *(const int*)payload->Data;
+                    moveTo = (int)i;
+                }
+                ImGui::EndDragDropTarget();
+            }
+            ImGui::TableNextColumn();
+            char clip[512];
+            std::snprintf(clip, sizeof(clip), "%s", variation.clip.path.c_str());
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::InputText("##clip", clip, sizeof(clip), ImGuiInputTextFlags_EnterReturnsTrue)){
+                anim::AnimatorAssetRef ref;
+                if (resolveTypedAsset(clip, true, ref)){
+                    variation.clip = ref;
+                    changed = true;
+                }
+            }
+            if (ImGui::BeginDragDropTarget()){
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("resource_files")){
+                    std::vector<std::string> dropped = Util::getStringsFromPayload(payload);
+                    anim::AnimatorAssetRef ref;
+                    if (!dropped.empty() && clipFromPath(project, dropped[0], ref)){
+                        variation.clip = ref;
+                        changed = true;
+                    }
+                }
+                ImGui::EndDragDropTarget();
+            }
+            ImGui::TableNextColumn();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::SliderFloat("##weight", &variation.weight, 0.0f, 10.0f, "%.2f")){
+                variation.weight = std::min(std::max(variation.weight, 0.0f), anim::VARIATION_WEIGHT_MAX);
+                changed = true;
+            }
+            ImGui::SetItemTooltip("How often it is picked against the others (0: never; Ctrl+click to type up to 100)");
+            ImGui::TableNextColumn();
+            if (ImGui::SmallButton(ICON_FA_XMARK)) remove = (int)i;
+            ImGui::SetItemTooltip("Remove");
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    if (moveFrom >= 0 && moveTo >= 0 && moveFrom != moveTo && moveFrom < (int)state.variations.size()){
+        anim::StateVariationDef moved = state.variations[(size_t)moveFrom];
+        state.variations.erase(state.variations.begin() + moveFrom);
+        state.variations.insert(state.variations.begin() + moveTo, moved);
+        changed = true;
+    }
+    if (remove >= 0){
+        state.variations.erase(state.variations.begin() + remove);
+        changed = true;
+    }
+    if (ImGui::Button("Add Variation")){
+        anim::StateVariationDef added;
+        // the first one starts from the Motion's clip, so turning Variations on keeps what played
+        if (state.variations.empty()) added.clip = state.motion.clip;
+        state.variations.push_back(added);
+        changed = true;
+    }
+    UIProbe::item("animator.state.variations.add");
+    if (ImGui::BeginDragDropTarget()){
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("resource_files")){
+            for (const std::string& path : Util::getStringsFromPayload(payload)){
+                anim::StateVariationDef added;
+                if (clipFromPath(project, path, added.clip)){
+                    state.variations.push_back(added);
+                    changed = true;
+                }
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+    ImGui::SetItemTooltip("Add a clip (or drop .anim files here)");
+    if (!state.variations.empty()){
+        if (ImGui::Checkbox("Avoid Repeat", &state.avoidRepeat)) changed = true;
+        UIProbe::item("animator.state.avoidRepeat");
+        ImGui::SetItemTooltip("The clip picked last is left out of the next pick while another can play");
+        int pick = (int)state.pickOn;
+        if (comboEnum("Pick On", pick, {"State Enter", "Each Loop"})){
+            state.pickOn = (anim::VariationPickOn)pick;
+            changed = true;
+        }
+        ImGui::SetItemTooltip("Pick when the state is entered, or again at each loop of a looping state");
+        std::string parameter = state.variationParameter;
+        if (ImGui::BeginCombo("Variation Parameter", parameter.empty() ? "(none)" : parameter.c_str())){
+            if (ImGui::Selectable("(none)", parameter.empty())){
+                state.variationParameter.clear();
+                changed = true;
+            }
+            for (const anim::ParameterDef& p : def.parameters){
+                if (p.type != AnimatorParameterType::Int) continue;
+                if (ImGui::Selectable(p.name.c_str(), p.name == parameter)){
+                    state.variationParameter = p.name;
+                    changed = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("An Int parameter that receives the picked index (0 = the first clip)");
+    }
+    ImGui::EndDisabled();
+    return changed;
 }
 
 bool AnimatorWindow::drawBlendTree(anim::ControllerDef& def, anim::BlendTreeDef& tree, int depth){
