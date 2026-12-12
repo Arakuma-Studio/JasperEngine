@@ -12,6 +12,8 @@
 #include "input/InputScriptRunner.h"
 #include "log/LogSink.h"
 #include "log/Logger.h"
+#include "script/LuaBinding.h"
+#include "script/LuaHooks.h"
 
 #include "lua.hpp"
 
@@ -246,12 +248,15 @@ namespace {
         std::chrono::steady_clock::time_point deadline;
         double seconds = 10.0;
         bool fired = false;
+        bool armed = false;
     };
     InterruptState interrupt;
 
+    void disarmInterrupt(lua_State* L);
+
     void interruptHook(lua_State* L, lua_Debug*) {
         if (std::chrono::steady_clock::now() < interrupt.deadline) return;
-        lua_sethook(L, nullptr, 0, 0);
+        disarmInterrupt(L);
         interrupt.fired = true;
         char message[256];
         {
@@ -265,14 +270,40 @@ namespace {
         luaL_error(L, "%s", message);
     }
 
+    lua_State* mainThreadOf(lua_State* L) {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_MAINTHREAD);
+        lua_State* main = lua_tothread(L, -1);
+        lua_pop(L, 1);
+        return main ? main : L;
+    }
+
+    // On the game's state a client of the shared hook (LuaHooks); on a state of its own (a test
+    // host's) the hook itself. Either way on the main thread, whose hook a resumed thread takes
+    // (engine/libs/lua/PATCHES.md 2), and on L (a thread run with lua_pcall, never resumed).
     void armInterrupt(lua_State* L, double seconds) {
         interrupt.seconds = seconds;
         interrupt.fired = false;
+        interrupt.armed = true;
         interrupt.deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(static_cast<int64_t>(seconds * 1e6));
-        lua_sethook(L, interruptHook, LUA_MASKCOUNT, 10000);
+        lua_State* main = mainThreadOf(L);
+        if (main == LuaBinding::getLuaState()) {
+            LuaHooks::arm(LuaHooks::Client::TestRunner, LUA_MASKCOUNT, 10000, interruptHook);
+            LuaHooks::sync(L);
+            return;
+        }
+        lua_sethook(main, interruptHook, LUA_MASKCOUNT, 10000);
+        if (L != main) lua_sethook(L, interruptHook, LUA_MASKCOUNT, 10000);
     }
 
     void disarmInterrupt(lua_State* L) {
+        interrupt.armed = false;
+        lua_State* main = mainThreadOf(L);
+        if (main == LuaBinding::getLuaState()) {
+            LuaHooks::disarm(LuaHooks::Client::TestRunner);
+            LuaHooks::sync(L);
+            return;
+        }
+        if (lua_gethook(main) == interruptHook) lua_sethook(main, nullptr, 0, 0);
         if (lua_gethook(L) == interruptHook) lua_sethook(L, nullptr, 0, 0);
     }
 
@@ -327,6 +358,7 @@ namespace jasperengine::gametest {
         bool runnerError = false;        // R17: the runner could not run it
         bool bodyFailed = false;         // setup ended the case: the body does not run
         bool hung = false;
+        bool restarted = false;          // its session started again with the file's computed options
         double interruptSeconds = 10.0;
         Logger::SinkId sink = 0;
         // R9: the recording a replay case feeds its session from frame 0
@@ -852,7 +884,7 @@ void TestChunk::runSync(const std::string& name, CaseResult& out) {
             lua_pushcfunction(L, syncMessageHandler);
             lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
             lua_pushvalue(L, t);
-            const bool hooked = lua_gethook(L) == nullptr;
+            const bool hooked = !interrupt.armed;
             if (hooked) armInterrupt(L, 10.0);
             const int status = lua_pcall(L, 1, 0, -3);
             if (hooked) disarmInterrupt(L);
@@ -885,7 +917,7 @@ TestRunner::~TestRunner() {
 }
 
 std::string TestRunner::currentCase() const {
-    return (phase == Phase::Starting || phase == Phase::Running || phase == Phase::Ending) && index < plan.size() ? plan[index].id
+    return (phase == Phase::Starting || phase == Phase::Restarting || phase == Phase::Running || phase == Phase::Ending) && index < plan.size() ? plan[index].id
                                                                                                                  : std::string();
 }
 
@@ -926,7 +958,19 @@ void TestRunner::cancel() {
         }
         host->endSession();
         phase = Phase::Ending;
+    } else if (phase == Phase::Restarting) {
+        phase = Phase::Ending;
     }
+}
+
+namespace {
+
+    // what a session starts with: a difference needs a new session
+    bool sessionOptionsDiffer(const CaseSpec& a, const CaseSpec& b) {
+        return a.scene != b.scene || a.data != b.data || a.replay != b.replay || a.fixedFps != b.fixedFps || a.width != b.width ||
+               a.height != b.height || a.seed != b.seed;
+    }
+
 }
 
 bool TestRunner::frame() {
@@ -998,14 +1042,42 @@ bool TestRunner::frame() {
                 finishCase();
                 break;
             }
+            // #979: the static listing reads literals only; what the file computed (a variable, a
+            // shared module) is the case's
+            const CaseSpec& planned = plan[index];
+            if (reg->spec.mode != planned.mode) {
+                s.runnerError = true;
+                s.fail("error", "mode must be a string literal in Test.config or Test.case: the runner sorts Edit and Play cases before the file runs",
+                       "", reg->spec.line);
+                finishCase();
+                break;
+            }
+            if (!s.restarted && sessionOptionsDiffer(planned, reg->spec)) {
+                restartCase();
+                break;
+            }
             s.result.spec.tags = reg->spec.tags;
             s.result.spec.expectErrors = reg->spec.expectErrors;
             s.result.spec.line = reg->spec.line;
+            s.result.spec.timeoutFrames = reg->spec.timeoutFrames;
+            s.result.spec.platforms = reg->spec.platforms;
             if (!reg->spec.skip.empty()) {
                 s.skipped = true;
                 s.result.skipReason = reg->spec.skip;
                 finishCase();
                 break;
+            }
+            {
+                const std::string targetName = options.target.editor ? "editor" : options.target.platform;
+                const std::vector<std::string>& platforms = reg->spec.platforms;
+                if (!platforms.empty() && std::find(platforms.begin(), platforms.end(), targetName) == platforms.end()) {
+                    s.skipped = true;
+                    std::string list;
+                    for (const std::string& name : platforms) list += (list.empty() ? "" : ", ") + name;
+                    s.result.skipReason = "not on " + targetName + " (platforms: " + list + ")";
+                    finishCase();
+                    break;
+                }
             }
             s.frameBase = host->gameFrames();
             s.timeBase = host->gameTime();
@@ -1032,6 +1104,23 @@ bool TestRunner::frame() {
             s.step = CaseRunState::Step::Setup;
             phase = Phase::Running;
             runCaseFrame();
+            break;
+        }
+        case Phase::Restarting: {
+            if (!host->sessionEnded()) break;
+            CaseRunState& s = *current;
+            std::string error;
+            const bool replayLoaded = s.result.spec.replay.empty() || loadReplay(s, error);
+            if (replayLoaded && host->beginSession(s.result.spec, error)) {
+                phase = Phase::Starting;
+                break;
+            }
+            // the session is over: the case ends without one
+            s.runnerError = true;
+            s.fail("error", error, "", s.result.spec.line);
+            s.result.status = Status::Error;
+            s.result.wallMs = (host->wallSeconds() - s.wallStart) * 1000.0;
+            phase = Phase::Ending;
             break;
         }
         case Phase::Running:
@@ -1114,6 +1203,25 @@ void TestRunner::beginCase() {
         return;
     }
     phase = Phase::Starting;
+}
+
+void TestRunner::restartCase() {
+    CaseRunState& s = *current;
+    bool duplicate = false;
+    const TestChunk::Registered* reg = s.chunk->find(s.result.spec.name, duplicate);
+    CaseSpec& spec = s.result.spec;
+    spec.scene = reg->spec.scene;
+    spec.data = reg->spec.data;
+    spec.replay = reg->spec.replay;
+    spec.fixedFps = reg->spec.fixedFps;
+    spec.width = reg->spec.width;
+    spec.height = reg->spec.height;
+    spec.seed = reg->spec.seed;
+    s.restarted = true;
+    s.replayScript.reset();
+    s.chunk.reset();
+    host->endSession();
+    phase = Phase::Restarting;
 }
 
 bool TestRunner::loadReplay(CaseRunState& s, std::string& error) {

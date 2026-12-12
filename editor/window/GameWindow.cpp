@@ -35,6 +35,8 @@
 #include "App.h"
 #include "Theme.h"
 #include "subsystem/CullingSystem.h"
+#include "debug/DebugDraw.h"
+#include "debug/EventTrace.h"
 #include "subsystem/UIDocumentSystem.h"
 #include "subsystem/CameraControlSystem.h"
 #include "registry/PhysicsLayers.h"
@@ -141,6 +143,8 @@ void editor::GameWindow::loadSettings() {
     Engine::setPixelPerfectForcedScale(settings.pixelScale);
     Physics::setDebugDrawQueries(settings.physicsQueries);
     CullingSystem::setDebugDraw(settings.cullingDebug);
+    DebugDraw::setVisible(settings.debugDraw);
+    EventTrace::setDrawLines(settings.eventLines);
     applySimulation();
 }
 
@@ -534,6 +538,8 @@ void editor::GameWindow::applySettings(const GameViewSettings& newSettings) {
     settings.pixelScale = std::clamp(settings.pixelScale, 0, MAX_PIXEL_SCALE);
     Engine::setPixelPerfectForcedScale(settings.pixelScale);
     CullingSystem::setDebugDraw(settings.cullingDebug);
+    DebugDraw::setVisible(settings.debugDraw);
+    EventTrace::setDrawLines(settings.eventLines);
     applySimulation();
     editPassDirty = true;
     saveSettings();
@@ -1009,6 +1015,8 @@ void editor::GameWindow::drawToolbar() {
     const char* physicsLabel = "Physics##GamePhysicsDebug";
     const char* queriesLabel = "Queries##GamePhysicsQueries";
     const char* cullingLabel = "Culling##GameCullingDebug";
+    const char* gizmosLabel = "Gizmos##GameGizmos";
+    const char* gizmosMenuLabel = ICON_FA_CARET_DOWN "##GameGizmosMenu";
     // Play Data: its name in full while it is not Project, even as icons
     if (playDataChoice.empty()) playDataChoice = gametests::PlayData::selected(project);
     const bool customPlayData = playDataChoice != "project";
@@ -1021,7 +1029,8 @@ void editor::GameWindow::drawToolbar() {
     auto groupWidth = [&]() {
         return buttonWidth(texturesLabel.c_str()) + buttonWidth(debuggerLabel) + buttonWidth(networkLabel) + buttonWidth(playDataLabel.c_str()) +
                buttonWidth(touchLabel) + buttonWidth(inputSchemeLabel) + buttonWidth(maximizeLabel) + buttonWidth(statsLabel) +
-               buttonWidth(physicsLabel) + buttonWidth(queriesLabel) + buttonWidth(cullingLabel) + style.ItemSpacing.x * 10.0f;
+               buttonWidth(physicsLabel) + buttonWidth(queriesLabel) + buttonWidth(cullingLabel) + buttonWidth(gizmosLabel) +
+               buttonWidth(gizmosMenuLabel) + style.ItemSpacing.x * 12.0f;
     };
     ImGui::SameLine();
     const float contentRight = ImGui::GetWindowContentRegionMax().x;
@@ -1033,6 +1042,7 @@ void editor::GameWindow::drawToolbar() {
         physicsLabel = ICON_FA_CUBES "##GamePhysicsDebug";
         queriesLabel = ICON_FA_MAGNIFYING_GLASS_LOCATION "##GamePhysicsQueries";
         cullingLabel = ICON_FA_EYE_SLASH "##GameCullingDebug";
+        gizmosLabel = ICON_FA_DRAW_POLYGON "##GameGizmos";
         if (!customPlayData) playDataLabel = ICON_FA_DATABASE "##GamePlayData";
     }
     const float rightX = contentRight - groupWidth();
@@ -1164,6 +1174,35 @@ void editor::GameWindow::drawToolbar() {
         Physics::setDebugDrawQueries(!queriesShown);
         settings.physicsQueries = !queriesShown;
         saveSettings();
+    }
+
+    ImGui::SameLine();
+    // Gizmos (Unity's Game view button): the shapes scripts draw with Debug.draw*, and the menu of
+    // what the button shows (docs/specs/script-debugging.md R8, R15, R34)
+    if (toggleButton(gizmosLabel, settings.debugDraw, "Gizmos: show the lines, boxes, spheres and text scripts draw with Debug.draw* "
+                                                      "while playing (Project Settings > Debug > Debug Draw); the arrow picks what shows")) {
+        settings.debugDraw = !settings.debugDraw;
+        DebugDraw::setVisible(settings.debugDraw);
+        saveSettings();
+    }
+    ImGui::SameLine(0.0f, 0.0f);
+    if (toggleButton(gizmosMenuLabel, settings.eventLines, "Gizmos menu: Debug Draw, Event Lines")) {
+        ImGui::OpenPopup("##GameGizmosPopup");
+    }
+    if (ImGui::BeginPopup("##GameGizmosPopup")) {
+        if (ImGui::MenuItem("Debug Draw", nullptr, settings.debugDraw)) {
+            settings.debugDraw = !settings.debugDraw;
+            DebugDraw::setVisible(settings.debugDraw);
+            saveSettings();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The shapes of Debug.drawLine, drawRay, drawWireBox, drawWireSphere and drawText");
+        if (ImGui::MenuItem("Event Lines", nullptr, settings.eventLines)) {
+            settings.eventLines = !settings.eventLines;
+            EventTrace::setDrawLines(settings.eventLines);
+            saveSettings();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A line from the sender to each listener of the events traced in the Console (Events), for 1 s");
+        ImGui::EndPopup();
     }
 
     ImGui::SetCursorPosY(toolbarRowY + ImGui::GetTextLineHeightWithSpacing());

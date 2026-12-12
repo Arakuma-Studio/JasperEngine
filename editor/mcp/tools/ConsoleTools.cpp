@@ -394,7 +394,7 @@ void setLogLevelTool(const CallPtr& call) {
             done = "category '" + categoryName + "' logs at " + logLevelName(level) + " and above";
         } else {
             Logger::setDefaultLevel(level);
-            done = "every category logs at " + std::string(logLevelName(level)) + " and above";
+            done = "every category but the opt-in events logs at " + std::string(logLevelName(level)) + " and above";
         }
     } else if (sink == "mcp" && !category) {
         // the notifications/message of every connected session
@@ -411,8 +411,13 @@ void setLogLevelTool(const CallPtr& call) {
         done = "sink '" + sink + "'" + (category ? " takes category '" + categoryName + "'" : std::string(" takes")) +
                " at " + logLevelName(level) + " and above";
     }
-    call->ok("Done: " + done + ". Records below a category's own level are never logged anywhere.",
-             Json{{"level", logLevelName(level)}, {"category", categoryName}, {"sink", sink}});
+    Json data{{"level", logLevelName(level)}, {"category", categoryName}, {"sink", sink}};
+    // the Event trace (script-debugging R43): one line per dispatch, in development builds
+    if (category == &logCategoryEvents() && level <= LogLevel::Info) {
+        data["next"] = "While playing, read_console {categories: [\"events\"]} has one line per Event dispatch (sender, "
+                       "listeners, arguments, who cancelled); configure_game_view {event_lines: true} draws them.";
+    }
+    call->ok("Done: " + done + ". Records below a category's own level are never logged anywhere.", data);
 }
 
 void getLogConfigTool(const CallPtr& call) {
@@ -609,7 +614,7 @@ void registerConsoleTools(McpRegistry& registry) {
             "the Console, mcp = notifications/message), optionally for one category there. Not saved.";
         tool.inputSchema = object({
             {"level", stringEnum("", {"trace", "debug", "info", "warn", "error", "fatal", "off"})},
-            {"category", string("Omitted: every category (or the whole sink).")},
+            {"category", string("Omitted: every category (or the whole sink) but events, the Event trace, set by name.")},
             {"sink", stringEnum("", {"console", "file", "memory", "mcp"})}
         }, {"level"});
         tool.annotations.idempotent = true;

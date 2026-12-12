@@ -3703,7 +3703,64 @@ void CustomTextEditor::renderLineNumbers(ImDrawList* drawList, const ImVec2& ori
         char lineNum[16];
         snprintf(lineNum, sizeof(lineNum), "%*d", lineNumberDigits, i + 1);
 
-        drawList->AddText(ImVec2(origin.x + leftMargin, y + textOffsetY), color, lineNum);
+        drawList->AddText(ImVec2(origin.x + breakpointGutterWidth + leftMargin, y + textOffsetY), color, lineNum);
+    }
+}
+
+int CustomTextEditor::BreakpointGutterLineAt(const ImVec2& point) const {
+    if (!breakpointGutter || breakpointGutterWidth <= 0.0f || lineHeight <= 0.0f) return -1;
+    if (point.x < lastOrigin.x || point.x >= lastOrigin.x + breakpointGutterWidth) return -1;
+    const int line = static_cast<int>(std::floor((point.y - lastOrigin.y) / lineHeight));
+    return line >= 0 && line < static_cast<int>(lines.size()) ? line : -1;
+}
+
+void CustomTextEditor::handleBreakpointGutter(const ImVec2& origin) {
+    breakpointHoverLine = -1;
+    if (!ImGui::IsWindowHovered()) return;
+    lastOrigin = origin;
+    const int line = BreakpointGutterLineAt(ImGui::GetIO().MousePos);
+    if (line < 0) return;
+    breakpointHoverLine = line;
+    const bool left = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    const bool right = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+    if (!left && !right) return;
+    breakpointClicked = true;
+    if (onBreakpoint) onBreakpoint(line, right);
+}
+
+void CustomTextEditor::renderBreakpointGutter(ImDrawList* drawList, const ImVec2& origin, int startLine, int endLine) {
+    const float radius = std::max(2.0f, lineHeight * 0.3f);
+    const float centerX = origin.x + breakpointGutterWidth * 0.5f;
+    const ImU32 red = IM_COL32(220, 60, 50, 255);
+    const ImU32 grey = IM_COL32(140, 140, 140, 255);
+    const ImU32 logColor = IM_COL32(230, 160, 40, 255);
+    for (const BreakpointMarker& marker : breakpointMarkers) {
+        if (marker.line < startLine || marker.line > endLine) continue;
+        const ImVec2 center(centerX, origin.y + marker.line * lineHeight + lineHeight * 0.5f);
+        const ImU32 color = !marker.verified ? grey : marker.logpoint ? logColor : red;
+        if (marker.logpoint) {
+            // a diamond
+            const ImVec2 points[4] = {ImVec2(center.x, center.y - radius), ImVec2(center.x + radius, center.y),
+                                      ImVec2(center.x, center.y + radius), ImVec2(center.x - radius, center.y)};
+            if (marker.enabled) drawList->AddConvexPolyFilled(points, 4, color);
+            else drawList->AddPolyline(points, 4, color, ImDrawFlags_Closed, 1.5f);
+        } else if (marker.enabled) {
+            drawList->AddCircleFilled(center, radius, color);
+        } else {
+            drawList->AddCircle(center, radius, color, 0, 1.5f);
+        }
+        if (marker.conditional) {
+            // a condition or hit count: a small bar across the dot
+            drawList->AddLine(ImVec2(center.x - radius * 0.5f, center.y), ImVec2(center.x + radius * 0.5f, center.y), IM_COL32(255, 255, 255, 230), 1.5f);
+        }
+    }
+    // where a click would put one
+    if (breakpointHoverLine >= startLine && breakpointHoverLine <= endLine) {
+        bool marked = false;
+        for (const BreakpointMarker& marker : breakpointMarkers) marked = marked || marker.line == breakpointHoverLine;
+        if (!marked) {
+            drawList->AddCircleFilled(ImVec2(centerX, origin.y + breakpointHoverLine * lineHeight + lineHeight * 0.5f), radius, IM_COL32(220, 60, 50, 90));
+        }
     }
 }
 
@@ -4266,7 +4323,9 @@ void CustomTextEditor::Render(const char* title, const ImVec2& size, bool border
         lineNumberDigits = 1;
         for (size_t n = lines.size(); n >= 10; n /= 10) lineNumberDigits++;
         lineNumberDigits = std::max(lineNumberDigits, 4);
-        lineNumberWidth = lineNumberDigits * charWidth + leftMargin * 2;
+        // the breakpoint dots' column, left of the numbers
+        breakpointGutterWidth = breakpointGutter ? std::round(lineHeight) : 0.0f;
+        lineNumberWidth = lineNumberDigits * charWidth + leftMargin * 2 + breakpointGutterWidth;
 
         textStartX = lineNumberWidth + leftMargin;
 
@@ -4311,6 +4370,10 @@ void CustomTextEditor::Render(const char* title, const ImVec2& size, bool border
         // A click on a change marker opens its diff instead of moving the caret
         diffMarkerClicked = false;
         if (diffBase) updateDiffPeek(origin);
+        // and one in the breakpoint column toggles a breakpoint
+        breakpointClicked = false;
+        lastOrigin = origin;
+        if (breakpointGutter) handleBreakpointGutter(origin);
 
         // Handle input (but not mouse input if suggestions popup is hovered)
         bool isHovered = ImGui::IsWindowHovered() && !suggestionsHovered;
@@ -4318,7 +4381,7 @@ void CustomTextEditor::Render(const char* title, const ImVec2& size, bool border
             handleKeyboardInput();
             handleTextInput();
         }
-        if ((isHovered || isDragging || isDraggingText || isMiddleDragging) && !suggestionsHovered && !diffMarkerClicked) {
+        if ((isHovered || isDragging || isDraggingText || isMiddleDragging) && !suggestionsHovered && !diffMarkerClicked && !breakpointClicked) {
             handleMouseInput();
         }
 
@@ -4338,7 +4401,7 @@ void CustomTextEditor::Render(const char* title, const ImVec2& size, bool border
             bool overVScrollbar = (mPos.x >= right - scrollbarSize && mPos.x <= right);
             bool overHScrollbar = (mPos.y >= bottom - scrollbarSize && mPos.y <= bottom);
 
-            const bool overMarker = diffHoverChange >= 0;
+            const bool overMarker = diffHoverChange >= 0 || breakpointHoverLine >= 0;
             ImGui::SetMouseCursor((overVScrollbar || overHScrollbar || overMarker) ? ImGuiMouseCursor_Arrow : ImGuiMouseCursor_TextInput);
         }
 
@@ -4359,6 +4422,7 @@ void CustomTextEditor::Render(const char* title, const ImVec2& size, bool border
         renderSelections(drawList, origin, startLine, endLine);
         renderMatchingBrackets(drawList, origin);
         renderLineNumbers(drawList, origin, startLine, endLine);
+        if (breakpointGutter) renderBreakpointGutter(drawList, origin, startLine, endLine);
         renderDiffGutter(drawList, origin, startLine, endLine);
         renderText(drawList, origin, startLine, endLine);
         renderCursors(drawList, origin);

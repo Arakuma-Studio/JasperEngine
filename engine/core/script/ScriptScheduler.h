@@ -57,6 +57,11 @@ namespace jasperengine {
         double interval = 0.0;  // 0 for a one-shot
         bool unscaled = false;
         std::string callback;   // the method name, "function" or "C++"
+        // the owner's GameObject (pendingTimers; null / NULL_ENTITY when unowned) and class
+        Scene* scene = nullptr;
+        Entity entity = NULL_ENTITY;
+        std::string className;
+        std::string origin;     // where a Lua timer was made ("Spawner.lua:12"), "" for C++
     };
 
     class JASPERENGINE_API ScriptScheduler {
@@ -126,6 +131,9 @@ namespace jasperengine {
         static size_t timerCountOf(const void* owner);
         static std::vector<ScriptCoroutineInfo> coroutinesOf(const void* owner);
         static std::vector<ScriptTimerInfo> timersOf(const void* owner);
+        // every pending timer and delayed call (self:invoke, ScriptBase::invoke), the nearest
+        // first, at most `max` (get_play_state)
+        static std::vector<ScriptTimerInfo> pendingTimers(size_t max);
         // Lua registry references the scheduler holds now (tests: nothing leaks)
         static size_t luaRefCount();
     };
