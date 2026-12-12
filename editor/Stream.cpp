@@ -1573,7 +1573,10 @@ YAML::Node editor::Stream::encodeTexture(const Texture& texture, bool embedData)
     if ((texture.empty() && !hasTexturePath(texture)) || texture.isFramebuffer())
         return node;
 
-    const bool isCube = texture.isCubeMap() || (texture.getNumFaces() == 6);
+    // a cube with an empty face is not a cube map yet (Texture::setCubePath): its faces are kept as one
+    bool hasOtherFace = false;
+    for (size_t f = 1; f < 6; f++) hasOtherFace = hasOtherFace || !texture.getPath(f).empty();
+    const bool isCube = texture.isCubeMap() || (texture.getNumFaces() == 6) || hasOtherFace;
     node["textureType"] = isCube ? "CUBE" : "2D";
 
     // Source selection: prefer filesystem paths; fall back to id only when there is no path.
