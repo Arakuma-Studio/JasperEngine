@@ -3375,3 +3375,27 @@ entities:
             length: 0.4
             direction: x_axis
         teleportDistance: 2
+  - type: Entity
+    entity: 1123
+    name: AmbienceZoneComponent
+    components:
+      transform:
+        position: [122, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      ambiencezone:
+        enabled: false
+        shape: box
+        radius: 8.7
+        size: [3.4, 8.5, 2]
+        priority: 6
+        requireLineOfSight: true
+        events:
+          - path: sounds/parity.soundevent
+        snapshot: "text: [1, 2]"
+        fadeTime: 3.6

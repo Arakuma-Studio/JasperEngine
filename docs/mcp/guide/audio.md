@@ -267,7 +267,9 @@ lowpass:setParameter("cutoff", 525, 0.9)
   `reverb`, wet 0). While the listener is within `maxDistance` the zone sets that effect's `wet` (its `wet` x the
   fade-in weight, full within `minDistance`), `roomSize`, `damp` and `width`; leaving puts the mixer's values back. The
   strongest zone wins. `get_play_state` `audio.reverb_zone` shows it and its weight; `has_reverb: false` means the group
-  needs a Reverb effect.
+  needs a Reverb effect. Selected in the Scene view, it draws its two spheres with handles that set the distances.
+- **Ambience Zone** (a forest, a cave's drips): `add_component ambiencezone` plays its Sound Events and snapshot while the
+  listener is in it, crossfaded; scattered events fire round the listener. See `jasper://docs/sound` Ambience.
 - **Several Audio Sources on one GameObject** (an engine and a horn on a car): the first is the
   GameObject's own; `add_component AudioSource` on a GameObject that has one (Inspector: Add
   Component > Audio Source) adds a further one and returns its entity in `added[].audio_source`.

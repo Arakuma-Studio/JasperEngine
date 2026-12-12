@@ -80,6 +80,7 @@ namespace jasperengine{
     struct AudioListenerComponent;
     struct AudioReverbZoneComponent;
     struct LightProbeGroupComponent;
+    struct AmbienceZoneComponent;
     struct TitleArtRendererComponent;
     struct ScaleTracksComponent;
     struct ScaleTweenComponent;

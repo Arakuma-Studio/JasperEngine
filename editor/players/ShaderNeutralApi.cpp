@@ -83,7 +83,8 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"MeshRaycast", 0x6b033ad7u},
         {"MeshOverlapHit", 0xc182acc9u},
         {"MeshRaycastHit", 0x79d628f8u},
-        {"Audio", 0xac3bc887u},
+        // (ambience-zones.md's setAmbience and getAmbience reviewed: which Sound Events play, nothing drawn)
+        {"Audio", 0x1cfd746fu},
         {"SoundHandle", 0x3606cf71u},
         // (S97's effects, Audio Source slots, load state and Load Type, Spatial Blend, AudioSystem.unload
         // reviewed: what a voice plays and how it is held; a slot is a child with a Transform and an

@@ -7,6 +7,9 @@
 #include "reflect/ReflectIndex.h"
 
 #include "component/Joint2DComponent.h"
+#include "component/AmbienceZoneComponent.h"
+#include "reflect/TypeOps.h"
+#include "yaml-cpp/yaml.h"
 #include "mcp/McpJson.h"
 
 #include <gtest/gtest.h>
@@ -200,5 +203,41 @@ TEST(ReflectRegistry, OrdersListEveryComponent) {
     EXPECT_EQ(reflect::serializationOrder().front()->type, ComponentType::Transform);
 }
 
+
+// A list of asset references (an Ambience Zone's events, docs/specs/ambience-zones.md R7): each element is
+// written as {path, pathGuid} and read back from that, from a bare path and from a bare GUID. Its elements
+// have no node codec of their own: the list called a null one and crashed set_properties.
+TEST(ReflectRegistry, AnAssetRefListRoundTrips) {
+    const reflect::ComponentDesc* desc = reflect::find(ComponentType::AmbienceZoneComponent);
+    ASSERT_NE(desc, nullptr);
+    const reflect::FieldDesc* field = nullptr;
+    for (const reflect::FieldDesc& candidate : desc->body.fields) {
+        if (std::string(candidate.name) == "events") field = &candidate;
+    }
+    ASSERT_NE(field, nullptr);
+    ASSERT_EQ(field->kind, reflect::Kind::Array);
+
+    const std::string guid = "0123456789abcdef0123456789abcdef";
+    std::vector<AssetRef> events = {AssetRef("sounds/bed.soundevent", Guid::parse(guid)), AssetRef("sounds/birds.soundevent")};
+    const YAML::Node written = field->ops->toYaml(*field, &events, reflect::EncodeContext());
+    ASSERT_TRUE(written.IsSequence());
+    ASSERT_EQ(written.size(), 2u);
+    EXPECT_EQ(written[0]["path"].as<std::string>(), "sounds/bed.soundevent");
+    EXPECT_EQ(written[0]["pathGuid"].as<std::string>(), guid);
+    EXPECT_FALSE(written[1]["pathGuid"]);
+
+    std::vector<AssetRef> read;
+    std::string reason;
+    ASSERT_TRUE(field->ops->fromYaml(*field, written, &read, reflect::DecodeContext(), reason)) << reason;
+    EXPECT_EQ(read, events);
+
+    YAML::Node bare(YAML::NodeType::Sequence);
+    bare.push_back("sounds/rain.soundevent");
+    bare.push_back(guid);
+    ASSERT_TRUE(field->ops->fromYaml(*field, bare, &read, reflect::DecodeContext(), reason)) << reason;
+    ASSERT_EQ(read.size(), 2u);
+    EXPECT_EQ(read[0].path, "sounds/rain.soundevent");
+    EXPECT_EQ(read[1].guid.str(), guid) << "a bare GUID is the reference's GUID";
 }
 
+}

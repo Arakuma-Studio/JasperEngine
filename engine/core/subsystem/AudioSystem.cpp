@@ -18,6 +18,7 @@
 #include "audio/MusicPlayer.h"
 #include "audio/SoundEvent.h"
 #if JASPERENGINE_SOUND_LAYER
+#include "audio/Ambience.h"
 #include "audio/SoundEventIO.h"
 #include "audio/SoundEventLibrary.h"
 #include "audio/TimelineAudio.h"
@@ -85,6 +86,9 @@ namespace {
         float volumeScale = 1.0f;
         float speedScale = 1.0f;
         std::shared_ptr<const SoundEventDef> event;
+        // a scattered fire's voice: where it fired (world, of the owner scene)
+        bool placed = false;
+        Vector3 position = Vector3(0, 0, 0);
     };
 
     // one play: an entry a SoundHandle names by index + 1 and generation
@@ -133,6 +137,17 @@ namespace {
         // group; a sound cue's place in the frame)
         uint32_t delayFrames = 0;
         std::function<uint32_t(std::string& group)> resolve;
+        // a scattered event (docs/specs/ambience-zones.md R2): it fires until stopped. The game time
+        // it has run, its next fire's time and that fire's draw; its group resolved at its start
+        bool scattering = false;
+        double scatterElapsed = 0.0;
+        double scatterNext = 0.0;
+        // the clock at its start: each fire is judged (cooldown, instance limit) at its own time on it,
+        // so the fires are the same at any frame rate (ambience-zones.md R4)
+        uint64_t scatterStartCursor = 0;
+        double scatterStartSeconds = 0.0;
+        SoundEventScatterDraw scatterDraw;
+        std::string groupId;
     };
 
     // the music system's instance (AudioSystem::musicSystem)
@@ -148,6 +163,15 @@ namespace {
         bool active = false;
         uint32_t delayFrames = 0;
     };
+
+    // playAmbience's play (ambience-zones.md R10): owned "ambience", under freeMutex
+    bool ambienceFreeStart = false;
+
+    // the scatter draws of each event since the runtime reset (ambience-zones.md R4), by its key
+    std::map<std::string, uint64_t>& scatterDrawCounts() {
+        static auto* counts = new std::map<std::string, uint64_t>();
+        return *counts;
+    }
 
     TimelineFreeStart& timelineFreeStart() {
         static TimelineFreeStart start;
@@ -192,7 +216,7 @@ namespace {
 
     // a voice of it still valid; the entry goes when none is and it is not about to start
     bool freePlayLive(FreePlay& play) {
-        if (play.waiting) return true;
+        if (play.waiting || play.scattering) return true;
         if (AudioSystem::isInited()) {
             SoLoud::Soloud& soloud = AudioSystem::getSoloud();
             for (const FreeVoice& voice : play.voices) {
@@ -216,6 +240,8 @@ namespace {
         int priority = 128;
         bool isProtected = false;
         uint64_t serial = 0;
+        // a scattered fire's: the clock's cursor its voices end at (UINT64_MAX: when they stop)
+        uint64_t endCursor = UINT64_MAX;
     };
 
     std::map<uint64_t, EventInstance>& eventInstances() {
@@ -283,6 +309,7 @@ namespace {
         json["priority"] = line.priority;
         json["group"] = line.group;
         if (line.delayFrames) json["delay_frames"] = line.delayFrames;
+        if (line.scatter) json["scatter"] = true;
         Log::print("[audio] %s", json.dump().c_str());
     }
 
@@ -417,7 +444,7 @@ namespace {
 
     // The live instances of `event` (forgetting the ended), and which gives way to one of `priority`
     // (nullptr: none may). `full`: at its limit.
-    const EventInstance* limitCandidate(const SoundEventDef& def, const std::string& event, int priority, bool& full) {
+    const EventInstance* limitCandidate(const SoundEventDef& def, const std::string& event, int priority, bool& full, uint64_t cursor) {
         SoLoud::Soloud& soloud = AudioSystem::getSoloud();
         std::vector<const EventInstance*> live;
         std::map<uint64_t, EventInstance>& instances = eventInstances();
@@ -427,10 +454,15 @@ namespace {
                 ++it;
                 continue;
             }
-            instance.handles.erase(std::remove_if(instance.handles.begin(), instance.handles.end(),
-                                                  [&](unsigned int handle) { return !soloud.isValidVoiceHandle(handle); }),
-                                   instance.handles.end());
-            if (instance.handles.empty()) {
+            // a scattered fire lives until its end on the event clock, whatever the frame its voices end in;
+            // any other until its voices end
+            const bool timed = instance.endCursor != UINT64_MAX;
+            if (!timed) {
+                instance.handles.erase(std::remove_if(instance.handles.begin(), instance.handles.end(),
+                                                      [&](unsigned int handle) { return !soloud.isValidVoiceHandle(handle); }),
+                                       instance.handles.end());
+            }
+            if (timed ? cursor >= instance.endCursor : instance.handles.empty()) {
                 it = instances.erase(it);
                 continue;
             }
@@ -1195,7 +1227,12 @@ AudioSystem::ListenerStatus AudioSystem::getListenerStatus(){
     status.position = view.listener.position;
     status.component = view.listenerScene && view.listenerEntity != NULL_ENTITY &&
                        view.listenerScene->findComponent<AudioListenerComponent>(view.listenerEntity) != nullptr;
+    status.perspective = view.listener.perspective;
     return status;
+}
+
+bool AudioSystem::isLineOfSightClear(Scene* scene, const Vector3& from, const Vector3& to, const std::vector<Entity>& ignore){
+    return !scene || !occludedBetween(scene, from, to, ignore);
 }
 
 AudioSystem::ReverbZoneStatus AudioSystem::getReverbZoneStatus(){
@@ -1735,6 +1772,12 @@ void AudioSystem::stopSceneSounds() {
 }
 
 void AudioSystem::stopAll(){
+#if JASPERENGINE_SOUND_LAYER
+    // the ambience stops as a whole and stays silent until its choice changes (ambience-zones.md R13);
+    // a scattered Audio.play fires no more
+    Ambience::suspend();
+    stopFreeAndOneShots("");
+#endif
     const StopReason everything("stop_all");
     if (inited){
         std::vector<unsigned int> all;
@@ -1938,6 +1981,7 @@ unsigned int AudioSystem::startVoice(AudioSourceComponent& audio, SoLoud::AudioS
         line.group = groupId;
         line.delayFrames = extras.delayFrames;
         line.loadDelay = extras.loadDelay;
+        line.scatter = extras.scatter;
         emitVoiceLine(line);
     }
 
@@ -2015,6 +2059,8 @@ void AudioSystem::resetSoundEventRuntime(){
     TimelineAudio::resetRuntime();
     soundEventWarnings().clear();
     eventInstances().clear();
+    scatterDrawCounts().clear();
+    Ambience::reset();
     soundEventSeedChosen = false;
     std::lock_guard<std::recursive_mutex> lock(freeMutex());
     deferredCalls().clear();
@@ -2094,7 +2140,17 @@ AudioSystem::StartedPlay AudioSystem::startEvent(const SoundEventAsset& event, c
     const int priority = def.priority != 128 ? def.priority : audio.priority;
     const std::string group = play.group ? *play.group : eventGroup(event, audio.resolvedGroup);
     chooseSoundEventSeed();
-    const SoundEventClock now = soundEventClock();
+    SoundEventClock now = soundEventClock();
+    // a scattered fire is judged at its own time, not the frame's
+    if (play.fireCursor) {
+        now.cursor = *play.fireCursor;
+        now.seconds = play.fireSeconds;
+    }
+    // a scattered event fires through Audio.play or an Ambience Zone; anything else plays one pick
+    if (def.scatter && !play.scatter && soundEventWarnings().insert("scatter:" + event.key).second) {
+        Log::warn("Sound Event '%s' scatters: %s plays one pick; play it with Audio.play or an Ambience Zone for it to scatter",
+                  event.path.c_str(), play.ownerName ? "this play" : "an Audio Source");
+    }
 
     // 1. the cooldown; nothing changes
     if (!SoundEventLibrary::cooledDown(event, now)) {
@@ -2106,7 +2162,7 @@ AudioSystem::StartedPlay AudioSystem::startEvent(const SoundEventAsset& event, c
     const uint64_t instance = nextInstance++;
     if (def.maxInstances > 0) {
         bool full = false;
-        const EventInstance* candidate = limitCandidate(def, event.key, priority, full);
+        const EventInstance* candidate = limitCandidate(def, event.key, priority, full, now.samples ? now.cursor : 0);
         if (full && !candidate) {
             logReject("instance_limit", play.entity, "", &event, "", owner, play.cause, play.trigger, play.impactSpeed, priority, group);
             return started;
@@ -2128,6 +2184,8 @@ AudioSystem::StartedPlay AudioSystem::startEvent(const SoundEventAsset& event, c
     // 4. a voice per clip of the pick, each through the source's cap and the global budget
     const unsigned int rate = getSoloud().getBackendSamplerate();
     const SoundEventSpatial* spatial = play.spatial ? play.spatial : def.spatial ? &*def.spatial : nullptr;
+    // a scattered fire's end on its own clock (the instance limit of the fires after it)
+    uint64_t fireEnd = 0;
     for (size_t layer = 0; layer < picked.size(); layer++) {
         const PickedVoice& voice = picked[layer];
         const int index = voice.variation;
@@ -2169,9 +2227,15 @@ AudioSystem::StartedPlay AudioSystem::startEvent(const SoundEventAsset& event, c
         extras.variation = index;
         extras.layer = (int)layer;
         extras.instance = instance;
+        extras.scatter = play.scatter;
         extras.sampleRef = &loaded.data;
         const unsigned int handle = startVoice(audio, *loaded.data, (float)audio.volume * volumeScale, play.use3D, play.position, !oneShot, extras);
         if (handle == 0) continue;
+        if (play.fireCursor) {
+            const double speed = std::max(1e-4, (double)speedScale * (double)audio.speed);
+            const double frames = std::llround(delayMs * (double)rate / 1000.0) + (double)SoundPool::getLength(loaded.data.get()) * (double)rate / speed;
+            fireEnd = std::max(fireEnd, *play.fireCursor + (uint64_t)std::max(0.0, std::ceil(frames)));
+        }
 
         started.handles.push_back(handle);
         if (!oneShot && firstMain) {
@@ -2206,6 +2270,7 @@ AudioSystem::StartedPlay AudioSystem::startEvent(const SoundEventAsset& event, c
             live.priority = priority;
             live.isProtected = audio.protectVoice;
             live.serial = nextSerial++;
+            if (play.fireCursor && !def.loop) live.endCursor = fireEnd;
         }
     }
     return started;
@@ -2579,6 +2644,8 @@ void AudioSystem::update(double dt){
 
     bool anyFree = false;
 #if JASPERENGINE_SOUND_LAYER
+    // the main scene's system chooses the ambience round the listener (ambience-zones.md R8-R13)
+    if (scene == Engine::getMainScene()) Ambience::update(scene, dt);
     {
         std::lock_guard<std::recursive_mutex> lock(freeMutex());
         for (const FreePlay& play : freePlays()) anyFree = anyFree || (play.used && play.owner == this);
@@ -3397,6 +3464,14 @@ void AudioSystem::freeStopFaded(uint32_t id, uint32_t generation, float seconds,
     releaseFreePlay(*play);
 }
 
+SoundHandle AudioSystem::playAmbience(const std::string& event, const PlayOptions& options){
+    std::lock_guard<std::recursive_mutex> lock(freeMutex());
+    ambienceFreeStart = true;
+    const SoundHandle handle = playFree(event, options, "ambience");
+    ambienceFreeStart = false;
+    return handle;
+}
+
 SoundHandle AudioSystem::playFree(const std::string& eventOrClip, const PlayOptions& options, const char* cause){
     if (!std::isfinite(options.volume) || !std::isfinite(options.pitch) || !std::isfinite(options.delay) ||
         (options.position && (!std::isfinite(options.position->x) || !std::isfinite(options.position->y) || !std::isfinite(options.position->z)))) {
@@ -3442,6 +3517,7 @@ SoundHandle AudioSystem::playFree(const std::string& eventOrClip, const PlayOpti
         play.ownerName = "cue";
         play.delayFrames = timelineFreeStart().delayFrames;
     }
+    if (ambienceFreeStart) play.ownerName = "ambience";
     play.delayLeft = std::max(0.0, (double)options.delay);
     play.delayUnscaled = options.unscaled;
     play.group = options.group;
@@ -3504,6 +3580,13 @@ bool AudioSystem::startFree(uint32_t slot){
     }
     defaults.resolvedGroup = groupId;
 
+    // a scattered event places its fires round the listener: its target does not count (R3)
+    if (play.target != NULL_ENTITY && SoundEventLibrary::isEventName(play.name) &&
+            (std::strcmp(play.ownerName, "free") == 0 || std::strcmp(play.ownerName, "ambience") == 0)) {
+        const SoundEventAsset* scattered = SoundEventLibrary::find(play.name);
+        if (scattered && scattered->def->scatter) play.target = NULL_ENTITY;
+    }
+
     // where: following its target, at its position, or 2D
     Vector3 position = play.position;
     Transform* transform = nullptr;
@@ -3558,6 +3641,26 @@ bool AudioSystem::startFree(uint32_t slot){
             logReject("missing_event", NULL_ENTITY, "", nullptr, play.name, play.ownerName, play.cause, "", -1.0f, 128, groupId);
             releaseFreePlay(play);
             return false;
+        }
+        // a scattered event (ambience-zones.md R2, R3): no voice yet, it fires round the listener
+        // after its first drawn interval; a cue or a stinger plays one pick (startEvent warns)
+        const bool scatters = event->def->scatter &&
+                              (std::strcmp(play.ownerName, "free") == 0 || std::strcmp(play.ownerName, "ambience") == 0);
+        if (scatters) {
+            play.scattering = true;
+            play.is3D = false;
+            play.blended = false;
+            play.target = NULL_ENTITY;
+            // where its fires play (Audio.stopAll's group test): the play's group, else the event's
+            play.groupId = play.group.empty() ? eventGroup(*event, groupId) : groupId;
+            play.scatterElapsed = 0.0;
+            play.scatterStartCursor = mixedFrames;
+            play.scatterStartSeconds = AudioMixer::getClockTime();
+            uint64_t& draws = scatterDrawCounts()[event->key];
+            play.scatterDraw = drawScatter(*event->def->scatter, chooseSoundEventSeed(), event->key, draws++);
+            play.scatterNext = play.scatterDraw.interval;
+            play.appliedPause = desiredPause(defaults);
+            return true;
         }
         EventPlay request;
         if (spatialOptions) request.spatial = &play.spatial;
@@ -3615,6 +3718,64 @@ bool AudioSystem::startFree(uint32_t slot){
     }
     play.appliedPause = desiredPause(defaults);
     return true;
+}
+
+void AudioSystem::fireScatter(uint32_t slot, uint32_t delayFrames, double fireTime){
+    FreePlay& play = freePlays()[slot];
+    const SoundEventAsset* event = SoundEventLibrary::find(play.name);
+    if (!event || !event->def->scatter) {
+        // the event went, or does not scatter any more: the play ends with its sounding voices
+        play.scattering = false;
+        return;
+    }
+    // this fire's draw, and the next one's whatever happens to this fire
+    const SoundEventScatterDraw draw = play.scatterDraw;
+    uint64_t& draws = scatterDrawCounts()[event->key];
+    play.scatterDraw = drawScatter(*event->def->scatter, chooseSoundEventSeed(), event->key, draws++);
+    play.scatterNext += std::max(play.scatterDraw.interval, 0.0);
+
+    // round the listener: in the horizontal plane under a perspective camera, in XY under an
+    // orthographic one (a 2D scene); a layer scene's around its own camera
+    const ListenerView view = listenerViewOf(scene);
+    const bool use3D = view.hasListener && play.spatialBlend > 0.0f;
+    Vector3 position(0, 0, 0);
+    if (view.hasListener) {
+        const float x = (float)(draw.radius * std::cos(draw.angle));
+        const float y = (float)(draw.radius * std::sin(draw.angle));
+        position = view.own.position + (view.own.perspective ? Vector3(x, (float)draw.height, y) : Vector3(x, y, 0.0f));
+    }
+
+    AudioSourceComponent defaults;
+    defaults.volume = play.volume;
+    defaults.speed = play.pitch;
+    defaults.maxVoices = 64;
+    defaults.attenuationModel = AudioSourceAttenuation::INVERSE_DISTANCE;
+    defaults.resolvedGroup = play.groupId;
+    EventPlay request;
+    if (play.minDistance || play.maxDistance || play.rolloff || play.attenuation) request.spatial = &play.spatial;
+    request.owner = EventPlay::Owner::OneShot;
+    request.audio = &defaults;
+    request.use3D = use3D;
+    request.position = position;
+    request.cause = play.cause;
+    request.ownerName = play.ownerName;
+    request.delayFrames = delayFrames;
+    if (!play.group.empty()) request.group = &play.groupId;
+    request.scatter = true;
+    request.fireCursor = play.scatterStartCursor + (uint64_t)std::llround(std::max(0.0, fireTime) * (double)getSoloud().getBackendSamplerate());
+    request.fireSeconds = play.scatterStartSeconds + fireTime;
+    startEvent(*event, request);
+    for (const AudioOneShot& voice : defaults.oneShots) {
+        FreeVoice free;
+        free.handle = voice.handle;
+        free.sample = voice.sample;
+        free.volumeScale = voice.volumeScale;
+        free.speedScale = voice.speedScale;
+        free.event = voice.event;
+        free.placed = use3D;
+        free.position = position;
+        play.voices.push_back(std::move(free));
+    }
 }
 
 void AudioSystem::updateFreeVoices(double scaledDt, double unscaledDt, bool hasListener, const std::function<Vector3(const Vector3&)>& heard,
@@ -3689,6 +3850,35 @@ void AudioSystem::updateFreeVoices(double scaledDt, double unscaledDt, bool hasL
             }
         }
 
+        if (play.scattering) {
+            // its ended voices go; the others stay where they fired
+            play.voices.erase(std::remove_if(play.voices.begin(), play.voices.end(),
+                                             [&soloud](const FreeVoice& voice) { return !soloud.isValidVoiceHandle(voice.handle); }),
+                              play.voices.end());
+            // the fires this frame's game time reaches, each at its place in the frame's mix
+            if (!pause) {
+                const double step = std::max(0.0, play.delayUnscaled ? unscaledDt : scaledDt);
+                const double frameStart = play.scatterElapsed;
+                play.scatterElapsed += step;
+                const uint32_t mixFrames = getFrameMixFrames(unscaledDt);
+                for (int fires = 0; play.scattering && play.scatterNext <= play.scatterElapsed && fires < 64; fires++) {
+                    const double into = step > 0.0 ? std::clamp((play.scatterNext - frameStart) / step, 0.0, 1.0) : 0.0;
+                    const uint32_t delay = mixFrames > 0 ? (uint32_t)std::min<double>(std::llround(into * (double)mixFrames), (double)(mixFrames - 1)) : 0u;
+                    fireScatter(slot, delay, play.scatterNext);
+                }
+                if (play.scatterNext <= play.scatterElapsed) play.scatterNext = play.scatterElapsed;
+            }
+            if (hasListener) {
+                for (const FreeVoice& voice : play.voices) {
+                    if (!voice.placed) continue;
+                    const Vector3 place = heard(voice.position);
+                    soloud.set3dSourceParameters(voice.handle, place.x, place.y, place.z, 0.0f, 0.0f, 0.0f);
+                    any3D = true;
+                }
+            }
+            continue;
+        }
+
         if (play.is3D && hasListener) {
             const Vector3 place = heard(play.position);
             Vector3 velocity(0, 0, 0);
@@ -3723,6 +3913,8 @@ void AudioSystem::updateFreeVoices(double scaledDt, double unscaledDt, bool hasL
 }
 
 void AudioSystem::forgetFreeVoices(){
+    // the ambience's plays are this scene's: they end with it
+    if (scene) Ambience::sceneGone(scene);
     std::lock_guard<std::recursive_mutex> lock(freeMutex());
     for (FreePlay& play : freePlays()) {
         if (!play.used || play.owner != this) continue;
@@ -3766,6 +3958,11 @@ int AudioSystem::stopFreeAndOneShots(const std::string& group){
         if (record.freeOrOneShot && (all || groups.count(record.groupId))) stopping.push_back(handle);
     }
     for (unsigned int handle : stopping) stopVoiceBecause(handle, "stop_all", 0);
+    // a scattered Audio.play fires no more either (an Ambience Zone's plays are the zones')
+    std::lock_guard<std::recursive_mutex> lock(freeMutex());
+    for (FreePlay& play : freePlays()) {
+        if (play.used && play.scattering && std::strcmp(play.ownerName, "free") == 0 && (all || groups.count(play.groupId))) releaseFreePlay(play);
+    }
     return (int)stopping.size();
 }
 

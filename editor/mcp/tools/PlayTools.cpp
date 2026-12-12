@@ -53,6 +53,7 @@
 #include <atomic>
 #include <filesystem>
 #include <memory>
+#include "audio/Ambience.h"
 #include "audio/AudioAnalysis.h"
 #include "audio/AudioCapture.h"
 #include "audio/AudioMixer.h"
@@ -721,6 +722,21 @@ Json playAudioJson(Project* project) {
         }
     }
     if (!occluded.empty()) out["occluded"] = occluded;
+    // the ambience (docs/specs/ambience-zones.md R23): the zone that plays, its events and the zones passed over
+    const Ambience::Status ambience = Ambience::status();
+    if (ambience.running) {
+        Json events = Json::array();
+        for (const Ambience::EventStatus& event : ambience.events) {
+            events.push_back({{"event", event.event}, {"state", Ambience::stateName(event.state)},
+                              {"volume", std::round(event.volume * 1000.0f) / 1000.0f}, {"scatter", event.scatter}, {"voices", event.voices}});
+        }
+        Json candidates = Json::array();
+        for (const Ambience::Candidate& candidate : ambience.candidates) {
+            candidates.push_back({{"zone", entityJson(candidate.scene, candidate.zone)}, {"reason", Ambience::reasonName(candidate.reason)}});
+        }
+        out["ambience"] = {{"zone", entityJson(ambience.scene, ambience.zone)}, {"override", ambience.override}, {"snapshot", ambience.snapshot},
+                           {"fade_time", std::round(ambience.fadeTime * 1000.0f) / 1000.0f}, {"events", events}, {"candidates", candidates}};
+    }
     // the clips in memory (S97 REQ-15): what the cache holds, and the biggest five
     {
         std::vector<SoundPoolEntry> entries = SoundPool::getEntries();

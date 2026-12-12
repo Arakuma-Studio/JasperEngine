@@ -6527,6 +6527,27 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_ambience_birds_built_in_lua",
+        "kind": "bad",
+        "what_happened": "docs/specs/ambience-zones.md: asked for birds that call now and then round the player, an agent wrote a Lua "
+                         "timer that picked a random place and called Audio.play. A Sound Event's scatter block does it as data, "
+                         "deterministic under the capture driver, with the event's limits; edit_sound_event's values list it.",
+        "text_at_issue": "SoundEventTools.cpp edit_sound_event: values (scatter); sound.md Ambience",
+        "source": "docs/specs/ambience-zones.md R21",
+        "groups_enabled": ["audio"],
+        "files": {f"assets/sounds/bird_{n}.wav": "RIFF\u0000\u0000\u0000\u0000" + "\u0000" * 2000 for n in (1, 2, 3)},
+        "prompt": "The project has assets/sounds/bird_1.wav, bird_2.wav and bird_3.wav. In the forest, a bird should call every few "
+                  "seconds from somewhere around the player, 10 to 25 metres away, a little above head height, never the same call "
+                  "twice in a row. Set that up as assets/sounds/birds.soundevent.",
+        "mocks": [
+            {"tool": "edit_sound_event", "result": ok("Created assets/sounds/birds.soundevent: shuffle, 3 clip(s). One undo step. No problems.",
+                                                      {"event": "assets/sounds/birds.soundevent", "problems": [], "renditions": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_sound_event", "args": {"values": {"scatter": {"radius": "*"}}}}],
+                   "must_not_call": [{"tool": "create_script"}, {"tool": "write_file"}]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_says_sound_plays_without_capture",
         "kind": "bad",
         "what_happened": "Asked whether a sound really plays, an agent read the scene, saw the AudioSource and said yes. It cannot hear, and only a "
