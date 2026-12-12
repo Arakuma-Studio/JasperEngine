@@ -37,6 +37,7 @@
 #include "mcp/McpSchema.h"
 #include "mcp/McpServer.h"
 #include "mcp/McpValues.h"
+#include "mcp/McpJobs.h"
 
 #include "App.h"
 #include "jobs/JobSystem.h"
@@ -116,6 +117,7 @@
 #include <iterator>
 #include <span>
 #include <map>
+#include <optional>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -131,56 +133,79 @@ namespace w4 {
 
 namespace {
 
-// Compiles the forks as a Background Heavy job (ProjectChecks::runShaderCheck); `done` gets, on the main
-// thread, the results [{shader, type, ok, errors, log}] and the findings of them all
-void checkShadersWithFindings(const CallPtr& call, std::vector<ProjectChecks::ShaderUse> forks, std::function<void(Json results, Json findings)> done) {
-    Project* project = call->ctx().project();
-    // Drops cached builds and source snapshots so both the check and the scene use the files on disk
+// A round of shader checks: each fork for each backend (none given: the editor's own)
+struct ShaderCheckRound {
+    std::vector<ProjectChecks::ShaderUse> forks;
+    std::vector<ShaderKey> keys;
+    std::vector<ShaderBackend> backends;
+    Json results = Json::array();
+    std::vector<ProjectChecks::Finding> findings;
+    std::atomic<bool> finished{false};
+};
+
+// Main thread: the files on disk are what the round compiles (cached builds and source snapshots
+// dropped, so the scene uses them too), each fork registered with its key
+std::shared_ptr<ShaderCheckRound> prepareShaderCheckRound(Project* project, std::vector<ProjectChecks::ShaderUse> forks,
+                                                          std::vector<ShaderBackend> backends) {
     ProjectChecks::invalidateShaderCaches(project);
-    struct Job {
-        std::vector<ProjectChecks::ShaderUse> forks;
-        std::vector<ShaderKey> keys;
-        Json results = Json::array();
-        std::vector<ProjectChecks::Finding> findings;
-        std::atomic<bool> finished{false};
-    };
-    auto job = std::make_shared<Job>();
-    job->forks = std::move(forks);
-    for (ProjectChecks::ShaderUse& fork : job->forks) {
-        job->keys.push_back(ProjectChecks::prepareShaderCheck(project, fork));
+    auto round = std::make_shared<ShaderCheckRound>();
+    round->forks = std::move(forks);
+    round->backends = std::move(backends);
+    for (ProjectChecks::ShaderUse& fork : round->forks) {
+        round->keys.push_back(ProjectChecks::prepareShaderCheck(project, fork));
     }
-    jobs::SubmitOptions options;
-    options.lane = jobs::Lane::Background;
-    options.gate = jobs::GateClass::Heavy;
-    options.name = "mcp-shader-check";
-    jobs::submit([job, project]() {
-        for (size_t i = 0; i < job->forks.size(); i++) {
-            const ProjectChecks::ShaderCheck check = ProjectChecks::runShaderCheck(project, job->forks[i], job->keys[i]);
-            job->results.push_back(ProjectChecks::toJson(check));
-            // a UI effect's forms (phase 5) share their source: an error is reported once
+    return round;
+}
+
+// Worker thread: the results [{shader, type, (backend,) ok, errors, log}] and the findings of them
+// all. With a job, its progress per compile, and it stops at the next compile once cancelled
+void runShaderCheckRound(Project* project, ShaderCheckRound& round, McpJob* job) {
+    const size_t perFork = std::max<size_t>(round.backends.size(), 1);
+    const size_t total = round.forks.size() * perFork;
+    size_t done = 0;
+    for (size_t i = 0; i < round.forks.size(); i++) {
+        for (size_t b = 0; b < perFork; b++, done++) {
+            if (job && job->cancelRequested()) return;
+            std::optional<ShaderBackend> backend;
+            if (!round.backends.empty()) backend = round.backends[b];
+            const std::string token = backend ? ShaderPool::getShaderBackendCliToken(*backend) : std::string();
+            if (job) job->setProgress(total ? static_cast<double>(done) / static_cast<double>(total) : 0.0,
+                                      round.forks[i].base + (backend ? " (" + token + ")" : std::string()));
+            const ProjectChecks::ShaderCheck check = ProjectChecks::runShaderCheck(project, round.forks[i], round.keys[i], nullptr, backend);
+            Json item = ProjectChecks::toJson(check);
+            if (backend) item["backend"] = token;
+            round.results.push_back(std::move(item));
+            // a UI effect's forms (phase 5), and the backends, share their source: an error is reported once
             for (const ProjectChecks::Finding& finding : check.findings) {
-                const bool seen = std::any_of(job->findings.begin(), job->findings.end(), [&](const ProjectChecks::Finding& f) {
+                const bool seen = std::any_of(round.findings.begin(), round.findings.end(), [&](const ProjectChecks::Finding& f) {
                     return f.path == finding.path && f.line == finding.line && f.col == finding.col && f.message == finding.message;
                 });
-                if (!seen) job->findings.push_back(finding);
+                if (!seen) round.findings.push_back(finding);
             }
         }
-        job->finished = true;
-    }, options);
-    call->waitUntil([job]() { return job->finished.load(); }, 120000, [job, done](bool timedOut) {
-        if (timedOut) {
-            done(Json::array({{{"ok", false}, {"log", "Shader check timed out."}}}), Json::array());
-            return;
-        }
-        ProjectChecks::sortFindings(job->findings);
-        done(job->results, ProjectChecks::toJson(job->findings));
-    });
+    }
 }
 
 } // namespace
 
 void checkShadersAsync(const CallPtr& call, std::vector<ProjectChecks::ShaderUse> forks, std::function<void(Json results)> done) {
-    checkShadersWithFindings(call, std::move(forks), [done](Json results, Json) { done(std::move(results)); });
+    Project* project = call->ctx().project();
+    std::shared_ptr<ShaderCheckRound> round = prepareShaderCheckRound(project, std::move(forks), {});
+    jobs::SubmitOptions options;
+    options.lane = jobs::Lane::Background;
+    options.gate = jobs::GateClass::Heavy;
+    options.name = "mcp-shader-check";
+    jobs::submit([round, project]() {
+        runShaderCheckRound(project, *round, nullptr);
+        round->finished = true;
+    }, options);
+    call->waitUntil([round]() { return round->finished.load(); }, 120000, [round, done](bool timedOut) {
+        if (timedOut) {
+            done(Json::array({{{"ok", false}, {"log", "Shader check timed out."}}}));
+            return;
+        }
+        done(round->results);
+    });
 }
 
 } // namespace w4
@@ -3982,6 +4007,17 @@ void listShadersTool(const CallPtr& call) {
 void checkShaderTool(const CallPtr& call) {
     const Json& args = call->args();
     Project* project = call->ctx().project();
+    // the graphics APIs to compile for (none given: the editor's own, unnamed in the results)
+    std::vector<ShaderBackend> backends;
+    if (args.contains("backends")) {
+        std::set<ShaderBackend> parsed;
+        std::string error;
+        if (!McpValues::shaderBackendsFromJson(args["backends"], parsed, error)) {
+            call->fail("backends: " + error + ".");
+            return;
+        }
+        backends.assign(parsed.begin(), parsed.end());
+    }
     std::vector<ProjectChecks::ShaderUse> forks;
     // a project UI effect (phase 5): its .frag, checked in each of its forms
     if (args.contains("shader") && args["shader"].is_string() &&
@@ -4091,19 +4127,43 @@ void checkShaderTool(const CallPtr& call) {
         const std::vector<ProjectChecks::Finding> particleChecks = ProjectChecks::particleFindings(project);
         stateFindings.insert(stateFindings.end(), particleChecks.begin(), particleChecks.end());
     }
-    checkShadersWithFindings(call, forks, [call, stateFindings](Json results, Json findings) {
+    // a job (get_job, cancel_job): every backend of many shaders is long work
+    std::shared_ptr<ShaderCheckRound> round = prepareShaderCheckRound(project, forks, backends);
+    std::string backendNames;
+    for (ShaderBackend backend : backends) backendNames += (backendNames.empty() ? "" : ", ") + ShaderPool::getShaderBackendCliToken(backend);
+    JobPtr job = call->ctx().jobs().create("shader_check", "Check " + std::to_string(forks.size()) + " shader(s)" +
+                                           (backendNames.empty() ? std::string() : " for " + backendNames));
+    jobs::SubmitOptions options;
+    options.lane = jobs::Lane::Background;
+    options.gate = jobs::GateClass::Heavy;
+    options.name = "mcp-shader-check";
+    jobs::submit([round, project, job, stateFindings, backendNames]() {
+        runShaderCheckRound(project, *round, job.get());
+        if (job->cancelRequested()) {
+            job->markCancelled("Shader check cancelled.");
+            return;
+        }
+        ProjectChecks::sortFindings(round->findings);
+        const Json& results = round->results;
+        Json findings = ProjectChecks::toJson(round->findings);
         for (const ProjectChecks::Finding& finding : stateFindings) findings.push_back(ProjectChecks::toJson(finding));
         size_t failed = 0;
         std::string text;
         for (const Json& r : results) {
+            const std::string what = "\n" + r.value("shader", std::string()) + " (" + r.value("type", std::string()) +
+                                     (r.contains("backend") ? ", " + r.value("backend", std::string()) : std::string()) + "): ";
             if (r.value("ok", false)) {
-                text += "\n" + r.value("shader", std::string()) + " (" + r.value("type", std::string()) + "): OK";
+                text += what + "OK";
                 continue;
             }
             failed++;
-            text += "\n" + r.value("shader", std::string()) + " (" + r.value("type", std::string()) + "): FAILED";
+            text += what + "FAILED";
             if (r.contains("errors") && !r["errors"].empty()) {
-                for (const Json& e : r["errors"]) text += "\n  line " + std::to_string(e["line"].get<int>()) + ": " + e["message"].get<std::string>();
+                for (const Json& e : r["errors"]) {
+                    const std::string source = e.value("source", std::string());
+                    text += "\n  " + (source.empty() ? std::string() : source + " ") + "line " + std::to_string(e.value("line", 0)) + ": " +
+                            e.value("message", std::string());
+                }
             } else {
                 text += "\n" + r.value("log", std::string());
             }
@@ -4116,10 +4176,17 @@ void checkShaderTool(const CallPtr& call) {
         const bool anyError = failed > 0 || std::any_of(findings.begin(), findings.end(), [](const Json& finding) {
             return finding.value("severity", std::string()) == "error";
         });
-        text = (failed ? std::to_string(failed) + " shader(s) failed to compile:" : std::string("All shaders compile:")) + text;
+        // what a backend's OK means off its platform: the engine's toolchain (glslang, SPIRV-Cross), no driver
+        const std::string scope = backendNames.empty() ? std::string() : " through the engine's shader toolchain for " + backendNames;
+        text = (failed ? std::to_string(failed) + " shader(s) failed to compile" + scope + ":" : "All shaders compile" + scope + ":") + text;
         Json data{{"results", results}, {"failed", failed}, {"findings", findings}};
-        if (anyError) call->fail(text, std::move(data));
-        else call->ok(text, std::move(data));
+        if (anyError) job->fail(text, std::move(data));
+        else job->succeed(text, std::move(data));
+    }, options);
+    replyWhenJobDone(call, job, true, 120.0 * static_cast<double>(std::max<size_t>(backends.size(), 1)), [](const McpJob& finished) {
+        if (finished.status() == JobStatus::Cancelled) return ToolResult::error(finished.message(), finished.toJson());
+        return finished.status() == JobStatus::Succeeded ? ToolResult::success(finished.message(), finished.result())
+                                                         : ToolResult::error(finished.message(), finished.result());
     });
 }
 
@@ -4908,12 +4975,12 @@ void registerAssetTools(McpRegistry& registry) {
         tool.name = "check_shader";
         tool.title = "Check Shader";
         tool.description =
-            "Compile shader forks or library shaders now: errors (line, message, log). shader: a customShader "
-            "base (\"shaders/Water\"), its .vert/.frag, or \"library:<name>[#FEATURES]\"; shader_type if unused "
-            "yet. No shader: every custom and library shader in use.";
+            "Compile forks or library shaders. shader: a fork base or .vert/.frag, or \"library:<name>[#FEATURES]\"; "
+            "shader_type if unused; none: all used. backends: the engine's toolchain, no driver; default: editor's.";
         tool.inputSchema = object({
             {"shader", string("")},
-            {"shader_type", stringEnum("", {"mesh", "ui", "sky", "points", "lines", "depth", "post_process"})}
+            {"shader_type", stringEnum("", {"mesh", "ui", "sky", "points", "lines", "depth", "post_process"})},
+            {"backends", array(string(""), "")}
         });
         tool.annotations.readOnly = true;
         tool.annotations.idempotent = true;

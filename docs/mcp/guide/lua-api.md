@@ -82,7 +82,11 @@ defines them (no registration):
 
 Order, deterministic: a scene load runs all `init` (parents before children, siblings in order,
 scripts in component order), then all `onEnable`, then the scene's HTML documents start;
-`start` follows at the next frame. A scene load first unloads the old scenes (their
+`start` follows at the next frame. A scene with child scenes: every scene's GameObjects exist
+before any script runs; the loaded scene's scripts run `init`/`onEnable` first, then each child
+scene's, depth-first in child-scene order; `start` runs at the next frame after all of them.
+A script that needs another scene's script reads it in `start`, never relying on that script's
+own `start` having run. A scene load first unloads the old scenes (their
 `onDisable`, then `onDestroy`), then the new ones `init`: a singleton clearing
 `Manager.instance` in `onDestroy` does not clobber the new one. `GameObject.instantiate`
 returns after the copies' `init` and `onEnable` ran. `go:setActive(true)` runs `init` (first
@@ -1521,6 +1525,26 @@ without one the main camera hears. `go:addAudioReverbZone()` / `getAudioReverbZo
 `width`). `AudioSourceComponent.occlusion`, `occlusionVolume`, `occlusionCutoff` (rw) and `occlusionAmount` (ro,
 0 open .. 1 blocked); `jasper://docs/audio` Audio Sources.
 
+Ambience (`jasper://docs/sound` Ambience): `go:addAmbienceZone()` / `getAmbienceZone()` / `removeAmbienceZone()` (an
+`AmbienceZoneComponent`: `enabled`, `shape` (`AmbienceZoneShape.SPHERE` / `BOX`), `radius`, `size` (Vector3), `priority`,
+`requireLineOfSight`, `events` (a table of Sound Event paths: a copy, assign the whole table; paths or GUIDs), `snapshot`,
+`fadeTime`). `Audio.setAmbience(events [, opts])` plays `events` (a Sound Event's path or GUID, a list of them; `{}` is
+silence) in place of the zones' choice, crossfaded over `opts.fade` (seconds, default 1) with `opts.snapshot`, until
+`Audio.setAmbience(nil [, {fade}])` hands back to the zones (default the active zone's Fade Time); it outlives scene
+loads (fading in again in the new scene) and ends at Play stop. `Audio.getAmbience()` -> `{zone = GameObject or nil,
+events = {path...}, fading, override, snapshot}`. `AudioSystem.stopAll()` silences the ambience until the zone changes or
+`Audio.setAmbience` is called; `Audio.stopAll()` leaves it. A scattered Sound Event played with `Audio.play` fires until
+`handle:stop()` (or `Audio.stopAll`).
+
+```lua run
+Audio.setAmbience({}, {fade = 0})
+assert(Audio.getAmbience().override == true)
+assert(#Audio.getAmbience().events == 0)
+Audio.setAmbience(nil)
+assert(Audio.getAmbience().override == false)
+assert(AmbienceZoneShape.BOX ~= AmbienceZoneShape.SPHERE)
+```
+
 `AudioMixer` (static, the project's Audio Mixer, Project Settings > Audio; `jasper://docs/audio`):
 `setFloat(name, value [, seconds [, opts]])` -> bool (an exposed parameter: a group volume in dB, an
 effect value; it overrides snapshots until `clearFloat(name)`), `getFloat(name)` -> number or nil,
@@ -2653,7 +2677,10 @@ intervalMs, loop)`, plus Action: `start()`, `pause()`, `stop()`, `isRunning()`,
 before `loadModel` to give every node of the file its own GameObject), `getAnimationCount()`,
 `getPoseAnimator()` (the model's PoseAnimator, added when missing),
 `getHumanoidInfo()` (`{humanoid, animationType ("generic"/"humanoid"), humanScale, missing = {slot names},
-extraMapped, error?}`: its Avatar; nil without bones).
+extraMapped, error?}`: its Avatar; nil without bones), `rootBoneSource` (rw: the GameObject, set as a GameObject or its id, whose
+Model's bones this model's skins use, so an outfit moves with the character; nil: its own skeleton; a GameObject
+without a Model, the model itself or one that wears it logs an error and changes nothing), `getUnmatchedBones()`
+(the skins' joints that found no bone of the source, by name).
 
 **A model made of parts.** A glTF with several mesh nodes loads each into a child GameObject
 (a part; the Model's own mesh stays empty), and the Mesh and Model API reaches the parts: a mesh-wide
@@ -2950,7 +2977,8 @@ controller does not have warn once and do nothing.
 | `hasState(state [, layer])` | bool: the controller has the state (a name or `"Layer.Machine.State"`, in any layer or in `layer`); `play` / `crossFade` of a missing one only warn once |
 | `play(state [, layer, normalizedTime])` | at once; `state` a name or `"Layer.Machine.State"`; `normalizedTime` < 0 keeps the current time when it is the current state |
 | `crossFade(state, duration [, layer, offset])` | `duration` in the current state's lengths; `crossFadeInFixedTime` in seconds |
-| `getCurrentState(layer)`, `getNextState(layer)` | an `AnimatorStateInfo`: `valid`, `name`, `fullPath`, `tag`, `normalizedTime` (laps + fraction), `length` (s), `loop`, `speed`, `mirror` and `footIK` (the state's humanoid playback) |
+| `getCurrentState(layer)`, `getNextState(layer)` | an `AnimatorStateInfo`: `valid`, `name`, `fullPath`, `tag`, `normalizedTime` (laps + fraction), `length` (s, the chosen variation's), `loop`, `speed`, `mirror` and `footIK` (the state's humanoid playback), `variation` (the Variations clip in play, 0-based; -1 without variations) and `variationClip` (its path) |
+| `setRandomSeed(seed)` | restarts the generator of the states' Variations: the same seed and the same frames replay the same picks |
 | `isInTransition([layer])` | layer 0 by default |
 | `getLayerCount()`, `getLayerName(i)`, `getLayerIndex(name)`, `setLayerWeight(layer, w [, fade])`, `getLayerWeight(layer)` | `layer` an index or a name; `fade` seconds to reach `w`; the first layer always weighs 1. Set by index before the controller loaded, the weight applies when it loads; a layer the controller lacks warns once |
 | `setLayerMeshSpaceRotation(layer, enabled)`, `getLayerMeshSpaceRotation(layer)` | Mesh Space Rotation: the bones where the layer's mask starts or stops keep its direction relative to the character (an upper-body layer's torso faces where its clip faces, not where the base layer's hips turn); a runtime override of this Animator, not saved, cleared when the controller loads again; no effect on layer 0 or an Additive layer; an unknown layer is warned once and ignored (`false`) |
@@ -3137,6 +3165,28 @@ decal.size = Vector3(1, 0.5, 0.2)
 decal.maxAngle = 60
 decal:rebuild()
 assert(decal.enabled)
+```
+
+### 4.9.6 SpringBones
+
+Hair, tails and cloth that swing after the animation (`jasper://docs/animator`, Spring Bones).
+
+- `SpringBones(scene, entity)` or `go:getComponent("SpringBones")`: the GameObject's Spring Bones,
+  added when it has none. rw `enabled`; ro `chainCount`; `findChain(name)` (0-based, -1 when none);
+  `getChain(chain)` (a chain by index from 0 or by name: `{name, rootBone, enabled, stiffness, damping,
+  gravity (Vector3, m/s²), drag, angleLimit (degrees), radius}`; an unknown one is an error);
+  `setChain(chain, {stiffness = 0.3, ...})` (only the given fields change, clamped to their ranges);
+  `addImpulse(Vector3)` (a world velocity in m/s added once at the next update); `reset()` (every chain
+  back to the animated pose, at rest). They run in Play, after every other bone driver.
+
+```lua run
+local holder = GameObject(scene)
+local springs = SpringBones(scene, holder.entity)
+assert(springs.chainCount == 0 and springs:findChain("Tail") == -1)
+springs:addImpulse(Vector3(0, 0, 2))
+springs:reset()
+springs.enabled = false
+assert(not springs.enabled)
 ```
 
 ### 4.9.1 CameraShake, CameraShaker, ShakeInstance, CameraFollow

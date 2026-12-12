@@ -140,6 +140,7 @@ ComponentAddDialog::ComponentAddDialog() {
             {ComponentType::AudioSourceComponent, "Plays an audio clip"},
             {ComponentType::AudioListenerComponent, "Where 3D sounds are heard from, instead of the main camera"},
             {ComponentType::AudioReverbZoneComponent, "A sphere that sets a mixer group's Reverb while the listener is inside it"},
+            {ComponentType::AmbienceZoneComponent, "A sphere or box whose Sound Events and snapshot play, crossfaded, while the listener is inside it"},
             {ComponentType::AudioSnapshotComponent, "On an Animation's action: moves the mixer to a snapshot while the action plays"},
         }},
         {"Video", ICON_FA_FILM, {
@@ -171,6 +172,7 @@ ComponentAddDialog::ComponentAddDialog() {
             {ComponentType::PoseAnimatorComponent, "Plays a pose animation (.poseanim) on a humanoid model"},
             {ComponentType::AnimatorComponent, "Plays an Animator Controller: state machines, blend trees, layers, IK, root motion"},
             {ComponentType::VertexAnimatorComponent, "Plays baked vertex animation (.vat) on the GPU: crowds with a clip and time per instance"},
+            {ComponentType::SpringBonesComponent, "Swings hair, tails, ears and cloth bones after the animation, with colliders"},
             {ComponentType::SpriteAnimationComponent, "Flips through sprite frames"},
             {ComponentType::ActionComponent, "Start, pause and stop state of an animation step"},
             {ComponentType::TweenComponent, "Duration, easing and looping of a tween"},

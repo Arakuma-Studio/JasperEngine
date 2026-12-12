@@ -10,7 +10,9 @@
 #include "LuaBridge.h"
 #include "LuaBridgeAddon.h"
 
+#include "Log.h"
 #include "Scene.h"
+#include "audio/Ambience.h"
 #include "audio/AudioCapture.h"
 #include "component/AudioSourceComponent.h"
 #include "object/GameObject.h"
@@ -20,6 +22,7 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <vector>
 
 using namespace jasperengine;
 
@@ -185,6 +188,60 @@ namespace {
         return 1;
     }
 
+    // Audio.setAmbience(events [, opts]): a script's ambience over the zones; nil hands back to them
+    // (docs/specs/ambience-zones.md R14)
+    int luaAudioSetAmbience(lua_State* L) {
+        float fade = -1.0f;
+        const bool timed = lua_istable(L, 2) && audioOptNumber(L, 2, "fade", fade);
+        if (timed && !(std::isfinite(fade) && fade >= 0.0f)) {
+            Log::warn("Audio.setAmbience: fade is a time in seconds from 0; nothing changes");
+            return 0;
+        }
+        if (lua_isnoneornil(L, 1)) {
+            Ambience::clearOverride(timed ? fade : -1.0f);
+            return 0;
+        }
+        std::vector<std::string> events;
+        if (lua_type(L, 1) == LUA_TSTRING) {
+            events.push_back(lua_tostring(L, 1));
+        } else if (lua_istable(L, 1)) {
+            const int count = (int)lua_rawlen(L, 1);
+            for (int i = 1; i <= count; i++) {
+                lua_rawgeti(L, 1, i);
+                if (lua_type(L, -1) == LUA_TSTRING) events.push_back(lua_tostring(L, -1));
+                lua_pop(L, 1);
+            }
+        } else {
+            return luaL_error(L, "Audio.setAmbience: expected a Sound Event's path or GUID, a list of them, or nil");
+        }
+        Ambience::setOverride(events, audioOptString(L, 2, "snapshot", ""), timed ? fade : 1.0f);
+        return 0;
+    }
+
+    // Audio.getAmbience() -> {zone, events, fading, override, snapshot}
+    int luaAudioGetAmbience(lua_State* L) {
+        const Ambience::Status status = Ambience::status();
+        lua_createtable(L, 0, 5);
+        if (status.scene && status.zone != NULL_ENTITY && status.scene->isEntityCreated(status.zone)) {
+            if (luabridge::push(L, GameObject(status.scene, status.zone))) lua_setfield(L, -2, "zone");
+        }
+        lua_newtable(L);
+        int index = 1;
+        for (const Ambience::EventStatus& event : status.events) {
+            if (event.state != Ambience::EventState::In && event.state != Ambience::EventState::Playing) continue;
+            lua_pushstring(L, event.event.c_str());
+            lua_rawseti(L, -2, index++);
+        }
+        lua_setfield(L, -2, "events");
+        lua_pushboolean(L, status.fading);
+        lua_setfield(L, -2, "fading");
+        lua_pushboolean(L, status.override);
+        lua_setfield(L, -2, "override");
+        lua_pushstring(L, status.snapshot.c_str());
+        lua_setfield(L, -2, "snapshot");
+        return 1;
+    }
+
     SoundHandle* luaHandleSelf(lua_State* L) {
         SoundHandle* self = luabridge::detail::Userdata::get<SoundHandle>(L, 1, false);
         if (!self) luaL_error(L, "SoundHandle: call with ':' on a SoundHandle");
@@ -259,6 +316,8 @@ void LuaBinding::registerAudioClasses(lua_State* L) {
         .addStaticFunction("getMusic", &Audio::getMusic)
         .addStaticFunction("getMusicTime", &Audio::getMusicTime)
         .addStaticFunction("getMusicPosition", &luaAudioGetMusicPosition)
+        .addStaticFunction("setAmbience", &luaAudioSetAmbience)
+        .addStaticFunction("getAmbience", &luaAudioGetAmbience)
         .addStaticProperty("onMusicBeat", [] () { return &Audio::onMusicBeat; }, [] (lua_State* L) { Audio::onMusicBeat = L; })
         .addStaticProperty("onMusicSection", [] () { return &Audio::onMusicSection; }, [] (lua_State* L) { Audio::onMusicSection = L; })
         .endClass();
