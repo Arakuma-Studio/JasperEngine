@@ -33,7 +33,9 @@
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
 #include "component/LightProbeGroupComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/VisualEffectComponent.h"
+#include "component/WorldMarkerComponent.h"
 #include "component/ForceFieldComponent.h"
 #include "component/ImageComponent.h"
 #include "component/InputFieldComponent.h"
@@ -289,6 +291,10 @@ EntityRegistry::EntityRegistry() {
     registerComponent<LightProbeGroupComponent>(ComponentOrder::Insertion, "LightProbeGroupComponent");
     // skeleton-sharing-spring-bones-variations.md R17: appended, so no ComponentType moves
     registerComponent<SpringBonesComponent>(ComponentOrder::Insertion, "SpringBonesComponent");
+    // docs/specs/ambience-zones.md R7: appended, so no ComponentType moves (registered without the sound layer too)
+    registerComponent<AmbienceZoneComponent>(ComponentOrder::Insertion, "AmbienceZoneComponent");
+    // indicators-camera-avoidance-stick-response R8: appended, so no ComponentType moves
+    registerComponent<WorldMarkerComponent>(ComponentOrder::Insertion, "WorldMarkerComponent");
     // complete: markChangedComponent may look into it
     std::lock_guard<std::mutex> lock(liveRegistriesMutex());
     liveRegistries().push_back(this);
@@ -903,6 +909,9 @@ Entity EntityRegistry::findOldestParent(Entity entity){
 
     size_t index = transforms->getIndex(entity);
     Entity lastParent = transforms->getComponentFromIndex(index).parent;
+    // a root is its own oldest parent (the walk below would end on whatever entity is first)
+    if (lastParent == NULL_ENTITY)
+        return entity;
 
     for (int i = index - 1; i >= 0; i--){
         entity = transforms->getEntity(i);
