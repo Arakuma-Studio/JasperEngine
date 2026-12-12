@@ -50,6 +50,8 @@ namespace{
          "Baked receivers as a checker of their lightmap texels: blue denser, red sparser than the bake's Texels Per Meter"},
         {ViewDrawMode::BAKED_BOUNCE, "baked_bounce", "Baked Bounce", "Baked Lighting",
          "Baked receivers in their summed baked bounce light alone; other meshes in slate"},
+        {ViewDrawMode::LIGHT_PROBES, "light_probes", "Light Probes", "Baked Lighting",
+         "The shaded scene with the bake's light probes as spheres in their light, and the Light Probe Groups' boxes"},
         {ViewDrawMode::RENDER_COST, "render_cost", "Render Cost", "Performance",
          "Each GameObject tinted by what it cost the view's last frame (Metric: draw calls, triangles or shadow draws), blue cheapest to red the most; measured unbatched, as every analysis mode draws"},
     };

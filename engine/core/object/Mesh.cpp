@@ -391,7 +391,10 @@ namespace {
 
     // the editor's material comparison: the shader, its features, its render state and which
     // custom textures it has are baked when the mesh loads; parameters only rewrite the uniform blocks
-    void applySubmeshMaterial(Scene* scene, Entity entity, MeshComponent& mesh, unsigned int submesh, const Material& material){
+    void applySubmeshMaterial(Scene* scene, Entity entity, MeshComponent& mesh, unsigned int submesh, const Material& given){
+        // a .material asset's (Material.load) on a Sprite or Tilemap keeps the renderer's texture (#978)
+        Material material = given;
+        MeshSystem::keepRendererTexture(scene, entity, submeshAt(mesh, submesh).material, material);
         if (submeshAt(mesh, submesh).material == material)
             return;
         const Material& current = submeshAt(mesh, submesh).material;
@@ -890,6 +893,17 @@ bool Mesh::isContributeBakedLighting() const{
 
 float Mesh::getLightmapScale() const{
     return getFirstMesh().mesh->lightmapScale;
+}
+
+void Mesh::setLightProbeUsage(LightProbeUsage usage){
+    for (const MeshTarget& target : getTargetMeshes()){
+        // (RenderSystem picks its lights and ambient again when it sees the change)
+        target.mesh->lightProbeUsage = usage;
+    }
+}
+
+LightProbeUsage Mesh::getLightProbeUsage() const{
+    return getFirstMesh().mesh->lightProbeUsage;
 }
 
 void Mesh::setRenderInReflectionProbes(bool renderInReflectionProbes){

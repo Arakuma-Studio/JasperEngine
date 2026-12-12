@@ -22,9 +22,10 @@ namespace jasperengine{
     // baked receivers by their bake (the other meshes in a flat slate): Baked Shadow Mask their
     // coverage in grey (the selected Mixed light's alone, RenderSystem::setBakedViewLight),
     // Lightmap Texel Density a checker of their texels tinted blue (dense) to red (sparse), Baked
-    // Bounce their summed bounce light alone. Render Cost (docs/specs/profiler-attribution.md R21)
-    // tints each mesh by what it cost the view's previous frame (RenderCostMetric). Saved by
-    // name: append only
+    // Bounce their summed bounce light alone. Light Probes (docs/specs/baked-probes-and-indirect.md R52)
+    // shades as Shaded and the editor draws the bake's light probes and Light Probe Groups over it.
+    // Render Cost (docs/specs/profiler-attribution.md R21) tints each mesh by what it cost the
+    // view's previous frame (RenderCostMetric). Saved by name: append only
     enum class ViewDrawMode : uint8_t{
         SHADED,
         WIREFRAME,
@@ -35,8 +36,15 @@ namespace jasperengine{
         BAKED_SHADOW_MASK,
         LIGHTMAP_TEXEL_DENSITY,
         BAKED_BOUNCE,
+        LIGHT_PROBES,
         RENDER_COST
     };
+
+    // What the renderer draws for a Scene view's Draw Mode: the modes that only add editor overlays
+    // shade as Shaded
+    inline ViewDrawMode renderedDrawMode(ViewDrawMode mode){
+        return mode == ViewDrawMode::LIGHT_PROBES ? ViewDrawMode::SHADED : mode;
+    }
 
     // What the Vertex Color Draw Mode shows: the colour, or one channel as grey (A over a
     // checker, so where it is 0 shows). Stored as ints: append only

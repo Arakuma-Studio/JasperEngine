@@ -348,7 +348,7 @@ namespace jasperengine::editor{
         MainToolbar* mainToolbar;
         StatusBar* statusBar;
         // S29: version control (Commit, History, Scene Diff, Conflicts, the banners and menus)
-        vcs::VcsUi* vcsUi;
+        vcs::VcsUi* vcsUi = nullptr;
 
         LoadingWindow* loadingWindow;
 

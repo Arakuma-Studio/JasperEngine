@@ -268,6 +268,11 @@ namespace {
         JE_FIELD(MeshComponent, lightmapScale, .flags = OmitIfDefault, .min = 0.01f, .max = 16.0f, .label = "Scale In Lightmap",
                  .tooltip = "A multiplier on the texels the bake gives this mesh, over the scene's Texels Per Meter (needs a bake).",
                  .group = "Lighting", .visibleIf = &meshContributes),
+        // docs/specs/baked-probes-and-indirect.md R16: read where its lights are picked, no reload
+        JE_FIELD(MeshComponent, lightProbeUsage, .enumDesc = &enums::kLightProbeUsage, .flags = OmitIfDefault, .label = "Light Probes",
+                 .tooltip = "Blend Probes: a mesh the bake's Baked Indirect does not light takes its ambient from the baked light probes "
+                            "near it. Off: it keeps the scene ambient.",
+                 .group = "Lighting"),
         JE_FIELD(MeshComponent, transparent, .updateFlags = kMeshReload),
         JE_FIELD(MeshComponent, autoTransparency, .updateFlags = kMeshReload),
         JE_FIELD(MeshComponent, cullingMode, .enumDesc = &enums::kCullingMode, .updateFlags = kMeshReload),
@@ -710,7 +715,7 @@ namespace {
     // the keys its codec reads
     constexpr const char* kMeshKnownKeys[] = {"aabb", "allowGpuInstancing", "autoTransparency", "bonesMatrix", "buffer", "castShadows",
                                               "contributeBakedLighting", "cullingMode", "customDepthShader", "customShader", "eBuffers", "enabled", "indices",
-                                              "lightmapScale", "lodAnimateCrossFading", "lodBias", "lodCullBelow", "lodEnabled", "lodFadeMode",
+                                              "lightProbeUsage", "lightmapScale", "lodAnimateCrossFading", "lodBias", "lodCullBelow", "lodEnabled", "lodFadeMode",
                                               "lodFadeTransitionWidth", "meshAsset", "meshAssetGuid", "mirroredWinding", "morphTargetCount", "morphWeights", "normAdjustJoint",
                                               "normAdjustWeight", "propertyOverrides", "receiveIBL", "receiveLights", "receiveShadows", "renderInReflectionProbes", "renderOnTop",
                                               "shaderUniforms", "shadowsBillboard", "sortingLayer", "sortingOrder", "staticShadowCaster",

@@ -44,5 +44,6 @@ namespace jasperengine {
     JASPERENGINE_API LogCategory& logCategoryHtmlUI();
     JASPERENGINE_API LogCategory& logCategoryIO();
     JASPERENGINE_API LogCategory& logCategoryMcp();
+    JASPERENGINE_API LogCategory& logCategoryEvents();  // opt-in, at Warn: the Event dispatch trace (debug/EventTrace.h)
 
 }

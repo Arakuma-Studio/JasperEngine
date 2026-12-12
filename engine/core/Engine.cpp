@@ -29,6 +29,7 @@
 #include "input/InputRecorder.h"
 #include "input/InputReplay.h"
 #include "debug/DebugOverlay.h"
+#include "debug/DebugDraw.h"
 #include "debug/RemoteConsole.h"
 #include "render/SystemRender.h"
 #include "shader/ShaderWarmup.h"
@@ -3004,8 +3005,11 @@ void Engine::runFrame(bool draw){
 
         // the script coroutines and timers advance with the game events: not at edit time nor
         // while the editor's Play is paused (Engine::pauseGameEvents)
-        if (onUpdate.isEnabled())
+        if (onUpdate.isEnabled()) {
             ScriptScheduler::beginFrame(frameDelta, unscaledDeltatime);
+            // Debug Draw's one-frame shapes of the last update end as this one starts
+            DebugDraw::beginFrame();
+        }
 
         // transform-mode Camera Shakers write their base back before anything of this frame
         // moves their GameObjects (they shake it again in the scene update)
@@ -3044,6 +3048,8 @@ void Engine::runFrame(bool draw){
                 }
 
                 inFixedStep = true;
+                // Debug Draw's one-step shapes of the last step end as this one starts
+                DebugDraw::beginFixedStep();
                 ScriptScheduler::beginFixedStep();
                 Engine::onFixedUpdate.call();
                 for (int i = 0; i < scenes.size(); i++) {
@@ -3057,6 +3063,7 @@ void Engine::runFrame(bool draw){
                 InputActions::endFixedStep();
                 // after the physics step: Coroutine.waitForFixedUpdate
                 ScriptScheduler::fixedPhase();
+                DebugDraw::endFixedStep();
                 fixedTime += updateTime;
                 inFixedStep = false;
                 updateTimeCount -= updateTime;
@@ -3186,6 +3193,10 @@ void Engine::runFrame(bool draw){
 
     if (draw){
         Engine::onDraw.call();
+
+        // Debug Draw: the live shapes into each scene's lines (a scene never drawn into: one test)
+        for (Scene* drawn : scenes)
+            DebugDraw::prepare(drawn);
 
         // again for a scene stack loaded during the update
         beginCompositeFramebuffer();

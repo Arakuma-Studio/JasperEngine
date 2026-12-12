@@ -25,6 +25,9 @@ run-name: ${{ inputs.advisory && format('Advisory tests of {0} at {1}', github.r
 #   merge queue they run tools/check-changed's selection and block though ADVISORY_LANES names them (lanes.json
 #   blocking), so Check needs them; the advisory run and the nightly run the whole suites. The repository
 #   variable AFFECTED_TESTS=off is the rollback (docs/testing.md "What each event runs").
+# - A pull request's merge-only update (a merge of main into a head that passed Check, with no hand-resolved
+#   code: tools/ci/merge_only.py) runs changes, lint and Check only; the merge queue runs the full plan.
+#   PR_MERGE_ONLY=off is the rollback.
 # - Caches (§10.2): PRs and the queue restore; push to main saves, and the caches job keeps one entry each.
 on:
   pull_request:
@@ -142,6 +145,7 @@ jobs:
       unit_filter_editor: ${{ steps.plan.outputs.unit_filter_editor }}
       unit_ctest: ${{ steps.plan.outputs.unit_ctest }}
       htmlui_filter: ${{ steps.plan.outputs.htmlui_filter }}
+      htmlui_jobs: ${{ steps.plan.outputs.htmlui_jobs }}
       mcp_shards: ${{ steps.plan.outputs.mcp_shards }}
       build_only: ${{ steps.plan.outputs.build_only }}
       unbuilt: ${{ steps.plan.outputs.unbuilt }}
@@ -196,6 +200,8 @@ jobs:
           PR_ADVISORY: ${{ vars.PR_ADVISORY_LANES }}
           # off: the affected tests (unit, htmlui, mcp) stay advisory on a pull request and in the merge queue
           AFFECTED: ${{ vars.AFFECTED_TESTS }}
+          # off: a pull request's merge-only update runs its full plan too (tools/ci/merge_only.py)
+          MERGE_ONLY: ${{ vars.PR_MERGE_ONLY }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           SELF_HOSTED: ${{ inputs.self_hosted }}
         run: |
@@ -206,7 +212,7 @@ jobs:
               # (PR #820, run 47716622172: a website-only change planned every engine lane)
               pull_request)
                   event=pull_request head="$(git rev-parse HEAD)" base="$PR_BASE"
-                  if git rev-parse -q --verify 'HEAD^2' >/dev/null; then base="$(git rev-parse 'HEAD^1')"; fi ;;
+                  if git rev-parse -q --verify 'HEAD^2' >/dev/null; then base="$(git rev-parse 'HEAD^1')" pr_head="$(git rev-parse 'HEAD^2')"; fi ;;
               merge_group) event=merge_group base="$MQ_BASE" head="$MQ_HEAD" ;;
               push) event=push base="$PUSH_BEFORE" head="$GITHUB_SHA" ;;
               *)
@@ -226,6 +232,8 @@ jobs:
           # (R17: the clean nightlies of the engine library archive path, which its override waits for)
           [[ -f build/ci-inputs/enginelib-gate.json ]] && args+=(--engine-libs-gate build/ci-inputs/enginelib-gate.json)
           [[ "$FULL_SELECTION" == true ]] && args+=(--full-selection)
+          # a merge of main into a head that passed Check, with no hand-resolved code, runs light (tools/ci/merge_only.py)
+          [[ -n "${pr_head:-}" ]] && args+=(--pr-head "$pr_head" --merge-only "${MERGE_ONLY:-on}")
           if [[ "$event" == push ]]; then
               # the admission delay: a newer push that builds supersedes this one before it takes a runner
               sleep "$ADMISSION_SECONDS"
@@ -386,6 +394,10 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      # the editor tree's ninja deps, before the HTML UI tests add their units to it (docs/testing.md "Build speed")
+      - name: Header fan-out limits
+        run: tools/ci/logged.sh linux-fanout 'tools/build.sh exec linux python3 -I tools/check_fanout.py'
+
       - name: Third-party notices in the install
         if: env.MAIN_STAGE != 'true'
         run: tools/ci/logged.sh linux-notices 'python3 tools/ci/check-notices.py --installed build/linux/editor-install/bin'
@@ -422,12 +434,14 @@ jobs:
           status: ${{ job.status }}
 
   # ----------------------------------------------------------------- Unit ---
-  # One job per test binary, side by side, the editor's in two parts (tools/ci/plan_lanes.py UNIT_PARTS):
-  # its build is most of its time (runs 43737549764 and 43773511699: 110 and 137 of 123 and 141 min).
+  # One job per test binary, side by side, each in two parts (tools/ci/plan_lanes.py UNIT_PARTS): the
+  # editor's build is most of its time (runs 43737549764 and 43773511699: 110 and 137 of 123 and 141 min),
+  # the core tests' run most of theirs (48 of 64 min, run 48820313378).
   # Each part compiles half the objects and uploads them as ccache files, takes the other part's
   # (tools/ci/unit_split.py wait: it compiles them itself when that part has not started, failed or is
-  # slower), links, and runs half the suites. The first part (the lead) saves the cache. A push runs no
-  # test and builds each binary in one job (tools/ci/plan_lanes.py UNIT_PARTS), which saves the cache.
+  # slower), links, and runs half the suites (the core's by their recorded seconds). The first part (the
+  # lead) saves the cache and runs the core's other checks. A push runs no test and builds each binary in
+  # one job (tools/ci/plan_lanes.py UNIT_PARTS), which saves the cache.
   unit:
     name: unit (${{ matrix.job }})
     needs: changes
@@ -446,7 +460,7 @@ jobs:
     env:
       JASPER_CI_REPRO: >-
         ${{ matrix.part && format('UNIT_SHARD={0} ', matrix.part) || '' }}UNIT_SUITE=${{ matrix.suite }}
-        ${{ matrix.suite == 'core' && needs.changes.outputs.unit_ctest && format('UNIT_CTEST={0} ', needs.changes.outputs.unit_ctest) || '' }}${{ needs.changes.outputs.gtest_order && format('UNIT_TEST_ARGS=''{0}'' ', needs.changes.outputs.gtest_order) || '' }}WERROR=1 tools/build.sh unit-tests
+        ${{ matrix.suite == 'core' && (matrix.part == '' || startsWith(matrix.part, '1/')) && needs.changes.outputs.unit_ctest && format('UNIT_CTEST={0} ', needs.changes.outputs.unit_ctest) || '' }}${{ needs.changes.outputs.gtest_order && format('UNIT_TEST_ARGS=''{0}'' ', needs.changes.outputs.gtest_order) || '' }}WERROR=1 tools/build.sh unit-tests
       UNIT_LEAD: ${{ matrix.part == '' || startsWith(matrix.part, '1/') }}
       # false on a push to main that builds only (the merge queue ran the tests)
       UNIT_TESTS: ${{ !contains(fromJSON(needs.changes.outputs.build_only), 'unit') }}
@@ -470,7 +484,7 @@ jobs:
           toolchain: ${{ steps.image.outputs.tag }}
 
       - name: CMake presets and option errors
-        if: env.UNIT_TESTS == 'true' && matrix.suite == 'core'
+        if: env.UNIT_TESTS == 'true' && matrix.suite == 'core' && env.UNIT_LEAD == 'true'
         run: tools/ci/logged.sh unit-presets 'tools/build.sh exec linux tools/ci/check-presets.sh'
 
       # a part: this part's objects, as the ccache files they added, for the other part. Only a speed-up:
@@ -537,7 +551,7 @@ jobs:
               echo "no download: this job compiles part ${{ matrix.other }}'s objects"
           fi
 
-      # the planned suites with their filter ('' = all), a part's shard of them, and in the core job the
+      # the planned suites with their filter ('' = all), a part's shard of them, and in the core lead the
       # CTest tests of the planned label (the crash ctests: whenever it runs every core test, or the change
       # selects them); a push builds the tree for the cache and the deps dumps
       - name: jasperengine-${{ matrix.suite }}-tests
@@ -554,7 +568,7 @@ jobs:
           BUILD_ONLY: ${{ github.event_name == 'push' && 'RUN=0 ' || '' }}
           # the advisory run's shuffled order (changes' Unit test order); a shard shuffles its own tests
           ORDER: ${{ needs.changes.outputs.gtest_order }}
-          CTEST: ${{ matrix.suite == 'core' && needs.changes.outputs.unit_ctest || '' }}
+          CTEST: ${{ matrix.suite == 'core' && env.UNIT_LEAD == 'true' && needs.changes.outputs.unit_ctest || '' }}
         run: |
           filter_var="FILTER_${SUITE^^}"
           FILTER="${!filter_var}"
@@ -585,7 +599,7 @@ jobs:
       # S26 AC2: the picking suites again on the scalar slab test (the run above took the CPU's AVX2);
       # its XML goes beside the core run's instead of over it
       - name: Picking on the scalar path
-        if: ${{ !cancelled() && env.UNIT_TESTS == 'true' && matrix.suite == 'core' }}
+        if: ${{ !cancelled() && env.UNIT_TESTS == 'true' && matrix.suite == 'core' && env.UNIT_LEAD == 'true' }}
         run: |
           [[ -f build/test-results/core.xml ]] && mv build/test-results/core.xml build/test-results/core.main.xml
           status=0
@@ -604,7 +618,7 @@ jobs:
 
       # one entry per binary: the lead's build holds both parts' objects
       - uses: ./.github/actions/ccache-save
-        # the lead of each suite only (both editor parts hold the same objects)
+        # the lead of each suite only (both parts hold the same objects)
         if: always() && env.UNIT_LEAD == 'true'
         with:
           lane: unit-${{ matrix.suite }}
@@ -695,18 +709,26 @@ jobs:
           lane: asan-${{ matrix.job }}
           status: ${{ job.status }}
 
+  # One job per shard of the tests (tools/ci/plan_lanes.py HTMLUI_PARTS), side by side: the tests are most
+  # of the lane (58 of 69 min, run 48820313378). Each builds the tree from the lane's cache and runs half
+  # the suites by their recorded seconds (tools/build.sh HTMLUI_SHARD); the first saves the cache. A push
+  # runs no test and builds in one job.
   htmlui:
-    name: htmlui
+    name: ${{ matrix.job }}
     needs: changes
     if: needs.changes.outputs.run_htmlui == 'true'
-    runs-on: ${{ fromJSON(needs.changes.outputs.runs_on)['htmlui'] || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.runs_on)[matrix.job] || 'ubuntu-latest' }}
     # a cold build (an image change, a lost entry) and the tests ran past 240
     timeout-minutes: 330
     permissions:
       contents: read
       actions: write  # ccache-save deletes the lane's older entry as soon as it saved the new one (push)
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.htmlui_jobs) }}
     env:
-      JASPER_CI_REPRO: JASPER_HTMLUI_PERF_SLACK=3 tools/build.sh htmlui-tests
+      JASPER_CI_REPRO: ${{ matrix.shard && format('HTMLUI_SHARD={0} ', matrix.shard) || '' }}JASPER_HTMLUI_PERF_SLACK=3 tools/build.sh htmlui-tests
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -732,10 +754,12 @@ jobs:
         timeout-minutes: 300
         env:
           FILTER: ${{ needs.changes.outputs.htmlui_filter }}
+          SHARD: ${{ matrix.shard }}
           BUILD_ONLY: ${{ github.event_name == 'push' && 'RUN=0 ' || '' }}
         run: |
           args=""
           [[ -n "$FILTER" ]] && args="HTMLUI_TEST_ARGS=$(printf %q "--gtest_filter=$FILTER") "
+          [[ -n "$SHARD" ]] && args="HTMLUI_SHARD=$SHARD $args"
           tools/ci/logged.sh htmlui "${BUILD_ONLY}JASPER_HTMLUI_PERF_SLACK=3 ${args}tools/build.sh htmlui-tests"
 
       - name: Ninja deps dumps
@@ -752,13 +776,14 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: golden-diffs-htmlui
+          name: golden-diffs-${{ matrix.job }}
           path: build/linux/htmlui-tests-glcore/tests/htmlui/htmlui-test-output/
           retention-days: 14
           if-no-files-found: ignore
 
+      # one entry: the shards build the same tree, the first saves it
       - uses: ./.github/actions/ccache-save
-        if: always()
+        if: always() && (matrix.shard == '' || startsWith(matrix.shard, '1/'))
         with:
           lane: htmlui
           prune: 'true'
@@ -766,7 +791,7 @@ jobs:
       - uses: ./.github/actions/report
         if: always()
         with:
-          lane: htmlui
+          lane: ${{ matrix.job }}
           status: ${{ job.status }}
 
   # ------------------------------------------------------------------ MCP ---
@@ -1316,12 +1341,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # NASM: dav1d's x86-64 asm (the x86_64 slices of universal and simulator builds); Subversion:
       # the version control tests' svn and svnadmin (the Linux image has them); ccache: ccache-restore's.
-      # One brew call: 10 s against 19 s for one each (Namespace 8x14, NS probe run 46478579543)
+      # One brew call: 10 s against 19 s for one each (Namespace 8x14, NS probe run 46478579543). `brew update`
+      # first (24 s): the image's Homebrew 5.0.16 reads the live formula API, and pouring ca-certificates' current
+      # `all` bottle (a dependency of subversion and ccache) fails there with "undefined method '[]' for nil"
+      # (its tab has no built_on); Homebrew 7 pours it
       - name: Ninja, NASM, Subversion and ccache
         run: |
           missing=()
           for tool in ninja nasm svnadmin:subversion ccache; do command -v "${tool%%:*}" > /dev/null || missing+=("${tool#*:}"); done
-          if (( ${#missing[@]} )); then tools/ci/retry.sh brew install "${missing[@]}"; fi
+          if (( ${#missing[@]} )); then tools/ci/retry.sh brew update; tools/ci/retry.sh brew install "${missing[@]}"; fi
       - uses: ./.github/actions/ccache-restore
         with:
           lane: macos

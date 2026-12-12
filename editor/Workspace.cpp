@@ -138,6 +138,7 @@ void Workspace::clear() {
     simulateTouch = false;
     inputScheme = "auto";
     customResolutions.clear();
+    breakpoints.clear();
     sceneStates.clear();
     adoptedLegacy = false;
 }
@@ -225,6 +226,11 @@ void Workspace::load(const fs::path& projectPath) {
             if (!resolution.name.empty() && isValidGameResolution(resolution.width, resolution.height, resolution.dpi))
                 customResolutions.push_back(resolution);
         }
+    });
+
+    readSection("the Lua breakpoints", source, [&]() {
+        if (!root["breakpoints"] || !root["breakpoints"].IsSequence()) return;
+        breakpoints = ScriptBreakpoints::decode(root["breakpoints"]);
     });
 
     if (root["scenes"] && root["scenes"].IsMap()) {
@@ -359,6 +365,10 @@ bool Workspace::save(const Project* project) {
             resolutions.push_back(entry);
         }
         root["gameResolutions"] = resolutions;
+    }
+    // the user's Lua breakpoints: per user, never in the project (script-debugging R27)
+    if (!project->getScriptBreakpoints().list().empty()) {
+        root["breakpoints"] = ScriptBreakpoints::encode(project->getScriptBreakpoints().list());
     }
 
     YAML::Node scenesNode(YAML::NodeType::Map);

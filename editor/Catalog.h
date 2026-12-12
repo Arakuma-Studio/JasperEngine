@@ -280,12 +280,14 @@ namespace jasperengine::editor{
         ObjectLayerComponent,
         MapImportComponent,
         // plays a .vfx at its GameObject (docs/specs/VFX-visual-effects.md R24)
-        VisualEffectComponent
+        VisualEffectComponent,
+        // a box of baked light probes (docs/specs/baked-probes-and-indirect.md R11)
+        LightProbeGroupComponent
     };
 
     // The last ComponentType: loops over every type (MCP lists, name lookups) run to it.
     // Move it with each new type appended above.
-    constexpr ComponentType LastComponentType = ComponentType::VisualEffectComponent;
+    constexpr ComponentType LastComponentType = ComponentType::LightProbeGroupComponent;
     constexpr int ComponentTypeCount = static_cast<int>(LastComponentType) + 1;
     // (S12's name for it)
     constexpr ComponentType LAST_COMPONENT_TYPE = LastComponentType;
@@ -850,6 +852,30 @@ namespace jasperengine::editor{
             else if (propertyName == "bake_depth_tile_size") {
                 if constexpr (std::is_same_v<T, int>) return scene->getBakeDepthTileSize();
             }
+            else if (propertyName == "bake_indirect") {
+                if constexpr (std::is_same_v<T, bool>) return scene->getBakeIndirect();
+            }
+            else if (propertyName == "bake_indirect_bounces") {
+                if constexpr (std::is_same_v<T, int>) return scene->getBakeIndirectBounces();
+            }
+            else if (propertyName == "bake_sky_samples") {
+                if constexpr (std::is_same_v<T, int>) return scene->getBakeSkySamples();
+            }
+            else if (propertyName == "bake_indirect_resolution") {
+                if constexpr (std::is_same_v<T, float>) return scene->getBakeIndirectResolution();
+            }
+            else if (propertyName == "bake_light_probes") {
+                if constexpr (std::is_same_v<T, int>) return scene->getBakeLightProbes();
+            }
+            else if (propertyName == "bake_probe_spacing") {
+                if constexpr (std::is_same_v<T, float>) return scene->getBakeProbeSpacing();
+            }
+            else if (propertyName == "bake_max_probes") {
+                if constexpr (std::is_same_v<T, int>) return scene->getBakeMaxProbes();
+            }
+            else if (propertyName == "bake_reflection_bounces") {
+                if constexpr (std::is_same_v<T, int>) return scene->getBakeReflectionBounces();
+            }
             else if (propertyName == "ssao_enabled") {
                 if constexpr (std::is_same_v<T, bool>) {
                     return scene->isSSAOEnabled();
@@ -1182,6 +1208,30 @@ namespace jasperengine::editor{
             }
             else if (propertyName == "bake_depth_tile_size") {
                 if constexpr (std::is_same_v<T, int>) return d.bakeDepthTileSize;
+            }
+            else if (propertyName == "bake_indirect") {
+                if constexpr (std::is_same_v<T, bool>) return d.bakeIndirect;
+            }
+            else if (propertyName == "bake_indirect_bounces") {
+                if constexpr (std::is_same_v<T, int>) return d.bakeIndirectBounces;
+            }
+            else if (propertyName == "bake_sky_samples") {
+                if constexpr (std::is_same_v<T, int>) return d.bakeSkySamples;
+            }
+            else if (propertyName == "bake_indirect_resolution") {
+                if constexpr (std::is_same_v<T, float>) return d.bakeIndirectResolution;
+            }
+            else if (propertyName == "bake_light_probes") {
+                if constexpr (std::is_same_v<T, int>) return d.bakeLightProbes;
+            }
+            else if (propertyName == "bake_probe_spacing") {
+                if constexpr (std::is_same_v<T, float>) return d.bakeProbeSpacing;
+            }
+            else if (propertyName == "bake_max_probes") {
+                if constexpr (std::is_same_v<T, int>) return d.bakeMaxProbes;
+            }
+            else if (propertyName == "bake_reflection_bounces") {
+                if constexpr (std::is_same_v<T, int>) return d.bakeReflectionBounces;
             }
             else if (propertyName == "ssao_enabled") {
                 if constexpr (std::is_same_v<T, bool>) return d.ssaoEnabled;
@@ -1521,6 +1571,30 @@ namespace jasperengine::editor{
             }
             else if (propertyName == "bake_depth_tile_size") {
                 if constexpr (std::is_same_v<T, int>) scene->setBakeDepthTileSize(value);
+            }
+            else if (propertyName == "bake_indirect") {
+                if constexpr (std::is_same_v<T, bool>) scene->setBakeIndirect(value);
+            }
+            else if (propertyName == "bake_indirect_bounces") {
+                if constexpr (std::is_same_v<T, int>) scene->setBakeIndirectBounces(value);
+            }
+            else if (propertyName == "bake_sky_samples") {
+                if constexpr (std::is_same_v<T, int>) scene->setBakeSkySamples(value);
+            }
+            else if (propertyName == "bake_indirect_resolution") {
+                if constexpr (std::is_same_v<T, float>) scene->setBakeIndirectResolution(value);
+            }
+            else if (propertyName == "bake_light_probes") {
+                if constexpr (std::is_same_v<T, int>) scene->setBakeLightProbes(value);
+            }
+            else if (propertyName == "bake_probe_spacing") {
+                if constexpr (std::is_same_v<T, float>) scene->setBakeProbeSpacing(value);
+            }
+            else if (propertyName == "bake_max_probes") {
+                if constexpr (std::is_same_v<T, int>) scene->setBakeMaxProbes(value);
+            }
+            else if (propertyName == "bake_reflection_bounces") {
+                if constexpr (std::is_same_v<T, int>) scene->setBakeReflectionBounces(value);
             }
             else if (propertyName == "ssao_enabled") {
                 if constexpr (std::is_same_v<T, bool>) {

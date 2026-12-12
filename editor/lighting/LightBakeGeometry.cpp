@@ -24,12 +24,44 @@ namespace jasperengine::editor::lightbake {
 
     // ---- occluders
 
+    namespace {
+
+        // the inverse transpose of a column-major matrix's upper 3x3 (a normal's transform), as rows
+        void normalMatrix(const float* m, float out[9]){
+            const float a = m[0], b = m[4], c = m[8];
+            const float d = m[1], e = m[5], f = m[9];
+            const float g = m[2], h = m[6], i = m[10];
+            const float A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+            const float D = -(b * i - c * h), E = a * i - c * g, F = -(a * h - b * g);
+            const float G = b * f - c * e, H = -(a * f - c * d), I = a * e - b * d;
+            const float det = a * A + b * B + c * C;
+            const float inv = std::fabs(det) > 1e-20f ? 1.0f / det : 0.0f;
+            // inverse = adjugate / det; its transpose's rows are the cofactor rows
+            out[0] = A * inv; out[1] = B * inv; out[2] = C * inv;
+            out[3] = D * inv; out[4] = E * inv; out[5] = F * inv;
+            out[6] = G * inv; out[7] = H * inv; out[8] = I * inv;
+        }
+
+        Vector3 applyNormalMatrix(const float n[9], const Vector3& v){
+            return Vector3(n[0] * v.x + n[1] * v.y + n[2] * v.z, n[3] * v.x + n[4] * v.y + n[5] * v.z, n[6] * v.x + n[7] * v.y + n[8] * v.z);
+        }
+
+    }
+
     void Occluders::build(const LightBakeInput& input){
         PickGeometry geometry;
         groupAlbedo.clear();
+        surfaces.clear();
+        anyEmission = false;
+        vertexNormals.clear();
+        vertexUvs.clear();
+        vertexLightmapUvs.clear();
+        vertexHasLightmapUv.clear();
+        triangleCorners.clear();
         alphaGroups.clear();
         alphaTriangles.clear();
         textures.clear();
+        colorTextures.clear();
 
         // two passes: the solid submeshes, then the alpha-tested ones (their triangles last)
         for (int pass = 0; pass < 2; pass++){
@@ -37,20 +69,50 @@ namespace jasperengine::editor::lightbake {
             if (pass == 1){
                 firstAlphaTriangle = geometry.getTriangleCount();
             }
-            for (const LightBakeContributor& contributor : input.contributors){
+            for (uint32_t ci = 0; ci < (uint32_t)input.contributors.size(); ci++){
+                const LightBakeContributor& contributor = input.contributors[ci];
                 bool any = false;
                 for (const LightBakeSubmesh& submesh : contributor.submeshes){
                     any = any || (submesh.occludes && submesh.alphaMode == wanted && !submesh.indices.empty());
                 }
                 if (!any) continue;
                 const uint32_t base = (uint32_t)geometry.positions.size();
-                for (const Vector3& p : contributor.positions){
-                    geometry.positions.push_back(transformPoint(contributor.worldTransform, p));
+                float normals[9];
+                normalMatrix(contributor.worldTransform, normals);
+                for (size_t k = 0; k < contributor.positions.size(); k++){
+                    geometry.positions.push_back(transformPoint(contributor.worldTransform, contributor.positions[k]));
+                    vertexNormals.push_back(k < contributor.normals.size() ? normalizeOr(applyNormalMatrix(normals, contributor.normals[k]), Vector3(0.0f, 0.0f, 0.0f))
+                                                                           : Vector3(0.0f, 0.0f, 0.0f));
+                    vertexUvs.push_back(k < contributor.uvs.size() ? contributor.uvs[k] : Vector2(0.0f, 0.0f));
+                    vertexLightmapUvs.push_back(k < contributor.lightmapUVs.size() ? contributor.lightmapUVs[k] : Vector2(0.0f, 0.0f));
+                    vertexHasLightmapUv.push_back(k < contributor.lightmapUVs.size() ? 1 : 0);
                 }
-                for (const LightBakeSubmesh& submesh : contributor.submeshes){
+                for (uint32_t si = 0; si < (uint32_t)contributor.submeshes.size(); si++){
+                    const LightBakeSubmesh& submesh = contributor.submeshes[si];
                     if (!submesh.occludes || submesh.alphaMode != wanted || submesh.indices.empty()) continue;
                     geometry.submeshFirstTriangle.push_back(geometry.getTriangleCount());
                     groupAlbedo.push_back(submesh.albedoLuminance);
+                    Surface surface;
+                    surface.contributor = ci;
+                    surface.submesh = si;
+                    surface.firstTriangle = geometry.getTriangleCount();
+                    surface.albedo = submesh.albedo;
+                    surface.emission = submesh.emission;
+                    surface.metallic = submesh.metallic;
+                    surface.roughness = submesh.roughness;
+                    surface.colorTexture = submesh.colorTexture.get();
+                    if (submesh.colorTexture) colorTextures.push_back(submesh.colorTexture);
+                    surface.emissionTexture = submesh.emissionTexture.get();
+                    if (submesh.emissionTexture) colorTextures.push_back(submesh.emissionTexture);
+                    surface.emitsFromBack = submesh.emitsFromBack;
+                    surface.uvScale[0] = submesh.uvScale.x;
+                    surface.uvScale[1] = submesh.uvScale.y;
+                    surface.uvOffset[0] = submesh.uvOffset.x;
+                    surface.uvOffset[1] = submesh.uvOffset.y;
+                    surface.renderInProbes = contributor.renderInProbes;
+                    surface.layerBit = contributor.layerBit;
+                    anyEmission = anyEmission || submesh.emission.x > 0.0f || submesh.emission.y > 0.0f || submesh.emission.z > 0.0f;
+                    surfaces.push_back(surface);
                     if (pass == 1){
                         AlphaGroup group;
                         group.cutoff = submesh.alphaCutoff;
@@ -66,6 +128,7 @@ namespace jasperengine::editor::lightbake {
                     for (size_t k = 0; k + 2 < submesh.indices.size(); k += 3){
                         for (int c = 0; c < 3; c++){
                             geometry.indices.push_back(base + submesh.indices[k + c]);
+                            triangleCorners.push_back(base + submesh.indices[k + c]);
                         }
                         if (pass == 1){
                             AlphaTriangle triangle;
@@ -151,11 +214,114 @@ namespace jasperengine::editor::lightbake {
             }
         }
         if (!any) return false;
+        fillHit(found, direction, hit);
+        return true;
+    }
+
+    void Occluders::fillHit(const MeshBvhHit& found, const Vector3& direction, Hit& hit) const{
         hit.t = found.t;
         Vector3 normal = normalizeOr(cross(found.v1 - found.v0, found.v2 - found.v0), Vector3(0.0f, 1.0f, 0.0f));
-        if (dot(normal, direction) > 0.0f) normal = -normal;
+        hit.backFace = dot(normal, direction) > 0.0f;
+        if (hit.backFace) normal = -normal;
         hit.normal = normal;
         hit.albedo = found.submesh < groupAlbedo.size() ? groupAlbedo[found.submesh] : 0.0f;
+        hit.group = found.submesh;
+        hit.triangle = found.triangle;
+        hit.u = found.u;
+        hit.v = found.v;
+    }
+
+    bool Occluders::closestOf(const Vector3& origin, const Vector3& direction, float tMax, Hit& hit,
+                              bool (*accept)(const Surface& surface, const void* context), const void* context) const{
+        if (bvh.empty()) return false;
+        bool filtered = false;
+        for (const Surface& surface : surfaces) filtered = filtered || !accept(surface, context);
+        if (!filtered) return closest(origin, direction, tMax, hit);
+        MeshBvhRay ray;
+        ray.origin = origin;
+        ray.direction = direction;
+        ray.tMax = tMax;
+        // the nearest hits in order until one is of a surface the capture sees and passes its alpha test;
+        // a ray past the hits raycastAll keeps starts again behind the last
+        thread_local std::vector<MeshBvhHit> hits;
+        float start = 0.0f;
+        for (int round = 0; round < 8; round++){
+            ray.origin = origin + direction * start;
+            ray.tMax = tMax - start;
+            if (ray.tMax <= 0.0f) return false;
+            bvh.raycastAll(ray, hits);
+            for (MeshBvhHit candidate : hits){
+                if (candidate.submesh < surfaces.size() && accept(surfaces[candidate.submesh], context) && accepts(candidate.triangle, candidate.u, candidate.v)){
+                    candidate.t += start;
+                    fillHit(candidate, direction, hit);
+                    return true;
+                }
+            }
+            if (hits.size() < MeshBvh::MAX_ALL_HITS) return false;
+            start += hits.back().t + 1e-4f;
+        }
+        return false;
+    }
+
+    Vector3 Occluders::shadingNormal(const Hit& hit) const{
+        const size_t corner = (size_t)hit.triangle * 3;
+        if (corner + 2 >= triangleCorners.size()) return hit.normal;
+        const Vector3& n0 = vertexNormals[triangleCorners[corner]];
+        const Vector3& n1 = vertexNormals[triangleCorners[corner + 1]];
+        const Vector3& n2 = vertexNormals[triangleCorners[corner + 2]];
+        const float w = 1.0f - hit.u - hit.v;
+        const Vector3 n = n0 * w + n1 * hit.u + n2 * hit.v;
+        if (dot(n, n) < 1e-12f) return hit.normal;
+        Vector3 unit = normalizeOr(n, hit.normal);
+        // the side the geometric normal says the ray came from
+        if (dot(unit, hit.normal) < 0.0f) unit = -unit;
+        return unit;
+    }
+
+    Vector3 Occluders::textureAt(const Hit& hit, const LightBakeColorTexture* texture, const Vector3& fallback) const{
+        const Surface& s = surfaces[hit.group];
+        const size_t corner = (size_t)hit.triangle * 3;
+        if (!texture || texture->width <= 0 || texture->height <= 0 || texture->rgb.size() < (size_t)texture->width * (size_t)texture->height ||
+                corner + 2 >= triangleCorners.size()){
+            return fallback;
+        }
+        const Vector2& a = vertexUvs[triangleCorners[corner]];
+        const Vector2& b = vertexUvs[triangleCorners[corner + 1]];
+        const Vector2& c = vertexUvs[triangleCorners[corner + 2]];
+        const float w = 1.0f - hit.u - hit.v;
+        float x = (a.x * w + b.x * hit.u + c.x * hit.v) * s.uvScale[0] + s.uvOffset[0];
+        float y = (a.y * w + b.y * hit.u + c.y * hit.v) * s.uvScale[1] + s.uvOffset[1];
+        x -= std::floor(x);
+        y -= std::floor(y);
+        const int px = std::min((int)(x * (float)texture->width), texture->width - 1);
+        const int py = std::min((int)(y * (float)texture->height), texture->height - 1);
+        return texture->rgb[(size_t)py * (size_t)texture->width + (size_t)px];
+    }
+
+    Vector3 Occluders::albedoAt(const Hit& hit) const{
+        const Surface& s = surfaces[hit.group];
+        return textureAt(hit, s.colorTexture, s.albedo);
+    }
+
+    Vector3 Occluders::diffuseAt(const Hit& hit) const{
+        const Surface& s = surfaces[hit.group];
+        return albedoAt(hit) * (1.0f - std::clamp(s.metallic, 0.0f, 1.0f));
+    }
+
+    Vector3 Occluders::emissionAt(const Hit& hit) const{
+        const Surface& s = surfaces[hit.group];
+        // (docs/specs/baked-probes-and-indirect.md R5: one side, as the GPU culls the other)
+        if (hit.backFace != s.emitsFromBack) return Vector3(0.0f, 0.0f, 0.0f);
+        return textureAt(hit, s.emissionTexture, s.emission);
+    }
+
+    bool Occluders::lightmapUv(const Hit& hit, Vector2& uv) const{
+        const size_t corner = (size_t)hit.triangle * 3;
+        if (corner + 2 >= triangleCorners.size()) return false;
+        const uint32_t i0 = triangleCorners[corner], i1 = triangleCorners[corner + 1], i2 = triangleCorners[corner + 2];
+        if (!vertexHasLightmapUv[i0]) return false;
+        const float w = 1.0f - hit.u - hit.v;
+        uv = vertexLightmapUvs[i0] * w + vertexLightmapUvs[i1] * hit.u + vertexLightmapUvs[i2] * hit.v;
         return true;
     }
 

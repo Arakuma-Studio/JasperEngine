@@ -527,7 +527,7 @@ namespace jasperengine::editor {
         void waitForDrawnScenes();
         void resolveShaderKeys();
         std::vector<int> terrainExportPlatforms() const;
-        bool loadShaderWarmup();
+        bool filteredShaderWarmup(std::string& list);
 
         fs::path getExportProjectRoot() const;
         // Canonical directory copyAssets() reads from

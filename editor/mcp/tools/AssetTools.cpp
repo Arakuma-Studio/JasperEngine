@@ -619,6 +619,8 @@ Json materialToJson(Project* project, const Material& material) {
     McpValues::materialShaderLibraryToJson(project, nullptr, material, data, true);
     // the built-in Lit's emission intensity and extended lobes (those set)
     data["emissiveStrength"] = McpValues::number(material.emissiveStrength);
+    // docs/specs/baked-probes-and-indirect.md R2
+    data["emissionGI"] = material.emissionGI == MaterialEmissionGI::NONE ? "none" : "baked";
     if (material.pbr != MaterialPbrExtensions()) data["pbr"] = McpValues::materialPbrToJson(project, nullptr, material.pbr);
     return data;
 }
@@ -673,6 +675,13 @@ bool applyMaterialJson(Project* project, Material& material, const Json& values,
                 return false;
             }
             material.emissiveStrength = value.get<float>();
+        } else if (key == "emissionGI") {
+            const std::string gi = value.is_string() ? value.get<std::string>() : std::string();
+            if (gi != "baked" && gi != "none") {
+                error = "emissionGI must be \"baked\" (its emission lights the bake) or \"none\".";
+                return false;
+            }
+            material.emissionGI = gi == "none" ? MaterialEmissionGI::NONE : MaterialEmissionGI::BAKED;
         } else if (key == "uvTransform") {
             if (!McpValues::materialUvTransformFromJson(value, material, error)) return false;
         } else if (key == "pbr") {
@@ -730,7 +739,7 @@ bool applyMaterialJson(Project* project, Material& material, const Json& values,
         }
         if (!handled) {
             error = "Unknown material field \"" + key + "\". Fields: baseColorFactor, metallicFactor, roughnessFactor, alphaCutoff, "
-                    "alphaMode, emissiveFactor, emissiveStrength, pbr, foliageTransmission, baseColorTexture, emissiveTexture, metallicRoughnessTexture, "
+                    "alphaMode, emissiveFactor, emissiveStrength, emissionGI, pbr, foliageTransmission, baseColorTexture, emissiveTexture, metallicRoughnessTexture, "
                     "occlusionTexture, normalTexture, the *TexCoord indices, uvTransform {scale, offset}, stochasticTiling and its stochasticCellSize, "
                     "stochasticBlendSharpness, stochasticContrast, stochasticRotation, and the shader library's shader, shaderParams, "
                     "shaderTextures, shaderFeatures, blendMode (Custom: blendSrc, blendDst, blendSrcAlpha, blendDstAlpha, blendOp, blendOpAlpha), cullMode, depthWrite, depthTest, depthOffsetFactor, "
@@ -3157,17 +3166,57 @@ void forkShaderTool(const CallPtr& call) {
                 return;
             }
             const Entity entity = where.entity;
-            auto makePropertyCmd = [project, sceneId, entity, submeshes](const std::string& forkBase) {
+            // a submesh linked to a .material file takes the fork through the file, as update_material
+            // writes it: every GameObject linked to it follows, and a reopen keeps it (#978)
+            std::vector<unsigned int> own;
+            std::map<std::string, Material> linkedFiles;
+            for (unsigned int i : submeshes) {
+                std::string linked = project->getMaterialFilePath(sceneId, entity, i);
+                if (linked.empty() && Util::isMaterialFile(mesh->submeshes[i].material.name.path)) linked = mesh->submeshes[i].material.name.path;
+                if (linked.empty()) {
+                    own.push_back(i);
+                    continue;
+                }
+                linked = FileUtils::pathToGenericUtf8(fs::path(linked).lexically_normal());
+                if (linkedFiles.count(linked)) continue;
+                std::string error;
+                Material material;
+                if (!loadMaterialFile(project->getProjectPath() / linked, material, error)) {
+                    call->fail(linked + " (linked to submesh " + std::to_string(i) + "): " + error);
+                    return;
+                }
+                if (!materialWriteAllowed(call, project->getProjectPath() / linked, linked)) return;
+                material.name = linked;
+                linkedFiles.emplace(linked, material);
+            }
+            auto makePropertyCmd = [project, sceneId, entity, own](const std::string& forkBase) {
                 auto multi = std::make_unique<MultiPropertyCmd>();
-                for (unsigned int i : submeshes)
+                for (unsigned int i : own)
                     multi->addPropertyCmd<std::string>(project, sceneId, entity, ComponentType::MeshComponent,
                                                        "submeshes[" + std::to_string(i) + "].material.shader", forkBase);
                 return std::unique_ptr<Command>(std::move(multi));
             };
             if (!runFork(new ForkShaderCmd(project, ShaderType::MESH, makePropertyCmd, directory, name, forkIncludes, source), base)) return;
+            Json files = Json::array();
+            for (auto& [linked, material] : linkedFiles) {
+                material.shader = base;
+                std::string error;
+                const fs::path file = project->getProjectPath() / linked;
+                if (!writeFilesUndoable(call->ctx(), {{file, materialFileContent(project, file, material)}}, error)) {
+                    call->fail("Forked " + source + " to " + base + ", but writing it into " + linked + " failed: " + error +
+                               " Set it with update_material {path: \"" + linked + "\", values: {shader: \"" + base + "\"}}.");
+                    return;
+                }
+                files.push_back(linked);
+            }
             Json indices = Json::array();
             for (unsigned int i : submeshes) indices.push_back(i);
             data = Json{{"custom_shader", base}, {"entity", McpRefs::entityJson(sceneProject, entity)}, {"submeshes", indices}};
+            if (!files.empty()) {
+                data["material_files"] = files;
+                data["next"] = "The fork went into " + files.dump() + " (linked): every GameObject linked to it draws with it. "
+                               "Undo the file with scope project.";
+            }
         }
         data["source"] = source;
         if (sourceManifest->depth) {
@@ -5005,7 +5054,9 @@ const std::vector<std::pair<std::string, std::string>>& textureSettingFields() {
         // S94 F48: a PSD/PSB's layers as sprites
         {"import_mode", "importMode"}, {"character_rig", "characterRig"},
         // S99 R29
-        {"remove_sun_disc", "removeSunDisc"}};
+        {"remove_sun_disc", "removeSunDisc"},
+        // docs/specs/baked-probes-and-indirect.md R27
+        {"convolution", "convolution"}};
     return fields;
 }
 

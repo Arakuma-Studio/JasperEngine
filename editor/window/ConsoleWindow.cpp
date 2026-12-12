@@ -15,6 +15,9 @@
 #include "Backend.h"
 #include "Theme.h"
 #include "Project.h"
+#include "Scene.h"
+#include "debug/EventTrace.h"
+#include "log/Logger.h"
 #include "util/ExternalCodeEditor.h"
 #include "util/FileUtils.h"
 #include "platform/DeviceConsole.h"
@@ -78,6 +81,8 @@ namespace {
 
 }
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -509,6 +514,54 @@ bool ConsoleWindow::passTextFilter(const char* text) const {
     return true;
 }
 
+std::vector<ConsoleWindow::EventObject> ConsoleWindow::eventObjects(const std::string& message) {
+    std::vector<EventObject> objects;
+    for (size_t at = message.find('#'); at != std::string::npos; at = message.find('#', at + 1)) {
+        size_t end = at + 1;
+        while (end < message.size() && std::isdigit(static_cast<unsigned char>(message[end]))) end++;
+        if (end == at + 1 || end >= message.size() || message[end] != ')') continue;
+        EventObject object;
+        object.entity = static_cast<uint32_t>(std::strtoul(message.substr(at + 1, end - at - 1).c_str(), nullptr, 10));
+        // "(Name #id)": the name runs from the parenthesis to the space before '#'
+        const size_t open = message.rfind('(', at);
+        if (open != std::string::npos && at >= open + 2 && message[at - 1] == ' ') object.name = message.substr(open + 1, at - open - 2);
+        objects.push_back(std::move(object));
+    }
+    return objects;
+}
+
+int ConsoleWindow::eventObjectScene(const std::vector<const EntityRegistry*>& scenes, const EventObject& object) {
+    for (size_t i = 0; i < scenes.size(); i++) {
+        const EntityRegistry* scene = scenes[i];
+        const Entity entity = static_cast<Entity>(object.entity);
+        if (!scene || !scene->isEntityCreated(entity)) continue;
+        if (!object.name.empty() && scene->getEntityName(entity) != object.name) continue;
+        return static_cast<int>(i);
+    }
+    return -1;
+}
+
+void ConsoleWindow::selectEventObject(const std::string& message) {
+    Project* project = Backend::getApp().getProject();
+    if (!project) return;
+    // the played scene first, then the other running ones
+    const uint32_t playId = project->getPlaySessionSceneId();
+    std::vector<SceneProject*> candidates;
+    if (SceneProject* played = project->getScene(playId)) candidates.push_back(played);
+    for (SceneProject& scene : project->getScenes()) {
+        if (scene.id != playId && scene.playState != ScenePlayState::STOPPED) candidates.push_back(&scene);
+    }
+    std::vector<const EntityRegistry*> registries;
+    for (SceneProject* scene : candidates) registries.push_back(scene->scene);
+    for (const EventObject& object : eventObjects(message)) {
+        const int found = eventObjectScene(registries, object);
+        if (found >= 0) {
+            project->setSelectedEntity(candidates[static_cast<size_t>(found)]->id, static_cast<Entity>(object.entity));
+            return;
+        }
+    }
+}
+
 void ConsoleWindow::rebuildRows() {
     rows.clear();
     // Collapse merges every identical message (same type, category and text) into the
@@ -519,6 +572,7 @@ void ConsoleWindow::rebuildRows() {
         const LogData& log = logs[i];
         if (!severityFilters[log.severity]) continue;
         if (!hiddenCategories.empty() && hiddenCategories.count(log.category)) continue;
+        if (eventsOnly && log.category != "events") continue;
         if (!passTextFilter(log.message.c_str())) continue;
 
         if (collapse) {
@@ -643,6 +697,20 @@ void ConsoleWindow::showToolbar() {
     if (toolbarButton(hiddenCategories.empty() ? "Category " ICON_FA_CARET_DOWN : "Category* " ICON_FA_CARET_DOWN,
                       !hiddenCategories.empty(), "Show messages of these log categories")) {
         ImGui::OpenPopup("##ConsoleCategories");
+    }
+    ImGui::SameLine();
+    // Events: the Event dispatch trace alone, turned on while shown (script-debugging R36)
+    if (toolbarButton("Events", eventsOnly, "Show only the events log (every Event dispatch: sender, listeners, arguments) and "
+                                            "log it while this is on; click a line to select its GameObject")) {
+        eventsOnly = !eventsOnly;
+        if (eventsOnly && Logger::categoryLevel(logCategoryEvents()) > LogLevel::Info) {
+            EventTrace::setLogging(true);
+            eventsTurnedOn = true;
+        } else if (!eventsOnly && eventsTurnedOn) {
+            EventTrace::setLogging(false);
+            eventsTurnedOn = false;
+        }
+        needsRebuild = true;
     }
     if (ImGui::BeginPopup("##ConsoleCategories")) {
         if (ImGui::MenuItem("Everything", nullptr, false, !hiddenCategories.empty())) {
@@ -853,6 +921,8 @@ void ConsoleWindow::showList(float height) {
             Backend::getApp().getProjectWindow()->revealAsset(Backend::getApp().getProject()->getProjectPath() / asset);
         }
         const std::string& message = logs[rows[clickedRow].logIndex].message;
+        // an events line selects the first GameObject it names ("Name #id)") in the running game
+        if (logs[rows[clickedRow].logIndex].category == "events") selectEventObject(message);
         for (const auto& [prefix, action] : messageActions()) {
             if (message.rfind(prefix, 0) == 0) {
                 action(message);

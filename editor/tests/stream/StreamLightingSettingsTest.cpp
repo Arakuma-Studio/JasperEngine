@@ -10,6 +10,10 @@
 #include "Scene.h"
 #include "Stream.h"
 #include "command/type/ScenePropertyCmd.h"
+#include "component/LightProbeGroupComponent.h"
+#include "component/MeshComponent.h"
+#include "component/ReflectionProbeComponent.h"
+#include "component/Transform.h"
 
 #include <gtest/gtest.h>
 #include <yaml-cpp/yaml.h>
@@ -140,6 +144,118 @@ TEST(StreamLightingTest, SceneSettingsEditsAreUndoable) {
     EXPECT_EQ(Catalog::getScenePropertyDefault<float>("bake_texels_per_meter"), 32.0f);
     EXPECT_FALSE(Catalog::getScenePropertyDefault<AssetRef>("baked_lighting").isSet());
     project.getScene(sceneId)->scene = nullptr;
+}
+
+// docs/specs/baked-probes-and-indirect.md R1, R10, R23, R59 (AC1): the Baked Indirect, Light Probes and
+// Reflection Bounces settings are optional keys, omitted at their defaults, snapped when out of range
+TEST(StreamLightingTest, IndirectAndProbeSettingsRoundTrip) {
+    Scene plain;
+    const YAML::Node defaults = Stream::encodeScene(&plain);
+    for (const char* key : {"bakeIndirect", "bakeIndirectBounces", "bakeSkySamples", "bakeIndirectResolution", "bakeLightProbes",
+                            "bakeProbeSpacing", "bakeMaxProbes", "bakeReflectionBounces"}) {
+        EXPECT_FALSE(defaults[key]) << key << " is written at its default";
+    }
+    Scene scene;
+    scene.setBakeIndirect(true);
+    scene.setBakeIndirectBounces(3);
+    scene.setBakeSkySamples(512);
+    scene.setBakeIndirectResolution(2.5f);
+    scene.setBakeLightProbes((int)LightProbeBakeMode::AUTO);
+    scene.setBakeProbeSpacing(3.0f);
+    scene.setBakeMaxProbes(1000);
+    scene.setBakeReflectionBounces(2);
+    const YAML::Node node = Stream::encodeScene(&scene);
+    EXPECT_EQ(node["bakeLightProbes"].as<std::string>(), "auto");
+    Scene read;
+    Stream::decodeScene(&read, YAML::Load(dumpScene(&scene)));
+    EXPECT_TRUE(read.getBakeIndirect());
+    EXPECT_EQ(read.getBakeIndirectBounces(), 3);
+    EXPECT_EQ(read.getBakeSkySamples(), 512);
+    EXPECT_FLOAT_EQ(read.getBakeIndirectResolution(), 2.5f);
+    EXPECT_EQ(read.getBakeLightProbes(), (int)LightProbeBakeMode::AUTO);
+    EXPECT_FLOAT_EQ(read.getBakeProbeSpacing(), 3.0f);
+    EXPECT_EQ(read.getBakeMaxProbes(), 1000);
+    EXPECT_EQ(read.getBakeReflectionBounces(), 2);
+    EXPECT_EQ(dumpScene(&read), dumpScene(&scene));
+
+    YAML::Node edited = YAML::Load(dumpScene(&scene));
+    edited["bakeIndirectBounces"] = 9;
+    edited["bakeSkySamples"] = 2;
+    edited["bakeLightProbes"] = "sometimes";
+    Stream::decodeScene(&read, edited);
+    EXPECT_EQ(read.getBakeIndirectBounces(), 4);
+    EXPECT_EQ(read.getBakeSkySamples(), 16);
+    EXPECT_EQ(read.getBakeLightProbes(), (int)LightProbeBakeMode::OFF) << "an unknown name reads as off";
+
+    EXPECT_FALSE(Catalog::getScenePropertyDefault<bool>("bake_indirect"));
+    EXPECT_EQ(Catalog::getScenePropertyDefault<int>("bake_indirect_bounces"), 2);
+    EXPECT_EQ(Catalog::getScenePropertyDefault<int>("bake_sky_samples"), 128);
+    EXPECT_EQ(Catalog::getScenePropertyDefault<float>("bake_indirect_resolution"), 4.0f);
+    EXPECT_EQ(Catalog::getScenePropertyDefault<int>("bake_light_probes"), 0);
+    EXPECT_EQ(Catalog::getScenePropertyDefault<float>("bake_probe_spacing"), 2.0f);
+    EXPECT_EQ(Catalog::getScenePropertyDefault<int>("bake_max_probes"), 2048);
+    EXPECT_EQ(Catalog::getScenePropertyDefault<int>("bake_reflection_bounces"), 1);
+}
+
+// R16, R2, R22, R11 (AC1): a mesh's Light Probes, a material's Emission Global Illumination, a Baked
+// Reflection Probe and a Light Probe Group are written away from their defaults and read back
+TEST(StreamLightingTest, ProbeAndEmissionFieldsRoundTrip) {
+    Scene scene;
+    const Entity mesh = scene.createEntity();
+    scene.addComponent<Transform>(mesh, Transform());
+    scene.addComponent<MeshComponent>(mesh, MeshComponent());
+    const Entity plain = scene.createEntity();
+    scene.addComponent<Transform>(plain, Transform());
+    scene.addComponent<MeshComponent>(plain, MeshComponent());
+    const Entity probe = scene.createEntity();
+    scene.addComponent<Transform>(probe, Transform());
+    ReflectionProbeComponent baked;
+    baked.mode = ReflectionProbeMode::BAKED;
+    scene.addComponent<ReflectionProbeComponent>(probe, baked);
+    const Entity group = scene.createEntity();
+    scene.addComponent<Transform>(group, Transform());
+    LightProbeGroupComponent box;
+    box.size = Vector3(6, 3, 8);
+    box.spacing = 0.75f;
+    scene.addComponent<LightProbeGroupComponent>(group, box);
+    MeshComponent& m = scene.getComponent<MeshComponent>(mesh);
+    m.numSubmeshes = 1;
+    scene.getComponent<MeshComponent>(plain).numSubmeshes = 1;
+    m.lightProbeUsage = LightProbeUsage::OFF;
+    m.submeshes[0].material.emissionGI = MaterialEmissionGI::NONE;
+
+    std::string text;
+    YAML::Node entities(YAML::NodeType::Sequence);
+    for (Entity entity : {mesh, plain, probe, group}){
+        const YAML::Node node = Stream::encodeEntity(entity, &scene);
+        text += YAML::Dump(node) + "\n";
+        entities.push_back(node);
+    }
+    EXPECT_NE(text.find("lightProbeUsage: off"), std::string::npos) << text;
+    EXPECT_NE(text.find("emissionGI: none"), std::string::npos);
+    EXPECT_NE(text.find("mode: baked"), std::string::npos);
+    EXPECT_NE(text.find("lightprobegroup"), std::string::npos);
+    // the defaults leave no key: one mesh wrote each once
+    EXPECT_EQ(text.find("lightProbeUsage"), text.rfind("lightProbeUsage"));
+    EXPECT_EQ(text.find("emissionGI"), text.rfind("emissionGI"));
+
+    Scene read;
+    for (const YAML::Node& node : entities) Stream::decodeEntity(YAML::Load(YAML::Dump(node)), &read);
+    auto meshes = read.getComponentArray<MeshComponent>();
+    int off = 0, none = 0;
+    for (size_t i = 0; i < meshes->size(); i++) {
+        off += meshes->getComponentFromIndex(i).lightProbeUsage == LightProbeUsage::OFF ? 1 : 0;
+        none += meshes->getComponentFromIndex(i).submeshes[0].material.emissionGI == MaterialEmissionGI::NONE ? 1 : 0;
+    }
+    EXPECT_EQ(off, 1);
+    EXPECT_EQ(none, 1);
+    auto probes = read.getComponentArray<ReflectionProbeComponent>();
+    ASSERT_EQ(probes->size(), 1u);
+    EXPECT_EQ(probes->getComponentFromIndex(0).mode, ReflectionProbeMode::BAKED);
+    auto groups = read.getComponentArray<LightProbeGroupComponent>();
+    ASSERT_EQ(groups->size(), 1u);
+    EXPECT_EQ(groups->getComponentFromIndex(0).size, Vector3(6, 3, 8));
+    EXPECT_FLOAT_EQ(groups->getComponentFromIndex(0).spacing, 0.75f);
 }
 
 }  // namespace StreamLightingSettingsTest_cpp

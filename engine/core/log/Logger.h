@@ -162,12 +162,15 @@ namespace jasperengine {
         // A category's minimum level: records below it are never formatted
         static void setCategoryLevel(LogCategory& category, LogLevel level);
         static LogLevel categoryLevel(const LogCategory& category);
-        // Every category, and those registered later
+        // Every category (but the opt-in ones), and those registered later
         static void setDefaultLevel(LogLevel level);
         static LogLevel defaultLevel();
         // Registers (or finds) a category by name; at most LogCategory::MAX_CATEGORIES, past
-        // that the engine category is returned (and a warning logged once)
-        static LogCategory& registerCategory(std::string_view name, LogLevel defaultLevel);
+        // that the engine category is returned (and a warning logged once). An opt-in category
+        // keeps its level when every category's is set (setDefaultLevel, a spec's level without
+        // a category): only its own level turns it on (the `events` trace)
+        static LogCategory& registerCategory(std::string_view name, LogLevel defaultLevel, bool optIn = false);
+        static bool isOptIn(const LogCategory& category);
         static LogCategory* findCategory(std::string_view name);
         static size_t categoryCount();
         static LogCategory& categoryAt(size_t index);

@@ -10,6 +10,7 @@
 #include "ecs/ComponentFwd.h"
 #include <vector>
 #include "texture/Material.h"
+#include "lighting/LightingTypes.h"
 
 namespace jasperengine{
 
@@ -121,6 +122,10 @@ namespace jasperengine{
         // editor: a contributor to the scene's bake, and its Scale In Lightmap
         bool isContributeBakedLighting() const;
         float getLightmapScale() const;
+        // Light Probes (docs/specs/baked-probes-and-indirect.md R16, R57): Blend Probes or Off; a
+        // change picks the mesh's lights and ambient again
+        void setLightProbeUsage(LightProbeUsage usage);
+        LightProbeUsage getLightProbeUsage() const;
 
         void setLodEnabled(bool lodEnabled);
         bool isLodEnabled() const;
