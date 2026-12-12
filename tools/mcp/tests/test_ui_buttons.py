@@ -220,7 +220,7 @@ async def test_nine_patch_children_and_corners(ed: Editor):
     margins = {"patchMarginTop": 4, "patchMarginBottom": 4, "patchMarginLeft": 4, "patchMarginRight": 4}
 
     def node(name, x, image_values):
-        return {"type": "image", "name": name, "texture": "frame.png", "color": [0.2, 0.2, 0.8, 1],
+        return {"type": "image", "name": name, "texture": "assets/frame.png", "color": [0.2, 0.2, 0.8, 1],
                 "properties": {"image": {**margins, **image_values}},
                 "layout": {"anchor": "top_left", "position": [x, 200], "size": [200, 100]},
                 "children": [{"type": "image", "name": name + "Icon", "color": [1, 1, 0, 1],
@@ -283,9 +283,9 @@ async def test_default_font(ed: Editor):
     (ed.scratch.root / "default-font-engine.png").write_bytes(png_before)
     ed.check(sum(engine_font) > 20, "the caption draws in the engine font")
     await ed.check_error("set_project_settings", values={"ui.default_font": "fonts/Missing.ttf"}, contains="ttf")
-    await ed.call("set_project_settings", values={"ui.default_font": "fonts/Bangers.ttf"})
+    await ed.call("set_project_settings", values={"ui.default_font": "assets/fonts/Bangers.ttf"})
     got = await ed.call("get_project_settings", keys=["ui.default_font"])
-    ed.check_in("fonts/Bangers.ttf", str(got), "the key reads back")
+    ed.check_in("Bangers.ttf", str(got), "the key reads back")
     with_default, png_after = await caption()
     (ed.scratch.root / "default-font-bangers.png").write_bytes(png_after)
     changed = sum(1 for a, b in zip(engine_font, with_default) if a != b)

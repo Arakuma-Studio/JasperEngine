@@ -3366,15 +3366,15 @@ void UISystem::getPanelEdges(const PanelComponent& panel, const RectTransformCom
 }
 
 Rect UISystem::fitOnPanel(Rect uiRect, Entity parentPanel){
+    Transform& paneltransform =  scene->getComponent<Transform>(parentPanel);
+    RectTransformComponent& panellayout =  scene->getComponent<RectTransformComponent>(parentPanel);
+    ImageComponent& panelimage =  scene->getComponent<ImageComponent>(parentPanel);
+
     // the patch margins as drawn (Pixels Per Unit Multiplier, #981)
     const unsigned int marginLeft = drawnPatchMargin(panelimage, panelimage.patchMarginLeft);
     const unsigned int marginRight = drawnPatchMargin(panelimage, panelimage.patchMarginRight);
     const unsigned int marginTop = drawnPatchMargin(panelimage, panelimage.patchMarginTop);
     const unsigned int marginBottom = drawnPatchMargin(panelimage, panelimage.patchMarginBottom);
-
-    Transform& paneltransform =  scene->getComponent<Transform>(parentPanel);
-    RectTransformComponent& panellayout =  scene->getComponent<RectTransformComponent>(parentPanel);
-    ImageComponent& panelimage =  scene->getComponent<ImageComponent>(parentPanel);
 
     float x = paneltransform.worldPosition.x + (marginLeft * paneltransform.worldScale.x);
     float y = paneltransform.worldPosition.y + (marginTop * paneltransform.worldScale.y);

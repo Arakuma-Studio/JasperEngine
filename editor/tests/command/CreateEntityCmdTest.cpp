@@ -37,6 +37,7 @@
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
 #include "subsystem/UISystem.h"
+#include "util/Prefab.h"
 #include "window/InspectorWindow.h"
 
 #include <gtest/gtest.h>
@@ -529,7 +530,7 @@ TEST_F(CreateEntityCmdTest, DefaultFontFollowsItsFileAndShips) {
     ASSERT_TRUE(project->normalizeUIDefaultFont("fonts/Title.ttf", path, error)) << error;
     project->setUIDefaultFont(path);
     EXPECT_EQ(UISystem::getDefaultFont(), "fonts/Title.ttf");
-    project->saveProject();
+    EXPECT_TRUE(project->saveProject());
     project->getAssetIndex().updateReferrer("project.yaml");
     project->getAssetIndex().waitUntilReady();
     const Guid guid = project->getAssetDatabase().getAssetGuid(dir.path() / "assets/fonts/Title.ttf");
