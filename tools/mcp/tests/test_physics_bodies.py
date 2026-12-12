@@ -6,7 +6,8 @@ its parent's body (query_physics names the child, its body the parent).
 
 #1041: a convex hull added without a source on a model whose variant nodes are switched off but
 one takes that node (the physics reads every node of a model source), and with several active
-keeps the model and says, in next, how many inactive nodes it includes and that source picks one.
+keeps the model and says, in next, how many inactive nodes it includes and that source picks one; an
+update naming other fields keeps the stored source.
 
 #44: two Plays of the same physics scene (a pile of boxes and convex hulls) run the same, bit for
 bit: each Play makes its bodies again in new worlds, not in the worlds the last Play left. A Play after
@@ -132,6 +133,10 @@ async def test_convex_hull_of_a_model_with_inactive_variants(ed: Editor):
     ed.check(abs(made["body"]["mass"] - 1000) < 20, f"the mass of the 1 m cube alone: {made['body']}")
     next_text = made.get("next", "")
     ed.check("2 inactive mesh node(s)" in next_text and "source" in next_text, f"next names the inactive nodes and source: {made}")
+    # an update naming other fields keeps the stored source (it used to go back to the model)
+    made = await ed.call("edit_colliders", scene=sid, entity="Iceberg", update=[{"index": 0, "density": 500}])
+    ed.check_eq((made["colliders"][0].get("source") or {}).get("name"), "VariantA", f"the update kept the source: {made}")
+    ed.check(abs(made["body"]["mass"] - 500) < 10, f"the 1 m cube at 500 kg/m3: {made['body']}")
 
     # two active of three: the model stays the source, and next says it includes the inactive one
     await ed.call("set_entity_state", scene=sid, entities=["VariantC"], active=True)

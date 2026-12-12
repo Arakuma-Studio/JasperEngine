@@ -1646,6 +1646,9 @@ bool applyCollider3D(const Target& target, Entity entity, const Json& spec, Coll
                 return false;
             }
         }
+    } else if ((shape.type == Collider3DType::CONVEX_HULL || shape.type == Collider3DType::MESH) && !isNew && !has(spec, "source") &&
+               shape.source == Collider3DSource::ENTITY_MESH && shape.sourceEntity != NULL_ENTITY) {
+        // an update naming other fields keeps the stored source (it reset to the GameObject, undoing a picked node: #1041)
     } else if (shape.type == Collider3DType::CONVEX_HULL || shape.type == Collider3DType::MESH) {
         Entity source = entity;
         if (has(spec, "source")) {
@@ -1656,7 +1659,7 @@ bool applyCollider3D(const Target& target, Entity entity, const Json& spec, Coll
             error = "convex_hull and mesh colliders take their geometry from a mesh: the GameObject (or source) has none.";
             return false;
         }
-        if (isNew && !has(spec, "source")) {
+        if (!has(spec, "source")) {
             const ColliderMeshSource picked = defaultColliderMeshSource(scene, entity);
             source = picked.source;
             if (next) *next = colliderMeshSourceHint(scene, entity, picked, "source");
