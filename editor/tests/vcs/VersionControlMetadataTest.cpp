@@ -23,6 +23,13 @@ namespace {
         return colon == std::string::npos ? std::string() : out.substr(colon + 2, out.find('\n', colon) - colon - 2);
     }
 
+    // git check-ignore: 0 ignored, 1 not; anything else fails the test
+    bool gitIgnores(const VcsSandbox& box, const fs::path& repo, const std::string& path) {
+        const ProcessResult result = box.run(box.git, repo, {"check-ignore", "-q", "--", path});
+        EXPECT_TRUE(result.exitCode == 0 || result.exitCode == 1) << "git check-ignore " << path << ": " << result.message();
+        return result.exitCode == 0;
+    }
+
     void release(Project& project) {
         for (SceneProject& scene : project.getScenes()) CommandHandle::remove(scene.id);
         project.releaseScenes();
@@ -198,6 +205,34 @@ TEST(VersionControlMetadata, UserLinesSurviveRefreshes) {
     writeFile(dir / "secrets.env", "x\n");
     EXPECT_NE(box.gitOk(dir, {"check-ignore", "secrets.env"}).find("secrets.env"), std::string::npos);
     EXPECT_EQ(attributeOf(box, dir, "docs/a.md", "linguist-documentation"), "set");
+}
+
+// #974: the root's game data and recordings are ignored; a game test's Data snapshot is committed
+// whole (what the game wrote, whatever its name), a deeper Recordings or UserSettings.xml is the user's
+TEST(VersionControlMetadata, IgnoresRootDataButNotTestSnapshots) {
+    VcsSandbox box;
+    const fs::path dir = box.path("Snapshots");
+    {
+        Project project;
+        project.setSkipProjectLock(true);
+        std::string error;
+        ASSERT_TRUE(project.createProjectAt(dir, "Snapshots", &error)) << error;
+        ASSERT_TRUE(project.saveProject());
+        release(project);
+    }
+    box.gitOk(dir, {"init", "-q"});
+    const char* const ignored[] = {"UserSettings.xml", "Recordings/take.mp4", "build/game.bin", "editor.log", "art/x.orig",
+                                   "Tests/Data/snap/.DS_Store", "Tests/Data/snap/save.je-tmp", "Tests/build/out.bin"};
+    const char* const tracked[] = {"Tests/Data/snap/UserSettings.xml", "Tests/Data/snap/x.log", "Tests/Data/snap/build/y.bin",
+                                   "Tests/Data/snap/sub/z.orig", "GameTests/Data/snap/UserSettings.xml", "art/Recordings/voice.wav",
+                                   "art/UserSettings.xml"};
+    for (const char* path : ignored) writeFile(dir / path, "x\n");
+    for (const char* path : tracked) writeFile(dir / path, "x\n");
+    for (const char* path : ignored) EXPECT_TRUE(gitIgnores(box, dir, path)) << path << "\n" << readFile(dir / ".gitignore");
+    for (const char* path : tracked) EXPECT_FALSE(gitIgnores(box, dir, path)) << path << "\n" << readFile(dir / ".gitignore");
+    // what git add takes agrees (a re-included file below an excluded folder would not be listed)
+    const std::string untracked = box.gitOk(dir, {"status", "--porcelain", "-uall"});
+    for (const char* path : tracked) EXPECT_NE(untracked.find(path), std::string::npos) << path << "\n" << untracked;
 }
 
 // A file an older editor wrote (the marker, no end marker): its own lines are kept once, the

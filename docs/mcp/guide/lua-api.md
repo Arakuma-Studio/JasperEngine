@@ -688,7 +688,8 @@ asset): `Horizontal`, `Vertical`, `Fire1`, `Fire2`, `Fire3`, `Jump`, `Mouse X`, 
 `Touch` (a table): `fingerId` (= `pointer`), `phase` (`TouchPhase.Began`, `Moved`, `Stationary`,
 `Ended`, `Canceled`: the values of `Input.TOUCH_*`), `position`, `startPosition`, `deltaPosition`
 (= `delta`, canvas px, y down), `deltaTime` (unscaled s since it last moved), `tapCount`, `time`
-(s since it touched), `began`.
+(s since it touched), `began` (true with `Began` only: a tap lifted before the next frame is `Began`,
+then `Ended` the frame after).
 
 Constants (static properties, integers, no parentheses):
 
