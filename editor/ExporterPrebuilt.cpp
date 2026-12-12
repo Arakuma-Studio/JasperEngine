@@ -14,9 +14,12 @@
 
 #include "EditorHost.h"
 #include "Generator.h"
+#include "bundle/BundleExport.h"
+#include "bundle/BundleKeys.h"
 #include "cook/GameConfig.h"
 #include "Out.h"
 #include "cook/JPakWriter.h"
+#include "bundle/ContentProtection.h"
 #include "io/JPak.h"
 #include "render/shadow/ShadowTiers.h"
 #include "io/AtomicFile.h"
@@ -41,6 +44,7 @@
 #include "util/Sha256.h"
 #include "EditorVersion.h"
 #include "asset/ExcludedFolders.h"
+#include "export/BinarySymbols.h"
 
 #include <algorithm>
 #include <fstream>
@@ -270,6 +274,8 @@ void editor::Exporter::runPlayerBuild() {
     }
     if (buildProfile) Out::info("Build Profile: %s", buildProfile->name.c_str());
     for (const BuildWarning& warning : profileWarnings) warn(warning.code, warning.message);
+    // content-bundles R50: decided again for each build (prepareProtection)
+    protection.reset();
     if (project) config.developmentBuild = config.developmentBuild || settings->isDevelopmentBuild();
     const std::string backend = normalizeBackend(config.graphicBackend);
     const std::vector<std::string> backends = platformBackends(config.platform);
@@ -280,6 +286,12 @@ void editor::Exporter::runPlayerBuild() {
         return;
     }
     config.graphicBackend = backend.empty() ? backends.front() : backend;
+
+    // content-bundles R8: bundle files, no player
+    if (!config.bundle.empty()) {
+        runBundleExport();
+        return;
+    }
 
     resolvePlayer();
     BuildMethodChoice choice = chooseBuildMethod(project, config, player.get());
@@ -343,6 +355,10 @@ void editor::Exporter::runPlayerBuild() {
             return;
         }
         config.mode = config.platform == BuildPlatform::Web ? ExportMode::Web : ExportMode::Desktop;
+        // R59: the keys and the stamp the generated key routine is made for (copyGenerated)
+        if (!prepareProtection(BuildMethod::Compile)) return;
+        // (the old resources.pak would hold the assets beside the protected pack)
+        if (protection) config.packNativeResources = false;
         config.selectedBackends = {shaderBackendOf(config.platform, config.graphicBackend)};
         config.webMultithreaded = config.webMultithreaded || settings->getThreadingSettings().webMultithreaded;
         holdFinish = true;
@@ -372,7 +388,18 @@ void editor::Exporter::runPlayerBuild() {
         // the executable shipped stripped; its symbols (the build tree's symbols/) kept per build
         const fs::path executable = config.destinationDir / (getAppName() + (config.platform == BuildPlatform::Windows ? ".exe" : ""));
         if (config.mode == ExportMode::Desktop && !keepBuildSymbols(executable)) return;
-        if (!writeContentManifest(false)) return;
+        if (config.mode == ExportMode::Desktop &&
+            !checkReleaseSymbols(releaseBinariesUnder(config.destinationDir), true,
+                                 "the link did not split its symbols off into .jasperengine/symbols (JASPERENGINE_SPLIT_SYMBOLS needs objcopy and "
+                                 "strip: install binutils, or use the pinned Linux toolchain), or make a Development Build"))
+            return;
+        // (a web build's protected content was packed before its link, into the preloaded data)
+        if (protection && config.mode == ExportMode::Web) {
+            std::lock_guard<std::mutex> lock(progressMutex);
+            result.contentManifest.clear();
+        } else if (protection ? !protectCompiledContent(contentDir / "content.jpak", false) : !writeContentManifest(false)) {
+            return;
+        }
         {
             std::lock_guard<std::mutex> lock(progressMutex);
             result.methodUsed = BuildMethod::Compile;
@@ -578,9 +605,101 @@ bool editor::Exporter::runPrebuilt() {
     project->importFbxModels();
     if (cancelled()) return false;
 
+    // content-bundles R50 to R59: a release build of a project with Protect Content (keys loaded now,
+    // before anything is cooked)
+    if (!prepareProtection(BuildMethod::Prebuilt)) return false;
+
+    // content-bundles R11: a project with a signing key ships base and its Include In Build bundles
+    std::vector<CookedBundle> embedded;
+    uint64_t bundleStamp = 0;
+    bundleCook.reset();
+    if (bundlekeys::hasSigningKey(project->getProjectPath()) && !prepareEmbeddedBundles(embedded, bundleStamp)) return false;
+
+    if (!cookContent(true)) return false;
+    if (cancelled()) return false;
+    // R55: every analysis read the source; the build ships bytecode (the embedded bundles' manifests
+    // below hash what ships)
+    if (protection) {
+        std::string error;
+        if (!compileLuaTree(contentDir / "lua", protection->stripLuaLineNumbers, error)) {
+            setError("Protect Content: a script does not compile: " + error);
+            return false;
+        }
+    }
+    if (!writeGameConfig()) return false;
+    if (!embedded.empty() && !writeEmbeddedBundles(embedded, bundleStamp)) return false;
+    if (!config.contentOnly && !stagePlayer()) return false;
+    if (cancelled()) return false;
+    if (!stageNotices()) return false;
+    // what ships, measured before the pack hides it (S53 R21)
+    buildReport = BuildReport();
+    measureBuildContent(contentDir);
+    // R13: the content budgets, before the pack
+    if (!checkSizeBudgets(true, config.destinationDir, "prebuilt")) return false;
+    // R50: a protected build's manifest goes into its pack with everything else
+    if (protection && !writeContentManifest(true)) return false;
+    if (!packContent()) return false;
+    if (cancelled()) return false;
+    if (!protection && !writeContentManifest(true)) return false;
+    if (cancelled()) return false;
+    {
+        std::lock_guard<std::mutex> lock(progressMutex);
+        result.contentDir = contentDir;
+    }
+    if (config.contentOnly) {
+        discardStaging();
+        stagingDir.clear();
+        return true;
+    }
+
+    bool finalized = false;
+    switch (config.platform) {
+        case BuildPlatform::Linux: finalized = finalizeLinux(); break;
+        case BuildPlatform::Windows: finalized = finalizeWindows(); break;
+        case BuildPlatform::MacOS: finalized = finalizeMacOS(); break;
+        case BuildPlatform::Web: finalized = finalizeWeb(); break;
+        case BuildPlatform::Android: finalized = finalizeAndroid(); break;
+        case BuildPlatform::IOS: finalized = finalizeIOS(); break;
+    }
+    if (!finalized) return false;
+    if (cancelled()) return false;
+    // after the last change of its executables (finalizeWindows' resources)
+    if (config.platform == BuildPlatform::Windows && !signWindowsBuild(stagingDir, true)) return false;
+
+    // R30: what the build made is what a release may hold
+    setProgressRaw("Checking the build...", 0.97f);
+    // (an Android package's libraries were checked before it was made, finalizeAndroid)
+    if (isDesktopPlatform(config.platform) &&
+        !checkReleaseSymbols(releaseBinariesUnder(stagingDir), true,
+                             "the player runtime " + player->id + " carries them: install the release's runtime again (players install), "
+                             "or make a Development Build"))
+        return false;
+    publish::ValidationTarget target;
+    target.platform = config.platform;
+    target.arch = platformArch(config.platform);
+    target.backend = config.graphicBackend;
+    target.executable = fs::relative(getResult().executable, stagingDir, ec).generic_string();
+    target.flavour = config.developmentBuild || config.buildType == "Debug" ? "development" : "release";
+    std::vector<std::string> findings;
+    publish::validatePayload(stagingDir, target, findings);
+    for (const std::string& finding : findings) {
+        // an unsigned macOS build is the W-MAC-UNSIGNED warning here; publish refuses it
+        if (finding.find("unsigned") != std::string::npos && config.platform == BuildPlatform::MacOS) continue;
+        setError("The built player does not pass the payload check: " + finding);
+        return false;
+    }
+    return swapStagingIntoPlace();
+}
+
+bool editor::Exporter::cookContent(bool selectPlayer) {
+    auto cancelled = [this]() {
+        if (!isCancelled()) return false;
+        setError("Build cancelled");
+        return true;
+    };
     if (!loadAndCookAllScenes()) return false;
     if (!checkMissingAssets()) return false;
-    if (!selectPlayerVariant()) return false;
+    if (selectPlayer && !selectPlayerVariant()) return false;
     resolveShaderKeys();
     if (cancelled()) return false;
     if (!planAssetStripping()) return false;
@@ -610,62 +729,7 @@ bool editor::Exporter::runPrebuilt() {
     if (cancelled()) return false;
 
     // R6 steps 2-8
-    if (!cookScenes()) return false;
-    if (cancelled()) return false;
-    if (!writeGameConfig()) return false;
-    if (!config.contentOnly && !stagePlayer()) return false;
-    if (cancelled()) return false;
-    if (!stageNotices()) return false;
-    // what ships, measured before the pack hides it (S53 R21)
-    buildReport = BuildReport();
-    measureBuildContent(contentDir);
-    // R13: the content budgets, before the pack
-    if (!checkSizeBudgets(true, config.destinationDir, "prebuilt")) return false;
-    if (!packContent()) return false;
-    if (cancelled()) return false;
-    if (!writeContentManifest(true)) return false;
-    if (cancelled()) return false;
-    {
-        std::lock_guard<std::mutex> lock(progressMutex);
-        result.contentDir = contentDir;
-    }
-    if (config.contentOnly) {
-        discardStaging();
-        stagingDir.clear();
-        return true;
-    }
-
-    bool finalized = false;
-    switch (config.platform) {
-        case BuildPlatform::Linux: finalized = finalizeLinux(); break;
-        case BuildPlatform::Windows: finalized = finalizeWindows(); break;
-        case BuildPlatform::MacOS: finalized = finalizeMacOS(); break;
-        case BuildPlatform::Web: finalized = finalizeWeb(); break;
-        case BuildPlatform::Android: finalized = finalizeAndroid(); break;
-        case BuildPlatform::IOS: finalized = finalizeIOS(); break;
-    }
-    if (!finalized) return false;
-    if (cancelled()) return false;
-    // after the last change of its executables (finalizeWindows' resources)
-    if (config.platform == BuildPlatform::Windows && !signWindowsBuild(stagingDir, true)) return false;
-
-    // R30: what the build made is what a release may hold
-    setProgressRaw("Checking the build...", 0.97f);
-    publish::ValidationTarget target;
-    target.platform = config.platform;
-    target.arch = platformArch(config.platform);
-    target.backend = config.graphicBackend;
-    target.executable = fs::relative(getResult().executable, stagingDir, ec).generic_string();
-    target.flavour = config.developmentBuild || config.buildType == "Debug" ? "development" : "release";
-    std::vector<std::string> findings;
-    publish::validatePayload(stagingDir, target, findings);
-    for (const std::string& finding : findings) {
-        // an unsigned macOS build is the W-MAC-UNSIGNED warning here; publish refuses it
-        if (finding.find("unsigned") != std::string::npos && config.platform == BuildPlatform::MacOS) continue;
-        setError("The built player does not pass the payload check: " + finding);
-        return false;
-    }
-    return swapStagingIntoPlace();
+    return cookScenes();
 }
 
 bool editor::Exporter::cookScenes() {
@@ -679,12 +743,14 @@ bool editor::Exporter::cookScenes() {
         }
     }
     Out::info("Cooked %zu scenes, prefabs and default-sky faces", cookedFiles.size());
-    // the content trees the steps before made (assets, lua, the shaders under assets/shaders)
+    // the content trees the steps before made (assets, lua, the shaders under assets/shaders);
+    // a bundle's content alone carries no licences: the player that mounts it has them
+    const bool bundleOnly = bundleCook && bundleCook->bundleOnly;
     std::string error;
     if (!copyInto(getExportProjectRoot() / "assets", contentDir / "assets", error) ||
         !copyInto(getExportProjectRoot() / "lua", contentDir / "lua", error) ||
         !copyInto(config.targetDir / "shaders", contentDir / "assets" / "shaders", error) ||
-        !copyInto(config.targetDir / "licenses", contentDir / "licenses", error)) {
+        (!bundleOnly && !copyInto(config.targetDir / "licenses", contentDir / "licenses", error))) {
         setError(error);
         return false;
     }
@@ -700,7 +766,7 @@ bool editor::Exporter::cookScenes() {
         }
     }
     // Include Tests (project-test-runner R50): a Development build carries tests/ for --run-tests
-    if (project) {
+    if (project && !bundleOnly) {
         std::string warning;
         // under assets/: a player reads asset://tests/ on every platform (from the content pack too)
         const bool includeTests = project->isIncludeTests() || gametests::includeTestsForced();
@@ -725,6 +791,23 @@ uint32_t editor::Exporter::profileStartScene() const {
 
 bool editor::Exporter::writeGameConfig() {
     setProgressRaw("Writing game.json...", 0.78f);
+    player::PlayerConfig game;
+    fillGameConfig(game);
+    // the project icon, at the content root: the window and taskbar icon of every platform
+    if (!game.icon.empty()) {
+        fs::path icon = settings->getWindowIcon();
+        if (icon.is_relative()) icon = project->getProjectPath() / icon;
+        if (!copyOrFail(icon, contentDir / "icon.png")) return false;
+    }
+    std::string error;
+    if (!writeText(contentDir / "game.json", game.toJson().dump(2) + "\n", error)) {
+        setError("game.json: " + error);
+        return false;
+    }
+    return true;
+}
+
+void editor::Exporter::fillGameConfig(player::PlayerConfig& game) {
     cook::GameConfigTarget target;
     // a source export builds for the platforms its project opens on; a build, for one
     if (config.mode != ExportMode::SourceCode) target.platform = config.platform;
@@ -737,7 +820,7 @@ bool editor::Exporter::writeGameConfig() {
     // a Build Profile's settings snapshot and the scenes it ships (R4)
     target.settings = settings;
     if (!shippedScenes.empty()) target.scenes = &shippedScenes;
-    player::PlayerConfig game = cook::makeGameConfig(*project, target);
+    game = cook::makeGameConfig(*project, target);
     // the String Tables writeLocalization shipped (game-ui-localization.md D5)
     game.localization = localizationShipped ? "l10n/manifest.json" : "";
     // a shader fork ships at its project-relative path (copyCustomShaderSources): one named relative
@@ -750,20 +833,11 @@ bool editor::Exporter::writeGameConfig() {
         game.defines = buildProfile->defines;
     }
 
-    // the project icon, at the content root: the window and taskbar icon of every platform
+    // the project icon, which writeGameConfig copies to the content root
     fs::path icon = settings->getWindowIcon();
     if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
     std::error_code ec;
-    if (!icon.empty() && fs::is_regular_file(icon, ec) && icon.extension() == ".png") {
-        if (!copyOrFail(icon, contentDir / "icon.png")) return false;
-        game.icon = "icon.png";
-    }
-    std::string error;
-    if (!writeText(contentDir / "game.json", game.toJson().dump(2) + "\n", error)) {
-        setError("game.json: " + error);
-        return false;
-    }
-    return true;
+    if (!icon.empty() && fs::is_regular_file(icon, ec) && icon.extension() == ".png") game.icon = "icon.png";
 }
 
 bool editor::Exporter::stagePlayer() {
@@ -824,20 +898,41 @@ bool editor::Exporter::stageNotices() {
 }
 
 bool editor::Exporter::packContent() {
-    const bool pack = config.packNativeResources || config.platform == BuildPlatform::Web;
+    // R50: a protected build always stores its content in one pack
+    const bool pack = config.packNativeResources || config.platform == BuildPlatform::Web || protection;
     if (!pack) return true;
     setProgressRaw("Packing content...", 0.85f);
     // a desktop pack sits next to the executable; the notices stay loose (they are read by people)
     const fs::path packPath = config.platform == BuildPlatform::Web ? stagingDir / "content.jpak" : contentDir / "content.jpak";
-    std::vector<std::string> exclude = {"content.jpak", "content-manifest.json"};
+    std::vector<std::string> exclude = {"content.jpak"};
+    // (a protected build's manifest is inside its pack, R50)
+    if (!protection) exclude.push_back("content-manifest.json");
     for (const std::string& file : filesBelow(contentDir)) {
         if (file.rfind("licenses/", 0) == 0 || file == "THIRD-PARTY-NOTICES.txt") exclude.push_back(file);
         // what the platform needs loose: the executable and its libraries, the icon of the desktop file
-        if (contentDir == stagingDir && fs::path(file).parent_path().empty() && file != "game.json" && file != "icon.png")
+        if (contentDir == stagingDir && fs::path(file).parent_path().empty() && file != "game.json" && file != "icon.png" &&
+            file != "content-manifest.json")
             exclude.push_back(file);
     }
-    cook::JPakStats stats;
     std::string error;
+    if (protection) {
+        uint64_t packed = 0;
+        if (!writeProtectedPack(contentDir, packPath, exclude, player ? player->id : std::string(), true, packed, error)) {
+            setError("Content pack: " + error);
+            return false;
+        }
+        std::error_code ec;
+        for (const std::string& file : filesBelow(contentDir)) {
+            if (std::find(exclude.begin(), exclude.end(), file) != exclude.end()) continue;
+            fs::remove(contentDir / editor::FileUtils::pathFromUtf8(file), ec);
+        }
+        for (const char* dir : {"assets", "lua", "scenes", "prefabs", "bundles"}) fs::remove_all(contentDir / dir, ec);
+        std::lock_guard<std::mutex> lock(progressMutex);
+        // inside the pack, where nobody reads it without the key
+        result.contentManifest.clear();
+        return true;
+    }
+    cook::JPakStats stats;
     if (!cook::writeJPak(contentDir, packPath, exclude, stats, error)) {
         setError("Content pack: " + error);
         return false;
@@ -848,8 +943,43 @@ bool editor::Exporter::packContent() {
         if (std::find(exclude.begin(), exclude.end(), file) != exclude.end()) continue;
         fs::remove(contentDir / editor::FileUtils::pathFromUtf8(file), ec);
     }
-    for (const char* dir : {"assets", "lua", "scenes", "prefabs"}) fs::remove_all(contentDir / dir, ec);
+    for (const char* dir : {"assets", "lua", "scenes", "prefabs", "bundles"}) fs::remove_all(contentDir / dir, ec);
     Out::info("Content pack: %u files, %llu bytes", stats.entries, (unsigned long long)stats.bytes);
+    return true;
+}
+
+// content-bundles R50, R55: a protected Compile build's content beside its executable
+bool editor::Exporter::protectCompiledContent(const fs::path& packPath, bool packRootFiles) {
+    if (!protection) return true;
+    setProgressRaw("Protecting the content...", 0.93f);
+    std::string error;
+    if (!compileLuaTree(contentDir / "lua", protection->stripLuaLineNumbers, error)) {
+        setError("Protect Content: a script does not compile: " + error);
+        return false;
+    }
+    // the manifest goes into the pack with the rest (R50)
+    if (!writeContentManifest(false)) return false;
+    std::vector<std::string> exclude = {"content.jpak"};
+    for (const std::string& file : filesBelow(contentDir)) {
+        if (file.rfind("licenses/", 0) == 0 || file == "THIRD-PARTY-NOTICES.txt") exclude.push_back(file);
+        // the executable, its libraries and the platform's files beside it stay loose
+        if (!packRootFiles && fs::path(file).parent_path().empty() && file != "game.json" && file != "icon.png" && file != "content-manifest.json")
+            exclude.push_back(file);
+    }
+    uint64_t packed = 0;
+    // no key block: the routine generated into the game's sources rebuilds the keys (R59)
+    if (!writeProtectedPack(contentDir, packPath, exclude, std::string(), false, packed, error)) {
+        setError("Content pack: " + error);
+        return false;
+    }
+    std::error_code ec;
+    for (const std::string& file : filesBelow(contentDir)) {
+        if (std::find(exclude.begin(), exclude.end(), file) != exclude.end()) continue;
+        fs::remove(contentDir / editor::FileUtils::pathFromUtf8(file), ec);
+    }
+    for (const char* dir : {"assets", "lua", "scenes", "prefabs", "bundles"}) fs::remove_all(contentDir / dir, ec);
+    std::lock_guard<std::mutex> lock(progressMutex);
+    result.contentManifest.clear();
     return true;
 }
 
@@ -883,6 +1013,32 @@ bool editor::Exporter::keepBuildSymbols(const fs::path& executable) {
     for (size_t i = 5; i < kept.size(); i++)
         if (kept[i].second != dir) fs::remove_all(kept[i].second, ec);
     buildSymbolsDir = fs::absolute(dir, ec);
+    return true;
+}
+
+bool editor::Exporter::checkReleaseSymbols(const std::vector<fs::path>& binaries, bool executablesOnly, const std::string& fix) {
+    if (config.developmentBuild || config.buildType == "Debug") {
+        std::lock_guard<std::mutex> lock(progressMutex);
+        result.symbolCheck = "not checked: Development Build";
+        return true;
+    }
+    size_t checked = 0;
+    for (const fs::path& binary : binaries) {
+        const BinarySymbolReport report = checkReleaseBinary(binary);
+        if (executablesOnly && !report.format.empty() && !report.executable) continue;
+        checked++;
+        if (report.problems.empty()) continue;
+        std::string found;
+        for (const std::string& problem : report.problems) found += (found.empty() ? "" : "; ") + problem;
+        setError("A release build ships without symbols (R60), and " + editor::FileUtils::pathToGenericUtf8(binary.filename()) + " " + found +
+                 ": " + fix);
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(progressMutex);
+    // (an Android Compile build checks each ABI's libraries in turn)
+    result.symbolCheckedBinaries += checked;
+    result.symbolCheck = std::to_string(result.symbolCheckedBinaries) + (result.symbolCheckedBinaries == 1 ? " binary" : " binaries") +
+                         " without symbols";
     return true;
 }
 
@@ -955,8 +1111,9 @@ bool editor::Exporter::writeContentManifest(bool prebuilt) {
         manifest.prefabs.clear();
         manifest.shaders.clear();
     }
-    // (a web player reads its pack only: the notices beside the page are not its to check)
-    const bool looseFiles = !(prebuilt && config.platform == BuildPlatform::Web);
+    // (a web player reads its pack only: the notices beside the page are not its to check; a
+    // protected build's manifest lists what goes into its pack, R50)
+    const bool looseFiles = protection || !(prebuilt && config.platform == BuildPlatform::Web);
     for (const std::string& file : looseFiles ? filesBelow(contentDir) : std::vector<std::string>{}) {
         if (file == "content-manifest.json" || file == "content.jpak") continue;
         player::ManifestFile entry;
@@ -967,7 +1124,8 @@ bool editor::Exporter::writeContentManifest(bool prebuilt) {
         }
         manifest.files[file] = entry;
     }
-    const fs::path target = (config.platform == BuildPlatform::Web && prebuilt) ? stagingDir / "content-manifest.json" : contentDir / "content-manifest.json";
+    const fs::path target = (config.platform == BuildPlatform::Web && prebuilt && !protection) ? stagingDir / "content-manifest.json"
+                                                                                              : contentDir / "content-manifest.json";
     std::string error;
     if (!writeText(target, manifest.toJson().dump(2) + "\n", error)) {
         setError("content-manifest.json: " + error);
@@ -1292,6 +1450,12 @@ bool editor::Exporter::finalizeWeb() {
     page = composeWebPage(page, settings->getApplicationName(web.applicationName), headInclude, web.resizeCanvasToWindow,
                           web.hideEmscriptenUI, true,
                           settings->getCanvasWidth(), settings->getCanvasHeight(), threads, webNativeScripts(web.scriptUrls, nativeFiles));
+    // content-bundles R50: a protected build's manifest is inside its pack, fetched with it
+    if (protection) {
+        const std::string attribute = " data-manifest=\"content-manifest.json\"";
+        const size_t at = page.find(attribute);
+        if (at != std::string::npos) page.erase(at, attribute.size());
+    }
     if (page.find("player-loader.js") == std::string::npos) {
         setError("The web page does not load player-loader.js (a custom shell keeps {{JASPERENGINE_DEFAULT_HTML}} or {{JASPERENGINE_LOADER}})");
         return false;
@@ -1327,6 +1491,19 @@ bool editor::Exporter::finalizeWeb() {
 // ---------------------------------------------------------------- Android (R13), iOS (R14)
 
 bool editor::Exporter::finalizeAndroid() {
+    // R60: every library the package takes from the runtime, before it is made (an Android Compile
+    // build's own were checked as its native build stripped them)
+    if (androidLibraries.empty()) {
+        std::vector<fs::path> libraries;
+        std::error_code ec;
+        for (const auto& abi : fs::directory_iterator(player->dir / "android" / "lib", ec))
+            for (const auto& library : fs::directory_iterator(abi.path(), ec))
+                if (library.path().extension() == ".so") libraries.push_back(library.path());
+        std::sort(libraries.begin(), libraries.end());
+        if (!checkReleaseSymbols(libraries, false, "the player runtime " + player->id +
+                                                       " carries them: install the release's runtime again (players install), or make a Development Build"))
+            return false;
+    }
     setProgressRaw("Packaging for Android...", 0.9f);
     platform::AndroidPackage package;
     const AndroidProjectSettings& android = settings->getAndroidProjectSettings();

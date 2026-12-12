@@ -461,6 +461,96 @@ TEST(ModuleUsage, CppScriptsNeedEveryModule) {
     EXPECT_NE(usage.firstEvidence("htmlui").find("scripts/Player.cpp"), std::string::npos);
 }
 
+// content bundles (content-bundles.md, Deviations): a bundle signing key (the build has bundles: R7)
+// or Protect Content (its content pack only the module reads) needs the bundles module, named; a
+// script calling Bundles does not (the names stay as stubs that answer not_available)
+TEST(ModuleUsage, BundlesNeedASigningKeyOrProtectContent) {
+    EXPECT_FALSE(withLua("for _, b in ipairs(Bundles.list()) do print(b.name) end").needs("bundles"));
+    ModuleScan scan = empty();
+    scan.bundleSigningKey = true;
+    ModuleUsage usage = ModuleUsageDetector::analyze(scan);
+    EXPECT_EQ(modules(usage), "bundles");
+    EXPECT_EQ(usage.firstEvidence("bundles"), "Build Settings > Bundles: the project has a bundle signing key");
+    scan = empty();
+    scan.protectContent = true;
+    usage = ModuleUsageDetector::analyze(scan);
+    EXPECT_EQ(modules(usage), "bundles");
+    EXPECT_EQ(usage.firstEvidence("bundles"), "Project Settings > Player > Build: Protect Content");
+    // the full, ui and core variants carry it, and lite3d and lite2d have a twin with it
+    for (const PlayerVariant& variant : PlayerRuntimes::variants()) {
+        const bool has = std::find(variant.modules.begin(), variant.modules.end(), "bundles") != variant.modules.end();
+        const bool twin = variant.name == "lite3d-bundles" || variant.name == "lite2d-bundles";
+        EXPECT_EQ(has, variant.name == "full" || variant.name == "ui" || variant.name == "core" || twin) << variant.name;
+    }
+}
+
+// content-bundles.md, Deviations: a 2D or light 3D game with bundles takes the lite variant with the
+// module (685 KiB more) rather than core (13.6 MB more); without that runtime installed, the next one
+// that has the module; a game without bundles still takes plain lite2d
+TEST(PlayerVariants, ABundlesGameTakesTheLiteVariantWithTheModule) {
+    EXPECT_EQ(PlayerRuntimes::variantFor({"physics2d", "navigation", "bundles"}).name, "lite2d-bundles");
+    EXPECT_EQ(PlayerRuntimes::variantFor({"physics3d", "navigation", "bundles"}).name, "lite3d-bundles");
+    // of the two with as many modules, the later (smaller) one
+    EXPECT_EQ(PlayerRuntimes::variantFor({"bundles"}).name, "lite2d-bundles");
+    EXPECT_EQ(PlayerRuntimes::variantFor({"physics2d", "navigation"}).name, "lite2d");
+    EXPECT_EQ(PlayerRuntimes::variantFor({"physics3d"}).name, "lite3d");
+    EXPECT_EQ(PlayerRuntimes::variantFor({"voxel", "bundles"}).name, "core");
+
+    // every release runtime installed, each its variant's modules, larger as variants.json lists them
+    // (the measured order: core 50.9 MB, lite3d-bundles, lite2d-bundles 37.3, lite3d, lite2d 36.6)
+    std::vector<PlayerInfo> installed;
+    uint64_t bytes = 100;
+    for (const PlayerVariant& variant : PlayerRuntimes::variants()) {
+        PlayerInfo info;
+        info.id = PlayerRuntimes::runtimeId("linux", "x64", "glcore", false, variant.suffix);
+        info.features = variant.modules;
+        info.shippedBytes = bytes--;
+        installed.push_back(info);
+    }
+    auto without = [&](const std::string& suffix) {
+        std::vector<PlayerInfo> out;
+        for (const PlayerInfo& info : installed)
+            if (info.id != PlayerRuntimes::runtimeId("linux", "x64", "glcore", false, suffix)) out.push_back(info);
+        return out;
+    };
+    const std::vector<std::string> game2D = {"physics2d", "navigation", "bundles"};
+    EXPECT_EQ(PlayerRuntimes::smallestWith(installed, game2D)->id, "linux-x64-glcore-release-lite2d-bundles");
+    EXPECT_EQ(PlayerRuntimes::smallestWith(without("lite2d-bundles"), game2D)->id, "linux-x64-glcore-release-core")
+        << "lite3d-bundles has no 2D physics: the next with the module is core";
+    EXPECT_EQ(PlayerRuntimes::smallestWith(installed, {"physics2d", "navigation"})->id, "linux-x64-glcore-release-lite2d");
+    EXPECT_EQ(PlayerRuntimes::smallestWith(installed, {"physics3d", "bundles"})->id, "linux-x64-glcore-release-lite3d-bundles");
+}
+
+// content-bundles.md, Deviations (S34 D5's review of the download flow): Http's requests, downloads
+// and responses, Bundles and SaveGame cannot ask for a variant the cook did not build, so a game that
+// downloads and mounts its bundles keeps a player without the runtime shader compiler; a texture from
+// a URL can (a filled texture slot selects a variant), so Http.getTexture and textureData still count
+TEST(ModuleUsage, ABundleDownloadFlowIsShaderNeutral) {
+    const ModuleUsage flow = withLua(
+        "local Menu = {}\n"
+        "function Menu:start()\n"
+        "    Http.get('https://example.com/bundles.jcatalog', function(res)\n"
+        "        if not res.ok then print(res.status, res.errorCode, res.error) return end\n"
+        "        local rows, err = Bundles.compare(res.body)\n"
+        "        local path = Bundles.directory .. 'minigame.jbundle'\n"
+        "        local request = Http.download('https://example.com/minigame.jbundle', path, function(response)\n"
+        "            print(response.file, response.bytesReceived, response:header('etag'))\n"
+        "            Bundles.mount(path, {}, function(result, e) SceneManager.loadScene('Mini') end)\n"
+        "        end)\n"
+        "        print(request.progress, request:isDone())\n"
+        "        SaveGame.write('slot1', {seen = true})\n"
+        "    end)\n"
+        "end\n"
+        "return Menu\n");
+    EXPECT_FALSE(flow.needs("runtimeshaders")) << flow.firstEvidence("runtimeshaders");
+    const ModuleUsage texture = withLua("Http.getTexture('https://example.com/a.png', function(res) print(res.ok) end)");
+    EXPECT_TRUE(texture.needs("runtimeshaders"));
+    EXPECT_NE(texture.firstEvidence("runtimeshaders").find("getTexture"), std::string::npos) << texture.firstEvidence("runtimeshaders");
+    const ModuleUsage data = withLua("Http.get('https://example.com/a.png', function(res) local t = res.textureData end)");
+    EXPECT_TRUE(data.needs("runtimeshaders"));
+    EXPECT_NE(data.firstEvidence("runtimeshaders").find("textureData"), std::string::npos) << data.firstEvidence("runtimeshaders");
+}
+
 TEST(ModuleUsage, StripEngineCodeOffNeedsEveryModule) {
     ModuleScan scan = empty();
     scan.stripEngineCode = false;
@@ -757,7 +847,7 @@ TEST(PlayerVariants, TheSmallestVariantHoldingTheModules) {
     EXPECT_EQ(PlayerRuntimes::variantFor({"htmlui", "video", "voxel"}).name, "full");
     for (const PlayerVariant& variant : variants) {
         const bool has = std::find(variant.modules.begin(), variant.modules.end(), "voxel") != variant.modules.end();
-        EXPECT_EQ(has, variant.name != "lite3d" && variant.name != "lite2d") << variant.name;
+        EXPECT_EQ(has, variant.name.rfind("lite", 0) != 0) << variant.name;
     }
     for (const PlayerVariant& variant : variants)
         for (const std::string& module : variant.modules)
@@ -788,7 +878,7 @@ TEST(PlayerVariants, TerrainWorldInFullUiAndCore) {
     EXPECT_EQ(PlayerRuntimes::variantFor({"htmlui", "video", "terrainworld"}).name, "full");
     for (const PlayerVariant& variant : PlayerRuntimes::variants()) {
         const bool has = std::find(variant.modules.begin(), variant.modules.end(), "terrainworld") != variant.modules.end();
-        EXPECT_EQ(has, variant.name != "lite3d" && variant.name != "lite2d") << variant.name;
+        EXPECT_EQ(has, variant.name.rfind("lite", 0) != 0) << variant.name;
     }
 }
 

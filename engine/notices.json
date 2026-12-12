@@ -31,6 +31,7 @@
         "lucide": {"dir": "engine/libs/lucide", "when": "htmlui"},
         "lunasvg": {"dir": "engine/libs/lunasvg", "when": "always"},
         "meshoptimizer": {"dir": "engine/libs/meshoptimizer", "when": "always"},
+        "monocypher": {"dir": "engine/libs/monocypher", "when": "bundles"},
         "msdfgen": {"dir": "engine/libs/msdfgen", "when": "htmlui"},
         "opus": {"dir": "engine/libs/opus", "when": "video"},
         "recastnavigation": {"dir": "engine/libs/recastnavigation", "when": "navigation"},

@@ -155,7 +155,7 @@ const std::vector<PlayerVariant>& PlayerRuntimes::variants() {
         }
         std::stable_partition(out.begin(), out.end(), [](const PlayerVariant& v) { return v.suffix.empty(); });
         if (out.empty() || !out.front().suffix.empty())
-            out.insert(out.begin(), PlayerVariant{"full", "", {"htmlui", "video", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx"}});
+            out.insert(out.begin(), PlayerVariant{"full", "", {"htmlui", "video", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx", "bundles"}});
         return out;
     }();
     return list;
@@ -252,6 +252,8 @@ std::optional<PlayerInfo> PlayerRuntimes::find(const std::string& id, const fs::
     // once the cooked layout's minor is past it (S95's 1.12/1.13), where `writes` cannot tell
     const std::string profileContent =
         std::to_string(jasperengine::cook::FORMAT_MAJOR) + "." + std::to_string(jasperengine::cook::BUILD_PROFILE_MINOR);
+    const std::string prefabGuidContent =
+        std::to_string(jasperengine::cook::FORMAT_MAJOR) + "." + std::to_string(jasperengine::cook::PREFAB_GUID_MINOR);
     // content past the cooked files' layout is game.json's (a Build Profile): a runtime that does
     // not read it would run the build as another one, so not even --allow-player-mismatch takes it
     const bool needsGameConfig = !jasperengine::cook::readsContentFormat(jasperengine::cook::buildContentFormatVersion(false), writes);
@@ -271,6 +273,12 @@ std::optional<PlayerInfo> PlayerRuntimes::find(const std::string& id, const fs::
             if (needsGameConfig || (buildProfile && !jasperengine::cook::readsContentFormat(info.contentFormatVersion, profileContent))) {
                 rejected.push_back(info.dir.string() + " reads content format " + info.contentFormatVersion + ", older than the " + writes +
                                    " a Build Profile's build needs (its game.json's profile and defines): update the player runtime");
+                continue;
+            }
+            // nor does one from before prefabs by GUID: it reads no build of this editor at all
+            if (!jasperengine::cook::readsContentFormat(info.contentFormatVersion, prefabGuidContent)) {
+                rejected.push_back(info.dir.string() + " reads content format " + info.contentFormatVersion + ", older than the " +
+                                   prefabGuidContent + " every build needs (prefabs by GUID): update the player runtime");
                 continue;
             }
             if (!allowMismatch) {

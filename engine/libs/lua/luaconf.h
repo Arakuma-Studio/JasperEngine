@@ -129,12 +129,13 @@
 @@ LUA_C89_NUMBERS ensures that Lua uses the largest types available for
 ** C89 ('long' and 'double'); Windows always has '__int64', so it does
 ** not need to use this case.
+**
+** JasperEngine (PATCHES.md 5): never on. Android builds with LUA_USE_C89,
+** which here made lua_Integer a 'long', 4 bytes on its 32-bit ABIs; every
+** target keeps 'long long' and 'double', as on Windows, so scripts and
+** bytecode behave the same everywhere.
 */
-#if defined(LUA_USE_C89) && !defined(LUA_USE_WINDOWS)
-#define LUA_C89_NUMBERS		1
-#else
 #define LUA_C89_NUMBERS		0
-#endif
 
 
 #if LUA_32BITS		/* { */

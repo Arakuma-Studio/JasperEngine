@@ -7,6 +7,7 @@
 #include "Exporter.h"
 #include "ScenesWindow.h"
 #include "BuildProfilesPane.h"
+#include "BundlesPane.h"
 #include "export/EngineLibrary.h"
 #include "players/PlayerRuntimes.h"
 #include "platform/DeviceList.h"
@@ -84,6 +85,11 @@ namespace jasperengine::editor {
         // Build Profiles: the list under the platforms and the selected profile's pane; a build of
         // the selected profile (Build and Build And Run) instead of the platform's
         BuildProfilesPane m_profiles;
+        // Build Settings > Bundles (content-bundles R38): the list beside Build Profiles and the selected
+        // bundle's pane; Build exports the selected bundle for the selected platform
+        BundlesPane m_bundles;
+        std::string m_bundleWhy;   // why Build cannot export the selected bundle now ("" it can)
+        void startBundleExport();
 
         // UI state
         fs::path m_targetDir;

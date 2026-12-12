@@ -2512,7 +2512,7 @@ OVERRIDES.update({
         'doc': ['Makes the data:// folder and the missing ones above it: true, or nil and the message.'],
         'overloads': [([('path', 'string')], 'true?, string?')]},
     ('File', 'list'): {
-        'doc': ['Names of the files and folders in a data:// folder, sorted, or nil and the message.'],
+        'doc': ['Names of the files and folders in a data://, asset:// or lua:// folder, sorted, or nil and the message.'],
         'overloads': [([('dir', 'string')], 'string[]?, string?')]},
     ('PlayerPrefs', 'getInt'): {
         'doc': ["Unity's PlayerPrefs.GetInt: the stored integer, or `default` (0) when the key is not there."],

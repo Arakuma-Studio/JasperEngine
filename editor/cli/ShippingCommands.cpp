@@ -10,8 +10,18 @@
 #include "Out.h"
 #include "Platform.h"
 #include "Project.h"
+#include "bundle/BundleCatalogFile.h"
+#include "bundle/BundleContentCipher.h"
+#include "bundle/BundleKeys.h"
+#include "bundle/BundleManifest.h"
+#include "bundle/BundlePack.h"
+#include "bundle/BundleTable.h"
 #include "cli/CommandLine.h"
 #include "cook/BuildReport.h"
+#include "io/JPak.h"
+#include "player/PlayerModules.h"
+#include "serialization/CookedScene.h"
+#include "util/Sha256.h"
 #include "cook/RuntimeFieldsEmitter.h"
 #include "io/AtomicFile.h"
 #include "platform/ExternalTools.h"
@@ -27,10 +37,16 @@
 #include "json.hpp"
 #include "util/FileUtils.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <functional>
+#include <iterator>
 #include <optional>
+#include <set>
 #include <thread>
 #include <iostream>
 #include <map>
@@ -186,8 +202,15 @@ namespace {
             "  --no-patch               with --run-device: a full install, never Patch And Run\n"
             "  --run-seconds S          with --run-device: follow its log for S seconds (default 0: return\n"
             "                           once it launched; web: serve the page until interrupted)\n"
+            "  --bundle name|all        export content bundles (docs/specs/content-bundles.md) instead of a player:\n"
+            "                           <out>/<name>-<platform>[-<backend>].jbundle each, signed with the project's key,\n"
+            "                           merged into <out>/bundles-<platform>[-<backend>].jcatalog, with a .report.json\n"
+            "  --stamp n                the bundles' build stamp (default: SOURCE_DATE_EPOCH, else now, UTC seconds):\n"
+            "                           the newest stamp wins on a device; the same stamp gives the same bytes\n"
             "  --json                   the result as JSON\n"
-            "Prints method, compile_reason, android_route, android_template, abis (an Android compile), engine_library\n"
+            "With --bundle: prints bundle (name and file), bundle_bytes (download, unpacked, also in other bundles),\n"
+            "catalog, report and warning lines; exits 1 naming the cause and the fix when a bundle cannot export.\n"
+            "Otherwise prints method, compile_reason, android_route, android_template, abis (an Android compile), engine_library\n"
             "(prebuilt <id>, or local (<reason>)), player, modules (the engine modules the build ships), left_out,\n"
             "module (why one is needed), output, executable, content_manifest, artifact, signed (Windows Code Signing),\n"
             "warning and note\n"
@@ -210,12 +233,25 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
     double runSeconds = 0.0;
     bool development = false, pack = false, json = false, mismatch = false, simulator = false, allowMissing = false;
     bool rebuildAndroidTemplate = false, androidFullGradle = false;
+    std::string bundleName;
+    uint64_t bundleStamp = 0;
     for (int i = 1; i < argc; i++) {
         const std::string arg = argv[i];
         std::string value;
         if (arg == "-h" || arg == "--help") {
             printBuildUsage(executableName);
             return 0;
+        } else if (arg == "--bundle") {
+            if (!takeValue(argc, argv, i, bundleName, "build")) return 2;
+        } else if (arg == "--stamp") {
+            if (!takeValue(argc, argv, i, value, "build")) return 2;
+            char* end = nullptr;
+            const unsigned long long stamp = std::strtoull(value.c_str(), &end, 10);
+            if (value.empty() || !end || *end != '\0' || stamp == 0) {
+                std::fprintf(stderr, "build: --stamp is a positive number of UTC seconds (got %s)\n", value.c_str());
+                return 2;
+            }
+            bundleStamp = static_cast<uint64_t>(stamp);
         } else if (arg == "--project") {
             if (!takeValue(argc, argv, i, value, "build")) return 2;
             projectPath = CommandLine::projectArgPath(value);
@@ -319,6 +355,16 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         std::fprintf(stderr, "build: --no-patch and --run-seconds go with --run-device (try --help)\n");
         return 2;
     }
+    if (bundleStamp != 0 && bundleName.empty()) {
+        std::fprintf(stderr, "build: --stamp goes with --bundle (try --help)\n");
+        return 2;
+    }
+    if (!bundleName.empty() && !runDevice.empty()) {
+        std::fprintf(stderr, "build: --bundle exports bundle files; it does not run on a device (try --help)\n");
+        return 2;
+    }
+    config.bundle = bundleName;
+    config.bundleStamp = bundleStamp;
 
     bool ok = false;
     int exitCode = 1;
@@ -431,6 +477,8 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         report["compile_reasons"] = result.compileReasons;
         report["carried"] = result.carried;
         report["player_id"] = result.playerId;
+        // R60 of docs/specs/content-bundles.md: the release check of the build's binaries
+        if (!result.symbolCheck.empty()) report["symbol_check"] = result.symbolCheck;
         // S103 R15: an Android Compile build's route, template and ABIs
         if (result.androidRoute != AndroidRoute::None) {
             report["android_route"] = androidRouteName(result.androidRoute);
@@ -453,6 +501,8 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         report["output"] = result.outputDir.string();
         report["executable"] = result.executable.string();
         report["content_manifest"] = result.contentManifest.string();
+        // content-bundles R44, R58: the protection the build applied
+        if (!result.protection.empty()) report["protection"] = result.protection;
         if (!result.signingTool.empty()) report["signed"] = {{"tool", result.signingTool}, {"files", result.signedFiles}, {"kept", result.signingKept}};
         ordered_json artifacts = ordered_json::array();
         for (const fs::path& artifact : result.artifacts) artifacts.push_back(artifact.string());
@@ -490,6 +540,27 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
             report["stripped_count"] = result.strippedCount;
             report["stripped_bytes"] = result.strippedBytes;
         }
+        if (!result.bundles.empty()) {
+            ordered_json bundles = ordered_json::array();
+            for (const ExportedBundle& bundle : result.bundles) {
+                ordered_json item;
+                item["name"] = bundle.name;
+                item["file"] = bundle.file.string();
+                item["stamp"] = bundle.stamp;
+                item["download_bytes"] = bundle.downloadBytes;
+                item["unpacked_bytes"] = bundle.unpackedBytes;
+                item["also_in_bytes"] = bundle.alsoInBytes;
+                item["files"] = bundle.files;
+                item["catalog"] = bundle.catalog.string();
+                item["report"] = bundle.report.string();
+                ordered_json bundleWarnings = ordered_json::array();
+                for (const BuildWarning& warning : bundle.warnings) bundleWarnings.push_back({{"code", warning.code}, {"message", warning.message}});
+                item["warnings"] = bundleWarnings;
+                bundles.push_back(item);
+            }
+            report["bundles"] = bundles;
+        }
+        if (!result.embeddedBundles.empty()) report["embedded_bundles"] = result.embeddedBundles;
         if (deploy) {
             report["device"] = deploy->device.id;
             report["device_name"] = deploy->device.name;
@@ -502,6 +573,7 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
     } else {
         if (!result.buildProfile.empty()) std::printf("profile: %s\n", result.buildProfile.c_str());
         if (result.methodUsed != BuildMethod::Auto) std::printf("method: %s\n", buildMethodName(result.methodUsed));
+        if (!result.symbolCheck.empty()) std::printf("symbols: %s\n", result.symbolCheck.c_str());
         for (const std::string& reason : result.compileReasons) std::printf("compile_reason: %s\n", reason.c_str());
         if (result.androidRoute != AndroidRoute::None) std::printf("android_route: %s\n", androidRouteName(result.androidRoute));
         if (!result.androidTemplate.empty()) std::printf("android_template: %s\n", result.androidTemplate.c_str());
@@ -521,7 +593,15 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
                 std::printf("engine_library_reason: %s\n", result.engineLibraryReasons[i].c_str());
         }
         if (!result.engineLibraryNext.empty()) std::printf("next: %s\n", result.engineLibraryNext.c_str());
-        if (ok) {
+        for (const ExportedBundle& bundle : result.bundles) {
+            std::printf("bundle: %s %s\n", bundle.name.c_str(), bundle.file.string().c_str());
+            std::printf("bundle_bytes: %s %llu %llu %llu\n", bundle.name.c_str(), (unsigned long long)bundle.downloadBytes,
+                        (unsigned long long)bundle.unpackedBytes, (unsigned long long)bundle.alsoInBytes);
+            std::printf("report: %s\n", bundle.report.string().c_str());
+        }
+        if (!result.bundles.empty()) std::printf("catalog: %s\n", result.bundles.back().catalog.string().c_str());
+        for (const std::string& name : result.embeddedBundles) std::printf("embedded_bundle: %s\n", name.c_str());
+        if (ok && config.bundle.empty()) {
             if (!result.playerId.empty()) std::printf("player: %s\n", result.playerId.c_str());
             auto joined = [](const std::vector<std::string>& names) {
                 std::string text;
@@ -540,6 +620,7 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
             std::printf("output: %s\n", result.outputDir.string().c_str());
             if (!result.executable.empty()) std::printf("executable: %s\n", result.executable.string().c_str());
             if (!result.contentManifest.empty()) std::printf("content_manifest: %s\n", result.contentManifest.string().c_str());
+            if (!result.protection.empty()) std::printf("protection: %s\n", result.protection.c_str());
             for (const std::string& file : result.signedFiles) std::printf("signed: %s (%s)\n", file.c_str(), result.signingTool.c_str());
             for (const std::string& file : result.signingKept) std::printf("signed_already: %s\n", file.c_str());
             for (const fs::path& artifact : result.artifacts) std::printf("artifact: %s\n", artifact.string().c_str());
@@ -559,6 +640,523 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         return exitCode;
     }
     return 0;
+}
+
+// ---------------------------------------------------------------- bundle
+
+namespace {
+
+    void printBundleUsage(const char* executableName) {
+        std::printf(
+            "Usage: %s bundle info <file> [--project P] [--key F] [--extract D]\n"
+            "       %s bundle check <file>... [--base D] [--project P]\n"
+            "       %s bundle create-key --project P [--secret F] [--content] [--rotate [--keep-signing]]\n"
+            "       %s bundle remove-key <id> --project P\n"
+            "Content bundles (docs/specs/content-bundles.md); `build --bundle` exports them.\n"
+            "  info        a .jbundle's or a .jcatalog's envelope, the bundle's manifest summary or the catalog's\n"
+            "              entries, and the signature checked against the public keys of --project\n"
+            "              (EditorSettings/BundleSigning.yaml); --extract D writes the bundle's files below D. An encrypted\n"
+            "              bundle or catalog opens with the project's content keys (its secret key file), a bundle with\n"
+            "              a key of its own with --key F (the .jbundle.key file its export wrote)\n"
+            "  check       a player's resolution over the given bundles and, with --base D, the bundles the build\n"
+            "              folder D embeds: the active build of each name, every bundle's status, which bundle serves\n"
+            "              each path several hold, and every break of the Lua check with its reason. It takes a\n"
+            "              player with every module and C++ script class; a protected build's pack opens with the\n"
+            "              content keys of --project\n"
+            "  create-key  the project's signing key: its public key listed in EditorSettings/BundleSigning.yaml as\n"
+            "              the signing one, its secret added to --secret F (default: JASPER_BUNDLE_SIGNING_KEY, else\n"
+            "              the file this computer uses for the project, else bundle-keys/<project>.jbkey in the\n"
+            "              editor's user folder), with the project's first content key (Protect Content) when it has none.\n"
+            "              Back that file up: without it no installed game accepts a new bundle. --content adds a new\n"
+            "              content key and makes it current instead (rotation: builds keep carrying the older ones).\n"
+            "              A project with a key already needs --rotate: bundles signed (or encrypted) with a new key open\n"
+            "              only in games built after it was listed. --keep-signing lists the new key without signing\n"
+            "              (or encrypting) with it: ship an app update first, then switch in Build Settings > Bundles\n"
+            "  remove-key  drops a listed key from the games built from now on (never the signing or the current\n"
+            "              content key)\n"
+            "Exits 1 when a file cannot be read, a signature does not verify (info, check) or no key could be\n"
+            "made, 2 on bad arguments.\n",
+            executableName, executableName, executableName, executableName);
+    }
+
+    bool bundleCliReadBytes(const fs::path& path, std::vector<uint8_t>& out) {
+        std::ifstream in(path, std::ios::binary);
+        if (!in) return false;
+        out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        return !in.bad();
+    }
+
+    std::string bundleCliJoined(const std::vector<std::string>& names) {
+        std::string text;
+        for (const std::string& name : names) text += (text.empty() ? "" : " ") + name;
+        return text.empty() ? std::string("none") : text;
+    }
+
+    // a pack's signature against the project's public keys
+    std::string bundleCliVerdict(const bundle::BundlePack& pack, const std::vector<bundle::Ed25519PublicKey>& keys, bool checked, bool& valid) {
+        valid = false;
+        const bundle::PackSignature* signature = pack.signature();
+        if (!signature) return "unsigned";
+        const std::string id = bundlekeys::hex(signature->keyId.data(), signature->keyId.size());
+        if (!checked) {
+            valid = true;
+            return "signed by key " + id + ", not checked (give --project)";
+        }
+        for (const bundle::Ed25519PublicKey& key : keys) {
+            if (bundle::keyId(key) != signature->keyId) continue;
+            const Sha256::Digest& digest = pack.signedDigest();
+            if (bundle::ed25519Verify(key, std::span<const uint8_t>(digest.data(), digest.size()), signature->signature)) {
+                valid = true;
+                return "valid (key " + id + ")";
+            }
+            return "bad_signature: the file was changed after key " + id + " signed it";
+        }
+        return "bad_signature: signed by key " + id + ", which the project does not list";
+    }
+
+    // a bundle file's manifest (a clear pack's bundle.json)
+    bool bundleCliManifest(const bundle::BundlePack& pack, bundle::BundleManifest& manifest, std::string& error) {
+        std::vector<uint8_t> bytes;
+        if (!pack.read("bundle.json", bytes, &error)) return false;
+        return bundle::BundleManifest::parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), manifest, error) ==
+               bundle::ManifestRead::Ok;
+    }
+
+    // the manifests a build folder embeds (R11): bundles/ beside its content, loose or in content.jpak
+    bool bundleCliEmbedded(const fs::path& dir, const std::vector<BundleContentKey>& keys, std::vector<bundle::BundleManifest>& out, std::string& error) {
+        std::error_code ec;
+        auto parseAll = [&](const std::function<bool(const std::string&, std::string&)>& readText) {
+            std::string text;
+            if (!readText("bundles/index.json", text)) return false;
+            const nlohmann::json index = nlohmann::json::parse(text, nullptr, false);
+            if (!index.is_object() || !index.contains("bundles") || !index["bundles"].is_array()) {
+                error = "bundles/index.json of " + dir.string() + " is not a bundle index";
+                return false;
+            }
+            for (const nlohmann::json& name : index["bundles"]) {
+                if (!name.is_string() || !readText("bundles/" + name.get<std::string>() + ".json", text)) {
+                    error = "bundles/index.json of " + dir.string() + " names a bundle whose manifest is missing";
+                    return false;
+                }
+                bundle::BundleManifest manifest;
+                if (bundle::BundleManifest::parse(text, manifest, error) != bundle::ManifestRead::Ok) return false;
+                out.push_back(std::move(manifest));
+            }
+            return true;
+        };
+        for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code fileError;
+            if (!it->is_regular_file(fileError)) continue;
+            if (it->path().filename() == "index.json" && it->path().parent_path().filename() == "bundles") {
+                const fs::path content = it->path().parent_path().parent_path();
+                return parseAll([&](const std::string& relative, std::string& text) {
+                    std::vector<uint8_t> bytes;
+                    if (!bundleCliReadBytes(content / FileUtils::pathFromUtf8(relative), bytes)) return false;
+                    text.assign(bytes.begin(), bytes.end());
+                    return true;
+                });
+            }
+            if (it->path().filename() == "content.jpak") {
+                JPak pak;
+                if (!pak.openFile(it->path(), &error)) {
+                    // a protected build's pack (R50): opened with the project's content keys
+                    bundle::BundlePack pack;
+                    if (pack.openFile(it->path(), &error) != bundle::PackStatus::Ok) continue;
+                    for (const BundleContentKey& key : keys)
+                        if (pack.isLocked() && bundle::ownKeyId(key.key) == pack.envelope().keyId) pack.unlock(bundle::makeContentCipher(key.key));
+                    if (pack.isLocked()) {
+                        error = it->path().string() + " is a protected build's content pack: give --project with the secret key file that holds "
+                                "its content key";
+                        return false;
+                    }
+                    if (!pack.find("bundles/index.json")) continue;
+                    return parseAll([&](const std::string& relative, std::string& text) {
+                        std::vector<uint8_t> bytes;
+                        if (!pack.read(relative, bytes)) return false;
+                        text.assign(bytes.begin(), bytes.end());
+                        return true;
+                    });
+                }
+                if (!pak.find("bundles/index.json")) continue;
+                return parseAll([&](const std::string& relative, std::string& text) {
+                    std::vector<uint8_t> bytes;
+                    if (!pak.read(relative, bytes)) return false;
+                    text.assign(bytes.begin(), bytes.end());
+                    return true;
+                });
+            }
+        }
+        error = "no bundles/index.json in " + dir.string() + ": --base takes the folder of a player build made with a signing key "
+                "(an APK: unzip it first)";
+        return false;
+    }
+
+}
+
+int ShippingCommands::runBundle(int argc, char** argv, const char* executableName) {
+    attachConsole();
+    if (argc < 2 || std::string(argv[1]) == "-h" || std::string(argv[1]) == "--help") {
+        printBundleUsage(executableName);
+        return argc < 2 ? 2 : 0;
+    }
+    const std::string action = argv[1];
+    fs::path projectPath, extract, base, secret, keyFile;
+    bool contentKey = false, rotate = false, keepSigning = false;
+    std::vector<fs::path> files;
+    for (int i = 2; i < argc; i++) {
+        const std::string arg = argv[i];
+        std::string value;
+        if (arg == "-h" || arg == "--help") {
+            printBundleUsage(executableName);
+            return 0;
+        } else if (arg == "--project") {
+            if (!takeValue(argc, argv, i, value, "bundle")) return 2;
+            projectPath = CommandLine::projectArgPath(value);
+        } else if (arg == "--extract") {
+            if (!takeValue(argc, argv, i, value, "bundle")) return 2;
+            extract = CommandLine::absoluteArgPath(value);
+        } else if (arg == "--base") {
+            if (!takeValue(argc, argv, i, value, "bundle")) return 2;
+            base = CommandLine::absoluteArgPath(value);
+        } else if (arg == "--secret") {
+            if (!takeValue(argc, argv, i, value, "bundle")) return 2;
+            secret = CommandLine::absoluteArgPath(value);
+        } else if (arg == "--key") {
+            if (!takeValue(argc, argv, i, value, "bundle")) return 2;
+            keyFile = CommandLine::absoluteArgPath(value);
+        } else if (arg == "--content") {
+            contentKey = true;
+        } else if (arg == "--rotate") {
+            rotate = true;
+        } else if (arg == "--keep-signing") {
+            keepSigning = true;
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::fprintf(stderr, "bundle: unknown argument %s (try --help)\n", arg.c_str());
+            return 2;
+        } else {
+            files.push_back(CommandLine::absoluteArgPath(arg));
+        }
+    }
+    const std::vector<bundle::Ed25519PublicKey> keys = projectPath.empty() ? std::vector<bundle::Ed25519PublicKey>() : bundlekeys::publicKeys(projectPath);
+
+    if (action == "create-key") {
+        if (projectPath.empty() || !files.empty()) {
+            std::fprintf(stderr, "bundle create-key: --project is required, and takes no file (try --help)\n");
+            return 2;
+        }
+        fs::path writtenTo;
+        std::string error;
+        // R27: a second key is a rotation, which installed games feel; it is asked for by name
+        const bool exists = contentKey ? bundlekeys::hasContentKey(projectPath) : bundlekeys::hasSigningKey(projectPath);
+        if (exists && !rotate) {
+            std::fprintf(stderr, "bundle create-key: the project has a %s already, and a new one is a rotation: %s Give --rotate to "
+                                 "create it (with --keep-signing to list it without using it yet)\n",
+                         contentKey ? "content key" : "signing key", contentKey ? bundlekeys::CONTENT_ROTATION_WARNING : bundlekeys::ROTATION_WARNING);
+            return 1;
+        }
+        if (contentKey) {
+            BundleContentKeyInfo made;
+            if (!bundlekeys::createContentKey(projectPath, secret, made, writtenTo, error, !keepSigning)) {
+                std::fprintf(stderr, "bundle create-key: %s\n", error.c_str());
+                return 1;
+            }
+            std::printf("content_key: %s\ncurrent: %s\npublic_keys: EditorSettings/BundleSigning.yaml\nsecret: %s\n", made.id.c_str(),
+                        made.current ? "yes" : "no", writtenTo.string().c_str());
+            std::printf("note: back up %s: without it installed games open no new content of this project\n", writtenTo.string().c_str());
+            return 0;
+        }
+        BundleKeyInfo created;
+        if (!bundlekeys::createKey(projectPath, secret, created, writtenTo, error, !keepSigning)) {
+            std::fprintf(stderr, "bundle create-key: %s\n", error.c_str());
+            return 1;
+        }
+        std::printf("key: %s\nfingerprint: %s\nsigning: %s\npublic_keys: EditorSettings/BundleSigning.yaml\nsecret: %s\n", created.id.c_str(),
+                    created.fingerprint.c_str(), created.signing ? "yes" : "no (listed: switch in Build Settings > Bundles once the app update has shipped)",
+                    writtenTo.string().c_str());
+        for (const BundleContentKeyInfo& key : bundlekeys::contentKeys(projectPath))
+            if (key.current) std::printf("content_key: %s\n", key.id.c_str());
+        std::printf("note: back up %s: without it no installed game accepts another bundle signed by this project\n", writtenTo.string().c_str());
+        return 0;
+    }
+
+    if (action == "remove-key") {
+        if (projectPath.empty() || files.size() != 1) {
+            std::fprintf(stderr, "bundle remove-key: one key id and --project (try --help)\n");
+            return 2;
+        }
+        const std::string id = files.front().filename().string();
+        BundleSigningFile file;
+        std::string error;
+        if (!bundlekeys::read(projectPath, file, error) || !bundlekeys::dropKey(file, id, error)) {
+            std::fprintf(stderr, "bundle remove-key: %s\n", error.c_str());
+            return 1;
+        }
+        const io::WriteResult written = bundlekeys::write(projectPath, file);
+        if (!written.ok()) {
+            std::fprintf(stderr, "bundle remove-key: %s\n", io::describeWriteError(written).c_str());
+            return 1;
+        }
+        std::printf("removed: %s\nnote: %s\n", id.c_str(), bundlekeys::REMOVE_WARNING);
+        return 0;
+    }
+
+    // R43: the keys `info` opens encrypted files with: --key's own key, the project's content keys
+    std::vector<BundleContentKey> openingKeys;
+    if (action == "info" || action == "check") {
+        std::string error;
+        if (!keyFile.empty()) {
+            std::vector<uint8_t> text;
+            BundleContentKey own;
+            if (!bundleCliReadBytes(keyFile, text) ||
+                !bundle::parseOwnKey(std::string_view(reinterpret_cast<const char*>(text.data()), text.size()), own.key)) {
+                std::fprintf(stderr, "bundle info: --key %s is not a bundle key file (64 hex digits, as the export wrote it)\n", keyFile.string().c_str());
+                return 2;
+            }
+            bundle::wipe(text);
+            openingKeys.push_back(own);
+        }
+        if (!projectPath.empty() && bundlekeys::hasContentKey(projectPath)) {
+            std::vector<BundleContentKey> project;
+            if (bundlekeys::loadContentKeys(projectPath, project, error)) openingKeys.insert(openingKeys.end(), project.begin(), project.end());
+            else std::printf("content_keys: %s\n", error.c_str());
+        }
+    }
+
+    if (action == "info") {
+        if (files.size() != 1) {
+            std::fprintf(stderr, "bundle info: one file (try --help)\n");
+            return 2;
+        }
+        const fs::path file = files.front();
+        std::vector<uint8_t> head;
+        {
+            std::ifstream in(file, std::ios::binary);
+            char magic[4] = {};
+            if (!in || !in.read(magic, 4)) {
+                std::fprintf(stderr, "bundle info: cannot read %s\n", file.string().c_str());
+                return 1;
+            }
+            head.assign(magic, magic + 4);
+        }
+        std::printf("file: %s\n", file.string().c_str());
+        if (std::memcmp(head.data(), bundle::CatalogFileLayout::MAGIC, 4) == 0) {
+            std::vector<uint8_t> bytes;
+            if (!bundleCliReadBytes(file, bytes)) {
+                std::fprintf(stderr, "bundle info: cannot read %s\n", file.string().c_str());
+                return 1;
+            }
+            bundle::CatalogFileInfo info;
+            std::string error;
+            if (!bundle::readCatalogEnvelope(bytes, info, error)) {
+                std::fprintf(stderr, "bundle info: %s\n", error.c_str());
+                return 1;
+            }
+            std::printf("kind: catalog\nversion: %u\nencrypted: %s\nsigner: %s\n", info.version, info.encrypted() ? "yes" : "no",
+                        info.isSigned ? bundlekeys::hex(info.signer.data(), info.signer.size()).c_str() : "none");
+            bundle::CatalogReadOptions options;
+            options.publicKeys = keys;
+            // encrypted: the project's current content key, else an older one (R65)
+            std::shared_ptr<const bundle::PackCipher> cipher;
+            bundle::CatalogReadResult read = bundle::readCatalogFile(bytes, options);
+            for (size_t i = 0; info.encrypted() && !read.ok() && read.status != bundle::CatalogFileStatus::BadSignature && i < openingKeys.size(); i++) {
+                cipher = bundle::makeContentCipher(openingKeys[i].key);
+                options.cipher = cipher.get();
+                read = bundle::readCatalogFile(bytes, options);
+            }
+            const bool verified = read.ok();
+            std::printf("signature: %s\n", projectPath.empty() ? "not checked (give --project)" : verified ? "valid" : read.error.c_str());
+            if (!verified) {
+                // what it says all the same, when it is clear
+                options.allowUnsigned = true;
+                options.publicKeys.clear();
+                std::vector<uint8_t> unsignedCopy = bytes;
+                std::fill_n(unsignedCopy.data() + bundle::CatalogFileLayout::SIGNER_OFFSET,
+                            bundle::CatalogFileLayout::NONCE_OFFSET - bundle::CatalogFileLayout::SIGNER_OFFSET, uint8_t(0));
+                read = bundle::readCatalogFile(unsignedCopy, options);
+            }
+            if (read.ok()) {
+                std::printf("platform: %s\nbackend: %s\nshader_language: %s\n", read.catalog.platform.c_str(), read.catalog.backend.c_str(),
+                            read.catalog.shaderLanguage.c_str());
+                for (const bundle::CatalogEntry& entry : read.catalog.entries) {
+                    std::printf("bundle: %s stamp %lld %s %llu %llu %s\n", entry.name.c_str(), (long long)entry.stamp, entry.file.c_str(),
+                                (unsigned long long)entry.downloadSize, (unsigned long long)entry.unpackedSize, entry.sha256.c_str());
+                }
+            }
+            return (verified || projectPath.empty()) ? 0 : 1;
+        }
+
+        bundle::BundlePack pack;
+        std::string error;
+        if (pack.openFile(file, &error) != bundle::PackStatus::Ok) {
+            std::fprintf(stderr, "bundle info: %s\n", error.empty() ? "not a bundle file" : error.c_str());
+            return 1;
+        }
+        const bundle::PackEnvelope& envelope = pack.envelope();
+        bool valid = false;
+        const std::string verdict = bundleCliVerdict(pack, keys, !projectPath.empty(), valid);
+        std::printf("kind: %s\nname: %s\nstamp: %llu\nplatform: %s\nshader_language: %s\nencrypted: %s\nsignature: %s\n",
+                    pack.isSigned() || !envelope.name.empty() ? "bundle" : "content pack", envelope.name.c_str(),
+                    (unsigned long long)envelope.buildStamp, envelope.platform.c_str(), envelope.shaderLanguage.c_str(),
+                    pack.isEncrypted() ? "yes" : "no", verdict.c_str());
+        std::error_code ec;
+        std::printf("download_bytes: %llu\n", (unsigned long long)fs::file_size(file, ec));
+        for (const BundleContentKey& key : openingKeys) {
+            if (!pack.isLocked()) break;
+            if (bundle::ownKeyId(key.key) == envelope.keyId) pack.unlock(bundle::makeContentCipher(key.key));
+        }
+        if (pack.isLocked()) {
+            std::printf("manifest: locked (encrypted with a key this command was not given: --project for the project's content keys, --key "
+                        "for a bundle's own)\n");
+            return valid ? 0 : 1;
+        }
+        auto extractAll = [&]() {
+            for (const bundle::PackEntry& entry : pack.entries()) {
+                std::vector<uint8_t> bytes;
+                if (!pack.read(entry, bytes, &error)) {
+                    std::fprintf(stderr, "bundle info: %s\n", error.c_str());
+                    return false;
+                }
+                const fs::path target = extract / FileUtils::pathFromUtf8(entry.path);
+                const io::WriteResult written = io::writeFileAtomic(target, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+                if (!written.ok()) {
+                    std::fprintf(stderr, "bundle info: %s\n", io::describeWriteError(written).c_str());
+                    return false;
+                }
+            }
+            std::printf("extracted: %zu files into %s\n", pack.entries().size(), extract.string().c_str());
+            return true;
+        };
+        // a protected build's content pack (R50): no bundle manifest, its files
+        if (!pack.isSigned() && envelope.name.empty() && !pack.find("bundle.json")) {
+            std::printf("files: %zu\n", pack.entries().size());
+            return extract.empty() || extractAll() ? 0 : 1;
+        }
+        bundle::BundleManifest manifest;
+        if (!bundleCliManifest(pack, manifest, error)) {
+            std::fprintf(stderr, "bundle info: bundle.json: %s\n", error.c_str());
+            return 1;
+        }
+        uint64_t unpacked = 0;
+        for (const auto& [path, entry] : manifest.files) unpacked += entry.size;
+        std::printf("version: %s\ncontent_format: %u.%u\nmodules: %s\nscript_classes: %s\nkey: %s\n", manifest.version.c_str(),
+                    (unsigned)manifest.contentMajor, (unsigned)manifest.contentMinor, bundleCliJoined(manifest.modules).c_str(),
+                    bundleCliJoined(manifest.scriptClasses).c_str(), manifest.key == bundle::BundleKey::Own ? "own" : "project");
+        std::printf("texture_families: %s\nfiles: %zu\nunpacked_bytes: %llu\nlua_files: %zu\nprefabs: %zu\n",
+                    bundleCliJoined(manifest.textureFamilies).c_str(), manifest.files.size(), (unsigned long long)unpacked, manifest.lua.size(),
+                    manifest.prefabs.size());
+        if (manifest.startScene != 0) std::printf("start_scene: %u\n", manifest.startScene);
+        for (const bundle::BundleScene& scene : manifest.scenes) std::printf("scene: %u %s %s\n", scene.id, scene.name.c_str(), scene.file.c_str());
+        for (const auto& [name, value] : manifest.data) std::printf("data: %s = %s\n", name.c_str(), value.c_str());
+        for (const auto& [ns, tables] : manifest.stringTables) std::printf("string_table: %s (%zu files)\n", ns.c_str(), tables.size());
+        if (!extract.empty() && !extractAll()) return 1;
+        return valid ? 0 : 1;
+    }
+
+    if (action == "check") {
+        if (files.empty() && base.empty()) {
+            std::fprintf(stderr, "bundle check: give the bundle files, and --base for a build's (try --help)\n");
+            return 2;
+        }
+        std::vector<bundle::BundleCandidate> candidates;
+        bool failed = false;
+        for (const fs::path& file : files) {
+            bundle::BundlePack pack;
+            std::string error;
+            if (pack.openFile(file, &error) != bundle::PackStatus::Ok) {
+                std::fprintf(stderr, "bundle check: %s: %s\n", file.string().c_str(), error.c_str());
+                return 1;
+            }
+            bool valid = false;
+            const std::string verdict = bundleCliVerdict(pack, keys, !projectPath.empty(), valid);
+            if (!valid) {
+                // a player never takes it (R28)
+                std::printf("refused: %s %s\n", file.string().c_str(), verdict.c_str());
+                failed = true;
+                continue;
+            }
+            for (const BundleContentKey& key : openingKeys)
+                if (pack.isLocked() && bundle::ownKeyId(key.key) == pack.envelope().keyId) pack.unlock(bundle::makeContentCipher(key.key));
+            auto manifest = std::make_shared<bundle::BundleManifest>();
+            if (pack.isLocked() || !bundleCliManifest(pack, *manifest, error)) {
+                std::printf("refused: %s %s\n", file.string().c_str(), pack.isLocked() ? "locked: encrypted with a key this command was not given" : error.c_str());
+                failed = true;
+                continue;
+            }
+            bundle::BundleCandidate candidate;
+            candidate.manifest = manifest;
+            candidate.source = bundle::BundleSource::File;
+            candidate.path = file.string();
+            candidates.push_back(std::move(candidate));
+        }
+        if (!base.empty()) {
+            std::vector<bundle::BundleManifest> embedded;
+            std::string error;
+            if (!bundleCliEmbedded(base, openingKeys, embedded, error)) {
+                std::fprintf(stderr, "bundle check: %s\n", error.c_str());
+                return 1;
+            }
+            for (bundle::BundleManifest& manifest : embedded) {
+                bundle::BundleCandidate candidate;
+                candidate.manifest = std::make_shared<bundle::BundleManifest>(std::move(manifest));
+                candidate.source = bundle::BundleSource::Embedded;
+                candidates.push_back(std::move(candidate));
+            }
+        }
+        // a player of this editor with every module and class: what differs between the bundles shows
+        bundle::PlayerCapabilities capabilities;
+        unsigned major = 0, minor = 0;
+        if (std::sscanf(::jasperengine::cook::contentFormatVersion().c_str(), "%u.%u", &major, &minor) == 2) capabilities.contentMajor = static_cast<uint16_t>(major);
+        capabilities.modules = player::allModules();
+        for (const bundle::BundleCandidate& candidate : candidates)
+            for (const std::string& family : candidate.manifest->textureFamilies)
+                if (std::find(capabilities.textureFamilies.begin(), capabilities.textureFamilies.end(), family) == capabilities.textureFamilies.end())
+                    capabilities.textureFamilies.push_back(family);
+        capabilities.hasScriptClass = [](const std::string&) { return true; };
+        const bundle::BundleTable table = bundle::BundleTable::build(candidates, capabilities);
+
+        auto where = [&](int index) {
+            const bundle::BundleCandidate& candidate = table.candidates()[size_t(index)];
+            return candidate.source == bundle::BundleSource::Embedded ? std::string("embedded") : candidate.path;
+        };
+        for (size_t i = 0; i < table.candidates().size(); i++) {
+            const bundle::BundleManifest& manifest = table.manifest(int(i));
+            const bundle::CandidateStatus& status = table.statuses()[i];
+            std::printf("bundle: %s %llu %s %s%s%s\n", manifest.name.c_str(), (unsigned long long)manifest.buildStamp, where(int(i)).c_str(),
+                        bundle::statusName(status.status), status.reason.empty() ? "" : ": ", status.reason.c_str());
+            for (const bundle::PrivateModule& module : status.privateModules)
+                std::printf("break: %s takes its own copy of %s: %s\n", manifest.name.c_str(), module.key.c_str(), module.reason.c_str());
+            if (status.status == bundle::BundleStatus::NeedsUpdate && !status.module.empty())
+                std::printf("break: %s is refused on %s: missing %s\n", manifest.name.c_str(), status.module.c_str(), bundleCliJoined(status.missing).c_str());
+        }
+        std::set<std::string> names;
+        for (size_t i = 0; i < table.candidates().size(); i++) names.insert(table.manifest(int(i)).name);
+        for (const std::string& name : names) {
+            const int active = table.activeOf(name);
+            if (active >= 0)
+                std::printf("active: %s %llu %s\n", name.c_str(), (unsigned long long)table.manifest(active).buildStamp, where(active).c_str());
+            else
+                std::printf("active: %s none\n", name.c_str());
+        }
+        // R16: the paths several active bundles hold, and whose copy serves them
+        std::map<std::string, std::vector<int>> holders;
+        for (size_t i = 0; i < table.candidates().size(); i++) {
+            if (table.statuses()[i].status != bundle::BundleStatus::Active) continue;
+            for (const auto& [path, file] : table.manifest(int(i)).files) holders[path].push_back(int(i));
+        }
+        for (const auto& [path, held] : holders) {
+            if (held.size() < 2) continue;
+            const bundle::ServedFile served = table.find(path);
+            std::string others;
+            for (int index : held)
+                if (index != served.bundle) others += (others.empty() ? "" : ", ") + table.manifest(index).name;
+            std::printf("shared: %s served by %s (%llu), also in %s\n", path.c_str(), served ? table.manifest(served.bundle).name.c_str() : "none",
+                        served ? (unsigned long long)table.manifest(served.bundle).buildStamp : 0ull, others.c_str());
+        }
+        return failed ? 1 : 0;
+    }
+
+    std::fprintf(stderr, "bundle: unknown action %s (info, check, create-key, remove-key; try --help)\n", action.c_str());
+    return 2;
 }
 
 // ---------------------------------------------------------------- players

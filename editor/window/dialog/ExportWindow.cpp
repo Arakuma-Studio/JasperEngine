@@ -25,6 +25,10 @@
 #include "window/ConsoleWindow.h"
 #include "window/TargetPlatformsUi.h"
 #include "util/UIProbe.h"
+#include "asset/Guid.h"
+#include "bundle/BundleDefinition.h"
+#include "bundle/BundlePanelData.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include "util/FileUtils.h"
@@ -32,6 +36,7 @@
 
 #include <cstdlib>
 #include <iterator>
+#include <map>
 
 #include <vector>
 
@@ -101,6 +106,8 @@ void ExportWindow::open(Project* project) {
     m_playerSettingsRequested = false;
     m_publishingLoaded = false;
     m_profiles.reset();
+    m_bundles.reset();
+    m_bundleWhy.clear();
     // Build Settings opens on the active Build Profile (R9)
     {
         const buildprofiles::View& profiles = buildprofiles::view(project->getProjectPath());
@@ -549,15 +556,43 @@ void ExportWindow::drawScenesInBuild(float height) {
     }
     // open in a tab from a file project.yaml does not list (S98 REQ-28): shown greyed, out of the build
     const std::vector<uint32_t> openNotInBuild = m_project->getOpenScenesNotInBuild();
+    // content-bundles R38: each scene's bundle, once the project defines one (a project without
+    // bundles keeps its list as it was)
+    const BundleRegistry bundleRegistry(*m_project);
+    const bool showBundles = !bundleRegistry.entries().empty();
+    float bundleWidth = ImGui::CalcTextSize("Bundle").x;
+    for (const std::string& name : bundleRegistry.names()) bundleWidth = std::max(bundleWidth, ImGui::CalcTextSize(name.c_str()).x);
+    // a scene a bundle names, and the child scenes of its stack, which come with it (the closure's rule)
+    std::map<uint32_t, std::string> sceneBundle;
+    if (showBundles) {
+        std::map<std::string, uint32_t> idOfGuid;
+        for (const SceneProject& scene : m_project->getScenes()) {
+            if (scene.filepath.empty()) continue;
+            const Guid guid = m_project->getAssetDatabase().getAssetGuid(scene.filepath);
+            if (!guid.isNull()) idOfGuid[guid.str()] = scene.id;
+        }
+        for (const BundleEntry& entry : bundleRegistry.entries()) {
+            if (!entry.readable) continue;
+            for (const BundleScene& named : entry.definition.scenes) {
+                const auto found = idOfGuid.find(Guid::parse(named.guid).str());
+                if (found == idOfGuid.end()) continue;
+                std::vector<uint32_t> involved;
+                m_project->collectInvolvedScenesForExport(found->second, involved);
+                for (uint32_t id : involved) sceneBundle.emplace(id, entry.name);
+                sceneBundle[found->second] = entry.name;
+            }
+        }
+    }
 
     const float buttonsHeight = ImGui::GetFrameHeightWithSpacing();
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
     if (ImGui::BeginChild("##ScenesInBuild", ImVec2(0, std::max(1.0f, height - buttonsHeight)), ImGuiChildFlags_Borders)) {
         if (scenes.empty() && openNotInBuild.empty()) {
             textfit::wrappedDisabled("No saved scenes. Save a scene to add it to the build.");
-        } else if (ImGui::BeginTable("##ScenesInBuildTable", 3, ImGuiTableFlags_SizingStretchProp)) {
+        } else if (ImGui::BeginTable("##ScenesInBuildTable", showBundles ? 4 : 3, ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("Included", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
             ImGui::TableSetupColumn("Scene", ImGuiTableColumnFlags_WidthStretch);
+            if (showBundles) ImGui::TableSetupColumn("Bundle", ImGuiTableColumnFlags_WidthFixed, bundleWidth);
             ImGui::TableSetupColumn("Index", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Start Scene   00").x);
 
             for (size_t i = 0; i < scenes.size(); i++) {
@@ -592,6 +627,12 @@ void ExportWindow::drawScenesInBuild(float height) {
                     if (ImGui::MenuItem("Set As Start Scene")) setStartScene(scene->id);
                     ImGui::EndDisabled();
                     ImGui::EndPopup();
+                }
+                if (showBundles) {
+                    ImGui::TableNextColumn();
+                    const auto bundle = sceneBundle.find(scene->id);
+                    ImGui::TextDisabled("%s", bundle == sceneBundle.end() ? BundleDefinition::BASE : bundle->second.c_str());
+                    ImGui::SetItemTooltip("The bundle that holds it (Bundles, under the Platform list)");
                 }
 
                 ImGui::TableNextColumn();
@@ -670,6 +711,7 @@ void ExportWindow::drawPlatformList() {
         if (EditorModal::enumField("platform", chosen, names) && chosen != static_cast<int>(m_platform)) {
             selectPlatform(static_cast<BuildPlatform>(chosen), platformCanBuildPlayer(static_cast<BuildPlatform>(chosen)));
             m_profiles.clearSelection();
+            m_bundles.clearSelection();
         }
     }
     for (int i = 0; i < static_cast<int>(BuildPlatform::Count); i++) {
@@ -680,11 +722,12 @@ void ExportWindow::drawPlatformList() {
         ImGui::PushID(i);
         const ImVec2 rowPos = ImGui::GetCursorScreenPos();
         const bool isPlatform = platform != BuildPlatform::Custom;
-        if (ImGui::Selectable("##platform", m_platform == platform && !m_profiles.hasSelection(), isPlatform ? ImGuiSelectableFlags_AllowOverlap : 0,
+        if (ImGui::Selectable("##platform", m_platform == platform && !m_profiles.hasSelection() && !m_bundles.hasSelection(), isPlatform ? ImGuiSelectableFlags_AllowOverlap : 0,
                               ImVec2(0, rowHeight))) {
             if (m_platform != platform) selectPlatform(platform, platformCanBuildPlayer(platform));
             // a platform builds without a profile, as before
             m_profiles.clearSelection();
+            m_bundles.clearSelection();
         }
         if (platform == hostPlatform()) {
             ImGui::SetItemTooltip("This computer: builds a ready-to-run game.");
@@ -1370,18 +1413,35 @@ void ExportWindow::drawBuildTab() {
     ImGui::BeginGroup();
     settingsui::boldText("Platform");
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
-    const float platformsHeight = std::max(1.0f, (bottomHeight - ImGui::GetTextLineHeightWithSpacing() * 2.0f) * 0.55f);
+    // the platforms scroll; the lists under them (Build Profiles, Bundles) need room for a few rows
+    const float platformsHeight = std::max(1.0f, (bottomHeight - ImGui::GetTextLineHeightWithSpacing() * 2.0f) * 0.42f);
     if (ImGui::BeginChild("##PlatformList", ImVec2(listWidth, platformsHeight), ImGuiChildFlags_Borders)) {
         drawPlatformList();
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
-    settingsui::boldText("Build Profiles");
+    // Build Profiles and Bundles share the space under the platforms; a selection in one clears the
+    // other's (the pane on the right shows one thing)
+    const bool hadProfile = m_profiles.hasSelection();
+    const bool hadBundle = m_bundles.hasSelection();
+    const bool agentPickedBundle = m_bundles.agentSelect(m_project);
     if (ImGui::BeginChild("##BuildProfiles", ImVec2(listWidth, std::max(1.0f, bottomHeight - platformsHeight - ImGui::GetTextLineHeightWithSpacing() * 2.0f)))) {
-        m_profiles.drawList(m_project, std::max(Theme::dpi(40.0f), ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 3.0f));
+        if (ImGui::BeginTabBar("##BuildListTabs")) {
+            if (ImGui::BeginTabItem("Build Profiles")) {
+                m_profiles.drawList(m_project, std::max(Theme::dpi(40.0f), ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 3.0f));
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Bundles", nullptr, agentPickedBundle ? ImGuiTabItemFlags_SetSelected : 0)) {
+                m_bundles.drawList(m_project, shipPlatform(), std::max(Theme::dpi(40.0f), ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 2.0f));
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
     }
     ImGui::EndChild();
     ImGui::EndGroup();
+    if (!hadProfile && m_profiles.hasSelection()) m_bundles.clearSelection();
+    if (!hadBundle && m_bundles.hasSelection()) m_profiles.clearSelection();
 
     ImGui::SameLine();
 
@@ -1389,7 +1449,10 @@ void ExportWindow::drawBuildTab() {
     bool canExport = false;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, Theme::dpi(ImVec2(12.0f, 8.0f)));
     if (ImGui::BeginChild("##PlatformSettings", ImVec2(0, bottomHeight), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding)) {
-        if (m_profiles.hasSelection()) {
+        if (m_bundles.hasSelection()) {
+            // R38: Build exports the selected bundle for the selected platform (a player's: not a source export)
+            canExport = m_bundles.drawPane(m_project, shipPlatform(), m_mode == ExportMode::Player ? platformName(m_platform) : "", m_bundleWhy);
+        } else if (m_profiles.hasSelection()) {
             canExport = m_profiles.drawPane(m_project);
             std::error_code ec;
             const fs::path out = m_profiles.outputDir(m_project);
@@ -1416,8 +1479,11 @@ void ExportWindow::drawBuildTab() {
 
     // Build And Run reaches this computer, an Android device, an iOS Simulator or the browser (R18)
     std::string runWhy;
-    bool runnable = m_mode != ExportMode::SourceCode || m_profiles.hasSelection();
-    if (runnable) {
+    const bool bundleSelected = m_bundles.hasSelection();
+    bool runnable = !bundleSelected && (m_mode != ExportMode::SourceCode || m_profiles.hasSelection());
+    if (bundleSelected) {
+        runWhy = "A bundle is not a game: Build Bundle exports it, and a built game mounts its file (Bundles.mount).";
+    } else if (runnable) {
         if (m_profiles.hasSelection() || m_mode == ExportMode::Player || m_mode == ExportMode::Web) pollRunDevices(false);
         runnable = runDeviceUsable(runWhy);
     } else {
@@ -1430,7 +1496,7 @@ void ExportWindow::drawBuildTab() {
         const BuildProfileEntry* profile = buildprofiles::find(buildprofiles::view(m_project->getProjectPath()).entries, m_profiles.selectedName());
         if (profile && profile->readable && profile->profile.development) development = *profile->profile.development;
     }
-    const bool offerPatch = development && (runTarget == ShipPlatform::Android || runTarget == ShipPlatform::IOS) &&
+    const bool offerPatch = !bundleSelected && development && (runTarget == ShipPlatform::Android || runTarget == ShipPlatform::IOS) &&
                             (m_mode == ExportMode::Player || m_profiles.hasSelection());
     if (offerPatch && m_patchStateDirty) refreshPatchState();
 
@@ -1442,7 +1508,10 @@ void ExportWindow::drawBuildTab() {
         m_runAfterBuild = run;
         m_patchRun = patch;
         m_launchDone = false;
-        if (targetNotEmpty && !patch) {
+        if (bundleSelected) {
+            // a bundle's folder holds every bundle and the catalog: an export adds to it
+            startBundleExport();
+        } else if (targetNotEmpty && !patch) {
             ImGui::OpenPopup("Directory Not Empty##ExportOverwrite");
         } else {
             startConfiguredExport(false);
@@ -1450,10 +1519,17 @@ void ExportWindow::drawBuildTab() {
     };
 
     ImGui::BeginDisabled(!canExport || (m_download && m_download->running.load()));
-    EditorModal::message("Build the project: the Build tab's fields, then ok (Build) or build_and_run" +
-                         std::string(offerPatch ? " (patch_and_run: push only the changed content)" : "") + ". A target that is not empty asks first." +
-                         (m_profiles.hasSelection() && !m_profiles.agentNotice().empty() ? " " + m_profiles.agentNotice() : std::string()));
-    if (EditorModal::button("Build", "ok", ImVec2(actionWidth, 0))) startBuild(false, false);
+    if (bundleSelected) {
+        // why it cannot is part of the message: an error would refuse every other answer of the window too
+        EditorModal::message("Build Settings > Bundles: ok (Build Bundle) exports bundle " + m_bundles.selectedName() + " for the selected platform." +
+                             (canExport ? std::string() : " Not now: " + m_bundleWhy));
+    } else {
+        EditorModal::message("Build the project: the Build tab's fields, then ok (Build) or build_and_run" +
+                             std::string(offerPatch ? " (patch_and_run: push only the changed content)" : "") + ". A target that is not empty asks first." +
+                             (m_profiles.hasSelection() && !m_profiles.agentNotice().empty() ? " " + m_profiles.agentNotice() : std::string()));
+    }
+    if (EditorModal::button(bundleSelected ? "Build Bundle" : "Build", "ok", ImVec2(actionWidth, 0))) startBuild(false, false);
+    if (bundleSelected && !canExport && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", m_bundleWhy.c_str());
     if (offerPatch) {
         ImGui::SameLine();
         ImGui::BeginDisabled(!m_patchAvailable || !runnable);
@@ -1678,6 +1754,36 @@ void ExportWindow::startConfiguredExport(bool overwriteTarget) {
     m_exporter.startExport(m_project, exportConfig);
 }
 
+void ExportWindow::startBundleExport() {
+    if (m_mode != ExportMode::Player || !m_bundles.hasSelection()) return;
+    // the export refuses without a key too: checked here so nothing starts in its place
+    if (!bundlepanel::signing(*m_project).hasKey) {
+        editor::getEditorHost().registerAlert("Cannot Build Bundle", "No signing key: bundles cannot be exported. Create Key in Build Settings > Bundles > Signing.");
+        return;
+    }
+    const std::string conflict = editor::getEditorHost().backgroundWorkConflict("export");
+    if (!conflict.empty()) {
+        editor::getEditorHost().registerAlert("Cannot Export", conflict);
+        return;
+    }
+    ExportConfig exportConfig;
+    exportConfig.mode = ExportMode::Player;
+    exportConfig.bundle = m_bundles.selectedName();
+    exportConfig.platform = shipPlatform();
+    exportConfig.graphicBackend = playerBackend();
+    exportConfig.destinationDir = bundlepanel::outputDirFor(m_targetDir);
+    exportConfig.allowMissingAssets = m_allowMissingAssets;
+    exportConfig.assetsDir = m_project->getAssetsPath();
+    exportConfig.luaDir = m_project->getLuaPath();
+    exportConfig.shaderAdditions = m_shaderAdditions;
+    exportConfig.shaderExclusions = m_shaderExclusions;
+    m_runAfterBuild = false;
+    m_patchRun = false;
+    m_lastExportConfig = exportConfig;
+    m_step = Step::Progress;
+    m_exporter.startExport(m_project, exportConfig);
+}
+
 void ExportWindow::drawAddShaderDialog() {
     if (!m_addShaderOpen) return;
 
@@ -1879,7 +1985,8 @@ void ExportWindow::drawProgress() {
     }
 
     ImGui::Dummy(ImVec2(0.0f, Theme::dpi(6.0f)));
-    ImGui::TextUnformatted(m_mode == ExportMode::SourceCode ? "Exporting project..." : m_mode == ExportMode::Player ? "Building the game..." : "Building player...");
+    const bool bundleExport = !m_lastExportConfig.bundle.empty();
+    ImGui::TextUnformatted(bundleExport ? "Exporting the bundle..." : m_mode == ExportMode::SourceCode ? "Exporting project..." : m_mode == ExportMode::Player ? "Building the game..." : "Building player...");
     ImGui::Spacing();
 
     ImGui::ProgressBar(progress.overallProgress, ImVec2(-1.0f, 0.0f));
@@ -1985,6 +2092,19 @@ void ExportWindow::drawProgress() {
                     ImGui::EndTooltip();
                 }
             }
+            ImGui::PopTextWrapPos();
+        }
+        // content-bundles R13: each exported bundle, its download and what it holds that others hold too
+        if (!result.bundles.empty()) {
+            ImGui::PushTextWrapPos(0.0f);
+            for (const ExportedBundle& bundle : result.bundles) {
+                ImGui::Text("Bundle %s: %s", bundle.name.c_str(), FileUtils::pathToUtf8(bundle.file).c_str());
+                ImGui::TextDisabled("  %s download, %s unpacked, %s of it also in other bundles", BuildReport::formatBytes(bundle.downloadBytes).c_str(),
+                                    BuildReport::formatBytes(bundle.unpackedBytes).c_str(), BuildReport::formatBytes(bundle.alsoInBytes).c_str());
+                for (const BuildWarning& warning : bundle.warnings)
+                    ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.2f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s: %s", warning.code.c_str(), warning.message.c_str());
+            }
+            if (!result.bundles.front().catalog.empty()) ImGui::TextDisabled("Catalog: %s", FileUtils::pathToUtf8(result.bundles.front().catalog).c_str());
             ImGui::PopTextWrapPos();
         }
         // every mode's warnings (an earlier export left out, a never-saved scene...) and notes

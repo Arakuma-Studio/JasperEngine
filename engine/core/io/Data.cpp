@@ -8,6 +8,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Data.h"
+#include "ContentReads.h"
 #include "ResourcePack.h"
 
 #include <string.h>
@@ -124,6 +125,10 @@ unsigned int Data::open(unsigned char *aData, unsigned int aDataLength, bool aCo
 unsigned int Data::open(const char *aFilename) {
     if (!aFilename)
         return FileErrors::INVALID_PARAMETER;
+#ifdef JASPERENGINE_EDITOR
+    // the editor's Play trace (content bundles R41); a player has no such call
+    ContentReads::opened(aFilename);
+#endif
     if (dataOwned)
         delete[] dataPtr;
     dataPtr = 0;
@@ -133,15 +138,19 @@ unsigned int Data::open(const char *aFilename) {
 
     std::unique_ptr<unsigned char[]> packedData;
     unsigned int packedSize = 0;
-    if (ResourcePack::readOwned(aFilename, packedData, packedSize)) {
+    bool refused = false;
+    if (ResourcePack::readOwned(aFilename, packedData, packedSize, &refused)) {
         dataLength = packedSize;
         dataPtr = packedData.release();
         dataOwned = true;
         return FileErrors::FILEDATA_OK;
     }
+    // a mounted bundle's copy that failed its check: the build's older copy does not stand in
+    if (refused)
+        return FileErrors::FILE_NOT_FOUND;
 
     File df;
-    int res = df.open(aFilename);
+    int res = df.openOnDisk(aFilename, false);
     if (res != 0)
         return res;
 

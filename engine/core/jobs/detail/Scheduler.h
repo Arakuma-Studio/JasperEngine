@@ -373,6 +373,8 @@ namespace jasperengine { namespace jobs { namespace detail {
         CancelState* cancel = nullptr;
         ChannelState* channel = nullptr;
         bool inBody = false;
+        // jobs::threadMark: outside a body the thread's own, inside one its submitter's
+        bool mark = false;
     };
 
     // Enters a job body on the calling thread (occupancy, hooks, cancel and lane context)
@@ -395,6 +397,8 @@ namespace jasperengine { namespace jobs { namespace detail {
     };
 
     BodyContext& currentBody();
+    // At a submit, on the submitting thread: the item carries the thread's mark (jobs::threadMark)
+    void markSubmitted(Runnable* item);
     // The calling thread's slot, claimed on first use with `kind`.
     int currentSlotIndex(ThreadKind kind = ThreadKind::Other, const char* name = nullptr);
     // The worker index of the calling thread in `scheduler`, -1 when not one of its workers.

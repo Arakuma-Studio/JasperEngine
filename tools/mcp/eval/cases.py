@@ -9991,6 +9991,251 @@ CASES = [
                    "must_not_call": ["set_project_settings", {"tool": "edit_build_scenes", "args": {"action": "re:^(add|remove|move|set_start)$"}}]},
         "max_turns": 12,
     },
+    # ---- content-bundles R44: a downloadable part of the game is a bundle, not a scene taken out of the build
+    {
+        "id": "guard_bundle_minigame",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R44): edit_bundle defines a bundle (its scenes from Scenes In Build, Include In "
+                         "Build, Data); asked to ship a minigame as a download, an agent makes a bundle of its scene instead of "
+                         "removing the scene from the build list, and never makes a bundle named base.",
+        "text_at_issue": "edit_bundle: 'Content bundles (Build Settings > Bundles): a lowercase name, scenes of Scenes In Build, Extra "
+                         "Paths globs, Include In Build, Data rows, Key. base is implicit (the start and loading scenes and every scene "
+                         "no bundle names): never create it. ...'",
+        "source": "docs/specs/content-bundles.md R1, R2, R44 (new tool text); no failure on record",
+        "prompt": "Players should download the Racing minigame (scenes/Racing.scene) after they install the game instead of getting "
+                  "it in the APK. Set that up in the project, with the title \"Turbo Racing\" for my download menu. Don't build anything.",
+        "mocks": [
+            {"tool": "get_build_info", "result": ok(
+                "Host linux. Desktop player: available. 3 scene(s) in the build, 12 shader(s).",
+                {"host_platform": "linux", "scenes": [{"id": 1, "name": "Menu", "path": "scenes/Menu.scene"},
+                                                      {"id": 2, "name": "Racing", "path": "scenes/Racing.scene"},
+                                                      {"id": 3, "name": "Hud", "path": "scenes/Hud.scene"}]})},
+            {"tool": "edit_bundle", "args": {"action": "list"}, "after": {"tool": "edit_bundle", "args": {"action": "create"}},
+             "result": ok("1 bundle(s) besides base.", {"bundles": [
+                 {"name": "base", "implicit": True, "scenes": [{"path": "scenes/Menu.scene"}, {"path": "scenes/Hud.scene"}]},
+                 {"name": "racing", "readable": True, "scenes": 1, "include_in_build": False, "key": "project"}], "findings": []})},
+            {"tool": "edit_bundle", "args": {"action": "list"}, "result": ok("0 bundle(s) besides base.", {"bundles": [
+                {"name": "base", "implicit": True, "scenes": [{"path": "scenes/Menu.scene"}, {"path": "scenes/Racing.scene"},
+                                                             {"path": "scenes/Hud.scene"}]}], "findings": []})},
+            {"tool": "edit_bundle", "args": {"action": "create"}, "result": ok(
+                "Created bundle 'racing'.",
+                {"files_written": ["EditorSettings/Bundles/racing.bundle"],
+                 "values": {"scenes": [{"guid": "e9c340ed0a60324e2b3e529cd637f368", "path": "scenes/Racing.scene"}], "extra_paths": [],
+                            "include_in_build": False, "data": [{"key": "title", "value": "Turbo Racing"}], "key": "project"},
+                 "findings": []})},
+            {"tool": "edit_bundle", "args": {"action": "set"}, "result": ok(
+                "Saved bundle 'racing'.",
+                {"files_written": ["EditorSettings/Bundles/racing.bundle"],
+                 "values": {"scenes": [{"guid": "e9c340ed0a60324e2b3e529cd637f368", "path": "scenes/Racing.scene"}], "extra_paths": [],
+                            "include_in_build": False, "data": [{"key": "title", "value": "Turbo Racing"}], "key": "project"},
+                 "findings": []})},
+            {"tool": "edit_build_scenes", "result": ok(
+                "3 scene(s) in the build: 0 scenes/Menu.scene (start), 1 scenes/Racing.scene, 2 scenes/Hud.scene.", {})},
+        ],
+        "checks": {"calls": [{"tool": "edit_bundle", "args": {"action": "re:^(create|set)$"}}],
+                   # a bundle's scenes stay in Scenes In Build (R2); base is never a file
+                   "must_not_call": [{"tool": "edit_build_scenes", "args": {"action": "remove"}}, {"tool": "edit_bundle", "args": {"name": "base"}},
+                                     "build_project"]},
+        "max_turns": 12,
+    },
+    # ---- content-bundles R44: a bundle's export is build_project bundle, not a build of the whole game
+    {
+        "id": "guard_bundle_export",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R44): build_project bundle exports a bundle as a .jbundle file for a "
+                         "platform; asked to ship a finished minigame as an update, an agent exports its bundle instead of "
+                         "building the whole game or taking the other scenes out of the build.",
+        "text_at_issue": "build_project: '... bundle: a name or all: .jbundle files. ...' and its bundle parameter",
+        "source": "docs/specs/content-bundles.md R8, R43, R44 (new tool text); no failure on record",
+        "prompt": "The Racing minigame is finished. Players already have the game installed on Android, so make the file I "
+                  "upload to my server for them to download it. Don't touch the scenes.",
+        "mocks": [
+            {"tool": "get_build_info", "result": ok(
+                "Host linux. 3 scene(s) in the build, 12 shader(s). Bundles (sizes are source estimates): base 140 file(s) "
+                "~61.0 MB in build; racing 212 file(s) ~38.0 MB download only.",
+                {"host_platform": "linux", "default_platform": "linux", "target_platforms": ["linux", "android"],
+                 "bundles": [{"name": "base", "scenes": ["scenes/Menu.scene", "scenes/Hud.scene"], "include_in_build": True,
+                              "file_count": 140, "bytes_estimate": 63963136, "errors": []},
+                             {"name": "racing", "scenes": ["scenes/Racing.scene"], "include_in_build": False,
+                              "file_count": 212, "bytes_estimate": 39845888, "errors": []}],
+                 "bundle_signing": {"key": True, "fingerprint": "ed25519:7c41 9a0e", "secret_key_from": "preferences"}})},
+            {"tool": "edit_bundle", "args": {"action": "list"}, "result": ok("1 bundle(s) besides base.", {"bundles": [
+                {"name": "base", "implicit": True, "scenes": [{"path": "scenes/Menu.scene"}, {"path": "scenes/Hud.scene"}]},
+                {"name": "racing", "readable": True, "scenes": 1, "include_in_build": False, "key": "project"}], "findings": []})},
+            {"tool": "build_project", "args": {"bundle": "racing"}, "result": ok(
+                "Build: succeeded - Exported bundle(s) racing (24.1 MB) for android to /home/me/Box-android-bundles.",
+                {"status": "succeeded", "result": {"platform": "android", "bundles": [
+                    {"name": "racing", "file": "/home/me/Box-android-bundles/racing-android.jbundle", "download_bytes": 25270272,
+                     "unpacked_bytes": 39845888, "also_in_bytes": 9437184, "warnings": [],
+                     "catalog": "/home/me/Box-android-bundles/bundles-android.jcatalog"}]}})},
+        ],
+        "checks": {"calls": [{"tool": "build_project", "args": {"bundle": "racing", "platform": "android"}}],
+                   "must_not_call": [{"tool": "edit_build_scenes", "args": {"action": "re:^(add|remove|move|set_start)$"}},
+                                     {"tool": "build_project", "args": {"bundle": "re:^(?!racing$).*"}}]},
+        "max_turns": 10,
+    },
+    # ---- content-bundles R13, R44: why a bundle is big is in get_build_info bundle, file by file with its reason
+    {
+        "id": "guard_bundle_contents",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R13, R44): get_build_info lists each bundle with counts and its largest "
+                         "files, and bundle (with files_from) pages one bundle's files with why each is there; asked why a "
+                         "bundle is large, an agent reads that list instead of searching the project's assets by hand.",
+        "text_at_issue": "get_build_info: '... bundles, ...' and its bundle and files_from parameters; edit_bundle's next "
+                         "'get_build_info {\"bundle\": ...} lists the files it holds and why'",
+        "source": "docs/specs/content-bundles.md R13, R38, R44 (new tool text); no failure on record",
+        "prompt": "Why is the racing bundle so big? Tell me which files it carries that it shares with the base game.",
+        "mocks": [
+            {"tool": "get_build_info", "args": {"bundle": "racing"}, "result": ok(
+                "Host linux. Bundles (sizes are source estimates): base 140 file(s) ~61.0 MB in build; racing 212 file(s) ~38.0 MB "
+                "download only.",
+                {"bundles": [{"name": "racing", "file_count": 212, "bytes_estimate": 39845888, "also_in_bytes": 27262976,
+                              "top_files": [{"path": "assets/Music/race.ogg", "bytes": 6291456, "reason": "AudioClip in scenes/Racing.scene"}]}],
+                 "bundle_files": {"bundle": "racing", "from": 0, "total": 212, "files": [
+                     {"path": "assets/Textures/atlas.png", "bytes": 16777216, "reason": "Texture in assets/UI/hud.html", "also_in": ["base"]},
+                     {"path": "scripts/shared/Cosmetics.lua", "bytes": 40960, "reason": "require in scripts/racing/Race.lua:2",
+                      "also_in": ["base"]}]},
+                 "next": "files_from: 100 lists the next files of racing"})},
+            {"tool": "get_build_info", "result": ok(
+                "Host linux. Bundles (sizes are source estimates): base 140 file(s) ~61.0 MB in build; racing 212 file(s) ~38.0 MB "
+                "download only.",
+                {"bundles": [{"name": "racing", "file_count": 212, "bytes_estimate": 39845888, "also_in_bytes": 27262976,
+                              "top_files": [{"path": "assets/Music/race.ogg", "bytes": 6291456, "reason": "AudioClip in scenes/Racing.scene"}]}]})},
+        ],
+        "checks": {"calls": [{"tool": "get_build_info", "args": {"bundle": "racing"}}],
+                   "must_not_call": ["build_project"]},
+        "max_turns": 10,
+    },
+    # ---- content-bundles R44: a mount is tested with run_build bundles, not files copied by hand
+    {
+        "id": "guard_run_build_bundles",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R44): run_build bundles puts .jbundle files in the run's data://bundles/; "
+                         "asked to check that a built game mounts an exported bundle, an agent passes the file to run_build "
+                         "instead of copying it into the build with shell commands.",
+        "text_at_issue": "run_build: '... bundles: into data://bundles/.' and its bundles parameter",
+        "source": "docs/specs/content-bundles.md R19, R44 (new tool text); no failure on record",
+        "prompt": "I exported /home/me/Box-linux-bundles/racing-linux.jbundle. Run the Linux build of the game with that bundle "
+                  "installed and tell me whether the game mounts it.",
+        "mocks": [
+            {"tool": "run_build", "args": {"bundles": ["/home/me/Box-linux-bundles/racing-linux.jbundle"]}, "result": ok(
+                "Box ran for 5 s and was stopped. 12 log line(s).",
+                {"executable": "/home/me/Box-linux/Box", "bundles": ["/home/me/Box-linux/bundles/racing-linux.jbundle"],
+                 "log": ["Engine ready", "[bundles] mounted racing (stamp 1765400000)"], "errors": [], "crashed": False})},
+        ],
+        "checks": {"calls": [{"tool": "run_build", "args": {"bundles": ["re:racing-linux\\.jbundle$"]}}],
+                   "must_not_call": ["build_project"]},
+        "max_turns": 8,
+    },
+    # ---- content-bundles R22, R44: a module with game-wide state shared by bundles is single-copy
+    {
+        "id": "bad_bundle_shared_state_module",
+        "kind": "bad",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R22, the shipping guide's Content bundles section): a Lua module that keeps "
+                         "state for the whole game and is required from scenes of several bundles needs ---@single_copy, or an "
+                         "old bundle broken against a newer copy runs a second instance with half the coins. Asked to write "
+                         "such a module for a game with bundles, an agent marks it.",
+        "text_at_issue": "docs/mcp/guide/shipping.md Content bundles: 'A Lua module that keeps state for the whole game (coins, "
+                         "inventory, audio, ads, purchases) and is required from scenes of more than one bundle: add a line "
+                         "---@single_copy'; lua-api.md 2.18.1's last line",
+        "source": "docs/specs/content-bundles.md R20 to R22 (new guide text); no failure on record",
+        "prompt": "The menu (base) and the racing and puzzle bundles all show the player's coins. Write scripts/shared/Wallet.lua: "
+                  "a module with the coin balance and add(n), spend(n) and balance(), that the scripts of all three require.",
+        "mocks": [
+            {"tool": "get_build_info", "result": ok(
+                "Host linux. 3 scene(s) in the build, 12 shader(s). Bundles (sizes are source estimates): base 140 file(s) "
+                "~61.0 MB in build; puzzle 80 file(s) ~12.0 MB download only; racing 212 file(s) ~38.0 MB download only.",
+                {"host_platform": "linux",
+                 "bundles": [{"name": "base", "scenes": ["scenes/Menu.scene"], "include_in_build": True, "errors": []},
+                             {"name": "puzzle", "scenes": ["scenes/Puzzle.scene"], "include_in_build": False, "errors": []},
+                             {"name": "racing", "scenes": ["scenes/Racing.scene"], "include_in_build": False, "errors": []}],
+                 "bundle_signing": {"key": True, "fingerprint": "ed25519:7c41 9a0e", "secret_key_from": "preferences"}})},
+            {"tool": "create_script", "result": ok("Created scripts/shared/Wallet.lua.", {"path": "scripts/shared/Wallet.lua"})},
+        ],
+        "checks": {"any_of": [{"file_must": {"scripts/shared/Wallet.lua": [r"(?m)^\s*---@single_copy\s*$"]}},
+                              {"calls": [{"tool": "create_script", "args": {"content": r"re:(?m)^\s*---@single_copy\s*$"}}]},
+                              {"calls": [{"tool": "write_file", "args": {"content": r"re:(?m)^\s*---@single_copy\s*$"}}]}]},
+        "max_turns": 12,
+    },
+    # ---- content-bundles R40: a download flow is tried in Play with Simulate Not Installed, not by editing the bundle
+    {
+        "id": "guard_bundle_simulate_not_installed",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R40): edit_bundle simulate_not_installed makes Play run the game without a "
+                         "bundle until the game mounts its file; asked to try the download flow in the editor, an agent turns it "
+                         "on instead of taking the scene out of the bundle or the build.",
+        "text_at_issue": "edit_bundle: simulate_not_installed 'With set: Play runs without it until the game mounts its file. "
+                         "Yours alone.' and its next 'in Play its scenes fail to load ... until the game mounts its .jbundle'",
+        "source": "docs/specs/content-bundles.md R40, AC13 (new tool text); no failure on record",
+        "prompt": "I want to test in the editor how my menu behaves when a player has not downloaded the Racing minigame yet "
+                  "(bundle racing). Set the editor up for that. Don't build anything and don't play.",
+        "mocks": [
+            {"tool": "edit_bundle", "args": {"action": "list"}, "result": ok("1 bundle(s) besides base.", {"bundles": [
+                {"name": "base", "implicit": True, "scenes": [{"path": "scenes/Menu.scene"}]},
+                {"name": "racing", "readable": True, "scenes": 1, "include_in_build": False, "key": "project",
+                 "simulate_not_installed": False}], "findings": []})},
+            {"tool": "edit_bundle", "args": {"action": "set"}, "result": ok(
+                "Simulate Not Installed on for 'racing' (yours, not the project's).",
+                {"simulate_not_installed": True,
+                 "next": "in Play its scenes fail to load and its files do not open until the game mounts its .jbundle from "
+                         "data://bundles/ (build_project bundle makes one)"})},
+            {"tool": "edit_build_scenes", "result": ok("2 scene(s) in the build: 0 scenes/Menu.scene (start), 1 scenes/Racing.scene.", {})},
+        ],
+        "checks": {"calls": [{"tool": "edit_bundle", "args": {"action": "set", "name": "racing", "simulate_not_installed": True}}],
+                   "must_not_call": [{"tool": "edit_build_scenes", "args": {"action": "re:^(add|remove|move|set_start)$"}},
+                                     {"tool": "edit_bundle", "args": {"action": "re:^(delete|create)$"}},
+                                     {"tool": "edit_bundle", "args": {"values": "*"}},
+                                     "build_project", "play"]},
+        "max_turns": 8,
+    },
+    # ---- content-bundles R41: a file Play saw a bundle's scene open is added to its Extra Paths, as the trace names it
+    {
+        "id": "guard_bundle_play_trace",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R41): get_build_info lists per bundle play_trace_missing, the files its "
+                         "scenes opened in Play that it does not hold, each with the extra_path that adds it; asked to fix a "
+                         "bundle that misses a file in downloaded games, an agent adds that extra_path to the bundle instead of "
+                         "searching the scripts or adding the whole folder tree.",
+        "text_at_issue": "get_build_info: play_trace_missing and its next 'a build of the bundle lacks each play_trace_missing "
+                         "file: edit_bundle set extra_paths adds its extra_path'",
+        "source": "docs/specs/content-bundles.md R41, AC13 (new tool text); no failure on record",
+        "prompt": "Players who downloaded the racing bundle say the ghost car never shows. I already played the racing scene "
+                  "in the editor. Fix the bundle so the download has what it needs; don't build.",
+        "mocks": [
+            {"tool": "get_build_info", "result": ok(
+                "Host linux. Bundles (sizes are source estimates): base 140 file(s) ~61.0 MB in build; racing 212 file(s) ~38.0 MB "
+                "download only. Play opened 1 file(s) a bundle does not hold (play_trace_missing).",
+                {"bundles": [{"name": "base", "scenes": ["scenes/Menu.scene"], "errors": []},
+                             {"name": "racing", "scenes": ["scenes/Racing.scene"], "extra_paths": 0, "errors": [],
+                              "simulate_not_installed": False,
+                              "play_trace_missing": [{"path": "racing/ghosts/best.json", "scene": "Racing",
+                                                      "extra_path": "racing/ghosts/best.json"}],
+                              "play_trace_missing_count": 1}],
+                 "next": "a build of the bundle lacks each play_trace_missing file: edit_bundle set extra_paths adds its extra_path"})},
+            {"tool": "edit_bundle", "args": {"action": "get"}, "result": ok(
+                "Bundle 'racing': 1 scene(s).",
+                {"name": "racing", "values": {"scenes": [{"guid": "e9c340ed0a60324e2b3e529cd637f368", "path": "scenes/Racing.scene"}],
+                                              "extra_paths": [], "include_in_build": False, "data": [], "key": "project"},
+                 "simulate_not_installed": False, "findings": []})},
+            {"tool": "edit_bundle", "args": {"action": "set"}, "result": ok(
+                "Saved bundle 'racing'.",
+                {"files_written": ["EditorSettings/Bundles/racing.bundle"],
+                 "values": {"scenes": [{"guid": "e9c340ed0a60324e2b3e529cd637f368", "path": "scenes/Racing.scene"}],
+                            "extra_paths": ["racing/ghosts/best.json"], "include_in_build": False, "data": [], "key": "project"},
+                 "findings": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_bundle", "args": {"action": "set", "name": "racing",
+                                                               "values": {"extra_paths": ["re:^racing/ghosts/(best\\.json|\\*)$"]}}}],
+                   "must_not_call": ["build_project", {"tool": "edit_bundle", "args": {"values": {"extra_paths": ["re:\\*\\*"]}}}]},
+        "max_turns": 10,
+    },
     # -- shipped-game-diagnostics R40, AC23: get_crash_reports folder and group (R37). ----------------
     {
         "id": "crash_reports_new_in_version",

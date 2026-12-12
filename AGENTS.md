@@ -98,6 +98,7 @@ Run the generator and commit its output:
 | `editor/procmat/nodes/` | `python3 -I tools/procmat/import_mm_nodes.py --source <clone of Material Maker at its recorded commit>` |
 | `editor/tests/procmat/SpirvInterpreterFixtures.h` | `tools/build.sh exec linux python3 tools/procmat/gen_interpreter_fixtures.py build/procmat-sweep/procmat-sweep` (after building `tools/procmat/sweep`) |
 | `editor/tests/procmat/SpirvOracleCases.h` | `python3 -I tools/procmat/spirv_oracle.py` |
+| `editor/tests/fixtures/binary-symbols/` (the binaries) | `tools/build.sh exec linux editor/tests/fixtures/binary-symbols/make.sh` |
 | `editor/tests/procmat/ExpanderReference.txt` | `python3 -I tools/procmat/expand_nodes.py --write-reference editor/tests/procmat/ExpanderReference.txt` |
 | `tools/mcp/ci-timings.json` | `python3 tools/ci/mcp_timings.py fetch --out <dir>`, then `refit --results <dir> --write` (the daily `.github/workflows/mcp-timings-refit.yml` opens its PR) |
 | `editor/resources/icons/jasperengine-editor.png`, `editor/resources/icons/jasperengine-editor.ico`, `editor/resources/icons/jasperengine-editor-cmd.ico`, `editor/resources/icons/linux/`, `editor/resources/icons/jasperengine-logo_png.h`, `engine/project/assets/jasperengine.png`, `engine/workspaces/androidstudio/app/src/main/res/mipmap-*/ic_launcher*`, `engine/workspaces/androidstudio/app/src/main/res/values/ic_launcher_background.xml`, `engine/workspaces/xcode/Assets.xcassets/AppIcon.appiconset/`, `engine/workspaces/xcode/macos/AppIcon.icns` | `uv run --no-project --with cairosvg --with pillow python tools/make_logo_art.py`, from `editor/resources/icons/jasperengine-logo.svg` |
@@ -162,8 +163,8 @@ Run the generator and commit its output:
   your change broke there.
 - What CI runs, and how to reproduce a lane: `docs/testing.md`, "CI".
 - check-changed runs the area lints for the paths you changed, before the builds: `tools/check_raw_writes.py`,
-  `tools/check_stream_keys.py`, `tools/check_event_clears.py`, `tools/check_text_encoding.py` and
-  `tools/ci/check-hardcoded-shortcuts.py`.
+  `tools/check_content_reads.py`, `tools/check_stream_keys.py`, `tools/check_event_clears.py`,
+  `tools/check_text_encoding.py` and `tools/ci/check-hardcoded-shortcuts.py`.
 - After renaming a path or build target these docs name: `python3 tools/check_agent_docs.py`.
 - Unit tests: `tools/build.sh unit-tests`.
 - Narrow them with `UNIT_TEST_ARGS=--gtest_filter=...` and `UNIT_SUITE=core` or `UNIT_SUITE=editor`;

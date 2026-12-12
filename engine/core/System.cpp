@@ -429,6 +429,9 @@ bool System::isUserDataLoaded(){
     return true;
 }
 
+void System::excludeFromBackup(const std::string&){
+}
+
 void System::platformLog(const int type, const char *fmt, va_list args){
     const char* priority;
 

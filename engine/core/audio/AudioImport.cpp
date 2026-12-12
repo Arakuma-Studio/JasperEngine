@@ -8,7 +8,7 @@
 #include "AudioImport.h"
 
 #include "Log.h"
-#include "io/Data.h"
+#include "io/ContentFiles.h"
 #include "pool/SoundPool.h"
 
 #include "json.hpp"
@@ -104,58 +104,72 @@ namespace {
 
 }
 
-bool AudioImportTable::parse(const std::string& text, std::string* error){
-    auto fail = [error](const std::string& why){
-        if (error) *error = why;
-        return false;
-    };
-    const nlohmann::json root = nlohmann::json::parse(text, nullptr, false);
-    if (root.is_discarded() || !root.is_object()) return fail("not JSON");
-    if (root.value("format", std::string()) != FORMAT) return fail(std::string("its format is not ") + FORMAT);
-    if (root.value("version", 0) > VERSION) return fail("written by a newer engine (version " + std::to_string(root.value("version", 0)) + ")");
-    const auto clips = root.find("clips");
-    if (clips == root.end() || !clips->is_object()) return fail("no clips");
+namespace {
 
-    std::map<std::string, ClipImportSettings> parsed;
-    for (auto it = clips->begin(); it != clips->end(); ++it){
-        const nlohmann::json& clip = it.value();
-        if (!clip.is_object()) return fail("the clip " + it.key() + " is not an object");
-        ClipImportSettings settings;
-        settings.gainDb = clip.value("gain_db", 0.0f);
-        settings.trimHeadFrames = clip.value("trim_head_frames", (uint32_t)0);
-        settings.trimTailFrames = clip.value("trim_tail_frames", (uint32_t)0);
-        settings.fadeInFrames = clip.value("fade_in_frames", (uint32_t)0);
-        settings.fadeOutFrames = clip.value("fade_out_frames", (uint32_t)0);
-        settings.loopStartFrame = clip.value("loop_start_frame", (int64_t)-1);
-        settings.loopEndFrame = clip.value("loop_end_frame", (int64_t)-1);
-        settings.bpm = clip.value("bpm", 0.0f);
-        settings.beatsPerBar = clip.value("beats_per_bar", 4);
-        settings.firstBeatFrame = clip.value("first_beat_frame", (int64_t)0);
-        settings.forceMono = clip.value("force_mono", false);
-        // an unknown name (a later engine's type) plays as Auto
-        AudioLoadType loadType = AudioLoadType::Auto;
-        if (SoundPool::loadTypeFromName(clip.value("load_type", std::string("auto")), loadType)) settings.loadType = loadType;
-        parsed[it.key()] = settings;
+    // one copy of the file's clips into `parsed`, a clip already there replaced
+    bool parseImportClips(const std::string& text, std::map<std::string, ClipImportSettings>& parsed, std::string* error){
+        auto fail = [error](const std::string& why){
+            if (error) *error = why;
+            return false;
+        };
+        const nlohmann::json root = nlohmann::json::parse(text, nullptr, false);
+        if (root.is_discarded() || !root.is_object()) return fail("not JSON");
+        if (root.value("format", std::string()) != AudioImportTable::FORMAT) return fail(std::string("its format is not ") + AudioImportTable::FORMAT);
+        if (root.value("version", 0) > AudioImportTable::VERSION) return fail("written by a newer engine (version " + std::to_string(root.value("version", 0)) + ")");
+        const auto clips = root.find("clips");
+        if (clips == root.end() || !clips->is_object()) return fail("no clips");
+
+        for (auto it = clips->begin(); it != clips->end(); ++it){
+            const nlohmann::json& clip = it.value();
+            if (!clip.is_object()) return fail("the clip " + it.key() + " is not an object");
+            ClipImportSettings settings;
+            settings.gainDb = clip.value("gain_db", 0.0f);
+            settings.trimHeadFrames = clip.value("trim_head_frames", (uint32_t)0);
+            settings.trimTailFrames = clip.value("trim_tail_frames", (uint32_t)0);
+            settings.fadeInFrames = clip.value("fade_in_frames", (uint32_t)0);
+            settings.fadeOutFrames = clip.value("fade_out_frames", (uint32_t)0);
+            settings.loopStartFrame = clip.value("loop_start_frame", (int64_t)-1);
+            settings.loopEndFrame = clip.value("loop_end_frame", (int64_t)-1);
+            settings.bpm = clip.value("bpm", 0.0f);
+            settings.beatsPerBar = clip.value("beats_per_bar", 4);
+            settings.firstBeatFrame = clip.value("first_beat_frame", (int64_t)0);
+            settings.forceMono = clip.value("force_mono", false);
+            // an unknown name (a later engine's type) plays as Auto
+            AudioLoadType loadType = AudioLoadType::Auto;
+            if (SoundPool::loadTypeFromName(clip.value("load_type", std::string("auto")), loadType)) settings.loadType = loadType;
+            parsed[it.key()] = settings;
+        }
+        return true;
     }
-    std::lock_guard<std::mutex> lock(importTableMutex);
-    importTable = std::move(parsed);
-    importTableEmpty.store(importTable.empty());
+
+    void installImportTable(std::map<std::string, ClipImportSettings> parsed){
+        std::lock_guard<std::mutex> lock(importTableMutex);
+        importTable = std::move(parsed);
+        importTableEmpty.store(importTable.empty());
+    }
+
+}
+
+bool AudioImportTable::parse(const std::string& text, std::string* error){
+    std::map<std::string, ClipImportSettings> parsed;
+    if (!parseImportClips(text, parsed, error)) return false;
+    installImportTable(std::move(parsed));
     return true;
 }
 
 bool AudioImportTable::load(const std::string& assetPath){
-    Data data;
-    if (data.open(assetPath.c_str()) != FileErrors::FILEDATA_OK){
-        return true;
-    }
-    std::string text;
-    text.assign(reinterpret_cast<const char*>(data.getMemPtr()), data.length());
-    std::string error;
-    if (!parse(text, &error)){
-        Log::error("%s: %s", assetPath.c_str(), error.c_str());
-        return false;
-    }
-    return true;
+    bool ok = true;
+    // one copy per mounted bundle, oldest first (content bundles R26): the newest settings of a clip win
+    std::map<std::string, ClipImportSettings> merged;
+    const size_t copies = ContentFiles::readIndex(assetPath, [&](const std::string& text){
+        std::string error;
+        if (!parseImportClips(text, merged, &error)){
+            Log::error("%s: %s", assetPath.c_str(), error.c_str());
+            ok = false;
+        }
+    });
+    if (copies > 0 && ok) installImportTable(std::move(merged));
+    return ok;
 }
 
 void AudioImportTable::set(const std::string& clip, const ClipImportSettings& settings){

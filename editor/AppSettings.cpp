@@ -1875,6 +1875,20 @@ bool AppSettings::setCrashReportsLocations(const std::filesystem::path& projectF
     return storeLocalSettings(projectFile, local);
 }
 
+std::filesystem::path AppSettings::getBundleSigningKeyPath(const std::filesystem::path& projectFile) {
+    const YAML::Node entry = loadLocalSettings(projectFile)["bundle_signing_key"];
+    if (!entry || !entry.IsScalar()) return {};
+    return FileUtils::pathFromUtf8(entry.Scalar());
+}
+
+bool AppSettings::setBundleSigningKeyPath(const std::filesystem::path& projectFile, const std::filesystem::path& secretFile) {
+    if (getBundleSigningKeyPath(projectFile) == secretFile) return true;
+    YAML::Node local = loadLocalSettings(projectFile);
+    if (secretFile.empty()) local.remove("bundle_signing_key");
+    else local["bundle_signing_key"] = FileUtils::pathToGenericUtf8(secretFile);
+    return storeLocalSettings(projectFile, local);
+}
+
 bool AppSettings::isAutosaveEnabled() {
     return autosaveEnabled;
 }

@@ -48,6 +48,9 @@ namespace jasperengine::editor {
         // namespace, anything else through the Default Table); knownKeys holds "ns.key"
         bool keyResolves(const std::string& key, const std::set<std::string>& knownKeys, const std::set<std::string>& namespaces,
                          const std::string& defaultTable);
+        // the namespace whose entry the key reaches that way, "" when none
+        std::string keyNamespace(const std::string& key, const std::set<std::string>& knownKeys, const std::set<std::string>& namespaces,
+                                 const std::string& defaultTable);
 
         // `jasperengine-editor check`'s tool "strings" (R21a), without the engine: tables that do not
         // read, a key twice in a table, a namespace two owners claim, messages that do not parse and a
@@ -66,9 +69,11 @@ namespace jasperengine::editor {
             std::vector<std::string> written;   // assets-relative
             size_t bytes = 0;
         };
-        // `seed` changes the key hashes (tests force a collision with it)
+        // `seed` changes the key hashes (tests force a collision with it); `onlyNamespaces`: the
+        // tables a bundle holds (content-bundles R48), null every one
         CookResult cookLocalization(const std::filesystem::path& projectPath, const LocalizationSettings& settings,
-                                    const std::filesystem::path& assetsOut, uint64_t seed = 0);
+                                    const std::filesystem::path& assetsOut, uint64_t seed = 0,
+                                    const std::set<std::string>* onlyNamespaces = nullptr);
 
         // the editor's Localization from the project's tables (open, Play, after an edit)
         void refreshEditorLocalization(Project* project);

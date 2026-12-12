@@ -103,7 +103,7 @@ jobs:
       PLAYER_BACKENDS: ${{ matrix.backend }}
       # each runtime's engine library archive too (docs/specs/S102-prebuilt-engine-library.md R1, R2, AC2)
       ENGINELIB: '1'
-      JASPER_CI_REPRO: JASPERENGINE_VERSION=${{ inputs.version }} PLAYER_FLAVOURS="${{ inputs.channel == 'stable' && 'release development' || 'release' }}" PLAYER_BACKENDS=${{ matrix.backend }} PLAYER_ZIP=1 ENGINELIB=1 tools/build.sh players && tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives build/players/archives
+      JASPER_CI_REPRO: JASPERENGINE_VERSION=${{ inputs.version }} PLAYER_FLAVOURS="${{ inputs.channel == 'stable' && 'release development' || 'release' }}" PLAYER_BACKENDS=${{ matrix.backend }} PLAYER_ZIP=1 ENGINELIB=1 tools/build.sh players && tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives build/players/archives && python3 -I tools/ci/check_stripped.py build/players/archives
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -153,6 +153,9 @@ jobs:
           tools/ci/logged.sh "players-linux-$PLAYER_BACKENDS-build" "$command PLAYER_BACKENDS=$PLAYER_BACKENDS PLAYER_ZIP=1 ENGINELIB=1 tools/build.sh players"
       - name: The engine library archives' checks (S102 AC2)
         run: tools/ci/logged.sh "players-linux-$PLAYER_BACKENDS-enginelib-check" "tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives build/players/archives"
+      # docs/specs/content-bundles.md R60: no symbol table, debug section or engine export in a release runtime's binaries
+      - name: Release binaries without symbols (R60)
+        run: tools/ci/logged.sh "players-linux-$PLAYER_BACKENDS-stripped" "python3 -I tools/ci/check_stripped.py build/players/archives"
       # the engine library archives (S102 R1, AC2) apart from the players: the nightly's archive jobs and its MCP
       # shards download them alone (every packager writes them into build/enginelibs/archives)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -241,13 +244,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [full, ui, core, lite3d, lite2d]
+        variant: [full, ui, core, lite3d-bundles, lite2d-bundles, lite3d, lite2d]
     env:
       PLAYER_PLATFORM: android
       PLAYER_VARIANTS: ${{ matrix.variant }}
       ENGINELIB: '1'
       PLAYER_FLAVOURS: ${{ matrix.variant == 'full' && inputs.channel == 'stable' && 'release development' || 'release' }}
-      JASPER_CI_REPRO: JASPERENGINE_VERSION=${{ inputs.version }} PLAYER_FLAVOURS="${{ matrix.variant == 'full' && inputs.channel == 'stable' && 'release development' || 'release' }}" PLAYER_PLATFORM=android PLAYER_VARIANTS=${{ matrix.variant }} PLAYER_ZIP=1 ENGINELIB=1 tools/build.sh players && tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives
+      JASPER_CI_REPRO: JASPERENGINE_VERSION=${{ inputs.version }} PLAYER_FLAVOURS="${{ matrix.variant == 'full' && inputs.channel == 'stable' && 'release development' || 'release' }}" PLAYER_PLATFORM=android PLAYER_VARIANTS=${{ matrix.variant }} PLAYER_ZIP=1 ENGINELIB=1 tools/build.sh players && tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives && python3 -I tools/ci/check_stripped.py build/players/archives
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -274,6 +277,9 @@ jobs:
           PLAYER_PLATFORM=android PLAYER_VARIANTS=$PLAYER_VARIANTS PLAYER_FLAVOURS='$PLAYER_FLAVOURS' PLAYER_ZIP=1 ENGINELIB=1 tools/build.sh players"
       - name: The engine library archives' checks (S102 AC2)
         run: tools/ci/logged.sh "players-android-$PLAYER_VARIANTS-enginelib-check" "tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives build/players/archives"
+      # docs/specs/content-bundles.md R60: every library of a release runtime stripped, the engine's exporting the JNI entry points alone
+      - name: Release binaries without symbols (R60)
+        run: tools/ci/logged.sh "players-android-$PLAYER_VARIANTS-stripped" "python3 -I tools/ci/check_stripped.py build/players/archives"
       # the engine library archives (S102 R1, AC2) apart from the players: the nightly's archive jobs and its MCP
       # shards download them alone (every packager writes them into build/enginelibs/archives)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -316,7 +322,7 @@ jobs:
     env:
       # each runtime's engine library archive too, a second compile without /Z7 (S102 R1, D5, AC2)
       ENGINELIB: '1'
-      JASPER_CI_REPRO: ENGINELIB=1 JASPERENGINE_VERSION=${{ inputs.version }} tools/ci/players-windows.sh ${{ matrix.backend }} "${{ inputs.channel == 'stable' && 'release development' || 'release' }}" && tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives
+      JASPER_CI_REPRO: ENGINELIB=1 JASPERENGINE_VERSION=${{ inputs.version }} tools/ci/players-windows.sh ${{ matrix.backend }} "${{ inputs.channel == 'stable' && 'release development' || 'release' }}" && tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives && python -I tools/ci/check_stripped.py build/players/archives
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -356,6 +362,11 @@ jobs:
         env:
           BACKEND: ${{ matrix.backend }}
         run: tools/ci/logged.sh "players-windows-$BACKEND-enginelib-check" "tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives build/players/archives"
+      # docs/specs/content-bundles.md R60: no COFF symbol table or embedded debug information (the PDB stays apart)
+      - name: Release binaries without symbols (R60)
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: tools/ci/logged.sh "players-windows-$BACKEND-stripped" "python -I tools/ci/check_stripped.py build/players/archives"
       # the engine library archives (S102 R1, AC2) apart from the players: the nightly's archive jobs and its MCP
       # shards download them alone (every packager writes them into build/enginelibs/archives)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -425,6 +436,13 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: tools/ci/logged.sh "players-apple-$TARGET-enginelib-check" "tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives build/players/archives"
+      # docs/specs/content-bundles.md R60: no local symbol, stab or DWARF in a release macOS runtime (the iOS runtime is static
+      # libraries, which the game's Xcode build links and strips)
+      - name: Release binaries without symbols (R60)
+        if: matrix.target != 'ios'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: tools/ci/logged.sh "players-apple-$TARGET-stripped" "python3 -I tools/ci/check_stripped.py build/players/archives"
       # the engine library archives (S102 R1, AC2) apart from the players: the nightly's archive jobs and its MCP
       # shards download them alone (every packager writes them into build/enginelibs/archives)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

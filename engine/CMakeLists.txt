@@ -78,6 +78,12 @@ option(JASPERENGINE_VFX "Compile the Visual Effect system that plays .vfx effect
 # A player leaves it out when its project uses none of them; its sources then compile to nothing
 # and core/input/InputScriptsOff.cpp answers the engine
 option(JASPERENGINE_INPUT_SCRIPTS "Compile input scripts, the input recorder and their Lua API" ON)
+# Content bundles and Protect Content (S34 module bundles; content-bundles.md, Deviations): the
+# bundle runtime, the pack version 2 reader, the content key vault, signatures and the cipher
+# (Monocypher). A player leaves it out when its project has no bundle signing key and no Protect
+# Content; its sources then compile to nothing and core/bundle/BundlesOff.cpp answers the engine
+# and Lua (not_available)
+option(JASPERENGINE_BUNDLES "Compile content bundles, Protect Content's reader and their Lua API" ON)
 option(JASPERENGINE_NOISE_ALL_BACKENDS "Build the noise kernels' Scalar back end beside Native (editor and tests)" OFF)
 # The HTML/CSS UI (UI Document components, their Lua API, anime, widgets, effects, the on-screen
 # controls: RmlUi, lexbor, ThorVG, msdfgen, the Lucide icons) and its <video> (dav1d, Opus,
@@ -427,6 +433,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         # game.json and the cooked scenes and prefabs (S98 D1): the content root is the assets' folder
         if(EXISTS "${PROJECT_ROOT}/content")
             set(EM_PRELOAD_FILES "${EM_PRELOAD_FILES} --preload-file \"${EM_PRELOAD_ROOT}/content@/\"")
+        endif()
+        # content-bundles R50: a protected build's one encrypted pack, found at the content root
+        if(EXISTS "${PROJECT_ROOT}/protected/content.jpak")
+            set(EM_PRELOAD_FILES "${EM_PRELOAD_FILES} --preload-file \"${EM_PRELOAD_ROOT}/protected/content.jpak@/content.jpak\"")
         endif()
 
         list(APPEND PLATFORM_SOURCE
@@ -1284,6 +1294,8 @@ endif()
 # and the tests; native games never load Basis files) and, in the editor tree only
 # (JASPERENGINE_TEXTURE_ENCODERS, set by the root CMakeLists), the encoders of the cook
 add_subdirectory(libs/zstd)
+# Content bundles' signatures, cipher and derivations (core/bundle/BundleCrypto.h)
+add_subdirectory(libs/monocypher)
 if(EMSCRIPTEN OR JASPERENGINE_SHARED OR JASPERENGINE_TESTS)
     set(JASPERENGINE_BASIS_TRANSCODER_DEFAULT ON)
 else()
@@ -1456,7 +1468,7 @@ endif()
 foreach(lib IN ITEMS
     sokol lua stb soloud tinyobjloader tinygltf tinyxml2
     harfbuzz sheenbidi meshoptimizer lunasvg ${JASPERENGINE_HTMLUI_LIBS} ${JASPERENGINE_TITLE_ART_LIBS}
-    ${jasperengineQuietVideoLibs} ${JASPERENGINE_PHYSICS_LIBS} ${JASPERENGINE_TEXTURE_LIBS})
+    ${jasperengineQuietVideoLibs} ${JASPERENGINE_PHYSICS_LIBS} ${JASPERENGINE_TEXTURE_LIBS} monocypher)
     target_compile_options(${lib} PRIVATE ${EXTERNAL_WARNING_FLAG})
 endforeach()
 if(JASPERENGINE_NAVIGATION)
@@ -1539,6 +1551,19 @@ set(JASPERENGINE_SRCS
     core/EngineTime.cpp
     core/EngineTextEntry.cpp
     core/PlatformConfig.cpp
+    core/bundle/BundleCatalog.cpp
+    core/bundle/BundleCatalogFile.cpp
+    core/bundle/BundleContentCipher.cpp
+    core/bundle/BundleContentLayer.cpp
+    core/bundle/BundleManifest.cpp
+    core/bundle/BundlePlayHost.cpp
+    core/bundle/BundleRuntime.cpp
+    core/bundle/Bundles.cpp
+    core/bundle/BundleSources.cpp
+    core/bundle/BundleState.cpp
+    core/bundle/BundleTable.cpp
+    core/bundle/BundlesOff.cpp
+    core/bundle/ContentKeyVault.cpp
     core/player/ContentManifest.cpp
     core/player/DevelopmentContent.cpp
     core/player/Launch.cpp
@@ -1823,11 +1848,14 @@ set(JASPERENGINE_SRCS
     core/graph/Graph.cpp
     core/graph/GraphRegistry.cpp
     core/io/AssetIOService.cpp
+    core/io/ContentReads.cpp
     core/io/Data.cpp
     core/io/File.cpp
     core/io/FileData.cpp
     core/io/JPak.cpp
+    core/bundle/BundlePack.cpp
     core/io/FileUtils.cpp
+    core/io/ContentFiles.cpp
     core/io/ResourcePack.cpp
     core/io/StrippedAssets.cpp
     core/io/watch/ExpectedWriteLedger.cpp
@@ -2047,6 +2075,7 @@ set(JASPERENGINE_SRCS
     core/script/binding/ActionClassesLua.cpp
     core/script/binding/CoreClassesLua.cpp
     core/script/binding/PhysicsQueryLua.cpp
+    core/script/binding/BundleClassesLua.cpp
     core/script/binding/CrashClassesLua.cpp
     core/script/binding/DataAssetClassesLua.cpp
     core/script/binding/LocalizationClassesLua.cpp
@@ -2388,6 +2417,9 @@ include(core/vertexcolor/VertexColorSources.cmake)
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_VERTEXCOLOR_SRCS})
 # always there: with the module off it is the plain terrain query (T6 R45)
 list(APPEND JASPERENGINE_SRCS core/object/voxel/GroundQuery.cpp)
+if(JASPERENGINE_TESTS AND NOT JASPERENGINE_BUNDLES)
+    message(FATAL_ERROR "JASPERENGINE_TESTS needs JASPERENGINE_BUNDLES: the core tests test the bundle runtime")
+endif()
 if(JASPERENGINE_TEST_RUNNER AND NOT JASPERENGINE_INPUT_SCRIPTS)
     message(FATAL_ERROR "JASPERENGINE_TEST_RUNNER needs JASPERENGINE_INPUT_SCRIPTS: replay cases run input scripts")
 endif()
@@ -2432,6 +2464,13 @@ list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_TILEMAP_SRCS})
 # Levels and Level Worlds (S106)
 include(core/level/LevelSources.cmake)
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_LEVEL_SRCS})
+# Content bundles' cryptography (docs/specs/content-bundles.md R27, R51, R61): verification, the
+# cipher, the derivations and the APK certificate reader in every build; signing and key creation
+# only in the editor's engine and the tests, so no game can link them
+list(APPEND JASPERENGINE_SRCS core/bundle/BundleCrypto.cpp core/bundle/ApkSignature.cpp)
+if(JASPERENGINE_SHARED OR JASPERENGINE_TESTS)
+    list(APPEND JASPERENGINE_SRCS core/bundle/BundleSigning.cpp)
+endif()
 if(JASPERENGINE_HTMLUI)
     include(libs/lucide/lucide.cmake)
 endif()
@@ -2681,6 +2720,7 @@ target_compile_definitions(jasperengine
         JASPERENGINE_DIALOGUE=$<BOOL:${JASPERENGINE_DIALOGUE}>
         JASPERENGINE_VFX=$<BOOL:${JASPERENGINE_VFX}>
         JASPERENGINE_INPUT_SCRIPTS=$<BOOL:${JASPERENGINE_INPUT_SCRIPTS}>
+        JASPERENGINE_BUNDLES=$<BOOL:${JASPERENGINE_BUNDLES}>
         JASPERENGINE_NOISE=$<BOOL:${JASPERENGINE_NOISE}>
         JASPERENGINE_HTMLUI=$<BOOL:${JASPERENGINE_HTMLUI}>
         JASPERENGINE_VOXEL=$<BOOL:${JASPERENGINE_VOXEL}>
@@ -2762,6 +2802,11 @@ target_link_libraries(
     ${JASPERENGINE_HTMLUI_LIBS} ${JASPERENGINE_VIDEO_LIBS} zstd_decompress
     ${JASPERENGINE_PHYSICS_LIBS}
 )
+target_link_libraries(jasperengine PRIVATE monocypher)
+if(WIN32 AND (JASPERENGINE_SHARED OR JASPERENGINE_TESTS))
+    # BundleSigning.cpp's randomBytes: the system's preferred generator (BCryptGenRandom)
+    target_link_libraries(jasperengine PRIVATE bcrypt)
+endif()
 if(JASPERENGINE_TITLE_ART_LIBS)
     target_link_libraries(jasperengine PRIVATE ${JASPERENGINE_TITLE_ART_LIBS})
 endif()
@@ -2850,6 +2895,20 @@ endif()
 # (R17): it is built for size. Its result does not depend on it: no fast-math, no contraction here.
 if(NOT MSVC)
     set_source_files_properties(core/audio/AudioEffects.cpp PROPERTIES COMPILE_OPTIONS "-Os")
+endif()
+# The bundles module's cold code (content-bundles.md, Deviations: what the module costs): what runs
+# at start, at a mount, a compare and a state write (the manifests', catalogs' and state's JSON, the
+# sources' checks, the API) is built for size. What a read runs stays at the build's level: the
+# table's lookups and build (R35), the content layer, the pack reader, the cipher, Monocypher
+if(NOT MSVC)
+    set_source_files_properties(core/bundle/BundleCatalog.cpp core/bundle/BundleCatalogFile.cpp core/bundle/BundleManifest.cpp
+        core/bundle/BundleRuntime.cpp core/bundle/Bundles.cpp core/bundle/BundleSources.cpp core/bundle/BundleState.cpp
+        core/bundle/BundlePlayHost.cpp core/bundle/ContentKeyVault.cpp core/script/binding/BundleClassesLua.cpp
+        PROPERTIES COMPILE_OPTIONS "-Os")
+    # ... and the code only it reaches in a player: When Mounted's hot reload of Lua and its change
+    # detection over the game's settings (PlayerConfig's JSON, which every player also reads once at
+    # start)
+    set_source_files_properties(core/script/LuaReload.cpp core/player/PlayerConfig.cpp PROPERTIES COMPILE_OPTIONS "-Os")
 endif()
 # the cooked-texture runtime the web downloads, optimised for size there like the Basis
 # transcoder (spec S14 R21): its hot loops are the transcoder's and Zstandard's
@@ -2953,6 +3012,8 @@ if(JASPERENGINE_SHARED)
         # the texture decoders (hidden visibility too: ZSTD_*, basist::, astcenc_*); the editor links
         # its own zstd, basisu encoder and astcenc
         target_link_options(jasperengine PRIVATE "LINKER:--exclude-libs,libzstd_decompress.a:libbasisu_transcoder.a:libastcenc.a")
+        # the bundle cryptography (hidden visibility too: crypto_*)
+        target_link_options(jasperengine PRIVATE "LINKER:--exclude-libs,libmonocypher.a")
         # and what engine code instantiates over RmlUi types (see the script; ELF only)
         if(NOT WIN32)
             target_link_options(jasperengine PRIVATE "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libs/rmlui/hidden-symbols.map")
@@ -3092,8 +3153,15 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
                     ${JASPERENGINE_ROOT}/platform/linux/LinuxInputRouter.cpp ${JASPERENGINE_ROOT}/platform/linux/SystemLinux.cpp
                     ${JASPERENGINE_ROOT}/platform/linux/HostServicesLinux.cpp)
     endif()
-    # the shipped binary stripped, its debug information in symbols/ (JASPERENGINE_SPLIT_SYMBOLS)
     get_target_property(jasperengineAppType ${APP_NAME} TYPE)
+    # docs/specs/content-bundles.md R60: ld64 exports every default-visibility symbol of an executable (a
+    # vendored API's visibility attribute, the type information of a std template), where an ELF
+    # executable exports only what a library it links looks up and a Windows one nothing without
+    # dllexport: a release game exports the Mach header alone, which dyld looks up
+    if(APPLE AND JASPERENGINE_RELEASE_LINK AND jasperengineAppType STREQUAL "EXECUTABLE")
+        target_link_options(${APP_NAME} PRIVATE "LINKER:-exported_symbol,__mh_execute_header")
+    endif()
+    # the shipped binary stripped, its debug information in symbols/ (JASPERENGINE_SPLIT_SYMBOLS)
     if(JASPERENGINE_SPLIT_SYMBOLS AND NOT ANDROID AND jasperengineAppType STREQUAL "EXECUTABLE")
         set(jasperengineSymbols "${CMAKE_BINARY_DIR}/symbols")
         if(MSVC)
@@ -3226,7 +3294,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
         # the page (--shell-file) is read at link time too
         set(EM_PRELOAD_DEPENDS ${PLATFORM_ROOT}/web/shell.html)
-        foreach(preloadDir assets lua content)
+        foreach(preloadDir assets lua content protected)
             if(EXISTS "${PROJECT_ROOT}/${preloadDir}")
                 jasperengine_glob_escape(preloadGlob "${PROJECT_ROOT}/${preloadDir}")
                 file(GLOB_RECURSE preloadFiles CONFIGURE_DEPENDS "${preloadGlob}/*")

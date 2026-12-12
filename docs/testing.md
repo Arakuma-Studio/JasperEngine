@@ -230,7 +230,11 @@ takes about a second. So an MCP test compiles only when the compile path is what
   `test_navigation_export.py::test_desktop_export_ships_navmesh` (a baked `.navmesh` in the
   build's `content.jpak`, an agent of the headless player reaching its destination from Lua, and
   the preflight's stale-navmesh warning after static geometry moved; S19 AC27, S74 AC29) and
-  `test_call_cli.py::test_wait_job_build` (the CLI's `--wait-job` on a build job). The runtime is
+  `test_call_cli.py::test_wait_job_build` (the CLI's `--wait-job` on a build job) and
+  `test_bundles_runtime.py::test_bundles_in_a_real_player` (content bundles in the release player:
+  a downloaded bundle mounted and played, newest wins in either order, a module's own copy and a
+  single-copy refusal, an unsigned bundle refused, a base that fails twice disabled;
+  docs/content-bundles.md). The runtime is
   the one `tools/build.sh players` builds, from the same engine sources as the editor under
   test.
 
@@ -543,10 +547,13 @@ also holds `journal.txt` with it (`native-crash-journal` checks the same on the 
   a selection and says so in every summary. The MCP files outside the CI suite (`MCP_SUITE=all`)
   run only where someone runs them.
 - **check-changed runs the area lints** by the paths they read (`AREA_LINTS`): `tools/check_raw_writes.py` and
-  `tools/check_stream_keys.py` (file writes, decoders), `tools/check_event_clears.py` (engine events),
+  `tools/check_stream_keys.py` (file writes, decoders), `tools/check_content_reads.py` (content reads
+  around `ContentFiles`, `Data` and `File`), `tools/check_event_clears.py` (engine events),
   `tools/check_text_encoding.py` (code-page conversions, Win32 `-A` calls, Apple string encodings, vswhere)
   and `tools/ci/check-hardcoded-shortcuts.py` (editor keys). `tools/ci/check-notices.py` (vendored
-  libraries and `NOTICE.md`) runs in the lint lane.
+  libraries and `NOTICE.md`) runs in the lint lane. `tools/ci/check_stripped.py` checks built binaries,
+  so only its `--self-test` runs here, when it, `engine/platform/release-exports.txt`, the Android
+  `exports.map` or `editor/tests/fixtures/binary-symbols/` change (and in the lint lane).
 
 ### `tools/check-changed`
 
@@ -1828,7 +1835,9 @@ it; the next run's `changes` reads it.
 - Both build through `build-release.yml`: every player variant of `engine/player/variants.json`, each with
   its engine library archives (`ENGINELIB=1`, S102 R1, R2: Android one per ABI, Windows a second compile
   without `/Z7`), checked in its job (`tools/ci/enginelib_check.sh`, AC2) and uploaded apart
-  (`enginelib-archives-*`); `player-hashes` checks that every release player has its archive
+  (`enginelib-archives-*`); each job also checks that its release runtimes' binaries have no symbols
+  (`tools/ci/check_stripped.py`, content-bundles R60; macOS, not the iOS static libraries), as do the
+  smoke lane for its Linux player and AC7 for the Android packages; `player-hashes` checks that every release player has its archive
   (`tools/ci/check_enginelib.py`) and hashes both kinds; then the editors embedding their hashes, launch checks,
   `SHA256SUMS`, and a draft release that is published once every asset is attached.
 - **Signing**: `tools/ci/macos.sh package` signs the macOS editor's `.app` (in the zip and the dmg)

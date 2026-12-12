@@ -166,7 +166,7 @@ bool editor::Project::resolveSceneAssetRefs(SceneProject& sceneProject, bool loa
     }
     bool hintChanged = resolveRegistryAssetRefs(sceneProject.scene, loading);
     const AssetIndex::Roots roots = getAssetRoots();
-    AssetRefSchema::forEachSceneSettingsRef(*sceneProject.scene, [&](AssetRef& ref, const AssetRefSite& site) {
+    auto refresh = [&](AssetRef& ref, const AssetRefSite& site) {
         const std::string hint = AssetIndex::toProjectRelative(roots, site.base, ref.path);
         const AssetDatabase::Resolution found = assetDatabase.resolve(ref.guid, hint, site.expected, true, !loading);
         if (!found.found()) {
@@ -184,7 +184,13 @@ bool editor::Project::resolveSceneAssetRefs(SceneProject& sceneProject, bool loa
             ref.path = current;
             hintChanged = true;
         }
-    });
+    };
+    AssetRefSchema::forEachSceneSettingsRef(*sceneProject.scene, refresh);
+    // the scene's String Tables (content-bundles R48): project-relative, as its file lists them
+    AssetRefSite tableSite;
+    tableSite.expected = AssetType::StringTable;
+    tableSite.base = AssetPathBase::Project;
+    for (AssetRef& table : sceneProject.stringTables) refresh(table, tableSite);
     if (hintChanged) {
         // the links of submeshes whose .material file moved follow it
         for (auto& [key, link] : materialFileLinks) {
@@ -452,6 +458,22 @@ void editor::Project::collectMemoryEdges(std::unordered_map<Guid, std::vector<De
             edge.expected = AssetType::Scene;
             edge.targetPath = child->filepath.generic_string();
             edge.target = assetDatabase.getAssetGuid(child->filepath);
+            if (isValidDepEdge(edge)) out.push_back(std::move(edge));
+        }
+        // its String Tables, as AssetRefSchema's stringTables row reads them from the file
+        for (size_t i = 0; i < sceneProject->stringTables.size(); i++) {
+            const AssetRef& table = sceneProject->stringTables[i];
+            DepEdge edge;
+            edge.referrer = referrer;
+            edge.kind = DepEdgeKind::SceneSettings;
+            edge.field = "scene/stringTables[" + std::to_string(i) + "]";
+            edge.expected = AssetType::StringTable;
+            edge.target = table.guid;
+            edge.targetPath = table.path;
+            if (edge.target.isNull()) {
+                const AssetDatabase::Resolution found = assetDatabase.lookupPath(edge.targetPath);
+                if (found.found()) edge.target = found.guid;
+            }
             if (isValidDepEdge(edge)) out.push_back(std::move(edge));
         }
     }

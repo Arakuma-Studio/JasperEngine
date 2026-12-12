@@ -42,7 +42,9 @@ namespace jasperengine {
         static bool remove(const std::string& path, std::string& error);
         // Makes the folder and the missing ones above it; true when it is there already
         static bool makeDirs(const std::string& path, std::string& error);
-        // Names of the files and folders in a data:// folder, sorted (byte order)
+        // Names of the files and folders in a data://, asset:// or lua:// folder, sorted (byte
+        // order); asset:// and lua:// list the packs' and the loose folder's (only the packs' on
+        // Android, whose APK folders cannot be listed)
         static bool list(const std::string& dir, std::vector<std::string>& names, std::string& error);
 
         // File system level (no path rules; UTF-8 paths, on Windows too): `bytes` into
@@ -54,6 +56,11 @@ namespace jasperengine {
         // build kept in the working directory (logged). False (logged) when the folder can't be
         // made.
         static bool prepareUserDataFolder(const std::string& systemDir);
+        // Linux: the per-user folder of a desktop export with that identifier,
+        // $XDG_DATA_HOME/<identifier>, by default ~/.local/share/<identifier>; "" without a home
+        // folder, and on other platforms. SystemLinux::getUserDataPath and the editor's run_build
+        // (a compiled game's data://bundles/) both take it from here
+        static std::string xdgDataFolder(const std::string& identifier);
         // Renames (replacing what is at `toSystemPath`)
         static bool renameFile(const std::string& fromSystemPath, const std::string& toSystemPath, std::string& error);
     };

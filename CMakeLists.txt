@@ -411,6 +411,17 @@ string(APPEND mcp_docs_header "static const McpEmbeddedDoc mcp_embedded_docs[] =
 file(WRITE "${GENERATED_DIR}/mcp_docs.h.in" "${mcp_docs_header}")
 configure_file("${GENERATED_DIR}/mcp_docs.h.in" "${GENERATED_DIR}/mcp_docs.h" COPYONLY)
 
+# The exports a release binary may have (engine/platform/release-exports.txt, docs/specs/content-bundles.md
+# R60) embedded for the build's symbol check (editor/export/BinarySymbols.cpp, the only includer);
+# tools/ci/check_stripped.py reads the same file
+set(RELEASE_EXPORTS_FILE "${CMAKE_CURRENT_SOURCE_DIR}/engine/platform/release-exports.txt")
+file(READ "${RELEASE_EXPORTS_FILE}" release_exports_hex HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," release_exports_bytes "${release_exports_hex}")
+file(WRITE "${GENERATED_DIR}/release_exports.h.in" "// Generated from engine/platform/release-exports.txt by CMakeLists.txt. Do not edit.\n#pragma once\n\n"
+    "static const unsigned char release_exports_text[] = {${release_exports_bytes}0x00};\n")
+configure_file("${GENERATED_DIR}/release_exports.h.in" "${GENERATED_DIR}/release_exports.h" COPYONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RELEASE_EXPORTS_FILE}")
+
 # Built-in pose animation templates (editor/resources/pose-templates/*.poseanim) embedded in the
 # editor (editor/pose/PoseTemplatesBuiltin.cpp, the only includer)
 file(GLOB POSE_TEMPLATE_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${EDITOR_DIR}/resources/pose-templates/*.poseanim")
@@ -703,6 +714,10 @@ endif()
 if(DEFINED JASPERENGINE_INPUT_SCRIPTS AND NOT JASPERENGINE_INPUT_SCRIPTS)
     message(FATAL_ERROR "The editor needs JASPERENGINE_INPUT_SCRIPTS: only players can leave it out")
 endif()
+# The editor exports, signs, checks and plays bundles and protected content (content-bundles.md)
+if(DEFINED JASPERENGINE_BUNDLES AND NOT JASPERENGINE_BUNDLES)
+    message(FATAL_ERROR "The editor needs JASPERENGINE_BUNDLES: only players can leave it out")
+endif()
 # The editor's terrain tools run the operation engine (T1)
 if(DEFINED JASPERENGINE_TERRAIN_EDIT AND NOT JASPERENGINE_TERRAIN_EDIT)
     message(FATAL_ERROR "The editor needs JASPERENGINE_TERRAIN_EDIT: only players can leave it out")
@@ -911,6 +926,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/voxel/VoxelGeneration.cpp
     ${EDITOR_DIR}/voxel/VoxelProjectSettings.cpp
     ${EDITOR_DIR}/cook/JPakWriter.cpp
+    ${EDITOR_DIR}/bundle/BundlePackWriter.cpp
     ${EDITOR_DIR}/cook/BuildReport.cpp
     ${EDITOR_DIR}/cook/BuildReportHistory.cpp
     ${EDITOR_DIR}/cook/Reachability.cpp
@@ -925,6 +941,11 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/publish/Publishing.cpp
     ${EDITOR_DIR}/publish/StoreLimits.cpp
     ${EDITOR_DIR}/buildprofile/BuildProfile.cpp
+    ${EDITOR_DIR}/bundle/BundleDefinition.cpp
+    ${EDITOR_DIR}/bundle/BundleEdits.cpp
+    ${EDITOR_DIR}/bundle/BundlePanelData.cpp
+    ${EDITOR_DIR}/bundle/ContentKeyVaultWriter.cpp
+    ${EDITOR_DIR}/bundle/ContentProtection.cpp
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp
     ${EDITOR_DIR}/platform/PinnedDownload.cpp
@@ -1041,11 +1062,19 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/HierarchyVisibilityGutter.cpp
     ${EDITOR_DIR}/Exporter.cpp
     ${EDITOR_DIR}/ExporterPrebuilt.cpp
+    ${EDITOR_DIR}/ExporterBundles.cpp
     ${EDITOR_DIR}/ExporterEngineLibrary.cpp
     ${EDITOR_DIR}/ShippingTypes.cpp
+    ${EDITOR_DIR}/bundle/LuaBytecode.cpp
     ${EDITOR_DIR}/export/AndroidNativeBuild.cpp
     ${EDITOR_DIR}/export/AndroidTemplateRoute.cpp
     ${EDITOR_DIR}/export/AssetStripping.cpp
+    ${EDITOR_DIR}/bundle/BundleClosure.cpp
+    ${EDITOR_DIR}/bundle/BundleExport.cpp
+    ${EDITOR_DIR}/bundle/BundlePlay.cpp
+    ${EDITOR_DIR}/bundle/BundlePlaySession.cpp
+    ${EDITOR_DIR}/bundle/BundleKeys.cpp
+    ${EDITOR_DIR}/export/BinarySymbols.cpp
     ${EDITOR_DIR}/export/PlayContentCheck.cpp
     ${EDITOR_DIR}/util/BuildGlob.cpp
     ${EDITOR_DIR}/asset/ExcludedFolders.cpp
@@ -1125,6 +1154,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/mcp/tools/BuildDevices.cpp
     ${EDITOR_DIR}/mcp/tools/PublishTools.cpp
     ${EDITOR_DIR}/mcp/tools/BuildProfileTools.cpp
+    ${EDITOR_DIR}/mcp/tools/BundleTools.cpp
     ${EDITOR_DIR}/mcp/tools/WorldTools.cpp
     ${EDITOR_DIR}/mcp/tools/PhysicsQueryTools.cpp
     ${EDITOR_DIR}/mcp/TerrainMaterialInfo.cpp
@@ -1224,6 +1254,9 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/asset/MissingAssetTracker.cpp
     ${EDITOR_DIR}/asset/ModelSubAssets.cpp
     ${EDITOR_DIR}/asset/TextReferences.cpp
+    ${EDITOR_DIR}/bundle/LuaAst.cpp
+    ${EDITOR_DIR}/bundle/LuaApiScan.cpp
+    ${EDITOR_DIR}/bundle/LuaPathPatterns.cpp
     ${EDITOR_DIR}/util/Prefab.cpp
     ${EDITOR_DIR}/util/ScriptOverrideNames.cpp
     ${EDITOR_DIR}/util/ProjectUtils.cpp
@@ -1598,6 +1631,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/dialog/ExportWindowShipping.cpp
     ${EDITOR_DIR}/window/dialog/ExportWindowDevices.cpp
     ${EDITOR_DIR}/window/dialog/BuildProfilesPane.cpp
+    ${EDITOR_DIR}/window/dialog/BundlesPane.cpp
     ${EDITOR_DIR}/window/dialog/EditorSettingsWindow.cpp
     ${EDITOR_DIR}/window/dialog/ProjectSettingsWindow.cpp
     ${EDITOR_DIR}/window/AudioMixerWindow.cpp
@@ -1779,6 +1813,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/command/type/PhysicsQuerySettingsCmd.cpp
     ${EDITOR_DIR}/command/type/ShaderOverridesCmd.cpp
     ${EDITOR_DIR}/command/type/EditBuildProfileCmd.cpp
+    ${EDITOR_DIR}/command/type/EditBundleCmd.cpp
+    ${EDITOR_DIR}/command/type/SceneStringTablesCmd.cpp
     ${EDITOR_DIR}/command/type/ApplePrivacySettingsCmd.cpp
     ${EDITOR_DIR}/command/type/NativePluginValuesCmd.cpp
     ${EDITOR_DIR}/command/type/CopyFileCmd.cpp

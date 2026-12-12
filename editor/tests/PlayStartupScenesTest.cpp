@@ -789,7 +789,7 @@ TEST(PlayPause, HeldFramesKeepTheSmoothStartAndTheFrameAfterIsCapped) {
 // pieces again: on Pause, on each Step and on Resume they were destroyed and made anew, and what the
 // game did to them was gone
 TEST(PlayPause, SplinePrefabPiecesStayAsTheGameLeftThem) {
-    PrefabManager::registerPrefab(953101, "playpause/post.prefab", [](Scene* scene, Entity root){
+    PrefabManager::registerPrefab("playpause/post.prefab", [](Scene* scene, Entity root){
         if (!scene->findComponent<Transform>(root)) scene->addComponent<Transform>(root, Transform());
     });
     Project project;

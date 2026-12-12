@@ -312,7 +312,7 @@ std::vector<uint8_t> editor::cook::SceneCooker::cookScene(Scene* scene, uint32_t
 }
 
 std::vector<uint8_t> editor::cook::SceneCooker::cookPrefab(const std::filesystem::path& prefabPath, const BakedPrefab& baked,
-                                                   const std::string& guid, uint32_t id) {
+                                                   const std::string& guid) {
     Scene* scene = baked.scene.get();
     const Entity root = (scene && scene->isEntityCreated(baked.root)) ? baked.root : NULL_ENTITY;
 
@@ -412,12 +412,13 @@ std::vector<uint8_t> editor::cook::SceneCooker::cookPrefab(const std::filesystem
         w.endLength(at);
     }
 
-    return rt::assembleFile(rt::PREFAB_MAGIC, id, static_cast<uint32_t>(made.size() + (root != NULL_ENTITY ? 1 : 0)), w.data(),
+    // (no id: a prefab is known by its GUID, in its link and its file's name)
+    return rt::assembleFile(rt::PREFAB_MAGIC, 0, static_cast<uint32_t>(made.size() + (root != NULL_ENTITY ? 1 : 0)), w.data(),
                             strings.strings());
 }
 
 bool editor::cook::SceneCooker::cookProject(Project* project, std::vector<editor::cook::CookedFileBytes>& files, std::vector<editor::cook::CookedPrefabInfo>& prefabs,
-                                    std::string& error, const std::set<uint32_t>* scenes) {
+                                    std::string& error, const std::set<uint32_t>* scenes, const std::set<std::string>* prefabGuids) {
     bool defaultSky = false;
     for (const SceneProject& sceneProject : project->getScenes()) {
         if (!sceneProject.inBuild) continue;   // opened without being listed (S98 REQ-28)
@@ -438,7 +439,7 @@ bool editor::cook::SceneCooker::cookProject(Project* project, std::vector<editor
         files.push_back({"scenes/" + std::to_string(sceneProject.id) + ".jscn", std::move(bytes)});
     }
 
-    defaultSky = cookPrefabs(project, files, prefabs) || defaultSky;
+    defaultSky = cookPrefabs(project, files, prefabs, prefabGuids) || defaultSky;
     if (defaultSky) {
         for (CookedFileBytes& file : defaultSkyFiles()) files.push_back(std::move(file));
     }
@@ -446,22 +447,23 @@ bool editor::cook::SceneCooker::cookProject(Project* project, std::vector<editor
 }
 
 bool editor::cook::SceneCooker::cookPrefabs(Project* project, std::vector<editor::cook::CookedFileBytes>& files,
-                                            std::vector<editor::cook::CookedPrefabInfo>& prefabs) {
-    // the build's prefabs, by PrefabManager id (their position in collectAllPrefabs + 1), from
-    // their baked instances
+                                            std::vector<editor::cook::CookedPrefabInfo>& prefabs, const std::set<std::string>* prefabGuids) {
+    // the build's prefabs from their baked instances, each named after its GUID: what else the
+    // build holds (another prefab, a scene) never renames one, so content exported apart (a bundle)
+    // names a prefab as the base game does
     bool defaultSky = false;
     project->loadBuildPrefabs();
     const auto baked = project->bakePrefabsForExport();
     const std::vector<PrefabSceneInfo> all = project->collectAllPrefabs();
     for (size_t i = 0; i < all.size(); i++) {
-        const uint32_t id = static_cast<uint32_t>(i + 1);
+        if (prefabGuids && !prefabGuids->count(all[i].guid)) continue;
         std::filesystem::path noExtension = all[i].prefabPath;
         noExtension.replace_extension();
-        CookedPrefabInfo info{id, noExtension.generic_string(), all[i].guid, "prefabs/" + std::to_string(id) + ".jpfb"};
+        CookedPrefabInfo info{all[i].guid, noExtension.generic_string(), "prefabs/" + all[i].guid + ".jpfb"};
         auto bakedIt = baked.find(all[i].prefabPath);
         static const BakedPrefab unbaked;
         files.push_back({info.file, cookPrefab(all[i].prefabPath, bakedIt != baked.end() && bakedIt->second ? *bakedIt->second : unbaked,
-                                               all[i].guid, id)});
+                                               all[i].guid)});
         prefabs.push_back(std::move(info));
         defaultSky = defaultSky || (bakedIt != baked.end() && bakedIt->second && usesDefaultSky(bakedIt->second->scene.get()));
     }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "PlayerModules.h"
+#include "bundle/BundleSwitch.h"
 #include "dialogue/DialogueSwitch.h"
 #include "input/InputScriptSwitch.h"
 #include "terrain/TerrainEditModule.h"
@@ -16,7 +17,7 @@
 using namespace jasperengine;
 
 const std::vector<std::string>& player::allModules() {
-    static const std::vector<std::string> modules = {"htmlui", "video", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx"};
+    static const std::vector<std::string> modules = {"htmlui", "video", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx", "bundles"};
     return modules;
 }
 
@@ -65,6 +66,9 @@ std::vector<std::string> player::builtModules() {
 #if JASPERENGINE_VFX_ENABLED
     modules.push_back("vfx");
 #endif
+#if JASPERENGINE_BUNDLES_ENABLED
+    modules.push_back("bundles");
+#endif
     return modules;
 }
 
@@ -89,5 +93,6 @@ std::string player::moduleDisplayName(const std::string& module) {
     if (module == "dialogue") return "dialogue graphs and the Dialogue Runner";
     if (module == "inputscripts") return "input scripts and the input recorder (--input-script, InputRecording, InputReplay)";
     if (module == "vfx") return "Visual Effects (.vfx)";
+    if (module == "bundles") return "content bundles and Protect Content's content pack";
     return module;
 }
