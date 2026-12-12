@@ -82,7 +82,11 @@ defines them (no registration):
 
 Order, deterministic: a scene load runs all `init` (parents before children, siblings in order,
 scripts in component order), then all `onEnable`, then the scene's HTML documents start;
-`start` follows at the next frame. A scene load first unloads the old scenes (their
+`start` follows at the next frame. A scene with child scenes: every scene's GameObjects exist
+before any script runs; the loaded scene's scripts run `init`/`onEnable` first, then each child
+scene's, depth-first in child-scene order; `start` runs at the next frame after all of them.
+A script that needs another scene's script reads it in `start`, never relying on that script's
+own `start` having run. A scene load first unloads the old scenes (their
 `onDisable`, then `onDestroy`), then the new ones `init`: a singleton clearing
 `Manager.instance` in `onDestroy` does not clobber the new one. `GameObject.instantiate`
 returns after the copies' `init` and `onEnable` ran. `go:setActive(true)` runs `init` (first
