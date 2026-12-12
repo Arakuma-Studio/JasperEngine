@@ -3191,17 +3191,57 @@ void forkShaderTool(const CallPtr& call) {
                 return;
             }
             const Entity entity = where.entity;
-            auto makePropertyCmd = [project, sceneId, entity, submeshes](const std::string& forkBase) {
+            // a submesh linked to a .material file takes the fork through the file, as update_material
+            // writes it: every GameObject linked to it follows, and a reopen keeps it (#978)
+            std::vector<unsigned int> own;
+            std::map<std::string, Material> linkedFiles;
+            for (unsigned int i : submeshes) {
+                std::string linked = project->getMaterialFilePath(sceneId, entity, i);
+                if (linked.empty() && Util::isMaterialFile(mesh->submeshes[i].material.name.path)) linked = mesh->submeshes[i].material.name.path;
+                if (linked.empty()) {
+                    own.push_back(i);
+                    continue;
+                }
+                linked = FileUtils::pathToGenericUtf8(fs::path(linked).lexically_normal());
+                if (linkedFiles.count(linked)) continue;
+                std::string error;
+                Material material;
+                if (!loadMaterialFile(project->getProjectPath() / linked, material, error)) {
+                    call->fail(linked + " (linked to submesh " + std::to_string(i) + "): " + error);
+                    return;
+                }
+                if (!materialWriteAllowed(call, project->getProjectPath() / linked, linked)) return;
+                material.name = linked;
+                linkedFiles.emplace(linked, material);
+            }
+            auto makePropertyCmd = [project, sceneId, entity, own](const std::string& forkBase) {
                 auto multi = std::make_unique<MultiPropertyCmd>();
-                for (unsigned int i : submeshes)
+                for (unsigned int i : own)
                     multi->addPropertyCmd<std::string>(project, sceneId, entity, ComponentType::MeshComponent,
                                                        "submeshes[" + std::to_string(i) + "].material.shader", forkBase);
                 return std::unique_ptr<Command>(std::move(multi));
             };
             if (!runFork(new ForkShaderCmd(project, ShaderType::MESH, makePropertyCmd, directory, name, forkIncludes, source), base)) return;
+            Json files = Json::array();
+            for (auto& [linked, material] : linkedFiles) {
+                material.shader = base;
+                std::string error;
+                const fs::path file = project->getProjectPath() / linked;
+                if (!writeFilesUndoable(call->ctx(), {{file, materialFileContent(project, file, material)}}, error)) {
+                    call->fail("Forked " + source + " to " + base + ", but writing it into " + linked + " failed: " + error +
+                               " Set it with update_material {path: \"" + linked + "\", values: {shader: \"" + base + "\"}}.");
+                    return;
+                }
+                files.push_back(linked);
+            }
             Json indices = Json::array();
             for (unsigned int i : submeshes) indices.push_back(i);
             data = Json{{"custom_shader", base}, {"entity", McpRefs::entityJson(sceneProject, entity)}, {"submeshes", indices}};
+            if (!files.empty()) {
+                data["material_files"] = files;
+                data["next"] = "The fork went into " + files.dump() + " (linked): every GameObject linked to it draws with it. "
+                               "Undo the file with scope project.";
+            }
         }
         data["source"] = source;
         if (sourceManifest->depth) {
