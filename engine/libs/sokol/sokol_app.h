@@ -2547,6 +2547,7 @@ inline void sapp_run(const sapp_desc& desc) { return sapp_run(&desc); }
     #include <pthread.h>    /* only used a linker-guard, search for _sapp_linux_run() and see first comment */
     #include <time.h>
     #include <poll.h>
+    #include <unistd.h> /* getpid */ // JasperEngine: _NET_WM_PID (PATCHES.md)
 #endif
 
 #if defined(_SAPP_APPLE)
@@ -3160,6 +3161,7 @@ typedef struct {
     Atom WM_DELETE_WINDOW;
     Atom WM_STATE;
     Atom NET_WM_NAME;
+    Atom NET_WM_PID; // JasperEngine: (PATCHES.md)
     Atom NET_WM_ICON_NAME;
     Atom NET_WM_ICON;
     Atom NET_WM_STATE;
@@ -11901,6 +11903,7 @@ _SOKOL_PRIVATE void _sapp_x11_init_extensions(void) {
     _sapp.x11.WM_DELETE_WINDOW        = XInternAtom(_sapp.x11.display, "WM_DELETE_WINDOW", False);
     _sapp.x11.WM_STATE                = XInternAtom(_sapp.x11.display, "WM_STATE", False);
     _sapp.x11.NET_WM_NAME             = XInternAtom(_sapp.x11.display, "_NET_WM_NAME", False);
+    _sapp.x11.NET_WM_PID              = XInternAtom(_sapp.x11.display, "_NET_WM_PID", False); // JasperEngine: (PATCHES.md)
     _sapp.x11.NET_WM_ICON_NAME        = XInternAtom(_sapp.x11.display, "_NET_WM_ICON_NAME", False);
     _sapp.x11.NET_WM_ICON             = XInternAtom(_sapp.x11.display, "_NET_WM_ICON", False);
     _sapp.x11.NET_WM_STATE            = XInternAtom(_sapp.x11.display, "_NET_WM_STATE", False);
@@ -12980,6 +12983,10 @@ _SOKOL_PRIVATE void _sapp_x11_create_window(Visual* visual_or_null, int depth) {
         _sapp.x11.WM_DELETE_WINDOW
     };
     XSetWMProtocols(_sapp.x11.display, _sapp.x11.window, protocols, 1);
+
+    // JasperEngine: the process that owns the window (EWMH), so a tool that launched it finds it (PATCHES.md)
+    const long pid = (long)getpid(); // JasperEngine: (PATCHES.md)
+    XChangeProperty(_sapp.x11.display, _sapp.x11.window, _sapp.x11.NET_WM_PID, XA_CARDINAL, 32, PropModeReplace, (unsigned char*)&pid, 1); // JasperEngine: (PATCHES.md)
 
     // NOTE: PPosition and PSize are obsolete and ignored
     XSizeHints* hints = XAllocSizeHints();

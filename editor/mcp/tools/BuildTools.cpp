@@ -69,6 +69,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <fstream>
@@ -112,10 +113,12 @@ struct ScreenCapture {
 
 // Top-level windows of the display (stacking order), empty without X11
 std::vector<unsigned long> listTopLevelWindows();
-// The player's window: the viewable one whose _NET_WM_PID is pid, else the topmost new one
-// (not in `before`); 0 when there is none (yet)
-unsigned long findPlayerWindow(long pid, const std::vector<unsigned long>& before);
-// The window read from the screen (window 0: the whole screen). maxWidth scales the image down.
+// The player's window: the viewable one whose _NET_WM_PID is pid, else the topmost one not in
+// `before` (the windows as it started: a player built before sokol_app set _NET_WM_PID); with no
+// `before`, pid only. 0 when there is none (yet): never a window that was there before it
+unsigned long findPlayerWindow(long pid, const std::vector<unsigned long>* before);
+// The window's pixels read from the screen; no image when it is not shown (never the whole
+// screen). maxWidth scales the image down.
 ScreenCapture captureWindow(unsigned long window, int maxWidth);
 
 // ------------------------------------------------------------------ player input (X11, at the end)
@@ -2260,7 +2263,8 @@ bool parsePlayerInput(const Json& events, const std::string& defaultSpace, doubl
 struct PlayerShot {
     double at = 0.0;                 // seconds since launch
     bool done = false;
-    std::string label;               // "screenshots_at", "input"
+    std::string label;               // "screenshots_at", "screenshot", "input"
+    bool fromPlayer = false;         // the player's own frame (--screenshot-at), else its window's pixels
     ScreenCapture capture;
 };
 
@@ -2280,10 +2284,12 @@ struct PlayerRun {
     double inputEnd = 0.0;           // length of the input script
     int maxWidth = 1280;
     std::vector<unsigned long> windowsBefore;
-    unsigned long window = 0;        // the player's window once found
+    unsigned long window = 0;        // the player's window once found (input)
     double windowFoundAt = -1.0;     // seconds since launch
     double lastWindowSearch = -1.0;
-    std::vector<PlayerShot> shots;   // timed screenshots (sorted)
+    std::vector<PlayerShot> shots;   // the timed screenshots first (sorted), then the input's
+    size_t timedShots = 0;           // shots[0..timedShots): the player writes them (--screenshot-at)
+    fs::path shotDir;                // where: at-<i>.png
     fs::path exe;
     fs::path logPath;
     fs::path playerShot;             // the player's own --screenshot (run_build quit_after/screenshot_frame)
@@ -2559,6 +2565,39 @@ void finishPlayerRun(const CallPtr& call, const std::shared_ptr<PlayerRun>& run)
                 std::to_string(inputShots.size()) + " shot(s).";
     }
 
+    // the timed screenshots: the PNGs the player wrote (--screenshot-at). A player built before it
+    // refuses the option: no image then, never one read off the display
+    const bool predatesShots = run->timedShots > 0 && run->output.find("unknown option --screenshot-at") != std::string::npos;
+    for (size_t i = 0; i < run->timedShots; i++) {
+        PlayerShot& shot = run->shots[i];
+        shot.done = true;
+        shot.fromPlayer = true;
+        const fs::path png = run->shotDir / ("at-" + std::to_string(i) + ".png");
+        std::error_code ec;
+        if (predatesShots) {
+            shot.capture.note = "this player predates player screenshots (--screenshot-at): rebuild it with build_project "
+                                "(mode desktop), then run_build again";
+        } else if (!fs::is_regular_file(png, ec)) {
+            shot.done = ran >= shot.at;
+            char seconds[32];
+            std::snprintf(seconds, sizeof(seconds), "%g", shot.at);
+            shot.capture.note = std::string("the player wrote no frame for ") + seconds +
+                                " s (see the log; a player built before --screenshot-at writes none: rebuild it with build_project)";
+        } else {
+            shot.capture = loadPlayerShot(png, run->maxWidth);
+            // when it was drawn: "Screenshot: <png> (WxH, at <seconds> s for ..." in its log
+            const std::string mention = "Screenshot: " + png.string() + " (";
+            const size_t line = run->output.find(mention);
+            const size_t at = line == std::string::npos ? std::string::npos : run->output.find(", at ", line + mention.size());
+            if (at != std::string::npos) shot.at = std::strtod(run->output.c_str() + at + 5, nullptr);
+        }
+    }
+    if (predatesShots) {
+        crashed = false;   // its exit 2 refused the option, the game never started
+        data["crashed"] = false;
+        if (run->timedShots > 1) text += " No screenshots: " + run->shots[0].capture.note + ".";
+    }
+
     if (!run->playerShot.empty()) {
         PlayerShot shot;
         shot.at = ran;
@@ -2570,7 +2609,7 @@ void finishPlayerRun(const CallPtr& call, const std::shared_ptr<PlayerRun>& run)
     std::stable_sort(run->shots.begin(), run->shots.end(), [](const PlayerShot& a, const PlayerShot& b) { return a.at < b.at; });
     Json shots = Json::array();
     for (const PlayerShot& shot : run->shots) {
-        Json item = {{"at_seconds", std::round(shot.at * 100.0) / 100.0}, {"from", shot.label}};
+        Json item = {{"at_seconds", std::round(shot.at * 100.0) / 100.0}, {"from", shot.fromPlayer ? std::string("player") : shot.label}};
         if (shot.capture.ok) {
             item["image"] = static_cast<int>(result.images.size());
             item["width"] = shot.capture.width;
@@ -2864,7 +2903,20 @@ void runBuildTool(const CallPtr& call) {
         shot.label = "screenshot";
         run->shots.push_back(shot);
     }
-    if (!run->shots.empty() || !run->actions.empty()) run->windowsBefore = listTopLevelWindows();
+    // the timed screenshots are the player's own frames, headless or not (#989): a grab of the
+    // display read whatever was there (the editor itself, under a headless player)
+    if (!run->shots.empty()) {
+        std::stable_sort(run->shots.begin(), run->shots.end(), [](const PlayerShot& a, const PlayerShot& b) { return a.at < b.at; });
+        run->timedShots = run->shots.size();
+        static std::atomic<unsigned> shotDirCounter{0};
+        run->shotDir = project->getProjectInternalPath() / "logs" / ("run-shots-" + std::to_string(++shotDirCounter));
+        fs::remove_all(run->shotDir, ec);
+        fs::create_directories(run->shotDir, ec);
+        std::string times;
+        for (const PlayerShot& shot : run->shots) times += (times.empty() ? "" : ",") + std::to_string(shot.at);
+        controlArgs.insert(controlArgs.end(), {"--screenshot-at", times, "--screenshot-dir", run->shotDir.string()});
+    }
+    if (!run->actions.empty()) run->windowsBefore = listTopLevelWindows();
     {
         const fs::path logs = project->getProjectInternalPath() / "logs";
         static std::atomic<unsigned> counter{0};
@@ -2954,22 +3006,13 @@ void runBuildTool(const CallPtr& call) {
         }
         const double elapsed = secondsSince(run->started);
         if (!run->exited && !run->terminating) {
-            // look for the player's window (and raise it) as soon as it opens
-            if (!run->window && (!run->shots.empty() || !run->actions.empty()) && elapsed - run->lastWindowSearch >= 0.2) {
+            // the input's window (raised as soon as it opens): the timed screenshots need none
+            if (!run->window && !run->actions.empty() && elapsed - run->lastWindowSearch >= 0.2) {
                 run->lastWindowSearch = elapsed;
-                run->window = findPlayerWindow(run->pid, run->windowsBefore);
+                run->window = findPlayerWindow(run->pid, &run->windowsBefore);
                 if (run->window) run->windowFoundAt = elapsed;
             }
             runPlayerInput(*run, elapsed);
-            for (PlayerShot& shot : run->shots) {
-                if (shot.done || elapsed < shot.at) continue;
-                // a window raised a moment ago may not have drawn on top yet
-                if (run->window && elapsed < run->windowFoundAt + 0.3) break;
-                shot.done = true;
-                shot.capture = captureWindow(run->window, run->maxWidth);
-                shot.at = elapsed;
-                break;   // one per frame
-            }
         }
         if (run->exited) {
             // the rest of the output: wait for EOF briefly (a child of the player may hold the pipe)
@@ -3027,13 +3070,27 @@ void registerBuildTools(McpRegistry& registry) {
     using namespace schema;
 
     // Build And Run's Screenshot of this computer's player: run_build's window capture, on the main
-    // thread (Xlib's), asked for from the run's worker
-    platform::DeviceRuns::setHostCapture([](long pid, std::vector<uint8_t>& png, std::string& error) {
+    // thread (Xlib's), asked for from the run's worker; the windows as it starts, likewise
+    platform::DeviceRuns::HostCapture host;
+    host.windows = []() {
+        auto promise = std::make_shared<std::promise<std::vector<unsigned long>>>();
+        std::future<std::vector<unsigned long>> listed = promise->get_future();
+        getEditorHost().enqueueMainThreadTask([promise]() { promise->set_value(listTopLevelWindows()); });
+        // not listed in time: none (pid only), never an empty list, which would take any window
+        if (listed.wait_for(std::chrono::seconds(10)) != std::future_status::ready) return std::optional<std::vector<unsigned long>>();
+        return std::optional<std::vector<unsigned long>>(listed.get());
+    };
+    host.capture = [](long pid, const std::vector<unsigned long>* before, std::vector<uint8_t>& png, std::string& error) {
         auto promise = std::make_shared<std::promise<ScreenCapture>>();
         std::future<ScreenCapture> captured = promise->get_future();
-        getEditorHost().enqueueMainThreadTask([pid, promise]() {
-            const unsigned long window = findPlayerWindow(pid, {});
-            promise->set_value(window ? captureWindow(window, 4096) : ScreenCapture{});
+        std::optional<std::vector<unsigned long>> windows;
+        if (before) windows = *before;
+        getEditorHost().enqueueMainThreadTask([pid, windows, promise]() {
+            const unsigned long window = findPlayerWindow(pid, windows ? &*windows : nullptr);
+            ScreenCapture capture;
+            if (window) capture = captureWindow(window, 4096);
+            else capture.note = "no window of the player (headless, or not X11)";
+            promise->set_value(std::move(capture));
         });
         if (captured.wait_for(std::chrono::seconds(10)) != std::future_status::ready) {
             error = "the editor did not capture the player's window in time";
@@ -3041,12 +3098,13 @@ void registerBuildTools(McpRegistry& registry) {
         }
         ScreenCapture capture = captured.get();
         if (!capture.ok) {
-            error = capture.note.empty() ? "the player's window was not found (X11 only)" : capture.note;
+            error = capture.note;
             return false;
         }
         png = std::move(capture.png);
         return true;
-    });
+    };
+    platform::DeviceRuns::setHostCapture(std::move(host));
 
     {
         ToolDef tool;
@@ -3291,19 +3349,15 @@ ScreenCapture captureWindow(unsigned long window, int maxWidth) {
             capture.note = "could not read the screen";
             return;
         }
-        int x = 0, y = 0, w = rootAttr.width, h = rootAttr.height;
-        Window found = 0;
         XWindowAttributes attr;
-        if (window && XGetWindowAttributes(display, window, &attr) && attr.map_state == IsViewable) {
-            Window child;
-            int ax = 0, ay = 0;
-            XTranslateCoordinates(display, window, root, 0, 0, &ax, &ay, &child);
-            x = ax;
-            y = ay;
-            w = attr.width;
-            h = attr.height;
-            found = window;
+        if (!window || !XGetWindowAttributes(display, window, &attr) || attr.map_state != IsViewable) {
+            capture.note = "the player's window is not shown";
+            return;
         }
+        Window child;
+        int x = 0, y = 0;
+        XTranslateCoordinates(display, window, root, 0, 0, &x, &y, &child);
+        int w = attr.width, h = attr.height;
         // clip to the screen (XGetImage of the root fails outside it)
         const int x0 = std::max(0, x), y0 = std::max(0, y);
         const int x1 = std::min(rootAttr.width, x + w), y1 = std::min(rootAttr.height, y + h);
@@ -3364,9 +3418,8 @@ ScreenCapture captureWindow(unsigned long window, int maxWidth) {
         capture.ok = true;
         capture.width = finalW;
         capture.height = finalH;
-        capture.note = found ? "the player window (" + std::to_string(w) + "x" + std::to_string(h) + " at " +
-                                   std::to_string(x0) + "," + std::to_string(y0) + ")"
-                             : "the whole screen (no player window was found: the player may not have opened one)";
+        capture.note = "the player window (" + std::to_string(w) + "x" + std::to_string(h) + " at " + std::to_string(x0) + "," +
+                       std::to_string(y0) + ")";
     });
     if (xErrors && !capture.ok && capture.note.empty()) capture.note = "X error while capturing";
     XCloseDisplay(display);
@@ -3407,21 +3460,21 @@ Window findPidWindow(Display* display, Window parent, long pid, int depth) {
     return found;
 }
 
-unsigned long findPlayerWindow(long pid, const std::vector<unsigned long>& before) {
+unsigned long findPlayerWindow(long pid, const std::vector<unsigned long>* before) {
     Display* display = XOpenDisplay(nullptr);
     if (!display) return 0;
     Window found = 0;
     withXErrorsTrapped(display, [&]() {
         Window root = DefaultRootWindow(display);
         found = findPidWindow(display, root, pid, 0);
-        if (!found) {
+        if (!found && before) {
             // a player that does not set _NET_WM_PID: the topmost new window
             Window rootReturn, parentReturn;
             Window* children = nullptr;
             unsigned int count = 0;
             if (XQueryTree(display, root, &rootReturn, &parentReturn, &children, &count)) {
                 for (int i = static_cast<int>(count) - 1; i >= 0 && !found; i--) {
-                    if (std::find(before.begin(), before.end(), children[i]) != before.end()) continue;
+                    if (std::find(before->begin(), before->end(), children[i]) != before->end()) continue;
                     XWindowAttributes attr;
                     if (!XGetWindowAttributes(display, children[i], &attr)) continue;
                     if (attr.map_state != IsViewable || attr.width < 16 || attr.height < 16 || attr.c_class == InputOnly) continue;
@@ -3752,7 +3805,7 @@ std::vector<unsigned long> listTopLevelWindows() {
     return {};
 }
 
-unsigned long findPlayerWindow(long, const std::vector<unsigned long>&) {
+unsigned long findPlayerWindow(long, const std::vector<unsigned long>*) {
     return 0;
 }
 

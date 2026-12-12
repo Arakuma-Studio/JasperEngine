@@ -1,4 +1,4 @@
-# Local changes to sokol_gfx.h
+# Local changes to sokol_gfx.h and sokol_app.h
 
 `sokol_gfx.h` is vendored from upstream `master` with local changes. Every changed line carries
 a `// JasperEngine:` comment; the git history has the full diffs. This file lists the changes
@@ -176,3 +176,17 @@ same attachments was complete.
 
 Status: local (works around a driver's state tracking); upstream may still want it, as any sokol
 user mixing MSAA and single-sampled passes on that emulator hits it.
+
+## sokol_app.h: _NET_WM_PID on the X11 window
+
+The editor finds the window of a player it launched (run_build's `input`, Build And Run's
+Screenshot) by the EWMH `_NET_WM_PID` property; upstream sets none, so the editor had to guess
+"a new window", and a guess can be the editor's own window (#989).
+
+- `_sapp_x11_t` gains `NET_WM_PID`, interned in `_sapp_x11_init_extensions`;
+  `_sapp_x11_create_window` sets it to `getpid()` (`XA_CARDINAL`, 32 bits) after
+  `XSetWMProtocols`. The Linux includes gain `<unistd.h>`.
+- X11 only: Wayland, Windows, macOS and the other platforms are unchanged.
+- Marked `JasperEngine: ... (PATCHES.md)`.
+
+Status: to be offered upstream (GLFW and SDL set it too).

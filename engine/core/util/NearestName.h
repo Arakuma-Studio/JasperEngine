@@ -104,25 +104,32 @@ inline std::string FoldedName(std::string_view name)
 /// NearestName for identifiers an agent types (MCP tool, argument, key and enum names): first a
 /// candidate equal to `target` once both are folded (a camelCase spelling of a snake_case name, a
 /// missing or extra '_'), then NearestName as written, then NearestName of the folded names (a
-/// typo on top of a case confusion). "" when nothing is close enough.
+/// typo on top of a case confusion). "" when nothing is close enough. Never `target` itself: a
+/// caller that rejected a listed name ("did you mean 'scripts'?" for "scripts") must say why
+/// instead.
 template <typename Range>
 std::string NearestIdentifier(std::string_view target, const Range& candidates,
                               size_t maxDistance = kNearestNameMaxDistance)
 {
-    const std::string folded = FoldedName(target);
+    std::vector<std::string_view> others;
     for (const auto& candidate : candidates)
     {
         const std::string_view sv(candidate);
+        if (sv != target)
+            others.push_back(sv);
+    }
+    const std::string folded = FoldedName(target);
+    for (const std::string_view sv : others)
+    {
         if (FoldedName(sv) == folded)
             return std::string(sv);
     }
-    std::string best = NearestName(target, candidates, maxDistance);
+    std::string best = NearestName(target, others, maxDistance);
     if (!best.empty())
         return best;
     size_t bestDist = maxDistance + 1;
-    for (const auto& candidate : candidates)
+    for (const std::string_view sv : others)
     {
-        const std::string_view sv(candidate);
         const size_t d = LevenshteinCapped(folded, FoldedName(sv), maxDistance);
         if (d < bestDist)
         {

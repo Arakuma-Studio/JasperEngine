@@ -4591,6 +4591,22 @@ namespace {
         return Json(McpValues::number(static_cast<float>(value))).dump();
     }
 
+    // Whole fields whose edits belong to a tool of their own (the tool keeps what a raw value would
+    // break: a script's file, class and declared properties; a layer's tiles and values): set_properties
+    // refuses them and names it. Their parts set here stay settable (scripts[i].<name>, scripts[i].enabled)
+    struct DedicatedToolRoute {
+        ComponentType component;
+        const char* property;
+        const char* route;
+    };
+    constexpr DedicatedToolRoute kDedicatedToolRoutes[] = {
+        {ComponentType::ScriptComponent, "scripts",
+         "attach_script adds a script, detach_script removes one, update_script_entry changes one; "
+         "set_script_properties sets their property values"},
+        {ComponentType::TilemapLayerComponent, "bakedTiles", "import_tilemap writes a layer's baked tiles"},
+        {ComponentType::TilemapLayerComponent, "valueTable", "edit_tilemap's values op edits a Values layer"},
+    };
+
     // "0..255", "at least 0", "at most 1"
     std::string rangeText(const reflect::FieldDesc& field) {
         const bool low = std::isfinite(field.min);
@@ -4616,6 +4632,13 @@ bool McpValues::checkReflectedChanges(std::vector<Change>& changes, std::vector<
                 warnings.push_back(std::string(desc->key) + "." + change.property + " is now " + desc->key + "." + canonical);
                 change.property = canonical;
             }
+        }
+        const auto routed = std::find_if(std::begin(kDedicatedToolRoutes), std::end(kDedicatedToolRoutes), [&](const DedicatedToolRoute& r) {
+            return r.component == change.component && change.property == r.property;
+        });
+        if (routed != std::end(kDedicatedToolRoutes)) {
+            error = component + "." + change.property + " is not set here: " + routed->route + ".";
+            return false;
         }
         if (field->flags & (reflect::ReadOnly | reflect::NoMcpWrite | reflect::Derived)) {
             error = component + "." + change.property + " is read-only: the editor sets it.";
