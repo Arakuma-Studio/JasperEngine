@@ -20,6 +20,9 @@
 #include "component/InstancedMeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/SpriteSkinComponent.h"
+#include "component/SpriteComponent.h"
+#include "component/TilemapComponent.h"
+#include "component/TilemapLayerComponent.h"
 #include "sprite/SpriteSkinning.h"
 #include "pixelart/PixelSnap.h"
 #include "shader/ShaderManifest.h"
@@ -5057,6 +5060,25 @@ bool MeshSystem::findLinkedMaterial(const std::string& path, Material& out){
         }
     }
     return false;
+}
+
+bool MeshSystem::drawsComponentTexture(EntityRegistry* registry, Entity entity){
+    return registry &&
+           ((registry->isComponentRegistered<SpriteComponent>() && registry->findComponent<SpriteComponent>(entity)) ||
+            (registry->isComponentRegistered<TilemapComponent>() && registry->findComponent<TilemapComponent>(entity)) ||
+            (registry->isComponentRegistered<TilemapLayerComponent>() && registry->findComponent<TilemapLayerComponent>(entity)));
+}
+
+void MeshSystem::keepRendererTexture(EntityRegistry* registry, Entity entity, const Material& current, Material& incoming){
+    if (incoming.name.empty() || !drawsComponentTexture(registry, entity))
+        return;
+    // its own: a file, an atlas page, a render target or generated pixels (a path whose load
+    // failed is still the one it saves), or a sheet's page: a sheet sprite saves only the page's
+    // sampler, its page is set when it is built
+    const Texture& own = current.baseColorTexture;
+    const SpriteComponent* sprite = registry->isComponentRegistered<SpriteComponent>() ? registry->findComponent<SpriteComponent>(entity) : nullptr;
+    if (!own.getPath().empty() || !own.empty() || (sprite && !sprite->sheet.empty()))
+        incoming.baseColorTexture = own;
 }
 
 bool MeshSystem::createMesh(MeshComponent& mesh, const std::vector<Vector3>& positions, const std::vector<Vector3>& normals,

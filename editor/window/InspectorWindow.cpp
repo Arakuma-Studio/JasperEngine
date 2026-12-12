@@ -6078,8 +6078,11 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                                     for (Entity& entity : entities) {
                                         PropertyData prop = Catalog::findProperty(sceneProject->scene, entity, cpType, id);
                                         Material* matRef = static_cast<Material*>(prop.ref);
-                                        if (*matRef != cachedMatDropMaterial) {
-                                            *matRef = cachedMatDropMaterial;
+                                        // as the link will be: a Sprite or Tilemap keeps its own texture (#978)
+                                        Material previewed = cachedMatDropMaterial;
+                                        MeshSystem::keepRendererTexture(sceneProject->scene, entity, matDropOriginals[entity], previewed);
+                                        if (*matRef != previewed) {
+                                            *matRef = previewed;
                                             MeshComponent* mesh = sceneProject->scene->findComponent<MeshComponent>(entity);
                                             if (mesh) {
                                                 auto pos = id.find('[');
