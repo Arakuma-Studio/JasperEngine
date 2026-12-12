@@ -305,6 +305,45 @@ class GateTest(unittest.TestCase):
         status, out = self.gate(needs_for(p, unit="failure"), p, reps(core=40, editor_1=30, editor_2=31))
         self.assertEqual(status, 1, out)
 
+    def test_every_htmlui_and_core_half_must_run_tests(self):
+        # the core and HTML UI tests run in two halves each (unit-core-1, -2; htmlui-1, -2): each must
+        # report tests and pass, and a plan of one htmlui job (a push's, an older plan) still means htmlui
+        p = plan()
+        p["unit_jobs"] = ["core-1", "core-2", "editor-1", "editor-2"]
+        p["htmlui_jobs"] = ["htmlui-1", "htmlui-2"]
+
+        def reps(**ran):
+            out = [r for r in reports_for(p) if r["lane"] not in ("unit", "htmlui")]
+            for job, n in ran.items():
+                out.append({"lane": job.replace("_", "-"), "status": "success", "sha": "", "commands": [],
+                            "failures": [], "artifacts": [], "tests": {"ran": n, "failed": 0, "skipped": 0, "disabled": 0}})
+            return out
+
+        every = dict(unit_core_1=3600, unit_core_2=3599, unit_editor_1=30, unit_editor_2=31, htmlui_1=900, htmlui_2=2700)
+        status, out = self.gate(needs_for(p), p, reps(**every))
+        self.assertEqual(status, 0, out)
+        self.assertRegex(out, r"(?m)^unit-core-2\s+success\s+ok \(3599 tests\)$")
+        self.assertRegex(out, r"(?m)^htmlui-1\s+success\s+ok \(900 tests\)$")
+        self.assertRegex(out, r"(?m)^htmlui-2\s+success\s+ok \(2700 tests\)$")
+        self.assertNotRegex(out, r"(?m)^htmlui\s")
+        for job, problem in (("htmlui_2", "0 tests ran"), ("unit_core_1", "0 tests ran")):
+            status, out = self.gate(needs_for(p), p, reps(**dict(every, **{job: 0})))
+            self.assertEqual(status, 1, out)
+            self.assertRegex(out, rf"(?m)^{job.replace('_', '-')}\s+success\s+FAIL: {problem}$")
+        for job in ("htmlui_1", "unit_core_2"):
+            status, out = self.gate(needs_for(p), p, reps(**{k: v for k, v in every.items() if k != job}))
+            self.assertEqual(status, 1, out)
+            self.assertRegex(out, rf"(?m)^{job.replace('_', '-')}\s+success\s+FAIL: no report, so no proof tests ran$")
+        # advisory during rollout (htmlui-<k> is the htmlui lane's): listed, not failing
+        status, out = self.gate(needs_for(p), p, reps(**dict(every, htmlui_2=0)), advisory="htmlui")
+        self.assertEqual(status, 0, out)
+        self.assertRegex(out, r"(?m)^htmlui-2\s+success\s+advisory \(rollout\): 0 tests ran$")
+        # one job
+        p["htmlui_jobs"] = ["htmlui"]
+        status, out = self.gate(needs_for(p), p, reps(**{k: v for k, v in every.items() if not k.startswith("htmlui")}, htmlui=50))
+        self.assertEqual(status, 0, out)
+        self.assertRegex(out, r"(?m)^htmlui\s+success\s+ok \(50 tests\)$")
+
     def test_every_asan_job_must_run_tests(self):
         # ASan runs one job per test binary (asan-core, asan-editor): each planned one must report tests
         p = plan()

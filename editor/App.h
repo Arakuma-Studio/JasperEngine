@@ -361,7 +361,7 @@ namespace jasperengine::editor{
         MainToolbar* mainToolbar;
         StatusBar* statusBar;
         // S29: version control (Commit, History, Scene Diff, Conflicts, the banners and menus)
-        vcs::VcsUi* vcsUi;
+        vcs::VcsUi* vcsUi = nullptr;
 
         LoadingWindow* loadingWindow;
 
@@ -671,6 +671,7 @@ namespace jasperengine::editor{
         // Runs a project switch between frames, with the loading screen (EditorHost)
         void requestProjectChange(std::function<void()> change) override;
         void playStarting(uint32_t sceneId) override;
+        void applyPlayViewSize() override;
 
         void handleExternalDrop(const std::vector<std::string>& paths);
         void handleExternalDragEnter();

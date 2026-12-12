@@ -109,6 +109,15 @@ namespace jasperengine::editor {
         // fails ("runtime error at load: ...") or whose property defaults can't be read is an
         // error. path names the chunk and the findings.
         static LuaScriptCheck checkLuaScript(const std::string& code, const std::string& path, lua_State* L);
+        // The test root (docs/game-tests.md) when `file` is one of the *.test.lua files run_tests
+        // runs (gametests::findRoot, TestScan::listFiles), else empty
+        static std::filesystem::path gameTestRootOf(const std::filesystem::path& projectRoot, const std::filesystem::path& file);
+        // A game test file: its syntax, then its top level run in L (an isolated state) with the
+        // Test API the runner binds, declaring its cases (TestChunk::load); no case body runs. A
+        // load error, a Test call that is not a declaration, a refused option or a duplicate case
+        // name is an error. path names the chunk and the findings.
+        static LuaScriptCheck checkGameTestScript(const std::string& code, const std::string& path, lua_State* L,
+                                                  const std::filesystem::path& testRoot);
 
         // An isolated lua_State for checkLuaScript and the editor's reading of script properties
         // (ProjectUtils::readLuaScriptProperties), any thread: no io, os
