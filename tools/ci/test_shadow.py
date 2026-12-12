@@ -45,8 +45,8 @@ class Judge(unittest.TestCase):
 
     def test_scopes(self):
         self.assertEqual([sh.scope(x) for x in ("unit-core", "unit-editor-2", "asan-editor", "asan-core", "htmlui",
-                                                 "mcp-7", "linux", "windows-editor-tests")],
-                         ["core", "editor", "editor", "core", "htmlui", "mcp", None, None])
+                                                 "mcp-7", "linux", "windows-editor-tests", "unit-core-1", "htmlui-2")],
+                         ["core", "editor", "editor", "core", "htmlui", "mcp", None, None, "core", "htmlui"])
 
     def test_misses_and_what_was_caught(self):
         reports = [report("unit-core", [("test", "Foo.Adds"), ("test", "Baz.Breaks"), ("build", "error: x")]),

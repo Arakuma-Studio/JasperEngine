@@ -60,6 +60,12 @@ namespace {
                 Input::endFixedStep();
             }
         }
+
+        // a frame that advances the input clock (Touch.time, deltaTime), as the engine's loop does
+        static void runTimedFrame(double dt){
+            Input::beginFrame(dt, InputSuppression());
+            Input::endFrame();
+        }
     };
 
 }
@@ -337,22 +343,49 @@ TEST_F(InputEdgeTest, ScrollDeltaPerWindow){
 }
 
 TEST_F(InputEdgeTest, TouchBeganEndedSameWindow){
+    // Unity's phases: a tap inside one window is BEGAN in its first frame, ENDED in the next
     Engine::systemTouchStart(1, 50, 50);
     Engine::systemTouchMove(1, 60, 50);
     Engine::systemTouchEnd(1, 60, 50);
     EXPECT_TRUE(Input::getTouches().empty());
-    runFrame();
+    runTimedFrame(0.02);
     ASSERT_EQ(Input::getTouchCount(), 1u);
     Touch touch = Input::getTouch(0);
     EXPECT_EQ(touch.pointer, 1);
-    EXPECT_EQ(touch.phase, TouchPhase::ENDED);
+    EXPECT_EQ(touch.fingerId, 1);
+    EXPECT_EQ(touch.phase, TouchPhase::BEGAN);
     EXPECT_TRUE(touch.began);
+    EXPECT_EQ(touch.tapCount, 1);
     inputEdgeExpectVector(touch.startPosition, Vector2(50, 50));
     inputEdgeExpectVector(touch.position, Vector2(60, 50));
     inputEdgeExpectVector(touch.delta, Vector2(10, 0));
+    inputEdgeExpectVector(touch.deltaPosition, Vector2(10, 0));
+    EXPECT_FLOAT_EQ(touch.deltaTime, 0.0f);
+    EXPECT_NEAR(touch.time, 0.02f, 1e-5f);
+    Touch byId;
+    ASSERT_TRUE(Input::findTouchById(1, byId));
+    EXPECT_EQ(byId.phase, TouchPhase::BEGAN);
+    // the edges are a button's: both in the tap's frame
     EXPECT_TRUE(Input::getTouchDown(1));
     EXPECT_TRUE(Input::getTouchUp(1));
     EXPECT_TRUE(Input::getTouches().empty());
+    EXPECT_EQ(Input::numTouches(), 0u);
+
+    runTimedFrame(0.02);
+    ASSERT_EQ(Input::getTouchCount(), 1u);
+    touch = Input::getTouch(0);
+    EXPECT_EQ(touch.fingerId, 1);
+    EXPECT_EQ(touch.phase, TouchPhase::ENDED);
+    EXPECT_FALSE(touch.began);
+    EXPECT_EQ(touch.tapCount, 1);
+    inputEdgeExpectVector(touch.startPosition, Vector2(50, 50));
+    inputEdgeExpectVector(touch.position, Vector2(60, 50));
+    inputEdgeExpectVector(touch.delta, Vector2(0, 0));
+    inputEdgeExpectVector(touch.deltaPosition, Vector2(0, 0));
+    EXPECT_NEAR(touch.deltaTime, 0.02f, 1e-5f);
+    EXPECT_NEAR(touch.time, 0.04f, 1e-5f);
+    EXPECT_FALSE(Input::getTouchDown(1));
+    EXPECT_FALSE(Input::getTouchUp(1));
 
     runFrame();
     EXPECT_EQ(Input::getTouchCount(), 0u);
@@ -389,9 +422,170 @@ TEST_F(InputEdgeTest, TouchBeganEndedSameWindow){
     runFrame();
     ASSERT_EQ(Input::getTouchCount(), 1u);
     EXPECT_EQ(Input::getTouch(0).pointer, 0);
-    EXPECT_EQ(Input::getTouch(0).phase, TouchPhase::ENDED);
+    EXPECT_EQ(Input::getTouch(0).phase, TouchPhase::BEGAN);
     EXPECT_TRUE(Input::getTouchDown(0));
     EXPECT_TRUE(Input::getTouchUp(0));
+    // its mouse button is a button: both edges in that frame, nothing in the next
+    EXPECT_TRUE(Input::getMouseButtonDown(D_MOUSE_BUTTON_LEFT));
+    EXPECT_TRUE(Input::getMouseButtonUp(D_MOUSE_BUTTON_LEFT));
+    runFrame();
+    ASSERT_EQ(Input::getTouchCount(), 1u);
+    EXPECT_EQ(Input::getTouch(0).phase, TouchPhase::ENDED);
+    EXPECT_FALSE(Input::getMouseButtonDown(D_MOUSE_BUTTON_LEFT));
+    EXPECT_FALSE(Input::getMouseButtonUp(D_MOUSE_BUTTON_LEFT));
+}
+
+TEST_F(InputEdgeTest, TouchQuickTapsSpanTwoFrames){
+    // what the docs' `phase == Began` loop and a `began` loop each count, per frame
+    int beganPhases = 0, beganFlags = 0, endedPhases = 0, canceledPhases = 0;
+    auto countFrame = [&](){
+        for (size_t i = 0; i < Input::getTouchCount(); i++){
+            const Touch touch = Input::getTouch(i);
+            if (touch.phase == TouchPhase::BEGAN) beganPhases++;
+            if (touch.began) beganFlags++;
+            if (touch.phase == TouchPhase::ENDED) endedPhases++;
+            if (touch.phase == TouchPhase::CANCELED) canceledPhases++;
+            if (touch.began) {
+                EXPECT_EQ(touch.phase, TouchPhase::BEGAN) << "began only with its phase";
+            }
+        }
+    };
+    auto phaseOf = [](size_t index){ return Input::getTouch(index).phase; };
+
+    // begin, a frame, end: unchanged
+    Engine::systemTouchStart(4, 10, 10);
+    runFrame();
+    countFrame();
+    ASSERT_EQ(Input::getTouchCount(), 1u);
+    EXPECT_EQ(phaseOf(0), TouchPhase::BEGAN);
+    Engine::systemTouchEnd(4, 10, 10);
+    runFrame();
+    countFrame();
+    ASSERT_EQ(Input::getTouchCount(), 1u);
+    EXPECT_EQ(phaseOf(0), TouchPhase::ENDED);
+    EXPECT_FALSE(Input::getTouch(0).began);
+    runFrame();
+    EXPECT_EQ(Input::getTouchCount(), 0u);
+    EXPECT_EQ(beganPhases, 1);
+    EXPECT_EQ(beganFlags, 1);
+    EXPECT_EQ(endedPhases, 1);
+
+    // two fingers: one held, one tapped in the same window; the fingers down first
+    beganPhases = beganFlags = endedPhases = 0;
+    Engine::systemTouchStart(1, 10, 10);
+    Engine::systemTouchStart(2, 200, 100);
+    Engine::systemTouchEnd(1, 10, 10);
+    runFrame();
+    countFrame();
+    ASSERT_EQ(Input::getTouchCount(), 2u);
+    EXPECT_EQ(Input::getTouch(0).fingerId, 2);
+    EXPECT_EQ(phaseOf(0), TouchPhase::BEGAN);
+    EXPECT_EQ(Input::getTouch(1).fingerId, 1);
+    EXPECT_EQ(phaseOf(1), TouchPhase::BEGAN);
+    runFrame();
+    countFrame();
+    ASSERT_EQ(Input::getTouchCount(), 2u);
+    EXPECT_EQ(Input::getTouch(0).fingerId, 2);
+    EXPECT_EQ(phaseOf(0), TouchPhase::STATIONARY);
+    EXPECT_EQ(Input::getTouch(1).fingerId, 1);
+    EXPECT_EQ(phaseOf(1), TouchPhase::ENDED);
+    Engine::systemTouchEnd(2, 200, 100);
+    runFrame();
+    countFrame();
+    ASSERT_EQ(Input::getTouchCount(), 1u);
+    EXPECT_EQ(phaseOf(0), TouchPhase::ENDED);
+    runFrame();
+    EXPECT_EQ(Input::getTouchCount(), 0u);
+    EXPECT_EQ(beganPhases, 2);
+    EXPECT_EQ(beganFlags, 2);
+    EXPECT_EQ(endedPhases, 2);
+
+    // a second tap starts while the first is still to be reported ENDED: both are listed,
+    // the finger down first, and it is the one getTouchById finds; it counts on the tap
+    beganPhases = beganFlags = endedPhases = 0;
+    Engine::systemTouchStart(5, 50, 50);
+    Engine::systemTouchEnd(5, 50, 50);
+    runFrame();
+    countFrame();
+    Engine::systemTouchStart(5, 52, 50);
+    runFrame();
+    countFrame();
+    ASSERT_EQ(Input::getTouchCount(), 2u);
+    EXPECT_EQ(phaseOf(0), TouchPhase::BEGAN);
+    EXPECT_EQ(Input::getTouch(0).tapCount, 2);
+    inputEdgeExpectVector(Input::getTouch(0).position, Vector2(52, 50));
+    EXPECT_EQ(phaseOf(1), TouchPhase::ENDED);
+    EXPECT_EQ(Input::getTouch(1).tapCount, 1);
+    Touch byId;
+    ASSERT_TRUE(Input::findTouchById(5, byId));
+    EXPECT_EQ(byId.phase, TouchPhase::BEGAN);
+    inputEdgeExpectVector(byId.position, Vector2(52, 50));
+    runFrame();
+    countFrame();
+    ASSERT_EQ(Input::getTouchCount(), 1u);
+    EXPECT_EQ(phaseOf(0), TouchPhase::STATIONARY);
+    Engine::systemTouchEnd(5, 52, 50);
+    runFrame();
+    countFrame();
+    runFrame();
+    EXPECT_EQ(Input::getTouchCount(), 0u);
+    EXPECT_EQ(beganPhases, 2);
+    EXPECT_EQ(beganFlags, 2);
+    EXPECT_EQ(endedPhases, 2);
+
+    // two taps of one finger inside one window: both BEGAN, then both ENDED, in order
+    beganPhases = beganFlags = endedPhases = 0;
+    runFrame();
+    runFrame();
+    Engine::systemTouchStart(6, 100, 100);
+    Engine::systemTouchEnd(6, 100, 100);
+    Engine::systemTouchStart(6, 102, 100);
+    Engine::systemTouchEnd(6, 102, 100);
+    runFrame();
+    countFrame();
+    ASSERT_EQ(Input::getTouchCount(), 2u);
+    EXPECT_EQ(phaseOf(0), TouchPhase::BEGAN);
+    EXPECT_EQ(phaseOf(1), TouchPhase::BEGAN);
+    EXPECT_EQ(Input::getTouch(0).tapCount, 1);
+    EXPECT_EQ(Input::getTouch(1).tapCount, 2);
+    runFrame();
+    countFrame();
+    ASSERT_EQ(Input::getTouchCount(), 2u);
+    EXPECT_EQ(phaseOf(0), TouchPhase::ENDED);
+    EXPECT_EQ(phaseOf(1), TouchPhase::ENDED);
+    EXPECT_EQ(Input::getTouch(1).tapCount, 2);
+    runFrame();
+    EXPECT_EQ(Input::getTouchCount(), 0u);
+    EXPECT_EQ(beganPhases, 2);
+    EXPECT_EQ(beganFlags, 2);
+    EXPECT_EQ(endedPhases, 2);
+
+    // a touch cancelled in the window it began in: BEGAN, then CANCELED
+    beganPhases = beganFlags = endedPhases = 0;
+    Engine::systemTouchStart(8, 300, 200);
+    Engine::systemTouchCancel(8);
+    runFrame();
+    countFrame();
+    ASSERT_EQ(Input::getTouchCount(), 1u);
+    EXPECT_EQ(phaseOf(0), TouchPhase::BEGAN);
+    runFrame();
+    countFrame();
+    ASSERT_EQ(Input::getTouchCount(), 1u);
+    EXPECT_EQ(phaseOf(0), TouchPhase::CANCELED);
+    EXPECT_FALSE(Input::getTouch(0).began);
+    runFrame();
+    EXPECT_EQ(Input::getTouchCount(), 0u);
+    EXPECT_EQ(beganPhases, 1);
+    EXPECT_EQ(canceledPhases, 1);
+    EXPECT_EQ(endedPhases, 0);
+
+    // a Play start drops a carried end
+    Engine::systemTouchStart(9, 20, 20);
+    Engine::systemTouchEnd(9, 20, 20);
+    runFrame();
+    Input::resetFrameState();
+    runFrame();
+    EXPECT_EQ(Input::getTouchCount(), 0u);
 }
 
 TEST_F(InputEdgeTest, GamepadEdgesPerPad){
@@ -438,6 +632,8 @@ TEST_F(InputEdgeTest, LatchAllocatesNothing){
     Engine::systemTouchStart(3, 10, 10);
     // warm up: every window seen once
     for (int i = 0; i < 3; i++){
+        Engine::systemTouchStart(4, 300, 300);
+        Engine::systemTouchEnd(4, 300, 300);
         Engine::systemKeyDown(D_KEY_A + i, false, 0);
         Engine::systemKeyUp(D_KEY_A + i, false, 0);
         runFrame(1);
@@ -450,6 +646,9 @@ TEST_F(InputEdgeTest, LatchAllocatesNothing){
         Engine::systemGamepadButtonDown(1, i % Input::GAMEPAD_BUTTONS);
         Engine::systemGamepadButtonUp(1, i % Input::GAMEPAD_BUTTONS);
         Engine::systemTouchMove(3, 10.0f + i, 10);
+        // a quick tap: its end is carried to the next latch
+        Engine::systemTouchStart(4, 300, 300);
+        Engine::systemTouchEnd(4, 300, 300);
         Engine::systemMouseScroll(0, 1, 0);
         testsupport::ThreadAllocationCount count;
         runFrame(i % 3);

@@ -5,11 +5,12 @@
     python3 tools/ci/time_budget.py allow <suite> <test or file> <seconds> --reason "<why>" [--file] [--total]
     python3 tools/ci/time_budget.py ratchet --lane mcp-3 build/test-results/mcp.json     # lower what got cheaper
 
-Suites follow the CI lane: unit-core is core, unit-editor-<k> editor, htmlui htmlui, mcp and mcp-<k> mcp;
+Suites follow the CI lane: unit-core and unit-core-<k> are core, unit-editor-<k> editor, htmlui and htmlui-<k>
+htmlui, mcp and mcp-<k> mcp;
 a sanitizer or platform lane runs the same tests slower and has no budget. A test may take its suite's
 `test_cap`, an MCP file `file_cap`, unless tests/files lists it with its measured seconds and a reason;
 a listed one may grow by `tolerance` (a runner's noise) before it is over. A suite's `total` (and
-`total_tolerance`) is checked on a complete run only (no filter: the merge queue's unit and HTML UI lanes; the editor's parts add up).
+`total_tolerance`) is checked on a complete run only (no filter: the merge queue's unit and HTML UI lanes; a suite's parts add up).
 The MCP tests PR and merge-queue shards never run (a file without CI = True; a test that reads
 JASPER_SLOW_BUILD, which builds a real game) take no cap: only an entry of their own budgets one, and the
 report counts them in a line. A shard that ran them (the nightly's) is loaded by them, so its other tests
@@ -35,8 +36,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 BUDGET_FILE = Path(__file__).resolve().parent / "time-budget.json"
-LANE_SUITES = ((re.compile(r"^unit-core$"), "core"), (re.compile(r"^unit-editor(-\d+)?$"), "editor"),
-               (re.compile(r"^htmlui$"), "htmlui"), (re.compile(r"^mcp(-[A-Za-z0-9_]+)?$"), "mcp"))
+LANE_SUITES = ((re.compile(r"^unit-core(-\d+)?$"), "core"), (re.compile(r"^unit-editor(-\d+)?$"), "editor"),
+               (re.compile(r"^htmlui(-\d+)?$"), "htmlui"), (re.compile(r"^mcp(-[A-Za-z0-9_]+)?$"), "mcp"))
 SHOWN = 15          # findings a lane's report keeps
 MCP_TESTS = Path(__file__).resolve().parent.parent / "mcp" / "tests"
 RUN_TESTS = MCP_TESTS.parent / "run_tests.py"   # (its is_ci_file says what the CI suite is)
@@ -239,7 +240,7 @@ def check_totals(budget: dict, lanes: list[dict]) -> list[dict]:
 
 
 def complete_run(command: str) -> bool:
-    """A lane command that runs its whole suite: no gtest filter, no MCP selection (UNIT_SHARD parts add up)"""
+    """A lane command that runs its whole suite: no gtest filter, no MCP selection (UNIT_SHARD and HTMLUI_SHARD halves add up)"""
     return "--gtest_filter" not in command and "mcp_shard" not in command and "mcp-tests" not in command
 
 
