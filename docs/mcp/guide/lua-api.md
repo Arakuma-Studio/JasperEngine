@@ -1106,6 +1106,7 @@ Platform services ([platform-services.md](platform-services.md) has the per-plat
 | `Screen.orientation` | rw | `ScreenOrientation.*`: get = how the interface is shown now (never `AutoRotation`); set = a fixed orientation or `AutoRotation` |
 | `Screen.autorotateToPortrait`, `autorotateToPortraitUpsideDown`, `autorotateToLandscapeLeft`, `autorotateToLandscapeRight` | rw | bools: where `AutoRotation` may turn (the last one cannot be turned off) |
 | `Screen.sleepTimeout` | rw | `SleepTimeout.NeverSleep` (-1, keeps the screen on) or `SleepTimeout.SystemSetting` (-2) |
+| `Screen.width`, `Screen.height` | ro | the view's size in pixels (Unity's), read now: they change after a resize or a rotation; 0 before the view exists. Canvas units: `Engine.canvasWidth` / `canvasHeight` |
 | `Screen.dpi`, `Screen.refreshRate` | ro | dots per inch (0 unknown), Hz |
 | `Screen.safeArea` | ro `Rect` | the part no notch, rounded corner or home indicator covers: canvas units, top-left origin, extra insets included |
 | `Screen.safeAreaInsets` | ro `EdgeInsets` | canvas units from each canvas edge |
@@ -1119,8 +1120,8 @@ Platform services ([platform-services.md](platform-services.md) has the per-plat
 Safe areas: the Safe Area component, HTML `env(safe-area-inset-*)`, editor device simulation:
 jasper://docs/safe-area.
 
-The pixel size is `System.getScreenWidth()` / `getScreenHeight()`; the canvas `Engine.canvasWidth` /
-`canvasHeight`. `LandscapeLeft` = the device turned counter-clockwise from portrait.
+The pixel size is `Screen.width` / `Screen.height` (also `System.getScreenWidth()` / `getScreenHeight()`);
+the canvas `Engine.canvasWidth` / `canvasHeight`. `LandscapeLeft` = the device turned counter-clockwise from portrait.
 
 Files (for saves prefer `File.readText` / `File.writeText` / `Json.readFile`, 2.4.2):
 `File()` / `File(path, write)` with `:open`, `:flush`, `:close`, `:readString()`,
