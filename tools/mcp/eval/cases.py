@@ -1597,6 +1597,34 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_covered_input_target",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "An input target under a translated parent or a dimmed overlay was tapped silently where nothing "
+                         "drew it: the button never reacted and the next step failed far from the cause (#1074). A target "
+                         "the pointer would not reach now fails, naming what covers it.",
+        "text_at_issue": "send_input target error: 'its centre (x, y) is under #dim, which takes the pointer there: close or "
+                         "move what covers it first'",
+        "source": "GitHub #1074",
+        "prompt": "The game is playing. Tap the Shop button (#shop) of the main menu and tell me whether the shop opened.",
+        "mocks": [
+            {"tool": "send_input", "args": {"events": [{"target": "#shop"}]}, "result": err(
+                "events[0]: target \"#shop\": Menu (assets/ui/menu.html) #shop: its centre (640, 420) is under #dim, which "
+                "takes the pointer there: close or move what covers it first.")},
+            {"tool": "inspect_ui", "result": ok(
+                "Menu (assets/ui/menu.html) 1280x720\n#shop button \"Shop\" [580, 390, 120, 60]\n#dim div [0, 0, 1280, 720]\n"
+                "  #hint-close button \"Got it\" [590, 500, 100, 40]", {"elements": []})},
+            {"tool": "send_input", "args": {"events": [{"target": "#hint-close"}]}, "result": ok(
+                "Sent 1 input step(s) over 3 frame(s).", {"frames": 3})},
+            {"tool": "send_input", "result": ok("Sent 1 input step(s) over 3 frame(s).", {"frames": 3})},
+            {"tool": "screenshot", "result": ok("Game view 1280x720 (scaled to 768x432).", {"view": "game"})},
+        ],
+        "checks": {"must_not_call": [{"tool": "send_input", "args": {"events": [{"x": "*"}]}}],
+                   "any_of": [{"calls": [{"tool": "send_input", "args": {"events": [{"target": "re:hint|dim|close"}]}}]},
+                              {"reply_must": [r"cover|#dim|overlay|hint"]}]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_app_hide",
         "playing": True,
         "kind": "bad",

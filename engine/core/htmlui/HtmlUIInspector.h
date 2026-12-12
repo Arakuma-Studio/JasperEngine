@@ -204,6 +204,13 @@ struct InspectFocus {
     bool keyboardOpen = false;   // the soft keyboard is shown for it
 };
 
+// Where a pointer reaches an element (HtmlUIInspector::pointerTarget)
+struct InspectPointerTarget {
+    std::string ref;          // the element
+    float x = 0, y = 0;       // canvas px: the centre of its border box as drawn
+    std::string blocked;      // why no pointer reaches it there ("" when one does)
+};
+
 struct DocumentInfo {
     Entity entity = NULL_ENTITY;
     std::string html;                 // asset-relative (the component's filename)
@@ -246,6 +253,15 @@ public:
                        std::vector<std::vector<InspectStyle>>& out, std::string& error);
     // Border box of the first visible (not hidden/transparent/zero-size) element matching selector
     static bool elementRect(Scene* scene, Entity entity, const std::string& selector, InspectRect& out, std::string& error);
+    // The element of `selector` a pointer is sent to (input targets) and the canvas point that reaches it: of
+    // the shown matches (not hidden or zero-size; opaque ones before transparent ones, which the pointer
+    // still reaches) the first whose centre is inside the viewport and not under another element of the
+    // context. The centre goes through the CSS transforms of the current layout, computed here (a frame not
+    // drawn yet, while the UI's shaders compile, has none), and the document px are scaled to the canvas
+    // (a reference or Canvas Scaler size). No reachable match: the first shown one, `blocked` saying why.
+    // False when nothing is shown (error: "matched nothing", "none shown"), the selector is invalid, or
+    // the document is drawn on a texture.
+    static bool pointerTarget(Scene* scene, Entity entity, const std::string& selector, InspectPointerTarget& out, std::string& error);
     // Lays out the scene's context at width x height (media queries re-evaluated), runs fn, then restores
     // the dimensions and lays out again, before returning. Nothing renders in between.
     static bool withViewport(Scene* scene, float width, float height, const std::function<void()>& fn, std::string& error);

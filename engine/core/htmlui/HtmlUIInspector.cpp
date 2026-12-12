@@ -11,6 +11,7 @@
 #include "widgets/ItemsViewElement.h"
 #include "widgets/TooltipManager.h"
 
+#include "Engine.h"
 #include "Scene.h"
 #include "component/UIDocumentComponent.h"
 #include "htmlui/HtmlUIContext.h"
@@ -219,6 +220,20 @@ namespace {
             bottom = std::max(bottom, projected.y);
         }
         return InspectRect{left, top, right - left, bottom - top};
+    }
+
+    // a layout-space point through the element's CSS transforms
+    Rml::Vector2f projected(Rml::Element* element, Rml::Vector2f point){
+        const Rml::TransformState* state = transformStateOf(element);
+        const Rml::Matrix4f* transform = state ? state->GetTransform() : nullptr;
+        if (!transform)
+            return point;
+        Rml::Vector4f mapped = (*transform) * Rml::Vector4f(point.x, point.y, 0.0f, 1.0f);
+        if (mapped.w != 0.0f){
+            mapped.x /= mapped.w;
+            mapped.y /= mapped.w;
+        }
+        return Rml::Vector2f(mapped.x, mapped.y);
     }
 
     // ---- computed styles ----
@@ -1707,6 +1722,83 @@ bool HtmlUIInspector::elementRect(Scene* scene, Entity entity, const std::string
     error = "selector \"" + selector + "\" matched " + std::to_string(found.size()) + " element" + (found.size() == 1 ? "" : "s") +
             ", none visible (hidden, transparent or zero-size)";
     return false;
+}
+
+bool HtmlUIInspector::pointerTarget(Scene* scene, Entity entity, const std::string& selector, InspectPointerTarget& out, std::string& error){
+    out = InspectPointerTarget();
+    Doc doc;
+    if (!open(scene, entity, doc, error))
+        return false;
+    if (doc.system->getTextureContext(entity)){
+        error = "the document is drawn on a texture: its elements are not at canvas points";
+        return false;
+    }
+    // the transforms of the current layout: rendering computes them, and no frame may have been drawn
+    // since the layout (the UI's shaders still compiling drop frames); the hit test of the pointer
+    // then reads the same ones (fork P4-6)
+    Rml::Context* context = doc.document->GetContext();
+    if (Rml::Element* root = context ? context->GetRootElement() : nullptr)
+        root->UpdateTransformStates();
+    std::vector<Rml::Element*> found;
+    if (!select(doc, selector, found, error))
+        return false;
+    // the first shown match, an opaque one before a transparent one (the invisible checkbox over a styled
+    // switch): the pick never depends on where the matches are, so a script taps the same element each run
+    Rml::Element* pick = nullptr;
+    for (Rml::Element* element : found){
+        const InspectFlags flags = flagsOf(doc, element);
+        if (flags.hidden || flags.zeroSize)
+            continue;
+        if (!flags.transparent){
+            pick = element;
+            break;
+        }
+        if (!pick)
+            pick = element;
+    }
+    if (!pick){
+        error = found.empty() ? "selector \"" + selector + "\" matched nothing"
+                              : "selector \"" + selector + "\" matched " + std::to_string(found.size()) + " element" +
+                                    (found.size() == 1 ? "" : "s") + ", none shown (display: none, visibility: hidden or zero size)";
+        return false;
+    }
+
+    const Rml::Vector2f origin = pick->GetAbsoluteOffset(Rml::BoxArea::Border);
+    const Rml::Vector2f size = pick->GetBox().GetSize(Rml::BoxArea::Border);
+    const Rml::Vector2f centre = projected(pick, origin + size * 0.5f);
+
+    // document px to canvas px, the inverse of what the pointer goes through (UIDocumentSystem::toContext)
+    const float canvasWidth = (float)Engine::getCanvasWidth();
+    const float canvasHeight = (float)Engine::getCanvasHeight();
+    const float scaleX = (canvasWidth > 0.0f && doc.width > 0.0f) ? canvasWidth / doc.width : 1.0f;
+    const float scaleY = (canvasHeight > 0.0f && doc.height > 0.0f) ? canvasHeight / doc.height : 1.0f;
+    Refs refs(doc);
+    out.ref = refs.of(pick);
+    out.x = centre.x * scaleX;
+    out.y = centre.y * scaleY;
+
+    const std::string at = "(" + number(out.x, 1) + ", " + number(out.y, 1) + ")";
+    if (!(centre.x >= 0.0f && centre.y >= 0.0f && centre.x < doc.width && centre.y < doc.height)){
+        out.blocked = "its centre " + at + " is outside the viewport (" + number(doc.width * scaleX, 0) + "x" + number(doc.height * scaleY, 0) +
+                      "): scroll it into view or change the layout first";
+    }else{
+        // the element the engine's routing gives the pointer there; the target's descendants are the target's
+        Rml::Element* hit = hitAt(doc, centre.x, centre.y, true);
+        if (!hit){
+            out.blocked = "nothing takes the pointer at its centre " + at + " (pointer-events: none on it, or an ancestor clips it there)";
+        }else if (!isInclusiveAncestor(pick, hit)){
+            std::string cover;
+            if (hit->GetOwnerDocument() == doc.document)
+                cover = refs.of(hit);
+            else
+                cover = (hit->GetId().empty() ? "<" + hit->GetTagName() + ">" : "#" + hit->GetId()) + " of another document";
+            out.blocked = "its centre " + at + " is under " + cover + ", which takes the pointer there: close or move what covers it first";
+        }
+    }
+    if (!out.blocked.empty() && found.size() > 1)
+        out.blocked += " (the selector matched " + std::to_string(found.size()) + " elements and the first shown one is " + out.ref +
+                       ": name the one you mean with a more specific selector)";
+    return true;
 }
 
 bool HtmlUIInspector::withViewport(Scene* scene, float width, float height, const std::function<void()>& fn, std::string& error){

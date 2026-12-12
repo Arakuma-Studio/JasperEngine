@@ -159,8 +159,11 @@ verify with checkpoints. No code.
   ownership, `mouse_leave` when the view loses the pointer).
 - **R8 Targets.** `target`/`to_target` resolve through a host callback: the editor passes
   `htmlui_mcp::elementCenter`; a player resolves the selector against its running UI Documents
-  (`htmlui` module) with the same rules (topmost document first, the element's centre); without the
-  module the step fails "target needs the htmlui module in this player".
+  (`htmlui` module) with the same rules (topmost document first, the first shown match, the centre
+  of its border box as drawn, through the CSS transforms of the current layout, in canvas px:
+  `HtmlUIInspector::pointerTarget`); a match whose centre is outside the viewport or under another
+  element fails the step, naming the cover (#1074); without the module the step fails "target needs
+  the htmlui module in this player".
 - **R9 Parity.** For every event type, the editor's `send_input` and the core interpreter make the
   same sequence of `Engine::system*` calls on the same game frames (AC3).
 
