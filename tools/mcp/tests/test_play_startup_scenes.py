@@ -239,6 +239,32 @@ async def test_child_ui_scene_lays_out_for_the_play_resolution(ed: Editor):
         finally:
             await ed.call("play", action="stop")
 
+        # the reporter's sequence: a Play started landscape and turned portrait (right), then Play started
+        # again, and restarted, with the view already portrait; also after a resize during that Play
+        await ed.call("configure_game_view", resolution="1920x1080")
+        await ed.call("play", action="start", scene=main)
+        try:
+            await ed.call("wait", frames=3)
+            await ed.call("configure_game_view", resolution="1080x2340")
+            await ed.call("wait", frames=3)
+            results["turned"] = ((1080, 2340), (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0])
+        finally:
+            await ed.call("play", action="stop")
+        await ed.call("play", action="start", scene=main)
+        try:
+            await ed.call("wait", frames=3)
+            results["again3"] = ((1080, 2340), (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0])
+            await ed.call("wait", frames=27)
+            results["again30"] = ((1080, 2340), (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0])
+            await ed.call("play", action="restart")
+            await ed.call("wait", frames=3)
+            results["restart3"] = ((1080, 2340), (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0])
+            await ed.call("configure_game_view", resolution="1080x2400")
+            await ed.call("wait", frames=10)
+            results["restart_resized"] = ((1080, 2400), (await ed.call("eval_lua", code=PORTRAIT_LAYOUT))["values"][0])
+        finally:
+            await ed.call("play", action="stop")
+
         for front, ((width, height), got) in results.items():
             expected = portrait(width, height)
             # (the game canvas is whole units: it may round down where the UI size has a fraction)
@@ -247,7 +273,7 @@ async def test_child_ui_scene_lays_out_for_the_play_resolution(ed: Editor):
                          f"{front}: the {what} size is the view's: {results}")
             # a script reads the Play size from its init on, as in the exported game (whose window size is
             # known before any scene loads): never the Scene view's (#997)
-            if not front.startswith("rapid") and front != "switched":
+            if front in ("main", "hud", "again3", "again30"):
                 for tag, ui_w, ui_h, canvas_w, canvas_h in got["seen"]:
                     ed.check(abs(ui_w - expected[0]) <= 1 and abs(ui_h - expected[1]) <= 1 and abs(canvas_h - expected[1]) <= 1,
                              f"{front}: the child scene's script saw the Play size at {tag}: {got['seen']}")
