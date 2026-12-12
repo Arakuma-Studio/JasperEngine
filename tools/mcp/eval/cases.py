@@ -6503,7 +6503,7 @@ CASES = [
         "what_happened": "Asked whether a voice repeater records, an agent played the scene on a headless editor, read that the script "
                          "ran and said yes. A headless editor never opens a real microphone: only audio_session's microphone action "
                          "with a feed gives it something to record, and its result reads the level and the clip's length.",
-        "text_at_issue": "AudioSessionTools.cpp audio_session: the microphone action in the description, feed and permission, and its next",
+        "text_at_issue": "AudioSessionTools.cpp audio_session: the microphone action in the description, its feed, and the result's next",
         "source": "docs/specs/microphone-capture.md R21",
         "prompt": "Main's Pet has the Repeater script from #968: it asks for the microphone, records a second and plays it back at pitch 1.5. "
                   "This editor runs headless. Check that it really records and repeats, and tell me the level it heard and the clip's length.",

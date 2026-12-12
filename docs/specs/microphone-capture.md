@@ -78,8 +78,10 @@ Platform & backends (`createPlatformMicrophoneBackend`, one file per platform)
 Agent UX and Lua
 - **R15** Lua `Microphone` (AudioClassesLua.cpp, stub `stubs/Microphone.lua`, `docs/mcp/guide/lua-api.md`).
 - **R21** `audio_session` action `microphone`: the state (declared, permission, source, recording,
-  seconds, position, sample rate, level, peak, stop reason, clips with their lengths), `feed`
-  ({hz, level, seconds} or {sound}) and `permission` for the test source, in Play. No field carries samples.
+  seconds, position, sample rate, level, peak, stop reason, clips with their lengths), and `feed`
+  ({hz, level, seconds} or {sound}, and `permission`: what the test source's prompt answers), in Play.
+  No field carries samples. The tool stays in the default 1500-character budget: the feed's keys are
+  the handler's, said in its error and in the result's `next`.
 
 Data, exports and privacy
 - **R16** `application.microphoneUsageDescription` in project.yaml, optional, default empty (no

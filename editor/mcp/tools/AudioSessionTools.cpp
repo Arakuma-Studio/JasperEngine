@@ -118,13 +118,13 @@ void armAction(const CallPtr& call) {
 }
 
 // the microphone's state; feed: a sine or a project sound in place of the device for the rest of the
-// Play; permission: what the test source answers. Levels and lengths only: never samples
+// Play, and what its prompt answers (permission). Levels and lengths only: never samples
 void microphoneAction(const CallPtr& call) {
     const Json& args = call->args();
     Project* project = call->ctx().project();
-    const bool changes = args.contains("feed") || args.contains("permission");
+    const bool changes = args.contains("feed");
     if (changes && !project->isAnyScenePlaying()) {
-        call->fail("feed and permission act on a Play: start one (play), then call again.");
+        call->fail("feed acts on a Play: start one (play), then call again.");
         return;
     }
     if (changes && !Microphone::isDeclared()) {
@@ -135,9 +135,12 @@ void microphoneAction(const CallPtr& call) {
     if (args.contains("feed")) {
         const Json& feedArg = args["feed"];
         if (!feedArg.is_object()) {
-            call->fail("feed is {hz, level, seconds} or {sound}.");
+            call->fail("feed is {hz, level, seconds} (a sine, default 440, 0.5, no end) or {sound} (a project sound), and "
+                       "permission (granted, denied or undetermined: what its prompt answers).");
             return;
         }
+        const bool tone = feedArg.contains("hz") || feedArg.contains("level") || feedArg.contains("seconds") || feedArg.contains("sound") ||
+                          !feedArg.contains("permission");
         Microphone::TestFeed feed;
         feed.frequency = feedArg.value("hz", feed.frequency);
         feed.level = feedArg.value("level", feed.level);
@@ -164,15 +167,15 @@ void microphoneAction(const CallPtr& call) {
             feed.samples.assign(wav->mData, wav->mData + wav->mSampleCount);
             feed.samplesRate = (uint32_t)wav->mBaseSamplerate;
         }
-        Microphone::feedTestSource(feed);
+        if (tone) Microphone::feedTestSource(feed);
     }
-    if (args.contains("permission")) {
-        const std::string permission = args.value("permission", std::string());
+    if (args.contains("feed") && args["feed"].contains("permission")) {
+        const std::string permission = args["feed"].value("permission", std::string());
         if (permission == "granted") Microphone::setTestPermission(MicrophonePermission::Granted);
         else if (permission == "denied") Microphone::setTestPermission(MicrophonePermission::Denied);
         else if (permission == "undetermined") Microphone::setTestPermission(MicrophonePermission::Undetermined);
         else {
-            call->fail("permission is granted, denied or undetermined.");
+            call->fail("feed.permission is granted, denied or undetermined.");
             return;
         }
     }
@@ -182,7 +185,7 @@ void microphoneAction(const CallPtr& call) {
                        ", source " + status.source + (status.recording ? ", recording " : ", not recording ") +
                        numberText(data["seconds"]) + " s, level " + numberText(data["level"]) + ", " + std::to_string(status.clips.size()) + " clip(s).";
     if (!status.declared) data["next"] = "set_project_settings player.microphone_usage_description, then play";
-    else if (!Microphone::isTestSource() && project->isAnyScenePlaying()) data["next"] = "audio_session action microphone feed";
+    else if (!Microphone::isTestSource() && project->isAnyScenePlaying()) data["next"] = "audio_session action microphone, feed {hz, level} (a test tone) or {sound}: a Play here opens no real microphone";
     call->ok(text, data);
 }
 
@@ -524,25 +527,24 @@ void registerAudioSessionTools(McpRegistry& registry) {
     tool.description =
         "You can't hear: a Play's capture as numbers. status; arm: whether the next Play captures; report: loudness, "
         "peaks, groups, numbered events and markers, an image; check: verdicts, what limits each, the fix; microphone: "
-        "permission, levels, a test source. jasper://docs/sound.";
+        "its state, feed a test source. jasper://docs/sound.";
     tool.inputSchema = object({
         {"action", stringEnum("", {"status", "arm", "report", "check", "microphone"})},
         {"session", string("Default last; current, an id or a directory.")},
         {"start", number("s.")},
         {"end", number("s.")},
-        {"events_limit", integer("Default 200.")},
+        {"events_limit", integer("")},
         {"image", boolean("Default report yes, check no.")},
         {"max_width", integer("")},
         {"capture", boolean("arm.")},
         {"max_seconds", integer("arm.")},
         {"stems", boolean("arm.")},
-        {"checks", array(string(""), "Default all.")},
+        {"checks", array(string(""), "")},
         {"expect", expect},
-        {"baseline", string("A name or a session.")},
-        {"save_baseline", string("A name.")},
+        {"baseline", string("")},
+        {"save_baseline", string("")},
         {"fail_on", stringEnum("Error at this verdict or worse.", {"fail", "warn"})},
-        {"feed", anyObject("microphone, in Play: {hz, level, seconds} or {sound}.")},
-        {"permission", stringEnum("microphone.", {"granted", "denied", "undetermined"})}
+        {"feed", anyObject("")}
     }, {"action"});
     tool.writesFiles = [](const Json& args) { return args.contains("save_baseline"); };
     tool.activity = ToolActivity::Read;

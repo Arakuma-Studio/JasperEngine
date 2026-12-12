@@ -227,7 +227,7 @@ async def test_microphone_repeats_the_test_tone(ed: Editor):
     ed.check_eq((mic["source"], mic["recording"], mic["stop_reason"]), ("test", False, "stopped"), f"{mic}")
     ed.check_eq([(c["name"], c["seconds"], c["source"]) for c in mic["clips"]], [("microphone:take", 1.0, "test")], f"{mic}")
     ed.check(all(not isinstance(v, (list, dict)) for k, v in mic.items() if k != "clips"), f"levels and lengths only: {mic}")
-    denied = await ed.call("audio_session", action="microphone", permission="denied")
+    denied = await ed.call("audio_session", action="microphone", feed={"permission": "denied"})
     ed.check_eq(denied["permission"], "denied", f"{denied}")
     await ed.call("play", action="stop")
     after = await ed.call("audio_session", action="microphone")

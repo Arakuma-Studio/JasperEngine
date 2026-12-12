@@ -308,7 +308,7 @@ lowpass:setParameter("cutoff", 525, 0.9)
   `source:play()`.
 - A Play on the deterministic driver (headless editors, audio captures) never opens a real microphone:
   `audio_session` action `microphone` with `feed = {hz = 440, level = 0.5}` (or `{sound = "audio/voice.ogg"}`) gives
-  it a test source, `permission` sets what its prompt answers; the result reads levels and lengths, never samples.
+  it a test source, `feed = {permission = "denied"}` what its prompt answers; the result reads levels and lengths, never samples.
 - The Web needs https (or localhost) and, inside an iframe, `allow="microphone"`; ask from a click or key handler.
 
 ## 9. Recipes
