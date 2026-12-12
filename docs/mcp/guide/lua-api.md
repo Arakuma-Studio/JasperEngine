@@ -1431,9 +1431,9 @@ The other subsystems (from `self.scene:getActionSystem()`, `getMeshSystem()`, ..
 `AudioSystem` (static): `AudioSystem.stopAll()`, `pauseAll()` / `resumeAll()` (the mixer's Master
 bus holds, as in the app pause but apart from it; a source a script paused stays paused), `AudioSystem.globalVolume` (rw,
 = `AudioListener.volume`), `preload(path [, loadType])` (decode or open a clip ahead; held until
-`unload`), `unload(path [, loadType])` (Unity's UnloadAudioData: the preload pin goes and the cached
+`unload` or the editor's Play stop), `unload(path [, loadType])` (Unity's UnloadAudioData: the preload pin goes and the cached
 copies nothing holds drop; returns how many; a held clip goes at its release), `getLoadState(path [,
-loadType])` (`AudioLoadState.*` of a clip in the cache), `isOutputAvailable()` (false without an audio device: sounds still mix, meters still read),
+loadType])` (`AudioLoadState.*` of a clip in the cache: a preload turns Loaded or Failed by itself), `isOutputAvailable()` (false without an audio device: sounds still mix, meters still read),
 `getVoiceCount()`, `getDspTime()` (Unity's `AudioSettings.dspTime`: seconds mixed since the output opened, on every
 driver), `getOutputLatency()` (seconds from a mix to the speaker: the mixer's path to Master and the device's buffer as
 its backend reports it; 0 without a device but that path).
