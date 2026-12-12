@@ -2564,6 +2564,19 @@ std::shared_ptr<MeshSystem::ModelReload> MeshSystem::parseModelForReload(const s
     return reload;
 }
 
+bool MeshSystem::sameNodeLayout(const tinygltf::Model& before, const tinygltf::Model& after){
+    if (before.nodes.size() != after.nodes.size() || getCollapsedRootNode(before) != getCollapsedRootNode(after)){
+        return false;
+    }
+    for (size_t i = 0; i < before.nodes.size(); i++){
+        if (before.nodes[i].name != after.nodes[i].name || before.nodes[i].children != after.nodes[i].children ||
+                (before.nodes[i].mesh >= 0) != (after.nodes[i].mesh >= 0)){
+            return false;
+        }
+    }
+    return true;
+}
+
 bool MeshSystem::modelHierarchyMatches(const ModelReload& reload, std::string& why){
     if (reload.obj){
         std::shared_ptr<ObjModelData> loaded = ModelPool::getObj(reload.poolKey);
@@ -2590,6 +2603,10 @@ bool MeshSystem::modelHierarchyMatches(const ModelReload& reload, std::string& w
     }
     const auto& before = loaded->nodes;
     const auto& after = reload.result->gltfModel->nodes;
+    if (getCollapsedRootNode(*loaded) != getCollapsedRootNode(*reload.result->gltfModel)){
+        why = "Collapse Single Root moved its nodes";
+        return false;
+    }
     if (before.size() != after.size()){
         why = "it has " + std::to_string(after.size()) + " nodes instead of " + std::to_string(before.size());
         return false;
@@ -2653,6 +2670,37 @@ bool MeshSystem::rebuildModelFile(const std::string& filename){
 
 bool MeshSystem::reloadModelFile(const std::string& filename){
     const std::string key = getModelFilenameKey(filename);
+    // a GameObject built from another node layout (its parse was gone when the reload compared
+    // them, or Collapse Single Root moved the nodes, spec S94 F51) is rebuilt, not paired by name
+    const std::shared_ptr<tinygltf::Model> pooled = ModelPool::getGLTF(key);
+    std::vector<Entity> rebuilt;
+    {
+        auto models = scene->getComponentArray<ModelComponent>();
+        for (int i = 0; i < models->size(); i++){
+            const ModelComponent& model = models->getComponentFromIndex(i);
+            if (pooled && model.gltfModel && model.gltfModel != pooled && !model.filename.empty() &&
+                    getModelFilenameKey(model.filename) == key && !sameNodeLayout(*model.gltfModel, *pooled)){
+                rebuilt.push_back(models->getEntity(i));
+            }
+        }
+    }
+    // destroying entities compacts the component arrays: by entity, one at a time
+    for (Entity entity : rebuilt){
+        ModelComponent* model = scene->findComponent<ModelComponent>(entity);
+        if (!model){
+            continue;
+        }
+        clearMeshNodeMapping(*model);
+        for (Entity animation : model->animations){
+            if (scene->isEntityCreated(animation)){
+                scene->destroyEntity(animation);
+            }
+        }
+        model = scene->findComponent<ModelComponent>(entity);
+        if (model){
+            model->animations.clear();
+        }
+    }
     bool any = false;
     auto models = scene->getComponentArray<ModelComponent>();
     for (int i = 0; i < models->size(); i++){

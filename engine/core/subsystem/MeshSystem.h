@@ -333,6 +333,9 @@ namespace jasperengine{
         // the model's (not the scene's only root, or a joint of a skin).
         static constexpr const char* GLTF_COLLAPSED_ROOT_KEY = "jasperengineModelRoot";
         static int getCollapsedRootNode(const tinygltf::Model& gltf);
+        // the same nodes (names, children, which draw) and the same collapsed root: GameObjects
+        // built from one fit the other
+        static bool sameNodeLayout(const tinygltf::Model& before, const tinygltf::Model& after);
         // What a model's submesh was built from (Submesh::sourcePrimitive): the primitive of its
         // node's mesh, or an OBJ's .mtl material, its material's name, and an FBX import's material
         // slot (-1 without). The loads list them last first (submesh i of n is primitive n-1-i; an
