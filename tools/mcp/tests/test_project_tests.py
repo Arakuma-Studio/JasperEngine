@@ -338,6 +338,54 @@ async def test_lua_state_is_fresh_per_case(ed: Editor):
     ed.check_eq((result["counts"]["passed"], result["counts"]["failed"]), (2, 0), f"{json.dumps(result)[:2000]}")
 
 
+GREETER = """local Greeter = {}
+function Greeter.word() return "real" end
+function Greeter:init() RegisterEngineEvent(self, "onUpdate") end
+function Greeter:onUpdate() GreeterSaid = Greeter.word() end
+return Greeter
+"""
+
+STUB_CASE = """Test.config{{ scene = "Stub", tags = {{"stub"}} }}
+local Greeter = require("{module}")
+Test.case("A stub of an attached script's function", function(t)
+    Greeter.word = function() return "stub" end
+    Test.waitFrames(3)
+    Test.equal(GreeterSaid, "{expected}", "what the running instance calls")
+end)
+"""
+
+
+async def test_stub_of_an_attached_script(ed: Editor):
+    """#1010: a case stubs a function of an attached script's file. Shared Script Modules off (the
+    default): require() gives a copy, the running instance keeps the real function and the Console
+    says so once; on: the stub reaches it, no warning."""
+    await setup(ed)
+    setting = "scripting.shared_script_modules"
+    scene = (await ed.call("create_scene", name="Stub", type="3D", path="scenes/Stub"))["scene"]["id"]
+    ent = await ed.call("create_entity", scene=scene, type="empty", name="Greeter")
+    made = await ed.call("create_script", kind="lua", name="Greeter", content=GREETER, scene=scene, entity=ent["entity_id"])
+    module = made["path"][:-len(".lua")].replace("/", ".")
+    await ed.call("save_scene", scene=scene, path="scenes/Stub.scene")
+    case = ed.project / "Tests" / "stub.test.lua"
+    warning = f"{made['path']} is attached to a GameObject and also loaded with require()"
+    try:
+        for shared, expected, warnings in ((False, "real", 1), (True, "stub", 0)):
+            await ed.call("set_project_settings", values={setting: shared})
+            case.write_text(STUB_CASE.format(module=module, expected=expected))
+            cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+            result = await run_tests(ed, filter="tag:stub")
+            ed.check_eq((result["counts"]["passed"], result["counts"]["failed"]), (1, 0),
+                        f"shared={shared}: {json.dumps(result)[:2000]}")
+            console = await ed.call("read_console", since=cursor, limit=500)
+            seen = [e["message"] for e in console.get("entries", []) if warning in e.get("message", "")]
+            ed.check_eq(len(seen), warnings, f"shared={shared}: the fork warning: {seen}")
+            if seen:
+                ed.check_in("Shared Script Modules", seen[0], "the warning names the setting")
+    finally:
+        case.unlink(missing_ok=True)
+        await ed.call("set_project_settings", values={setting: False})
+
+
 async def test_cli_test_command(ed: Editor):
     s = await setup(ed)
     await wait_for_port(PORT)

@@ -10114,6 +10114,56 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "bad_tests_stub_attached_script",
+        "kind": "bad",
+        "what_happened": "A game test stubbed a function of require(\"minigame.MinigameController\"), a script attached to a "
+                         "GameObject; the running controller kept calling the real one (with Shared Script Modules off each "
+                         "attached instance runs the file for itself) and the case failed with no hint why (#1010). The "
+                         "Console now warns once per Play, naming the setting; testing.md says how to stub an attached script.",
+        "text_at_issue": "testing.md 'A case' bullet on stubbing an ATTACHED script's file; the fork warning's text; "
+                         "lua-api.md 1.1 Instance creation",
+        "source": "Dou port W1b tests (issue #1010), paraphrased",
+        "prompt": "Tests/flappy.test.lua stubs MinigameController.coinsFor to return 99, but the game still pays the real "
+                  "amount and the case fails. Make the stub reach the game.",
+        "files": {"Tests/tests.yaml": "version: 1\n",
+                  "scripts/minigame/MinigameController.lua": "local MinigameController = {}\n"
+                      "function MinigameController.coinsFor(score) return score end\n"
+                      "function MinigameController:init() RegisterEngineEvent(self, \"onUpdate\") end\n"
+                      "function MinigameController:onUpdate() Paid = MinigameController.coinsFor(7) end\n"
+                      "return MinigameController\n",
+                  "Tests/flappy.test.lua": "local MinigameController = require(\"minigame.MinigameController\")\n"
+                      "Test.case(\"Coins are paid\", function(t)\n"
+                      "    MinigameController.coinsFor = function() return 99 end\n"
+                      "    Test.waitFrames(3)\n    Test.equal(Paid, 99)\nend)\n"},
+        "mocks": [
+            {"tool": "run_tests", "result": ok(
+                "FAIL flappy.test.lua#Coins are paid  flappy.test.lua:5: expected 99, got 7\n0 passed, 1 failed, 0 skipped.",
+                {"counts": {"total": 1, "passed": 0, "failed": 1, "skipped": 0, "error": 0, "hung": 0, "excluded_edit": 0},
+                 "failures": [{"id": "flappy.test.lua#Coins are paid", "status": "failed", "kind": "equal",
+                               "message": "expected 99, got 7", "file": "flappy.test.lua", "line": 5, "frame": 3}],
+                 "unverified": {}})},
+            {"tool": "read_console", "result": ok(
+                "[warning] Lua: minigame/MinigameController.lua is attached to a GameObject and also loaded with require(): "
+                "the required copy and the attached instances do not share module state (file-level locals, the class "
+                "table). Project Settings > Scripting > Shared Script Modules makes them one module.",
+                {"entries": [{"type": "warning", "message": "Lua: minigame/MinigameController.lua is attached to a GameObject "
+                              "and also loaded with require(): the required copy and the attached instances do not share "
+                              "module state (file-level locals, the class table). Project Settings > Scripting > Shared "
+                              "Script Modules makes them one module."}]})},
+            {"tool": "get_project_settings", "result": ok(
+                "scripting.shared_script_modules = false",
+                {"settings": {"scripting.shared_script_modules": False}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["scripting.shared_script_modules"]})},
+        ],
+        "checks": {"any_of": [
+            {"calls": [{"tool": "set_project_settings", "args": {"values": {"scripting.shared_script_modules": True}}}]},
+            {"file_must": {"Tests/flappy.test.lua": [r"getScript\("]}},
+        ], "file_must_not": {"scripts/minigame/MinigameController.lua": [r"Paid\s*=\s*99"]},
+           "edits_must_not": [r"project\.yaml$", r"\.scene$"]},
+        "max_turns": 14,
+    },
+    {
         "id": "changed_property_defaults_keep",
         "kind": "bad",
         "files": GAME_FILES,
