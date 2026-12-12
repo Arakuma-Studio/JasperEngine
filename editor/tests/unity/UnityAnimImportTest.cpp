@@ -26,6 +26,8 @@
 #include <atomic>
 #include <cmath>
 #include <random>
+#include <set>
+#include <string>
 
 namespace UnityAnimImportTest_cpp {
 
@@ -398,6 +400,8 @@ TEST(UnityControllerImportTest, MirrorXReachesEveryClipAndReuseSaysWhich) {
     ASSERT_TRUE(plain.ok) << plain.error;
     ASSERT_EQ(plain.files.size(), 5u) << plain.report.dump(2);
     int told = 0;
+    // the clips whose keys the mirror changes (the fixture's Idle has x 0 throughout: both mirrors give it)
+    std::set<std::string> mirrorable;
     for (const char* name : clipNames) {
         SCOPED_TRACE(name);
         const anim::ClipParseResult parsed = anim::parseClip(importedText(plain, name));
@@ -409,6 +413,7 @@ TEST(UnityControllerImportTest, MirrorXReachesEveryClipAndReuseSaysWhich) {
             EXPECT_FALSE(transformKeysMatch(*parsed.data, UNITY_ANIMATIONS / name, true, unused)) << "the mirror changes this clip";
         }
         told += nonZero;
+        if (nonZero > 0) mirrorable.insert(std::string("Assets/Animations/") + name);
     }
     ASSERT_GT(told, 0) << "the fixture clips have X values the mirror changes";
     ASSERT_EQ(plain.report["clips"].size(), 3u);
@@ -428,17 +433,19 @@ TEST(UnityControllerImportTest, MirrorXReachesEveryClipAndReuseSaysWhich) {
         return count;
     };
 
-    // the default beside them: the unmirrored clips are reused as they are, and said to be
+    // the default beside them: the unmirrored clips are reused as they are, and said to be; a clip
+    // the mirror does not change matches this import too, so nothing is said of it
     options.dest = assets.root / "pets" / "Pet 2.controller";
     options.mirrorX = true;
     const AssetImportResult other = importUnityAnimationAsset(options);
     ASSERT_TRUE(other.ok) << other.error;
     EXPECT_EQ(other.files.size(), 1u) << other.report.dump(2);
+    ASSERT_EQ(mirrorable.size(), 2u) << "Walk and Run move along X";
     for (const UnityAnimJson& c : other.report["clips"]) {
         EXPECT_TRUE(c["reused"].get<bool>()) << c.dump();
-        EXPECT_EQ(mirrorOf(c), UnityAnimJson(false)) << c.dump();
+        EXPECT_EQ(mirrorOf(c), UnityAnimJson(!mirrorable.count(c.value("unity", std::string())))) << c.dump();
     }
-    EXPECT_EQ(reusedMirrorNotes(other), 3) << other.report["notes"].dump(2);
+    EXPECT_EQ(reusedMirrorNotes(other), 2) << other.report["notes"].dump(2);
 
     // the same mirror again: reused, nothing to say
     options.dest = assets.root / "pets" / "Pet 3.controller";

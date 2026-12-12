@@ -82,17 +82,19 @@ async def test_import_unity_controller_without_mirror(ed: Editor):
     out = await ed.call("edit_animator_controller", {"path": path, "create": {"unity": str(ANIMATIONS / "Hero.controller"),
                                                                                  "mirror_x": False}})
     clips = out["unity"]["clips"]
-    ed.check_eq(len(clips), 3, clips)
-    ed.check(all(not c["reused"] and c["mirror_x"] is False for c in clips), clips)
+    ed.check_eq(len(clips), 3, f"{clips}")
+    ed.check(all(not c["reused"] and c["mirror_x"] is False for c in clips), f"{clips}")
     walk = json.loads((ed.project / "assets" / "pets" / "Walk.anim").read_text())
     hips = [t for t in walk["tracks"] if t.get("path") == "Hips" and t.get("channel") == "position"]
-    ed.check_eq(len(hips), 1, walk["tracks"])
+    ed.check_eq(len(hips), 1, f"{walk['tracks']}")
     ed.check_eq(round(max(k["value"][0] for k in hips[0]["keys"]), 4), 1.0, "Unity's X, not mirrored")
 
     out = await ed.call("edit_animator_controller", {"path": "assets/pets/pet 2.controller",
                                                     "create": {"unity": str(ANIMATIONS / "Hero.controller")}})
-    clips = out["unity"]["clips"]
-    ed.check(all(c["reused"] and c["mirror_x"] is False for c in clips), clips)
+    clips = {c["unity"].rsplit("/", 1)[-1]: c for c in out["unity"]["clips"]}
+    ed.check(all(c["reused"] for c in clips.values()), f"{clips}")
+    # Walk and Run move along X: their keys match mirror_x false; Idle's x is 0, so both mirrors give it
+    ed.check_eq([clips[n]["mirror_x"] for n in ("Walk.anim", "Run.anim", "Idle.anim")], [False, False, True], f"{clips}")
     ed.check("mirror_x false" in out.get("next", ""), f"reused clips of the other mirror give a next: {out.get('next')}")
 
     await ed.check_error("edit_avatar_mask", {"path": "assets/pets/upper.mask",
