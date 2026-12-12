@@ -3568,6 +3568,61 @@ std::string MeshSystem::getModelNodeName(const ModelComponent& model, int nodeId
     return model.gltfModel->nodes[nodeIdx].name;
 }
 
+namespace{
+    bool collapsedRootValueEqual(const Vector3& a, const Vector3& b){
+        const float tolerance = 1e-4f * std::max(1.0f, std::max(std::fabs(b.x), std::max(std::fabs(b.y), std::fabs(b.z))));
+        return std::fabs(a.x - b.x) <= tolerance && std::fabs(a.y - b.y) <= tolerance && std::fabs(a.z - b.z) <= tolerance;
+    }
+
+    bool collapsedRootValueEqual(const Quaternion& a, const Quaternion& b){
+        // q and -q are one rotation
+        const float dot = a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z;
+        return std::fabs(std::fabs(dot) - 1.0f) <= 1e-5f;
+    }
+}
+
+uint8_t MeshSystem::takeRootTransform(Transform& transform, const Matrix4& root){
+    Vector3 position, scale;
+    Quaternion rotation;
+    root.decompose(position, scale, rotation);
+    uint8_t taken = 0;
+    if (transform.position == Vector3::ZERO){
+        transform.position = position;
+        taken |= ROOT_POSITION;
+    }
+    if (transform.rotation == Quaternion::IDENTITY){
+        transform.rotation = rotation;
+        taken |= ROOT_ROTATION;
+    }
+    if (transform.scale == Vector3::UNIT_SCALE){
+        transform.scale = scale;
+        taken |= ROOT_SCALE;
+    }
+    transform.needUpdate = true;
+    return taken;
+}
+
+uint8_t MeshSystem::releaseRootTransform(Transform& transform, const Matrix4& root){
+    Vector3 position, scale;
+    Quaternion rotation;
+    root.decompose(position, scale, rotation);
+    uint8_t released = 0;
+    if (collapsedRootValueEqual(transform.position, position)){
+        transform.position = Vector3::ZERO;
+        released |= ROOT_POSITION;
+    }
+    if (collapsedRootValueEqual(transform.rotation, rotation)){
+        transform.rotation = Quaternion::IDENTITY;
+        released |= ROOT_ROTATION;
+    }
+    if (collapsedRootValueEqual(transform.scale, scale)){
+        transform.scale = Vector3::UNIT_SCALE;
+        released |= ROOT_SCALE;
+    }
+    transform.needUpdate = true;
+    return released;
+}
+
 int MeshSystem::getCollapsedRootNode(const tinygltf::Model& gltf) {
     // a file without the marker pays one lookup in an empty object
     const int sceneIdx = gltf.defaultScene >= 0 ? gltf.defaultScene : 0;
@@ -6401,19 +6456,7 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
     // collapsed root is the model's in every layout.
     if (changeRootTransform && (collapsedRoot >= 0 ||
             ((!useChildEntities || (anyNodeSkinned && !useNodeHierarchy)) && !bakingFlatten))) {
-        bool hasDefaultPosition = (transform.position == Vector3::ZERO);
-        bool hasDefaultRotation = (transform.rotation == Quaternion::IDENTITY);
-        bool hasDefaultScale    = (transform.scale    == Vector3::UNIT_SCALE);
-
-        Vector3    newPosition;
-        Vector3    newScale;
-        Quaternion newRotation;
-        matrix.decompose(newPosition, newScale, newRotation);
-
-        if (hasDefaultPosition) transform.position = newPosition;
-        if (hasDefaultRotation) transform.rotation = newRotation;
-        if (hasDefaultScale)    transform.scale    = newScale;
-        transform.needUpdate = true;
+        takeRootTransform(transform, matrix);
     }
 
     // cullingMode is the user's (a glTF has none to give): a load keeps it

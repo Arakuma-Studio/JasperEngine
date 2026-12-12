@@ -23,6 +23,10 @@
 #include <memory>
 #include <utility>
 
+namespace tinygltf{
+    class Model;
+}
+
 namespace jasperengine{
     struct ModelComponent;
     enum class LodFadeMode;
@@ -70,6 +74,10 @@ namespace jasperengine::editor{
         Vector3 keptPosition;
         Quaternion keptRotation;
         Vector3 keptScale;
+        // the parse a reload of the same file starts from: a Collapse Single Root change between it
+        // and the new one gives the model's own Transform the root's values or takes them back
+        // (MeshSystem::takeRootTransform / releaseRootTransform, spec S94 F51)
+        std::shared_ptr<tinygltf::Model> relayoutFrom;
         Vector3 dropNormal = Vector3(0, 1, 0);
         bool dropAlign = false;
         Vector3 dropPoint;
@@ -180,6 +188,10 @@ namespace jasperengine::editor{
         static NodeRef makeNodeRef(const ModelComponent& model, int nodeIndex, bool bone);
         static Entity findModelNode(const ModelComponent& model, const NodeRef& ref);
         static void attachLocal(Scene* scene, Entity child, Entity parent, const LocalPose& pose);
+
+        // a Collapse Single Root change of this reload: the root values the instance takes or gives back
+
+        void relayoutRoot(Scene* scene, const ModelComponent& model);
 
         void recordArrangement(SceneProject* sceneProject, const ModelComponent& model);
         void restoreArrangement(SceneProject* sceneProject, const ModelComponent& model);

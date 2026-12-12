@@ -96,11 +96,12 @@ models.
 - `scale_factor` (Unity's Scale Factor) resizes a model once, for every copy and export: `0.01` turns
   centimetres into metres. A copy placed before keeps its parts' saved positions: place it again.
 - With `collapse_single_root` an FBX's root is no GameObject, and a file of one top node makes that node
-  the Model itself: the Model's Transform replaces the node's, as a Unity instance does. Unity port: set it
-  on the model, then `create_entity` with the Unity scene's transform. A top node that is a bone stays a
-  GameObject of its own (Unity collapses it too).
-- Turning it on or off moves node paths: the result's `relayout` lists GameObjects that now stand elsewhere
-  and clip or mask paths to rewrite. Scripts' `findChild` paths are not checked.
+  the Model itself. Each Model position, rotation or scale still at its default takes the node's value,
+  and one the scene set keeps its own, as a Unity instance stores only its overrides. Unity port: set it
+  on the model, then `create_entity` with only the values the Unity scene overrides (no `scale` when it
+  keeps the prefab's). A top node that is a bone stays a GameObject of its own (Unity would collapse it).
+- Turning it on or off applies that rule to placed copies (`relayout.open_instances[].fields`) and moves
+  node paths: `relayout` lists clip or mask paths to rewrite. Scripts' `findChild` paths are not checked.
 
 ### What changes the image
 

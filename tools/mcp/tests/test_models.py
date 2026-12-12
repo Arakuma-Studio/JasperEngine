@@ -352,8 +352,9 @@ async def test_obj_submeshes_name_their_materials(ed: Editor):
         ed.check(close(material["baseColorFactor"][:3], PARTS_MTL[name]), f"submesh {index} is {name}: {material!r}")
 
 
-def toilet_fbx() -> str:
-    """The Dou toilet: one FBX node, 0.9 m up and a quarter turn about y, drawing a 2 m cube"""
+def toilet_fbx(name: str = "Toilet", translation: str = "0,0.9,0", rotation: str = "0,90,0", scale: str = "1.5,1.5,1.5") -> str:
+    """The Dou toilet: one FBX node, 0.9 m up, a quarter turn about y and 1.5 times, drawing a 2 m cube
+    (the AK-47 of #992's last comment: its node -90 degrees about x and 100 times)"""
     return (
         "; FBX 7.4.0 project file\n"
         "FBXHeaderExtension:  {\n\tFBXHeaderVersion: 1003\n\tFBXVersion: 7400\n}\n"
@@ -368,9 +369,10 @@ def toilet_fbx() -> str:
         "\t\tVertices: *24 {\n\t\t\ta: -1,-1,-1,1,-1,-1,1,1,-1,-1,1,-1,-1,-1,1,1,-1,1,1,1,1,-1,1,1\n\t\t}\n"
         "\t\tPolygonVertexIndex: *24 {\n\t\t\ta: 0,3,2,-2,4,5,6,-8,0,1,5,-5,3,7,6,-3,0,4,7,-4,1,2,6,-6\n\t\t}\n"
         "\t\tGeometryVersion: 124\n\t}\n"
-        '\tModel: 200, "Model::Toilet", "Mesh" {\n\t\tVersion: 232\n\t\tProperties70:  {\n'
-        '\t\t\tP: "Lcl Translation", "Lcl Translation", "", "A",0,0.9,0\n'
-        '\t\t\tP: "Lcl Rotation", "Lcl Rotation", "", "A",0,90,0\n\t\t}\n\t}\n'
+        f'\tModel: 200, "Model::{name}", "Mesh" {{\n\t\tVersion: 232\n\t\tProperties70:  {{\n'
+        f'\t\t\tP: "Lcl Translation", "Lcl Translation", "", "A",{translation}\n'
+        f'\t\t\tP: "Lcl Rotation", "Lcl Rotation", "", "A",{rotation}\n'
+        f'\t\t\tP: "Lcl Scaling", "Lcl Scaling", "", "A",{scale}\n\t\t}}\n\t}}\n'
         "}\nConnections:  {\n"
         '\tC: "OO",200,0\n\tC: "OO",100,200\n'
         "}\n")
@@ -442,6 +444,14 @@ async def test_collapse_single_root(ed: Editor):
         return c if abs(c[1]) < 0.01 else None
 
     near(await wait_until(ed, "the placed model to reload collapsed", collapsed), [2, 0, 3], "collapsed: it stands at its Transform")
+    # the one rule (F51): its position was the scene's and stays; its rotation and scale were at their
+    # defaults and take the node's quarter turn and 1.5 (Unity: an instance stores only its overrides)
+    fields = next((i.get("fields") for i in relayout.get("open_instances", []) if i.get("entity") == "Toilet"), None)
+    ed.check_eq(fields, {"position": "kept (the scene's)", "rotation": "taken from the node", "scale": "taken from the node"},
+                f"per instance: {relayout!r}")
+    placed = await ed.call("get_entity", entity=toilet, detail="summary")
+    near(placed["world"]["scale"], [1.5, 1.5, 1.5], "the node's scale is the model's now")
+    near((await ed.call("get_entity", entity=toilet, detail="summary"))["bounds"]["world"]["size"], [3, 3, 3], "with the node's 1.5")
     after = await hierarchy(ed, toilet)
     ed.check(not any(name == "RootNode" for _, name, _ in after), f"no RootNode: {after!r}")
     created = (await ed.call("create_entity", type="model", name="Placed", model="assets/models/toilet.fbx", position=[-4, 0, 1]))["entity_id"]
@@ -475,8 +485,41 @@ async def test_collapse_single_root(ed: Editor):
         console = await ed.call("read_console", contains="toilet", limit=30)
         ed.fail(f"not reloaded: {await hierarchy(ed, toilet)!r}\n{[e['message'] for e in console['entries']]!r}")
     near(back, [2, 0.9, 3], "undo puts it back")
+    near((await ed.call("get_entity", entity=toilet, detail="summary"))["world"]["scale"], [1, 1, 1], "the taken scale is given back")
     ed.check_eq(await hierarchy(ed, toilet), before, "the same GameObjects with the same values")
 
     await ed.check_error("set_model_import_settings", paths=["assets/models/box.gltf"], settings={"collapse_single_root": True},
                          contains="FBX")
+
+    # #992's AK-47: its one node is the unit conversion (-90 degrees about x, 100 times). A copy placed
+    # with nothing set takes it and keeps its size; one the scene scaled 2 times keeps its 2, and says so
+    (models / "ak47.fbx").write_text(toilet_fbx("AK47", "0,0,0", "-90,0,0", "100,100,100"))
+    await ed.call("sync_files", paths=["assets/models/ak47.fbx"])
+    await ed.call("set_model_import_settings", paths=["assets/models/ak47.fbx"], settings={"collapse_single_root": False}, timeout=600)
+    ak = (await ed.call("create_entity", type="model", name="AK", model="assets/models/ak47.fbx"))["entity_id"]
+    scaled = (await ed.call("create_entity", type="model", name="AK2", model="assets/models/ak47.fbx", position=[10, 0, 0],
+                            scale=[2, 2, 2]))["entity_id"]
+    await model_info(ed, ak)
+    await model_info(ed, scaled)
+    before_box = (await ed.call("get_entity", entity=ak, detail="summary"))["bounds"]["world"]
+    near(before_box["size"], [200, 200, 200], "the AK at its real size before")
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+    await ed.call("set_model_import_settings", paths=["assets/models/ak47.fbx"], settings={"collapse_single_root": True}, timeout=600)
+
+    async def ak_collapsed():
+        info = await ed.call("get_entity", entity=ak, detail="summary")
+        return info if not any(c["name"] == "RootNode" for c in info["children"]) and abs(info["world"]["scale"][0] - 100) < 0.01 else None
+
+    after = await wait_until(ed, "the AK to reload collapsed", ak_collapsed)
+    near(after["bounds"]["world"]["size"], before_box["size"], "the same size after: the node's x100 is the model's")
+    near(after["bounds"]["world"]["center"], before_box["center"], "and the same place")
+    two = await ed.call("get_entity", entity=scaled, detail="summary")
+    near(two["world"]["scale"], [2, 2, 2], "a scale the scene set stays")
+
+    async def said_not_taken():
+        entries = (await ed.call("read_console", since=cursor, contains="AK2", limit=50))["entries"]
+        return [e["message"] for e in entries if "not taken" in e["message"]]
+
+    lines = await wait_until(ed, "the Console to say the AK2 kept its scale", said_not_taken)
+    ed.check("scale (100, 100, 100) not taken" in lines[0], f"{lines!r}")
 

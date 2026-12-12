@@ -333,6 +333,15 @@ namespace jasperengine{
         // the model's (not the scene's only root, or a joint of a skin).
         static constexpr const char* GLTF_COLLAPSED_ROOT_KEY = "jasperengineModelRoot";
         static int getCollapsedRootNode(const tinygltf::Model& gltf);
+        // The one rule of a model's root values (spec S94 F51), for a new model and for a placed one
+        // whose import collapsed its root: each of the GameObject's position, rotation and scale
+        // still at its default (zero, identity, one) takes the root's value; one the scene set keeps
+        // its own (a Unity instance stores only what it overrides). Returns the fields taken.
+        // release is its reverse, for a root that becomes a GameObject of its own again: a field
+        // holding the root's value goes back to its default. Returns the fields given back.
+        static constexpr uint8_t ROOT_POSITION = 1, ROOT_ROTATION = 2, ROOT_SCALE = 4;
+        static uint8_t takeRootTransform(Transform& transform, const Matrix4& root);
+        static uint8_t releaseRootTransform(Transform& transform, const Matrix4& root);
         // What a model's submesh was built from (Submesh::sourcePrimitive): the primitive of its
         // node's mesh, or an OBJ's .mtl material, its material's name, and an FBX import's material
         // slot (-1 without). The loads list them last first (submesh i of n is primitive n-1-i; an

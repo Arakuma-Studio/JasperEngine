@@ -452,9 +452,14 @@ Each requirement names the ledger items it closes.
   - A top node that is a skin's bone (or the node that joins a skin's bones) keeps its GameObject,
     with an import note. The unit and axis conversion are on the nodes and in the vertices, never
     on `RootNode` (ufbx `MODIFY_GEOMETRY`), so nothing is lost.
-  - A reimport that moves node paths reports, in the Console and in `set_model_import_settings`'
-    `relayout`, the GameObjects that now stand elsewhere (their Transforms are kept) and the clip and
-    mask paths that no longer resolve, each with its new path. Files are not rewritten.
+  - One rule for a new Model and for one placed before the setting changed
+    (`MeshSystem::takeRootTransform`): each of its position, rotation and scale still at its default
+    takes the collapsed node's value, one the scene set keeps its own (Unity's overrides). Turned off,
+    a field holding the node's value goes back to its default (`releaseRootTransform`), so one undo
+    restores the old layout. The rule reads values, not prefab override records.
+  - A reimport that moves node paths reports, in the Console (one line per placed copy: the fields taken
+    and kept) and in `set_model_import_settings`' `relayout`, the copies and the clip and mask paths
+    that no longer resolve, each with its new path. Files are not rewritten.
 
 ### Functional — PSD layers, 2D skinning, TIFF (P8)
 

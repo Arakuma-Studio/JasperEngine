@@ -523,5 +523,34 @@ TEST(ModelHierarchyTest, UnityClipPathsBindToACollapsedModel) {
     }
 }
 
-}  // namespace ModelHierarchyTest_cpp
+TEST(ModelHierarchyTest, RootValuesRuleTakesTheDefaultsAndGivesThemBack) {
+    // spec S94 F51's one rule, for a new Model and a placed one (ModelLoadCmd's relayout): a field at
+    // its default takes the collapsed node's value, one the scene set keeps its own; the reverse
+    // gives back only what holds the node's value, so a turn on and off is the identity
+    const Quaternion turn(-90.0f, Vector3(1.0f, 0.0f, 0.0f));
+    const Matrix4 ak = Matrix4::composeTRS(Vector3(0.0f, 0.2f, 0.0f), turn, Vector3(100.0f, 100.0f, 100.0f));
+    struct Case { const char* name; Vector3 position; Vector3 scale; uint8_t taken; };
+    for (const Case& c : {Case{"all at their defaults", Vector3(), Vector3::UNIT_SCALE,
+                               (uint8_t)(MeshSystem::ROOT_POSITION | MeshSystem::ROOT_ROTATION | MeshSystem::ROOT_SCALE)},
+                          Case{"a scene position", Vector3(2.0f, 0.0f, 3.0f), Vector3::UNIT_SCALE,
+                               (uint8_t)(MeshSystem::ROOT_ROTATION | MeshSystem::ROOT_SCALE)},
+                          Case{"a scene scale of 2", Vector3(10.0f, 0.0f, 0.0f), Vector3(2.0f, 2.0f, 2.0f), (uint8_t)MeshSystem::ROOT_ROTATION}}) {
+        SCOPED_TRACE(c.name);
+        Transform transform;
+        transform.position = c.position;
+        transform.scale = c.scale;
+        const Transform before = transform;
+        EXPECT_EQ(MeshSystem::takeRootTransform(transform, ak), c.taken);
+        if (c.taken & MeshSystem::ROOT_SCALE) {
+            EXPECT_NEAR(transform.scale.x, 100.0f, 1e-3f) << "the node's unit conversion is the Model's";
+        } else {
+            EXPECT_EQ(transform.scale, c.scale) << "the scene's scale stays";
+        }
+        EXPECT_EQ(MeshSystem::releaseRootTransform(transform, ak), c.taken);
+        EXPECT_TRUE(sameMatrix(Matrix4::composeTRS(transform.position, transform.rotation, transform.scale),
+                               Matrix4::composeTRS(before.position, before.rotation, before.scale)))
+            << "turned off again: the Transform it had";
+    }
+}
 
+}  // namespace ModelHierarchyTest_cpp

@@ -8,6 +8,7 @@
 #include "animation/AnimationClipIO.h"
 #include "animation/AnimatorAssetIO.h"
 #include "component/ModelComponent.h"
+#include "component/Transform.h"
 #include "model/ModelCooker.h"
 #include "subsystem/MeshSystem.h"
 #include "util/FbxImporter.h"
@@ -571,24 +572,58 @@ Json ModelAudit::relayoutJson(Project& project, const std::string& assetPath, co
     }
     Json loaded = Json::array();
     const std::string key = MeshSystem::getModelFilenameKey(assetPath);
+    auto vec3Of = [](const std::vector<double>& v, const Vector3& fallback) {
+        return v.size() == 3 ? Vector3((float)v[0], (float)v[1], (float)v[2]) : fallback;
+    };
+    const Quaternion rootRotation = relayout.rootRotation.size() == 4
+        ? Quaternion((float)relayout.rootRotation[3], (float)relayout.rootRotation[0], (float)relayout.rootRotation[1], (float)relayout.rootRotation[2])
+        : Quaternion::IDENTITY;
+    const Matrix4 rootMatrix = Matrix4::composeTRS(vec3Of(relayout.rootTranslation, Vector3::ZERO), rootRotation,
+                                                   vec3Of(relayout.rootScale, Vector3::UNIT_SCALE));
     for (const SceneProject& sceneProject : project.getScenes()) {
         if (!sceneProject.scene || !sceneProject.scene->isComponentRegistered<ModelComponent>()) continue;
         auto models = sceneProject.scene->getComponentArray<ModelComponent>();
         for (size_t i = 0; i < models->size() && loaded.size() < 50; i++) {
             const ModelComponent& model = models->getComponentFromIndex(i);
             if (model.filename.empty() || MeshSystem::getModelFilenameKey(model.filename) != key) continue;
-            loaded.push_back({{"scene", sceneProject.name}, {"entity", sceneProject.scene->getEntityName(models->getEntity(i))}});
+            const Entity entity = models->getEntity(i);
+            Json instance = {{"scene", sceneProject.name}, {"entity", sceneProject.scene->getEntityName(entity)}};
+            // the one rule (MeshSystem::takeRootTransform): a field at its default takes the root's
+            // value, one the scene set keeps its own; a field holding it already took it
+            if (const Transform* transform = sceneProject.scene->findComponent<Transform>(entity); transform && !relayout.rootName.empty()) {
+                Transform asItIs = *transform, defaults = *transform;
+                const uint8_t holding = MeshSystem::releaseRootTransform(asItIs, rootMatrix);
+                const uint8_t atDefault = MeshSystem::takeRootTransform(defaults, rootMatrix);
+                const uint8_t fieldsMoved = relayout.collapsed ? static_cast<uint8_t>(holding | atDefault) : holding;
+                Json fields = Json::object();
+                for (const auto& [bit, field] : {std::pair<uint8_t, const char*>{MeshSystem::ROOT_POSITION, "position"},
+                                                 {MeshSystem::ROOT_ROTATION, "rotation"}, {MeshSystem::ROOT_SCALE, "scale"}}) {
+                    fields[field] = (fieldsMoved & bit) ? (relayout.collapsed ? "taken from the node" : "given back to the node") : "kept (the scene's)";
+                }
+                instance["fields"] = fields;
+            }
+            loaded.push_back(instance);
         }
     }
     out["documents"] = documents;
     out["open_instances"] = loaded;
     if (moved && usage.objects() > 0) {
         text += "; " + std::to_string(usage.objects()) + " GameObject(s) of it in " + std::to_string(usage.documents.size()) +
-                " scene(s)/prefab(s) keep their Transform, so their meshes " +
-                (relayout.collapsed ? "no longer take '" + relayout.rootName + "''s own " : "take '" + relayout.rootName + "''s own ") +
-                (relayout.rootTranslation.empty() ? std::string("rotation/scale") : "position " + numbers(relayout.rootTranslation) +
-                 (relayout.rootRotation.empty() && relayout.rootScale.empty() ? "" : " (and rotation/scale)")) +
-                (relayout.collapsed ? " (Unity's placement)" : " again");
+                " scene(s)/prefab(s): " + (relayout.collapsed
+                    ? "each position, rotation and scale still at its default takes '" + relayout.rootName + "''s own " +
+                      (relayout.rootTranslation.empty() ? std::string() : "(position " + numbers(relayout.rootTranslation) + ") ") +
+                      "and one the scene set stays (Unity's overrides)"
+                    : "each position, rotation and scale holding '" + relayout.rootName + "''s value goes back to its default");
+        for (const Json& instance : loaded) {
+            if (!instance.contains("fields")) continue;
+            std::string taken, kept;
+            for (const auto& [field, what] : instance["fields"].items()) {
+                std::string& list = what.get<std::string>().rfind("kept", 0) == 0 ? kept : taken;
+                list += (list.empty() ? "" : ", ") + field;
+            }
+            text += "; '" + instance["entity"].get<std::string>() + "': " + (taken.empty() ? std::string() : taken + (relayout.collapsed ? " taken" : " given back")) +
+                    (taken.empty() || kept.empty() ? "" : ", ") + (kept.empty() ? std::string() : kept + " kept");
+        }
     }
 
     // clips and masks that address the old node paths (relative to an Animator, maybe above the model)
