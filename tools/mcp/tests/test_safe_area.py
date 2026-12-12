@@ -435,3 +435,42 @@ async def test_inspector_stored_layout_cost(ed: Editor):
     finally:
         await ed.call("configure_game_view", device="none", resolution="free")
         await ed.call("select_scene", scene=s["scene"])
+
+
+def stored_anchors(text: str, name: str) -> list:
+    """anchorPointLeft/Top/Right/Bottom of the GameObject `name` as a .scene or .prefab file holds them."""
+    block = text[text.index(f"name: {name}\n"):]
+    return [float(block.split(f"anchorPoint{edge}: ")[1].split("\n")[0]) for edge in ("Left", "Top", "Right", "Bottom")]
+
+
+async def test_device_safe_area_is_not_stored(ed: Editor):
+    """A Safe Area panel's anchors are the simulated device's safe fractions while shown, but a save, a prefab
+    and an instance's overrides hold the panel without them (the Safe Area component drives those fields
+    at run time): the same file with and without a device, and no override (#997's follow-up)."""
+    s = await setup(ed)
+    await ed.call("create_ui", scene=s["scene"], root={"type": "safe_area", "name": "Banner"})
+    await ed.call("create_prefab", scene=s["scene"], entity="Banner", path="prefabs/Banner.prefab")
+    await ed.call("instantiate_prefab", scene=s["scene"], prefab="prefabs/Banner.prefab", name="BannerCopy")
+    scene_file = ed.project / "scenes" / "SafeMain.scene"
+    saved = {}
+    try:
+        for device in ("none", "iphone_13"):
+            await ed.call("configure_game_view", device=device, orientation="portrait")
+            await ed.call("screenshot", view="game", max_width=64)
+            if device == "iphone_13":
+                shown = await ed.call("get_entity", scene=s["scene"], entity="Banner", components=["recttransform"])
+                ed.check(abs(float(rect_value(shown, "anchorPointTop")) - 47 / 844) < 0.003, f"shown at the notch: {shown}")
+            await ed.call("save_scene", scene=s["scene"])
+            text = scene_file.read_text(encoding="utf-8")
+            saved[device] = [stored_anchors(text, name) for name in ("Safe", "Banner")]
+            info = await ed.call("get_prefab_info", scene=s["scene"], entity="BannerCopy")
+            ed.check_eq(info.get("overrides", []), [], f"no override with device {device}: {info}")
+            prefab = (ed.project / "prefabs" / "Banner.prefab").read_text(encoding="utf-8")
+            ed.check_eq(stored_anchors(prefab, "Banner"), [0, 0, 1, 1], f"the prefab without the device's insets ({device})")
+        ed.check_eq(saved["iphone_13"], saved["none"], f"the saved panels do not depend on the device: {saved}")
+        ed.check_eq(saved["none"], [[0, 0, 1, 1], [0, 0, 1, 1]], f"stored without insets: {saved}")
+    finally:
+        await ed.call("configure_game_view", device="none", resolution="free")
+        await ed.call("delete_entities", scene=s["scene"], entity="Banner")
+        await ed.call("delete_entities", scene=s["scene"], entity="BannerCopy")
+        await ed.call("save_scene", scene=s["scene"])
