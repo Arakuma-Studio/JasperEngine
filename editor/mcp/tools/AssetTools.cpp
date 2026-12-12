@@ -2352,7 +2352,7 @@ bool importLocalFiles(const CallPtr& call, const std::vector<std::string>& local
     text = "Imported " + std::to_string(imported.size()) + " item(s) into " + projectRelative(project, target) + ".";
     if (report->unityMetas > 0) {
         data["unity_metas"] = report->unityMetas;
-        text += " " + std::to_string(report->unityMetas) + " Unity .meta file(s) came with their assets: the GUIDs are kept.";
+        text += " " + std::to_string(report->unityMetas) + " Unity .meta file(s) came with their assets, which keep those GUIDs (unless another asset has one).";
     }
     if (metasSkipped > 0) {
         data["metas_skipped"] = metasSkipped;
