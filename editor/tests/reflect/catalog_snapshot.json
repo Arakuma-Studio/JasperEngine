@@ -4424,6 +4424,7 @@
     "meshNodesMapping",
     "nodesIdMapping",
     "preserveHierarchy",
+    "rootBoneSource",
     "skeleton"
    ],
    "name": "ModelComponent",
@@ -4455,6 +4456,11 @@
     ],
     "preserveHierarchy": [
      0,
+     0,
+     true
+    ],
+    "rootBoneSource": [
+     16,
      0,
      true
     ],
@@ -4492,6 +4498,11 @@
     ],
     "preserveHierarchy": [
      0,
+     0,
+     true
+    ],
+    "rootBoneSource": [
+     16,
      0,
      true
     ],
@@ -21660,7 +21671,6 @@
    "icon": "ef9881",
    "key": "camerafollow",
    "known_keys": [
-    "avoidObstacles",
     "boundsMax",
     "boundsMin",
     "damping",
@@ -21669,10 +21679,6 @@
     "lookAt",
     "lookAtOffset",
     "maxSpeed",
-    "obstacleLayers",
-    "obstacleMinDistance",
-    "obstacleRadius",
-    "obstacleRecoverTime",
     "offset",
     "offsetSpace",
     "rotationDamping",
@@ -21682,11 +21688,6 @@
    ],
    "name": "CameraFollowComponent",
    "properties_of_default": {
-    "avoidObstacles": [
-     0,
-     0,
-     true
-    ],
     "boundsMax": [
      5,
      0,
@@ -21723,26 +21724,6 @@
      true
     ],
     "maxSpeed": [
-     2,
-     0,
-     true
-    ],
-    "obstacleLayers": [
-     9,
-     0,
-     true
-    ],
-    "obstacleMinDistance": [
-     2,
-     0,
-     true
-    ],
-    "obstacleRadius": [
-     2,
-     0,
-     true
-    ],
-    "obstacleRecoverTime": [
      2,
      0,
      true
@@ -21779,11 +21760,6 @@
     ]
    },
    "properties_without_component": {
-    "avoidObstacles": [
-     0,
-     0,
-     true
-    ],
     "boundsMax": [
      5,
      0,
@@ -21820,26 +21796,6 @@
      true
     ],
     "maxSpeed": [
-     2,
-     0,
-     true
-    ],
-    "obstacleLayers": [
-     9,
-     0,
-     true
-    ],
-    "obstacleMinDistance": [
-     2,
-     0,
-     true
-    ],
-    "obstacleRadius": [
-     2,
-     0,
-     true
-    ],
-    "obstacleRecoverTime": [
      2,
      0,
      true
@@ -28003,52 +27959,26 @@
    "type_of_name": 120
   },
   {
-   "display_name": "World Marker",
-   "enum_options": {
-    "offscreen": [
-     [
-      0,
-      "hide",
-      "Hide"
-     ],
-     [
-      1,
-      "clamp_to_edge",
-      "Clamp to Edge"
-     ],
-     [
-      2,
-      "clamp_to_ellipse",
-      "Clamp to Ellipse"
-     ]
-    ]
-   },
+   "display_name": "Spring Bones",
+   "enum_options": {},
    "has_enabled": true,
-   "icon": "ef84a4",
-   "key": "worldmarker",
+   "icon": "ef9cae",
+   "key": "springbones",
    "known_keys": [
-    "arrow",
-    "camera",
+    "chains",
+    "colliders",
     "enabled",
-    "fadeByDistance",
-    "fadeEnd",
-    "fadeStart",
-    "lifetime",
-    "offscreen",
-    "padding",
-    "target",
-    "targetPoint",
-    "worldOffset"
+    "teleportDistance"
    ],
-   "name": "WorldMarkerComponent",
+   "name": "SpringBonesComponent",
    "properties_of_default": {
-    "arrow": [
-     16,
+    "chains": [
+     15,
      0,
      true
     ],
-    "camera": [
-     16,
+    "colliders": [
+     15,
      0,
      true
     ],
@@ -28057,60 +27987,95 @@
      0,
      true
     ],
-    "fadeByDistance": [
-     0,
-     0,
-     true
-    ],
-    "fadeEnd": [
+    "teleportDistance": [
      2,
-     0,
-     true
-    ],
-    "fadeStart": [
-     2,
-     0,
-     true
-    ],
-    "lifetime": [
-     2,
-     0,
-     true
-    ],
-    "offscreen": [
-     13,
-     0,
-     true
-    ],
-    "padding": [
-     2,
-     0,
-     true
-    ],
-    "target": [
-     16,
-     0,
-     true
-    ],
-    "targetPoint": [
-     5,
-     0,
-     true
-    ],
-    "worldOffset": [
-     5,
      0,
      true
     ]
    },
    "properties_without_component": {
-    "arrow": [
-     16,
+    "chains": [
+     15,
      0,
      true
     ],
-    "camera": [
-     16,
+    "chains[].angleLimit": [
+     2,
+     0,
+     true
+    ],
+    "chains[].damping": [
+     2,
+     0,
+     true
+    ],
+    "chains[].drag": [
+     2,
+     0,
+     true
+    ],
+    "chains[].enabled": [
+     0,
+     0,
+     true
+    ],
+    "chains[].gravity": [
+     5,
+     0,
+     true
+    ],
+    "chains[].name": [
+     1,
+     0,
+     true
+    ],
+    "chains[].radius": [
+     2,
+     0,
+     true
+    ],
+    "chains[].rootBone": [
+     1,
+     0,
+     true
+    ],
+    "chains[].stiffness": [
+     2,
+     0,
+     true
+    ],
+    "colliders": [
+     15,
+     0,
+     true
+    ],
+    "colliders[].bone": [
+     1,
+     0,
+     true
+    ],
+    "colliders[].direction": [
+     13,
+     0,
+     true
+    ],
+    "colliders[].length": [
+     2,
+     0,
+     true
+    ],
+    "colliders[].offset": [
+     5,
+     0,
+     true
+    ],
+    "colliders[].radius": [
+     2,
+     0,
+     true
+    ],
+    "colliders[].shape": [
+     13,
      0,
      true
     ],
@@ -28119,48 +28084,8 @@
      0,
      true
     ],
-    "fadeByDistance": [
-     0,
-     0,
-     true
-    ],
-    "fadeEnd": [
+    "teleportDistance": [
      2,
-     0,
-     true
-    ],
-    "fadeStart": [
-     2,
-     0,
-     true
-    ],
-    "lifetime": [
-     2,
-     0,
-     true
-    ],
-    "offscreen": [
-     13,
-     0,
-     true
-    ],
-    "padding": [
-     2,
-     0,
-     true
-    ],
-    "target": [
-     16,
-     0,
-     true
-    ],
-    "targetPoint": [
-     5,
-     0,
-     true
-    ],
-    "worldOffset": [
-     5,
      0,
      true
     ]
@@ -29311,11 +29236,6 @@
    ]
   },
   "CameraFollowComponent": {
-   "avoidObstacles": [
-    0,
-    0,
-    true
-   ],
    "boundsMax": [
     5,
     0,
@@ -29352,26 +29272,6 @@
     true
    ],
    "maxSpeed": [
-    2,
-    0,
-    true
-   ],
-   "obstacleLayers": [
-    9,
-    0,
-    true
-   ],
-   "obstacleMinDistance": [
-    2,
-    0,
-    true
-   ],
-   "obstacleRadius": [
-    2,
-    0,
-    true
-   ],
-   "obstacleRecoverTime": [
     2,
     0,
     true
@@ -33210,6 +33110,11 @@
     0,
     true
    ],
+   "rootBoneSource": [
+    16,
+    0,
+    true
+   ],
    "skeleton": [
     16,
     8,
@@ -35861,6 +35766,103 @@
     true
    ],
    "yawJitter": [
+    2,
+    0,
+    true
+   ]
+  },
+  "SpringBonesComponent": {
+   "chains": [
+    15,
+    0,
+    true
+   ],
+   "chains[N].angleLimit": [
+    2,
+    0,
+    true
+   ],
+   "chains[N].damping": [
+    2,
+    0,
+    true
+   ],
+   "chains[N].drag": [
+    2,
+    0,
+    true
+   ],
+   "chains[N].enabled": [
+    0,
+    0,
+    true
+   ],
+   "chains[N].gravity": [
+    5,
+    0,
+    true
+   ],
+   "chains[N].name": [
+    1,
+    0,
+    true
+   ],
+   "chains[N].radius": [
+    2,
+    0,
+    true
+   ],
+   "chains[N].rootBone": [
+    1,
+    0,
+    true
+   ],
+   "chains[N].stiffness": [
+    2,
+    0,
+    true
+   ],
+   "colliders": [
+    15,
+    0,
+    true
+   ],
+   "colliders[N].bone": [
+    1,
+    0,
+    true
+   ],
+   "colliders[N].direction": [
+    13,
+    0,
+    true
+   ],
+   "colliders[N].length": [
+    2,
+    0,
+    true
+   ],
+   "colliders[N].offset": [
+    5,
+    0,
+    true
+   ],
+   "colliders[N].radius": [
+    2,
+    0,
+    true
+   ],
+   "colliders[N].shape": [
+    13,
+    0,
+    true
+   ],
+   "enabled": [
+    0,
+    0,
+    true
+   ],
+   "teleportDistance": [
     2,
     0,
     true
@@ -38527,68 +38529,6 @@
    ],
    "wheelDampingRate": [
     2,
-    0,
-    true
-   ]
-  },
-  "WorldMarkerComponent": {
-   "arrow": [
-    16,
-    0,
-    true
-   ],
-   "camera": [
-    16,
-    0,
-    true
-   ],
-   "enabled": [
-    0,
-    0,
-    true
-   ],
-   "fadeByDistance": [
-    0,
-    0,
-    true
-   ],
-   "fadeEnd": [
-    2,
-    0,
-    true
-   ],
-   "fadeStart": [
-    2,
-    0,
-    true
-   ],
-   "lifetime": [
-    2,
-    0,
-    true
-   ],
-   "offscreen": [
-    13,
-    0,
-    true
-   ],
-   "padding": [
-    2,
-    0,
-    true
-   ],
-   "target": [
-    16,
-    0,
-    true
-   ],
-   "targetPoint": [
-    5,
-    0,
-    true
-   ],
-   "worldOffset": [
-    5,
     0,
     true
    ]

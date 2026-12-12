@@ -1657,6 +1657,8 @@ set(JASPERENGINE_SRCS
     core/animation/AnimatorPose.cpp
     core/animation/AnimatorRetarget.cpp
     core/animation/AnimatorRig.cpp
+    core/animation/ModelWear.cpp
+    core/animation/SpringBones.cpp
     core/animation/RootMotion.cpp
     core/animation/BlendTree.cpp
     core/animation/VertexAnimatorRuntime.cpp
@@ -1899,6 +1901,7 @@ set(JASPERENGINE_SRCS
     core/object/FluidSimulation.cpp
     core/object/Lattice.cpp
     core/object/Model.cpp
+    core/object/SpringBones.cpp
     core/object/PoseAnimator.cpp
     core/object/AnimationPlayer.cpp
     core/object/VertexAnimator.cpp
@@ -2075,6 +2078,7 @@ set(JASPERENGINE_SRCS
     core/script/binding/WorldMarkerLua.cpp
     core/script/binding/VisualEffectLua.cpp
     core/script/binding/SpriteSkinLua.cpp
+    core/script/binding/SpringBonesLua.cpp
     # S94 Property Overrides (MaterialPropertyBlock)
     core/script/binding/MaterialPropertyBlockLua.cpp
     core/script/binding/HitStopClassesLua.cpp
@@ -2130,6 +2134,7 @@ set(JASPERENGINE_SRCS
     core/subsystem/MeshSystemTerrainEdit.cpp
     core/subsystem/MeshSystemDecal.cpp
     core/subsystem/LatticeSystem.cpp
+    core/subsystem/SpringBonesSystem.cpp
     core/subsystem/VertexColorScene.cpp
     core/object/VertexColors.cpp
     core/subsystem/VertexColorRenderer.cpp

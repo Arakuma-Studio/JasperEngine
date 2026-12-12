@@ -382,6 +382,20 @@ template<> struct Codec<VisualEffectOverride> {
 template<> struct TextureVisit<VisualEffectOverride> {
     static void visit(VisualEffectOverride& value, const TextureVisitor& f);
 };
+template<> struct Codec<SpringBoneChain> {
+    static void write(Writer& w, const SpringBoneChain& value);
+    static void read(Reader& r, SpringBoneChain& value);
+};
+template<> struct TextureVisit<SpringBoneChain> {
+    static void visit(SpringBoneChain& value, const TextureVisitor& f);
+};
+template<> struct Codec<SpringBoneCollider> {
+    static void write(Writer& w, const SpringBoneCollider& value);
+    static void read(Reader& r, SpringBoneCollider& value);
+};
+template<> struct TextureVisit<SpringBoneCollider> {
+    static void visit(SpringBoneCollider& value, const TextureVisitor& f);
+};
 
 }
 
@@ -1184,6 +1198,35 @@ void Codec<VisualEffectOverride>::write(Writer& w, const VisualEffectOverride& v
 void Codec<VisualEffectOverride>::read(Reader& r, VisualEffectOverride& value) { readStruct(r, kStruct_VisualEffectOverride, &value); }
 void TextureVisit<VisualEffectOverride>::visit(VisualEffectOverride& value, const TextureVisitor& f) { visitStructTextures(kStruct_VisualEffectOverride, &value, f); }
 
+const FieldEntry kStruct_SpringBoneChain_fields[] = {
+    JE_RF(SpringBoneChain, name, 0x25d76558u, String),
+    JE_RF(SpringBoneChain, rootBone, 0xe37120d5u, String),
+    JE_RF(SpringBoneChain, enabled, 0x0be03028u, Bool),
+    JE_RF(SpringBoneChain, stiffness, 0xafd37dc8u, Float),
+    JE_RF(SpringBoneChain, damping, 0x66866af7u, Float),
+    JE_RF(SpringBoneChain, gravity, 0x1d642dabu, Vector3),
+    JE_RF(SpringBoneChain, drag, 0x425525b1u, Float),
+    JE_RF(SpringBoneChain, angleLimit, 0xabd54c51u, Float),
+    JE_RF(SpringBoneChain, radius, 0xebff1941u, Float),
+};
+const StructTable kStruct_SpringBoneChain{"SpringBoneChain", kStruct_SpringBoneChain_fields, std::size(kStruct_SpringBoneChain_fields)};
+void Codec<SpringBoneChain>::write(Writer& w, const SpringBoneChain& value) { writeStruct(w, kStruct_SpringBoneChain, &value); }
+void Codec<SpringBoneChain>::read(Reader& r, SpringBoneChain& value) { readStruct(r, kStruct_SpringBoneChain, &value); }
+void TextureVisit<SpringBoneChain>::visit(SpringBoneChain& value, const TextureVisitor& f) { visitStructTextures(kStruct_SpringBoneChain, &value, f); }
+
+const FieldEntry kStruct_SpringBoneCollider_fields[] = {
+    JE_RF(SpringBoneCollider, shape, 0x4f014741u, Enum),
+    JE_RF(SpringBoneCollider, bone, 0x4e100e52u, String),
+    JE_RF(SpringBoneCollider, offset, 0x1b5d77f7u, Vector3),
+    JE_RF(SpringBoneCollider, radius, 0x1ad50db2u, Float),
+    JE_RF(SpringBoneCollider, length, 0x4c825fa0u, Float),
+    JE_RF(SpringBoneCollider, direction, 0xacc850ddu, Enum),
+};
+const StructTable kStruct_SpringBoneCollider{"SpringBoneCollider", kStruct_SpringBoneCollider_fields, std::size(kStruct_SpringBoneCollider_fields)};
+void Codec<SpringBoneCollider>::write(Writer& w, const SpringBoneCollider& value) { writeStruct(w, kStruct_SpringBoneCollider, &value); }
+void Codec<SpringBoneCollider>::read(Reader& r, SpringBoneCollider& value) { readStruct(r, kStruct_SpringBoneCollider, &value); }
+void TextureVisit<SpringBoneCollider>::visit(SpringBoneCollider& value, const TextureVisitor& f) { visitStructTextures(kStruct_SpringBoneCollider, &value, f); }
+
 const FieldEntry kBody_Transform_fields[] = {
     JE_RF(Transform, position, 0x89d4084cu, Vector3),
     JE_RF(Transform, rotation, 0x9ad00671u, Quat),
@@ -1420,6 +1463,7 @@ const FieldEntry kBody_ModelComponent_fields[] = {
     JE_RF(ModelComponent, animationEntities, 0x062d0905u, Bool),
     JE_RF(ModelComponent, preserveHierarchy, 0xfc594a07u, Bool),
     JE_RF_ENTITY(ModelComponent, skeleton, 0x423c5073u, Entity),
+    JE_RF_ENTITY(ModelComponent, rootBoneSource, 0x1670062fu, Entity),
     JE_RF_ENTITIES(ModelComponent, animations, 0x44efadebu, Array),
 };
 const StructTable kBody_ModelComponent{"model", kBody_ModelComponent_fields, std::size(kBody_ModelComponent_fields)};
@@ -2775,11 +2819,6 @@ const FieldEntry kBody_CameraFollowComponent_fields[] = {
     JE_RF(CameraFollowComponent, boundsMin, 0x87bf6d7eu, Vector3),
     JE_RF(CameraFollowComponent, boundsMax, 0x99ac021cu, Vector3),
     JE_RF(CameraFollowComponent, unscaledTime, 0x9618f0d3u, Bool),
-    JE_RF(CameraFollowComponent, avoidObstacles, 0x98f89e32u, Bool),
-    JE_RF(CameraFollowComponent, obstacleRadius, 0x17c4844cu, Float),
-    JE_RF(CameraFollowComponent, obstacleLayers, 0xcdb8ecc0u, LayerMask),
-    JE_RF(CameraFollowComponent, obstacleMinDistance, 0x40af4211u, Float),
-    JE_RF(CameraFollowComponent, obstacleRecoverTime, 0x2c10adbbu, Float),
 };
 const StructTable kBody_CameraFollowComponent{"camerafollow", kBody_CameraFollowComponent_fields, std::size(kBody_CameraFollowComponent_fields)};
 
@@ -3233,21 +3272,13 @@ const FieldEntry kBody_LightProbeGroupComponent_fields[] = {
 };
 const StructTable kBody_LightProbeGroupComponent{"lightprobegroup", kBody_LightProbeGroupComponent_fields, std::size(kBody_LightProbeGroupComponent_fields)};
 
-const FieldEntry kBody_WorldMarkerComponent_fields[] = {
-    JE_RF(WorldMarkerComponent, enabled, 0x7b4774f6u, Bool),
-    JE_RF_ENTITY(WorldMarkerComponent, target, 0xea267730u, Entity),
-    JE_RF(WorldMarkerComponent, targetPoint, 0x9acd68e6u, Vector3),
-    JE_RF(WorldMarkerComponent, worldOffset, 0x51ee8cc8u, Vector3),
-    JE_RF_ENTITY(WorldMarkerComponent, camera, 0x7c276386u, Entity),
-    JE_RF(WorldMarkerComponent, offscreen, 0x77eb584eu, Enum),
-    JE_RF(WorldMarkerComponent, padding, 0x8dd0962eu, Float),
-    JE_RF_ENTITY(WorldMarkerComponent, arrow, 0x43c21d4eu, Entity),
-    JE_RF(WorldMarkerComponent, fadeByDistance, 0xb13dabedu, Bool),
-    JE_RF(WorldMarkerComponent, fadeStart, 0x0f31f519u, Float),
-    JE_RF(WorldMarkerComponent, fadeEnd, 0x0e5a9ae8u, Float),
-    JE_RF(WorldMarkerComponent, lifetime, 0x1bb09a76u, Float),
+const FieldEntry kBody_SpringBonesComponent_fields[] = {
+    JE_RF(SpringBonesComponent, enabled, 0x70d2389cu, Bool),
+    JE_RF(SpringBonesComponent, chains, 0xa8fdc49du, Array),
+    JE_RF(SpringBonesComponent, colliders, 0xccc76728u, Array),
+    JE_RF(SpringBonesComponent, teleportDistance, 0x3bc9213bu, Float),
 };
-const StructTable kBody_WorldMarkerComponent{"worldmarker", kBody_WorldMarkerComponent_fields, std::size(kBody_WorldMarkerComponent_fields)};
+const StructTable kBody_SpringBonesComponent{"springbones", kBody_SpringBonesComponent_fields, std::size(kBody_SpringBonesComponent_fields)};
 
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
@@ -3389,7 +3420,7 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(MapImportComponent, "mapimport", 0x76851128u),
     JE_RF_COMPONENT(VisualEffectComponent, "visualeffect", 0x0a70f310u),
     JE_RF_COMPONENT(LightProbeGroupComponent, "lightprobegroup", 0x93217782u),
-    JE_RF_COMPONENT(WorldMarkerComponent, "worldmarker", 0x3e48d6d1u),
+    JE_RF_COMPONENT(SpringBonesComponent, "springbones", 0x2155fb73u),
     JE_RF_COMPONENTS_END
 };
 
