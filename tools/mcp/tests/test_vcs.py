@@ -13,6 +13,7 @@ import os
 import subprocess
 from pathlib import Path
 
+import ui_input
 from harness import Editor, find_entities, entity_id_of, tool_meta
 
 REPO = Path(__file__).resolve().parents[3]
@@ -213,3 +214,98 @@ async def test_renamed_scene_diffs_against_its_source(ed: Editor):
     diff = await ed.call("diff_scene", scene="Level Moved.scene", source="disk")
     # (the asset guid the editor gives the new path may differ: GameObjects are what must match)
     ed.check((diff.get("added"), diff.get("removed")) == (0, 0), f"the same GameObjects as its source: {diff}")
+
+
+# ---- lock-on-edit (S29 R12, #990): Main Scene.scene and Second.scene lockable (Git LFS, no lock
+# server). Its prompts are about edits already made: they refuse no other edit, the call that made
+# the edit says the editor asks and how to answer, and one call over two files asks once.
+
+SECOND = "Second.scene"
+
+
+async def status_dialog(ed: Editor) -> dict | None:
+    return (await ed.call("editor_status")).get("dialog")
+
+
+async def lockable_scenes(ed: Editor) -> None:
+    if S.get("lockable"):
+        return
+    await setup(ed)
+    git(ed, "config", "lfs.url", "http://127.0.0.1:9/repo.git/info/lfs")
+    attrs = ed.project / ".gitattributes"
+    attrs.write_text((attrs.read_text() if attrs.exists() else "") + "\n*.scene lockable\n")
+    text = (ed.project / SCENE).read_text()
+    (ed.project / SECOND).write_text(text.replace("id: 1\nname: Main Scene\n", "id: 7002\nname: Second\n", 1))
+    await ed.call("save_scene", scene="Main Scene")
+    git(ed, "add", "-A")
+    git(ed, "commit", "-q", "-m", "lockable scenes")
+    status = await ed.call("get_vcs_status", refresh=True)
+    ed.check_eq(status.get("locking"), True, f"git-lfs 3.0+ is in the build image: {status}")
+    await ed.call("open_scene", scene=SECOND)
+    S["lockable"] = True
+
+
+async def test_lock_prompt_says_so_holds_and_refuses_no_edit(ed: Editor):
+    await lockable_scenes(ed)
+    moved = await ed.call_raw("set_transform", {"scene": "Main Scene", "entity": S["spawner"], "position": [1, 2, 3]})
+    ed.check(not moved.is_error, moved.text)
+    nxt = str((moved.structured or {}).get("next", ""))
+    for said in (moved.text, nxt):
+        ed.check_in('"Lock Main Scene.scene?"', said, "the call that made the edit says the editor asks")
+        ed.check_in("edit_without_lock", said, "and how to answer")
+    await ui_input.frames(ed)
+    prompt = await status_dialog(ed)
+    ed.check(prompt and prompt["title"] == "Lock Main Scene.scene?", f"{prompt}")
+    ed.check_eq(prompt.get("blocks_edits"), False, f"{prompt}")
+    ed.check_in("Lock on Edit", prompt["message"], "the prompt names the preference")
+
+    # an unrelated edit goes on while it is open
+    created = await ed.call_raw("create_entity", {"scene": "Main Scene", "name": "WhileAsked", "type": "empty"})
+    ed.check(not created.is_error, f"refused by the lock prompt: {created.text}")
+    await ui_input.frames(ed)
+    still = await status_dialog(ed)
+    ed.check(still and still["title"] == "Lock Main Scene.scene?", f"the edit left the prompt open: {still}")
+    ed.check_in("undo_the_edit", still.get("disabled_choices", []), "a later edit is on top of the one that asked")
+    # Cancel became Undo the Edit: a script still sending cancel is told the choices
+    await ed.check_error("respond_dialog", {"choice": "cancel"}, contains="undo_the_edit")
+
+    # every other modal still refuses edits; the prompt comes back once it closes
+    await ed.call("run_command", id="assets.prefabs")
+    await ui_input.frames(ed)
+    other = await status_dialog(ed)
+    ed.check(other and other["title"] == "Prefabs", f"{other}")
+    await ed.check_error("create_entity", {"scene": "Main Scene", "name": "Refused", "type": "empty"}, contains="Edits are refused")
+    await ed.call("respond_dialog", choice="cancel")
+    await ui_input.frames(ed)
+    again = await status_dialog(ed)
+    ed.check(again and again["title"] == "Lock Main Scene.scene?", f"the prompt is back: {again}")
+
+    answered = await ed.call("respond_dialog", choice="edit_without_lock")
+    ed.check("dialog" not in answered, f"{answered}")
+    # the answer holds: the scene saved and edited again asks nothing
+    await ed.call("save_scene", scene="Main Scene")
+    moved = await ed.call_raw("set_transform", {"scene": "Main Scene", "entity": S["spawner"], "position": [3, 2, 1]})
+    ed.check("Lock Main Scene.scene?" not in moved.text, f"asked again: {moved.text}")
+    await ui_input.frames(ed)
+    ed.check_eq(await status_dialog(ed), None, "no prompt after the answer")
+
+
+async def test_one_call_over_two_lockable_files_asks_once(ed: Editor):
+    await lockable_scenes(ed)
+    await ed.call("save_scene", scene="Main Scene")
+    await ed.call("save_scene", scene="Second")
+    # a write of the preference forgets the session's answers (Main Scene's edit_without_lock)
+    await ed.call("set_project_settings", values={"editor.vcs.lock_on_edit": "ask"})
+    result = await ed.batch([("set_transform", {"scene": "Main Scene", "entity": S["spawner"], "position": [5, 5, 5]}),
+                             ("create_entity", {"scene": "Second", "name": "Both", "type": "empty"})])
+    ed.check_eq(result.get("failed"), 0, f"{result}")
+    await ui_input.frames(ed)
+    prompt = await status_dialog(ed)
+    ed.check(prompt and prompt["title"] == "Lock 2 Files?", f"one prompt for both files: {prompt}")
+    for name in (SCENE, SECOND):
+        ed.check_in(name, prompt["message"], "it names each file")
+    await ed.call("respond_dialog", choice="edit_without_lock")
+    await ui_input.frames(ed)
+    ed.check_eq(await status_dialog(ed), None, "one answer for both")
+    await ed.call("save_scene", scene="Main Scene")
+    await ed.call("save_scene", scene="Second")

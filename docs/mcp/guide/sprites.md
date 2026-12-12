@@ -208,6 +208,12 @@ camera, set from it while automatic). `sprite.size` ([x, y], world units, Unity'
 keeps `width`/`height` over Pixels Per Unit.
 Lua: `sprite.flipX`, `sprite.flipY`, `sprite.size = Vector2(1, 1)`, `go:setScale(x, y, z)`.
 
+## Shared materials
+
+One `.material` file (`link_material`) serves sprites and tilemaps of different textures and atlas
+frames: each keeps its own texture, the file brings the rest (a sprite without a texture takes the
+file's base colour texture).
+
 ## Legacy inline frames
 
 `jasperengine-editor check --project P --sprites` lists the sprites that still carry inline

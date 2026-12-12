@@ -39,6 +39,7 @@
 #include "command/type/SetMainCameraCmd.h"
 #include "command/type/UnlinkMaterialCmd.h"
 #include "component/MeshComponent.h"
+#include "subsystem/MeshSystem.h"
 #include "component/SpriteComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/TilemapLayerComponent.h"
@@ -3241,6 +3242,12 @@ Command* McpValues::buildPropertyCommand(Project* project, uint32_t sceneId, Ent
     const std::string materialProperty = dot == std::string::npos ? std::string() : propertyName.substr(0, dot + 10);
     if (materialProperty.empty() || !submeshMaterialIndex(materialProperty, submesh) ||
             propertyName.compare(dot + 10, std::string::npos, ".name") == 0) {
+        return command;
+    }
+    // a Sprite's or Tilemap's texture is the renderer's own under a linked material: the link stays (#978)
+    const std::string field = propertyName.substr(dot + 10);
+    if ((field == ".baseColorTexture" || field.rfind(".baseColorTexture.", 0) == 0) && project->getScene(sceneId) &&
+            MeshSystem::drawsComponentTexture(project->getScene(sceneId)->scene, entity)) {
         return command;
     }
     // linked as the scene's load sees it: a material named by a .material file takes the file's
