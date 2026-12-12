@@ -257,3 +257,52 @@ async def test_child_ui_scene_lays_out_for_the_play_resolution(ed: Editor):
     finally:
         await ed.call("configure_game_view", resolution="free")
         await ed.call("set_project_settings", values={"graphics.ui_scale": {"mode": "follow_game_canvas"}})
+
+
+FRESH_LAYOUT = """local s = getScene('FreshHud')
+local r = RectTransform(s, s:findEntity('Backdrop'))
+local c = s:getCanvasScaler().canvasSize
+return {ui = {c.x, c.y}, canvas = {Engine.canvasWidth, Engine.canvasHeight}, backdrop = {r.width, r.height}, seen = sizeLog}
+"""
+
+
+async def test_child_ui_scene_in_a_just_started_editor():
+    # #997 as reported: a headless editor just started, its Game view at a portrait resolution and
+    # never drawn, and Play started as the first call: the child UI scene and its scripts get the
+    # Play size from their init on
+    setup = Editor(create=True, keep=True, label="portrait-setup")
+    async with setup as ed:
+        await ed.call("set_project_settings", values={
+            "graphics.canvas_width": 2784, "graphics.canvas_height": 1566, "graphics.scaling_mode": "fit_width",
+            "graphics.ui_scale": {"mode": "scale_with_screen_size", "reference": [2784, 1566], "match_mode": "expand"}})
+        hud = (await ed.call("create_scene", name="FreshHud", type="UI", path="scenes/FreshHud"))["scene"]["id"]
+        await ed.call("create_ui", scene=hud, root={"type": "image", "name": "Backdrop", "color": [1, 0, 0, 1],
+                                                    "layout": {"anchor": "stretch"}})
+        probe = (await ed.call("create_entity", scene=hud, type="empty", name="SizeProbe"))["entity_id"]
+        await ed.call("create_script", kind="lua", name="SizeProbe", content=SIZE_PROBE, scene=hud, entity=probe)
+        await ed.call("save_scene", scene=hud)
+        main = (await ed.call("create_scene", name="FreshMain", type="3D", path="scenes/FreshMain"))["scene"]["id"]
+        camera = (await ed.call("create_entity", scene=main, type="camera", name="Main Camera", position=[0, 2, 8]))["entity_id"]
+        await ed.call("set_main_camera", scene=main, entity=camera)
+        await ed.call("set_child_scene", scene=main, child=hud, start_active=True)
+        await ed.call("save_scene", scene=main)
+        project = ed.project
+    portrait = {"editor": {"game_view": {"resolution": {"name": "1080x2340", "width": 1080, "height": 2340}}}}
+    fresh = Editor(project=project, keep=False, label="portrait-play", settings=portrait)
+    try:
+        async with fresh as played:
+            await played.call("play", action="start", scene="FreshMain")
+            try:
+                await played.call("wait", frames=3)
+                got = (await played.call("eval_lua", code=FRESH_LAYOUT))["values"][0]
+            finally:
+                await played.call("play", action="stop")
+            expected = [2784, 6032]
+            for what in ("canvas", "ui", "backdrop"):
+                played.check(abs(got[what][0] - expected[0]) <= 1 and abs(got[what][1] - expected[1]) <= 1,
+                             f"the {what} size is the Game view's: {got}")
+            for tag, ui_w, ui_h, canvas_w, canvas_h in got["seen"]:
+                played.check(abs(ui_w - expected[0]) <= 1 and abs(ui_h - expected[1]) <= 1 and abs(canvas_h - expected[1]) <= 1,
+                             f"the child scene's script saw the Play size at {tag}: {got['seen']}")
+    finally:
+        setup.scratch.remove()
