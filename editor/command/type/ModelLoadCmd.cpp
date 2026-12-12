@@ -730,7 +730,7 @@ void editor::ModelLoadCmd::relayoutRoot(Scene* scene, const ModelComponent& mode
         if ((kept & MeshSystem::ROOT_ROTATION) && !(rotation == Quaternion::IDENTITY)) line += "; '" + name + "''s rotation not taken";
         if ((kept & MeshSystem::ROOT_SCALE) && !(scale == Vector3::UNIT_SCALE)) line += "; '" + name + "''s scale " + vec(scale) + " not taken";
     }
-    Log::info("%s", line.c_str());
+    Log::print("%s", line.c_str());
 }
 
 void editor::ModelLoadCmd::keepTransform(bool position, bool rotation, bool scale){
