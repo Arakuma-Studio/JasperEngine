@@ -20,6 +20,9 @@
 #include "component/InstancedMeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/SpriteSkinComponent.h"
+#include "component/SpriteComponent.h"
+#include "component/TilemapComponent.h"
+#include "component/TilemapLayerComponent.h"
 #include "sprite/SpriteSkinning.h"
 #include "pixelart/PixelSnap.h"
 #include "shader/ShaderManifest.h"
@@ -30,6 +33,10 @@
 #include "System.h"
 #include "animation/ModelSubClips.h"
 #include "animation/VertexAnimation.h"
+#include "animation/ModelWear.h"
+#include "animation/ClipBinding.h"
+#include "component/ModelComponent.h"
+#include "component/MeshComponent.h"
 #include "buffer/InterleavedBuffer.h"
 #include "thread/MainThreadQueue.h"
 #include "io/FileData.h"
@@ -768,6 +775,7 @@ void MeshSystem::applySubmeshOverride(const Submesh& saved, Submesh& submesh) {
         material.stochasticRotation = savedMaterial.stochasticRotation;
     }
     if (fields & SubmeshOverride_EmissiveStrength) material.emissiveStrength = savedMaterial.emissiveStrength;
+    if (fields & SubmeshOverride_EmissionGI) material.emissionGI = savedMaterial.emissionGI;
     if (fields & SubmeshOverride_UvTransform) {
         material.uvTransform = savedMaterial.uvTransform;
     }
@@ -821,6 +829,7 @@ uint64_t MeshSystem::changedMaterialFields(const Material& from, const Material&
          from.stochasticBlendSharpness != to.stochasticBlendSharpness || from.stochasticContrast != to.stochasticContrast ||
          from.stochasticRotation != to.stochasticRotation, SubmeshOverride_StochasticTiling);
     flag(from.emissiveStrength != to.emissiveStrength, SubmeshOverride_EmissiveStrength);
+    flag(from.emissionGI != to.emissionGI, SubmeshOverride_EmissionGI);
     flag(!(from.pbr == to.pbr), SubmeshOverride_PbrExtensions);
     flag(from.uvTransform != to.uvTransform, SubmeshOverride_UvTransform);
     return fields;
@@ -4043,6 +4052,170 @@ bool MeshSystem::buildGLTFNodeHierarchy(Entity entity, ModelComponent& model,
     return true;
 }
 
+void MeshSystem::restoreWear(ModelComponent& model){
+    // the own joints back (unless a load rebuilt the skins since); nothing authored was changed
+    for (ModelSkinBinding& binding : model.skinBindings){
+        if (binding.ownJoints.empty()) continue;
+        binding.joints = binding.ownJoints;
+        binding.ownJoints.clear();
+        markSkinDirty(binding);
+    }
+    model.wornSource = NULL_ENTITY;
+    model.wornFollow.clear();
+    model.wornMatched = model.wornTotal = model.wornByHumanoid = 0;
+    model.wornUnmatched.clear();
+    model.wornWarnings.clear();
+}
+
+void MeshSystem::markSkinDirty(const ModelSkinBinding& binding){
+    if (Transform* transform = scene->findComponent<Transform>(binding.mesh)) transform->needUpdate = true;
+    if (MeshComponent* mesh = scene->findComponent<MeshComponent>(binding.mesh)){
+        mesh->needUpdateBones = true;
+        mesh->needUpdateAABB = true;
+    }
+    for (Entity joint : binding.joints){
+        if (Transform* transform = scene->findComponent<Transform>(joint)) transform->needUpdate = true;
+    }
+}
+
+namespace{
+
+    // what a wear was applied for: the chain's models and their load generations
+    uint64_t wearChainKey(Scene* scene, Entity entity, const ModelComponent& model, bool& loading, int& depth){
+        uint64_t key = 1469598103934665603ull;
+        auto mix = [&key](uint64_t value){
+            key ^= value;
+            key *= 1099511628211ull;
+        };
+        mix(model.loadGeneration);
+        loading = model.needUpdateModel;
+        depth = 0;
+        const std::vector<Entity> chain = anim::wearChain(scene, entity, model.rootBoneSource, nullptr);
+        for (Entity link : chain){
+            const ModelComponent& from = scene->getComponent<ModelComponent>(link);
+            mix((uint64_t)link);
+            mix(scene->makeRef(link).serial);
+            mix(from.loadGeneration);
+            loading = loading || from.needUpdateModel;
+            depth++;
+        }
+        return key;
+    }
+
+    int wearDepthBelow(Scene* scene, Entity root, Entity entity){
+        int depth = 0;
+        for (Entity current = entity; current != NULL_ENTITY && current != root && depth < 4096; depth++){
+            const Transform* transform = scene->findComponent<Transform>(current);
+            current = transform ? transform->parent : NULL_ENTITY;
+        }
+        return depth;
+    }
+
+}
+
+void MeshSystem::buildWearFollow(Entity entity, ModelComponent& model){
+    // the own matched bones with something else under them (an unmatched bone, a prop, a mesh
+    // node): in Play they follow their source bone so what hangs below moves with the character
+    model.wornFollow.clear();
+    std::map<Entity, Entity> matched;
+    for (const ModelSkinBinding& binding : model.skinBindings){
+        for (size_t j = 0; j < binding.ownJoints.size() && j < binding.joints.size(); j++){
+            if (binding.ownJoints[j] != binding.joints[j]) matched.emplace(binding.ownJoints[j], binding.joints[j]);
+        }
+    }
+    std::vector<std::pair<int, std::pair<Entity, Entity>>> follow;
+    for (const auto& [own, source] : matched){
+        if (!scene->isEntityCreated(own)) continue;
+        bool foreign = false;
+        for (Entity child : anim::getChildren(scene, own)) foreign = foreign || !matched.count(child);
+        if (foreign) follow.push_back({wearDepthBelow(scene, entity, own), {own, source}});
+    }
+    std::sort(follow.begin(), follow.end());
+    for (const auto& item : follow) model.wornFollow.push_back(item.second);
+}
+
+void MeshSystem::updateWear(){
+    auto models = scene->getComponentArray<ModelComponent>();
+    if (models->size() == 0) return;
+    // first every field's GameObject: a source destroyed is lost for good (a new GameObject that
+    // gets its id is not worn), before any chain is followed through it
+    for (size_t i = 0; i < models->size(); i++){
+        ModelComponent& model = models->getComponentFromIndex(i);
+        if (model.rootBoneSource != model.wornSourceRef.id){
+            model.wornSourceRef = model.rootBoneSource != NULL_ENTITY ? scene->makeRef(model.rootBoneSource) : EntityRef{};
+            model.wornSourceLost = false;
+        }else if (model.rootBoneSource != NULL_ENTITY && !model.wornSourceLost && !scene->isAlive(model.wornSourceRef)){
+            model.wornSourceLost = true;
+            Log::warn("Model '%s': its Root Bone Source was destroyed; it wears nothing until the field is cleared and set again",
+                      scene->getEntityName(models->getEntity(i)).c_str());
+        }
+    }
+    for (size_t i = 0; i < models->size(); i++){
+        ModelComponent& model = models->getComponentFromIndex(i);
+        if (model.rootBoneSource == NULL_ENTITY && model.wornSource == NULL_ENTITY) continue;
+        const Entity entity = models->getEntity(i);
+        const Entity source = model.wornSourceLost ? NULL_ENTITY : model.rootBoneSource;
+        bool loading = false;
+        int depth = 0;
+        const uint64_t chainKey = source != NULL_ENTITY ? wearChainKey(scene, entity, model, loading, depth) : model.loadGeneration;
+        // a source or wearer still loading waits (its skins are not built yet)
+        if (loading) continue;
+        // a joint of the source gone (destroyed with its GameObject) binds again
+        bool joints = true;
+        for (const ModelSkinBinding& binding : model.skinBindings){
+            for (Entity joint : binding.joints) joints = joints && (joint == NULL_ENTITY || scene->isEntityCreated(joint));
+        }
+        const bool stale = source != model.wornSource || chainKey != model.wornChainKey || !joints ||
+                           (source != NULL_ENTITY && scene->nameRevision() != model.wornNames);
+        if (!stale){
+            // the hierarchy changed: only what follows the source is listed again (no matching)
+            if (source != NULL_ENTITY && scene->hierarchyRevision() != model.wornHierarchy){
+                buildWearFollow(entity, model);
+                model.wornHierarchy = scene->hierarchyRevision();
+            }
+            continue;
+        }
+        if (model.wornSource != NULL_ENTITY){
+            restoreWear(model);
+            scene->bumpRigInputsRevision();
+        }
+        model.wornChainKey = chainKey;
+        model.wornGeneration = model.loadGeneration;
+        model.wornNames = scene->nameRevision();
+        model.wornHierarchy = scene->hierarchyRevision();
+        model.wornDepth = depth;
+        if (source == NULL_ENTITY) continue;
+        anim::WearMatch match = anim::matchWear(scene, entity, source);
+        if (!match.error.empty()){
+            if (!model.wornWarned){
+                Log::warn("Model '%s': Root Bone Source ignored: %s", scene->getEntityName(entity).c_str(), match.error.c_str());
+                model.wornWarned = true;
+            }
+            continue;
+        }
+        model.wornWarned = false;
+        for (size_t b = 0; b < model.skinBindings.size() && b < match.joints.size(); b++){
+            ModelSkinBinding& binding = model.skinBindings[b];
+            binding.ownJoints = binding.joints;
+            for (size_t j = 0; j < binding.joints.size() && j < match.joints[b].size(); j++){
+                if (match.joints[b][j] != NULL_ENTITY) binding.joints[j] = match.joints[b][j];
+            }
+            markSkinDirty(binding);
+        }
+        buildWearFollow(entity, model);
+        model.wornSource = source;
+        model.wornMatched = match.matched;
+        model.wornTotal = match.total;
+        model.wornByHumanoid = match.byHumanoid;
+        model.wornUnmatched = match.unmatched;
+        model.wornWarnings = match.warnings;
+        for (const std::string& warning : match.warnings){
+            Log::warn("Model '%s' wears '%s': %s", scene->getEntityName(entity).c_str(), scene->getEntityName(source).c_str(), warning.c_str());
+        }
+        scene->bumpRigInputsRevision();
+    }
+}
+
 void MeshSystem::buildGLTFSkinBindings(Entity entity, ModelComponent& model){
     model.skinBindings.clear();
     if (!model.gltfModel)
@@ -4887,6 +5060,25 @@ bool MeshSystem::findLinkedMaterial(const std::string& path, Material& out){
         }
     }
     return false;
+}
+
+bool MeshSystem::drawsComponentTexture(EntityRegistry* registry, Entity entity){
+    return registry &&
+           ((registry->isComponentRegistered<SpriteComponent>() && registry->findComponent<SpriteComponent>(entity)) ||
+            (registry->isComponentRegistered<TilemapComponent>() && registry->findComponent<TilemapComponent>(entity)) ||
+            (registry->isComponentRegistered<TilemapLayerComponent>() && registry->findComponent<TilemapLayerComponent>(entity)));
+}
+
+void MeshSystem::keepRendererTexture(EntityRegistry* registry, Entity entity, const Material& current, Material& incoming){
+    if (incoming.name.empty() || !drawsComponentTexture(registry, entity))
+        return;
+    // its own: a file, an atlas page, a render target or generated pixels (a path whose load
+    // failed is still the one it saves), or a sheet's page: a sheet sprite saves only the page's
+    // sampler, its page is set when it is built
+    const Texture& own = current.baseColorTexture;
+    const SpriteComponent* sprite = registry->isComponentRegistered<SpriteComponent>() ? registry->findComponent<SpriteComponent>(entity) : nullptr;
+    if (!own.getPath().empty() || !own.empty() || (sprite && !sprite->sheet.empty()))
+        incoming.baseColorTexture = own;
 }
 
 bool MeshSystem::createMesh(MeshComponent& mesh, const std::vector<Vector3>& positions, const std::vector<Vector3>& normals,
@@ -7226,8 +7418,11 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
         }
     }
 
-    if (!preview)
+    if (!preview){
         buildGLTFSkinBindings(entity, model);
+        // the skins hold the model's own joints again: a Root Bone Source applies anew
+        model.loadGeneration++;
+    }
 
     // Animation tracks are also model-generated entities (a static preview never plays them).
     // Not either when an Animation Player plays the file's animations as sub-clips (spec 9.R15).
@@ -8776,6 +8971,10 @@ void MeshSystem::update(double dt){
     // before the pause: a paused scene's abandoned load closes its build too
     collectUnclaimedAsyncModelLoads();
 
+    // Wear on Skeleton: skins bound to their Root Bone Source's bones (an edit, a load, a paused
+    // scene's prefab instance too)
+    updateWear();
+
     if (paused) {
         return;
     }
@@ -9013,6 +9212,18 @@ void MeshSystem::onComponentRemoved(Entity entity, ComponentId componentId) {
             keepGeometry(node.second);
         }
         destroyModel(model);
+        // outfits wearing it take their own bones back now, before anything draws them with the
+        // source's (gone or about to be); the next update decides whether they wear it again
+        auto models = scene->getComponentArray<ModelComponent>();
+        for (size_t i = 0; i < models->size(); i++){
+            ModelComponent& worn = models->getComponentFromIndex(i);
+            if (worn.wornSource == NULL_ENTITY) continue;
+            const std::vector<Entity> chain = anim::wearChain(scene, models->getEntity(i), worn.wornSource, nullptr);
+            if (worn.wornSource == entity || std::find(chain.begin(), chain.end(), entity) != chain.end()){
+                restoreWear(worn);
+                scene->bumpRigInputsRevision();
+            }
+        }
     }
     if (componentId == scene->getComponentId<InstancedMeshComponent>()) {
         if (MeshComponent* mesh = scene->findComponent<MeshComponent>(entity)) {

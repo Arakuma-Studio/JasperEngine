@@ -28,8 +28,9 @@ namespace jasperengine::editor {
 
     // The phases a bake reports progress by (R28). WRITE is the baker's assembly of the layers
     // (dilation, encoding); the editor's file write follows it.
-    enum class LightBakePhase : uint8_t { COLLECT, PACK, DIRECT, DEPTH_TILES, BOUNCE, WRITE };
-    inline constexpr int LIGHT_BAKE_PHASE_COUNT = 6;
+    // INDIRECT, PROBES and REFLECTION_PROBES: docs/specs/baked-probes-and-indirect.md R30
+    enum class LightBakePhase : uint8_t { COLLECT, PACK, DIRECT, DEPTH_TILES, BOUNCE, WRITE, INDIRECT, PROBES, REFLECTION_PROBES };
+    inline constexpr int LIGHT_BAKE_PHASE_COUNT = 9;
     const char* lightBakePhaseName(LightBakePhase phase);   // "collect", "pack", ...
 
     struct LightBakeOptions {
@@ -43,7 +44,8 @@ namespace jasperengine::editor {
         NONE,
         CANCELLED,
         ATLAS_FULL,     // R20: the receivers do not fit; findings.suggestedTexelsPerMeter says what would
-        INVALID_INPUT   // a setting out of its range, a light without a range, an index past its vertices
+        INVALID_INPUT,  // a setting out of its range, a light without a range, an index past its vertices
+        PROBES_OVER_MAX // docs/specs/baked-probes-and-indirect.md R12: the Light Probe Groups alone exceed Max Light Probes
     };
 
     // What R28's report counts (the memory and file sizes are the editor's to add)
@@ -66,6 +68,18 @@ namespace jasperengine::editor {
         int depthAtlasSize = 0;
         uint64_t raysCast = 0;
         double seconds[LIGHT_BAKE_PHASE_COUNT] = {};
+
+        // docs/specs/baked-probes-and-indirect.md R54
+        bool indirectBaked = false;     // this run traced the indirect layers (false: none, or kept)
+        bool indirectKept = false;
+        int indirectLayers = 0;
+        float indirectScale = 0.0f;
+        uint32_t probesKept = 0;
+        uint32_t probesDropped = 0;
+        uint32_t probesPruned = 0;
+        float probeSpacing = 0.0f;
+        uint32_t reflectionProbesCaptured = 0;
+        uint32_t reflectionProbesKept = 0;
     };
 
     // A light without a channel (R22, R47): the lights holding the channels it needed, and a
@@ -97,6 +111,15 @@ namespace jasperengine::editor {
         std::vector<LightBakeUvFinding> uvProblems;
         bool atlasFull = false;                                        // atlas_full
         float suggestedTexelsPerMeter = 0.0f;   // with atlasFull: the largest density that fits, 0: none does
+        std::vector<Entity> probeGroupsOverMax;                        // probes_over_max (R12)
+    };
+
+    // A Baked Reflection Probe's capture (R24-R26): six faces of sRGB RGBA8 texels (+X -X +Y -Y +Z
+    // -Z, IBLEnvironment's convention), the editor writes them as a cube texture
+    struct LightBakeReflectionCapture {
+        Entity entity = 0;
+        int resolution = 0;
+        std::vector<uint8_t> faces[6];  // resolution^2 * 4 each, rows top to bottom
     };
 
     struct LightBakeResult {
@@ -105,6 +128,8 @@ namespace jasperengine::editor {
         BakedLightingData data;         // empty unless error is NONE
         LightBakeReport report;
         LightBakeFindingsData findings;
+        // the probes this run captured (those kept from the previous bake have no faces here)
+        std::vector<LightBakeReflectionCapture> reflectionCaptures;
 
         bool ok() const { return error == LightBakeError::NONE; }
     };

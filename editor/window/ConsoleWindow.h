@@ -16,6 +16,8 @@
 #include "log/LogCategory.h"
 #include "util/SourceLocation.h"
 
+namespace jasperengine { class EntityRegistry; }
+
 namespace jasperengine::editor {
     enum class LogType {
         Info,
@@ -49,6 +51,16 @@ namespace jasperengine::editor {
     // message, and a details pane with the full text of the selected message.
     class ConsoleWindow {
     public:
+        // a GameObject an events line names: "Class (Name #id)" (docs/specs/script-debugging.md R36)
+        struct EventObject {
+            std::string name;  // empty when the line gives none
+            uint32_t entity = 0;
+        };
+        // the GameObjects the line names, in order
+        static std::vector<EventObject> eventObjects(const std::string& message);
+        // the first of `scenes` (most likely first) holding that GameObject: the id there, and the
+        // name too when the line gives one (ids repeat across additive scenes); -1 when none does
+        static int eventObjectScene(const std::vector<const EntityRegistry*>& scenes, const EventObject& object);
         // Severity buckets the counters and filters work on. Info and Success are "Log"; a Build
         // line (compiler/shader output) goes by its level: a compiler error counts as an Error.
         enum Severity { SEVERITY_LOG = 0, SEVERITY_WARNING = 1, SEVERITY_ERROR_MESSAGE = 2, SEVERITY_COUNT = 3 };
@@ -91,6 +103,10 @@ namespace jasperengine::editor {
         // Category filter: every category seen, and those unticked
         std::set<std::string> seenCategories;
         std::set<std::string> hiddenCategories;
+        // the Events toggle (script-debugging R36): only the `events` lines; turning it on put the
+        // category at Info, which turning it off undoes
+        bool eventsOnly = false;
+        bool eventsTurnedOn = false;
 
         bool collapse;
         bool clearOnPlay;
@@ -121,6 +137,8 @@ namespace jasperengine::editor {
         void enforceStoredLineLimit();
         void recountSeverities();
         void rebuildRows();
+        // an events line: selects the first GameObject it names in the running game
+        void selectEventObject(const std::string& message);
         bool passTextFilter(const char* text) const;
         const LogData* selectedLog() const;
 
@@ -153,6 +171,10 @@ namespace jasperengine::editor {
         // A line a feature owns, by the text it starts with (the Pixel Art Check's summaries,
         // S42 R25): clicking one runs its action with the message. A null action removes it.
         static void setMessageAction(const std::string& prefix, std::function<void(const std::string& message)> action);
+        // A command on a feature's lines (Check Build Content's Add to Always Include): an item of
+        // the row menu and a button of the details pane; `enabled` (may be null) greys it out
+        static void addMessageCommand(const std::string& prefix, const std::string& label, std::function<bool(const std::string& message)> enabled,
+                                      std::function<void(const std::string& message)> run);
         // Takes what was logged since the last frame from the log (Out), then draws
         void show();
         void setOpen(bool open);

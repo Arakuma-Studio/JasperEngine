@@ -49,7 +49,8 @@
 # <image-tag> and passes it, .github/actions/image).
 # unit-tests: UNIT_TEST_ARGS goes to both test binaries (e.g. --gtest_filter=Vector3.*), RUN=0
 # builds only, UNIT_SUITE=core or editor builds and runs one of the two; UNIT_SHARD=K/N runs shard K
-# of N of the tests UNIT_TEST_ARGS selects (whole suites, tools/ci/unit_split.py args); UNIT_PROCESSES=N
+# of N of the tests UNIT_TEST_ARGS selects (whole suites balanced by tools/ci/unit-timings.json,
+# tools/ci/unit_split.py args); UNIT_PROCESSES=N
 # runs each binary's tests in N processes one after another, each a shard of them with its own
 # <result>-<k>.xml (the TSan lane: its runtime keeps the memory of everything a process ran);
 # UNIT_BUILD_PART=K/N compiles only part K of N of the test binary's objects and stops (CI's unit
@@ -64,7 +65,8 @@
 # build/web/cxx<n>, ...). linux first checks engine/ and editor/ with tools/check-cxx-subset.py,
 # tools/check-pollers.py and tools/check_event_clears.py.
 # htmlui-tests: HTMLUI_BACKEND=glcore|vulkan (default glcore), RUN=0 builds only,
-# HTMLUI_TEST_ARGS goes to the test binary (e.g. --gtest_filter=Golden*),
+# HTMLUI_TEST_ARGS goes to the test binary (e.g. --gtest_filter=Golden*), HTMLUI_SHARD=K/N runs shard K
+# of N of the tests it selects (as UNIT_SHARD),
 # JASPER_HTMLUI_UPDATE_GOLDEN=1 rewrites the golden images (glcore only).
 # JASPER_HTMLUI_WRITE_ACTUAL=1 keeps every compared image in the test output directory (both backends).
 # JASPER_HTMLUI_S16_OFF=1 runs the HTML UI tests with S16's batching, SDF primitives and transform-aware
@@ -334,7 +336,7 @@ for name in JASPER_HTMLUI_UPDATE_GOLDEN JASPER_HTMLUI_WRITE_ACTUAL JASPER_TEST_U
             JASPER_TEST_UPDATE_FIXTURES JASPER_SLOW_BUILD JASPER_SLOW_TESTS JASPER_BUILD_TIMEOUT JASPER_MCP_PERF_SLACK \
             JASPER_UPDATE_GOLDEN JASPER_PARTICLES_UPDATE_GOLDEN JASPER_POST_FX_UPDATE_GOLDEN JASPER_REFLECTION_UPDATE_GOLDEN \
             JASPER_RENDER_UPDATE_GOLDEN JASPER_SCENE_VIEW_UPDATE_GOLDEN JASPER_SHADOW_UPDATE_GOLDEN \
-            JASPERENGINE_VERSION JASPERENGINE_EDITOR_VERSION JASPERENGINE_DEBUG_INFO \
+            JASPERENGINE_VERSION JASPERENGINE_EDITOR_VERSION JASPERENGINE_DEBUG_INFO JASPERENGINE_DRAW_RANGE_CHECK \
             JASPER_ENGINE_LIBS_DIR JASPER_ENGINE_LIBS_ANY_VERSION JASPER_ENGINE_LIBRARY JASPER_LINUX_TOOLCHAIN_DIR; do
     # (JASPER_HTMLUI_PERF_SLACK: the HTML UI performance tests' tolerance on a loaded host, compat_perf_test.cpp;
     # JASPER_TEST_PERF_SLACK: the core tests' wall-clock budgets are enforced only when it is set;
@@ -346,6 +348,7 @@ for name in JASPER_HTMLUI_UPDATE_GOLDEN JASPER_HTMLUI_WRITE_ACTUAL JASPER_TEST_U
     # JASPER_*_UPDATE_GOLDEN: the MCP tests' golden update modes, so mcp-tests can rewrite them in the image;
     # JASPERENGINE_VERSION / JASPERENGINE_EDITOR_VERSION: a release's stamp, which package_player.py names archives by;
     # JASPERENGINE_DEBUG_INFO: for the games the editor and the scripts configure in the image, below;
+    # JASPERENGINE_DRAW_RANGE_CHECK: the draw range diagnostic's configure value (engine/CMakeLists.txt);
     # JASPER_ENGINE_LIBS_DIR, JASPER_ENGINE_LIBS_ANY_VERSION, JASPER_ENGINE_LIBRARY: the engine library archives a
     # compiled game links, S102 R4, R17, AC8, a path the image sees;
     # JASPER_LINUX_TOOLCHAIN_DIR: the pinned Linux toolchain the players build with, when not the image's)
@@ -768,7 +771,8 @@ unit-tests)
         # <binary>: the test arguments, with UNIT_SHARD narrowed to that shard's suites
         test_args() {
             if [[ -n '$UNIT_SHARD' ]]; then
-                $TEST_WRAP python3 -I tools/ci/unit_split.py args --binary \"\$1\" --shard '$UNIT_SHARD' -- ${UNIT_TEST_ARGS:-}
+                $TEST_WRAP python3 -I tools/ci/unit_split.py args --binary \"\$1\" --shard '$UNIT_SHARD' \
+                    --timings tools/ci/unit-timings.json -- ${UNIT_TEST_ARGS:-}
             else
                 echo '${UNIT_TEST_ARGS:-}'
             fi
@@ -829,16 +833,23 @@ htmlui-tests)
     RESULT="htmlui-$HTMLUI_BACKEND$VARIANT"
     VK_ENV=""
     [[ "$HTMLUI_BACKEND" == vulkan ]] && VK_ENV="VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
+    HTMLUI_SHARD="${HTMLUI_SHARD:-}"
+    [[ -z "$HTMLUI_SHARD" || "$HTMLUI_SHARD" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || { echo "HTMLUI_SHARD is K/N, e.g. 1/2" >&2; exit 1; }
     run bash -euo pipefail -c "
         cmake --preset engine-linux-release -S engine -B $TESTS_DIR -DCMAKE_BUILD_TYPE=$BT \
             -DJASPERENGINE_HTMLUI_TESTS=ON -DGRAPHIC_BACKEND=$HTMLUI_BACKEND $OPTION_FLAGS $ENGINE_WARNING_FLAGS $DEV_ENGINE_FLAGS $CCACHE_FLAGS
         cmake --build $TESTS_DIR --target jasperengine-htmlui-tests $JOBS_FLAG
         [[ '${RUN:-1}' == 0 ]] && exit 0
         set -f  # a --gtest_filter pattern is not a glob
+        binary=$TESTS_DIR/tests/htmlui/jasperengine-htmlui-tests
+        args='${HTMLUI_TEST_ARGS:-}'
+        if [[ -n '$HTMLUI_SHARD' ]]; then
+            args=\$($TEST_WRAP python3 -I tools/ci/unit_split.py args --binary \$binary --shard '$HTMLUI_SHARD' \
+                --timings tools/ci/unit-timings.json -- \$args)
+        fi
         rm -f $RESULTS/$RESULT.xml
         status=0
-        env $VK_ENV tools/with-xvfb.sh $TEST_WRAP \
-            $TESTS_DIR/tests/htmlui/jasperengine-htmlui-tests --gtest_output=xml:$RESULTS/$RESULT.xml ${HTMLUI_TEST_ARGS:-} || status=1
+        env $VK_ENV tools/with-xvfb.sh $TEST_WRAP \$binary --gtest_output=xml:$RESULTS/$RESULT.xml \$args || status=1
         $GTEST_GATE --xml $RESULTS/$RESULT.xml --max-skipped $HTMLUI_MAX_SKIPPED --allow-skip-reason '$HTMLUI_ALLOWED_SKIP' || status=1
         exit \$status
     "

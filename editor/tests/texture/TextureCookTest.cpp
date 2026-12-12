@@ -591,6 +591,46 @@ TEST(TextureCook, CubeCrossesCookSixFacesAndACpuCopy){
     EXPECT_EQ(info.faces, 6u);
 }
 
+TEST(TextureCook, SpecularConvolutionWritesGgxChain){
+    // docs/specs/baked-probes-and-indirect.md R27: a cube with Convolution Type Specular cooks every level
+    CookBench bench("cook-ggx");
+    const int face = 32;
+    CorpusImage cross;
+    cross.name = "ggx";
+    cross.width = face * 4;
+    cross.height = face * 3;
+    cross.rgba.assign((size_t)cross.width * cross.height * 4, 0);
+    const int cells[6][2] = {{2, 1}, {0, 1}, {1, 0}, {1, 2}, {1, 1}, {3, 1}};   // +X -X +Y -Y +Z -Z
+    for (int f = 0; f < 6; f++)
+        for (int y = 0; y < face; y++)
+            for (int x = 0; x < face; x++){
+                uint8_t* p = &cross.rgba[(((size_t)cells[f][1] * face + y) * cross.width + cells[f][0] * face + x) * 4];
+                const uint8_t v = f == 2 ? 255 : 0;
+                p[0] = v;
+                p[1] = v;
+                p[2] = v;
+                p[3] = 255;
+            }
+    const fs::path file = writeCorpusImage(cross, bench.scratch.path / "src");
+    TextureImportSettings settings = cookSettings(TextureImportType::Default, TextureCookQuality::Normal);
+    settings.shape = TextureShape::Cube;
+    const TextureCookResult plain = bench.cook(file, settings, TextureFamily::Desktop);
+    ASSERT_TRUE(plain.ok) << plain.error;
+    EXPECT_EQ(plain.record.flags & TEXTURE_FLAG_GGX, 0u);
+
+    settings.convolution = TextureConvolution::Specular;
+    const TextureCookResult result = bench.cook(file, settings, TextureFamily::Desktop);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_NE(result.record.key, plain.record.key);
+    EXPECT_EQ(result.record.faces, 6);
+    EXPECT_EQ(result.record.width, face);
+    EXPECT_EQ(result.record.levels, 6);                    // 32 down to 1
+    EXPECT_NE(result.record.flags & TEXTURE_FLAG_GGX, 0u);
+    EXPECT_NE(result.record.flags & TEXTURE_FLAG_CUBE, 0u);
+    EXPECT_EQ(result.record.flags & TEXTURE_FLAG_STREAMABLE, 0u);
+    EXPECT_EQ(result.record.cpuBytes, 0u);                 // nothing prefilters it at load
+}
+
 TEST(TextureCook, CancelStopsTheEncode){
     CookBench bench("cook-cancel");
     const fs::path file = bench.source("photo", 256);

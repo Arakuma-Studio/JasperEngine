@@ -11,6 +11,7 @@
 #include "script/ScriptRuntime.h"
 #include "Scene.h"
 #include "lighting/BakedLightingData.h"
+#include "debug/DebugDraw.h"
 #include "component/ComponentEvents.h"
 #include "shader/ShaderGlobals.h"
 #include "script/AsyncOwner.h"
@@ -36,6 +37,7 @@
 #include "subsystem/VfxSystem.h"
 #endif
 #include "subsystem/VideoPlayerSystem.h"
+#include "subsystem/SpringBonesSystem.h"
 #include "subsystem/ActionSystem.h"
 #include "subsystem/PoseAnimatorSystem.h"
 #include "subsystem/AnimatorSystem.h"
@@ -130,6 +132,10 @@ void Scene::init(){
     registerSystem<TitleArtSystem>();
     // after the scripts' frame, before RenderSystem converts the frames it hands over
     registerSystem<VideoPlayerSystem>();
+    // Spring Bones: the one late pass after every bone driver of the frame (the Animators, the
+    // lattices, the Vertex Animators, the ragdolls' interpolation, the scripts), before Render
+    // builds the world matrices and palettes (skeleton-sharing-spring-bones-variations.md D4)
+    registerSystem<SpringBonesSystem>();
     registerSystem<RenderSystem>();
     // after Render, whose update makes this frame's world transforms (the trails' heads)
     registerSystem<TrailSystem>();
@@ -582,6 +588,70 @@ void Scene::setBakeDepthTileSize(int size){
 
 int Scene::getBakeDepthTileSize() const{
     return settings.bakeDepthTileSize;
+}
+
+void Scene::setBakeIndirect(bool indirect){
+    settings.bakeIndirect = indirect;
+}
+
+bool Scene::getBakeIndirect() const{
+    return settings.bakeIndirect;
+}
+
+void Scene::setBakeIndirectBounces(int bounces){
+    settings.bakeIndirectBounces = bakedlighting::snapIndirectBounces(bounces);
+}
+
+int Scene::getBakeIndirectBounces() const{
+    return settings.bakeIndirectBounces;
+}
+
+void Scene::setBakeSkySamples(int samples){
+    settings.bakeSkySamples = bakedlighting::snapSkySamples(samples);
+}
+
+int Scene::getBakeSkySamples() const{
+    return settings.bakeSkySamples;
+}
+
+void Scene::setBakeIndirectResolution(float pointsPerMeter){
+    settings.bakeIndirectResolution = bakedlighting::snapIndirectResolution(pointsPerMeter);
+}
+
+float Scene::getBakeIndirectResolution() const{
+    return settings.bakeIndirectResolution;
+}
+
+void Scene::setBakeLightProbes(int mode){
+    settings.bakeLightProbes = std::clamp(mode, (int)LightProbeBakeMode::OFF, (int)LightProbeBakeMode::AUTO);
+}
+
+int Scene::getBakeLightProbes() const{
+    return settings.bakeLightProbes;
+}
+
+void Scene::setBakeProbeSpacing(float meters){
+    settings.bakeProbeSpacing = bakedlighting::snapProbeSpacing(meters);
+}
+
+float Scene::getBakeProbeSpacing() const{
+    return settings.bakeProbeSpacing;
+}
+
+void Scene::setBakeMaxProbes(int probes){
+    settings.bakeMaxProbes = bakedlighting::snapMaxProbes(probes);
+}
+
+int Scene::getBakeMaxProbes() const{
+    return settings.bakeMaxProbes;
+}
+
+void Scene::setBakeReflectionBounces(int bounces){
+    settings.bakeReflectionBounces = bakedlighting::snapReflectionBounces(bounces);
+}
+
+int Scene::getBakeReflectionBounces() const{
+    return settings.bakeReflectionBounces;
 }
 
 double Scene::getSceneTime() const{
@@ -1629,6 +1699,13 @@ SceneBvh& Scene::getPickBvh(){
         pickBvh = std::make_unique<SceneBvh>(this);
     }
     return *pickBvh;
+}
+
+DebugDrawState& Scene::getDebugDraw(){
+    if (!debugDrawState){
+        debugDrawState = std::make_unique<DebugDrawState>(this);
+    }
+    return *debugDrawState;
 }
 
 void Scene::notifyPickStructure(Signature components){

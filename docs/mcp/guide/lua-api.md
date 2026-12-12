@@ -688,7 +688,8 @@ asset): `Horizontal`, `Vertical`, `Fire1`, `Fire2`, `Fire3`, `Jump`, `Mouse X`, 
 `Touch` (a table): `fingerId` (= `pointer`), `phase` (`TouchPhase.Began`, `Moved`, `Stationary`,
 `Ended`, `Canceled`: the values of `Input.TOUCH_*`), `position`, `startPosition`, `deltaPosition`
 (= `delta`, canvas px, y down), `deltaTime` (unscaled s since it last moved), `tapCount`, `time`
-(s since it touched), `began`.
+(s since it touched), `began` (true with `Began` only: a tap lifted before the next frame is `Began`,
+then `Ended` the frame after).
 
 Constants (static properties, integers, no parentheses):
 
@@ -819,6 +820,27 @@ Graphy), details in `jasper://docs/debugging`:
 | `addVariable{name, type, default, min, max, choices, description, cheat, onChanged, owner}` | fn | a console variable (`string`, `int`, `float`, `bool`, `enum`, `vector3`; never saved): its handle (`.value` rw, `.name`, `.default`, `:reset()`, `:isDefault()`) or `nil, reason`; typing its name prints it, `name value` sets it clamped to `min`/`max`; `onChanged(value, previous)`; a `cheat` one reverts when Console Commands turns off and at Play stop |
 | `getVariable(name)`, `setVariable(name, value)`, `removeVariable(name)` | fn | the value (nil when none); the result table (silent, never a cheat; `value.clamped`); true when it went |
 | `getVariables()`, `differences()` | fn | the variables as `help` describes them; `{name, value, default, cheat}` of each off its default |
+
+`Debug` (static): script debugging, details in `jasper://docs/debugging` (sections 10-12):
+
+| Name | Kind | Notes |
+|---|---|---|
+| `drawLine(from, to [, color] [, duration] [, depthTest])` | fn | Unity's `Debug.DrawLine`; `color` a `Vector4` or `Vector3` (white), `duration` 0 one fixed step (stays while paused), seconds (unscaled), -1 until the scene unloads; depth tested by default |
+| `drawRay(origin, direction, ...)` | fn | the ray is `direction` long |
+| `drawWireBox(center, size [, rotation] [, color] [, duration] [, depthTest])` | fn | `rotation` a `Quaternion` |
+| `drawWireSphere(center, radius, ...)` | fn | three circles |
+| `drawText(position, text, ...)` | fn | faces the camera, on top unless `depthTest` is true, at most 63 characters |
+| `clear()` | fn | every shape of every scene |
+| `drawEnabled` | ro | the calls record now (Play or a development player, Project Settings > Debug > Debug Draw); off, a call does nothing |
+| `breakPlay()` | fn | Unity's `Debug.Break`: pauses the editor's Play at the end of this frame and logs the line; nothing in exports |
+
+```lua
+local function aim(scene, muzzle, forward, health)
+    local hit = Physics.raycast(scene, muzzle, forward, 30)
+    Debug.drawRay(muzzle, forward * 30, hit and Vector4(1, 0, 0, 1) or Vector4(0, 1, 0, 1))
+    if health < 0 then Debug.breakPlay() end
+end
+```
 
 ### 2.4 PlayerPrefs / UserSettings (static, persistent key/value)
 
@@ -2392,6 +2414,7 @@ sprites) sorted by their distance to the camera position, not by Z.
 | `material` | rw `Material`; `getMaterial([submesh])`, `setMaterial([submesh,] mat)` |
 | `castShadows`, `receiveShadows`, `staticShadowCaster` (cached in the static shadow layer, `jasper://docs/shadows`), `receiveLights` (false on a new Sprite, Tilemap or TilemapLayer), `transparent`, `faceCulling`, `cullingMode`, `customShader` | rw |
 | `contributeBakedLighting` (it occludes in and receives the scene's light bake), `lightmapScale` (its Scale In Lightmap) | ro (set in the editor) |
+| `lightProbeUsage` (`LightProbeUsage.BLEND_PROBES`: a mesh the bake's Baked Indirect does not light takes its ambient from the baked light probes near it; `OFF`: the scene ambient) | rw |
 | `allowGpuInstancing` (its draws may batch with those of the same mesh and material, `jasper://docs/meshes`) | rw |
 | `renderOnTop` (drawn over the world, its own faces still hiding each other, `jasper://docs/meshes`) | rw |
 | `getAABB()`, `getWorldAABB()`, `getNumSubmeshes()` | methods (a model made of parts: 4.8) |
@@ -2630,7 +2653,10 @@ intervalMs, loop)`, plus Action: `start()`, `pause()`, `stop()`, `isRunning()`,
 before `loadModel` to give every node of the file its own GameObject), `getAnimationCount()`,
 `getPoseAnimator()` (the model's PoseAnimator, added when missing),
 `getHumanoidInfo()` (`{humanoid, animationType ("generic"/"humanoid"), humanScale, missing = {slot names},
-extraMapped, error?}`: its Avatar; nil without bones).
+extraMapped, error?}`: its Avatar; nil without bones), `rootBoneSource` (rw: the GameObject, set as a GameObject or its id, whose
+Model's bones this model's skins use, so an outfit moves with the character; nil: its own skeleton; a GameObject
+without a Model, the model itself or one that wears it logs an error and changes nothing), `getUnmatchedBones()`
+(the skins' joints that found no bone of the source, by name).
 
 **A model made of parts.** A glTF with several mesh nodes loads each into a child GameObject
 (a part; the Model's own mesh stays empty), and the Mesh and Model API reaches the parts: a mesh-wide
@@ -2927,7 +2953,8 @@ controller does not have warn once and do nothing.
 | `hasState(state [, layer])` | bool: the controller has the state (a name or `"Layer.Machine.State"`, in any layer or in `layer`); `play` / `crossFade` of a missing one only warn once |
 | `play(state [, layer, normalizedTime])` | at once; `state` a name or `"Layer.Machine.State"`; `normalizedTime` < 0 keeps the current time when it is the current state |
 | `crossFade(state, duration [, layer, offset])` | `duration` in the current state's lengths; `crossFadeInFixedTime` in seconds |
-| `getCurrentState(layer)`, `getNextState(layer)` | an `AnimatorStateInfo`: `valid`, `name`, `fullPath`, `tag`, `normalizedTime` (laps + fraction), `length` (s), `loop`, `speed`, `mirror` and `footIK` (the state's humanoid playback) |
+| `getCurrentState(layer)`, `getNextState(layer)` | an `AnimatorStateInfo`: `valid`, `name`, `fullPath`, `tag`, `normalizedTime` (laps + fraction), `length` (s, the chosen variation's), `loop`, `speed`, `mirror` and `footIK` (the state's humanoid playback), `variation` (the Variations clip in play, 0-based; -1 without variations) and `variationClip` (its path) |
+| `setRandomSeed(seed)` | restarts the generator of the states' Variations: the same seed and the same frames replay the same picks |
 | `isInTransition([layer])` | layer 0 by default |
 | `getLayerCount()`, `getLayerName(i)`, `getLayerIndex(name)`, `setLayerWeight(layer, w [, fade])`, `getLayerWeight(layer)` | `layer` an index or a name; `fade` seconds to reach `w`; the first layer always weighs 1. Set by index before the controller loaded, the weight applies when it loads; a layer the controller lacks warns once |
 | `setLayerMeshSpaceRotation(layer, enabled)`, `getLayerMeshSpaceRotation(layer)` | Mesh Space Rotation: the bones where the layer's mask starts or stops keep its direction relative to the character (an upper-body layer's torso faces where its clip faces, not where the base layer's hips turn); a runtime override of this Animator, not saved, cleared when the controller loads again; no effect on layer 0 or an Additive layer; an unknown layer is warned once and ignored (`false`) |
@@ -3116,6 +3143,28 @@ decal:rebuild()
 assert(decal.enabled)
 ```
 
+### 4.9.6 SpringBones
+
+Hair, tails and cloth that swing after the animation (`jasper://docs/animator`, Spring Bones).
+
+- `SpringBones(scene, entity)` or `go:getComponent("SpringBones")`: the GameObject's Spring Bones,
+  added when it has none. rw `enabled`; ro `chainCount`; `findChain(name)` (0-based, -1 when none);
+  `getChain(chain)` (a chain by index from 0 or by name: `{name, rootBone, enabled, stiffness, damping,
+  gravity (Vector3, m/s²), drag, angleLimit (degrees), radius}`; an unknown one is an error);
+  `setChain(chain, {stiffness = 0.3, ...})` (only the given fields change, clamped to their ranges);
+  `addImpulse(Vector3)` (a world velocity in m/s added once at the next update); `reset()` (every chain
+  back to the animated pose, at rest). They run in Play, after every other bone driver.
+
+```lua run
+local holder = GameObject(scene)
+local springs = SpringBones(scene, holder.entity)
+assert(springs.chainCount == 0 and springs:findChain("Tail") == -1)
+springs:addImpulse(Vector3(0, 0, 2))
+springs:reset()
+springs.enabled = false
+assert(not springs.enabled)
+```
+
 ### 4.9.1 CameraShake, CameraShaker, ShakeInstance, CameraFollow
 
 Camera shake (MilkShake's Shaker) and a small follow component. On a camera the shake is a view
@@ -3240,6 +3289,16 @@ built-in preset lists (`"candle"`, `"fire"`, `"strobe"`, `"lightning"`, `"rotary
 `shimmerScale`, `shimmerMinimum` (0-1), `indirectMultiplier` (>= 0), `bounceTint` (Vector3,
 linear); ro `bakeBounce` (set in the editor), `bakeState` (`LightBakeState.NONE` Realtime,
 `NOT_BAKED`, `BAKED`, `STALE`, `OVERFLOW`: only `BAKED` takes its static shadows from the bake).
+
+Light probes (`jasper://docs/lighting`): `LightProbes.sample(scene, position [, normal])` returns the
+Vector3 light the scene's baked probes give a surface of that normal (default up) at `position` (light to
+multiply by albedo, as Lit's ambient), or the scene ambient where no probe reaches;
+`LightProbes.count(scene)` the probes the bake has.
+
+```lua
+local here = LightProbes.sample(self.scene, Vector3(0, 1, 0))
+if here.x < 0.05 then print("a dark spot: the probes say little light reaches it") end
+```
 
 ```lua
 local lamp = Light(self.scene, self.scene:findEntity("Lamp"))
@@ -4429,7 +4488,8 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `CapsuleCastShadows` | `ON`, `CAPSULES_ONLY` |
 | `CapsuleDirection` | `X_AXIS`, `Y_AXIS`, `Z_AXIS` |
 | `LightMode` | `AUTOMATIC`, `PER_OBJECT`, `TILED` |
-| `ReflectionProbeMode` | `STATIC`, `DYNAMIC` |
+| `ReflectionProbeMode` | `STATIC`, `DYNAMIC`, `BAKED` (captured by the editor's bake: `jasper://docs/lighting`) |
+| `LightProbeUsage` | `BLEND_PROBES`, `OFF` |
 | `ReflectionProbeUpdateMode` | `ON_LOAD`, `ON_MOVE`, `INTERVAL`, `MANUAL` |
 | `FluidOutput` | `SCREEN`, `MATERIAL`, `TEXTURE` (`FluidSimulation.output`) |
 | `FrustumPlane` | `FRUSTUM_PLANE_NEAR`, `_FAR`, `_LEFT`, `_RIGHT`, `_TOP`, `_BOTTOM` |

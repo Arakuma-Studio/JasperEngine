@@ -25,6 +25,7 @@ namespace jasperengine{
     class Camera;
     class SceneBvh;
     class BakedLightingRuntime;
+    class DebugDrawState;
 
     // LightState, ShadowQuality and SceneColorScale live in SceneSettings.h (they are scene-setting types).
 
@@ -47,6 +48,10 @@ namespace jasperengine{
         SceneSettings settings;
         // the Scene view's shadow debug view: editor state, not a setting (never saved)
         ShadowDebugView shadowDebugView = ShadowDebugView::NONE;
+
+        // which bones Animators must write and which skins they own changed (an outfit put on or
+        // taken off, a Spring Bones chain bound): never saved (skeleton-sharing-spring-bones-variations D2)
+        uint64_t rigInputsRevision = 1;
 
         // the scene clock (getSceneTime), never saved
         double sceneTime = 0.0;
@@ -86,6 +91,8 @@ namespace jasperengine{
         std::unique_ptr<SceneBvh> pickBvh;
         // the scene's baked lighting (S105), made when data is first handed to it
         std::unique_ptr<BakedLightingRuntime> bakedLightingRuntime;
+        // Debug Draw's shapes (debug/DebugDraw.h), made by the first shape drawn into the scene
+        std::unique_ptr<DebugDrawState> debugDrawState;
         void notifyPickStructure(Signature components);
         void notifyPickDirty(Entity entity);
 
@@ -148,6 +155,10 @@ namespace jasperengine{
         void destroyHierarchyNow(Entity entity) override;
 
     public:
+        // the scene's rig inputs revision (AnimatorRig compares it to bind again)
+        uint64_t getRigInputsRevision() const { return rigInputsRevision; }
+        void bumpRigInputsRevision() { rigInputsRevision++; }
+
 
         Scene();
         Scene(EntityPool defaultPool);
@@ -286,6 +297,9 @@ namespace jasperengine{
         SceneBvh& getPickBvh();
         // null until a query made it
         SceneBvh* findPickBvh() const { return pickBvh.get(); }
+        // Debug Draw's shapes and lines (DebugDraw::*): made on first use, gone with the scene
+        DebugDrawState& getDebugDraw();
+        DebugDrawState* findDebugDraw() const { return debugDrawState.get(); }
         // the entity's bounds changed (RenderSystem): its leaf is refitted at the next query
         void markPickDirty(Entity entity) { if (pickBvh) notifyPickDirty(entity); }
 
@@ -365,6 +379,23 @@ namespace jasperengine{
         int getBakeBounceSamples() const;
         void setBakeDepthTileSize(int size);
         int getBakeDepthTileSize() const;
+        // docs/specs/baked-probes-and-indirect.md R1, R10, R23
+        void setBakeIndirect(bool indirect);
+        bool getBakeIndirect() const;
+        void setBakeIndirectBounces(int bounces);
+        int getBakeIndirectBounces() const;
+        void setBakeSkySamples(int samples);
+        int getBakeSkySamples() const;
+        void setBakeIndirectResolution(float pointsPerMeter);
+        float getBakeIndirectResolution() const;
+        void setBakeLightProbes(int mode);      // LightProbeBakeMode as an int
+        int getBakeLightProbes() const;
+        void setBakeProbeSpacing(float meters);
+        float getBakeProbeSpacing() const;
+        void setBakeMaxProbes(int probes);
+        int getBakeMaxProbes() const;
+        void setBakeReflectionBounces(int bounces);
+        int getBakeReflectionBounces() const;
 
         // The clock of this scene's game-time animation (library:water's waves, ripples and
         // caustics, any shader declaring a sceneTime member, Water.getTime): the seconds the scene

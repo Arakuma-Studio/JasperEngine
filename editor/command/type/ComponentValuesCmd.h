@@ -40,6 +40,11 @@ namespace jasperengine::editor {
         // Unity: the properties a reset or paste changes on a prefab instance's GameObject
         // are overrides of it
         PrefabEditUndo prefabUndo;
+        // a preset's apply (docs/specs/scene-check-presets-build-content.md R9): the YAML keys each
+        // target keeps (the excluded properties), its own GameObject references kept, the step's name
+        std::vector<std::string> keptKeys;
+        bool keepReferences = false;
+        std::string stepName;
 
     public:
         ComponentValuesCmd(Project* project, uint32_t sceneId, const std::vector<Entity>& entities, ComponentType type,
@@ -63,6 +68,12 @@ namespace jasperengine::editor {
         std::string editedLabel() const override;
 
         ComponentType getComponentType() const { return type; }
+
+        // a preset's apply: these component YAML keys keep each target's value, as do the
+        // GameObject references the component holds (a preset carries none); named "Apply Preset ..."
+        void setKeptKeys(std::vector<std::string> keys) { keptKeys = std::move(keys); }
+        void setKeepReferences(bool keep) { keepReferences = keep; }
+        void setName(std::string name) { stepName = std::move(name); }
 
         // --- Inspector component menu ---
         // Each returns null, with a reason for the tooltip, when it cannot apply to all entities.

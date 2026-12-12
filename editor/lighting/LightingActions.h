@@ -35,6 +35,13 @@ namespace jasperengine::editor {
             const char* label;      // "Texels Per Meter"
             const char* help;
             bool isFloat;
+            // docs/specs/baked-probes-and-indirect.md R47: a drag's range, a checkbox, the names of a
+            // setting stored as an index ("Off\0Groups\0Auto\0"), and the section the row opens
+            float minimum = 0.0f;
+            float maximum = 0.0f;
+            bool isBool = false;
+            const char* names = nullptr;
+            const char* section = nullptr;
         };
         const std::vector<BakeSettingRow>& bakeSettingRows();
         // The values bakedlighting::settingProblem allows for a setting that takes a list of them,
@@ -64,6 +71,9 @@ namespace jasperengine::editor {
         // the Light Inspector's Bake. False when refused: the bake job logs why and keeps it as the
         // scene's last result
         bool startBake(Project* project, uint32_t sceneId, LightBakeRunMode mode, LightBakeQuality quality = LightBakeQuality::FINAL);
+        // docs/specs/baked-probes-and-indirect.md R31, R50: Bake Reflection Probes, the probes alone
+        // (a whole bake when the scene has none yet)
+        bool startReflectionBake(Project* project, uint32_t sceneId);
         // "Direct light", "Bounce light"... of a bake's phase
         const char* bakePhaseLabel(LightBakePhase phase);
 

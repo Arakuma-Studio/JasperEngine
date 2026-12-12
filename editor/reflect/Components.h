@@ -98,6 +98,7 @@ namespace jasperengine::editor::reflect {
     extern const ComponentDesc kShadowCaster2DDesc;
     extern const ComponentDesc kCapsuleShadowCasterDesc;
     extern const ComponentDesc kReflectionProbeDesc;
+    extern const ComponentDesc kLightProbeGroupDesc;
     extern const ComponentDesc kUIDocumentDesc;
     extern const ComponentDesc kLocalVolumetricFogDesc;
     extern const ComponentDesc kFogZoneDesc;
@@ -180,6 +181,8 @@ namespace jasperengine::editor::reflect {
     extern const ComponentDesc kLevelWorldDesc;
     extern const ComponentDesc kObjectLayerDesc;
     extern const ComponentDesc kMapImportDesc;
+    // SpringBonesReflect.cpp (skeleton-sharing-spring-bones-variations.md)
+    extern const ComponentDesc kSpringBonesDesc;
 
 }
 

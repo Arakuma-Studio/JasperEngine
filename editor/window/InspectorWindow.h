@@ -188,6 +188,9 @@ namespace jasperengine::editor{
         // Entities hidden from the LocalEntity picker and rejected on drag-drop
         // (e.g. to prevent self-references)
         std::vector<Entity> excludeEntities;
+        // LocalEntity rows: why a GameObject cannot be the value for one of the edited GameObjects
+        // ("" when it can): a refused pick or drop changes nothing and the reason is shown
+        std::function<std::string(Entity edited, Entity value)> entityRefusal = nullptr;
         // Texture rows: one more square button after the row's own (the Normal Texture's
         // Sprite Normal Map wand), drawn with the rows' button size
         std::function<void(const ImVec2&)> extraButton = nullptr;
@@ -1019,6 +1022,7 @@ namespace jasperengine::editor{
         void drawTitleArtRendererComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // S94 F49: InspectorSpriteSkin.cpp
         void drawSpriteSkinComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        void drawSpringBonesNotes(SceneProject* sceneProject, Entity entity);
         void drawLayoutGroupComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawCanvasGroupComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // the Pixel Perfect Camera (InspectorPixelArt.cpp, S41)
@@ -1084,6 +1088,8 @@ namespace jasperengine::editor{
         // contributor's lightmap UV help box with its Fix (R67)
         void drawLightBakeStatus(SceneProject* sceneProject, Entity entity);
         void drawMeshLightmapHelp(SceneProject* sceneProject, Entity entity);
+        // docs/specs/baked-probes-and-indirect.md R50: a Baked Reflection Probe's status and its Bake
+        void drawBakedReflectionProbeStatus(SceneProject* sceneProject, Entity entity);
         void drawShadowSplitBar(SceneProject* sceneProject, std::vector<Entity> entities, const LightComponent& light);
         // the scene's Shadows settings (Quality, distance, fade, blend, the effective tier)
         void drawSceneShadows(SceneProject* sceneProject);
@@ -1113,6 +1119,16 @@ namespace jasperengine::editor{
         void drawFogZoneComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // a .fogprofile picked in the Project window (R26)
         void drawFogProfileAsset(const std::filesystem::path& asset);
+        // ---- Presets (InspectorPresets.cpp, docs/specs/scene-check-presets-build-content.md R24)
+        // the component header's Presets popup: the type's presets (a click applies one, one undo
+        // step), Save Current To..., Add to Default
+        void drawComponentPresetsPopup(const char* popupId, SceneProject* sceneProject, const std::vector<Entity>& entities,
+                                       ComponentType cpType, bool readOnly);
+        // a .preset picked in the Project window: its component, an Include box per property (one
+        // undo step each), Apply to Selection, Update From Selection, Set as Default
+        void drawPresetAsset(const std::filesystem::path& asset);
+        char presetSaveName[128] = {};
+        std::string presetNotice;
         // a profile edit's undo step, merging until the edit ends
         void pushFogProfileCommand(CommandHistory* history, Command* command, bool commit);
         Command* fogProfileEditCmd = nullptr;

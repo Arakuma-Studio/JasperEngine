@@ -126,6 +126,7 @@ namespace jasperengine { namespace test {
         int textInputAreaCalls = 0;
         CursorType mouseCursor = CursorType::ARROW;
 
+        // the log since the running test started (TestMain clears it then) or the last clearLogs
         std::vector<LogEntry> getLogs() const;
         // entries of that type whose message contains `text` (all of the type when empty)
         size_t countLogs(int type, const std::string& text = "") const;

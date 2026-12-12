@@ -3,6 +3,8 @@
 
 #include "PlayInput.h"
 
+#include "io/StrippedAssets.h"
+
 #include "Project.h"
 #include "Engine.h"
 #include "Input.h"
@@ -35,6 +37,8 @@ bool editor::PlayInput::escapeWentDown() {
 }
 
 bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale, bool hovered, bool focused) {
+    // the game's input callbacks run here: their loads are checked as the game's (PlayContentCheck)
+    const StrippedAssets::GameScope gameScope;
     ImGuiIO& io = ImGui::GetIO();
     const int mods = currentMods();
     const ImVec2 mouseDelta = io.MouseDelta;
@@ -189,6 +193,8 @@ bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale
 }
 
 void editor::PlayInput::updateMouseInside(uint32_t sceneId, bool inside) {
+    // the game's input callbacks run here: their loads are checked as the game's (PlayContentCheck)
+    const StrippedAssets::GameScope gameScope;
     if (inside && (!mouseInside || mouseInsideSceneId != sceneId)) {
         mouseInside = true;
         mouseInsideSceneId = sceneId;
@@ -200,6 +206,8 @@ void editor::PlayInput::updateMouseInside(uint32_t sceneId, bool inside) {
 }
 
 void editor::PlayInput::release(uint32_t sceneId) {
+    // the game's input callbacks run here: their loads are checked as the game's (PlayContentCheck)
+    const StrippedAssets::GameScope gameScope;
     if (mouseInside && mouseInsideSceneId == sceneId) {
         mouseInside = false;
         Engine::systemMouseLeave();
@@ -210,6 +218,8 @@ void editor::PlayInput::release(uint32_t sceneId) {
 }
 
 void editor::PlayInput::releaseCursor() {
+    // the game's input callbacks run here: their loads are checked as the game's (PlayContentCheck)
+    const StrippedAssets::GameScope gameScope;
     const MouseMode mouseMode = Engine::getMouseMode();
     if (cursorReleased || (mouseMode != MouseMode::CAPTURED && mouseMode != MouseMode::CONFINED)) {
         return;
@@ -227,6 +237,8 @@ bool editor::PlayInput::wantsEditorCursor() const {
 }
 
 void editor::PlayInput::releaseAll() {
+    // the game's input callbacks run here: their loads are checked as the game's (PlayContentCheck)
+    const StrippedAssets::GameScope gameScope;
     cursorReleased = false;
     releaseKeys(0);
     releaseMouseButtons(0);

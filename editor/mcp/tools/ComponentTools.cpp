@@ -3,6 +3,11 @@
 
 // W1: the Inspector: get_entity, components (add, remove, reset, copy/paste values),
 // set_properties (every property type), set_transform, list_component_types
+#include "animation/ClipBinding.h"
+#include "animation/SpringBones.h"
+#include "component/SpringBonesComponent.h"
+#include "command/type/PropertyCmd.h"
+#include "preset/Preset.h"
 #include "pixelart/PixelPerfectEditor.h"
 #include "McpTools.h"
 #include "MeshColorTools.h"
@@ -967,9 +972,101 @@ void addComponentTool(const CallPtr& call) {
             }
         }
     }
+    // Spring Bones (skeleton-sharing-spring-bones-variations.md R37): its chains from preset and
+    // chain_roots (or found by name), checked before anything is added
+    // (values: {spring_bones: {preset, chain_roots}}: options of the add, not properties)
+    Json values = args.contains("values") ? args["values"] : Json();
+    Json springOptions = Json::object();
+    if (values.is_object()) {
+        for (auto it = values.begin(); it != values.end(); ++it) {
+            const reflect::ComponentDesc* desc = reflect::findByKey(it.key());
+            if (!desc || desc->type != ComponentType::SpringBonesComponent || !it.value().is_object()) continue;
+            for (const char* option : {"preset", "chain_roots"}) {
+                if (it.value().contains(option)) springOptions[option] = it.value()[option];
+            }
+        }
+        std::vector<std::string> emptied;
+        for (auto it = values.begin(); it != values.end(); ++it) {
+            const reflect::ComponentDesc* desc = reflect::findByKey(it.key());
+            if (desc && desc->type == ComponentType::SpringBonesComponent && it.value().is_object()) {
+                it.value().erase("preset");
+                it.value().erase("chain_roots");
+                if (it.value().empty()) emptied.push_back(it.key());
+            }
+        }
+        for (const std::string& key : emptied) values.erase(key);
+        if (values.empty()) values = Json();
+    }
+    std::vector<std::pair<Entity, std::vector<SpringBoneChain>>> springChains;
+    const bool addsSprings = std::find(types.begin(), types.end(), ComponentType::SpringBonesComponent) != types.end();
+    if (!springOptions.empty() && !addsSprings) {
+        call->fail("preset and chain_roots are options of adding Spring Bones: add_component {component: \"spring_bones\", values: "
+                   "{spring_bones: {preset: \"tail\", chain_roots: [\"Tail1\"]}}}.");
+        return;
+    }
+    if (addsSprings) {
+        if (springOptions.contains("preset") && !springOptions["preset"].is_string()) {
+            call->fail("values.spring_bones.preset: hair, tail, cloth or antenna, as values: {spring_bones: {preset: \"tail\"}}.");
+            return;
+        }
+        if (springOptions.contains("chain_roots") && (!springOptions["chain_roots"].is_array() ||
+                !std::all_of(springOptions["chain_roots"].begin(), springOptions["chain_roots"].end(), [](const Json& j) { return j.is_string(); }))) {
+            call->fail("values.spring_bones.chain_roots: bone names, as values: {spring_bones: {chain_roots: [\"Tail1\"]}}.");
+            return;
+        }
+        const std::string preset = springOptions.value("preset", std::string());
+        const std::vector<std::string>& presets = anim::springPresetNames();
+        if (!preset.empty() && std::find(presets.begin(), presets.end(), preset) == presets.end()) {
+            call->fail("values.spring_bones.preset \"" + preset + "\": hair, tail, cloth or antenna.");
+            return;
+        }
+        for (Entity entity : entities) {
+            // one that has Spring Bones already changes only when chains are asked for
+            if (springOptions.empty() && scene->scene->findComponent<SpringBonesComponent>(entity)) continue;
+            std::vector<SpringBoneChain> chains;
+            if (const SpringBonesComponent* existing = scene->scene->findComponent<SpringBonesComponent>(entity)) chains = existing->chains;
+            std::vector<std::string> roots;
+            if (springOptions.contains("chain_roots")) {
+                for (const Json& root : springOptions["chain_roots"]) roots.push_back(root.get<std::string>());
+            } else {
+                for (Entity found : anim::findSpringChainRoots(scene->scene, entity)) roots.push_back(scene->scene->getEntityName(found));
+            }
+            for (const std::string& root : roots) {
+                if (anim::findSpringBone(scene->scene, entity, root) == NULL_ENTITY) {
+                    // the bone names that look nearest, to say what was meant
+                    std::vector<std::pair<int, std::string>> near;
+                    std::vector<Entity> stack = {entity};
+                    std::string lower = root;
+                    for (char& c : lower) c = (char)std::tolower((unsigned char)c);
+                    while (!stack.empty() && near.size() < 4096) {
+                        const Entity current = stack.back();
+                        stack.pop_back();
+                        std::string name = scene->scene->getEntityName(current);
+                        std::string key = name;
+                        for (char& c : key) c = (char)std::tolower((unsigned char)c);
+                        int score = (int)std::max(key.size(), lower.size());
+                        if (key.find(lower) != std::string::npos || lower.find(key) != std::string::npos) score = 0;
+                        else for (size_t k = 0; k < std::min(key.size(), lower.size()) && key[k] == lower[k]; k++) score--;
+                        if (current != entity) near.push_back({score, name});
+                        for (Entity child : anim::getChildren(scene->scene, current)) stack.push_back(child);
+                    }
+                    std::sort(near.begin(), near.end());
+                    std::string list;
+                    for (size_t k = 0; k < near.size() && k < 5; k++) list += (k ? ", " : "") + near[k].second;
+                    call->fail("values.spring_bones.chain_roots: no bone named \"" + root + "\" under \"" + scene->scene->getEntityName(entity) + "\"" +
+                               (list.empty() ? std::string(" (it has no GameObjects under it)") : " (nearest: " + list + ")") + "; nothing was added.");
+                    return;
+                }
+                bool known = false;
+                for (const SpringBoneChain& chain : chains) known = known || chain.rootBone == root;
+                if (!known) chains.push_back(anim::springChainFor(root, preset));
+            }
+            springChains.push_back({entity, chains});
+        }
+    }
     std::vector<McpValues::Change> changes;
-    if (args.contains("values") && !args["values"].is_null()) {
-        if (!McpValues::parseChanges(args["values"], changes, error)) {
+    if (!values.is_null()) {
+        if (!McpValues::parseChanges(values, changes, error)) {
             call->fail("values: " + error);
             return;
         }
@@ -985,6 +1082,8 @@ void addComponentTool(const CallPtr& call) {
     // back after the step ran
     struct SlotAdd { Entity owner; size_t added; AddAudioSourceSlotCmd* cmd = nullptr; };
     auto slotAdds = std::make_shared<std::vector<SlotAdd>>();
+    // the adds, to report the default presets they applied
+    auto addCmds = std::make_shared<std::vector<AddComponentCmd*>>();
     for (Entity entity : entities) {
         for (ComponentType type : types) {
             if (type == ComponentType::AudioSourceComponent && McpRefs::hasComponent(scene, entity, type)) {
@@ -1015,9 +1114,13 @@ void addComponentTool(const CallPtr& call) {
                 continue;
             }
             added.push_back(Json{{"entity", entity}, {"component", McpRefs::componentName(type)}});
-            steps->addStep([project, sceneId, entity, type](std::string& why) -> Command* {
+            steps->addStep([project, sceneId, entity, type, addCmds](std::string& why) -> Command* {
                 why = "Could not add " + McpRefs::componentName(type) + ".";
-                return new AddComponentCmd(project, sceneId, entity, type);
+                auto* cmd = new AddComponentCmd(project, sceneId, entity, type);
+                // the Preset Manager's default preset (scene-check-presets-build-content R11)
+                cmd->setApplyDefaultPresets(true);
+                addCmds->push_back(cmd);
+                return cmd;
             });
         }
     }
@@ -1057,7 +1160,13 @@ void addComponentTool(const CallPtr& call) {
             return SourceEffectEdit::addEffectCommand(project, sceneId, entities, effect, why);
         });
     }
-    if (added.empty() && changes.empty()) {
+    for (const auto& [entity, chains] : springChains) {
+        steps->addStep([project, sceneId, entity = entity, chains = chains](std::string& why) -> Command* {
+            why = "Could not set the Spring Bones' chains.";
+            return new PropertyCmd<std::vector<SpringBoneChain>>(project, sceneId, entity, ComponentType::SpringBonesComponent, "chains", chains);
+        });
+    }
+    if (added.empty() && changes.empty() && springChains.empty()) {
         delete steps;
         call->fail("Every GameObject has that component already (set its values with set_properties).",
                    Json{{"skipped", skipped}});
@@ -1107,6 +1216,32 @@ void addComponentTool(const CallPtr& call) {
     }
     Json result{{"scene_id", sceneId}, {"added", added}, {"skipped", skipped}};
     if (!legacyModels.empty()) result["reloaded"] = reloaded;
+    if (!springChains.empty()) {
+        Json springs = Json::array();
+        bool none = false;
+        for (const auto& [entity, chains] : springChains) {
+            Json list = Json::array();
+            for (const SpringBoneChain& chain : chains) {
+                std::vector<Entity> bones;
+                std::vector<int> parents;
+                anim::springChainBones(after, entity, chain, bones, parents);
+                list.push_back(Json{{"name", chain.name}, {"root", chain.rootBone}, {"bones", bones.size()}});
+            }
+            none = none || list.empty();
+            springs.push_back(Json{{"entity", entity}, {"chains", list}});
+        }
+        result["spring_bones"] = springs;
+        result["next"] = none
+            ? "No bone is named like hair, a tail, an ear, a skirt, a cape, cloth or an antenna: name the chains' first bones in "
+              "add_component {component: \"spring_bones\", values: {spring_bones: {chain_roots: [\"Tail1\"], preset: \"tail\"}}}."
+            : "Tune a chain with set_properties {springbones: {\"chains[0].damping\": 0.4}} and check it with "
+              "sample_animation_pose {simulate_seconds: 3, impulse: [0, 0, 2]}.";
+    }
+    Json presetsApplied = Json::array();
+    for (AddComponentCmd* cmd : *addCmds) {
+        for (const std::string& applied : cmd->appliedPresets()) presetsApplied.push_back(applied);
+    }
+    if (!presetsApplied.empty()) result["presets_applied"] = presetsApplied;
     if (!slotAdds->empty()) {
         std::string ids;
         for (const SlotAdd& add : *slotAdds) {
@@ -1120,6 +1255,7 @@ void addComponentTool(const CallPtr& call) {
                          "to set_properties, get_entity and remove_component.";
     }
     call->ok("Added " + std::to_string(added.size()) + " component(s)" +
+             (presetsApplied.empty() ? "" : ", with " + std::to_string(presetsApplied.size()) + " default preset(s) (Preset Manager)") +
              (skipped.empty() ? "" : ", " + std::to_string(skipped.size()) + " already there") +
              (legacyModels.empty() ? "" : ", reloaded " + std::to_string(reloadedCount) + " model(s) under the Animation Player in the node hierarchy") +
              " (one undo step)." + (result.contains("next") ? " " + result["next"].get<std::string>() : std::string()), result);
@@ -1200,6 +1336,16 @@ void resetComponentTool(const CallPtr& call) {
 
 // ------------------------------------------------------------------ copy / paste component
 
+// a list of strings (exclude); false for anything else
+bool componentStringList(const Json& value, std::vector<std::string>& out) {
+    if (!value.is_array()) return false;
+    for (const Json& item : value) {
+        if (!item.is_string()) return false;
+        out.push_back(item.get<std::string>());
+    }
+    return true;
+}
+
 void copyComponentTool(const CallPtr& call) {
     const Json& args = call->args();
     Project* project = call->ctx().project();
@@ -1218,6 +1364,34 @@ void copyComponentTool(const CallPtr& call) {
     }
     if (!McpRefs::hasComponent(scene, entity, type)) {
         call->fail("\"" + scene->scene->getEntityName(entity) + "\" has no " + McpRefs::componentName(type) + " component.");
+        return;
+    }
+    std::vector<std::string> exclude;
+    if (args.contains("exclude") && !componentStringList(args["exclude"], exclude)) {
+        call->fail("exclude is a list of property names (list_component_types {component} lists them).");
+        return;
+    }
+    // scene-check-presets-build-content R19: a preset file instead of the clipboard
+    if (args.contains("save_preset") && !args["save_preset"].is_null()) {
+        if (!args["save_preset"].is_string()) {
+            call->fail("save_preset is a path ending with .preset (e.g. \"Presets/Sun.preset\").");
+            return;
+        }
+        Preset preset;
+        std::string saved;
+        if (!presets::fromComponent(project, scene->id, entity, type, exclude, preset, error) ||
+            !presets::save(project, args["save_preset"].get<std::string>(), preset, error, &saved)) {
+            call->fail("The preset was not saved: " + error + ".");
+            return;
+        }
+        const std::string guid = project->getAssetDatabase().getAssetGuid(FileUtils::pathFromUtf8(saved)).str();
+        call->ok("Saved " + McpRefs::componentName(type) + " of \"" + scene->scene->getEntityName(entity) + "\" as the preset " + saved +
+                 " (one project undo step; GameObject references left out). Apply it: paste_component {preset}.",
+                 Json{{"preset", {{"path", saved}, {"guid", guid}, {"component", McpRefs::componentName(type)}, {"excluded", exclude}}}});
+        return;
+    }
+    if (!exclude.empty()) {
+        call->fail("exclude goes with save_preset (a copy to the clipboard takes every value; paste_component takes exclude).");
         return;
     }
     if (!EntityClipboard::copyComponent(project, scene->id, entity, type)) {
@@ -1241,16 +1415,93 @@ void pasteComponentTool(const CallPtr& call) {
         call->fail(error);
         return;
     }
+    std::vector<std::string> exclude;
+    if (args.contains("exclude") && !componentStringList(args["exclude"], exclude)) {
+        call->fail("exclude is a list of property names (list_component_types {component} lists them).");
+        return;
+    }
+    const bool asNew = args.value("as_new", false);
+    // scene-check-presets-build-content R20: a preset instead of the clipboard, one undo step
+    if (args.contains("preset") && !args["preset"].is_null()) {
+        if (!args["preset"].is_string() || asNew) {
+            call->fail(asNew ? "preset applies over the GameObjects' component (add_component first; as_new is for the clipboard)."
+                             : "preset is a .preset path (e.g. \"Presets/Sun.preset\").");
+            return;
+        }
+        Preset preset;
+        std::string path;
+        if (!presets::read(project, args["preset"].get<std::string>(), preset, error, &path)) {
+            call->fail("The preset did not read: " + error + ".");
+            return;
+        }
+        Command* command = presets::buildApply(project, scene->id, entities, preset, path, exclude, error);
+        if (!command) {
+            // R20: a type mismatch names the preset's component and the way out
+            std::string fix;
+            if (error.find(" preset: \"") != std::string::npos) {
+                std::string types;
+                for (Entity entity : entities) {
+                    for (ComponentType type : Catalog::findComponents(scene->scene, entity)) {
+                        const std::string name = McpRefs::componentName(type);
+                        if (type != ComponentType::Transform && types.find(name) == std::string::npos) types += (types.empty() ? "" : ", ") + name;
+                    }
+                }
+                fix = " (add_component {component: \"" + McpRefs::componentName(preset.type) + "\"} first, or pick a preset of one of its components" +
+                      (types.empty() ? std::string() : ": " + types) + ")";
+            }
+            call->fail("Cannot apply the preset: " + error + fix + ".");
+            return;
+        }
+        std::vector<YAML::Node> before;
+        for (Entity entity : entities) before.push_back(EntityClipboard::encodeComponent(scene->scene, entity, preset.type));
+        if (!runSceneCommand(scene->id, command, error, "The preset did not apply.")) {
+            call->fail(error);
+            return;
+        }
+        // the properties whose value changed on any GameObject
+        Json changed = Json::array();
+        if (const reflect::ComponentDesc* desc = reflect::find(preset.type)) {
+            for (const reflect::FieldDesc& field : desc->body.fields) {
+                for (size_t i = 0; i < entities.size(); i++) {
+                    const YAML::Node after = EntityClipboard::encodeComponent(scene->scene, entities[i], preset.type);
+                    if (YAML::Dump(after[field.yamlKey]) != YAML::Dump(before[i][field.yamlKey])) {
+                        changed.push_back(field.name);
+                        break;
+                    }
+                }
+            }
+        }
+        call->ok("Applied the preset " + path + " (" + McpRefs::componentName(preset.type) + ") on " + std::to_string(entities.size()) +
+                 " GameObject(s): " + std::to_string(changed.size()) + " propert" + (changed.size() == 1 ? "y" : "ies") + " changed (one undo step).",
+                 Json{{"scene_id", scene->id}, {"component", McpRefs::componentName(preset.type)}, {"preset", path}, {"changed", changed},
+                      {"next", "get_entity shows the values; undo reverts the whole apply."}});
+        return;
+    }
     std::shared_ptr<const ComponentClip> clip = EntityClipboard::readComponent(project);
     if (!clip) {
-        call->fail("The clipboard holds no component of this project: copy_component first.");
+        call->fail("The clipboard holds no component of this project: copy_component first (or pass preset).");
         return;
     }
     const uint32_t sceneId = scene->id;
     std::string reason;
-    const bool asNew = args.value("as_new", false);
     Command* cmd = asNew ? ComponentValuesCmd::buildPasteAsNew(project, sceneId, entities, clip, &reason)
                          : ComponentValuesCmd::buildPasteValues(project, sceneId, entities, clip->type, clip, &reason);
+    if (cmd && !exclude.empty()) {
+        // exclusions on a clipboard paste: those properties keep each GameObject's value
+        ComponentValuesCmd* values = dynamic_cast<ComponentValuesCmd*>(cmd);
+        std::vector<std::string> keys;
+        if (!presets::checkProperties(clip->type, exclude, error) || !values) {
+            delete cmd;
+            call->fail(values ? error + "." : "exclude does not apply to this paste (a Model, or as_new).");
+            return;
+        }
+        if (const reflect::ComponentDesc* desc = reflect::find(clip->type)) {
+            for (const reflect::FieldDesc& field : desc->body.fields) {
+                if (std::find(exclude.begin(), exclude.end(), field.name) != exclude.end()) keys.push_back(field.yamlKey);
+            }
+        }
+        values->setKeptKeys(keys);
+    }
     if (!cmd) {
         call->fail("Cannot paste the " + McpRefs::componentName(clip->type) + ": " + reason +
                    (asNew ? "." : " (as_new=true adds it as a new component)."));
@@ -1512,14 +1763,14 @@ void registerComponentTools(McpRegistry& registry) {
         tool.name = "add_component";
         tool.title = "Add Component";
         tool.description =
-            "Add components to GameObjects, optionally with initial values (as set_properties); ones having it are "
-            "skipped, except AudioSource, which adds another. Names: list_component_types. Colliders: edit_colliders.";
+            "Add components to GameObjects, with optional values (as set_properties); ones already there are "
+            "skipped (AudioSource adds another). Names: list_component_types. Colliders: edit_colliders.";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"entity", entityRef()},
             {"entities", entities()},
             {"component", componentsArgSchema("")},
-            {"values", anyObject("{component: {property: value}}")}
+            {"values", anyObject("{component: {property: value}}; spring_bones also: preset, chain_roots")}
         }, {"component"});
         tool.handler = addComponentTool;
         registry.addTool(std::move(tool));
@@ -1558,11 +1809,14 @@ void registerComponentTools(McpRegistry& registry) {
         tool.name = "copy_component";
         tool.activity = ToolActivity::Control;  // busy policy (McpServer::busyRefusal)
         tool.title = "Copy Component";
-        tool.description = "Inspector > Copy Component: one component's values to the clipboard, for paste_component.";
+        tool.description = "Inspector > Copy Component: one component's values to the clipboard, for paste_component; save_preset saves a "
+                           ".preset instead.";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"entity", entityRef()},
-            {"component", componentName()}
+            {"component", componentName()},
+            {"save_preset", string("")},
+            {"exclude", array(string(""), "")}
         }, {"entity", "component"});
         tool.handler = copyComponentTool;
         registry.addTool(std::move(tool));
@@ -1573,12 +1827,14 @@ void registerComponentTools(McpRegistry& registry) {
         tool.title = "Paste Component";
         tool.description =
             "Paste the copied component onto GameObjects: over their component of that type (Paste Component Values), "
-            "or as_new adds it (Paste Component As New).";
+            "or as_new adds it (Paste Component As New). preset: a .preset instead; exclude: properties kept.";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"entity", entityRef()},
             {"entities", entities()},
-            {"as_new", withDefault(boolean(""), false)}
+            {"as_new", withDefault(boolean(""), false)},
+            {"preset", string("")},
+            {"exclude", array(string(""), "")}
         });
         tool.handler = pasteComponentTool;
         registry.addTool(std::move(tool));

@@ -187,6 +187,29 @@ TEST(GameConfig, CarriesWhatTheGeneratedInitSet) {
     EXPECT_TRUE(game.nativePlatformOnly.empty());
 }
 
+// script-debugging R16 (AC6): Debug Draw and Log Events reach a game; their defaults are not written
+TEST(GameConfig, CarriesDebugDrawAndLogEvents) {
+    Project project;
+    editor::cook::GameConfigTarget target;
+    target.fallbackName = "game";
+    const player::PlayerConfig defaults = throughJson(editor::cook::makeGameConfig(project, target));
+    EXPECT_EQ(defaults.debugDrawMode, player::PlayerConfig::BuildMode::Development);
+    EXPECT_FALSE(defaults.logEvents);
+    EXPECT_FALSE(editor::cook::makeGameConfig(project, target).toJson()["debug"].contains("draw"));
+    EXPECT_FALSE(editor::cook::makeGameConfig(project, target).toJson()["debug"].contains("logEvents"));
+
+    DebugSettings debug;
+    debug.draw = DebugSettings::Mode::AllBuilds;
+    debug.logEvents = true;
+    project.setDebugSettings(debug);
+    const player::PlayerConfig game = throughJson(editor::cook::makeGameConfig(project, target));
+    EXPECT_EQ(game.debugDrawMode, player::PlayerConfig::BuildMode::Always);
+    EXPECT_TRUE(game.logEvents);
+    debug.draw = DebugSettings::Mode::Never;
+    project.setDebugSettings(debug);
+    EXPECT_EQ(throughJson(editor::cook::makeGameConfig(project, target)).debugDrawMode, player::PlayerConfig::BuildMode::Never);
+}
+
 // S94 F5: Transparency Sort Mode reaches a game as data, every mode (Perspective, the mode older
 // projects migrate to, and Orthographic too), where the generated main.cpp once set it
 TEST(GameConfig, CarriesTheTransparencySortMode) {

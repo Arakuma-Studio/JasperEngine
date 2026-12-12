@@ -7,6 +7,7 @@
 // keys then gets the page, section and label the windows show it under. The rest are the rows
 // the windows draw that MCP does not set (their get reads the value).
 
+#include "preset/Preset.h"
 #include "SettingsRegistry.h"
 #include "recorder/RecordInput.h"
 
@@ -62,6 +63,7 @@
 #include "platform/WindowsSigning.h"
 #include "util/SystemFonts.h"
 #include "window/ConsoleWindow.h"
+#include "window/vcs/VcsUi.h"
 #include "vcs/VcsService.h"
 
 #include <cmath>
@@ -4348,6 +4350,22 @@ std::vector<Setting> mcpSettingsTable() {
             add(s);
         }
         // Excluded Folders (docs/specs/excluded-folders.md): folders no editor scan enters
+        // Project Settings > Preset Manager (scene-check-presets-build-content R10, R21)
+        {
+            Setting s;
+            s.key = "editor.preset_manager";
+            s.type = "list";
+            s.description = "Default presets: [{component, preset, filter}]; Add Component and add_component apply the first row of the "
+                            "component whose filter (a name glob, optional) matches the GameObject.";
+            s.get = [](SettingsContext& ctx) { return presets::managerJson(ctx.project()); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                std::vector<DefaultPreset> rows;
+                if (!presets::managerFromJson(ctx.project(), value, rows, error)) return false;
+                if (apply) ctx.project()->setPresetManager(rows);
+                return true;
+            };
+            add(s);
+        }
         {
             Setting s;
             s.key = "editor.excluded_folders";
@@ -4408,14 +4426,16 @@ std::vector<Setting> mcpSettingsTable() {
                         [](Project& p) { return p.getVcsProjectSettings().lockScenes; },
                         [](Project& p, bool v) { VcsProjectSettings settings = p.getVcsProjectSettings(); settings.lockScenes = v; p.setVcsProjectSettings(settings); }));
         // ---- version control: this user's (settings.yaml version_control)
-        auto vcsPreference = [&add](Setting s, std::function<bool(VersionControlSettings&, const Json&, std::string&)> apply) {
+        auto vcsPreference = [&add](Setting s, std::function<bool(VersionControlSettings&, const Json&, std::string&)> apply,
+                                    std::function<void()> written = nullptr) {
             s.preference = true;
-            s.set = [apply](SettingsContext& ctx, const Json& value, bool commit, std::string& error) {
+            s.set = [apply, written](SettingsContext& ctx, const Json& value, bool commit, std::string& error) {
                 VersionControlSettings settings = AppSettings::getVersionControlSettings();
                 if (!apply(settings, value, error)) return false;
                 if (commit) {
                     AppSettings::setVersionControlSettings(settings);
                     if (Project* project = ctx.project()) project->getVcs().applySettings(project->versionControlServiceSettings());
+                    if (written) written();
                 }
                 return true;
             };
@@ -4444,7 +4464,8 @@ std::vector<Setting> mcpSettingsTable() {
             Setting s;
             s.key = "editor.vcs.lock_on_edit";
             s.type = "enum";
-            s.description = "Version control: the first edit of a lockable file off, asks to lock it, or locks it (auto).";
+            s.description = "Version control: the first edit of a lockable file off, asks to lock it, or locks it (auto). A write "
+                            "forgets the prompt's answers for the session.";
             s.values = {"off", "ask", "auto"};
             s.get = [](SettingsContext&) {
                 const LockOnEdit mode = AppSettings::getVersionControlSettings().lockOnEdit;
@@ -4458,7 +4479,9 @@ std::vector<Setting> mcpSettingsTable() {
                 }
                 settings.lockOnEdit = text == "off" ? LockOnEdit::Off : text == "auto" ? LockOnEdit::Auto : LockOnEdit::Ask;
                 return true;
-            });
+            },
+            // the answers given for the session give way to the preference written (S29 R12)
+            [] { vcs::VcsUi::forgetLockAnswers(); });
         }
         auto vcsInt = [&vcsPreference](const char* key, const char* description, long long minimum, long long maximum, bool zeroOff,
                                        int VersionControlSettings::*field) {
@@ -5410,6 +5433,7 @@ const Placement placements[] = {
     {"editor.vcs.code_editor_changes", "Version Control", "Code Editor", "Show Changes in Code Editor", "gutter markers diff lines"},
     {"editor.assets_dir", "Editor", "", "Assets Directory", "assets root"},
     {"editor.excluded_folders", "Editor", "", "Excluded Folders", "exclude ignore folders docs scan index meta watch"},
+    {"editor.preset_manager", "Preset Manager", "", "Default Presets", "presets default preset component values filter add component"},
     {"tags_and_layers.tags", "Tags and Layers", "Tags", "Tags", "tag"},
     {"tags_and_layers.layers", "Tags and Layers", "Layers", "Layers", "layer"},
     {"tags_and_layers.sorting_layers", "Tags and Layers", "Sorting Layers", "Sorting Layers", "sorting layer order 2d draw order"},
@@ -5674,6 +5698,7 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
         {"Localization", SettingsScope::Project, 20, "localization localisation language languages locale translation"},
         {"Dialogue", SettingsScope::Project, 21, "dialogue conversation npc dialog lines choices handlers prefixes variables speakers"},
         {"Time", SettingsScope::Project, 22, "time fixed timestep step physics rate maximum delta"},
+        {"Preset Manager", SettingsScope::Project, 23, "presets default preset component values filter add component"},
         {"General", SettingsScope::Preference, 0, "editor auto save backup html ui"},
         {"Code Editor", SettingsScope::Preference, 1, "font"},
         {"Asset Pipeline", SettingsScope::Preference, 2, "refresh watcher hot reload"},

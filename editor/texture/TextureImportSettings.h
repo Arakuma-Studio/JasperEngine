@@ -21,6 +21,7 @@
 #include "texture/TextureFilterMode.h"
 #include "texture/TexturePrepare.h"
 
+#include "util/YamlValue.h"
 #include "yaml-cpp/yaml.h"
 
 #include <array>
@@ -38,6 +39,10 @@ namespace jasperengine::editor {
     enum class TextureEffort : uint8_t { Fast, Normal, Best };
     // Unity's Texture Shape: a single file holds a 2D texture or a cubemap (a 4:3 / 3:4 cross)
     enum class TextureShape : uint8_t { Tex2D, Cube };
+    // Unity's Cubemap Convolution (docs/specs/baked-probes-and-indirect.md R27): Specular cooks a cube's
+    // mips as a GGX-prefiltered chain (level k of L at roughness k / (L - 1)), what a reflection probe
+    // binds as it is
+    enum class TextureConvolution : uint8_t { None, Specular };
     // Unity's PSD Importer (S94 F48): a PSD/PSB is one flattened image, or its layers become sprites
     // of a packed sheet with a prefab
     enum class TextureImportMode : uint8_t { Flattened, Layers };
@@ -53,6 +58,7 @@ namespace jasperengine::editor {
     const char* alphaSourceName(TextureAlphaSource source);
     const char* textureChannelName(TextureChannel channel);
     const char* textureShapeName(TextureShape shape);
+    const char* textureConvolutionName(TextureConvolution convolution);   // "none", "specular"
     const char* textureImportModeName(TextureImportMode mode);   // "flattened", "layers"
 
     // The allowed values of each enum field, for errors that list them (MCP, CLI)
@@ -119,6 +125,8 @@ namespace jasperengine::editor {
         TextureSizeStrategy strategy = TextureSizeStrategy::None;
         // S99 R29: the sun's disc of an HDR sky clamped to the ring around it (lighting/HdriSun.h)
         bool removeSunDisc = false;
+        // a cube's mips GGX-prefiltered (None for a 2D texture)
+        TextureConvolution convolution = TextureConvolution::None;
 
         // the processing of the levels (the raw path takes the same)
         TextureProcessing processing() const;
@@ -164,9 +172,11 @@ namespace jasperengine::editor {
         std::optional<bool> characterRig;
         // S99 R29: Remove Sun Disc (an HDR sky whose sun a Directional Light gives: Extract Sun)
         std::optional<bool> removeSunDisc;
+        // Convolution Type of a cube (docs/specs/baked-probes-and-indirect.md R27)
+        std::optional<TextureConvolution> convolution;
         std::array<TexturePlatformSettings, kTextureFamilyCount> platforms;
         // keys this version does not know, kept as they were
-        YAML::Node unknown;
+        YamlValue unknown;
 
         // false with a reason on a malformed section (a wrong type, an unknown enum value)
         static bool parse(const YAML::Node& node, TextureImportSettings& out, std::string* error = nullptr);

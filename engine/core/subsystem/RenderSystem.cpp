@@ -103,6 +103,7 @@
 #include "vfx/VfxRender.h"
 #endif
 #include <cstddef>
+#include <cstdio>
 #include <memory>
 #include <algorithm>
 #include <chrono>
@@ -116,6 +117,9 @@
 #include <cstdint>
 #include <climits>
 #include <cstring>
+#if JASPERENGINE_DRAW_RANGE_CHECK
+#include "sokol/SokolDrawRangeCheck.h"
+#endif
 
 using namespace jasperengine;
 
@@ -228,6 +232,48 @@ namespace {
             return sizeof(float) * 8;
         return sizeof(float) * 4;
     }
+
+#if JASPERENGINE_DRAW_RANGE_CHECK
+    // (the draw range diagnostic) the largest joint index a submesh's vertices name, as stored
+    // (UBYTE4N or USHORT4N ids times their normAdjust are the stored integers); UNKNOWN_JOINT when
+    // its bytes are not on the CPU or of a type not read
+    uint32_t drawRangeMaxJoint(const Buffer* buffer, const Attribute* attribute){
+        if (!buffer || !attribute || !buffer->getData())
+            return SokolDrawRangeCheck::UNKNOWN_JOINT;
+        size_t size = 0;
+        switch (attribute->getDataType()){
+        case AttributeDataType::BYTE: case AttributeDataType::UNSIGNED_BYTE: size = 1; break;
+        case AttributeDataType::SHORT: case AttributeDataType::UNSIGNED_SHORT: size = 2; break;
+        case AttributeDataType::INT: case AttributeDataType::UNSIGNED_INT: case AttributeDataType::FLOAT: size = 4; break;
+        default: return SokolDrawRangeCheck::UNKNOWN_JOINT;
+        }
+        const unsigned int elements = attribute->getElements();
+        const size_t stride = buffer->getStride() ? buffer->getStride() : size * elements;
+        const unsigned char* data = buffer->getData();
+        uint32_t maxJoint = 0;
+        for (size_t v = 0; v < attribute->getCount(); v++){
+            for (unsigned int e = 0; e < elements; e++){
+                const size_t at = attribute->getOffset() + v * stride + e * size;
+                if (at + size > buffer->getSize())
+                    return SokolDrawRangeCheck::UNKNOWN_JOINT;
+                double value = 0.0;
+                switch (attribute->getDataType()){
+                case AttributeDataType::BYTE: value = (int8_t)data[at]; break;
+                case AttributeDataType::UNSIGNED_BYTE: value = data[at]; break;
+                case AttributeDataType::SHORT: { int16_t x; std::memcpy(&x, data + at, 2); value = x; break; }
+                case AttributeDataType::UNSIGNED_SHORT: { uint16_t x; std::memcpy(&x, data + at, 2); value = x; break; }
+                case AttributeDataType::INT: { int32_t x; std::memcpy(&x, data + at, 4); value = x; break; }
+                case AttributeDataType::UNSIGNED_INT: { uint32_t x; std::memcpy(&x, data + at, 4); value = x; break; }
+                default: { float x; std::memcpy(&x, data + at, 4); value = x; break; }
+                }
+                if (value > (double)maxJoint)
+                    maxJoint = value >= 4294967294.0 ? 4294967294u : (uint32_t)value;
+            }
+        }
+        return maxJoint;
+    }
+
+#endif
 
     // The palette rows a skinned vertex input fetches: one past the largest joint index the
     // skinning shader computes from it (includes/skinning.glsl: int(a_boneIds[k] * normAdjust.x),
@@ -1685,6 +1731,12 @@ int RenderSystem::checkLightsAndShadow(){
     }else if (scene->getLightState() == LightState::ON){
         hasLights = true;
     }
+    // docs/specs/baked-probes-and-indirect.md R21: a bake's indirect light or probes light the scene
+    // through the lights block, so Light State Auto draws it lit without a light
+    const BakedLightingRuntime* bakedLighting = scene->findBakedLightingRuntime();
+    bakeLights = bakedLighting && (bakedLighting->hasIndirect() || bakedLighting->hasProbes());
+    if (!hasLights && bakeLights && scene->getLightState() == LightState::AUTO)
+        hasLights = true;
     lightsWithoutLight = hasLights && numLights == 0;
     
     for (int i = 0; i < numLights; i++){
@@ -2313,7 +2365,13 @@ void RenderSystem::updateSceneLights(){
     sceneAmbient(ambient, flatAmbient, litFlatAmbient);
     const bool ambientChanged = ambient[0] != lightListAmbientSH[0] || ambient[1] != lightListAmbientSH[1] || ambient[2] != lightListAmbientSH[2];
     const int cap = std::clamp(QualityResolver::maxPixelLights(scene->getMaxLightsPerObject()), 1, MAX_LIGHTS_PER_OBJECT);
-    if (restructured || ambientChanged || cap != lightListCap){
+    // docs/specs/baked-probes-and-indirect.md R8, R16: a new bake changes which meshes take its indirect
+    // light or its probes: every mesh picks its ambient again
+    const BakedLightingRuntime* bakedForAmbient = scene->findBakedLightingRuntime();
+    const uint64_t bakeGeneration = bakedForAmbient ? bakedForAmbient->getDataGeneration() : 0;
+    const bool bakeChanged = bakeGeneration != lightListBakeGeneration;
+    lightListBakeGeneration = bakeGeneration;
+    if (restructured || ambientChanged || cap != lightListCap || bakeChanged){
         lightListEpoch++;
         for (int c = 0; c < 3; c++)
             lightListAmbientSH[c] = ambient[c];
@@ -2411,7 +2469,7 @@ void RenderSystem::updateObjectLights(){
         const uint32_t layerBit = 1u << scene->getEntityLayer(entity);
         // (a mesh that left the 'Dlo' variant picks again: its point and spot lights were in the SH)
         bool repick = picked.epoch != lightListEpoch || picked.layerBit != layerBit || picked.bounds != mesh.worldAABB ||
-                      picked.directionalOnly != drawsDirectionalOnly(mesh);
+                      picked.directionalOnly != drawsDirectionalOnly(mesh) || picked.probeUsage != mesh.lightProbeUsage;
 
         if (!repick && !changedLights.empty()){
             // a light that reached it changed, or a changed light reaches it now
@@ -2449,6 +2507,81 @@ void RenderSystem::updateObjectLights(){
     }
 }
 
+// The ambient a mesh's SH starts from (docs/specs/baked-probes-and-indirect.md R8, R16-R20): the light
+// probes' blend at its bounds' centre on a mesh that uses probes (faded into the scene ambient at the
+// probes' edge), else the scene ambient; a receiver that samples the bake's indirect light keeps the
+// scene ambient here and is marked, so each draw decides (composeObjectAmbient). Run where its lights
+// are picked: when it moves, the light list or the ambient changes, or the bake does.
+void RenderSystem::objectAmbient(Entity entity, const MeshComponent& mesh, MeshLights& picked) const{
+    bakedObjectAmbient(scene->findBakedLightingRuntime(), entity, mesh, lightListAmbientSH, picked);
+}
+
+void RenderSystem::bakedObjectAmbient(const BakedLightingRuntime* baked, Entity entity, const MeshComponent& mesh, const Vector4 sceneAmbient[3],
+                                      MeshLights& picked){
+    picked.environmentFromSh = false;
+    picked.receiverIndirect = false;
+    for (int c = 0; c < 3; c++)
+        picked.ambientSh[c] = sceneAmbient[c];
+    if (!baked || !baked->hasData())
+        return;
+    if (baked->samplesIndirect(entity)){
+        picked.receiverIndirect = true;
+        return;
+    }
+    if (!baked->hasProbes() || mesh.lightProbeUsage != LightProbeUsage::BLEND_PROBES)
+        return;
+    // R19: a mesh larger than the probes' reach (a terrain, a foliage or instanced batch) would take
+    // one place's light for all of it: it keeps the scene ambient
+    const Vector3 extent = mesh.worldAABB.getMaximum() - mesh.worldAABB.getMinimum();
+    if (extent.length() > 2.0f * baked->getProbeReach())
+        return;
+    lightprobes::Blend blend;
+    if (!baked->sampleProbes(mesh.worldAABB.getCenter(), blend))
+        return;
+    lightprobes::fade(blend, sceneAmbient, picked.ambientSh);
+    picked.environmentFromSh = true;
+}
+
+bool RenderSystem::drawsBakedIndirect(const MeshComponent& mesh, uint64_t properties, unsigned int submesh){
+    if (!mesh.lights.receiverIndirect || mesh.lights.epoch == 0 || submesh >= mesh.numSubmeshes)
+        return false;
+    // the built-in Lit's receiver variant reads bakedIndirect(); a library shader, a fork or a variant
+    // that dropped its baked lighting (S105's GLES3 fallbacks) does not
+    const ShaderPool::BakedLighting field = ShaderPool::getBakedLighting(properties);
+    if (field != ShaderPool::BakedLighting::MASKS && field != ShaderPool::BakedLighting::MASKS_AND_BOUNCE)
+        return false;
+    // (the built-in Lit with lobes or quality defines is registered as "builtin:lit#...")
+    const uint16_t customId = mesh.submeshes[submesh].customShaderId;
+    if (customId == 0)
+        return true;
+    const std::string name = ShaderPool::getCustomShaderName(customId);
+    return !name.empty() && isBuiltinLit(name);
+}
+
+void RenderSystem::composeObjectAmbient(const MeshLights& picked, bool indirectHere, const Vector4 fallback[3], Vector4 sh[3], float& wholeEnvironment,
+                                        float& foldedShare){
+    wholeEnvironment = 0.0f;
+    foldedShare = 0.0f;
+    if (picked.epoch == 0){
+        for (int c = 0; c < 3; c++)
+            sh[c] = fallback[c];
+        return;
+    }
+    const bool dropAmbient = indirectHere && picked.receiverIndirect;
+    for (int c = 0; c < 3; c++)
+        sh[c] = dropAmbient ? picked.sh[c] - picked.ambientSh[c] : picked.sh[c];
+    if (!dropAmbient && !picked.environmentFromSh)
+        return;
+    wholeEnvironment = 1.0f;
+    // the lights folded over the cap: the SH less its ambient, their share of its constant term
+    const float total = 0.2126f * picked.sh[0].w + 0.7152f * picked.sh[1].w + 0.0722f * picked.sh[2].w;
+    const float ambient = 0.2126f * picked.ambientSh[0].w + 0.7152f * picked.ambientSh[1].w + 0.0722f * picked.ambientSh[2].w;
+    if (dropAmbient)
+        foldedShare = 1.0f;
+    else if (total > 1e-6f)
+        foldedShare = std::clamp((total - ambient) / total, 0.0f, 1.0f);
+}
+
 // The lights reaching a mesh: directional ones always; point and spot ones whose range
 // sphere touches its bounds; none whose culling mask leaves out its layer. Ranked by what
 // they give at the bounds' center (directional first, then luminance * attenuation; a light
@@ -2473,8 +2606,9 @@ void RenderSystem::selectMeshLights(Entity entity, MeshComponent& mesh, const Tr
         std::copy(picked.lights, picked.lights + previousCount, previous);
     }
 
+    objectAmbient(entity, mesh, picked);
     for (int c = 0; c < 3; c++){
-        picked.sh[c] = lightListAmbientSH[c];
+        picked.sh[c] = picked.ambientSh[c];
     }
 
     picked.foldedDirectional = false;
@@ -2583,6 +2717,7 @@ void RenderSystem::selectMeshLights(Entity entity, MeshComponent& mesh, const Tr
     picked.bounds = mesh.worldAABB;
     picked.layerBit = layerBit;
     picked.reachMask = reachMask;
+    picked.probeUsage = mesh.lightProbeUsage;
     picked.epoch = lightListEpoch;
 }
 
@@ -2633,7 +2768,7 @@ int RenderSystem::passLightCascades(const SceneLight& light) const{
 // The per-object lights block of a submesh variant (layout in includes/lights.glsl), at the
 // variant's capacity C: counts, then position_type[C], direction_inner[C], color_outer[C]
 // (all the vertex stage reads), the SH ambient, spot_shadow[C].
-void RenderSystem::buildObjectLights(const MeshComponent& mesh, uint64_t properties, object_lights_t& block) const{
+void RenderSystem::buildObjectLights(const MeshComponent& mesh, uint64_t properties, object_lights_t& block, bool indirectHere) const{
     const int capacity = (properties & (1u << 29)) ? 4 : ((properties & (1u << 30)) ? 16 : 8);
     const MeshLights& picked = mesh.lights;
 
@@ -2648,10 +2783,10 @@ void RenderSystem::buildObjectLights(const MeshComponent& mesh, uint64_t propert
     Vector4* sh = colorOuter + capacity;
     Vector4* spotShadow = sh + 3;
 
-    block.data[0] = Vector4((float)pixelCount, (float)vertexCount, 0.0f, 0.0f);
-    for (int c = 0; c < 3; c++){
-        sh[c] = (picked.epoch != 0) ? picked.sh[c] : lightListAmbientSH[c];
-    }
+    // R8, R20: z 1 when the SH is the object's whole environment, w the share of it the folded lights are
+    float wholeEnvironment = 0.0f, foldedShare = 0.0f;
+    composeObjectAmbient(picked, indirectHere, lightListAmbientSH, sh, wholeEnvironment, foldedShare);
+    block.data[0] = Vector4((float)pixelCount, (float)vertexCount, wholeEnvironment, foldedShare);
 
     for (int n = 0; n < pixelCount + vertexCount; n++){
         const SceneLight& light = sceneLights[order[n]];
@@ -2682,17 +2817,16 @@ float RenderSystem::packObjectLightShadow(int sceneLight, bool perPixel) const{
 // The records form of the block: the counts and the SH as the block form has them, then each
 // pixel light's scene light (its row of u_lightRecords, which holds the block form's
 // position_type, direction_inner, color_outer and spot_shadow.xyz) and its spot_shadow.w
-void RenderSystem::buildObjectLightRecords(const MeshComponent& mesh, uint64_t properties, object_light_records_t& block) const{
+void RenderSystem::buildObjectLightRecords(const MeshComponent& mesh, uint64_t properties, object_light_records_t& block, bool indirectHere) const{
     const MeshLights& picked = mesh.lights;
     int order[MAX_LIGHTS_PER_OBJECT];
     int pixelCount = 0;
     int vertexCount = 0;
     orderObjectLights(mesh, properties, order, pixelCount, vertexCount);
 
-    block.counts = Vector4((float)pixelCount, (float)vertexCount, 0.0f, 0.0f);
-    for (int c = 0; c < 3; c++){
-        block.sh[c] = (picked.epoch != 0) ? picked.sh[c] : lightListAmbientSH[c];
-    }
+    float wholeEnvironment = 0.0f, foldedShare = 0.0f;
+    composeObjectAmbient(picked, indirectHere, lightListAmbientSH, block.sh, wholeEnvironment, foldedShare);
+    block.counts = Vector4((float)pixelCount, (float)vertexCount, wholeEnvironment, foldedShare);
     for (int n = 0; n < pixelCount; n++){
         Vector4& pair = block.records[n >> 1];
         const size_t lane = (size_t)(n & 1) * 2;
@@ -2859,7 +2993,11 @@ void RenderSystem::buildLegacyLighting(const MeshComponent& mesh, uint64_t prope
         }
         leftOut = true;
     }
-    if (leftOut){
+    if (picked.epoch != 0 && picked.environmentFromSh){
+        // R19: the light probes' ambient replaces the scene's: the SH's constant term as it is (a
+        // receiver of baked indirect light keeps the scene ambient in a fork: it adds no indirect light)
+        block.globalIllum = Vector4(std::max(sh[0].w, 0.0f), std::max(sh[1].w, 0.0f), std::max(sh[2].w, 0.0f), 1.0f);
+    }else if (leftOut){
         // the SH at no particular normal (its constant term); its light part is already
         // divided by PI (foldLight), as Lit-like forks divide their direct light
         Vector3 flat;
@@ -3269,14 +3407,22 @@ void RenderSystem::updateReflectionProbes(double dt){
             activeReflectionProbe = entity;
         };
 
-        if (probe.mode == ReflectionProbeMode::STATIC){
-            bool hasAuthoredCubemap = !probe.texture.empty() && probe.texture.getNumFaces() == 6;
+        if (probe.mode == ReflectionProbeMode::STATIC || probe.mode == ReflectionProbeMode::BAKED){
+            // docs/specs/baked-probes-and-indirect.md R28: a Baked probe takes the cube its bake wrote as a
+            // Static probe takes an authored one, and never captures
+            const bool bakedProbe = probe.mode == ReflectionProbeMode::BAKED;
+            Texture& source = bakedProbe ? probe.bakedTexture : probe.texture;
+            bool hasAuthoredCubemap = !source.empty() && source.getNumFaces() == 6;
+            // a Baked probe the scene's bake has no capture of (a duplicate holding its original's
+            // texture) is not baked: it shows nothing rather than another place's reflection
+            if (bakedProbe && hasAuthoredCubemap && !bakedProbeHasCapture(entity))
+                hasAuthoredCubemap = false;
             if (hasAuthoredCubemap && runtime.ready)
                 runtime.capturedPosition = transform->worldPosition;
 
             // its image has new pixels (a hot reload, a cook swapped in, the rest of a progressive
             // load): nothing but its maps draws of the image, so no GPU texture of it goes stale
-            if (imagesReplaced && hasAuthoredCubemap && runtime.ready && runtime.environmentId == probe.texture.getId() &&
+            if (imagesReplaced && hasAuthoredCubemap && runtime.ready && runtime.environmentId == source.getId() &&
                     runtime.environmentGeneration != TextureDataPool::generation(runtime.environmentId))
                 probe.needUpdate = true;
 
@@ -3289,6 +3435,16 @@ void RenderSystem::updateReflectionProbes(double dt){
             // An authored cubemap is the preferred static path because it can be
             // GGX-prefiltered once and cached. With no cubemap, capture the scene
             // once on load (or when Refresh is pressed) and then keep that result.
+            if (!hasAuthoredCubemap && bakedProbe){
+                // not baked yet: selected by no mesh until the bake gives it its texture
+                if (activeReflectionProbe == entity)
+                    activeReflectionProbe = NULL_ENTITY;
+                runtime.captureInProgress = false;
+                runtime.ready = false;
+                releaseReflectionProbeMaps(runtime);
+                probe.needUpdate = false;
+                continue;
+            }
             if (!hasAuthoredCubemap){
                 runtime.retryDelay = 0.0f;
                 releaseReflectionProbeMaps(runtime);
@@ -3307,7 +3463,7 @@ void RenderSystem::updateReflectionProbes(double dt){
 
             // the maps of the image's pixels as they are, as a sky's (updateSkyEnvironment). Those
             // of its pixels before keep lighting the scene until these are made.
-            const std::string textureId = probe.texture.getId();
+            const std::string textureId = source.getId();
             const uint32_t imageGeneration = TextureDataPool::generation(textureId);
             const auto environmentId = [&textureId](uint32_t generation, const char* map){
                 return textureId + "|probe|" + map + (generation > 0 ? "|" + std::to_string(generation) : std::string());
@@ -3342,6 +3498,7 @@ void RenderSystem::updateReflectionProbes(double dt){
                 std::shared_ptr<TextureRender> prefiltered = TexturePool::get(prefilteredId);
                 if (irradiance && prefiltered){
                     takeMaps(std::move(irradiance), std::move(prefiltered));
+                    runtime.prefilteredLods = IBLEnvironment::SPECULAR_MIPS - 1;
                     continue;
                 }
             }
@@ -3350,11 +3507,25 @@ void RenderSystem::updateReflectionProbes(double dt){
             if (runtime.retryDelay > 0.0f)
                 continue;
 
-            TextureLoadResult loadResult = probe.texture.load();
+            TextureLoadResult loadResult = source.load();
             if (loadResult.state == ResourceLoadState::Loading)
                 continue;
 
             if (loadResult.state == ResourceLoadState::Finished && loadResult.data){
+                // R28: a cube its import prefiltered (Convolution Type Specular) is the probe's map as
+                // it loads: its levels are the GGX chain
+                if ((*loadResult.data)[0].getFlags() & TEXTURE_FLAG_GGX){
+                    source.getRender();
+                    std::shared_ptr<TextureRender> prefiltered = TexturePool::get(source.getRenderId());
+                    if (prefiltered && prefiltered->isCreated()){
+                        const int levels = std::max((int)(*loadResult.data)[0].getLevels().size(), 1);
+                        takeMaps(nullptr, std::move(prefiltered));
+                        runtime.prefilteredLods = levels - 1;
+                        continue;
+                    }
+                    runtime.retryDelay = 0.25f;
+                    continue;
+                }
                 // a cook of six files swapped in: nothing the CPU can read (a cube's cook has its
                 // copy), and the same image as the source the maps were made of
                 if (hasMapsOfImage && !IBLEnvironment::canGenerate(*loadResult.data)){
@@ -3371,6 +3542,7 @@ void RenderSystem::updateReflectionProbes(double dt){
                         TexturePool::add(prefilteredId, prefiltered);
                     }
                     takeMaps(irradiance, prefiltered);
+                    runtime.prefilteredLods = IBLEnvironment::SPECULAR_MIPS - 1;
                     continue;
                 }
             }
@@ -3379,7 +3551,7 @@ void RenderSystem::updateReflectionProbes(double dt){
             // it and back off so a transient authored-bake failure is recoverable
             // without logging/retrying on every frame.
             if (loadResult.state == ResourceLoadState::Failed)
-                probe.texture.retryLoad();
+                source.retryLoad();
             runtime.retryDelay = 1.0f;
             continue;
         }
@@ -3401,6 +3573,24 @@ void RenderSystem::updateReflectionProbes(double dt){
         if (probe.needUpdate)
             scheduleCapture();
     }
+}
+
+bool RenderSystem::bakedProbeHasCapture(Entity probe) const{
+    const BakedLightingRuntime* baked = scene->findBakedLightingRuntime();
+    const BakedLightingData* data = baked ? baked->getData() : nullptr;
+    // without a bake loaded the texture is all there is (an authored scene, a test)
+    if (!data || data->reflectionProbes.empty())
+        return true;
+    for (const BakedReflectionProbe& entry : data->reflectionProbes){
+        if (entry.entity == probe)
+            return true;
+    }
+    return false;
+}
+
+bool RenderSystem::isReflectionProbeReady(Entity probe) const{
+    auto it = reflectionProbeRuntimes.find(probe);
+    return it != reflectionProbeRuntimes.end() && it->second->ready;
 }
 
 bool RenderSystem::selectReflectionProbe(const Vector3& worldPosition, fs_reflection_probe_t& params, TextureRender*& texture, Entity* selectedProbe){
@@ -3484,7 +3674,7 @@ bool RenderSystem::selectReflectionProbe(const Vector3& worldPosition, fs_reflec
                                      selectedRuntime->capturedPosition.z, weight);
     params.boxMin_intensity = Vector4(selectedMin.x, selectedMin.y, selectedMin.z, std::max(selected->intensity, 0.0f));
     params.boxMax_lod = Vector4(selectedMax.x, selectedMax.y, selectedMax.z,
-        hasPrefilteredMap ? (float)(IBLEnvironment::SPECULAR_MIPS - 1) : 0.0f);
+        hasPrefilteredMap ? (float)(selectedRuntime->prefilteredMap ? selectedRuntime->prefilteredLods : IBLEnvironment::SPECULAR_MIPS - 1) : 0.0f);
     if (selectedProbe)
         *selectedProbe = selectedEntity;
     return true;
@@ -3503,6 +3693,7 @@ void RenderSystem::renderReflectionProbeCapture(){
     ReflectionProbeRuntime& runtime = *runtimeIt->second;
     if (!runtime.captureInProgress || !probe->needUpdate)
         return;
+    reflectionProbeCaptureFaces++;
     // A first capture is kept (a static probe's until it is refreshed; a dynamic one's is
     // sampled while the next is drawn): a face drawn while the scene still loads leaves out for
     // good what is not loaded yet (a mesh, a texture's stand-in), and how much of it depends on
@@ -8052,6 +8243,16 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
             mesh.submeshes[i].slotVSSkinning = shaderData.getUniformBlockIndex(UniformBlockType::VS_SKINNING);
             if (!bindSkinningResource(render, shaderData, mesh))
                 return false;
+#if JASPERENGINE_DRAW_RANGE_CHECK
+            {
+                // the palette a skinned draw of this mesh fetches from, and the joints its vertices name
+                const LodAttribute boneIds = findSubmeshAttribute(mesh.submeshes[i], buffers, AttributeType::BONEIDS);
+                if (boneIds.attribute){
+                    SokolDrawRangeCheck::onSkinPalette(entity, scene->getEntityName(entity), drawRangeMaxJoint(boneIds.buffer, boneIds.attribute),
+                                                       (uint32_t)mesh.bonesMatrix.stored());
+                }
+            }
+#endif
         }
         if (mesh.submeshes[i].hasMorphTarget){
             mesh.submeshes[i].slotVSMorphTarget = shaderData.getUniformBlockIndex(UniformBlockType::VS_MORPHTARGET);
@@ -11680,7 +11881,22 @@ void RenderSystem::refreshCustomUniforms(MeshComponent& mesh){
     writeCustomUniforms(scene, mesh);
 }
 
+#if JASPERENGINE_DRAW_RANGE_CHECK
+namespace{
+    // the draw range diagnostic names the entity (and its model file) whose draws follow
+    void noteDrawRangeOwner(Scene* scene, Entity entity){
+        std::string name = scene->getEntityName(entity);
+        if (const ModelComponent* model = scene->findComponent<ModelComponent>(entity))
+            name += " [" + model->loadedFilename + "]";
+        SystemRender::setDrawRangeOwner(entity, name);
+    }
+}
+#endif
+
 bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& transform, CameraComponent& camera, Transform& camTransform, PipelineType pipType, InstancedMeshComponent* instmesh, TerrainComponent* terrain, TilemapComponent* tilemap, int terrainView, int instanceView, const LodView* lodView){
+#if JASPERENGINE_DRAW_RANGE_CHECK
+    noteDrawRangeOwner(scene, entity);
+#endif
     if (mesh.loaded && !mesh.needReload){
 
         if (terrain && terrain->needUpdateTexture){
@@ -12291,6 +12507,9 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
 }
 
 bool RenderSystem::drawMeshDepth(Entity entity, MeshComponent& mesh, Transform& transform, const float cameraFar, const Plane frustumPlanes[6], vs_depth_t vsDepthParams, InstancedMeshComponent* instmesh, TerrainComponent* terrain, TilemapComponent* tilemap, bool forSSAO, PipelineType pipelineType, int instanceView, const LodView* lodView){
+#if JASPERENGINE_DRAW_RANGE_CHECK
+    noteDrawRangeOwner(scene, entity);
+#endif
     // shadow passes only draw casters; the SSAO depth pre-pass draws every opaque mesh
     if (mesh.loaded && !mesh.needReload && (mesh.castsShadowMaps() || forSSAO)){
 
@@ -16246,8 +16465,11 @@ bool RenderSystem::loadLines(Entity entity, LineRendererComponent& lines, uint16
         return false;
     }
 
-    const RenderState linesState = resolveComponentRenderState(lines.blendMode, lines.depthWrite, lines.stencil, lines.colorWrite,
-                                                               lines.shaderManifest.get(), lines.shaderFeatures, false);
+    RenderState linesState = resolveComponentRenderState(lines.blendMode, lines.depthWrite, lines.stencil, lines.colorWrite,
+                                                         lines.shaderManifest.get(), lines.shaderFeatures, false);
+    // the runtime-only override (Debug Draw's on-top lines)
+    if (lines.depthTest != MaterialDepthTest::AUTO)
+        linesState.depthCompare = toDepthCompare(lines.depthTest);
     lines.libraryBindings.postColorBlend = postColorBlendOf(linesState, lines.shaderManifest != nullptr);
     if (!render.endLoad(pipelines, linesState, msaaPipelineSamples)){
         return false;
@@ -18230,6 +18452,28 @@ std::vector<std::string> RenderSystem::describeNotLoaded() const{
     return out;
 }
 
+#if JASPERENGINE_DRAW_RANGE_CHECK
+std::vector<std::string> RenderSystem::describeNotLoadedState(size_t limit) const{
+    std::vector<std::string> out;
+    forEachLoad([&](bool isLoaded, Entity entity, const char* what){
+        if (isLoaded || out.size() >= limit) return;
+        std::string line = (entity == NULL_ENTITY ? std::string("scene") : scene->getEntityName(entity)) + " #" + std::to_string(entity) + " (" + what + ")";
+        if (const MeshComponent* mesh = entity == NULL_ENTITY ? nullptr : scene->findComponent<MeshComponent>(entity)){
+            const ModelComponent* model = scene->findComponent<ModelComponent>(entity);
+            char state[320];
+            snprintf(state, sizeof(state), ": loadCalled %d loaded %d needReload %d needVariantReload %d loadFailed %d missingBuffer %d "
+                     "submeshes %u buffer %zu indices %zu external %u model %s%s",
+                     (int)mesh->loadCalled, (int)mesh->loaded, (int)mesh->needReload, (int)mesh->needVariantReload, (int)mesh->loadFailed,
+                     (int)mesh->loadMissingBuffer, mesh->numSubmeshes, mesh->buffer.getSize(), mesh->indices.getSize(), mesh->numExternalBuffers,
+                     model ? model->loadedFilename.c_str() : "-", (model && model->needUpdateModel) ? " (loading)" : "");
+            line += state;
+        }
+        out.push_back(line);
+    });
+    return out;
+}
+#endif
+
 void RenderSystem::forEachLoad(const std::function<void(bool, Entity, const char*)>& visit) const{
 #if JASPERENGINE_VOXEL
     // R20: a volume is not loaded until its first LOD set is on screen
@@ -20202,6 +20446,11 @@ void RenderSystem::update(double dt){
     // so is whether every light is directional ('Dlo': the loaded variant draws until the other is
     // built); the first update takes the scene's as it is (no mesh loaded before it: they load
     // below with it), so a scene does not load its meshes twice
+    // (R21: a bake's indirect light or probes coming or going turns the scene's lights on or off)
+    if (bakeLights != loadedBakeLights){
+        loadedBakeLights = bakeLights;
+        needReloadMeshVariants();
+    }
     if (!directionalLightsOnlyKnown){
         directionalLightsOnlyKnown = true;
         loadedDirectionalLightsOnly = directionalLightsOnly;
@@ -22711,8 +22960,12 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
 
             if (transform.visible && renderActive){
                 // a blended thick line sorts with the transparent renderers; a hairline and an
-                // opaque ribbon draw in place, as lines always did
-                if (lines.loadedRibbon && lines.transparent && distanceSort){
+                // opaque ribbon draw in place, as lines always did; lines that ignore the depth
+                // (Debug Draw's on top) draw in the transparent queue by priority, after the scene
+                if (lines.depthTest == MaterialDepthTest::ALWAYS && distanceSort){
+                    transparentRenders.push_back({TransparentRenderType::LINES, entity, nullptr, nullptr, nullptr, nullptr, nullptr, &transform,
+                                                  0.0f, lines.sortPriority + lines.queuePriority, transparentOrder++, nullptr, &lines, nullptr});
+                }else if (lines.loadedRibbon && lines.transparent && distanceSort){
                     const AABB bounds = linesWorldBounds(lines, transform);
                     if (bounds.isNull() || isInsideCamera(camera, bounds)){
                         const float distance = (lines.useWorldSpace && !bounds.isNull())

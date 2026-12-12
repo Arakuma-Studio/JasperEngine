@@ -54,6 +54,7 @@
 #include "util/ApplePrivacy.h"
 #include "util/PngEditorChunks.h"
 #include "navigation/NavigationFindings.h"
+#include "procmat/ProceduralBake.h"
 #include "asset/AssetFileWrite.h"
 #include "asset/AssetMap.h"
 #include "asset/AssetTypes.h"
@@ -1396,6 +1397,17 @@ void editor::Exporter::runExport() {
             setError(refusal);
             return;
         }
+        // Owner decision 2026-12-08 (#607): an invalid Procedural Material graph stops every build (CLI,
+        // build_project, the Build window), all of them listed, before any long step. An Android Compile
+        // build passes here twice: first with androidCompile false (this check), then runPlayerBuild ->
+        // runAndroidCompile sets it and calls runExport again for the generation steps, so the second pass skips it
+        if (!androidCompile) {
+            const std::string invalidGraphs = procmat::invalidGraphsBuildError(project->getProjectPath().lexically_normal());
+            if (!invalidGraphs.empty()) {
+                setError(invalidGraphs);
+                return;
+            }
+        }
     }
 
     // S102: what a compiled build links: the caller's choice, else JASPER_ENGINE_LIBRARY (AC8: the MCP
@@ -1762,15 +1774,18 @@ void editor::Exporter::resolveShaderKeys() {
     config.selectedShaderKeys = std::move(keys);
 }
 
-// the project's warm-up list into ShaderWarmup (false: none, or unreadable, which is warned)
-bool editor::Exporter::loadShaderWarmup() {
-    ShaderWarmup::clear();
+// the project's warm-up list without what this export does not build (false: none, or unreadable,
+// which is warned). Read apart from the loaded one: this runs on the export's worker, and the main
+// thread's frames use that one (ShaderWarmup::update, a Play's recording)
+bool editor::Exporter::filteredShaderWarmup(std::string& list) {
     const fs::path path = project->getShaderWarmupPath();
     if (!fs::exists(path)) {
         return false;
     }
-    std::string error;
-    if (!ShaderWarmup::load(path.string(), &error)) {
+    std::string text;
+    std::string error = "cannot read " + path.string();
+    if (!assetio::readFile(path, text) ||
+        !ShaderWarmup::filterString(text, std::vector<ShaderKey>(config.selectedShaderKeys.begin(), config.selectedShaderKeys.end()), list, &error)) {
         Out::warning("Shader warm-up list not exported: %s", error.c_str());
         return false;
     }
@@ -3388,7 +3403,7 @@ bool editor::Exporter::writeAssetMap() {
     const AssetIndex::Roots roots = project->getAssetRoots();
     std::vector<AssetMap::Entry> entries;
     project->getAssetDatabase().forEachAsset([&](const AssetDatabase::AssetInfo& info) {
-        if (info.type == AssetType::ProceduralMaterial) return; // editor-only: copyAssets leaves it out
+        if (info.type == AssetType::ProceduralMaterial || info.type == AssetType::Preset) return; // editor-only: copyAssets leaves it out
         // nor an asset Asset Stripping or Exclude From Build left out (S98 REQ-9): the game cannot load it
         if (!strippingPlan.leftOutReason(info.path).empty()) return;
         const AssetTypeInfo& type = AssetTypes::info(info.type);
@@ -4619,6 +4634,11 @@ bool editor::Exporter::copyAssets() {
             leaveOut(entry, relPath, isDirectory, "procedural_material_baked");
             return TreeStep::Enter;
         }
+        // a Preset sets components in the editor; its values are in the scenes (R33)
+        if (!isDirectory && Util::isPresetFile(entry.path().string())) {
+            leaveOut(entry, relPath, isDirectory, "editor_only");
+            return TreeStep::Enter;
+        }
         // S98 REQ-11: a shader source ships once, at the project-relative path the runtime reads
         // (copyCustomShaderSources)
         if (!isDirectory && isShippedShaderSource(entry.path(), runtimeShaders)) return removeStale(assetsDst / relPath) ? TreeStep::Enter : stop();
@@ -5230,8 +5250,8 @@ bool editor::Exporter::copyLua() {
         if (luaRootIsProjectRoot && !isLuaExportFile(entry.path())) return TreeStep::Skip;
         // editor scripts (Editor/ with ---@menu annotations) never ship
         if (EditorScripts::isEditorOnlyScript(entry.path(), project->getProjectPath())) return TreeStep::Skip;
-        // nor does a Procedural Material in a Lua root of its own (S90 R4)
-        if (Util::isProceduralMaterialFile(entry.path().string())) return TreeStep::Skip;
+        // nor does a Procedural Material in a Lua root of its own (S90 R4), nor a Preset
+        if (Util::isProceduralMaterialFile(entry.path().string()) || Util::isPresetFile(entry.path().string())) return TreeStep::Skip;
         // nor a file Exclude From Build names (S98 REQ-8; Asset Stripping keeps every Lua source)
         {
             const std::string projectRelative = luaRoot.empty() ? relPath.generic_string() : luaRoot + "/" + relPath.generic_string();
@@ -8484,8 +8504,7 @@ bool editor::Exporter::buildAndSaveShaders() {
     // the warm-up list of what this export built (spec S32 R11): a file next to the shaders, or an
     // entry ("warmup") of each shader header
     std::string warmupList;
-    if (project && settings->getShaderCreationSettings().includeInBuilds && loadShaderWarmup()) {
-        warmupList = ShaderWarmup::filteredString(std::vector<ShaderKey>(config.selectedShaderKeys.begin(), config.selectedShaderKeys.end()));
+    if (project && settings->getShaderCreationSettings().includeInBuilds && filteredShaderWarmup(warmupList)) {
         if (config.shaderOutputFormat == ShaderOutputFormat::Header) {
             const std::string encoded = Base64::encode(reinterpret_cast<const unsigned char*>(warmupList.data()), warmupList.size());
             for (ShaderBackend backend : backends) {

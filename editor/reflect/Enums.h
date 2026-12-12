@@ -94,6 +94,8 @@ namespace jasperengine::editor::reflect::enums {
     extern const EnumDesc kLightType;
     extern const EnumDesc kAreaLightShape;
     extern const EnumDesc kLightBakeMode;
+    extern const EnumDesc kMaterialEmissionGI;
+    extern const EnumDesc kLightProbeUsage;
     extern const EnumDesc kLightEffect;
     extern const EnumDesc kLightPattern;
     extern const EnumDesc kLodFadeMode;
@@ -134,6 +136,7 @@ namespace jasperengine::editor::reflect::enums {
     // the Capsule Shadow Caster's (S57, LightingReflect.cpp)
     extern const EnumDesc kCapsuleCastShadows;
     extern const EnumDesc kCapsuleDirection;
+    extern const EnumDesc kSpringColliderShape;
     extern const EnumDesc kTextureAlphaBorder;
     extern const EnumDesc kTextureFilter;
     extern const EnumDesc kTextureWrap;

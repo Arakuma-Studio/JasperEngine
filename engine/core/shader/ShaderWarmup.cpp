@@ -465,15 +465,18 @@ bool ShaderWarmup::readShaderKeys(const std::string& text, std::vector<ShaderKey
     return true;
 }
 
-std::string ShaderWarmup::filteredString(const std::vector<ShaderKey>& keep){
-    const State& s = state();
+bool ShaderWarmup::filterString(const std::string& text, const std::vector<ShaderKey>& keep, std::string& out, std::string* error){
+    State list;
+    if (!readInto(list, text, error))
+        return false;
     std::set<ShaderKey> kept(keep.begin(), keep.end());
-    std::vector<bool> keepShader(s.shaders.size(), false);
-    for (size_t i = 0; i < s.shaders.size(); i++){
+    std::vector<bool> keepShader(list.shaders.size(), false);
+    for (size_t i = 0; i < list.shaders.size(); i++){
         ShaderKey key;
-        keepShader[i] = sessionKey(s.shaders[i], key) && kept.count(ShaderPool::normalizeKey(key)) > 0;
+        keepShader[i] = sessionKey(list.shaders[i], key) && kept.count(ShaderPool::normalizeKey(key)) > 0;
     }
-    return writeList(s, &keepShader);
+    out = writeList(list, &keepShader);
+    return true;
 }
 
 void ShaderWarmup::startRecording(){

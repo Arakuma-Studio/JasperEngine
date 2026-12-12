@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "preset/DefaultPreset.h"
 #include "subsystem/GamepadCursor.h"
 #include "terrain/TerrainQuality.h"
 #include "window/GameResolutions.h"
@@ -97,6 +98,7 @@ namespace jasperengine::editor{
     class ScriptAttach;         // editor/util/ScriptAttach.h
     class FbxImportQueue;       // editor/model/FbxImportQueue.h
     class ProjectFileList;      // editor/project/ProjectFileList.h
+    class ScriptBreakpoints;    // editor/util/ScriptBreakpoints.h
     struct BakedPrefab;
     namespace vcs {
         class VcsService;
@@ -1199,6 +1201,8 @@ namespace jasperengine::editor{
         std::vector<SizeBudgetRow> sizeBudgets;
         bool sizeBudgetFail = false;
         AssetStrippingSettings assetStripping;
+        // Project Settings > Preset Manager (scene-check-presets-build-content R10)
+        std::vector<DefaultPreset> presetManager;
         // Project Settings > Player > Publishing Settings > Target Platforms: a bit per BuildPlatform
         // (export: targetPlatforms, written when not all six), never empty
         uint8_t targetPlatforms = allTargetPlatforms;
@@ -1239,9 +1243,12 @@ namespace jasperengine::editor{
         SaveGameSettings saveGameSettings;
         AudioSettings audioSettings;
         DebugSettings debugSettings;
+        std::unique_ptr<ScriptBreakpoints> scriptBreakpoints;
         TitleArtProjectSettings titleArtSettings;
         // applyDebugSettingsForPlay ran for the running Play (until it stops): changes apply live
         mutable bool debugSettingsInPlay = false;
+        // Log Events turned the events category on at this Play's start (the stop turns it back off)
+        mutable bool eventsTurnedOnForPlay = false;
         TerrainEditorSettings terrainEditorSettings;
         uint64_t terrainEditorSettingsGeneration = 1;
         TextureProjectSettings textureSettings;
@@ -2500,6 +2507,8 @@ namespace jasperengine::editor{
         void setSizeBudgetFail(bool fail) { sizeBudgetFail = fail; }
         const AssetStrippingSettings& getAssetStripping() const { return assetStripping; }
         void setAssetStripping(const AssetStrippingSettings& settings) { assetStripping = settings; }
+        const std::vector<DefaultPreset>& getPresetManager() const { return presetManager; }
+        void setPresetManager(const std::vector<DefaultPreset>& rows) { presetManager = rows; }
         double getDownloadBudgetMB(ModelFamily family) const { return downloadBudgetMB[(size_t)family]; }
         void setDownloadBudgetMB(ModelFamily family, double megabytes) { downloadBudgetMB[(size_t)family] = megabytes; }
         // Target Platforms: where the game ships. Build Settings, build_project and get_build_info default
@@ -2669,6 +2678,11 @@ namespace jasperengine::editor{
         void beginPlayAudioCapture(const SceneProject* mainSceneProject);
         void endPlayAudioCapture();
         void releasePlayAudioDriver();
+
+        // The user's Lua breakpoints (docs/specs/script-debugging.md R27): per user, kept in the
+        // workspace file, handed to the engine on every change (ScriptBreakpoints::apply)
+        ScriptBreakpoints& getScriptBreakpoints() { return *scriptBreakpoints; }
+        const ScriptBreakpoints& getScriptBreakpoints() const { return *scriptBreakpoints; }
 
         // Project Settings > Debug (project.yaml `debug:`). Changed through DebugSettingsCmd
         // (undoable), read by Generator and Play start; a running Play takes a change at once
@@ -3344,6 +3358,9 @@ namespace jasperengine::editor{
         void setMaterialAssetScene(SceneProject* sceneProject) { materialAssetScene = sceneProject; }
         // The edges of the loaded documents, unsaved edits included (the index overlay)
         void collectMemoryEdges(std::unordered_map<Guid, std::vector<DepEdge>>& edges);
+        // The asset reference edges of one registry's GameObjects as it is now (edge.entity is the
+        // registry's entity): the overlay's walk, which the Scene Check's missing_asset rule reuses
+        void collectRegistryEdges(EntityRegistry* registry, const Guid& referrer, DepEdgeKind componentKind, std::vector<DepEdge>& out);
         // After assets moved: the path hints of the loaded documents follow their GUIDs
         void refreshAssetHints();
         // What a file operation (AssetOps) or the refresh found changed reaches the editor:

@@ -1556,6 +1556,8 @@ void sampleStats(const CallPtr& call, Target& target, Project* project) {
         {"chunks", stats.chunks},
         {"draws", stats.draws},
         {"jobs_pending", stats.jobsPending},
+        // the counts are the final set's: nothing more for this focus and tier is on its way
+        {"settled", target.system->isVolumeSettled(target.entity)},
         {"collision_bodies", stats.collisionBodies},
         {"last_mesh_ms", stats.lastMeshMs},
         {"last_latency_frames", stats.lastLatencyFrames},

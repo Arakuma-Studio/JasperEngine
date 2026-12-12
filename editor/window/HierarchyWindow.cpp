@@ -37,6 +37,7 @@
 #include "component/PointsComponent.h"
 #include "component/PositionTweenComponent.h"
 #include "component/ReflectionProbeComponent.h"
+#include "component/LightProbeGroupComponent.h"
 #include "component/RotateTracksComponent.h"
 #include "component/RotationTweenComponent.h"
 #include "component/SafeAreaComponent.h"
@@ -64,6 +65,7 @@
 #include "component/CameraComponent.h"
 #include "component/MeshPolygonComponent.h"
 #include "component/ModelComponent.h"
+#include "animation/ModelWearEdit.h"
 #include "component/SpriteComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/Transform.h"
@@ -678,6 +680,7 @@ const std::vector<editor::CreateMenuEntry>& editor::HierarchyWindow::getCreateMe
         {"Light", "Area Light", ICON_FA_LIGHTBULB, T::AREA_LIGHT, "Area Light", CREATE_IN_3D},
         {"Light", "Light 2D", ICON_FA_LIGHTBULB, T::POINT_LIGHT_2D, "Light 2D", CREATE_IN_2D},
         {"Light", "Reflection Probe", ICON_FA_BULLSEYE, T::REFLECTION_PROBE, "Reflection Probe", CREATE_IN_3D, true},
+        {"Light", "Light Probe Group", ICON_FA_BRAILLE, T::LIGHT_PROBE_GROUP, "Light Probe Group", CREATE_IN_3D},
 
         {"Audio", "Audio Source", ICON_FA_FILE_AUDIO, T::AUDIO_SOURCE, "Audio Source", CREATE_IN_ALL},
         {"Audio", "Audio Source 3D", ICON_FA_VOLUME_HIGH, T::AUDIO_SOURCE_3D, "Audio Source 3D", CREATE_IN_WORLD},
@@ -857,6 +860,8 @@ void editor::HierarchyWindow::createGameObject(const CreateMenuEntry& entry, Ent
         return;
     }
     CreateEntityCmd* createCmd = new CreateEntityCmd(project, sceneProject->id, entry.entityName, entry.type, parent, addToPrefab);
+    // GameObject > Create: the Preset Manager's defaults (scene-check-presets-build-content R11)
+    createCmd->setApplyDefaultPresets(true);
     CommandHandle::get(sceneProject->id)->addCommandNoMerge(createCmd);
     openParent = parent;
     if (entry.type == EntityCreationType::SPLINE_DRAW) {
@@ -903,6 +908,7 @@ void editor::HierarchyWindow::createPixelParticles(const CreateMenuEntry& entry,
         pivot = jasperengine::pixelart::snapWorld(pivot, std::max(project->getPixelsPerUnit(), 1));
     }
     CreateEntityCmd* createCmd = new CreateEntityCmd(project, sceneProject->id, entry.entityName, EntityCreationType::PARTICLE_SYSTEM, parent, addToPrefab);
+    createCmd->setApplyDefaultPresets(true);
     createCmd->addProperty<particles::ParticleEffectDocument>(ComponentType::ParticleSystemComponent, "inlineEffect", made.document);
     createCmd->addProperty<Vector3>(ComponentType::Transform, "position", pivot);
     CommandHandle::get(sceneProject->id)->addCommandNoMerge(createCmd);
@@ -1410,6 +1416,8 @@ std::string editor::HierarchyWindow::getObjectIcon(Signature signature, Scene* s
         return ICON_FA_SMOG;
     }else if (signature.test(scene->getComponentId<ReflectionProbeComponent>())){
         return ICON_FA_BULLSEYE;
+    }else if (signature.test(scene->getComponentId<LightProbeGroupComponent>())){
+        return ICON_FA_BRAILLE;
     }else if (signature.test(scene->getComponentId<UIDocumentComponent>())){
         return ICON_FA_FILE_CODE;
     }else if (signature.test(scene->getComponentId<LayoutGroupComponent>())){
@@ -2695,6 +2703,27 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
                 if (ImGui::BeginMenu(ICON_FA_CUBE "  Prefab")) {
                     showPrefabMenu(node);
                     ImGui::EndMenu();
+                }
+            }
+
+            // Wear on Skeleton (skeleton-sharing-spring-bones-variations.md R12): with the clicked
+            // model among two or more selected ones, the others wear the character's skeleton
+            SceneProject* wearScene = project->getScene(sceneId);
+            if (!entityDeleted && wearScene && wearScene->scene->findComponent<ModelComponent>(node.id) &&
+                    project->isSelectedEntity(sceneId, node.id)) {
+                Entity character = NULL_ENTITY;
+                std::vector<Entity> wearers;
+                std::string reason;
+                const bool canWear = !node.isLocked && modelwear::planWear(wearScene->scene, project->getSelectedEntities(sceneId),
+                                                                           character, wearers, reason);
+                if (ImGui::MenuItem(ICON_FA_SHIRT "  Wear on Selected Character", nullptr, false, canWear)) {
+                    if (Command* wear = modelwear::wearCommand(project, sceneId, wearScene->scene, character, wearers)) {
+                        CommandHandle::get(sceneId)->addCommandNoMerge(wear);
+                    }
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    if (canWear) ImGui::SetItemTooltip("The other selected models wear %s's skeleton", wearScene->scene->getEntityName(character).c_str());
+                    else ImGui::SetItemTooltip("%s", reason.c_str());
                 }
             }
 

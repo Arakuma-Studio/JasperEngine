@@ -84,7 +84,11 @@
 #include "subsystem/PhysicsSystem.h"
 #include "object/GameObject.h"
 #include "script/LuaBinding.h"
+#include "script/LuaHooks.h"
 #include "script/ScriptScheduler.h"
+#include "script/LuaBreakpoints.h"
+#include "debug/PlayBreak.h"
+#include "util/Scheduler.h"
 #include "script/ScriptRuntime.h"
 #include "manager/SceneManager.h"
 #include "util/EntityPath.h"
@@ -94,6 +98,8 @@
 #include "window/PlayInput.h"
 
 #include "lua.hpp"
+#include "export/PlayContentCheck.h"
+#include "io/StrippedAssets.h"
 #include "LuaBridge.h"
 
 #include "object/EntityHandle.h"
@@ -104,6 +110,7 @@
 #include "math/Vector4.h"
 
 #include <algorithm>
+#include <optional>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -153,6 +160,68 @@ struct FrameProgress {
         return secondsSince(at) >= kStallSeconds;
     }
 };
+
+double round3(double value);
+
+// the pending timers of the game: ScriptScheduler's (self:invoke, ScriptBase::invoke) and the game
+// Scheduler's (Lua's Timer), nearest first, at most 50; their total in out["pending_timers_total"]
+Json pendingTimersJson(Project* project, Json& out) {
+    struct Item {
+        double remaining;
+        Json json;
+    };
+    std::vector<Item> items;
+    for (const ScriptTimerInfo& timer : ScriptScheduler::pendingTimers(50)) {
+        Json item = {{"id", timer.id}, {"kind", "delayed_call"}, {"callback", timer.callback}, {"remaining", round3(timer.remaining)}};
+        if (timer.interval > 0.0) item["interval"] = round3(timer.interval);
+        if (timer.unscaled) item["unscaled"] = true;
+        if (!timer.className.empty()) item["script"] = timer.className;
+        if (!timer.origin.empty()) item["origin"] = timer.origin;
+        if (timer.scene && timer.entity != NULL_ENTITY) {
+            for (SceneProject& scene : project->getScenes()) {
+                if (scene.scene == timer.scene && scene.scene->isEntityCreated(timer.entity)) {
+                    item["game_object"] = McpRefs::entityJson(&scene, timer.entity);
+                    break;
+                }
+            }
+        }
+        items.push_back({timer.remaining, std::move(item)});
+    }
+    size_t gameTotal = 0;
+    const SchedulerStats stats = Scheduler::game().stats();
+    for (size_t d = 0; d < TIME_DOMAIN_COUNT; d++) gameTotal += stats.pending[d];
+    for (const TimerInfo& info : Scheduler::game().pending(nullptr, 50)) {
+        Json item = {{"id", info.id}, {"kind", "timer"}, {"callback", info.debugName.empty() ? std::string("function") : info.debugName},
+                     {"remaining", round3(info.remaining)}, {"clock", timeDomainName(info.domain)}};
+        if (info.period > 0.0) item["interval"] = round3(info.period);
+        items.push_back({info.remaining, std::move(item)});
+    }
+    std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.remaining < b.remaining; });
+    Json list = Json::array();
+    for (size_t i = 0; i < items.size() && i < 50; i++) list.push_back(std::move(items[i].json));
+    out["pending_timers_total"] = ScriptScheduler::timerCount() + gameTotal;
+    return list;
+}
+
+Json pairsJson(const std::vector<std::pair<std::string, std::string>>& values) {
+    Json object = Json::object();
+    for (const auto& [name, value] : values) object[name] = value;
+    return object;
+}
+
+Json breakpointHitJson(const LuaBreakpointHit& hit) {
+    Json item = {{"id", hit.id}, {"kind", hit.kind}, {"file", hit.file}, {"line", hit.line}, {"game_time", round3(hit.gameTime)},
+                 {"frame", hit.frame}};
+    if (hit.breakpoint) item["breakpoint"] = hit.breakpoint;
+    if (!hit.function.empty()) item["function"] = hit.function;
+    if (hit.hit) item["hit"] = hit.hit;
+    if (!hit.locals.empty()) item["locals"] = pairsJson(hit.locals);
+    if (!hit.upvalues.empty()) item["upvalues"] = pairsJson(hit.upvalues);
+    if (!hit.selfFields.empty()) item["self"] = pairsJson(hit.selfFields);
+    if (!hit.traceback.empty()) item["traceback"] = hit.traceback;
+    if (!hit.message.empty()) item["message"] = hit.message;
+    return item;
+}
 
 double round3(double value) {
     return std::round(value * 1000.0) / 1000.0;
@@ -851,6 +920,17 @@ Json playStateJson(McpContext& ctx) {
     // script coroutines and pending timers of the game (get_runtime_entity lists them per script)
     out["coroutines"] = ScriptScheduler::coroutineCount();
     out["timers"] = ScriptScheduler::timerCount();
+    if (playId != NULL_PROJECT_SCENE && s.current.active) {
+        // the pending timers and delayed calls, nearest first (script-debugging R17)
+        out["pending_timers"] = pendingTimersJson(project, out);
+        // breakpoint hits and Debug.breakPlay() (R42): the newest, oldest first
+        Json hits = Json::array();
+        for (const LuaBreakpointHit& hit : LuaBreakpoints::recentHits(10)) hits.push_back(breakpointHitJson(hit));
+        if (!hits.empty()) {
+            out["breakpoint_hits"] = hits;
+            out["breakpoint_hits_total"] = LuaBreakpoints::hitTotal();
+        }
+    }
     return out;
 }
 
@@ -1402,19 +1482,11 @@ int luaEvalGetScene(lua_State* L) {
 
 thread_local Clock::time_point evalDeadline;
 thread_local double evalTimeoutSeconds = 5.0;
-// while an eval runs, and the hook it replaced on the state
-thread_local bool evalRunning = false;
-thread_local lua_Hook evalReplacedHook = nullptr;
-thread_local int evalReplacedMask = 0;
-thread_local int evalReplacedCount = 0;
 
+// a client of the shared hook (LuaHooks) while the eval runs: a coroutine the eval made and that
+// runs on after it no longer reaches it (#513), and the other clients (breakpoints, the watchdog)
+// keep theirs during the eval
 void evalTimeoutHook(lua_State* L, lua_Debug*) {
-    if (!evalRunning) {
-        // a coroutine the eval made copied this hook (lua_newthread does) and runs on after the
-        // eval returned: it gets the hook it would have had without the eval (#513)
-        lua_sethook(L, evalReplacedHook, evalReplacedMask, evalReplacedCount);
-        return;
-    }
     if (Clock::now() > evalDeadline) {
         char message[192];
         snprintf(message, sizeof(message),
@@ -1490,21 +1562,15 @@ LuaEvalResult runLua(Project* project, SceneProject* scene, const std::string& c
     lua_setmetatable(L, -2);
     if (!lua_setupvalue(L, chunk, 1)) lua_pop(L, 1);
 
-    lua_Hook oldHook = lua_gethook(L);
-    const int oldMask = lua_gethookmask(L);
-    const int oldCount = lua_gethookcount(L);
     evalTimeoutSeconds = timeoutSeconds;
     evalDeadline = Clock::now() + std::chrono::milliseconds(static_cast<long long>(timeoutSeconds * 1000.0));
-    evalReplacedHook = oldHook;
-    evalReplacedMask = oldMask;
-    evalReplacedCount = oldCount;
-    lua_sethook(L, evalTimeoutHook, LUA_MASKCOUNT, 10000);
+    // a nested eval (a script's eval through the console) keeps the outer deadline's client
+    const bool armedHere = !LuaHooks::armed(LuaHooks::Client::EvalTimeout);
+    if (armedHere) LuaHooks::arm(LuaHooks::Client::EvalTimeout, LUA_MASKCOUNT, 10000, evalTimeoutHook);
 
-    evalRunning = true;
     status = LuaBinding::pcallWithTraceback(L, 0, LUA_MULTRET);
-    evalRunning = false;
 
-    lua_sethook(L, oldHook, oldMask, oldCount);
+    if (armedHere) LuaHooks::disarm(LuaHooks::Client::EvalTimeout);
     *contextBox = nullptr;
     luaL_unref(L, LUA_REGISTRYINDEX, contextBoxRef);
 
@@ -1810,6 +1876,20 @@ void playStop(const CallPtr& call, std::function<void()> after) {
         data["stop_cpu_ms"] = std::round(c.project()->getLastStopCpuMs() * 10.0) / 10.0;
         if (!kept.is_null()) data["kept_changes"] = kept;
         std::string text = "Stopped. " + sessionSummaryText(last) + " The scene is back to its edit-time state." + keepNote;
+        // Check Build Content in Play (scene-check-presets-build-content R22): what the game loaded that builds leave out
+        const PlayContentCheck& contentCheck = PlayContentCheck::get();
+        if (contentCheck.ran()) {
+            const size_t count = contentCheck.count();
+            data["content_loads"] = contentCheck.rowsJson(50);
+            data["content_loads_count"] = count;
+            if (count > 0) {
+                const std::string next = contentCheck.next(*c.project());
+                const std::string before = data.contains("next") && data["next"].is_string() ? data["next"].get<std::string>() + " " : std::string();
+                data["next"] = before + next;
+                text += "\n" + std::to_string(count) + " file(s) the game loaded are not in builds (content_loads; all: get_build_report "
+                        "{play_loads: true}). " + next;
+            }
+        }
         if (!data["problems"].empty()) text += "\nProblems during the session:\n" + w3::formatConsoleText(data["problems"], 4000);
         // the capture's numbers, read off the main thread (R20)
         const std::string session = c.project()->takeAudioCaptureSession();
@@ -2236,6 +2316,21 @@ void getPlayStateTool(const CallPtr& call) {
         if (!s.current.crash.empty()) text += " CRASHED: " + s.current.crash;
         text += " Script coroutines: " + std::to_string(data.value("coroutines", 0)) + ", timers: " +
                 std::to_string(data.value("timers", 0)) + ".";
+        // paused by a breakpoint or Debug.breakPlay() (script-debugging R42): only the pause a hit
+        // asked for, not a Pause after one
+        std::string pauseReason;
+        uint64_t pauseHit = 0;
+        if (data.value("state", std::string()) == "paused" && PlayBreak::pausedBy(&pauseReason, &pauseHit)) {
+            text += " Paused by " + pauseReason + ".";
+            Json pause = {{"reason", pauseReason}};
+            if (pauseHit) pause["hit"] = pauseHit;
+            data["paused_by"] = pause;
+            if (pauseHit) {
+                data["next"] = "breakpoint_hits (id " + std::to_string(pauseHit) + ") holds the locals, upvalues, self and traceback "
+                               "at that line (as of that line; the frame ran on). play {action: \"resume\"} goes on, "
+                               "{action: \"step\"} runs one frame.";
+            }
+        }
     } else if (s.last.serial != 0) {
         text += " Last session: " + sessionSummaryText(s.last);
     }
@@ -2428,7 +2523,13 @@ void evalLuaTool(const CallPtr& call) {
     }
 
     const uint64_t cursor = Out::lastLogId();
-    LuaEvalResult result = runLua(project, scene, code, timeout, maxDepth, maxItems);
+    LuaEvalResult result;
+    {
+        // while playing the chunk is game code: its loads are checked as the game's (PlayContentCheck, D8)
+        std::optional<StrippedAssets::GameScope> gameScope;
+        if (!editMode) gameScope.emplace();
+        result = runLua(project, scene, code, timeout, maxDepth, maxItems);
+    }
     if (editMode && scene) scene->needUpdateRender = true;
 
     w3::ConsoleQuery query;
@@ -4012,10 +4113,8 @@ void registerPlayTools(McpRegistry& registry) {
         tool.name = "get_play_state";
         tool.title = "Get Play State";
         tool.description =
-            "Play state: played and running scenes (child scenes are copies with own ids), the session (time, "
-            "frames, errors, crash) and how the last one ended, input (held; the game's actions, touches, keys, "
-            "replays), debug_overlay, audio, console_cursor, coroutines, timers, the clock, platform, http, "
-            "safe_area; stopped: play_would_start.";
+            "Play state: played and running scenes (child scenes are copies with own ids), the session and how the "
+            "last one ended, input, audio, the clock, safe_area; stopped: play_would_start.";
         tool.inputSchema = object({});
         tool.annotations.readOnly = true;
         tool.annotations.idempotent = true;
@@ -4075,8 +4174,7 @@ void registerPlayTools(McpRegistry& registry) {
             "Let the game run `seconds` (wall clock), `game_seconds`, `frames` (steps a paused game) or until "
             "the Lua `until` is truthy (checked between frames; the others cap it). input: send_input events from "
             "the first frame; "
-            "ends at its condition (leftover input skipped, presses released) or when the input is done. isError "
-            "if play ended, input failed or `until` errored/timed out/hit its cap.";
+            "ends at its condition or when the input is done.";
         tool.inputSchema = object({
             {"seconds", number("", 0, 600)},
             {"game_seconds", number("", 0, 3600)},

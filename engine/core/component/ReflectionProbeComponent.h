@@ -12,7 +12,10 @@ namespace jasperengine{
 
     enum class ReflectionProbeMode{
         STATIC,
-        DYNAMIC
+        DYNAMIC,
+        // captured by the editor's bake from the static scene (docs/specs/baked-probes-and-indirect.md
+        // R22): bakedTexture, never a capture at run time
+        BAKED
     };
 
     enum class ReflectionProbeUpdateMode{
@@ -50,6 +53,9 @@ namespace jasperengine{
 
         // Six-face cubemap used by static probes. Dynamic probes ignore it.
         Texture texture;
+        // the cube texture the scene's bake wrote for a Baked probe (R22, R26): set by the bake,
+        // not by an edit
+        Texture bakedTexture;
 
         // Runtime invalidation only; deliberately not serialized.
         bool needUpdate = true;

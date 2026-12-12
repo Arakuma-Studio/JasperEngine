@@ -4,8 +4,8 @@ name: Nightly
 # §7.2, §10.2, §12.1:
 # - the suites too slow or too heavy for every PR (docs/testing.md): the HTML UI suite on Vulkan and
 #   under ASan + UBSan, the unit tests under TSan (shuffled, seeded by the commit), the cooked texture
-#   formats on lavapipe, the unity builds, the threaded web build through the browser gate, and the
-#   prebuilt player's parity with the Compile path;
+#   formats on lavapipe, the core GPU tests built with the draw range check, the unity builds, the
+#   threaded web build through the browser gate, and the prebuilt player's parity with the Compile path;
 # - the whole MCP suite CI can run (tools/ci/plan_lanes.py --event nightly), sharded, with the slow
 #   opt-ins, and the two export comparisons that need a smoke run first; its per-test seconds become the `mcp-timings` cache PRs plan shards with;
 # - the coverage map, recorded by a coverage-instrumented editor over the same shards and merged,
@@ -80,7 +80,8 @@ jobs:
     needs: runners
     if: ${{ !inputs.dry_run }}
     runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)[format('nightly-{0}', matrix.suite.id)] || 'ubuntu-latest' }}
-    timeout-minutes: 300
+    # a suite's own, shorter (timeout, its step's under it: step-timeout), else 300
+    timeout-minutes: ${{ matrix.suite.timeout || 300 }}
     # each suite's cache (ccache): a CI lane's it builds the same (read-only), else its own volume, nightly-<id>,
     # capped (cap) at its whole build's working set and half again (docs/testing.md "ccache in CI")
     strategy:
@@ -120,6 +121,16 @@ jobs:
             ccache: nightly-texture-formats-vulkan
             cap: 0.7G
             run: GRAPHIC_BACKEND=vulkan UNIT_SUITE=core UNIT_TEST_ARGS='--gtest_filter=TextureFormatsGpu*:TextureFallback*:TextureBudget*' tools/build.sh unit-tests
+          # the draw range diagnostic (JASPERENGINE_DRAW_RANGE_CHECK, docs/crash-diagnostics.md), which no CI lane
+          # builds: its own tests and two GPU suites that draw with it on
+          - name: Draw range check (core GPU tests)
+            id: draw-range-check
+            image: linux
+            ccache: nightly-draw-range-check
+            cap: 0.7G
+            timeout: 90
+            step-timeout: 75
+            run: JASPERENGINE_DRAW_RANGE_CHECK=ON UNIT_SUITE=core UNIT_TEST_ARGS='--gtest_filter=DrawRangeCheck*:VertexColorRenderGpu.*:ParticlesGpu.*' WERROR=1 tools/build.sh unit-tests
           - name: Unity builds (editor and engine)
             id: unity
             image: linux
@@ -171,8 +182,8 @@ jobs:
           read-only: ${{ matrix.suite.read-only == true }}
           toolchain: ${{ steps.linux-tag.outputs.tag }}
       - name: ${{ matrix.suite.name }}
-        # under the job's 300: a step past its own timeout fails, where the job's timeout cancels it
-        timeout-minutes: 270
+        # under the job's: a step past its own timeout fails, where the job's timeout cancels it
+        timeout-minutes: ${{ matrix.suite.step-timeout || 270 }}
         # not RUN: tools/build.sh reads RUN as its own option (RUN=0 builds only) and pastes it into its script, so a
         # command with a quoted, spaced argument there broke the TSan suite's parse (nightly 48219691706: 0 tests ran)
         env:
@@ -1303,9 +1314,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Xcode 26.1.1 (R19)
         run: tools/ci/xcode_pin.sh
+      # (after a `brew update`, as ci.yml's macos)
       - name: Install Ninja, ccache and NASM
         run: |
-          for tool in ninja ccache nasm; do command -v "$tool" > /dev/null || tools/ci/retry.sh brew install "$tool"; done
+          missing=()
+          for tool in ninja ccache nasm; do command -v "$tool" > /dev/null || missing+=("$tool"); done
+          if (( ${#missing[@]} )); then tools/ci/retry.sh brew update; tools/ci/retry.sh brew install "${missing[@]}"; fi
       - uses: ./.github/actions/ccache-restore
         with:
           lane: nightly-prebuilt-enginelib-macos
@@ -1356,9 +1370,12 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # (after a `brew update`, as ci.yml's macos)
       - name: Install Ninja, ccache and NASM
         run: |
-          for tool in ninja ccache nasm; do command -v "$tool" > /dev/null || tools/ci/retry.sh brew install "$tool"; done
+          missing=()
+          for tool in ninja ccache nasm; do command -v "$tool" > /dev/null || missing+=("$tool"); done
+          if (( ${#missing[@]} )); then tools/ci/retry.sh brew update; tools/ci/retry.sh brew install "${missing[@]}"; fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-assets-macos

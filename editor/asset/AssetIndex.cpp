@@ -199,6 +199,8 @@ bool AssetIndex::isReferrerType(AssetType type, const std::string& relativePath)
         case AssetType::AnimatorController: case AssetType::AnimationMontage:
         case AssetType::TitleArt:
         case AssetType::VisualEffect:
+        // its values' asset references (scene-check-presets-build-content R34)
+        case AssetType::Preset:
         case AssetType::SoundEvent:
         // its values' references (S95 REQ-22): textures, prefabs, other Data Assets
         case AssetType::DataAsset:
@@ -304,6 +306,19 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
             case AssetType::Material:
                 AssetRefSchema::extractMaterialFileRefs(YAML::LoadFile(full.string()), addRef);
                 break;
+            case AssetType::Preset: {
+                // a preset's values are a component's encode: read as the one GameObject of a scene
+                const YAML::Node preset = YAML::LoadFile(full.string())["preset"];
+                if (!preset || !preset.IsMap() || !preset["component"] || !preset["values"]) break;
+                YAML::Node entity(YAML::NodeType::Map);
+                entity["entity"] = 1;
+                entity["name"] = "Preset";
+                entity["components"][preset["component"].as<std::string>()] = preset["values"];
+                YAML::Node document(YAML::NodeType::Map);
+                document["entities"].push_back(entity);
+                AssetRefSchema::extractDocumentRefs(document, false, addRef);
+                break;
+            }
             case AssetType::UIDocument:
             case AssetType::Stylesheet: {
                 std::string text;

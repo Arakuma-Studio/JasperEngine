@@ -99,3 +99,23 @@ For agents: what to set and how to check it. The full reference is `docs/renderi
   `effect_value` is the multiplier now.
 - A finding `effect_flash_rate`: a `strobe` or `flicker` light dims below half brightness more than
   3 times a second, a seizure risk: tell the user, with its `fix`.
+
+## Baked indirect light, light probes and baked reflection probes
+
+- Interiors too bright under an open sky, a glowing sign lighting nothing, a red wall not tinting the
+  floor: `bake_lighting {settings: {indirect: true}}` (with static meshes contributing). It bakes the sky's
+  and emissive materials' light, bounced in colour (`indirect_bounces` 0-4, `sky_samples`,
+  `indirect_resolution`), into the receivers; never fake it with extra lights or a darker ambient. A
+  material lights it when its `emissionGI` is `baked` (the default; `none` only glows).
+- Characters or props that glow in a dark baked room: light probes,
+  `bake_lighting {settings: {light_probes: "auto"}}` (`probe_spacing`, `max_probes`). A
+  `probe_coverage_gap` finding names meshes with no probe near: create a GameObject with a
+  `LightProbeGroup` component (`size`, `spacing`) over them, then bake again. A mesh opts out with
+  `mesh` `lightProbeUsage: "off"`.
+- A reflection that must not re-render when the level loads: `reflectionprobe` `mode: "baked"`, then
+  `bake_lighting` (`mode: "reflection_probes"` captures the probes alone; `reflection_bounces` 2-3 lets
+  shiny surfaces show other probes). Keep `dynamic` for reflections of moving things.
+- Check in numbers: `get_lighting_info` `sample_probe: {position}` (light for six normals: inside a
+  room it should be darker than outside), `sample_lightmap: {entity, position}` (`indirect`,
+  `sky_visibility`), and the findings `indirect_stale` and `reflection_probe_stale`, whose fix is
+  `bake_lighting`. Look with `set_scene_camera` `display: {draw_mode: "light_probes"}`.

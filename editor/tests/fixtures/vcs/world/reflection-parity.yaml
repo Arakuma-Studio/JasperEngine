@@ -214,6 +214,11 @@ AllComponents:
     rotation: {x: 0, y: 0, z: 0, w: 1}
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 4, 0, 0, 1]
+  LightProbeGroupComponent:
+    position: [120, 0, 0]
+    rotation: {x: 0, y: 0, z: 0, w: 1}
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 120, 0, 0, 1]
   LineRendererComponent:
     position: [3, 0, 0]
     rotation: {x: 0, y: 0, z: 0, w: 1}
@@ -449,6 +454,11 @@ AllComponents:
     rotation: {x: 0, y: 0, z: 0, w: 1}
     scale: [1, 1, 1]
     modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 75, 0, 0, 1]
+  SpringBonesComponent:
+    position: [121, 0, 0]
+    rotation: {x: 0, y: 0, z: 0, w: 1}
+    scale: [1, 1, 1]
+    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 121, 0, 0, 1]
   SpriteAnimationComponent:
     position: [41, 0, 0]
     rotation: {x: 0, y: 0, z: 0, w: 1}

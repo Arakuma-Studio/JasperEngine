@@ -6,6 +6,9 @@
 #include "animation/AnimatorInstance.h"
 #include "animation/BoneOverlay.h"
 #include "component/AnimatorComponent.h"
+#include "component/SpringBonesComponent.h"
+#include "animation/SpringBones.h"
+#include "subsystem/TransformPropagation.h"
 #include "component/ModelComponent.h"
 #include "component/Transform.h"
 #include "component/AudioSourceComponent.h"
@@ -13,6 +16,9 @@
 #include "component/BoneComponent.h"
 #include "component/CharacterControllerComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/LightProbeGroupComponent.h"
+#include "lighting/BakedLightingRuntime.h"
+#include "render/ViewDrawMode.h"
 #include "component/DecalProjectorComponent.h"
 #include "component/Joint3DComponent.h"
 #include "component/MeshPolygonComponent.h"
@@ -51,6 +57,12 @@
 #include <vector>
 
 using namespace jasperengine;
+
+Vector4 editor::lightProbeMarkerColor(const BakedLightProbe& probe, int axis){
+    const Vector3 n(axis == 0 ? 1.0f : 0.0f, axis == 1 ? 1.0f : 0.0f, axis == 2 ? 1.0f : 0.0f);
+    const Vector3 c = bakedlighting::evaluateSh(probe.sh, n);
+    return Vector4(c.x / (1.0f + c.x), c.y / (1.0f + c.y), c.z / (1.0f + c.z), 1.0f);
+}
 
 editor::SceneRender3D::SceneRender3D(Scene* scene): SceneRender(scene, false, true, 40.0, 0.01){
     ScopedDefaultEntityPool sys(*scene, EntityPool::System);
@@ -103,7 +115,7 @@ editor::SceneRender3D::~SceneRender3D(){
 std::vector<editor::GizmoLineBatch*> editor::SceneRender3D::lineBatches(){
     return {&lightLines, &cameraLines, &bodyLines, &jointLines, &boneLines, &linePointLines, &polygonPointLines, &trackLines,
             &reflectionProbeLines, &fogVolumeLines, &fogZoneLines, &decalLines, &controllerLines, &waterVolumeLines, &waterExcluderLines, &waterWakeLines,
-            &buoyancyLines, &wheelLines, &particleLines, &forceFieldLines, &animatorLines, &capsuleShadowLines};
+            &buoyancyLines, &wheelLines, &particleLines, &forceFieldLines, &animatorLines, &capsuleShadowLines, &springBoneLines};
 }
 
 void editor::SceneRender3D::createLines(){
@@ -746,6 +758,111 @@ void editor::SceneRender3D::createOrUpdateControllerLines(Entity entity, const T
         const float a = 2.0f * pi * (float)k / 8.0f;
         const Vector3 out = feet + Vector3(std::cos(a) * reach, std::tan(slope) * reach, std::sin(a) * reach);
         lines->addLine(feet, out, bandColor);
+    }
+}
+
+// A Spring Bones' chains (bone to bone, and the leaves' tips), each bone's Angle Limit as a cone
+// around its current direction, and the colliders as wire spheres and capsules
+void editor::SceneRender3D::createOrUpdateSpringBoneLines(Entity entity, const SpringBonesComponent& springs){
+    GizmoLineBatch* lines = &springBoneLines;
+    const Vector4 chainColor(0.3f, 0.9f, 1.0f, 1.0f);
+    const Vector4 limitColor(0.3f, 0.9f, 1.0f, 0.35f);
+    const Vector4 colliderColor(1.0f, 0.55f, 0.2f, 0.9f);
+    const float pi = 3.14159265f;
+    const int segments = 20;
+    auto orthonormal = [](const Vector3& w, Vector3& u, Vector3& v){
+        u = w.crossProduct(std::fabs(w.y) < 0.99f ? Vector3(0.0f, 1.0f, 0.0f) : Vector3(1.0f, 0.0f, 0.0f)).normalized();
+        v = w.crossProduct(u).normalized();
+    };
+    auto circle = [&](const Vector3& centre, const Vector3& u, const Vector3& v, float r, const Vector4& color){
+        Vector3 previous;
+        for (int i = 0; i <= segments; i++){
+            const float angle = 2.0f * pi * (float)i / (float)segments;
+            const Vector3 point = centre + (u * std::cos(angle) + v * std::sin(angle)) * r;
+            if (i > 0) lines->addLine(previous, point, color);
+            previous = point;
+        }
+    };
+    std::vector<Entity> bones;
+    std::vector<int> parents;
+    for (const SpringBoneChain& chain : springs.chains){
+        if (!anim::springChainBones(scene, entity, chain, bones, parents)) continue;
+        const float limit = std::min(std::max(chain.angleLimit, 0.0f), 180.0f) * pi / 180.0f;
+        std::vector<int> children(bones.size(), 0);
+        for (size_t b = 1; b < bones.size(); b++) children[(size_t)parents[b]]++;
+        for (size_t b = 0; b < bones.size(); b++){
+            const TransformPose bone = computeWorldPose(*scene, bones[b]);
+            Vector3 head = bone.position;
+            Vector3 tip;
+            bool hasTip = false;
+            if (b > 0){
+                const TransformPose parent = computeWorldPose(*scene, bones[(size_t)parents[b]]);
+                lines->addLine(parent.position, head, chainColor);
+            }
+            if (children[b] == 0){
+                // the leaf's tip, one parent-to-leaf offset further (the kernel's rule)
+                const Transform& transform = scene->getComponent<Transform>(bones[b]);
+                const Vector3 offset = transform.rotation.inverse() * transform.position;
+                tip = head + bone.rotation * (offset * bone.scale);
+                hasTip = (tip - head).length() > 1e-5f;
+                if (hasTip) lines->addLine(head, tip, chainColor);
+            }
+            // the cone of each bone hanging from this one
+            if (limit < pi - 1e-3f){
+                for (size_t c = b + 1; c < bones.size() + (hasTip ? 1 : 0); c++){
+                    Vector3 end;
+                    if (c == bones.size()) end = tip;
+                    else if (parents[c] == (int)b) end = computeWorldPose(*scene, bones[c]).position;
+                    else continue;
+                    Vector3 axis = end - head;
+                    const float length = axis.length();
+                    if (length < 1e-5f) continue;
+                    axis = axis / length;
+                    Vector3 u, v;
+                    orthonormal(axis, u, v);
+                    const Vector3 centre = head + axis * (length * std::cos(limit));
+                    const float r = length * std::sin(limit);
+                    circle(centre, u, v, r, limitColor);
+                    for (int k = 0; k < 4; k++){
+                        const float angle = 0.5f * pi * (float)k;
+                        lines->addLine(head, centre + (u * std::cos(angle) + v * std::sin(angle)) * r, limitColor);
+                    }
+                }
+            }
+        }
+    }
+    for (const SpringBoneCollider& collider : springs.colliders){
+        anim::SpringColliderWorld world;
+        if (!anim::springColliderWorld(scene, entity, collider, world)) continue;
+        Vector3 w = world.b - world.a;
+        const bool capsule = w.length() > 1e-6f;
+        w = capsule ? w.normalized() : Vector3(0.0f, 1.0f, 0.0f);
+        Vector3 u, v;
+        orthonormal(w, u, v);
+        for (const Vector3& centre : {world.a, world.b}){
+            circle(centre, u, v, world.radius, colliderColor);
+            circle(centre, u, w, world.radius, colliderColor);
+            circle(centre, v, w, world.radius, colliderColor);
+            if (!capsule) break;
+        }
+        if (capsule){
+            for (int k = 0; k < 4; k++){
+                const float angle = 0.5f * pi * (float)k;
+                const Vector3 side = (u * std::cos(angle) + v * std::sin(angle)) * world.radius;
+                lines->addLine(world.a + side, world.b + side, colliderColor);
+            }
+        }
+    }
+    // the Move tool's handles: each collider's centre and radius point (the selected one orange)
+    for (int h = 0; h < (int)springs.colliders.size() * SPRING_HANDLES; h++){
+        Vector3 point;
+        if (!getSpringHandleWorld(entity, h, point)) continue;
+        const float half = getPointHandleHalfSize(point);
+        const bool selected = getSelectedSpringHandleEntity() == entity && getSelectedSpringHandleIndex() == h;
+        const Vector4 color = selected ? Vector4(1.0f, 0.6f, 0.0f, 1.0f) : Vector4(1.0f, 1.0f, 1.0f, 1.0f);
+        lines->addLine(point - Vector3(half, 0, 0), point + Vector3(half, 0, 0), color);
+        lines->addLine(point - Vector3(0, half, 0), point + Vector3(0, half, 0), color);
+        lines->addLine(point - Vector3(0, 0, half), point + Vector3(0, 0, half), color);
     }
 }
 
@@ -1478,6 +1595,30 @@ void editor::SceneRender3D::update(std::vector<Entity> selEntities, std::vector<
     for (GizmoLineBatch* batch : lineBatches()) {
         batch->begin();
     }
+    // docs/specs/baked-probes-and-indirect.md R52: the Light Probes Draw Mode draws each baked probe
+    // as a small sphere of three circles, each in the light its SH gives toward the circle's axis
+    const bool lightProbesDrawn = !isPlaying && displaySettings.drawMode == ViewDrawMode::LIGHT_PROBES;
+    if (lightProbesDrawn){
+        const BakedLightingRuntime* baked = scene->findBakedLightingRuntime();
+        const BakedLightingData* data = baked ? baked->getData() : nullptr;
+        if (data){
+            const float radius = std::clamp(0.08f * data->probeSpacing, 0.04f, 0.25f);
+            constexpr int SEGMENTS = 10;
+            for (const BakedLightProbe& probe : data->probes){
+                for (int axis = 0; axis < 3; axis++){
+                    const Vector4 color = editor::lightProbeMarkerColor(probe, axis);
+                    for (int k = 0; k < SEGMENTS; k++){
+                        const float a0 = 6.2831853f * (float)k / SEGMENTS, a1 = 6.2831853f * (float)(k + 1) / SEGMENTS;
+                        auto at = [&](float a){
+                            const float x = std::cos(a) * radius, y = std::sin(a) * radius;
+                            return probe.position + (axis == 0 ? Vector3(0.0f, x, y) : axis == 1 ? Vector3(x, 0.0f, y) : Vector3(x, y, 0.0f));
+                        };
+                        reflectionProbeLines.addLine(at(a0), at(a1), color);
+                    }
+                }
+            }
+        }
+    }
     std::set<Entity> currentBodyObjects;
     const float iconScale = 0.25f;
 
@@ -1651,6 +1792,12 @@ void editor::SceneRender3D::update(std::vector<Entity> selEntities, std::vector<
                                              selectedEntities.find(entity) != selectedEntities.end());
         }
 
+        // Gizmos > Animation > Spring Bones (R35): off draws and keeps nothing
+        if (displaySettings.showSpringBones && signature.test(scene->getComponentId<SpringBonesComponent>()) &&
+                isDescendantSelected(entity)) {
+            createOrUpdateSpringBoneLines(entity, scene->getComponent<SpringBonesComponent>(entity));
+        }
+
         if (signature.test(scene->getComponentId<ParticleSystemComponent>()) && signature.test(scene->getComponentId<Transform>())) {
             createOrUpdateParticleLines(entity, scene->getComponent<Transform>(entity), scene->getComponent<ParticleSystemComponent>(entity),
                                         selectedEntities.find(entity) != selectedEntities.end());
@@ -1665,6 +1812,24 @@ void editor::SceneRender3D::update(std::vector<Entity> selEntities, std::vector<
             ReflectionProbeComponent& probe = scene->getComponent<ReflectionProbeComponent>(entity);
             Transform& transform = scene->getComponent<Transform>(entity);
             createOrUpdateReflectionProbeLines(entity, transform, probe, selectedEntities.find(entity) != selectedEntities.end());
+        }
+
+        // docs/specs/baked-probes-and-indirect.md R11, R52: a Light Probe Group's box, when selected or
+        // in the Light Probes Draw Mode
+        if (signature.test(scene->getComponentId<LightProbeGroupComponent>()) && signature.test(scene->getComponentId<Transform>())) {
+            const Transform& transform = scene->getComponent<Transform>(entity);
+            if (transform.visible && (selectedEntities.find(entity) != selectedEntities.end() || lightProbesDrawn)) {
+                const LightProbeGroupComponent& group = scene->getComponent<LightProbeGroupComponent>(entity);
+                const Vector3 half(std::fabs(group.size.x * transform.worldScale.x) * 0.5f, std::fabs(group.size.y * transform.worldScale.y) * 0.5f,
+                                   std::fabs(group.size.z * transform.worldScale.z) * 0.5f);
+                const Vector3 mn = transform.worldPosition - half;
+                const Vector3 mx = transform.worldPosition + half;
+                const Vector3 p[8] = {{mn.x, mn.y, mn.z}, {mx.x, mn.y, mn.z}, {mx.x, mx.y, mn.z}, {mn.x, mx.y, mn.z},
+                                      {mn.x, mn.y, mx.z}, {mx.x, mn.y, mx.z}, {mx.x, mx.y, mx.z}, {mn.x, mx.y, mx.z}};
+                const int edges[12][2] = {{0,1}, {1,2}, {2,3}, {3,0}, {4,5}, {5,6}, {6,7}, {7,4}, {0,4}, {1,5}, {2,6}, {3,7}};
+                const Vector4 color(1.0f, 0.85f, 0.3f, 1.0f);
+                for (const auto& edge : edges) reflectionProbeLines.addLine(p[edge[0]], p[edge[1]], color);
+            }
         }
 
         if (signature.test(scene->getComponentId<Joint3DComponent>())) {

@@ -79,6 +79,7 @@ namespace jasperengine{
     struct AudioSnapshotComponent;
     struct AudioListenerComponent;
     struct AudioReverbZoneComponent;
+    struct LightProbeGroupComponent;
     struct TitleArtRendererComponent;
     struct ScaleTracksComponent;
     struct ScaleTweenComponent;
@@ -104,6 +105,7 @@ namespace jasperengine{
     struct SpriteAnimationComponent;
     struct SpriteComponent;
     struct SpriteSkinComponent;
+    struct SpringBonesComponent;
     struct TerrainComponent;
     struct TerrainWorldComponent;
     struct TextComponent;

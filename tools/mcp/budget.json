@@ -68,9 +68,9 @@
             "spec": "S18 (within 6,000 characters); 3000 chars: 2761 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
         },
         "scripting": {
-            "chars": 6500,
+            "chars": 7500,
             "tools": 13,
-            "spec": "S23's 12 (hot reload, script status and settings, editor menus, expressions, the graph tools), upstream's user_settings (PlayerPrefs, the scripts' saved data: no group fits it better; SYNC#4) and S95's edit_data_asset (Data Assets, the scripts' data classes); 6500 chars: 6400 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
+            "spec": "S23's 12 (hot reload, script status and settings, editor menus, expressions, the graph tools), upstream's user_settings (PlayerPrefs, the scripts' saved data: no group fits it better; SYNC#4) and S95's edit_data_asset (Data Assets, the scripts' data classes); 6500 chars: 6400 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims); script-debugging adds list_debug_draws (eval cases guard_debug_draw_list, guard_debug_draw_off) and edit_breakpoints (guard_breakpoint_nearest_line), their text cut first (7585 to 7412 measured): 7500, up to the next 500"
         },
         "animation": {
             "chars": 15500,
@@ -96,7 +96,7 @@
         "tilemaps": {
             "chars": 4000,
             "tools": 4,
-            "spec": "S50's edit_tileset and import_tilemap, S106's edit_tile_rules and check_level (S106 §6.1: under 12 tools and 15,000 characters); 4000 chars: 3873 measured on the S106 gate (branch s104/gateb, with the importer's levels, auto_layers, prefabs and upgrade), up to the next 500"
+            "spec": "S50's edit_tileset and import_tilemap, S106's edit_tile_rules (S106 §6.1: under 12 tools and 15,000 characters; its check_level moved to core, scene-check-presets-build-content R18); 4000 chars: 3873 measured on the S106 gate (branch s104/gateb, with the importer's levels, auto_layers, prefabs and upgrade), up to the next 500"
         }
     },
     "exceptions": {
@@ -105,8 +105,8 @@
             "reason": "S94 F40/F43: the normals, tangents, smoothness source and rest pose settings of the Model Importer, each a settings key of the one import tool (1681 measured + 5 %); lowered to the 1737 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); raised to the 1798 measured with #95's scale_factor key (Unity's Scale Factor, a key of the same tool rather than a tool of its own); 1797 since S105 R77 opened settings (additionalProperties true) so the handler's generate_lightmap_uvs passes the CLI's check unlisted"
         },
         "configure_game_view": {
-            "limit": 1617,
-            "reason": "input-device-awareness R27: its input_scheme (the Game view's Input Scheme menu: auto, or a scheme forced at Play start) on the toolbar tool that holds Simulate Touch; 1499 before, 1620 measured (eval case guard_input_scheme_forced); lowered to the 1617 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+            "limit": 1682,
+            "reason": "script-debugging R39: debug_draw and event_lines (the Game view's Gizmos toggle and its Event Lines; eval cases guard_debug_draw_gizmos_hidden and guard_events_trace), two bare booleans with no description, 1682 measured; before: input-device-awareness R27: its input_scheme (the Game view's Input Scheme menu: auto, or a scheme forced at Play start) on the toolbar tool that holds Simulate Touch; 1499 before, 1620 measured (eval case guard_input_scheme_forced); lowered to the 1617 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
         },
         "control_animator": {
             "limit": 1547,
@@ -205,9 +205,20 @@
             "reason": "upstream round 3 (Vertex Animation Textures): one tool for bake, rebake, import and placement (preview, then the same arguments with output), its detail in jasper://docs/vertex-animation; upstream capped it at 2000 (1977 measured); 2075 with S31's schema conventions (place.crowd's nested objects say additionalProperties false). In the animation group, outside the default listing; lowered to the 1525 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
         },
         "check_level": {
-            "limit": 900,
-            "reason": "S106 §6.1's cap for check_level; 860 measured on the S106 gate (branch s104/gateb)"
+            "limit": 1112,
+            "reason": "S106 §6.1's cap for check_level (860 measured on the S106 gate); scene-check-presets-build-content R18 moved it to core with its scopes and fixes (only, epsilon, fix, output) and the scene rules: 1112 measured"
+        },
+        "bake_lighting": {
+            "limit": 1621,
+            "reason": "baked-probes-and-indirect R54: Baked Indirect, light probes and Baked Reflection Probes as eight settings keys, mode reflection_probes and reflection_probes on the one bake tool rather than tools of their own (ranges left to the handler); 1621 measured"
         }
     },
-    "core_trades": []
+    "core_trades": [
+        {
+            "tool": "check_level",
+            "spec": "scene-check-presets-build-content R18",
+            "chars": 1112,
+            "trimmed": "result-field lists and examples out of core descriptions (docs/mcp/conventions.md: descriptions hold no result field lists or examples): get_asset_info, get_animation, get_prefab_info, get_play_state, get_scene_settings, list_shaders, prefab_overrides, import_files, write_file, wait, eval_lua, preview_animation, set_scene_settings, screenshot; about 1,480 characters, which also pays copy_component's save_preset/exclude and paste_component's preset/exclude"
+        }
+    ]
 }

@@ -149,6 +149,8 @@ namespace jasperengine::editor{
         bool stepPreview(float dt);
         // play mode (or a preview): the running Animator's parameters, edited live (not saved)
         bool isLive() const { return liveInstance() != nullptr; }
+        // a state node's second line: its motion, or the Variations clip in play ("Idle_Look (2/4)")
+        std::string stateSubtitle(const anim::StateDef& state, const std::string& fullPath) const;
         bool setLiveParameter(const std::string& name, float value);
         // Preview's Compare: the previewed Animator without Mesh Space Rotation (false: not previewing)
         bool setCompare(bool compare);
@@ -263,6 +265,7 @@ namespace jasperengine::editor{
         void drawStateInspector(anim::ControllerDef& def, anim::StateDef& state);
         void drawTransitionInspector(anim::ControllerDef& def, anim::TransitionDef& transition, const std::string& from);
         void drawLayerInspector(anim::ControllerDef& def);
+        bool drawVariations(anim::ControllerDef& def, anim::StateDef& state);
         bool drawBlendTree(anim::ControllerDef& def, anim::BlendTreeDef& tree, int depth);
     };
 

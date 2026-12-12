@@ -3,9 +3,11 @@
 
 #include "ProceduralMaterialKind.h"
 
+#include "PassPlanner.h"
 #include "ProcMatExpander.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -403,6 +405,63 @@ Json jasperengine::editor::procmat::generatorParameters(const Json& descriptor, 
     return parameters;
 }
 
+namespace {
+
+    // the node a planner's refusal names: "node n3 ...", or the one node of the type its generator is named after
+    std::string bakeRefusalNode(const graph::Graph& file, const std::string& message) {
+        for (const graph::Node& node : file.nodes) {
+            const std::string needle = "node " + node.id;
+            const size_t at = message.find(needle);
+            if (at != std::string::npos && (at + needle.size() == message.size() || !std::isalnum((unsigned char)message[at + needle.size()]))) return node.id;
+        }
+        const std::string label = message.substr(0, message.find(':'));
+        std::string found;
+        for (const graph::Node& node : file.nodes) {
+            if (node.type != label) continue;
+            if (!found.empty()) return {};
+            found = node.id;
+        }
+        return found;
+    }
+
+}
+
+void jasperengine::editor::procmat::bakeFileIssues(const graph::Graph& file, const std::shared_ptr<const NodeLibrary>& library, std::vector<graph::Issue>& issues) {
+    const auto add = [&](const char* code, const std::string& node, const std::string& message, const std::string& suggestion) {
+        graph::Issue issue;
+        issue.severity = graph::Severity::Error;
+        issue.code = code;
+        issue.nodeId = node;
+        issue.message = message;
+        issue.suggestion = suggestion;
+        issues.push_back(std::move(issue));
+    };
+    const graph::Node* output = nullptr;
+    for (const graph::Node& node : file.nodes) {
+        if (node.type == MATERIAL_OUTPUT_NODE) output = &node;
+    }
+    if (!output) {
+        add("no-output", "", "the graph has no Material Output, so a bake has nothing to write",
+            "add a material_output node and connect a node's output to its base_color (edit_graph addNode, connect)");
+        return;
+    }
+    const std::vector<PlanRoot> roots = materialBakeRoots(file);
+    if (roots.empty()) {
+        add("no-output", output->id, "nothing is connected to the Material Output " + output->id + ", so a bake has nothing to write",
+            "connect a node's output to " + output->id + "'s base_color (edit_graph connect {from: {node, port}, to: {node: '" + output->id + "', port: 'base_color'}})");
+        return;
+    }
+    if (!library) return;
+    // a bake's own plan: PlanOptions' defaults are a bake's (1024, read back); the seed moves only uniforms
+    PlanOptions options;
+    PassPlan plan;
+    std::string error;
+    if (planGraph(file, library, roots, options, plan, error)) return;
+    const std::string node = bakeRefusalNode(file, error);
+    add("does-not-bake", node, "a bake refuses the graph: " + error,
+        node.empty() ? "fix it in the Procedural Material window or with edit_graph" : "fix node " + node + " in the Procedural Material window or with edit_graph");
+}
+
 graph::GraphKindDesc jasperengine::editor::procmat::makeProceduralMaterialKind(const std::shared_ptr<const NodeLibrary>& library) {
     graph::GraphKindDesc kind;
     kind.id = PROCEDURAL_MATERIAL_KIND;
@@ -428,6 +487,8 @@ graph::GraphKindDesc jasperengine::editor::procmat::makeProceduralMaterialKind(c
         kind.nodeTypes.push_back(nodeTypeOf(*library, id, descriptor));
     }
     kind.validate = [library](const graph::Graph& file, std::vector<graph::Issue>& issues) { validateGraph(*library, file, issues); };
+    // #607: what a bake refuses besides, when a file is read (graph::validateFile); never on an edit, which must not plan (R7)
+    kind.fileChecks = [library](const graph::Graph& file, std::vector<graph::Issue>& issues) { bakeFileIssues(file, library, issues); };
     return kind;
 }
 

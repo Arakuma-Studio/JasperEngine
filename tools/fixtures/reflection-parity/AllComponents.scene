@@ -3529,3 +3529,52 @@ entities:
           - name: power
             type: float
             value: 1.5
+  - type: Entity
+    entity: 1121
+    name: LightProbeGroupComponent
+    components:
+      transform:
+        position: [120, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      lightprobegroup:
+        size: [6, 3, 8]
+        spacing: 0.75
+  - type: Entity
+    entity: 1122
+    name: SpringBonesComponent
+    components:
+      transform:
+        position: [121, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      springbones:
+        enabled: false
+        chains:
+          - name: Tail
+            rootBone: Tail1
+            enabled: false
+            stiffness: 0.3
+            damping: 0.4
+            gravity: [0, -2, 0]
+            drag: 0.6
+            angleLimit: 45
+            radius: 0.05
+        colliders:
+          - shape: capsule
+            bone: Spine
+            offset: [0, 0.1, 0]
+            radius: 0.2
+            length: 0.4
+            direction: x_axis
+        teleportDistance: 2
