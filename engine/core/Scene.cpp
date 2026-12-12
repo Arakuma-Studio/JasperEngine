@@ -211,6 +211,10 @@ bool Scene::isActivationObserved() const{
 }
 
 void Scene::onActiveInHierarchyChanged(const std::vector<Entity>& changed, bool nowActive){
+    // out of the queries before their scripts' onDisable runs, whatever the frame's fixed steps (#1055)
+    if (!nowActive){
+        getSystem<PhysicsSystem>()->takeOutOfWorld(changed.data(), changed.size());
+    }
     ScriptRuntime::onActiveInHierarchyChanged(this, changed, nowActive);
 }
 
