@@ -8223,16 +8223,11 @@ bool MeshSystem::updateSheetSprite(SpriteComponent& sprite, MeshComponent& mesh,
     if (sprite.resolveFrameName){
         sprite.resolveFrameName = false;
         sprite.frameUnresolved = false;
-        if (sprite.frameRequested && sprite.frameName.empty()){
-            // #1016: an index a script chose before this sheet was loaded
-            sprite.frameRequested = false;
-            if (sprite.frame < 0 || sprite.frame >= frameCount){
-                Log::error("Cannot use invalid sprite frame: %i (%s has %i frames)", sprite.frame, sprite.sheet.path.c_str(), frameCount);
-                sprite.frame = 0;
-            }
-        }else if (!sprite.frameName.empty()){
-            // (#1016: a name a script chose before this sheet was loaded is found the same way)
-            sprite.frameRequested = false;
+        // (#1016: a frame a script chose before this sheet was loaded is found the same way, by
+        // its name, else its index; an index set on a loaded sheet never comes here: setFrame
+        // refuses one past its frames, and other writers are clamped below as before)
+        sprite.frameRequested = false;
+        if (!sprite.frameName.empty()){
             const int named = sheet.findFrame(sprite.frameName);
             if (named >= 0){
                 sprite.frame = named;

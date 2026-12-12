@@ -516,12 +516,15 @@ TEST(SpriteTest, IndexAndTagChosenRightAfterASheetChangeWaitForIt){
         s.sprite->setFrame(5);
         s.build();
         late.arrive();
-        s.build();
-        s.build();
+        for (int i = 0; i < 100; i++){
+            s.build();
+        }
+        // one line for the sheet, not one per update; the index chosen is kept (the last frame drawn)
         const auto errors = log.entries(D_LOG_ERROR, "invalid sprite frame");
         ASSERT_EQ(errors.size(), 1u) << log.describeErrors();
         EXPECT_NE(errors[0].message.find(late.path), std::string::npos) << errors[0].message;
-        EXPECT_EQ(s.sprite->getFrameIndex(), 0);
+        EXPECT_EQ(s.sprite->getFrameIndex(), 5);
+        expectRect(s.textureRect(), frameRectOf(late, "p1"));
     }
     {
         SCOPED_TRACE("tag");
@@ -616,8 +619,10 @@ TEST(SpriteTest, ASheetLackingTheAuthoredFrameKeepsItUntilTheRightSheetArrives){
     authored.sheet = sheet.path;
     authored.frame = 3;
     authored.frameName = "walk_3";
-    s.build();
-    s.build();
+    // 100 updates in that state: one line, not one per update
+    for (int i = 0; i < 100; i++){
+        s.build();
+    }
     const auto errors = log.entries(D_LOG_ERROR, "sprite frame");
     ASSERT_EQ(errors.size(), 1u) << log.describeErrors();
     EXPECT_NE(errors[0].message.find("walk_3"), std::string::npos) << errors[0].message;
@@ -646,6 +651,55 @@ TEST(SpriteTest, ASheetLackingTheAuthoredFrameKeepsItUntilTheRightSheetArrives){
     reference.build();
     expectRect(s.textureRect(), reference.textureRect());
     EXPECT_EQ(log.count(D_LOG_ERROR, "sprite frame"), 1u) << log.describeErrors();
+}
+
+
+// a deserialized index (no frame name) past the frames of a sheet short for now: kept, the last
+// frame drawn, one line for 100 updates; the full sheet shows that index
+TEST(SpriteTest, ASheetTooShortForTheAuthoredIndexKeepsItUntilTheRightSheetArrives){
+    const ShortSheet sheet = shortSheet("authored-index");
+    test::LogCapture log;
+    SpriteScene s;
+    SpriteComponent& authored = s.scene.getComponent<SpriteComponent>(s.sprite->getEntity());
+    authored.sheet = sheet.path;
+    authored.frame = 3;
+    for (int i = 0; i < 100; i++){
+        s.build();
+    }
+    EXPECT_EQ(log.count(D_LOG_ERROR, "sprite frame"), 1u) << log.describeErrors();
+    EXPECT_EQ(s.scene.getComponent<SpriteComponent>(s.sprite->getEntity()).frame, 3);
+    EXPECT_EQ(s.sprite->getFrameIndex(), 3);
+    {
+        SCOPED_TRACE("saved");
+        Scene copy;
+        const Entity entity = cookedCopy(s.scene, s.sprite->getEntity(), copy);
+        EXPECT_EQ(copy.getComponent<SpriteComponent>(entity).frame, 3);
+    }
+    sheet.mend();
+    s.build();
+    EXPECT_EQ(s.sprite->getFrameIndex(), 3);
+    EXPECT_EQ(s.sprite->getFrameName(), "walk_3");
+    EXPECT_EQ(log.count(D_LOG_ERROR, "sprite frame"), 1u) << log.describeErrors();
+}
+
+// a script stepping the frame past the end of a loaded sheet (sprite.frame = sprite.frame + 1)
+// reads the last frame back, with main's error for each refused set and nothing kept unresolved
+TEST(SpriteTest, SteppingAnIndexPastALoadedSheetStopsAtItsLastFrame){
+    const LateSheet late = lateSheet("step", "s", 3);
+    late.arrive();
+    test::LogCapture log;
+    SpriteScene s;
+    s.sprite->setSheet(late.path);
+    s.build();
+    for (int i = 0; i < 5; i++){
+        s.sprite->setFrame(s.sprite->getFrameIndex() + 1);
+        s.build();
+    }
+    EXPECT_EQ(s.sprite->getFrameIndex(), 2);
+    EXPECT_EQ(s.sprite->getFrameName(), "s2");
+    const auto errors = log.entries(D_LOG_ERROR, "Cannot use invalid sprite frame: 3 (" + late.path + " has 3 frames)");
+    EXPECT_EQ(errors.size(), 3u) << log.describeErrors();
+    EXPECT_EQ(log.errors().size(), 3u) << log.describeErrors();
 }
 
 }  // namespace SpriteTest_cpp
