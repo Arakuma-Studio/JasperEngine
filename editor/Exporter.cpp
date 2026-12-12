@@ -1146,6 +1146,7 @@ void editor::Exporter::startExport(Project* proj, const ExportConfig& cfg) {
     waitForExport();
 
     this->project = proj;
+    this->shaderSourceProject = nullptr;
     this->config = cfg;
     cancelRequested.store(false);
     this->fixedAppName.clear();
@@ -1183,6 +1184,7 @@ bool editor::Exporter::exportProject(Project* proj, const ExportConfig& cfg) {
     TerrainMapPersistence::get().flushAll();
 
     this->project = proj;
+    this->shaderSourceProject = nullptr;
     this->config = cfg;
     cancelRequested.store(false);
     this->fixedAppName.clear();
@@ -1353,10 +1355,11 @@ void editor::Exporter::warnExcludedLuaRequires(const fs::path& luaRoot) {
     }
 }
 
-bool editor::Exporter::generateShaders(const ExportConfig& cfg) {
+bool editor::Exporter::generateShaders(const ExportConfig& cfg, Project* sourceProject) {
     waitForExport();
 
     this->project = nullptr;
+    this->shaderSourceProject = sourceProject;
     this->settings = nullptr;
     this->settingsHolder.reset();
     this->config = cfg;
@@ -8460,7 +8463,7 @@ bool editor::Exporter::buildAndSaveShaders() {
 
             try {
                 // Synchronous build without cache
-                ShaderData resultData = shaderBuilder.buildShaderForExport(shaderKey, project, backend);
+                ShaderData resultData = shaderBuilder.buildShaderForExport(shaderKey, project ? project : shaderSourceProject, backend);
                 if (backend == ShaderBackend::D3D11 && config.shaderOutputFormat != ShaderOutputFormat::Json &&
                         !ShaderBuilder::compileHlslBytecode(resultData)) {
                     d3d11Source = true;

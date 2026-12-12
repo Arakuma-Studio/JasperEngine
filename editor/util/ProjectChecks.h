@@ -296,12 +296,13 @@ namespace jasperengine::editor {
         static void invalidateShaderCaches(Project* project);
         // Main thread: resolves an unknown type and registers the fork; returns its ShaderKey
         static ShaderKey prepareShaderCheck(Project* project, ShaderUse& use);
-        // Any thread: compiles the fork with the editor's shader builder for the editor's
-        // backend (ShaderBuilder::buildShaderForExport), the files read from the project. A UI
+        // Any thread: compiles the fork with the editor's shader builder for `backend` (default:
+        // the editor's own; ShaderBuilder::buildShaderForExport), the files read from the project. A UI
         // effect's manifest is checked first (HTMLUI-FX-0014 effect-manifest at its line, no
         // compile then); a compile error is HTMLUI-FX-0015 effect-shader-compile at the .frag
         // line, and the compiled variant is checked against the manifest (its parameter block)
-        static ShaderCheck runShaderCheck(Project* project, const ShaderUse& use, ShaderKey shaderKey, ShaderData* built = nullptr);
+        static ShaderCheck runShaderCheck(Project* project, const ShaderUse& use, ShaderKey shaderKey, ShaderData* built = nullptr,
+                                          std::optional<ShaderBackend> backend = std::nullopt);
         // {shader, type, ok, errors, log} (log and errors only on failure); a UI effect adds
         // effect, form (paint/filter) and, on failure, code
         static nlohmann::json toJson(const ShaderCheck& check);
