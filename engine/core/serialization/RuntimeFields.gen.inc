@@ -1714,6 +1714,9 @@ const FieldEntry kBody_ImageComponent_fields[] = {
     JE_RF(ImageComponent, patchMarginTop, 0x69f50c3fu, UInt),
     JE_RF(ImageComponent, patchMarginBottom, 0xdc0b90b7u, UInt),
     JE_RF(ImageComponent, textureScaleFactor, 0x5463dd98u, Float),
+    JE_RF(ImageComponent, pixelsPerUnitMultiplier, 0x0fe44d75u, Float),
+    JE_RF(ImageComponent, childrenInsideMargins, 0x7f245002u, Bool),
+    JE_RF(ImageComponent, clipChildren, 0xff570265u, Bool),
 };
 const StructTable kBody_ImageComponent{"image", kBody_ImageComponent_fields, std::size(kBody_ImageComponent_fields)};
 

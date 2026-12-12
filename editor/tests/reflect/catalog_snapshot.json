@@ -8121,14 +8121,27 @@
    "icon": "ef80be",
    "key": "image",
    "known_keys": [
+    "childrenInsideMargins",
+    "clipChildren",
     "patchMarginBottom",
     "patchMarginLeft",
     "patchMarginRight",
     "patchMarginTop",
+    "pixelsPerUnitMultiplier",
     "textureScaleFactor"
    ],
    "name": "ImageComponent",
    "properties_of_default": {
+    "childrenInsideMargins": [
+     0,
+     0,
+     true
+    ],
+    "clipChildren": [
+     0,
+     0,
+     true
+    ],
     "patchMarginBottom": [
      9,
      128,
@@ -8146,6 +8159,11 @@
     ],
     "patchMarginTop": [
      9,
+     128,
+     true
+    ],
+    "pixelsPerUnitMultiplier": [
+     2,
      128,
      true
     ],
@@ -8156,6 +8174,16 @@
     ]
    },
    "properties_without_component": {
+    "childrenInsideMargins": [
+     0,
+     0,
+     true
+    ],
+    "clipChildren": [
+     0,
+     0,
+     true
+    ],
     "patchMarginBottom": [
      9,
      128,
@@ -8173,6 +8201,11 @@
     ],
     "patchMarginTop": [
      9,
+     128,
+     true
+    ],
+    "pixelsPerUnitMultiplier": [
+     2,
      128,
      true
     ],
@@ -29998,6 +30031,16 @@
    ]
   },
   "ImageComponent": {
+   "childrenInsideMargins": [
+    0,
+    0,
+    true
+   ],
+   "clipChildren": [
+    0,
+    0,
+    true
+   ],
    "patchMarginBottom": [
     9,
     128,
@@ -30015,6 +30058,11 @@
    ],
    "patchMarginTop": [
     9,
+    128,
+    true
+   ],
+   "pixelsPerUnitMultiplier": [
+    2,
     128,
     true
    ],
