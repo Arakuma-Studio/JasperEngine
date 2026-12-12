@@ -308,11 +308,11 @@ function TapFlash:init()
     RegisterEngineEvent(self, "onUpdate")
 end
 
-function TapFlash:onUpdate(dt)
+function TapFlash:onUpdate()
     if Input.getKeyDown(Input.KEY_SPACE) then flashLeft = 0.3 end
     if flashLeft > 0 then
         self.scene:setBackgroundColor(1, 1, 1, 1)
-        flashLeft = flashLeft - dt
+        flashLeft = flashLeft - Engine.deltatime
     else
         self.scene:setBackgroundColor(0, 0, 0, 1)
     end
