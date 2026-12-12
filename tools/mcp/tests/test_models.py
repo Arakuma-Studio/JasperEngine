@@ -446,14 +446,29 @@ async def test_collapse_single_root(ed: Editor):
     await ed.call("delete_entities", entities=[created])
 
     # one undo: the full hierarchy, where it was
-    await ed.call("undo", scope="project")
+    undone = await ed.call("undo", scope="project")
+    meta = (models / "toilet.fbx.meta").read_text()
+    ed.check("collapseSingleRoot: false" in meta, f"the undo writes the sidecar back: {undone!r}\n{meta}")
     await ed.call("reimport_models", paths=["assets/models/toilet.fbx"], timeout=600)
+    glb = ed.project / ".jasperengine" / "imported" / "models" / "toilet.fbx.glb"
+
+    async def reimported():
+        data = glb.read_bytes()
+        doc = json.loads(data[20:20 + int.from_bytes(data[12:16], "little")])
+        return any(n.get("name") == "RootNode" for n in doc.get("nodes", []))
+
+    await wait_until(ed, "the import to have its RootNode again", reimported)
 
     async def restored():
         c = await centre(toilet)
         return c if abs(c[1] - 0.9) < 0.01 else None
 
-    near(await wait_until(ed, "the undo to reload the full hierarchy", restored), [2, 0.9, 3], "undo puts it back")
+    try:
+        back = await wait_until(ed, "the undo to reload the full hierarchy", restored)
+    except harness.TestFailure:
+        console = await ed.call("read_console", contains="toilet", limit=30)
+        ed.fail(f"not reloaded: {await hierarchy(ed, toilet)!r}\n{[e['message'] for e in console['entries']]!r}")
+    near(back, [2, 0.9, 3], "undo puts it back")
     ed.check_eq(await hierarchy(ed, toilet), before, "the same GameObjects with the same values")
 
     await ed.check_error("set_model_import_settings", paths=["assets/models/box.gltf"], settings={"collapse_single_root": True},
