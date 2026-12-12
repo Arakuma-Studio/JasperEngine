@@ -169,6 +169,12 @@ namespace jasperengine::editor::sprite {
 
         void attach(Project* project);
         Project* getProject() const { return project; }
+        // The project's texture sheets (and layered PSDs) resolve through the import cache before
+        // attach(), which the main loop does after the load: the scenes the load opens would
+        // otherwise read a texture with a Sprite Mode as its single frame (#1015). Builds nothing;
+        // a no-op once attached. Null, or releaseSheets(owner), removes it.
+        void provideSheets(Project* owner);
+        void releaseSheets(Project* owner);
         // main thread, every loop: adopts finished builds; true when something changed
         bool update();
 
@@ -243,6 +249,7 @@ namespace jasperengine::editor::sprite {
         };
 
         Project* project = nullptr;
+        Project* sheetsOwner = nullptr;   // the project provideSheets() serves
         mutable std::mutex mutex;   // results, remaps, member cache (the provider and jobs read them)
         std::map<std::string, std::shared_ptr<const AtlasBuildResult>> results;
         std::map<std::string, std::shared_ptr<const AtlasBuildResult>> attempts;

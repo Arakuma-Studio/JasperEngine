@@ -38,7 +38,8 @@ namespace jasperengine {
         static bool find(const std::string& sourceRef, std::string& fileOut);
 
         using Provider = std::function<bool(const std::string& sourceRef, std::string& fileOut)>;
-        // the editor's cache; null goes back to the export's index.json
+        // the editor's cache; null goes back to the export's index.json. Either setter clears
+        // SpriteSheetPool: a sheet loaded through the previous answers is loaded again
         static void setProvider(Provider provider);
         static bool hasProvider();
         // S45's editor answers (atlases, their remaps, texture sheets): asked before the provider,

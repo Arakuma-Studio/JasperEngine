@@ -2000,6 +2000,9 @@ namespace jasperengine::editor{
         // profile's overrides here, and the open project, its file and the engine stay as they are.
         static std::shared_ptr<Project> makeSettingsSnapshot(Project& source);
         bool isSettingsSnapshot() const { return settingsSnapshot; }
+        // Stream::decodeProject, after the settings and before the first scene: sprite sheets
+        // resolve through this project's import cache from the first scene on (#1015)
+        void provideImportedSheets();
 
         // ---- The project's shader list (docs/specs/S64-shader-lists.md). One source for an export,
         // generate_shaders, get_build_info, Play's startup and the Build Settings window:

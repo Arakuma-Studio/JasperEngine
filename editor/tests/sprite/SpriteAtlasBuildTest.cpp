@@ -8,7 +8,9 @@
 // names, order, sizes and pivots, an unchanged page keeps its file, and a legacy sprite's inline
 // rects (crossing the trim too) map onto the same pixels of the page. A finished build never
 // removes the pages of a newer one written to its folder, and an export builds in a folder of its
-// own. The GPU tests' atlas (engine/tests/core/fixtures/sprite-atlas/) is this builder's output.
+// own. A page file left damaged (empty, cut short, zeros, garbage) is written again by the next
+// build, never trusted by its name. The GPU tests' atlas (engine/tests/core/fixtures/sprite-atlas/)
+// is this builder's output.
 
 #include "SpriteAtlasTestSupport.h"
 #include "support/EditorTestSupport.h"
@@ -472,6 +474,47 @@ TEST(SpriteAtlasBuild, GpuFixtureIsTheBuildersOutput) {
         } else {
             EXPECT_EQ(committed, bytes) << name << " differs from the builder's (JASPER_TEST_UPDATE_GOLDEN=1 writes it)";
         }
+    }
+}
+
+// a page's name is its pixels' hash: a damaged file of that name (a power cut) is replaced by the
+// next build, not kept for its name
+TEST(SpriteAtlasBuild, ADamagedPageIsWrittenAgain) {
+    editor::test::ensureEngine();
+    ScratchDir dir("damaged-page");
+    std::map<std::string, PixelImage> sources;
+    std::vector<AtlasMemberInput> members;
+    for (int i = 0; i < 3; i++) {
+        const std::string path = "items/item" + std::to_string(i) + ".png";
+        sources[path] = memberImage(16, 16, IntRect{2, 2, 12, 12}, i);
+        members.push_back(textureMember(dir, path, sources[path]));
+    }
+    const AtlasBuildInput input = atlasInput(dir, members);
+    std::shared_ptr<AtlasBuildResult> first = SpriteAtlasBuilder::get().build(input);
+    ASSERT_TRUE(first->ok) << first->error.message;
+    ASSERT_FALSE(first->pages.empty());
+    const std::filesystem::path page = first->pageFile(0);
+    const std::string good = spriteAtlasBuildReadFile(page);
+    ASSERT_FALSE(good.empty());
+    const std::vector<std::pair<std::string, std::string>> damage = {
+        {"empty", std::string()}, {"cut short", good.substr(0, good.size() / 2)},
+        {"zeros", std::string(good.size(), '\0')}, {"garbage", std::string(good.size(), 'x')}};
+    for (const auto& [name, text] : damage) {
+        SCOPED_TRACE(name);
+        {
+            std::ofstream out(page, std::ios::binary | std::ios::trunc);
+            out << text;
+        }
+        // the build runs again (its record gone: not the cache hit that adopts the folder as it is)
+        std::filesystem::remove(input.outDir / "build.json");
+        std::shared_ptr<AtlasBuildResult> again = SpriteAtlasBuilder::get().build(input);
+        ASSERT_TRUE(again->ok) << again->error.message;
+        ASSERT_EQ(again->pageFile(0), page);
+        EXPECT_TRUE(again->pages[0].written);
+        EXPECT_EQ(spriteAtlasBuildReadFile(page), good);
+        size_t compared = 0;
+        expectLossless(*again, sources, compared);
+        EXPECT_GT(compared, 0u);
     }
 }
 

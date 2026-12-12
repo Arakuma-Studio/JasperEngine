@@ -5025,6 +5025,10 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         project->setInputSchemeOverride("auto");
     project->setCustomResolutions(workspace.getCustomResolutions());
 
+    // the scenes below read their sprites' sheets (the frame names): through this project's
+    // import cache, not the textures' single frame (#1015)
+    project->provideImportedSheets();
+
     // Which scenes are open is a per-user choice, so the tab list decides it. With no
     // workspace yet, the first scene opens, as it does for a fresh clone.
     std::set<std::string> openedScenePaths;

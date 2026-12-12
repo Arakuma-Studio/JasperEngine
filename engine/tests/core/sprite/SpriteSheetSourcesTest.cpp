@@ -5,7 +5,9 @@
 // sheets (grid with offset, spacing and skipped empty cells; multiple frames with pivots and
 // borders), "name@WxH" files, records that S44's SpriteSheetIO round-trips canonically, the
 // .spriteatlas and remapped-texture sources through ImportedAssets, and a legacy inline rect
-// mapped into the page that packs its (trimmed) texture.
+// mapped into the page that packs its (trimmed) texture. A provider installed after the pool
+// loaded a source (the editor's, attached after a project's first scenes decoded: #1015) is the
+// one the next load asks.
 
 #include <gtest/gtest.h>
 
@@ -16,6 +18,7 @@
 #include "sprite/SpriteSheetSources.h"
 
 #include "ImageCompare.h"
+#include "TestSystem.h"
 #include "TestTempDir.h"
 
 #include <filesystem>
@@ -271,6 +274,72 @@ TEST(SpriteSheetSources, InlineRectMapsIntoTheTrimmedPage) {
     EXPECT_TRUE(SpriteSheetSources::isPacked("legacy/sheet.png"));
     EXPECT_FALSE(SpriteSheetSources::isPacked("legacy/other.png"));
     SpriteSheetPool::invalidate("legacy/sheet.png");
+}
+
+// #1015: the pool loaded a texture with a Sprite Mode before the editor's sheet provider was
+// there (its single frame) and an .aseprite file before the import provider was (a failure it
+// remembers); installing each provider is enough for the next load to go through it
+TEST(SpriteSheetSources, AProviderInstalledLaterIsAskedAtOnce) {
+    test::TestTempDir dir("sheet-sources-late-provider");
+    test::TestSystem::get().setAssetPath(dir.path().string());
+    std::filesystem::create_directories(dir.path() / "sprites");
+    ASSERT_TRUE(test::writePng((dir.path() / "sprites" / "strip.png").string(), std::vector<uint8_t>(32 * 8 * 4, 255), 32, 8));
+    auto stripOf = [](const std::string& source) {
+        SpriteSheetData sheet;
+        sheet.source = source;
+        sheet.pages.push_back({"sprites/strip.png", 32, 8});
+        for (int i = 0; i < 4; i++) {
+            SpriteFrame frame;
+            frame.name = "strip_" + std::to_string(i);
+            frame.rect = Rect(static_cast<float>(i * 8), 0.0f, 8.0f, 8.0f);
+            frame.key = SpriteSheetSources::frameTextureKey(frame.rect);
+            frame.sourceSize = Vector2(8.0f, 8.0f);
+            frame.pivot = Vector2(4.0f, 4.0f);
+            sheet.frames.push_back(frame);
+        }
+        return sheet;
+    };
+    const std::string texture = "sprites/strip.png", aseprite = "sprites/hero.aseprite";
+    const std::string textureRecord = writeSourceText(dir.path() / "strip.json", writeSheet(stripOf(texture)));
+    const std::string asepriteRecord = writeSourceText(dir.path() / "hero.json", writeSheet(stripOf(aseprite)));
+    SpriteSheetPool::invalidate(texture);
+    SpriteSheetPool::invalidate(aseprite);
+
+    // no provider yet: the texture is its one frame, the .aseprite file fails (remembered)
+    std::shared_ptr<const SpriteSheetData> single = SpriteSheetPool::get(texture);
+    ASSERT_TRUE(single);
+    EXPECT_EQ(single->frameCount(), 1);
+    EXPECT_FALSE(SpriteSheetPool::get(aseprite));
+    EXPECT_FALSE(SpriteSheetPool::get(aseprite));
+    const uint64_t generation = SpriteSheetPool::generation(texture);
+
+    {
+        FakeProvider provider;
+        provider.files[ImportedAssets::reference(texture, "sheet")] = textureRecord;
+        std::shared_ptr<const SpriteSheetData> sheet = SpriteSheetPool::get(texture);
+        ASSERT_TRUE(sheet);
+        EXPECT_EQ(sheet->frameCount(), 4);
+        EXPECT_EQ(sheet->findFrame("strip_2"), 2);
+        // what a sprite holding the single frame checks to load it again
+        EXPECT_NE(SpriteSheetPool::generation(texture), generation);
+    }
+    // the import provider (S44's) for the .aseprite file
+    ImportedAssets::setProvider([&](const std::string& ref, std::string& out) {
+        if (ref != ImportedAssets::reference(aseprite, "sheet")) return false;
+        out = asepriteRecord;
+        return true;
+    });
+    std::shared_ptr<const SpriteSheetData> hero = SpriteSheetPool::get(aseprite);
+    ImportedAssets::setProvider(nullptr);
+    ASSERT_TRUE(hero);
+    EXPECT_EQ(hero->frameCount(), 4);
+    // and back without one: what the providers answered goes with them
+    std::shared_ptr<const SpriteSheetData> again = SpriteSheetPool::get(texture);
+    ASSERT_TRUE(again);
+    EXPECT_EQ(again->frameCount(), 1);
+    SpriteSheetPool::invalidate(texture);
+    SpriteSheetPool::invalidate(aseprite);
+    test::TestSystem::get().setAssetPath("");
 }
 
 }  // namespace SpriteSheetSourcesTest_cpp
