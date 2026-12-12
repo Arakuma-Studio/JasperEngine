@@ -15,6 +15,7 @@
 #include "lighting/BakedLightingData.h"
 #include "component/ParticleSystemComponent.h"
 #include "component/PointsComponent.h"
+#include "component/RectTransformComponent.h"
 #include "component/LineRendererComponent.h"
 #include "component/TrailRendererComponent.h"
 #include "component/SortingGroupComponent.h"
@@ -5584,6 +5585,21 @@ void editor::Stream::decodeSceneProjectEntities(Project* project, SceneProject* 
         throw;
     }
     sceneProject->reservedEntityIds.clear();
+
+    // Building a prefab instance over its prefab changes sizes and positions as an edit would, which
+    // asks the next layout to turn them back into anchor offsets under whatever canvas lays it out
+    // first. An instance root's placement is in the file in full (PREFABS.md, default overrides), and a
+    // stretched element's size and position only follow its anchors: their offsets are the file's
+    // (#997: a size saved for a landscape UI stayed one in a portrait Play, and a save wrote it). A
+    // member moved through a position override still takes its offsets from that position.
+    auto layouts = sceneProject->scene->getComponentArray<RectTransformComponent>();
+    for (size_t i = 0; i < layouts->size(); i++) {
+        RectTransformComponent& layout = layouts->getComponentFromIndex(i);
+        const bool stretched = layout.anchorPointLeft != layout.anchorPointRight && layout.anchorPointTop != layout.anchorPointBottom;
+        if (layout.needUpdateAnchorOffsets && (stretched || sceneProject->scene->findComponent<PrefabComponent>(layouts->getEntity(i)))) {
+            layout.needUpdateAnchorOffsets = false;
+        }
+    }
 
     CameraTextureLink::resolve(sceneProject->scene);
     reportUnknownSortingLayers(sceneProject->scene);
