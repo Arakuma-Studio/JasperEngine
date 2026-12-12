@@ -322,14 +322,15 @@ return TapFlash
 """
 
 TAP = [{"type": "key", "key": "space", "hold_frames": 0}]
-DRIFT = re.compile(r"^(\d+) frame\(s\) \([0-9.]+ s of game time\) ran between the end of send_input")
+DRIFT = re.compile(r"(?m)^(\d+) frame\(s\) \([0-9.]+ s of game time\) ran between the end of send_input")
 FLASH_SCENE: dict = {}
 
 
 async def flash_scene(ed: Editor) -> int:
     if FLASH_SCENE.get("ed") is not ed:
-        made = (await ed.call("create_scene", name="TapFlash", type="3D", path="scenes/TapFlash"))["scene"]["id"]
-        await ed.call("create_entity", scene=made, type="camera", name="Main Camera", position=[0, 2, 8])
+        # 2D: the background colour is what the camera clears to (a 3D scene draws its sky over it)
+        made = (await ed.call("create_scene", name="TapFlash", type="2D", path="scenes/TapFlash"))["scene"]["id"]
+        await ed.call("create_entity", scene=made, type="camera", name="Main Camera")
         await ed.call("set_main_camera", scene=made, entity="Main Camera")
         holder = await ed.call("create_entity", scene=made, type="empty", name="Flash")
         await ed.call("create_script", kind="lua", name="TapFlash", content=FLASH, scene=made, entity=holder["entity_id"])
@@ -365,13 +366,16 @@ async def test_held_game_shows_a_short_effect_after_input(ed: Editor):
             # Elapsed wall time is the contract here: idle time must not end the effect.
             await asyncio.sleep(0.4)
             shot = await shoot(ed)
-            ed.check(centre_brightness(shot.images[0][0]) > 200, f"run {run}: the flash is in the image")
-            ed.check("next" not in shot.structured or "send_input" not in shot.structured["next"],
+            ed.check(centre_brightness(shot.images[0][0]) > 200, f"run {run}: the flash is in the image: {shot.structured}")
+            ed.check(DRIFT.search(shot.structured.get("next", "")) is None,
                      f"run {run}: a held game needs no hint: {shot.structured}")
             images.add(shot.images[0][0])
             spans.add(round((await clock(ed))["game_time"] - before, 6))
             await ed.call("wait", frames=30)
-            ed.check(centre_brightness((await shoot(ed)).images[0][0]) < 50, f"run {run}: the flash ended after 0.5 s")
+            later = await shoot(ed)
+            left = (await ed.call("eval_lua", code="return {flashLeft, Engine.deltatime}"))["values"]
+            ed.check(centre_brightness(later.images[0][0]) < 50,
+                     f"run {run}: the flash ended after 0.5 s: {later.structured} (flashLeft, deltatime: {left})")
         ed.check_eq(len(images), 1, "the same image on every run")
         ed.check_eq(len(spans), 1, f"the same game time from the tap to the image: {spans}")
     finally:
@@ -387,7 +391,7 @@ async def test_screenshot_after_input_says_the_game_ran_on(ed: Editor):
     await ed.call("play", action="start", scene=scene, auto_pause=False, fixed_fps=60, time_scale=1)
     try:
         async def drift_frames(shot) -> int | None:
-            match = DRIFT.match((shot.structured or {}).get("next", ""))
+            match = DRIFT.search((shot.structured or {}).get("next", ""))
             if match:
                 ed.check("auto_pause: true" in shot.structured["next"], shot.structured["next"])
             return int(match.group(1)) if match else None
@@ -397,11 +401,12 @@ async def test_screenshot_after_input_says_the_game_ran_on(ed: Editor):
         # Elapsed wall time is the contract here: the game runs on while the agent decides.
         await asyncio.sleep(0.2)
         scene_shot = await ed.call_raw("screenshot", {"view": "scene", "max_width": 160})
-        ed.check(DRIFT.match((scene_shot.structured or {}).get("next", "")) is None, f"Scene view: {scene_shot.structured}")
-        first = await drift_frames(await shoot(ed))
+        ed.check(DRIFT.search((scene_shot.structured or {}).get("next", "")) is None, f"Scene view: {scene_shot.structured}")
+        shot = await shoot(ed)
+        first = await drift_frames(shot)
         now = (await clock(ed))["frames"]
         ed.check(first is not None and 1 <= first <= now - ended,
-                 f"the hint counts the frames since the latest input ended: {first} of {now - ended}")
+                 f"the hint counts the frames since the latest input ended: {first} of {now - ended}: {shot.structured}")
         ed.check(await drift_frames(await shoot(ed)) is None, "said once per input")
 
         await ed.call("send_input", events=TAP)
@@ -417,7 +422,7 @@ async def test_screenshot_after_input_says_the_game_ran_on(ed: Editor):
         await ed.call("send_input", events=TAP)
         await ed.call("play", action="stop")
         stopped = await ed.call_raw("screenshot", {"view": "game", "max_width": 160})
-        ed.check(DRIFT.match((stopped.structured or {}).get("next", "")) is None, f"edit mode: {stopped.structured}")
+        ed.check(DRIFT.search((stopped.structured or {}).get("next", "")) is None, f"edit mode: {stopped.structured}")
 
         await ed.call("play", action="start", scene=scene)
         await ed.call("play", action="pause")
