@@ -463,7 +463,7 @@ async def test_device_safe_area_is_not_stored(ed: Editor):
     saved = {}
     try:
         for device in ("none", "iphone_13"):
-            await ed.call("configure_game_view", device=device, orientation="portrait")
+            await ed.call("configure_game_view", **({"device": device, "orientation": "portrait"} if device != "none" else {"device": "none"}))
             await ed.call("screenshot", view="game", max_width=64)
             if device == "iphone_13":
                 shown = (await lua(ed, "return object('Banner', 'RectTransform').anchorPointTop", scene=s["scene"],

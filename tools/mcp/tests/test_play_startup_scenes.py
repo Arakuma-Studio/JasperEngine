@@ -155,7 +155,8 @@ end
 local c = s:getCanvasScaler().canvasSize
 local safe = Screen.safeArea
 return {ui = {c.x, c.y}, canvas = {Engine.canvasWidth, Engine.canvasHeight}, backdrop = rect('Backdrop'),
-        safe = rect('SafePanel'), screen_safe = {safe.width, safe.height}}
+        safe = rect('SafePanel'), screen_safe = {safe.width, safe.height}, holder = rect('HolderCopy'),
+        nested = rect('NestedSafe')}
 """
 
 
@@ -171,6 +172,14 @@ async def test_child_ui_scene_lays_out_for_the_play_resolution(ed: Editor):
         await ed.call("create_ui", scene=hud, root={"type": "image", "name": "Backdrop", "color": [1, 0, 0, 1],
                                                     "layout": {"anchor": "stretch"}})
         await ed.call("create_ui", scene=hud, root={"type": "safe_area", "name": "SafePanel"})
+        # as the reporter's HUD: a Safe Area panel inside a stretched prefab instance its script scales
+        await ed.call("create_ui", scene=hud, root={"type": "image", "name": "Holder", "color": [0, 0, 1, 0.5],
+                                                    "layout": {"anchor": "stretch"},
+                                                    "children": [{"type": "safe_area", "name": "NestedSafe"}]})
+        await ed.call("create_prefab", scene=hud, entity="Holder", path="prefabs/PortraitHolder.prefab")
+        await ed.call("delete_entities", scene=hud, entity="Holder")
+        await ed.call("instantiate_prefab", scene=hud, prefab="prefabs/PortraitHolder.prefab", name="HolderCopy")
+        await ed.call("set_transform", scene=hud, entity="HolderCopy", scale=[0.8, 0.8, 1])
         await ed.call("save_scene", scene=hud)
         main = (await ed.call("create_scene", name="PortraitMain", type="3D"))["scene"]["id"]
         camera = (await ed.call("create_entity", scene=main, type="camera", name="Main Camera", position=[0, 2, 8]))["entity_id"]
@@ -213,11 +222,13 @@ async def test_child_ui_scene_lays_out_for_the_play_resolution(ed: Editor):
 
         for front, ((width, height), got) in results.items():
             expected = portrait(width, height)
-            ed.check_eq([round(v) for v in got["canvas"]], expected, f"{front}: the game canvas: {results}")
-            ed.check_eq([round(v) for v in got["ui"]], expected, f"{front}: the UI size: {results}")
-            for panel in ("backdrop", "safe"):
-                ed.check(abs(got[panel][1] - expected[1]) <= 1 and abs(got[panel][0] - expected[0]) <= 1,
-                         f"{front}: {panel} covers the UI: {results}")
+            # (the game canvas is whole units: it may round down where the UI size has a fraction)
+            for what in ("canvas", "ui", "backdrop", "safe"):
+                ed.check(abs(got[what][0] - expected[0]) <= 1 and abs(got[what][1] - expected[1]) <= 1,
+                         f"{front}: the {what} size is the view's: {results}")
+            # the nested panel fills its scaled holder (no insets): its layout is the holder's
+            ed.check(abs(got["nested"][0] - got["holder"][0]) <= 1 and abs(got["nested"][1] - got["holder"][1]) <= 1,
+                     f"{front}: the nested Safe Area panel fills its holder: {results}")
     finally:
         await ed.call("configure_game_view", resolution="free")
         await ed.call("set_project_settings", values={"graphics.ui_scale": {"mode": "follow_game_canvas"}})
