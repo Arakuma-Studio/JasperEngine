@@ -1418,8 +1418,10 @@ namespace jasperengine::editor{
         // client's, which Play start did not save), else of its file
         SceneProject* createPlayRuntimeClone(const SceneProject* source);
         PlaySaveReport playSaveReport;
-        // ...from a scene node (the file's, or the played scene's Play-start snapshot)
-        SceneProject* createRuntimeCloneFromNode(const SceneProject* source, const YAML::Node& sceneNode);
+        // ...from a scene node (the file's, or the played scene's Play-start snapshot). A snapshot holds
+        // each prefab instance's members already, overrides applied: it is decoded as Stop restores it,
+        // without importing the instances' prefabs again (#1048)
+        SceneProject* createRuntimeCloneFromNode(const SceneProject* source, const YAML::Node& sceneNode, bool playSnapshot = false);
         // A load factory's first step: the session's scenes that load replaced (their scripts
         // unloaded) leave the game, so the stack is built anew as an exported build does
         void retireReplacedRuntimeScenes();
