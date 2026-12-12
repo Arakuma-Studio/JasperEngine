@@ -14,6 +14,7 @@
 
 #include "stb_image_write.h"
 #include "tiny_gltf.h"
+#include "json.hpp"
 
 #include "support/PosixCompat.h"
 
@@ -906,10 +907,23 @@ TEST(FbxImport, CollapseSingleRootOffImportsAsBefore) {
     // on main); with it false in the sidecar, too
     FbxProject plain("collapse-off", underOneNode(readText(fixture)));
     ASSERT_TRUE(FbxImporter::import(plain.fbx, plain.glb, plain.assets).success);
+    // every byte but the texture lookups' resolved paths, which name this run's temporary folder
     const std::vector<uint8_t> bytes = fileBytes(plain.glb);
+    ASSERT_GT(bytes.size(), 20u);
+    uint32_t jsonLength = 0;
+    std::memcpy(&jsonLength, bytes.data() + 12, sizeof(jsonLength));
+    ASSERT_LE(20u + jsonLength, bytes.size());
+    nlohmann::json doc = nlohmann::json::parse(bytes.begin() + 20, bytes.begin() + 20 + jsonLength);
+    for (nlohmann::json& texture : doc["asset"]["extras"]["jasperengineFbxImport"]["textures"]) {
+        texture.erase("filename");
+        texture.erase("absolute");
+    }
+    std::string hashed = doc.dump();
+    hashed.append(reinterpret_cast<const char*>(bytes.data()) + 20 + jsonLength, bytes.size() - 20 - jsonLength);
     uint64_t hash = 1469598103934665603ull;
-    for (uint8_t byte : bytes) hash = (hash ^ byte) * 1099511628211ull;
-    std::printf("[collapse off] import of %zu bytes, FNV-1a %016llx\n", bytes.size(), static_cast<unsigned long long>(hash));
+    for (unsigned char byte : hashed) hash = (hash ^ byte) * 1099511628211ull;
+    std::printf("[collapse off] import of %zu bytes, FNV-1a %016llx (without the run's temporary paths)\n", bytes.size(),
+                static_cast<unsigned long long>(hash));
     tinygltf::Model model;
     ASSERT_TRUE(plain.load(model));
     EXPECT_GE(nodeNamed(model, "RootNode"), 0);
