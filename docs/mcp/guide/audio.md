@@ -211,7 +211,10 @@ lowpass:setParameter("cutoff", 525, 0.9)
   one-shots, Sound Events and music hold it.
 - **Load state**: `src:getAudioSourceComponent().onLoad = function(ok) ... end` runs once for each
   `loadSound`, in a later audio update (never inside it), with false for a missing file. A
-  `fadeIn` of a clip still loading starts from silence with its voice.
+  `fadeIn` of a clip still loading starts from silence with its voice. A loading screen polls
+  `AudioSystem.getLoadState(path)` after `AudioSystem.preload(path)`: it turns Loaded or Failed by
+  itself. The editor's Play stop ends a game's preloads; the next Play may read Loaded from the
+  cache.
 - **One-shots**: `sound:playOneShot("sfx/coin.wav", 0.8)` adds a voice (the source's group,
   volume x scale, pitch, pan; 3D voices follow the source). Ten coins from one source overlap up
   to `maxVoices`; past it the oldest one-shot stops. `stop()` stops them too. A one-shot of a clip
