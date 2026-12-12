@@ -2015,7 +2015,7 @@ void registerAnimatorTools(McpRegistry& registry) {
             "from_player: a state per Animation Player clip.";
         tool.inputSchema = object({
             {"path", assetPath("")},
-            {"create", any("true, or {unity: an absolute Unity .controller, mirror_x: false for 2D}")},
+            {"create", any("{unity: absolute Unity .controller, mirror_x: false for 2D}")},
             {"from_player", entityRef("A GameObject with an Animation Player.")},
             {"ops", array(anyObject("{op, ...fields}"), "")},
             {"scene", sceneRef()}
@@ -2061,7 +2061,7 @@ void registerAnimatorTools(McpRegistry& registry) {
             "left_/right_ arm, hand, fingers, leg: 0..1 | bool | null unsets}, root_hierarchy, paths {\"Hips/Spine\": weight | "
             "{weight, children} | null removes} from the masked GameObject, from_model (every path under a GameObject, "
             "from_model_weight), preview_model. Rules: jasper://docs/animator. One project undo step.";
-        tool.inputSchema = object({{"path", assetPath("")}, {"create", any("true, or {unity: an absolute Unity .mask}")}, {"default", number("", 0, 1)}, {"body_parts", anyObject("")},
+        tool.inputSchema = object({{"path", assetPath("")}, {"create", any("{unity: absolute Unity .mask}")}, {"default", number("", 0, 1)}, {"body_parts", anyObject("")},
                                    {"root_hierarchy", boolean("")}, {"paths", anyObject("")}, {"from_model", entityRef()},
                                    {"from_model_weight", number("", 0, 1)}, {"preview_model", string("")}, {"scene", sceneRef()}}, {"path"});
         tool.annotations.readOnly = false;

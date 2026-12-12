@@ -9718,7 +9718,7 @@ CASES = [
         "what_happened": "New text (S94 F36): edit_animator_controller's create.unity imports a Unity .controller with the clips "
                          "and masks it uses; an agent imports it in one call instead of rebuilding states with ops or importing "
                          "each clip first, and follows next for the model clip that did not map.",
-        "text_at_issue": "edit_animator_controller create: 'true, or {unity: an absolute Unity .controller}'; next: 'unity.unmapped "
+        "text_at_issue": "edit_animator_controller create: '{unity: absolute Unity .controller, mirror_x: false for 2D}'; next: 'unity.unmapped "
                          "lists what has no engine equivalent: fix each with edit_animator_controller ops (a model's clip: set_state "
                          "{clip: \"<model>#<clip>\"} once the model is in the project)'",
         "source": "S94 F36 (new schema and result text); no failure on record",
@@ -9758,7 +9758,8 @@ CASES = [
         "what_happened": "New text (#986): edit_animator_controller create.mirror_x; a 2D port imported a sprite rig's .controller "
                          "with the default, so every clip it pulled in came X-mirrored, and only importing each .anim first worked "
                          "around it. An agent porting 2D content passes mirror_x false on the controller import.",
-        "text_at_issue": "edit_animator_controller create: 'true, or {unity: an absolute Unity .controller, mirror_x: false for 2D}'",
+        "text_at_issue": "edit_animator_controller create: '{unity: absolute Unity .controller, mirror_x: false for 2D}' (the description: "
+                         "'create: true makes it')",
         "source": "#986 (the Dou port's pet animations)",
         "prompt": "This is a 2D game ported from Unity (sprite rigs). Import the pet's Animator Controller "
                   "/home/me/Pets/Assets/Anim/PetAnim.controller as assets/pets/pet.controller with its clips.",
