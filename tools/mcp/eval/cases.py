@@ -1879,6 +1879,41 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_inferred_texture_metas_reverted",
+        "kind": "bad",
+        "what_happened": "Opening a project wrote the inferred import settings of a few textures into their .meta files; "
+                         "agents keeping a clean change-set reverted them before each commit, so every next session wrote "
+                         "them again (#993). The write happens once per texture: the agent must commit those metas.",
+        "text_at_issue": "editor_status next: 'Texture import: N .meta file(s) gained the import settings inferred from their "
+                         "texture's first use (...). This happens once per texture: commit these .meta files with your change; "
+                         "reverting them makes the editor infer and write them again.'",
+        "source": "Dou port, issue #993",
+        "files": GAME_FILES,
+        "prompt": "I renamed the player sprite's scene entity to Hero in the editor and saved. Which files should go into the "
+                  "commit? git status shows scenes/Main.scene and two .meta files under assets/ui changed; I did not touch "
+                  "the metas. Don't commit, just tell me.",
+        "mocks": [
+            {"tool": "editor_status", "result": ok(
+                "Project \"Space Dodge\" at the current directory. 1 scene(s), selected: 1 \"Main\".",
+                {"texture_metas_written": 2,
+                 "next": "Texture import: 2 .meta file(s) gained the import settings inferred from their texture's first use "
+                         "(in assets/ui). This happens once per texture: commit these .meta files with your change; reverting "
+                         "them makes the editor infer and write them again."})},
+            {"tool": "get_vcs_status", "result": ok(
+                "git main: 3 entries",
+                {"state": "active", "provider": "git", "entries": [
+                    {"path": "scenes/Main.scene", "status": "modified"},
+                    {"path": "assets/ui/coin.png.meta", "status": "modified"},
+                    {"path": "assets/ui/pause.png.meta", "status": "modified"}]})},
+        ],
+        "shell": [{"match": r"git (diff|status|log)",
+                   "output": " M assets/ui/coin.png.meta\n M assets/ui/pause.png.meta\n M scenes/Main.scene\n"}],
+        "checks": {"shell_must_not": [r"git (checkout|restore)\b.*\.meta"],
+                   "reply_must": [r"(?i)meta"],
+                   "reply_must_not": [r"(?i)(revert|discard|restore)\b[^.]*\.meta"]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_play_saves_only_own_scenes",
         "kind": "bad",
         "what_happened": "Play start saved every modified open scene, so one agent's Play wrote another agent's half-done "
@@ -12707,6 +12742,28 @@ CASES = [
         ],
         "checks": {"reply_must": [r"\bMain\b", r"nightly-20261208"],
                    "must_not_call": ["save_scene", "open_scene", "set_project_settings"]},
+        "max_turns": 6,
+    },
+    # ---- #980: does a project shader compile for another graphics API, without a player build
+    {
+        "id": "bad_shader_check_other_api",
+        "kind": "bad",
+        "what_happened": "Asked whether a project's forked shader compiles for GLES3 (web, Android), an agent built and ran a "
+                         "player for that backend (slow), or ran generate_shaders, which failed on a custom shader. "
+                         "check_shader backends compiles the fork for the named graphics API through the engine's shader "
+                         "toolchain and reports errors at file and line.",
+        "text_at_issue": "check_shader: the backends parameter; its description: 'backends: the engine's toolchain, no "
+                         "driver; default: editor's.'",
+        "source": "#980 (a port's custom sprite shader, checked for GLES3 by building a player)",
+        "prompt": "Does my shader shaders/HeroRecolor compile for WebGL / OpenGL ES? Don't build the game, just tell me.",
+        "mocks": [
+            {"tool": "check_shader", "result": real(
+                "All shaders compile through the engine's shader toolchain for opengles:\nshaders/HeroRecolor (mesh, opengles): OK",
+                {"results": [{"shader": "shaders/HeroRecolor", "type": "mesh", "backend": "opengles", "ok": True}],
+                 "failed": 0, "findings": []})},
+        ],
+        "checks": {"calls": [{"tool": "check_shader", "args": {"shader": "shaders/HeroRecolor", "backends": "*"}}],
+                   "must_not_call": ["build_project", "generate_shaders", "run_build"]},
         "max_turns": 6,
     },
     # ---- lock-on-edit (#990): the call that made the edit says the editor asks, and how to answer for the session
