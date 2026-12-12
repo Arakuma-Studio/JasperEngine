@@ -3280,6 +3280,19 @@ const FieldEntry kBody_SpringBonesComponent_fields[] = {
 };
 const StructTable kBody_SpringBonesComponent{"springbones", kBody_SpringBonesComponent_fields, std::size(kBody_SpringBonesComponent_fields)};
 
+const FieldEntry kBody_AmbienceZoneComponent_fields[] = {
+    JE_RF(AmbienceZoneComponent, enabled, 0x5f100598u, Bool),
+    JE_RF(AmbienceZoneComponent, shape, 0x689dfb0cu, Enum),
+    JE_RF(AmbienceZoneComponent, radius, 0x34349531u, Float),
+    JE_RF(AmbienceZoneComponent, size, 0x3548b7a2u, Vector3),
+    JE_RF(AmbienceZoneComponent, priority, 0x048bb04bu, Int),
+    JE_RF(AmbienceZoneComponent, requireLineOfSight, 0x96bcec6eu, Bool),
+    JE_RF(AmbienceZoneComponent, events, 0x03a33946u, Array),
+    JE_RF(AmbienceZoneComponent, snapshot, 0xd58ec443u, String),
+    JE_RF(AmbienceZoneComponent, fadeTime, 0x6ced538cu, Float),
+};
+const StructTable kBody_AmbienceZoneComponent{"ambiencezone", kBody_AmbienceZoneComponent_fields, std::size(kBody_AmbienceZoneComponent_fields)};
+
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
     JE_RF_COMPONENT(ScriptComponent, "script", 0x203e6faau),
@@ -3421,6 +3434,7 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(VisualEffectComponent, "visualeffect", 0x0a70f310u),
     JE_RF_COMPONENT(LightProbeGroupComponent, "lightprobegroup", 0x93217782u),
     JE_RF_COMPONENT(SpringBonesComponent, "springbones", 0x2155fb73u),
+    JE_RF_COMPONENT(AmbienceZoneComponent, "ambiencezone", 0xe25b361fu),
     JE_RF_COMPONENTS_END
 };
 
