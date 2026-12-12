@@ -74,8 +74,9 @@ namespace jasperengine::bundle {
 
         bool ok() const { return status.empty(); }
         // the bundle's name: the manifest's, else the envelope's, else the file's
-        std::string name() const;
-        uint64_t stamp() const;
+        // (exported one by one: the editor's Play calls them across the engine library on Windows)
+        JASPERENGINE_API std::string name() const;
+        JASPERENGINE_API uint64_t stamp() const;
     };
 
     // Opens and checks one file (any thread: it touches nothing shared)
