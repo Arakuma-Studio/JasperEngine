@@ -75,7 +75,9 @@ copied.
 - R8. Cost when unused: nothing on the GPU. On the CPU, a bit test per UI element in the update and
   in the raycast; the Slider array is never walked.
 - R9. The Lua field setters of `ScrollbarComponent` and `ProgressbarComponent` (and of
-  `SliderComponent`) raise the component's update flag. `needUpdate*` stays readable and writable
+  `SliderComponent`) raise the component's update flag, and so does an edit of their fields from
+  `set_properties`, `set_runtime_property` or undo (`UpdateFlags_UI_Widget`; before, only the
+  Inspector did). `needUpdate*` stays readable and writable
   for old scripts, and the guide says it is never needed.
 
 ## Acceptance

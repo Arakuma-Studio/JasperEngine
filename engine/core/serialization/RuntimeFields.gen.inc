@@ -3228,6 +3228,18 @@ const FieldEntry kBody_LightProbeGroupComponent_fields[] = {
 };
 const StructTable kBody_LightProbeGroupComponent{"lightprobegroup", kBody_LightProbeGroupComponent_fields, std::size(kBody_LightProbeGroupComponent_fields)};
 
+const FieldEntry kBody_SliderComponent_fields[] = {
+    JE_RF(SliderComponent, interactable, 0x824fd7d0u, Bool),
+    JE_RF_ENTITY(SliderComponent, fillRect, 0x6f7ab76du, Entity),
+    JE_RF_ENTITY(SliderComponent, handleRect, 0xbc2fb44eu, Entity),
+    JE_RF(SliderComponent, direction, 0x70dd8f0bu, Enum),
+    JE_RF(SliderComponent, minValue, 0xb886276bu, Float),
+    JE_RF(SliderComponent, maxValue, 0x0ca6f679u, Float),
+    JE_RF(SliderComponent, wholeNumbers, 0xa98492f9u, Bool),
+    JE_RF(SliderComponent, value, 0xce0aa597u, Float),
+};
+const StructTable kBody_SliderComponent{"slider", kBody_SliderComponent_fields, std::size(kBody_SliderComponent_fields)};
+
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
     JE_RF_COMPONENT(ScriptComponent, "script", 0x203e6faau),
@@ -3368,6 +3380,7 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(MapImportComponent, "mapimport", 0x76851128u),
     JE_RF_COMPONENT(VisualEffectComponent, "visualeffect", 0x0a70f310u),
     JE_RF_COMPONENT(LightProbeGroupComponent, "lightprobegroup", 0x93217782u),
+    JE_RF_COMPONENT(SliderComponent, "slider", 0x6eac67fcu),
     JE_RF_COMPONENTS_END
 };
 

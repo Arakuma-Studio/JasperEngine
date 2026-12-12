@@ -625,7 +625,8 @@ async def test_unknown_names_route_and_change_nothing(ed: Editor):
     got = (await ed.call("get_entity", scene=scene, entity="Crash", properties=list(styled)))["components"]["linerenderer"]
     check(got["useWorldSpace"] is True and got["numCapVertices"] == 4 and abs(got["widthMultiplier"] - 1) < 1e-6,
           f"kept: {got}")
-    keys = got["widthCurve"]["keys"]
+    curve = got["widthCurve"]
+    keys = curve["keys"] if isinstance(curve, dict) else curve
     check(abs(keys[0][1] - 0.021114635750000003) < 1e-5 and abs(keys[-1][1] - 0.065) < 1e-5, f"widthCurve kept: {got['widthCurve']}")
     colors = got["colorGradient"]["colorKeys"]
     check(abs(colors[0][1] - 0.3) < 1e-3 and abs(colors[0][2] - 1) < 1e-3, f"colorGradient kept: {got['colorGradient']}")

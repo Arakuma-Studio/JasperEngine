@@ -376,6 +376,18 @@ async def test_slider_created_set_and_dragged_in_play(ed: Editor):
     got = component_values(await ed.call("get_entity", scene=sid, entity="Bet", components=["slider"]), "slider")
     ed.check(got["value"] == 60, f"undo gives 60 back: {got['value']!r}")
     await ed.call("set_properties", scene=sid, entity="Bet", values={"slider": {"value": 25}})
+    # a Scrollbar's step written over MCP moves its bar at the next layout, as a Slider's value does
+    made = await ed.call("create_ui", scene=sid, root={"type": "scrollbar", "name": "Scroll",
+                                                     "layout": {"anchor": "top_left", "position": [900, 100], "size": [20, 200]}})
+    bar = (made.get("root") or made)["bar"]["id"]
+    await ed.call("set_properties", scene=sid, entity="Scroll", values={"scrollbar": {"barSize": 0.25, "step": 0}})
+    await frame(ed)
+    before = component_values(await ed.call("get_entity", scene=sid, entity=bar, components=["recttransform"]), "recttransform")
+    await ed.call("set_properties", scene=sid, entity="Scroll", values={"scrollbar": {"step": 1}})
+    await frame(ed)
+    after = component_values(await ed.call("get_entity", scene=sid, entity=bar, components=["recttransform"]), "recttransform")
+    ed.check(after["anchorPointTop"] > before["anchorPointTop"] + 0.5, f"the bar went to the end: {before['anchorPointTop']} -> {after['anchorPointTop']}")
+    await ed.call("delete_entities", scene=sid, entity="Scroll")
     shot = await ed.call_raw("screenshot", {"view": "game", "max_width": 1280})
     (ed.scratch.root / "slider-edit.png").write_bytes(shot.images[0][0])
     await ed.call("save_scene", scene=sid, path="scenes/Buttons")
