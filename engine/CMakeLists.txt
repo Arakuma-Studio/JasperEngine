@@ -1882,6 +1882,7 @@ set(JASPERENGINE_SRCS
     core/object/SortingGroup.cpp
     core/object/Outline.cpp
     core/object/DecalProjector.cpp
+    core/object/ui/WorldMarker.cpp
     core/object/VisualEffect.cpp
     core/object/SpriteSkin.cpp
     core/object/tilemap/Grid.cpp
@@ -1922,6 +1923,7 @@ set(JASPERENGINE_SRCS
     core/object/environment/Fog.cpp
     core/object/environment/LocalVolumetricFog.cpp
     core/object/environment/FogZone.cpp
+    core/object/environment/PostProcessingVolume.cpp
     core/object/environment/ReflectionProbe.cpp
     core/object/environment/Skybox.cpp
     core/object/environment/Water.cpp
@@ -1995,6 +1997,9 @@ set(JASPERENGINE_SRCS
     core/render/AtmospherePresets.cpp
     core/render/FogProfile.cpp
     core/render/FogResolve.cpp
+    core/render/PostProcessingProfile.cpp
+    core/render/PostProcessingResolve.cpp
+    core/render/RuntimeDecals.cpp
     core/render/AtmosphereQuality.cpp
     core/render/BufferRender.cpp
     core/render/CameraRender.cpp
@@ -2075,6 +2080,7 @@ set(JASPERENGINE_SRCS
     core/script/binding/SortingClassesLua.cpp
     core/script/binding/OutlineLua.cpp
     core/script/binding/DecalProjectorLua.cpp
+    core/script/binding/WorldMarkerLua.cpp
     core/script/binding/VisualEffectLua.cpp
     core/script/binding/SpriteSkinLua.cpp
     core/script/binding/SpringBonesLua.cpp
@@ -2174,6 +2180,7 @@ set(JASPERENGINE_SRCS
     core/subsystem/RenderSystemSpriteBatch.cpp
     core/subsystem/UISystem.cpp
     core/subsystem/UISystemPointer.cpp
+    core/subsystem/UISystemWorldMarker.cpp
     core/subsystem/UISystemNavigation.cpp
     core/subsystem/UISystemBitmapText.cpp
     core/subsystem/GamepadCursor.cpp
@@ -2236,6 +2243,7 @@ set(JASPERENGINE_SRCS
     core/util/ContentHash.cpp
     core/util/CubeLut.cpp
     core/util/DecalGeometry.cpp
+    core/util/OffscreenIndicator.cpp
     core/util/FontFace.cpp
     core/util/FontRegistry.cpp
     core/util/FrameLimiter.cpp
@@ -2541,8 +2549,10 @@ if(JASPERENGINE_TESTS)
     set_property(SOURCE core/pool/AnimationClipPool.cpp core/animation/ModelSubClips.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_ANIM_TEST_HOOKS)
     # the editor's Draw Modes (render/ViewDrawMode.h), which the GPU suites draw: on the sources that
-    # draw them (the headers declare the same whatever the define)
+    # draw them and the compiler that builds the material channel modes' variant (the headers
+    # declare the same whatever the define)
     set_property(SOURCE core/subsystem/RenderSystem.cpp core/subsystem/RenderSystemBatch.cpp core/subsystem/RenderSystemBakedLighting.cpp renders/sokol/SokolObject.cpp
+                        core/shader/ShaderVariantCompiler.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_VIEW_DRAW_MODES)
     # the test_tint GPU quirk (the equivalence checks' red control): its catalogue entry and its lever
     set_property(SOURCE core/device/GpuQuirks.cpp renders/sokol/SokolCamera.cpp

@@ -52,6 +52,24 @@ namespace{
          "Baked receivers in their summed baked bounce light alone; other meshes in slate"},
         {ViewDrawMode::LIGHT_PROBES, "light_probes", "Light Probes", "Baked Lighting",
          "The shaded scene with the bake's light probes as spheres in their light, and the Light Probe Groups' boxes"},
+        {ViewDrawMode::UNLIT, "unlit", "Unlit", "Material",
+         "Each material's base colour and emission, without lights or fog, its transparency kept"},
+        {ViewDrawMode::ALBEDO, "albedo", "Albedo", "Material",
+         "Each material's base colour (texture, colour and vertex tint), opaque"},
+        {ViewDrawMode::NORMALS, "normals", "Normals", "Material",
+         "The world-space shading normal, normal map included: red X, green Y, blue Z"},
+        {ViewDrawMode::ROUGHNESS, "roughness", "Roughness", "Material",
+         "The material's roughness as grey: black smooth, white rough"},
+        {ViewDrawMode::METALLIC, "metallic", "Metallic", "Material",
+         "The material's metallic as grey: black dielectric, white metal"},
+        {ViewDrawMode::AMBIENT_OCCLUSION, "ambient_occlusion", "Ambient Occlusion", "Material",
+         "The material's ambient occlusion as grey: its map times its vertex colour mask"},
+        {ViewDrawMode::EMISSION, "emission", "Emission", "Material",
+         "The material's emissive colour alone"},
+        {ViewDrawMode::MIPMAPS, "mipmaps", "Mipmaps", "Texture",
+         "The base colour texture's mip level: blue where it could be larger, red where it is larger than the view needs"},
+        {ViewDrawMode::VALIDATE_ALBEDO, "validate_albedo", "Validate Albedo", "Texture",
+         "Non-metal albedo against the Material Checks range: red too dark, blue too bright, else its luminance; metals dark grey"},
         {ViewDrawMode::RENDER_COST, "render_cost", "Render Cost", "Performance",
          "Each GameObject tinted by what it cost the view's last frame (Metric: draw calls, triangles or shadow draws), blue cheapest to red the most; measured unbatched, as every analysis mode draws"},
     };
@@ -98,6 +116,16 @@ const char* editor::drawModeHelp(ViewDrawMode mode){
     for (const DrawModeName& name : kDrawModes)
         if (name.mode == mode) return name.help;
     return "";
+}
+
+std::string editor::drawModeKeyList(){
+    std::string list;
+    for (int i = 0; i < SCENE_DRAW_MODE_COUNT; i++){
+        if (i > 0)
+            list += i + 1 == SCENE_DRAW_MODE_COUNT ? " or " : ", ";
+        list += kDrawModes[i].key;
+    }
+    return list;
 }
 
 const char* editor::drawModeLabel(ViewDrawMode mode){
@@ -273,6 +301,59 @@ void editor::drawRenderCostLegend(ImDrawList* drawList, ImVec2 imageMin, ImVec2 
         drawList->AddRectFilled(ImVec2(a, y), ImVec2(b, y + line), IM_COL32(channel(rgb[0]), channel(rgb[1]), channel(rgb[2]), 255));
     }
     drawList->AddText(ImVec2(x0 + rampWidth + Theme::dpi(6.0f), y), IM_COL32(220, 220, 220, 255), high);
+}
+
+std::vector<TerrainOverlayLegendStop> editor::materialDrawModeLegend(ViewDrawMode mode, float minLuminance, float maxLuminance){
+    // the display colours includes/material_channel_view.glsl draws
+    std::vector<TerrainOverlayLegendStop> stops;
+    auto stop = [&stops](const Vector4& color, const std::string& label){
+        TerrainOverlayLegendStop entry;
+        entry.color = color;
+        entry.label = label;
+        stops.push_back(entry);
+    };
+    char line[96];
+    if (mode == ViewDrawMode::MIPMAPS){
+        stop(Vector4(0.1f, 0.3f, 1.0f, 1.0f), "Texture could be larger");
+        stop(Vector4(0.55f, 0.55f, 0.55f, 1.0f), "About right");
+        stop(Vector4(1.0f, 0.12f, 0.08f, 1.0f), "Larger than the view needs");
+        stop(Vector4(0.5f, 0.5f, 0.5f, 1.0f), "No texture: mid grey");
+    }else if (mode == ViewDrawMode::VALIDATE_ALBEDO){
+        std::snprintf(line, sizeof(line), "Too dark (below %.0f)", minLuminance);
+        stop(Vector4(0.9f, 0.1f, 0.1f, 1.0f), line);
+        std::snprintf(line, sizeof(line), "Within %.0f to %.0f: its luminance", minLuminance, maxLuminance);
+        stop(Vector4(0.6f, 0.6f, 0.6f, 1.0f), line);
+        std::snprintf(line, sizeof(line), "Too bright (above %.0f)", maxLuminance);
+        stop(Vector4(0.1f, 0.3f, 1.0f, 1.0f), line);
+        stop(Vector4(0.12f, 0.12f, 0.12f, 1.0f), "Metal or unlit: not checked");
+    }
+    return stops;
+}
+
+void editor::drawMaterialDrawModeLegend(ImDrawList* drawList, ImVec2 imageMin, ImVec2 imageMax, ViewDrawMode mode, float minLuminance, float maxLuminance){
+    const std::vector<TerrainOverlayLegendStop> stops = materialDrawModeLegend(mode, minLuminance, maxLuminance);
+    if (stops.empty())
+        return;
+    const float margin = Theme::dpi(8.0f);
+    const float swatch = ImGui::GetTextLineHeight();
+    const float line = ImGui::GetTextLineHeightWithSpacing();
+    const ImVec2 pad = Theme::dpi(ImVec2(8.0f, 6.0f));
+    const char* title = drawModeLabel(mode);
+    float width = ImGui::CalcTextSize(title).x;
+    for (const TerrainOverlayLegendStop& stop : stops)
+        width = std::max(width, swatch + Theme::dpi(4.0f) + ImGui::CalcTextSize(stop.label.c_str()).x);
+    const ImVec2 size(width + pad.x * 2.0f, line * (float)(stops.size() + 1) + pad.y * 2.0f);
+    const ImVec2 min(imageMin.x + margin, imageMin.y + margin);
+    (void)imageMax;
+    drawList->AddRectFilled(min, ImVec2(min.x + size.x, min.y + size.y), IM_COL32(20, 20, 20, 210), Theme::dpi(3.0f));
+    drawList->AddText(ImVec2(min.x + pad.x, min.y + pad.y), IM_COL32(255, 255, 255, 255), title);
+    for (size_t i = 0; i < stops.size(); i++){
+        const float y = min.y + pad.y + line * (float)(i + 1);
+        auto channel = [](float c){ return (int)std::clamp(c * 255.0f, 0.0f, 255.0f); };
+        const Vector4& c = stops[i].color;
+        drawList->AddRectFilled(ImVec2(min.x + pad.x, y), ImVec2(min.x + pad.x + swatch, y + swatch), IM_COL32(channel(c.x), channel(c.y), channel(c.z), 255));
+        drawList->AddText(ImVec2(min.x + pad.x + swatch + Theme::dpi(4.0f), y), IM_COL32(220, 220, 220, 255), stops[i].label.c_str());
+    }
 }
 
 void editor::drawTerrainOverlayLegend(ImDrawList* drawList, ImVec2 imageMin, ImVec2 imageMax, const std::string& title,

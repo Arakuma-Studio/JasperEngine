@@ -282,9 +282,10 @@ BatchBreak RenderSystem::meshBatchForm(Entity entity, Signature signature, MeshC
 #ifdef JE_VIEW_DRAW_MODES
     // the Scene view's LOD Level and Overdraw Draw Modes tint each object's material colour, which
     // a batch's vertex colours already carry (each drawn alone takes the tint); Vertex Color draws
-    // the mesh's own vertex colours, which a batch's replace
+    // the mesh's own vertex colours, which a batch's replace; the material channel modes read each
+    // object's own material block
     if ((rv().drawMode == ViewDrawMode::LOD_LEVEL || rv().drawMode == ViewDrawMode::OVERDRAW || rv().drawMode == ViewDrawMode::VERTEX_COLOR ||
-         rv().drawMode == ViewDrawMode::RENDER_COST) && !isDrawModeExempt(entity))
+         isMaterialChannelDrawMode(rv().drawMode) || rv().drawMode == ViewDrawMode::RENDER_COST) && !isDrawModeExempt(entity))
         return BatchBreak::DISABLED;
 #endif
     if (signature.test(scene->getComponentId<InstancedMeshComponent>()) || mesh.spriteInstanced)

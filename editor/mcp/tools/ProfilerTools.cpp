@@ -21,6 +21,9 @@
 #include "App.h"
 #include "Project.h"
 #include "render/RenderUtil.h"
+#include "reflect/Enums.h"
+#include "reflect/Reflect.h"
+#include "render/RuntimeDecals.h"
 #include "subsystem/CullingSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "render/DrawBatcher.h"
@@ -311,6 +314,11 @@ Json lightingStatsJson(const RenderSystem::LightingStats& stats, uint32_t tag){
     };
 }
 
+// an Every Frame render-to-texture camera nothing showed for this many frames gets get_render_stats' hint
+constexpr uint32_t RENDER_TEXTURE_IDLE_FRAMES = 120;
+// decals recycled in each of this many frames in a row get get_render_stats' hint (R44)
+constexpr uint32_t DECAL_RECYCLING_FRAMES = 30;
+
 // top_objects (docs/specs/profiler-attribution.md R24): the frame's GameObjects by a metric, the
 // draws no GameObject issued, and the totals they add up to
 Json topObjectsJson(Project* project, const RenderCostFrame& cost, RenderCostMetric metric, int top, std::string& next){
@@ -380,6 +388,41 @@ void getRenderStatsTool(const CallPtr& call){
         if (planar.planes > 0 || planar.passes > 0)
             data["planar_reflections"] = Json{{"planes", planar.planes}, {"passes", planar.passes}, {"fallbacks", planar.fallbacks},
                                               {"width", planar.width}, {"height", planar.height}};
+        // what each render-to-texture camera's Update Mode did last frame (only when any exists)
+        const std::vector<RenderSystem::RenderTextureCameraStats>& textureCameras = render->getRenderTextureCameraStats();
+        if (!textureCameras.empty()){
+            Json rows = Json::array();
+            std::string idle;
+            for (const RenderSystem::RenderTextureCameraStats& camera : textureCameras){
+                const std::string cameraName = sceneProject->scene->getEntityName(camera.entity);
+                rows.push_back({{"entity", camera.entity}, {"name", cameraName},
+                                {"update_mode", reflect::enumToken(reflect::enums::kCameraUpdateMode, (int)camera.mode)},
+                                {"rendered", camera.rendered},
+                                {"skip_reason", camera.skipReason ? Json(camera.skipReason) : Json(nullptr)},
+                                {"frames_without_consumer", camera.framesWithoutConsumer}});
+                if (camera.mode == CameraUpdateMode::EVERY_FRAME && camera.framesWithoutConsumer >= RENDER_TEXTURE_IDLE_FRAMES)
+                    idle += (idle.empty() ? "" : ", ") + ("'" + cameraName + "' (" + std::to_string(camera.entity) + ")");
+            }
+            data["render_texture_cameras"] = rows;
+            if (!idle.empty())
+                data["next"] = "Nothing drawn showed the texture of camera " + idle + " for " + std::to_string(RENDER_TEXTURE_IDLE_FRAMES) +
+                               " frames, yet it renders every frame: set its camera.updateMode to when_visible (set_properties).";
+        }
+        // the runtime decals' pool (R44; only when the scene has decals)
+        RuntimeDecalStats decals;
+        if (RuntimeDecals::getStats(sceneProject->scene, decals)){
+            Json byMaterial = Json::array();
+            for (const RuntimeDecalStats::Material& row : decals.byMaterial)
+                byMaterial.push_back({{"material", row.material}, {"count", row.count}, {"vertices", row.vertices}});
+            data["decals"] = {{"max", decals.max}, {"used", decals.used}, {"recycled", decals.recycled},
+                              {"recycled_last_frame", decals.recycledLastFrame}, {"by_material", byMaterial}};
+            if (decals.recyclingFrames >= DECAL_RECYCLING_FRAMES){
+                const std::string hint = "Decals were recycled in each of the last " + std::to_string(DECAL_RECYCLING_FRAMES) +
+                    " frames (" + std::to_string(decals.used) + " of " + std::to_string(decals.max) + " in use): raise Max Decals "
+                    "(set_project_settings decals.max_decals) or give the decals shorter lifetimes.";
+                data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + hint : hint;
+            }
+        }
         const RenderSystem::SceneInputDetails inputs = render->getSceneInputDetails();
         if (inputs.colorCopies > 0)
             data["scene_color_copies"] = Json{{"copies", inputs.colorCopies}, {"recopies", inputs.colorRecopies}};

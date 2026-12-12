@@ -7,6 +7,7 @@
 // and is left as it is; the file kinds the funnel dispatches on.
 
 #include "support/EditorTestSupport.h"
+#include "support/SystemTestAccess.h"
 #include "TempDir.h"
 
 #include "Project.h"
@@ -19,6 +20,7 @@
 #include "io/watch/FileWatchService.h"
 #include "pool/TextureDataPool.h"
 #include "procmat/ProceduralMaterialKind.h"
+#include "render/PostProcessingProfile.h"
 #include "reload/HotReloadService.h"
 #include "reload/handlers/ReloadHandlers.h"
 #include "subsystem/MeshSystem.h"
@@ -373,6 +375,55 @@ TEST_F(HotReloadServiceTests, VisualEffectChangeReloadsItsOpenDocument) {
     vfxedit::VisualEffectDocuments::removeObserver(observer);
     document->removeListener(listener);
     vfxedit::VisualEffectDocuments::closeAll();
+}
+
+// scene-rendering-controls R10: another program's write of a .postprofile reaches the volumes
+// using it on their next resolve (the library reads the file again); one nothing read yet is left
+// for its first use
+namespace {
+    // the editor's Platform answers the project's assets folder for assets-relative paths: the same
+    // here, for the profile library's reads (restored at the end of the test)
+    class HotReloadPostAssetsSystem : public System {
+    public:
+        std::string assets;
+        std::string getAssetPath() override { return assets; }
+        int getScreenWidth() override { return 1280; }
+        int getScreenHeight() override { return 720; }
+    };
+    struct HotReloadPostSystemScope {
+        HotReloadPostAssetsSystem system;
+        System* previous = nullptr;
+        explicit HotReloadPostSystemScope(const std::string& assets) { system.assets = assets; previous = SystemTestAccess::swap(&system); }
+        ~HotReloadPostSystemScope() { SystemTestAccess::swap(previous); }
+    };
+}
+
+TEST_F(HotReloadServiceTests, PostProfileChangeReachesItsVolumes) {
+    HotReloadPostSystemScope assetsSystem(project.getAssetsPath().string());
+    const fs::path file = project.getAssetsPath() / "PostProcessingProfiles" / "hot.postprofile";
+    // the key the volumes' references and the reload handler use
+    const std::string key = project.normalizeToAssetsRelative(file).generic_string();
+    PostProcessingSettings values;
+    values.exposure = -1.0f;
+    hotReloadServiceWriteText(file, PostProcessingProfileIO::write(PostProcessingProfileData::fromSettings(values, "hot")));
+    std::shared_ptr<const PostProcessingProfileData> before = PostProcessingProfileLibrary::get(key);
+    ASSERT_TRUE(before) << "the volumes read it";
+    EXPECT_FLOAT_EQ(before->values.exposure, -1.0f);
+    const uint32_t version = PostProcessingProfileLibrary::version(key);
+
+    values.exposure = -3.0f;
+    hotReloadServiceWriteText(file, PostProcessingProfileIO::write(PostProcessingProfileData::fromSettings(values, "hot")));
+    service.apply(ChangeSet::fromPaths({file}), ApplyOptions());
+    settle();
+    EXPECT_NE(PostProcessingProfileLibrary::version(key), version);
+    std::shared_ptr<const PostProcessingProfileData> after = PostProcessingProfileLibrary::get(key);
+    ASSERT_TRUE(after);
+    EXPECT_FLOAT_EQ(after->values.exposure, -3.0f) << "the next resolve reads the new file";
+    HotReloadService::Record record;
+    ASSERT_TRUE(service.lastRecordOf(reload::rel(project, file), record));
+    EXPECT_EQ(record.kind, "postprofile");
+    EXPECT_TRUE(record.ok);
+    PostProcessingProfileLibrary::clear();
 }
 
 TEST(ModelReloadTests, HierarchyMismatchIsReportedNotRebuilt) {
