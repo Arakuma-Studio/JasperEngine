@@ -25,6 +25,8 @@ namespace jasperengine{
         float speed = 1.0f;             // the state's speed times its speed parameter
         bool mirror = false;            // the state's Mirror (humanoid playback)
         bool footIK = false;            // the state's Foot IK (humanoid playback)
+        int variation = -1;             // the state's Variations: the clip in play (0-based), -1 when none
+        std::string variationClip;      // its path
     };
 
     // Unity's Animator (docs/animator.md, docs/specs/S21-animation.md D16): parameters, states,
@@ -91,6 +93,8 @@ namespace jasperengine{
         int getLayerCount() const;
         std::string getLayerName(int layer) const;
         int getLayerIndex(const std::string& name) const;
+        // restarts the generator of the states' Variations: the same seed replays the same picks
+        void setRandomSeed(double seed);
         // before the controller loaded, the weight waits for it (by layer index); a layer the
         // controller does not have is warned once
         void setLayerWeight(int layer, float weight);

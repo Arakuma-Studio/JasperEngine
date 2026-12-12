@@ -275,6 +275,10 @@ int QualityResolver::textureQuality(int projectQuality){
     return std::clamp(quality + qualityState().memoryDrop, 0, 3);
 }
 
+bool QualityResolver::springBones(){
+    return !resolvedCell(DeviceOverride::SpringBones).has_value();
+}
+
 bool QualityResolver::bloom(bool enabled){
     return enabled && !resolvedCell(DeviceOverride::Bloom).has_value();
 }

@@ -181,6 +181,8 @@ namespace jasperengine::editor::reflect {
     extern const ComponentDesc kLevelWorldDesc;
     extern const ComponentDesc kObjectLayerDesc;
     extern const ComponentDesc kMapImportDesc;
+    // SpringBonesReflect.cpp (skeleton-sharing-spring-bones-variations.md)
+    extern const ComponentDesc kSpringBonesDesc;
 
 }
 

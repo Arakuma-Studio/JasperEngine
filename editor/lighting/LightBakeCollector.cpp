@@ -13,7 +13,6 @@
 #include "component/LightProbeGroupComponent.h"
 #include "component/ReflectionProbeComponent.h"
 #include "component/SkyboxComponent.h"
-#include "component/Transform.h"
 #include "lighting/LightEffects.h"
 #include "texture/IBLEnvironment.h"
 #include "util/Angle.h"
@@ -557,7 +556,8 @@ namespace jasperengine::editor {
         auto probes = scene.getComponentArray<ReflectionProbeComponent>();
         for (size_t i = 0; i < probes->size(); i++){
             const Entity entity = probes->getEntity(i);
-            if (probes->getComponentFromIndex(i).mode == ReflectionProbeMode::BAKED && lbcFind<Transform>(scene, entity))
+            Vector3 position;
+            if (probes->getComponentFromIndex(i).mode == ReflectionProbeMode::BAKED && lightingtransform::worldPosition(scene, entity, position))
                 out.push_back(entity);
         }
         std::sort(out.begin(), out.end());
@@ -745,15 +745,16 @@ namespace jasperengine::editor {
             auto groups = scene.getComponentArray<LightProbeGroupComponent>();
             for (size_t i = 0; i < groups->size(); i++){
                 const Entity entity = groups->getEntity(i);
-                const Transform* transform = lbcFind<Transform>(scene, entity);
-                if (!transform) continue;
+                Vector3 position, scale;
+                if (!lightingtransform::worldPosition(scene, entity, position)) continue;
+                lightingtransform::worldScale(scene, entity, scale);
                 const LightProbeGroupComponent& group = groups->getComponentFromIndex(i);
-                const Vector3 half(std::fabs(group.size.x * transform->worldScale.x) * 0.5f, std::fabs(group.size.y * transform->worldScale.y) * 0.5f,
-                                   std::fabs(group.size.z * transform->worldScale.z) * 0.5f);
+                const Vector3 half(std::fabs(group.size.x * scale.x) * 0.5f, std::fabs(group.size.y * scale.y) * 0.5f,
+                                   std::fabs(group.size.z * scale.z) * 0.5f);
                 LightBakeProbeGroup box;
                 box.entity = entity;
-                box.boxMin = transform->worldPosition - half;
-                box.boxMax = transform->worldPosition + half;
+                box.boxMin = position - half;
+                box.boxMax = position + half;
                 box.spacing = std::clamp(group.spacing, 0.25f, 16.0f);
                 input->probeGroups.push_back(box);
             }
@@ -761,19 +762,23 @@ namespace jasperengine::editor {
         }
         for (Entity entity : bakedReflectionProbes(scene)){
             const ReflectionProbeComponent& probe = *lbcFind<ReflectionProbeComponent>(scene, entity);
-            const Transform& transform = *lbcFind<Transform>(scene, entity);
+            // (bakedReflectionProbes: each has a Transform)
+            Vector3 scale;
+            Matrix4 model;
             LightBakeReflectionProbe capture;
             capture.entity = entity;
-            capture.position = transform.worldPosition;
+            lightingtransform::worldPosition(scene, entity, capture.position);
+            lightingtransform::worldScale(scene, entity, scale);
+            lightingtransform::modelMatrix(scene, entity, model);
             capture.resolution = captureResolution(probe.resolution);
             capture.nearClip = probe.nearClip;
             capture.farClip = probe.farClip;
             capture.includeSky = probe.includeSky;
             capture.cullingMask = probe.cullingMask;
             // its influence box as RenderSystem::selectReflectionProbe makes it
-            const Vector3 center = transform.modelMatrix * probe.boxOffset;
-            const Vector3 half(std::fabs(probe.boxSize.x * transform.worldScale.x) * 0.5f, std::fabs(probe.boxSize.y * transform.worldScale.y) * 0.5f,
-                               std::fabs(probe.boxSize.z * transform.worldScale.z) * 0.5f);
+            const Vector3 center = model * probe.boxOffset;
+            const Vector3 half(std::fabs(probe.boxSize.x * scale.x) * 0.5f, std::fabs(probe.boxSize.y * scale.y) * 0.5f,
+                               std::fabs(probe.boxSize.z * scale.z) * 0.5f);
             capture.boxMin = center - half;
             capture.boxMax = center + half;
             capture.inputsHash = reflectionInputsHash(capture.resolution, probe.nearClip, probe.farClip, probe.includeSky, probe.cullingMask);
