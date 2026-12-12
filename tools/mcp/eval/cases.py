@@ -1826,6 +1826,30 @@ CASES = [
         "max_turns": 6,
     },
     {
+        "id": "bad_lua_screen_width_is_pixels",
+        "kind": "bad",
+        "what_happened": "A Unity port fell back to Engine.canvasWidth because Screen.width read nil (#1083); Unity's "
+                         "Screen.width is the screen in pixels, which Screen.width now gives (the canvas is another size).",
+        "text_at_issue": "Guide lua-api 2.5.1 Screen table, the Screen.width / Screen.height row",
+        "source": "#1083 (a game port on nightly-20261211)",
+        "files": {**GAME_FILES,
+                  "scripts/swipe_input.lua": "local Swipe = {}\n\n"
+                                             "-- Unity: adjustedSensitivity = swipeSensitivity * Screen.width / 1080 (pixels)\n"
+                                             "function Swipe:adjustedSensitivity(swipeSensitivity)\n"
+                                             "    return swipeSensitivity * (Screen.width or Engine.canvasWidth) / 1080\n"
+                                             "end\n\nreturn Swipe\n"},
+        "prompt": "scripts/swipe_input.lua ports a Unity line that scales by Screen.width in pixels. It falls back to the "
+                  "canvas width because Screen.width used to be nil. Make it use what Unity's Screen.width means, without "
+                  "workarounds that are no longer needed; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/swipe_input.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/swipe_input.lua": [r"Screen\.width"]},
+                   "file_must_not": {"scripts/swipe_input.lua": [r"canvasWidth"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_canvas_project_yaml_key",
         "kind": "bad",
         "what_happened": "An agent passed project.yaml's canvasWidth/canvasHeight to set_project_settings; the error listed "
@@ -2540,6 +2564,35 @@ CASES = [
         "checks": {"file_must": {"scripts/zone_registry.lua": [r"\.exists"]},
                    "must_not_call": ["play"]},
         "max_turns": 14,
+    },
+    {
+        "id": "bad_lua_rewrap_after_move_to_scene",
+        "kind": "bad",
+        "what_happened": "A port re-found every cached child after SceneManager.moveGameObjectToScene because wrappers made "
+                         "before a move raised 'it was destroyed' (#1082); they now follow the moved GameObject, so the "
+                         "re-find code is not needed.",
+        "text_at_issue": "Guide lua-api persistence table, moveGameObjectToScene row (wrappers made before the move follow it) "
+                         "and the Rules 'Wrappers' line",
+        "source": "#1082 (a game port on nightly-20261211)",
+        "files": {**GAME_FILES,
+                  "scripts/popup_host.lua": "local Popup = {}\n\nfunction Popup:init()\n"
+                                            "    local go = self.gameObject\n"
+                                            "    self.labels = { go:findChild(\"Panel/Title\"), go:findChild(\"Panel/Body\") }\n"
+                                            "end\n\n"
+                                            "function Popup:show(title, body)\n"
+                                            "    SceneManager.moveGameObjectToScene(self.gameObject, Engine.scene)\n"
+                                            "    self.labels[1].name = title\n    self.labels[2].name = body\nend\n\n"
+                                            "return Popup\n"},
+        "prompt": "scripts/popup_host.lua moves the popup into the level before showing it, then uses the child wrappers it "
+                  "cached in init. Do the cached wrappers in self.labels need any change to keep working after the move? "
+                  "Change the script only if it is needed; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/popup_host.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must_not": {"scripts/popup_host.lua": [r"findChild[\s\S]*findChild[\s\S]*findChild",
+                                                                 r"GameObject\.find\("]},
+                   "must_not_call": ["play"]},
+        "max_turns": 12,
     },
     {
         "id": "bad_lua_child_scene_start_order",
