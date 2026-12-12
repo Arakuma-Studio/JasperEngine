@@ -474,7 +474,8 @@ void setModelImportSettingsTool(const CallPtr& call) {
             bool unresolved = false;
             for (const fs::path& fbx : fbxPaths) {
                 FbxImporter::Result::Relayout relayout;
-                if (!FbxImporter::takeRelayout(fbx, relayout)) continue;
+                // read, not taken: the Console tells it once the scene's models reload
+                if (!FbxImporter::getRelayout(fbx, relayout)) continue;
                 std::string line;
                 Json entry = ModelAudit::relayoutJson(*project, project->normalizeToAssetsRelative(fbx).generic_string(), relayout, line);
                 unresolved = unresolved || entry.value("unresolved_count", 0) > 0;
