@@ -197,6 +197,10 @@ namespace jasperengine{
         std::map<voxel::BlockKey, voxel::MeshId> getVisibleBlocks(Entity owner) const;
         // For tests: run everything queued to the end, on this thread where it can
         void finishPendingWork();
+        // Work only this system's updates move on: builds queued or running, uploads waiting for their
+        // frame. An editor that draws a scene on demand keeps drawing while it is true (a chunk the
+        // renderer still loads is RenderSystem::isAllLoaded's). False at once with no volume.
+        bool hasPendingWork() const;
         // Tiers can change at runtime (Auto follows the terrain's)
         VoxelTier resolveTier(const VoxelVolumeComponent& component) const;
 

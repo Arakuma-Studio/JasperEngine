@@ -30,8 +30,8 @@ namespace jasperengine::editor::vcsfiles {
             "# Build output.\n"
             "build/\n"
             "\n"
-            "# The Recorder's movies and image sequences.\n"
-            "Recordings/\n"
+            "# The Recorder's movies and image sequences (a Recordings folder deeper down holds assets).\n"
+            "/Recordings/\n"
             "\n"
             "# Per-developer IDE configuration.\n"
             ".vscode/\n"
@@ -39,7 +39,7 @@ namespace jasperengine::editor::vcsfiles {
             "*.user\n"
             "\n"
             "# Written by the game while it runs, Play mode included.\n"
-            "UserSettings.xml\n"
+            "/UserSettings.xml\n"
             "\n"
             "# The editor's own settings and layout, left here by an editor started in this\n"
             "# folder (older versions; they now go to the user's config directory).\n"
@@ -47,11 +47,17 @@ namespace jasperengine::editor::vcsfiles {
             "/editor_layout_v2.ini\n"
             "\n"
             "*.log\n"
-            ".DS_Store\n"
-            "Thumbs.db\n"
             "\n"
             "# What a conflicted merge leaves next to a file.\n"
             "*.orig\n"
+            "\n"
+            "# A game test's Data snapshots are what the game wrote, committed whole, whatever\n"
+            "# the lines above say.\n"
+            "!/Tests/Data/**\n"
+            "!/GameTests/Data/**\n"
+            "\n"
+            ".DS_Store\n"
+            "Thumbs.db\n"
             "\n"
             "# The editor's half-written saves, renamed over their file a moment later: git\n"
             "# must not stat them (\"git add -A\" fails on one that is gone).\n"
@@ -81,6 +87,12 @@ namespace jasperengine::editor::vcsfiles {
         // scene merge driver, and a format before prefabs)
         const char* const legacyAttributeLines[] = {
             "*.scene text eol=lf", "*.prefab text eol=lf", "*.bundle text eol=lf"
+        };
+
+        // Lines earlier editors generated into the .gitignore that the current block anchors to the
+        // project's root: a file of before the end marker loses them, not keeps them as the user's
+        const char* const legacyIgnoreLines[] = {
+            "Recordings/", "UserSettings.xml"
         };
 
         std::vector<std::string> splitLines(const std::string& text) {
@@ -148,6 +160,7 @@ namespace jasperengine::editor::vcsfiles {
         static const std::set<std::string> ignore = [] {
             std::set<std::string> lines;
             for (const std::string& line : splitLines(ignoreBlock())) lines.insert(normalise(line));
+            for (const char* line : legacyIgnoreLines) lines.insert(normalise(line));
             lines.insert(normalise(endMarker));
             lines.erase("");
             return lines;

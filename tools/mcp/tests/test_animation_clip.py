@@ -1124,7 +1124,11 @@ async def test_guide_names_exist(ed: Editor):
               "max_slide_mm", "matching_ground_speed_mps", "contact_source", "max_step_mm", "baseline_step_mm", "foot_lock",
               # a Button transition value (button.transition, ui-components) and get_animation's
               # start_offset, reported only when an Animation has one (runtime-core)
-              "sprite_swap", "start_offset"}
+              "sprite_swap", "start_offset",
+              # Wear on Skeleton and Spring Bones (skeleton-sharing-spring-bones-variations): get_model_info's
+              # wear.bind_pose, add_component's values key and sample_animation_pose's simulation report
+              # (test_animator covers them)
+              "bind_pose", "spring_bones", "max_deflection_deg", "settle_seconds", "at_limit"}
     words = set(re.findall(r"(?<![\w./:-])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\w(])", text))
     unknown = sorted(w for w in words if w not in known)
     ed.check(not unknown, f"the guide names unknown things: {unknown}")
