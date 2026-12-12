@@ -430,8 +430,11 @@ async def test_collapse_single_root(ed: Editor):
     ed.check(any(u.get("file", "").endswith("toilet_lid.anim") and u.get("new") == "" for u in relayout.get("unresolved", [])),
              f"the clip's path is listed with its new one: {relayout!r}")
     ed.check("relayout" in json.dumps(r.get("next", "")), f"next points at it: {r!r}")
-    lines = [e["message"] for e in (await ed.call("read_console", since=cursor, contains="Collapse Single Root", limit=50))["entries"]]
-    ed.check(lines, "the Console says it too")
+
+    async def said():
+        return (await ed.call("read_console", since=cursor, contains="Collapse Single Root is on", limit=50))["entries"]
+
+    await wait_until(ed, "the Console to say it too (once the scene's model reloads)", said)
 
     async def collapsed():
         info = await model_info(ed, toilet)
@@ -443,7 +446,10 @@ async def test_collapse_single_root(ed: Editor):
     ed.check(not any(name == "RootNode" for _, name, _ in after), f"no RootNode: {after!r}")
     created = (await ed.call("create_entity", type="model", name="Placed", model="assets/models/toilet.fbx", position=[-4, 0, 1]))["entity_id"]
     near(await centre(created), [-4, 0, 1], "a model created at a Unity transform stands at it")
-    await ed.call("delete_entities", entities=[created])
+    origin = (await ed.call("create_entity", type="model", name="AtOrigin", model="assets/models/toilet.fbx",
+                            position=[0, 0, 0]))["entity_id"]
+    near(await centre(origin), [0, 0, 0], "the origin given is kept too, not the node's 0.9 m")
+    await ed.call("delete_entities", entities=[created, origin])
 
     # one undo: the full hierarchy, where it was
     undone = await ed.call("undo", scope="project")

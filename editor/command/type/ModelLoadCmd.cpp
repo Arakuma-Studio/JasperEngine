@@ -532,6 +532,15 @@ void editor::ModelLoadCmd::finalizeLoad(){
         restoreMorphWeights(scene, newModel);
     }
 
+    // the values a creation gave win over the file's root, whenever the load ends
+    if (isNewModel && (keepPosition || keepRotation || keepScale)){
+        Transform& transform = scene->getComponent<Transform>(entity);
+        if (keepPosition) transform.position = keptPosition;
+        if (keepRotation) transform.rotation = keptRotation;
+        if (keepScale) transform.scale = keptScale;
+        transform.needUpdate = true;
+    }
+
     // a drop rests the loaded model on the surface it was dropped on
     if (hasDropSurface && isNewModel){
         Transform& transform = scene->getComponent<Transform>(entity);
@@ -671,6 +680,12 @@ void editor::ModelLoadCmd::setAsyncPending(bool pending){
     }
 }
 
+void editor::ModelLoadCmd::keepTransform(bool position, bool rotation, bool scale){
+    keepPosition = position;
+    keepRotation = rotation;
+    keepScale = scale;
+}
+
 void editor::ModelLoadCmd::finishPendingLoad(){
     if (!asyncPending){
         return;
@@ -782,6 +797,9 @@ bool editor::ModelLoadCmd::execute(){
     }
 
     isNewModel = model.filename.empty();
+    keptPosition = transform.position;
+    keptRotation = transform.rotation;
+    keptScale = transform.scale;
 
     // Save old component state
     const bool firstExecution = !oldModel.IsMap();

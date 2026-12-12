@@ -758,6 +758,21 @@ void createEntityRun(const CallPtr& call, bool waited) {
                 ++it;
             }
         }
+        // the Transform given goes before the load too and stays over the file's scene root (a
+        // collapsed root's own values, spec S94 F51): an async load ends after these steps
+        bool keepPosition = false, keepRotation = false, keepScale = false;
+        for (auto it = changes.begin(); it != changes.end();) {
+            if (it->component == ComponentType::Transform &&
+                    (it->property == "position" || it->property == "rotation" || it->property == "scale")) {
+                keepPosition = keepPosition || it->property == "position";
+                keepRotation = keepRotation || it->property == "rotation";
+                keepScale = keepScale || it->property == "scale";
+                loadOptions.push_back(*it);
+                it = changes.erase(it);
+            } else {
+                ++it;
+            }
+        }
         if (!loadOptions.empty()) {
             stepCount++;
             steps->addStep([project, sceneId, created, loadOptions](std::string& why) -> Command* {
@@ -770,8 +785,10 @@ void createEntityRun(const CallPtr& call, bool waited) {
             });
         }
         stepCount++;
-        steps->addStep([project, sceneId, created, modelStored](std::string&) -> Command* {
-            return new ModelLoadCmd(project, sceneId, *created, modelStored);
+        steps->addStep([project, sceneId, created, modelStored, keepPosition, keepRotation, keepScale](std::string&) -> Command* {
+            auto* load = new ModelLoadCmd(project, sceneId, *created, modelStored);
+            load->keepTransform(keepPosition, keepRotation, keepScale);
+            return load;
         });
     }
     if (!changes.empty()) {

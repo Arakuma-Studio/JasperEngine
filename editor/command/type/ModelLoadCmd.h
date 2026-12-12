@@ -62,6 +62,14 @@ namespace jasperengine::editor{
         bool reuseHierarchy = false;
         bool asyncPending = false;
         bool hasDropSurface = false;
+        // the Transform values a creation gave (create_entity), which a first load keeps over the
+        // file's scene root (taken when the load starts: an async load ends after the creation's steps)
+        bool keepPosition = false;
+        bool keepRotation = false;
+        bool keepScale = false;
+        Vector3 keptPosition;
+        Quaternion keptRotation;
+        Vector3 keptScale;
         Vector3 dropNormal = Vector3(0, 1, 0);
         bool dropAlign = false;
         Vector3 dropPoint;
@@ -203,6 +211,9 @@ namespace jasperengine::editor{
         // a Scene view drop: once loaded, the model's bottom rests on the surface at its position
         // (normal), its up axis turned onto the normal when align (S26 R16)
         void setDropSurface(const Vector3& normal, bool align);
+        // A new model keeps these Transform values of its GameObject: the file's scene root (a
+        // collapsed root's own values, spec S94 F51) fills only the others
+        void keepTransform(bool position, bool rotation, bool scale);
         // Terrain object placement: created quiet, under `parent`, with a local transform
         ModelLoadCmd(Project* project, uint32_t sceneId, const std::string& entityName, Entity parent, const Vector3& position, const Quaternion& rotation, const Vector3& scale, const std::string& modelPath);
         ~ModelLoadCmd() override;
