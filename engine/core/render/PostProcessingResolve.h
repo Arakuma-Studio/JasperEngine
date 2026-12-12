@@ -140,6 +140,9 @@ namespace jasperengine{
         // readable profile)
         static float currentWeight(Scene* scene, Entity entity);
         static float currentWeight(Scene* scene, Entity entity, const Vector3& camera);
+        // the weight the renderer drew the view of `camera` with (its own resolve, while it is at
+        // the camera's place), else currentWeight at that camera (the Inspector's Weight now)
+        static float drawnWeight(Scene* scene, Entity entity, Entity camera);
         // the warnings of R3 and R6 for a profile over the scene's settings (with what its volumes
         // and this profile turn on, and its colour LUT), one per field
         static std::vector<std::string> profileWarnings(Scene* scene, const PostProcessingProfileData& profile);

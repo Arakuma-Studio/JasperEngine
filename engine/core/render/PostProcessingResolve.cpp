@@ -8,6 +8,7 @@
 #include "component/PostProcessingVolumeComponent.h"
 #include "component/Transform.h"
 #include "render/FogResolve.h"
+#include "subsystem/RenderSystem.h"
 #include "util/CubeLut.h"
 #include "util/PostColorLut.h"
 
@@ -802,6 +803,15 @@ float PostProcessingScene::currentWeight(Scene* scene, Entity entity, const Vect
     if (!PostProcessingProfileLibrary::getRef(volume->profile))
         return 0.0f;
     return postVolumeWeight(*volume, postVolumeDistance(*volume, *transform, camera));
+}
+
+float PostProcessingScene::drawnWeight(Scene* scene, Entity entity, Entity camera){
+    if (!scene)
+        return 0.0f;
+    const Vector3 position = FogScene::cameraPosition(scene, camera);
+    const RenderSystem* render = scene->findSystem<RenderSystem>().get();
+    const PostProcessingResolve* resolve = render ? render->findPostProcessingResolve(camera) : nullptr;
+    return resolve && resolve->camera == position ? resolve->weightOf(entity) : currentWeight(scene, entity, position);
 }
 
 std::vector<std::string> PostProcessingScene::profileWarnings(Scene* scene, const PostProcessingProfileData& profile){

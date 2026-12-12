@@ -38,7 +38,6 @@
 #include "render/PostProcessingProfile.h"
 #include "render/PostProcessingResolve.h"
 #include "render/SceneRender.h"
-#include "subsystem/RenderSystem.h"
 #include "util/FileUtils.h"
 #include "util/UIProbe.h"
 #include "util/Util.h"
@@ -367,11 +366,7 @@ void editor::InspectorWindow::drawPostProcessingVolumeComponent(ComponentType cp
         const bool stopped = sceneProject->playState == ScenePlayState::STOPPED;
         Camera* viewCamera = stopped && sceneProject->sceneRender ? sceneProject->sceneRender->getCamera() : nullptr;
         const Entity camera = viewCamera ? viewCamera->getEntity() : scene->getCamera();
-        RenderSystem* render = scene->findSystem<RenderSystem>().get();
-        const PostProcessingResolve* resolve = render ? render->findPostProcessingResolve(camera) : nullptr;
-        const Vector3 position = FogScene::cameraPosition(scene, camera);
-        const float weight = resolve && resolve->camera == position ? resolve->weightOf(entities[0])
-                                                                    : PostProcessingScene::currentWeight(scene, entities[0], position);
+        const float weight = PostProcessingScene::drawnWeight(scene, entities[0], camera);
         char text[96];
         // (### keeps one id while the value changes: find_ui_item finds it scrolled away too)
         std::snprintf(text, sizeof(text), "Weight now %.2f at the %s###volume_weight_now", weight, stopped ? "Scene view camera" : "game camera");
