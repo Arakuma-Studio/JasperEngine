@@ -131,6 +131,18 @@ namespace {
             return texels;
         }
 
+        // the texture of the Sprite's material with this id (its base colour or a shader texture)
+        const Texture* shownTexture(const std::string& id){
+            const Material& material = sprite.getComponent<MeshComponent>().submeshes[0].material;
+            if (material.baseColorTexture.getId() == id)
+                return &material.baseColorTexture;
+            for (const auto& entry : material.shaderTextures){
+                if (entry.second.getId() == id)
+                    return &entry.second;
+            }
+            return nullptr;
+        }
+
         Texture* luaTexture(const char* global){
             return luabridge::getGlobal(L, global).unsafe_cast<Texture*>();
         }
@@ -228,10 +240,12 @@ TEST_F(TexturePixelsGpu, AReadWriteFileTextureKeepsItsPixelsAndShowsWrites){
     EXPECT_TRUE(texels[kTexels * kTexels - 1].is(255, 0, 0)) << "its top rows";
     Texture* texture = luaTexture("pixelsGpuFile");
     ASSERT_NE(texture, nullptr);
-    // (the Sprite's copy of the texture loaded them, into the pool's entry of the path)
-    std::shared_ptr<std::array<TextureData,6>> pooled = TextureDataPool::get(texture->getId());
-    ASSERT_NE(pooled, nullptr);
-    EXPECT_TRUE(pooled->at(0).hasPixels()) << "Read/Write: the pixels stay on the CPU after the first upload";
+    // the Sprite's copy of the texture is the one that drew, so the one whose pixels a release
+    // after the upload would have freed
+    const Texture* drawnTexture = shownTexture(texture->getId());
+    ASSERT_NE(drawnTexture, nullptr) << "the Sprite shows the file texture";
+    ASSERT_TRUE(drawnTexture->hasData());
+    EXPECT_TRUE(drawnTexture->getData().hasPixels()) << "Read/Write: the pixels stay on the CPU after the first upload";
     TextureRender* render = texture->getRender();
     ASSERT_NE(render, nullptr);
     EXPECT_GT(render->getLevelCount(), 1) << "the file's mip chain was uploaded";
