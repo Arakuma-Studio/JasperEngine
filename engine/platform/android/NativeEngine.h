@@ -110,6 +110,9 @@ private:
     EGLConfig mEglConfig;
 
     int mSurfWidth, mSurfHeight;
+    // prepareToRender made the surface or loaded the view: doFrame reports the view once, as for a
+    // new size (Engine::systemViewChanged raises onCanvasChanged on every call, so not every frame)
+    bool mViewChangePending;
     std::string mInternalDataPath;
 
     // Display.getRotation() in degrees as last read, and whether rotation 0 is portrait

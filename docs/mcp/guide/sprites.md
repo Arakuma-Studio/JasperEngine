@@ -85,7 +85,9 @@ Every error has `kind`, `field`, `message` and `fix`:
 
 ## Sprites from sheets: `set_sprite_frames`
 
-- `sheet`: an `.aseprite` file or a texture. The Sprite takes its frames from it (its inline
+- `sheet`: an `.aseprite` file or a texture, project-relative (`assets/sprites/hero.aseprite`) or
+  relative to the assets folder (`sprites/hero.aseprite`), as `set_properties` takes every asset
+  path; the scene stores the second form. The Sprite takes its frames from it (its inline
   frames and texture are then unused). `frame` is an index or a frame name. With an `.aseprite`
   sheet, `clips` (default `true`) lists the tag clips on the GameObject's Animation Player (added
   when missing, Default Clip a tag named `idle`, else the first, Play Automatically on).
