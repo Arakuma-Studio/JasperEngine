@@ -7,6 +7,12 @@ gamepad and TV navigation), UI scaling (Canvas Scaler), text outline and shadow,
 particles in the UI. The HTML/CSS UI is a separate system (`jasper://docs/html-ui`)
 that shares the Canvas Scaler and has `text-effect` and `<particle-system>`.
 
+Across scenes (a UI scene over a level, the persistent scene over both) a press and the mouse's
+hover go to what is drawn on top: the UI of the later scene layer, documents or component UI.
+What blocks them is what blocks them inside a scene and from the game: any active, visible Image
+(transparent too) unless it ignores events or a Canvas Group stops raycasts; a GameObject
+without an Image lets the press through.
+
 ## Canvas Group
 
 Unity's CanvasGroup (component key `canvasgroup`, "Canvas Group"): it affects the GameObject it

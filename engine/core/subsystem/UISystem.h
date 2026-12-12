@@ -333,6 +333,8 @@ namespace jasperengine{
         void validatePointers();
         // the end of a press: release (true) or cancel; then the touch's exit and its state
         void endPress(int pointerId, bool released);
+        // a primary press not on a focused element takes its keyboard focus (hit: the pressed one)
+        void pressElsewhereTakesFocus(Entity hit);
         void legacyPointerDown(UIPointerState& state);
         void legacyPointerMove(UIPointerState& state, CursorType& cursor);
         void legacyPointerUp(UIPointerState& state, bool released, bool overWidget);
@@ -544,9 +546,15 @@ namespace jasperengine{
         // right and middle button), a finger its fingerId; positions in canvas px. Each returns
         // whether the UI consumed the event (the pointer pressed a UI element).
         bool eventOnPointerDown(int pointerId, int button, float x, float y, bool touch);
+        // a press the UI of a scene drawn above took (Engine's press walk, #1009): for this
+        // scene's UI a press elsewhere (the focus and a selection go), no element pressed
+        void eventOnPointerDownCovered(int pointerId, int button, bool touch);
         bool eventOnPointerUp(int pointerId, int button, float x, float y, bool touch);
         // the mouse moves -1 (and its other held buttons); a finger its own state
-        bool eventOnPointerMove(int pointerId, float x, float y, bool touch);
+        bool eventOnPointerMove(int pointerId, float x, float y, bool touch) { return eventOnPointerMove(pointerId, x, y, touch, false); }
+        // covered: the pointer is over the UI of a scene drawn above (Engine's move walk), so it is
+        // over nothing here: hover leaves, a held press goes on (drags), the cursor is not set
+        bool eventOnPointerMove(int pointerId, float x, float y, bool touch, bool covered);
         // a touch cancelled, focus loss: the press ends without a click (D6)
         bool eventOnPointerCancel(int pointerId);
         // the mouse left the window: its hover goes (the press stays)
