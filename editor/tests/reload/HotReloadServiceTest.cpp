@@ -7,9 +7,15 @@
 // and is left as it is; the file kinds the funnel dispatches on.
 
 #include "support/EditorTestSupport.h"
+#include "support/ModelFixtures.h"
 #include "TempDir.h"
 
 #include "Project.h"
+#include "Scene.h"
+#include "animation/ClipBinding.h"
+#include "component/MeshComponent.h"
+#include "component/ModelComponent.h"
+#include "component/Transform.h"
 #include "dialogue/DialogueKind.h"
 #include "dialogue/DialogueProgram.h"
 #include "dialogue/DialogueRunner.h"
@@ -17,6 +23,7 @@
 #include "graph/GraphDocument.h"
 #include "graph/GraphRegistry.h"
 #include "io/watch/FileWatchService.h"
+#include "object/Model.h"
 #include "pool/TextureDataPool.h"
 #include "procmat/ProceduralMaterialKind.h"
 #include "reload/HotReloadService.h"
@@ -399,6 +406,106 @@ TEST(ModelReloadTests, HierarchyMismatchIsReportedNotRebuilt) {
     // a broken file throws with the parser's message (the reload keeps the old one)
     hotReloadServiceWriteText(file, "{ not json");
     EXPECT_THROW(MeshSystem::parseModelForReload(file.string()), std::runtime_error);
+}
+
+namespace {
+
+    // Root > Arm (a triangle), and Leg (a triangle) under Root when `leg`; Root marked as the
+    // model's own GameObject (Collapse Single Root, spec S94 F51) when `collapsed`
+    void writeArmModel(const fs::path& file, bool leg, bool collapsed) {
+        editor::test::GltfBuild build;
+        nlohmann::ordered_json primitive = {{"attributes", {{"POSITION", build.addFloats({0, 0, 0, 1, 0, 0, 0, 1, 0}, 3, 34962, true)}}},
+                                            {"indices", build.addIndices({0, 1, 2}, 5123)}};
+        build.json["meshes"].push_back({{"name", "Tri"}, {"primitives", {primitive}}});
+        nlohmann::ordered_json root = {{"name", "Root"}, {"translation", {0.0, 0.9, 0.0}}, {"children", leg ? nlohmann::ordered_json::array({1, 2}) : nlohmann::ordered_json::array({1})}};
+        build.json["nodes"] = nlohmann::ordered_json::array({root, {{"name", "Arm"}, {"mesh", 0}}});
+        if (leg) build.json["nodes"].push_back({{"name", "Leg"}, {"mesh", 0}});
+        nlohmann::ordered_json scene = {{"nodes", {0}}};
+        if (collapsed) scene["extras"] = {{"jasperengineModelRoot", true}};
+        build.json["scenes"] = nlohmann::ordered_json::array({scene});
+        build.json["scene"] = 0;
+        const std::vector<uint8_t> bytes = build.glb();
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+
+    Entity hotReloadNamed(Scene& scene, Entity root, const std::string& name) {
+        for (Entity child : anim::getChildren(&scene, root)) {
+            if (scene.getEntityName(child) == name) return child;
+            const Entity below = hotReloadNamed(scene, child, name);
+            if (below != NULL_ENTITY) return below;
+        }
+        return NULL_ENTITY;
+    }
+
+    // a GameObject the user hangs on a model node
+    Entity hangHat(Scene& scene, Entity node) {
+        const Entity hat = scene.createUserEntity();
+        scene.addComponent<Transform>(hat);
+        scene.setEntityName(hat, "Hat");
+        scene.addEntityChild(node, hat, false);
+        return hat;
+    }
+
+}
+
+TEST(ModelReloadTests, ANodeAddedKeepsWhatTheUserHungOnTheOthers) {
+    // main's rule: a reload pairs the GameObjects by name, so the user's additions stay
+    editor::test::ensureEngine();
+    TempDir dir;
+    const fs::path file = dir.path() / "arm.glb";
+    writeArmModel(file, false, false);
+    Scene scene;
+    Model model(&scene);
+    model.setPreserveHierarchy(true);
+    std::shared_ptr<MeshSystem> meshes = scene.getSystem<MeshSystem>();
+    ASSERT_TRUE(meshes->loadGLTF(model.getEntity(), file.string()));
+    const Entity arm = hotReloadNamed(scene, model.getEntity(), "Arm");
+    ASSERT_NE(arm, NULL_ENTITY);
+    const Entity hat = hangHat(scene, arm);
+
+    writeArmModel(file, true, false);
+    MeshSystem::adoptModelReload(MeshSystem::parseModelForReload(file.string()));
+    EXPECT_TRUE(meshes->reloadModelFile(file.string()));
+    meshes->createOrUpdateModel(model.getEntity(), scene.getComponent<ModelComponent>(model.getEntity()),
+                                scene.getComponent<MeshComponent>(model.getEntity()));
+    EXPECT_TRUE(scene.isEntityCreated(arm)) << "the Arm GameObject is the one it was";
+    ASSERT_TRUE(scene.isEntityCreated(hat));
+    EXPECT_EQ(scene.getComponent<Transform>(hat).parent, arm) << "the user's Hat stays on it";
+}
+
+TEST(ModelReloadTests, ACollapseChangeIsLeftToTheImportsReload) {
+    // Collapse Single Root turned on, then off: every node moves under the model, so the hot
+    // reload neither calls it the same hierarchy nor pairs its GameObjects by name (the editor's
+    // reload of the import rebuilds them and puts the user's additions back, ModelLoadCmd)
+    editor::test::ensureEngine();
+    for (bool collapsedBefore : {false, true}) {
+        SCOPED_TRACE(collapsedBefore ? "turned off" : "turned on");
+        TempDir dir;
+        const fs::path file = dir.path() / "arm.glb";
+        writeArmModel(file, false, collapsedBefore);
+        Scene scene;
+        Model model(&scene);
+        model.setPreserveHierarchy(true);
+        std::shared_ptr<MeshSystem> meshes = scene.getSystem<MeshSystem>();
+        ASSERT_TRUE(meshes->loadGLTF(model.getEntity(), file.string()));
+        const Entity arm = hotReloadNamed(scene, model.getEntity(), "Arm");
+        ASSERT_NE(arm, NULL_ENTITY);
+        const Entity hat = hangHat(scene, arm);
+        const auto loaded = scene.getComponent<ModelComponent>(model.getEntity()).gltfModel;
+
+        writeArmModel(file, false, !collapsedBefore);
+        std::shared_ptr<MeshSystem::ModelReload> parsed = MeshSystem::parseModelForReload(file.string());
+        std::string why;
+        EXPECT_FALSE(MeshSystem::modelHierarchyMatches(*parsed, why));
+        EXPECT_NE(why.find("Collapse Single Root"), std::string::npos) << why;
+        MeshSystem::adoptModelReload(parsed);
+        EXPECT_FALSE(meshes->reloadModelFile(file.string())) << "no GameObject of the other layout reloads";
+        EXPECT_EQ(scene.getComponent<ModelComponent>(model.getEntity()).gltfModel, loaded);
+        EXPECT_TRUE(scene.isEntityCreated(arm));
+        ASSERT_TRUE(scene.isEntityCreated(hat));
+        EXPECT_EQ(scene.getComponent<Transform>(hat).parent, arm);
+    }
 }
 
 TEST(HotReloadKinds, FilesByKind) {
