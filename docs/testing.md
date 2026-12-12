@@ -1204,8 +1204,9 @@ edit rebuilds of one tree, with the host's load recorded) and `tools/perf/build_
   (`component/Transform.h`, `object/Mesh.h`), and a header that only names them takes
   `ecs/ComponentFwd.h` or a forward declaration. A game's code, the exported template and the core
   tests build without it and see everything as before. `tools/check_fanout.py` (run by
-  `tools/check-changed`; `--table` prints the numbers) fails when a component header rebuilds more
-  than 150 editor units, or the median one more than 80, from the tree's `ninja -t deps`.
+  `tools/check-changed` and CI's `linux` lane; `--table` prints the numbers) fails when a component
+  header rebuilds more than 150 editor units, or the median one more than 80, from the tree's
+  `ninja -t deps`.
   `tools/check_headers.py` compiles each header alone, without the precompiled header; `tools/check-changed`
   runs it on the headers a change edits. "Incomplete type" in a new source of `editor/` or `engine/core/`
   means an include this file used to get by accident: add it there, not to a hub.
@@ -1351,6 +1352,16 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   `tools/mcp/ci-timings.json` runs only `changes` and `Check`, on a PR and in the queue. The rest of `docs/` counts as building:
   the editor embeds the MCP guide, and tests read other docs.
 - **Ledgers** ride in the PR of the work they record, so they cost no run of their own.
+- **A merge-only update** of a pull request runs only `changes`, `lint` and `Check`
+  (`tools/ci/merge_only.py`, `lanes.json` `merge_only`, the report's "Light run" line): when the new head
+  only merges `main` into an earlier head whose `Check` passed in a pull_request run, optionally followed by
+  commits that change only regenerated files. Each such merge must be git's own merge of its parents
+  (`git merge-tree --write-tree`) but on regenerated paths, and conflict only on those. Regenerated
+  (`merge_only.py` `REGENERATED`): the outputs of `AGENTS.md`'s "Generated files", `tools/mcp/budget.json`,
+  the Xcode project's `project.pbxproj` and `docs/**/*.md`. Any other change, an API or git error, or no
+  earlier green head runs the full plan, and the plan's output says why. The merge queue runs the full plan
+  before the change lands. To run a PR's full plan anyway, push an empty commit; the repository variable
+  `PR_MERGE_ONLY=off` turns the light runs off.
 - **Shuffled unit tests**: the advisory run's `unit` jobs and the nightly's TSan suite add
   `--gtest_shuffle --gtest_random_seed=<seed>` to `UNIT_TEST_ARGS`, the seed fixed by the tested commit
   (`python3 -I tools/ci/unit_split.py order --sha <sha>`; an editor part shuffles its own shard). The job's

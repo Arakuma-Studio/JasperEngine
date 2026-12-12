@@ -164,6 +164,7 @@
 #include "audio/SoundEventLibrary.h"
 #include "audio/AudioImportRegistry.h"
 #include "subsystem/VideoPlayerSystem.h"
+#include "subsystem/SpringBonesSystem.h"
 #include "subsystem/TrailSystem.h"
 #include "subsystem/WaterInteractionSystem.h"
 #include "subsystem/NavigationSystem.h"
@@ -1265,6 +1266,8 @@ namespace {
                 if (material.name.empty() || std::filesystem::path(material.name).lexically_normal().generic_string() != filePath) continue;
                 jasperengine::Material updated = fileMaterial;
                 updated.name = jasperengine::AssetRef(filePath, material.name.guid);
+                // a Sprite or Tilemap keeps its own texture (#978)
+                jasperengine::MeshSystem::keepRendererTexture(registry, meshes->getEntity(i), material, updated);
                 if (material == updated) continue;
                 updateFlags |= jasperengine::editor::Catalog::getMaterialUpdateFlags(material, updated);
                 material = updated;
@@ -1337,10 +1340,17 @@ void editor::Project::applyLinkedMaterialFile(const std::string& relativePath, c
             it = materialFileLinks.erase(it);
             continue;
         }
-        if (it->second.filePath == filePath && !sameLinkedMaterial(mesh->submeshes[keySubmeshIndex].material, updatedMaterial)) {
+        if (it->second.filePath != filePath) {
+            ++it;
+            continue;
+        }
+        // a Sprite or Tilemap keeps its own texture (#978)
+        Material applied = updatedMaterial;
+        MeshSystem::keepRendererTexture(sceneProject->scene, keyEntity, mesh->submeshes[keySubmeshIndex].material, applied);
+        if (!sameLinkedMaterial(mesh->submeshes[keySubmeshIndex].material, applied)) {
             // a new shader, features or render state reload the mesh, parameters its uniforms
-            const uint64_t updateFlags = Catalog::getMaterialUpdateFlags(mesh->submeshes[keySubmeshIndex].material, updatedMaterial);
-            mesh->submeshes[keySubmeshIndex].material = updatedMaterial;
+            const uint64_t updateFlags = Catalog::getMaterialUpdateFlags(mesh->submeshes[keySubmeshIndex].material, applied);
+            mesh->submeshes[keySubmeshIndex].material = applied;
             mesh->submeshes[keySubmeshIndex].needUpdateTexture = true;
             Catalog::updateEntity(sceneProject->scene, keyEntity, updateFlags);
             sceneProject->needUpdateRender = true;
@@ -7617,6 +7627,8 @@ void editor::Project::pauseEngineScene(Scene* scene, bool pause, bool playHold) 
     scene->getSystem<UISystem>()->setEditMode(pause);
     // Video Players play nothing in edit mode (playOnAwake waits for Play)
     if (auto videos = scene->findSystem<VideoPlayerSystem>()) videos->setPaused(pause);
+    // Spring Bones swing in Play only: edit mode keeps the bones the scene saves
+    if (auto springs = scene->findSystem<SpringBonesSystem>()) springs->setPaused(pause);
     // Title Art's Live Time runs in Play only (S81 R38) and Edit mode takes the editor's frame budget
     if (auto titles = scene->findSystem<TitleArtSystem>()) titles->setPaused(pause);
     // trails keep no point in edit mode but a dragged GameObject's (TrailSystem's preview)

@@ -25,6 +25,9 @@ run-name: ${{ inputs.advisory && format('Advisory tests of {0} at {1}', github.r
 #   merge queue they run tools/check-changed's selection and block though ADVISORY_LANES names them (lanes.json
 #   blocking), so Check needs them; the advisory run and the nightly run the whole suites. The repository
 #   variable AFFECTED_TESTS=off is the rollback (docs/testing.md "What each event runs").
+# - A pull request's merge-only update (a merge of main into a head that passed Check, with no hand-resolved
+#   code: tools/ci/merge_only.py) runs changes, lint and Check only; the merge queue runs the full plan.
+#   PR_MERGE_ONLY=off is the rollback.
 # - Caches (§10.2): PRs and the queue restore; push to main saves, and the caches job keeps one entry each.
 on:
   pull_request:
@@ -197,6 +200,8 @@ jobs:
           PR_ADVISORY: ${{ vars.PR_ADVISORY_LANES }}
           # off: the affected tests (unit, htmlui, mcp) stay advisory on a pull request and in the merge queue
           AFFECTED: ${{ vars.AFFECTED_TESTS }}
+          # off: a pull request's merge-only update runs its full plan too (tools/ci/merge_only.py)
+          MERGE_ONLY: ${{ vars.PR_MERGE_ONLY }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           SELF_HOSTED: ${{ inputs.self_hosted }}
         run: |
@@ -207,7 +212,7 @@ jobs:
               # (PR #820, run 47716622172: a website-only change planned every engine lane)
               pull_request)
                   event=pull_request head="$(git rev-parse HEAD)" base="$PR_BASE"
-                  if git rev-parse -q --verify 'HEAD^2' >/dev/null; then base="$(git rev-parse 'HEAD^1')"; fi ;;
+                  if git rev-parse -q --verify 'HEAD^2' >/dev/null; then base="$(git rev-parse 'HEAD^1')" pr_head="$(git rev-parse 'HEAD^2')"; fi ;;
               merge_group) event=merge_group base="$MQ_BASE" head="$MQ_HEAD" ;;
               push) event=push base="$PUSH_BEFORE" head="$GITHUB_SHA" ;;
               *)
@@ -227,6 +232,8 @@ jobs:
           # (R17: the clean nightlies of the engine library archive path, which its override waits for)
           [[ -f build/ci-inputs/enginelib-gate.json ]] && args+=(--engine-libs-gate build/ci-inputs/enginelib-gate.json)
           [[ "$FULL_SELECTION" == true ]] && args+=(--full-selection)
+          # a merge of main into a head that passed Check, with no hand-resolved code, runs light (tools/ci/merge_only.py)
+          [[ -n "${pr_head:-}" ]] && args+=(--pr-head "$pr_head" --merge-only "${MERGE_ONLY:-on}")
           if [[ "$event" == push ]]; then
               # the admission delay: a newer push that builds supersedes this one before it takes a runner
               sleep "$ADMISSION_SECONDS"
@@ -386,6 +393,10 @@ jobs:
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
+
+      # the editor tree's ninja deps, before the HTML UI tests add their units to it (docs/testing.md "Build speed")
+      - name: Header fan-out limits
+        run: tools/ci/logged.sh linux-fanout 'tools/build.sh exec linux python3 -I tools/check_fanout.py'
 
       - name: Third-party notices in the install
         if: env.MAIN_STAGE != 'true'
@@ -1334,12 +1345,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # NASM: dav1d's x86-64 asm (the x86_64 slices of universal and simulator builds); Subversion:
       # the version control tests' svn and svnadmin (the Linux image has them); ccache: ccache-restore's.
-      # One brew call: 10 s against 19 s for one each (Namespace 8x14, NS probe run 46478579543)
+      # One brew call: 10 s against 19 s for one each (Namespace 8x14, NS probe run 46478579543). `brew update`
+      # first (24 s): the image's Homebrew 5.0.16 reads the live formula API, and pouring ca-certificates' current
+      # `all` bottle (a dependency of subversion and ccache) fails there with "undefined method '[]' for nil"
+      # (its tab has no built_on); Homebrew 7 pours it
       - name: Ninja, NASM, Subversion and ccache
         run: |
           missing=()
           for tool in ninja nasm svnadmin:subversion ccache; do command -v "${tool%%:*}" > /dev/null || missing+=("${tool#*:}"); done
-          if (( ${#missing[@]} )); then tools/ci/retry.sh brew install "${missing[@]}"; fi
+          if (( ${#missing[@]} )); then tools/ci/retry.sh brew update; tools/ci/retry.sh brew install "${missing[@]}"; fi
       - uses: ./.github/actions/ccache-restore
         with:
           lane: macos
