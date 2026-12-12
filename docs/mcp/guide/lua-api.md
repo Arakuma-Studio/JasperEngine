@@ -1275,7 +1275,7 @@ end
 | `GameObject.isPersistent(obj)` | in the persistent scene, or marked to move there (true from the call on) |
 | `GameObject.persistSingleton(self)` | the instance of `self`'s class that survives: another one already on a persistent GameObject (or marked earlier, also in the same start pass) is returned and `self`'s GameObject is destroyed (at the end of the frame); else `self` is made persistent and returned |
 | `SceneManager.persistentScene` | the persistent `Scene` (named "DontDestroyOnLoad"), or nil before the first `DontDestroyOnLoad`; `GameObject.instantiate(prefab, SceneManager.persistentScene)` instantiates straight into it (check for nil) |
-| `SceneManager.moveGameObjectToScene(obj, scene)` | moves a root GameObject to a running scene (`Engine.scene`, a layer) or to the persistent scene; out of the persistent scene it stops persisting (the next load destroys it). Error logged, false: not a root, "the target scene is not loaded" |
+| `SceneManager.moveGameObjectToScene(obj, scene)` | moves a root GameObject to a running scene (`Engine.scene`, a layer) or to the persistent scene; out of the persistent scene it stops persisting (the next load destroys it). Every wrapper of it and its children made before the move follows it (Rules, Wrappers). Error logged, false: not a root, "the target scene is not loaded" |
 
 Rules:
 - **The move is a real move**: the same script instance tables (fields, other scripts' references
@@ -1292,10 +1292,12 @@ Rules:
   this frame's update. Between frames (input callbacks, tools): at the start of the next frame.
   Always before a scene load tears the scenes down. `self.scene` and `self.entity` change when
   it moves; `self.gameObject` follows.
-- **Wrappers** a script made before the move for its own GameObjects (in its fields:
-  `self.body = Rigidbody2D(self.scene, self.entity)`) follow the move; wrappers kept elsewhere
-  (locals, other tables, other scripts) still name the old scene: use `self.gameObject` or wrap
-  again.
+- **Wrappers** made before the move follow the moved GameObject and its children wherever they
+  are kept (fields, nested tables, locals, closures, other scripts, component wrappers such as
+  `Rigidbody2D(self.scene, self.entity)`), also after the old scene unloads: `.scene` and
+  `.entity` give the new ones. One of a GameObject destroyed later says "it was destroyed".
+  `==` and table keys compare wrappers by identity, as always: two wrappers of one GameObject
+  (one kept from before the move, one made after) are two keys; compare `.entity` and `.scene`.
 - **Drawing**: the persistent scene is a scene layer above the loaded scenes (and their layers
   and child scenes) and below the loading scene: persistent UI covers the game, the loading
   screen covers everything. It draws with a default UI camera, or the first Camera a persistent
