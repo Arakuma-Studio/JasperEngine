@@ -201,7 +201,7 @@ async def test_models(ed: Editor):
         shutil.rmtree(root, ignore_errors=True)
 
 
-GAME_TEST = """Test.config{tags = {"smoke"}, timeout_frames = 600}
+GAME_TEST = """Test.config{tags = {"smoke"}, timeoutFrames = 600}
 local util = require("helpers.util")
 
 Test.setup(function() util.ready = true end)
