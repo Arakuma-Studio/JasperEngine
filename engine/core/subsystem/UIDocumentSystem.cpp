@@ -164,8 +164,9 @@ bool UIDocumentSystem::ensureContext(){
 }
 
 std::unordered_map<const Rml::Context*, Scene*>& UIDocumentSystem::contextScenes(){
-    static std::unordered_map<const Rml::Context*, Scene*> scenes;
-    return scenes;
+    // leaked (#1072): a scene destroyed by the exit handlers, after this would have been, still finds it
+    static auto* scenes = new std::unordered_map<const Rml::Context*, Scene*>();
+    return *scenes;
 }
 
 Scene* UIDocumentSystem::sceneOfContext(const Rml::Context* context){

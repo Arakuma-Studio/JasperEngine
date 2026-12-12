@@ -351,9 +351,11 @@ void HtmlUIContext::destroy(){
 
     // geometry goes back through RmlRenderer::ReleaseGeometry
     RmlRenderer::unbindContext(context);
-    htmlui::HtmlTextEffects::get().forget(context);
-    if (rmlAlive)
+    // (HtmlUI::release dropped every context's text effects with RmlUi)
+    if (rmlAlive){
+        htmlui::HtmlTextEffects::get().forget(context);
         Rml::RemoveContext(name);
+    }
     context = nullptr;
     navigateListener.reset();   // detached with the root element
 
