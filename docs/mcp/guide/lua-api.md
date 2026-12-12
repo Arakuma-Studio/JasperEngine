@@ -740,6 +740,7 @@ Maps of actions bound to controls, from an `.inputactions` asset (`jasper://docs
 | `InputActions.startRebind(action, bindingId, {groups, exclude, cancel, timeout}, fn(result))`, `cancelRebind()`, `isRebinding()` | `result.status` completed, canceled or timed_out; `result.path` |
 | `InputActions.getConflicts(action, bindingId)` | list of `{action, id, path, groups}` |
 | `InputActions.getBindingPath(id)`, `setOverride(id, path)`, `removeOverride(id)`, `saveOverrides()`, `loadOverrides()`, `resetOverrides()` | overrides persist in UserSettings |
+| `InputActions.setBindingProcessorOverride(id, {scale, invert, invertX, invertY})`, `getBindingProcessorOverride(id)`, `removeBindingProcessorOverride(id)` | a player's sensitivity and invert: `scale`, `invert` replace the asset's, `invertX`/`invertY` flip one component; saved, loaded and reset with the overrides |
 | `InputActions.getBinding(id)` | `InputBinding`: `id`, `path`, `displayName`, `composite`, `overridden`, `getDisplayName()`, `getGroups()`, `getParts()` |
 | `InputActions.getBindingDisplayName(id)`, `getControlDisplayName(path)`, `isControlBound(path)` | "Space", "Ctrl+S", "Left Stick" |
 | `InputActions.defaultDeadzone` | rw, 0.15 |
@@ -926,6 +927,21 @@ floats), `null` is `Json.null` (`{null = "nil"}`: omitted from objects, holes in
 Object keys are written sorted. Options: encode `pretty` (indent 2), `indent` (0..64),
 `invalidUtf8` (`"error"`/`"replace"`/`"ignore"`), `emptyTable` (`"array"`/`"object"`);
 decode `null` (`"sentinel"`/`"nil"`), `allowComments`. Unknown option names raise (typos).
+
+### 2.4.1.1 Base64 (static)
+
+`Base64.encode(bytes)` -> string: RFC 4648 Base64 of a Lua string's bytes (zeros included),
+alphabet `A-Z a-z 0-9 + /`, padded with `=` (`Convert.ToBase64String`); a non-string raises.
+`Base64.decode(text)` -> the bytes as a string, or `nil, message`, never a raise, for text
+from a save (`Convert.FromBase64String`). Padding may be left out, and where it is used it must
+be right. Whitespace or line breaks, the URL-safe `-` `_`, and any other character give `nil` and
+the byte where the problem is.
+
+```lua run
+local text = Base64.encode("id=7,count=3")      -- "aWQ9Nyxjb3VudD0z"
+local bytes, err = Base64.decode(text)          -- "id=7,count=3", nil
+local none, why = Base64.decode("aWQ9 Nyxj")    -- nil, "invalid character ' ' at byte 5 ..."
+```
 
 ### 2.4.2 Files and saves (File.*, data://)
 
@@ -1435,9 +1451,9 @@ The other subsystems (from `self.scene:getActionSystem()`, `getMeshSystem()`, ..
 `AudioSystem` (static): `AudioSystem.stopAll()`, `pauseAll()` / `resumeAll()` (the mixer's Master
 bus holds, as in the app pause but apart from it; a source a script paused stays paused), `AudioSystem.globalVolume` (rw,
 = `AudioListener.volume`), `preload(path [, loadType])` (decode or open a clip ahead; held until
-`unload`), `unload(path [, loadType])` (Unity's UnloadAudioData: the preload pin goes and the cached
+`unload` or the editor's Play stop), `unload(path [, loadType])` (Unity's UnloadAudioData: the preload pin goes and the cached
 copies nothing holds drop; returns how many; a held clip goes at its release), `getLoadState(path [,
-loadType])` (`AudioLoadState.*` of a clip in the cache), `isOutputAvailable()` (false without an audio device: sounds still mix, meters still read),
+loadType])` (`AudioLoadState.*` of a clip in the cache: a preload turns Loaded or Failed by itself), `isOutputAvailable()` (false without an audio device: sounds still mix, meters still read),
 `getVoiceCount()`, `getDspTime()` (Unity's `AudioSettings.dspTime`: seconds mixed since the output opened, on every
 driver), `getOutputLatency()` (seconds from a mix to the speaker: the mixer's path to Master and the device's buffer as
 its backend reports it; 0 without a device but that path).
@@ -1524,6 +1540,26 @@ without one the main camera hears. `go:addAudioReverbZone()` / `getAudioReverbZo
 (an `AudioReverbZoneComponent`: `enabled`, `minDistance`, `maxDistance`, `outputGroup`, `wet`, `roomSize`, `damp`,
 `width`). `AudioSourceComponent.occlusion`, `occlusionVolume`, `occlusionCutoff` (rw) and `occlusionAmount` (ro,
 0 open .. 1 blocked); `jasper://docs/audio` Audio Sources.
+
+Ambience (`jasper://docs/sound` Ambience): `go:addAmbienceZone()` / `getAmbienceZone()` / `removeAmbienceZone()` (an
+`AmbienceZoneComponent`: `enabled`, `shape` (`AmbienceZoneShape.SPHERE` / `BOX`), `radius`, `size` (Vector3), `priority`,
+`requireLineOfSight`, `events` (a table of Sound Event paths: a copy, assign the whole table; paths or GUIDs), `snapshot`,
+`fadeTime`). `Audio.setAmbience(events [, opts])` plays `events` (a Sound Event's path or GUID, a list of them; `{}` is
+silence) in place of the zones' choice, crossfaded over `opts.fade` (seconds, default 1) with `opts.snapshot`, until
+`Audio.setAmbience(nil [, {fade}])` hands back to the zones (default the active zone's Fade Time); it outlives scene
+loads (fading in again in the new scene) and ends at Play stop. `Audio.getAmbience()` -> `{zone = GameObject or nil,
+events = {path...}, fading, override, snapshot}`. `AudioSystem.stopAll()` silences the ambience until the zone changes or
+`Audio.setAmbience` is called; `Audio.stopAll()` leaves it. A scattered Sound Event played with `Audio.play` fires until
+`handle:stop()` (or `Audio.stopAll`).
+
+```lua run
+Audio.setAmbience({}, {fade = 0})
+assert(Audio.getAmbience().override == true)
+assert(#Audio.getAmbience().events == 0)
+Audio.setAmbience(nil)
+assert(Audio.getAmbience().override == false)
+assert(AmbienceZoneShape.BOX ~= AmbienceZoneShape.SPHERE)
+```
 
 `AudioMixer` (static, the project's Audio Mixer, Project Settings > Audio; `jasper://docs/audio`):
 `setFloat(name, value [, seconds [, opts]])` -> bool (an exposed parameter: a group volume in dB, an
@@ -2451,7 +2487,7 @@ first, before distance); methods `setShaderParam(name, value)` (colours linear; 
 framebuffer)` or `setShaderTexture(uniform, texture)` (a copy; a framebuffer is runtime only),
 `setShaderCubeTexture(uniform, path)` (a `@texture ... cube` uniform: one image holding the six
 faces, the layouts a Skybox takes) or `setShaderCubeTexture(uniform, front, back, left, right,
-up, down)` (six images), `getShaderTexture(uniform)` (a cube map's single image or front
+up, down)` (six images: +Z, -Z, -X, +X, +Y, -Y), `getShaderTexture(uniform)` (a cube map's single image or front
 face), `setShaderFeature(define, on)` (a `@keywords` value is
 `"GROUP_VALUE"`), `isShaderFeatureEnabled(define)`, `setShaderGlobalBinding(member, global)`
 (the parameter follows a global shader value, 2.10.2, over its own; `nil` unbinds) and
@@ -2594,7 +2630,7 @@ capsule's `h` is between its two half-sphere centres); `createTorus` lies in XZ 
 | `startAnimation(framesTable, framesTimeTable, loop)`, `startAnimation(startFrame, endFrame, intervalMs, loop)`, `startAnimation(name, intervalMs, loop)` | methods |
 | `pauseAnimation()`, `stopAnimation()` | methods |
 | `getShadowCaster2D()`, `removeShadowCaster2D()` | methods |
-| sheet sprites: `sheet` (rw path: an `.aseprite` file, a texture or a `.spriteatlas`; setting it shows frame 0), `frame` (rw index, 0-based), `frameName` (rw), `frameCount` | properties |
+| sheet sprites: `sheet` (rw path: an `.aseprite` file, a texture or a `.spriteatlas`, relative to the assets folder or with `assets/` before it; setting it shows frame 0), `frame` (rw index, 0-based), `frameName` (rw), `frameCount` | properties |
 | inline frames: `frame`, `frameName` read the frame drawn (-1 and "" when its rect is none of them) | properties |
 | `drawMode` | rw `SpriteDrawMode.SIMPLE` / `SLICED` (a bordered frame as 9 parts at the sprite's size) |
 | `getSheet()` -> `SpriteSheet` or nil | method |
@@ -3231,7 +3267,20 @@ overrides the shaker's `unscaledTime`, the fades override the preset's.
 | `lookAt`, `lookAtOffset` (Vector3), `rotationDamping` | rw; a `useTarget` camera gets its `target` set, others are turned |
 | `deadZone` (Vector2, world x/y; orthographic and UI cameras), `useBounds`, `boundsMin`, `boundsMax` | rw |
 | `unscaledTime`, `enabled` | rw |
+| `avoidObstacles`, `obstacleRadius`, `obstacleLayers` (layer mask), `obstacleRecoverTime` | rw; Obstacle Avoidance (3D): a sphere cast pulls the camera in at once, eases it out |
+| `obstacleMinDistance` | rw; never closer to the target; at or past the pivot distance (`offset - lookAtOffset`) raises an error naming the fix |
+| `isObstructed`, `obstructedBy` (GameObject or nil), `currentDistance`, `desiredDistance` | ro, this frame |
 | `snap()` | the next update places it without damping |
+
+| `WorldMarker` (EntityHandle) | Notes |
+|---|---|
+| `WorldMarker(scene, entity)` | adds the component when missing; `GameObject:getWorldMarker()` returns `nil` without one |
+| `target` | rw, a GameObject of any scene (a HUD scene's marker of a gameplay object), or `nil` (`targetPoint`) |
+| `targetPoint` (Vector3, of the main scene; setting it clears `target`), `worldOffset` (Vector3), `camera` (Camera or nil) | rw |
+| `offscreen` (`"hide"`, `"clamp_to_edge"`, `"clamp_to_ellipse"`), `padding` (UI units), `arrow` (a child GameObject or nil) | rw |
+| `fadeByDistance`, `fadeStart`, `fadeEnd`, `lifetime` (game seconds, 0 forever; setting it restarts the count), `enabled` | rw |
+| `isOnScreen`, `isClamped`, `isBehind`, `screenPosition` (canvas px, top-left), `arrowAngle` (degrees clockwise from up), `distance`, `alpha`, `age` | ro, this frame |
+| `WorldMarker.spawn(template, point, {lifetime, scene, parent})` | a copy of a GameObject with a World Marker (or an instance of a prefab path) aimed at a world point, destroyed after `lifetime`; `nil` when nothing was made |
 
 Camera Follow owns its Transform while enabled: a script that also moves it is overwritten
 (warned once). A target moved in `onPostUpdate`, a timer or a coroutine is followed in the same
@@ -4098,11 +4147,15 @@ fog.profile = mine                 -- runtime only
   `maxDistance`, `qualityOverride`.
 - `Light`: also rw `volumetricIntensity` (point and spot lights in the volumetric fog: 1, 2 or 4 by quality).
 - `Skybox`: `setTextures(positiveX, negativeX, positiveY, negativeY, positiveZ, negativeZ)` (six
-  images; `+Z` is the front), `setTexture(path)` (one image holding the six faces),
+  images in the Inspector's slot order Positive X ... Negative Z; `+Z` is the front, `+X` the right,
+  `+Y` up: not the front-first order of `Texture:setCubePaths` and MCP's `cube` array),
+  `setTexture(path)` (one image holding the six faces),
   `setTexturePositiveX(path)` ... `setTextureNegativeZ(path)` (one face), rw `color`, `alpha`, `rotation`,
   `visible` (false: no sky drawn nor captured by reflection probes, its lighting kept; also
   `setVisible(bool)`; an inactive sky entity draws none either).
-- `Texture` (`Texture(path)`, or a component's): `load()`, ro `width`, `height` (the source's size:
+- `Texture` (`Texture(path)`, or a component's): `setCubePaths(front, back, left, right, up, down)`
+  (six faces: +Z, -Z, -X, +X, +Y, -Y), `setCubePath(index, path)` (one face: 0 +X, 1 -X, 2 +Y,
+  3 -Y, 4 +Z, 5 -Z, the Inspector's Positive X ... Negative Z), `load()`, ro `width`, `height` (the source's size:
   layout never changes when Max Size, the texture quality or the budget shrink the GPU image),
   `getStoredWidth()`, `getStoredHeight()` (what the GPU holds), `isCompressed()`,
   `getGpuFormat()` (`"BC7"`, `"ASTC_6x6"`, `"RGBA8"`...), `getData()` (the pixels: empty, with a
@@ -4130,9 +4183,13 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
   `addStyleSheet(css[, name])`, `addStyleSheetFile(path)` (`.html` documents: CSS cascading after
   the document's own sheets, kept over reloads; returns a `UIStyleSheet`: rw `enabled`, ro `name`,
   `valid`, `remove()`; its rules' source is `injected:<name>:<line>`);
-  `setWorldAnchor(element, gameObjectOrVector3[, offset[, camera]])` (the element's `left` and `top`
-  follow the point through the camera each frame, hidden behind it: `jasper://docs/html-ui`, "Elements
-  over GameObjects"), `clearWorldAnchor(element)`, ro `worldAnchorCount`;
+  `setWorldAnchor(element, gameObjectOrVector3[, offset[, camera]][, options])` or `(element, target,
+  options)` (the element's `left` and `top` follow the point through the camera each frame, hidden
+  behind it; options `{offscreen = "hide"|"clamp", margin, maxDistance, occlusion, occlusionLayers,
+  offset, camera}` clamp it to the screen's edge and give it `data-offscreen`, `data-occluded`,
+  `data-in-range`, `--anchor-angle`, `--anchor-distance`: `jasper://docs/html-ui`, "Elements over
+  GameObjects"), `getWorldAnchorState(element)` (`{onscreen, offscreen, clamped, hidden, occluded,
+  inRange, angle, distance, x, y}` or nil), `clearWorldAnchor(element)`, ro `worldAnchorCount`;
   `load(file)`,
   `reload([{mode = "patch"|"rebuild"}])`, `show()`, `hide()`, `getElementById(id)`, `querySelector(sel)`,
   `querySelectorAll(sel)`, `createElement(tag)`, `createTextNode(text)`,

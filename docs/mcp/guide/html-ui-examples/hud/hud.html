@@ -6,7 +6,9 @@
   repeating gradients as bar segments, a circular minimap (border-radius: 50%, an SVG asset,
   absolutely placed compass letters), keyframes for the low-health pulse, and a full-screen
   damage vignette that HudUI.lua flashes with anime. HudUI:damage(n), :fire() and :reload()
-  are the game's API; the "demo" property plays them by itself.
+  are the game's API; the "demo" property plays them by itself. HudUI:setObjective(gameObject)
+  pins the objective marker over a world target (doc:setWorldAnchor with offscreen "clamp"): off
+  screen it waits on the edge and its arrow turns with --anchor-angle ([data-offscreen]).
   In the editor (no Lua) the model is empty: the texts are blank and the bound sizes are not set
   (the stylesheet's own sizes show) until the model has its values. Press Play.
 -->
@@ -20,6 +22,13 @@
   <div class="hud" data-model="hud">
     <div id="damage-vignette" class="vignette"></div>
     <div class="crosshair"></div>
+
+    <!-- the objective marker: hidden until HudUI:setObjective(target) anchors it -->
+    <div id="objective-marker" class="objective-marker">
+      <i class="arrow" data-lucide="navigation-2"></i>
+      <i class="icon" data-lucide="flag"></i>
+      <span id="objective-distance" class="distance">{{ objectiveDistance }}</span>
+    </div>
 
     <section class="hud-panel vitals" data-class-low="health <= 30">
       <div class="who">
