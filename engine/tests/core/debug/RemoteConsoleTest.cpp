@@ -250,8 +250,10 @@ TEST_F(RemoteConsole, HeldMainThreadOrGoneClientDropsTheLine){
     remote::serviceRequests();
     EXPECT_EQ(counted, 0) << "a line reported as not run never runs";
 
-    // a client that sends and goes: its line is withdrawn before the main thread takes it
+    // a client that sends and goes: its line is dropped, never run, while the main thread keeps
+    // servicing every frame (it may take the line before the listener looks at the client)
     remote::setQueueWaitForTests(5000);
+    const int dropped = remote::goneClientLinesForTests();
     {
         Client gone;
         ASSERT_TRUE(gone.connectTo(port));
@@ -260,11 +262,13 @@ TEST_F(RemoteConsole, HeldMainThreadOrGoneClientDropsTheLine){
         gone.send(nlohmann::json({{"id", 10}, {"command", "count"}}).dump());
     }
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (remote::pending() && std::chrono::steady_clock::now() < until)
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    EXPECT_FALSE(remote::pending()) << "the gone client's line left the queue";
-    remote::serviceRequests();
-    EXPECT_EQ(counted, 0);
+    while (remote::goneClientLinesForTests() == dropped && counted == 0 && std::chrono::steady_clock::now() < until){
+        remote::serviceRequests();
+        std::this_thread::yield();
+    }
+    EXPECT_EQ(remote::goneClientLinesForTests(), dropped + 1) << "the gone client's line was dropped";
+    EXPECT_FALSE(remote::pending());
+    EXPECT_EQ(counted, 0) << "a line whose client went never runs";
 }
 
 // review finding 6: a client that never says its token cannot hold the listener past the handshake

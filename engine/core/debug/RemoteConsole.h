@@ -65,6 +65,8 @@ namespace jasperengine::console::remote {
     JASPERENGINE_API bool pending();
     // Engine::runFrame: runs up to REQUESTS_PER_FRAME waiting requests and hands their answers back
     JASPERENGINE_API void serviceRequests();
+    // test support: lines dropped because their client closed before the main thread took them
+    JASPERENGINE_API int goneClientLinesForTests();
 
 #endif
 
