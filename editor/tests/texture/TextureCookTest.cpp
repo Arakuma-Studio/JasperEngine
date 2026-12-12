@@ -12,6 +12,9 @@
 #include "support/EditorTestSupport.h"
 #include "support/TextureCorpus.h"
 
+#include "Project.h"
+#include "io/AssetIOService.h"
+#include "jobs/JobSystem.h"
 #include "texture/Ktx2.h"
 #include "texture/TextureCookQueue.h"
 #include "texture/TextureCooker.h"
@@ -20,11 +23,15 @@
 #include "texture/TexturePrepare.h"
 #include "util/PngWriter.h"
 
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <set>
+#include <thread>
+#include <vector>
 
 namespace TextureCookTest_cpp {
 
@@ -897,6 +904,77 @@ TEST(TextureCook, NamesThatAreNotUtf8AreNotCooked){
     EXPECT_TRUE(isCookableTexture("textures/caf\xc3\xa9.png"));
     EXPECT_FALSE(isCookableTexture("textures/stal\xe9.png"));
     EXPECT_FALSE(isCookableTexture("textures/notes.txt"));
+}
+
+// #1060: a texture copied into assets/ (scp) was read while it was still being written: the cook
+// of the half file failed, and the queue kept it Failed although the file was whole a moment
+// later. A cook that fails on a file that changed since it read it goes again by itself. With no
+// job worker the cook runs only from pump(), so it reads the first half before the second lands.
+TEST(TextureCookQueue, ACookThatReadAFileStillBeingWrittenCooksItAgain){
+    ensureEngine();
+    ScratchDir scratch("cook-still-written");
+    const fs::path whole = writeCorpusImage(corpusImage("photo", 64, 64), scratch.path / "src");
+    std::vector<char> bytes;
+    {
+        std::ifstream in(whole, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    ASSERT_GT(bytes.size(), 1000u);
+    const fs::path root = scratch.path / "project";
+    const fs::path file = root / "assets" / "textures" / "wall.png";
+    fs::create_directories(file.parent_path());
+    std::ofstream(root / "project.yaml") << "name: cookstillwritten\n";
+    const size_t half = bytes.size() / 2;
+    {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out.write(bytes.data(), (std::streamsize)half);
+    }
+
+    auto project = std::make_unique<Project>();
+    project->setSkipProjectLock(true);
+    ASSERT_TRUE(project->loadProject(root, false));
+    project->getAssetIndex().waitUntilReady();
+    // the asset readers stop and start with the job system they took
+    AssetIOService::instance().stop();
+    jobs::shutdown();
+    jobs::Config single;
+    single.workers = 0;
+    jobs::initialize(single);
+    AssetIOService::instance().start();
+
+    TextureCookQueue& queue = TextureCookQueue::get();
+    queue.attach(project.get());
+    const std::string texture = "textures/wall.png";
+    queue.request(texture, TextureFamily::Desktop, TextureCookQueue::Selected);
+    queue.update();
+    const uint64_t decodes = TextureCooker::sourceDecodes();
+    jobs::pump(10000.0);
+    EXPECT_GT(TextureCooker::sourceDecodes(), decodes) << "the cook read the first half";
+
+    // the copy goes on
+    {
+        std::ofstream out(file, std::ios::binary | std::ios::app);
+        out.write(bytes.data() + half, (std::streamsize)(bytes.size() - half));
+    }
+    TextureCookState state;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (std::chrono::steady_clock::now() < deadline){
+        queue.update();
+        jobs::pump(50.0);
+        if (queue.getState(texture, TextureFamily::Desktop, state) &&
+            (state.status == TextureCookStatus::Cooked || state.status == TextureCookStatus::Failed))
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    const bool found = queue.getState(texture, TextureFamily::Desktop, state);
+    queue.attach(nullptr);
+    AssetIOService::instance().stop();
+    jobs::shutdown();
+    jobs::initialize(jobs::Config{});
+    AssetIOService::instance().start();
+    closeProject(*project);
+    ASSERT_TRUE(found);
+    EXPECT_EQ(state.status, TextureCookStatus::Cooked) << textureCookStatusName(state.status) << ": " << state.error;
 }
 
 }  // namespace TextureCookTest_cpp
