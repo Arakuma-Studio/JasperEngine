@@ -12,6 +12,7 @@
 #include "sokol/SokolSystem.h"
 #include "sokol/SokolObject.h"
 #include "sokol/SokolCmdQueue.h"
+#include "sokol/SokolDrawRangeCheck.h"
 #include "Engine.h"
 #include "Log.h"
 
@@ -122,6 +123,16 @@ bool SystemRender::hasStreamStagingLimit(){
 uint64_t SystemRender::getStreamSkippedUploads(){
     return SokolSystem::getBudgetSkipped(SokolSystem::STREAM_BUDGET);
 }
+
+#if JASPERENGINE_DRAW_RANGE_CHECK
+uint64_t SystemRender::getDrawRangeViolations(){
+    return SokolDrawRangeCheck::getViolations();
+}
+
+void SystemRender::setDrawRangeOwner(uint32_t entity, const std::string& name){
+    SokolDrawRangeCheck::setOwner(entity, name);
+}
+#endif
 
 uint64_t SystemRender::getDescriptorBytesLastFrame(){
     return SokolSystem::getBudgetLastFrame(SokolSystem::DESCRIPTOR_BUDGET);

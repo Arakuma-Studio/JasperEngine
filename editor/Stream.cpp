@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "component/MeshComponent.h"
+#include "lighting/BakedLightingData.h"
 #include "component/ParticleSystemComponent.h"
 #include "component/PointsComponent.h"
 #include "component/LineRendererComponent.h"
@@ -5742,6 +5743,23 @@ YAML::Node editor::Stream::encodeScene(Scene* scene) {
             sceneNode["bakeBounceSamples"] = scene->getBakeBounceSamples();
         if (scene->getBakeDepthTileSize() != defaults.bakeDepthTileSize)
             sceneNode["bakeDepthTileSize"] = scene->getBakeDepthTileSize();
+        // docs/specs/baked-probes-and-indirect.md R59: the same way
+        if (scene->getBakeIndirect() != defaults.bakeIndirect)
+            sceneNode["bakeIndirect"] = YamlNumbers::text(scene->getBakeIndirect());
+        if (scene->getBakeIndirectBounces() != defaults.bakeIndirectBounces)
+            sceneNode["bakeIndirectBounces"] = scene->getBakeIndirectBounces();
+        if (scene->getBakeSkySamples() != defaults.bakeSkySamples)
+            sceneNode["bakeSkySamples"] = scene->getBakeSkySamples();
+        if (scene->getBakeIndirectResolution() != defaults.bakeIndirectResolution)
+            sceneNode["bakeIndirectResolution"] = YamlNumbers::text(scene->getBakeIndirectResolution());
+        if (scene->getBakeLightProbes() != defaults.bakeLightProbes)
+            sceneNode["bakeLightProbes"] = bakedlighting::lightProbeBakeModeName((LightProbeBakeMode)scene->getBakeLightProbes());
+        if (scene->getBakeProbeSpacing() != defaults.bakeProbeSpacing)
+            sceneNode["bakeProbeSpacing"] = YamlNumbers::text(scene->getBakeProbeSpacing());
+        if (scene->getBakeMaxProbes() != defaults.bakeMaxProbes)
+            sceneNode["bakeMaxProbes"] = scene->getBakeMaxProbes();
+        if (scene->getBakeReflectionBounces() != defaults.bakeReflectionBounces)
+            sceneNode["bakeReflectionBounces"] = scene->getBakeReflectionBounces();
     }
     sceneNode["lightState"] = lightStateToString(scene->getLightState());
     sceneNode["globalIlluminationIntensity"] = scene->getGlobalIlluminationIntensity();
@@ -5947,6 +5965,19 @@ Scene* editor::Stream::decodeScene(Scene* scene, const YAML::Node& node) {
     scene->setBakeBounceChannels(node["bakeBounceChannels"] ? YamlNumbers::as<int>(node["bakeBounceChannels"]) : planarDefaults.bakeBounceChannels);
     scene->setBakeBounceSamples(node["bakeBounceSamples"] ? YamlNumbers::as<int>(node["bakeBounceSamples"]) : planarDefaults.bakeBounceSamples);
     scene->setBakeDepthTileSize(node["bakeDepthTileSize"] ? YamlNumbers::as<int>(node["bakeDepthTileSize"]) : planarDefaults.bakeDepthTileSize);
+    scene->setBakeIndirect(node["bakeIndirect"] ? YamlNumbers::as<bool>(node["bakeIndirect"]) : planarDefaults.bakeIndirect);
+    scene->setBakeIndirectBounces(node["bakeIndirectBounces"] ? YamlNumbers::as<int>(node["bakeIndirectBounces"]) : planarDefaults.bakeIndirectBounces);
+    scene->setBakeSkySamples(node["bakeSkySamples"] ? YamlNumbers::as<int>(node["bakeSkySamples"]) : planarDefaults.bakeSkySamples);
+    scene->setBakeIndirectResolution(decodeFinite(node["bakeIndirectResolution"], planarDefaults.bakeIndirectResolution));
+    {
+        LightProbeBakeMode probes = (LightProbeBakeMode)planarDefaults.bakeLightProbes;
+        if (node["bakeLightProbes"] && !bakedlighting::lightProbeBakeModeFromName(node["bakeLightProbes"].as<std::string>(), probes))
+            probes = (LightProbeBakeMode)planarDefaults.bakeLightProbes;
+        scene->setBakeLightProbes((int)probes);
+    }
+    scene->setBakeProbeSpacing(decodeFinite(node["bakeProbeSpacing"], planarDefaults.bakeProbeSpacing));
+    scene->setBakeMaxProbes(node["bakeMaxProbes"] ? YamlNumbers::as<int>(node["bakeMaxProbes"]) : planarDefaults.bakeMaxProbes);
+    scene->setBakeReflectionBounces(node["bakeReflectionBounces"] ? YamlNumbers::as<int>(node["bakeReflectionBounces"]) : planarDefaults.bakeReflectionBounces);
 
     if (node["lightState"]) {
         scene->setLightState(decodeEnum(node, "lightState", StreamSchema::lightState()));
@@ -6750,6 +6781,8 @@ YAML::Node editor::Stream::encodeMaterial(const Material& material, bool embedTe
     // the extended lobes and the emission intensity, the same way (a material without them is
     // stored as it was before they existed)
     if (material.emissiveStrength != 1.0f) node["emissiveStrength"] = YamlNumbers::text(finiteOr(material.emissiveStrength, 1.0f));
+    // docs/specs/baked-probes-and-indirect.md R2: Emission Global Illumination, written away from Baked
+    if (material.emissionGI != MaterialEmissionGI::BAKED) node["emissionGI"] = StreamSchema::materialEmissionGI().toString(material.emissionGI);
     if (material.pbr != MaterialPbrExtensions()) {
         YAML::Node pbr = encodeMaterialPbr(material.pbr, embedTextureData);
         if (pbr.size() > 0) node["pbr"] = pbr;
@@ -6923,6 +6956,7 @@ Material editor::Stream::decodeMaterial(const YAML::Node& node, const Material* 
     decodeStencilAndColorWrite(node, material.stencil, material.colorWrite);
     material.extraPass = decodeMaterialPass(node["extraPass"]);
     material.emissiveStrength = std::max(decodeFinite(node["emissiveStrength"], 1.0f), 0.0f);
+    material.emissionGI = node["emissionGI"] ? decodeEnum(node, "emissionGI", StreamSchema::materialEmissionGI()) : MaterialEmissionGI::BAKED;
     material.pbr = decodeMaterialPbr(node["pbr"]);
 
     return material;

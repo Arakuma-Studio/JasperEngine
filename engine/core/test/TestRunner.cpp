@@ -12,6 +12,8 @@
 #include "input/InputScriptRunner.h"
 #include "log/LogSink.h"
 #include "log/Logger.h"
+#include "script/LuaBinding.h"
+#include "script/LuaHooks.h"
 
 #include "lua.hpp"
 
@@ -246,12 +248,15 @@ namespace {
         std::chrono::steady_clock::time_point deadline;
         double seconds = 10.0;
         bool fired = false;
+        bool armed = false;
     };
     InterruptState interrupt;
 
+    void disarmInterrupt(lua_State* L);
+
     void interruptHook(lua_State* L, lua_Debug*) {
         if (std::chrono::steady_clock::now() < interrupt.deadline) return;
-        lua_sethook(L, nullptr, 0, 0);
+        disarmInterrupt(L);
         interrupt.fired = true;
         char message[256];
         {
@@ -265,14 +270,40 @@ namespace {
         luaL_error(L, "%s", message);
     }
 
+    lua_State* mainThreadOf(lua_State* L) {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_MAINTHREAD);
+        lua_State* main = lua_tothread(L, -1);
+        lua_pop(L, 1);
+        return main ? main : L;
+    }
+
+    // On the game's state a client of the shared hook (LuaHooks); on a state of its own (a test
+    // host's) the hook itself. Either way on the main thread, whose hook a resumed thread takes
+    // (engine/libs/lua/PATCHES.md 2), and on L (a thread run with lua_pcall, never resumed).
     void armInterrupt(lua_State* L, double seconds) {
         interrupt.seconds = seconds;
         interrupt.fired = false;
+        interrupt.armed = true;
         interrupt.deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(static_cast<int64_t>(seconds * 1e6));
-        lua_sethook(L, interruptHook, LUA_MASKCOUNT, 10000);
+        lua_State* main = mainThreadOf(L);
+        if (main == LuaBinding::getLuaState()) {
+            LuaHooks::arm(LuaHooks::Client::TestRunner, LUA_MASKCOUNT, 10000, interruptHook);
+            LuaHooks::sync(L);
+            return;
+        }
+        lua_sethook(main, interruptHook, LUA_MASKCOUNT, 10000);
+        if (L != main) lua_sethook(L, interruptHook, LUA_MASKCOUNT, 10000);
     }
 
     void disarmInterrupt(lua_State* L) {
+        interrupt.armed = false;
+        lua_State* main = mainThreadOf(L);
+        if (main == LuaBinding::getLuaState()) {
+            LuaHooks::disarm(LuaHooks::Client::TestRunner);
+            LuaHooks::sync(L);
+            return;
+        }
+        if (lua_gethook(main) == interruptHook) lua_sethook(main, nullptr, 0, 0);
         if (lua_gethook(L) == interruptHook) lua_sethook(L, nullptr, 0, 0);
     }
 
@@ -852,7 +883,7 @@ void TestChunk::runSync(const std::string& name, CaseResult& out) {
             lua_pushcfunction(L, syncMessageHandler);
             lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
             lua_pushvalue(L, t);
-            const bool hooked = lua_gethook(L) == nullptr;
+            const bool hooked = !interrupt.armed;
             if (hooked) armInterrupt(L, 10.0);
             const int status = lua_pcall(L, 1, 0, -3);
             if (hooked) disarmInterrupt(L);

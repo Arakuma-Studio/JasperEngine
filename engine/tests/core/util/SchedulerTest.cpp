@@ -64,6 +64,24 @@ TEST(SchedulerTest, PostedRunFifoOnTheOwnerThread) {
     EXPECT_EQ(after, 1);
 }
 
+// another thread posts while the owner runs and frees what was posted before (an export's worker
+// asking the editor's main thread): the slots the owner frees are its own until it hands them back,
+// so a post never reads them (ThreadSanitizer reported allocateSlot reading them in a prebuilt build)
+TEST(SchedulerTest, PostWhileTheOwnerFreesRunsEachOnce) {
+    Scheduler scheduler("test");
+    constexpr int kPosts = 20000;
+    std::atomic<int> ran{0};
+    std::thread worker([&]() {
+        for (int i = 0; i < kPosts; i++) scheduler.post([&ran]() { ran.fetch_add(1, std::memory_order_relaxed); });
+    });
+    // (the owner's frees and the worker's posts overlap: each pump frees what it ran)
+    while (ran.load(std::memory_order_relaxed) < kPosts) scheduler.processPosted();
+    worker.join();
+    scheduler.processPosted();
+    EXPECT_EQ(ran.load(), kPosts);
+    EXPECT_FALSE(scheduler.hasPosted());
+}
+
 // a posted task that waits and pumps the posted queue itself (the editor's close waits for the
 // Play's stop this way): each pump runs what was posted since, once, and never the task that
 // pumps nor the ones queued behind it (nightly run 47977589788: the close ran itself again and

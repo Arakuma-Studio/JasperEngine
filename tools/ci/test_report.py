@@ -165,6 +165,10 @@ class GtestTest(unittest.TestCase):
                                                  "UNIT_SHARD=2/2 UNIT_SUITE=editor WERROR=1 tools/build.sh unit-tests")
         self.assertEqual(failures[0]["repro"],
                          "UNIT_SUITE=core WERROR=1 UNIT_TEST_ARGS=--gtest_filter=MeshBvh.Refit tools/build.sh unit-tests")
+        # an HTML UI shard's (HTMLUI_SHARD) too
+        self.assertEqual(report.narrow_gtest("HTMLUI_SHARD=1/2 JASPER_HTMLUI_PERF_SLACK=3 tools/build.sh htmlui-tests",
+                                             "htmlui-glcore", "Golden.Text"),
+                         "JASPER_HTMLUI_PERF_SLACK=3 HTMLUI_TEST_ARGS=--gtest_filter=Golden.Text tools/build.sh htmlui-tests")
 
     def test_a_shuffled_run_reproduces_its_order(self):
         # the advisory run's and the nightly TSan suite's order: the test alone would run without the
@@ -598,6 +602,33 @@ class CollectTest(unittest.TestCase):
         self.assertIn(f"artifact `{report.SYMBOLS_ARTIFACT}` of this run, whose build IDs must be `jasperengine-editor` "
                       "`e83a7f98f9678ce82e7375161ab74c90a859749a`, `libjasperengine.so` `70792d17aab3c76035109bc8a88188280bd4fe4b`.",
                       summary)
+
+    def test_an_editor_crash_at_exit_is_reported_as_a_crash(self):
+        # tools/mcp/run_tests.py's row for a file whose editor died by a crash signal as it exited, and what
+        # the harness saved under that row's name (harness.exit_crash_test): its crash report and its logs
+        name = "test_terrain_holes.py::(editor exit)"
+        detail = ("the editor was killed by SIGSEGV as it exited, after its tests had run; its crash report "
+                  "(20261210T095706Z-63611/crash.txt):\nJasperEngine crash report v1\nreason: SIGSEGV (invalid memory access)")
+        (self.results / "mcp.json").write_text(json.dumps({"results": [
+            {"name": "test_terrain_holes.py::test_refresh_after_cut", "status": "pass", "detail": "", "seconds": 2.0},
+            {"name": name, "status": "fail", "detail": detail, "seconds": 0.0, "kind": "exit_crash"}]}))
+        crash = self.results / "mcp-crash-reports" / "test_terrain_holes.py_editor_exit-20261210T095706Z-63611"
+        crash.mkdir(parents=True)
+        (crash / "crash.txt").write_text("JasperEngine crash report v1\nreason: SIGSEGV (invalid memory access)\nsignal: 11\n")
+        logs = self.results / report.FAILED_LOGS_DIR / "test_terrain_holes.py_editor_exit"
+        logs.mkdir(parents=True)
+        (logs / "test.txt").write_text(name + "\n")
+        (logs / "editor-stderr.txt").write_text("stderr\n")
+        data = report.collect("mcp-1", self.results, self.results / "ci-report" / "mcp-1.json", self.env("failure", MCP_REPRO))
+        failure = next(f for f in data["failures"] if f["title"] == name)
+        self.assertEqual(failure["repro"], "tools/build.sh mcp-tests tools/mcp/tests/test_terrain_holes.py", "the whole file again")
+        self.assertIn("killed by SIGSEGV as it exited", failure["excerpt"])
+        self.assertEqual(failure["logs"], [f"{report.FAILED_LOGS_DIR}/test_terrain_holes.py_editor_exit/editor-stderr.txt"])
+        self.assertEqual(data["crash_reports"], [f"mcp-crash-reports/{crash.name}/crash.txt"])
+        summary = self.summary.read_text()
+        self.assertIn(name, summary)
+        self.assertIn(f"Crash reports: `mcp-crash-reports/{crash.name}/crash.txt`", summary)
+        self.assertIn("`addr2line -f -C -e <module> 0x<offset>`", summary)
 
     def test_a_failed_tests_editor_logs_are_named_with_it(self):
         shutil.copy(FIXTURES / "mcp" / "mcp.json", self.results / "mcp.json")
@@ -1165,6 +1196,19 @@ class LaneNameTest(unittest.TestCase):
         self.assertEqual(report.lane_jobs("unit", [], jobs), ["unit-core", "unit-editor-1", "unit-editor-2"])
         self.assertEqual(report.lane_jobs("unit", []), ["unit"])
 
+    def test_core_and_htmlui_halves_name_their_lane(self):
+        # the core tests in two parts (UNIT_PARTS), the HTML UI tests in two shards (HTMLUI_PARTS)
+        jobs = ["core-1", "core-2", "editor-1", "editor-2"]
+        self.assertEqual((report.lane_label("unit-core-1", [], jobs), report.lane_base("unit-core-1")),
+                         ("unit (core 1/2)", "unit"))
+        self.assertEqual((report.lane_label("htmlui-2", []), report.lane_base("htmlui-2")), ("htmlui (2)", "htmlui"))
+        self.assertEqual((report.lane_label("htmlui", []), report.lane_base("htmlui")), ("htmlui", "htmlui"))
+        self.assertEqual(report.lane_jobs("htmlui", [], htmlui_jobs=["htmlui-1", "htmlui-2"]), ["htmlui-1", "htmlui-2"])
+        self.assertEqual(report.lane_jobs("htmlui", []), ["htmlui"])
+        # the nightly's HTML UI lanes are lanes of their own
+        for nightly in ("htmlui-vulkan", "htmlui-asan"):
+            self.assertEqual(report.lane_base(nightly), nightly)
+
     def test_asan_jobs_name_their_lane(self):
         # one asan job per test binary (tools/ci/plan_lanes.py asan_jobs), each its own report
         self.assertEqual((report.lane_label("asan-core", []), report.lane_base("asan-core")), ("asan (core)", "asan"))
@@ -1198,6 +1242,12 @@ class UnitJobsTest(unittest.TestCase):
         # a plan from before the editor's parts: a job per planned binary
         self.assertEqual(self.lanes(unit_run={"core": True, "editor": True})["unit_jobs"], ["core", "editor"])
         self.assertEqual(self.lanes()["unit_jobs"], [])
+
+    def test_load_lanes_reads_the_htmlui_jobs(self):
+        self.assertEqual(self.lanes(htmlui_jobs=["htmlui-1", "htmlui-2"])["htmlui_jobs"], ["htmlui-1", "htmlui-2"])
+        # not a job name: dropped (lanes.json is untrusted); a plan from before the shards: one job
+        self.assertEqual(self.lanes(htmlui_jobs=["htmlui-1", "../x", 3, "unit-core"])["htmlui_jobs"], ["htmlui-1"])
+        self.assertEqual(self.lanes()["htmlui_jobs"], [])
 
     def test_load_lanes_reads_what_the_queue_left_out(self):
         lanes = self.lanes(advisory_off=["unit", "windows-editor-tests", "../x", 3], build_only=["windows-editor-tests"])
@@ -1241,6 +1291,20 @@ class UnitJobsTest(unittest.TestCase):
         self.assertIn("No report from: unit (editor 2/2)", body)
         self.assertIn("unit (editor 1/2): passed, 7 tests", body)
         self.assertNotIn("- unit:", body)
+
+    def test_a_missing_htmlui_shard_is_reported(self):
+        reports_dir = self.dir / "reports"
+        reports_dir.mkdir()
+        names = ["changes", "lint", "linux", "unit", "asan", "smoke", "web", "android", "macos", "ios", "mcp-1", "mcp-2", "htmlui-1"]
+        names += [f"windows-{p}" for p in report.WINDOWS_PARTS] + list(report.TEST_REPORTS)
+        for n in names:
+            r = lane_report(n, ran=7 if n.startswith(("unit", "mcp", "asan", "htmlui")) or n in report.TEST_REPORTS else 0)
+            (reports_dir / f"{n}.json").write_text(json.dumps(r))
+        lanes = self.lanes(htmlui_jobs=["htmlui-1", "htmlui-2"])
+        body = report.render(report.load_reports(reports_dir), lanes, self.RUN, "3f2c1ab" + "0" * 33, [])
+        self.assertIn("No report from: htmlui (2)", body)
+        self.assertIn("htmlui (1): passed, 7 tests", body)
+        self.assertNotIn("- htmlui:", body)
 
 
 class GhTest(unittest.TestCase):

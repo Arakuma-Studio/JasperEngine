@@ -79,8 +79,10 @@ def gate(results: dict | None, allowed: dict[str, tuple[str, str]], lane: str, p
     if plan is not None:
         want = planned(plan)
         got: dict[str, int] = {}
+        # (a crash of a file's editor as it exits is no planned test: it fails as itself, above)
         for r in rows:
-            got[r["name"]] = got.get(r["name"], 0) + 1
+            if r.get("kind") != "exit_crash":
+                got[r["name"]] = got.get(r["name"], 0) + 1
         problems += [f"{n} was planned and not reported (MISSING)" for n in want if n not in got]
         problems += [f"{n} was reported {k} times (DUPLICATE)" for n, k in got.items() if k > 1]
         problems += [f"{n} was reported and not planned (UNKNOWN)" for n in got if n not in set(want)]

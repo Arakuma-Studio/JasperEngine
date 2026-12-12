@@ -828,7 +828,7 @@ void editor::SceneRender::drawSceneView(int width, int height, const std::vector
     layers.push_back({replaced ? replacingBase : scene, replaced ? replacingCamera : viewCamera, full, !previewing, false,
                       displaySettings.disableFog, (float)width, (float)height,
                       displaySettings.disableFaceCulling, displaySettings.showPostProcessing || previewing, displaySettings.disableClouds});
-    layers.back().drawMode = previewing ? 0 : (uint8_t)displaySettings.drawMode;
+    layers.back().drawMode = previewing ? 0 : (uint8_t)renderedDrawMode(displaySettings.drawMode);
     layers.back().vertexColorChannel = (uint8_t)displaySettings.vertexColorChannel;
     // S41 R21: Snap Preview, the drawables snapped on this view's own grid of art pixels (a scene
     // without a snapping Pixel Perfect Camera has no snapped variants: nothing changes)
@@ -913,7 +913,7 @@ void editor::SceneRender::drawPaneView(uint32_t viewId, Entity paneCamera, Frame
     base.postProcessing = flags.postProcessing;
     base.disableClouds = displaySettings.disableClouds;
     base.shadows = flags.shadows;
-    base.drawMode = (uint8_t)displaySettings.drawMode;
+    base.drawMode = (uint8_t)renderedDrawMode(displaySettings.drawMode);
     base.vertexColorChannel = (uint8_t)displaySettings.vertexColorChannel;
     layers.push_back(base);
     for (Scene* childScene : childSceneLayers){
@@ -1061,7 +1061,7 @@ void editor::SceneRender::update(std::vector<Entity> selEntities, std::vector<En
     // view of its own (drawSceneView). Free to toggle: nothing reloads.
     scene->getSystem<RenderSystem>()->setDisableFaceCulling(displaySettings.disableFaceCulling && !isPlaying);
     // the Draw Mode the same way (spec S54 R11)
-    scene->getSystem<RenderSystem>()->setDrawMode(isPlaying ? ViewDrawMode::SHADED : displaySettings.drawMode, displaySettings.vertexColorChannel);
+    scene->getSystem<RenderSystem>()->setDrawMode(isPlaying ? ViewDrawMode::SHADED : renderedDrawMode(displaySettings.drawMode), displaySettings.vertexColorChannel);
     // the Baked Shadow Mask mode shows the selected light's coverage alone when the selection is one
     // BAKED light, else every light's (S105 R69)
     Entity bakedViewLight = NULL_ENTITY;

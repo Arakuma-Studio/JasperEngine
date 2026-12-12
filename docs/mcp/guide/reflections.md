@@ -8,7 +8,8 @@ SSR and reflection probes for agents: what to set, how to check it. The user ref
 - SSR: `set_scene_settings` `ssr_enabled: true` (main camera only); `ssr_intensity` (1 physical),
   `ssr_max_distance`, `ssr_thickness`, `ssr_blur`.
 - A reflection probe: `create_entity` type `reflection_probe`, its `reflectionprobe` `boxSize`
-  covering the room; Static captures once, Dynamic on move or on an interval.
+  covering the room; Static captures once, Dynamic on move or on an interval, Baked is captured by
+  `bake_lighting` from the static scene (no capture at load; `jasper://docs/lighting`).
 - SSR **replaces** the sky, probe or ambient reflection where it is confident, weighed by the
   surface's occlusion (occlusion map, SSAO) and the fog. It never adds a second reflection.
 - No SSR on unlit materials, planar mirrors, and roughness 0.6 and above.

@@ -994,8 +994,13 @@ void editor::SceneWindow::handleResourceFileDragDrop(SceneProject* sceneProject)
 
                                         // Preview: apply to all submeshes
                                         for (unsigned int s = 0; s < mesh->numSubmeshes; s++) {
-                                            if (mesh->submeshes[s].material != cachedDragMaterial) {
-                                                mesh->submeshes[s].material = cachedDragMaterial;
+                                            // as the link will be: a Sprite or Tilemap keeps its own texture (#978)
+                                            Material previewed = cachedDragMaterial;
+                                            if (s < originalMeshMaterials.size()) {
+                                                MeshSystem::keepRendererTexture(sceneProject->scene, selEntity, originalMeshMaterials[s], previewed);
+                                            }
+                                            if (mesh->submeshes[s].material != previewed) {
+                                                mesh->submeshes[s].material = previewed;
                                                 mesh->submeshes[s].needUpdateTexture = true;
                                             }
                                         }
@@ -3480,6 +3485,7 @@ void editor::SceneWindow::show() {
                         "Baked receivers in grey by their baked shadow mask coverage (the selected Mixed light's alone); other meshes in slate",
                         "Baked receivers as a checker of their lightmap texels: blue denser, red sparser than the bake's Texels Per Meter",
                         "Baked receivers in their summed baked bounce light alone; other meshes in slate",
+                        "The shaded scene with the bake's light probes as spheres in their light, and the Light Probe Groups' boxes",
                         "Each material's base colour and emission, without lights or fog, its transparency kept",
                         "Each material's base colour (texture, colour and vertex tint), opaque",
                         "The world-space shading normal, normal map included: red X, green Y, blue Z",

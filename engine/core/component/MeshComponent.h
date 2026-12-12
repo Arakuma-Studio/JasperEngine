@@ -24,6 +24,7 @@
 #include "pool/MeshLodPool.h"
 #include "render/LodFade.h"
 #include "math/Rect.h"
+#include "lighting/LightingTypes.h"
 #include "lattice/LatticeTypes.h"
 #include <deque>
 #include <map>
@@ -90,6 +91,8 @@ namespace jasperengine{
         SubmeshOverride_PropertyOverrides        = 1ull << 35,
         // material.uvTransform (Tiling and Offset, #592)
         SubmeshOverride_UvTransform              = 1ull << 36,
+        // material.emissionGI (docs/specs/baked-probes-and-indirect.md R2): a model file never sets it
+        SubmeshOverride_EmissionGI               = 1ull << 37,
 
         SubmeshOverride_ShaderLibrary = SubmeshOverride_Shader | SubmeshOverride_ShaderParams |
                                         SubmeshOverride_ShaderTextures | SubmeshOverride_ShaderFeatures |
@@ -108,7 +111,7 @@ namespace jasperengine{
                                    SubmeshOverride_OcclusionTexture | SubmeshOverride_NormalTexture |
                                    SubmeshOverride_FoliageTransmission | SubmeshOverride_ShaderLibrary |
                                    SubmeshOverride_StochasticTiling | SubmeshOverride_PbrExtensions |
-                                   SubmeshOverride_EmissiveStrength
+                                   SubmeshOverride_EmissiveStrength | SubmeshOverride_EmissionGI
     };
 
     // The lights reaching a mesh (an instanced batch counts as one mesh), picked by
@@ -130,6 +133,18 @@ namespace jasperengine{
         bool foldedDirectional = false;
         // picked for a directional-only ('Dlo') variant: its point and spot lights went into the SH
         bool directionalOnly = false;
+        // docs/specs/baked-probes-and-indirect.md R18, R20: the light probes' blend replaces the scene
+        // ambient (ambientSh); what lights.glsl's counts.z carries
+        bool environmentFromSh = false;
+        // R8: a receiver that samples the bake's indirect light. ambientSh stays the scene's: each draw
+        // whose variant adds that light drops it (RenderSystem::composeObjectAmbient), every other draw
+        // of the mesh (a library shader, a fork, a submesh without the baked variant) keeps it
+        bool receiverIndirect = false;
+        // the mesh's Light Probes when picked: an edit (Inspector, MCP, Lua) picks again
+        LightProbeUsage probeUsage = LightProbeUsage::BLEND_PROBES;
+        // the ambient its SH starts from, before the lights over the cap fold in (the Tiled form's,
+        // whose tiles hold every light)
+        Vector4 ambientSh[3];
     };
 
     // The extra draw of a submesh whose material has an extra pass (Material::extraPass,
@@ -162,6 +177,7 @@ namespace jasperengine{
         int16_t baked = -1;
         int16_t bakedLights = -1;
         int16_t bakedLights2 = -1;
+        int16_t bakedIndirect = -1;   // docs/specs/baked-probes-and-indirect.md R41: a receiver variant's alone
         uint16_t size = 0;
     };
 
@@ -702,6 +718,9 @@ namespace jasperengine{
         bool contributeBakedLighting = false;
         // Scale In Lightmap: a multiplier on the texels the bake gives it (0.01..16)
         float lightmapScale = 1.0f;
+        // Light Probes (docs/specs/baked-probes-and-indirect.md R16): a mesh that moves takes its
+        // ambient from the scene's baked light probes near it
+        LightProbeUsage lightProbeUsage = LightProbeUsage::BLEND_PROBES;
         // runtime (editor): the contributeBakedLighting a built-in primitive's lightmap UV set was
         // last matched to; MeshSystem builds the primitive again when they differ (S105 R16)
         bool primitiveLightmapMatched = false;

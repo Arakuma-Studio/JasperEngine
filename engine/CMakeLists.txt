@@ -1353,6 +1353,16 @@ else()
     set(JASPERENGINE_TEST_RUNNER_DEFAULT OFF)
 endif()
 option(JASPERENGINE_TEST_RUNNER "Compile the project test runner (--run-tests)" ${JASPERENGINE_TEST_RUNNER_DEFAULT})
+# A diagnostic of draws that read past their buffers (renders/sokol/SokolDrawRangeCheck.h, issue #347):
+# off, nothing of it is compiled. The environment variable of the same name, when set, decides at
+# every configure, so the game an editor configures (an exported Compile build) inherits it
+option(JASPERENGINE_DRAW_RANGE_CHECK "Check every draw's vertex, index and instance ranges against its buffers and log the ones that read past" OFF)
+if(NOT "$ENV{JASPERENGINE_DRAW_RANGE_CHECK}" STREQUAL "")
+    set(JASPERENGINE_DRAW_RANGE_CHECK "$ENV{JASPERENGINE_DRAW_RANGE_CHECK}" CACHE BOOL "" FORCE)
+endif()
+if(JASPERENGINE_DRAW_RANGE_CHECK)
+    message(STATUS "JasperEngine: draw range check ON")
+endif()
 # The remote console (core/debug/RemoteConsole, docs/specs/console-variables-and-remote-console.md D6):
 # where the profiler is on by default (the editor, the unit tests, Debug and Development Builds); a
 # release player compiles none of it, and its sites to nothing
@@ -1597,6 +1607,9 @@ set(JASPERENGINE_SRCS
     core/log/sinks/AppleLogSink.cpp
     core/debug/ConsoleCommands.cpp
     core/debug/DebugOverlay.cpp
+    core/debug/DebugDraw.cpp
+    core/debug/PlayBreak.cpp
+    core/debug/EventTrace.cpp
     core/debug/DebugOverlayResources.cpp
     core/debug/DebugStats.cpp
     core/debug/ProcessMemory.cpp
@@ -1701,6 +1714,8 @@ set(JASPERENGINE_SRCS
     core/lighting/LightEffects.cpp
     core/lighting/LightPatterns.cpp
     core/lighting/LightPresets.cpp
+    # light probes at run time (docs/specs/baked-probes-and-indirect.md R17)
+    core/lighting/LightProbes.cpp
     core/picking/BinnedSah.cpp
     core/picking/MeshBvh.cpp
     core/picking/MeshBvhSimd_avx2.cpp
@@ -2015,6 +2030,9 @@ set(JASPERENGINE_SRCS
     core/script/LuaFunctionBase.cpp
     core/script/LuaJson.cpp
     core/script/LuaWatchdog.cpp
+    core/script/LuaHooks.cpp
+    core/script/LuaBreakpoints.cpp
+    core/script/LuaValueSummary.cpp
     core/script/LuaReload.cpp
     core/script/LuaScript.cpp
     core/script/ScriptBase.cpp
@@ -2047,6 +2065,7 @@ set(JASPERENGINE_SRCS
     core/script/binding/GameObjectClassesLua.cpp
     core/script/binding/TitleArtClassesLua.cpp
     core/script/binding/ProfilerClassesLua.cpp
+    core/script/binding/DebugClassesLua.cpp
     core/script/binding/GameplayClassesLua.cpp
     core/script/binding/PhysicsQueriesLua.cpp
     core/script/binding/SplineClassesLua.cpp
@@ -2456,6 +2475,7 @@ set(RENDER_SOKOL_SRC
     renders/sokol/SokolPassRecorder.cpp
     renders/sokol/SokolTraceHub.cpp
     renders/sokol/SokolVramTracker.cpp
+    renders/sokol/SokolDrawRangeCheck.cpp
 )
 
 # The engine build a C++ script library must be made for (ToolchainFingerprint.h): the
@@ -2655,6 +2675,7 @@ target_compile_definitions(jasperengine
         # (the editor, Development Builds, Debug, the unit tests) and in the HTML UI tests
         JASPERENGINE_L10N_CAPTURE=$<OR:$<BOOL:${JASPERENGINE_PROFILER_DEFAULT}>,$<BOOL:${JASPERENGINE_HTMLUI_TESTS}>>
         JASPERENGINE_TRACY=$<BOOL:${JASPERENGINE_TRACY}>
+        JASPERENGINE_DRAW_RANGE_CHECK=$<BOOL:${JASPERENGINE_DRAW_RANGE_CHECK}>
         JASPERENGINE_NAVIGATION=$<BOOL:${JASPERENGINE_NAVIGATION}>
         JASPERENGINE_TERRAIN_WORLD=$<BOOL:${JASPERENGINE_TERRAIN_WORLD}>
         JASPERENGINE_SOUND_LAYER=$<BOOL:${JASPERENGINE_SOUND_LAYER}>

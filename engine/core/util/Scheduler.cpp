@@ -183,8 +183,9 @@ Scheduler::Slot& Scheduler::slotAt(uint32_t index) const {
 }
 
 uint32_t Scheduler::allocateSlot() {
-    // mutex held; what the owner thread freed is its own to reuse first
-    if (!ownerFreed.empty() && isOwnerThread()) {
+    // mutex held; what the owner thread freed is its own to reuse first (and only it may look:
+    // ownerFreed is written without the mutex)
+    if (isOwnerThread() && !ownerFreed.empty()) {
         const uint32_t index = ownerFreed.back();
         ownerFreed.pop_back();
         return index;

@@ -155,6 +155,8 @@ namespace jasperengine::editor{
         // GameObject > Light > Presets > <preset> (docs/specs/S105-baked-dynamic-lighting.md R71): the
         // preset's Point light; the Hierarchy makes it (LightPresetCmd::create, a POINT_LIGHT)
         LIGHT_PRESET,
+        // a Light Probe Group box (docs/specs/baked-probes-and-indirect.md R11, R53)
+        LIGHT_PROBE_GROUP,
         // GameObject > 2D Object > Level, Level World, Object Layer (S106 R117): a Transform and the
         // component (a Level in the scene's least used palette colour, R108)
         LEVEL,

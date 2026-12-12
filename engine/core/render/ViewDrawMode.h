@@ -22,11 +22,13 @@ namespace jasperengine{
     // baked receivers by their bake (the other meshes in a flat slate): Baked Shadow Mask their
     // coverage in grey (the selected Mixed light's alone, RenderSystem::setBakedViewLight),
     // Lightmap Texel Density a checker of their texels tinted blue (dense) to red (sparse), Baked
-    // Bounce their summed bounce light alone. The material channel modes (scene-rendering-controls
-    // R25-R29) draw each mesh's material as it is, through one view variant of its shader
-    // (ShaderPool::getMaterialChannelViewProperties): Unlit its base colour and emission, Albedo
-    // .. Emission one input of it, Mipmaps the base colour texture's mip level, Validate Albedo its
-    // albedo against the project's luminance range. Saved by name: append only
+    // Bounce their summed bounce light alone. Light Probes (docs/specs/baked-probes-and-indirect.md R52)
+    // shades as Shaded and the editor draws the bake's light probes and Light Probe Groups over it.
+    // The material channel modes (scene-rendering-controls R25-R29) draw each mesh's material as it
+    // is, through one view variant of its shader (ShaderPool::getMaterialChannelViewProperties):
+    // Unlit its base colour and emission, Albedo .. Emission one input of it, Mipmaps the base
+    // colour texture's mip level, Validate Albedo its albedo against the project's luminance range.
+    // Saved by name: append only
     enum class ViewDrawMode : uint8_t{
         SHADED,
         WIREFRAME,
@@ -37,6 +39,7 @@ namespace jasperengine{
         BAKED_SHADOW_MASK,
         LIGHTMAP_TEXEL_DENSITY,
         BAKED_BOUNCE,
+        LIGHT_PROBES,
         UNLIT,
         ALBEDO,
         NORMALS,
@@ -47,6 +50,12 @@ namespace jasperengine{
         MIPMAPS,
         VALIDATE_ALBEDO
     };
+
+    // What the renderer draws for a Scene view's Draw Mode: the modes that only add editor overlays
+    // shade as Shaded
+    inline ViewDrawMode renderedDrawMode(ViewDrawMode mode){
+        return mode == ViewDrawMode::LIGHT_PROBES ? ViewDrawMode::SHADED : mode;
+    }
 
     // the material channel modes, UNLIT ... VALIDATE_ALBEDO
     constexpr bool isMaterialChannelDrawMode(ViewDrawMode mode){

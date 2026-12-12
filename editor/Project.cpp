@@ -215,6 +215,12 @@
 #include "component/VideoPlayerComponent.h"
 #include "component/VoxelVolumeComponent.h"
 #include "Engine.h"
+#include "debug/DebugDraw.h"
+#include "debug/EventTrace.h"
+#include "debug/PlayBreak.h"
+#include "log/Logger.h"
+#include "util/ScriptBreakpoints.h"
+#include "script/LuaBreakpoints.h"
 #include "project/SceneFileIdentity.h"
 #include "component/CameraComponent.h"
 #include "component/Transform.h"
@@ -448,6 +454,7 @@ bool editor::Project::recordSelectionInUndo = true;
 static const editor::Project* modelImportGateProject = nullptr;
 
 editor::Project::Project(): vcsService(std::make_unique<vcs::VcsService>()), sceneDiffs(std::make_unique<vcs::SceneDiffTracker>()){
+    scriptBreakpoints = std::make_unique<ScriptBreakpoints>();
     resetConfigs();
     installUndoHooks();
     // a volume's file holds its base's description: presets and Noise Graphs are rebuilt from it (T6 R33)
@@ -478,6 +485,7 @@ editor::Project::Project(): vcsService(std::make_unique<vcs::VcsService>()), sce
 }
 
 editor::Project::Project(SettingsSnapshotTag): vcsService(std::make_unique<vcs::VcsService>()), sceneDiffs(std::make_unique<vcs::SceneDiffTracker>()), settingsSnapshot(true){
+    scriptBreakpoints = std::make_unique<ScriptBreakpoints>();
     resetConfigs();
 }
 
@@ -510,8 +518,13 @@ editor::Project::~Project(){
     FbxImporter::setDefaultUsedMaterialsOrder(false);
     // and its New Scenes physics: a scene made with no project open starts off
     Physics2D::setNewSceneSweeps(false, false);
-    // closing the project: a map waiting for its debounce reaches its file (T1 R30)
-    TerrainMapPersistence::get().flushAll();
+    // closing the project: a map waiting for its debounce reaches its file (T1 R30), while the engine
+    // runs. One destroyed after Engine::systemShutdown (the editor's, a static App's, at exit) writes
+    // nothing: the write path reads statics and thread_locals destroyed by then. endProjectSession
+    // wrote the maps before; what is left is named on stderr
+    const bool engineRunning = jobs::hasSystem() && !jobs::system().isShuttingDown();
+    if (engineRunning) TerrainMapPersistence::get().flushAll();
+    else TerrainMapPersistence::get().abandonAll();
     // the poller and the worker read nothing of the project, but its backups go with it
     vcsService->close();
     removeVcsBackups();
@@ -530,7 +543,7 @@ editor::Project::~Project(){
     // tests' Projects). One destroyed after Engine::systemShutdown, the editor's (a static App's,
     // after the engine's own statics), leaves them to the process exit; a CLI command releases
     // them before its engine guard shuts the engine down
-    if (jobs::hasSystem() && !jobs::system().isShuttingDown()){
+    if (engineRunning){
         destroying = true;
         deleteScenes();
     }
@@ -894,6 +907,8 @@ SceneResources editor::Project::collectResourcesInRegistry(EntityRegistry* regis
 
     visitComponents(registry->getComponentArray<ReflectionProbeComponent>(), [&](ReflectionProbeComponent& probe) {
         addTexture(probe.texture, false);
+        // docs/specs/baked-probes-and-indirect.md R61: a Baked probe's cube ships with its scene
+        addTexture(probe.bakedTexture, false);
     });
 
     visitComponents(registry->getComponentArray<ModelComponent>(), [&](ModelComponent& model) {
@@ -1251,6 +1266,8 @@ namespace {
                 if (material.name.empty() || std::filesystem::path(material.name).lexically_normal().generic_string() != filePath) continue;
                 jasperengine::Material updated = fileMaterial;
                 updated.name = jasperengine::AssetRef(filePath, material.name.guid);
+                // a Sprite or Tilemap keeps its own texture (#978)
+                jasperengine::MeshSystem::keepRendererTexture(registry, meshes->getEntity(i), material, updated);
                 if (material == updated) continue;
                 updateFlags |= jasperengine::editor::Catalog::getMaterialUpdateFlags(material, updated);
                 material = updated;
@@ -1323,10 +1340,17 @@ void editor::Project::applyLinkedMaterialFile(const std::string& relativePath, c
             it = materialFileLinks.erase(it);
             continue;
         }
-        if (it->second.filePath == filePath && !sameLinkedMaterial(mesh->submeshes[keySubmeshIndex].material, updatedMaterial)) {
+        if (it->second.filePath != filePath) {
+            ++it;
+            continue;
+        }
+        // a Sprite or Tilemap keeps its own texture (#978)
+        Material applied = updatedMaterial;
+        MeshSystem::keepRendererTexture(sceneProject->scene, keyEntity, mesh->submeshes[keySubmeshIndex].material, applied);
+        if (!sameLinkedMaterial(mesh->submeshes[keySubmeshIndex].material, applied)) {
             // a new shader, features or render state reload the mesh, parameters its uniforms
-            const uint64_t updateFlags = Catalog::getMaterialUpdateFlags(mesh->submeshes[keySubmeshIndex].material, updatedMaterial);
-            mesh->submeshes[keySubmeshIndex].material = updatedMaterial;
+            const uint64_t updateFlags = Catalog::getMaterialUpdateFlags(mesh->submeshes[keySubmeshIndex].material, applied);
+            mesh->submeshes[keySubmeshIndex].material = applied;
             mesh->submeshes[keySubmeshIndex].needUpdateTexture = true;
             Catalog::updateEntity(sceneProject->scene, keyEntity, updateFlags);
             sceneProject->needUpdateRender = true;
@@ -4416,6 +4440,12 @@ void editor::Project::setDebugSettings(const DebugSettings& settings){
         if (settings.logStackTraces != before.logStackTraces)
             Log::setStackTraces(debugSettings.logStackTraces);
         DebugOverlay::updateSettings(debugSettings.toOverlaySettings(true));
+        if (settings.draw != before.draw)
+            DebugDraw::setActive(debugSettings.drawEnabled(true));
+        if (settings.logEvents != before.logEvents) {
+            EventTrace::setLogging(debugSettings.logEvents);
+            eventsTurnedOnForPlay = debugSettings.logEvents;
+        }
     }
 }
 
@@ -4425,6 +4455,21 @@ void editor::Project::applyDebugSettingsForPlay() const{
     Log::setBufferSize(debugSettings.logBufferSize);
     Log::setStackTraces(debugSettings.logStackTraces);
     DebugOverlay::configure(debugSettings.toOverlaySettings(true));
+    // script debugging: Debug Draw records, Debug.breakPlay() and breakpoints pause, the events
+    // trace from the first frame when Log Events is on (docs/specs/script-debugging.md R7, R16, R21)
+    DebugDraw::setActive(debugSettings.drawEnabled(true));
+    PlayBreak::setEnabled(true);
+    // the hits get_play_state lists are this Play's; breakpoints watch the Lua of the Play only
+    LuaBreakpoints::clearHits();
+    // the files as saved are what runs: their breakpoints follow their lines there
+    const ScriptBreakpoints::Roots roots = ScriptBreakpoints::rootsOf(this);
+    if (scriptBreakpoints->followFiles(roots)) scriptBreakpoints->apply(roots);
+    LuaBreakpoints::setActive(true);
+    // Log Events puts the category at Info for the Play, unless something already did (the
+    // Console's Events button, set_log_level): only then does the stop put it back
+    eventsTurnedOnForPlay = debugSettings.logEvents && Logger::categoryLevel(logCategoryEvents()) > LogLevel::Info;
+    if (eventsTurnedOnForPlay)
+        EventTrace::setLogging(true);
     debugSettingsInPlay = true;
 }
 
@@ -8777,6 +8822,8 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         workspaceMigrationPending = workspace.hasAdoptedLegacyState();
 
         Stream::decodeProject(this, projectNode, workspace);
+        // the user's breakpoints (only the editor's project holds them: a build's snapshot has none)
+        if (!settingsSnapshot) scriptBreakpoints->load(ScriptBreakpoints::rootsOf(this), workspace.getBreakpoints());
         // an older editor's Input Manager actions became an actions asset: a new file in the
         // assets directory (project.yaml keeps its node until the user saves)
         writeInputActionsMigration();
@@ -12901,6 +12948,13 @@ void editor::Project::stop(uint32_t sceneId) {
             jasperengine::pixelart::Glitch::stop();
             // the debug overlay and the console commands of the scripts, before the scripts go
             DebugOverlay::shutdown();
+            // Debug Draw never records in Edit mode (S106 D9); the shapes went with the played scenes
+            DebugDraw::setActive(false);
+            PlayBreak::setEnabled(false);
+            LuaBreakpoints::setActive(false);
+            if (eventsTurnedOnForPlay && Logger::categoryLevel(logCategoryEvents()) == LogLevel::Info)
+                EventTrace::setLogging(false);
+            eventsTurnedOnForPlay = false;
             debugSettingsInPlay = false;
             // HTTP requests of the play end without their callbacks (nothing waits for a
             // transfer); what worker threads posted for the game is dropped

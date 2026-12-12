@@ -13,6 +13,7 @@
 #endif
 
 #include <chrono>
+#include <cstdio>
 #include <utility>
 
 using namespace jasperengine;
@@ -113,6 +114,14 @@ bool editor::TerrainMapPersistence::flushAll(){
 #endif
     handOverAll();
     return TerrainMapFileWriter::get().flushAll() && worldsOk;
+}
+
+void editor::TerrainMapPersistence::abandonAll(){
+    // (Out may be torn down this late)
+    for (const auto& [path, dirty] : dirtyMaps){
+        std::fprintf(stderr, "[ERROR] Terrain map not written at exit: %s\n", path.c_str());
+    }
+    dirtyMaps.clear();
 }
 
 size_t editor::TerrainMapPersistence::pendingCount() const{

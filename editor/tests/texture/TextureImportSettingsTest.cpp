@@ -114,6 +114,23 @@ TEST(TextureImportSettings, RoundTripsAndKeepsUnknownKeys){
     // what is absent stays absent
     EXPECT_FALSE(written["srgb"]);
     EXPECT_FALSE(written["quality"]);
+    EXPECT_FALSE(written["convolution"]);
+}
+
+TEST(TextureImportSettings, ConvolutionRoundTrip){
+    TextureImportSettings settings;
+    std::string error;
+    ASSERT_TRUE(TextureImportSettings::parse(YAML::Load("shape: cube\nconvolution: specular\n"), settings, &error)) << error;
+    ASSERT_TRUE(settings.convolution.has_value());
+    EXPECT_EQ(*settings.convolution, TextureConvolution::Specular);
+    EXPECT_EQ(settings.resolve(TextureFamily::Desktop, TextureProjectSettings()).convolution, TextureConvolution::Specular);
+    const YAML::Node written = settings.serialize();
+    EXPECT_EQ(written["convolution"].as<std::string>(), "specular");
+    TextureImportSettings again;
+    ASSERT_TRUE(TextureImportSettings::parse(written, again, &error)) << error;
+    EXPECT_TRUE(again == settings);
+    EXPECT_FALSE(TextureImportSettings::parse(YAML::Load("convolution: diffuse"), settings, &error));
+    EXPECT_NE(error.find("specular"), std::string::npos) << error;
 }
 
 TEST(TextureImportSettings, InvalidValuesNameWhatIsAllowed){
@@ -162,6 +179,20 @@ TEST(TextureImportSettings, CanonicalFormChangesWithEveryField){
     edits.push_back(base);
     edits.back().removeSunDisc = true;
     EXPECT_EQ(reference.find("removeSunDisc"), std::string::npos);
+    // Convolution Type Specular changes a cube's key; None, the default, adds nothing
+    TextureImportSettings cube = base;
+    cube.shape = TextureShape::Cube;
+    const std::string cubeReference = cube.resolve(TextureFamily::Desktop, project).canonical();
+    EXPECT_EQ(cubeReference.find("convolution"), std::string::npos);
+    cube.convolution = TextureConvolution::None;
+    EXPECT_EQ(cube.resolve(TextureFamily::Desktop, project).canonical(), cubeReference);
+    cube.convolution = TextureConvolution::Specular;
+    EXPECT_NE(cube.resolve(TextureFamily::Desktop, project).canonical(), cubeReference);
+    // and a 2D texture ignores it
+    TextureImportSettings flat = base;
+    flat.convolution = TextureConvolution::Specular;
+    EXPECT_EQ(flat.resolve(TextureFamily::Desktop, project).convolution, TextureConvolution::None);
+    EXPECT_EQ(flat.resolve(TextureFamily::Desktop, project).canonical(), reference);
     for (size_t i = 0; i < edits.size(); i++)
         EXPECT_NE(edits[i].resolve(TextureFamily::Desktop, project).canonical(), reference) << "edit " << i;
     // and the same settings give the same text

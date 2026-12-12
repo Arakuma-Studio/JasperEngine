@@ -49,6 +49,7 @@
 #include "component/PositionTweenComponent.h"
 #include "component/ProgressbarComponent.h"
 #include "component/ReflectionProbeComponent.h"
+#include "component/LightProbeGroupComponent.h"
 #include "component/Rigidbody2DComponent.h"
 #include "component/RigidbodyComponent.h"
 #include "component/RotateTracksComponent.h"
@@ -777,6 +778,11 @@ bool editor::CreateEntityCmd::execute(){
         scene->addComponent<Transform>(entity, {});
         scene->addComponent<ReflectionProbeComponent>(entity, {});
         updateFlags |= Catalog::getComponentStructuralUpdateFlags(ComponentType::ReflectionProbeComponent);
+
+    }else if (type == EntityCreationType::LIGHT_PROBE_GROUP){
+
+        scene->addComponent<Transform>(entity, {});
+        scene->addComponent<LightProbeGroupComponent>(entity, {});
 
     }else if (type == EntityCreationType::UI_DOCUMENT){
 

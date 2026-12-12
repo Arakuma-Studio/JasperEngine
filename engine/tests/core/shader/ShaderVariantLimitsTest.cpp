@@ -125,6 +125,42 @@ namespace {
 
 // R54: a baked receiver's Lit keeps its array texture on GLES3 at one texture and one sampler more
 // than without it, and Vulkan builds the same program
+// docs/specs/baked-probes-and-indirect.md R40 (review: the backends): the baked receiver Lit variant
+// (masks, bounce and its colour layer, the indirect read, IBL with the clearcoat and sheen lobes) and the
+// same without a bake compile for every backend's language, the cross-compiled ones included
+TEST(ShaderVariantLimitsTest, BakedLitCompilesForEveryBackend){
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
+    const LimitsCase baked = heavyBakedLit(8, {"PBR_CLEARCOAT", "PBR_SHEEN"});
+    LimitsCase plain = baked;
+    plain.properties &= ~ShaderPool::getBakedLightingMask();
+    const uint16_t customId = ShaderPool::registerCustomShader(baked.reference);
+    const CustomShaderSources sources = ShaderVariantCompiler::resolveCustomShaderSources(baked.reference, nullptr);
+    ASSERT_TRUE(sources.valid) << sources.error;
+    int compiled = 0;
+    for (ShaderBackend backend : {ShaderBackend::GLCore, ShaderBackend::GLES3, ShaderBackend::D3D11, ShaderBackend::MetalMacOS,
+                                  ShaderBackend::MetalIOS, ShaderBackend::Vulkan}){
+        // (a platform's compiler builds only some languages: HLSL on Windows, MSL on Apple; this
+        // runs there too, and a language the build has none for is said and left out)
+        ShaderData without;
+        std::string error, log;
+        const bool plainOk = ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::MESH, plain.properties, customId), backend, &sources,
+                                                            without, &error, &log);
+        // (the variant without a bake is main's: when it does not build here, this build has no
+        // compiler for the language)
+        if (!plainOk){
+            std::printf("[backends] %s: no compiler in this build (%s)\n", ShaderPool::getShaderLangStr(backend).c_str(), error.c_str());
+            continue;
+        }
+        ShaderData withBake;
+        EXPECT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::MESH, baked.properties, customId), backend, &sources,
+                                                   withBake, &error, &log))
+            << ShaderPool::getShaderLangStr(backend) << ": " << error << log;
+        std::printf("[backends] %s: the baked receiver variant compiled\n", ShaderPool::getShaderLangStr(backend).c_str());
+        compiled++;
+    }
+    EXPECT_GE(compiled, 3) << "at least GL, GLES3 and Vulkan";
+}
+
 TEST(ShaderVariantLimitsTest, BakedLitFitsGles3Units){
     ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
     const LimitsCase baked = heavyBakedLit(8);

@@ -827,4 +827,55 @@ TEST_F(ProceduralMaterialWindowTest, AFixFoundBeforeAnEditIsRefused) {
     EXPECT_DOUBLE_EQ(window.getDocument()->graph().findNode("n2")->params["amount"].get<double>(), 0.7);
 }
 
+// #607: the file check (graph::validateFile, which plans the graph) is the readers' of a file: a slider
+// drag and a wire removal in the window never run it, so removing the last wire to the Material Output
+// stays allowed; a graph a bake refuses still opens, to be repaired, with its problems shown
+TEST_F(ProceduralMaterialWindowTest, AnEditNeverRunsTheFileCheckAndABrokenGraphOpens) {
+    std::shared_ptr<const graph::GraphKindDesc> registered = graph::GraphRegistry::get().kind(procmat::PROCEDURAL_MATERIAL_KIND);
+    ASSERT_TRUE(registered && registered->fileChecks);
+    auto fileChecks = std::make_shared<int>(0);
+    graph::GraphKindDesc counted = *registered;
+    counted.fileChecks = [fileChecks, inner = registered->fileChecks](const graph::Graph& file, std::vector<graph::Issue>& issues) {
+        (*fileChecks)++;
+        inner(file, issues);
+    };
+    graph::GraphRegistry::get().registerKind(counted);
+    proceduralMaterialWindowWriteAll(proceduralMaterialWindowAssets() / "materials" / "Edited.procmat", graph::save(procmat::starterProceduralMaterial("0123456789abcdef0123456789abcde7")));
+    Fake fake;
+    ProceduralMaterialWindow window(proceduralMaterialWindowProject(), fake.services());
+    window.setOpen(true);
+    ASSERT_TRUE(window.openGraph("assets/materials/Edited.procmat")) << window.getStatus();
+    ProceduralMaterialWindowFrames frames;
+    settle(window, frames);
+    for (double scale : {5.0, 6.0, 7.0}) ASSERT_TRUE(window.setParam("n1", "scale_x", scale)) << "a slider drag";
+    std::string error;
+    ASSERT_TRUE(window.getDocument()->apply({graph::GraphOp{"disconnect", {{"id", "e3"}}}}, "Disconnect", &error)) << error;
+    ASSERT_TRUE(window.getDocument()->apply({graph::GraphOp{"disconnect", {{"id", "e4"}}}}, "Disconnect", &error)) << "the last wire to the Material Output: " << error;
+    settle(window, frames);
+    EXPECT_EQ(*fileChecks, 0) << "no edit plans the graph through the file check";
+    EXPECT_TRUE(window.getDocument()->graph().edges.empty());
+    std::vector<graph::Issue> issues = graph::validateFile(window.getDocument()->graph());
+    EXPECT_EQ(*fileChecks, 1) << "the file as a reader sees it";
+    ASSERT_FALSE(issues.empty());
+    EXPECT_EQ(issues[0].code, "no-output");
+    GraphDocument::closeAll();
+
+    // a hand edit the bake refuses: it opens, and says what is wrong where
+    proceduralMaterialWindowWriteAll(proceduralMaterialWindowAssets() / "materials" / "Broken.procmat",
+                                     R"({"formatVersion": 1, "kind": "procedural_material", "kindVersion": 1, "nextId": 5, "nodes": [
+        {"id": "n1", "type": "perlin", "position": [0, 0], "params": {"scale_x": 100}},
+        {"id": "n2", "type": "material_output", "position": [300, 0]}],
+        "edges": [{"id": "e3", "from": {"node": "n1", "port": "output"}, "to": {"node": "n2", "port": "base_color"}}]})");
+    ProceduralMaterialWindow broken(proceduralMaterialWindowProject(), fake.services());
+    broken.setOpen(true);
+    ASSERT_TRUE(broken.openGraph("assets/materials/Broken.procmat")) << "a broken graph opens to be repaired: " << broken.getStatus();
+    settle(broken, frames);
+    const std::vector<GraphEditorWindow::Problem> problems = broken.problems();
+    EXPECT_TRUE(std::any_of(problems.begin(), problems.end(), [](const GraphEditorWindow::Problem& p) { return p.severity == graph::Severity::Error && p.nodeId == "n1"; }))
+        << "the problem is on its node";
+    EXPECT_FALSE(broken.canBake());
+    ASSERT_TRUE(broken.setParam("n1", "scale_x", 8.0)) << "and it can be repaired";
+    EXPECT_TRUE(broken.canBake());
+}
+
 }  // namespace ProceduralMaterialWindowTest_cpp

@@ -559,6 +559,9 @@ def mapfile(sources, tests=("test_render.py", "test_other.py"), editor_tests=Non
                 for f, (blob, functions) in sources.items()}}
 
 
+# an MCP test file a PR shard runs a test of (the quick sample takes only those)
+RUNS_ON_PRS = "CI = True\n\nasync def test_a(ed):\n    pass\n"
+
 MAP = mapfile({"engine/core/Render.cpp": ("b1", [(1, 9, [0])]), "editor/App.cpp": ("b2", [(1, 9, [0])]),
                "editor/Other.cpp": ("b3", [(1, 9, [1])])})
 
@@ -606,7 +609,7 @@ class Mcp(unittest.TestCase):
         self.assertNotIn(guard, self.plan(["editor/App.cpp"]).mcp_files)
 
     def test_functions_from_hunks(self):
-        cmap = mapfile({"editor/A.cpp": ("", [(10, 20, [0]), (30, 40, [1]), (50, 60, [])])})
+        cmap = mapfile({"editor/A.cpp": ("", [(10, 20, [0]), (30, 40, [1]), (50, 60, [])])}, editor_tests=10)
         def selected(hunks, map_commit="abc", map_diff=None):
             return self.plan(["editor/A.cpp"], cmap=cmap, hunks={"editor/A.cpp": hunks}, map_commit=map_commit,
                              map_diff={"editor/A.cpp": map_diff or []})
@@ -617,9 +620,11 @@ class Mcp(unittest.TestCase):
         self.assertEqual(sorted(selected([[12, 1, 12, 1], [35, 1, 35, 1]]).mcp_files), ["test_other.py", "test_render.py"])
         # a changed line outside every function (a declaration): the whole file
         self.assertEqual(sorted(selected([[25, 1, 25, 1]]).mcp_files), ["test_other.py", "test_render.py"])
-        # only new lines outside them (a new function): nothing old is touched, its callers' changes select
+        # only new lines outside them (a new function): nothing old is touched; its callers' changes select,
+        # and the files that run the file's other code (before: none; PR #957's new abandonAll)
         p = selected([[25, 0, 26, 4]])
-        self.assertEqual((p.mcp_files, p.mcp_ci), ([], False))
+        self.assertEqual((sorted(p.mcp_files), p.mcp_ci), (["test_other.py", "test_render.py"], False))
+        self.assertIn("its other code: the change only adds code", p.mcp_reasons["test_render.py"])
         # not this tree's map: the whole file
         self.assertEqual(sorted(selected([[12, 1, 12, 1]], map_commit="other").mcp_files), ["test_other.py", "test_render.py"])
         # a function no test executes selects nothing, and says so; the CI suite is for what the map does not know
@@ -643,13 +648,55 @@ class Mcp(unittest.TestCase):
 
     def test_a_function_every_editor_runs_selects_the_quickest(self):
         tests = [f"test_{c}.py" for c in "abcdefghijklmnopqrst"]
-        src = {t: "x\n" for t in tests}
+        src = {t: RUNS_ON_PRS for t in tests}
         cmap = mapfile({"editor/A.cpp": ("blob", [(1, 9, list(range(20)))])}, tests=tests,
                        seconds={t: 100 - i for i, t in enumerate(tests)})
         p = cc.Plan()
         cc.plan_mcp(cc.Changes("b", "x", ["editor/A.cpp"], hunks={"editor/A.cpp": [[2, 1, 2, 1]]}, map_commit="abc"),
                     p, cmap, src, None)
         self.assertEqual(sorted(p.mcp_files), sorted(tests[-cc.COMMON_SAMPLE:]))
+
+    def test_the_quick_sample_takes_only_files_a_pr_shard_runs(self):
+        # PR #957: the quickest files that run Project.cpp's shutdown were 7 that build a real game; on a PR
+        # every test of theirs skips (their recorded seconds are the skips'), so the shard ran 0 tests.
+        # A file whose every test reads JASPER_SLOW_BUILD, or one outside the CI suite, is never sampled
+        tests = [f"test_{c}.py" for c in "abcdefghijklmnopqrst"]
+        slow = 'CI = True\n\nasync def test_export(ed):\n    if not os.environ.get("JASPER_SLOW_BUILD"):\n        pytest.skip("x")\n'
+        partly = slow + "\nasync def test_quick(ed):\n    pass\n"
+        src = {t: RUNS_ON_PRS for t in tests}
+        src.update({"test_t.py": slow, "test_s.py": slow, "test_r.py": "async def test_a(ed):\n    pass\n", "test_q.py": partly})
+        cmap = mapfile({"editor/Project.cpp": ("blob", [(1, 9, list(range(20)))])}, tests=tests,
+                       seconds={t: 100 - i for i, t in enumerate(tests)})
+        p = cc.Plan()
+        cc.plan_mcp(cc.Changes("b", "x", ["editor/Project.cpp"], hunks={"editor/Project.cpp": [[2, 1, 2, 1]]}, map_commit="abc"),
+                    p, cmap, src, None)
+        self.assertEqual(sorted(p.mcp_files), [f"test_{c}.py" for c in "hijklmnopq"])   # (q: one test that runs)
+        self.assertEqual(set(p.mcp_kinds.values()), {"smoke"})
+
+    def test_new_code_in_a_mapped_file_selects_what_runs_the_file(self):
+        # PR #957: Project.cpp's shutdown (common: the quick sample) calls TerrainMapPersistence's new
+        # abandonAll; that file's other code is what the terrain files run, and they are selected too.
+        # A file nearly every editor runs gives its quick sample instead
+        tests = [f"test_{c}.py" for c in "abcdefghij"] + ["test_terrain_holes.py", "test_terrain_visualize.py"]
+        common = list(range(12))
+        cmap = mapfile({"editor/Project.cpp": ("b", [(1, 9, common)]),
+                        "editor/terrain/TerrainMapPersistence.cpp": ("b", [(1, 9, [10]), (20, 29, [10, 11])]),
+                        "editor/Busy.cpp": ("b", [(1, 9, common[:6]), (20, 29, common[6:])])},
+                       tests=tests, seconds={t: i for i, t in enumerate(tests)})
+        src = {t: RUNS_ON_PRS for t in tests}
+
+        def plan(f, hunk):
+            p = cc.Plan()
+            cc.plan_mcp(cc.Changes("b", "x", [f], hunks={f: [hunk]}, map_commit="abc"), p, cmap, src, None)
+            return p
+        p = plan("editor/terrain/TerrainMapPersistence.cpp", [15, 0, 16, 4])     # a new function between the two
+        self.assertEqual(sorted(p.mcp_files), ["test_terrain_holes.py", "test_terrain_visualize.py"])
+        self.assertEqual(set(p.mcp_kinds.values()), {"dependency"})
+        p = plan("editor/Busy.cpp", [15, 0, 16, 4])                                # its code runs in every editor
+        self.assertEqual(set(p.mcp_kinds.values()), {"smoke"})
+        self.assertEqual(len(p.mcp_files), cc.COMMON_SAMPLE)
+        p = plan("editor/Project.cpp", [2, 1, 2, 1])                               # a changed common function: the sample
+        self.assertEqual(set(p.mcp_kinds.values()), {"smoke"})
 
     def test_hunks_of_a_diff(self):
         diff = ("diff --git a/x.cpp b/x.cpp\n--- a/x.cpp\n+++ b/x.cpp\n@@ -3,2 +3 @@ void f()\n-a\n-b\n+c\n@@ -9 +8,2 @@\n-d\n+e\n+f\n@@ -20,0 +21 @@\n+g\n"
@@ -708,7 +755,7 @@ class Mcp(unittest.TestCase):
         tests = [f"test_{c}.py" for c in "abcdefghijklmnopqrst"]
         cmap = mapfile({"editor/A.cpp": ("blob", [(1, 9, list(range(20)))])}, tests=tests)
         q = cc.Plan()
-        cc.plan_mcp(cc.Changes("b", "x", ["editor/A.cpp"]), q, cmap, {t: "x\n" for t in tests}, None)
+        cc.plan_mcp(cc.Changes("b", "x", ["editor/A.cpp"]), q, cmap, {t: RUNS_ON_PRS for t in tests}, None)
         self.assertEqual(set(q.mcp_kinds.values()), {"smoke"})
         doc = cc.plan_document(cc.Changes("b", "x", ["editor/App.cpp"]), p, "map", None)
         self.assertIn({"file": "test_render.py", "reason": p.mcp_reasons["test_render.py"], "kind": "dependency"},

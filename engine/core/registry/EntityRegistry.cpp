@@ -33,6 +33,7 @@
 #include "component/PostProcessingVolumeComponent.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
+#include "component/LightProbeGroupComponent.h"
 #include "component/VisualEffectComponent.h"
 #include "component/ForceFieldComponent.h"
 #include "component/ImageComponent.h"
@@ -284,6 +285,8 @@ EntityRegistry::EntityRegistry() {
     registerComponent<MapImportComponent>(ComponentOrder::Insertion, "MapImportComponent");
     // docs/specs/VFX-visual-effects.md R24, R104: appended, so no ComponentType moves (registered without the module too)
     registerComponent<VisualEffectComponent>(ComponentOrder::Insertion, "VisualEffectComponent");
+    // docs/specs/baked-probes-and-indirect.md R11: appended, so no ComponentType moves
+    registerComponent<LightProbeGroupComponent>(ComponentOrder::Insertion, "LightProbeGroupComponent");
     // docs/specs/scene-rendering-controls.md R1, R14: appended, so no ComponentType moves
     registerComponent<PostProcessingVolumeComponent>(ComponentOrder::Insertion, "PostProcessingVolumeComponent");
     // complete: markChangedComponent may look into it

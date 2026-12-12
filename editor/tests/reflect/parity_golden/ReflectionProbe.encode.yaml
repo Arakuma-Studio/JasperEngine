@@ -1,5 +1,5 @@
 # Frozen by ReflectParity (editor/tests/reflect/ReflectParityTest.cpp); JASPER_TEST_UPDATE_GOLDEN=1 rewrites it.
-digest 83024466cd15514a
+digest 683f1708699b46a1
 --- 0
 mode: dynamic
 updateMode: interval
@@ -23,8 +23,17 @@ texture:
   wrapU: clamp_to_border
   wrapV: repeat
   releaseDataAfterLoad: true
+bakedTexture:
+  textureType: 2D
+  source: path
+  path: fonts/Main.ttf
+  minFilter: linear
+  magFilter: nearest
+  wrapU: repeat
+  wrapV: repeat
+  releaseDataAfterLoad: true
 --- 1
-mode: dynamic
+mode: static
 updateMode: manual
 boxOffset: [-3.4285715, -0.7358429, 0]
 boxSize: [87.85714, 67, 6667.528]
@@ -38,8 +47,17 @@ updateInterval: 8780.608
 includeSky: true
 cullingMask: 850451955
 texture: ~
+bakedTexture:
+  textureType: 2D
+  source: path
+  path: ui/menu.html
+  minFilter: linear
+  magFilter: linear
+  wrapU: repeat
+  wrapV: mirrored_repeat
+  releaseDataAfterLoad: true
 --- 2
-mode: static
+mode: dynamic
 updateMode: on_move
 boxOffset: [-0.08573124, -0.24436967, 1092.8269]
 boxSize: [-91.85714, 0, 85.14286]
@@ -53,8 +71,17 @@ updateInterval: -0
 includeSky: true
 cullingMask: 1883220399
 texture: ~
+bakedTexture:
+  textureType: 2D
+  source: path
+  path: a b/c.png
+  minFilter: nearest_mipmap_linear
+  magFilter: linear
+  wrapU: mirrored_repeat
+  wrapV: clamp_to_border
+  releaseDataAfterLoad: true
 --- 3
-mode: dynamic
+mode: static
 updateMode: on_load
 boxOffset: [21.285715, -0.33360913, -136.85715]
 boxSize: [-0, 3529.1204, -87]
@@ -68,8 +95,17 @@ updateInterval: 3e+38
 includeSky: false
 cullingMask: 1278526928
 texture: ~
+bakedTexture:
+  textureType: 2D
+  source: path
+  path: a b/c.png
+  minFilter: linear_mipmap_nearest
+  magFilter: nearest
+  wrapU: mirrored_repeat
+  wrapV: clamp_to_edge
+  releaseDataAfterLoad: true
 --- 4
-mode: dynamic
+mode: static
 updateMode: on_load
 boxOffset: [64.85714, 0, 1e-45]
 boxSize: [-0, 0.76370895, 0.85671073]
@@ -92,7 +128,7 @@ texture:
   wrapV: clamp_to_edge
   releaseDataAfterLoad: true
 --- 5
-mode: dynamic
+mode: baked
 updateMode: on_load
 boxOffset: [5076.4395, 0.19680978, 9627.574]
 boxSize: [0.85257983, 3e+38, -46]
@@ -113,6 +149,15 @@ texture:
   magFilter: linear
   wrapU: mirrored_repeat
   wrapV: clamp_to_edge
+  releaseDataAfterLoad: true
+bakedTexture:
+  textureType: 2D
+  source: path
+  path: textures/a.png
+  minFilter: nearest
+  magFilter: linear
+  wrapU: clamp_to_border
+  wrapV: repeat
   releaseDataAfterLoad: true
 --- 6
 mode: dynamic

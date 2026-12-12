@@ -641,6 +641,7 @@ const FieldEntry kStruct_Material_fields[] = {
     JE_RF(Material, colorWrite, 0x2d920d74u, Int),
     JE_RF(Material, extraPass, 0x872968e1u, Struct),
     JE_RF(Material, emissiveStrength, 0x86ae0918u, Float),
+    JE_RF(Material, emissionGI, 0x30bf0c31u, Enum),
     JE_RF(Material, uvTransform, 0xa3351b67u, Struct),
     JE_RF(Material, pbr, 0x96a2be22u, Struct),
 };
@@ -1221,6 +1222,7 @@ const FieldEntry kBody_MeshComponent_fields[] = {
     JE_RF(MeshComponent, renderInReflectionProbes, 0x189dfb8fu, Bool),
     JE_RF(MeshComponent, contributeBakedLighting, 0x32f1f888u, Bool),
     JE_RF(MeshComponent, lightmapScale, 0x0c906e1eu, Float),
+    JE_RF(MeshComponent, lightProbeUsage, 0x4f1f0a0bu, Enum),
     JE_RF(MeshComponent, transparent, 0xec94f958u, Bool),
     JE_RF(MeshComponent, autoTransparency, 0x70c3bb7bu, Bool),
     JE_RF(MeshComponent, cullingMode, 0x9693d699u, Enum),
@@ -1663,9 +1665,6 @@ const FieldEntry kBody_CameraComponent_fields[] = {
     JE_RF(CameraComponent, framebufferWidth, 0xd5ea99f5u, UInt),
     JE_RF(CameraComponent, framebufferHeight, 0xb5849a0cu, UInt),
     JE_RF(CameraComponent, framebufferFilter, 0xfb40220du, Enum),
-    JE_RF(CameraComponent, updateMode, 0xa2095cfeu, Enum),
-    JE_RF(CameraComponent, updateInterval, 0x609507acu, Float),
-    JE_RF(CameraComponent, renderShadows, 0xd274b585u, Bool),
     JE_RF(CameraComponent, transparencyMode, 0xf9256005u, Enum),
     JE_RF(CameraComponent, oitWeightScale, 0x73966c5au, Float),
 };
@@ -2149,6 +2148,7 @@ const FieldEntry kBody_ReflectionProbeComponent_fields[] = {
     JE_RF(ReflectionProbeComponent, includeSky, 0x6fb4bb71u, Bool),
     JE_RF(ReflectionProbeComponent, cullingMask, 0x01d0ee54u, LayerMask),
     JE_RF(ReflectionProbeComponent, texture, 0xfd8ca5d3u, Texture),
+    JE_RF(ReflectionProbeComponent, bakedTexture, 0xd1341042u, Texture),
 };
 const StructTable kBody_ReflectionProbeComponent{"reflectionprobe", kBody_ReflectionProbeComponent_fields, std::size(kBody_ReflectionProbeComponent_fields)};
 
@@ -3222,15 +3222,11 @@ const FieldEntry kBody_VisualEffectComponent_fields[] = {
 };
 const StructTable kBody_VisualEffectComponent{"visualeffect", kBody_VisualEffectComponent_fields, std::size(kBody_VisualEffectComponent_fields)};
 
-const FieldEntry kBody_PostProcessingVolumeComponent_fields[] = {
-    JE_RF(PostProcessingVolumeComponent, shape, 0x84bca83du, Enum),
-    JE_RF(PostProcessingVolumeComponent, size, 0x119a6619u, Vector3),
-    JE_RF(PostProcessingVolumeComponent, blendDistance, 0x64f38a4cu, Float),
-    JE_RF(PostProcessingVolumeComponent, priority, 0x0b7ed360u, Int),
-    JE_RF(PostProcessingVolumeComponent, weight, 0x52eb87c8u, Float),
-    JE_RF(PostProcessingVolumeComponent, profile, 0x8e40480du, AssetPath),
+const FieldEntry kBody_LightProbeGroupComponent_fields[] = {
+    JE_RF(LightProbeGroupComponent, size, 0x71b60f7du, Vector3),
+    JE_RF(LightProbeGroupComponent, spacing, 0xabe44cfdu, Float),
 };
-const StructTable kBody_PostProcessingVolumeComponent{"postprocessingvolume", kBody_PostProcessingVolumeComponent_fields, std::size(kBody_PostProcessingVolumeComponent_fields)};
+const StructTable kBody_LightProbeGroupComponent{"lightprobegroup", kBody_LightProbeGroupComponent_fields, std::size(kBody_LightProbeGroupComponent_fields)};
 
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
@@ -3371,7 +3367,7 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(ObjectLayerComponent, "objectlayer", 0x93a5cdb7u),
     JE_RF_COMPONENT(MapImportComponent, "mapimport", 0x76851128u),
     JE_RF_COMPONENT(VisualEffectComponent, "visualeffect", 0x0a70f310u),
-    JE_RF_COMPONENT(PostProcessingVolumeComponent, "postprocessingvolume", 0xf9d0b8b6u),
+    JE_RF_COMPONENT(LightProbeGroupComponent, "lightprobegroup", 0x93217782u),
     JE_RF_COMPONENTS_END
 };
 

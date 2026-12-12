@@ -34,11 +34,11 @@ namespace jasperengine::editor{
 
     struct TerrainOverlayLegendStop;
 
-    constexpr int SCENE_DRAW_MODE_COUNT = 18;
+    constexpr int SCENE_DRAW_MODE_COUNT = 19;
     constexpr int VERTEX_COLOR_CHANNEL_COUNT = 5;
 
     // "shaded", "wireframe", "shaded_wireframe", "lod_level", "overdraw", "vertex_color",
-    // "baked_shadow_mask", "lightmap_texel_density", "baked_bounce", and the material channel
+    // "baked_shadow_mask", "lightmap_texel_density", "baked_bounce", "light_probes", and the material channel
     // modes "unlit", "albedo", "normals", "roughness", "metallic", "ambient_occlusion", "emission",
     // "mipmaps", "validate_albedo" (saved, MCP)
     const char* drawModeKey(ViewDrawMode mode);
@@ -46,7 +46,7 @@ namespace jasperengine::editor{
     // every key, "shaded, wireframe, ... or validate_albedo" (an error naming the valid ones)
     std::string drawModeKeyList();
     // "Shaded", "Wireframe", "Shaded Wireframe", "LOD Level", "Overdraw", "Vertex Color", "Baked
-    // Shadow Mask", "Lightmap Texel Density", "Baked Bounce", "Unlit", "Albedo", "Normals",
+    // Shadow Mask", "Lightmap Texel Density", "Baked Bounce", "Light Probes", "Unlit", "Albedo", "Normals",
     // "Roughness", "Metallic", "Ambient Occlusion", "Emission", "Mipmaps", "Validate Albedo" (the toolbar)
     const char* drawModeLabel(ViewDrawMode mode);
     bool drawModeHasWires(ViewDrawMode mode);

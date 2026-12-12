@@ -71,6 +71,10 @@ class Measure(unittest.TestCase):
         self.assertEqual(ttb.suite_of("unit-core"), "core")
         self.assertEqual(ttb.suite_of("unit-editor-2"), "editor")
         self.assertEqual(ttb.suite_of("htmlui"), "htmlui")
+        # the core and HTML UI halves (unit-core-<k>, htmlui-<k>); not the nightly's HTML UI lanes
+        self.assertEqual(ttb.suite_of("unit-core-2"), "core")
+        self.assertEqual(ttb.suite_of("htmlui-1"), "htmlui")
+        self.assertIsNone(ttb.suite_of("htmlui-asan"))
         self.assertEqual(ttb.suite_of("mcp-7"), "mcp")
         self.assertEqual(ttb.suite_of("mcp"), "mcp")
         # sanitizer and platform lanes run the same tests slower: no budget of theirs
@@ -212,6 +216,15 @@ class NotJudged(unittest.TestCase):
             "test_export.py::test_constant": "slow_build", "test_export.py::test_helper_of_a_helper": "slow_build"})
         # no sources (the report job checks out tools/ci only): nothing is left out
         self.assertEqual(ttb.not_judged(names, self.tmp / "none"), {})
+
+    def test_a_file_runs_in_pr_shards_when_one_of_its_tests_does(self):
+        # (tools/check_changed.py's quick sample of common code takes only those)
+        export = (self.tests / "test_export.py").read_text()
+        self.assertTrue(ttb.runs_in_pr_shards(export))                                    # test_quick
+        only_slow = export.replace("async def test_quick(ed):", "def _quick(ed):")
+        self.assertFalse(ttb.runs_in_pr_shards(only_slow))
+        self.assertFalse(ttb.runs_in_pr_shards((self.tests / "test_long.py").read_text()))   # not in the CI suite
+        self.assertFalse(ttb.runs_in_pr_shards("CI = True\nasync def test_x(ed:\n"))      # unparsable
 
     def test_they_take_no_cap_but_an_entry_of_their_own_still_budgets_one(self):
         tests = {"test_long.py::test_golden": 900.0, "test_export.py::test_inline": 700.0, "test_a.py::test_long": 260.0}

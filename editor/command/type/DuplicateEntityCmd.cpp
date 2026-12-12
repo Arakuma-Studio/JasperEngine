@@ -4,6 +4,7 @@
 #include "DuplicateEntityCmd.h"
 #include "component/Transform.h"
 #include "component/PrefabComponent.h"
+#include "component/ReflectionProbeComponent.h"
 #include "pose/PoseEditSession.h"
 
 #include "command/PlayChangeReview.h"
@@ -113,6 +114,14 @@ bool editor::DuplicateEntityCmd::execute(){
 
     // S106 §9: a copy of an import root would share its source ids: it is no import, the Console says so
     tilemapimport::unlinkCopies(scene, createdEntities);
+
+    // docs/specs/baked-probes-and-indirect.md R26: a Baked probe's capture is its source's file, named
+    // by the source's entity: the copy starts unbaked rather than show (and keep) another probe's
+    for (Entity entity : createdEntities) {
+        ReflectionProbeComponent* probe = scene->findComponent<ReflectionProbeComponent>(entity);
+        if (probe && probe->mode == ReflectionProbeMode::BAKED && !probe->bakedTexture.empty())
+            probe->bakedTexture = Texture();
+    }
 
     // The remap pairs each source root with its copy: a parentless scan cannot, now that
     // transform-less virtual children are copied too.
