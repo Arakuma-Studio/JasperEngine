@@ -40,6 +40,9 @@
 #include "util/ProjectUtils.h"
 #include "util/ScriptParser.h"
 #include "util/Util.h"
+#include "test/GameTests.h"
+#include "test/TestRunner.h"
+#include "test/TestScan.h"
 #include "texsynth/SynthesisRecipe.h"
 #include "util/NormalMapTilt.h"
 #include "component/SpriteComponent.h"
@@ -372,6 +375,95 @@ editor::ProjectChecks::LuaScriptCheck editor::ProjectChecks::checkLuaScript(cons
     splitLuaMessage(run.message, path, finding.line, finding.message);
     if (run.status == ProjectUtils::LuaPropertiesResult::RunError) finding.message = "runtime error at load: " + finding.message;
     check.findings.push_back(finding);
+    return check;
+}
+
+fs::path editor::ProjectChecks::gameTestRootOf(const fs::path& projectRoot, const fs::path& file) {
+    const fs::path root = gametests::findRoot(projectRoot);
+    if (root.empty()) return {};
+    const fs::path relative = file.lexically_normal().lexically_relative(root.lexically_normal());
+    if (relative.empty() || relative.is_absolute() || *relative.begin() == "..") return {};
+    // run_tests' own listing: the same suffix and the same skipped folders
+    const std::vector<std::string> files = gametest::TestScan::listFiles(root);
+    return std::find(files.begin(), files.end(), relative.generic_string()) != files.end() ? root : fs::path();
+}
+
+editor::ProjectChecks::LuaScriptCheck editor::ProjectChecks::checkGameTestScript(const std::string& code, const std::string& path, lua_State* L,
+                                                                                 const fs::path& testRoot) {
+    LuaScriptCheck check;
+    const LuaSyntax syntax = checkLuaSyntax(code, path);
+    if (!syntax.ok) {
+        check.syntaxOk = false;
+        check.findings.push_back({"lua", path, syntax.line, 0, "error", syntax.message});
+        return check;
+    }
+    check.warnings = luaScriptWarnings(code, path);
+    if (!L) return check;
+
+    // a tests.yaml run_tests refuses is not this file's: its cases are declared with the defaults
+    gametest::Settings settings;
+    std::string error;
+    if (!gametests::loadSettings(testRoot, settings, error)) settings = gametest::Settings();
+    error.clear();
+    gametest::Target target;
+    target.editor = true;
+    target.width = settings.width;
+    target.height = settings.height;
+    {
+        // require() of the test root's modules, as the runner resolves them
+        gametest::TestChunk chunk(L, gametest::Mode::Play, settings, target, [&testRoot](const std::string& module, std::string& text) {
+            const fs::path relative = FileUtils::pathFromUtf8(module);
+            return Util::isSafeRelativePath(relative) && readFile(testRoot / relative, text);
+        });
+        if (chunk.load(code, path, error)) {
+            // the static listing's view of the same file (literals only), which selects and sorts
+            // the cases before the file runs (#979)
+            const gametest::ScannedFile listed = gametest::TestScan::scanText(code, path, settings);
+            const fs::path projectRoot = testRoot.parent_path();
+            const fs::path assetsRoot = assetsRootFromProjectFile(projectRoot);
+            // what run_tests makes an error of without running the case
+            for (const gametest::TestChunk::Registered& reg : chunk.cases()) {
+                const std::string label = "Test.case \"" + reg.spec.name + "\": ";
+                const auto scanned = std::find_if(listed.cases.begin(), listed.cases.end(),
+                                                  [&](const gametest::CaseSpec& spec) { return spec.name == reg.spec.name; });
+                if (!reg.optionError.empty()) {
+                    check.findings.push_back({"lua", path, reg.spec.line, 0, "error", label + reg.optionError});
+                } else if (reg.spec.duplicate) {
+                    check.findings.push_back({"lua", path, reg.spec.line, 0, "error",
+                                              "duplicate case name \"" + reg.spec.name + "\": give each Test.case of a file its own name"});
+                } else if (scanned != listed.cases.end() && scanned->mode != reg.spec.mode) {
+                    check.findings.push_back({"lua", path, reg.spec.line, 0, "error",
+                                              label + "mode must be a string literal in Test.config or Test.case: the runner sorts Edit and "
+                                              "Play cases before the file runs"});
+                } else if (!reg.spec.scene.empty() && lowerExtension(FileUtils::pathFromUtf8(reg.spec.scene)) == ".scene") {
+                    // a path (a scene's name is the project's to resolve); what the session would open
+                    std::error_code ec;
+                    const fs::path scene = FileUtils::pathFromUtf8(reg.spec.scene);
+                    if (!fs::is_regular_file(projectRoot / scene, ec) && !fs::is_regular_file(assetsRoot / scene, ec)) {
+                        check.findings.push_back({"lua", path, reg.spec.line, 0, "error",
+                                                  label + "no scene \"" + reg.spec.scene + "\" in the project (a .scene path from the project's "
+                                                  "folder or its assets folder)"});
+                    }
+                }
+                if (scanned != listed.cases.end()) {
+                    std::vector<std::string> literal = scanned->tags, computed = reg.spec.tags;
+                    std::sort(literal.begin(), literal.end());
+                    std::sort(computed.begin(), computed.end());
+                    if (literal != computed) {
+                        check.warnings.push_back({"lua", path, reg.spec.line, 0, "warning",
+                                                  label + "its tags are computed: a run_tests filter (tag:...) and the Test Runner's list "
+                                                  "read only string literals in Test.config and Test.case"});
+                    }
+                }
+            }
+        }
+    }
+    if (!error.empty()) {
+        Finding finding{"lua", path, 0, 0, "error", ""};
+        splitLuaMessage(error, path, finding.line, finding.message);
+        finding.message = "runtime error at load: " + finding.message;
+        check.findings.push_back(finding);
+    }
     return check;
 }
 
