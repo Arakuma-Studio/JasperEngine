@@ -211,6 +211,9 @@ def check_input_exit(args, players: Path, out: Path) -> None:
         raise Failure(f"no Linux player runtime in {players} for {args.backends}: run tools/build.sh players")
     project = fresh_copy(FIXTURES / "unified-lighting", out / "input-exit-project")
     result = build(args.editor, players, project, out / f"input-exit-{backend}", "linux", "--backend", backend)
+    # a compiled game would test the editor's engine sources, not the player
+    if lines(result, "method") != ["prebuilt"]:
+        raise Failure(f"input-exit: not built with the prebuilt player:\n{result.stdout}")
     exe = Path(lines(result, "executable")[0])
     scripts = out / "input-exit-scripts"
     scripts.mkdir(parents=True, exist_ok=True)
