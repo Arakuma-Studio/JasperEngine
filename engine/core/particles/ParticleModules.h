@@ -191,6 +191,10 @@ namespace jasperengine { namespace particles {
         enum class AssetKind : uint8_t { Texture, Model, Effect, SoundEvent, Palette };
         using AssetVisitor = std::function<void(std::string& path, std::string& guid, AssetKind kind, const std::string& field)>;
         static void visitAssets(ParticleEffectDocument& document, const AssetVisitor& visit);
+        // #1003: the asset paths a game cannot open as written but can without a first "assets/"
+        // (FileData::withoutAssetsFolder: an older importer wrote them project-relative) are read
+        // that way; how many. ParticleEffectCodec::read does it once per document it loads.
+        static size_t readWithoutAssetsFolder(ParticleEffectDocument& document);
         static bool getExposed(const ParticleEffectDocument& document, std::string_view name, Vector4& value);
 
         // Enum tables shared with the editor (names in JSON and in the UI)

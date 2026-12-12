@@ -2526,6 +2526,18 @@ OVERRIDES.update({
         'overloads': [([('key', 'string'), ('value', 'string')], '')]},
 })
 
+# #1000: Base64 (UtilClassesLua.cpp) over Lua byte strings; decode's text usually comes from a save
+OVERRIDES.update({
+    ('Base64', 'encode'): {
+        'doc': ['RFC 4648 Base64 of `bytes` (any bytes, zeros included), standard alphabet (+ /), padded with =.',
+                'A non-string raises.'],
+        'overloads': [([('bytes', 'string')], 'string')]},
+    ('Base64', 'decode'): {
+        'doc': ['The bytes of standard Base64 `text` (padding optional, right when present), or nil and why:',
+                'whitespace, the URL-safe - _ and other characters are refused, never raised.'],
+        'overloads': [([('text', 'string')], 'string?, string?')]},
+})
+
 # coroutines (binding/CoroutineClassesLua.cpp, lua_CFunctions of ScriptScheduler.cpp): the wait
 # helpers yield the running engine coroutine ('async': LuaLS ---@async, so calling one outside a
 # coroutine is flagged); TimerOptions is in engine/core/script/binding/stubs/Timer.lua

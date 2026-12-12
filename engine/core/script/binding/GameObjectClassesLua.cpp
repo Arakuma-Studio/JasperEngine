@@ -2057,6 +2057,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
     luabridge::getGlobalNamespace(L)
         .deriveClass<Skybox, EntityHandle>("Skybox")
         .addConstructor <void (Scene*), void (*) (Scene*, Entity)> ()
+        // six images in the order +X (right), -X (left), +Y (up), -Y (down), +Z (front), -Z (back): the
+        // Inspector's Positive X ... Negative Z slots (not Texture:setCubePaths' front, back, left, right, up, down)
         .addFunction("setTextures", 
             luabridge::overload<const std::string&,const std::string&,const std::string&,const std::string&,const std::string&,const std::string&>(&Skybox::setTextures),
             luabridge::overload<const std::string&,TextureData,TextureData,TextureData,TextureData,TextureData,TextureData>(&Skybox::setTextures))

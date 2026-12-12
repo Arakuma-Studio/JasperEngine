@@ -923,6 +923,21 @@ Object keys are written sorted. Options: encode `pretty` (indent 2), `indent` (0
 `invalidUtf8` (`"error"`/`"replace"`/`"ignore"`), `emptyTable` (`"array"`/`"object"`);
 decode `null` (`"sentinel"`/`"nil"`), `allowComments`. Unknown option names raise (typos).
 
+### 2.4.1.1 Base64 (static)
+
+`Base64.encode(bytes)` -> string: RFC 4648 Base64 of a Lua string's bytes (zeros included),
+alphabet `A-Z a-z 0-9 + /`, padded with `=` (`Convert.ToBase64String`); a non-string raises.
+`Base64.decode(text)` -> the bytes as a string, or `nil, message`, never a raise, for text
+from a save (`Convert.FromBase64String`). Padding may be left out, and where it is used it must
+be right. Whitespace or line breaks, the URL-safe `-` `_`, and any other character give `nil` and
+the byte where the problem is.
+
+```lua run
+local text = Base64.encode("id=7,count=3")      -- "aWQ9Nyxjb3VudD0z"
+local bytes, err = Base64.decode(text)          -- "id=7,count=3", nil
+local none, why = Base64.decode("aWQ9 Nyxj")    -- nil, "invalid character ' ' at byte 5 ..."
+```
+
 ### 2.4.2 Files and saves (File.*, data://)
 
 | Function | Returns |
@@ -2447,7 +2462,7 @@ first, before distance); methods `setShaderParam(name, value)` (colours linear; 
 framebuffer)` or `setShaderTexture(uniform, texture)` (a copy; a framebuffer is runtime only),
 `setShaderCubeTexture(uniform, path)` (a `@texture ... cube` uniform: one image holding the six
 faces, the layouts a Skybox takes) or `setShaderCubeTexture(uniform, front, back, left, right,
-up, down)` (six images), `getShaderTexture(uniform)` (a cube map's single image or front
+up, down)` (six images: +Z, -Z, -X, +X, +Y, -Y), `getShaderTexture(uniform)` (a cube map's single image or front
 face), `setShaderFeature(define, on)` (a `@keywords` value is
 `"GROUP_VALUE"`), `isShaderFeatureEnabled(define)`, `setShaderGlobalBinding(member, global)`
 (the parameter follows a global shader value, 2.10.2, over its own; `nil` unbinds) and
@@ -2590,7 +2605,7 @@ capsule's `h` is between its two half-sphere centres); `createTorus` lies in XZ 
 | `startAnimation(framesTable, framesTimeTable, loop)`, `startAnimation(startFrame, endFrame, intervalMs, loop)`, `startAnimation(name, intervalMs, loop)` | methods |
 | `pauseAnimation()`, `stopAnimation()` | methods |
 | `getShadowCaster2D()`, `removeShadowCaster2D()` | methods |
-| sheet sprites: `sheet` (rw path: an `.aseprite` file, a texture or a `.spriteatlas`; setting it shows frame 0), `frame` (rw index, 0-based), `frameName` (rw), `frameCount` | properties |
+| sheet sprites: `sheet` (rw path: an `.aseprite` file, a texture or a `.spriteatlas`, relative to the assets folder or with `assets/` before it; setting it shows frame 0), `frame` (rw index, 0-based), `frameName` (rw), `frameCount` | properties |
 | inline frames: `frame`, `frameName` read the frame drawn (-1 and "" when its rect is none of them) | properties |
 | `drawMode` | rw `SpriteDrawMode.SIMPLE` / `SLICED` (a bordered frame as 9 parts at the sprite's size) |
 | `getSheet()` -> `SpriteSheet` or nil | method |
@@ -4068,11 +4083,15 @@ fog.profile = mine                 -- runtime only
   `maxDistance`, `qualityOverride`.
 - `Light`: also rw `volumetricIntensity` (point and spot lights in the volumetric fog: 1, 2 or 4 by quality).
 - `Skybox`: `setTextures(positiveX, negativeX, positiveY, negativeY, positiveZ, negativeZ)` (six
-  images; `+Z` is the front), `setTexture(path)` (one image holding the six faces),
+  images in the Inspector's slot order Positive X ... Negative Z; `+Z` is the front, `+X` the right,
+  `+Y` up: not the front-first order of `Texture:setCubePaths` and MCP's `cube` array),
+  `setTexture(path)` (one image holding the six faces),
   `setTexturePositiveX(path)` ... `setTextureNegativeZ(path)` (one face), rw `color`, `alpha`, `rotation`,
   `visible` (false: no sky drawn nor captured by reflection probes, its lighting kept; also
   `setVisible(bool)`; an inactive sky entity draws none either).
-- `Texture` (`Texture(path)`, or a component's): `load()`, ro `width`, `height` (the source's size:
+- `Texture` (`Texture(path)`, or a component's): `setCubePaths(front, back, left, right, up, down)`
+  (six faces: +Z, -Z, -X, +X, +Y, -Y), `setCubePath(index, path)` (one face: 0 +X, 1 -X, 2 +Y,
+  3 -Y, 4 +Z, 5 -Z, the Inspector's Positive X ... Negative Z), `load()`, ro `width`, `height` (the source's size:
   layout never changes when Max Size, the texture quality or the budget shrink the GPU image),
   `getStoredWidth()`, `getStoredHeight()` (what the GPU holds), `isCompressed()`,
   `getGpuFormat()` (`"BC7"`, `"ASTC_6x6"`, `"RGBA8"`...), `getData()` (the pixels: empty, with a

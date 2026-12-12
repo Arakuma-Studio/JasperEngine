@@ -24,6 +24,10 @@ namespace jasperengine {
     class Scene;
 }
 
+namespace jasperengine::particles {
+    struct ParticleEffectDocument;
+}
+
 namespace jasperengine::editor {
     class MultiPropertyCmd;
     class Project;
@@ -118,6 +122,22 @@ namespace jasperengine::editor::mcp {
                                              std::function<void()> onChanged = nullptr,
                                              const std::string* shaderReference = nullptr,
                                              const std::set<std::string>* editedKeys = nullptr);
+
+        // #998: how set_properties takes the path of an asset reference (AssetRef) property:
+        // Verbatim (stored as given), OwnRule (a rule of its own: a model loads its file, a clip
+        // takes its GUID...), AssetsRelative (project-relative or relative to the assets folder,
+        // stored relative to it, a missing file refused; read project-relative)
+        enum class AssetPathRule { Verbatim, OwnRule, AssetsRelative };
+        static AssetPathRule assetPathRule(ComponentType component, const std::string& propertyName);
+        // That rule on one path: `text` given project-relative, relative to the assets folder or as
+        // a GUID becomes the stored form (relative to the assets folder) of a file or folder that
+        // exists; false with `error` ("<what>: ...", naming both forms) otherwise
+        static bool assetsRelativePathFromJson(Project* project, const std::string& what, std::string& text, std::string& error);
+        // #1003: every asset path of a particle effect (ParticleModules::visitAssets: textures,
+        // models, child effects, sound events, palettes) that differs from `before`'s (null: all)
+        // by that rule; a "<scheme>:" value (builtin:, library:) is kept as it is
+        static bool effectAssetPathsFromJson(Project* project, particles::ParticleEffectDocument& document,
+                                             const particles::ParticleEffectDocument* before, std::string& error);
 
         // A value set on a script property "scripts[N].<name>" as its script declares it (S106 R43, R44):
         // `out` is the value with numbers clamped to min/max; false (error names the fix) for an enum

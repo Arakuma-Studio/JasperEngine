@@ -1543,6 +1543,9 @@ namespace jasperengine::editor{
         MissingAssetTracker missingAssets;
         // references whose path names another asset than their GUID, already logged (#348)
         std::set<std::string> assetRefConflictsLogged;
+        // #998: references resolveRegistryAssetRefs took without a doubled assets folder (a count
+        // the scene load reports)
+        size_t doubledAssetPathsCorrected = 0;
         // S25: asset labels (in metas and in-file keys), this user's bookmarks, saved searches
         // and palette recents, and the index the asset search evaluates
         AssetLabels assetLabels;
