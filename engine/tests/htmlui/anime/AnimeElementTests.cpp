@@ -10,9 +10,12 @@
 
 #include "Engine.h"
 #include "HtmlUIClock.h"
+#include "LuaBinding.h"
 #include "htmlui/anim/Anime.h"
 #include "htmlui/anim/AnimCommon.h"
 #include "object/ui/UIElementInternal.h"
+
+#include "lua.hpp"
 
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Element.h>
@@ -58,6 +61,13 @@ namespace {
         void SetUp() override{
             ASSERT_TRUE(GpuEnvironment::ensure()) << "no headless GPU context";
             AnimEngine::instance().reset();
+            // an earlier suite's unreachable Lua animations still hold their element targets
+            // (ElementTargetsGoWithTheDocument counts them): collected now, twice, since a
+            // finalized userdata is freed by the cycle after the one that finalized it
+            lua_State* L = LuaBinding::getLuaState();
+            ASSERT_NE(L, nullptr);
+            lua_gc(L, LUA_GCCOLLECT, 0);
+            lua_gc(L, LUA_GCCOLLECT, 0);
             HtmlUIClock::reset();
             fixture.reset(new SceneFixture());
             document = &fixture->add<UIDocument>();

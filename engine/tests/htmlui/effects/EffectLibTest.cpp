@@ -24,6 +24,12 @@ TEST(EffectLibTest, LibraryMatchesKitReference){
     ASSERT_EQ(reference["rows"].size(), 3u);
 
     TestSystem::get().clearLogs();
+    // lib-test, declared by the document, is forgotten when the test ends, however it ends (as
+    // the effect suites' TearDowns do): a later suite's asset root has no lib-test.frag, and a
+    // declared effect whose file is gone turns its stylesheet reloads into full ones
+    struct ForgetProjectEffects {
+        ~ForgetProjectEffects(){ EffectRegistry::get().clearProjectEffects(); }
+    } forgetProjectEffects;
     EffectScene scene(64, 8, 1);
     if (!scene.valid())
         GTEST_SKIP() << "no GPU";
