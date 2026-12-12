@@ -3149,6 +3149,11 @@ void Engine::runFrame(bool draw){
                 scenes[i]->getSystem<UIDocumentSystem>()->updateWorldAnchors(true);
             }
         }
+        // the World Markers (indicators-camera-avoidance-stick-response R10): after every scene's
+        // cameras and the late pass, so a marker of a HUD scene sees this frame's gameplay camera
+        for (int i = 0; i < scenes.size(); i++) {
+            scenes[i]->getSystem<UISystem>()->updateWorldMarkers((float)frameDelta);
+        }
         // what was for this frame only (the virtual sources' deltas) goes
         Input::endFrame();
     } else if (paused && input::ScriptRunner::isActive()) {

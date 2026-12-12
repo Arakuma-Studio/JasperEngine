@@ -481,6 +481,19 @@ namespace jasperengine{
         // pointer selection wait, scale transitions do not apply
         void setEditMode(bool editMode);
 
+        // The World Markers (UISystemWorldMarker.cpp; indicators-camera-avoidance-stick-response
+        // R10): each enabled one of Play placed over its target as its camera sees it now, clamped
+        // or hidden off screen, its Arrow turned, its alpha and Lifetime stepped by dt (game
+        // seconds). Engine::runFrame calls it after every scene's update and the late transform
+        // pass; without markers it is one empty check
+        void updateWorldMarkers(float dt);
+    private:
+        // the World Markers' hides (root -> what it hid) and their same-frame matrices
+        std::unordered_map<Entity, std::vector<Entity>> markerHidden;
+        void setMarkerBranchVisible(Entity root, bool visible);
+        void propagateMarkerBranch(Entity root);
+    public:
+
         // ---- Selectables (ui-components spec 6.4): Unity's EventSystem.currentSelectedGameObject
         Entity getSelected() const;
         // any selectable Button (interactable or not, any navigation mode, as Unity's Select());

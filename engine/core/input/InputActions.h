@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -203,6 +204,20 @@ namespace jasperengine {
         virtual void remove(const std::string& key) = 0;
     };
 
+    // A player's run-time scale and invert of one binding (a settings screen's sensitivity and
+    // invert look): scale and invert replace the asset's, invertX / invertY flip one component after
+    struct JASPERENGINE_API InputProcessorOverride {
+        std::optional<float> scale;
+        std::optional<bool> invert;
+        bool invertX = false;
+        bool invertY = false;
+
+        bool empty() const { return !scale && !invert && !invertX && !invertY; }
+        bool operator==(const InputProcessorOverride& other) const{
+            return scale == other.scale && invert == other.invert && invertX == other.invertX && invertY == other.invertY;
+        }
+    };
+
     // A binding as a conflict list or a debugger shows it
     struct JASPERENGINE_API InputBindingInfo {
         std::string action;      // "Map/Action"
@@ -275,6 +290,15 @@ namespace jasperengine {
         static void resetOverrides();
         static std::string getOverridesKey();
         static void setOverrideStore(std::shared_ptr<InputOverrideStore> store);   // null: UserSettings
+        // the player's scale and invert of a binding (an empty one removes it): saved and loaded
+        // with the path overrides, cleared by resetOverrides
+        static void setBindingProcessorOverride(const std::string& bindingId, const InputProcessorOverride& player);
+        static bool getBindingProcessorOverride(const std::string& bindingId, InputProcessorOverride& out);
+        static void removeBindingProcessorOverride(const std::string& bindingId);
+        // the last evaluation's value of a binding's control (raw) and after its processing
+        // (processed: deadzones, curve, look acceleration, scale, invert), with the look
+        // acceleration factor; false for an unknown id
+        static bool getBindingValues(const std::string& bindingId, Vector2& raw, Vector2& processed, float& multiplier);
 
         // ---- display
         // "Space", "Ctrl+S", "Left Stick", "W/A/S/D" (gamepad names follow the family of the map's

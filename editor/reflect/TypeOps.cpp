@@ -5,6 +5,7 @@
 #include "util/LightPhotometry.h"
 
 #include "Stream.h"
+#include "asset/AssetMap.h"
 #include "StreamPreserved.h"
 #include "stream/CurveCodec.h"
 #include "util/YamlNumbers.h"
@@ -417,6 +418,43 @@ bool reflect::detail::structFromYaml(const FieldDesc& field, const YAML::Node& n
     return true;
 }
 
+namespace {
+
+    // An element written as keys of a map (an AssetRef, a ShaderRef: path and GUID) has no node of its
+    // own: in a list it is the map {path, pathGuid} (docs/specs/ambience-zones.md R7, an Ambience Zone's events)
+    YAML::Node keyedElementToYaml(const reflect::FieldDesc& field, const void* element, const reflect::EncodeContext& ctx) {
+        YAML::Node map(YAML::NodeType::Map);
+        field.elementOps->encodeKey(field, element, map, "path", ctx);
+        return map;
+    }
+
+    // ... read back from that map, or from a bare path or GUID (what MCP and the clipboard give)
+    void keyedElementFromYaml(const reflect::FieldDesc& field, const YAML::Node& node, void* element, const reflect::DecodeContext& ctx) {
+        YAML::Node map(YAML::NodeType::Map);
+        if (node && node.IsMap()) {
+            std::string reason;
+            field.elementOps->decodeKey(field, node, "path", element, ctx, reason);
+            return;
+        }
+        if (node && node.IsScalar()) {
+            const std::string text = node.Scalar();
+            if (Guid::isValidText(text)) {
+                std::string path;
+                AssetMap::findPath(Guid::parse(text), path);
+                map["path"] = path;
+                map["pathGuid"] = text;
+            } else {
+                map["path"] = text;
+                const Guid guid = AssetMap::findGuid(text);
+                if (!guid.isNull()) map["pathGuid"] = guid.str();
+            }
+        }
+        std::string reason;
+        field.elementOps->decodeKey(field, map, "path", element, ctx, reason);
+    }
+
+}
+
 YAML::Node reflect::detail::arrayToYaml(const FieldDesc& field, const void* value, const EncodeContext& ctx) {
     // NullIfEmpty: the list node starts null and becomes a sequence with its first element
     YAML::Node node = (field.flags & NullIfEmpty) ? YAML::Node() : YAML::Node(YAML::NodeType::Sequence);
@@ -426,6 +464,8 @@ YAML::Node reflect::detail::arrayToYaml(const FieldDesc& field, const void* valu
         const void* element = field.arrayOps->at(array, i);
         if (field.structDesc) {
             node.push_back(encode(*field.structDesc, element, ctx));
+        } else if (!field.elementOps->toYaml && field.elementOps->encodeKey) {
+            node.push_back(keyedElementToYaml(field, element, ctx));
         } else {
             node.push_back(field.elementOps->toYaml(field, element, ctx));
         }
@@ -444,6 +484,8 @@ bool reflect::detail::arrayFromYaml(const FieldDesc& field, const YAML::Node& no
         void* element = field.arrayOps->at(value, i);
         if (field.structDesc) {
             decode(*field.structDesc, node[i], element, ctx);
+        } else if (!field.elementOps->fromYaml && field.elementOps->decodeKey) {
+            keyedElementFromYaml(field, node[i], element, ctx);
         } else {
             std::string reason;
             field.elementOps->fromYaml(field, node[i], element, ctx, reason);

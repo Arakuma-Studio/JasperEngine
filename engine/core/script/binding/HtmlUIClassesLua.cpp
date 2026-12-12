@@ -1193,10 +1193,76 @@ namespace {
         return function;
     }
 
-    // #258 doc:setWorldAnchor(element, target, offset?, camera?): target a GameObject (any
-    // wrapper) or a Vector3, a world point of camera's scene (else the main scene)
-    void documentSetWorldAnchor(UIDocument* self, const UIElement& element, const luabridge::LuaRef& target, const luabridge::LuaRef& offset,
-                                const luabridge::LuaRef& camera){
+    // indicators-camera-avoidance-stick-response R2: an options table {offscreen = "hide"|"clamp",
+    // margin, maxDistance, occlusion, occlusionLayers, offset, camera}; an unknown key or a bad value
+    // raises naming it
+    void readWorldAnchorOptions(lua_State* L, const luabridge::LuaRef& table, UIWorldAnchorOptions& options, luabridge::LuaRef& offset,
+                                luabridge::LuaRef& camera){
+        static const char* const KEYS[] = {"offscreen", "margin", "maxDistance", "occlusion", "occlusionLayers", "offset", "camera"};
+        table.push(L);
+        lua_pushnil(L);
+        while (lua_next(L, -2) != 0){
+            lua_pop(L, 1);
+            const char* key = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : nullptr;
+            if (!key || std::find_if(std::begin(KEYS), std::end(KEYS), [&](const char* known){ return std::strcmp(known, key) == 0; }) == std::end(KEYS)){
+                lua_pop(L, 2);
+                throw std::runtime_error(std::string("UIDocument:setWorldAnchor: the options have offscreen, margin, maxDistance, occlusion, "
+                                                     "occlusionLayers, offset and camera, not '") + (key ? key : "?") + "'");
+            }
+        }
+        lua_pop(L, 1);
+        const luabridge::LuaRef offscreen = table["offscreen"];
+        if (!offscreen.isNil()){
+            const std::string mode = offscreen.isString() ? offscreen.unsafe_cast<std::string>() : std::string();
+            if (mode != "hide" && mode != "clamp")
+                throw std::runtime_error("UIDocument:setWorldAnchor: offscreen is \"hide\" (the default) or \"clamp\"");
+            options.clamp = mode == "clamp";
+        }
+        auto number = [&](const char* key, float& out){
+            const luabridge::LuaRef value = table[key];
+            if (value.isNil()) return;
+            if (!value.isNumber() || !std::isfinite(value.unsafe_cast<float>()) || value.unsafe_cast<float>() < 0.0f)
+                throw std::runtime_error(std::string("UIDocument:setWorldAnchor: ") + key + " must be a number, 0 or more");
+            out = value.unsafe_cast<float>();
+        };
+        number("margin", options.margin);
+        number("maxDistance", options.maxDistance);
+        const luabridge::LuaRef occlusion = table["occlusion"];
+        if (!occlusion.isNil()){
+            if (!occlusion.isBool())
+                throw std::runtime_error("UIDocument:setWorldAnchor: occlusion must be true or false");
+            options.occlusion = occlusion.unsafe_cast<bool>();
+        }
+        const luabridge::LuaRef layers = table["occlusionLayers"];
+        if (!layers.isNil()){
+            if (!layers.isNumber())
+                throw std::runtime_error("UIDocument:setWorldAnchor: occlusionLayers must be a layer mask (LayerMask.getMask)");
+            options.occlusionLayers = (uint32_t)layers.unsafe_cast<lua_Integer>();
+        }
+        if (!table["offset"].isNil()) offset = table["offset"];
+        if (!table["camera"].isNil()) camera = table["camera"];
+    }
+
+    // #258 doc:setWorldAnchor(element, target, offset?, camera?, options?) or (element, target,
+    // options): target a GameObject (any wrapper) or a Vector3, a world point of camera's scene
+    // (else the main scene)
+    void documentSetWorldAnchor(UIDocument* self, const UIElement& element, const luabridge::LuaRef& target, const luabridge::LuaRef& third,
+                                const luabridge::LuaRef& fourth, const luabridge::LuaRef& fifth, lua_State* L){
+        UIWorldAnchorOptions options;
+        bool hasOptions = false;
+        luabridge::LuaRef offset = third;
+        luabridge::LuaRef camera = fourth;
+        if (third.isTable() && !third.isInstance<Vector3>()){
+            offset = luabridge::LuaRef(L);
+            camera = luabridge::LuaRef(L);
+            readWorldAnchorOptions(L, third, options, offset, camera);
+            hasOptions = true;
+        }else if (fifth.isTable()){
+            readWorldAnchorOptions(L, fifth, options, offset, camera);
+            hasOptions = true;
+        }else if (!fifth.isNil()){
+            throw std::runtime_error("UIDocument:setWorldAnchor: options must be a table or nil");
+        }
         Scene* cameraScene = nullptr;
         Entity cameraEntity = NULL_ENTITY;
         if (camera.isInstance<Camera>()){
@@ -1228,10 +1294,35 @@ namespace {
         }
         if (cameraScene && cameraScene != targetScene)
             throw std::runtime_error("UIDocument:setWorldAnchor: the camera must be in the target's scene");
+        // without options: #258's anchor (positions only); with them, the state for CSS too
         std::string error;
-        if (!self->getScene()->getSystem<UIDocumentSystem>()->setWorldAnchor(self->getEntity(), element, targetScene, targetEntity, offsetValue,
-                                                                             cameraEntity, error))
+        UIDocumentSystem* system = self->getScene()->getSystem<UIDocumentSystem>().get();
+        const bool set = hasOptions ? system->setWorldAnchor(self->getEntity(), element, targetScene, targetEntity, offsetValue, cameraEntity,
+                                                             options, error)
+                                    : system->setWorldAnchor(self->getEntity(), element, targetScene, targetEntity, offsetValue, cameraEntity,
+                                                             error);
+        if (!set)
             throw std::runtime_error("UIDocument:setWorldAnchor: " + error);
+    }
+
+    // doc:getWorldAnchorState(element): {onscreen, offscreen, clamped, hidden, occluded, inRange,
+    // angle, distance, x, y}, nil without an anchor
+    luabridge::LuaRef documentGetWorldAnchorState(UIDocument* self, const UIElement& element, lua_State* L){
+        UIWorldAnchorState state;
+        if (!self->getWorldAnchorState(element, state))
+            return luabridge::LuaRef(L);
+        luabridge::LuaRef table = luabridge::newTable(L);
+        table["onscreen"] = state.onscreen;
+        table["offscreen"] = !state.onscreen;
+        table["clamped"] = state.clamped;
+        table["hidden"] = state.hidden;
+        table["occluded"] = state.occluded;
+        table["inRange"] = state.inRange;
+        table["angle"] = state.angle;
+        table["distance"] = state.distance;
+        table["x"] = state.x;
+        table["y"] = state.y;
+        return table;
     }
 
     // the HtmlUI table's static members
@@ -1871,6 +1962,7 @@ void LuaBinding::registerHtmlUIClasses(lua_State *L){
         .addFunction("addStyleSheetFile", &UIDocument::addStyleSheetFile)
         .addFunction("setWorldAnchor", &documentSetWorldAnchor)
         .addFunction("clearWorldAnchor", &UIDocument::clearWorldAnchor)
+        .addFunction("getWorldAnchorState", &documentGetWorldAnchorState)
         .addProperty("worldAnchorCount", &UIDocument::getWorldAnchorCount)
         .addStaticFunction("setEffectTime", [](std::optional<double> seconds){ UIDocument::setEffectTime(seconds); })
         .addStaticFunction("getEffectTime", &UIDocument::getEffectTime)

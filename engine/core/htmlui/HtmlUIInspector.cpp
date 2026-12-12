@@ -1577,6 +1577,34 @@ bool HtmlUIInspector::focus(Scene* scene, Entity entity, bool& present, InspectF
     return true;
 }
 
+bool HtmlUIInspector::anchors(Scene* scene, Entity entity, std::vector<InspectAnchor>& out, std::string& error){
+    out.clear();
+    Doc doc;
+    if (!open(scene, entity, doc, error))
+        return false;
+    Refs refs(doc);
+    scene->getSystem<UIDocumentSystem>()->forEachWorldAnchor(entity, [&](const UIElement& element, Scene* targetScene, Entity target,
+                                                                         const Vector3& point, const UIWorldAnchorOptions& options,
+                                                                         const UIWorldAnchorState& state){
+        Rml::Element* rmlElement = UIElementAccess::get(element);
+        if (!rmlElement)
+            return;
+        InspectAnchor anchor;
+        anchor.ref = refs.of(rmlElement);
+        anchor.target = target;
+        if (target != NULL_ENTITY && targetScene && targetScene->isEntityCreated(target))
+            anchor.targetName = targetScene->getEntityName(target);
+        anchor.point = point;
+        anchor.clamp = options.clamp;
+        anchor.margin = options.margin;
+        anchor.maxDistance = options.maxDistance;
+        anchor.occlusion = options.occlusion;
+        anchor.state = state;
+        out.push_back(std::move(anchor));
+    });
+    return true;
+}
+
 bool HtmlUIInspector::detail(Scene* scene, Entity entity, const std::string& ref, const std::vector<std::string>& properties,
                              InspectDetail& out, std::string& error){
     out = InspectDetail();

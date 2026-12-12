@@ -12,6 +12,7 @@
 #include "component/AudioSnapshotComponent.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/ButtonComponent.h"
 #include "component/InputFieldComponent.h"
 #include "component/PanelComponent.h"
@@ -2230,6 +2231,21 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             Scene* scene = self->getScene();
             if (scene->findComponent<AudioReverbZoneComponent>(self->getEntity())) scene->removeComponent<AudioReverbZoneComponent>(self->getEntity());
         })
+#if JASPERENGINE_SOUND_LAYER
+        // the Ambience Zone (docs/specs/ambience-zones.md R25): nil without one; add returns the one it has
+        .addFunction("getAmbienceZone", [] (GameObject* self) -> AmbienceZoneComponent* {
+            return self->getScene()->findComponent<AmbienceZoneComponent>(self->getEntity());
+        })
+        .addFunction("addAmbienceZone", [] (GameObject* self) -> AmbienceZoneComponent* {
+            Scene* scene = self->getScene();
+            if (!scene->findComponent<AmbienceZoneComponent>(self->getEntity())) scene->addComponent<AmbienceZoneComponent>(self->getEntity(), {});
+            return scene->findComponent<AmbienceZoneComponent>(self->getEntity());
+        })
+        .addFunction("removeAmbienceZone", [] (GameObject* self) {
+            Scene* scene = self->getScene();
+            if (scene->findComponent<AmbienceZoneComponent>(self->getEntity())) scene->removeComponent<AmbienceZoneComponent>(self->getEntity());
+        })
+#endif
 #ifdef JASPERENGINE_PHYSICS_2D
         // the Mixer Snapshot action's component (S40 R24), nil without one
         .addFunction("getAudioSnapshotComponent", [] (GameObject* self) -> AudioSnapshotComponent* {
@@ -5520,6 +5536,56 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("boundsMax", &CameraFollow::getBoundsMax, &CameraFollow::setBoundsMax)
         .addProperty("unscaledTime", &CameraFollow::isUnscaledTime, &CameraFollow::setUnscaledTime)
         .addProperty("enabled", &CameraFollow::isEnabled, &CameraFollow::setEnabled)
+        // Obstacle Avoidance (3D): a sphere cast pulls the camera in front of what blocks the view
+        // on with no layer to hit is an error (as set_properties): nothing could block the camera
+        .addProperty("avoidObstacles", &CameraFollow::isAvoidObstacles,
+            +[](CameraFollow* self, lua_State* L){
+                const bool avoid = lua_toboolean(L, lua_gettop(L)) != 0;
+                if (avoid && self->getObstacleLayers() == 0)
+                    luaL_error(L, "CameraFollow.avoidObstacles: obstacleLayers is 0 (Nothing): set the layers walls are on first "
+                                  "(LayerMask.getMask(\"Default\"))");
+                self->setAvoidObstacles(avoid);
+            })
+        .addProperty("obstacleRadius", &CameraFollow::getObstacleRadius, &CameraFollow::setObstacleRadius)
+        // A layer mask (LayerMask.getMask); 0 while avoidObstacles is on is an error
+        .addProperty("obstacleLayers", &CameraFollow::getObstacleLayers,
+            +[](CameraFollow* self, lua_State* L){
+                const int index = lua_gettop(L);
+                if (!lua_isinteger(L, index))
+                    luaL_error(L, "CameraFollow.obstacleLayers: a layer mask (an integer, LayerMask.getMask)");
+                const uint32_t layers = (uint32_t)lua_tointeger(L, index);
+                if (layers == 0 && self->isAvoidObstacles())
+                    luaL_error(L, "CameraFollow.obstacleLayers: 0 (Nothing) leaves Avoid Obstacles nothing to hit: set the layers walls "
+                                  "are on, or turn avoidObstacles off first");
+                self->setObstacleLayers(layers);
+            })
+        // Never closer to the target than this; below the offset's length (else an error)
+        .addProperty("obstacleMinDistance", &CameraFollow::getObstacleMinDistance,
+            +[](CameraFollow* self, lua_State* L){
+                // the assigned value is on the top of the stack
+                const int index = lua_gettop(L);
+                if (lua_type(L, index) != LUA_TNUMBER)
+                    luaL_error(L, "CameraFollow.obstacleMinDistance: a number (world units)");
+                const float distance = (float)lua_tonumber(L, index);
+                const std::string problem = self->obstacleMinDistanceProblem(distance);
+                if (!problem.empty())
+                    luaL_error(L, "CameraFollow.obstacleMinDistance: %s", problem.c_str());
+                self->setObstacleMinDistance(distance);
+            })
+        // Seconds to go back out (99%) once clear
+        .addProperty("obstacleRecoverTime", &CameraFollow::getObstacleRecoverTime, &CameraFollow::setObstacleRecoverTime)
+        .addProperty("isObstructed", &CameraFollow::isObstructed)
+        // The GameObject blocking the view this frame, nil when clear
+        .addProperty("obstructedBy",
+            +[](const CameraFollow* self, lua_State* L) -> luabridge::LuaRef {
+                const Entity by = self->getObstructedBy();
+                Scene* scene = self->getScene();
+                if (by == NULL_ENTITY || !scene || !scene->isEntityCreated(by))
+                    return luabridge::LuaRef(L);
+                return luabridge::LuaRef(L, GameObject(scene, by));
+            })
+        .addProperty("currentDistance", &CameraFollow::getCurrentDistance)
+        .addProperty("desiredDistance", &CameraFollow::getDesiredDistance)
         .endClass();
 
     // Unity's VideoPlayer enums (docs/mcp/guide/video.md)

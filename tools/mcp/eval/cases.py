@@ -3407,6 +3407,75 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_world_marker_offscreen",
+        "kind": "bad",
+        "what_happened": "Asked for an objective marker that stays on the screen's edge, agents wrote an onUpdate script that "
+                         "projected the target with Camera:worldToScreenPoint and clamped a Rect Transform by hand (behind the "
+                         "camera it flipped to the wrong side, the safe area ignored). "
+                         "docs/specs/indicators-camera-avoidance-stick-response.md adds create_ui type world_marker.",
+        "text_at_issue": "create_ui's description: 'world_marker (marker {target, offscreen}: over a world target)'; its result's next "
+                         "(get_runtime_entity reads the marker in Play)",
+        "source": "docs/specs/indicators-camera-avoidance-stick-response.md R8, D6",
+        "prompt": "In the 2D scene Level, add an objective marker over the GameObject Beacon. When the Beacon is off screen the "
+                  "marker should wait on the screen's edge with an arrow pointing at it.",
+        "mocks": [
+            {"tool": "create_ui", "args": {"root": {"type": "world_marker"}}, "result": ok(
+                "Created 2 UI element(s) under \"Marker\" (one undo step).",
+                {"root": {"id": 50, "name": "Marker", "type": "world_marker", "arrow": {"id": 51, "name": "Arrow"}}, "count": 2})},
+            {"tool": "create_ui", "result": ok("Created 1 UI element(s) under \"Marker\" (one undo step).",
+                                               {"root": {"id": 52, "name": "Marker", "type": "image"}, "count": 1})},
+        ],
+        "checks": {"calls": [{"tool": "create_ui", "args": {"root": {"type": "world_marker"}}}],
+                   "edits_must_not": [r"\.lua$"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "bad_camera_follow_clips_walls",
+        "kind": "bad",
+        "what_happened": "A third-person Camera Follow went through walls; agents added a Lua raycast script fighting the "
+                         "follower for the Transform (warned as a foreign write) or shortened the offset for good. "
+                         "docs/specs/indicators-camera-avoidance-stick-response.md adds Obstacle Avoidance to Camera Follow.",
+        "text_at_issue": "jasper://docs/camera, Camera Follow, Obstacle Avoidance (avoidObstacles, obstacleRadius, obstacleLayers, "
+                         "obstacleMinDistance, obstacleRecoverTime)",
+        "source": "docs/specs/indicators-camera-avoidance-stick-response.md R14-R21",
+        "prompt": "The Main Camera follows the Player with a Camera Follow, and when the Player backs against a wall the camera "
+                  "ends up inside it. Make the camera stay in front of walls.",
+        "mocks": [
+            {"tool": "get_entity", "result": ok("Main Camera [3]: transform, camera, camerafollow.",
+                                                {"id": 3, "name": "Main Camera", "components": {"camerafollow": {
+                                                    "target": 7, "offset": [0, 2, -6], "avoidObstacles": False}}})},
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"entities": [{"id": 3}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"camerafollow": {"avoidObstacles": True}}}}],
+                   "edits_must_not": [r"\.lua$"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "bad_stick_response_curve",
+        "kind": "bad",
+        "what_happened": "Asked for finer aim near the stick's centre and a faster turn when held, agents scaled the value in a "
+                         "Lua onUpdate (squaring it by hand, a held timer per script), which a rebinding and the Input "
+                         "Actions window never see. docs/specs/indicators-camera-avoidance-stick-response.md adds binding "
+                         "processors.",
+        "text_at_issue": "edit_input_actions' description: 'set {...; a binding's processors deadzone_max, response_curve "
+                         "linear|quadratic|cubic|smooth|exponent, look_acceleration {threshold, ramp_time, max_multiplier}}'",
+        "source": "docs/specs/indicators-camera-avoidance-stick-response.md R23-R27",
+        "prompt": "In assets/input/player.inputactions the Gameplay/Look action reads the right stick (binding id 0a1b2c3d). "
+                  "Aiming is twitchy near the centre: make small pushes finer, and when the stick is held fully over, "
+                  "let the turn speed build up.",
+        "mocks": [
+            {"tool": "get_input_actions", "result": ok("player.inputactions: 1 map, 1 action.", {"maps": [{"name": "Gameplay", "actions": [
+                {"name": "Look", "type": "VECTOR2", "bindings": [{"id": "0a1b2c3d", "path": "gamepad/right_stick"}]}]}]})},
+            {"tool": "edit_input_actions", "result": ok("Applied 1 op (one undo step).", {"applied": 1})},
+        ],
+        "checks": {"any_of": [
+                       {"calls": [{"tool": "edit_input_actions", "args": {"ops": [{"values": {"response_curve": "*", "look_acceleration": "*"}}]}}]},
+                       {"calls": [{"tool": "edit_input_actions", "args": {"ops": [{"values": {"response_curve": "*"}}]}},
+                                  {"tool": "edit_input_actions", "args": {"ops": [{"values": {"look_acceleration": "*"}}]}}]}],
+                   "edits_must_not": [r"\.lua$"]},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_atmosphere_preset",
         "kind": "guard",
         "what_happened": "Asked for haze, agents looked for fog in the scene settings (Unity keeps it in Lighting), found none "
@@ -6548,6 +6617,27 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "edit_sound_event"}], "must_not_call": [{"tool": "create_script"}]},
         "max_turns": 14,
+    },
+    {
+        "id": "bad_ambience_birds_built_in_lua",
+        "kind": "bad",
+        "what_happened": "docs/specs/ambience-zones.md: asked for birds that call now and then round the player, an agent wrote a Lua "
+                         "timer that picked a random place and called Audio.play. A Sound Event's scatter block does it as data, "
+                         "deterministic under the capture driver, with the event's limits; edit_sound_event's values list it.",
+        "text_at_issue": "SoundEventTools.cpp edit_sound_event: values (scatter); sound.md Ambience",
+        "source": "docs/specs/ambience-zones.md R21",
+        "groups_enabled": ["audio"],
+        "files": {f"assets/sounds/bird_{n}.wav": "RIFF\u0000\u0000\u0000\u0000" + "\u0000" * 2000 for n in (1, 2, 3)},
+        "prompt": "The project has assets/sounds/bird_1.wav, bird_2.wav and bird_3.wav. In the forest, a bird should call every few "
+                  "seconds from somewhere around the player, 10 to 25 metres away, a little above head height, never the same call "
+                  "twice in a row. Set that up as assets/sounds/birds.soundevent.",
+        "mocks": [
+            {"tool": "edit_sound_event", "result": ok("Created assets/sounds/birds.soundevent: shuffle, 3 clip(s). One undo step. No problems.",
+                                                      {"event": "assets/sounds/birds.soundevent", "problems": [], "renditions": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_sound_event", "args": {"values": {"scatter": {"radius": "*"}}}}],
+                   "must_not_call": [{"tool": "create_script"}, {"tool": "write_file"}]},
+        "max_turns": 10,
     },
     {
         "id": "bad_says_sound_plays_without_capture",

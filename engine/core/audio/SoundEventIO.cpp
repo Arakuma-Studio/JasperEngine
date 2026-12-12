@@ -32,6 +32,9 @@ namespace {
     constexpr float ROLLOFF_MAX = 100.0f;
     constexpr float DOPPLER_MAX = 10.0f;
     constexpr int LOOPS_MAX = 1000;
+    constexpr float SCATTER_INTERVAL_MIN_S = 0.05f, SCATTER_INTERVAL_MAX_S = 600.0f;
+    constexpr float SCATTER_RADIUS_MAX = 10000.0f;
+    constexpr float SCATTER_HEIGHT_LIMIT = 1000.0f;
 
     // the sound library's vocabulary (S36's editor/audio/SoundTypes.h: the engine cannot see the editor's table)
     constexpr const char* SOUND_TYPES[] = {
@@ -59,11 +62,11 @@ namespace {
         return fail(error, path + key + ": expected a number");
     }
 
-    bool readRange(const OJson& root, const char* key, float& min, float& max, std::string* error) {
+    bool readRange(const OJson& root, const char* key, float& min, float& max, std::string* error, const char* path = "") {
         if (!root.contains(key)) return true;
         const OJson& node = root[key];
         if (!node.is_array() || node.size() != 2 || !readFloat(node[0], min) || !readFloat(node[1], max)) {
-            return fail(error, std::string(key) + ": expected [min, max]");
+            return fail(error, std::string(path) + key + ": expected [min, max]");
         }
         return true;
     }
@@ -242,10 +245,21 @@ bool SoundEventIO::parse(const std::string& json, SoundEventDef& out, std::strin
         if (!root["type"].is_string()) return fail(error, "type: expected a string");
         def.type = root["type"].get<std::string>();
     }
+    if (root.contains("scatter")) {
+        const OJson& node = root["scatter"];
+        if (!node.is_object()) return fail(error, "scatter: expected {interval_s, radius, height}");
+        SoundEventScatter scatter;
+        if (!readRange(node, "interval_s", scatter.intervalMin, scatter.intervalMax, error, "scatter.") ||
+            !readRange(node, "radius", scatter.radiusMin, scatter.radiusMax, error, "scatter.") ||
+            !readRange(node, "height", scatter.heightMin, scatter.heightMax, error, "scatter.")) {
+            return false;
+        }
+        def.scatter = scatter;
+    }
 
     static constexpr const char* ROOT_KEYS[] = {"format", "version", "mode", "clips", "avoid_repeat", "pitch_semitones", "volume_db",
                                                 "delay_ms", "output", "max_instances", "steal", "cooldown_ms", "priority", "loop",
-                                                "spatial", "type"};
+                                                "spatial", "type", "scatter"};
     def.unknownKeys = unknownKeysOf(root, ROOT_KEYS);
     out = std::move(def);
     return true;
@@ -298,6 +312,13 @@ std::string SoundEventIO::write(const SoundEventDef& def) {
         root["spatial"] = std::move(spatial);
     }
     if (!def.type.empty()) root["type"] = def.type;
+    if (def.scatter) {
+        OJson scatter = OJson::object();
+        scatter["interval_s"] = range(def.scatter->intervalMin, def.scatter->intervalMax);
+        scatter["radius"] = range(def.scatter->radiusMin, def.scatter->radiusMax);
+        scatter["height"] = range(def.scatter->heightMin, def.scatter->heightMax);
+        root["scatter"] = std::move(scatter);
+    }
     writeUnknownKeys(root, def.unknownKeys);
     return root.dump(2) + "\n";
 }
@@ -339,6 +360,12 @@ std::vector<std::string> SoundEventIO::validate(const SoundEventDef& def) {
     }
     if (!def.type.empty() && std::none_of(std::begin(SOUND_TYPES), std::end(SOUND_TYPES), [&](const char* name) { return def.type == name; })) {
         problems.push_back("type: '" + def.type + "' is not a sound type");
+    }
+    if (def.scatter) {
+        checkRange(problems, "scatter.interval_s", def.scatter->intervalMin, def.scatter->intervalMax, SCATTER_INTERVAL_MIN_S, SCATTER_INTERVAL_MAX_S, " s");
+        checkRange(problems, "scatter.radius", def.scatter->radiusMin, def.scatter->radiusMax, 0.0f, SCATTER_RADIUS_MAX, "");
+        checkRange(problems, "scatter.height", def.scatter->heightMin, def.scatter->heightMax, -SCATTER_HEIGHT_LIMIT, SCATTER_HEIGHT_LIMIT, "");
+        if (def.loop) problems.push_back("scatter: a scattered event fires one-shots: set loop false");
     }
     return problems;
 }

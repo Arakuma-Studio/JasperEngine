@@ -320,7 +320,7 @@ Rules, presets and the frame order: [camera.md](mcp/guide/camera.md) (users:
 | EZ Camera Shake `CameraShakePresets.Bump / HandheldCamera / Vibration` | built-ins `bump`, `handheld`, `vibration` (strength = magnitude / 2) |
 | Trauma shake ("Juicing Your Cameras With Math") | `CameraShake.addTrauma(x)`, `traumaPower`, `traumaDecay`, `traumaMaxOffset`, `traumaMaxAngle` |
 | Cinemachine Impulse Source (`GenerateImpulse`) / Impulse Listener (gain) | `CameraShake.shake` / `shakeAt` (distance falloff only, no propagation speed) / Camera Shaker (`positionScale`, `rotationScale`; `mode` "2d") |
-| Cinemachine virtual camera follow (Transposer / Framing Transposer + Composer), simple cases | Camera Follow component (`camerafollow`): `target`, `offset` (`offsetSpace`), `damping`, `lookAt`, `deadZone` (2D), bounds; no blending, priorities or collision |
+| Cinemachine virtual camera follow (Transposer / Framing Transposer + Composer), simple cases | Camera Follow component (`camerafollow`): `target`, `offset` (`offsetSpace`), `damping`, `lookAt`, `deadZone` (2D), bounds; Obstacle Avoidance (Cinemachine Deoccluder: `avoidObstacles`, `obstacleRadius`, `obstacleLayers`, `obstacleMinDistance`, `obstacleRecoverTime`); no blending or priorities |
 | `Mathf.SmoothDamp` in a hand-written follow script | Camera Follow `damping` (the same formula, per world axis) and `maxSpeed` |
 | `transform.localPosition = shake` on a child camera (MilkShake's setup) | not needed: the shake is a view offset, put the Camera Shaker on the camera itself |
 
@@ -481,6 +481,7 @@ through an implicit Master at 0 dB. See [mcp/guide/audio.md](mcp/guide/audio.md)
 | `AudioSource.ignoreListenerPause`, `AudioListener.pause`, `AudioListener.volume` | the same names (`AudioListener.volume` = `AudioSystem.globalVolume`) |
 | Audio Listener (component) | Audio Listener (`audiolistener`): where 3D sounds are heard from; without one the main camera hears |
 | Audio Reverb Zone | Audio Reverb Zone (`audioreverbzone`): drives a mixer group's Reverb effect by the listener's distance (no presets) |
+| An ambience manager script (random one-shots round the player, area loops) | A Sound Event's `scatter` block and the Ambience Zone component (`ambiencezone`); Lua `Audio.setAmbience` |
 | An occlusion plugin (Steam Audio, Resonance) | `AudioSource.occlusion`: a ray from the listener lowers the volume and the source's Low Pass cutoff |
 | `AudioSettings.dspTime`, `AudioSource.PlayScheduled`, `AudioSource.time` heard | `AudioSystem.getDspTime()`, `AudioSource:playScheduled(dspTime)`, `AudioSource:getPlaybackTime()`, `AudioSystem.getOutputLatency()` |
 | `AudioSource.spatialBlend` (2D / 3D slider) | `spatialBlend` (Inspector Spatial Blend, 0 = 2D .. 1 = 3D); every new Audio Source is a GameObject, 2D at 0; `sound3D` sets 0 or 1 |

@@ -140,6 +140,7 @@ ComponentAddDialog::ComponentAddDialog() {
             {ComponentType::AudioSourceComponent, "Plays an audio clip"},
             {ComponentType::AudioListenerComponent, "Where 3D sounds are heard from, instead of the main camera"},
             {ComponentType::AudioReverbZoneComponent, "A sphere that sets a mixer group's Reverb while the listener is inside it"},
+            {ComponentType::AmbienceZoneComponent, "A sphere or box whose Sound Events and snapshot play, crossfaded, while the listener is inside it"},
             {ComponentType::AudioSnapshotComponent, "On an Animation's action: moves the mixer to a snapshot while the action plays"},
         }},
         {"Video", ICON_FA_FILM, {
@@ -162,6 +163,7 @@ ComponentAddDialog::ComponentAddDialog() {
             {ComponentType::LayoutGroupComponent, "Arranges child elements in a row, column or grid"},
             {ComponentType::CanvasGroupComponent, "Fades, disables or makes click-through a UI subtree"},
             {ComponentType::SafeAreaComponent, "Fits the RectTransform to the screen's safe area (notch, rounded corners, banner)"},
+            {ComponentType::WorldMarkerComponent, "Pins the element over a world target: clamps to the screen's edge with an arrow, or hides, when it is off screen"},
             {ComponentType::PolygonComponent, "Filled UI polygon"},
             {ComponentType::UIDocumentComponent, "HTML/CSS document rendered by the engine"},
         }},

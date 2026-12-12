@@ -2819,6 +2819,11 @@ const FieldEntry kBody_CameraFollowComponent_fields[] = {
     JE_RF(CameraFollowComponent, boundsMin, 0x87bf6d7eu, Vector3),
     JE_RF(CameraFollowComponent, boundsMax, 0x99ac021cu, Vector3),
     JE_RF(CameraFollowComponent, unscaledTime, 0x9618f0d3u, Bool),
+    JE_RF(CameraFollowComponent, avoidObstacles, 0x98f89e32u, Bool),
+    JE_RF(CameraFollowComponent, obstacleRadius, 0x17c4844cu, Float),
+    JE_RF(CameraFollowComponent, obstacleLayers, 0xcdb8ecc0u, LayerMask),
+    JE_RF(CameraFollowComponent, obstacleMinDistance, 0x40af4211u, Float),
+    JE_RF(CameraFollowComponent, obstacleRecoverTime, 0x2c10adbbu, Float),
 };
 const StructTable kBody_CameraFollowComponent{"camerafollow", kBody_CameraFollowComponent_fields, std::size(kBody_CameraFollowComponent_fields)};
 
@@ -3280,6 +3285,35 @@ const FieldEntry kBody_SpringBonesComponent_fields[] = {
 };
 const StructTable kBody_SpringBonesComponent{"springbones", kBody_SpringBonesComponent_fields, std::size(kBody_SpringBonesComponent_fields)};
 
+const FieldEntry kBody_AmbienceZoneComponent_fields[] = {
+    JE_RF(AmbienceZoneComponent, enabled, 0x5f100598u, Bool),
+    JE_RF(AmbienceZoneComponent, shape, 0x689dfb0cu, Enum),
+    JE_RF(AmbienceZoneComponent, radius, 0x34349531u, Float),
+    JE_RF(AmbienceZoneComponent, size, 0x3548b7a2u, Vector3),
+    JE_RF(AmbienceZoneComponent, priority, 0x048bb04bu, Int),
+    JE_RF(AmbienceZoneComponent, requireLineOfSight, 0x96bcec6eu, Bool),
+    JE_RF(AmbienceZoneComponent, events, 0x03a33946u, Array),
+    JE_RF(AmbienceZoneComponent, snapshot, 0xd58ec443u, String),
+    JE_RF(AmbienceZoneComponent, fadeTime, 0x6ced538cu, Float),
+};
+const StructTable kBody_AmbienceZoneComponent{"ambiencezone", kBody_AmbienceZoneComponent_fields, std::size(kBody_AmbienceZoneComponent_fields)};
+
+const FieldEntry kBody_WorldMarkerComponent_fields[] = {
+    JE_RF(WorldMarkerComponent, enabled, 0x7b4774f6u, Bool),
+    JE_RF_ENTITY(WorldMarkerComponent, target, 0xea267730u, Entity),
+    JE_RF(WorldMarkerComponent, targetPoint, 0x9acd68e6u, Vector3),
+    JE_RF(WorldMarkerComponent, worldOffset, 0x51ee8cc8u, Vector3),
+    JE_RF_ENTITY(WorldMarkerComponent, camera, 0x7c276386u, Entity),
+    JE_RF(WorldMarkerComponent, offscreen, 0x77eb584eu, Enum),
+    JE_RF(WorldMarkerComponent, padding, 0x8dd0962eu, Float),
+    JE_RF_ENTITY(WorldMarkerComponent, arrow, 0x43c21d4eu, Entity),
+    JE_RF(WorldMarkerComponent, fadeByDistance, 0xb13dabedu, Bool),
+    JE_RF(WorldMarkerComponent, fadeStart, 0x0f31f519u, Float),
+    JE_RF(WorldMarkerComponent, fadeEnd, 0x0e5a9ae8u, Float),
+    JE_RF(WorldMarkerComponent, lifetime, 0x1bb09a76u, Float),
+};
+const StructTable kBody_WorldMarkerComponent{"worldmarker", kBody_WorldMarkerComponent_fields, std::size(kBody_WorldMarkerComponent_fields)};
+
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
     JE_RF_COMPONENT(ScriptComponent, "script", 0x203e6faau),
@@ -3421,6 +3455,8 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(VisualEffectComponent, "visualeffect", 0x0a70f310u),
     JE_RF_COMPONENT(LightProbeGroupComponent, "lightprobegroup", 0x93217782u),
     JE_RF_COMPONENT(SpringBonesComponent, "springbones", 0x2155fb73u),
+    JE_RF_COMPONENT(AmbienceZoneComponent, "ambiencezone", 0xe25b361fu),
+    JE_RF_COMPONENT(WorldMarkerComponent, "worldmarker", 0x3e48d6d1u),
     JE_RF_COMPONENTS_END
 };
 

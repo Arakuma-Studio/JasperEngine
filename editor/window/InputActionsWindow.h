@@ -93,6 +93,7 @@ namespace jasperengine::editor {
         void drawProperties();
         void drawMapProperties(const InputActionMapDesc& map);
         void drawActionProperties(const InputActionDesc& action);
+        void drawProcessors(const InputBindingDesc& binding);
         void drawBindingProperties(const InputBindingDesc& binding, bool isPart);
         void drawPathField(const InputBindingDesc& binding);
         void drawPathPicker(const std::string& bindingId);

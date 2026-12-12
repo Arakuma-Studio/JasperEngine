@@ -284,12 +284,16 @@ namespace jasperengine::editor{
         // a box of baked light probes (docs/specs/baked-probes-and-indirect.md R11)
         LightProbeGroupComponent,
         // hair, tails and cloth swinging after the animation (skeleton-sharing-spring-bones-variations.md R17)
-        SpringBonesComponent
+        SpringBonesComponent,
+        // a place whose Sound Events and snapshot play while the listener is in it (docs/specs/ambience-zones.md R7)
+        AmbienceZoneComponent,
+        // a UI element pinned over a world target (indicators-camera-avoidance-stick-response R8)
+        WorldMarkerComponent
     };
 
     // The last ComponentType: loops over every type (MCP lists, name lookups) run to it.
     // Move it with each new type appended above.
-    constexpr ComponentType LastComponentType = ComponentType::SpringBonesComponent;
+    constexpr ComponentType LastComponentType = ComponentType::WorldMarkerComponent;
     constexpr int ComponentTypeCount = static_cast<int>(LastComponentType) + 1;
     // (S12's name for it)
     constexpr ComponentType LAST_COMPONENT_TYPE = LastComponentType;

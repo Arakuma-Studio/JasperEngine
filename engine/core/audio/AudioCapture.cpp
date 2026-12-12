@@ -752,6 +752,8 @@ namespace {
                 if (line.layer >= 0) out.integer("layer", line.layer);
                 if (line.instance) out.integer("instance", (int64_t)instanceSerial(line.instance));
                 if (line.delayFrames) out.integer("delay_samples", line.delayFrames);
+                // a scattered play's fire (docs/specs/ambience-zones.md R24)
+                if (line.scatter) out.flag("scatter", true);
                 if (line.loadDelay) {
                     out.integer("load_delay", line.loadDelay);
                     s.notDeterministic.insert("a voice waited for its clip to load");

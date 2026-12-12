@@ -20,6 +20,7 @@
 #include "script/LuaBinding.h"
 #include "support/AllocationCounter.h"
 
+#include "input/InputActions.h"
 #include "lua.hpp"
 
 #include <gtest/gtest.h>
@@ -216,6 +217,46 @@ TEST_F(InputRecorderTest, ReplayHitsTheSameFrameEdges){
     EXPECT_TRUE(Input::getKeyDown(D_KEY_P));
     runFrame();
     EXPECT_TRUE(Input::getKeyUp(D_KEY_P));
+}
+
+// indicators-camera-avoidance-stick-response R25: look acceleration through a recording and its
+// replay at the same fixed delta gives the same values, frame for frame, bit for bit
+TEST_F(InputRecorderTest, LookAccelerationReplaysBitForBit){
+    ASSERT_TRUE(InputActions::loadFromText("replay-look.inputactions", R"({"version":1,"maps":[{"name":"Gameplay","actions":[
+        {"name":"Look","type":"VECTOR2","bindings":[{"id":"0000b001","path":"gamepad/right_stick","responseCurve":"quadratic",
+         "lookAcceleration":{"threshold":0.8,"rampTime":0.4,"maxMultiplier":3}}]}]}]})"));
+    const float dt = 1.0f / 60.0f;
+    auto frame = [&](){
+        runFrame();
+        InputActions::evaluate(dt);
+        return InputActions::get("Gameplay/Look")->readVector2();
+    };
+    std::string error;
+    ASSERT_TRUE(InputRecorder::begin(options(), error)) << error;
+    std::vector<Vector2> live;
+    Engine::systemGamepadConnect(0, "Pad");
+    live.push_back(frame());
+    for (int i = 0; i < 30; i++){
+        Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_RIGHT_X, i < 20 ? 1.0f : 0.6f);
+        Engine::systemGamepadAxisMove(0, D_GAMEPAD_AXIS_RIGHT_Y, i < 10 ? -0.3f : 0.0f);
+        live.push_back(frame());
+    }
+    std::shared_ptr<ParsedScript> script = stop();
+    ASSERT_GT(live[20].x, 1.5f) << "the factor grew while held";
+
+    Engine::systemGamepadDisconnect(0);
+    Input::resetFrameState();
+    InputActions::resetSession();
+    auto player = std::make_shared<ScriptPlayer>(script, PlayerHost(), PlayOptions());
+    ScriptRunner::start(player);
+    std::vector<Vector2> replayed;
+    for (size_t i = 0; i < live.size(); i++)
+        replayed.push_back(frame());
+    for (size_t i = 0; i < live.size(); i++){
+        EXPECT_EQ(replayed[i].x, live[i].x) << "frame " << i;
+        EXPECT_EQ(replayed[i].y, live[i].y) << "frame " << i;
+    }
+    InputActions::unload();
 }
 
 TEST_F(InputRecorderTest, ReplayLastsToTheStopFrame){

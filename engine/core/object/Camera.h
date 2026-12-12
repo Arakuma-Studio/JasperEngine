@@ -164,6 +164,11 @@ namespace jasperengine{
         // the top-left (screenToRay's and Input's), z the distance in front of the camera along
         // its view in world units (negative behind it, where x and y mean nothing)
         Vector3 worldToScreenPoint(Vector3 world) const;
+        // the point in the camera's view space from its current pose (x right, y up, -z forward):
+        // the side a point behind the camera is on, where worldToScreenPoint's x and y mean nothing
+        Vector3 worldToViewPoint(Vector3 world) const;
+        // the camera draws with an orthographic (or UI) projection
+        bool isOrthographicProjection() const;
         // Unity's ScreenToWorldPoint: the world point at canvas pixel (x, y), z world units in
         // front of the camera along its view
         Vector3 screenToWorldPoint(Vector3 screen) const;

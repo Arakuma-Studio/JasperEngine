@@ -122,6 +122,9 @@ namespace jasperengine::editor{
         RAGDOLL_WIZARD,
         // a full-stretch RectTransform the Safe Area component drives (GameObject > UI > Safe Area)
         SAFE_AREA,
+        // an Image pinned over a world target with an Arrow child (GameObject > UI > World Marker;
+        // indicators-camera-avoidance-stick-response R8)
+        WORLD_MARKER,
         // the legacy action timeline's sound (S40 R17, R18): an action with an AudioSource that plays
         // a clip or a Sound Event, and a Mixer Snapshot action
         AUDIO_ACTION,

@@ -19,6 +19,7 @@
 #include "math/Quaternion.h"
 #include "math/Vector2.h"
 #include "math/Vector3.h"
+#include "registry/TagManager.h"
 
 #include <cstdint>
 
@@ -49,6 +50,10 @@ namespace jasperengine{
         Vector3 writtenTarget = Vector3(0, 0, 0);
         Entity followedTarget = NULL_ENTITY;
         bool placed = false;
+        Vector3 freePosition = Vector3(0, 0, 0);
+        bool hasFreePosition = false;
+        float avoidPull = 0.0f;
+        float avoidDrop = 0.0f;
         Vector3 targetPosition = Vector3(0, 0, 0);
         Quaternion targetRotation;
     };
@@ -77,6 +82,16 @@ namespace jasperengine{
         Vector3 boundsMin = Vector3(-10, -10, -10);
         Vector3 boundsMax = Vector3(10, 10, 10);
         bool unscaledTime = false;
+        // Obstacle Avoidance (Cinemachine's Deoccluder; indicators-camera-avoidance-stick-response
+        // R14-R21): a sphere cast of obstacleRadius (0: a ray) on obstacleLayers from the target
+        // (+ lookAtOffset) to the damped position pulls the follower in at once, never closer than
+        // obstacleMinDistance, and lets it back out over obstacleRecoverTime (99%). The target's
+        // hierarchy is never hit. 3D only; off: nothing runs
+        bool avoidObstacles = false;
+        float obstacleRadius = 0.2f;
+        uint32_t obstacleLayers = LAYER_MASK_DEFAULT_RAYCAST;
+        float obstacleMinDistance = 0.5f;
+        float obstacleRecoverTime = 0.3f;
 
         // ---- runtime (not serialized) ----
         // `target` is a GameObject of the persistent scene (SceneManager::getPersistentScene): set
@@ -93,6 +108,17 @@ namespace jasperengine{
         bool foreignWriteDetected = false;          // something else moved the Transform
         bool warnedForeignWrite = false;
         bool warnedMissingTarget = false;
+        // obstacle avoidance: the damped position before the pull-in (the damping goes on from it),
+        // how far it is pulled in toward the pivot (in at once, out eased), what blocks it now
+        Vector3 freePosition = Vector3(0, 0, 0);
+        bool hasFreePosition = false;
+        float avoidPull = 0.0f;
+        float avoidDrop = 0.0f;                     // the step-down: height taken off for a blocked space above
+        bool obstructed = false;
+        Entity obstructedBy = NULL_ENTITY;
+        float currentDistance = 0.0f;               // pivot to follower, this frame
+        float desiredDistance = 0.0f;               // pivot to the unobstructed position
+        bool warnedAvoidIgnored = false;            // a 2D follower or no 3D physics: said once
         CameraFollowStep frameStep;
     };
 

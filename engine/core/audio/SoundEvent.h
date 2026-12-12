@@ -70,6 +70,18 @@ namespace jasperengine {
         bool operator!=(const SoundEventSpatial& o) const { return !(*this == o); }
     };
 
+    // A scattered play's draws (docs/specs/ambience-zones.md R1): a playing event fires its picks one
+    // after another, each after a wait drawn in the interval range, at a place round the listener drawn
+    // in the radius and height ranges (seconds and world units, [min, max])
+    struct JASPERENGINE_API SoundEventScatter {
+        float intervalMin = 2.0f, intervalMax = 8.0f;
+        float radiusMin = 5.0f, radiusMax = 20.0f;
+        float heightMin = 0.0f, heightMax = 4.0f;
+
+        bool operator==(const SoundEventScatter& o) const;
+        bool operator!=(const SoundEventScatter& o) const { return !(*this == o); }
+    };
+
     // A .soundevent as the engine plays it (SoundEventIO reads and writes it). The file holds no
     // GUID: that lives in its .meta (S04), SoundEventLibrary finds it through AssetMap.
     struct JASPERENGINE_API SoundEventDef {
@@ -91,6 +103,8 @@ namespace jasperengine {
         int priority = 128;
         bool loop = false;
         std::optional<SoundEventSpatial> spatial;
+        // none: each play is one pick; set, a free play keeps firing picks round the listener
+        std::optional<SoundEventScatter> scatter;
         // a sound type of the library's vocabulary ("" = none)
         std::string type;
         SoundEventUnknownKeys unknownKeys;
@@ -128,6 +142,19 @@ namespace jasperengine {
     private:
         uint64_t state;
     };
+
+    // one fire of a scattered play: the wait before it (s), and where round the listener (radians,
+    // world units)
+    struct SoundEventScatterDraw {
+        double interval = 0.0;
+        double angle = 0.0;
+        double radius = 0.0;
+        double height = 0.0;
+    };
+
+    // Draw `index` of a scattered event (ambience-zones.md R4): SoundEventRng(seed, "scatter:" + key,
+    // index), drawn in the order interval, angle, radius, height
+    JASPERENGINE_API SoundEventScatterDraw drawScatter(const SoundEventScatter& scatter, uint64_t seed, const std::string& key, uint64_t index);
 
 }
 
