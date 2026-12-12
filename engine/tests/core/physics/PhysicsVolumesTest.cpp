@@ -9,6 +9,7 @@
 // records nothing; predictTrajectory finds the wall the arc meets.
 
 #include "Engine.h"
+#include "Input.h"
 #include "LogCapture.h"
 #include "Scene.h"
 #include "component/CharacterCollision.h"
@@ -652,7 +653,9 @@ TEST_F(PhysicsVolumesTest, ControllerPushEndsWhenTheLastEffectorIsDestroyed){
     EXPECT_LE(scene->getComponent<Transform>(flyer).worldPosition.y, height + 1.0e-3f) << "it stops rising";
     scene->destroyEntity(flyer);
 
-    // a conveyor under a walking character (simpleMove each step keeps it grounded)
+    // a conveyor under a walking character (simpleMove each step keeps it grounded; called in the
+    // fixed phase, as from onFixedUpdate, so its step is the fixed one and not whatever frame delta
+    // an earlier test left: a tiny one never grounds it)
     const Entity belt = body3D(Vector3(10, 0.05f, 0), {box3D(Vector3(4, 0.1f, 4))}, BodyType::STATIC);
     SurfaceEffectorComponent surface;
     surface.speed = 2.0f;
@@ -663,8 +666,10 @@ TEST_F(PhysicsVolumesTest, ControllerPushEndsWhenTheLastEffectorIsDestroyed){
     CharacterController cc(scene.get(), rider);
     auto walk = [&](int steps){
         for (int i = 0; i < steps; i++){
+            Input::beginFixedStep();
             cc.simpleMove(Vector3(0, 0, 0));
             step();
+            Input::endFixedStep();
         }
     };
     walk(30);
