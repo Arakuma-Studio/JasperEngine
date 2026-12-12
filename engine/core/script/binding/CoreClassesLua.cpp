@@ -2566,10 +2566,9 @@ namespace {
             return Vector4((float)luaL_checknumber(L, index), (float)luaL_checknumber(L, index + 1),
                            (float)luaL_checknumber(L, index + 2), (float)luaL_optnumber(L, index + 3, 1.0));
         }
-        auto color = luabridge::Stack<Vector4>::get(L, index);
-        if (!color)
+        if (!luabridge::isInstance<Vector4>(L, index))
             luaL_error(L, "Texture:%s: the colour is a Vector4 or r, g, b [, a] numbers", function);
-        return color.value();
+        return luabridge::Stack<Vector4>::get(L, index).value();
     }
 
     // reused between calls: a bulk call allocates nothing once they have grown

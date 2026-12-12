@@ -35,7 +35,9 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -226,8 +228,10 @@ TEST_F(TexturePixelsGpu, AReadWriteFileTextureKeepsItsPixelsAndShowsWrites){
     EXPECT_TRUE(texels[kTexels * kTexels - 1].is(255, 0, 0)) << "its top rows";
     Texture* texture = luaTexture("pixelsGpuFile");
     ASSERT_NE(texture, nullptr);
-    ASSERT_TRUE(texture->hasData());
-    EXPECT_TRUE(texture->getData().hasPixels()) << "Read/Write: the pixels stay on the CPU after the first upload";
+    // (the Sprite's copy of the texture loaded them, into the pool's entry of the path)
+    std::shared_ptr<std::array<TextureData,6>> pooled = TextureDataPool::get(texture->getId());
+    ASSERT_NE(pooled, nullptr);
+    EXPECT_TRUE(pooled->at(0).hasPixels()) << "Read/Write: the pixels stay on the CPU after the first upload";
     TextureRender* render = texture->getRender();
     ASSERT_NE(render, nullptr);
     EXPECT_GT(render->getLevelCount(), 1) << "the file's mip chain was uploaded";
