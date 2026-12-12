@@ -2340,6 +2340,16 @@ void setPostProcessingDebugTool(const CallPtr& call) {
 
 } // namespace
 
+std::string depthTest2DNext(SceneProject* scene, Entity camera) {
+    if (!scene || !scene->scene || scene->sceneType != SceneType::SCENE_2D || camera == NULL_ENTITY) return {};
+    const CameraComponent* component = scene->scene->findComponent<CameraComponent>(camera);
+    if (!component || component->depthTest) return {};
+    if (component->type != CameraType::CAMERA_PERSPECTIVE) return {};
+    return "The camera \"" + McpRefs::entityPath(scene, camera) + "\" of this 2D scene has no depth test: meshes draw in "
+           "sorting order, not by distance. For depth: set_properties {entity: " + std::to_string(camera) +
+           ", values: {camera: {depthTest: true}}}.";
+}
+
 void registerSceneTools(McpRegistry& registry) {
 
     {

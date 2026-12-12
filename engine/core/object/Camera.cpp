@@ -418,6 +418,11 @@ Vector3 Camera::getWorldDirection() const{
     return camera.worldDirection;
 }
 
+Vector3 Camera::getWorldForward() const{
+    CameraComponent& camera = getComponent<CameraComponent>();
+    return -camera.worldDirection;
+}
+
 Vector3 Camera::getWorldUp() const{
     CameraComponent& camera = getComponent<CameraComponent>();
     return camera.worldUp;

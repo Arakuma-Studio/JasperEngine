@@ -104,12 +104,18 @@ namespace jasperengine{
         void setUp(const float x, const float y, const float z);
         Vector3 getUp() const;
 
+        // the camera's +Z axis, local: it points BACK, out of the view (OpenGL's convention; the view
+        // looks down -Z)
         Vector3 getDirection() const;
         Vector3 getRight() const;
 
         Vector3 getWorldTarget() const;
 
+        // the view's +Z axis in the world: it points BACK, out of the view, towards the eye; the
+        // way the camera looks is getWorldForward()
         Vector3 getWorldDirection() const;
+        // the way the camera looks in the world (Unity's transform.forward), -getWorldDirection()
+        Vector3 getWorldForward() const;
         Vector3 getWorldUp() const;
         Vector3 getWorldRight() const;
 
