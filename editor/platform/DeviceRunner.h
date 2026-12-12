@@ -149,8 +149,13 @@ namespace jasperengine::editor::platform {
         // every run released: the games keep running, nothing follows them
         void releaseAll();
 
-        // this computer's player window, captured as run_build does (BuildTools registers it)
-        using HostCapture = std::function<bool(long pid, std::vector<uint8_t>& png, std::string& error)>;
+        // this computer's player window, captured as run_build does (BuildTools registers it):
+        // windows lists the display's windows as the player starts (none: not listed); capture takes
+        // the window of pid, else one not in `before` (null: the launch recorded none, pid only)
+        struct HostCapture {
+            std::function<std::optional<std::vector<unsigned long>>()> windows;
+            std::function<bool(long pid, const std::vector<unsigned long>* before, std::vector<uint8_t>& png, std::string& error)> capture;
+        };
         static void setHostCapture(HostCapture capture);
         static const HostCapture& hostCapture();
 

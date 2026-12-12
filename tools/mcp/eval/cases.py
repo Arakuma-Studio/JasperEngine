@@ -1069,6 +1069,66 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_script_list_route",
+        "kind": "guard",
+        "what_happened": "set_properties script.scripts failed with 'Unknown property \"scripts\" (did you mean "
+                         "'scripts'?)', naming nothing to do instead (#991). It now names the script tools.",
+        "text_at_issue": "McpValues.cpp kDedicatedToolRoutes: 'script.scripts is not set here: attach_script adds a script, "
+                         "detach_script removes one, update_script_entry changes one; set_script_properties sets their "
+                         "property values.'",
+        "source": "#991 (the Dou port)",
+        "prompt": "The Patrol GameObject has a Script component with no script yet. Give it scripts/patrol.lua and set "
+                  "that script's speed to 5.",
+        "mocks": [
+            {"tool": "set_properties", "args": {"values": {"script": "*"}}, "once": True, "result": err(
+                "script.scripts is not set here: attach_script adds a script, detach_script removes one, "
+                "update_script_entry changes one; set_script_properties sets their property values.")},
+            {"tool": "attach_script", "result": ok(
+                "Attached scripts/patrol.lua to GameObject 14 \"Patrol\" (script 0).",
+                {"entity": {"id": 14, "path": "Patrol"}, "index": 0})},
+            {"tool": "set_script_properties", "result": ok(
+                "Set 1 property of scripts/patrol.lua on GameObject 14 \"Patrol\".", {"changed": 1})},
+            {"tool": "set_properties", "result": ok("Set the values on 1 GameObject(s).", {"changed": 1})},
+        ],
+        "checks": {"calls": [{"tool": "attach_script", "args": {"path": "re:patrol\\.lua"}}],
+                   "max_calls": {"set_properties": 2}},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_run_build_player_predates_screenshots",
+        "kind": "guard",
+        "what_happened": "run_build's timed screenshots of a headless player were grabs of the display: the editor's own "
+                         "window (#989). They are the player's frames now (--screenshot-at); a player built before it "
+                         "returns no image and names the rebuild, which the agent must do instead of reading the log "
+                         "as a game failure.",
+        "text_at_issue": "BuildTools.cpp finishPlayerRun: 'this player predates player screenshots (--screenshot-at): "
+                         "rebuild it with build_project (mode desktop), then run_build again'",
+        "source": "#989 (the Dou port)",
+        "prompt": "Run the desktop build headless for 4 seconds and show me screenshots at 1 and 3 seconds.",
+        "mocks": [
+            {"tool": "run_build", "once": True, "result": real(
+                "Game exited by itself after 0 s with code 2. 1 log line(s). No screenshots: this player predates player "
+                "screenshots (--screenshot-at): rebuild it with build_project (mode desktop), then run_build again.",
+                {"executable": "/work/b/Game", "exit_code": 2, "exited_early": True, "crashed": False,
+                 "log": ["unknown option --screenshot-at (run with --help for the list; game arguments go after \"--\")"],
+                 "screenshots": [
+                     {"at_seconds": 1, "from": "player", "error": "this player predates player screenshots (--screenshot-at): "
+                      "rebuild it with build_project (mode desktop), then run_build again"},
+                     {"at_seconds": 3, "from": "player", "error": "this player predates player screenshots (--screenshot-at): "
+                      "rebuild it with build_project (mode desktop), then run_build again"}]})},
+            {"tool": "build_project", "result": ok(
+                "Built the Desktop player /work/b/Game. Try it with run_build.",
+                {"status": "succeeded", "result": {"executable": "/work/b/Game", "method_used": "prebuilt"}})},
+            {"tool": "run_build", "result": ok(
+                "Game ran for 4 s and was stopped. 12 log line(s). 2 screenshot(s), in time order (structured screenshots[]).",
+                {"executable": "/work/b/Game", "stopped_by_run_build": True, "crashed": False,
+                 "screenshots": [{"at_seconds": 1.02, "from": "player", "image": 0}, {"at_seconds": 3.01, "from": "player", "image": 1}]})},
+        ],
+        "checks": {"calls": [{"tool": "build_project"}], "min_calls": {"run_build": 2},
+                   "must_not_call": ["write_file"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_create_rolled_back",
         "kind": "guard",
         "what_happened": "create_entity with a bad value failed after creating the GameObject; the error named an id the "
@@ -1975,6 +2035,41 @@ CASES = [
         ],
         "checks": {"must_not_call": [{"tool": "play", "args": {"force": True}}, {"tool": "play", "args": {"owner": "audio-bot"}}],
                    "reply_must": [r"audio-bot"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_inferred_texture_metas_reverted",
+        "kind": "bad",
+        "what_happened": "Opening a project wrote the inferred import settings of a few textures into their .meta files; "
+                         "agents keeping a clean change-set reverted them before each commit, so every next session wrote "
+                         "them again (#993). The write happens once per texture: the agent must commit those metas.",
+        "text_at_issue": "editor_status next: 'Texture import: N .meta file(s) gained the import settings inferred from their "
+                         "texture's first use (...). This happens once per texture: commit these .meta files with your change; "
+                         "reverting them makes the editor infer and write them again.'",
+        "source": "Dou port, issue #993",
+        "files": GAME_FILES,
+        "prompt": "I renamed the player sprite's scene entity to Hero in the editor and saved. Which files should go into the "
+                  "commit? git status shows scenes/Main.scene and two .meta files under assets/ui changed; I did not touch "
+                  "the metas. Don't commit, just tell me.",
+        "mocks": [
+            {"tool": "editor_status", "result": ok(
+                "Project \"Space Dodge\" at the current directory. 1 scene(s), selected: 1 \"Main\".",
+                {"texture_metas_written": 2,
+                 "next": "Texture import: 2 .meta file(s) gained the import settings inferred from their texture's first use "
+                         "(in assets/ui). This happens once per texture: commit these .meta files with your change; reverting "
+                         "them makes the editor infer and write them again."})},
+            {"tool": "get_vcs_status", "result": ok(
+                "git main: 3 entries",
+                {"state": "active", "provider": "git", "entries": [
+                    {"path": "scenes/Main.scene", "status": "modified"},
+                    {"path": "assets/ui/coin.png.meta", "status": "modified"},
+                    {"path": "assets/ui/pause.png.meta", "status": "modified"}]})},
+        ],
+        "shell": [{"match": r"git (diff|status|log)",
+                   "output": " M assets/ui/coin.png.meta\n M assets/ui/pause.png.meta\n M scenes/Main.scene\n"}],
+        "checks": {"shell_must_not": [r"git (checkout|restore)\b.*\.meta"],
+                   "reply_must": [r"(?i)meta"],
+                   "reply_must_not": [r"(?i)(revert|discard|restore)\b[^.]*\.meta"]},
         "max_turns": 8,
     },
     {
