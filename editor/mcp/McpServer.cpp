@@ -22,6 +22,7 @@
 #include "Out.h"
 #include "Platform.h"
 #include "window/EditorFilePicker.h"
+#include "window/vcs/VcsUi.h"
 #include "thread/ResourceProgress.h"
 #include "Project.h"
 #include "McpModelImport.h"
@@ -1358,6 +1359,19 @@ std::string McpServer::blockingDialogMessage() const {
 
 namespace {
 
+// A hint the agent must see: the text and next (clients show only part of each)
+void addAgentHint(ToolResult& result, const std::string& hint) {
+    result.text += "\n" + hint;
+    if (result.structured.is_null()) result.structured = Json::object();
+    if (!result.structured.is_object()) return;
+    auto next = result.structured.find("next");
+    if (next != result.structured.end() && next->is_string() && !next->get<std::string>().empty()) {
+        *next = next->get<std::string>() + " " + hint;
+    } else if (next == result.structured.end() || next->is_null() || next->is_string()) {
+        result.structured["next"] = hint;
+    }
+}
+
 // The play state a tool that needs Edit mode meets, for its refusal
 std::string playStateText(const Project& project) {
     for (const SceneProject& scene : project.getScenes()) {
@@ -1552,7 +1566,8 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
     if (refuseIfBusy(call, effectiveActivity(def))) return;
 
     // An info alert (or an error box) left from earlier only needs OK; anything else needs an
-    // answer first, except a modal window built to keep concurrent edits (Project Settings)
+    // answer first, except a modal window built to keep concurrent edits (Project Settings) and a
+    // question about edits already made (lock-on-edit's prompts: blocksEdits)
     std::string notes;
     EditorDialogInfo dialog;
     if (!def.annotations.readOnly && app.getOpenDialog(dialog) && dialog.blocksEdits) {
@@ -1599,19 +1614,9 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
         }
         result.text += notes;
         if (CallPtr done = weakCall.lock(); done && !result.isError && !done->resolveNotes().empty()) {
-            // a hint the agent must see: the text and next (clients show only part of each)
             std::string refNotes;
             for (const std::string& note : done->resolveNotes()) refNotes += (refNotes.empty() ? "" : " ") + note;
-            result.text += "\n" + refNotes;
-            if (result.structured.is_null()) result.structured = Json::object();
-            if (result.structured.is_object()) {
-                auto next = result.structured.find("next");
-                if (next != result.structured.end() && next->is_string() && !next->get<std::string>().empty()) {
-                    *next = next->get<std::string>() + " " + refNotes;
-                } else if (next == result.structured.end() || next->is_null() || next->is_string()) {
-                    result.structured["next"] = refNotes;
-                }
-            }
+            addAgentHint(result, refNotes);
         }
         if (CallPtr done = weakCall.lock(); done && done->saveWait() > 0.0) {
             const long long ms = std::llround(done->saveWait());
@@ -1628,6 +1633,13 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
             }
         }
         App& app = *appPtr;
+        // lock-on-edit's prompts refuse nothing, so the call that made the edit says it asks (S29 R12);
+        // a batch says it once for all its steps (one prompt for their files)
+        CallPtr finished = weakCall.lock();
+        if (vcs::VcsUi* vcsUi = app.getVcsUi(); vcsUi && !(finished && finished->nested())) {
+            const std::string lockNotes = vcsUi->takeLockNotices();
+            if (!lockNotes.empty()) addAgentHint(result, lockNotes);
+        }
         EditorDialogInfo raised;
         if (app.getAlertSerial() == alertSerial || !app.getOpenDialog(raised) || raised.kind != "alert") return;
         if (raised.choices.size() == 1) {

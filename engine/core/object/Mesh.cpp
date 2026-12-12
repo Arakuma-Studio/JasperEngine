@@ -391,7 +391,10 @@ namespace {
 
     // the editor's material comparison: the shader, its features, its render state and which
     // custom textures it has are baked when the mesh loads; parameters only rewrite the uniform blocks
-    void applySubmeshMaterial(Scene* scene, Entity entity, MeshComponent& mesh, unsigned int submesh, const Material& material){
+    void applySubmeshMaterial(Scene* scene, Entity entity, MeshComponent& mesh, unsigned int submesh, const Material& given){
+        // a .material asset's (Material.load) on a Sprite or Tilemap keeps the renderer's texture (#978)
+        Material material = given;
+        MeshSystem::keepRendererTexture(scene, entity, submeshAt(mesh, submesh).material, material);
         if (submeshAt(mesh, submesh).material == material)
             return;
         const Material& current = submeshAt(mesh, submesh).material;
