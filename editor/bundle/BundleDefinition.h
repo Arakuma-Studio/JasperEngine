@@ -10,6 +10,7 @@
 // stops a bundle from exporting; every surface (Build Settings, edit_bundle, the export) asks it.
 
 #include "io/AtomicFile.h"
+#include "util/YamlValue.h"
 
 #include "yaml-cpp/yaml.h"
 
@@ -44,7 +45,7 @@ namespace jasperengine::editor {
         bool includeInBuild = false;
         std::vector<std::pair<std::string, std::string>> data;   // key -> value, in order
         BundleKey key = BundleKey::Project;
-        YAML::Node unknown;                                      // the keys this version does not know, kept verbatim on save
+        YamlValue unknown;                                       // the keys this version does not know, kept verbatim on save
     };
 
     struct BundleFile {

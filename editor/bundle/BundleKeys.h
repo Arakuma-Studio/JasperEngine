@@ -27,6 +27,7 @@
 
 #include "bundle/BundleCrypto.h"
 #include "io/AtomicFile.h"
+#include "util/YamlValue.h"
 
 #include "yaml-cpp/yaml.h"
 
@@ -40,14 +41,14 @@ namespace jasperengine::editor {
         std::string id;                                  // keyId's 16 lowercase hex digits
         jasperengine::bundle::Ed25519PublicKey key{};
         std::string created;                             // ISO 8601, UTC
-        YAML::Node unknown;                              // its keys this version does not know
+        YamlValue unknown;                               // its keys this version does not know
     };
 
     // A content key as the project lists it: its id, never the key
     struct BundleContentKeyId {
         std::string id;                                  // 32 lowercase hex digits
         std::string created;                             // ISO 8601, UTC
-        YAML::Node unknown;
+        YamlValue unknown;
     };
 
     // EditorSettings/BundleSigning.yaml
@@ -58,7 +59,7 @@ namespace jasperengine::editor {
         std::string signing;                             // the id of the key that signs ("" none)
         std::vector<BundleContentKeyId> contentKeys;
         std::string contentKey;                          // the id of the current content key ("" none)
-        YAML::Node unknown;
+        YamlValue unknown;
 
         const BundlePublicKey* signingKey() const;
     };
