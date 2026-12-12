@@ -5445,6 +5445,19 @@
 		4A534E478CE334F18ABDBB13 /* LuaBreakpoints.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4773E074511994B7E7 /* LuaBreakpoints.h */; };
 		4A534E47B11212391C4288A0 /* LuaHooks.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47526ABA7F1E98C666 /* LuaHooks.h */; };
 		4A534E4715622EE03398E355 /* LuaValueSummary.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4774926307D8820F2A /* LuaValueSummary.h */; };
+		4A534E475844E2886603AF82 /* PostProcessingVolume.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47162A77ABE495C443 /* PostProcessingVolume.cpp */; };
+		4A534E478DB0D7BC5DC67A1E /* PostProcessingVolume.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47162A77ABE495C443 /* PostProcessingVolume.cpp */; };
+		4A534E470E79511E4F0BFD11 /* PostProcessingProfile.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4733E17176E10F97EA /* PostProcessingProfile.cpp */; };
+		4A534E47417FD9E7DFBD5549 /* PostProcessingProfile.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4733E17176E10F97EA /* PostProcessingProfile.cpp */; };
+		4A534E4710850F9D7BF9C163 /* PostProcessingResolve.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E479655AD4CB09430D8 /* PostProcessingResolve.cpp */; };
+		4A534E473046594581676A1D /* PostProcessingResolve.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E479655AD4CB09430D8 /* PostProcessingResolve.cpp */; };
+		4A534E47649A96EC40CBA25A /* RuntimeDecals.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E474BD4A1AF059F1F32 /* RuntimeDecals.cpp */; };
+		4A534E476AC41F754B0F8A77 /* RuntimeDecals.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E474BD4A1AF059F1F32 /* RuntimeDecals.cpp */; };
+		4A534E475D36FA3F22218F53 /* PostProcessingVolumeComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47DA7D662384E79C66 /* PostProcessingVolumeComponent.h */; };
+		4A534E478F4D08E486940831 /* PostProcessingVolume.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4794CC168C480A70BC /* PostProcessingVolume.h */; };
+		4A534E47B8CAA68150811FBA /* PostProcessingProfile.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4793E386056D74D86A /* PostProcessingProfile.h */; };
+		4A534E4705BA116E7CE91135 /* PostProcessingResolve.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4781D348F307D3B1B7 /* PostProcessingResolve.h */; };
+		4A534E4732F0869A1A01B1AE /* RuntimeDecals.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47A3778F4C9502DDDF /* RuntimeDecals.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10351,6 +10364,15 @@
 		4A534E4773E074511994B7E7 /* LuaBreakpoints.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LuaBreakpoints.h; sourceTree = "<group>"; };
 		4A534E47526ABA7F1E98C666 /* LuaHooks.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LuaHooks.h; sourceTree = "<group>"; };
 		4A534E4774926307D8820F2A /* LuaValueSummary.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LuaValueSummary.h; sourceTree = "<group>"; };
+		4A534E47162A77ABE495C443 /* PostProcessingVolume.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = PostProcessingVolume.cpp; sourceTree = "<group>"; };
+		4A534E4733E17176E10F97EA /* PostProcessingProfile.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = PostProcessingProfile.cpp; sourceTree = "<group>"; };
+		4A534E479655AD4CB09430D8 /* PostProcessingResolve.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = PostProcessingResolve.cpp; sourceTree = "<group>"; };
+		4A534E474BD4A1AF059F1F32 /* RuntimeDecals.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = RuntimeDecals.cpp; sourceTree = "<group>"; };
+		4A534E47DA7D662384E79C66 /* PostProcessingVolumeComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PostProcessingVolumeComponent.h; sourceTree = "<group>"; };
+		4A534E4794CC168C480A70BC /* PostProcessingVolume.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PostProcessingVolume.h; sourceTree = "<group>"; };
+		4A534E4793E386056D74D86A /* PostProcessingProfile.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PostProcessingProfile.h; sourceTree = "<group>"; };
+		4A534E4781D348F307D3B1B7 /* PostProcessingResolve.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PostProcessingResolve.h; sourceTree = "<group>"; };
+		4A534E47A3778F4C9502DDDF /* RuntimeDecals.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RuntimeDecals.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -12920,6 +12942,12 @@
 				4A534E4731DF58B5F2623C02 /* FogResolve.h */,
 				4A534E473A4F730A91B9435C /* RenderContext.h */,
 				4A534E47393B9FF7861D57A2 /* ShaderCreationProgress.h */,
+				4A534E4733E17176E10F97EA /* PostProcessingProfile.cpp */,
+				4A534E479655AD4CB09430D8 /* PostProcessingResolve.cpp */,
+				4A534E474BD4A1AF059F1F32 /* RuntimeDecals.cpp */,
+				4A534E4793E386056D74D86A /* PostProcessingProfile.h */,
+				4A534E4781D348F307D3B1B7 /* PostProcessingResolve.h */,
+				4A534E47A3778F4C9502DDDF /* RuntimeDecals.h */,
 			);
 			path = render;
 			sourceTree = "<group>";
@@ -13051,6 +13079,7 @@
 				4A534E476FA8F849B0920329 /* ObjectLayerComponent.h */,
 				4A534E47E6525D01E4D366F8 /* VisualEffectComponent.h */,
 				4A534E47E6C3D3B64ED02F96 /* LightProbeGroupComponent.h */,
+				4A534E47DA7D662384E79C66 /* PostProcessingVolumeComponent.h */,
 			);
 			path = component;
 			sourceTree = "<group>";
@@ -13716,6 +13745,8 @@
 				4A534E470F41072901CC7178 /* FogZone.h */,
 				4A534E471D2EE15EC28DB1F6 /* FogZone.cpp */,
 				4A534E470F41072901CC7178 /* FogZone.h */,
+				4A534E47162A77ABE495C443 /* PostProcessingVolume.cpp */,
+				4A534E4794CC168C480A70BC /* PostProcessingVolume.h */,
 			);
 			path = environment;
 			sourceTree = "<group>";
@@ -18245,6 +18276,11 @@
 				4A534E478CE334F18ABDBB13 /* LuaBreakpoints.h in Headers */,
 				4A534E47B11212391C4288A0 /* LuaHooks.h in Headers */,
 				4A534E4715622EE03398E355 /* LuaValueSummary.h in Headers */,
+				4A534E475D36FA3F22218F53 /* PostProcessingVolumeComponent.h in Headers */,
+				4A534E478F4D08E486940831 /* PostProcessingVolume.h in Headers */,
+				4A534E47B8CAA68150811FBA /* PostProcessingProfile.h in Headers */,
+				4A534E4705BA116E7CE91135 /* PostProcessingResolve.h in Headers */,
+				4A534E4732F0869A1A01B1AE /* RuntimeDecals.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21113,6 +21149,10 @@
 				4A534E474E19993EF4E8B0F9 /* LuaBreakpoints.cpp in Sources */,
 				4A534E47C6AF0E4EC651A686 /* LuaValueSummary.cpp in Sources */,
 				4A534E472E0A8A326CAD264A /* DebugClassesLua.cpp in Sources */,
+				4A534E475844E2886603AF82 /* PostProcessingVolume.cpp in Sources */,
+				4A534E470E79511E4F0BFD11 /* PostProcessingProfile.cpp in Sources */,
+				4A534E4710850F9D7BF9C163 /* PostProcessingResolve.cpp in Sources */,
+				4A534E47649A96EC40CBA25A /* RuntimeDecals.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22272,6 +22312,10 @@
 				4A534E473B460C730E71B79E /* LuaBreakpoints.cpp in Sources */,
 				4A534E471EA6BB56B6612640 /* LuaValueSummary.cpp in Sources */,
 				4A534E471D3B2292F251A939 /* DebugClassesLua.cpp in Sources */,
+				4A534E478DB0D7BC5DC67A1E /* PostProcessingVolume.cpp in Sources */,
+				4A534E47417FD9E7DFBD5549 /* PostProcessingProfile.cpp in Sources */,
+				4A534E473046594581676A1D /* PostProcessingResolve.cpp in Sources */,
+				4A534E476AC41F754B0F8A77 /* RuntimeDecals.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
