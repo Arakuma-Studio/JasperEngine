@@ -1445,9 +1445,11 @@ void AppSettings::setLoggingSettings(const LoggingSettings& settings) {
 }
 
 void AppSettings::applyLoggingSettings() {
-    // every category back to Info, then the ones the preferences change
+    // every category back to Info (an opt-in one, the events trace, back to its own level: off),
+    // then the ones the preferences change
     for (size_t i = 0; i < Logger::categoryCount(); i++) {
-        Logger::setCategoryLevel(Logger::categoryAt(i), LogLevel::Info);
+        LogCategory& category = Logger::categoryAt(i);
+        Logger::setCategoryLevel(category, Logger::isOptIn(category) ? Logger::registeredLevel(category) : LogLevel::Info);
     }
     for (const auto& [category, levelName] : loggingSettings.categoryLevels) {
         LogLevel level;

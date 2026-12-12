@@ -69,6 +69,8 @@ namespace je_logger {
         std::atomic<uint8_t> level{static_cast<uint8_t>(LogLevel::Info)};
         // a level for every category (setDefaultLevel) leaves it alone (Logger::registerCategory)
         std::atomic<bool> optIn{false};
+        // the level it was registered with (an opt-in category's "off")
+        std::atomic<uint8_t> registered{static_cast<uint8_t>(LogLevel::Info)};
     };
 
     // ------------------------------------------------------------ sinks
@@ -1180,6 +1182,7 @@ LogCategory& Logger::registerCategory(std::string_view name, LogLevel defaultLev
                                         : std::max(static_cast<uint8_t>(defaultLevel), s.defaultLevel.load(std::memory_order_relaxed));
             slot.level.store(level, std::memory_order_relaxed);
             slot.optIn.store(optIn, std::memory_order_relaxed);
+            slot.registered.store(static_cast<uint8_t>(defaultLevel), std::memory_order_relaxed);
             slot.category.effective.store(level, std::memory_order_relaxed);
             s.categoryCount.store(count + 1, std::memory_order_release);
             found = &slot.category;
@@ -1231,6 +1234,10 @@ void Logger::setCategoryLevel(LogCategory& category, LogLevel level) {
 
 bool Logger::isOptIn(const LogCategory& category) {
     return je_logger::logState().categories[category.index].optIn.load(std::memory_order_relaxed);
+}
+
+LogLevel Logger::registeredLevel(const LogCategory& category) {
+    return static_cast<LogLevel>(je_logger::logState().categories[category.index].registered.load(std::memory_order_relaxed));
 }
 
 LogLevel Logger::categoryLevel(const LogCategory& category) {

@@ -8,7 +8,9 @@
 
 #include <gtest/gtest.h>
 
+#include "AppSettings.h"
 #include "DebugSettings.h"
+#include "log/Logger.h"
 #include "Generator.h"
 #include "Project.h"
 #include "Stream.h"
@@ -45,6 +47,24 @@ namespace {
         return debug;
     }
 
+}
+
+// the logging preferences apply at every editor start: they leave the opt-in events trace off (it
+// traced every editor's Lua events, and its lines took the place of Log.getEntries' newest entry),
+// and a level the preferences give it still applies
+TEST(DebugSettingsTest, LoggingPreferencesLeaveTheEventsTraceOff) {
+    Logger::setCategoryLevel(logCategoryEvents(), LogLevel::Warn);
+    AppSettings::setLoggingSettings(LoggingSettings{});
+    EXPECT_EQ(Logger::categoryLevel(logCategoryEvents()), LogLevel::Warn);
+    EXPECT_FALSE(Logger::shouldLog(LogLevel::Info, logCategoryEvents()));
+    EXPECT_EQ(Logger::categoryLevel(logCategoryLua()), LogLevel::Info);
+
+    LoggingSettings traced;
+    traced.categoryLevels["events"] = "info";
+    AppSettings::setLoggingSettings(traced);
+    EXPECT_EQ(Logger::categoryLevel(logCategoryEvents()), LogLevel::Info);
+    AppSettings::setLoggingSettings(LoggingSettings{});
+    EXPECT_EQ(Logger::categoryLevel(logCategoryEvents()), LogLevel::Warn);
 }
 
 TEST(DebugSettingsTest, DefaultsWriteNoNode) {
