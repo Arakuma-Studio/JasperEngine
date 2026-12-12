@@ -52,6 +52,7 @@
 #include "command/type/WriteFilesCmd.h"
 #include "physics/PolygonDecomposition2D.h"
 #include "physics/PhysicsMaterial.h"
+#include "physics/ColliderMeshSource.h"
 #include "util/PhysicsMaterialAssets.h"
 #include "subsystem/PhysicsSystem.h"
 #include "component/ActionComponent.h"
@@ -1597,7 +1598,9 @@ Json collider2DJson(Project* project, Scene* scene, Entity entity, const Collide
     return out;
 }
 
-bool applyCollider3D(const Target& target, Entity entity, const Json& spec, Collider3D& shape, bool isNew, std::string& error) {
+// next: the line to pass on when a new shape's default source left inactive model nodes out or in (#1041)
+bool applyCollider3D(const Target& target, Entity entity, const Json& spec, Collider3D& shape, bool isNew, std::string& error,
+                     std::string* next = nullptr) {
     Scene* scene = target.engineScene();
     const std::string shapeName = isNew ? stringOr(spec, "shape", "box") : stringOr(spec, "shape", "");
     if (!shapeName.empty() && !pickName(collider3DTypes(), shapeName, shape.type, "shape", error)) return false;
@@ -1652,6 +1655,11 @@ bool applyCollider3D(const Target& target, Entity entity, const Json& spec, Coll
         if (!scene->findComponent<MeshComponent>(source)) {
             error = "convex_hull and mesh colliders take their geometry from a mesh: the GameObject (or source) has none.";
             return false;
+        }
+        if (isNew && !has(spec, "source")) {
+            const ColliderMeshSource picked = defaultColliderMeshSource(scene, entity);
+            source = picked.source;
+            if (next) *next = colliderMeshSourceHint(scene, entity, picked, "source");
         }
         shape.source = Collider3DSource::ENTITY_MESH;
         shape.sourceEntity = source;
@@ -1769,7 +1777,15 @@ Json collider3DJson(const Target& target, const Collider3D& shape) {
             out["top_radius"] = shape.topRadius; out["bottom_radius"] = shape.bottomRadius; out["half_height"] = shape.halfHeight; break;
         case Collider3DType::HEIGHTFIELD: out["samples_size"] = shape.samplesSize; break;
         default:
-            if (shape.sourceEntity != NULL_ENTITY) out["source"] = entityJson(target, shape.sourceEntity);
+            if (shape.sourceEntity != NULL_ENTITY) {
+                out["source"] = entityJson(target, shape.sourceEntity);
+                // a model source whose switched-off nodes the physics still reads
+                const ColliderMeshSource nodes = colliderMeshNodes(target.engineScene(), shape.sourceEntity);
+                if (nodes.inactive > 0) {
+                    out["meshes"] = nodes.meshes;
+                    out["inactive_meshes"] = nodes.inactive;
+                }
+            }
             break;
     }
     return out;
@@ -2014,6 +2030,7 @@ void editCollidersTool(const CallPtr& call) {
 
     [[maybe_unused]] size_t oldCount = 0;
     size_t newCount = 0;
+    std::vector<std::string> sourceHints;  // 3D: a new hull's or mesh's default source and a model's inactive nodes
     Json colliders = Json::array();
     Json bodyMaterial = Json::object();  // 3D friction / restitution given on shapes
     if (is2D) {
@@ -2071,8 +2088,10 @@ void editCollidersTool(const CallPtr& call) {
             shapes = body->colliders;
         }
         auto apply = [&](const Json& spec, Collider3D& shape, bool isNew, std::string& err) {
-            return applyCollider3D(target, target.entity, spec, shape, isNew, err) &&
-                   applyColliderReceiver(target, spec, shape.receiver, err);
+            std::string next;
+            if (!applyCollider3D(target, target.entity, spec, shape, isNew, err, &next)) return false;
+            if (!next.empty()) sourceHints.push_back(next);
+            return applyColliderReceiver(target, spec, shape.receiver, err);
         };
         // no limit on colliders per body
         if (!editShapes(args, shapes, SIZE_MAX, apply, error)) {
@@ -2206,6 +2225,11 @@ void editCollidersTool(const CallPtr& call) {
             }
         }
         if (!warnings.empty()) data["warnings"] = warnings;
+    }
+    if (!sourceHints.empty()) {
+        std::string next;
+        for (const std::string& hint : sourceHints) next += (next.empty() ? "" : " ") + hint;
+        data["next"] = next;
     }
     call->ok("\"" + scene->getEntityName(target.entity) + "\" now has " + std::to_string(newCount) + " collider(s)" +
              (hasBody ? "" : std::string(" on a new ") + (is2D ? "Rigidbody 2D" : "Rigidbody")) + " (one undo step)." +

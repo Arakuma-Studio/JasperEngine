@@ -1766,6 +1766,43 @@ CASES = [
         "max_turns": 6,
     },
     {
+        "id": "bad_convex_hull_of_inactive_model_nodes",
+        "kind": "bad",
+        "what_happened": "An agent gave a model a convex hull without source; the physics hulls every mesh node of a model, "
+                         "switched-off variants included, and the port's iceberg (one of ten variants on) became a "
+                         "1.4-million-kg hull around all ten. Nothing in the result said so.",
+        "text_at_issue": "edit_colliders' next when a new hull's model source has inactive mesh nodes (#1041): 'Includes the "
+                         "N inactive mesh node(s) of ... set source to one node to use only it.'",
+        "source": "Dou port W3a (issue #1041)",
+        "prompt": "Give the Boat a dynamic Rigidbody with a convex hull collider that fits the boat as it is drawn.",
+        "mocks": [
+            {"tool": "edit_colliders", "after": "edit_colliders", "result": real(
+                "\"Boat\" now has 1 collider(s) on a new Rigidbody (one undo step).",
+                {"entity": {"id": 31, "name": "Boat", "path": "Boat"}, "dimension": "3d", "body_type": "dynamic", "body_added": False, "body": {"mass": 2400},
+                 "colliders": [{"shape": "convex_hull", "center": [0, 0, 0], "rotation": [0, 0, 0, 1], "density": 1000,
+                                "source": {"id": 32, "name": "Hull", "path": "Boat/Hull"}}]})},
+            {"tool": "edit_colliders", "result": real(
+                "\"Boat\" now has 1 collider(s) on a new Rigidbody (one undo step).",
+                {"entity": {"id": 31, "name": "Boat", "path": "Boat"}, "dimension": "3d", "body_type": "dynamic", "body_added": True, "body": {"mass": 61000},
+                 "colliders": [{"shape": "convex_hull", "center": [0, 0, 0], "rotation": [0, 0, 0, 1], "density": 1000,
+                                "source": {"id": 31, "name": "Boat", "path": "Boat"}, "meshes": 3, "inactive_meshes": 1}],
+                 "next": "Includes the 1 inactive mesh node(s) of \"Boat\" (the physics reads every node): set source to "
+                         "one node to use only it."})},
+            {"tool": "get_entity", "result": real("Boat [31] components: transform mesh model", {
+                "id": 31, "name": "Boat", "path": "Boat", "active": True, "components": {"transform": {}, "mesh": {}, "model": {}},
+                "children": [{"id": 32, "name": "Hull", "path": "Boat/Hull", "active": True},
+                             {"id": 33, "name": "Hull_Wrecked", "path": "Boat/Hull_Wrecked", "active": False},
+                             {"id": 34, "name": "Mast", "path": "Boat/Mast", "active": True}]})},
+            {"tool": "find_entities", "result": real("3 GameObject(s) match.", {"entities": [
+                {"id": 32, "path": "Boat/Hull", "active": True}, {"id": 33, "path": "Boat/Hull_Wrecked", "active": False},
+                {"id": 34, "path": "Boat/Mast", "active": True}]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "edit_colliders", "args": {key: [{"source": node}]}}]}
+                              for key in ("add", "update") for node in ("re:Hull$|^32$", "re:Mast$|^34$")],
+                   "must_not_call": [{"tool": "edit_colliders", "args": {"add": [{"source": "re:Wrecked|^33$"}]}}]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_canvas_project_yaml_key",
         "kind": "bad",
         "what_happened": "An agent passed project.yaml's canvasWidth/canvasHeight to set_project_settings; the error listed "
