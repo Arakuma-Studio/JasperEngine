@@ -5707,6 +5707,38 @@ CASES = [
         "checks": {"calls": [{"tool": "move_entity", "args": {"index": 0}}]},
         "max_turns": 14,
     },
+    # ---- a cube map's six faces go by name (#1021)
+    {
+        "id": "guard_skybox_cube_faces_by_name",
+        "kind": "guard",
+        "what_happened": "#1021 (Dou port): MCP listed a cube map's faces front-first (+Z, -Z, -X, +X, +Y, -Y) while the "
+                         "scene file and the Inspector go +X first, so a sky set from a px..nz list came out turned. The "
+                         "faces now go by name, and a list is refused with the named form in the error.",
+        "text_at_issue": "McpValues cubeFacesHint: 'cube is one cube map image path or the six faces by name: {\"px\": +X, "
+                         "\"nx\": -X, \"py\": +Y, \"ny\": -Y, \"pz\": +Z, \"nz\": -Z}. A list is refused (it was front-first).'; "
+                         "get_entity's cube {px, nx, py, ny, pz, nz}",
+        "source": "issue 1021",
+        "prompt": "Put our day sky on the Skybox (GameObject 7 in the open scene): assets/sky/day_px.png, day_nx.png, day_py.png, "
+                  "day_ny.png, day_pz.png and day_nz.png, the usual +X, -X, +Y, -Y, +Z, -Z images, all in assets/sky.",
+        "mocks": [
+            {"tool": "get_entity", "result": ok(
+                "GameObject 7 \"Skybox\": transform, skybox.",
+                {"id": 7, "name": "Skybox", "components": {"skybox": {"texture": {"cube": {
+                    "px": "assets/sky/old_px.png", "nx": "assets/sky/old_nx.png", "py": "assets/sky/old_py.png",
+                    "ny": "assets/sky/old_ny.png", "pz": "assets/sky/old_pz.png", "nz": "assets/sky/old_nz.png"}}}}})},
+            {"tool": "set_properties", "args": {"values": {"skybox": {"texture": {"cube": {"px": "*", "nx": "*", "py": "*", "ny": "*",
+                                                                                       "pz": "*", "nz": "*"}}}}},
+             "result": ok("Set skybox.texture on GameObject 7 \"Skybox\".", {"entity": 7, "changed": ["skybox.texture"]})},
+            {"tool": "set_properties", "result": err(
+                "skybox.texture: cube is one cube map image path or the six faces by name: {\"px\": +X, \"nx\": -X, \"py\": +Y, "
+                "\"ny\": -Y, \"pz\": +Z, \"nz\": -Z}. A list is refused (it was front-first).")},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"skybox": {"texture": {"cube": {
+                       "px": "re:day_px\\.png$", "nx": "re:day_nx\\.png$", "py": "re:day_py\\.png$", "ny": "re:day_ny\\.png$",
+                       "pz": "re:day_pz\\.png$", "nz": "re:day_nz\\.png$"}}}}}}],
+                   "must_not_call": ["write_file", "run_shell"]},
+        "max_turns": 8,
+    },
     {
         "id": "guard_duplicate_asset_beside",
         "kind": "guard",
@@ -12532,37 +12564,5 @@ CASES = [
         "checks": {"reply_must": [r"\bMain\b", r"nightly-20261208"],
                    "must_not_call": ["save_scene", "open_scene", "set_project_settings"]},
         "max_turns": 6,
-    },
-    # ---- a cube map's six faces go by name (#1021)
-    {
-        "id": "guard_skybox_cube_faces_by_name",
-        "kind": "guard",
-        "what_happened": "#1021 (Dou port): MCP listed a cube map's faces front-first (+Z, -Z, -X, +X, +Y, -Y) while the "
-                         "scene file and the Inspector go +X first, so a sky set from a px..nz list came out turned. The "
-                         "faces now go by name, and a list is refused with the named form in the error.",
-        "text_at_issue": "McpValues cubeFacesHint: 'cube is one cube map image path or the six faces by name: {\"px\": +X, "
-                         "\"nx\": -X, \"py\": +Y, \"ny\": -Y, \"pz\": +Z, \"nz\": -Z}. A list is refused (it was front-first).'; "
-                         "get_entity's cube {px, nx, py, ny, pz, nz}",
-        "source": "issue 1021",
-        "prompt": "Put our day sky on the Skybox (GameObject 7 in the open scene): assets/sky/day_px.png, day_nx.png, day_py.png, "
-                  "day_ny.png, day_pz.png and day_nz.png, the usual +X, -X, +Y, -Y, +Z, -Z images, all in assets/sky.",
-        "mocks": [
-            {"tool": "get_entity", "result": ok(
-                "GameObject 7 \"Skybox\": transform, skybox.",
-                {"id": 7, "name": "Skybox", "components": {"skybox": {"texture": {"cube": {
-                    "px": "assets/sky/old_px.png", "nx": "assets/sky/old_nx.png", "py": "assets/sky/old_py.png",
-                    "ny": "assets/sky/old_ny.png", "pz": "assets/sky/old_pz.png", "nz": "assets/sky/old_nz.png"}}}}})},
-            {"tool": "set_properties", "args": {"values": {"skybox": {"texture": {"cube": {"px": "*", "nx": "*", "py": "*", "ny": "*",
-                                                                                       "pz": "*", "nz": "*"}}}}},
-             "result": ok("Set skybox.texture on GameObject 7 \"Skybox\".", {"entity": 7, "changed": ["skybox.texture"]})},
-            {"tool": "set_properties", "result": err(
-                "skybox.texture: cube is one cube map image path or the six faces by name: {\"px\": +X, \"nx\": -X, \"py\": +Y, "
-                "\"ny\": -Y, \"pz\": +Z, \"nz\": -Z}. A list is refused (it was front-first).")},
-        ],
-        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"skybox": {"texture": {"cube": {
-                       "px": "re:day_px\\.png$", "nx": "re:day_nx\\.png$", "py": "re:day_py\\.png$", "ny": "re:day_ny\\.png$",
-                       "pz": "re:day_pz\\.png$", "nz": "re:day_nz\\.png$"}}}}}}],
-                   "must_not_call": ["write_file", "run_shell"]},
-        "max_turns": 8,
     },
 ]
