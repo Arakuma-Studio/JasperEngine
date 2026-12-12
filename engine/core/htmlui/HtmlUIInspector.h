@@ -8,6 +8,8 @@
 #include "ecs/Entity.h"
 #include "htmlui/compat/Diagnostics.h"
 #include "input/TextEntry.h"
+#include "math/Vector3.h"
+#include "object/ui/UIWorldAnchor.h"
 
 #include <cstdint>
 #include <functional>
@@ -204,6 +206,19 @@ struct InspectFocus {
     bool keyboardOpen = false;   // the soft keyboard is shown for it
 };
 
+// An element pinned over a world point (doc:setWorldAnchor) and its state at the last update
+// (indicators-camera-avoidance-stick-response R6)
+struct InspectAnchor {
+    std::string ref;
+    Entity target = NULL_ENTITY;       // NULL_ENTITY: a fixed point
+    std::string targetName;
+    Vector3 point;                     // the offset, or the world point
+    bool clamp = false;
+    float margin = 0, maxDistance = 0;
+    bool occlusion = false;
+    UIWorldAnchorState state;
+};
+
 struct DocumentInfo {
     Entity entity = NULL_ENTITY;
     std::string html;                 // asset-relative (the component's filename)
@@ -257,6 +272,8 @@ public:
     static bool renderStats(Scene* scene, Entity entity, std::vector<std::pair<std::string, uint32_t>>& out, std::string& error);
     // The focused text field of the document, when it has one (present = false otherwise)
     static bool focus(Scene* scene, Entity entity, bool& present, InspectFocus& out, std::string& error);
+    // The document's world anchors, in the order they were set
+    static bool anchors(Scene* scene, Entity entity, std::vector<InspectAnchor>& out, std::string& error);
     // Pushes the Lua table bound to data model `name` (UIDocumentSystem::pushDataModel)
     static bool pushDataModel(Scene* scene, Entity entity, const std::string& name, lua_State* L);
 };

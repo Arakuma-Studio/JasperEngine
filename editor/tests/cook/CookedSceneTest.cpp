@@ -48,6 +48,10 @@
 #include "serialization/codecs/CustomCodecs.h"
 #include "util/Angle.h"
 #include "util/ProjectUtils.h"
+#include "math/Ray.h"
+#include "object/Primitive.h"
+#include "subsystem/PhysicsSystem.h"
+#include "subsystem/TransformPropagation.h"
 
 #include <gtest/gtest.h>
 
@@ -387,6 +391,91 @@ entities:
     EXPECT_EQ(polygon.points.size(), 4u);
     EXPECT_EQ(polygon.groupIndex, -2);
 }
+
+#ifdef JASPERENGINE_PHYSICS_3D
+// #1040's shape: Rigidbodies on the roots of Prefab instances nested in another instance, each
+// with a convex hull read from a model node's mesh below it. A prebuilt player makes a scene's
+// bodies for its scripts as soon as the cooked scene is loaded, before any frame computed a
+// world value (GameRunner: CookedSceneLoader::loadScene, then ScriptRuntime::awakeScene ->
+// PhysicsSystem::loadForScripts). The cooked file holds the instances flattened (GameObjects and
+// their parents, no prefab data), so the nesting is the moved, turned and scaled parents. Every
+// hull is where its mesh is drawn, none at the world origin; the editor's Play decodes the scene
+// with its world values computed and never showed it.
+TEST(CookedScene, ChildMeshHullsAreWhereTheMeshesAre) {
+    DecodedScene source = emptyScene();
+    Scene* scene = source.scene->scene;
+    std::vector<Entity> entities;
+    auto object = [&](const Vector3& position, float yaw, const Vector3& scale, Entity parent) {
+        const Entity entity = scene->createUserEntity();
+        scene->addComponent<Transform>(entity, Transform());
+        if (parent != NULL_ENTITY) scene->addEntityChild(parent, entity, false);
+        Transform& transform = scene->getComponent<Transform>(entity);
+        transform.position = position;
+        transform.rotation = Quaternion(Angle::radToDefault(yaw), Vector3(0, 1, 0));
+        transform.scale = scale;
+        transform.needUpdate = true;
+        entities.push_back(entity);
+        return entity;
+    };
+    // two instances of the outer prefab, the second one turned and scaled, each holding three
+    // nested instances
+    struct Body {
+        Entity root;
+        Entity node;
+    };
+    std::vector<Body> bodies;
+    // an instance's root, its model's GameObject and the node holding the mesh
+    auto instance = [&](const Vector3& position, float yaw, Entity parent, BodyType type) {
+        const Entity root = object(position, yaw, Vector3(1, 1, 1), parent);
+        const Entity model = object(Vector3(0, 0, 0), 0.0f, Vector3(1, 1, 1), root);
+        const Entity node = object(Vector3(1.5f, 0.5f, 0), 0.0f, Vector3(1, 2, 1), model);
+        scene->addComponent<MeshComponent>(node, MeshComponent());
+        Primitive(scene, node).createBox(1, 1, 1);
+        RigidbodyComponent body;
+        body.type = type;
+        body.gravityFactor = 0.0f;
+        Collider3D hull;
+        hull.type = Collider3DType::CONVEX_HULL;
+        hull.source = Collider3DSource::ENTITY_MESH;
+        hull.sourceEntity = node;
+        body.colliders.push_back(hull);
+        scene->addComponent<RigidbodyComponent>(root, body);
+        bodies.push_back({root, node});
+    };
+    const BodyType types[] = {BodyType::KINEMATIC, BodyType::STATIC, BodyType::DYNAMIC};
+    for (int outerIndex = 0; outerIndex < 2; outerIndex++) {
+        const Entity outer = object(Vector3(-30.0f + 60.0f * outerIndex, 2, 12), 0.6f * outerIndex,
+                                    outerIndex ? Vector3(2, 2, 2) : Vector3(1, 1, 1), NULL_ENTITY);
+        for (int i = 0; i < 3; i++) {
+            instance(Vector3(6.0f - 8.0f * i, 1, -4), -0.9f + 0.5f * i, outer, types[i]);
+        }
+    }
+    // and one placed in the scene itself
+    instance(Vector3(8, 1, -25), 0.3f, NULL_ENTITY, BodyType::KINEMATIC);
+
+    DecodedScene loaded;
+    std::string error;
+    ASSERT_TRUE(roundTrip(scene, entities, loaded, error)) << error;
+    Scene* player = loaded.scene->scene;
+    player->getSystem<PhysicsSystem>()->loadForScripts();
+
+    // where the source scene draws them
+    updateWorldTransforms(*scene);
+    for (const Body& body : bodies) {
+        ASSERT_TRUE(player->findComponent<RigidbodyComponent>(body.root));
+        // the top of the drawn box (turned about y only: its top face is level)
+        const Vector3 top = scene->getComponent<Transform>(body.node).modelMatrix * Vector3(0, 0.5f, 0);
+        RayReturn hit = Ray(Vector3(top.x, top.y + 20.0f, top.z), Vector3(0, -40.0f, 0)).intersects(player, RayFilter::BODY_3D);
+        EXPECT_TRUE(hit.hit) << "body " << body.root;
+        if (hit.hit) {
+            EXPECT_EQ(hit.body, body.root);
+            EXPECT_NEAR(hit.point.y, top.y, 0.02f) << "body " << body.root;
+        }
+    }
+    RayReturn origin = Ray(Vector3(0, 20.0f, 0), Vector3(0, -40.0f, 0)).intersects(player, RayFilter::BODY_3D);
+    EXPECT_FALSE(origin.hit) << "a hull at (" << origin.point.x << ", " << origin.point.y << ", " << origin.point.z << ") of body " << origin.body;
+}
+#endif
 
 // A prebuilt player keeps the scene's hierarchy: a child stays under its parent with its local
 // pose (S96 AC-32: a Wheel Collider finds its car's Rigidbody through it)

@@ -4,19 +4,28 @@
 // S94 F29, F30 (AC30, AC29's geometry): a Sprite's Size sets its quad's world size in every draw
 // mode (a legacy quad, a sheet frame, a sheet frame Sliced with its corners unscaled), the pivot at
 // the same fraction of it; Flip X mirrors the quad about the pivot with its texels, the vertices
-// still left to right (the triangles keep their winding) and the tangent turned. No GPU: the
-// MeshSystem builds the buffers.
+// still left to right (the triangles keep their winding) and the tangent turned. A sheet the pool
+// read before the editor's sheet provider came (#1015) is read again through it: the sprite draws
+// its saved frame. No GPU: the MeshSystem builds the buffers.
 
 #include "Engine.h"
 #include "Scene.h"
+#include "asset/ImportedAssets.h"
+#include "io/AtomicFile.h"
 #include "component/MeshComponent.h"
 #include "component/SpriteComponent.h"
 #include "object/Camera.h"
 #include "object/Sprite.h"
 #include "sprite/SpriteSheet.h"
+#include "sprite/SpriteSheetIO.h"
 #include "sprite/SpriteSheetPool.h"
+#include "sprite/SpriteSheetSources.h"
 #include "subsystem/MeshSystem.h"
 #include "texture/TextureData.h"
+
+#include "ImageCompare.h"
+#include "TestSystem.h"
+#include "TestTempDir.h"
 
 #include <gtest/gtest.h>
 
@@ -286,6 +295,68 @@ TEST(SpriteTest, FlipYDrawsTheImageUpsideDown){
 
     s.sprite->setFlipY(false);
     EXPECT_EQ(s.column(AttributeType::TEXCOORD1, 1), vs);
+}
+
+// #1015: a scene's load reads a sprite's sheet before the editor's sheet provider is installed
+// (the texture's single frame); with the provider the sprite draws the frame its saved name
+// names, its rect in the page, and keeps the name
+TEST(SpriteTest, SheetReadBeforeTheProviderDrawsTheSavedFrame){
+    jasperengine::test::TestTempDir dir("sprite-late-provider");
+    jasperengine::test::TestSystem::get().setAssetPath(dir.path().string());
+    std::filesystem::create_directories(dir.path() / "sprites");
+    ASSERT_TRUE(jasperengine::test::writePng((dir.path() / "sprites" / "strip.png").string(), std::vector<uint8_t>(32 * 8 * 4, 255), 32, 8));
+    const std::string texture = "sprites/strip.png";
+    SpriteSheetData strip;
+    strip.source = texture;
+    strip.pages.push_back({texture, 32, 8});
+    for (int i = 0; i < 4; i++){
+        SpriteFrame frame;
+        frame.name = "strip_" + std::to_string(i);
+        frame.rect = Rect(static_cast<float>(i * 8), 0.0f, 8.0f, 8.0f);
+        frame.key = SpriteSheetSources::frameTextureKey(frame.rect);
+        frame.sourceSize = Vector2(8.0f, 8.0f);
+        frame.pivot = Vector2(4.0f, 4.0f);
+        strip.frames.push_back(frame);
+    }
+    const std::filesystem::path record = dir.path() / "strip.json";
+    io::AtomicWriteOptions options;
+    options.durability = io::Durability::Cache;
+    ASSERT_TRUE(io::writeFileAtomic(record, writeSheet(strip), options).ok());
+    SpriteSheetPool::invalidate(texture);
+
+    SpriteScene s;
+    s.sprite->setSheet(texture);
+    // what the scene's decode leaves: the saved frame and its name, the name to resolve; and the
+    // load report's check, which reads the sheet (StreamComponents)
+    SpriteComponent& sprite = s.scene.getComponent<SpriteComponent>(s.sprite->getEntity());
+    sprite.frame = 2;
+    sprite.frameName = "strip_2";
+    sprite.resolveFrameName = true;
+    std::shared_ptr<const SpriteSheetData> single = SpriteSheetPool::get(texture);
+    ASSERT_TRUE(single);
+    ASSERT_EQ(single->frameCount(), 1);
+
+    // the editor attaches: its provider answers the texture's sheet
+    const std::string reference = ImportedAssets::reference(texture, "sheet");
+    ImportedAssets::setSheetProvider([&](const std::string& ref, std::string& out){
+        if (ref != reference) return false;
+        out = record.string();
+        return true;
+    });
+    const MeshComponent& mesh = s.build();
+    ImportedAssets::setSheetProvider(nullptr);
+    ASSERT_TRUE(sprite.sheetData);
+    EXPECT_EQ(sprite.sheetData->frameCount(), 4);
+    EXPECT_EQ(sprite.frame, 2);
+    EXPECT_EQ(sprite.frameName, "strip_2");
+    Rect rect = mesh.submeshes[0].textureRect;
+    EXPECT_NEAR(rect.getX(), 0.5f, 1e-5f);
+    EXPECT_NEAR(rect.getY(), 0.0f, 1e-5f);
+    EXPECT_NEAR(rect.getWidth(), 0.25f, 1e-5f);
+    EXPECT_NEAR(rect.getHeight(), 1.0f, 1e-5f);
+    EXPECT_EQ(mesh.submeshes[0].material.baseColorTexture.getPath(), texture);
+    SpriteSheetPool::invalidate(texture);
+    jasperengine::test::TestSystem::get().setAssetPath("");
 }
 
 }  // namespace SpriteTest_cpp

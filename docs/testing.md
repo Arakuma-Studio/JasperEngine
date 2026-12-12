@@ -1426,7 +1426,7 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
 - **macOS and iOS on a PR** build only when an Apple-only input changed (`tools/ci/plan_lanes.py`
   `APPLE_INPUTS`): the Apple and Mac platform code (`engine/platform/apple/`, `engine/platform/mac/`),
   the Xcode project (`engine/workspaces/xcode/`) and the scripts that sync its source lists
-  (`tools/xcode_sync_*`, `tools/test_xcode_sync_sources.py`), the Metal shader stubs it compiles
+  (`tools/xcode_sync_*`, `tools/*/xcode_sync_*`, `tools/test_xcode_sync_sources.py`), the Metal shader stubs it compiles
   (`engine/shaders/msl21*`), and what the lanes run (`tools/ci/macos.sh`, `platform-common.sh`,
   `retry.sh`, the report action). A `ci.yml` change alone does not count, even one to their own jobs.
   The reason is capacity: the organization has 5 macOS runners, and on 2026-11-23 macOS jobs waited a

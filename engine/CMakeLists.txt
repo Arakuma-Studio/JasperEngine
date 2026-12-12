@@ -1910,6 +1910,7 @@ set(JASPERENGINE_SRCS
     core/object/SortingGroup.cpp
     core/object/Outline.cpp
     core/object/DecalProjector.cpp
+    core/object/ui/WorldMarker.cpp
     core/object/VisualEffect.cpp
     core/object/SpriteSkin.cpp
     core/object/tilemap/Grid.cpp
@@ -2103,6 +2104,7 @@ set(JASPERENGINE_SRCS
     core/script/binding/SortingClassesLua.cpp
     core/script/binding/OutlineLua.cpp
     core/script/binding/DecalProjectorLua.cpp
+    core/script/binding/WorldMarkerLua.cpp
     core/script/binding/VisualEffectLua.cpp
     core/script/binding/SpriteSkinLua.cpp
     core/script/binding/SpringBonesLua.cpp
@@ -2202,6 +2204,7 @@ set(JASPERENGINE_SRCS
     core/subsystem/RenderSystemSpriteBatch.cpp
     core/subsystem/UISystem.cpp
     core/subsystem/UISystemPointer.cpp
+    core/subsystem/UISystemWorldMarker.cpp
     core/subsystem/UISystemNavigation.cpp
     core/subsystem/UISystemBitmapText.cpp
     core/subsystem/GamepadCursor.cpp
@@ -2263,6 +2266,7 @@ set(JASPERENGINE_SRCS
     core/util/ContentHash.cpp
     core/util/CubeLut.cpp
     core/util/DecalGeometry.cpp
+    core/util/OffscreenIndicator.cpp
     core/util/FontFace.cpp
     core/util/FontRegistry.cpp
     core/util/FrameLimiter.cpp

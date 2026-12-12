@@ -76,7 +76,7 @@ check python3 -I tools/ci/check_stripped.py --self-test
 check python3 tools/check_agent_docs.py
 check python3 tools/ci/check-notices.py
 check python3 tools/ci/check-mcp-ci-suite.py
-for sync in tools/xcode_sync_*.py; do
+for sync in tools/xcode_sync_*.py tools/*/xcode_sync_*.py; do
     check python3 "$sync" --check
 done
 
