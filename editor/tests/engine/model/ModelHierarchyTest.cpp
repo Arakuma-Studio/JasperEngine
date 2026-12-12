@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -158,6 +159,7 @@ namespace {
         Vector3 translation;
         Vector3 rotation;   // degrees, x y z
         bool mesh = false;
+        Vector3 scale = Vector3(1.0f, 1.0f, 1.0f);
     };
 
     std::string fbxText(const std::vector<FbxNodeSpec>& nodes) {
@@ -184,11 +186,13 @@ namespace {
         std::string connections;
         for (size_t i = 0; i < nodes.size(); i++) {
             const FbxNodeSpec& node = nodes[i];
-            char values[256];
+            char values[384];
             std::snprintf(values, sizeof(values),
                           "\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",%g,%g,%g\n"
-                          "\t\tP: \"Lcl Rotation\", \"Lcl Rotation\", \"\", \"A\",%g,%g,%g\n",
-                          node.translation.x, node.translation.y, node.translation.z, node.rotation.x, node.rotation.y, node.rotation.z);
+                          "\t\tP: \"Lcl Rotation\", \"Lcl Rotation\", \"\", \"A\",%g,%g,%g\n"
+                          "\t\tP: \"Lcl Scaling\", \"Lcl Scaling\", \"\", \"A\",%g,%g,%g\n",
+                          node.translation.x, node.translation.y, node.translation.z, node.rotation.x, node.rotation.y, node.rotation.z,
+                          node.scale.x, node.scale.y, node.scale.z);
             const std::string id = std::to_string(200 + i);
             text += "\tModel: " + id + ", \"Model::" + node.name + "\", \"" + (node.mesh ? "Mesh" : "Null") + "\" {\n\t\tVersion: 232\n"
                     "\t\tProperties70:  {\n" + values + "\t\t}\n\t}\n";
@@ -211,7 +215,8 @@ namespace {
     }
 
     // rigged_cube.fbx (a two-bone skin, a blend shape, "Take 001") under one null, Character
-    std::string riggedUnderOneNode() {
+    // (0.9 m up; turned `rotation`, scaled `scale`)
+    std::string riggedUnderOneNode(const std::string& rotation = "0,90,0", const std::string& scale = "1,1,1") {
         std::ifstream in(fs::path(JASPER_TEST_FIXTURES_DIR) / "rigged_cube.fbx", std::ios::binary);
         std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         auto swap = [&](const std::string& from, const std::string& to) {
@@ -223,7 +228,8 @@ namespace {
         swap("\tC: \"OO\",400,0\n", "\tC: \"OO\",400,900\n");
         swap("\tModel: 200, ", "\tModel: 900, \"Model::Character\", \"Null\" {\n\t\tVersion: 232\n\t\tProperties70:  {\n"
              "\t\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",0,0.9,0\n"
-             "\t\t\tP: \"Lcl Rotation\", \"Lcl Rotation\", \"\", \"A\",0,90,0\n\t\t}\n\t}\n\tModel: 200, ");
+             "\t\t\tP: \"Lcl Rotation\", \"Lcl Rotation\", \"\", \"A\"," + rotation + "\n"
+             "\t\t\tP: \"Lcl Scaling\", \"Lcl Scaling\", \"\", \"A\"," + scale + "\n\t\t}\n\t}\n\tModel: 200, ");
         return text;
     }
 
@@ -363,9 +369,15 @@ TEST(ModelHierarchyTest, CollapsedRigPosesAsTheFullHierarchy) {
     // a skin under one null, Character (0.9 m up, a quarter turn): collapsed, the Model stands for
     // Character, so every joint's world matrix and skinning product is the full hierarchy's
     editor::test::ScratchDir scratch("model-collapsed-rig");
-    const std::string text = riggedUnderOneNode();
-    const fs::path full = importFbx(scratch.path, "full", text, false);
-    const fs::path collapsed = importFbx(scratch.path, "collapsed", text, true);
+    // a quarter turn about y, and the AK-47's unit conversion on its one node (#992's last comment:
+    // -90 degrees about x and 100 times)
+    for (const auto& [rotation, scale] : {std::pair<std::string, std::string>{"0,90,0", "1,1,1"},
+                                          std::pair<std::string, std::string>{"-90,0,0", "100,100,100"}}) {
+    SCOPED_TRACE(rotation + " scaled " + scale);
+    const float tolerance = scale == "1,1,1" ? 1e-4f : 1e-2f;
+    const std::string text = riggedUnderOneNode(rotation, scale);
+    const fs::path full = importFbx(scratch.path, "full" + scale, text, false);
+    const fs::path collapsed = importFbx(scratch.path, "collapsed" + scale, text, true);
     Scene fullScene, collapsedScene;
     Model fullModel(&fullScene), collapsedModel(&collapsedScene);
     fullModel.setPreserveHierarchy(true);
@@ -404,14 +416,14 @@ TEST(ModelHierarchyTest, CollapsedRigPosesAsTheFullHierarchy) {
             const Entity b = findNamed(collapsedScene, collapsedRoot, name);
             ASSERT_NE(a, NULL_ENTITY);
             ASSERT_NE(b, NULL_ENTITY);
-            EXPECT_TRUE(sameMatrix(worldOf(fullScene, a), worldOf(collapsedScene, b))) << name;
+            EXPECT_TRUE(sameMatrix(worldOf(fullScene, a), worldOf(collapsedScene, b), tolerance)) << name;
         }
         const auto fullProducts = skinProducts(fullScene, fullRoot);
         const auto collapsedProducts = skinProducts(collapsedScene, collapsedRoot);
         ASSERT_TRUE(collapsedProducts.count("Root") && collapsedProducts.count("Bone"));
         for (const char* name : {"Root", "Bone"}) {
             ASSERT_TRUE(fullProducts.count(name));
-            EXPECT_TRUE(sameMatrix(fullProducts.at(name), collapsedProducts.at(name))) << "what " << name << " draws";
+            EXPECT_TRUE(sameMatrix(fullProducts.at(name), collapsedProducts.at(name), tolerance)) << "what " << name << " draws";
         }
     }
 
@@ -428,6 +440,55 @@ TEST(ModelHierarchyTest, CollapsedRigPosesAsTheFullHierarchy) {
         EXPECT_EQ(track.path.find("RootNode"), std::string::npos) << track.path;
         EXPECT_EQ(track.path.find("Character"), std::string::npos) << track.path;
         EXPECT_NE(anim::resolvePath(&collapsedScene, collapsedRoot, track.path), NULL_ENTITY) << track.path;
+    }
+    }
+}
+
+TEST(ModelHierarchyTest, CollapsedRootKeepsItsTurnAndScale) {
+    // #992's AK-47: its one node turns -90 degrees about x and scales 100 times (the unit
+    // conversion). Collapsed, a new Model takes those values on its own Transform, so every vertex
+    // stands where the full hierarchy puts it; dropping them would leave the rifle 1/100 its size.
+    editor::test::ScratchDir scratch("model-collapsed-ak");
+    const std::string text = fbxText({{"AK47", "", Vector3(0.0f, 0.2f, 0.0f), Vector3(-90.0f, 0.0f, 0.0f), true, Vector3(100.0f, 100.0f, 100.0f)}});
+    // the world box of what a model draws: each drawing GameObject's vertex box through its world matrix
+    auto worldBox = [](Scene& scene, Entity root) {
+        AABB box;
+        box.setNull();
+        std::function<void(Entity)> visit = [&](Entity entity) {
+            const MeshComponent* mesh = scene.findComponent<MeshComponent>(entity);
+            if (mesh && mesh->numSubmeshes > 0 && !mesh->verticesAABB.isNull()) {
+                box.merge(worldOf(scene, entity) * mesh->verticesAABB);
+            }
+            for (Entity child : anim::getChildren(&scene, entity)) visit(child);
+        };
+        visit(root);
+        return box;
+    };
+    for (bool preserve : {false, true}) {
+        SCOPED_TRACE(preserve ? "node hierarchy" : "lone mesh");
+        const fs::path full = importFbx(scratch.path, "ak_full", text, false);
+        const fs::path collapsed = importFbx(scratch.path, "ak_collapsed", text, true);
+        Scene fullScene, collapsedScene;
+        Model fullModel(&fullScene), collapsedModel(&collapsedScene);
+        fullModel.setPreserveHierarchy(preserve);
+        collapsedModel.setPreserveHierarchy(preserve);
+        ASSERT_TRUE(fullScene.getSystem<MeshSystem>()->loadGLTF(fullModel.getEntity(), full.string()));
+        ASSERT_TRUE(collapsedScene.getSystem<MeshSystem>()->loadGLTF(collapsedModel.getEntity(), collapsed.string()));
+        // the Model's Transform shows the node's own values: Unity's prefab root has them
+        const Transform& own = collapsedScene.getComponent<Transform>(collapsedModel.getEntity());
+        EXPECT_NEAR(own.scale.x, 100.0f, 1e-3f) << hierarchyDump(collapsedScene, collapsedModel.getEntity());
+        EXPECT_NEAR(own.scale.y, 100.0f, 1e-3f);
+        EXPECT_NEAR(own.position.y, 0.2f, 1e-5f);
+        EXPECT_NEAR(std::fabs(own.rotation.x), std::sqrt(0.5f), 1e-4f) << "a quarter turn about x";
+        const AABB a = worldBox(fullScene, fullModel.getEntity());
+        const AABB b = worldBox(collapsedScene, collapsedModel.getEntity());
+        ASSERT_FALSE(a.isNull());
+        ASSERT_FALSE(b.isNull());
+        for (int c = 0; c < 3; c++) {
+            EXPECT_NEAR(a.getMinimum()[(unsigned)c], b.getMinimum()[(unsigned)c], 1e-2f) << "min " << c;
+            EXPECT_NEAR(a.getMaximum()[(unsigned)c], b.getMaximum()[(unsigned)c], 1e-2f) << "max " << c;
+        }
+        EXPECT_NEAR(b.getMaximum().x - b.getMinimum().x, 200.0f, 1e-2f) << "the 2 m cube 100 times: 200 m, not 0.02";
     }
 }
 
