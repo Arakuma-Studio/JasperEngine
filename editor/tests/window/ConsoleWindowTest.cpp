@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Out.h"
+#include "Scene.h"
 #include "window/ConsoleWindow.h"
 
 #include <gtest/gtest.h>
@@ -13,6 +14,44 @@
 namespace ConsoleWindowTest_cpp {
 
 using namespace jasperengine::editor;
+
+// R36: clicking an events line selects the GameObject it names; ids repeat across additive scenes,
+// so the name the line gives decides between them, and the played scene comes first
+TEST(ConsoleWindow, EventLinesSelectTheGameObjectTheyName) {
+    const auto objects = ConsoleWindow::eventObjects("Door (Front Door #12):opened -> Light (Lamp #40):setOn, Thing (#7)");
+    ASSERT_EQ(objects.size(), 3u);
+    EXPECT_EQ(objects[0].name, "Front Door");
+    EXPECT_EQ(objects[0].entity, 12u);
+    EXPECT_EQ(objects[1].name, "Lamp");
+    EXPECT_EQ(objects[1].entity, 40u);
+    EXPECT_EQ(objects[2].name, "");
+    EXPECT_EQ(objects[2].entity, 7u);
+    EXPECT_TRUE(ConsoleWindow::eventObjects("no #ids here, #x) or #3 alone").empty());
+
+    jasperengine::Scene played;
+    jasperengine::Scene additive;
+    const jasperengine::Entity inPlayed = played.createEntity();
+    played.setEntityName(inPlayed, "Lamp");
+    jasperengine::Entity inAdditive = additive.createEntity();
+    while (inAdditive < inPlayed) inAdditive = additive.createEntity();
+    ASSERT_EQ(inAdditive, inPlayed) << "the same id in both scenes";
+    additive.setEntityName(inAdditive, "Front Door");
+    const std::vector<const jasperengine::EntityRegistry*> scenes{&played, &additive};
+
+    ConsoleWindow::EventObject door;
+    door.name = "Front Door";
+    door.entity = static_cast<uint32_t>(inPlayed);
+    EXPECT_EQ(ConsoleWindow::eventObjectScene(scenes, door), 1) << "the name picks the additive scene's";
+    ConsoleWindow::EventObject lamp = door;
+    lamp.name = "Lamp";
+    EXPECT_EQ(ConsoleWindow::eventObjectScene(scenes, lamp), 0);
+    ConsoleWindow::EventObject unnamed = door;
+    unnamed.name.clear();
+    EXPECT_EQ(ConsoleWindow::eventObjectScene(scenes, unnamed), 0) << "no name: the played scene first";
+    ConsoleWindow::EventObject gone = door;
+    gone.entity = 999999u;
+    EXPECT_EQ(ConsoleWindow::eventObjectScene(scenes, gone), -1);
+}
 
 TEST(ConsoleWindow, SelectionFindsRetainedIdsAndSurvivesEviction) {
     if (!Out::memorySinkId()) Out::startLogging();

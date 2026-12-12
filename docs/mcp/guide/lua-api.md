@@ -82,7 +82,11 @@ defines them (no registration):
 
 Order, deterministic: a scene load runs all `init` (parents before children, siblings in order,
 scripts in component order), then all `onEnable`, then the scene's HTML documents start;
-`start` follows at the next frame. A scene load first unloads the old scenes (their
+`start` follows at the next frame. A scene with child scenes: every scene's GameObjects exist
+before any script runs; the loaded scene's scripts run `init`/`onEnable` first, then each child
+scene's, depth-first in child-scene order; `start` runs at the next frame after all of them.
+A script that needs another scene's script reads it in `start`, never relying on that script's
+own `start` having run. A scene load first unloads the old scenes (their
 `onDisable`, then `onDestroy`), then the new ones `init`: a singleton clearing
 `Manager.instance` in `onDestroy` does not clobber the new one. `GameObject.instantiate`
 returns after the copies' `init` and `onEnable` ran. `go:setActive(true)` runs `init` (first
@@ -692,7 +696,8 @@ asset): `Horizontal`, `Vertical`, `Fire1`, `Fire2`, `Fire3`, `Jump`, `Mouse X`, 
 `Touch` (a table): `fingerId` (= `pointer`), `phase` (`TouchPhase.Began`, `Moved`, `Stationary`,
 `Ended`, `Canceled`: the values of `Input.TOUCH_*`), `position`, `startPosition`, `deltaPosition`
 (= `delta`, canvas px, y down), `deltaTime` (unscaled s since it last moved), `tapCount`, `time`
-(s since it touched), `began`.
+(s since it touched), `began` (true with `Began` only: a tap lifted before the next frame is `Began`,
+then `Ended` the frame after).
 
 Constants (static properties, integers, no parentheses):
 
@@ -823,6 +828,27 @@ Graphy), details in `jasper://docs/debugging`:
 | `addVariable{name, type, default, min, max, choices, description, cheat, onChanged, owner}` | fn | a console variable (`string`, `int`, `float`, `bool`, `enum`, `vector3`; never saved): its handle (`.value` rw, `.name`, `.default`, `:reset()`, `:isDefault()`) or `nil, reason`; typing its name prints it, `name value` sets it clamped to `min`/`max`; `onChanged(value, previous)`; a `cheat` one reverts when Console Commands turns off and at Play stop |
 | `getVariable(name)`, `setVariable(name, value)`, `removeVariable(name)` | fn | the value (nil when none); the result table (silent, never a cheat; `value.clamped`); true when it went |
 | `getVariables()`, `differences()` | fn | the variables as `help` describes them; `{name, value, default, cheat}` of each off its default |
+
+`Debug` (static): script debugging, details in `jasper://docs/debugging` (sections 10-12):
+
+| Name | Kind | Notes |
+|---|---|---|
+| `drawLine(from, to [, color] [, duration] [, depthTest])` | fn | Unity's `Debug.DrawLine`; `color` a `Vector4` or `Vector3` (white), `duration` 0 one fixed step (stays while paused), seconds (unscaled), -1 until the scene unloads; depth tested by default |
+| `drawRay(origin, direction, ...)` | fn | the ray is `direction` long |
+| `drawWireBox(center, size [, rotation] [, color] [, duration] [, depthTest])` | fn | `rotation` a `Quaternion` |
+| `drawWireSphere(center, radius, ...)` | fn | three circles |
+| `drawText(position, text, ...)` | fn | faces the camera, on top unless `depthTest` is true, at most 63 characters |
+| `clear()` | fn | every shape of every scene |
+| `drawEnabled` | ro | the calls record now (Play or a development player, Project Settings > Debug > Debug Draw); off, a call does nothing |
+| `breakPlay()` | fn | Unity's `Debug.Break`: pauses the editor's Play at the end of this frame and logs the line; nothing in exports |
+
+```lua
+local function aim(scene, muzzle, forward, health)
+    local hit = Physics.raycast(scene, muzzle, forward, 30)
+    Debug.drawRay(muzzle, forward * 30, hit and Vector4(1, 0, 0, 1) or Vector4(0, 1, 0, 1))
+    if health < 0 then Debug.breakPlay() end
+end
+```
 
 ### 2.4 PlayerPrefs / UserSettings (static, persistent key/value)
 
@@ -2635,7 +2661,10 @@ intervalMs, loop)`, plus Action: `start()`, `pause()`, `stop()`, `isRunning()`,
 before `loadModel` to give every node of the file its own GameObject), `getAnimationCount()`,
 `getPoseAnimator()` (the model's PoseAnimator, added when missing),
 `getHumanoidInfo()` (`{humanoid, animationType ("generic"/"humanoid"), humanScale, missing = {slot names},
-extraMapped, error?}`: its Avatar; nil without bones).
+extraMapped, error?}`: its Avatar; nil without bones), `rootBoneSource` (rw: the GameObject, set as a GameObject or its id, whose
+Model's bones this model's skins use, so an outfit moves with the character; nil: its own skeleton; a GameObject
+without a Model, the model itself or one that wears it logs an error and changes nothing), `getUnmatchedBones()`
+(the skins' joints that found no bone of the source, by name).
 
 **A model made of parts.** A glTF with several mesh nodes loads each into a child GameObject
 (a part; the Model's own mesh stays empty), and the Mesh and Model API reaches the parts: a mesh-wide
@@ -2932,7 +2961,8 @@ controller does not have warn once and do nothing.
 | `hasState(state [, layer])` | bool: the controller has the state (a name or `"Layer.Machine.State"`, in any layer or in `layer`); `play` / `crossFade` of a missing one only warn once |
 | `play(state [, layer, normalizedTime])` | at once; `state` a name or `"Layer.Machine.State"`; `normalizedTime` < 0 keeps the current time when it is the current state |
 | `crossFade(state, duration [, layer, offset])` | `duration` in the current state's lengths; `crossFadeInFixedTime` in seconds |
-| `getCurrentState(layer)`, `getNextState(layer)` | an `AnimatorStateInfo`: `valid`, `name`, `fullPath`, `tag`, `normalizedTime` (laps + fraction), `length` (s), `loop`, `speed`, `mirror` and `footIK` (the state's humanoid playback) |
+| `getCurrentState(layer)`, `getNextState(layer)` | an `AnimatorStateInfo`: `valid`, `name`, `fullPath`, `tag`, `normalizedTime` (laps + fraction), `length` (s, the chosen variation's), `loop`, `speed`, `mirror` and `footIK` (the state's humanoid playback), `variation` (the Variations clip in play, 0-based; -1 without variations) and `variationClip` (its path) |
+| `setRandomSeed(seed)` | restarts the generator of the states' Variations: the same seed and the same frames replay the same picks |
 | `isInTransition([layer])` | layer 0 by default |
 | `getLayerCount()`, `getLayerName(i)`, `getLayerIndex(name)`, `setLayerWeight(layer, w [, fade])`, `getLayerWeight(layer)` | `layer` an index or a name; `fade` seconds to reach `w`; the first layer always weighs 1. Set by index before the controller loaded, the weight applies when it loads; a layer the controller lacks warns once |
 | `setLayerMeshSpaceRotation(layer, enabled)`, `getLayerMeshSpaceRotation(layer)` | Mesh Space Rotation: the bones where the layer's mask starts or stops keep its direction relative to the character (an upper-body layer's torso faces where its clip faces, not where the base layer's hips turn); a runtime override of this Animator, not saved, cleared when the controller loads again; no effect on layer 0 or an Additive layer; an unknown layer is warned once and ignored (`false`) |
@@ -3119,6 +3149,28 @@ decal.size = Vector3(1, 0.5, 0.2)
 decal.maxAngle = 60
 decal:rebuild()
 assert(decal.enabled)
+```
+
+### 4.9.6 SpringBones
+
+Hair, tails and cloth that swing after the animation (`jasper://docs/animator`, Spring Bones).
+
+- `SpringBones(scene, entity)` or `go:getComponent("SpringBones")`: the GameObject's Spring Bones,
+  added when it has none. rw `enabled`; ro `chainCount`; `findChain(name)` (0-based, -1 when none);
+  `getChain(chain)` (a chain by index from 0 or by name: `{name, rootBone, enabled, stiffness, damping,
+  gravity (Vector3, m/s²), drag, angleLimit (degrees), radius}`; an unknown one is an error);
+  `setChain(chain, {stiffness = 0.3, ...})` (only the given fields change, clamped to their ranges);
+  `addImpulse(Vector3)` (a world velocity in m/s added once at the next update); `reset()` (every chain
+  back to the animated pose, at rest). They run in Play, after every other bone driver.
+
+```lua run
+local holder = GameObject(scene)
+local springs = SpringBones(scene, holder.entity)
+assert(springs.chainCount == 0 and springs:findChain("Tail") == -1)
+springs:addImpulse(Vector3(0, 0, 2))
+springs:reset()
+springs.enabled = false
+assert(not springs.enabled)
 ```
 
 ### 4.9.1 CameraShake, CameraShaker, ShakeInstance, CameraFollow

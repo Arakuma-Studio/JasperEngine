@@ -226,52 +226,6 @@ Json backendList(const std::set<ShaderBackend>& backends) {
     return list;
 }
 
-std::string allBackendTokens() {
-    std::string text;
-    for (ShaderBackend b : ShaderPool::getShaderBackends()) text += (text.empty() ? "" : ", ") + backendToken(b);
-    return text;
-}
-
-bool parseBackends(const Json& value, std::set<ShaderBackend>& out, std::string& error) {
-    std::vector<std::string> tokens;
-    if (value.is_string()) {
-        std::stringstream ss(value.get<std::string>());
-        std::string token;
-        while (std::getline(ss, token, ',')) tokens.push_back(token);
-    } else if (value.is_array()) {
-        for (const Json& item : value) {
-            if (!item.is_string()) {
-                error = "backends must be strings";
-                return false;
-            }
-            tokens.push_back(item.get<std::string>());
-        }
-    } else {
-        error = "backends must be a list of graphics API names";
-        return false;
-    }
-    for (std::string token : tokens) {
-        token.erase(0, token.find_first_not_of(" \t"));
-        token.erase(token.find_last_not_of(" \t") + 1);
-        if (token.empty()) continue;
-        if (lowerText(token) == "all") {
-            for (ShaderBackend b : ShaderPool::getShaderBackends()) out.insert(b);
-            continue;
-        }
-        ShaderBackend backend;
-        if (!ShaderPool::parseShaderBackend(token, backend)) {
-            error = "unknown graphics API \"" + token + "\"; use " + allBackendTokens() + " or all";
-            return false;
-        }
-        out.insert(backend);
-    }
-    if (out.empty()) {
-        error = "no graphics API given; use " + allBackendTokens() + " or all";
-        return false;
-    }
-    return true;
-}
-
 // "0x..." (ShaderPool::getShaderKeyText): the packed hex a key always had while its
 // properties fit in 32 bits, the 24-digit wide form beyond
 std::string shaderKeyText(ShaderKey key) {
@@ -1153,7 +1107,7 @@ void buildProjectTool(const CallPtr& call) {
     // ---- graphics APIs
     if (mode == ExportMode::SourceCode) {
         if (args.contains("backends") && !args["backends"].is_null()) {
-            if (!parseBackends(args["backends"], config.selectedBackends, error)) {
+            if (!McpValues::shaderBackendsFromJson(args["backends"], config.selectedBackends, error)) {
                 call->fail("backends: " + error + ".");
                 return;
             }
@@ -1462,14 +1416,15 @@ JobPtr shaderListJob(McpContext& ctx, Project* project) {
 // ------------------------------------------------------------------ generate_shaders
 
 // Starts the shader build of a run whose list is known
-void startShaderRun(const std::shared_ptr<BuildRun>& run, const std::set<ShaderKey>& keys) {
+void startShaderRun(const std::shared_ptr<BuildRun>& run, Project* project, const std::set<ShaderKey>& keys) {
     run->config.selectedShaderKeys = keys;
     // Shader generation runs the exporter on the calling thread: a process-channel job, not the
-    // main thread. project is not used (no scene saving), so it never waits for the main thread.
+    // main thread. The project only gives the sources of its custom shaders (no scene saving), so
+    // it never waits for the main thread.
     Exporter* exporter = run->exporter.get();
     jobs::SubmitOptions options;
     options.name = "generate-shaders";
-    run->worker = jobs::system().processChannel().submit([exporter, config = run->config]() { exporter->generateShaders(config); }, options);
+    run->worker = jobs::system().processChannel().submit([exporter, project, config = run->config]() { exporter->generateShaders(config, project); }, options);
     startRun(run);
 }
 
@@ -1497,7 +1452,7 @@ void generateShadersTool(const CallPtr& call) {
         return;
     }
     std::string error;
-    if (!parseBackends(args.contains("backends") ? args["backends"] : Json("all"), config.selectedBackends, error)) {
+    if (!McpValues::shaderBackendsFromJson(args.contains("backends") ? args["backends"] : Json("all"), config.selectedBackends, error)) {
         call->fail("backends: " + error + ".");
         return;
     }
@@ -1555,14 +1510,14 @@ void generateShadersTool(const CallPtr& call) {
         manager().active = run;
     }
     if (list.complete()) {
-        startShaderRun(run, keys);
+        startShaderRun(run, project, keys);
     } else {
         // the rest of the list first, then the build it names
         auto pump = std::make_shared<ShaderListPump>();
         pump->project = project;
         pump->job = run->job;
         pump->cancelled = [run]() { endShaderRunEarly(run); };
-        pump->done = [run, projectKeys](const ShaderListStatus& status) {
+        pump->done = [run, project, projectKeys](const ShaderListStatus& status) {
             const std::set<ShaderKey> finished = projectKeys();
             if (finished.empty()) {
                 run->job->fail("No shaders to generate: the scenes need none yet (add GameObjects that render), or pass shaders.");
@@ -1570,7 +1525,7 @@ void generateShadersTool(const CallPtr& call) {
                 return;
             }
             run->unreadableScenes = unreadableScenesJson(status);
-            startShaderRun(run, finished);
+            startShaderRun(run, project, finished);
         };
         ShaderListPump::post(pump);
     }
@@ -1792,7 +1747,7 @@ void getBuildInfoTool(const CallPtr& call) {
         {"platforms", {"windows", "macos", "linux", "android", "ios", "web"}},
         {"output_dir", FileUtils::pathToGenericUtf8(defaultOutputDir(project, ExportMode::SourceCode))}
     };
-    data["all_backends"] = allBackendTokens();
+    data["all_backends"] = McpValues::shaderBackendTokensText();
 
     // S30: the prebuilt player runtimes of every platform, and what each platform's build lacks
     const std::vector<PlayerInfo> installed = PlayerRuntimes::list();

@@ -34,6 +34,8 @@
 #include "LuaReload.h"
 #include "ScriptScheduler.h"
 #include "ScriptEvent.h"
+#include "LuaHooks.h"
+#include "debug/EventTrace.h"
 #include "ScriptMessages.h"
 #include "util/FunctionSubscribe.h"
 #include "util/CrashHook.h"
@@ -340,6 +342,8 @@ void LuaBinding::createLuaState(){
     registerHelpersFunctions(luastate);
 
     collectLoadedModuleNames(luastate, baselineLuaModules);
+    // the clients of the shared Lua hook armed before this state existed (breakpoints)
+    LuaHooks::stateCreated();
 
     std::vector<std::string> names = collectGlobalNames(luastate);
     std::scoped_lock lock(engineGlobalNamesMutex);
@@ -759,6 +763,19 @@ static void noteUIPointerSubscription(lua_State* L, int eventIndex, int selfInde
     }
 }
 
+namespace {
+    // Engine.onUpdate and the other callbacks of every frame: RegisterEvent on one is not traced
+    // (one line a frame per script is noise; script-debugging R13)
+    bool isPerFrameEngineEvent(lua_State* L, int index) {
+        if (!luabridge::isInstance<FunctionSubscribe<void()>>(L, index)) return false;
+        auto event = luabridge::get<FunctionSubscribe<void()>*>(L, index);
+        if (!event) return false;
+        const FunctionSubscribe<void()>* value = event.value();
+        return value == &Engine::onUpdate || value == &Engine::onFixedUpdate || value == &Engine::onPostUpdate ||
+               value == &Engine::onDraw;
+    }
+}
+
 // Common implementation for event registration
 int LuaBinding::luaRegisterEventImpl(lua_State* L, int eventIndex, int selfIndex, const char* methodName, const char* tag, bool guardActive,
                                      int32_t priority) {
@@ -795,6 +812,9 @@ int LuaBinding::luaRegisterEventImpl(lua_State* L, int eventIndex, int selfIndex
     lua_pushstring(L, "__scriptRef");
     // (9) Simulation Culling's family of the engine event (D7), learnt once here from its name
     lua_pushinteger(L, guardActive ? detail::engineEventFamily(methodName) : 0);
+    // (10) the `events` trace of a component event's delivery (EventTrace): not an Engine.on*
+    // lifecycle callback (one a frame), not a Lua Event, whose dispatch is traced itself
+    lua_pushboolean(L, !guardActive && !luabridge::isInstance<ScriptEvent>(L, eventIndex) && !isPerFrameEngineEvent(L, eventIndex));
     lua_pushcclosure(L,
         [](lua_State* Linner) -> int {
             int nargs = lua_gettop(Linner);
@@ -862,12 +882,17 @@ int LuaBinding::luaRegisterEventImpl(lua_State* L, int eventIndex, int selfIndex
                     lua_pushstring(Linner, "__name");
                     lua_rawget(Linner, lua_upvalueindex(2));
                     const char* className = lua_isstring(Linner, -1) ? lua_tostring(Linner, -1) : "Script";
-                    Log::warn("%s: event handler '%s' is %s, not a function: its calls are skipped until it is one again",
-                              className, lua_tostring(Linner, lua_upvalueindex(1)), luaL_typename(Linner, -2));
+                    char text[256];
+                    std::snprintf(text, sizeof(text), "%s: event handler '%s' is %s, not a function: its calls are skipped until it is one again",
+                                  className, lua_tostring(Linner, lua_upvalueindex(1)), luaL_typename(Linner, -2));
+                    EventTrace::failure(LogLevel::Warn, text);
                     lua_pop(Linner, 1);
                 }
                 lua_pop(Linner, 1);
                 return 0;
+            }
+            if (lua_toboolean(Linner, lua_upvalueindex(10)) && EventTrace::enabled()) {
+                EventTrace::engineEvent(Linner, lua_upvalueindex(2), lua_tostring(Linner, lua_upvalueindex(1)), 1, nargs);
             }
             lua_pushvalue(Linner, lua_upvalueindex(2)); // self
 
@@ -897,7 +922,7 @@ int LuaBinding::luaRegisterEventImpl(lua_State* L, int eventIndex, int selfIndex
             // Filters like preSolve2D read what the method returns
             return lua_gettop(Linner) - nargs;
         },
-        9);
+        10);
     int closureIndex = lua_gettop(L);
 
     // a Lua Event: the listener is the script's own, dropped once it is released
@@ -1412,6 +1437,7 @@ void LuaBinding::registerClasses(lua_State *L){
     registerPixelArtClasses(L);
     registerSortingClasses(L);
     registerOutlineClasses(L);
+    registerSpringBonesClasses(L);
     registerDecalProjectorClasses(L);
     // after the GameObject classes, which it reopens for getVisualEffect
     registerVisualEffectClasses(L);
@@ -1427,6 +1453,8 @@ void LuaBinding::registerClasses(lua_State *L){
     registerTilemapClasses(L);
     registerLevelClasses(L);
     registerCrashClasses(L);
+    // Debug Draw and Debug.breakPlay (docs/specs/script-debugging.md)
+    registerDebugClasses(L);
     registerDataAssetClasses(L);
     registerInputRecordingClasses(L);
     registerLocalizationClasses(L);
@@ -1562,6 +1590,8 @@ void LuaBinding::cleanup(){
     clearScriptChunks(luastate);
     lua_reload::clearGenerations();
     if (luastate) {
+        // the shared hook's clients stay armed for the next state (LuaHooks::stateCreated)
+        LuaHooks::stateClosing();
         lua_close(luastate);
         luastate = NULL;
     }

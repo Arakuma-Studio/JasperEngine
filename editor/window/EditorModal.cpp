@@ -478,7 +478,7 @@ bool EditorModal::topModal(EditorDialogInfo& out) {
     out.message = s.top.message;
     out.error = s.top.error;
     out.fields = s.top.fields;
-    out.blocksEdits = s.top.role != Role::MergesEdits;
+    out.blocksEdits = s.top.role != Role::MergesEdits && s.top.role != Role::Advisory;
     bool renamed = false;
     for (const Choice& c : s.top.choices) {
         if (c.disabled) {

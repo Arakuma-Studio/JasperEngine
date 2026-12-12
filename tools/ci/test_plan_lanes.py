@@ -457,9 +457,11 @@ class Rules(unittest.TestCase):
         text = (HERE.parent.parent / ".github/workflows/ci.yml").read_text()
         self.assertIn("unit_ctest: ${{ steps.plan.outputs.unit_ctest }}", text)
         unit = text[text.index("\n  unit:"):text.index("\n  asan:")]
-        self.assertIn("CTEST: ${{ matrix.suite == 'core' && needs.changes.outputs.unit_ctest || '' }}", unit)
+        # (the core lead only: both parts would run them)
+        self.assertIn("CTEST: ${{ matrix.suite == 'core' && env.UNIT_LEAD == 'true' && needs.changes.outputs.unit_ctest || '' }}", unit)
         self.assertIn('[[ -n "$CTEST" ]] && args="UNIT_CTEST=$CTEST $args"', unit)
-        self.assertIn("format('UNIT_CTEST={0} ', needs.changes.outputs.unit_ctest)", unit)
+        self.assertIn("matrix.suite == 'core' && (matrix.part == '' || startsWith(matrix.part, '1/')) && "
+                      "needs.changes.outputs.unit_ctest && format('UNIT_CTEST={0} ', needs.changes.outputs.unit_ctest)", unit)
 
     def test_github_output(self):
         r = decide("pull_request", plan(["engine/core/Foo.cpp"], unit={"core": ["Foo"], "editor": [], "htmlui": []}))
@@ -469,7 +471,7 @@ class Rules(unittest.TestCase):
         keys = [line.split("=", 1)[0] for line in lines]
         self.assertEqual(keys, ["full", *[f"run_{n}" for n in pl.LANES], "unit_filter_core", "unit_filter_editor",
                                 "unit_run_core", "unit_run_editor", "unit_ctest", "unit_jobs", "asan_jobs", "asan_filter_core",
-                                "asan_filter_editor", "htmlui_filter", "mcp_shards", "windows_parts",
+                                "asan_filter_editor", "htmlui_filter", "htmlui_jobs", "mcp_shards", "windows_parts",
                                 "build_only", "unbuilt", "macos_full", "dispatch_advisory", "engine_libs_override", "runs_on"])
         self.assertIn("dispatch_advisory=false", lines)
         self.assertIn("engine_libs_override=false", lines)
@@ -482,8 +484,11 @@ class Rules(unittest.TestCase):
         self.assertIn("unit_filter_core=Foo.*:*/Foo.*:Foo/*.*", lines)
         self.assertIn('mcp_shards=["1","2"]', lines)
         self.assertIn("unit_run_editor=false", lines)
-        # the unit lane's matrix: one job per planned test binary, the editor's in two
-        self.assertIn('unit_jobs=[{"job":"core","suite":"core","part":"","other":""}]', lines)
+        # the unit lane's matrix: one job per planned test binary, each in two
+        self.assertIn('unit_jobs=[{"job":"core-1","suite":"core","part":"1/2","other":"2"},'
+                      '{"job":"core-2","suite":"core","part":"2/2","other":"1"}]', lines)
+        # the htmlui lane's matrix: a job per shard of its tests (fromJSON in ci.yml: also when it does not run)
+        self.assertIn('htmlui_jobs=[{"job":"htmlui-1","shard":"1/2"},{"job":"htmlui-2","shard":"2/2"}]', lines)
         # the asan lane's matrix: one job per planned test binary
         self.assertIn('asan_jobs=[{"job":"core","suite":"core"}]', lines)
         self.assertIn("asan_filter_core=Foo.*:*/Foo.*:Foo/*.*", lines)
@@ -499,7 +504,8 @@ class Rules(unittest.TestCase):
                       pl.github_output(dict(doc, build_only=["windows-editor-tests"]), r["unit_run"]).splitlines())
         both = [line for line in pl.github_output(doc, {"core": True, "editor": True}).splitlines() if line.startswith("unit_jobs=")]
         self.assertEqual(json.loads(both[0].split("=", 1)[1]), [
-            {"job": "core", "suite": "core", "part": "", "other": ""},
+            {"job": "core-1", "suite": "core", "part": "1/2", "other": "2"},
+            {"job": "core-2", "suite": "core", "part": "2/2", "other": "1"},
             {"job": "editor-1", "suite": "editor", "part": "1/2", "other": "2"},
             {"job": "editor-2", "suite": "editor", "part": "2/2", "other": "1"}])
         doc["asan_run"] = {"core": True, "editor": True}
@@ -510,6 +516,9 @@ class Rules(unittest.TestCase):
                 if line.startswith("unit_jobs=")]
         self.assertEqual(json.loads(both[0].split("=", 1)[1]), [{"job": "core", "suite": "core", "part": "", "other": ""},
                                                                  {"job": "editor", "suite": "editor", "part": "", "other": ""}])
+        # and the HTML UI tree in one job, which saves the cache
+        self.assertIn('htmlui_jobs=[{"job":"htmlui","shard":""}]',
+                      pl.github_output(dict(doc, event="push"), r["unit_run"]).splitlines())
         # a lane that does not run has no jobs
         doc["lanes"] = dict(doc["lanes"], asan={"run": False, "why": "no unit test sees the change"})
         self.assertIn("asan_jobs=[]", pl.github_output(doc, {"core": True, "editor": True}).splitlines())
@@ -807,13 +816,21 @@ class Rules(unittest.TestCase):
             self.assertEqual(tuple(leg for leg in pl.WINDOWS_BACKEND_LEGS if found[leg]), legs, (f, found))
 
     def test_unit_jobs(self):
-        # the editor tests' build is most of their lane (CI runs 43737549764: 110 of 123 min), so two
-        # jobs each compile half of it; core stays one job
-        self.assertEqual(pl.unit_job_names({"core": True, "editor": True}), ["core", "editor-1", "editor-2"])
+        # the editor tests' build is most of their lane (CI runs 43737549764: 110 of 123 min), the core
+        # tests' run most of theirs (48 of 64 min, run 48820313378): two jobs each
+        self.assertEqual(pl.unit_job_names({"core": True, "editor": True}), ["core-1", "core-2", "editor-1", "editor-2"])
         self.assertEqual(pl.unit_job_names({"core": False, "editor": True}), ["editor-1", "editor-2"])
+        self.assertEqual(pl.unit_job_names({"core": True, "editor": False}), ["core-1", "core-2"])
         self.assertEqual(pl.unit_job_names({"core": False, "editor": False}), [])
-        # a push runs no test and the first part alone keeps the cache: one editor job, which commits
+        # a push runs no test and the first part alone keeps the cache: one job a binary, which commits
         self.assertEqual(pl.unit_job_names({"core": True, "editor": True}, split=False), ["core", "editor"])
+
+    def test_htmlui_jobs(self):
+        # the HTML UI tests are most of their lane (58 of 69 min, run 48820313378): a job per half of them;
+        # a push runs none (one job, which saves the cache); a lane that does not run, none
+        self.assertEqual(pl.htmlui_job_names(True), ["htmlui-1", "htmlui-2"])
+        self.assertEqual(pl.htmlui_job_names(True, split=False), ["htmlui"])
+        self.assertEqual(pl.htmlui_job_names(False), [])
 
     def test_asan_jobs(self):
         # one job per test binary: in one job the cold core build, its tests and the editor's build left
@@ -1164,20 +1181,23 @@ class Routing(unittest.TestCase):
         r = decide("merge_group", plan(["engine/core/Foo.cpp", "engine/platform/apple/Renderer.mm"], unit="all",
                                        mcp=["test_a.py"]))
         doc = dict(r, unit_jobs=pl.unit_job_names(r["unit_run"]), asan_jobs=pl.asan_job_names(r["asan_run"]),
-                   mcp=dict(r["mcp"], shards=["1", "2"]))
+                   htmlui_jobs=pl.htmlui_job_names(r["lanes"]["htmlui"]["run"]), mcp=dict(r["mcp"], shards=["1", "2"]))
         jobs = pl.planned_jobs(doc)
-        self.assertEqual(set(jobs), {"lint", "linux", "htmlui", "smoke", "web", "android", "unit-core", "unit-editor-1",
-                                     "unit-editor-2", "asan-core", "asan-editor", "mcp-1", "mcp-2", "windows-editor",
+        self.assertEqual(set(jobs), {"lint", "linux", "htmlui-1", "htmlui-2", "smoke", "web", "android", "unit-core-1",
+                                     "unit-core-2", "unit-editor-1", "unit-editor-2", "asan-core", "asan-editor", "mcp-1", "mcp-2", "windows-editor",
                                      "windows-engine-glcore", "windows-engine-d3d11", "windows-engine-vulkan",
                                      "windows-compile", "macos", "ios", "linux-clang"})
         # the windows legs the plan builds (windows_parts), and windows-compile
         jobs_without = pl.planned_jobs(dict(doc, windows_parts=["editor", "engine-glcore"]))
         self.assertEqual(set(jobs) - set(jobs_without), {"windows-engine-d3d11", "windows-engine-vulkan"})
         self.assertIn("windows-compile", jobs_without)
-        # every job an overflow runner may take is one of them, on its OS
+        # every job an overflow runner may take is one of them (or of a push's), on its OS
+        push = pl.planned_jobs(dict(doc, unit_jobs=pl.unit_job_names(r["unit_run"], split=False),
+                                    htmlui_jobs=pl.htmlui_job_names(True, split=False)))
+        self.assertTrue({"unit-core", "unit-editor", "htmlui"} <= set(push), push)
         for label, (os_, order) in pl.OVERFLOW.items():
             for job in order:
-                self.assertEqual(jobs.get(job), os_, (label, job))
+                self.assertEqual(jobs.get(job, push.get(job)), os_, (label, job))
         # and ci.yml reads runs_on by these names, with the hosted label as its fallback
         text = (HERE.parent.parent / pl.WORKFLOW).read_text()
         # the plan gets the PR switch and its run's id (the state's hosted_only)
@@ -1206,7 +1226,8 @@ class Routing(unittest.TestCase):
         self.assertIn("windows-engine,", nightly[nightly.index("\n  report:"):])
 
 
-EVERY_JOB = {**JOBS, "unit-editor-2": "linux", "asan-core": "linux", "htmlui": "linux", "smoke": "linux", "web": "linux",
+EVERY_JOB = {**JOBS, "unit-editor-2": "linux", "unit-core-1": "linux", "unit-core-2": "linux", "asan-core": "linux",
+             "htmlui": "linux", "htmlui-1": "linux", "htmlui-2": "linux", "smoke": "linux", "web": "linux",
              "android": "linux", "mcp-2": "linux", "website": "linux"}
 
 
@@ -1268,6 +1289,11 @@ class Namespace(unittest.TestCase):
         self.assertEqual(runs_on["unit-editor-2"][1:], [*runs_on["unit-editor-1"][1:], "nscloud-cache-exp-do-not-commit"])
         self.assertEqual(route(state(), trigger="push", namespace="on", jobs={"unit-editor": "linux"})[0]["unit-editor"],
                          runs_on["unit-editor-1"])
+        # so do the core parts the core's, and the htmlui shards the htmlui volume, a push's one job too
+        for lane, first, second in (("unit-core", "unit-core-1", "unit-core-2"), ("htmlui", "htmlui-1", "htmlui-2")):
+            self.assertEqual(runs_on[first][:2], ["nscloud-ubuntu-24.04-amd64-8x16-with-cache", f"nscloud-cache-tag-jasperengine-{lane}"])
+            self.assertEqual(runs_on[second], [*runs_on[first], "nscloud-cache-exp-do-not-commit"])
+            self.assertEqual(runs_on[lane], runs_on[first])
         # only the OSes it names; the others route as before (je-win takes its leg of a saturated Windows)
         runs_on, notes = route(state(), namespace="linux, macos", jobs=EVERY_JOB)
         self.assertEqual(set(on_namespace(runs_on).values()), {"linux", "macos"})
@@ -1287,8 +1313,9 @@ class Namespace(unittest.TestCase):
             volumes = {j: l for j, l in runs_on.items() if isinstance(l, list)}
             self.assertEqual(len(volumes), len([j for j in EVERY_JOB if pl.by_job(pl.NAMESPACE_CACHE, j)]), trigger)
             for job, labels in volumes.items():
-                # (the second editor part runs no ccache-save: the first one's trim holds both halves)
-                self.assertEqual(no_commit not in labels, commits and job != "unit-editor-2", (trigger, job))
+                # (the second unit part and htmlui shard run no ccache-save: the first one's trim holds both halves)
+                self.assertEqual(no_commit not in labels, commits and job not in ("unit-editor-2", "unit-core-2", "htmlui-2"),
+                                 (trigger, job))
                 self.assertEqual(main_only in labels, branch, (trigger, job))
         # nor a forced dispatch
         runs_on = route(None, trigger="workflow_dispatch", force={"linux": "namespace"})[0]
@@ -1955,7 +1982,8 @@ class Runs(unittest.TestCase):
         self.assertTrue(doc["full"])
         self.assertEqual(doc["mcp"]["shards"], ["1"])
         # what check_gate and the report expect a report from
-        self.assertEqual(doc["unit_jobs"], ["core", "editor-1", "editor-2"])
+        self.assertEqual(doc["unit_jobs"], ["core-1", "core-2", "editor-1", "editor-2"])
+        self.assertEqual(doc["htmlui_jobs"], ["htmlui-1", "htmlui-2"])
         self.assertEqual(doc["asan_jobs"], ["core", "editor"])
 
     def test_fuller_runs_carry_the_pr_selection_as_their_shadow(self):

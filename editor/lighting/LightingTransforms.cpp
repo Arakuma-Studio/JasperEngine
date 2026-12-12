@@ -29,6 +29,12 @@ namespace jasperengine::editor::lightingtransform {
         return transform != nullptr;
     }
 
+    bool worldScale(const Scene& scene, Entity entity, Vector3& out){
+        const Transform* transform = lightingTransformOf(scene, entity);
+        if (transform) out = transform->worldScale;
+        return transform != nullptr;
+    }
+
     bool modelMatrix(const Scene& scene, Entity entity, Matrix4& out){
         const Transform* transform = lightingTransformOf(scene, entity);
         if (transform) out = transform->modelMatrix;

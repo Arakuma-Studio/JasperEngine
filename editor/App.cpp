@@ -103,6 +103,7 @@
 #include "Backend.h"
 #include "manager/SceneManager.h"
 #include "Engine.h"
+#include "debug/PlayBreak.h"
 #include "device/Device.h"
 #include "device/GpuQuirks.h"
 #include "cli/CommandLine.h"
@@ -213,6 +214,7 @@
 #include "component/TrailRendererComponent.h"
 #include "subsystem/UISystem.h"
 #include "subsystem/UIDocumentSystem.h"
+#include "subsystem/VoxelSystem.h"
 #include "htmlui/HtmlUiAutoImport.h"
 #include "render/preview/PoseRender.h"
 #include "render/preview/VatPreviewRender.h"
@@ -4102,6 +4104,12 @@ void editor::App::playStarting(uint32_t) {
     if (pixelart::PixelArtMode::get().playHookRegistered()) pixelart::PixelArtMode::get().playStarting(&project);
 }
 
+void editor::App::applyPlayViewSize() {
+    // until the game's first frame the Engine's view is the last one drawn (a Scene view's)
+    Platform::setShownOrientation(gameWindow->getLayoutOrientation());
+    Platform::setSizes(gameWindow->getRenderWidth(), gameWindow->getRenderHeight());
+}
+
 void editor::App::setupRecorder() {
     recorder::Host host;
     auto playScene = [this]() -> SceneProject* { return project.getScene(project.getPlaySessionSceneId()); };
@@ -4678,6 +4686,19 @@ void editor::App::engineRender(){
 
     // S27: the game frame the last editor frame drew, read back before this one updates
     recorder::RecorderSession::get().captureFrame();
+
+    // Debug.breakPlay() or a breakpoint hit in the last game frame: Play pauses before the next
+    // one, whichever path ran it (Unity's Debug.Break; docs/specs/script-debugging.md R21, R25)
+    if (PlayBreak::take()) {
+        for (SceneProject& scene : project.getScenes()) {
+            if (scene.playState == ScenePlayState::PLAYING) project.pause(scene.id);
+        }
+    } else if (PlayBreak::pausedBy()) {
+        // once Play runs on (Resume, Step, Stop), the pause it caused is over
+        bool paused = false;
+        for (const SceneProject& scene : project.getScenes()) paused = paused || scene.playState == ScenePlayState::PAUSED;
+        if (!paused) PlayBreak::clearPausedBy();
+    }
     // the thumbnails wait while a take records: their preview scenes and the shaders they make
     // would keep its frames from settling (a large project's first open makes them for minutes)
     if (projectWindow) projectWindow->setThumbnailWorkPaused(recorder::RecorderSession::get().recording());
@@ -4791,6 +4812,8 @@ void editor::App::engineRender(){
             // A parsed model still has per-mesh work that only runs while drawing.
             auto rs = sp.scene->getSystem<RenderSystem>();
             if (rs && !rs->isAllLoaded()) active = true;
+            // A Voxel Volume's builds and uploads move on only in the scene's frames (T6 R15-R18)
+            if (auto vs = sp.scene->findSystem<VoxelSystem>(); vs && vs->hasPendingWork()) active = true;
             // isAllLoaded skips empty UIs, and an image builds its geometry only once its texture loads
             auto us = sp.scene->getSystem<UISystem>();
             if (us && us->hasPendingImages()) active = true;

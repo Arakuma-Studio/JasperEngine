@@ -30,6 +30,7 @@
 #include "recorder/RecorderSession.h"
 #include "registry/EntityCloner.h"
 #include "script/LuaBinding.h"
+#include "script/LuaHooks.h"
 #include "script/ScriptRuntime.h"
 #include "render/OffscreenDraw.h"
 #include "render/SystemRender.h"
@@ -73,25 +74,19 @@ void previewTimeoutHook(lua_State* state, lua_Debug*) {
         luaL_error(state, "render_ui_frames: Lua exceeded 5 seconds; fix the loop or use bounded anime callbacks");
 }
 
+// a client of the shared hook (LuaHooks) for the preview's duration; other clients keep theirs
 struct PreviewLuaBudget {
-    lua_State* state = LuaBinding::getLuaState();
-    uint64_t generation = LuaBinding::getLuaStateGeneration();
-    lua_Hook previousHook = nullptr;
-    int previousMask = 0;
-    int previousCount = 0;
+    bool armedHere = false;
     std::optional<Clock::time_point> previousDeadline = previewLuaDeadline;
 
     PreviewLuaBudget() {
-        if (!state) return;
-        previousHook = lua_gethook(state);
-        previousMask = lua_gethookmask(state);
-        previousCount = lua_gethookcount(state);
+        if (!LuaBinding::getLuaState()) return;
         previewLuaDeadline = Clock::now() + std::chrono::seconds(5);
-        lua_sethook(state, previewTimeoutHook, LUA_MASKCOUNT, 10000);
+        armedHere = !LuaHooks::armed(LuaHooks::Client::UiFrameTimeout);
+        if (armedHere) LuaHooks::arm(LuaHooks::Client::UiFrameTimeout, LUA_MASKCOUNT, 10000, previewTimeoutHook);
     }
     ~PreviewLuaBudget() {
-        if (state && state == LuaBinding::getLuaState() && generation == LuaBinding::getLuaStateGeneration())
-            lua_sethook(state, previousHook, previousMask, previousCount);
+        if (armedHere) LuaHooks::disarm(LuaHooks::Client::UiFrameTimeout);
         previewLuaDeadline = previousDeadline;
     }
 };

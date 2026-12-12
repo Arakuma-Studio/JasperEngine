@@ -294,6 +294,8 @@ typedef struct global_State {
   struct lua_State *twups;  /* list of threads with open upvalues */
   lua_CFunction panic;  /* to be called in unprotected errors */
   struct lua_State *mainthread;
+  /* JasperEngine (PATCHES.md 2): which hooks the embedder owns (NULL: resumes leave hooks alone) */
+  int (*ownedhook) (lua_Hook hook);
   TString *memerrmsg;  /* message for memory-allocation errors */
   TString *tmname[TM_N];  /* array with tag-method names */
   struct Table *mt[LUA_NUMTYPES];  /* metatables for basic types */
