@@ -152,6 +152,9 @@ async def test_convex_hull_of_a_model_with_inactive_variants(ed: Editor):
     ed.check_eq((made["colliders"][0].get("source") or {}).get("name"), "VariantB", f"{made}")
     ed.check(abs(made["body"]["mass"] - 8000) < 160, f"the mass of the 2 m cube: {made['body']}")
     ed.check("next" not in made, f"{made}")
+    # and an update naming other fields keeps it (it went back to the model)
+    made = await ed.call("edit_colliders", scene=sid, entity="Iceberg", update=[{"index": 0, "density": 500}])
+    ed.check_eq((made["colliders"][0].get("source") or {}).get("name"), "VariantB", f"the update kept the source: {made}")
 
 
 async def test_attach_to_parent_body(ed: Editor):
