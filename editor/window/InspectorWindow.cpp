@@ -14687,7 +14687,7 @@ void editor::InspectorWindow::show(){
         const bool layoutSelected = std::any_of(entities.begin(), entities.end(), [&](Entity entity) {
             return sceneProject->scene->findComponent<RectTransformComponent>(entity) != nullptr;
         });
-        if (ui && ui->hasViewOnlyLayout() && layoutSelected) storedLayout.emplace(sceneProject->scene, ui, entities);
+        if (ui && layoutSelected && ui->storedLayoutDiffers()) storedLayout.emplace(sceneProject->scene, ui, entities);
     }
     layoutDrawing.sceneId = sceneProject->id;
     layoutDrawing.entities = entities;
