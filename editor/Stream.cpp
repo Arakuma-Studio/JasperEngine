@@ -2472,6 +2472,8 @@ YAML::Node editor::Stream::encodeSceneDisplaySettings(const SceneDisplaySettings
         sceneNode["drawMode"] = drawModeKey(ds.drawMode);
     if (ds.vertexColorChannel != ViewVertexColorChannel::RGB)
         sceneNode["vertexColorChannel"] = vertexColorChannelKey(ds.vertexColorChannel);
+    if (ds.renderCostMetric != RenderCostMetric::Draws)
+        sceneNode["renderCostMetric"] = renderCostMetricKey(ds.renderCostMetric);
     if (ds.showStats)
         sceneNode["showStats"] = ds.showStats;
     if (ds.frameChecks)
@@ -2535,6 +2537,9 @@ void editor::Stream::decodeSceneDisplaySettings(const YAML::Node& node, SceneDis
     ds.vertexColorChannel = ViewVertexColorChannel::RGB;
     if (node["vertexColorChannel"] && node["vertexColorChannel"].IsScalar())
         vertexColorChannelFromKey(node["vertexColorChannel"].as<std::string>(), ds.vertexColorChannel);
+    ds.renderCostMetric = RenderCostMetric::Draws;
+    if (node["renderCostMetric"] && node["renderCostMetric"].IsScalar())
+        renderCostMetricFromKey(node["renderCostMetric"].as<std::string>().c_str(), ds.renderCostMetric);
     ds.showStats = node["showStats"] ? YamlNumbers::as<bool>(node["showStats"]) : false;
     ds.frameChecks = node["frameChecks"] ? YamlNumbers::as<bool>(node["frameChecks"]) : false;
     ds.fieldGizmos = node["fieldGizmos"] ? YamlNumbers::as<bool>(node["fieldGizmos"]) : false;
@@ -3617,6 +3622,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (threadingNode.size()) root["threading"] = threadingNode;
         // only when set: an old project.yaml stays as it was
         if (project->getParticleWorldBudget() != 0) root["particleWorldBudget"] = project->getParticleWorldBudget();
+        if (project->getMaxDecals() != Project::defaultMaxDecals) root["maxDecals"] = project->getMaxDecals();
         {
             const ParticleQaSettings& qa = project->getParticleQaSettings();
             const ParticleQaSettings defaults;
@@ -4878,6 +4884,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         project->setThreadingSettings(threading);
         // missing: 0, the platform's default
         project->setParticleWorldBudget(node["particleWorldBudget"] ? std::min(YamlNumbers::as<unsigned int>(node["particleWorldBudget"]), Project::maxParticleWorldBudget) : 0u);
+        // missing: the default pool (setMaxDecals clamps to 1..4096)
+        project->setMaxDecals(node["maxDecals"] ? YamlNumbers::as<unsigned int>(node["maxDecals"]) : Project::defaultMaxDecals);
         ParticleQaSettings particleQa;
         if (node["particleQa"] && node["particleQa"].IsMap()) {
             const YAML::Node qaNode = node["particleQa"];
@@ -7571,6 +7579,13 @@ YAML::Node editor::Stream::encodeCameraFollowComponent(const CameraFollowCompone
     node["boundsMin"] = encodeVector3(follow.boundsMin);
     node["boundsMax"] = encodeVector3(follow.boundsMax);
     node["unscaledTime"] = YamlNumbers::text(follow.unscaledTime);
+    // Obstacle Avoidance: each key only away from its default, so a scene that never used it saves as before
+    const CameraFollowComponent defaults;
+    if (follow.avoidObstacles != defaults.avoidObstacles) node["avoidObstacles"] = YamlNumbers::text(follow.avoidObstacles);
+    if (follow.obstacleRadius != defaults.obstacleRadius) encodeFinite(node, "obstacleRadius", follow.obstacleRadius);
+    if (follow.obstacleLayers != defaults.obstacleLayers) node["obstacleLayers"] = follow.obstacleLayers;
+    if (follow.obstacleMinDistance != defaults.obstacleMinDistance) encodeFinite(node, "obstacleMinDistance", follow.obstacleMinDistance);
+    if (follow.obstacleRecoverTime != defaults.obstacleRecoverTime) encodeFinite(node, "obstacleRecoverTime", follow.obstacleRecoverTime);
     return node;
 }
 
@@ -7594,6 +7609,11 @@ CameraFollowComponent editor::Stream::decodeCameraFollowComponent(const YAML::No
         follow.boundsMin = defaults.boundsMin;
         follow.boundsMax = defaults.boundsMax;
         follow.unscaledTime = defaults.unscaledTime;
+        follow.avoidObstacles = defaults.avoidObstacles;
+        follow.obstacleRadius = defaults.obstacleRadius;
+        follow.obstacleLayers = defaults.obstacleLayers;
+        follow.obstacleMinDistance = defaults.obstacleMinDistance;
+        follow.obstacleRecoverTime = defaults.obstacleRecoverTime;
         // a scene file names a GameObject of its own scene
         follow.targetPersistent = false;
     }
@@ -7620,5 +7640,10 @@ CameraFollowComponent editor::Stream::decodeCameraFollowComponent(const YAML::No
     if (node["boundsMin"]) follow.boundsMin = decodeVector3(node["boundsMin"]);
     if (node["boundsMax"]) follow.boundsMax = decodeVector3(node["boundsMax"]);
     if (node["unscaledTime"]) follow.unscaledTime = YamlNumbers::as<bool>(node["unscaledTime"]);
+    if (node["avoidObstacles"]) follow.avoidObstacles = YamlNumbers::as<bool>(node["avoidObstacles"]);
+    if (node["obstacleRadius"]) follow.obstacleRadius = std::max(0.0f, decodeFinite(node["obstacleRadius"], follow.obstacleRadius));
+    if (node["obstacleLayers"]) follow.obstacleLayers = decodeLayerMask(node["obstacleLayers"], follow.obstacleLayers);
+    if (node["obstacleMinDistance"]) follow.obstacleMinDistance = std::max(0.0f, decodeFinite(node["obstacleMinDistance"], follow.obstacleMinDistance));
+    if (node["obstacleRecoverTime"]) follow.obstacleRecoverTime = std::max(0.0f, decodeFinite(node["obstacleRecoverTime"], follow.obstacleRecoverTime));
     return follow;
 }

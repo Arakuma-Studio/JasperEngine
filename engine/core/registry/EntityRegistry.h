@@ -32,6 +32,7 @@
 #include "component/SkyboxComponent.h"
 #include "component/FogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/VolumetricCloudsComponent.h"
 #include "component/MirrorComponent.h"
@@ -58,6 +59,7 @@
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
 #include "component/LightProbeGroupComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/SortingGroupComponent.h"
 #include "component/OutlineComponent.h"
@@ -71,6 +73,7 @@
 #include "component/TilemapCollider2DComponent.h"
 #include "component/TitleArtRendererComponent.h"
 #include "component/VisualEffectComponent.h"
+#include "component/WorldMarkerComponent.h"
 #include "component/SimulationCullingComponent.h"
 #include "component/DialogueRunnerComponent.h"
 #include "component/VertexColorsComponent.h"   // V1

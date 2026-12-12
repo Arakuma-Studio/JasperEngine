@@ -2786,6 +2786,11 @@ entities:
         boundsMin: [9, 5, 6.9]
         boundsMax: [9, 6.1, 2.4]
         unscaledTime: true
+        avoidObstacles: true
+        obstacleRadius: 0.35
+        obstacleLayers: 5
+        obstacleMinDistance: 1.2
+        obstacleRecoverTime: 0.8
   - type: Entity
     entity: 1088
     name: TextEffectComponent
@@ -3580,10 +3585,79 @@ entities:
         teleportDistance: 2
   - type: Entity
     entity: 1123
-    name: LaunchPadComponent
+    name: AmbienceZoneComponent
     components:
       transform:
         position: [122, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      ambiencezone:
+        enabled: false
+        shape: box
+        radius: 8.7
+        size: [3.4, 8.5, 2]
+        priority: 6
+        requireLineOfSight: true
+        events:
+          - path: sounds/parity.soundevent
+        snapshot: "text: [1, 2]"
+        fadeTime: 3.6
+  - type: Entity
+    entity: 1124
+    name: WorldMarkerComponent
+    components:
+      transform:
+        position: [123, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      worldmarker:
+        enabled: false
+        target: 0
+        targetPoint: [4, 5, 6]
+        worldOffset: [0, 2.5, 0]
+        camera: 0
+        offscreen: clamp_to_ellipse
+        padding: 18
+        arrow: 0
+        fadeByDistance: true
+        fadeStart: 12
+        fadeEnd: 40
+        lifetime: 3.5
+  - type: Entity
+    entity: 1125
+    name: PostProcessingVolumeComponent
+    components:
+      transform:
+        position: [124, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      postprocessingvolume:
+        shape: sphere
+        size: [3.4, 5.2, 2.8]
+        blendDistance: 6.3
+        priority: 5
+        weight: 0.7
+  - type: Entity
+    entity: 1126
+    name: LaunchPadComponent
+    components:
+      transform:
+        position: [125, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3601,11 +3675,11 @@ entities:
         refireDelay: 0.75
         layers: 5
   - type: Entity
-    entity: 1124
+    entity: 1127
     name: LaunchPad2DComponent
     components:
       transform:
-        position: [123, 0, 0]
+        position: [126, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3623,11 +3697,11 @@ entities:
         refireDelay: 1.25
         layers: 3
   - type: Entity
-    entity: 1125
+    entity: 1128
     name: AreaEffectorComponent
     components:
       transform:
-        position: [124, 0, 0]
+        position: [127, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3647,11 +3721,11 @@ entities:
         angularDrag: 0.25
         forceTarget: collider
   - type: Entity
-    entity: 1126
+    entity: 1129
     name: AreaEffector2DComponent
     components:
       transform:
-        position: [125, 0, 0]
+        position: [128, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3671,11 +3745,11 @@ entities:
         angularDrag: 0.5
         forceTarget: collider
   - type: Entity
-    entity: 1127
+    entity: 1130
     name: SurfaceEffectorComponent
     components:
       transform:
-        position: [126, 0, 0]
+        position: [129, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3692,11 +3766,11 @@ entities:
         forceScale: 0.5
         direction: [0, 0, -1]
   - type: Entity
-    entity: 1128
+    entity: 1131
     name: SurfaceEffector2DComponent
     components:
       transform:
-        position: [127, 0, 0]
+        position: [130, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true

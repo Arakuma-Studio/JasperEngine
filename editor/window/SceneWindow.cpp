@@ -17,6 +17,7 @@
 #include "tilemap/LevelFrames.h"
 #include "tilemap/TileRulesSceneLink.h"
 #include "render/gizmo/FieldGizmoView.h"
+#include "render/gizmo/ZoneGizmoView.h"
 #if JASPERENGINE_TERRAIN_WORLD
 #include "terrainworld/TerrainWorldOverlay.h"
 #endif
@@ -54,6 +55,7 @@
 #include "render/SystemRender.h"
 #include "render/RenderStats.h"
 #include "render/SceneDrawModes.h"
+#include "procmat/ProcMatQaSettings.h"
 #include "util/GraphicUtils.h"
 #include "render/RenderUtil.h"
 #include "util/Util.h"
@@ -100,6 +102,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstring>
 
 using namespace jasperengine;
 
@@ -1516,6 +1519,13 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
         toEngineCanvas(sceneId, x, y);
         FieldGizmoView::mouseDrag(project, sceneProject, x, y, io.KeyCtrl || io.KeySuper);
     }
+    // ambience-zones.md R20: a held zone handle follows the pointer along its axis
+    if (ZoneGizmoView::isDragging((uint32_t)sceneId) && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        float x = mousePos.x - windowPos.x;
+        float y = mousePos.y - windowPos.y;
+        toEngineCanvas(sceneId, x, y);
+        ZoneGizmoView::mouseDrag(project, sceneProject, x, y);
+    }
 
     if (isMouseInWindow){
 
@@ -1560,6 +1570,15 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
         // S106 R46: a handle of the selected objects' points takes the press before anything below
         if (!sceneTool && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !altHeld && !handPanEnabled && !suppressLeftMouse &&
                 !poseHandleClick && FieldGizmoView::mousePress(project, sceneProject, x, y)) {
+            suppressLeftMouseUntilRelease[sceneId] = true;
+            suppressLeftMouse = true;
+            subSelectionClickConsumesRelease[sceneId] = true;
+            mouseLeftDown = false;
+            mouseLeftDraggedInside = false;
+        }
+        // ambience-zones.md R20: so does a handle of a selected Ambience or Reverb Zone
+        if (!sceneTool && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !altHeld && !handPanEnabled && !suppressLeftMouse &&
+                !poseHandleClick && ZoneGizmoView::mousePress(project, sceneProject, x, y)) {
             suppressLeftMouseUntilRelease[sceneId] = true;
             suppressLeftMouse = true;
             subSelectionClickConsumesRelease[sceneId] = true;
@@ -2196,6 +2215,9 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
         if (FieldGizmoView::isDragging((uint32_t)sceneId)) {
             FieldGizmoView::mouseRelease(project, sceneProject);
         }
+        if (ZoneGizmoView::isDragging((uint32_t)sceneId)) {
+            ZoneGizmoView::mouseRelease(project, sceneProject);
+        }
 
         if (suppressLeftMouse){
             suppressLeftMouseUntilRelease[sceneId] = false;
@@ -2715,6 +2737,9 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
     // S106 R46: Esc puts a dragged point handle back
     if (!escapeTaken && sceneViewInput && !popupOpen && FieldGizmoView::isDragging((uint32_t)sceneId) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         escapeTaken = FieldGizmoView::cancelDrag(project, sceneProject);
+    }
+    if (!escapeTaken && sceneViewInput && !popupOpen && ZoneGizmoView::isDragging((uint32_t)sceneId) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        escapeTaken = ZoneGizmoView::cancelDrag(project, sceneProject);
     }
     if (!escapeTaken && physics && sceneViewInput && !popupOpen && project->getSelectedSceneId() == sceneId && !io.WantTextInput &&
             ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
@@ -3504,30 +3529,20 @@ void editor::SceneWindow::show() {
                 ViewDrawMode& drawMode = sceneProject.displaySettings.drawMode;
                 ImGui::SetNextItemWidth(Theme::dpi(140.0f));
                 if (ImGui::BeginCombo(("##DrawMode" + std::to_string(sceneProject.id)).c_str(), drawModeLabel(drawMode))) {
-                    static const char* const help[SCENE_DRAW_MODE_COUNT] = {
-                        "The scene as the game draws it",
-                        "Only the meshes' edges, at the detail level each draws",
-                        "The shaded scene with the meshes' edges over it",
-                        "Each mesh tinted by the detail level it draws: LOD 0 green, 1 blue, 2 amber, 3 red; a cross-fade dithers two",
-                        "Every layer of the meshes adds heat, nothing hides another: bright areas draw their pixels many times",
-                        "Each mesh unlit in its vertex colours (white without any), or one channel as grey",
-                        "Baked receivers in grey by their baked shadow mask coverage (the selected Mixed light's alone); other meshes in slate",
-                        "Baked receivers as a checker of their lightmap texels: blue denser, red sparser than the bake's Texels Per Meter",
-                        "Baked receivers in their summed baked bounce light alone; other meshes in slate",
-                        "The shaded scene with the bake's light probes as spheres in their light, and the Light Probe Groups' boxes",
-                    };
+                    // (each mode's group and help come with its row of the table, whatever the order)
+                    const char* group = nullptr;
                     for (int mode = 0; mode < SCENE_DRAW_MODE_COUNT; mode++) {
-                        if (mode == (int)ViewDrawMode::LOD_LEVEL)
-                            ImGui::SeparatorText("Mesh Analysis");
-                        if (mode == (int)ViewDrawMode::BAKED_SHADOW_MASK)
-                            ImGui::SeparatorText("Baked Lighting");
                         const ViewDrawMode item = (ViewDrawMode)mode;
+                        const char* itemGroup = drawModeGroup(item);
+                        if (itemGroup && (!group || std::strcmp(group, itemGroup) != 0))
+                            ImGui::SeparatorText(itemGroup);
+                        group = itemGroup;
                         if (ImGui::Selectable(drawModeLabel(item), item == drawMode)) {
                             drawMode = item;
                             sceneProject.needUpdateRender = true;
                             project->saveWorkspaceFile();
                         }
-                        ImGui::SetItemTooltip("%s", help[mode]);
+                        ImGui::SetItemTooltip("%s", drawModeHelp(item));
                     }
                     ImGui::EndCombo();
                 }
@@ -3557,6 +3572,23 @@ void editor::SceneWindow::show() {
                         ImGui::EndCombo();
                     }
                     ImGui::SetItemTooltip("The channel the Vertex Color Draw Mode shows");
+                }
+                // what the Render Cost mode measures (docs/specs/profiler-attribution.md R21)
+                if (drawMode == ViewDrawMode::RENDER_COST) {
+                    ImGui::SameLine();
+                    RenderCostMetric& metric = sceneProject.displaySettings.renderCostMetric;
+                    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+                    if (ImGui::BeginCombo(("##RenderCostMetric" + std::to_string(sceneProject.id)).c_str(), renderCostMetricLabel(metric))) {
+                        for (RenderCostMetric item : {RenderCostMetric::Draws, RenderCostMetric::Triangles, RenderCostMetric::ShadowDraws}) {
+                            if (ImGui::Selectable(renderCostMetricLabel(item), item == metric)) {
+                                metric = item;
+                                sceneProject.needUpdateRender = true;
+                                project->saveWorkspaceFile();
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                    ImGui::SetItemTooltip("Metric: what the Render Cost Draw Mode tints by");
                 }
                 ImGui::SameLine();
                 bool& showStats = sceneProject.displaySettings.showStats;
@@ -3808,6 +3840,8 @@ void editor::SceneWindow::show() {
 
                     // S106 R113: the script fields' gizmos, the selected objects' point handles
                     FieldGizmoView::draw(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
+                    // ambience-zones.md R20: the selected Ambience and Reverb Zones' shapes and handles
+                    ZoneGizmoView::draw(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
 
                     // Physics: the HUD, and the labels at their objects
                     if (PhysicsPlacementWindow* physics = Backend::getApp().getPhysicsPlacementWindow()) {
@@ -3992,6 +4026,18 @@ void editor::SceneWindow::drawDrawModeOverlays(SceneProject& sceneProject, ImVec
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     if (sceneProject.displaySettings.drawMode == ViewDrawMode::LOD_LEVEL)
         drawLodLegend(drawList, imageMin, imageMax);
+    if (sceneProject.displaySettings.drawMode == ViewDrawMode::RENDER_COST && !project->isPlaySessionActive()){
+        RenderSystem* render = sceneProject.scene->getSystem<RenderSystem>().get();
+        drawRenderCostLegend(drawList, imageMin, imageMax, sceneProject.displaySettings.renderCostMetric, render ? render->getRenderCostMax() : 0.0);
+        // the tint reads the frame before: one drawn without draw records is drawn again
+        if (render && render->isRenderCostPending())
+            sceneProject.needUpdateRender = true;
+    }
+    // the Mipmaps and Validate Albedo colours (scene-rendering-controls R30), while playing Shaded
+    if (!project->isPlaySessionActive()){
+        const procmat::ProcMatQaSettings& qa = project->getProcMatQaSettings();
+        drawMaterialDrawModeLegend(drawList, imageMin, imageMax, sceneProject.displaySettings.drawMode, qa.validateAlbedoMin, qa.validateAlbedoMax);
+    }
     if (sceneProject.sceneRender && !sceneProject.displaySettings.terrainOverlay.source.empty())
         drawTerrainOverlayLegend(drawList, imageMin, imageMax, "Terrain: " + sceneProject.displaySettings.terrainOverlay.source,
                                  sceneProject.sceneRender->getTerrainOverlayLegend(), sceneProject.displaySettings.drawMode == ViewDrawMode::LOD_LEVEL);

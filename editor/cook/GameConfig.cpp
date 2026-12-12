@@ -74,6 +74,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.loadingTimeout = loading.timeout;
     game.asyncLoading = loading.asyncLoading;
     game.particleWorldBudget = settings.getParticleWorldBudget();
+    game.maxDecals = settings.getMaxDecals();
     const ThreadingProjectSettings& threading = settings.getThreadingSettings();
     game.threading.workers = threading.workers;
     game.threading.reservedFrameWorkers = threading.reservedFrameWorkers;

@@ -94,6 +94,8 @@ namespace jasperengine::editor{
 
     // the Fog and Fog Zone inspectors' profile state (InspectorFogProfiles.cpp)
     struct InspectorFogState;
+    // the Post-processing Volume inspectors' state (InspectorPostProcessingVolumes.cpp)
+    struct InspectorPostVolumeState;
 
     struct InspectorVatState;
     struct InspectorVatStateDeleter{
@@ -1137,6 +1139,17 @@ namespace jasperengine::editor{
         // a profile edit's undo step, merging until the edit ends
         void pushFogProfileCommand(CommandHistory* history, Command* command, bool commit);
         Command* fogProfileEditCmd = nullptr;
+        // ---- Post-processing Volumes (InspectorPostProcessingVolumes.cpp, docs/specs/scene-rendering-controls.md R9, R10)
+        std::shared_ptr<InspectorPostVolumeState> postState;
+        InspectorPostVolumeState& postVolumeState();
+        // Mode, Size, Blend Distance, Priority, Weight, the Profile row, the profile's ticked
+        // fields and Add Field, the R3 / R6 warnings and the weight now (R9)
+        void drawPostProcessingVolumeComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        // the asset field and its menu (presets, Looks, the project's profiles, None), Used by N,
+        // New, Clone and Unlink (LinkPostProcessingProfileCmd)
+        void drawPostProcessingProfileRow(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities);
+        // a .postprofile picked in the Project window (R10); edits through pushFogProfileCommand
+        void drawPostProcessingProfileAsset(const std::filesystem::path& asset);
         // drawn by the next propertyHeader before the row's label (the Fog's Set by profile box)
         std::function<void()> propertyLabelPrefix;
         // shown by the next propertyHeader while its label is hovered (a script property's `tooltip`, S106 R115)

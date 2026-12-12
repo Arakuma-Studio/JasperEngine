@@ -344,6 +344,9 @@ void drawFrame() {
     beginFrame();
     Engine::systemDraw();
     endFrame();
+    // (a headless run presents nothing: its loads have no first frame)
+    if (!platformConfig().headless)
+        Engine::systemFramePresented();
 
     // not while the modal resize loop draws from its timer
     if (!inSizeMove)

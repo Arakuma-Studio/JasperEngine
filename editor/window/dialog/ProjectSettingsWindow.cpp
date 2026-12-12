@@ -40,6 +40,7 @@
 #include "EditorHost.h"
 #include "command/type/DebugSettingsCmd.h"
 #include "command/type/PhysicsQuerySettingsCmd.h"
+#include "command/type/MaxDecalsSettingsCmd.h"
 #include "command/type/SortingLayersCmd.h"
 #include "component/SortingGroupComponent.h"
 #include "component/MeshComponent.h"
@@ -1159,6 +1160,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_physicsQueries = project->getPhysicsQuerySettings();
     m_physics2DNewScenes = project->getPhysics2DNewSceneSettings();
     m_particleWorldBudget = (int)project->getParticleWorldBudget();
+    m_maxDecals = (int)project->getMaxDecals();
     m_particleQa = project->getParticleQaSettings();
     m_procMatQa = project->getProcMatQaSettings();
     m_vfxQa = project->getVfxQaSettings();
@@ -2491,6 +2493,20 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                 "and smaller on screen emit less. 0 keeps the platform's default (262,144 on desktop, 131,072 on the web, 65,536 on mobile).");
         }
 
+        // the runtime decals' pool (Decals.spawn, docs/specs/scene-rendering-controls.md R36, R46)
+        if (settingsui::sectionVisible("Decals")) {
+            ImGui::SeparatorText("Decals");
+            if (settingsui::beginRow("decals.max_decals")) {
+                if (projectBeginSettingsRow("Max Decals", m_maxDecals != (int)Project::defaultMaxDecals))
+                    m_maxDecals = (int)Project::defaultMaxDecals;
+                ImGui::SetNextItemWidth(-1);
+                ImGui::DragInt("##MaxDecals", &m_maxDecals, 1.0f, (int)Project::minMaxDecals, (int)Project::maxMaxDecals);
+                m_maxDecals = std::clamp(m_maxDecals, (int)Project::minMaxDecals, (int)Project::maxMaxDecals);
+                endSettingsRow("The most runtime decals (Decals.spawn) alive at once in a scene, 1 to 4096: a spawn into a full pool "
+                               "recycles the oldest one that is not permanent. A Device Tier's Max Decals caps it (64 on Low by default).");
+            }
+        }
+
         // the thresholds of the particle checks (Particle Effect window, preview_particle_effect)
         if (settingsui::sectionVisible("Particle Checks")) {
             ImGui::SeparatorText("Particle Checks");
@@ -2530,7 +2546,8 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                 ImGui::SetNextItemWidth(-helpMarkerWidth());
                 ImGui::PushID(field.key);
                 if (field.real) {
-                    ImGui::DragFloat("##value", &(m_procMatQa.*field.real), 0.01f, (float)field.minimum, (float)field.maximum);
+                    // (the Validate Albedo range is in sRGB steps of 0 to 255)
+                    ImGui::DragFloat("##value", &(m_procMatQa.*field.real), field.maximum >= 255 ? 1.0f : 0.01f, (float)field.minimum, (float)field.maximum);
                     m_procMatQa.*field.real = std::clamp(m_procMatQa.*field.real, (float)field.minimum, (float)field.maximum);
                 } else {
                     ImGui::DragInt("##value", &(m_procMatQa.*field.whole), 1.0f, (int)field.minimum, (int)field.maximum);
@@ -3011,6 +3028,7 @@ namespace {
             case DeviceOverride::ParticleBudget: return 16384.0f;
             case DeviceOverride::Cavity: return 8.0f;
             case DeviceOverride::SimulationDistance: return 0.8f;
+            case DeviceOverride::MaxDecals: return 64.0f;
             default: return 0.0f;
         }
     }
@@ -7130,7 +7148,17 @@ bool ProjectSettingsWindow::applySettings() {
         m_project->setDefaultPalette(FileUtils::pathFromUtf8(m_defaultPalette));
     m_project->setPhysics3DWorldSettings(m_physics3DWorld);
     m_project->setParticleWorldBudget((uint32_t)std::clamp(m_particleWorldBudget, 0, (int)Project::maxParticleWorldBudget));
+    // undoable: the pool size applies to the running game at once
+    if (const uint32_t maxDecals = (uint32_t)std::clamp(m_maxDecals, (int)Project::minMaxDecals, (int)Project::maxMaxDecals);
+            maxDecals != m_project->getMaxDecals()) {
+        auto* command = new MaxDecalsSettingsCmd(m_project, m_project->getMaxDecals(), maxDecals);
+        command->setNoMerge();
+        m_project->getProjectCommandHistory()->addCommand(command);
+    }
     m_project->setParticleQaSettings(m_particleQa);
+    // (the Validate Albedo range keeps its minimum under its maximum: dragged past, they swap)
+    if (m_procMatQa.validateAlbedoMin > m_procMatQa.validateAlbedoMax)
+        std::swap(m_procMatQa.validateAlbedoMin, m_procMatQa.validateAlbedoMax);
     m_project->setProcMatQaSettings(m_procMatQa);
     m_project->setVfxQaSettings(m_vfxQa);
     m_project->setVfxReduceFlashing(m_vfxReduceFlashing);

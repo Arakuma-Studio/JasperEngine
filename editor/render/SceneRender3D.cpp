@@ -22,6 +22,7 @@
 #include "component/LightProbeGroupComponent.h"
 #include "lighting/BakedLightingRuntime.h"
 #include "render/ViewDrawMode.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/DecalProjectorComponent.h"
 #include "component/Joint3DComponent.h"
 #include "component/MeshPolygonComponent.h"
@@ -1732,6 +1733,21 @@ void editor::SceneRender3D::update(std::vector<Entity> selEntities, std::vector<
             const FogZoneComponent& zone = scene->getComponent<FogZoneComponent>(entity);
             Transform& transform = scene->getComponent<Transform>(entity);
             createOrUpdateFogZoneLines(entity, transform, zone, selectedEntities.find(entity) != selectedEntities.end());
+        }
+
+        // a Post-processing Volume's Box or Sphere and blend shell, drawn as a Fog Zone's (the
+        // resolve measures them alike, R11); a Global one has no shape
+        if (scene->isComponentRegistered<PostProcessingVolumeComponent>() && signature.test(scene->getComponentId<PostProcessingVolumeComponent>()) &&
+            signature.test(scene->getComponentId<Transform>())) {
+            const PostProcessingVolumeComponent& volume = scene->getComponent<PostProcessingVolumeComponent>(entity);
+            if (volume.shape != PostProcessingVolumeShape::GLOBAL) {
+                FogZoneComponent shape;
+                shape.shape = volume.shape == PostProcessingVolumeShape::SPHERE ? FogZoneShape::SPHERE : FogZoneShape::BOX;
+                shape.size = volume.size;
+                shape.blendDistance = volume.blendDistance;
+                Transform& transform = scene->getComponent<Transform>(entity);
+                createOrUpdateFogZoneLines(entity, transform, shape, selectedEntities.find(entity) != selectedEntities.end());
+            }
         }
 
         if (signature.test(scene->getComponentId<DecalProjectorComponent>()) && signature.test(scene->getComponentId<Transform>())) {

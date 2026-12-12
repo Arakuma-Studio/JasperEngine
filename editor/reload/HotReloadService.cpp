@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "HotReloadService.h"
+#include "profiler/LoadTiming.h"
 #include "sprite/SpriteAtlasBuilder.h"
 #include "sprite/SpriteSheetBuilder.h"
 #include "sprite/SpriteSheetPool.h"
@@ -436,7 +437,7 @@ ApplyResult HotReloadService::apply(const ChangeSet& set, const ApplyOptions& op
             // and its load problems are the call's)
             // (a palette the Palette window or edit_palette wrote: the swaps drawn with it update; an
             // .aseprite an editor tool wrote: imported again like another program's save, S44 R23)
-            if (kind == "material" || kind == "texture" || kind == "animation" || kind == "palette" || kind == "tileset" || kind == "tilerules" || kind == "fogprofile" || kind == "graph" ||
+            if (kind == "material" || kind == "texture" || kind == "animation" || kind == "palette" || kind == "tileset" || kind == "tilerules" || kind == "fogprofile" || kind == "postprofile" || kind == "graph" ||
                 kind == "aseprite" || kind == "font" || kind == "titleart" || kind == "vfx")
                 editorWritten[kind].push_back(change.path);
             if (reload::isHtmlUiFile(watch::pathToUtf8(change.path))) editorWritten["ui"].push_back(change.path);
@@ -530,6 +531,7 @@ ApplyResult HotReloadService::apply(const ChangeSet& set, const ApplyOptions& op
     reload::reloadTilesets(ctx, both("tileset"));
     reload::reloadTileRules(ctx, both("tilerules"));
     reload::reloadFogProfiles(ctx, both("fogprofile"));
+    reload::reloadPostProcessingProfiles(ctx, both("postprofile"));
     reload::reloadVisualEffects(ctx, both("vfx"));
     {
         std::vector<fs::path> graphDocuments = files(editorWritten, "graph");
@@ -597,6 +599,8 @@ jobs::Task<HotReloadService::AdoptFn> HotReloadService::launch(WorkFn work) {
         struct Wake {
             ~Wake() { getEditorHost().enqueueMainThreadTask([]() {}); }
         } wake;
+        // a hot reload's reads are never late loads (docs/specs/profiler-attribution.md R10)
+        const loadtiming::ContextScope reload;
         return work();
     }, {jobs::Lane::Background, jobs::GateClass::Default, "hot-reload"});
 }
@@ -680,6 +684,8 @@ void HotReloadService::updateGraphScan() {
 }
 
 bool HotReloadService::update() {
+    // the adoptions' reads (on this thread) are the reload's, never late loads
+    const loadtiming::ContextScope reload;
     if (!project) return false;
     updateGraphScan();
     const auto start = Clock::now();

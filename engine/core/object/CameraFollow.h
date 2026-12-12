@@ -18,6 +18,7 @@
 #include "math/Vector2.h"
 #include "math/Vector3.h"
 
+#include <cstdint>
 #include <string>
 
 namespace jasperengine{
@@ -70,6 +71,26 @@ namespace jasperengine{
         bool isUnscaledTime() const;
         void setEnabled(bool enabled);
         bool isEnabled() const;
+
+        // Obstacle Avoidance (CameraFollowComponent): 3D only
+        void setAvoidObstacles(bool avoid);
+        bool isAvoidObstacles() const;
+        void setObstacleRadius(float radius);
+        float getObstacleRadius() const;
+        void setObstacleLayers(uint32_t layers);
+        uint32_t getObstacleLayers() const;
+        // "" when `distance` fits the offset; else why not, with the fix (what Lua raises)
+        std::string obstacleMinDistanceProblem(float distance) const;
+        void setObstacleMinDistance(float distance);
+        float getObstacleMinDistance() const;
+        void setObstacleRecoverTime(float seconds);
+        float getObstacleRecoverTime() const;
+        // this frame: something blocks the view, what (NULL_ENTITY: nothing), the follower's
+        // distance from the target (+ lookAtOffset) and the unobstructed one
+        bool isObstructed() const;
+        Entity getObstructedBy() const;
+        float getCurrentDistance() const;
+        float getDesiredDistance() const;
 
         static std::string offsetSpaceToString(FollowOffsetSpace space);
         static bool offsetSpaceFromString(const std::string& text, FollowOffsetSpace& out);

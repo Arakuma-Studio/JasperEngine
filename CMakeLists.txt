@@ -999,6 +999,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/reflect/components/RenderReflect.cpp
     ${EDITOR_DIR}/reflect/components/UpstreamReflect.cpp
     ${EDITOR_DIR}/reflect/components/UpstreamMediaReflect.cpp
+    ${EDITOR_DIR}/reflect/components/WorldMarkerReflect.cpp
     ${EDITOR_DIR}/reflect/components/PixelArtReflect.cpp
     ${EDITOR_DIR}/reflect/components/SortingReflect.cpp
     ${EDITOR_DIR}/reflect/components/OutlineReflect.cpp
@@ -1060,6 +1061,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/JobsMemoryWindow.cpp
     ${EDITOR_DIR}/window/AnimationStatisticsWindow.cpp
     ${EDITOR_DIR}/window/ReduceKeysDialog.cpp
+    ${EDITOR_DIR}/window/profiler/DrawSourceLookup.cpp
     ${EDITOR_DIR}/window/profiler/FrameDebuggerWindow.cpp
     ${EDITOR_DIR}/window/profiler/ProfilerWindow.cpp
     ${EDITOR_DIR}/mcp/McpAutoSync.cpp
@@ -1090,6 +1092,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/mcp/tools/CoreTools.cpp
     ${EDITOR_DIR}/mcp/tools/ProjectTools.cpp
     ${EDITOR_DIR}/mcp/tools/ShadowTools.cpp
+    ${EDITOR_DIR}/mcp/tools/DecalTools.cpp
     ${EDITOR_DIR}/mcp/tools/ProfilerTools.cpp
     ${EDITOR_DIR}/mcp/tools/ProfilingHints.cpp
     ${EDITOR_DIR}/mcp/tools/MeshLodTools.cpp
@@ -1199,6 +1202,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/reload/handlers/Voxel.cpp
     ${EDITOR_DIR}/reload/handlers/Palettes.cpp
     ${EDITOR_DIR}/reload/handlers/FogProfiles.cpp
+    ${EDITOR_DIR}/reload/handlers/PostProcessingProfiles.cpp
     ${EDITOR_DIR}/reload/handlers/VisualEffects.cpp
     ${EDITOR_DIR}/reload/handlers/Common.cpp
     ${EDITOR_DIR}/reload/handlers/Fonts.cpp
@@ -1441,6 +1445,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/material/MaterialPresets.cpp
     ${EDITOR_DIR}/PostProcessingPresets.cpp
     ${EDITOR_DIR}/FogProfileAssets.cpp
+    ${EDITOR_DIR}/PostProcessingProfileAssets.cpp
 
     ${EDITOR_DIR}/window/InspectorWindow.cpp
     ${EDITOR_DIR}/window/InspectorWindowClips.cpp
@@ -1457,6 +1462,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/InspectorMaterialPbr.cpp
     ${EDITOR_DIR}/window/InspectorParticles.cpp
     ${EDITOR_DIR}/window/InspectorFogProfiles.cpp
+    ${EDITOR_DIR}/window/InspectorPostProcessingVolumes.cpp
     ${EDITOR_DIR}/window/InspectorPostProcessing.cpp
     ${EDITOR_DIR}/window/InspectorFluid.cpp
     ${EDITOR_DIR}/window/InspectorShadows.cpp
@@ -1636,6 +1642,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/render/gizmo/ViewportGizmo.cpp
     ${EDITOR_DIR}/render/gizmo/FieldGizmos.cpp
     ${EDITOR_DIR}/render/gizmo/FieldGizmoView.cpp
+    ${EDITOR_DIR}/render/gizmo/ZoneGizmos.cpp
+    ${EDITOR_DIR}/render/gizmo/ZoneGizmoView.cpp
     ${EDITOR_DIR}/render/preview/MaterialRender.cpp
     ${EDITOR_DIR}/render/preview/MeshPreviewRender.cpp
     ${EDITOR_DIR}/render/preview/DirectionRender.cpp
@@ -1780,6 +1788,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/command/type/InputActionsCmd.cpp
     ${EDITOR_DIR}/command/type/DebugSettingsCmd.cpp
     ${EDITOR_DIR}/command/type/PhysicsQuerySettingsCmd.cpp
+    ${EDITOR_DIR}/command/type/MaxDecalsSettingsCmd.cpp
     ${EDITOR_DIR}/command/type/ShaderOverridesCmd.cpp
     ${EDITOR_DIR}/command/type/EditBuildProfileCmd.cpp
     ${EDITOR_DIR}/command/type/ApplePrivacySettingsCmd.cpp
@@ -1833,6 +1842,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/command/type/ParticleEffectAssetCmd.cpp
     ${EDITOR_DIR}/command/type/FogProfileAssetCmd.cpp
     ${EDITOR_DIR}/command/type/LinkFogProfileCmd.cpp
+    ${EDITOR_DIR}/command/type/PostProcessingProfileAssetCmd.cpp
+    ${EDITOR_DIR}/command/type/LinkPostProcessingProfileCmd.cpp
     ${EDITOR_DIR}/command/type/RevertFilesCmd.cpp
     ${EDITOR_DIR}/command/type/RevertToBaselineCmd.cpp
 
