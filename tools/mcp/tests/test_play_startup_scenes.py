@@ -332,3 +332,113 @@ async def test_child_ui_scene_in_a_just_started_editor():
                              f"the child scene's script saw the Play size at {tag}: {got['seen']}")
     finally:
         setup.scratch.remove()
+
+
+STRETCHED_SIZE = """local s = getScene('PrefabHud')
+local r = RectTransform(s, s:findEntity('MenuCopy'))
+local c = s:getCanvasScaler().canvasSize
+return {ui = {c.x, c.y}, menu = {r.width, r.height, r.anchorOffsetRight, r.anchorOffsetBottom}}
+"""
+
+
+def stored_rect(text: str, name: str) -> dict:
+    """width, height, anchorPoint* and anchorOffset* of the GameObject `name` (empty: the file's first, a
+    prefab's root) as a scene or prefab file holds them."""
+    block = text[text.index(f"name: {name}\n"):] if name else text
+    keys = ["width", "height"] + [f"anchorPoint{e}" for e in ("Left", "Top", "Right", "Bottom")] + \
+           [f"anchorOffset{e}" for e in ("Left", "Top", "Right", "Bottom")]
+    return {key: float(block.split(f"{key}: ")[1].split("\n")[0]) for key in keys}
+
+
+async def badge_offsets(ed: Editor, hud) -> list:
+    got = await ed.call("get_entity", scene=hud, entity="MenuCopy/Badge", components=["recttransform"])
+    rect = got["components"]["recttransform"]
+    value = lambda key: rect[key]["value"] if isinstance(rect[key], dict) else rect[key]
+    return [value(f"anchorOffset{e}") for e in ("Left", "Top", "Right", "Bottom")]
+
+
+async def test_prefab_instance_saved_landscape_stays_stretched_in_portrait(ed: Editor):
+    # #997 as the reporter's probe showed it: a stretched prefab instance root of a child UI scene, its
+    # prefab saved under one Game view (UI 3480x1566), the scene under another (2784x1566). Play in
+    # portrait laid it out at its saved height for the whole session (the first layout turned the
+    # saved size into anchorOffsetBottom -4466), and a save under the other orientation wrote it
+    await ed.call("set_project_settings", values={
+        "graphics.canvas_width": 2784, "graphics.canvas_height": 1566, "graphics.scaling_mode": "fit_width",
+        "graphics.ui_scale": {"mode": "scale_with_screen_size", "reference": [2784, 1566], "match_mode": "expand"}})
+    try:
+        hud = (await ed.call("create_scene", name="PrefabHud", type="UI", path="scenes/PrefabHud"))["scene"]["id"]
+        main = (await ed.call("create_scene", name="PrefabMain", type="3D", path="scenes/PrefabMain"))["scene"]["id"]
+        camera = (await ed.call("create_entity", scene=main, type="camera", name="Main Camera", position=[0, 2, 8]))["entity_id"]
+        await ed.call("set_main_camera", scene=main, entity=camera)
+        await ed.call("set_child_scene", scene=main, child=hud, start_active=True)
+        await ed.call("save_scene", scene=main)
+
+        await ed.call("configure_game_view", resolution="2400x1080")
+        await ed.call("screenshot", view="game", scene=hud, max_width=64)
+        await ed.call("create_ui", scene=hud, root={
+            "type": "image", "name": "Menu", "color": [0, 0, 0, 0.8], "layout": {"anchor": "stretch"},
+            "children": [{"type": "safe_area", "name": "MenuSafe",
+                          "children": [{"type": "image", "name": "Backdrop", "color": [0, 0, 1, 0.5], "layout": {"anchor": "stretch"}}]},
+                         {"type": "image", "name": "Badge", "color": [1, 1, 0, 1], "layout": {"anchor": "center", "size": [200, 100]}}]})
+        # stretched by custom anchors, as imported UI is (no preset: the layout keeps its offsets)
+        await ed.call("eval_lua", scene=hud, allow_edit_mode=True, code=(
+            "for _, name in ipairs({'Menu', 'Backdrop'}) do local r = RectTransform(scene, scene:findEntity(name)) "
+            "r:setAnchorPoints(0, 0, 1, 1) r:setAnchorOffsets(0, 0, 0, 0) end return 1"))
+        await ed.call("create_prefab", scene=hud, entity="Menu", path="prefabs/PrefabMenu.prefab")
+        await ed.call("delete_entities", scene=hud, entity="Menu")
+        await ed.call("instantiate_prefab", scene=hud, prefab="prefabs/PrefabMenu.prefab", name="MenuCopy")
+        # a member moved in the instance: a position override, whose offsets follow from it
+        await ed.call("set_transform", scene=hud, entity="MenuCopy/Badge", position=[300, 200, 0])
+        await ed.call("configure_game_view", resolution="1920x1080")
+        await ed.call("screenshot", view="game", scene=hud, max_width=64)
+        await ed.call("save_scene", scene=hud)
+        moved = await badge_offsets(ed, hud)
+        hud_file = ed.project / "scenes" / "PrefabHud.scene"
+        prefab = stored_rect((ed.project / "prefabs" / "PrefabMenu.prefab").read_text(encoding="utf-8"), "")
+        saved = stored_rect(hud_file.read_text(encoding="utf-8"), "MenuCopy")
+        # the precondition: the instance root is saved at another size than its prefab
+        ed.check(round(prefab["width"]) == 3480 and round(saved["width"]) == 2784 and round(saved["height"]) == 1566,
+                 f"prefab {prefab}, instance {saved}")
+        scene_text = hud_file.read_text(encoding="utf-8")
+        ed.check("anchorPreset: NONE" in scene_text[scene_text.index("name: MenuCopy\n"):].split("\n  - type")[0],
+                 "the instance root is stretched by custom anchors, no preset")
+        await ed.call("close_scene", scene=hud)
+
+        # a Play started landscape and turned portrait, then Play and a restart with the view portrait
+        seen = {}
+        await ed.call("play", action="start", scene=main)
+        try:
+            await ed.call("wait", frames=3)
+            await ed.call("configure_game_view", resolution="1080x2340")
+            await ed.call("wait", frames=40)
+            seen["turned"] = (await ed.call("eval_lua", code=STRETCHED_SIZE))["values"][0]
+        finally:
+            await ed.call("play", action="stop")
+        await ed.call("play", action="start", scene=main)
+        try:
+            await ed.call("wait", frames=3)
+            seen["portrait3"] = (await ed.call("eval_lua", code=STRETCHED_SIZE))["values"][0]
+            await ed.call("wait", frames=27)
+            seen["portrait30"] = (await ed.call("eval_lua", code=STRETCHED_SIZE))["values"][0]
+            await ed.call("play", action="restart")
+            await ed.call("wait", frames=3)
+            seen["restart3"] = (await ed.call("eval_lua", code=STRETCHED_SIZE))["values"][0]
+        finally:
+            await ed.call("play", action="stop")
+        for when, got in seen.items():
+            ed.check(abs(got["menu"][0] - got["ui"][0]) <= 1 and abs(got["menu"][1] - got["ui"][1]) <= 1
+                     and got["menu"][3] == 0, f"{when}: the stretched instance covers the UI ({got['ui']}): {seen}")
+
+        # opened with the view portrait, laid out and saved: the file keeps the instance's offsets, and
+        # the moved member its place
+        hud = (await ed.call("open_scene", scene="scenes/PrefabHud.scene"))["scene"]["id"]
+        await ed.call("screenshot", view="game", scene=hud, max_width=64)
+        await ed.call("wait", frames=3)
+        await ed.call("save_scene", scene=hud)
+        resaved = stored_rect(hud_file.read_text(encoding="utf-8"), "MenuCopy")
+        ed.check_eq([resaved[f"anchorOffset{e}"] for e in ("Left", "Top", "Right", "Bottom")], [0, 0, 0, 0],
+                    f"the resave under portrait keeps the instance's offsets: {resaved}")
+        ed.check_eq(await badge_offsets(ed, hud), moved, "the moved member keeps its place")
+    finally:
+        await ed.call("configure_game_view", resolution="free")
+        await ed.call("set_project_settings", values={"graphics.ui_scale": {"mode": "follow_game_canvas"}})
