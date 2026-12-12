@@ -49,6 +49,7 @@
 #include "object/Sprite.h"
 #include "object/SpriteBatch.h"
 #include "object/SpriteSkin.h"
+#include "object/SpringBones.h"
 #include "object/Terrain.h"
 #include "object/Tilemap.h"
 #include "object/TitleArt.h"
@@ -221,6 +222,7 @@
 #include "component/SpriteBatchComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/SpriteSkinComponent.h"
+#include "component/SpringBonesComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/TextComponent.h"
 #include "component/TilemapComponent.h"
@@ -323,6 +325,7 @@ const std::vector<LuaBinding::LuaWrapperType>& LuaBinding::getWrapperTypes() {
         JASPER_COMPONENT_WRAPPER(TilemapLayer, TilemapLayerComponent),
         JASPER_ADDING_WRAPPER(Grid, GridComponent),
         JASPER_COMPONENT_WRAPPER(Lattice, LatticeComponent),
+        JASPER_ADDING_WRAPPER(SpringBones, SpringBonesComponent),
         JASPER_COMPONENT_WRAPPER(Points, PointsComponent),
         JASPER_COMPONENT_WRAPPER(LineRenderer, LineRendererComponent),
         JASPER_COMPONENT_WRAPPER(TrailRenderer, TrailRendererComponent),

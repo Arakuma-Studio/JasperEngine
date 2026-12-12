@@ -11,6 +11,7 @@
 #include "widget/ColorField.h"
 #include "util/FileUtils.h"
 #include "vcs/VcsService.h"
+#include "window/vcs/VcsUi.h"
 #include "diag/CrashHandler.h"
 #include "SceneBackup.h"
 #include "Out.h"
@@ -1776,6 +1777,8 @@ bool EditorSettingsWindow::applySettings() {
     AppSettings::setDiagnosticsSettings(m_diagnostics);
     AppSettings::setPixelArtPreferences(m_pixelArt);
     if (m_versionControl != AppSettings::getVersionControlSettings()) {
+        // a Lock on Edit chosen here outranks the prompt's answers for the session (S29 R12)
+        if (m_versionControl.lockOnEdit != AppSettings::getVersionControlSettings().lockOnEdit) vcs::VcsUi::forgetLockAnswers();
         AppSettings::setVersionControlSettings(m_versionControl);
         if (m_project) m_project->getVcs().applySettings(m_project->versionControlServiceSettings());
     }

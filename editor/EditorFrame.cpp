@@ -19,6 +19,7 @@
 #include "Platform.h"
 
 #include "window/EditorModal.h"
+#include "window/vcs/VcsUi.h"
 #include "util/UiLayoutAudit.h"
 
 #include "imgui.h"
@@ -240,7 +241,7 @@ bool EditorFrame::run(EditorFrameState& state){
     }
     // the windows are still active: the top-most modal is what MCP sees until the next frame
     EditorModal::endFrame();
-    if (EditorModal::wantsFrame()) app->requestRedraw();
+    if (EditorModal::wantsFrame() || (app->getVcsUi() && app->getVcsUi()->wantsFrame())) app->requestRedraw();
 
     const bool activity = detectActivity(state.redrawRequested);
     if (activity){

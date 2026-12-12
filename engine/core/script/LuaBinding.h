@@ -130,6 +130,8 @@ namespace jasperengine {
         static void registerSortingClasses(lua_State *L);
         // S94 F22: OutlineMode, OutlineWidthUnits, Outline (OutlineLua.cpp)
         static void registerOutlineClasses(lua_State *L);
+        // skeleton-sharing-spring-bones-variations.md R39: SpringBones (SpringBonesLua.cpp)
+        static void registerSpringBonesClasses(lua_State *L);
         // DecalProjector (DecalProjectorLua.cpp, docs/specs/decal-projector.md)
         static void registerDecalProjectorClasses(lua_State *L);
         // VFX R100: VisualEffect, VisualEffectHandle, VisualEffectLoop, GameObject:getVisualEffect (VisualEffectLua.cpp)

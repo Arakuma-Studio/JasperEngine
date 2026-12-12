@@ -110,6 +110,7 @@
 #include "component/SpriteBatchComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/SpriteSkinComponent.h"
+#include "component/SpringBonesComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/TextComponent.h"
 #include "component/TilemapComponent.h"
@@ -713,6 +714,7 @@ TEST(LuaHierarchy, EveryWrapperClassIsAComponentType){
         JASPER_WRAPPER_CASE(TilemapLayer, TilemapLayerComponent),
         JASPER_WRAPPER_CASE(Grid, GridComponent),
         JASPER_WRAPPER_CASE(Lattice, LatticeComponent),
+        JASPER_WRAPPER_CASE(SpringBones, SpringBonesComponent),
         JASPER_WRAPPER_CASE(Points, PointsComponent),
         JASPER_WRAPPER_CASE(LineRenderer, LineRendererComponent),
         JASPER_WRAPPER_CASE(TrailRenderer, TrailRendererComponent),
