@@ -21,6 +21,7 @@
 #include "sprite/SpriteSheet.h"
 
 #include "json.hpp"
+#include "util/YamlValue.h"
 #include "yaml-cpp/yaml.h"
 
 #include <optional>
@@ -62,7 +63,7 @@ namespace jasperengine::editor::pixelart::aseprite {
         SheetCompression compression = SheetCompression::None;
         bool paletteAsset = true;
         // the section as read: unknown keys survive a write (R41)
-        YAML::Node raw;
+        YamlValue raw;
 
         // a newer version is read with the keys this editor understands, and is not written
         bool readOnly() const { return version > kVersion; }
