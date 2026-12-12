@@ -393,6 +393,7 @@ NativeEngine::NativeEngine(struct android_app *app) {
     mEglReleaseSurface = EGL_NO_SURFACE;
     mEglConfig = 0;
     mSurfWidth = mSurfHeight = 0;
+    mViewChangePending = false;
     mDisplayRotation = 0;
     mNaturalPortrait = true;
     mFullscreenGame = true;
@@ -1234,13 +1235,13 @@ bool NativeEngine::prepareToRender() {
             return false;
         }
 
+        mViewChangePending = true;
     }
     if (!mHasGLObjects) {
         jasperengine::Engine::systemViewLoaded();
         mHasGLObjects = true;
+        mViewChangePending = true;
     }
-
-    jasperengine::Engine::systemViewChanged();
 
     // ready to render
     return true;
@@ -1263,9 +1264,10 @@ void NativeEngine::doFrame() {
     // a rotation changes the display rotation; a half turn changes nothing else
     const bool rotated = refreshDisplayRotation();
 
-    if (width != mSurfWidth || height != mSurfHeight) {
+    if (width != mSurfWidth || height != mSurfHeight || mViewChangePending) {
         mSurfWidth = width;
         mSurfHeight = height;
+        mViewChangePending = false;
 
         // the insets that go with the new size, then onCanvasChanged, onOrientationChanged and
         // onSafeAreaChanged
