@@ -5489,6 +5489,13 @@
 		4A534E4705BA116E7CE91135 /* PostProcessingResolve.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4781D348F307D3B1B7 /* PostProcessingResolve.h */; };
 		4A534E4732F0869A1A01B1AE /* RuntimeDecals.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47A3778F4C9502DDDF /* RuntimeDecals.h */; };
 		4A534E47DC78E6CA41E6FF7A /* OffscreenIndicator.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E470E1030FCAAD74665 /* OffscreenIndicator.h */; };
+		4A534E475ABC73170B49E2D8 /* RenderCost.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4735A7B2D5A587533B /* RenderCost.cpp */; };
+		4A534E47853866905709188B /* RenderCost.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4735A7B2D5A587533B /* RenderCost.cpp */; };
+		4A534E47E60E89363432C01C /* LoadTiming.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47F633029D188AEAC3 /* LoadTiming.cpp */; };
+		4A534E47F07305D9010ADCA6 /* LoadTiming.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47F633029D188AEAC3 /* LoadTiming.cpp */; };
+		4A534E47BBEF79CE67A91F34 /* LoadTiming.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47964F1AE760982BA6 /* LoadTiming.h */; };
+		4A534E474727B6D3ECECB1C2 /* DrawSource.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47D36A8A276547827B /* DrawSource.h */; };
+		4A534E47FC69D7117E85512D /* RenderCost.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47F5AE21F65F1EF921 /* RenderCost.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10425,6 +10432,11 @@
 		4A534E4781D348F307D3B1B7 /* PostProcessingResolve.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PostProcessingResolve.h; sourceTree = "<group>"; };
 		4A534E47A3778F4C9502DDDF /* RuntimeDecals.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RuntimeDecals.h; sourceTree = "<group>"; };
 		4A534E470E1030FCAAD74665 /* OffscreenIndicator.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = OffscreenIndicator.h; sourceTree = "<group>"; };
+		4A534E4735A7B2D5A587533B /* RenderCost.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = RenderCost.cpp; sourceTree = "<group>"; };
+		4A534E47F633029D188AEAC3 /* LoadTiming.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LoadTiming.cpp; sourceTree = "<group>"; };
+		4A534E47964F1AE760982BA6 /* LoadTiming.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LoadTiming.h; sourceTree = "<group>"; };
+		4A534E47D36A8A276547827B /* DrawSource.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DrawSource.h; sourceTree = "<group>"; };
+		4A534E47F5AE21F65F1EF921 /* RenderCost.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RenderCost.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -10857,6 +10869,8 @@
 				4A534E470E969EC23D5C64CD /* ThreadCpuClock.cpp */,
 				4A534E47072E0783470EA3FF /* PerfSampler.h */,
 				4A534E477A25BB0ECD24B2B4 /* ThreadCpuClock.h */,
+				4A534E47F633029D188AEAC3 /* LoadTiming.cpp */,
+				4A534E47964F1AE760982BA6 /* LoadTiming.h */,
 			);
 			path = profiler;
 			sourceTree = "<group>";
@@ -13010,6 +13024,9 @@
 				4A534E4793E386056D74D86A /* PostProcessingProfile.h */,
 				4A534E4781D348F307D3B1B7 /* PostProcessingResolve.h */,
 				4A534E47A3778F4C9502DDDF /* RuntimeDecals.h */,
+				4A534E4735A7B2D5A587533B /* RenderCost.cpp */,
+				4A534E47D36A8A276547827B /* DrawSource.h */,
+				4A534E47F5AE21F65F1EF921 /* RenderCost.h */,
 			);
 			path = render;
 			sourceTree = "<group>";
@@ -18365,6 +18382,9 @@
 				4A534E4705BA116E7CE91135 /* PostProcessingResolve.h in Headers */,
 				4A534E4732F0869A1A01B1AE /* RuntimeDecals.h in Headers */,
 				4A534E47DC78E6CA41E6FF7A /* OffscreenIndicator.h in Headers */,
+				4A534E47BBEF79CE67A91F34 /* LoadTiming.h in Headers */,
+				4A534E474727B6D3ECECB1C2 /* DrawSource.h in Headers */,
+				4A534E47FC69D7117E85512D /* RenderCost.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21247,6 +21267,8 @@
 				4A534E476B788FD0292477AB /* WorldMarkerLua.cpp in Sources */,
 				4A534E47D08DE056DD032D3A /* UISystemWorldMarker.cpp in Sources */,
 				4A534E471258C8B1F2738B87 /* OffscreenIndicator.cpp in Sources */,
+				4A534E475ABC73170B49E2D8 /* RenderCost.cpp in Sources */,
+				4A534E47E60E89363432C01C /* LoadTiming.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22420,6 +22442,8 @@
 				4A534E47E7156EAC2FB0C5FF /* WorldMarkerLua.cpp in Sources */,
 				4A534E47DAC72D22A199B985 /* UISystemWorldMarker.cpp in Sources */,
 				4A534E47E732AD7963E7495A /* OffscreenIndicator.cpp in Sources */,
+				4A534E47853866905709188B /* RenderCost.cpp in Sources */,
+				4A534E47F07305D9010ADCA6 /* LoadTiming.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
