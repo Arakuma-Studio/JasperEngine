@@ -164,12 +164,20 @@ async def test_device_safe_area_play_rotation_and_event(ed: Editor):
 async def test_safe_area_component_drives_the_panel(ed: Editor):
     s = await setup(ed)
     await ed.call("configure_game_view", device="iphone_13", orientation="portrait")
-    # edit mode: the Scene view's layout follows the simulated device
+    # edit mode: what the view shows follows the simulated device (the live component)...
+    await ed.call("screenshot", view="game", max_width=64)
+    shown = (await lua(ed, "local r = object('Safe', 'RectTransform'); "
+                           "return {r.anchorPointLeft, r.anchorPointTop, r.anchorPointRight, r.anchorPointBottom}",
+                       scene=s["scene"], allow_edit_mode=True))[0]
+    ed.check(abs(shown[1] - 47 / 844) < 0.003, f"shown: top anchor at the notch: {shown}")
+    ed.check(abs(shown[3] - (844 - 34) / 844) < 0.003, f"shown: bottom anchor at the home bar: {shown}")
+    ed.check(shown[0] == 0 and shown[2] == 1, f"shown: no side insets: {shown}")
+    # ...while the stored values (get_entity, a save) are the panel's without the device: the Safe Area
+    # component drives them, they are not data (deliberate change: get_entity showed the device's until #997)
     got = await ed.call("get_entity", scene=s["scene"], entity="Safe", components=["recttransform", "safearea"])
     rect = got["components"]["recttransform"]
-    ed.check(abs(float(rect["anchorPointTop"]) - 47 / 844) < 0.003, f"top anchor at the notch: {rect}")
-    ed.check(abs(float(rect["anchorPointBottom"]) - (844 - 34) / 844) < 0.003, f"bottom anchor at the home bar: {rect}")
-    ed.check(float(rect["anchorPointLeft"]) == 0 and float(rect["anchorPointRight"]) == 1, f"no side insets: {rect}")
+    stored = [float(rect_value(got, f"anchorPoint{edge}")) for edge in ("Left", "Top", "Right", "Bottom")]
+    ed.check_eq(stored, [0, 0, 1, 1], f"stored without the insets: {rect}")
     ed.check("safearea" in got["components"], f"the component is listed: {list(got['components'])}")
 
     # driven fields are refused, the component's own fields are not
@@ -458,8 +466,9 @@ async def test_device_safe_area_is_not_stored(ed: Editor):
             await ed.call("configure_game_view", device=device, orientation="portrait")
             await ed.call("screenshot", view="game", max_width=64)
             if device == "iphone_13":
-                shown = await ed.call("get_entity", scene=s["scene"], entity="Banner", components=["recttransform"])
-                ed.check(abs(float(rect_value(shown, "anchorPointTop")) - 47 / 844) < 0.003, f"shown at the notch: {shown}")
+                shown = (await lua(ed, "return object('Banner', 'RectTransform').anchorPointTop", scene=s["scene"],
+                                   allow_edit_mode=True))[0]
+                ed.check(abs(shown - 47 / 844) < 0.003, f"shown at the notch: {shown}")
             await ed.call("save_scene", scene=s["scene"])
             text = scene_file.read_text(encoding="utf-8")
             saved[device] = [stored_anchors(text, name) for name in ("Safe", "Banner")]
