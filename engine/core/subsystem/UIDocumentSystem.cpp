@@ -173,6 +173,18 @@ Scene* UIDocumentSystem::sceneOfContext(const Rml::Context* context){
     return it != contextScenes().end() ? it->second : nullptr;
 }
 
+void UIDocumentSystem::destroyAllContexts(){
+    // a copy: destroy() erases the scene's contexts (its texture documents' too) from the map
+    std::vector<Scene*> scenes;
+    for (const auto& pair : contextScenes()){
+        if (std::find(scenes.begin(), scenes.end(), pair.second) == scenes.end())
+            scenes.push_back(pair.second);
+    }
+    for (Scene* owner : scenes){
+        owner->getSystem<UIDocumentSystem>()->destroy();
+    }
+}
+
 void UIDocumentSystem::addRuntimeEntity(Entity entity){
     if (std::find(runtimeEntities.begin(), runtimeEntities.end(), entity) == runtimeEntities.end())
         runtimeEntities.push_back(entity);

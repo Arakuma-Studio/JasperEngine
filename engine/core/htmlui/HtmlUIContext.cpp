@@ -334,11 +334,17 @@ void HtmlUIContext::destroy(){
     if (!context)
         return;
 
+    // #1072: RmlUi shut down with this context alive (HtmlUI::release logged it) and destroyed it with
+    // its documents and render manager: only the engine's side of it is left to forget
+    const bool rmlAlive = HtmlUI::isInitialized();
+
     // the debugger first: it unloads its own documents and stops inspecting ours
-    if (HtmlUI::getDebuggerContext() == this){
-        HtmlUI::setDebuggerContext(nullptr, false);
+    if (rmlAlive){
+        if (HtmlUI::getDebuggerContext() == this){
+            HtmlUI::setDebuggerContext(nullptr, false);
+        }
+        context->UnloadAllDocuments();
     }
-    context->UnloadAllDocuments();
     activeElement.reset();
     touches.clear();
     touchPresses.clear();
@@ -346,14 +352,17 @@ void HtmlUIContext::destroy(){
     // geometry goes back through RmlRenderer::ReleaseGeometry
     RmlRenderer::unbindContext(context);
     htmlui::HtmlTextEffects::get().forget(context);
-    Rml::RemoveContext(name);
+    if (rmlAlive)
+        Rml::RemoveContext(name);
     context = nullptr;
     navigateListener.reset();   // detached with the root element
 
     // file textures, then this renderer's render manager, which releases its textures of the
     // glyph pages first; the glyphs and pages stay for the next context (S93 R13)
-    Rml::ReleaseTextures(renderer.get());
-    Rml::ReleaseRenderManagers();
+    if (rmlAlive){
+        Rml::ReleaseTextures(renderer.get());
+        Rml::ReleaseRenderManagers();
+    }
 
     releaseGpuResources();
     HtmlUI::unregisterContext(this);
