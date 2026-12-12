@@ -34,6 +34,10 @@ namespace jasperengine::editor {
         AllowLua consoleCommands = AllowLua::Development;
         unsigned int logBufferSize = 500;
         LogStackTraces logStackTraces = LogStackTraces::Warnings;
+        // Debug Draw (Debug.draw*, debug/DebugDraw.h): development builds, always or never
+        Mode draw = Mode::Development;
+        // the `events` log category at Info from the start of Play (development builds only)
+        bool logEvents = false;
 
         // the engine's cap (Log::setBufferSize clamps to it)
         static constexpr unsigned int maxLogBufferSize = static_cast<unsigned int>(Log::maxBufferSize);
@@ -47,6 +51,8 @@ namespace jasperengine::editor {
 
         // what the engine starts with: the overlay enabled per the mode and the build type
         DebugOverlaySettings toOverlaySettings(bool developmentBuild) const;
+        // Debug Draw records in that build
+        bool drawEnabled(bool developmentBuild) const;
     };
 
     // The names of the values in project.yaml, MCP and the Project Settings window: the tokens

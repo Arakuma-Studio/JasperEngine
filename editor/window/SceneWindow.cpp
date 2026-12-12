@@ -993,8 +993,13 @@ void editor::SceneWindow::handleResourceFileDragDrop(SceneProject* sceneProject)
 
                                         // Preview: apply to all submeshes
                                         for (unsigned int s = 0; s < mesh->numSubmeshes; s++) {
-                                            if (mesh->submeshes[s].material != cachedDragMaterial) {
-                                                mesh->submeshes[s].material = cachedDragMaterial;
+                                            // as the link will be: a Sprite or Tilemap keeps its own texture (#978)
+                                            Material previewed = cachedDragMaterial;
+                                            if (s < originalMeshMaterials.size()) {
+                                                MeshSystem::keepRendererTexture(sceneProject->scene, selEntity, originalMeshMaterials[s], previewed);
+                                            }
+                                            if (mesh->submeshes[s].material != previewed) {
+                                                mesh->submeshes[s].material = previewed;
                                                 mesh->submeshes[s].needUpdateTexture = true;
                                             }
                                         }
