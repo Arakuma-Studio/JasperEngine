@@ -266,6 +266,8 @@ async def test_lock_prompt_says_so_holds_and_refuses_no_edit(ed: Editor):
     still = await status_dialog(ed)
     ed.check(still and still["title"] == "Lock Main Scene.scene?", f"the edit left the prompt open: {still}")
     ed.check_in("undo_the_edit", still.get("disabled_choices", []), "a later edit is on top of the one that asked")
+    # Cancel became Undo the Edit: a script still sending cancel is told the choices
+    await ed.check_error("respond_dialog", {"choice": "cancel"}, contains="undo_the_edit")
 
     # every other modal still refuses edits; the prompt comes back once it closes
     await ed.call("run_command", id="assets.prefabs")
