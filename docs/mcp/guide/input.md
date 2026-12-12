@@ -57,8 +57,11 @@ names of a `Touch`: `fingerId` (= `pointer`), `deltaPosition` (= `delta`), `delt
 seconds since it last moved) and `tapCount`. `phase` is `Input.TOUCH_BEGAN` (`TouchPhase.Began`),
 `TOUCH_MOVED` (`Moved`), `TOUCH_STATIONARY` (`Stationary`), `TOUCH_ENDED` (`Ended`) or
 `TOUCH_CANCELED` (`Canceled`). The frame list holds the fingers down, then the ones lifted or
-cancelled in the window: a finger that touched and lifted in one frame appears once, with phase
-`TOUCH_ENDED` and `began = true`. `Input.getTouches()` still lists only the fingers down now.
+cancelled. A quick tap (touched and lifted between two frames, as every emulator and `send_input`
+`hold_frames: 0` tap is) is listed as in Unity: `Began` (with `began = true`) in its first frame,
+`Ended` (`began = false`) in the next, so the loop below sees it once in each. `getTouchDown` and
+`getTouchUp` are both true in its first frame. `Input.getTouches()` still lists only the fingers
+down now.
 
 ```lua
 for _, touch in ipairs(Input.touches) do

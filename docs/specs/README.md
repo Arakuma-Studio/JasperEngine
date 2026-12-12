@@ -94,6 +94,7 @@ we can. Specs describe WHAT and the acceptance bar, not a step-by-step implement
 | S29 | Version control: Git (+LFS locks), SVN, status overlays, commit dialog, semantic scene diff | 3 |
 | S30 | Shipping: prebuilt-player export (no compiler), headless player flags, publish/verify pipeline | 3 |
 | S31 | Agent tooling: `jasperengine-editor call <tool>` CLI, contributor AGENTS.md/CLAUDE.md | 3 |
+| [script-debugging](script-debugging.md) | Script debugging: Lua `Debug` draw API (lines, rays, wire boxes and spheres, text) on a capped per-scene ring with the Game view Gizmos toggle and `list_debug_draws`; the opt-in `events` log category tracing Event dispatches, Console Events filter and event lines; one Lua hook multiplexer, `Debug.breakPlay()`, gutter breakpoints and logpoints with snapshots, `edit_breakpoints` | follow-ups (spec-first) |
 | S32 | Asynchronous shader and pipeline creation: GL worker context + warm draws, KHR_parallel_shader_compile, Vulkan pipeline cache, Metal/D3D11 async, stand-ins, warm-up list | 3 |
 | S34 | Player size: per-project engine modules (prebuilt variants, Compile switches, Strip Engine Code), smaller Lua bindings, Linux LTO, measured -Os/-Oz | 4 |
 | S35 | Agent audio: deterministic game-time audio driver, Play capture, `audio_session` report and sound-QA checks, Recorder on one tap | 4A (sound; spec-first) |

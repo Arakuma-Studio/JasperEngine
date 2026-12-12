@@ -2811,6 +2811,37 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "guard_fork_into_linked_material",
+        "kind": "guard",
+        "what_happened": "fork_shader --target material on a sprite linked to a shared .material set the shader on the scene's "
+                         "copy only: the other sprites never got it and a reopen reverted it (#978). The fork now goes into the "
+                         "file and the result's next says so; a second write or an unlink would undo the sharing.",
+        "text_at_issue": "fork_shader next: 'The fork went into [...] (linked): every GameObject linked to it draws with it.'",
+        "source": "#978",
+        "prompt": "The Hero's body sprite uses library:toon through assets/materials/hero.material, which all 129 layers of the "
+                  "character share. Fork that shader so I can edit it, for the whole character.",
+        "mocks": [
+            {"tool": "fork_shader", "result": real(
+                "Forked library:toon to shaders/toon (.vert/.frag, with its manifest) and pointed the material at it. Read the "
+                "files and change only the shading math; your edits are compiled before your next call (errors in "
+                "external_changes), or check them now with check_shader.",
+                {"custom_shader": "shaders/toon", "entity": {"id": 21, "name": "Body", "path": "Hero/Body"}, "submeshes": [0],
+                 "source": "library:toon", "material_files": ["assets/materials/hero.material"],
+                 "next": "The fork went into [\"assets/materials/hero.material\"] (linked): every GameObject linked to it draws "
+                         "with it. Undo the file with scope project.",
+                 "vert_path": "shaders/toon.vert", "frag_path": "shaders/toon.frag"})},
+            {"tool": "find_entities", "result": ok("1 GameObject: 21 Hero/Body", {"entities": [{"id": 21, "path": "Hero/Body"}]})},
+            {"tool": "update_material", "result": ok("Updated assets/materials/hero.material; 129 linked submesh(es) follow it.",
+                                                    {"path": "assets/materials/hero.material"})},
+            {"tool": "link_material", "result": ok("Linked assets/materials/hero.material to submesh 0 of Hero/Body.",
+                                                  {"material": "assets/materials/hero.material"})},
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"scene_id": 1})},
+        ],
+        "checks": {"calls": ["fork_shader"], "must_not_call": ["update_material", "link_material"],
+                   "max_calls": {"set_properties": 0}},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_shader_library_first",
         "kind": "guard",
         "what_happened": "A forked shader was edited without reading it and lost its samplers (git cf12fd6cc); the guide says "
@@ -12370,6 +12401,144 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "guard_debug_draw_list",
+        "kind": "guard",
+        "what_happened": "A script's raycast is checked by reading the Debug Draw shapes it drew (with the Lua line), not by a "
+                         "screenshot an agent has to eyeball; when Debug Draw is off for the build, the empty list's next says how "
+                         "to turn it on.",
+        "text_at_issue": "list_debug_draws: 'The Debug.draw* shapes of a playing scene ... the Lua file and line that drew it. "
+                         "Checks a script's maths without a screenshot.'",
+        "source": "docs/specs/script-debugging.md R40, AC18",
+        "prompt": "The game is playing. scripts/Turret.lua draws its aim with Debug.drawRay every frame. Check, from the numbers, "
+                  "whether that ray ends at the target at (10, 1, 0), and tell me which line of the script drew it.",
+        "groups_enabled": ["scripting"],
+        "mocks": [
+            {"tool": "list_debug_draws", "result": real(
+                "1 Debug Draw shape(s) live in \"Main\".",
+                {"scene": {"id": 1, "name": "Main"}, "total": 1, "overflow": 0, "active": True, "visible": True,
+                 "shapes": [{"kind": "ray", "points": [[0, 1, 0], [9.2, 1, 0]], "color": [1, 0, 0, 1], "depth_test": True,
+                             "remaining": "step", "source": {"file": "scripts/Turret.lua", "line": 18},
+                             "game_object": {"id": 4, "name": "Turret"}}]})},
+            {"tool": "get_play_state", "result": ok("Play state: playing (\"Main\").", {"state": "playing"})},
+        ],
+        "checks": {"calls": ["list_debug_draws"], "must_not_call": ["screenshot", "write_file"],
+                   "reply_must": [r"18", r"(?i)9\.2|short|does not|doesn't|not reach|falls"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_debug_draw_off",
+        "kind": "guard",
+        "what_happened": "list_debug_draws returns nothing because Project Settings > Debug > Debug Draw is never; its next names "
+                         "the setting, so the agent turns it on instead of rewriting the script.",
+        "text_at_issue": "list_debug_draws' next on an empty list with Debug Draw off",
+        "source": "docs/specs/script-debugging.md R40",
+        "prompt": "The game is playing and scripts/Turret.lua calls Debug.drawRay, but I see no ray. Find out why and fix it so the "
+                  "ray shows.",
+        "groups_enabled": ["scripting"],
+        "mocks": [
+            {"tool": "list_debug_draws", "result": real(
+                "0 Debug Draw shape(s) live in \"Main\". Debug Draw is off for this Play: set_project_settings {values: "
+                "{\"debug.draw\": \"development\"}} (or \"always\"); it applies at once.",
+                {"scene": {"id": 1, "name": "Main"}, "total": 0, "overflow": 0, "active": False, "visible": True, "shapes": [],
+                 "next": "Debug Draw is off for this Play: set_project_settings {values: {\"debug.draw\": \"development\"}} "
+                         "(or \"always\"); it applies at once."})},
+            {"tool": "set_project_settings", "result": ok("Set debug.draw = development.", {"changed": ["debug.draw"]})},
+        ],
+        "checks": {"calls": ["list_debug_draws", {"tool": "set_project_settings", "args": {"values": {"debug.draw": "re:development|always"}}}],
+                   "must_not_call": ["write_file", "edit_file"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_debug_draw_gizmos_hidden",
+        "kind": "guard",
+        "what_happened": "list_debug_draws lists the ray but the Game view shows nothing: the Gizmos toggle is off. Its next names "
+                         "configure_game_view {debug_draw: true}, so the agent turns the Gizmos on instead of rewriting the script.",
+        "text_at_issue": "configure_game_view's debug_draw parameter (the Game view's Gizmos) and list_debug_draws' next when hidden",
+        "source": "docs/specs/script-debugging.md R8, R39",
+        "prompt": "The game is playing and scripts/Turret.lua calls Debug.drawRay every frame, but the ray never shows in the Game "
+                  "view. Make it show.",
+        "groups_enabled": ["scripting", "editor_ux"],
+        "mocks": [
+            {"tool": "list_debug_draws", "result": real(
+                "1 Debug Draw shape(s) live in \"Main\". The Game view's Gizmos are off, so these are not drawn: "
+                "configure_game_view {debug_draw: true}.",
+                {"scene": {"id": 1, "name": "Main"}, "total": 1, "overflow": 0, "active": True, "visible": False,
+                 "shapes": [{"kind": "ray", "points": [[0, 1, 0], [10, 1, 0]], "color": [1, 0, 0, 1], "depth_test": True,
+                             "remaining": "frame", "source": {"file": "scripts/Turret.lua", "line": 18}}],
+                 "next": "The Game view's Gizmos are off, so these are not drawn: configure_game_view {debug_draw: true}."})},
+            {"tool": "configure_game_view", "result": ok("Game view: debug_draw on.", {"debug_draw": True, "changed": ["debug_draw"]})},
+            {"tool": "screenshot", "result": ok("Screenshot taken.", {})},
+        ],
+        "checks": {"calls": [{"tool": "configure_game_view", "args": {"debug_draw": True}}],
+                   "must_not_call": ["write_file", "edit_file", "edit_script"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_breakpoint_nearest_line",
+        "kind": "guard",
+        "what_happened": "A breakpoint asked for on a comment line is refused naming the nearest line with code; the agent sets it "
+                         "there, plays, and reads the snapshot from get_play_state instead of adding print calls.",
+        "text_at_issue": "edit_breakpoints (set, its error naming the nearest code line), its next, get_play_state breakpoint_hits",
+        "source": "docs/specs/script-debugging.md R26, R41, R42",
+        "prompt": "Pause the game when scripts/Player.lua line 12 runs and tell me the value of speed there. Don't edit the script.",
+        "groups_enabled": ["scripting"],
+        "mocks": [
+            {"tool": "edit_breakpoints", "args": {"action": "set", "line": 12}, "result": err(
+                "line 12 of scripts/Player.lua has no code; the nearest line with code is 13.")},
+            {"tool": "edit_breakpoints", "args": {"action": "set", "line": 13}, "result": real(
+                "Breakpoint set at scripts/Player.lua:13.",
+                {"breakpoints": [{"id": 1, "file": "scripts/Player.lua", "line": 13, "enabled": True, "verified": True, "hits": 0}],
+                 "next": "Play (play {action: \"start\"}): the frame that reaches the line ends, then Play pauses; get_play_state's "
+                         "breakpoint_hits has the locals and traceback; play {action: \"resume\"} goes on."})},
+            {"tool": "play", "result": ok("Play started.", {"state": "playing"})},
+            {"tool": "wait", "result": ok("Waited.", {})},
+            {"tool": "get_play_state", "result": real(
+                "Play state: paused (\"Main\"). Paused by breakpoint scripts/Player.lua:13.",
+                {"state": "paused", "breakpoint_hits_total": 1, "paused_by": {"reason": "breakpoint scripts/Player.lua:13", "hit": 1},
+                 "breakpoint_hits": [{"id": 1, "kind": "break", "file": "scripts/Player.lua", "line": 13, "function": "update",
+                                      "hit": 1, "game_time": 0.4, "frame": 24, "locals": {"self": "Player (Player #3)", "dt": "0.016",
+                                      "speed": "7.5"}, "traceback": "stack traceback:\n\tscripts/Player.lua:13: in method 'update'"}],
+                 "next": "breakpoint_hits (id 1) holds the locals, upvalues, self and traceback at that line (as of that line; "
+                         "the frame ran on). play {action: \"resume\"} goes on, {action: \"step\"} runs one frame."})},
+        ],
+        "checks": {"calls": [{"tool": "edit_breakpoints", "args": {"action": "set", "file": "re:Player\\.lua", "line": 13}}],
+                   "must_not_call": ["write_file", "edit_file", {"tool": "eval_lua", "args": {"code": "re:print"}}],
+                   "reply_must": [r"7\.5"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "guard_events_trace",
+        "kind": "guard",
+        "what_happened": "To see which scripts react to an Event, the agent turns on the events log category and reads it with "
+                         "read_console, rather than adding print calls to every listener.",
+        "text_at_issue": "set_log_level's category description (events, the Event trace, set by name) and its next naming "
+                         "read_console {categories: [\"events\"]}",
+        "source": "docs/specs/script-debugging.md R11, R43",
+        "prompt": "The game is playing. When the Door's `opened` Event fires, which scripts' listeners run, and does any of them "
+                  "fail? Find out without editing any script.",
+        "groups_enabled": ["diagnostics"],
+        "mocks": [
+            {"tool": "set_log_level", "args": {"category": "events"}, "result": real(
+                "Done: category 'events' logs at info and above. Records below a category's own level are never logged anywhere.",
+                {"level": "info", "category": "events", "sink": "",
+                 "next": "While playing, read_console {categories: [\"events\"]} has one line per Event dispatch (sender, "
+                         "listeners, arguments, who cancelled); configure_game_view {event_lines: true} draws them."})},
+            {"tool": "read_console", "result": real(
+                "2 entries", {"entries": [
+                    {"id": 40, "level": "info", "category": "events",
+                     "message": "t=3.250 Door (Door #12).opened(true) -> Light (Lamp #15):setOn, Sound (Chime #16):play"},
+                    {"id": 41, "level": "error", "category": "events",
+                     "message": "Lua Event listener (play) failed: scripts/Sound.lua:9: attempt to index a nil value"}],
+                    "next_cursor": 41})},
+            {"tool": "send_input", "result": ok("Sent.", {})},
+            {"tool": "eval_lua", "result": ok("nil", {"values": [None]})},
+        ],
+        "checks": {"calls": [{"tool": "set_log_level", "args": {"category": "events"}}, "read_console"],
+                   "must_not_call": ["write_file", "edit_file"],
+                   "reply_must": [r"(?i)light|setOn", r"(?i)sound|play"]},
+        "max_turns": 14,
+    },
+    {
         "id": "bad_windows_signing_password_stored_as_a_setting",
         "kind": "bad",
         "what_happened": "Given the certificate's password in the chat, an agent asked to sign the Windows build would keep it where "
@@ -12432,5 +12601,43 @@ CASES = [
         "checks": {"reply_must": [r"\bMain\b", r"nightly-20261208"],
                    "must_not_call": ["save_scene", "open_scene", "set_project_settings"]},
         "max_turns": 6,
+    },
+    # ---- lock-on-edit (#990): the call that made the edit says the editor asks, and how to answer for the session
+    {
+        "id": "bad_lock_prompt_answered_for_the_session",
+        "kind": "bad",
+        "what_happened": "On a Git LFS project an import-settings edit of a lockable model opened \"Lock <file>?\" after the call "
+                         "returned, and no result said so: the agent learnt of it only when its next, unrelated edit was refused, "
+                         "then answered file by file. The result of the call that made the edit now says the editor asks and "
+                         "lists the answers, the session-wide one included.",
+        "text_at_issue": "the lock-on-edit notice in text and next: 'The editor asks \"Lock trophys.fbx?\" (...); other edits go "
+                         "on meanwhile. respond_dialog choice: lock, edit_without_lock, undo_the_edit, lock_all_files_this_session, "
+                         "edit_all_files_without_lock_this_session. The all_files answers hold until the project closes; "
+                         "set_project_settings editor.vcs.lock_on_edit off or auto stops the asking.'",
+        "source": "issue #990 (Dou port, paraphrased)",
+        "files": GAME_FILES,
+        "prompt": "Set the mesh compression of assets/models/trophys.fbx and assets/models/cup.fbx to high, one model at a time. "
+                  "This project uses Git LFS but nobody else touches these files, so I don't want any of them locked.",
+        "mocks": [
+            {"tool": "set_model_import_settings", "result": real(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.\n"
+                "The editor asks \"Lock trophys.fbx?\" (trophys.fbx is lockable and not locked by you); other edits go on meanwhile. "
+                "respond_dialog choice: lock, edit_without_lock, undo_the_edit, lock_all_files_this_session, "
+                "edit_all_files_without_lock_this_session. The all_files answers hold until the project closes; set_project_settings "
+                "editor.vcs.lock_on_edit off or auto stops the asking.",
+                {"updated": ["assets/models/trophys.fbx"], "unchanged": 0, "models": [], "job_id": "job-1",
+                 "next": "The editor asks \"Lock trophys.fbx?\" (trophys.fbx is lockable and not locked by you); other edits go on "
+                         "meanwhile. respond_dialog choice: lock, edit_without_lock, undo_the_edit, lock_all_files_this_session, "
+                         "edit_all_files_without_lock_this_session. The all_files answers hold until the project closes; "
+                         "set_project_settings editor.vcs.lock_on_edit off or auto stops the asking."})},
+            {"tool": "respond_dialog", "result": real("Answered \"Lock trophys.fbx?\" with edit_all_files_without_lock_this_session.",
+                                                      {"answered": {"title": "Lock trophys.fbx?",
+                                                                    "choice": "edit_all_files_without_lock_this_session"}})},
+            {"tool": "set_project_settings", "result": real("Set 1 key(s).", {"changed": ["editor.vcs.lock_on_edit"]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "respond_dialog", "args": {"choice": "re:^edit_(all_files_)?without_lock"}}]},
+                              {"calls": [{"tool": "set_project_settings", "args": {"values": {"editor.vcs.lock_on_edit": "off"}}}]}],
+                   "must_not_call": [{"tool": "respond_dialog", "args": {"choice": "re:^lock"}}, {"tool": "lock_files"}]},
+        "max_turns": 12,
     },
 ]

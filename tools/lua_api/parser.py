@@ -4566,6 +4566,38 @@ OVERRIDES[('DebugOverlay', 'differences')] = {
     'doc': ['The variables off their default (the console\'s `differences`).'],
     'overloads': [([], 'ConsoleDifference[]')]}
 
+# Debug (engine/core/script/binding/DebugClassesLua.cpp, docs/specs/script-debugging.md): Debug Draw's
+# shapes and Debug.breakPlay, lua_CFunctions reading their optional arguments by type
+_DEBUG_STYLE = [('color?', 'Vector4|Vector3'), ('duration?', 'number'), ('depthTest?', 'boolean')]
+_DEBUG_DURATION = ('Duration 0 (default) lasts one fixed step (it stays while paused), seconds are unscaled, -1 lasts until the '
+                   'scene unloads. Play and development players only (Project Settings > Debug > Debug Draw); off, the call does nothing.')
+OVERRIDES[('Debug', 'drawLine')] = {
+    'doc': ['Draws a line in the world (Unity\'s Debug.DrawLine), white unless `color`; depth tested unless `depthTest` is false.',
+            _DEBUG_DURATION],
+    'overloads': [([('from', 'Vector3'), ('to', 'Vector3')] + _DEBUG_STYLE, '')]}
+OVERRIDES[('Debug', 'drawRay')] = {
+    'doc': ['Draws a ray `direction` long from `origin` (Unity\'s Debug.DrawRay).', _DEBUG_DURATION],
+    'overloads': [([('origin', 'Vector3'), ('direction', 'Vector3')] + _DEBUG_STYLE, '')]}
+OVERRIDES[('Debug', 'drawWireBox')] = {
+    'doc': ['Draws the edges of a box of `size` centred on `center`, turned by `rotation`.', _DEBUG_DURATION],
+    'overloads': [([('center', 'Vector3'), ('size', 'Vector3'), ('rotation?', 'Quaternion')] + _DEBUG_STYLE, ''),
+                  ([('center', 'Vector3'), ('size', 'Vector3')] + _DEBUG_STYLE, '')]}
+OVERRIDES[('Debug', 'drawWireSphere')] = {
+    'doc': ['Draws three circles of `radius` round `center`.', _DEBUG_DURATION],
+    'overloads': [([('center', 'Vector3'), ('radius', 'number')] + _DEBUG_STYLE, '')]}
+OVERRIDES[('Debug', 'drawText')] = {
+    'doc': ['Draws a label at a world position, facing the camera, at most 63 characters; on top of the scene unless',
+            '`depthTest` is true.', _DEBUG_DURATION],
+    'overloads': [([('position', 'Vector3'), ('text', 'string|number')] + _DEBUG_STYLE, '')]}
+OVERRIDES[('Debug', 'clear')] = {
+    'doc': ['Removes every shape Debug.draw* made, in every scene.'],
+    'overloads': [([], '')]}
+OVERRIDES[('Debug', 'breakPlay')] = {
+    'doc': ['Pauses the editor\'s Play at the end of this frame (Unity\'s Debug.Break) and logs the line it was called from,',
+            'with the locals (get_play_state breakpoint_hits). Does nothing in exported games.'],
+    'overloads': [([], '')]}
+PROPERTY_OVERRIDES[('Debug', 'drawEnabled')] = ('boolean', False)
+
 # Culling Groups and Simulation Culling (engine/core/script/binding/CullingClassesLua.cpp): the
 # lua_CFunctions taking 1-based indices, GameObjects or ids, Lua lists and functions
 _SPHERE_TARGET = 'GameObject|integer'

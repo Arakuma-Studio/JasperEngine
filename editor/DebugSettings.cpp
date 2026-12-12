@@ -50,7 +50,8 @@ namespace {
 bool DebugSettings::operator==(const DebugSettings& other) const{
     return overlay == other.overlay && toggleKey == other.toggleKey && statsKey == other.statsKey && gesture == other.gesture &&
            popup == other.popup && openOnError == other.openOnError && stats == other.stats && statsCorner == other.statsCorner &&
-           allowLua == other.allowLua && consoleCommands == other.consoleCommands && logBufferSize == other.logBufferSize && logStackTraces == other.logStackTraces;
+           allowLua == other.allowLua && consoleCommands == other.consoleCommands && logBufferSize == other.logBufferSize && logStackTraces == other.logStackTraces &&
+           draw == other.draw && logEvents == other.logEvents;
 }
 
 void DebugSettings::sanitize(const std::function<void(const std::string& key, const std::string& value)>& rejected){
@@ -80,6 +81,10 @@ DebugOverlaySettings DebugSettings::toOverlaySettings(bool developmentBuild) con
     settings.allowLua = allowLua == AllowLua::AllBuilds || (allowLua == AllowLua::Development && developmentBuild);
     settings.commands = consoleCommands == AllowLua::AllBuilds || (consoleCommands == AllowLua::Development && developmentBuild);
     return settings;
+}
+
+bool DebugSettings::drawEnabled(bool developmentBuild) const{
+    return draw == Mode::AllBuilds || (draw == Mode::Development && developmentBuild);
 }
 
 const std::vector<std::string>& DebugSettingsNames::modes(){ static const std::vector<std::string> names = tokensOf("overlay"); return names; }
@@ -124,6 +129,8 @@ namespace {
         {"debug.console_commands", "consoleCommands", "console commands cheats agents command line"},
         {"debug.log_buffer_size", "logBufferSize", "log lines buffer entries"},
         {"debug.log_stack_traces", "logStackTraces", "stack trace traceback lua log"},
+        {"debug.log_events", "logEvents", "events trace dispatch listeners log console"},
+        {"debug.draw", "draw", "debug draw lines rays wire boxes spheres text gizmos scripts"},
     };
 }
 
