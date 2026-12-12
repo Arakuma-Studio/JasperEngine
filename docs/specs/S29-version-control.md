@@ -651,10 +651,25 @@ MCP tests are in `tools/mcp/tests/test_vcs.py`. Each test builds its repository 
   (`prefab_member: true`, its instance root and registry id), not under the instance root's
   `prefabInstance` component, so Revert to Baseline acts on the member as the Inspector's Revert
   does (`PrefabOverrideCmd`).
-- **Lock on edit** (R12) runs from S24's history hook, which reports an edit after it happened:
-  the question comes right after the first edit that dirties a lockable scene or prefab (or the
-  first import-settings edit of a lockable asset, `SetAssetMetaCmd`), and Cancel (or "Undo the
-  Edit" for a file locked by someone else) undoes that edit, which leaves the document as it was.
+- **Lock on edit** (R12) asks after the edit, not before it (R12 says "before an
+  import-settings/meta edit"): it watches S24's histories, which report an edit once it happened,
+  and asking before would need every tool that edits a file to ask first. So the question comes
+  right after the first edit that dirties a lockable scene or prefab, or after an import-settings
+  edit of a lockable asset (`SetAssetMetaCmd`, also inside a group: one call over several files
+  asks once, naming them all). Undo and redo make no new edit and ask nothing.
+  - The prompt is an advisory modal (`EditorModal::Role::Advisory`): it refuses no agent edit. The
+    edit it is about is in already, so refusing other edits until it is answered protects nothing,
+    and it stopped every agent edit (#990). Every other modal still refuses edits. The MCP call that
+    made the edit says the editor asks and how to answer (text and `next`), as does the next call
+    after a background lock that failed.
+  - Answers hold for the session, which ends when the project closes or `editor.vcs.lock_on_edit` is
+    written: Edit Without Lock (these files), Lock All Files This Session (Auto), Edit All Files
+    Without Lock This Session (Off). Another edit of a file whose prompt is open joins that prompt.
+  - "Undo the Edit" replaces Cancel and undoes exactly the steps that asked. It is greyed out, saying
+    why, once a later step is on top of them. Cancel undid the newest step, whatever it was.
+  - Auto's failed lock opens "Could not lock <file>" (Lock / Edit Without Lock / Undo the Edit), so an
+    agent hears of it. A file locked by someone else opens "Locked by <owner>" (Edit Anyway / Undo the
+    Edit) in every mode.
 - **AC16 goldens**: the build before R20 has no `scene-dump --world` (this stream adds it), so
   `editor/tests/fixtures/vcs/world/` was captured from this branch before the R20 commit; the
   fixtures upstream added later (html-ui, pose-animation, AllComponents' new GameObjects) were

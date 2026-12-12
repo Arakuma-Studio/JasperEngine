@@ -73,6 +73,16 @@ TEST(VersionControlFiles, OlderIgnoreFileWithUserLinesBetweenTheEditors) {
     EXPECT_EQ(out, managedVcsText(block) + "/MyCache/\n\nmy.local\n");
 }
 
+TEST(VersionControlFiles, OlderIgnoreFileLosesTheUnanchoredLines) {
+    // #974: earlier editors wrote these bare, so they matched in a game test's Data snapshot too
+    const std::string old = std::string(vcsfiles::startMarker) + "\n\nRecordings/\nUserSettings.xml\nmy.local\n";
+    std::string out;
+    ASSERT_EQ(vcsfiles::refresh(old, vcsfiles::ignoreBlock(), FileKind::Ignore, out), Refresh::Write);
+    EXPECT_EQ(out, managedVcsText(vcsfiles::ignoreBlock()) + "my.local\n");
+    EXPECT_NE(out.find("\n/UserSettings.xml\n"), std::string::npos) << out;
+    EXPECT_NE(out.find("\n/Recordings/\n"), std::string::npos) << out;
+}
+
 TEST(VersionControlFiles, IgnoresTheAtomicWritersTemporaryFiles) {
     // git lists the folder while the editor's ".<name>.<pid>-<n>.je-tmp" exists and stats it after
     // the rename took it away: "git add -A" then fails with "unable to stat"; an ignored file is never stat'ed

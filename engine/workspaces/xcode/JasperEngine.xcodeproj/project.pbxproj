@@ -5445,6 +5445,21 @@
 		4A534E478CE334F18ABDBB13 /* LuaBreakpoints.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4773E074511994B7E7 /* LuaBreakpoints.h */; };
 		4A534E47B11212391C4288A0 /* LuaHooks.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47526ABA7F1E98C666 /* LuaHooks.h */; };
 		4A534E4715622EE03398E355 /* LuaValueSummary.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4774926307D8820F2A /* LuaValueSummary.h */; };
+		4A534E476C53DAA2B132FF76 /* ModelWear.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47B3F8839CE8B199A1 /* ModelWear.cpp */; };
+		4A534E47649B194974D4F101 /* ModelWear.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47B3F8839CE8B199A1 /* ModelWear.cpp */; };
+		4A534E477F4959CC62085B71 /* SpringBones.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47963442393E5A5306 /* SpringBones.cpp */; };
+		4A534E4776ED7DE328FD3D4B /* SpringBones.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47963442393E5A5306 /* SpringBones.cpp */; };
+		4A534E4753520EF169A549B1 /* SpringBones.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47CE5FE0CFA0E7AFF2 /* SpringBones.cpp */; };
+		4A534E47DA927225334271D2 /* SpringBones.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47CE5FE0CFA0E7AFF2 /* SpringBones.cpp */; };
+		4A534E47B3DCFA48DCF45EF7 /* SpringBonesLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4761C677ABF829BAF3 /* SpringBonesLua.cpp */; };
+		4A534E47A0CE86C85F9AC790 /* SpringBonesLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4761C677ABF829BAF3 /* SpringBonesLua.cpp */; };
+		4A534E47F5427ECFC4751DB4 /* SpringBonesSystem.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47963824678927F511 /* SpringBonesSystem.cpp */; };
+		4A534E471B5AB5758558CC52 /* SpringBonesSystem.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47963824678927F511 /* SpringBonesSystem.cpp */; };
+		4A534E47327789068E832B54 /* ModelWear.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4719A27FCD8DD6525E /* ModelWear.h */; };
+		4A534E478BE1DC49EF9812E1 /* SpringBones.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47758047578275E9D3 /* SpringBones.h */; };
+		4A534E4707F3682B14C2D6D4 /* SpringBonesComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E476C09E1C03667F087 /* SpringBonesComponent.h */; };
+		4A534E4754D8274D8BD4E928 /* SpringBones.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E475A77192BBCF7BD25 /* SpringBones.h */; };
+		4A534E47359FA1087D493168 /* SpringBonesSystem.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E477F7A56E4BED88647 /* SpringBonesSystem.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10351,6 +10366,16 @@
 		4A534E4773E074511994B7E7 /* LuaBreakpoints.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LuaBreakpoints.h; sourceTree = "<group>"; };
 		4A534E47526ABA7F1E98C666 /* LuaHooks.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LuaHooks.h; sourceTree = "<group>"; };
 		4A534E4774926307D8820F2A /* LuaValueSummary.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = LuaValueSummary.h; sourceTree = "<group>"; };
+		4A534E47B3F8839CE8B199A1 /* ModelWear.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ModelWear.cpp; sourceTree = "<group>"; };
+		4A534E47963442393E5A5306 /* SpringBones.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = SpringBones.cpp; sourceTree = "<group>"; };
+		4A534E47CE5FE0CFA0E7AFF2 /* SpringBones.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = SpringBones.cpp; sourceTree = "<group>"; };
+		4A534E4761C677ABF829BAF3 /* SpringBonesLua.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = SpringBonesLua.cpp; sourceTree = "<group>"; };
+		4A534E47963824678927F511 /* SpringBonesSystem.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = SpringBonesSystem.cpp; sourceTree = "<group>"; };
+		4A534E4719A27FCD8DD6525E /* ModelWear.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ModelWear.h; sourceTree = "<group>"; };
+		4A534E47758047578275E9D3 /* SpringBones.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SpringBones.h; sourceTree = "<group>"; };
+		4A534E476C09E1C03667F087 /* SpringBonesComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SpringBonesComponent.h; sourceTree = "<group>"; };
+		4A534E475A77192BBCF7BD25 /* SpringBones.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SpringBones.h; sourceTree = "<group>"; };
+		4A534E477F7A56E4BED88647 /* SpringBonesSystem.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SpringBonesSystem.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -10949,6 +10974,7 @@
 				4A534E532E68D926691DD156 /* LevelClassesLua.cpp */,
 				4A534E47E605511DE49D0120 /* VisualEffectLua.cpp */,
 				4A534E47E2429DD7AD8DACFE /* DebugClassesLua.cpp */,
+				4A534E4761C677ABF829BAF3 /* SpringBonesLua.cpp */,
 			);
 			path = binding;
 			sourceTree = "<group>";
@@ -11882,6 +11908,10 @@
 				4A534E4770702AB38EE8F1C5 /* ModelClipSettings.h */,
 				4A534E473EE5CF176C08B72B /* RootMotion.cpp */,
 				4A534E47736FFBD4F64D9163 /* RootMotion.h */,
+				4A534E47B3F8839CE8B199A1 /* ModelWear.cpp */,
+				4A534E47963442393E5A5306 /* SpringBones.cpp */,
+				4A534E4719A27FCD8DD6525E /* ModelWear.h */,
+				4A534E47758047578275E9D3 /* SpringBones.h */,
 			);
 			path = animation;
 			sourceTree = "<group>";
@@ -13051,6 +13081,7 @@
 				4A534E476FA8F849B0920329 /* ObjectLayerComponent.h */,
 				4A534E47E6525D01E4D366F8 /* VisualEffectComponent.h */,
 				4A534E47E6C3D3B64ED02F96 /* LightProbeGroupComponent.h */,
+				4A534E476C09E1C03667F087 /* SpringBonesComponent.h */,
 			);
 			path = component;
 			sourceTree = "<group>";
@@ -13209,6 +13240,8 @@
 				4A534E5365D17AA7565D24C2 /* level */,
 				4A534E475D73FFCFE20DE909 /* VisualEffect.cpp */,
 				4A534E479196DD583070F6A8 /* VisualEffect.h */,
+				4A534E47CE5FE0CFA0E7AFF2 /* SpringBones.cpp */,
+				4A534E475A77192BBCF7BD25 /* SpringBones.h */,
 			);
 			path = object;
 			sourceTree = "<group>";
@@ -13449,6 +13482,8 @@
 				4A534E477B09356A03CD5442 /* TilemapValues.h */,
 				4A534E471AA33BC0716152CC /* VfxSystem.h */,
 				4A534E534874242A13549B17 /* VfxSystem.cpp */,
+				4A534E47963824678927F511 /* SpringBonesSystem.cpp */,
+				4A534E477F7A56E4BED88647 /* SpringBonesSystem.h */,
 			);
 			path = subsystem;
 			sourceTree = "<group>";
@@ -18245,6 +18280,11 @@
 				4A534E478CE334F18ABDBB13 /* LuaBreakpoints.h in Headers */,
 				4A534E47B11212391C4288A0 /* LuaHooks.h in Headers */,
 				4A534E4715622EE03398E355 /* LuaValueSummary.h in Headers */,
+				4A534E47327789068E832B54 /* ModelWear.h in Headers */,
+				4A534E478BE1DC49EF9812E1 /* SpringBones.h in Headers */,
+				4A534E4707F3682B14C2D6D4 /* SpringBonesComponent.h in Headers */,
+				4A534E4754D8274D8BD4E928 /* SpringBones.h in Headers */,
+				4A534E47359FA1087D493168 /* SpringBonesSystem.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21113,6 +21153,11 @@
 				4A534E474E19993EF4E8B0F9 /* LuaBreakpoints.cpp in Sources */,
 				4A534E47C6AF0E4EC651A686 /* LuaValueSummary.cpp in Sources */,
 				4A534E472E0A8A326CAD264A /* DebugClassesLua.cpp in Sources */,
+				4A534E476C53DAA2B132FF76 /* ModelWear.cpp in Sources */,
+				4A534E477F4959CC62085B71 /* SpringBones.cpp in Sources */,
+				4A534E4753520EF169A549B1 /* SpringBones.cpp in Sources */,
+				4A534E47B3DCFA48DCF45EF7 /* SpringBonesLua.cpp in Sources */,
+				4A534E47F5427ECFC4751DB4 /* SpringBonesSystem.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22272,6 +22317,11 @@
 				4A534E473B460C730E71B79E /* LuaBreakpoints.cpp in Sources */,
 				4A534E471EA6BB56B6612640 /* LuaValueSummary.cpp in Sources */,
 				4A534E471D3B2292F251A939 /* DebugClassesLua.cpp in Sources */,
+				4A534E47649B194974D4F101 /* ModelWear.cpp in Sources */,
+				4A534E4776ED7DE328FD3D4B /* SpringBones.cpp in Sources */,
+				4A534E47DA927225334271D2 /* SpringBones.cpp in Sources */,
+				4A534E47A0CE86C85F9AC790 /* SpringBonesLua.cpp in Sources */,
+				4A534E471B5AB5758558CC52 /* SpringBonesSystem.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

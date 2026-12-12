@@ -233,11 +233,15 @@ fs::path untitledScenePath(Project* project, const SceneProject& scene, const fs
 
 // Saves prefab stages, scenes with unsaved changes (untitled ones into untitledDir) and the
 // code editor's buffers. Fills `saved` with what it saved.
-// saveUntitled: also untitled scenes without changes (a new project's scene), so they reach the build.
+// saveUntitled (save_project): the untitled scenes without changes too while no saved scene is in
+// the build, so a new project's scene reaches it (create, save, build). Once one is, an untitled
+// scene without changes stays unsaved and out of the build, as save_scene all leaves it (#970):
+// writing it would add a file nobody asked for, and the build would ship it as it is.
 bool saveEverything(McpContext& ctx, const fs::path& untitledDir, bool saveUntitled, Json& saved, std::string& error,
         DegradedSavePolicy policy = DegradedSavePolicy::Refuse, Json* refused = nullptr) {
     Project* project = ctx.project();
     saved = {{"scenes", Json::array()}, {"prefab_stages", Json::array()}, {"scripts", false}};
+    if (saveUntitled) saved["skipped"] = Json::array();
 
     if (CodeEditor* code = ctx.codeEditor(); code && code->hasUnsavedChanges()) {
         code->saveAll();
@@ -265,30 +269,76 @@ bool saveEverything(McpContext& ctx, const fs::path& untitledDir, bool saveUntit
     }
 
     std::vector<uint32_t> ids;
+    std::vector<uint32_t> untouched;
     for (const SceneProject& scene : project->getScenes()) {
-        if (scene.isModified || project->hasSceneUnsavedChanges(scene.id) || (saveUntitled && scene.filepath.empty())) {
+        if (scene.isModified || project->hasSceneUnsavedChanges(scene.id)) {
             ids.push_back(scene.id);
+        } else if (saveUntitled && scene.filepath.empty() && scene.scene) {
+            untouched.push_back(scene.id);
         }
     }
-    for (uint32_t id : ids) {
-        SceneProject* scene = project->getScene(id);
-        if (!scene || !scene->scene) continue;   // closed scenes have nothing in memory to save
-        fs::path target;
-        if (scene->filepath.empty()) target = untitledScenePath(project, *scene, untitledDir);
-        std::string message;
-        SaveResult result = SaveResult::Failed;
-        if (!project->saveSceneNow(id, target, &message, policy, &result)) {
-            error = "Could not save scene " + std::to_string(id) + " \"" + scene->name + "\": " + message;
-            if (result == SaveResult::RefusedDegraded && refused) {
-                SceneProject* after = project->getScene(id);
-                if (after) *refused = degradedDocumentError(after->filepath.generic_string(), after->loadReport);
+    auto saveScenes = [&](const std::vector<uint32_t>& list) {
+        for (uint32_t id : list) {
+            SceneProject* scene = project->getScene(id);
+            if (!scene || !scene->scene) continue;   // closed scenes have nothing in memory to save
+            fs::path target;
+            const bool untitled = scene->filepath.empty();
+            if (untitled) target = untitledScenePath(project, *scene, untitledDir);
+            std::string message;
+            SaveResult result = SaveResult::Failed;
+            if (!project->saveSceneNow(id, target, &message, policy, &result)) {
+                error = "Could not save scene " + std::to_string(id) + " \"" + scene->name + "\": " + message;
+                if (result == SaveResult::RefusedDegraded && refused) {
+                    SceneProject* after = project->getScene(id);
+                    if (after) *refused = degradedDocumentError(after->filepath.generic_string(), after->loadReport);
+                }
+                return false;
             }
-            return false;
+            SceneProject* after = project->getScene(id);
+            Json item = {{"id", id}, {"path", after ? relText(project, after->filepath) : std::string()}};
+            if (untitled) {
+                item["name"] = after ? after->name : std::string();
+                item["untitled"] = true;
+                item["in_build"] = after && after->inBuild;
+            }
+            saved["scenes"].push_back(item);
         }
-        SceneProject* after = project->getScene(id);
-        saved["scenes"].push_back({{"id", id}, {"path", after ? relText(project, after->filepath) : std::string()}});
+        return true;
+    };
+    if (!saveScenes(ids)) return false;
+    if (untouched.empty()) return true;
+
+    const auto& scenes = project->getScenes();
+    const bool buildHasSavedScene = std::any_of(scenes.begin(), scenes.end(), [](const SceneProject& scene) {
+        return !scene.filepath.empty() && scene.inBuild;
+    });
+    if (!buildHasSavedScene) return saveScenes(untouched);
+    for (uint32_t id : untouched) {
+        SceneProject* scene = project->getScene(id);
+        if (!scene) continue;
+        // out of the build in every sense: Build Settings, the exporter and its unsaved-scene warning
+        // read inBuild; an untitled scene's is in no file, so nothing stored changes
+        scene->inBuild = false;
+        saved["skipped"].push_back({{"id", id}, {"name", scene->name}, {"reason", "untitled, no changes: not in the build"}});
     }
     return true;
+}
+
+// What the save did with untitled scenes, in the words save_scene all uses: the files it made
+// and whether they joined the build, and the ones it left unsaved
+std::string untitledSaveText(const Json& saved) {
+    std::string text;
+    for (const Json& scene : saved["scenes"]) {
+        if (!scene.value("untitled", false)) continue;
+        text += " Untitled scene \"" + scene["name"].get<std::string>() + "\" written to " + scene["path"].get<std::string>() +
+                (scene["in_build"].get<bool>() ? " and added to the build." : " (not in the build).");
+    }
+    if (!saved.contains("skipped") || saved["skipped"].empty()) return text;
+    std::string names;
+    for (const Json& scene : saved["skipped"]) {
+        names += (names.empty() ? "\"" : ", \"") + scene["name"].get<std::string>() + "\" (id " + std::to_string(scene["id"].get<uint32_t>()) + ")";
+    }
+    return text + " Skipped " + std::to_string(saved["skipped"].size()) + " untitled with no changes (not in the build): " + names + ".";
 }
 
 // What would be lost by switching projects
@@ -712,8 +762,13 @@ void saveProjectTool(const CallPtr& call) {
 
     Json data = projectSummary(ctx);
     data["saved"] = saved;
+    if (!saved["skipped"].empty()) {
+        data["next"] = "An untitled scene with no changes stays unsaved and out of the build (save_scene all skips it too): "
+                       "save_scene {scene, path}, then edit_build_scenes add, keeps one; close_scene {unsaved: \"discard\"} drops it.";
+    }
     call->ok("Saved " + std::to_string(saved["scenes"].size()) + " scene(s)" +
-             (saved["scripts"].get<bool>() ? ", the open scripts" : "") + " and project.yaml. " + summaryText(data), data);
+             (saved["scripts"].get<bool>() ? ", the open scripts" : "") + " and project.yaml." + untitledSaveText(saved) + " " +
+             summaryText(data), data);
 }
 
 // ------------------------------------------------------------------ settings
@@ -1256,8 +1311,8 @@ void editBuildScenesTool(const CallPtr& call) {
             }
         }
         if (scene->filepath.empty()) {
-            call->fail("Scene " + std::to_string(scene->id) + " \"" + scene->name + "\" is untitled: save it to a .scene path "
-                       "first (save_project saves untitled scenes to the project root), then it is in the build.");
+            call->fail("Scene " + std::to_string(scene->id) + " \"" + scene->name + "\" is untitled: save it first "
+                       "(save_scene {scene, path}), then add it.");
             return;
         }
     } else {
