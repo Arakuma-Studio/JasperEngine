@@ -5460,6 +5460,10 @@
 		4A534E4707F3682B14C2D6D4 /* SpringBonesComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E476C09E1C03667F087 /* SpringBonesComponent.h */; };
 		4A534E4754D8274D8BD4E928 /* SpringBones.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E475A77192BBCF7BD25 /* SpringBones.h */; };
 		4A534E47359FA1087D493168 /* SpringBonesSystem.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E477F7A56E4BED88647 /* SpringBonesSystem.h */; };
+		4A534E47EB08ABCFB6D8A1FF /* Ambience.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47FC8C82DC126C14BE /* Ambience.h */; };
+		4A534E470383C78D600F5A0A /* AmbienceZoneComponent.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47EE0E2BED4E7E56FD /* AmbienceZoneComponent.h */; };
+		4A534E5338DAF4CAF5B5CC29 /* Ambience.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E531A492C400720C459 /* Ambience.cpp */; };
+		4A534E53DCAAC6D863D8F7C9 /* Ambience.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E531A492C400720C459 /* Ambience.cpp */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10376,6 +10380,9 @@
 		4A534E476C09E1C03667F087 /* SpringBonesComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SpringBonesComponent.h; sourceTree = "<group>"; };
 		4A534E475A77192BBCF7BD25 /* SpringBones.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SpringBones.h; sourceTree = "<group>"; };
 		4A534E477F7A56E4BED88647 /* SpringBonesSystem.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SpringBonesSystem.h; sourceTree = "<group>"; };
+		4A534E47FC8C82DC126C14BE /* Ambience.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Ambience.h; sourceTree = "<group>"; };
+		4A534E47EE0E2BED4E7E56FD /* AmbienceZoneComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AmbienceZoneComponent.h; sourceTree = "<group>"; };
+		4A534E531A492C400720C459 /* Ambience.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = Ambience.cpp; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -11960,6 +11967,8 @@
 				4A534E53EF84D2340239D35A /* TimelineAudio.cpp */,
 				4A534E472C361D2083EA2902 /* SourceEffects.cpp */,
 				4A534E474EF3A626395839CB /* SourceEffects.h */,
+				4A534E47FC8C82DC126C14BE /* Ambience.h */,
+				4A534E531A492C400720C459 /* Ambience.cpp */,
 			);
 			path = audio;
 			sourceTree = "<group>";
@@ -13082,6 +13091,7 @@
 				4A534E47E6525D01E4D366F8 /* VisualEffectComponent.h */,
 				4A534E47E6C3D3B64ED02F96 /* LightProbeGroupComponent.h */,
 				4A534E476C09E1C03667F087 /* SpringBonesComponent.h */,
+				4A534E47EE0E2BED4E7E56FD /* AmbienceZoneComponent.h */,
 			);
 			path = component;
 			sourceTree = "<group>";
@@ -18285,6 +18295,8 @@
 				4A534E4707F3682B14C2D6D4 /* SpringBonesComponent.h in Headers */,
 				4A534E4754D8274D8BD4E928 /* SpringBones.h in Headers */,
 				4A534E47359FA1087D493168 /* SpringBonesSystem.h in Headers */,
+				4A534E47EB08ABCFB6D8A1FF /* Ambience.h in Headers */,
+				4A534E470383C78D600F5A0A /* AmbienceZoneComponent.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -21158,6 +21170,7 @@
 				4A534E4753520EF169A549B1 /* SpringBones.cpp in Sources */,
 				4A534E47B3DCFA48DCF45EF7 /* SpringBonesLua.cpp in Sources */,
 				4A534E47F5427ECFC4751DB4 /* SpringBonesSystem.cpp in Sources */,
+				4A534E53DCAAC6D863D8F7C9 /* Ambience.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -22322,6 +22335,7 @@
 				4A534E47DA927225334271D2 /* SpringBones.cpp in Sources */,
 				4A534E47A0CE86C85F9AC790 /* SpringBonesLua.cpp in Sources */,
 				4A534E471B5AB5758558CC52 /* SpringBonesSystem.cpp in Sources */,
+				4A534E5338DAF4CAF5B5CC29 /* Ambience.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
