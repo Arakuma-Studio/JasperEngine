@@ -131,6 +131,11 @@ namespace jasperengine{
         float storedReferenceWidth = 0.0f;
         float storedReferenceHeight = 0.0f;
         int storedLayoutDepth = 0;
+        // a pushed stored layout lays the Safe Area panels out without the screen's insets: they
+        // are the device's, not data (the panel drives those fields at run time)
+        bool neutralSafeArea = false;
+        bool storedLayoutMoved = false;
+        bool hasInsetSafeAreaPanel();
         void relayoutForReference();
 
         bool pendingImages; // an image waited for its texture in the last update
@@ -413,6 +418,9 @@ namespace jasperengine{
         void popStoredLayout();
         // the stored reference differs from the view's: a pushed stored layout moves things
         bool hasViewOnlyLayout() const;
+        // that, or a Safe Area panel the screen's insets move: a pushed stored layout lays it out
+        // without them
+        bool storedLayoutDiffers(){ return hasViewOnlyLayout() || hasInsetSafeAreaPanel(); }
         Vector2 getStoredReferenceSize() const { return Vector2(storedReferenceWidth, storedReferenceHeight); }
         Vector2 getViewReferenceSize() const { return Vector2(viewReferenceWidth, viewReferenceHeight); }
         // The anchor offsets that place a custom-anchored element (usingAnchors, no preset) with its

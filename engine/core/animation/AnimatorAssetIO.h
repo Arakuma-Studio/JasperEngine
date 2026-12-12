@@ -189,6 +189,8 @@ namespace jasperengine::anim{
     JASPERENGINE_API bool interruptionSourceFromName(const std::string& name, TransitionInterruptionSource& out);
     JASPERENGINE_API const char* stateLoopName(AnimatorStateLoop loop);
     JASPERENGINE_API bool stateLoopFromName(const std::string& name, AnimatorStateLoop& out);
+    JASPERENGINE_API const char* variationPickOnName(VariationPickOn pickOn);
+    JASPERENGINE_API bool variationPickOnFromName(const std::string& name, VariationPickOn& out);
     JASPERENGINE_API const char* additiveReferenceName(AdditiveReference reference);
     JASPERENGINE_API bool additiveReferenceFromName(const std::string& name, AdditiveReference& out);
     JASPERENGINE_API const char* bodyPartName(AvatarBodyPart part);
