@@ -165,6 +165,7 @@
 #include "audio/SoundEventLibrary.h"
 #include "audio/AudioImportRegistry.h"
 #include "subsystem/VideoPlayerSystem.h"
+#include "subsystem/SpringBonesSystem.h"
 #include "subsystem/TrailSystem.h"
 #include "subsystem/WaterInteractionSystem.h"
 #include "subsystem/NavigationSystem.h"
@@ -7638,6 +7639,8 @@ void editor::Project::pauseEngineScene(Scene* scene, bool pause, bool playHold) 
     scene->getSystem<UISystem>()->setEditMode(pause);
     // Video Players play nothing in edit mode (playOnAwake waits for Play)
     if (auto videos = scene->findSystem<VideoPlayerSystem>()) videos->setPaused(pause);
+    // Spring Bones swing in Play only: edit mode keeps the bones the scene saves
+    if (auto springs = scene->findSystem<SpringBonesSystem>()) springs->setPaused(pause);
     // Title Art's Live Time runs in Play only (S81 R38) and Edit mode takes the editor's frame budget
     if (auto titles = scene->findSystem<TitleArtSystem>()) titles->setPaused(pause);
     // trails keep no point in edit mode but a dragged GameObject's (TrailSystem's preview)
@@ -11915,10 +11918,12 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
     }
 
 
-    for (SceneProject& currentSceneProject : scenes) {
-        bool isInvolvedScene = std::find(involvedMainSceneIds.begin(), involvedMainSceneIds.end(), currentSceneProject.id) != involvedMainSceneIds.end();
-
-        if (isInvolvedScene) {
+    // in the exported game's order (game.json's involved list, GameRunner's setupStack): the played
+    // scene first, then its child scenes depth-first, whatever the project's scene list order
+    for (uint32_t involvedId : involvedMainSceneIds) {
+        SceneProject* involvedScene = getScene(involvedId);
+        if (involvedScene) {
+            SceneProject& currentSceneProject = *involvedScene;
             PlayRuntimeScene entry;
             entry.sourceSceneId = currentSceneProject.id;
 
@@ -12183,7 +12188,9 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 NativeBridge::initPlugins();
                 NativePlugins::warnStaleObjectiveC(getProjectPath());
 
-                // Apply project display settings before scripts read the canvas size.
+                // Apply project display settings before scripts read the canvas size, in the Game
+                // view's size (#997)
+                editor::getEditorHost().applyPlayViewSize();
                 Engine::setCanvasSize(canvasWidth, canvasHeight);
                 Engine::setScalingMode(scalingMode);
                 Engine::setPixelsPerUnit(pixelsPerUnit);

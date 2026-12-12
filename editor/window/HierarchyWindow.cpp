@@ -65,6 +65,7 @@
 #include "component/CameraComponent.h"
 #include "component/MeshPolygonComponent.h"
 #include "component/ModelComponent.h"
+#include "animation/ModelWearEdit.h"
 #include "component/SpriteComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/Transform.h"
@@ -2704,6 +2705,27 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
                 if (ImGui::BeginMenu(ICON_FA_CUBE "  Prefab")) {
                     showPrefabMenu(node);
                     ImGui::EndMenu();
+                }
+            }
+
+            // Wear on Skeleton (skeleton-sharing-spring-bones-variations.md R12): with the clicked
+            // model among two or more selected ones, the others wear the character's skeleton
+            SceneProject* wearScene = project->getScene(sceneId);
+            if (!entityDeleted && wearScene && wearScene->scene->findComponent<ModelComponent>(node.id) &&
+                    project->isSelectedEntity(sceneId, node.id)) {
+                Entity character = NULL_ENTITY;
+                std::vector<Entity> wearers;
+                std::string reason;
+                const bool canWear = !node.isLocked && modelwear::planWear(wearScene->scene, project->getSelectedEntities(sceneId),
+                                                                           character, wearers, reason);
+                if (ImGui::MenuItem(ICON_FA_SHIRT "  Wear on Selected Character", nullptr, false, canWear)) {
+                    if (Command* wear = modelwear::wearCommand(project, sceneId, wearScene->scene, character, wearers)) {
+                        CommandHandle::get(sceneId)->addCommandNoMerge(wear);
+                    }
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    if (canWear) ImGui::SetItemTooltip("The other selected models wear %s's skeleton", wearScene->scene->getEntityName(character).c_str());
+                    else ImGui::SetItemTooltip("%s", reason.c_str());
                 }
             }
 

@@ -86,6 +86,7 @@ Settings window focused, MCP `undo` scope `project`).
 | Particle Budget | particles | at most |
 | Cavity Samples | 4, 8, 16 | Cavity's World samples at most (Screen lines unchanged; never turns Cavity off) |
 | Simulation Distance | factor 0.25..1 | multiplies every Simulation Culling distance (not thermal-adjusted) |
+| Spring Bones | Off | Spring Bones hold: hair, tails and cloth chains show the animation alone |
 | Max Decals | decals 1..4096 | runtime decals alive in a scene at most (caps Project Settings > Graphics > Decals > Max Decals) |
 
 The defaults:

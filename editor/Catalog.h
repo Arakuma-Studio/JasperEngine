@@ -283,6 +283,8 @@ namespace jasperengine::editor{
         VisualEffectComponent,
         // a box of baked light probes (docs/specs/baked-probes-and-indirect.md R11)
         LightProbeGroupComponent,
+        // hair, tails and cloth swinging after the animation (skeleton-sharing-spring-bones-variations.md R17)
+        SpringBonesComponent,
         // a place with its own post-processing look, blended by the camera's position
         // (docs/specs/scene-rendering-controls.md R1)
         PostProcessingVolumeComponent
