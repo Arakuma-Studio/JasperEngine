@@ -10,6 +10,8 @@
 #include "System.h"
 #include "debug/ConsoleCommands.h"
 #include "debug/DebugOverlay.h"
+#include "debug/DebugDraw.h"
+#include "debug/EventTrace.h"
 #include "device/Device.h"
 #include "input/InputActions.h"
 #include "io/Data.h"
@@ -345,6 +347,10 @@ void applySettings(const PlayerConfig& game) {
         overlay.allowLua = resolveBuildMode(game.debugAllowLuaMode);
         overlay.commands = commands;
         DebugOverlay::configure(overlay);
+        // script debugging: Debug Draw records while the game runs; the events trace from the
+        // start (development builds only, EventTrace::enabled)
+        DebugDraw::setActive(resolveBuildMode(game.debugDrawMode));
+        if (game.logEvents && Engine::isDevelopmentBuild()) EventTrace::setLogging(true);
     }
 }
 

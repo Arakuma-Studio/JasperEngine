@@ -71,6 +71,10 @@ class Measure(unittest.TestCase):
         self.assertEqual(ttb.suite_of("unit-core"), "core")
         self.assertEqual(ttb.suite_of("unit-editor-2"), "editor")
         self.assertEqual(ttb.suite_of("htmlui"), "htmlui")
+        # the core and HTML UI halves (unit-core-<k>, htmlui-<k>); not the nightly's HTML UI lanes
+        self.assertEqual(ttb.suite_of("unit-core-2"), "core")
+        self.assertEqual(ttb.suite_of("htmlui-1"), "htmlui")
+        self.assertIsNone(ttb.suite_of("htmlui-asan"))
         self.assertEqual(ttb.suite_of("mcp-7"), "mcp")
         self.assertEqual(ttb.suite_of("mcp"), "mcp")
         # sanitizer and platform lanes run the same tests slower: no budget of theirs

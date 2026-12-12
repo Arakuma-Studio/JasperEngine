@@ -245,6 +245,24 @@ namespace jasperengine::editor {
         // The same for a line of the baseline, as the diff popup draws its removed lines
         TokenType GetDiffBaseTokenTypeAt(int line, int column) const;
 
+        // Breakpoints (docs/specs/script-debugging.md R37): a column left of the line numbers
+        // with a dot per breakpoint; a click there calls back with the 0-based line (right: true
+        // for the right button), instead of moving the caret
+        struct BreakpointMarker {
+            int line = 0;           // 0-based
+            bool enabled = true;
+            bool logpoint = false;
+            bool conditional = false;
+            bool verified = true;
+        };
+        using BreakpointCallback = std::function<void(int line, bool right)>;
+        void SetBreakpointGutter(bool shown) { breakpointGutter = shown; }
+        bool HasBreakpointGutter() const { return breakpointGutter; }
+        void SetBreakpointMarkers(std::vector<BreakpointMarker> markers) { breakpointMarkers = std::move(markers); }
+        void SetBreakpointCallback(BreakpointCallback callback) { onBreakpoint = std::move(callback); }
+        // the gutter's x range and the line under a screen point there (-1 outside it); tests
+        int BreakpointGutterLineAt(const ImVec2& point) const;
+
         // Rendering
         void Render(const char* title, const ImVec2& size = ImVec2(0, 0), bool border = false);
 
@@ -351,6 +369,17 @@ namespace jasperengine::editor {
         bool maxLineWidthDirty;
 
         FontZoomCallback onFontZoom;
+
+        bool breakpointGutter = false;
+        std::vector<BreakpointMarker> breakpointMarkers;
+        BreakpointCallback onBreakpoint;
+        // its width in the last frame, and the content origin it was drawn at
+        float breakpointGutterWidth = 0.0f;
+        ImVec2 lastOrigin = ImVec2(0.0f, 0.0f);
+        bool breakpointClicked = false;
+        int breakpointHoverLine = -1;
+        void renderBreakpointGutter(ImDrawList* drawList, const ImVec2& origin, int startLine, int endLine);
+        void handleBreakpointGutter(const ImVec2& origin);
 
         // Changes against the baseline, recomputed after edits
         std::shared_ptr<const std::vector<std::string>> diffBase;

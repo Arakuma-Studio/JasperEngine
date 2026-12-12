@@ -74,6 +74,7 @@ namespace jasperengine::editor::mcp {
     // get_asset_info's block of a .dataasset: its class, values and problems
     nlohmann::json dataAssetInfo(Project* project, const std::filesystem::path& file);
     void registerScriptTools(McpRegistry& registry);
+    void registerScriptDebugTools(McpRegistry& registry);
     void registerAssetTools(McpRegistry& registry);
     void registerMaterialsLightingTools(McpRegistry& registry);
     void registerAssetIdentityTools(McpRegistry& registry);

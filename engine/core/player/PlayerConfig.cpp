@@ -263,6 +263,9 @@ json PlayerConfig::toJson() const {
                         {"openOnError", debugOverlay.openOnError}, {"stats", nameOf(kStats, debugOverlay.stats)},
                         {"statsCorner", nameOf(kCorners, debugOverlay.statsCorner)}, {"logBufferSize", logBufferSize},
                         {"logStackTraces", nameOf(kStackTraces, logStackTraces)}};
+        // written away from their defaults only: an older player reads the rest as before
+        if (debugDrawMode != BuildMode::Development) out["debug"]["draw"] = nameOf(kBuildModes, debugDrawMode);
+        if (logEvents) out["debug"]["logEvents"] = true;
     }
     if (!buildProfile.empty()) out["buildProfile"] = buildProfile;
     if (!buildProfile.empty()) out["defines"] = defines;
@@ -599,6 +602,8 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.hasDebugSettings = true;
             valueOf(kBuildModes, debug->value("overlay", std::string("development")), config.debugOverlayMode);
             valueOf(kBuildModes, debug->value("allowLua", std::string("development")), config.debugAllowLuaMode);
+            valueOf(kBuildModes, debug->value("draw", std::string("development")), config.debugDrawMode);
+            config.logEvents = debug->value("logEvents", false);
             DebugOverlaySettings& overlay = config.debugOverlay;
             overlay.toggleKey = debug->value("toggleKey", overlay.toggleKey);
             overlay.statsKey = debug->value("statsKey", overlay.statsKey);

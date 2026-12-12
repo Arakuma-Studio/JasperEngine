@@ -1,6 +1,7 @@
 """Tests of tools/ci/mcp_gate.py (python3 -I tools/ci/test_mcp_gate.py; stdlib only): the allow list's
 format, every way a shard fails (a failure, a crash, nothing ran, an unlisted skip, a skip whose own
-lane is this one, a planned test not reported once), and the committed allow list parses."""
+lane is this one, a planned test not reported once, a crash of a file's editor at exit), and the committed
+allow list parses."""
 
 from __future__ import annotations
 
@@ -75,6 +76,16 @@ class Gate(unittest.TestCase):
         self.assertIn("mcp_gate: FAIL: test_b.py::test_z was reported and not planned", "\n".join(lines))
         code, _ = gate.gate(results(("test_a.py::test_x", "pass", ""), ("test_a.py::test_y", "pass", "")), ALLOWED, "mcp", plan)
         self.assertEqual(code, 0)
+
+    def test_an_exit_crash_fails_as_itself_and_no_plan_names_it(self):
+        plan = {"chunks": [{"file": "test_a.py", "tests": ["test_x"]}]}
+        res = results(("test_a.py::test_x", "pass", ""), ("test_a.py::(editor exit)", "fail", "killed by SIGSEGV as it exited"))
+        res["results"][1]["kind"] = "exit_crash"
+        code, lines = gate.gate(res, ALLOWED, "mcp", plan)
+        self.assertEqual(code, 1, lines)
+        text = "\n".join(lines)
+        self.assertIn("mcp_gate: FAIL: test_a.py::(editor exit) failed: killed by SIGSEGV as it exited", text)
+        self.assertNotIn("not planned", text)
 
 
 class AllowList(unittest.TestCase):
