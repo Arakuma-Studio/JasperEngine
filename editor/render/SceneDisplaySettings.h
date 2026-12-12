@@ -44,6 +44,8 @@ namespace jasperengine::editor{
         bool showFootTrails      = false;
         // the selected Animator's Mesh Space Rotation bones (docs/specs/mesh-space-rotation.md R30)
         bool showTorsoDirection  = false;
+        // the selected Spring Bones' chains, Angle Limits and colliders (skeleton-sharing-spring-bones-variations.md R35)
+        bool showSpringBones     = false;
         // S41 R21, in a 2D scene whose main camera has a Pixel Perfect Camera: the wheel in whole
         // pixel steps, the art-pixel grid from 6x, the snapped drawables, moves on whole pixels
         bool pixelZoom           = true;

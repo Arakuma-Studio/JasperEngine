@@ -50,6 +50,14 @@ namespace jasperengine{
         // Unity's Preserve Hierarchy: the next load gives every glTF node an entity of its own
         void setPreserveHierarchy(bool preserve);
         bool isPreserveHierarchy() const;
+
+        // Wear on Skeleton (Unity's Root Bone): the GameObject whose Model's bones this model's
+        // skins use (NULL_ENTITY: its own). A refused source (no Model, itself, a cycle) logs an
+        // error and changes nothing; the skins follow at the next update
+        void setRootBoneSource(Entity source);
+        Entity getRootBoneSource() const;
+        // the skins' joints that found no bone of the source (they keep the model's own)
+        std::vector<std::string> getUnmatchedBones() const;
         // the entity animations getAnimation(index) reaches
         int getAnimationCount() const;
         Animation getAnimation(int index);
