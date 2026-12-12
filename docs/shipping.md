@@ -182,7 +182,10 @@ jasperengine-editor players remove <id>
 An engine checkout builds its own runtimes: `tools/build.sh players` (Linux; `PLAYER_PLATFORM=web`
 and `PLAYER_PLATFORM=android` for those), into `build/players/`, or into the directory
 `PLAYERS_OUT` names (inside the checkout or outside it); point the editor at them with
-`JASPER_PLAYERS_DIR=build/players` or `--players-dir`. Windows runtimes are built on Windows with
+`JASPER_PLAYERS_DIR=build/players` or `--players-dir`. Such a directory holds each runtime as `<dir>/<id>/`
+(not the cache's `<version>/<id>/`): a `--players-dir` without the build's runtime fails the build, naming what it
+holds; a `JASPER_PLAYERS_DIR` without it is one place among the others, and the build warns `W-PLAYERS-DIR` with
+the runtime it used. Windows runtimes are built on Windows with
 Visual Studio (`tools/ci/players-windows.sh <backend> development`), macOS and iOS ones on a Mac with
 Xcode (`tools/ci/players-apple.sh <macos-metal|macos-glcore|ios> development`); a computer that cannot
 build a platform's runtime still writes its source project (`jasperengine-editor export --platform
