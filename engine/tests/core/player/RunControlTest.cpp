@@ -141,6 +141,42 @@ TEST_F(RunControlFixture, ScreenshotDefaultsToTheLastFrame) {
     EXPECT_TRUE(dir.exists("last.png"));
 }
 
+// --screenshot-at (#989): the player's own frames at wall-clock times since launch, whatever the
+// window (none headless): every time passed is written from the next offscreen frame, a later one
+// waits for its time, and the run draws offscreen while one is pending
+TEST_F(RunControlFixture, TimedScreenshotsAreThePlayersFramesAtTheirTimes) {
+    test::TempDir dir;
+    LaunchOptions options;
+    options.headless = true;
+    options.screenshotsAt = {0.0, 0.0, 0.05, 1000.0};
+    options.screenshotDir = dir.path();
+    configureIdle(options);
+    EXPECT_TRUE(RunControl::isActive());
+    EXPECT_TRUE(RunControl::wantsScreenshot()) << "drawn offscreen from the first frame";
+    // a frame drawn on screen (no reader) writes nothing: the next offscreen one does
+    RunControl::frameDrawn(false, FrameReader());
+    EXPECT_FALSE(dir.exists("at-0.png"));
+    int reads = 0;
+    ASSERT_TRUE(RunControl::wantsOffscreenFrame());
+    RunControl::frameDrawn(false, fakeFrame(&reads));
+    EXPECT_EQ(reads, 1) << "one read for every shot due";
+    EXPECT_TRUE(dir.exists("at-0.png"));
+    EXPECT_TRUE(dir.exists("at-1.png"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    ASSERT_TRUE(RunControl::wantsOffscreenFrame());
+    RunControl::frameDrawn(false, fakeFrame(&reads));
+    const std::string png = dir.read("at-2.png");
+    ASSERT_GT(png.size(), 8u);
+    EXPECT_EQ(png.substr(1, 3), "PNG");
+    EXPECT_FALSE(RunControl::wantsOffscreenFrame()) << "1000 s is not due";
+    EXPECT_TRUE(RunControl::wantsScreenshot()) << "still pending";
+    RunControl::frameDrawn(false, fakeFrame(&reads));
+    EXPECT_FALSE(dir.exists("at-3.png"));
+    EXPECT_EQ(reads, 2) << "no read while nothing is due";
+    // a run stopped before a shot is not a failed run: the caller reports the missing shot
+    EXPECT_EQ(RunControl::finish(), EXIT_OK);
+}
+
 namespace {
     // shaders still being created for the first frames asked (spec S32)
     int pendingProbes = 0;
