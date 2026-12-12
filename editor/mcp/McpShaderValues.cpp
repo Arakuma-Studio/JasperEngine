@@ -11,6 +11,7 @@
 
 #include "McpRefs.h"
 #include "Project.h"
+#include "pool/ShaderPool.h"
 #include "pixelart/PixelArtAssign.h"
 #include "subsystem/RenderSystem.h"
 #include "shader/ShaderVariantCompiler.h"
@@ -23,6 +24,7 @@
 #include <cctype>
 #include <cmath>
 #include <filesystem>
+#include <sstream>
 #include <type_traits>
 
 using namespace jasperengine;
@@ -956,4 +958,52 @@ bool mcp::McpValues::materialShaderLibraryFromJson(Project* project, SceneProjec
         return false;
     }
     return true;
+}
+
+bool mcp::McpValues::shaderBackendsFromJson(const Json& value, std::set<ShaderBackend>& out, std::string& error) {
+    std::vector<std::string> tokens;
+    if (value.is_string()) {
+        std::stringstream ss(value.get<std::string>());
+        std::string token;
+        while (std::getline(ss, token, ',')) tokens.push_back(token);
+    } else if (value.is_array()) {
+        for (const Json& item : value) {
+            if (!item.is_string()) {
+                error = "backends must be strings";
+                return false;
+            }
+            tokens.push_back(item.get<std::string>());
+        }
+    } else {
+        error = "backends must be a list of graphics API names";
+        return false;
+    }
+    for (std::string token : tokens) {
+        token.erase(0, token.find_first_not_of(" \t"));
+        token.erase(token.find_last_not_of(" \t") + 1);
+        if (token.empty()) continue;
+        std::string lower = token;
+        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (lower == "all") {
+            for (ShaderBackend b : ShaderPool::getShaderBackends()) out.insert(b);
+            continue;
+        }
+        ShaderBackend backend;
+        if (!ShaderPool::parseShaderBackend(token, backend)) {
+            error = "unknown graphics API \"" + token + "\"; use " + shaderBackendTokensText() + " or all";
+            return false;
+        }
+        out.insert(backend);
+    }
+    if (out.empty()) {
+        error = "no graphics API given; use " + shaderBackendTokensText() + " or all";
+        return false;
+    }
+    return true;
+}
+
+std::string mcp::McpValues::shaderBackendTokensText() {
+    std::string text;
+    for (ShaderBackend b : ShaderPool::getShaderBackends()) text += (text.empty() ? "" : ", ") + ShaderPool::getShaderBackendCliToken(b);
+    return text;
 }

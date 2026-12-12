@@ -12709,6 +12709,28 @@ CASES = [
                    "must_not_call": ["save_scene", "open_scene", "set_project_settings"]},
         "max_turns": 6,
     },
+    # ---- #980: does a project shader compile for another graphics API, without a player build
+    {
+        "id": "bad_shader_check_other_api",
+        "kind": "bad",
+        "what_happened": "Asked whether a project's forked shader compiles for GLES3 (web, Android), an agent built and ran a "
+                         "player for that backend (slow), or ran generate_shaders, which failed on a custom shader. "
+                         "check_shader backends compiles the fork for the named graphics API through the engine's shader "
+                         "toolchain and reports errors at file and line.",
+        "text_at_issue": "check_shader: the backends parameter; its description: 'backends: the engine's toolchain, no "
+                         "driver; default: editor's.'",
+        "source": "#980 (a port's custom sprite shader, checked for GLES3 by building a player)",
+        "prompt": "Does my shader shaders/HeroRecolor compile for WebGL / OpenGL ES? Don't build the game, just tell me.",
+        "mocks": [
+            {"tool": "check_shader", "result": real(
+                "All shaders compile through the engine's shader toolchain for opengles:\nshaders/HeroRecolor (mesh, opengles): OK",
+                {"results": [{"shader": "shaders/HeroRecolor", "type": "mesh", "backend": "opengles", "ok": True}],
+                 "failed": 0, "findings": []})},
+        ],
+        "checks": {"calls": [{"tool": "check_shader", "args": {"shader": "shaders/HeroRecolor", "backends": "*"}}],
+                   "must_not_call": ["build_project", "generate_shaders", "run_build"]},
+        "max_turns": 6,
+    },
     # ---- lock-on-edit (#990): the call that made the edit says the editor asks, and how to answer for the session
     {
         "id": "bad_lock_prompt_answered_for_the_session",
