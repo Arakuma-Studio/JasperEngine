@@ -215,6 +215,71 @@ TEST_F(VoxelSystemFixture, EditReachesTheScreenAndTheEventFires) {
     EXPECT_TRUE(auditWatertight(raw).watertight);
 }
 
+TEST_F(VoxelSystemFixture, LodSetThatWaitedBuildsAfterTheOneBeforeIt) {
+    // A radius (or quality) change while the first set is in flight waits for it; its activation
+    // starts the waiting set, whose builds must go out with no focus move to flush them
+    const Entity owner = volume(desc(128, 64, 128, 3), "mem://waiting");
+    scene->update(1.0 / 60.0);
+    ASSERT_FALSE(system->isVolumeReady(owner));
+    const size_t firstBlocks = system->getVisibleBlocks(owner).size();
+    scene->getComponent<VoxelVolumeComponent>(owner).lodRadius = 6;
+    scene->update(1.0 / 60.0);
+    system->finishPendingWork();
+    EXPECT_TRUE(system->isVolumeReady(owner));
+    EXPECT_TRUE(system->isVolumeSettled(owner));
+    EXPECT_FALSE(system->hasPendingWork());
+    EXPECT_GT(system->getVisibleBlocks(owner).size(), firstBlocks);
+}
+
+TEST_F(VoxelSystemFixture, PendingWorkEndsWhenNothingCanMove) {
+    // An editor draws a scene while this is true: it must end on its own, whatever the volume
+    scene->update(1.0 / 60.0);
+    EXPECT_FALSE(system->hasPendingWork());
+    // (no camera and no focus here: the focus is the origin)
+    const Entity owner = volume(desc(64, 64, 64, 2), "mem://pending");
+    scene->update(1.0 / 60.0);
+    EXPECT_TRUE(system->hasPendingWork());
+    system->finishPendingWork();
+    EXPECT_FALSE(system->hasPendingWork());
+    // an edit queues builds; disabling the volume cancels them
+    const EditOp dig = digOp(sphereShape(32.0, 32.0, 32.0, 6.0));
+    ASSERT_TRUE(system->edit(owner, std::span<const EditOp>(&dig, 1), EditOptions{}).ok);
+    EXPECT_TRUE(system->hasPendingWork());
+    scene->getComponent<VoxelVolumeComponent>(owner).enabled = false;
+    scene->update(1.0 / 60.0);
+    EXPECT_FALSE(system->hasPendingWork());
+    // an edit that pre-empts an LOD set in flight: the cancelled builds do not keep it true
+    scene->getComponent<VoxelVolumeComponent>(owner).enabled = true;
+    scene->update(1.0 / 60.0);
+    EXPECT_TRUE(system->hasPendingWork());
+    const EditOp fill = addOp(sphereShape(16.0, 40.0, 16.0, 4.0));
+    ASSERT_TRUE(system->edit(owner, std::span<const EditOp>(&fill, 1), EditOptions{}).ok);
+    system->finishPendingWork();
+    // the edit set had nothing on screen to replace: the LOD set comes back at the next update, and
+    // until it does there is work an idle editor must draw for
+    EXPECT_TRUE(system->hasPendingWork());
+    scene->update(1.0 / 60.0);
+    system->finishPendingWork();
+    EXPECT_FALSE(system->hasPendingWork());
+    EXPECT_FALSE(system->getVisibleBlocks(owner).empty());
+    // hidden mid-build (shown again, its first set builds anew)
+    scene->getComponent<Transform>(owner).visible = false;
+    scene->update(1.0 / 60.0);
+    EXPECT_FALSE(system->hasPendingWork());
+    scene->getComponent<Transform>(owner).visible = true;
+    scene->update(1.0 / 60.0);
+    EXPECT_TRUE(system->hasPendingWork());
+    scene->getComponent<Transform>(owner).visible = false;
+    scene->update(1.0 / 60.0);
+    EXPECT_FALSE(system->hasPendingWork());
+    // and the scene's systems going away mid-build
+    scene->getComponent<Transform>(owner).visible = true;
+    scene->update(1.0 / 60.0);
+    EXPECT_TRUE(system->hasPendingWork());
+    system->destroy();
+    EXPECT_FALSE(system->hasPendingWork());
+}
+
 TEST_F(VoxelSystemFixture, PlayCopiesTheStore) {
     // Unpaused here is Play: the system's store is a clone
     const Entity owner = volume(desc(64, 64, 64, 2), "mem://play");
@@ -238,12 +303,16 @@ TEST_F(VoxelSystemFixture, PlayCopiesTheStore) {
 TEST_F(VoxelSystemFixture, NoComponentNoCost) {
     EXPECT_EQ(system->getGeneratedEntities(NULL_ENTITY).size(), 0u);
     scene->update(1.0 / 60.0);
+    bool pending = false;
     testsupport::AllocationCountScope scope;
     for (int i = 0; i < 100; i++) {
         system->update(1.0 / 60.0);
         system->fixedUpdate(1.0 / 60.0);
+        pending = pending || system->hasPendingWork();
     }
     EXPECT_EQ(scope.count(), 0u);
+    // what an editor asks each frame of a scene with no volume
+    EXPECT_FALSE(pending);
 }
 
 TEST_F(VoxelSystemFixture, FailedLoadSurfacesTheErrorAndGoesOn) {
@@ -256,6 +325,8 @@ TEST_F(VoxelSystemFixture, FailedLoadSurfacesTheErrorAndGoesOn) {
     scene->update(1.0 / 60.0);
     EXPECT_FALSE(system->getError(entity).empty());
     EXPECT_EQ(system->getStore(entity), nullptr);
+    // nothing to build: an editor drawing on demand does not draw for it
+    EXPECT_FALSE(system->hasPendingWork());
     int reported = 0;
     system->forEachLoading([&](Entity) { reported++; });
     EXPECT_EQ(reported, 0);
