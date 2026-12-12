@@ -2180,6 +2180,20 @@ OVERRIDES.update({
 OVERRIDES[('Animator', 'setLayerMeshSpaceRotation')] = {'overloads': [([('layer', 'integer|string'), ('enabled', 'boolean')], '')]}
 OVERRIDES[('Animator', 'getLayerMeshSpaceRotation')] = {'overloads': [([('layer', 'integer|string')], 'boolean')]}
 
+# skeleton-sharing-spring-bones-variations.md R15, R39: read from the stack (a GameObject or its id,
+# a chain by index or name, a table of settings)
+OVERRIDES[('Model', 'getUnmatchedBones')] = {
+    'doc': ["The names of the skins' joints that found no bone of the Root Bone Source (they keep the model's own)."],
+    'overloads': [([], 'string[]')]}
+OVERRIDES[('SpringBones', 'getChain')] = {
+    'doc': ["A chain's settings by index (0-based) or name; an unknown chain is an error."],
+    'overloads': [([('chain', 'integer|string')], '{name: string, rootBone: string, enabled: boolean, stiffness: number, damping: number, '
+                                                  'gravity: Vector3, drag: number, angleLimit: number, radius: number}')]}
+OVERRIDES[('SpringBones', 'setChain')] = {
+    'doc': ["Sets the fields the table gives of a chain (by index, 0-based, or name), clamped to their ranges."],
+    'overloads': [([('chain', 'integer|string'), ('settings', '{enabled?: boolean, stiffness?: number, damping?: number, gravity?: Vector3, '
+                                                             'drag?: number, angleLimit?: number, radius?: number}')], '')]}
+
 # Line and Trail Renderers (lines and trails spec 6.6): the points by 0-based index (Unity's
 # SetPosition / GetPosition); an index out of range raises an error naming positionCount.
 # setPosition(x, y[, z]) is still the GameObject's own position
@@ -2809,6 +2823,16 @@ OVERRIDES.update({
     ('Audio', 'getMusicPosition'): {
         'doc': ['Where the music is on its beat grid (bar and beat 1-based, 0 before the first beat); nil without music or tempo.'],
         'overloads': [([], 'MusicPosition?')]},
+    # docs/specs/ambience-zones.md R14
+    ('Audio', 'setAmbience'): {
+        'doc': ['Plays these Sound Events (a path or GUID, a list of them; {} is silence) as the ambience in place of the',
+                "Ambience Zones' choice, crossfaded over opts.fade (default 1 s), with opts.snapshot; until",
+                "Audio.setAmbience(nil [, opts]) hands back to the zones (default the active zone's Fade Time). Ends at Play stop."],
+        'overloads': [([('events', 'string|string[]|nil'), ('opts?', 'AmbienceOptions')], '')]},
+    ('Audio', 'getAmbience'): {
+        'doc': ['What the ambience plays now: the active zone (nil without one or under an override), its events, whether',
+                'it is crossfading, whether a script overrides the zones, and the snapshot it holds.'],
+        'overloads': [([], 'AmbienceStatus')]},
     ('SoundHandle', 'fadeOut'): {
         'doc': ['To silence over `seconds`, then stops (opts.pause: pauses); the volume is put back.'],
         'overloads': [([('seconds', 'number'), ('opts?', 'AudioFadeOutOptions')], '')]},
@@ -3023,6 +3047,8 @@ PROPERTY_OVERRIDES = {
     ('Mesh', 'material'): ('Material', True),
     # the active GPU quirks' names
     ('Device', 'gpuQuirks'): ('string[]', True),
+    # Wear on Skeleton: a GameObject or its id; nil when the model wears its own skeleton
+    ('Model', 'rootBoneSource'): ('GameObject|nil', False),
     # the Particle System module views (binding/stubs/ParticleSystemModules.lua, from
     # tools/gen_particle_stubs.py): live views, not copies
     **{('ParticleSystem', _m): ('ParticleSystem' + _m[0].upper() + _m[1:] + 'Module', False) for _m in (
@@ -3825,6 +3851,9 @@ OVERRIDES[('Fog', 'clearOverride')] = {
     'doc': ['Drops the script\'s writes to the field in Play: the profile, blend and zones show again.'],
     'overloads': [([('field', 'string')], '')]}
 PROPERTY_OVERRIDES[('Fog', 'profile')] = ('FogProfile|nil', False)
+# docs/specs/ambience-zones.md R25: the zone's events as paths (a copy: assign the whole list), its box size
+PROPERTY_OVERRIDES[('AmbienceZoneComponent', 'events')] = ('string[]', True)
+PROPERTY_OVERRIDES[('AmbienceZoneComponent', 'size')] = ('Vector3', True)
 PROPERTY_OVERRIDES[('FogZone', 'profile')] = ('FogProfile|nil', False)
 
 # S48 PixelFX player: lua_CFunctions taking a GameObject, an effect name and an options table

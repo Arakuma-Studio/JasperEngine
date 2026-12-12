@@ -55,6 +55,8 @@ namespace {
             "Screen lines are unchanged; a tier never turns Cavity off.", OverrideKind::Cap, true, 4.0f, 16.0f, true, nullptr, 0},
         {"simulation_distance", "Simulation Distance", "Multiplies every Simulation Culling distance: below 1 simulates a smaller radius.",
             OverrideKind::Multiplier, false, 0.25f, 1.0f, false, nullptr, 0},
+        {"spring_bones", "Spring Bones", "Off turns Spring Bones off on this tier: hair, tails and cloth chains show the animation alone.",
+            OverrideKind::Off, true, 0.0f, 0.0f, false, kDeviceOffNames, 1},
     };
 
     template<size_t N>

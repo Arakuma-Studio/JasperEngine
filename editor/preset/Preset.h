@@ -24,6 +24,7 @@
 #include "ecs/Entity.h"
 
 #include "mcp/McpJson.h"
+#include "util/YamlValue.h"
 #include "yaml-cpp/yaml.h"
 
 #include <filesystem>
@@ -44,8 +45,8 @@ namespace jasperengine::editor {
     struct Preset {
         ComponentType type = ComponentType::Transform;
         std::vector<std::string> excluded;   // property names (reflection field names)
-        YAML::Node values;                   // the component's encode
-        YAML::Node unknown;                  // keys this version does not know, kept on save
+        YamlValue values;                    // the component's encode
+        YamlValue unknown;                   // keys this version does not know, kept on save
     };
 
     namespace presets {

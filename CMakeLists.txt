@@ -1004,6 +1004,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/reflect/components/OutlineReflect.cpp
     ${EDITOR_DIR}/reflect/components/DecalProjectorReflect.cpp
     ${EDITOR_DIR}/reflect/components/SpriteSkinReflect.cpp
+    ${EDITOR_DIR}/reflect/components/SpringBonesReflect.cpp
     ${EDITOR_DIR}/reflect/components/TilemapReflect.cpp
     # pixel art (S41: the editor's side of the Pixel Perfect Camera)
     ${EDITOR_DIR}/pixelart/PixelPerfectEditor.cpp
@@ -1312,6 +1313,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/animation/AnimationClipDocument.cpp
     ${EDITOR_DIR}/animation/AnimatorAssetDocument.cpp
     ${EDITOR_DIR}/animation/AnimatorAssetUsers.cpp
+    ${EDITOR_DIR}/animation/ModelWearEdit.cpp
     ${EDITOR_DIR}/animation/PreviewParticles.cpp
     ${EDITOR_DIR}/animation/ClipConverters.cpp
     ${EDITOR_DIR}/animation/ClipRecordHooks.cpp
@@ -1631,6 +1633,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/render/gizmo/ViewportGizmo.cpp
     ${EDITOR_DIR}/render/gizmo/FieldGizmos.cpp
     ${EDITOR_DIR}/render/gizmo/FieldGizmoView.cpp
+    ${EDITOR_DIR}/render/gizmo/ZoneGizmos.cpp
+    ${EDITOR_DIR}/render/gizmo/ZoneGizmoView.cpp
     ${EDITOR_DIR}/render/preview/MaterialRender.cpp
     ${EDITOR_DIR}/render/preview/MeshPreviewRender.cpp
     ${EDITOR_DIR}/render/preview/DirectionRender.cpp
@@ -2002,6 +2006,7 @@ jasperengine_skip_unity_build(
         ${EDITOR_DIR}/tests/stream/StreamSortingTest.cpp
         ${EDITOR_DIR}/tests/texsynth/TexSynthTest.cpp
         ${EDITOR_DIR}/tests/util/FbxImportTest.cpp
+        ${EDITOR_DIR}/tests/util/YamlValueTest.cpp
         ${EDITOR_DIR}/tests/util/NormalMapTiltTest.cpp
         ${EDITOR_DIR}/tests/vcs/SceneDiffTest.cpp
         ${EDITOR_DIR}/tests/vcs/SceneMergeTest.cpp
