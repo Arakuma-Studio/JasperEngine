@@ -255,7 +255,13 @@ TEST_F(VoxelSystemFixture, PendingWorkEndsWhenNothingCanMove) {
     const EditOp fill = addOp(sphereShape(16.0, 40.0, 16.0, 4.0));
     ASSERT_TRUE(system->edit(owner, std::span<const EditOp>(&fill, 1), EditOptions{}).ok);
     system->finishPendingWork();
+    // the edit set had nothing on screen to replace: the LOD set comes back at the next update, and
+    // until it does there is work an idle editor must draw for
+    EXPECT_TRUE(system->hasPendingWork());
+    scene->update(1.0 / 60.0);
+    system->finishPendingWork();
     EXPECT_FALSE(system->hasPendingWork());
+    EXPECT_FALSE(system->getVisibleBlocks(owner).empty());
     // hidden mid-build (shown again, its first set builds anew)
     scene->getComponent<Transform>(owner).visible = false;
     scene->update(1.0 / 60.0);

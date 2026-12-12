@@ -1114,7 +1114,10 @@ bool VoxelSystem::hasPendingWork() const{
     if (states.empty()) return false;
     if (queue && (queue->queued() > 0 || queue->inFlight() > 0)) return true;
     for (const auto& item : states){
-        if (!item.second->uploadQueue.empty() || item.second->scheduler.hasRequests()) return true;
+        const voxel::ChangeSetScheduler& scheduler = item.second->scheduler;
+        if (!item.second->uploadQueue.empty() || scheduler.hasRequests()) return true;
+        // an edit set went on screen: the next update asks for the LOD set again (updateFocus)
+        if (item.second->store && scheduler.wantsLodRefresh() && scheduler.inFlight() == 0) return true;
     }
     return false;
 }
