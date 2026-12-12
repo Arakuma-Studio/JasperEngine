@@ -12,6 +12,10 @@
 #include "subsystem/MeshSystem.h"
 #include "subsystem/PhysicsSystem.h"
 
+#ifdef JASPERENGINE_PHYSICS_3D
+#include "Jolt/Physics/Collision/TransformedShape.h"
+#endif
+
 #include <cstdio>
 
 namespace JoltShapeBuilderTest_cpp {
@@ -114,13 +118,17 @@ TEST(ScenePhysics, ChildMeshHullBeforeAnyTransformPass) {
         bool nested;
         BodyType type;
         bool attached;
+        bool later;
     };
     const Case cases[] = {
-        {"kinematic, nested", true, BodyType::KINEMATIC, false},
-        {"static, nested", true, BodyType::STATIC, false},
-        {"dynamic, nested", true, BodyType::DYNAMIC, false},
-        {"attached to the kinematic root's body, nested", true, BodyType::KINEMATIC, true},
-        {"kinematic, one level", false, BodyType::KINEMATIC, false},
+        {"kinematic, nested", true, BodyType::KINEMATIC, false, false},
+        {"static, nested", true, BodyType::STATIC, false, false},
+        {"dynamic, nested", true, BodyType::DYNAMIC, false, false},
+        {"attached to the kinematic root's body, nested", true, BodyType::KINEMATIC, true, false},
+        {"kinematic, one level", false, BodyType::KINEMATIC, false, false},
+        // made after frames ran (a pooled GameObject enabled again): right before the fix too
+        {"kinematic, nested, made after a transform pass", true, BodyType::KINEMATIC, false, true},
+        {"kinematic, one level, made after a transform pass", false, BodyType::KINEMATIC, false, true},
     };
     for (const Case& c : cases) {
         TestScene t;
@@ -152,9 +160,33 @@ TEST(ScenePhysics, ChildMeshHullBeforeAnyTransformPass) {
         body.attachToParentBody = c.attached;
 
         PhysicsSystem* physics = t.scene.getSystem<PhysicsSystem>().get();
+        if (c.later) {
+            t.resolve();
+        }
         physics->loadForScripts();
         physics->fixedUpdate(1.0 / 60.0);
         t.resolve();
+
+        // the hull's world bounds are the drawn box's (one body, one collider)
+        if (!c.attached) {
+            const Matrix4& drawn = t.transform(node).modelMatrix;
+            Vector3 low(1e9f, 1e9f, 1e9f);
+            Vector3 high(-1e9f, -1e9f, -1e9f);
+            for (int i = 0; i < 8; i++) {
+                const Vector3 corner = drawn * Vector3((i & 1) ? 0.5f : -0.5f, (i & 2) ? 0.5f : -0.5f, (i & 4) ? 0.5f : -0.5f);
+                low = Vector3(std::fmin(low.x, corner.x), std::fmin(low.y, corner.y), std::fmin(low.z, corner.z));
+                high = Vector3(std::fmax(high.x, corner.x), std::fmax(high.y, corner.y), std::fmax(high.z, corner.z));
+            }
+            const JPH::BodyID id = t.scene.getComponent<RigidbodyComponent>(owner).body;
+            const JPH::AABox bounds = physics->getWorld3D()->GetBodyInterface().GetTransformedShape(id).GetWorldSpaceBounds();
+            const Vector3 hullLow(bounds.mMin.GetX(), bounds.mMin.GetY(), bounds.mMin.GetZ());
+            const Vector3 hullHigh(bounds.mMax.GetX(), bounds.mMax.GetY(), bounds.mMax.GetZ());
+            const float tolerance = 0.03f;
+            EXPECT_TRUE((hullLow - low).length() < tolerance && (hullHigh - high).length() < tolerance)
+                << c.name << ": hull bounds (" << hullLow.x << ", " << hullLow.y << ", " << hullLow.z << ") - (" << hullHigh.x << ", "
+                << hullHigh.y << ", " << hullHigh.z << "), drawn mesh (" << low.x << ", " << low.y << ", " << low.z << ") - (" << high.x
+                << ", " << high.y << ", " << high.z << ")";
+        }
 
         // the top of the drawn box (turned about y only, so its top face is level)
         const Vector3 top = t.transform(node).modelMatrix * Vector3(0, 0.5f, 0);
@@ -168,6 +200,34 @@ TEST(ScenePhysics, ChildMeshHullBeforeAnyTransformPass) {
         RayReturn origin = Ray(Vector3(0, 20.0f, 0), Vector3(0, -40.0f, 0)).intersects(&t.scene, RayFilter::BODY_3D);
         EXPECT_FALSE(origin.hit) << c.name << ": a hull at (" << origin.point.x << ", " << origin.point.y << ", " << origin.point.z << ")";
     }
+}
+
+// A box on a child attached to its parent's body, made before any transform pass ran (a prebuilt
+// player's start), takes the child's world scale (here the outer instance's 2): the size it is
+// drawn at, not the unit scale of a Transform no pass resolved yet
+TEST(ScenePhysics, AttachedChildBoxBeforeAnyTransformPass) {
+    TestScene t;
+    const Entity outer = t.entity(Vector3(-30, 2, 12));
+    t.setRotation(outer, axisAngle(Vector3(0, 1, 0), 0.6f));
+    t.setScale(outer, Vector3(2, 2, 2));
+    const Entity root = t.entity(Vector3(6, 1, -4), outer);
+    t.setRotation(root, axisAngle(Vector3(0, 1, 0), -0.9f));
+    Collider3D& own = t.collider(root, Collider3DType::BOX, BodyType::KINEMATIC);
+    own.width = 0.2f; own.height = 0.2f; own.depth = 0.2f;
+    const Entity child = t.entity(Vector3(1.5f, 0, 0), root);
+    Collider3D& box = t.collider(child, Collider3DType::BOX, BodyType::KINEMATIC);
+    box.width = 1; box.height = 1; box.depth = 1;
+    t.scene.getComponent<RigidbodyComponent>(child).attachToParentBody = true;
+
+    PhysicsSystem* physics = t.scene.getSystem<PhysicsSystem>().get();
+    physics->loadForScripts();
+    physics->fixedUpdate(1.0 / 60.0);
+    t.resolve();
+
+    const Vector3 top = t.transform(child).modelMatrix * Vector3(0, 0.5f, 0);
+    RayReturn hit = Ray(Vector3(top.x, top.y + 20.0f, top.z), Vector3(0, -40.0f, 0)).intersects(&t.scene, RayFilter::BODY_3D);
+    ASSERT_TRUE(hit.hit);
+    EXPECT_NEAR(hit.point.y, top.y, 0.02f);
 }
 
 // Plates and discs thinner than Jolt's 5 cm convex radius build (they used to fail): a thin

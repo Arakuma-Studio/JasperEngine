@@ -82,12 +82,20 @@ namespace {
 
 }
 
+namespace {
+    // the world scale a shape is built with, as the next transform pass makes it: a prebuilt
+    // player builds the bodies before any pass ran, when an attached child's is not resolved
+    Vector3 shapeWorldScale(Scene* scene, Entity entity){
+        return scene->findComponent<Transform>(entity) ? computeWorldPose(*scene, entity).scale : Vector3::UNIT_SCALE;
+    }
+}
+
 Matrix4 JoltShapeBuilder::meshToBodyMatrix(Scene* scene, Entity bodyEntity, Entity meshEntity){
     Transform* meshTransform = scene->findComponent<Transform>(meshEntity);
     Transform* bodyTransform = scene->findComponent<Transform>(bodyEntity);
 
     if (meshEntity == bodyEntity || !meshTransform || !bodyTransform){
-        return Matrix4::scaleMatrix(entityWorldScale(scene, meshEntity));
+        return Matrix4::scaleMatrix(shapeWorldScale(scene, meshEntity));
     }
 
     // world poses as the next transform pass makes them: a prebuilt player builds the bodies
@@ -355,7 +363,7 @@ JPH::ShapeRefC JoltShapeBuilder::buildColliderShape(Scene* scene, Entity entity,
 
 JPH::ShapeRefC JoltShapeBuilder::buildColliderLeaf(Scene* scene, Entity entity, const Collider3D& shapeData, std::string* error,
                                                    const JPH::PhysicsMaterial* material){
-    const Vector3 entityScale = entityWorldScale(scene, entity);
+    const Vector3 entityScale = shapeWorldScale(scene, entity);
     const Vector3 absEntityScale = absScale(entityScale);
 
     if (shapeData.type == Collider3DType::BOX){
