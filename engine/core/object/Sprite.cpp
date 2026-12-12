@@ -348,6 +348,7 @@ void Sprite::setFrame(int id){
         }
         spritecomp.frame = id;
         spritecomp.resolveFrameName = false;
+        spritecomp.frameUnresolved = false;
         // a sheet not loaded yet (#1016: an import still running): checked when it arrives
         spritecomp.frameRequested = !sheet;
         if (!sheet){
@@ -373,6 +374,7 @@ void Sprite::setFrame(const std::string& name){
             spritecomp.frame = 0;
             spritecomp.resolveFrameName = false;
             spritecomp.frameRequested = true;
+            spritecomp.frameUnresolved = false;
             return;
         }
         const int index = sheet->findFrame(name);
@@ -383,6 +385,7 @@ void Sprite::setFrame(const std::string& name){
         spritecomp.frame = index;
         spritecomp.resolveFrameName = false;
         spritecomp.frameRequested = false;
+        spritecomp.frameUnresolved = false;
         return;
     }
     for (unsigned int id = 0; id < spritecomp.numFramesRect; id++) {
@@ -485,6 +488,7 @@ void Sprite::setSheet(const std::string& path){
     spritecomp.frameName.clear();
     spritecomp.resolveFrameName = false;
     spritecomp.frameRequested = false;
+    spritecomp.frameUnresolved = false;
     spritecomp.playingTag.clear();
     spritecomp.tagPlaying = false;
     spritecomp.tagRequested = false;
@@ -534,8 +538,9 @@ std::string Sprite::getFrameName() const{
         const int shown = MeshSystem::shownInlineFrame(spritecomp, getComponent<MeshComponent>());
         return shown >= 0 ? spritecomp.framesRect[(size_t)shown].name : std::string();
     }
-    // #1016: a frame chosen by name before the sheet was loaded: that name until it is shown
-    if (spritecomp.frameRequested && !spritecomp.frameName.empty()){
+    // #1016: a frame chosen by name before the sheet was loaded, or one the loaded sheet lacks:
+    // that name until it is shown
+    if ((spritecomp.frameRequested || spritecomp.frameUnresolved) && !spritecomp.frameName.empty()){
         return spritecomp.frameName;
     }
     if (std::shared_ptr<const SpriteSheetData> sheet = getSheetData()){

@@ -191,6 +191,75 @@ namespace {
         return path;
     }
 
+    // the component as the cook writes it (what an export or a saved copy holds), read back into
+    // `copy`: the entity it went to
+    Entity cookedCopy(Scene& scene, Entity entity, Scene& copy){
+        const cook::ComponentTable* table = cook::findComponentTableByName("SpriteComponent");
+        EXPECT_NE(table, nullptr);
+        const Entity to = copy.createEntity();
+        if (!table){
+            return to;
+        }
+        cook::StringTable strings;
+        cook::Writer writer(strings, [](Entity e) { return static_cast<uint32_t>(e); });
+        cook::WriteContext writeContext;
+        writeContext.registry = &scene;
+        writeContext.entity = entity;
+        cook::writeComponent(writer, *table, &scene.getComponent<SpriteComponent>(entity), writeContext);
+        cook::Reader reader(std::span<const uint8_t>(writer.data().data(), writer.data().size()), strings.strings(),
+                            [](uint32_t id) { return static_cast<Entity>(id); });
+        cook::LoadContext loadContext;
+        loadContext.registry = &copy;
+        loadContext.scene = &copy;
+        loadContext.entity = to;
+        EXPECT_TRUE(cook::readComponent(reader, loadContext));
+        EXPECT_FALSE(reader.failed()) << reader.error();
+        return to;
+    }
+
+    // a sheet that holds one frame (a wrong or short sheet: #1015's fallback, a reimport under way)
+    // until mend(), then its frames walk_0..walk_4 (8 x 8 cells of one page)
+    struct ShortSheet {
+        std::string path;
+        std::shared_ptr<std::atomic<bool>> mended;
+
+        void mend() const{
+            mended->store(true);
+            SpriteSheetPool::invalidate(path);
+        }
+    };
+
+    ShortSheet shortSheet(const std::string& name){
+        ShortSheet sheet;
+        sheet.path = "s1016-sprite-test://" + name;
+        sheet.mended = std::make_shared<std::atomic<bool>>(false);
+        SpriteSheetData whole;
+        whole.pages.push_back({"s1016|sprite|" + name, 40, 8});
+        for (int i = 0; i < 5; i++){
+            SpriteFrame frame;
+            frame.name = "walk_" + std::to_string(i);
+            frame.rect = Rect(8.0f * (float)i, 0.0f, 8.0f, 8.0f);
+            frame.sourceSize = Vector2(8.0f, 8.0f);
+            whole.frames.push_back(frame);
+        }
+        SpriteSheetData single;
+        single.pages.push_back({"s1016|sprite|" + name, 40, 8});
+        SpriteFrame stem;
+        stem.name = name;
+        stem.rect = Rect(0.0f, 0.0f, 40.0f, 8.0f);
+        stem.sourceSize = Vector2(40.0f, 8.0f);
+        single.frames.push_back(stem);
+        auto wholeData = std::make_shared<const SpriteSheetData>(whole);
+        auto singleData = std::make_shared<const SpriteSheetData>(single);
+        std::shared_ptr<std::atomic<bool>> mended = sheet.mended;
+        const std::string path = sheet.path;
+        SpriteSheetPool::registerSource([path](const std::string& p){ return p == path; },
+                                        [wholeData, singleData, mended](const std::string&) -> std::shared_ptr<const SpriteSheetData> {
+                                            return mended->load() ? wholeData : singleData;
+                                        });
+        return sheet;
+    }
+
     // the texture rect a sprite shows for `frame` of a loaded sheet
     Rect frameRectOf(const LateSheet& late, const std::string& frame){
         SpriteScene reference;
@@ -526,30 +595,57 @@ TEST(SpriteTest, PendingFrameAndTagAreNotSaved){
     s.sprite->setSheet(late.path);
     s.sprite->setFrame("k2");
     s.sprite->playTag("walk");
-    const cook::ComponentTable* table = cook::findComponentTableByName("SpriteComponent");
-    ASSERT_NE(table, nullptr);
-
     Scene copy;
-    const Entity entity = copy.createEntity();
-    cook::StringTable strings;
-    cook::Writer writer(strings, [](Entity e) { return static_cast<uint32_t>(e); });
-    cook::WriteContext writeContext;
-    writeContext.registry = &s.scene;
-    writeContext.entity = s.sprite->getEntity();
-    cook::writeComponent(writer, *table, &s.scene.getComponent<SpriteComponent>(s.sprite->getEntity()), writeContext);
-    cook::Reader reader(std::span<const uint8_t>(writer.data().data(), writer.data().size()), strings.strings(),
-                        [](uint32_t id) { return static_cast<Entity>(id); });
-    cook::LoadContext loadContext;
-    loadContext.registry = &copy;
-    loadContext.scene = &copy;
-    loadContext.entity = entity;
-    ASSERT_TRUE(cook::readComponent(reader, loadContext));
-    EXPECT_FALSE(reader.failed()) << reader.error();
-
+    const Entity entity = cookedCopy(s.scene, s.sprite->getEntity(), copy);
     Sprite read(&copy, entity);
     EXPECT_EQ(read.getSheet(), late.path);
     EXPECT_EQ(read.getFrameName(), "k2");
     EXPECT_FALSE(read.isTagPlaying());
+}
+
+
+// a sprite drawn from a sheet that lacks its authored frame (#1015's one-frame fallback, a sheet
+// reimported shorter) keeps the authored frame and name: one error naming both, the clamped frame
+// drawn, nothing lost in what is saved; the right sheet arriving shows the frame, with no new error
+TEST(SpriteTest, ASheetLackingTheAuthoredFrameKeepsItUntilTheRightSheetArrives){
+    const ShortSheet sheet = shortSheet("authored");
+    test::LogCapture log;
+    SpriteScene s;
+    // as a scene decodes it
+    SpriteComponent& authored = s.scene.getComponent<SpriteComponent>(s.sprite->getEntity());
+    authored.sheet = sheet.path;
+    authored.frame = 3;
+    authored.frameName = "walk_3";
+    s.build();
+    s.build();
+    const auto errors = log.entries(D_LOG_ERROR, "sprite frame");
+    ASSERT_EQ(errors.size(), 1u) << log.describeErrors();
+    EXPECT_NE(errors[0].message.find("walk_3"), std::string::npos) << errors[0].message;
+    EXPECT_NE(errors[0].message.find(sheet.path), std::string::npos) << errors[0].message;
+    const SpriteComponent& kept = s.scene.getComponent<SpriteComponent>(s.sprite->getEntity());
+    EXPECT_EQ(kept.frame, 3);
+    EXPECT_EQ(kept.frameName, "walk_3");
+    EXPECT_EQ(s.sprite->getFrameName(), "walk_3");
+    {
+        SCOPED_TRACE("saved");
+        Scene copy;
+        const Entity entity = cookedCopy(s.scene, s.sprite->getEntity(), copy);
+        const SpriteComponent& saved = copy.getComponent<SpriteComponent>(entity);
+        EXPECT_EQ(saved.frame, 3);
+        EXPECT_EQ(saved.frameName, "walk_3");
+        EXPECT_EQ(saved.sheet.path, sheet.path);
+    }
+
+    sheet.mend();
+    s.build();
+    EXPECT_EQ(s.sprite->getFrameIndex(), 3);
+    EXPECT_EQ(s.sprite->getFrameName(), "walk_3");
+    SpriteScene reference;
+    reference.sprite->setSheet(sheet.path);
+    reference.sprite->setFrame("walk_3");
+    reference.build();
+    expectRect(s.textureRect(), reference.textureRect());
+    EXPECT_EQ(log.count(D_LOG_ERROR, "sprite frame"), 1u) << log.describeErrors();
 }
 
 }  // namespace SpriteTest_cpp

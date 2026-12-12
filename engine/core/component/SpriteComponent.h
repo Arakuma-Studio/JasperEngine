@@ -160,6 +160,9 @@ namespace jasperengine{
         // script chose before the sheet it set was loaded: checked against that sheet when it arrives
         bool frameRequested = false;
         bool tagRequested = false;
+        // the sheet loaded lacks the frame (frameName, else `frame`): the clamped frame is drawn and
+        // frame and frameName keep what was authored, found again when the sheet changes
+        bool frameUnresolved = false;
         bool builtSliced = false;         // the buffer holds the 9-slice mesh (16 vertices, not a 3x3 grid)
         // S45 R8: set while a legacy sprite draws from an atlas page; null otherwise (no cost)
         SpriteInlineAtlasRef inlineAtlas;

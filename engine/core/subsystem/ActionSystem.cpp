@@ -625,9 +625,10 @@ void ActionSystem::setSpriteTextureRect(MeshComponent& mesh, SpriteComponent& sp
     if (!sprite.sheet.empty()) {
         if (frameId >= 0){
             sprite.frame = frameId;
-            // (it replaces a frame a script chose before the sheet loaded: #1016)
-            if (sprite.frameRequested){
+            // (it replaces a frame a script chose before the sheet loaded, or one it lacks: #1016)
+            if (sprite.frameRequested || sprite.frameUnresolved){
                 sprite.frameRequested = false;
+                sprite.frameUnresolved = false;
                 sprite.frameName.clear();
             }
         }
