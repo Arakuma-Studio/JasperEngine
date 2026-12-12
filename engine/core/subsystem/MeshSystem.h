@@ -49,6 +49,7 @@ namespace jasperengine{
     struct ObjModelData;
     struct Submesh;
     struct TerrainFoliageLayer;
+    class EntityRegistry;
 
     class JASPERENGINE_API MeshSystem : public SubSystem {
 
@@ -221,6 +222,11 @@ namespace jasperengine{
         static Vector2 spriteDrawnWorldSize(const SpriteComponent& sprite, const MeshComponent* mesh);
         // the quad's local bounds around its pivot in world units, unflipped; false with nothing drawn
         static bool spriteLocalBounds(const SpriteComponent& sprite, const MeshComponent* mesh, Vector2& minOut, Vector2& maxOut);
+        // the same three for a GameObject's Sprite and its mesh (callers need no component header);
+        // (0, 0) and false without a Sprite
+        static Vector2 spriteDrawnPixels(EntityRegistry* registry, Entity entity);
+        static Vector2 spriteDrawnWorldSize(EntityRegistry* registry, Entity entity);
+        static bool spriteLocalBounds(EntityRegistry* registry, Entity entity, Vector2& minOut, Vector2& maxOut);
         // What a Terrain needs of its height and blend maps, whatever a file said: a save and the
         // generated code hold them too (the editor applies them on load and before a save)
         static void applyTerrainMapSettings(TerrainComponent& terrain);

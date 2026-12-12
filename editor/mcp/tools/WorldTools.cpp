@@ -1360,12 +1360,10 @@ const std::vector<std::pair<const char*, Collider3DType>>& collider3DTypes() {
 
 // Local 2D bounds of what the GameObject draws: sprite (with its pivot), mesh AABB, or rect size
 bool bounds2D(Scene* scene, Entity entity, Vector2& minOut, Vector2& maxOut, std::string& source) {
-    if (SpriteComponent* sprite = scene->findComponent<SpriteComponent>(entity)) {
-        // world units, around its pivot; a native size measured from its texture or frame (#1006)
-        if (MeshSystem::spriteLocalBounds(*sprite, scene->findComponent<MeshComponent>(entity), minOut, maxOut)) {
-            source = "sprite";
-            return true;
-        }
+    // a Sprite: world units, around its pivot; a native size measured from its texture or frame (#1006)
+    if (MeshSystem::spriteLocalBounds(scene, entity, minOut, maxOut)) {
+        source = "sprite";
+        return true;
     }
     if (MeshComponent* mesh = scene->findComponent<MeshComponent>(entity)) {
         const Vector3 lo = mesh->aabb.getMinimum(), hi = mesh->aabb.getMaximum();

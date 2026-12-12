@@ -1967,6 +1967,21 @@ bool MeshSystem::spriteLocalBounds(const SpriteComponent& sprite, const MeshComp
     return true;
 }
 
+Vector2 MeshSystem::spriteDrawnPixels(EntityRegistry* registry, Entity entity){
+    const SpriteComponent* sprite = registry ? registry->findComponent<SpriteComponent>(entity) : nullptr;
+    return sprite ? spriteDrawnPixels(*sprite, registry->findComponent<MeshComponent>(entity)) : Vector2(0.0f, 0.0f);
+}
+
+Vector2 MeshSystem::spriteDrawnWorldSize(EntityRegistry* registry, Entity entity){
+    const SpriteComponent* sprite = registry ? registry->findComponent<SpriteComponent>(entity) : nullptr;
+    return sprite ? spriteDrawnWorldSize(*sprite, registry->findComponent<MeshComponent>(entity)) : Vector2(0.0f, 0.0f);
+}
+
+bool MeshSystem::spriteLocalBounds(EntityRegistry* registry, Entity entity, Vector2& minOut, Vector2& maxOut){
+    const SpriteComponent* sprite = registry ? registry->findComponent<SpriteComponent>(entity) : nullptr;
+    return sprite && spriteLocalBounds(*sprite, registry->findComponent<MeshComponent>(entity), minOut, maxOut);
+}
+
 // createSprite sizes the inset by the frame, mirrored frames only flip the sign
 bool MeshSystem::changesSpriteInset(const SpriteComponent& sprite, const Rect& oldRect, const Rect& newRect){
     if (sprite.textureScaleFactor == 0)

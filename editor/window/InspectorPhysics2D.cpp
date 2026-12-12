@@ -14,7 +14,6 @@
 #include "component/Joint2DComponent.h"
 #include "component/Rigidbody2DComponent.h"
 #include "component/SpriteComponent.h"
-#include "component/MeshComponent.h"
 #include "component/TilemapCollider2DComponent.h"
 #include "sprite/SpriteSheet.h"
 #include "sprite/SpriteSheetPool.h"
@@ -310,7 +309,7 @@ void editor::InspectorWindow::drawRigidbody2DComponent(ComponentType cpType, Sce
         if (SpriteComponent* spriteComp = sceneProject->scene->findComponent<SpriteComponent>(entity)){
             // world units: the pixel size over its Pixels Per Unit (S41), a native size measured
             // from its texture or frame (#1006)
-            const Vector2 worldSize = MeshSystem::spriteDrawnWorldSize(*spriteComp, sceneProject->scene->findComponent<MeshComponent>(entity));
+            const Vector2 worldSize = MeshSystem::spriteDrawnWorldSize(sceneProject->scene, entity);
             if (worldSize.x > 0.0f){
                 width = worldSize.x;
             }

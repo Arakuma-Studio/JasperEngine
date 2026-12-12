@@ -19,7 +19,6 @@
 #include "component/NavMeshObstacleComponent.h"
 #include "component/NavMeshSurfaceComponent.h"
 #include "component/SpriteComponent.h"
-#include "component/MeshComponent.h"
 #include "component/TextComponent.h"
 #include "subsystem/ActionSystem.h"
 #include "subsystem/MeshSystem.h"
@@ -1594,9 +1593,8 @@ void editor::SceneRender::mouseClickEvent(float x, float y, std::vector<Entity> 
                 objectMatrixOffset[entity] = gizmoMatrix.inverse() * transform.modelMatrix;
             }
             if (signature.test(target->getComponentId<SpriteComponent>())){
-                SpriteComponent& sprite = target->getComponent<SpriteComponent>(entity);
                 // a native axis from its frame (#1006): resizing makes the size the sprite's own
-                objectSizeOffset[entity] = MeshSystem::spriteDrawnPixels(sprite, target->findComponent<MeshComponent>(entity));
+                objectSizeOffset[entity] = MeshSystem::spriteDrawnPixels(target, entity);
             }
             if (signature.test(target->getComponentId<TilemapComponent>())){
                 TilemapComponent& tilemap = target->getComponent<TilemapComponent>(entity);

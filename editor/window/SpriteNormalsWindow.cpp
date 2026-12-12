@@ -1989,7 +1989,7 @@ bool SpriteNormalsWindow::applyFix(const std::string& kind, const std::string& f
         if (SpriteComponent* sprite = scene->findComponent<SpriteComponent>(target.entity)) {
             // world units: the pixel size over its Pixels Per Unit (S41), a native size measured
             // from its texture or frame (#1006)
-            const Vector2 worldSize = MeshSystem::spriteDrawnWorldSize(*sprite, scene->findComponent<MeshComponent>(target.entity));
+            const Vector2 worldSize = MeshSystem::spriteDrawnWorldSize(scene, target.entity);
             if (worldSize.x > 0.0f) w = worldSize.x;
             if (worldSize.y > 0.0f) h = worldSize.y;
         }
