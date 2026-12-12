@@ -227,8 +227,9 @@ async def test_constraints_freeze_the_runners_axes(ed: Editor):
     # froze Z and every rotation from Lua): read back by name, all six refused, and in Play a
     # frozen axis does not move while a free one does
     sid = await scene3d(ed, "Constraints")
-    await ed.call("create_entity", scene=sid, name="Runner", type="box", position=[0, 3, 0])
-    await ed.call("edit_colliders", scene=sid, entity="Runner", body_type="dynamic", add=[{"shape": "box"}])
+    # no mesh: the Inspector's Rigidbody rows sit under the Transform, in the window
+    await ed.call("create_entity", scene=sid, name="Runner", type="empty", position=[0, 3, 0])
+    await ed.call("edit_colliders", scene=sid, entity="Runner", body_type="dynamic", add=[{"shape": "box", "fit": False}])
     frozen = ["freeze_position_z", "freeze_rotation_x", "freeze_rotation_y", "freeze_rotation_z"]
     # the Inspector's Constraints rows, kept as evidence
     await ed.call("select_entities", scene=sid, entities=["Runner"])
