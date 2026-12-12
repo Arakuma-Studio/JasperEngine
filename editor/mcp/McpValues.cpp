@@ -1913,7 +1913,13 @@ Json McpValues::textureToJson(Project* project, SceneProject* scene, const Textu
     if (video != NULL_ENTITY) {
         return Json{{"video", entityToJson(scene, video)}};
     }
-    if (texture.empty() || texture.isFramebuffer()) return nullptr;
+    // a cube with an empty face is no cube map yet (Texture::setCubePath) and loads nothing: its faces
+    // are shown all the same, as the scene file keeps them
+    bool anyOtherFace = false;
+    for (size_t face = 1; face < 6; face++) {
+        if (!texture.getPath(face).empty()) anyOtherFace = true;
+    }
+    if ((texture.empty() && !anyOtherFace) || texture.isFramebuffer()) return nullptr;
 
     static const Texture defaults = Stream::savedTexture();
     const bool defaultSampler = texture.getMinFilter() == defaults.getMinFilter() &&
@@ -1921,7 +1927,7 @@ Json McpValues::textureToJson(Project* project, SceneProject* scene, const Textu
                                 texture.getWrapU() == defaults.getWrapU() &&
                                 texture.getWrapV() == defaults.getWrapV() &&
                                 texture.getAlphaBorder() == defaults.getAlphaBorder();
-    const bool cube = texture.isCubeMap() || texture.getNumFaces() == 6;
+    const bool cube = texture.isCubeMap() || texture.getNumFaces() == 6 || anyOtherFace;
 
     Json out = Json::object();
     if (!cube) {
@@ -1935,10 +1941,6 @@ Json McpValues::textureToJson(Project* project, SceneProject* scene, const Textu
             if (texture.getSvgScale() != 1.0f) out["svg_scale"] = number(texture.getSvgScale());
         }
     } else {
-        bool anyOtherFace = false;
-        for (size_t face = 1; face < 6; face++) {
-            if (!texture.getPath(face).empty()) anyOtherFace = true;
-        }
         if (!anyOtherFace && !texture.getPath(0).empty()) {
             out["cube"] = assetPathToJson(project, texture.getPath(0));
         } else {

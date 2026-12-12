@@ -141,6 +141,42 @@ async def test_skybox_cube_faces(ed: Editor):
     ed.check_eq(final.get("cube"), faces, "the refused write changed nothing")
 
 
+async def test_skybox_cube_with_an_empty_face(ed: Editor):
+    """A Skybox with an empty face (five faces set, -Y empty) keeps its faces by name through MCP, a save,
+    a reopen and a second save: a cube with an empty face is no cube map yet, and get_entity showed it
+    as a list, or after a reopen as nothing; a save wrote it as a 2D texture of its first face."""
+    names = ["px", "nx", "py", "ny", "pz", "nz"]
+    faces = {name: ("" if name == "ny" else f"assets/emptyface/{name}.png") for name in names}
+    for path in faces.values():
+        if path:
+            image_file(ed, path, 8, 8)
+    scene = (await ed.call("create_scene", name="EmptyFace", type="3D"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="skybox", name="EmptyFaceSky")
+    await ed.call("set_properties", scene=scene, entity="EmptyFaceSky", values={"skybox": {"texture": {"cube": faces}}})
+
+    async def shown(sid: int):
+        got = await ed.call("get_entity", scene=sid, entity="EmptyFaceSky", components=["skybox"])
+        return got["components"]["skybox"]["texture"]
+
+    texture = await shown(scene)
+    ed.check(isinstance(texture, dict) and not isinstance(texture.get("cube"), list),
+             f"the faces are not a list: {texture!r}")
+    ed.check_eq(texture.get("cube") if isinstance(texture, dict) else texture, faces, "the faces by name, the empty one too")
+
+    saved = (await ed.call("save_scene", scene=scene, path="scenes/EmptyFace"))["scene"]["path"]
+    first = (ed.project / saved).read_text(encoding="utf-8")
+    await ed.call("create_scene", name="EmptyFaceSpare", type="3D")
+    await ed.call("close_scene", scene=scene)
+    reopened = (await ed.call("open_scene", scene=saved))["scene"]["id"]
+    texture = await shown(reopened)
+    ed.check(texture is not None and not isinstance(texture, str), f"reopened, not nothing nor a 2D path: {texture!r}")
+    ed.check_eq(texture.get("cube") if isinstance(texture, dict) else texture, faces, "reopened: the same faces by name")
+    await ed.call("set_properties", scene=reopened, entity="EmptyFaceSky", values={"skybox": {"rotation": 0.5}})
+    await ed.call("set_properties", scene=reopened, entity="EmptyFaceSky", values={"skybox": {"rotation": 0}})
+    await ed.call("save_scene", scene=reopened)
+    ed.check_eq((ed.project / saved).read_text(encoding="utf-8"), first, "the second save keeps the file")
+
+
 async def test_move_asset_copy_without_to_duplicates_beside(ed: Editor):
     image_file(ed, "assets/dup/hero.png")
     await ed.call("sync_files", paths=["assets/dup/hero.png"])
