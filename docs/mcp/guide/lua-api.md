@@ -4131,6 +4131,19 @@ fog.profile = mine                 -- runtime only
   given a texture keeps drawing its old one until the new one is ready. To swap without that
   frame, preload: keep `local t = Texture(path); t:load()` for the scene, and swap once
   `t.ready` (the first draw of it, or `t:getRender()`, makes the GPU texture).
+- Texture pixels (Unity's `new Texture2D(w, h)`, `SetPixel(s)`, `GetPixel(s)`, `Apply`):
+  `Texture.create(width, height [, id])` (RGBA8, transparent black; an id already in use errors),
+  `setPixel(x, y, color)` or `(x, y, r, g, b [, a])`, `getPixel(x, y)` -> `Vector4`,
+  `getPixelRGBA(x, y)` -> 4 numbers (no garbage), `setPixels(x, y, w, h, values)` and
+  `getPixels(x, y, w, h [, out])` (flat r, g, b, a a texel, rows bottom-up; the rectangle must be
+  inside), `fillRect(x, y, w, h, color)` (clipped), `apply()`, ro `writable`. (0, 0) is the
+  bottom-left texel; a single pixel outside wraps or clamps by `wrapU`/`wrapV`. Values 0..1 are the
+  stored bytes, no colour conversion: on a colour texture 0.5 shows as a PNG's 128 does (sRGB);
+  `Color.sRGBToLinear` converts. Writes stay on the CPU until `apply()`, which uploads the whole
+  image once before the next draw; a written texture has no mips. A file texture needs Read/Write
+  and an uncompressed RGBA8 import; the errors name the fix. Show one with `sprite:setTexture(t)`,
+  `image:setTexture(t)` or a material field. Memory: w*h*4 bytes on the CPU while it is held,
+  twice that on the GPU after the first `apply()`.
 - `Terrain`, `ReflectionProbe`, `Mirror`, `Bone`: editor-configured; see bindings. A Terrain's painted layers (`TerrainSurfaceLayer`) also have `hexTiling` (anti-repetition of the flat projection) and `hexRotation` (0..1).
 - `Terrain` queries the surface at world X, Z (`getHeightAt`, `getNormalAt`, `isHoleAt`, `contains`, `raycast`) and, with Allow Runtime Edits on, edits it (`applyOps` with `edit_terrain`'s op tables, `getHeights`, `setHeights`): `docs/scripting/terrain.md`.
 - `ObjectRender.getLivePipelineCount()` (static, diagnostics): the render pipelines objects

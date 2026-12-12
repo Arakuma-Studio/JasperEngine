@@ -153,6 +153,15 @@ void Image::setTexture(Framebuffer* framebuffer){
     markChanged<UIComponent>();
 }
 
+void Image::setTexture(const Texture& texture){
+    UIComponent& ui = getComponent<UIComponent>();
+
+    ui.texture = texture;
+
+    ui.needUpdateTexture = true;
+    markChanged<UIComponent>();
+}
+
 void Image::setTextureScaleFactor(float textureScaleFactor){
     ImageComponent& img = getComponent<ImageComponent>();
     

@@ -10,6 +10,7 @@
 #include "texture/TexturePrepare.h"
 
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 
@@ -361,4 +362,163 @@ void TexturePool::clearUnused(){
 	for (const auto& id : ids) {
 		remove(id);
 	}
+}
+
+namespace {
+    struct PixelUpload {
+        std::weak_ptr<std::array<TextureData,6>> data;
+        // the pixel revision (TextureData::getPixelRevision) the GPU textures of the id show
+        uint32_t uploaded = 0;
+        bool queued = false;
+    };
+
+    std::mutex& pixelUploadsMutex(){
+        static std::mutex* mutex = new std::mutex();
+        return *mutex;
+    }
+
+    std::map<std::string, PixelUpload>& getPixelUploads(){
+        static std::map<std::string, PixelUpload>* uploads = new std::map<std::string, PixelUpload>();
+        return *uploads;
+    }
+
+    std::atomic<bool> pixelUploadsQueued{false};
+    std::atomic<uint64_t> pixelUploadCount{0};
+
+    // the sampler a render id names (TexturePool::getRenderId): the id alone is linear and repeated
+    void samplerOfRenderId(const std::string& key, size_t idLength, TextureFilter& minFilter, TextureFilter& magFilter,
+                           TextureWrap& wrapU, TextureWrap& wrapV){
+        minFilter = TextureFilter::LINEAR;
+        magFilter = TextureFilter::LINEAR;
+        wrapU = TextureWrap::REPEAT;
+        wrapV = TextureWrap::REPEAT;
+        int min = 0, mag = 0, u = 0, v = 0;
+        if (key.size() > idLength && std::sscanf(key.c_str() + idLength, "|sampler=%d,%d,%d,%d", &min, &mag, &u, &v) == 4){
+            minFilter = (TextureFilter)min;
+            magFilter = (TextureFilter)mag;
+            wrapU = (TextureWrap)u;
+            wrapV = (TextureWrap)v;
+        }
+    }
+}
+
+void TexturePool::queuePixelUpload(const std::string& id, const std::shared_ptr<std::array<TextureData,6>>& data){
+    if (id.empty() || !data)
+        return;
+    const uint32_t revision = data->at(0).getPixelRevision();
+    std::lock_guard<std::mutex> lock(pixelUploadsMutex());
+    auto& uploads = getPixelUploads();
+    // the written textures that are gone with their last holder
+    for (auto it = uploads.begin(); it != uploads.end();){
+        if (it->second.data.expired())
+            it = uploads.erase(it);
+        else
+            ++it;
+    }
+    PixelUpload& upload = uploads[id];
+    // other pixels under the id (a hot reload, a texture made again): nothing of them went up yet
+    if (upload.data.lock() != data){
+        upload = PixelUpload();
+        upload.data = data;
+    }
+    // what the GPU shows already (an apply with no write since the last upload)
+    if (revision == upload.uploaded)
+        return;
+    upload.queued = true;
+    pixelUploadsQueued.store(true, std::memory_order_release);
+}
+
+namespace {
+    // true when every GPU texture of the id shows the pixels (or there is none to show them yet:
+    // its first draw makes it from them)
+    bool uploadPixels(const std::string& id, std::array<TextureData,6>& data, std::vector<std::pair<std::string, std::shared_ptr<TextureRender>>>& renders,
+                      std::atomic<uint32_t>& rebind){
+        TextureData& pixels = data[0];
+        const int width = pixels.getWidth();
+        const int height = pixels.getHeight();
+        const size_t bytes = (size_t)width * (size_t)height * 4;
+        // released or no longer plain RGBA8: nothing a stream image could take
+        if (!pixels.getData() || pixels.hasLevels() || pixels.getColorFormat() != ColorFormat::RGBA || pixels.getChannels() != 4 ||
+            width <= 0 || height <= 0 || (size_t)pixels.getSize() != bytes)
+            return true;
+        bool all = true;
+        for (auto& [key, render] : renders){
+            if (!render->isDynamicMap() || render->getWidth() != width || render->getHeight() != height){
+                TextureFilter minFilter, magFilter;
+                TextureWrap wrapU, wrapV;
+                samplerOfRenderId(key, id.size(), minFilter, magFilter, wrapU, wrapV);
+                const bool made = render->createDynamicMapTexture(key, width, height, ColorFormat::RGBA, minFilter, magFilter, wrapU, wrapV);
+                // its old view is gone either way: the bindings holding it bind again (a texture
+                // not made here is made from the pixels by its next draw)
+                render->noteRebuilt();
+                advance(rebind);
+                if (!made)
+                    continue;
+            }
+            if (render->updateTexture(pixels.getData(), bytes))
+                pixelUploadCount.fetch_add(1, std::memory_order_relaxed);
+            else
+                all = false;
+        }
+        return all;
+    }
+}
+
+void TexturePool::flushPixelUploads(){
+    if (!pixelUploadsQueued.load(std::memory_order_acquire))
+        return;
+    struct Work {
+        std::string id;
+        std::shared_ptr<std::array<TextureData,6>> data;
+        uint32_t revision;
+    };
+    std::vector<Work> work;
+    {
+        std::lock_guard<std::mutex> lock(pixelUploadsMutex());
+        pixelUploadsQueued.store(false, std::memory_order_release);
+        for (auto& [id, upload] : getPixelUploads()){
+            if (!upload.queued)
+                continue;
+            std::shared_ptr<std::array<TextureData,6>> data = upload.data.lock();
+            if (!data){
+                upload.queued = false;
+                continue;
+            }
+            work.push_back(Work{id, std::move(data), 0});
+            work.back().revision = work.back().data->at(0).getPixelRevision();
+        }
+    }
+    for (Work& item : work){
+        // every GPU texture of the id (one per sampler) that is made and not waiting for a rebuild
+        std::vector<std::pair<std::string, std::shared_ptr<TextureRender>>> renders;
+        {
+            std::lock_guard<std::mutex> lock(entriesMutex());
+            auto& map = getMap();
+            const std::string prefix = item.id + "|sampler=";
+            auto take = [&](const std::string& key, const std::shared_ptr<TextureRender>& render){
+                if (render && render->isCreated() && getInvalidated().count(key) == 0)
+                    renders.emplace_back(key, render);
+            };
+            auto it = map.find(item.id);
+            if (it != map.end())
+                take(it->first, it->second);
+            for (it = map.lower_bound(prefix); it != map.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it)
+                take(it->first, it->second);
+        }
+        const bool done = uploadPixels(item.id, *item.data, renders, rebindEpoch);
+        std::lock_guard<std::mutex> lock(pixelUploadsMutex());
+        auto it = getPixelUploads().find(item.id);
+        if (it == getPixelUploads().end() || it->second.data.lock() != item.data)
+            continue;
+        if (done){
+            it->second.uploaded = item.revision;
+            it->second.queued = false;
+        }else{
+            pixelUploadsQueued.store(true, std::memory_order_release);
+        }
+    }
+}
+
+uint64_t TexturePool::getPixelUploadCount(){
+    return pixelUploadCount.load(std::memory_order_relaxed);
 }

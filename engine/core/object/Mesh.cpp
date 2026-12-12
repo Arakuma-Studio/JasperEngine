@@ -357,6 +357,10 @@ void Mesh::setTexture(Framebuffer* framebuffer){
     writeMainTexture(scene, getTargetMeshes(), [framebuffer](Texture& texture) { texture.setFramebuffer(framebuffer); });
 }
 
+void Mesh::setTexture(const Texture& texture){
+    writeMainTexture(scene, getTargetMeshes(), [&texture](Texture& shown) { shown = texture; });
+}
+
 namespace {
     // as the editor's change of material.normalTexture (needUpdateTexture), and a reload when the
     // submesh gains or loses its normal map: the shader variant samples one or not (HAS_NORMAL_MAP)

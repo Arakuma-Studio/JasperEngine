@@ -46,6 +46,17 @@ namespace jasperengine{
         // one looks at its textures then (Texture::isRenderOutdated) and binds the outdated again.
         static uint32_t getRebindEpoch();
 
+        // Script pixel writes (docs/specs/texture-pixel-writes.md). Texture::apply queues its id
+        // with its pixels when they changed since their last upload; flushPixelUploads, at the top
+        // of RenderSystem::update on the main thread, puts each queued id's whole RGBA8 level 0 into
+        // a stream image made in place of every GPU texture of the id (one per sampler), at most
+        // once a frame. A refused upload (the frame's stream budget) waits for the next frame.
+        // Nothing queued: one atomic load.
+        static void queuePixelUpload(const std::string& id, const std::shared_ptr<std::array<TextureData,6>>& data);
+        static void flushPixelUploads();
+        // the stream images written by flushPixelUploads so far (tests)
+        static uint64_t getPixelUploadCount();
+
         // necessary for engine shutdown
         static void clear();
         // destroys only entries no one else references (safe while other scenes are alive)

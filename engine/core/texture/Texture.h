@@ -10,8 +10,11 @@
 #include "pool/TexturePool.h"
 #include "pool/TextureDataPool.h"
 #include "asset/Guid.h"
+#include "math/Vector4.h"
+#include <span>
 #include <string>
 #include <memory>
+#include <vector>
 
 namespace jasperengine{
 
@@ -84,6 +87,10 @@ namespace jasperengine{
             // one atomic load while nothing was replaced
             void refreshFromPool() const;
             void adoptPoolData(std::shared_ptr<std::array<TextureData,6>> pooled) const;
+            // the pixels the write calls take (RGBA8, rows top first), checked: null with the reason
+            TextureData* findWritablePixels(std::string* reason);
+            // the same, made the texture's own plain level 0 first (a file's mip chain let go)
+            uint8_t* pixelsForWrite(std::string* reason);
 
         public:
             Texture();
@@ -210,6 +217,30 @@ namespace jasperengine{
 
             void setAlphaBorderAuto(bool fix);
             bool isAlphaBorderFixed() const;
+
+            // ---- Pixel writes (docs/specs/texture-pixel-writes.md), Unity's Texture2D.SetPixel(s)
+            // and Apply. Texels are RGBA8, (0, 0) the bottom-left one; a channel v is stored as the
+            // byte round(clamp(v, 0, 1) * 255), with no colour-space conversion. A texture made by
+            // createPixels or from TextureData takes them, and a file texture imported with Read/Write
+            // as uncompressed RGBA8. Each call returns false with the reason, which names the fix.
+
+            // this texture becomes width x height transparent black texels under `id` (a new
+            // unique id when empty); an id that already names an image is refused
+            bool createPixels(int width, int height, const std::string& id = "", std::string* error = nullptr);
+            bool isWritable(std::string* reason = nullptr);
+            // outside the texture, x and y wrap or clamp by wrapU and wrapV
+            bool setPixel(int x, int y, const Vector4& color, std::string* error = nullptr);
+            bool getPixel(int x, int y, Vector4& color, std::string* error = nullptr);
+            // width * height * 4 numbers, r, g, b, a a texel, rows from the bottom up; the rectangle
+            // lies inside the texture
+            bool setPixels(int x, int y, int width, int height, std::span<const float> rgba, std::string* error = nullptr);
+            bool getPixels(int x, int y, int width, int height, std::vector<float>& rgba, std::string* error = nullptr);
+            // clipped to the texture
+            bool fillRect(int x, int y, int width, int height, const Vector4& color, std::string* error = nullptr);
+            // Writes change the pixels on the CPU only; apply shows them: one upload of the whole
+            // image before the next frame's draw (TexturePool::flushPixelUploads), none when nothing
+            // was written since the last
+            void apply();
     };
 }
 

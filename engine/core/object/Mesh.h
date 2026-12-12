@@ -45,6 +45,8 @@ namespace jasperengine{
         void setTexture(const std::string& path);
         void setTexture(const std::string& id, TextureData data);
         void setTexture(Framebuffer* framebuffer);
+        // a Texture as it is (one a script writes: Texture::setPixel); its sampler with it
+        void setTexture(const Texture& texture);
 
         // the normal map (tangent-space, OpenGL green up) of submesh 0 / of a submesh; "" removes
         // it. On sprites, tilemaps and polygons it answers Light 2Ds whose height is above 0;

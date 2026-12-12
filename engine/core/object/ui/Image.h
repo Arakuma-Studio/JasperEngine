@@ -38,6 +38,8 @@ namespace jasperengine{
         void setTexture(const std::string& path);
         void setTexture(const std::string& id, TextureData data);
         void setTexture(Framebuffer* framebuffer);
+        // a Texture as it is (one a script writes: Texture::setPixel); its sampler with it
+        void setTexture(const Texture& texture);
 
         void setTextureScaleFactor(float textureScaleFactor);
         float getTextureScaleFactor() const;
