@@ -702,3 +702,18 @@ alternative, recorded here).
     once when this landed; an artifact cached under its old name is stored again under the new one on
     first use (`TextureCookCache::adoptLegacy`, removed at the next `kTextureCookVersion` bump), so
     that first cook encodes nothing either.
+30. **Inferred settings are written from a texture's first use (Owner decision 2026-12-11, #993).**
+    R2 and R30 wrote the inference down at the first open, also for a texture nothing used: its
+    `type: default, inferredFrom: no references` was stored for good, so the sprite, UI or mask rules
+    never reached a texture imported before it was used, and opening a project dirtied the metas of
+    unused textures (Unity-format metas kept beside the assets included). Now an inference with no
+    reference stays in memory (the same cook as before) and is written once, when the texture's
+    first use can decide it; R2 holds from then on. A stored block that is exactly the inference of
+    no reference (written by builds before this) is provisional: its texture's first use infers it
+    again and rewrites it only when the result differs (a colour use, still `default`, writes
+    nothing; a type change cooks that texture once more). A block with any other key, or an explicit
+    type (which drops `inferredFrom`), is the user's and never changes. When the queue writes
+    inferred settings into metas it says so on one Console line with the count and the folders,
+    and `editor_status` repeats it in `next`; a reopen writes nothing. Pixel Art Mode's import of
+    an added image (S42 R1) still writes what its pixels decide. A meta write whose bytes equal the
+    file's writes nothing, and a meta without `metaVersion` (another program's) does not gain one.

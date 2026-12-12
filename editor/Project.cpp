@@ -7383,6 +7383,8 @@ void editor::Project::resetConfigs() {
         // Scenes are gone: drop unreferenced pool assets from the previous project.
         // Keep entries still held by the editor/engine (fonts, active shaders, etc.).
         Engine::clearUnusedPools();
+        // and its custom shaders' ids: the next project's names are its own
+        ShaderPool::clearCustomShaders();
     }
 
     // Reset state
@@ -11898,10 +11900,12 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
     }
 
 
-    for (SceneProject& currentSceneProject : scenes) {
-        bool isInvolvedScene = std::find(involvedMainSceneIds.begin(), involvedMainSceneIds.end(), currentSceneProject.id) != involvedMainSceneIds.end();
-
-        if (isInvolvedScene) {
+    // in the exported game's order (game.json's involved list, GameRunner's setupStack): the played
+    // scene first, then its child scenes depth-first, whatever the project's scene list order
+    for (uint32_t involvedId : involvedMainSceneIds) {
+        SceneProject* involvedScene = getScene(involvedId);
+        if (involvedScene) {
+            SceneProject& currentSceneProject = *involvedScene;
             PlayRuntimeScene entry;
             entry.sourceSceneId = currentSceneProject.id;
 
@@ -12166,7 +12170,9 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 NativeBridge::initPlugins();
                 NativePlugins::warnStaleObjectiveC(getProjectPath());
 
-                // Apply project display settings before scripts read the canvas size.
+                // Apply project display settings before scripts read the canvas size, in the Game
+                // view's size (#997)
+                editor::getEditorHost().applyPlayViewSize();
                 Engine::setCanvasSize(canvasWidth, canvasHeight);
                 Engine::setScalingMode(scalingMode);
                 Engine::setPixelsPerUnit(pixelsPerUnit);

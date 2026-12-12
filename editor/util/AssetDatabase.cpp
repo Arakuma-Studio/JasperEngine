@@ -1524,10 +1524,15 @@ bool editor::AssetDatabase::writeIdentity(const Entry& entry, bool yieldToFile, 
         const bool reproducible = text.empty() && entry.formerGuids.empty() &&
                                   entry.guid == Guid::parse(legacyGuid(entry.path));
         const assetio::Durability durability = reproducible ? assetio::Durability::Cache : assetio::Durability::Document;
+        const std::string bytes = meta.serialize();
+        // the identity it already holds: the meta stays as it is
+        if (parsed && bytes == text) {
+            return true;
+        }
         std::string error;
         bool superseded = false;
-        const bool ok = read.exists ? assetio::rewriteFile(metaPath, meta.serialize(), durability, read, &superseded, &error)
-                                    : assetio::createFile(metaPath, meta.serialize(), durability, &superseded, &error);
+        const bool ok = read.exists ? assetio::rewriteFile(metaPath, bytes, durability, read, &superseded, &error)
+                                    : assetio::createFile(metaPath, bytes, durability, &superseded, &error);
         if (superseded) {
             continue;
         }

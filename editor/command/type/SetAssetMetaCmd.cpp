@@ -199,6 +199,10 @@ bool editor::SetAssetMetaCmd::writeFile(const YAML::Node& value, bool removeFile
             out << root;
             bytes = std::string(out.c_str()) + "\n";
         }
+        // the same bytes: nothing to write (a meta under version control stays as it is)
+        std::string current;
+        if (read.exists && assetio::readFile(path, current) && current == bytes)
+            return true;
         io::AtomicWriteOptions options;
         // a meta absent when read is created only while still absent, an existing one replaced
         // only while unchanged

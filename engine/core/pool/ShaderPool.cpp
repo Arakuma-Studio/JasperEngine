@@ -321,7 +321,8 @@ static std::shared_ptr<ShaderRender> findEntry(shaders_t& map, ShaderKey key){
 }
 
 // Custom shader registry: index = customId-1, value = project-relative base path.
-// Bumped whenever the registry is reset (clear/clearUnused): ids held elsewhere are stale.
+// Bumped when the shaders are reset (clear, clearUnused) or the registry too (clearCustomShaders):
+// what holds a shader or an id by it resolves it again.
 // read without the lock (UI effects ask for it every draw); changed under customShaderMutex()
 static std::atomic<uint32_t> customShaderGeneration{1};
 static std::function<std::string(const std::string&)>& customShaderNameResolver(){
@@ -2384,7 +2385,12 @@ void ShaderPool::clear(){
     }
     // stops a compile in flight; what it compiled is in the disk cache for next time
     RuntimeShaderCompiler::shutdown();
+    // the registry stays (a key made before still names its shader), but what holds a shader by
+    // it is told the shaders were reset (the HTML UI effects drop their cached ones)
+    customShaderGeneration++;
+}
 
+void ShaderPool::clearCustomShaders(){
     std::lock_guard<std::mutex> lock(customShaderMutex());
     customShaderNames().clear();
     customShaderGeneration++;
@@ -2403,7 +2409,7 @@ void ShaderPool::clearUnused(){
         remove(getShaderTypeFromKey(key), getPropertiesFromKey(key), getCustomIdFromKey(key));
     }
     // Per-project bookkeeping: always reset so the next project does not inherit
-    // missing/failed entries or custom-shader name registrations.
+    // missing/failed entries.
     {
         std::lock_guard<std::mutex> lock(shaderEntriesMutex());
         missingShaderNames().clear();
@@ -2411,9 +2417,10 @@ void ShaderPool::clearUnused(){
         notPrecompiledShaders().clear();
         buildStandInShaders().clear();
     }
-    // its variants are keyed by the custom shader ids reset below
+    // (what it compiled is in the disk cache for next time)
     RuntimeShaderCompiler::shutdown();
-    std::lock_guard<std::mutex> lock(customShaderMutex());
-    customShaderNames().clear();
+    // The custom shader registry stays: this runs on a low-memory warning too (Device), where the
+    // keys made before (the warm-up's, a component's) must still name their shaders. A project
+    // change resets it (clearCustomShaders). What holds a shader by it re-resolves
     customShaderGeneration++;
 }
