@@ -1657,6 +1657,8 @@ set(JASPERENGINE_SRCS
     core/animation/AnimatorPose.cpp
     core/animation/AnimatorRetarget.cpp
     core/animation/AnimatorRig.cpp
+    core/animation/ModelWear.cpp
+    core/animation/SpringBones.cpp
     core/animation/RootMotion.cpp
     core/animation/BlendTree.cpp
     core/animation/VertexAnimatorRuntime.cpp
@@ -1880,6 +1882,7 @@ set(JASPERENGINE_SRCS
     core/object/SortingGroup.cpp
     core/object/Outline.cpp
     core/object/DecalProjector.cpp
+    core/object/ui/WorldMarker.cpp
     core/object/VisualEffect.cpp
     core/object/SpriteSkin.cpp
     core/object/tilemap/Grid.cpp
@@ -1898,6 +1901,7 @@ set(JASPERENGINE_SRCS
     core/object/FluidSimulation.cpp
     core/object/Lattice.cpp
     core/object/Model.cpp
+    core/object/SpringBones.cpp
     core/object/PoseAnimator.cpp
     core/object/AnimationPlayer.cpp
     core/object/VertexAnimator.cpp
@@ -2071,8 +2075,10 @@ set(JASPERENGINE_SRCS
     core/script/binding/SortingClassesLua.cpp
     core/script/binding/OutlineLua.cpp
     core/script/binding/DecalProjectorLua.cpp
+    core/script/binding/WorldMarkerLua.cpp
     core/script/binding/VisualEffectLua.cpp
     core/script/binding/SpriteSkinLua.cpp
+    core/script/binding/SpringBonesLua.cpp
     # S94 Property Overrides (MaterialPropertyBlock)
     core/script/binding/MaterialPropertyBlockLua.cpp
     core/script/binding/HitStopClassesLua.cpp
@@ -2128,6 +2134,7 @@ set(JASPERENGINE_SRCS
     core/subsystem/MeshSystemTerrainEdit.cpp
     core/subsystem/MeshSystemDecal.cpp
     core/subsystem/LatticeSystem.cpp
+    core/subsystem/SpringBonesSystem.cpp
     core/subsystem/VertexColorScene.cpp
     core/object/VertexColors.cpp
     core/subsystem/VertexColorRenderer.cpp
@@ -2168,6 +2175,7 @@ set(JASPERENGINE_SRCS
     core/subsystem/RenderSystemSpriteBatch.cpp
     core/subsystem/UISystem.cpp
     core/subsystem/UISystemPointer.cpp
+    core/subsystem/UISystemWorldMarker.cpp
     core/subsystem/UISystemNavigation.cpp
     core/subsystem/UISystemBitmapText.cpp
     core/subsystem/GamepadCursor.cpp
@@ -2229,6 +2237,7 @@ set(JASPERENGINE_SRCS
     core/util/ContentHash.cpp
     core/util/CubeLut.cpp
     core/util/DecalGeometry.cpp
+    core/util/OffscreenIndicator.cpp
     core/util/FontFace.cpp
     core/util/FontRegistry.cpp
     core/util/FrameLimiter.cpp

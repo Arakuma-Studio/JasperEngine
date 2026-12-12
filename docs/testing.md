@@ -1315,7 +1315,7 @@ first. The lane ends with its slowest shard, so the times have to be right:
   by more than the 4 min of setup each added shard costs (checkout, image, editor install: median
   236 s over 46 shards). Once the longest chunk sets the length, more shards save nothing.
 - **A long test** is a piece no plan splits: the Title Art library's gate (52 to 103 min as one test)
-  runs as `test_gate_<k>_of_8`. The longest chunk now is `test_voxels.py` (38 min).
+  runs as `test_gate_<k>_of_8`.
 
 From the PR and merge-queue runs of 2026-11-19/20 (`tools/ci/mcp_timings.py fetch`, then each plan
 replayed on the measured medians): planned without timings (15 of 20 runs: the cache was gone) the 8
@@ -1376,8 +1376,7 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   (tools/check-changed selects none)"; in the queue a planned skip, `queue_off`). A selection that is
   everything (a `.github/` change, `CMakeLists.txt`, `tools/build.sh`, the MCP harness, a header half the
   tree includes, a missing deps dump) runs the three suites whole, still blocking: the unit editor
-  tests in their two parts, the MCP CI suite in at most `MAX_PLANNED_SHARDS` shards (the shard planner
-  stops at 5: `test_voxels.py`, about 38 min in one editor, is the floor). Splitting core or HTML UI
+  tests in their two parts, the MCP CI suite in at most `MAX_PLANNED_SHARDS` shards. Splitting core or HTML UI
   into more jobs would not shorten such a run, as `mcp` starts after `linux` and ends about as late.
   ASan and smoke stay advisory, deferred to the advisory run: ASan takes 63-133 min a job, and smoke is
   one job that builds every game for any engine change (no per-change selection) and ended 50-61 min

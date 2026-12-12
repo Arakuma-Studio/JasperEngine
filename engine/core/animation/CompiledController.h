@@ -103,10 +103,21 @@ namespace jasperengine::anim{
         bool mirror = false;            // humanoid playback (§12)
         bool footIK = false;
         bool retarget = false;
+        // Variations: controller.variations[variationBegin, +variationCount); none on a tree state
+        uint32_t variationBegin = 0;
+        uint32_t variationCount = 0;
+        bool avoidRepeat = true;
+        VariationPickOn pickOn = VariationPickOn::StateEnter;
+        int variationParameter = -1;    // an Int parameter, -1 when none
         uint32_t transitionBegin = 0;
         uint32_t transitionCount = 0;
         uint32_t nameHash = 0;          // of name and of fullPath (Unity's Animator.StringToHash rule: FNV-1a here)
         uint32_t fullPathHash = 0;
+    };
+
+    struct CompiledVariation{
+        int clip = -1;                  // clip slot
+        float weight = 1.0f;
     };
 
     struct CompiledMachine{
@@ -144,6 +155,7 @@ namespace jasperengine::anim{
         std::vector<CompiledTree> trees;
         std::vector<CompiledTreeChild> children;
         std::vector<float> pairs;
+        std::vector<CompiledVariation> variations;
         // the distinct clips (by path), in first-use order
         std::vector<AnimatorAssetRef> clips;
         // per clip slot: it plays through the humanoid path whenever the Animator has a humanoid

@@ -7,6 +7,7 @@
 #include "component/RectTransformComponent.h"
 #include "component/AudioSourceComponent.h"
 #include "component/FogComponent.h"
+#include "component/SpringBonesComponent.h"
 #include "component/VolumetricCloudsComponent.h"
 #include "component/AnimationPlayerComponent.h"
 #include "component/Joint2DComponent.h"
@@ -24,6 +25,7 @@
 #include "component/LightComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/ReflectionProbeComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/TerrainComponent.h"
@@ -262,6 +264,11 @@ namespace {
     constexpr EnumItem kFogZoneShapeItems[] = {
         {v(FogZoneShape::BOX), "box", "Box", "FogZoneShape::BOX"},
         {v(FogZoneShape::SPHERE), "sphere", "Sphere", "FogZoneShape::SPHERE"},
+    };
+
+    constexpr EnumItem kAmbienceZoneShapeItems[] = {
+        {v(AmbienceZoneShape::SPHERE), "sphere", "Sphere", "AmbienceZoneShape::SPHERE"},
+        {v(AmbienceZoneShape::BOX), "box", "Box", "AmbienceZoneShape::BOX"},
     };
 
     constexpr EnumItem kJoint2DTypeItems[] = {
@@ -862,6 +869,11 @@ namespace {
         {v(CapsuleCastShadows::CAPSULES_ONLY), "capsules_only", "Capsules Only", "CapsuleCastShadows::CAPSULES_ONLY"},
     };
 
+    constexpr EnumItem kSpringColliderShapeItems[] = {
+        {v(SpringColliderShape::SPHERE), "sphere", "Sphere", "SpringColliderShape::SPHERE"},
+        {v(SpringColliderShape::CAPSULE), "capsule", "Capsule", "SpringColliderShape::CAPSULE"},
+    };
+
     // Unity's CapsuleCollider Direction names
     constexpr EnumItem kCapsuleDirectionItems[] = {
         {v(CapsuleDirection::X_AXIS), "x_axis", "X-Axis", "CapsuleDirection::X_AXIS"},
@@ -965,6 +977,7 @@ namespace jasperengine::editor::reflect::enums {
     const EnumDesc kFogVolumeFalloff{"FogVolumeFalloff", kFogVolumeFalloffItems, v(FogVolumeFalloff::LINEAR)};
     const EnumDesc kFogVolumeShape{"FogVolumeShape", kFogVolumeShapeItems, v(FogVolumeShape::BOX)};
     const EnumDesc kFogZoneShape{"FogZoneShape", kFogZoneShapeItems, v(FogZoneShape::BOX)};
+    const EnumDesc kAmbienceZoneShape{"AmbienceZoneShape", kAmbienceZoneShapeItems, v(AmbienceZoneShape::SPHERE)};
     const EnumDesc kJoint2DType{"Joint2DType", kJoint2DTypeItems, v(Joint2DType::DISTANCE)};
     const EnumDesc kJoint3DType{"Joint3DType", kJoint3DTypeItems, v(Joint3DType::FIXED)};
     const EnumDesc kLayoutGroupType{"LayoutGroupType", kLayoutGroupTypeItems, v(LayoutGroupType::VERTICAL)};
@@ -1053,6 +1066,7 @@ namespace jasperengine::editor::reflect::enums {
     const EnumDesc kTransparencyMode{"TransparencyMode", kTransparencyModeItems, v(TransparencyMode::SORTED)};
     const EnumDesc kCapsuleCastShadows{"CapsuleCastShadows", kCapsuleCastShadowsItems, v(CapsuleCastShadows::ON)};
     const EnumDesc kCapsuleDirection{"CapsuleDirection", kCapsuleDirectionItems, v(CapsuleDirection::Y_AXIS)};
+    const EnumDesc kSpringColliderShape{"SpringColliderShape", kSpringColliderShapeItems, v(SpringColliderShape::SPHERE)};
     const EnumDesc kTextureAlphaBorder{"TextureAlphaBorder", kTextureAlphaBorderItems, v(TextureAlphaBorder::AUTO), nullptr, kTextureAlphaBorderOrder};
     const EnumDesc kTextureFilter{"TextureFilter", kTextureFilterItems, v(TextureFilter::LINEAR)};
     const EnumDesc kInputFieldKeyboardType{"InputFieldKeyboardType", kInputFieldKeyboardTypeItems, v(InputFieldKeyboardType::DEFAULT)};

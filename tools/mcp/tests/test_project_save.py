@@ -287,6 +287,112 @@ async def test_open_unlisted_scene_stays_out():
                 shutil.rmtree(editor.scratch.root, ignore_errors=True)
 
 
+def unsaved_scene_warnings(job: dict) -> list:
+    return [w.get("message", "") for w in job.get("result", {}).get("warnings", [])
+            if isinstance(w, dict) and w.get("code") == "W-SCENE-UNSAVED"]
+
+
+async def source_build(ed: Editor, name: str) -> dict:
+    out = ed.scratch.root / name
+    job = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", backends=["opengl"],
+                        overwrite=True, timeout_seconds=900)
+    ed.check_eq(job["status"], "succeeded", f"{str(job)[:1500]}")
+    job["out"] = out
+    return job
+
+
+async def test_untouched_untitled_scene_stays_off_disk():
+    """#970, the reporter's sequence: with a saved scene in the build, save_project leaves a new
+    project's untouched untitled "New Scene" unsaved and out of the build, as save_scene all leaves
+    it: no "New Scene.scene" is written, the build list and a build hold only Boot, and no
+    unsaved-scene warning names it (red before: save_project wrote <root>/New Scene.scene and listed
+    it in the build); its next says how to keep one. An untitled scene with changes is still saved,
+    and the result names its file and that it joined the build. Discarding the untouched one and
+    reopening the project leaves no file either."""
+    first = Editor(create=True, keep=True, label="untitled-off-disk")
+    second = None
+    try:
+        async with first as ed:
+            project = ed.project
+            untitled = [s for s in (await scene_ids(ed)).values() if not s.get("path")]
+            ed.check_eq([s["name"] for s in untitled], ["New Scene"], "the new project opens with one untitled scene")
+            pristine = untitled[0]["id"]
+
+            boot = (await ed.call("create_scene", name="Boot", type="3D", path="scenes/Boot", in_build=True,
+                                  unsaved="discard"))["scene"]["id"]
+            await ed.call("edit_build_scenes", action="set_start", scene="Boot")
+            all_saved = await ed.call_raw("save_scene", {"all": True})
+            ed.check("skipped 1 untitled" in all_saved.text, f"save_scene all skips it: {all_saved.text}")
+
+            saved_raw = await ed.call_raw("save_project", {})
+            ed.check(not saved_raw.is_error, saved_raw.text)
+            saved = saved_raw.structured
+            ed.check_eq(build_list_names(saved), ["Boot"], "the build keeps only Boot")
+            ed.check_eq(list(project.rglob("New Scene*.scene")), [], "no New Scene file is written")
+            ed.check("New Scene" not in (project / "project.yaml").read_text(), "project.yaml does not name it")
+            ed.check_eq([s["name"] for s in saved["saved"].get("skipped", [])], ["New Scene"], f"save_project skips it too: {saved['saved']}")
+            ed.check("Skipped 1 untitled" in saved_raw.text, f"in save_scene all's words: {saved_raw.text}")
+            ed.check("save_scene {scene, path}" in saved.get("next", ""), f"next says how to keep one: {saved.get('next')}")
+
+            # a build ships Boot only, and names no unsaved scene
+            job = await source_build(ed, "untitled-skipped-build")
+            ed.check_eq(unsaved_scene_warnings(job), [], "no unsaved-scene warning for the untouched scene")
+            cooked = sorted(f.name for f in (job["out"] / "project" / "content" / "scenes").glob("*.jscn"))
+            ed.check_eq(cooked, [f"{boot}.jscn"], f"the build holds Boot only: {cooked}")
+
+            # an untitled scene with changes is still saved, and the result says where and that it is in the build
+            sketch = (await ed.call("create_scene", name="Sketch", type="3D", in_build=True))["scene"]["id"]
+            await ed.call("create_entity", scene=sketch, type="cube", name="SketchBox")
+            saved_raw = await ed.call_raw("save_project", {"untitled_scene_dir": "scenes"})
+            ed.check(not saved_raw.is_error, saved_raw.text)
+            saved = saved_raw.structured
+            written = [s for s in saved["saved"]["scenes"] if s.get("untitled")]
+            ed.check_eq([(s["name"], s["path"], s["in_build"]) for s in written], [("Sketch", "scenes/Sketch.scene", True)],
+                        f"the untitled scene with changes is saved: {saved['saved']}")
+            ed.check('Untitled scene "Sketch" written to scenes/Sketch.scene and added to the build' in saved_raw.text,
+                     f"the text names the file and the build: {saved_raw.text}")
+            ed.check("SketchBox" in (project / "scenes" / "Sketch.scene").read_text(), "its file holds the change")
+            ed.check_eq(build_list_names(saved), ["Boot", "Sketch"], "it joined the build")
+            ed.check_eq([s["name"] for s in saved["saved"]["skipped"]], ["New Scene"], "the untouched one is still skipped")
+
+            # discarding the untouched one writes nothing, nor does a later save
+            await ed.call("close_scene", scene=pristine, unsaved="discard")
+            ed.check(pristine not in [s["id"] for s in (await scene_ids(ed)).values()], "it left the editor")
+            saved = await ed.call("save_project")
+            ed.check_eq(saved["saved"]["skipped"], [], "nothing untitled is left")
+            ed.check_eq(list(project.rglob("New Scene*.scene")), [], "no New Scene file after the discard")
+
+        # the editor exits and the project opens again: the same build, still no file
+        second = Editor(project=project, keep=True, label="untitled-off-disk-reopen")
+        async with second as ed:
+            ed.check_eq(build_list_names(await ed.call("edit_build_scenes")), ["Boot", "Sketch"], "the build list after reopening")
+            ed.check("New Scene" not in await scene_ids(ed), "no New Scene comes back")
+            ed.check_eq(list(project.rglob("New Scene*.scene")), [], "no New Scene file after reopening")
+    finally:
+        for editor in (first, second):
+            if editor and editor.scratch:
+                shutil.rmtree(editor.scratch.root, ignore_errors=True)
+
+
+async def test_new_project_scene_reaches_the_build():
+    """#970's kept rule: while no saved scene is in the build, save_project saves a new project's
+    untouched untitled scene into it (create, save, build), and says which file it wrote."""
+    async with Editor(create=True, label="untitled-new-project") as ed:
+        saved_raw = await ed.call_raw("save_project", {})
+        ed.check(not saved_raw.is_error, saved_raw.text)
+        saved = saved_raw.structured
+        written = [s for s in saved["saved"]["scenes"] if s.get("untitled")]
+        ed.check_eq([(s["name"], s["path"], s["in_build"]) for s in written], [("New Scene", "New Scene.scene", True)],
+                    f"the default scene is saved: {saved['saved']}")
+        ed.check('Untitled scene "New Scene" written to New Scene.scene and added to the build' in saved_raw.text,
+                 f"the text names the file and the build: {saved_raw.text}")
+        ed.check_eq(saved["saved"]["skipped"], [], "nothing is skipped")
+        ed.check_eq(build_list_names(saved), ["New Scene"], "it is the build's scene")
+        ed.check((ed.project / "New Scene.scene").is_file(), "its file")
+        job = await source_build(ed, "new-project-build")
+        ed.check_eq(unsaved_scene_warnings(job), [], "the build names no unsaved scene")
+
+
 # -- the build list and the project's scenes ------------------------------------------------
 
 
