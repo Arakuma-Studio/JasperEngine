@@ -120,7 +120,8 @@ incremental and runs as a job.
   the Sliced sizing (R6): non-zero `width`/`height` stretch a Simple sprite and size a Sliced one.
   #1006: a legacy sprite's axis at 0 is native too, following each texture as well as each frame
   (the size it takes is runtime only, so a size typed equal to it stays explicit). A Sprite's first
-  image (editor or MCP, its size and pivot never set, the call setting neither) makes it native
+  image, a texture or a sheet (#1020; editor or MCP, its size and pivot never set, the call
+  setting neither) makes it native
   with the From Frame pivot; `Sprite(scene)` in Lua keeps Bottom Left. The Inspector's Native Size
   serves every sprite.
 - **R5 Pivot.** S44 R49 (`PivotPreset::FRAME`, the default for sprites created from a sheet).

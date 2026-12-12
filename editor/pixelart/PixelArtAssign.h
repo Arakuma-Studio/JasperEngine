@@ -45,8 +45,8 @@ namespace jasperengine::editor::pixelart {
     // the same for the image a shader texture slot (`uniform` of shaderTextures) was just given
     bool applyAssignmentFilters(const Project& project, std::vector<std::pair<std::string, Texture>>& textures, const std::string& uniform);
 
-    // #1006, Unity's "assigning a Sprite to a renderer that has none also sets its size": an image
-    // given to a Sprite that shows none, while its size and pivot are still the ones Create >
+    // #1006, #1020, Unity's "assigning a Sprite to a renderer that has none also sets its size": an
+    // image (a texture, or a sheet) given to a Sprite that shows none, while its size and pivot are still the ones Create >
     // Sprite gives it (100 x 100 or native, Size unset; Bottom Left), makes it native (width and
     // height 0: the image's size, following each texture and frame from then on) and its pivot
     // From Frame, in the same step. A sprite whose size or pivot were set keeps them, and so does
@@ -55,7 +55,7 @@ namespace jasperengine::editor::pixelart {
         bool native = false;        // width and height to 0
         bool framePivot = false;    // pivotPreset to FRAME
     };
-    // assignedPath: the image path being assigned ("" or a render target: nothing)
+    // assignedPath: the texture or sheet path being assigned ("" or a render target: nothing)
     FirstSpriteImage firstSpriteImage(Scene* scene, Entity entity, const std::string& assignedPath);
 
     // the importer's "Apply to N references": the references to the texture in the open scenes

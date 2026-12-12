@@ -4506,8 +4506,9 @@ static bool withAnchorWrites(Scene* scene, Entity entity, std::vector<McpValues:
 // write of Mixed on a light that cannot be Mixed, or of Discoball on a Spot light, is refused; a type
 // change that leaves either invalid resets it in the same command, as the Inspector's Type row does.
 // A call that writes none of the three leaves an odd value a file holds as it is.
-// #1006: a Sprite's first image (pixelart::firstSpriteImage) makes it native and From Frame in the
-// same step, unless these values set its width, height, size or pivot themselves (theirs stand)
+// #1006, #1020: a Sprite's first image, a texture or a sheet (pixelart::firstSpriteImage), makes it
+// native and From Frame in the same step, unless these values set its width, height, size or pivot
+// themselves (theirs stand)
 static void withFirstSpriteImageWrites(Scene* scene, Entity entity, std::vector<McpValues::Change>& changes) {
     if (!scene->findComponent<SpriteComponent>(entity)) return;
     std::string image;
@@ -4517,7 +4518,9 @@ static void withFirstSpriteImageWrites(Scene* scene, Entity entity, std::vector<
             (change.property == "width" || change.property == "height" || change.property == "size" || change.property == "pivotPreset")) {
             return;
         }
-        if (change.component == ComponentType::MeshComponent && change.property == "submeshes[0].material.baseColorTexture") {
+        // its texture, or its sheet (#1020: a plain texture, a Sprite Mode, an atlas, an .aseprite)
+        if ((change.component == ComponentType::MeshComponent && change.property == "submeshes[0].material.baseColorTexture") ||
+            (change.component == ComponentType::SpriteComponent && change.property == "sheet")) {
             if (change.value.is_string()) image = change.value.get<std::string>();
             else if (change.value.is_object() && change.value.contains("path") && change.value["path"].is_string()) image = change.value["path"].get<std::string>();
         }

@@ -4268,7 +4268,22 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             }
             if (assign){
                 for (Entity& entity : entities){
-                    cmd = new PropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, id, assigned, settings.onValueChanged);
+                    // #1020: a Sprite's first image given as its sheet makes it native and From Frame
+                    // (pixelart::firstSpriteImage, as a first texture does)
+                    const editor::pixelart::FirstSpriteImage first = cpType == ComponentType::SpriteComponent && id == "sheet"
+                        ? editor::pixelart::firstSpriteImage(sceneProject->scene, entity, assigned.path)
+                        : editor::pixelart::FirstSpriteImage();
+                    if (first.native) {
+                        auto* multi = new editor::MultiPropertyCmd();
+                        multi->addPropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, id, assigned, settings.onValueChanged);
+                        multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, "width", 0u);
+                        multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, "height", 0u);
+                        if (first.framePivot)
+                            multi->addPropertyCmd<PivotPreset>(project, sceneProject->id, entity, cpType, "pivotPreset", PivotPreset::FRAME);
+                        cmd = multi;
+                    } else {
+                        cmd = new PropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, id, assigned, settings.onValueChanged);
+                    }
                     CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
                     finishProperty = true;
                 }

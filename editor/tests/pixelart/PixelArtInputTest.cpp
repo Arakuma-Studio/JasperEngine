@@ -9,7 +9,7 @@
 // refused as stale rather than overwriting it (R13); a sprite whose quad no frame has built yet still
 // counts as a reference of its texture and as a drawable of the check (#365); a Sprite's first image
 // through set_properties makes it native and From Frame (#1006, the S42 R7 assignment). Runs a
-// headless project, as SpriteNormalsApplyTest does.
+// headless project, as SpriteNormalsApplyTest does. #1020: a first sheet too.
 
 #include <gtest/gtest.h>
 
@@ -426,6 +426,14 @@ TEST(PixelArtAssign, ASpritesFirstImageMakesItNative) {
     setProperties(pivoted, {{"mesh", {{"submeshes[0].material.baseColorTexture", "sprites/first.png"}}}, {"sprite", {{"pivotPreset", "top_left"}}}});
     EXPECT_EQ(sprite(pivoted).width, 100u);
     EXPECT_EQ(sprite(pivoted).pivotPreset, PivotPreset::TOP_LEFT);
+
+    // #1020: a first image given as the sprite's sheet (a plain texture here) does the same
+    const Entity sheeted = made("Sheeted");
+    setProperties(sheeted, {{"sprite", {{"sheet", "sprites/first.png"}, {"pixelsPerUnit", 100}}}});
+    EXPECT_EQ(sprite(sheeted).sheet.path, "sprites/first.png");
+    EXPECT_EQ(sprite(sheeted).width, 0u);
+    EXPECT_EQ(sprite(sheeted).height, 0u);
+    EXPECT_EQ(sprite(sheeted).pivotPreset, PivotPreset::FRAME);
 
     // sized before (a typed 100 x 100 cannot be told from the placeholder: it goes native too)
     const Entity resized = made("Resized");

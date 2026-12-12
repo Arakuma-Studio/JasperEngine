@@ -108,9 +108,10 @@ Every error has `kind`, `field`, `message` and `fix`:
   makes the Sprite native: `0` width and height, each texture and frame at its own size; `size` sets
   its own; `pivot` takes a preset or `frame` (the frame's own pivot, a texture's centre). The result's
   `native` says which.
-- A Sprite's first image (texture drop, Inspector, `set_sprite_frames`, `set_properties`,
-  `create_entity`) makes it native and its pivot `frame`, unless the same call sets its width,
-  height, size or pivot, or it had been sized or pivoted before: those stand.
+- A Sprite's first image, a texture or a `sheet` (texture drop, Inspector, `set_sprite_frames`,
+  `set_properties`, `create_entity`), makes it native and its pivot `frame`, unless the same call
+  sets its width, height, size or pivot, or it had been sized or pivoted before: those stand. A
+  saved sprite keeps its stored size and pivot.
 - Animate: an Animation Player with the tag clips, `set_sprite_animation`, or scripts:
   `Sprite:setFrame(index or name)`, `Sprite:playTag("walk")`.
 
