@@ -7757,6 +7757,9 @@ void editor::Project::finalizeStart(SceneProject* mainSceneProject, std::vector<
             Engine::addSceneLayer(sceneProject->scene);
         }
     }
+    // a DontDestroyOnLoad in these scenes' init made the persistent scene before they were
+    // layers: it goes back above them, as after an exported game's first load (#1081)
+    SceneManager::restackPersistentScene();
 
     // A GameObject of a child scene selected when Play starts stays selected, now the
     // running copy of it, as Unity keeps the selection into Play mode

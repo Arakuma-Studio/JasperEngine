@@ -116,6 +116,20 @@ namespace jasperengine::editor {
         static uint32_t inspectedScene(Project& project) {
             return project.selectedSceneForProperties;
         }
+        // a scene of the played stack whose scripts already ran (Play's start, before finalizeStart)
+        static void addStartedScene(Project& project, uint32_t sceneId) {
+            for (Project::PlayRuntimeScene& entry : project.activePlaySession->runtimeScenes) {
+                entry.initialized = true;
+            }
+            Project::PlayRuntimeScene entry;
+            entry.sourceSceneId = sceneId;
+            entry.initialized = true;
+            entry.scriptsRan = true;
+            project.activePlaySession->runtimeScenes.push_back(entry);
+        }
+        static void finalizeStart(Project& project, SceneProject* played) {
+            project.finalizeStart(played, project.activePlaySession->runtimeScenes);
+        }
         static void cleanup(Project& project) {
             project.cleanupPlaySession(project.activePlaySession);
             project.activePlaySession.reset();
@@ -446,6 +460,53 @@ TEST(PersistentPlayScene, HierarchyRowAndSelectionFollowTheMove) {
     PlaySessionTestAccess::cleanup(project);
     findScene(project, 910)->scene = nullptr;
     delete played;
+    for (size_t i = 0; i < previousScenes.size(); i++) {
+        if (i == 0) Engine::setScene(previousScenes[i]);
+        else Engine::addSceneLayer(previousScenes[i]);
+    }
+}
+
+// #1081: a DontDestroyOnLoad in the init of the played stack's child scene (a popup singleton in
+// the UI scene) makes the persistent scene before Play's start adds that child as a layer; the
+// start puts the persistent scene back above it (Lua API guide 2.8.1), as an exported game's
+// first load does (PersistenceTest.LayerOrder)
+TEST(PersistentPlayScene, StaysAboveThePlayedStacksChildScenes) {
+    Project project;
+    Scene* played = new Scene();
+    Scene* child = new Scene();
+    addScene(project, 920, "Boot");
+    addScene(project, 921, "BootUI");
+    SceneProject* boot = findScene(project, 920);
+    boot->scene = played;
+    boot->sceneType = SceneType::SCENE_3D;
+    boot->childScenes.push_back(ChildSceneRef{921, true});
+    SceneProject* bootUI = findScene(project, 921);
+    bootUI->scene = child;
+    bootUI->sceneType = SceneType::SCENE_UI;
+    PlaySessionTestAccess::beginSession(project, 920);
+    PlaySessionTestAccess::addStartedScene(project, 921);
+    findScene(project, 920)->playState = ScenePlayState::PLAYING;
+    const std::vector<Scene*> previousScenes = Engine::getSceneLayers();
+    Engine::removeAllScenes();
+    Engine::setScene(played);
+
+    // the child's scripts ran: their DontDestroyOnLoad made the persistent scene
+    SceneManager::setPersistentSceneFactory([&project]() { return PlaySessionTestAccess::createPersistent(project); }, [](Scene*) {});
+    Scene* persistent = SceneManager::ensurePersistentScene();
+    ASSERT_NE(persistent, nullptr);
+
+    PlaySessionTestAccess::finalizeStart(project, findScene(project, 920));
+    EXPECT_EQ(Engine::getSceneLayers(), (std::vector<Scene*>{played, child, persistent}))
+        << "the persistent scene draws above the child scene's UI";
+
+    Engine::removeAllScenes();
+    PlaySessionTestAccess::cleanup(project);
+    SceneManager::setPersistentSceneFactory(nullptr, nullptr);
+    EXPECT_EQ(SceneManager::getPersistentScene(), nullptr);
+    findScene(project, 920)->scene = nullptr;
+    findScene(project, 921)->scene = nullptr;
+    delete played;
+    delete child;
     for (size_t i = 0; i < previousScenes.size(); i++) {
         if (i == 0) Engine::setScene(previousScenes[i]);
         else Engine::addSceneLayer(previousScenes[i]);

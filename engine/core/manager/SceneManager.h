@@ -331,6 +331,10 @@ namespace jasperengine {
         static Scene* getPersistentScene();
         // Creates it if needed (and adds it as a running scene layer); null when refused
         static Scene* ensurePersistentScene();
+        // Puts the persistent scene back above the game's scenes, a shown loading scene above it:
+        // after layers were added outside a SceneManager load (the editor's Play start adds its
+        // stack's layers after their scripts ran, and DontDestroyOnLoad in them)
+        static void restackPersistentScene();
         // Releases its scripts (their onDestroy ran at quit), takes it off the screen and deletes
         // it through the factory. Moves still pending are dropped.
         static void destroyPersistentScene();
