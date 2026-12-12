@@ -3496,6 +3496,8 @@ void Engine::systemShutdown(){
     // the recipes of generated pixels (a view loss keeps them; a relaunch in the same process
     // starts from nothing)
     TextureDataPool::clearGenerators();
+    // and the custom shaders' ids (a view loss keeps them)
+    ShaderPool::clearCustomShaders();
     // and what scripts saved in their onDestroy
     savegame::flushForLifecycle("the app quit");
 
