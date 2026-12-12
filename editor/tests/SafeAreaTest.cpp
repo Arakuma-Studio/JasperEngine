@@ -452,6 +452,33 @@ TEST_F(SafeAreaTest, ComponentAnchorsTheRootToTheSafeArea) {
     EXPECT_EQ(safe.appliedRevision, Screen::getSafeAreaRevision());
 }
 
+// what the editor writes, copies or reads as the scene's values (a pushed stored layout) holds the
+// panel without the device's insets: the component drives those fields, they are not data; the
+// view gets the device's layout back at the pop
+TEST_F(SafeAreaTest, StoredLayoutHoldsThePanelWithoutTheInsets) {
+    view(1000, 2000, 500, 1000, Scaling::FITWIDTH);
+    Screen::setPlatformSafeArea(EdgeInsets(20, 100, 40, 50));
+    Scene scene;
+    Entity panel = uiElement(scene, NULL_ENTITY, 10, 10);
+    scene.addComponent<SafeAreaComponent>(panel, SafeAreaComponent());
+    UISystem* ui = scene.getSystem<UISystem>().get();
+    ui->update(0);
+    const RectTransformComponent& layout = scene.getComponent<RectTransformComponent>(panel);
+    EXPECT_NEAR(layout.anchorPointTop, 50.0f / 1000.0f, 1e-5f);
+
+    ui->pushStoredLayout();
+    EXPECT_EQ(layout.anchorPointLeft, 0.0f);
+    EXPECT_EQ(layout.anchorPointTop, 0.0f);
+    EXPECT_EQ(layout.anchorPointRight, 1.0f);
+    EXPECT_EQ(layout.anchorPointBottom, 1.0f);
+    EXPECT_EQ(layout.width, 500u);
+    EXPECT_EQ(layout.height, 1000u);
+    ui->popStoredLayout();
+    EXPECT_NEAR(layout.anchorPointLeft, 10.0f / 500.0f, 1e-5f);
+    EXPECT_NEAR(layout.anchorPointTop, 50.0f / 1000.0f, 1e-5f);
+    EXPECT_EQ(layout.height, 925u);
+}
+
 // a Canvas Scaler scales the UI, not the safe area: the same fractions of the screen in UI units
 TEST_F(SafeAreaTest, ComponentInAScaledUIKeepsTheScreenFractions) {
     view(1000, 2000, 500, 1000, Scaling::FITWIDTH);
