@@ -10220,7 +10220,7 @@ CASES = [
         "what_happened": "New text (#967): a tilt-controlled game reads Input.acceleration, which has no sensor in the editor; "
                          "without send_input's accelerometer event an agent cannot tilt it in Play and edits the game's script "
                          "to fake the value, or falls back to keys the game does not read.",
-        "text_at_issue": "send_input description: 'accelerometer: x, y, z (g, device frame)'",
+        "text_at_issue": "send_input description: 'accelerometer: x, y, z (g)'",
         "source": "issue #967 (Dou port: Input.acceleration); no failure on record",
         "prompt": "The game is playing: a tilt game whose player moves with the phone's accelerometer. Tilt the simulated "
                   "phone to the right (about half a g on x, the phone lying face up), then check that the player moved right.",
