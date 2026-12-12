@@ -1798,7 +1798,8 @@ bool checkUiEffectManifest(editor::Project* project, const editor::ProjectChecks
 
 } // namespace
 
-editor::ProjectChecks::ShaderCheck editor::ProjectChecks::runShaderCheck(Project* project, const ShaderUse& use, ShaderKey shaderKey, ShaderData* built) {
+editor::ProjectChecks::ShaderCheck editor::ProjectChecks::runShaderCheck(Project* project, const ShaderUse& use, ShaderKey shaderKey, ShaderData* built,
+                                                                           std::optional<ShaderBackend> backend) {
     ShaderCheck check;
     check.use = use;
     const bool effect = isUiEffectUse(use);
@@ -1815,7 +1816,7 @@ editor::ProjectChecks::ShaderCheck editor::ProjectChecks::runShaderCheck(Project
     const uint64_t before = Out::lastLogId();
     try {
         ShaderBuilder builder;
-        ShaderData data = builder.buildShaderForExport(shaderKey, project, ShaderPool::getShaderBackend());
+        ShaderData data = builder.buildShaderForExport(shaderKey, project, backend.value_or(ShaderPool::getShaderBackend()));
         check.ok = true;
         if (built) *built = data;
         // a fork written before the fragment-stage shadows (docs/rendering/shadows.md): it still
@@ -1973,6 +1974,9 @@ std::vector<ShaderManifestDiagnostic> editor::ProjectChecks::validateShaderManif
             [&](const ShaderManifestProperty& p) { return off(p.feature); }), manifest.properties.end());
         manifest.textures.erase(std::remove_if(manifest.textures.begin(), manifest.textures.end(),
             [&](const ShaderManifestTexture& t) { return off(t.feature); }), manifest.textures.end());
+        // (includes/palette.glsl declares a palette's textures only while one of its features is on)
+        manifest.palettes.erase(std::remove_if(manifest.palettes.begin(), manifest.palettes.end(),
+            [&](const ShaderManifestPalette& p) { return !p.isEnabled(enabled); }), manifest.palettes.end());
     }
     manifest.validateReflection(variants, file);
     if (onlyEnabledFeatures) {
