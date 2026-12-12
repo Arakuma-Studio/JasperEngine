@@ -235,13 +235,21 @@ namespace jasperengine{
         static std::vector<TextureResidentInfo> getResidentTextures();
         // loads waiting on a progressive swap, a transcode or a budget reload
         static size_t pendingWorkCount();
-        // The texture loads still running: a frame drawn now shows a stand-in for each (an empty
+        // The texture loads not shown yet: a frame drawn now shows a stand-in for each (an empty
         // texture while it reads and decodes, a progressive load's small tail while the rest
         // reads, a transcode waiting for the main thread). Readiness and screenshots wait for
-        // none to be left; a finished load the next draw adopts is not counted.
+        // none to be left. A first load that finished counts no more (the draw that asks for it
+        // adopts it, and nobody else would); the rest of a progressive load, or a reload, counts
+        // until update() adopts it, finished or not: that is what replaces the image the draws
+        // bind, and they bind the new one only at the next scene update (#1001: a capture took
+        // the frame between). update() runs every frame, paused and held too, so such a load
+        // counts at most one frame after it finished.
         static size_t getLoadingCount();
         // Whether a load getLoadingCount counts is the texture `id`'s (any thread)
         static bool isLoading(const std::string& id);
+        // The loads that finished and wait for the next update() to adopt them (counted by
+        // getLoadingCount too)
+        static size_t getAdoptableCount();
         // "N texture load(s): <id> (<state>, <age> s), ..." naming at most `max`, what a wait that gives
         // up says so one occurrence tells a stuck load from a slow one; `log` also writes a line per
         // load to the log. Empty with none.
