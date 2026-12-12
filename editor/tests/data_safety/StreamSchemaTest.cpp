@@ -8,6 +8,7 @@
 #include "support/EditorTestSupport.h"
 #include "component/ScriptComponent.h"
 #include "component/FogComponent.h"
+#include "component/SkyboxComponent.h"
 
 #include "Stream.h"
 #include "StreamPreserved.h"
@@ -16,7 +17,9 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <set>
+#include <string>
 
 namespace StreamSchemaTest_cpp {
 
@@ -62,6 +65,56 @@ TEST(StreamSchema, EncoderKeysAreKnown) {
         for (Entity entity : decoded.scene->entities) {
             expectKnownComponentKeys(Stream::encodeComponentsLive(entity, decodedScene, decodedScene->getSignature(entity)), file);
         }
+    }
+}
+
+namespace {
+
+    std::string reportedIssues(const LoadReport& report) {
+        std::string issues;
+        for (const LoadIssue& issue : report.issues) {
+            if (issue.fate != LoadIssueFate::Info) issues += "\n  " + issue.consoleLine();
+        }
+        return issues;
+    }
+
+}
+
+// #1018: a Skybox's cube of six faces, saved with the hasEmptyFaces the editor wrote beside them
+// (derived from the faces: one of paths[1..5] empty), loads whole, so saving it needs no
+// allow_data_loss; the re-save keeps every face, an empty one included, and no longer writes it
+TEST(StreamSchema, CubeTextureFacesResaveWithoutLoss) {
+    ensureEngine();
+    struct Case {
+        std::array<std::string, 6> paths;
+        const char* hasEmptyFaces;
+    };
+    const Case cases[] = {
+        {{"sky/px.png", "sky/nx.png", "", "sky/py.png", "sky/pz.png", "sky/nz.png"}, "true"},
+        {{"sky/px.png", "sky/nx.png", "sky/ny.png", "sky/py.png", "sky/pz.png", "sky/nz.png"}, "false"},
+    };
+    for (const Case& sky : cases) {
+        std::string paths;
+        for (const std::string& path : sky.paths) paths += (paths.empty() ? "" : ", ") + std::string("\"") + path + "\"";
+        const std::string text =
+            "formatVersion: 1\nid: 2026121200\nname: Sky\nscene:\n  backgroundColor: [0, 0, 0, 1]\nsceneType: scene_3d\nmainCamera: 0\n"
+            "entities:\n  - type: Entity\n    entity: 1001\n    name: Sky\n    components:\n      transform:\n        position: [0, 0, 0]\n"
+            "      skybox:\n        useDefaultTexture: false\n        texture:\n          textureType: CUBE\n          cubeMode: faces\n"
+            "          source: paths\n          paths: [" + paths + "]\n          hasEmptyFaces: " + sky.hasEmptyFaces + "\n";
+        DecodedScene decoded = decodeSceneText(text, "Sky.scene");
+        EXPECT_EQ(decoded.report.dropped(), 0u) << sky.hasEmptyFaces << reportedIssues(decoded.report);
+        EXPECT_EQ(reportedIssues(decoded.report), "") << sky.hasEmptyFaces;
+
+        const std::string saved = encodeSceneText(decoded);
+        EXPECT_EQ(saved.find("hasEmptyFaces"), std::string::npos) << saved;
+        DecodedScene again = decodeSceneText(saved, "Sky.scene");
+        EXPECT_EQ(again.report.dropped(), 0u) << reportedIssues(again.report);
+        auto skies = again.scene->scene->getComponentArray<SkyboxComponent>();
+        ASSERT_EQ(skies->size(), 1u);
+        for (size_t face = 0; face < 6; face++) {
+            EXPECT_EQ(skies->getComponentFromIndex(0).texture.getPath(face), sky.paths[face]) << "face " << face;
+        }
+        EXPECT_EQ(encodeSceneText(again), saved);
     }
 }
 

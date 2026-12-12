@@ -127,6 +127,8 @@ SELF_TESTS = {"tools/check_changed.py": "tools/test_check_changed.py", "tools/ch
               "tools/mcp/build_cache.py": "tools/mcp/test_build_cache.py", "tools/mcp/test_build_cache.py": "tools/mcp/test_build_cache.py",
               "tools/mcp/call_profile.py": "tools/mcp/test_call_profile.py", "tools/mcp/test_call_profile.py": "tools/mcp/test_call_profile.py",
               "tools/check_fanout.py": "tools/test_check_fanout.py", "tools/test_check_fanout.py": "tools/test_check_fanout.py",
+              "tools/check_stream_keys.py": "tools/test_check_stream_keys.py",
+              "tools/test_check_stream_keys.py": "tools/test_check_stream_keys.py",
               "tools/xcode_sync_sources.py": "tools/test_xcode_sync_sources.py",
               "tools/test_xcode_sync_sources.py": "tools/test_xcode_sync_sources.py",
               "tools/check_shader_lod.py": "tools/ci/test_check_shader_lod.py",

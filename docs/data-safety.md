@@ -218,7 +218,9 @@ the current format by its next save.
   its key, aliases and enum names are known from it. A component with a codec of its own lists
   the keys its decoder reads in its table's `extraKeys`; other keys go into
   `editor/StreamSchema.cpp` (`knownNestedKeys` or `knownRootKeys`). `tools/check_stream_keys.py`
-  and `StreamSchemaTest` fail otherwise.
+  and `StreamSchemaTest` fail otherwise. A key a hand-written encoder writes is read by its decoder
+  (the same script checks it); a value derived from others is not written. A key old files carry
+  and nothing writes any more stays in the table, read as nothing.
 - Renaming, moving or re-typing a key, or changing what a value means: **bump the kind's
   version** and add a migration (a pure `void(YAML::Node& root, MigrationLog&)` in
   `StreamMigrations.cpp`, appended to its table), with a fixture under
