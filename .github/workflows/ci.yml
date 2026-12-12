@@ -729,6 +729,8 @@ jobs:
         include: ${{ fromJSON(needs.changes.outputs.htmlui_jobs) }}
     env:
       JASPER_CI_REPRO: ${{ matrix.shard && format('HTMLUI_SHARD={0} ', matrix.shard) || '' }}JASPER_HTMLUI_PERF_SLACK=3 tools/build.sh htmlui-tests
+      # TRIAL (do not merge): llvmpipe rasterizes on the calling thread, to measure what that costs
+      LP_NUM_THREADS: "0"
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -812,6 +814,8 @@ jobs:
         shard: ${{ fromJSON(needs.changes.outputs.mcp_shards) }}
     env:
       JASPER_CI_REPRO: tools/ci/mcp_shard.sh ${{ matrix.shard }} build/ci-plan
+      # TRIAL (do not merge): llvmpipe rasterizes on the editors' calling threads, to measure what that costs
+      LP_NUM_THREADS: "0"
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
