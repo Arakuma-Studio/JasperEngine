@@ -116,7 +116,10 @@ namespace {
             TerrainComponent component;
             component.terrainSize = kTerrainSize;
             component.maxHeight = kTerrainMaxHeight;
-            const std::string id = "runtime-decals-" + std::to_string(entity);
+            // (a name of its own each time: the texture pool keeps an id's pixels across worlds, and
+            // entity ids repeat from one test's scene to the next)
+            static int terrains = 0;
+            const std::string id = "runtime-decals-" + std::to_string(entity) + "-" + std::to_string(++terrains);
             component.heightMap.setData(id + "-height", TextureData(kTerrainSamples, kTerrainSamples, (unsigned int)heights.size(),
                                                                     ColorFormat::RED, 1, heights.data()));
             component.heightMap.setReleaseDataAfterLoad(false);
