@@ -607,7 +607,7 @@ TEST(TextureCook, SkyFacesKeepTheirFormatAndCarryACpuCopy){
     request.settings = settings;
     request.family = TextureFamily::Desktop;
     request.cpuCopy = true;
-    const TextureCookResult face = TextureCooker::cook(bench.cache, request);
+    const TextureCookResult face = TextureCooker::cook(bench.cache, request, nullptr);
     ASSERT_TRUE(face.ok) << face.error;
     EXPECT_NE(face.record.key, plain.record.key);
     EXPECT_EQ(face.record.format, plain.record.format) << "the GPU format is the settings' own";
