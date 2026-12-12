@@ -335,9 +335,16 @@ async def test_child_ui_scene_in_a_just_started_editor():
 
 
 STRETCHED_SIZE = """local s = getScene('PrefabHud')
-local r = RectTransform(s, s:findEntity('MenuCopy'))
+local function rect(name)
+    local r = RectTransform(s, s:findEntity(name))
+    return {r.width, r.height, r.anchorOffsetRight, r.anchorOffsetBottom}
+end
 local c = s:getCanvasScaler().canvasSize
-return {ui = {c.x, c.y}, menu = {r.width, r.height, r.anchorOffsetRight, r.anchorOffsetBottom}}
+return {ui = {c.x, c.y}, menu = rect('MenuCopy'), same = rect('SameCopy')}
+"""
+
+LABEL_SCRIPT = """local Label = { properties = { { name = "label", type = "string", default = "" } } }
+return Label
 """
 
 
@@ -391,6 +398,17 @@ async def test_prefab_instance_saved_landscape_stays_stretched_in_portrait(ed: E
         await ed.call("set_transform", scene=hud, entity="MenuCopy/Badge", position=[300, 200, 0])
         await ed.call("configure_game_view", resolution="1920x1080")
         await ed.call("screenshot", view="game", scene=hud, max_width=64)
+        # a second one saved at its prefab's own size, its root carrying a script property override
+        await ed.call("create_ui", scene=hud, root={"type": "image", "name": "Same", "color": [0, 0, 0, 0.5]})
+        await ed.call("eval_lua", scene=hud, allow_edit_mode=True, code=(
+            "local r = RectTransform(scene, scene:findEntity('Same')) r:setAnchorPoints(0, 0, 1, 1) "
+            "r:setAnchorOffsets(0, 0, 0, 0) return 1"))
+        await ed.call("create_script", scene=hud, kind="lua", name="PortraitLabel", content=LABEL_SCRIPT, entity="Same")
+        await ed.call("create_prefab", scene=hud, entity="Same", path="prefabs/PrefabSame.prefab")
+        await ed.call("delete_entities", scene=hud, entity="Same")
+        await ed.call("instantiate_prefab", scene=hud, prefab="prefabs/PrefabSame.prefab", name="SameCopy")
+        await ed.call("set_script_properties", scene=hud, entity="SameCopy", values={"label": "copy"})
+        await ed.call("screenshot", view="game", scene=hud, max_width=64)
         await ed.call("save_scene", scene=hud)
         moved = await badge_offsets(ed, hud)
         hud_file = ed.project / "scenes" / "PrefabHud.scene"
@@ -402,10 +420,25 @@ async def test_prefab_instance_saved_landscape_stays_stretched_in_portrait(ed: E
         scene_text = hud_file.read_text(encoding="utf-8")
         ed.check("anchorPreset: NONE" in scene_text[scene_text.index("name: MenuCopy\n"):].split("\n  - type")[0],
                  "the instance root is stretched by custom anchors, no preset")
+        same_prefab = stored_rect((ed.project / "prefabs" / "PrefabSame.prefab").read_text(encoding="utf-8"), "")
+        same = stored_rect(scene_text, "SameCopy")
+        ed.check(round(same_prefab["width"]) == round(same["width"]) and round(same_prefab["height"]) == round(same["height"]) == 1566,
+                 f"the second instance is saved at its prefab's size: prefab {same_prefab}, instance {same}")
         await ed.call("close_scene", scene=hud)
 
-        # a Play started landscape and turned portrait, then Play and a restart with the view portrait
         seen = {}
+        # opened from disk and played at once in portrait (no Play before)
+        await ed.call("configure_game_view", resolution="1080x2340")
+        await ed.call("play", action="start", scene=main)
+        try:
+            await ed.call("wait", frames=3)
+            seen["direct3"] = (await ed.call("eval_lua", code=STRETCHED_SIZE))["values"][0]
+            await ed.call("wait", frames=27)
+            seen["direct30"] = (await ed.call("eval_lua", code=STRETCHED_SIZE))["values"][0]
+        finally:
+            await ed.call("play", action="stop")
+        # a Play started landscape and turned portrait, then Play and a restart with the view portrait
+        await ed.call("configure_game_view", resolution="1920x1080")
         await ed.call("play", action="start", scene=main)
         try:
             await ed.call("wait", frames=3)
@@ -426,8 +459,10 @@ async def test_prefab_instance_saved_landscape_stays_stretched_in_portrait(ed: E
         finally:
             await ed.call("play", action="stop")
         for when, got in seen.items():
-            ed.check(abs(got["menu"][0] - got["ui"][0]) <= 1 and abs(got["menu"][1] - got["ui"][1]) <= 1
-                     and got["menu"][3] == 0, f"{when}: the stretched instance covers the UI ({got['ui']}): {seen}")
+            for name in ("menu", "same"):
+                ed.check(abs(got[name][0] - got["ui"][0]) <= 1 and abs(got[name][1] - got["ui"][1]) <= 1
+                         and got[name][2] == 0 and got[name][3] == 0,
+                         f"{when}: the stretched instance {name} covers the UI ({got['ui']}): {seen}")
 
         # opened with the view portrait, laid out and saved: the file keeps the instance's offsets, and
         # the moved member its place
