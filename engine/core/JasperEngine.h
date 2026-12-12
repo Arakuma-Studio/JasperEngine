@@ -154,6 +154,7 @@
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
 #include "component/LightProbeGroupComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/VisualEffectComponent.h"
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/SortingGroupComponent.h"

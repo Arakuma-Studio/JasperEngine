@@ -9,6 +9,7 @@
 #include "component/AudioSourceComponent.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/AnimatorComponent.h"
 #include "component/BuoyancyComponent.h"
 #include "component/CharacterController2DComponent.h"
@@ -699,6 +700,7 @@ namespace {
         // S104: the Audio Listener's and Audio Reverb Zone's checkboxes
         rows.push_back(enabledRow<AudioListenerComponent>("audiolistener"));
         rows.push_back(enabledRow<AudioReverbZoneComponent>("audioreverbzone"));
+        rows.push_back(enabledRow<AmbienceZoneComponent>("ambiencezone"));
 
         rows.push_back(fogRow<FogField::Color>("color", "Color", "m_FogColor", C3, SRGB));
         rows.push_back(fogRow<FogField::Density>("density", "Density", "m_FogDensity", F));

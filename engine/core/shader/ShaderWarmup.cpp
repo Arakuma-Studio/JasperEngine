@@ -337,7 +337,23 @@ namespace {
         s.ready = ready;
         if (!s.logged && ready == s.shaderStates.size() + s.pipelineDone.size()){
             s.logged = true;
-            Log::print("[gpu] warm-up done %zu/%zu", ready, ready);
+            // a failed variant, and the pipelines it took with it, settled but are not warm
+            size_t failed = 0;
+            std::string names;
+            for (size_t i = 0; i < s.shaderStates.size(); i++){
+                if (s.shaderStates[i] != ReplayState::Failed)
+                    continue;
+                failed++;
+                const ShaderKey key = s.keys[i];
+                names += (names.empty() ? "" : ", ") + ShaderPool::getShaderStr(ShaderPool::getShaderTypeFromKey(key),
+                    ShaderPool::getPropertiesFromKey(key), ShaderPool::getCustomIdFromKey(key));
+            }
+            for (const WarmPipeline& entry : s.pipelines)
+                failed += s.shaderStates[entry.shader] == ReplayState::Failed ? 1 : 0;
+            if (failed == 0)
+                Log::print("[gpu] warm-up done %zu/%zu", ready, ready);
+            else
+                Log::warn("[gpu] warm-up done %zu/%zu, %zu failed: %s", ready - failed, ready, failed, names.c_str());
         }
     }
 

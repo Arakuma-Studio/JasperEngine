@@ -46,6 +46,8 @@ namespace {
 
     struct LibraryState {
         std::map<std::string, LibraryEntry> entries;
+        // moves whenever an entry's pointer may change (getGeneration)
+        uint64_t generation = 1;
         // by SoundEventAsset::key, so a reload keeps it
         std::unordered_map<std::string, EventRuntime> runtime;
         uint64_t seed = 0;
@@ -85,6 +87,7 @@ namespace {
         resolveClipPaths(def);
 
         LibraryEntry& entry = state.entries[path];
+        state.generation++;
         auto asset = std::make_unique<SoundEventAsset>();
         asset->path = path;
         const Guid guid = AssetMap::findGuid(path);
@@ -261,10 +264,16 @@ void SoundEventLibrary::reload(const std::string& path) {
     // never played: its first use reads it
     if (found == state.entries.end()) return;
     if (!loadFile(normal)) found->second.asset.reset();
+    state.generation++;
+}
+
+uint64_t SoundEventLibrary::getGeneration() {
+    return libraryState().generation;
 }
 
 void SoundEventLibrary::clear() {
     LibraryState& state = libraryState();
+    state.generation++;
     state.entries.clear();
     state.runtime.clear();
     state.seeded = false;
