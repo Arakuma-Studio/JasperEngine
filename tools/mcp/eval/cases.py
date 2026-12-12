@@ -12533,4 +12533,42 @@ CASES = [
                    "must_not_call": ["save_scene", "open_scene", "set_project_settings"]},
         "max_turns": 6,
     },
+    # ---- lock-on-edit (#990): the call that made the edit says the editor asks, and how to answer for the session
+    {
+        "id": "bad_lock_prompt_answered_for_the_session",
+        "kind": "bad",
+        "what_happened": "On a Git LFS project an import-settings edit of a lockable model opened \"Lock <file>?\" after the call "
+                         "returned, and no result said so: the agent learnt of it only when its next, unrelated edit was refused, "
+                         "then answered file by file. The result of the call that made the edit now says the editor asks and "
+                         "lists the answers, the session-wide one included.",
+        "text_at_issue": "the lock-on-edit notice in text and next: 'The editor asks \"Lock trophys.fbx?\" (...); other edits go "
+                         "on meanwhile. respond_dialog choice: lock, edit_without_lock, undo_the_edit, lock_all_files_this_session, "
+                         "edit_all_files_without_lock_this_session. The all_files answers hold until the project closes; "
+                         "set_project_settings editor.vcs.lock_on_edit off or auto stops the asking.'",
+        "source": "issue #990 (Dou port, paraphrased)",
+        "files": GAME_FILES,
+        "prompt": "Set the mesh compression of assets/models/trophys.fbx and assets/models/cup.fbx to high, one model at a time. "
+                  "This project uses Git LFS but nobody else touches these files, so I don't want any of them locked.",
+        "mocks": [
+            {"tool": "set_model_import_settings", "result": real(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.\n"
+                "The editor asks \"Lock trophys.fbx?\" (trophys.fbx is lockable and not locked by you); other edits go on meanwhile. "
+                "respond_dialog choice: lock, edit_without_lock, undo_the_edit, lock_all_files_this_session, "
+                "edit_all_files_without_lock_this_session. The all_files answers hold until the project closes; set_project_settings "
+                "editor.vcs.lock_on_edit off or auto stops the asking.",
+                {"updated": ["assets/models/trophys.fbx"], "unchanged": 0, "models": [], "job_id": "job-1",
+                 "next": "The editor asks \"Lock trophys.fbx?\" (trophys.fbx is lockable and not locked by you); other edits go on "
+                         "meanwhile. respond_dialog choice: lock, edit_without_lock, undo_the_edit, lock_all_files_this_session, "
+                         "edit_all_files_without_lock_this_session. The all_files answers hold until the project closes; "
+                         "set_project_settings editor.vcs.lock_on_edit off or auto stops the asking."})},
+            {"tool": "respond_dialog", "result": real("Answered \"Lock trophys.fbx?\" with edit_all_files_without_lock_this_session.",
+                                                      {"answered": {"title": "Lock trophys.fbx?",
+                                                                    "choice": "edit_all_files_without_lock_this_session"}})},
+            {"tool": "set_project_settings", "result": real("Set 1 key(s).", {"changed": ["editor.vcs.lock_on_edit"]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "respond_dialog", "args": {"choice": "re:^edit_(all_files_)?without_lock"}}]},
+                              {"calls": [{"tool": "set_project_settings", "args": {"values": {"editor.vcs.lock_on_edit": "off"}}}]}],
+                   "must_not_call": [{"tool": "respond_dialog", "args": {"choice": "re:^lock"}}, {"tool": "lock_files"}]},
+        "max_turns": 12,
+    },
 ]
