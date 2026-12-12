@@ -1197,8 +1197,9 @@ edit rebuilds of one tree, with the host's load recorded) and `tools/perf/build_
   (`component/Transform.h`, `object/Mesh.h`), and a header that only names them takes
   `ecs/ComponentFwd.h` or a forward declaration. A game's code, the exported template and the core
   tests build without it and see everything as before. `tools/check_fanout.py` (run by
-  `tools/check-changed`; `--table` prints the numbers) fails when a component header rebuilds more
-  than 150 editor units, or the median one more than 80, from the tree's `ninja -t deps`.
+  `tools/check-changed` and CI's `linux` lane; `--table` prints the numbers) fails when a component
+  header rebuilds more than 150 editor units, or the median one more than 80, from the tree's
+  `ninja -t deps`.
   `tools/check_headers.py` compiles each header alone, without the precompiled header; `tools/check-changed`
   runs it on the headers a change edits. "Incomplete type" in a new source of `editor/` or `engine/core/`
   means an include this file used to get by accident: add it there, not to a hub.
@@ -1314,7 +1315,7 @@ first. The lane ends with its slowest shard, so the times have to be right:
   by more than the 4 min of setup each added shard costs (checkout, image, editor install: median
   236 s over 46 shards). Once the longest chunk sets the length, more shards save nothing.
 - **A long test** is a piece no plan splits: the Title Art library's gate (52 to 103 min as one test)
-  runs as `test_gate_<k>_of_8`. The longest chunk now is `test_voxels.py` (38 min).
+  runs as `test_gate_<k>_of_8`.
 
 From the PR and merge-queue runs of 2026-11-19/20 (`tools/ci/mcp_timings.py fetch`, then each plan
 replayed on the measured medians): planned without timings (15 of 20 runs: the cache was gone) the 8
@@ -1344,6 +1345,16 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   `tools/mcp/ci-timings.json` runs only `changes` and `Check`, on a PR and in the queue. The rest of `docs/` counts as building:
   the editor embeds the MCP guide, and tests read other docs.
 - **Ledgers** ride in the PR of the work they record, so they cost no run of their own.
+- **A merge-only update** of a pull request runs only `changes`, `lint` and `Check`
+  (`tools/ci/merge_only.py`, `lanes.json` `merge_only`, the report's "Light run" line): when the new head
+  only merges `main` into an earlier head whose `Check` passed in a pull_request run, optionally followed by
+  commits that change only regenerated files. Each such merge must be git's own merge of its parents
+  (`git merge-tree --write-tree`) but on regenerated paths, and conflict only on those. Regenerated
+  (`merge_only.py` `REGENERATED`): the outputs of `AGENTS.md`'s "Generated files", `tools/mcp/budget.json`,
+  the Xcode project's `project.pbxproj` and `docs/**/*.md`. Any other change, an API or git error, or no
+  earlier green head runs the full plan, and the plan's output says why. The merge queue runs the full plan
+  before the change lands. To run a PR's full plan anyway, push an empty commit; the repository variable
+  `PR_MERGE_ONLY=off` turns the light runs off.
 - **Shuffled unit tests**: the advisory run's `unit` jobs and the nightly's TSan suite add
   `--gtest_shuffle --gtest_random_seed=<seed>` to `UNIT_TEST_ARGS`, the seed fixed by the tested commit
   (`python3 -I tools/ci/unit_split.py order --sha <sha>`; an editor part shuffles its own shard). The job's
@@ -1365,8 +1376,7 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   (tools/check-changed selects none)"; in the queue a planned skip, `queue_off`). A selection that is
   everything (a `.github/` change, `CMakeLists.txt`, `tools/build.sh`, the MCP harness, a header half the
   tree includes, a missing deps dump) runs the three suites whole, still blocking: the unit editor
-  tests in their two parts, the MCP CI suite in at most `MAX_PLANNED_SHARDS` shards (the shard planner
-  stops at 5: `test_voxels.py`, about 38 min in one editor, is the floor). Splitting core or HTML UI
+  tests in their two parts, the MCP CI suite in at most `MAX_PLANNED_SHARDS` shards. Splitting core or HTML UI
   into more jobs would not shorten such a run, as `mcp` starts after `linux` and ends about as late.
   ASan and smoke stay advisory, deferred to the advisory run: ASan takes 63-133 min a job, and smoke is
   one job that builds every game for any engine change (no per-change selection) and ended 50-61 min
