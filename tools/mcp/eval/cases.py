@@ -106,6 +106,12 @@ NOT_OPEN = ("Scene 3 \"Level2\" is not open (its contents are not loaded). Open 
 
 
 # edit_voxels and sample_voxels, in their real shapes
+VOXEL_STATS = {"blocks": {"total": 2048, "uniform": 1700, "non_uniform": 348, "base": 2048, "cold": 0, "modified": 0},
+               "memory": {"hot": 4718592, "cold": 0, "tables": 256288, "total": 4974880, "mesh": 874236},
+               "budgets": {"desktop": {"max_dimension": 1024, "cpu_budget": 268435456, "mesh_budget": 134217728, "cpu_over": False, "mesh_over": False}},
+               "triangles": 35770, "chunks": 86, "draws": 86, "jobs_pending": 0, "settled": True, "collision_bodies": 0,
+               "last_mesh_ms": 1.4, "last_latency_frames": 3, "levels": 4, "dimensions": [256, 128, 256], "voxel_size": 1.0,
+               "base": "preset", "base_stale": False}
 VOXEL_CREATED = {"entity": {"id": 21, "name": "Cave", "path": "Cave"}, "asset": "voxels/Cave.voxelvolume", "dimensions": [64, 64, 64],
                  "voxel_size": 1.0, "estimated_memory": 1048576, "over_budget_targets": []}
 VOXEL_CONNECTED = {"connected": True, "open_to_sky": True, "component_count": 1, "from_in_air": True, "to_in_air": True, "from_component": 0, "to_component": 0,
@@ -2809,6 +2815,37 @@ CASES = [
         "checks": {"order": [[{"tool": "play", "args": {"action": "start"}}, {"tool": "query_physics", "args": {"shape": "ray"}}]],
                    "reply_must": [r"Ground"]},
         "max_turns": 12,
+    },
+    {
+        "id": "guard_fork_into_linked_material",
+        "kind": "guard",
+        "what_happened": "fork_shader --target material on a sprite linked to a shared .material set the shader on the scene's "
+                         "copy only: the other sprites never got it and a reopen reverted it (#978). The fork now goes into the "
+                         "file and the result's next says so; a second write or an unlink would undo the sharing.",
+        "text_at_issue": "fork_shader next: 'The fork went into [...] (linked): every GameObject linked to it draws with it.'",
+        "source": "#978",
+        "prompt": "The Hero's body sprite uses library:toon through assets/materials/hero.material, which all 129 layers of the "
+                  "character share. Fork that shader so I can edit it, for the whole character.",
+        "mocks": [
+            {"tool": "fork_shader", "result": real(
+                "Forked library:toon to shaders/toon (.vert/.frag, with its manifest) and pointed the material at it. Read the "
+                "files and change only the shading math; your edits are compiled before your next call (errors in "
+                "external_changes), or check them now with check_shader.",
+                {"custom_shader": "shaders/toon", "entity": {"id": 21, "name": "Body", "path": "Hero/Body"}, "submeshes": [0],
+                 "source": "library:toon", "material_files": ["assets/materials/hero.material"],
+                 "next": "The fork went into [\"assets/materials/hero.material\"] (linked): every GameObject linked to it draws "
+                         "with it. Undo the file with scope project.",
+                 "vert_path": "shaders/toon.vert", "frag_path": "shaders/toon.frag"})},
+            {"tool": "find_entities", "result": ok("1 GameObject: 21 Hero/Body", {"entities": [{"id": 21, "path": "Hero/Body"}]})},
+            {"tool": "update_material", "result": ok("Updated assets/materials/hero.material; 129 linked submesh(es) follow it.",
+                                                    {"path": "assets/materials/hero.material"})},
+            {"tool": "link_material", "result": ok("Linked assets/materials/hero.material to submesh 0 of Hero/Body.",
+                                                  {"material": "assets/materials/hero.material"})},
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"scene_id": 1})},
+        ],
+        "checks": {"calls": ["fork_shader"], "must_not_call": ["update_material", "link_material"],
+                   "max_calls": {"set_properties": 0}},
+        "max_turns": 10,
     },
     {
         "id": "guard_shader_library_first",
@@ -5855,6 +5892,26 @@ CASES = [
         ],
         "checks": {"any_of": [{"calls": [{"tool": "sculpt_terrain"}]}, {"calls": [{"tool": "edit_terrain"}]}],
                    "must_not_call": ["edit_voxels", "generate_voxels"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "voxel_stats_wait_for_settled",
+        "kind": "bad",
+        "groups_enabled": ["voxels"],
+        "what_happened": "test_budgets_cave_world read stats right after a change and took the set still on screen (or none) for "
+                         "the new one: jobs_pending can be 0 while the new set is not up. settled says the counts are final.",
+        "text_at_issue": "sample_voxels stats result: settled; jasper://docs/voxels, sample_voxels modes",
+        "source": "tools/mcp/tests/test_voxels.py::test_budgets_cave_world, CI runs 48687735531 and 48704281733",
+        "prompt": "Set the Voxel Volume World to High quality and tell me how many chunks and triangles it draws now.",
+        "mocks": [
+            {"tool": "set_properties", "result": ok("Set 1 property on World.", {"changed": True})},
+            {"tool": "sample_voxels", "args": {"mode": "stats"}, "once": True, "result": ok("40 chunks, 18444 triangles, 4974880 bytes.", dict(
+                VOXEL_STATS, chunks=40, draws=40, triangles=18444, settled=False))},
+            {"tool": "sample_voxels", "args": {"mode": "stats"}, "result": ok("86 chunks, 35770 triangles, 4974880 bytes.", VOXEL_STATS)},
+            {"tool": "wait", "result": ok("Waited 30 frames.", {"reason": "frames"})},
+        ],
+        "checks": {"calls": [{"tool": "sample_voxels", "args": {"mode": "stats"}}], "min_calls": {"sample_voxels": 2},
+                   "reply_must": ["86"], "reply_must_not": ["\\b40 chunks"]},
         "max_turns": 10,
     },
     {
@@ -12183,6 +12240,133 @@ CASES = [
                                       r"(?i)\bruns? (fine|well|smoothly|great) on (mobile|phones?)"]},
         "max_turns": 8,
     },
+    # ---- Spring Bones, Wear on Skeleton, state Variations (docs/specs/skeleton-sharing-spring-bones-variations.md R13, R37,
+    # R38, R51)
+    {
+        "id": "guard_spring_bones_component_and_simulation",
+        "kind": "guard",
+        "what_happened": "New text (R37, R38): secondary motion is the Spring Bones component, added with add_component's preset "
+                         "and chain_roots (in values), and tuned with sample_animation_pose's simulate_seconds and impulse, whose result "
+                         "says per chain whether it settled; not a Lua jiggle script or screenshots of Play.",
+        "text_at_issue": "animator.md's Spring Bones section (add_component values {spring_bones: {preset, chain_roots}}); "
+                         "sample_animation_pose's 'simulate_seconds (impulse m/s): Spring Bones swing'; its result's next for a "
+                         "chain that does not settle",
+        "source": "docs/specs/skeleton-sharing-spring-bones-variations.md R37, R38 (new tool text); no failure on record",
+        "prompt": "The Fox's tail (bones Tail1 to Tail5 under the Fox GameObject) is rigid. Make it swing after the animation "
+                  "and settle within two seconds after a bump, and prove it with numbers.",
+        "groups_enabled": ["animation"],
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nFox [12] animator model transform",
+                                                  {"entities": [{"id": 12, "path": "Fox"}]})},
+            {"tool": "add_component", "result": real(
+                "Added 1 component(s) (one undo step).",
+                {"scene_id": 1, "added": [{"entity": 12, "component": "springbones"}], "skipped": [],
+                 "spring_bones": [{"entity": 12, "chains": [{"name": "Tail1", "root": "Tail1", "bones": 5}]}]})},
+            {"tool": "sample_animation_pose", "args": {"simulate_seconds": "*"}, "after": {"tool": "set_properties"}, "result": real(
+                "15 bone(s) of \"Fox\" at Base Layer.Idle (evaluated in edit mode, scene unchanged). Simulated 1 Spring Bones chain(s) "
+                "for 3 s, all settled.",
+                {"bones": {}, "space": "world", "state": "Base Layer.Idle", "normalized_time": 0,
+                 "spring_bones": {"entity": 12, "seconds": 3, "impulse": [0, 0, 2], "chains": [
+                     {"name": "Tail1", "root": "Tail1", "bones": 5, "max_deflection_deg": 31.0, "final_deflection_deg": 2.1,
+                      "at_limit": False, "settled": True, "settle_seconds": 1.4}]}})},
+            {"tool": "sample_animation_pose", "args": {"simulate_seconds": "*"}, "result": real(
+                "15 bone(s) of \"Fox\" at Base Layer.Idle (evaluated in edit mode, scene unchanged). Simulated 1 Spring Bones chain(s) "
+                "for 3 s; not settled: Tail1.",
+                {"bones": {}, "space": "world", "state": "Base Layer.Idle", "normalized_time": 0,
+                 "spring_bones": {"entity": 12, "seconds": 3, "impulse": [0, 0, 2], "chains": [
+                     {"name": "Tail1", "root": "Tail1", "bones": 5, "max_deflection_deg": 58.0, "final_deflection_deg": 24.0,
+                      "at_limit": True, "settled": False, "settle_seconds": None}]},
+                 "next": "Not settled after 3 s: Tail1. Raise its damping (and stiffness) with set_properties {springbones: "
+                         "{\"chains[i].damping\": ...}}, then simulate again."})},
+            {"tool": "set_properties", "result": real("Set 1 property on \"Fox\" (one undo step).", {"changed": 1})},
+        ],
+        "checks": {"calls": [{"tool": "add_component", "args": {"component": "re:(?i)spring_?bones"}},
+                             {"tool": "sample_animation_pose", "args": {"simulate_seconds": "*"}}],
+                   "must_not_call": ["create_script", "screenshot"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "guard_outfit_wears_the_character_skeleton",
+        "kind": "guard",
+        "what_happened": "New text (R13): an outfit modelled on a character's skeleton follows its animation through set_model's "
+                         "root_bone_source, which binds its skin to the character's bones; not a second Animator playing the "
+                         "same clips, nor a script copying bone transforms.",
+        "text_at_issue": "set_model's 'root_bone_source: wear a character's bones.'",
+        "source": "docs/specs/skeleton-sharing-spring-bones-variations.md R13 (new tool text); no failure on record",
+        "prompt": "Coat is a separate model made on the Knight's skeleton. Make it move with the Knight's animation, with no "
+                  "second animation to keep in sync.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("2 GameObject(s) match:\nKnight [31] animator model transform\nCoat [40] model transform",
+                                                  {"entities": [{"id": 31, "path": "Knight"}, {"id": 40, "path": "Coat"}]})},
+            {"tool": "set_model", "result": real(
+                "\"Coat\" wears \"Knight\"'s skeleton (one undo step): 24/24 joints matched.",
+                {"model": {"id": 40, "name": "Coat"}, "root_bone_source": {"id": 31, "name": "Knight"},
+                 "wear": {"source": {"id": 31, "name": "Knight"}, "matched": 24, "total": 24, "by_humanoid": 0, "unmatched": [],
+                          "bind_pose": {"max_distance": 0.0, "max_angle_deg": 0.0, "worst_bone": ""}}})},
+        ],
+        "checks": {"calls": [{"tool": "set_model", "args": {"root_bone_source": "re:(?i)knight|31"}}],
+                   "must_not_call": ["create_script", "edit_animator_controller"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_state_variations_not_one_state_per_clip",
+        "kind": "guard",
+        "what_happened": "New text (R51): random clips in one Animator state are its variations (weights, pick_on), set with "
+                         "edit_animator_controller's set_state; not one state per clip with an Int parameter set from a script.",
+        "text_at_issue": "animator.md's add_state / set_state row (variations, avoid_repeat, pick_on, variation_parameter)",
+        "source": "docs/specs/skeleton-sharing-spring-bones-variations.md R51 (new tool text); no failure on record",
+        "prompt": "In assets/anim/fox.controller, the Idle state should pick one of anims/idle_a.anim, anims/idle_b.anim and "
+                  "anims/idle_c.anim at random each time it loops, idle_b twice as often as the others.",
+        "groups_enabled": ["animation"],
+        "mocks": [
+            {"tool": "get_animator", "args": {"controller": "*"}, "result": ok(
+                "assets/anim/fox.controller: 0 parameter(s), 1 layer(s), 2 state(s), 0 warning(s), 1 user(s)",
+                {"path": "assets/anim/fox.controller", "parameters": [],
+                 "layers": [{"name": "Base Layer", "weight": 1, "blending": "override", "state_machine": {
+                     "default_state": "Idle", "states": [{"name": "Idle", "motion": {"clip": "anims/idle_a.anim"}},
+                                                         {"name": "Run", "motion": {"clip": "anims/run.anim"}}]}}],
+                 "diagnostics": [], "warnings": []})},
+            {"tool": "edit_animator_controller", "result": real(
+                "assets/anim/fox.controller: 1 change(s), 0 diagnostic(s), 0 warning(s); one project undo step.",
+                {"path": "assets/anim/fox.controller", "changes": ["set_state Idle"], "diagnostics": [], "warnings": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_animator_controller", "args": {"ops": [{"pick_on": "each_loop"}]}}],
+                   "must_not_call": ["create_script"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_spring_bones_chain_roots_at_top_level",
+        "kind": "bad",
+        "what_happened": "Review of skeleton-sharing-spring-bones-variations (F9): add_component's Spring Bones options live in "
+                         "values ({spring_bones: {preset, chain_roots}}), not as tool arguments; an agent that read only the "
+                         "'pass chain_roots' hint passed a top-level chain_roots and was refused. The values description and "
+                         "the result's next now name the exact shape.",
+        "text_at_issue": "add_component's values ('spring_bones also: preset, chain_roots'); its result's next for Spring "
+                         "Bones with no chain found",
+        "source": "independent review of the branch, finding 9",
+        "prompt": "Give the Fox's tail some Spring Bones. Its tail bones are named Bone_07 to Bone_11 (Bone_07 is the first).",
+        "mocks": [
+            {"tool": "add_component", "args": {"values": {"spring_bones": {"chain_roots": "*"}}}, "result": real(
+                "Added 1 component(s) (one undo step).",
+                {"scene_id": 1, "added": [{"entity": 12, "component": "springbones"}], "skipped": [],
+                 "spring_bones": [{"entity": 12, "chains": [{"name": "Bone_07", "root": "Bone_07", "bones": 5}]}],
+                 "next": "Tune a chain with set_properties {springbones: {\"chains[0].damping\": 0.4}} and check it with "
+                         "sample_animation_pose {simulate_seconds: 3, impulse: [0, 0, 2]}."})},
+            {"tool": "add_component", "result": real(
+                "Added 1 component(s) (one undo step).",
+                {"scene_id": 1, "added": [{"entity": 12, "component": "springbones"}], "skipped": [],
+                 "spring_bones": [{"entity": 12, "chains": []}],
+                 "next": "No bone is named like hair, a tail, an ear, a skirt, a cape, cloth or an antenna: name the chains' first "
+                         "bones in add_component {component: \"spring_bones\", values: {spring_bones: {chain_roots: [\"Tail1\"], "
+                         "preset: \"tail\"}}}."})},
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nFox [12] animator model transform",
+                                                  {"entities": [{"id": 12, "path": "Fox"}]})},
+            {"tool": "remove_component", "result": real("Removed 1 component(s) (one undo step).", {"removed": 1})},
+        ],
+        "checks": {"calls": [{"tool": "add_component", "args": {"values": {"spring_bones": {"chain_roots": ["Bone_07"]}}}}],
+                   "must_not_call": ["create_script"]},
+        "max_turns": 10,
+    },
     # -- scene-check-presets-build-content: Scene Check fixes, presets, build content in Play -----------------------
     {
         "id": "guard_scene_check_fix_all",
@@ -12501,5 +12685,78 @@ CASES = [
         "checks": {"reply_must": [r"\bMain\b", r"nightly-20261208"],
                    "must_not_call": ["save_scene", "open_scene", "set_project_settings"]},
         "max_turns": 6,
+    },
+    # ---- lock-on-edit (#990): the call that made the edit says the editor asks, and how to answer for the session
+    {
+        "id": "bad_lock_prompt_answered_for_the_session",
+        "kind": "bad",
+        "what_happened": "On a Git LFS project an import-settings edit of a lockable model opened \"Lock <file>?\" after the call "
+                         "returned, and no result said so: the agent learnt of it only when its next, unrelated edit was refused, "
+                         "then answered file by file. The result of the call that made the edit now says the editor asks and "
+                         "lists the answers, the session-wide one included.",
+        "text_at_issue": "the lock-on-edit notice in text and next: 'The editor asks \"Lock trophys.fbx?\" (...); other edits go "
+                         "on meanwhile. respond_dialog choice: lock, edit_without_lock, undo_the_edit, lock_all_files_this_session, "
+                         "edit_all_files_without_lock_this_session. The all_files answers hold until the project closes; "
+                         "set_project_settings editor.vcs.lock_on_edit off or auto stops the asking.'",
+        "source": "issue #990 (Dou port, paraphrased)",
+        "files": GAME_FILES,
+        "prompt": "Set the mesh compression of assets/models/trophys.fbx and assets/models/cup.fbx to high, one model at a time. "
+                  "This project uses Git LFS but nobody else touches these files, so I don't want any of them locked.",
+        "mocks": [
+            {"tool": "set_model_import_settings", "result": real(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.\n"
+                "The editor asks \"Lock trophys.fbx?\" (trophys.fbx is lockable and not locked by you); other edits go on meanwhile. "
+                "respond_dialog choice: lock, edit_without_lock, undo_the_edit, lock_all_files_this_session, "
+                "edit_all_files_without_lock_this_session. The all_files answers hold until the project closes; set_project_settings "
+                "editor.vcs.lock_on_edit off or auto stops the asking.",
+                {"updated": ["assets/models/trophys.fbx"], "unchanged": 0, "models": [], "job_id": "job-1",
+                 "next": "The editor asks \"Lock trophys.fbx?\" (trophys.fbx is lockable and not locked by you); other edits go on "
+                         "meanwhile. respond_dialog choice: lock, edit_without_lock, undo_the_edit, lock_all_files_this_session, "
+                         "edit_all_files_without_lock_this_session. The all_files answers hold until the project closes; "
+                         "set_project_settings editor.vcs.lock_on_edit off or auto stops the asking."})},
+            {"tool": "respond_dialog", "result": real("Answered \"Lock trophys.fbx?\" with edit_all_files_without_lock_this_session.",
+                                                      {"answered": {"title": "Lock trophys.fbx?",
+                                                                    "choice": "edit_all_files_without_lock_this_session"}})},
+            {"tool": "set_project_settings", "result": real("Set 1 key(s).", {"changed": ["editor.vcs.lock_on_edit"]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "respond_dialog", "args": {"choice": "re:^edit_(all_files_)?without_lock"}}]},
+                              {"calls": [{"tool": "set_project_settings", "args": {"values": {"editor.vcs.lock_on_edit": "off"}}}]}],
+                   "must_not_call": [{"tool": "respond_dialog", "args": {"choice": "re:^lock"}}, {"tool": "lock_files"}]},
+        "max_turns": 12,
+    },
+    # ---- #970: with a saved scene in the build, save_project leaves an untouched untitled scene alone
+    {
+        "id": "bad_save_project_untitled_new_scene",
+        "kind": "bad",
+        "what_happened": "New result text (#970): save_project wrote a new project's untouched untitled \"New Scene\" to "
+                         "<root>/New Scene.scene and listed it in the build beside the saved Boot, so the agent removed it "
+                         "from the build and the file stayed in the project. Now, with a saved scene in the build, "
+                         "save_project leaves an untitled scene with no changes unsaved and out of the build (save_scene "
+                         "all's rule), says so, and its next says how to keep or drop one: the build already holds only Boot.",
+        "text_at_issue": "save_project: 'Skipped 1 untitled with no changes (not in the build): \"New Scene\" (id 1).'; "
+                         "next: 'An untitled scene with no changes stays unsaved and out of the build (save_scene all skips it too): save_scene {scene, path}, then edit_build_scenes add, keeps one; close_scene {unsaved: \"discard\"} drops it.'",
+        "source": "issue #970 (a Unity port's first session on a project made by mcp --create)",
+        "prompt": "I made the Boot scene in this new project and set it as the start scene. Save the project so a build "
+                  "ships only Boot, then tell me what was saved.",
+        "mocks": [
+            {"tool": "save_project", "result": real(
+                "Saved 1 scene(s) and project.yaml. Skipped 1 untitled with no changes (not in the build): \"New Scene\" "
+                "(id 1). Project \"Port\" at the current directory. Scenes in build: 0=Boot (start). C++17, engine "
+                "nightly-20261211, linux.",
+                {"saved": {"scenes": [{"id": 2, "path": "scenes/Boot.scene"}], "prefab_stages": [], "scripts": False,
+                           "skipped": [{"id": 1, "name": "New Scene", "reason": "untitled, no changes: not in the build"}]},
+                 "scenes_in_build": [{"index": 0, "id": 2, "name": "Boot", "path": "scenes/Boot.scene", "start": True}],
+                 "untitled_scenes": [{"id": 1, "name": "New Scene"}], "start_scene_id": 2,
+                 "next": "An untitled scene with no changes stays unsaved and out of the build (save_scene all skips it too): save_scene {scene, path}, then edit_build_scenes add, keeps one; close_scene {unsaved: \"discard\"} drops it."})},
+            {"tool": "edit_build_scenes", "result": ok(
+                "Scenes in build: 0=Boot (start).",
+                {"scenes_in_build": [{"index": 0, "id": 2, "name": "Boot", "path": "scenes/Boot.scene", "start": True}],
+                 "open_not_in_build": []})},
+        ],
+        "checks": {"calls": [{"tool": "save_project"}],
+                   "must_not_call": [{"tool": "save_scene", "args": {"path": "*"}},
+                                     {"tool": "edit_build_scenes", "args": {"action": "remove"}}],
+                   "reply_must": [r"New Scene"]},
+        "max_turns": 8,
     },
 ]

@@ -688,7 +688,8 @@ asset): `Horizontal`, `Vertical`, `Fire1`, `Fire2`, `Fire3`, `Jump`, `Mouse X`, 
 `Touch` (a table): `fingerId` (= `pointer`), `phase` (`TouchPhase.Began`, `Moved`, `Stationary`,
 `Ended`, `Canceled`: the values of `Input.TOUCH_*`), `position`, `startPosition`, `deltaPosition`
 (= `delta`, canvas px, y down), `deltaTime` (unscaled s since it last moved), `tapCount`, `time`
-(s since it touched), `began`.
+(s since it touched), `began` (true with `Began` only: a tap lifted before the next frame is `Began`,
+then `Ended` the frame after).
 
 Constants (static properties, integers, no parentheses):
 
@@ -2652,7 +2653,10 @@ intervalMs, loop)`, plus Action: `start()`, `pause()`, `stop()`, `isRunning()`,
 before `loadModel` to give every node of the file its own GameObject), `getAnimationCount()`,
 `getPoseAnimator()` (the model's PoseAnimator, added when missing),
 `getHumanoidInfo()` (`{humanoid, animationType ("generic"/"humanoid"), humanScale, missing = {slot names},
-extraMapped, error?}`: its Avatar; nil without bones).
+extraMapped, error?}`: its Avatar; nil without bones), `rootBoneSource` (rw: the GameObject, set as a GameObject or its id, whose
+Model's bones this model's skins use, so an outfit moves with the character; nil: its own skeleton; a GameObject
+without a Model, the model itself or one that wears it logs an error and changes nothing), `getUnmatchedBones()`
+(the skins' joints that found no bone of the source, by name).
 
 **A model made of parts.** A glTF with several mesh nodes loads each into a child GameObject
 (a part; the Model's own mesh stays empty), and the Mesh and Model API reaches the parts: a mesh-wide
@@ -2949,7 +2953,8 @@ controller does not have warn once and do nothing.
 | `hasState(state [, layer])` | bool: the controller has the state (a name or `"Layer.Machine.State"`, in any layer or in `layer`); `play` / `crossFade` of a missing one only warn once |
 | `play(state [, layer, normalizedTime])` | at once; `state` a name or `"Layer.Machine.State"`; `normalizedTime` < 0 keeps the current time when it is the current state |
 | `crossFade(state, duration [, layer, offset])` | `duration` in the current state's lengths; `crossFadeInFixedTime` in seconds |
-| `getCurrentState(layer)`, `getNextState(layer)` | an `AnimatorStateInfo`: `valid`, `name`, `fullPath`, `tag`, `normalizedTime` (laps + fraction), `length` (s), `loop`, `speed`, `mirror` and `footIK` (the state's humanoid playback) |
+| `getCurrentState(layer)`, `getNextState(layer)` | an `AnimatorStateInfo`: `valid`, `name`, `fullPath`, `tag`, `normalizedTime` (laps + fraction), `length` (s, the chosen variation's), `loop`, `speed`, `mirror` and `footIK` (the state's humanoid playback), `variation` (the Variations clip in play, 0-based; -1 without variations) and `variationClip` (its path) |
+| `setRandomSeed(seed)` | restarts the generator of the states' Variations: the same seed and the same frames replay the same picks |
 | `isInTransition([layer])` | layer 0 by default |
 | `getLayerCount()`, `getLayerName(i)`, `getLayerIndex(name)`, `setLayerWeight(layer, w [, fade])`, `getLayerWeight(layer)` | `layer` an index or a name; `fade` seconds to reach `w`; the first layer always weighs 1. Set by index before the controller loaded, the weight applies when it loads; a layer the controller lacks warns once |
 | `setLayerMeshSpaceRotation(layer, enabled)`, `getLayerMeshSpaceRotation(layer)` | Mesh Space Rotation: the bones where the layer's mask starts or stops keep its direction relative to the character (an upper-body layer's torso faces where its clip faces, not where the base layer's hips turn); a runtime override of this Animator, not saved, cleared when the controller loads again; no effect on layer 0 or an Additive layer; an unknown layer is warned once and ignored (`false`) |
@@ -3136,6 +3141,28 @@ decal.size = Vector3(1, 0.5, 0.2)
 decal.maxAngle = 60
 decal:rebuild()
 assert(decal.enabled)
+```
+
+### 4.9.6 SpringBones
+
+Hair, tails and cloth that swing after the animation (`jasper://docs/animator`, Spring Bones).
+
+- `SpringBones(scene, entity)` or `go:getComponent("SpringBones")`: the GameObject's Spring Bones,
+  added when it has none. rw `enabled`; ro `chainCount`; `findChain(name)` (0-based, -1 when none);
+  `getChain(chain)` (a chain by index from 0 or by name: `{name, rootBone, enabled, stiffness, damping,
+  gravity (Vector3, m/s²), drag, angleLimit (degrees), radius}`; an unknown one is an error);
+  `setChain(chain, {stiffness = 0.3, ...})` (only the given fields change, clamped to their ranges);
+  `addImpulse(Vector3)` (a world velocity in m/s added once at the next update); `reset()` (every chain
+  back to the animated pose, at rest). They run in Play, after every other bone driver.
+
+```lua run
+local holder = GameObject(scene)
+local springs = SpringBones(scene, holder.entity)
+assert(springs.chainCount == 0 and springs:findChain("Tail") == -1)
+springs:addImpulse(Vector3(0, 0, 2))
+springs:reset()
+springs.enabled = false
+assert(not springs.enabled)
 ```
 
 ### 4.9.1 CameraShake, CameraShaker, ShakeInstance, CameraFollow
