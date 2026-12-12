@@ -3344,7 +3344,7 @@ entities:
         spacing: 0.75
   - type: Entity
     entity: 1122
-    name: LaunchPadComponent
+    name: SpringBonesComponent
     components:
       transform:
         position: [121, 0, 0]
@@ -3355,123 +3355,23 @@ entities:
         billboard: false
         fakeBillboard: false
         cylindricalBillboard: false
-      launchpad:
+      springbones:
         enabled: false
-        target: 1120
-        targetOffset: [1.5, 2.5, 8]
-        mode: fixed_speed_high_arc
-        flightTime: 2.25
-        speed: 17.5
-        refireDelay: 0.75
-        layers: 5
-  - type: Entity
-    entity: 1123
-    name: LaunchPad2DComponent
-    components:
-      transform:
-        position: [122, 0, 0]
-        rotation: {x: 0, y: 0, z: 0, w: 1}
-        scale: [1, 1, 1]
-        visible: true
-        billboardRotation: {x: 0, y: 0, z: 0, w: 1}
-        billboard: false
-        fakeBillboard: false
-        cylindricalBillboard: false
-      launchpad2d:
-        enabled: false
-        target: 1120
-        targetOffset: [96, 48]
-        mode: fixed_speed_low_arc
-        flightTime: 0.8
-        speed: 700
-        refireDelay: 1.25
-        layers: 3
-  - type: Entity
-    entity: 1124
-    name: AreaEffectorComponent
-    components:
-      transform:
-        position: [123, 0, 0]
-        rotation: {x: 0, y: 0, z: 0, w: 1}
-        scale: [1, 1, 1]
-        visible: true
-        billboardRotation: {x: 0, y: 0, z: 0, w: 1}
-        billboard: false
-        fakeBillboard: false
-        cylindricalBillboard: false
-      areaeffector:
-        enabled: false
-        useColliderMask: true
-        colliderMask: 6
-        useGlobalDirection: true
-        forceDirection: [0, 0, 1]
-        forceMagnitude: 12.5
-        forceVariation: 1.5
-        drag: 0.5
-        angularDrag: 0.25
-        forceTarget: collider
-  - type: Entity
-    entity: 1125
-    name: AreaEffector2DComponent
-    components:
-      transform:
-        position: [124, 0, 0]
-        rotation: {x: 0, y: 0, z: 0, w: 1}
-        scale: [1, 1, 1]
-        visible: true
-        billboardRotation: {x: 0, y: 0, z: 0, w: 1}
-        billboard: false
-        fakeBillboard: false
-        cylindricalBillboard: false
-      areaeffector2d:
-        enabled: false
-        useColliderMask: true
-        colliderMask: 9
-        useGlobalAngle: true
-        forceAngle: 45
-        forceMagnitude: 7.5
-        forceVariation: 0.5
-        drag: 0.75
-        angularDrag: 0.5
-        forceTarget: collider
-  - type: Entity
-    entity: 1126
-    name: SurfaceEffectorComponent
-    components:
-      transform:
-        position: [125, 0, 0]
-        rotation: {x: 0, y: 0, z: 0, w: 1}
-        scale: [1, 1, 1]
-        visible: true
-        billboardRotation: {x: 0, y: 0, z: 0, w: 1}
-        billboard: false
-        fakeBillboard: false
-        cylindricalBillboard: false
-      surfaceeffector:
-        enabled: false
-        useColliderMask: true
-        colliderMask: 12
-        speed: 2.5
-        speedVariation: 0.25
-        forceScale: 0.5
-        direction: [0, 0, -1]
-  - type: Entity
-    entity: 1127
-    name: SurfaceEffector2DComponent
-    components:
-      transform:
-        position: [126, 0, 0]
-        rotation: {x: 0, y: 0, z: 0, w: 1}
-        scale: [1, 1, 1]
-        visible: true
-        billboardRotation: {x: 0, y: 0, z: 0, w: 1}
-        billboard: false
-        fakeBillboard: false
-        cylindricalBillboard: false
-      surfaceeffector2d:
-        enabled: false
-        useColliderMask: true
-        colliderMask: 3
-        speed: -96
-        speedVariation: 8
-        forceScale: 0.25
+        chains:
+          - name: Tail
+            rootBone: Tail1
+            enabled: false
+            stiffness: 0.3
+            damping: 0.4
+            gravity: [0, -2, 0]
+            drag: 0.6
+            angleLimit: 45
+            radius: 0.05
+        colliders:
+          - shape: capsule
+            bone: Spine
+            offset: [0, 0.1, 0]
+            radius: 0.2
+            length: 0.4
+            direction: x_axis
+        teleportDistance: 2

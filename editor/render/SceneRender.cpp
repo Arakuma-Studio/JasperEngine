@@ -1,6 +1,8 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "animation/SpringBones.h"
+#include "subsystem/TransformPropagation.h"
 #include "render/SceneRender2D.h"
 #include "pixelart/PixelPerfectEditor.h"
 #include "pixelart/PixelSnap.h"
@@ -1016,6 +1018,14 @@ void editor::SceneRender::update(std::vector<Entity> selEntities, std::vector<En
             clearAreaHandleSelection();
         }
     }
+    // a Spring Bones collider handle the same
+    if (selectedSpringHandleIndex >= 0){
+        const SpringBonesComponent* springs = scene->findComponent<SpringBonesComponent>(selectedSpringHandleEntity);
+        if (!springs || selectedSpringHandleIndex >= (int)springs->colliders.size() * SPRING_HANDLES ||
+                std::find(selEntities.begin(), selEntities.end(), selectedSpringHandleEntity) == selEntities.end()){
+            clearSpringHandleSelection();
+        }
+    }
     // a capsule handle the same: its GameObject selected, its capsule there
     if (selectedCapsuleHandleIndex >= 0){
         const CapsuleShadowCasterComponent* caster = scene->findComponent<CapsuleShadowCasterComponent>(selectedCapsuleHandleEntity);
@@ -1340,6 +1350,18 @@ void editor::SceneRender::update(std::vector<Entity> selEntities, std::vector<En
                 tools.updateGizmo(camera, pointCenter, gizmoRotation, computeGizmoScale(pointCenter), pointOBB, mouseRay, mouseClicked, anchorData, anchorArea);
             }else{
                 clearAreaHandleSelection();
+            }
+        }
+
+        // Override gizmo for the selected Spring Bones collider handle (3D translate)
+        if (selectedSpringHandleIndex >= 0 && toolEntities.size() == 1 && toolEntities[0] == selectedSpringHandleEntity
+            && tools.getGizmoSelected() == GizmoSelected::TRANSLATE && !editLayer.active){
+            OBB pointOBB = getSpringHandleOBB(selectedSpringHandleEntity, selectedSpringHandleIndex);
+            if (!pointOBB.isNull()){
+                Vector3 pointCenter = pointOBB.getCenter();
+                tools.updateGizmo(camera, pointCenter, gizmoRotation, computeGizmoScale(pointCenter), pointOBB, mouseRay, mouseClicked, anchorData, anchorArea);
+            }else{
+                clearSpringHandleSelection();
             }
         }
 
@@ -1670,6 +1692,17 @@ void editor::SceneRender::mouseClickEvent(float x, float y, std::vector<Entity> 
                 gizmoStartPosition = pointOBB.getCenter();
                 cursorStartOffset = gizmoStartPosition - rretrun.point;
             }
+        }
+
+        // Override gizmo start position to the selected Spring Bones collider handle
+        if (selectedSpringHandleIndex >= 0 && selEntities.size() == 1 && selEntities[0] == selectedSpringHandleEntity){
+            OBB pointOBB = getSpringHandleOBB(selectedSpringHandleEntity, selectedSpringHandleIndex);
+            if (!pointOBB.isNull()){
+                gizmoStartPosition = pointOBB.getCenter();
+                cursorStartOffset = gizmoStartPosition - rretrun.point;
+            }
+            const SpringBonesComponent* springs = scene->findComponent<SpringBonesComponent>(selectedSpringHandleEntity);
+            springDragBase = springs ? springs->colliders : std::vector<SpringBoneCollider>();
         }
 
         // Override gizmo start position to the selected Capsule Shadow Caster handle
@@ -2233,6 +2266,14 @@ void editor::SceneRender::mouseDragEvent(float x, float y, float origX, float or
                         float value = 0.0f;
                         if (areaSizeWithHandleAt(entity, selectedAreaHandleIndex, newPos, property, value)){
                             dragCommand = new PropertyCmd<float>(project, commandSceneId, entity, ComponentType::LightComponent, property, value);
+                        }
+                    }else if (selectedSpringHandleIndex >= 0 && entity == selectedSpringHandleEntity){
+                        // move a Spring Bones collider's centre or radius: the colliders list is
+                        // the property, so the drag is one undo step
+                        std::vector<SpringBoneCollider> colliders;
+                        if (springCollidersWithHandleAt(entity, selectedSpringHandleIndex, newPos, springDragBase, colliders)){
+                            dragCommand = new PropertyCmd<std::vector<SpringBoneCollider>>(project, commandSceneId, entity,
+                                ComponentType::SpringBonesComponent, "colliders", colliders);
                         }
                     }else if (selectedCapsuleHandleIndex >= 0 && entity == selectedCapsuleHandleEntity){
                         // move the selected capsule end or radius handle: the whole list is the
@@ -2871,6 +2912,7 @@ bool editor::SceneRender::hasToolSubSelection(const std::vector<Entity>& selEnti
         || (selectedPolygonPointIndex >= 0 && entity == selectedPolygonPointEntity)
         || (selectedJointAnchorIndex >= 0 && entity == selectedJointAnchorEntity)
         || (selectedCapsuleHandleIndex >= 0 && entity == selectedCapsuleHandleEntity)
+        || (selectedSpringHandleIndex >= 0 && entity == selectedSpringHandleEntity)
         || (selectedAreaHandleIndex >= 0 && entity == selectedAreaHandleEntity)
         || (selectedTrackPointIndex >= 0 && entity == selectedTrackPointEntity)
         || (getPointEditLattice(selEntities) == entity && getLatticeSceneId() != NULL_PROJECT_SCENE &&
@@ -3429,6 +3471,7 @@ void editor::SceneRender::setEditLayer(uint32_t sceneId, Scene* layerScene, cons
         clearPolygonPointSelection();
         clearJointAnchorSelection();
         clearCapsuleHandleSelection();
+        clearSpringHandleSelection();
         clearAreaHandleSelection();
         clearTrackPointSelection();
     }
@@ -3956,6 +3999,100 @@ namespace {
         return CapsuleShadows::toWorld(unit, boneModel).radius;
     }
 
+}
+
+void editor::SceneRender::selectSpringHandle(Entity entity, int index){
+    selectedSpringHandleEntity = entity;
+    selectedSpringHandleIndex = index;
+}
+
+void editor::SceneRender::clearSpringHandleSelection(){
+    selectedSpringHandleEntity = 0;
+    selectedSpringHandleIndex = -1;
+    springDragBase.clear();
+}
+
+namespace{
+
+    // the radius handle's direction from a Spring Bones collider's centre: across its segment,
+    // up for a sphere
+    Vector3 springRadiusDirection(const anim::SpringColliderWorld& world){
+        Vector3 axis = world.b - world.a;
+        if (axis.squaredLength() < 1e-12f) return Vector3(0.0f, 1.0f, 0.0f);
+        axis.normalize();
+        Vector3 across = axis.crossProduct(std::fabs(axis.y) < 0.99f ? Vector3(0.0f, 1.0f, 0.0f) : Vector3(1.0f, 0.0f, 0.0f));
+        return across.normalized();
+    }
+
+}
+
+bool editor::SceneRender::getSpringHandleWorld(Entity entity, int index, Vector3& worldPoint){
+    const SpringBonesComponent* springs = scene->findComponent<SpringBonesComponent>(entity);
+    if (!springs || index < 0 || (size_t)(index / SPRING_HANDLES) >= springs->colliders.size()) return false;
+    anim::SpringColliderWorld world;
+    if (!anim::springColliderWorld(scene, entity, springs->colliders[(size_t)(index / SPRING_HANDLES)], world)) return false;
+    const Vector3 centre = (world.a + world.b) * 0.5f;
+    worldPoint = index % SPRING_HANDLES == 0 ? centre : centre + springRadiusDirection(world) * world.radius;
+    return true;
+}
+
+int editor::SceneRender::hitTestSpringHandle(Entity entity, float x, float y){
+    // the handles exist only while Gizmos > Animation > Spring Bones draws them (R35)
+    const SpringBonesComponent* springs = scene->findComponent<SpringBonesComponent>(entity);
+    if (!springs || !displaySettings.showSpringBones) return -1;
+    Ray ray = screenToRay(x, y);
+    int bestIndex = -1;
+    float bestDistance = FLT_MAX;
+    const int count = (int)springs->colliders.size() * SPRING_HANDLES;
+    for (int i = 0; i < count; i++){
+        Vector3 worldPoint;
+        if (!getSpringHandleWorld(entity, i, worldPoint)) continue;
+        float halfSize = getPointHandleHalfSize(worldPoint);
+        AABB handleAABB(worldPoint - Vector3(halfSize), worldPoint + Vector3(halfSize));
+        RayReturn rr = ray.intersects(handleAABB);
+        if (rr && rr.distance < bestDistance){
+            bestDistance = rr.distance;
+            bestIndex = i;
+        }
+    }
+    return bestIndex;
+}
+
+OBB editor::SceneRender::getSpringHandleOBB(Entity entity, int index){
+    Vector3 worldPoint;
+    if (!getSpringHandleWorld(entity, index, worldPoint)) return OBB();
+    float halfSize = getPointHandleHalfSize(worldPoint);
+    AABB aabb(worldPoint - Vector3(halfSize), worldPoint + Vector3(halfSize));
+    return aabb.getOBB();
+}
+
+bool editor::SceneRender::springCollidersWithHandleAt(Entity entity, int index, const Vector3& world, const std::vector<SpringBoneCollider>& base,
+                                                      std::vector<SpringBoneCollider>& colliders){
+    if (index < 0) return false;
+    const size_t collider = (size_t)(index / SPRING_HANDLES);
+    if (collider >= base.size()) return false;
+    const SpringBoneCollider& shape = base[collider];
+    const Entity bone = shape.bone.empty() ? entity : anim::findSpringBone(scene, entity, shape.bone);
+    if (bone == NULL_ENTITY || !scene->findComponent<Transform>(bone)) return false;
+    const TransformPose pose = computeWorldPose(*scene, bone);
+    const float scale = std::max(std::fabs(pose.scale.x), std::max(std::fabs(pose.scale.y), std::fabs(pose.scale.z)));
+    anim::SpringColliderWorld start;
+    if (!anim::springColliderWorldOn(scene, bone, shape, start)) return false;
+    colliders = base;
+    if (index % SPRING_HANDLES == 1){
+        // the distance from the segment, in the bone's units
+        const Vector3 axis = start.b - start.a;
+        const float lengthSq = axis.squaredLength();
+        const float t = lengthSq > 0.0f ? std::clamp((world - start.a).dotProduct(axis) / lengthSq, 0.0f, 1.0f) : 0.0f;
+        const float worldRadius = (world - (start.a + axis * t)).length();
+        colliders[collider].radius = scale > 0.0f ? worldRadius / scale : worldRadius;
+        return true;
+    }
+    // the centre: the offset in the bone's space
+    const Vector3 local = pose.rotation.inverse() * (world - pose.position);
+    colliders[collider].offset = Vector3(pose.scale.x != 0.0f ? local.x / pose.scale.x : local.x, pose.scale.y != 0.0f ? local.y / pose.scale.y : local.y,
+                                         pose.scale.z != 0.0f ? local.z / pose.scale.z : local.z);
+    return true;
 }
 
 bool editor::SceneRender::getCapsuleWorld(Entity entity, size_t capsule, CapsuleShadows::World& world){

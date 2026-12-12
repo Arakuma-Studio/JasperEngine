@@ -105,6 +105,7 @@ namespace jasperengine{
     struct SpriteAnimationComponent;
     struct SpriteComponent;
     struct SpriteSkinComponent;
+    struct SpringBonesComponent;
     struct TerrainComponent;
     struct TerrainWorldComponent;
     struct TextComponent;

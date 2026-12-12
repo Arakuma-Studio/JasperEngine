@@ -107,7 +107,9 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         // setLayerMeshSpaceRotation, getLayerMeshSpaceRotation reviewed: a layer's rotation space
         // where its mask starts or stops, bones only; S94's legacyRootDrift reviewed: where the root goes;
         // hasState reviewed: a controller query, setTrigger's max age a parameter's lifetime)
-        {"Animator", 0x334b5f8du},
+        // (skeleton-sharing-spring-bones-variations' setRandomSeed reviewed: which clip a state's
+        // Variations pick, clips of the controller only)
+        {"Animator", 0x549a6c21u},
         // (S94 applyRootMotion and legacyRootDrift reviewed: where the root goes, never what it draws with;
         // mesh-space-rotation's setLayerMeshSpaceRotation, getLayerMeshSpaceRotation reviewed: a
         // layer's rotation space where its mask starts or stops, bones only)
@@ -116,7 +118,8 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"AnimationEvent", 0x3191cc4eu},
         // (trackCount, boundTracks reviewed: read-only binding counts)
         {"AnimationState", 0x8918b0b4u},
-        {"AnimatorStateInfo", 0x6a5a657eu},
+        // (variation, variationClip reviewed: what a state plays, read only)
+        {"AnimatorStateInfo", 0xe885c188u},
         {"SceneManager", 0x0261a82cu},
         {"PrefabManager", 0x49a7b220u},
         {"PrefabAsset", 0xd4cce93du},

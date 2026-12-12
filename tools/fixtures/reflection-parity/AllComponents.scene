@@ -3547,10 +3547,43 @@ entities:
         spacing: 0.75
   - type: Entity
     entity: 1122
-    name: LaunchPadComponent
+    name: SpringBonesComponent
     components:
       transform:
         position: [121, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      springbones:
+        enabled: false
+        chains:
+          - name: Tail
+            rootBone: Tail1
+            enabled: false
+            stiffness: 0.3
+            damping: 0.4
+            gravity: [0, -2, 0]
+            drag: 0.6
+            angleLimit: 45
+            radius: 0.05
+        colliders:
+          - shape: capsule
+            bone: Spine
+            offset: [0, 0.1, 0]
+            radius: 0.2
+            length: 0.4
+            direction: x_axis
+        teleportDistance: 2
+  - type: Entity
+    entity: 1123
+    name: LaunchPadComponent
+    components:
+      transform:
+        position: [122, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3568,11 +3601,11 @@ entities:
         refireDelay: 0.75
         layers: 5
   - type: Entity
-    entity: 1123
+    entity: 1124
     name: LaunchPad2DComponent
     components:
       transform:
-        position: [122, 0, 0]
+        position: [123, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3590,11 +3623,11 @@ entities:
         refireDelay: 1.25
         layers: 3
   - type: Entity
-    entity: 1124
+    entity: 1125
     name: AreaEffectorComponent
     components:
       transform:
-        position: [123, 0, 0]
+        position: [124, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3614,11 +3647,11 @@ entities:
         angularDrag: 0.25
         forceTarget: collider
   - type: Entity
-    entity: 1125
+    entity: 1126
     name: AreaEffector2DComponent
     components:
       transform:
-        position: [124, 0, 0]
+        position: [125, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3638,11 +3671,11 @@ entities:
         angularDrag: 0.5
         forceTarget: collider
   - type: Entity
-    entity: 1126
+    entity: 1127
     name: SurfaceEffectorComponent
     components:
       transform:
-        position: [125, 0, 0]
+        position: [126, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true
@@ -3659,11 +3692,11 @@ entities:
         forceScale: 0.5
         direction: [0, 0, -1]
   - type: Entity
-    entity: 1127
+    entity: 1128
     name: SurfaceEffector2DComponent
     components:
       transform:
-        position: [126, 0, 0]
+        position: [127, 0, 0]
         rotation: [1, 0, 0, 0]
         scale: [1, 1, 1]
         visible: true

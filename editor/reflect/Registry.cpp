@@ -139,6 +139,7 @@ namespace {
         &kMapImportDesc,
         &kVisualEffectDesc,
         &kLightProbeGroupDesc,
+        &kSpringBonesDesc,
         &kLaunchPadDesc,
         &kLaunchPad2DDesc,
         &kAreaEffectorDesc,
@@ -272,6 +273,7 @@ namespace {
         &kMapImportDesc,
         &kVisualEffectDesc,
         &kLightProbeGroupDesc,
+        &kSpringBonesDesc,
         &kLaunchPadDesc,
         &kLaunchPad2DDesc,
         &kAreaEffectorDesc,
@@ -403,6 +405,7 @@ namespace {
         &kMapImportDesc,
         &kVisualEffectDesc,
         &kLightProbeGroupDesc,
+        &kSpringBonesDesc,
         &kLaunchPadDesc,
         &kLaunchPad2DDesc,
         &kAreaEffectorDesc,
@@ -455,6 +458,8 @@ namespace {
         &enums::kVertexColorFormat, &enums::kVertexColorInitialValue,
         // Levels (S106)
         &enums::kLevelLayout, &enums::kLevelStreaming, &enums::kObjectSnap, &enums::kMapAutoLayers,
+        // Spring Bones
+        &enums::kSpringColliderShape,
     };
 
     bool equalsIgnoreCase(std::string_view a, std::string_view b) {
