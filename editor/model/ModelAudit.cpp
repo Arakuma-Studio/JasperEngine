@@ -596,8 +596,11 @@ Json ModelAudit::relayoutJson(Project& project, const std::string& assetPath, co
                 const uint8_t atDefault = MeshSystem::takeRootTransform(defaults, rootMatrix);
                 const uint8_t fieldsMoved = relayout.collapsed ? static_cast<uint8_t>(holding | atDefault) : holding;
                 Json fields = Json::object();
-                for (const auto& [bit, field] : {std::pair<uint8_t, const char*>{MeshSystem::ROOT_POSITION, "position"},
-                                                 {MeshSystem::ROOT_ROTATION, "rotation"}, {MeshSystem::ROOT_SCALE, "scale"}}) {
+                using Field = std::pair<uint8_t, const char*>;
+                for (const Field& entry : {Field{MeshSystem::ROOT_POSITION, "position"}, Field{MeshSystem::ROOT_ROTATION, "rotation"},
+                                           Field{MeshSystem::ROOT_SCALE, "scale"}}) {
+                    const uint8_t bit = entry.first;
+                    const char* field = entry.second;
                     fields[field] = (fieldsMoved & bit) ? (relayout.collapsed ? "taken from the node" : "given back to the node") : "kept (the scene's)";
                 }
                 instance["fields"] = fields;
