@@ -32,8 +32,8 @@ MAX_JSON_BYTES = 4_000_000
 LISTED = 30
 SCOPES = ("core", "editor", "htmlui", "mcp")
 # lane report name -> what the PR selection of it is (the Linux lanes a selection narrows)
-LANE_SCOPES = ((re.compile(r"^(unit|asan)-core$"), "core"), (re.compile(r"^(unit|asan)-editor(-\d+)?$"), "editor"),
-               (re.compile(r"^htmlui$"), "htmlui"), (re.compile(r"^mcp-\d+$"), "mcp"))
+LANE_SCOPES = ((re.compile(r"^(unit|asan)-core(-\d+)?$"), "core"), (re.compile(r"^(unit|asan)-editor(-\d+)?$"), "editor"),
+               (re.compile(r"^htmlui(-\d+)?$"), "htmlui"), (re.compile(r"^mcp-\d+$"), "mcp"))
 
 
 def scope(lane: str) -> str | None:

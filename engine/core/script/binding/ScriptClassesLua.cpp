@@ -23,6 +23,7 @@
 #include "manager/SceneManager.h"
 #include "registry/EntityCloner.h"
 #include "object/sound/AudioSourceSlots.h"
+#include "component/SpringBonesComponent.h"
 #include "component/Transform.h"
 #include "component/ScriptComponent.h"
 #include "component/ActionComponent.h"
@@ -283,6 +284,7 @@ namespace {
             {"TilemapLayer", hasComponent<TilemapLayerComponent>()},
             {"Grid", hasComponent<GridComponent>()},
             {"Lattice", hasComponent<LatticeComponent>()},
+            {"SpringBones", hasComponent<SpringBonesComponent>()},
             {"Mirror", hasComponent<MirrorComponent>()},
             {"MeshPolygon", hasComponent<MeshPolygonComponent>()},
             {"Points", hasComponent<PointsComponent>()},

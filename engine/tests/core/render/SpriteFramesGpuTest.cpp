@@ -3,7 +3,8 @@
 
 // A Sprite's frame on the headless device (docs/specs/S63-saved-output-determinism.md R1): the
 // generated code holds a frame as it was authored, so a frame in pixels has to draw what the same
-// frame normalised draws, also when it was chosen before the texture's size was known.
+// frame normalised draws, also when it was chosen before the texture's size was known. A .material
+// file's material set on sprites of different textures leaves each its own (#978).
 
 #include "Engine.h"
 #include "Scene.h"
@@ -11,6 +12,7 @@
 #include "object/Camera.h"
 #include "object/Sprite.h"
 #include "subsystem/RenderSystem.h"
+#include "texture/Material.h"
 #include "texture/TextureData.h"
 
 #include "GpuEnvironment.h"
@@ -19,6 +21,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <vector>
 
 namespace SpriteFramesGpuTest_cpp {
@@ -129,6 +132,66 @@ TEST_F(SpriteFramesGpu, AFrameChosenBeforeTheTextureSizeIsKnownDrawsTheSame){
 
     EXPECT_TRUE(draw() == expected);
     EXPECT_FALSE(scene.getComponent<SpriteComponent>(waiting.getEntity()).needUpdateFrameRect);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // a solid colour image of 4 x 4
+    TextureData solid(std::vector<uint8_t>& storage, uint8_t r, uint8_t g, uint8_t b){
+        storage.clear();
+        for (int i = 0; i < 16; i++){
+            storage.insert(storage.end(), {r, g, b, 255});
+        }
+        return TextureData(4, 4, (unsigned int)storage.size(), ColorFormat::RGBA, 4, storage.data());
+    }
+
+    // the middle pixel is the primary colour `rgb` (each channel 0 or 255, within a margin)
+    bool middleIs(const std::vector<uint8_t>& rgba, const std::vector<int>& rgb){
+        Framebuffer& target = GpuEnvironment::target();
+        const size_t middle = ((size_t)target.getHeight() / 2 * target.getWidth() + target.getWidth() / 2) * 4;
+        if (rgba.size() <= middle + 2)
+            return false;
+        for (size_t c = 0; c < 3; c++){
+            if (std::abs((int)rgba[middle + c] - rgb[c]) > 40)
+                return false;
+        }
+        return true;
+    }
+
+}
+
+// #978: one .material serves sprites of different textures (Unity's SpriteRenderer feeds its sprite
+// per renderer); a sprite without a texture of its own takes the file's
+TEST_F(SpriteFramesGpu, ASharedMaterialKeepsEachSpritesTexture){
+    JASPER_REQUIRE_GPU();
+    std::vector<uint8_t> redPixels, greenPixels, bluePixels;
+    Material shared;
+    shared.name = "materials/Shared.material";
+    shared.baseColorTexture.setData("shared-material-blue", solid(bluePixels, 0, 0, 255));
+
+    Sprite red(&scene);
+    red.setTexture("shared-material-red", solid(redPixels, 255, 0, 0));
+    place(red);
+    Sprite green(&scene);
+    green.setTexture("shared-material-green", solid(greenPixels, 0, 255, 0));
+    place(green);
+    Sprite bare(&scene);
+    place(bare);
+    red.setMaterial(shared);
+    green.setMaterial(shared);
+    bare.setMaterial(shared);
+    EXPECT_EQ(red.getMaterial().name.path, shared.name.path) << "the link is the file's";
+
+    green.setVisible(false);
+    bare.setVisible(false);
+    EXPECT_TRUE(middleIs(draw(), {255, 0, 0})) << "the red sprite keeps its texture";
+    red.setVisible(false);
+    green.setVisible(true);
+    EXPECT_TRUE(middleIs(draw(), {0, 255, 0})) << "the green sprite keeps its texture";
+    green.setVisible(false);
+    bare.setVisible(true);
+    EXPECT_TRUE(middleIs(draw(), {0, 0, 255})) << "a sprite without a texture takes the file's";
     EXPECT_NO_ENGINE_ERRORS();
 }
 
