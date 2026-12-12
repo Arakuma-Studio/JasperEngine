@@ -17,6 +17,7 @@
 #include "tilemap/LevelFrames.h"
 #include "tilemap/TileRulesSceneLink.h"
 #include "render/gizmo/FieldGizmoView.h"
+#include "render/gizmo/ZoneGizmoView.h"
 #if JASPERENGINE_TERRAIN_WORLD
 #include "terrainworld/TerrainWorldOverlay.h"
 #endif
@@ -1516,6 +1517,13 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
         toEngineCanvas(sceneId, x, y);
         FieldGizmoView::mouseDrag(project, sceneProject, x, y, io.KeyCtrl || io.KeySuper);
     }
+    // ambience-zones.md R20: a held zone handle follows the pointer along its axis
+    if (ZoneGizmoView::isDragging((uint32_t)sceneId) && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        float x = mousePos.x - windowPos.x;
+        float y = mousePos.y - windowPos.y;
+        toEngineCanvas(sceneId, x, y);
+        ZoneGizmoView::mouseDrag(project, sceneProject, x, y);
+    }
 
     if (isMouseInWindow){
 
@@ -1560,6 +1568,15 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
         // S106 R46: a handle of the selected objects' points takes the press before anything below
         if (!sceneTool && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !altHeld && !handPanEnabled && !suppressLeftMouse &&
                 !poseHandleClick && FieldGizmoView::mousePress(project, sceneProject, x, y)) {
+            suppressLeftMouseUntilRelease[sceneId] = true;
+            suppressLeftMouse = true;
+            subSelectionClickConsumesRelease[sceneId] = true;
+            mouseLeftDown = false;
+            mouseLeftDraggedInside = false;
+        }
+        // ambience-zones.md R20: so does a handle of a selected Ambience or Reverb Zone
+        if (!sceneTool && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !altHeld && !handPanEnabled && !suppressLeftMouse &&
+                !poseHandleClick && ZoneGizmoView::mousePress(project, sceneProject, x, y)) {
             suppressLeftMouseUntilRelease[sceneId] = true;
             suppressLeftMouse = true;
             subSelectionClickConsumesRelease[sceneId] = true;
@@ -2196,6 +2213,9 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
         if (FieldGizmoView::isDragging((uint32_t)sceneId)) {
             FieldGizmoView::mouseRelease(project, sceneProject);
         }
+        if (ZoneGizmoView::isDragging((uint32_t)sceneId)) {
+            ZoneGizmoView::mouseRelease(project, sceneProject);
+        }
 
         if (suppressLeftMouse){
             suppressLeftMouseUntilRelease[sceneId] = false;
@@ -2715,6 +2735,9 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
     // S106 R46: Esc puts a dragged point handle back
     if (!escapeTaken && sceneViewInput && !popupOpen && FieldGizmoView::isDragging((uint32_t)sceneId) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         escapeTaken = FieldGizmoView::cancelDrag(project, sceneProject);
+    }
+    if (!escapeTaken && sceneViewInput && !popupOpen && ZoneGizmoView::isDragging((uint32_t)sceneId) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        escapeTaken = ZoneGizmoView::cancelDrag(project, sceneProject);
     }
     if (!escapeTaken && physics && sceneViewInput && !popupOpen && project->getSelectedSceneId() == sceneId && !io.WantTextInput &&
             ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
@@ -3808,6 +3831,8 @@ void editor::SceneWindow::show() {
 
                     // S106 R113: the script fields' gizmos, the selected objects' point handles
                     FieldGizmoView::draw(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
+                    // ambience-zones.md R20: the selected Ambience and Reverb Zones' shapes and handles
+                    ZoneGizmoView::draw(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
 
                     // Physics: the HUD, and the labels at their objects
                     if (PhysicsPlacementWindow* physics = Backend::getApp().getPhysicsPlacementWindow()) {

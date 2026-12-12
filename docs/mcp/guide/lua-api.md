@@ -1522,6 +1522,26 @@ without one the main camera hears. `go:addAudioReverbZone()` / `getAudioReverbZo
 `width`). `AudioSourceComponent.occlusion`, `occlusionVolume`, `occlusionCutoff` (rw) and `occlusionAmount` (ro,
 0 open .. 1 blocked); `jasper://docs/audio` Audio Sources.
 
+Ambience (`jasper://docs/sound` Ambience): `go:addAmbienceZone()` / `getAmbienceZone()` / `removeAmbienceZone()` (an
+`AmbienceZoneComponent`: `enabled`, `shape` (`AmbienceZoneShape.SPHERE` / `BOX`), `radius`, `size` (Vector3), `priority`,
+`requireLineOfSight`, `events` (a table of Sound Event paths: a copy, assign the whole table; paths or GUIDs), `snapshot`,
+`fadeTime`). `Audio.setAmbience(events [, opts])` plays `events` (a Sound Event's path or GUID, a list of them; `{}` is
+silence) in place of the zones' choice, crossfaded over `opts.fade` (seconds, default 1) with `opts.snapshot`, until
+`Audio.setAmbience(nil [, {fade}])` hands back to the zones (default the active zone's Fade Time); it outlives scene
+loads (fading in again in the new scene) and ends at Play stop. `Audio.getAmbience()` -> `{zone = GameObject or nil,
+events = {path...}, fading, override, snapshot}`. `AudioSystem.stopAll()` silences the ambience until the zone changes or
+`Audio.setAmbience` is called; `Audio.stopAll()` leaves it. A scattered Sound Event played with `Audio.play` fires until
+`handle:stop()` (or `Audio.stopAll`).
+
+```lua run
+Audio.setAmbience({}, {fade = 0})
+assert(Audio.getAmbience().override == true)
+assert(#Audio.getAmbience().events == 0)
+Audio.setAmbience(nil)
+assert(Audio.getAmbience().override == false)
+assert(AmbienceZoneShape.BOX ~= AmbienceZoneShape.SPHERE)
+```
+
 `AudioMixer` (static, the project's Audio Mixer, Project Settings > Audio; `jasper://docs/audio`):
 `setFloat(name, value [, seconds [, opts]])` -> bool (an exposed parameter: a group volume in dB, an
 effect value; it overrides snapshots until `clearFloat(name)`), `getFloat(name)` -> number or nil,

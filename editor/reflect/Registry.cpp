@@ -140,6 +140,7 @@ namespace {
         &kVisualEffectDesc,
         &kLightProbeGroupDesc,
         &kSpringBonesDesc,
+        &kAmbienceZoneDesc,
         &kWorldMarkerDesc,
     };
     static_assert(std::size(kAll) == static_cast<size_t>(LAST_COMPONENT_TYPE) + 1, "a ComponentType without a description");
@@ -270,6 +271,7 @@ namespace {
         &kVisualEffectDesc,
         &kLightProbeGroupDesc,
         &kSpringBonesDesc,
+        &kAmbienceZoneDesc,
     };
 
     // the order a GameObject lists its components in (Catalog::findComponents: the exported code)
@@ -397,6 +399,7 @@ namespace {
         &kVisualEffectDesc,
         &kLightProbeGroupDesc,
         &kSpringBonesDesc,
+        &kAmbienceZoneDesc,
     };
 
     constexpr const EnumDesc* kEnums[] = {
@@ -404,7 +407,7 @@ namespace {
         &enums::kAudioSourceState, &enums::kBodyType, &enums::kBuoyancyColumns, &enums::kCameraType, &enums::kClipWrapMode, &enums::kAnimationLayerBlend, &enums::kAnimatorUpdateMode, &enums::kAnimatorCullingMode, &enums::kAnimatorWriteBones,
         &enums::kAnimatorEventMode, &enums::kAnimatorRetarget, &enums::kAnimatorIKType, &enums::kCascadeSplitMode, &enums::kCloudsPreset,
         &enums::kCloudsRendering, &enums::kCollider2DType, &enums::kCollider3DSource, &enums::kCollider3DType, &enums::kCullingMode,
-        &enums::kEaseType, &enums::kFogColorMode, &enums::kFogType, &enums::kFogVolumeFalloff, &enums::kFogVolumeShape, &enums::kFogZoneShape,
+        &enums::kEaseType, &enums::kFogColorMode, &enums::kFogType, &enums::kFogVolumeFalloff, &enums::kFogVolumeShape, &enums::kFogZoneShape, &enums::kAmbienceZoneShape,
         &enums::kFluidOutput, &enums::kForceFieldKind, &enums::kForceFieldShape, &enums::kWaterVolumeWaves, &enums::kWaterExcluderShape, &enums::kSimulationState, &enums::kSimulationCullReason, &enums::kJoint2DType, &enums::kJoint3DType, &enums::kLatticeInterpolation, &enums::kLatticeJiggleAnchor,
         &enums::kLatticeMaskChannel, &enums::kLatticeOutside, &enums::kLatticeStage, &enums::kLayoutGroupType, &enums::kLightShading,
         &enums::kLightType, &enums::kLightUnit, &enums::kLightBakeMode, &enums::kMaterialEmissionGI, &enums::kLightProbeUsage, &enums::kLightEffect, &enums::kLightPattern, &enums::kLodFadeMode,

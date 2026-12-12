@@ -33,6 +33,7 @@
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
 #include "component/LightProbeGroupComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/VisualEffectComponent.h"
 #include "component/WorldMarkerComponent.h"
 #include "component/ForceFieldComponent.h"
@@ -290,6 +291,8 @@ EntityRegistry::EntityRegistry() {
     registerComponent<LightProbeGroupComponent>(ComponentOrder::Insertion, "LightProbeGroupComponent");
     // skeleton-sharing-spring-bones-variations.md R17: appended, so no ComponentType moves
     registerComponent<SpringBonesComponent>(ComponentOrder::Insertion, "SpringBonesComponent");
+    // docs/specs/ambience-zones.md R7: appended, so no ComponentType moves (registered without the sound layer too)
+    registerComponent<AmbienceZoneComponent>(ComponentOrder::Insertion, "AmbienceZoneComponent");
     // indicators-camera-avoidance-stick-response R8: appended, so no ComponentType moves
     registerComponent<WorldMarkerComponent>(ComponentOrder::Insertion, "WorldMarkerComponent");
     // complete: markChangedComponent may look into it

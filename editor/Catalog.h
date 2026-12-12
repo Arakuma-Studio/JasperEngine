@@ -285,6 +285,8 @@ namespace jasperengine::editor{
         LightProbeGroupComponent,
         // hair, tails and cloth swinging after the animation (skeleton-sharing-spring-bones-variations.md R17)
         SpringBonesComponent,
+        // a place whose Sound Events and snapshot play while the listener is in it (docs/specs/ambience-zones.md R7)
+        AmbienceZoneComponent,
         // a UI element pinned over a world target (indicators-camera-avoidance-stick-response R8)
         WorldMarkerComponent
     };

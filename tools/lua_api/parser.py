@@ -2820,6 +2820,16 @@ OVERRIDES.update({
     ('Audio', 'getMusicPosition'): {
         'doc': ['Where the music is on its beat grid (bar and beat 1-based, 0 before the first beat); nil without music or tempo.'],
         'overloads': [([], 'MusicPosition?')]},
+    # docs/specs/ambience-zones.md R14
+    ('Audio', 'setAmbience'): {
+        'doc': ['Plays these Sound Events (a path or GUID, a list of them; {} is silence) as the ambience in place of the',
+                "Ambience Zones' choice, crossfaded over opts.fade (default 1 s), with opts.snapshot; until",
+                "Audio.setAmbience(nil [, opts]) hands back to the zones (default the active zone's Fade Time). Ends at Play stop."],
+        'overloads': [([('events', 'string|string[]|nil'), ('opts?', 'AmbienceOptions')], '')]},
+    ('Audio', 'getAmbience'): {
+        'doc': ['What the ambience plays now: the active zone (nil without one or under an override), its events, whether',
+                'it is crossfading, whether a script overrides the zones, and the snapshot it holds.'],
+        'overloads': [([], 'AmbienceStatus')]},
     ('SoundHandle', 'fadeOut'): {
         'doc': ['To silence over `seconds`, then stops (opts.pause: pauses); the volume is put back.'],
         'overloads': [([('seconds', 'number'), ('opts?', 'AudioFadeOutOptions')], '')]},
@@ -3861,6 +3871,9 @@ OVERRIDES[('Fog', 'clearOverride')] = {
     'doc': ['Drops the script\'s writes to the field in Play: the profile, blend and zones show again.'],
     'overloads': [([('field', 'string')], '')]}
 PROPERTY_OVERRIDES[('Fog', 'profile')] = ('FogProfile|nil', False)
+# docs/specs/ambience-zones.md R25: the zone's events as paths (a copy: assign the whole list), its box size
+PROPERTY_OVERRIDES[('AmbienceZoneComponent', 'events')] = ('string[]', True)
+PROPERTY_OVERRIDES[('AmbienceZoneComponent', 'size')] = ('Vector3', True)
 PROPERTY_OVERRIDES[('FogZone', 'profile')] = ('FogProfile|nil', False)
 
 # S48 PixelFX player: lua_CFunctions taking a GameObject, an effect name and an options table
