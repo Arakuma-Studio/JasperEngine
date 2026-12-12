@@ -24,8 +24,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -297,6 +299,68 @@ TEST(SoloudWavLoader, FramesAShortReadLeavesAreSilent) {
         ASSERT_EQ(cutFlac.mData[i], 0.0f) << "frame " << i << " is past what the cut file holds";
     }
 }
+// ---- #969: an MP3 whose ID3v2 tag holds a large cover picture --------------------------------------
+
+namespace {
+
+    // The MP3 fixture's frames behind one ID3v2.4 tag holding one APIC frame: a PNG signature and
+    // `coverBytes` incompressible bytes, the size of a 1280 x 720 PNG cover (dr_mp3 0.6 has no ID3
+    // parser: it searches the tag for a frame sync, and the stream reads it in 16 KB chunks)
+    std::vector<unsigned char> patchMp3WithCover(size_t coverBytes) {
+        std::vector<unsigned char> mp3 = patchReadBytes(patchFixture("sweep.mp3"));
+        // the fixture's own tag goes: one tag, as an encoder writes it
+        if (mp3.size() > 10 && std::memcmp(mp3.data(), "ID3", 3) == 0) {
+            const size_t tag = 10 + ((size_t)(mp3[6] & 0x7F) << 21 | (size_t)(mp3[7] & 0x7F) << 14 | (size_t)(mp3[8] & 0x7F) << 7 |
+                                     (size_t)(mp3[9] & 0x7F)) + ((mp3[5] & 0x10) != 0 ? 10 : 0);
+            mp3.erase(mp3.begin(), mp3.begin() + (std::ptrdiff_t)std::min(tag, mp3.size()));
+        }
+        auto synchsafe = [](std::vector<unsigned char>& out, size_t value) {
+            for (int shift = 21; shift >= 0; shift -= 7) out.push_back((unsigned char)((value >> shift) & 0x7F));
+        };
+        // text encoding, MIME type, picture type 3 (front cover), empty description, the picture
+        std::vector<unsigned char> body = {0, 'i', 'm', 'a', 'g', 'e', '/', 'p', 'n', 'g', 0, 3, 0, 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+        uint32_t state = 969;
+        for (size_t i = 0; i < coverBytes; i++) {
+            state = state * 1664525u + 1013904223u;
+            body.push_back((unsigned char)(state >> 24));
+        }
+        std::vector<unsigned char> frame = {'A', 'P', 'I', 'C'};
+        synchsafe(frame, body.size());
+        frame.insert(frame.end(), {0, 0});
+        frame.insert(frame.end(), body.begin(), body.end());
+        std::vector<unsigned char> out = {'I', 'D', '3', 4, 0, 0};
+        synchsafe(out, frame.size());
+        out.insert(out.end(), frame.begin(), frame.end());
+        out.insert(out.end(), mp3.begin(), mp3.end());
+        return out;
+    }
+
+}
+
+TEST(SoloudMp3Loader, ALargeId3CoverIsSkippedByTheWholeAndTheStreamedDecode) {
+    const std::vector<unsigned char> bytes = patchMp3WithCover(300 * 1024);
+    const fs::path path = patchWriteTemp("cover.mp3", bytes);
+    SoLoud::Wav plain;
+    ASSERT_EQ(plain.load(patchFixture("sweep.mp3").c_str()), SoLoud::SO_NO_ERROR);
+    SoLoud::Wav whole;
+    ASSERT_EQ(whole.loadMem(bytes.data(), (unsigned int)bytes.size(), true, false), SoLoud::SO_NO_ERROR);
+    EXPECT_EQ(whole.mSampleCount, plain.mSampleCount) << "no frame decoded out of the cover";
+    jasperengine::EngineWavStream stream;
+    ASSERT_TRUE(stream.open(path.string()));
+    EXPECT_EQ(stream.mSampleCount, plain.mSampleCount);
+    // what plays is the sweep from its first frame
+    NullSoloud reference;
+    reference.play(plain);
+    const std::vector<float> ref = reference.mix(kPatchRate);
+    for (SoLoud::AudioSource* source : std::vector<SoLoud::AudioSource*>{&whole, &stream}) {
+        NullSoloud played;
+        played.play(*source);
+        EXPECT_LT(worstDifference(played.mix(kPatchRate), 0, ref, 0, kPatchRate), 1e-6f);
+    }
+    std::error_code ec;
+    fs::remove(path, ec);
+}
+
 
 // ---- S-5: a voice plays its last block to the end -----------------------------------------------
 

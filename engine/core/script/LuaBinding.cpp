@@ -1462,6 +1462,7 @@ void LuaBinding::registerClasses(lua_State *L){
     registerPixelArtClasses(L);
     registerSortingClasses(L);
     registerOutlineClasses(L);
+    registerSpringBonesClasses(L);
     registerDecalProjectorClasses(L);
     // after the GameObject classes, which it reopens for getVisualEffect
     registerVisualEffectClasses(L);

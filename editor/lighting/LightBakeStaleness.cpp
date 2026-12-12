@@ -4,12 +4,12 @@
 #include "lighting/LightBakeStaleness.h"
 
 #include "lighting/LightBakeCollector.h"
+#include "lighting/LightingTransforms.h"
 
 #include "Scene.h"
 #include "component/LightComponent.h"
 #include "component/MeshComponent.h"
 #include "component/ReflectionProbeComponent.h"
-#include "component/Transform.h"
 #include "math/Matrix4.h"
 
 #include <algorithm>
@@ -182,16 +182,17 @@ namespace jasperengine::editor {
                 LightBakeReflectionStatus status;
                 status.entity = entity;
                 const ReflectionProbeComponent* probe = scene.getComponentArray<ReflectionProbeComponent>()->findComponent(entity);
-                const Transform* transform = scene.getComponentArray<Transform>()->findComponent(entity);
+                Vector3 position;
+                const bool hasTransform = lightingtransform::worldPosition(scene, entity, position);
                 const auto found = bakedIndex.find(entity);
-                if (!probe || !transform || found == bakedIndex.end() || probe->bakedTexture.empty()){
+                if (!probe || !hasTransform || found == bakedIndex.end() || probe->bakedTexture.empty()){
                     status.reasons = REFLECTION_STALE_NOT_BAKED;
                     out.reflectionProbes.push_back(status);
                     continue;
                 }
                 status.baked = found->second;
                 const BakedReflectionProbe& baked = data->reflectionProbes[(size_t)found->second];
-                status.movedBy = (transform->worldPosition - baked.position).length();
+                status.movedBy = (position - baked.position).length();
                 uint32_t reasons = 0;
                 if (status.movedBy > bakedlighting::POSITION_TOLERANCE) reasons |= REFLECTION_STALE_PROBE_MOVED;
                 const int resolution = LightBakeCollector::captureResolution(probe->resolution);

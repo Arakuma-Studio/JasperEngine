@@ -331,6 +331,50 @@ async def test_test_api_absent_outside_runs(ed: Editor):
         (ed.project / "Tests" / "global.test.lua").unlink()
 
 
+VARIABLE = """local SCENES = "scenes/"
+local OTHER = SCENES .. "Other.scene"
+local REASON = "skipped " .. "through a variable"
+Test.config{scene = OTHER, tags = {"variable"}}
+Test.case("A scene given through a variable plays", function(t)
+    Test.waitUntil(function() return GameState and GameState.scene end, {frames = 120, message = "no script of the case's scene started"})
+    Test.equal(GameState.scene, "other", "the computed scene plays, not the start scene")
+end)
+Test.case("An Edit Mode skip given through a variable", {mode = "edit", skip = REASON}, function(t)
+    Test.fail("the computed skip was dropped")
+end)
+"""
+
+FLAG = """local Flag = {}
+function Flag:init()
+    GameState = GameState or {}
+    GameState.scene = "other"
+end
+return Flag
+"""
+
+
+async def test_computed_options_are_used(ed: Editor):
+    """#979: options a test file computes (a scene in a variable, a skip) are the case's, not dropped for the
+    static listing's literals: the case plays in that scene."""
+    s = await setup(ed)
+    scene = "scenes/Other.scene"
+    await ed.call("create_scene", path=scene, name="Other", type="3D")
+    await ed.call("create_entity", scene=scene, type="empty", name="Flag")
+    await ed.call("create_script", kind="lua", name="Flag", content=FLAG, scene=scene, entity="Flag")
+    await ed.call("save_scene", scene=scene)
+    (s["project"] / "Tests" / "variable.test.lua").write_text(VARIABLE)
+    try:
+        result = await run_tests(ed, filter="tag:variable")
+        doc = json.loads((s["project"] / result["results_file"]).read_text())
+        by_id = {c["id"]: c for c in doc["cases"]}
+        played = by_id.get("variable.test.lua#A scene given through a variable plays", {})
+        ed.check_eq(played.get("status"), "passed", json.dumps(played)[:2000])
+        skipped = by_id.get("variable.test.lua#An Edit Mode skip given through a variable", {})
+        ed.check_eq(skipped.get("status"), "skipped", json.dumps(skipped)[:2000])
+    finally:
+        (s["project"] / "Tests" / "variable.test.lua").unlink(missing_ok=True)
+
+
 async def test_lua_state_is_fresh_per_case(ed: Editor):
     """R14, R24: each case starts from a new Lua state; nothing an earlier case left reaches it."""
     await setup(ed)

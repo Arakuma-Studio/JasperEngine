@@ -20,6 +20,7 @@
 #include "util/ScriptPropertyCache.h"
 #include "util/YamlNumbers.h"
 #include "component/MeshComponent.h"
+#include "subsystem/MeshSystem.h"
 #include "Catalog.h"
 #include "DocumentFile.h"
 #include "vfx/VisualEffectOverrides.h"
@@ -847,6 +848,8 @@ bool editor::Project::applyLinkedMaterialFiles(EntityRegistry* registry, bool up
             if (!found->second) continue;
             Material fileMaterial = *found->second;
             fileMaterial.name = AssetRef(normalizedPath, material.name.guid);
+            // a Sprite or Tilemap keeps its own texture: not a replaced value (#978)
+            MeshSystem::keepRendererTexture(registry, entity, material, fileMaterial);
             // a reference by path alone (a file or a copy an older editor wrote) and one with the
             // GUID its load resolved name the same asset: compared once both have their GUIDs
             Material resolvedCopy = material;
