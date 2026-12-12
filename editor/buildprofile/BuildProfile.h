@@ -15,6 +15,7 @@
 #include "io/AtomicFile.h"
 #include "mcp/McpJson.h"
 
+#include "util/YamlValue.h"
 #include "yaml-cpp/yaml.h"
 
 #include <cstdint>
@@ -59,7 +60,7 @@ namespace jasperengine::editor {
         std::vector<std::string> excludeLabels;
         std::vector<std::string> excludePaths;
         std::map<std::string, mcp::Json> overrides;   // settings key -> value
-        YAML::Node unknown;          // the keys this version does not know, kept verbatim on save
+        YamlValue unknown;           // the keys this version does not know, kept verbatim on save
     };
 
     struct BuildProfileFile {

@@ -2004,6 +2004,7 @@ jasperengine_skip_unity_build(
         ${EDITOR_DIR}/tests/stream/StreamSortingTest.cpp
         ${EDITOR_DIR}/tests/texsynth/TexSynthTest.cpp
         ${EDITOR_DIR}/tests/util/FbxImportTest.cpp
+        ${EDITOR_DIR}/tests/util/YamlValueTest.cpp
         ${EDITOR_DIR}/tests/util/NormalMapTiltTest.cpp
         ${EDITOR_DIR}/tests/vcs/SceneDiffTest.cpp
         ${EDITOR_DIR}/tests/vcs/SceneMergeTest.cpp
