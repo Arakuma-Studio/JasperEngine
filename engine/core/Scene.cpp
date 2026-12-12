@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "manager/ObjectManager.h"
+#include "manager/SceneManager.h"
 #include "component/ButtonComponent.h"
 #include "component/Transform.h"
 #include "component/InputFieldComponent.h"
@@ -184,6 +185,14 @@ void Scene::init(){
 }
 
 Scene::~Scene(){
+    // a scene deleted while the Engine still lists it (a view's scene, a layer the editor drew
+    // through) would stay there: what walks the list reads freed memory, and a new Scene made at
+    // the same address would count as running (isSceneRunning compares pointers). Only then: a
+    // loading thread deleting a scene it never listed takes no frame semaphore
+    if (Engine::isSceneRunning(this))
+        Engine::removeScene(this);
+    // and by its id in SceneManager (an editor Play scene, a game's created scene)
+    SceneManager::forgetScenePtr(this);
     {
         LiveSceneRegistry& live = liveSceneRegistry();
         std::unique_lock<std::mutex> lock(live.mutex);
@@ -1837,12 +1846,17 @@ void Scene::updateCameraSize(){
 
     // and the default camera the display falls back to while the scene's camera is off
     const Entity fallback = (defaultCamera != NULL_ENTITY && defaultCamera != camera && isEntityCreated(defaultCamera)) ? defaultCamera : NULL_ENTITY;
+    // none before load() picks one, nor once its GameObject is destroyed: nothing to size (the
+    // display falls back to the default camera, drawsWorldThrough)
+    const Entity own = (camera != NULL_ENTITY && isEntityCreated(camera)) ? camera : NULL_ENTITY;
     if (isUIScaled()){
-        getSystem<RenderSystem>()->updateCameraSizeForCanvas(getCamera(), canvasScale.uiWidth, canvasScale.uiHeight);
+        if (own != NULL_ENTITY)
+            getSystem<RenderSystem>()->updateCameraSizeForCanvas(own, canvasScale.uiWidth, canvasScale.uiHeight);
         if (fallback != NULL_ENTITY)
             getSystem<RenderSystem>()->updateCameraSizeForCanvas(fallback, canvasScale.uiWidth, canvasScale.uiHeight);
     }else{
-        getSystem<RenderSystem>()->updateCameraSize(getCamera());
+        if (own != NULL_ENTITY)
+            getSystem<RenderSystem>()->updateCameraSize(own);
         if (fallback != NULL_ENTITY)
             getSystem<RenderSystem>()->updateCameraSize(fallback);
     }

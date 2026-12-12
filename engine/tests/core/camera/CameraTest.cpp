@@ -8,13 +8,25 @@
 //
 // The display camera (no-camera spec): a scene without a camera of its own draws through its default
 // camera, which draws no world; the editor's Game view switches to it and back without making it again.
+//
+// Sizing a scene's cameras for the canvas touches only cameras that exist, and a deleted scene leaves
+// the Engine's lists: closing Prefab Mode deleted the stage's scenes while the Engine still listed
+// them, and the cook's copy made at the same address then counted as running and sized a camera it
+// did not have ("Entity does not exist to get signature").
 
+#include "LogCapture.h"
+#include "Engine.h"
 #include "Scene.h"
+#include "System.h"
 #include "component/CameraComponent.h"
+#include "component/Transform.h"
+#include "manager/SceneManager.h"
 #include "object/Camera.h"
 #include "subsystem/RenderSystem.h"
 
 #include <gtest/gtest.h>
+
+#include <vector>
 
 namespace CameraTest_cpp {
 
@@ -146,6 +158,89 @@ TEST(DisplayCamera, ACameraThatIsOffLeavesTheDisplayToTheDefaultCamera){
     EXPECT_TRUE(scene.isDefaultCamera(scene.getDisplayCamera())) << "an inactive GameObject's camera renders nothing";
     own.setActive(true);
     EXPECT_EQ(scene.getDisplayCamera(), own.getEntity());
+}
+
+// A scene not loaded yet has no camera, and one whose camera's GameObject was destroyed keeps only
+// its id: sizing them logs nothing and leaves the other cameras as they were
+TEST(DisplayCamera, SizingASceneWithoutItsCameraTouchesNothing){
+    const jasperengine::test::LogCapture log;
+
+    Scene unloaded;
+    ASSERT_EQ(unloaded.getCamera(), NULL_ENTITY);
+    unloaded.updateCameraSize();
+
+    Scene scene;
+    const Entity gone = scene.createEntity();
+    scene.addComponent<Transform>(gone, {});
+    scene.addComponent<CameraComponent>(gone, {});
+    scene.setCamera(gone);
+    const Entity other = scene.createEntity();
+    scene.addComponent<Transform>(other, {});
+    scene.addComponent<CameraComponent>(other, {});
+    CameraComponent& kept = scene.getComponent<CameraComponent>(other);
+    kept.leftClip = 1.0f;
+    kept.rightClip = 2.0f;
+    kept.bottomClip = 3.0f;
+    kept.topClip = 4.0f;
+    kept.needUpdate = false;
+
+    scene.destroyEntity(gone);
+    ASSERT_EQ(scene.getCamera(), gone) << "the scene keeps its camera's id";
+    scene.updateCameraSize();
+
+    EXPECT_EQ(log.count(D_LOG_ERROR, "Entity does not exist"), 0u) << log.describeErrors();
+    const CameraComponent& after = scene.getComponent<CameraComponent>(other);
+    EXPECT_FLOAT_EQ(after.leftClip, 1.0f);
+    EXPECT_FLOAT_EQ(after.rightClip, 2.0f);
+    EXPECT_FLOAT_EQ(after.bottomClip, 3.0f);
+    EXPECT_FLOAT_EQ(after.topClip, 4.0f);
+    EXPECT_FALSE(after.needUpdate);
+}
+
+// Prefab Mode's shape: a layer scene (the stage's tools and UI layers) deleted while the main scene
+// stays, then the main scene deleted. The Engine compares pointers, so a freed scene still listed
+// would be read by whatever walks the list, and a new Scene at its address would count as running.
+TEST(DisplayCamera, ADeletedSceneLeavesTheEngine){
+    const std::vector<Scene*> before = Engine::getSceneLayers();
+    Scene* const previousMain = Engine::getMainScene();
+
+    Scene* mainScene = new Scene();
+    Scene* layer = new Scene();
+    Engine::setScene(mainScene);
+    Engine::addSceneLayer(layer);
+    // and by an id in SceneManager, as the editor's Play stores its scenes
+    const uint32_t layerId = 0xFFFFFE11u;
+    SceneManager::setScenePtr(layerId, layer);
+    ASSERT_TRUE(Engine::isSceneRunning(mainScene));
+    ASSERT_TRUE(Engine::isSceneRunning(layer));
+
+    const Scene* const layerAddress = layer;
+    delete layer;
+    EXPECT_FALSE(Engine::isSceneRunning(const_cast<Scene*>(layerAddress))) << "a deleted layer is still listed";
+    EXPECT_EQ(SceneManager::getScenePtr(layerId), nullptr) << "a deleted scene is still stored by its id";
+    EXPECT_TRUE(Engine::isSceneRunning(mainScene)) << "the main scene stays";
+    EXPECT_EQ(Engine::getMainScene(), mainScene);
+
+    const Scene* const mainAddress = mainScene;
+    delete mainScene;
+    EXPECT_FALSE(Engine::isSceneRunning(const_cast<Scene*>(mainAddress))) << "a deleted main scene is still listed";
+    EXPECT_NE(Engine::getMainScene(), mainAddress);
+    EXPECT_NE(Engine::getScene(), mainAddress);
+
+    // (without the fix the freed pointers stay: the list is rebuilt without reading them, so the
+    // tests after this one never do)
+    Engine::removeAllScenes();
+    SceneManager::removeScenePtr(layerId);
+    for (Scene* scene : before){
+        if (scene == previousMain){
+            Engine::setScene(scene);
+        }
+    }
+    for (Scene* scene : before){
+        if (scene != previousMain){
+            Engine::addSceneLayer(scene);
+        }
+    }
 }
 
 }  // namespace CameraTest_cpp
