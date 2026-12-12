@@ -8161,6 +8161,32 @@ void MeshSystem::stepSpriteTag(SpriteComponent& sprite, double dt){
     sprite.frame = sprite.tagFrames[sprite.tagStep];
 }
 
+bool MeshSystem::startSpriteTag(SpriteComponent& sprite, const SpriteSheetData& sheet, const std::string& name, float speed){
+    const int index = sheet.findTag(name);
+    if (index < 0){
+        std::string tags;
+        for (const SpriteTag& tag : sheet.tags){
+            tags += (tags.empty() ? "" : ", ") + tag.name;
+        }
+        Log::error("Sprite:playTag: %s has no tag \"%s\" (tags: %s)", sprite.sheet.path.c_str(), name.c_str(),
+                   tags.empty() ? "none" : tags.c_str());
+        return false;
+    }
+    const SpriteTag& tag = sheet.tags[(size_t)index];
+    sprite.tagLoop = tag.repeat == 0;
+    sprite.tagFrames = sprite.tagLoop ? tag.sequence() : tag.playback();
+    sprite.playingTag = tag.name;
+    sprite.tagPlaying = !sprite.tagFrames.empty();
+    sprite.tagStep = 0;
+    sprite.tagElapsedMs = 0.0;
+    sprite.tagSpeed = speed;
+    if (sprite.tagPlaying){
+        sprite.frame = sprite.tagFrames[0];
+        sprite.resolveFrameName = false;
+    }
+    return true;
+}
+
 bool MeshSystem::updateSheetSprite(SpriteComponent& sprite, MeshComponent& mesh, SpriteSkinComponent* skin){
     // the sheet: loaded once, and again when the pool has a newer version (a reimport); the
     // previous one stays drawn until the new one is there (no flicker)
@@ -8192,13 +8218,36 @@ bool MeshSystem::updateSheetSprite(SpriteComponent& sprite, MeshComponent& mesh,
     // the frame by its saved name (a renamed file or a reordered atlas keeps the frame), else by index
     if (sprite.resolveFrameName){
         sprite.resolveFrameName = false;
-        if (!sprite.frameName.empty()){
+        if (sprite.frameRequested){
+            // #1016: the frame a script chose before this sheet was loaded, by its name, else
+            // its index; one that the sheet lacks shows its first frame, as the sheet's set does
+            sprite.frameRequested = false;
+            const int chosen = sprite.frameName.empty() ? sprite.frame : sheet.findFrame(sprite.frameName);
+            if (chosen < 0 || chosen >= frameCount){
+                if (sprite.frameName.empty()){
+                    Log::error("Cannot use invalid sprite frame: %i (%s has %i frames)", sprite.frame, sprite.sheet.path.c_str(), frameCount);
+                }else{
+                    Log::error("Cannot use nonexistent sprite frame: %s (sheet %s)", sprite.frameName.c_str(), sprite.sheet.path.c_str());
+                }
+                sprite.frame = 0;
+            }else{
+                sprite.frame = chosen;
+            }
+        }else if (!sprite.frameName.empty()){
             const int named = sheet.findFrame(sprite.frameName);
             if (named >= 0){
                 sprite.frame = named;
             }else if (sprite.frame < 0 || sprite.frame >= frameCount){
                 Log::warn("Sprite sheet %s has no frame '%s' and %d frames: showing frame %d",
                           sprite.sheet.path.c_str(), sprite.frameName.c_str(), frameCount, std::clamp(sprite.frame, 0, frameCount - 1));
+            }
+        }
+        // #1016: a tag a script started before this sheet was loaded starts now
+        if (sprite.tagRequested){
+            sprite.tagRequested = false;
+            const std::string tag = sprite.playingTag;
+            if (!startSpriteTag(sprite, sheet, tag, sprite.tagSpeed)){
+                sprite.playingTag.clear();
             }
         }
     }

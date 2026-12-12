@@ -458,6 +458,11 @@ namespace {
             // before the sheet loads any index is kept (the sprite clamps it once it knows the count)
             if (id < 0 || (sprite->sheetData && id >= (long)sprite->sheetData->frames.size())) return false;
             sprite->frame = (int)id;
+            // (it replaces a frame a script chose before the sheet loaded: #1016)
+            if (sprite->frameRequested){
+                sprite->frameRequested = false;
+                sprite->frameName.clear();
+            }
             return true;
         }
         if (id < 0 || (unsigned long)id >= sprite->numFramesRect) return false;

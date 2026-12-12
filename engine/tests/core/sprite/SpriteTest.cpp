@@ -13,16 +13,21 @@
 #include "component/SpriteComponent.h"
 #include "object/Camera.h"
 #include "object/Sprite.h"
+#include "serialization/RuntimeFields.h"
 #include "sprite/SpriteSheet.h"
 #include "sprite/SpriteSheetPool.h"
 #include "subsystem/MeshSystem.h"
 #include "texture/TextureData.h"
 
+#include "LogCapture.h"
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -79,6 +84,14 @@ namespace {
             sprite->setPivotPreset(pivot);
         }
 
+        Texture& page(){
+            return scene.getComponent<MeshComponent>(sprite->getEntity()).submeshes[0].material.baseColorTexture;
+        }
+
+        Rect textureRect(){
+            return scene.getComponent<MeshComponent>(sprite->getEntity()).submeshes[0].textureRect;
+        }
+
         void sheet(SpriteDrawMode mode){
             sprite->setSheet(bordered());
             sprite->setFrame(0);
@@ -125,6 +138,73 @@ namespace {
         EXPECT_NEAR(box.getMinimum().y, y0, 1e-5f);
         EXPECT_NEAR(box.getMaximum().x, x1, 1e-5f);
         EXPECT_NEAR(box.getMaximum().y, y1, 1e-5f);
+    }
+
+    // #1016: a sheet whose import has not finished (an .aseprite file's background job): the pool
+    // has none until arrive() (the import landing invalidates the path, as the editor's importers
+    // do). Its frames f0..fn-1 are 8 x 8 cells of one page, and tag "walk" covers frames 1..2
+    struct LateSheet {
+        std::string path;
+        std::string pageTexture;
+        std::shared_ptr<std::atomic<bool>> ready;
+
+        void arrive() const{
+            ready->store(true);
+            SpriteSheetPool::invalidate(path);
+        }
+    };
+
+    LateSheet lateSheet(const std::string& name, const std::string& framePrefix, int frameCount){
+        LateSheet late;
+        late.path = "s1016-sprite-test://" + name;
+        late.pageTexture = "s1016|sprite|" + name;
+        late.ready = std::make_shared<std::atomic<bool>>(false);
+        SpriteSheetData data;
+        data.pages.push_back({late.pageTexture, 8 * frameCount, 8});
+        for (int i = 0; i < frameCount; i++){
+            SpriteFrame frame;
+            frame.name = framePrefix + std::to_string(i);
+            frame.rect = Rect(8.0f * (float)i, 0.0f, 8.0f, 8.0f);
+            frame.sourceSize = Vector2(8.0f, 8.0f);
+            data.frames.push_back(frame);
+        }
+        SpriteTag walk;
+        walk.name = "walk";
+        walk.from = 1;
+        walk.to = std::min(2, frameCount - 1);
+        data.tags.push_back(walk);
+        auto sheet = std::make_shared<const SpriteSheetData>(data);
+        std::shared_ptr<std::atomic<bool>> ready = late.ready;
+        const std::string path = late.path;
+        SpriteSheetPool::registerSource([path](const std::string& p){ return p == path; },
+                                        [sheet, ready](const std::string&) -> std::shared_ptr<const SpriteSheetData> {
+                                            return ready->load() ? sheet : nullptr;
+                                        });
+        return late;
+    }
+
+    // a sheet that never loads (no source gives one: a broken import)
+    std::string brokenSheet(const std::string& name){
+        const std::string path = "s1016-sprite-test://" + name;
+        SpriteSheetPool::registerSource([path](const std::string& p){ return p == path; },
+                                        [](const std::string&) -> std::shared_ptr<const SpriteSheetData> { return nullptr; });
+        return path;
+    }
+
+    // the texture rect a sprite shows for `frame` of a loaded sheet
+    Rect frameRectOf(const LateSheet& late, const std::string& frame){
+        SpriteScene reference;
+        reference.sprite->setSheet(late.path);
+        reference.sprite->setFrame(frame);
+        reference.build();
+        return reference.textureRect();
+    }
+
+    void expectRect(const Rect& a, const Rect& b){
+        EXPECT_FLOAT_EQ(a.getX(), b.getX());
+        EXPECT_FLOAT_EQ(a.getY(), b.getY());
+        EXPECT_FLOAT_EQ(a.getWidth(), b.getWidth());
+        EXPECT_FLOAT_EQ(a.getHeight(), b.getHeight());
     }
 
 }
@@ -286,6 +366,190 @@ TEST(SpriteTest, FlipYDrawsTheImageUpsideDown){
 
     s.sprite->setFlipY(false);
     EXPECT_EQ(s.column(AttributeType::TEXCOORD1, 1), vs);
+}
+
+
+// #1016: a sheet set and a frame chosen by name in one step: the frame is the new sheet's, once it
+// has loaded; until then the previous image is drawn (its page and its frame), never the old
+// sheet's frame on the new page nor another frame of the new sheet
+TEST(SpriteTest, FrameChosenRightAfterASheetChangeAppliesToTheNewSheet){
+    const LateSheet before = lateSheet("before", "a", 2);
+    const LateSheet after = lateSheet("after", "b", 3);
+    before.arrive();
+    test::LogCapture log;
+    SpriteScene s;
+    s.sprite->setSheet(before.path);
+    s.sprite->setFrame("a1");
+    s.build();
+    const Rect shown = s.textureRect();
+    ASSERT_EQ(s.page().getPath(), before.pageTexture);
+
+    s.sprite->setSheet(after.path);
+    s.sprite->setFrame("b2");
+    EXPECT_EQ(s.sprite->getFrameName(), "b2");
+    s.build();
+    s.build();
+    EXPECT_EQ(s.page().getPath(), before.pageTexture) << "the previous image until the new sheet is there";
+    expectRect(s.textureRect(), shown);
+
+    after.arrive();
+    s.build();
+    EXPECT_EQ(s.page().getPath(), after.pageTexture);
+    EXPECT_EQ(s.sprite->getFrameIndex(), 2);
+    EXPECT_EQ(s.sprite->getFrameName(), "b2");
+    expectRect(s.textureRect(), frameRectOf(after, "b2"));
+    EXPECT_EQ(log.count(D_LOG_ERROR, "sprite frame"), 0u) << log.describeErrors();
+}
+
+// #1016: a frame the new sheet really lacks is one error naming the frame and the sheet, once the
+// sheet has loaded (not while it loads); the sprite shows the sheet's first frame
+TEST(SpriteTest, FrameMissingFromTheNewSheetIsOneErrorOnceItLoads){
+    const LateSheet late = lateSheet("missing", "m", 2);
+    test::LogCapture log;
+    SpriteScene s;
+    s.sprite->setSheet(late.path);
+    s.sprite->setFrame("nope");
+    s.build();
+    EXPECT_EQ(log.count(D_LOG_ERROR, "sprite frame"), 0u) << log.describeErrors();
+    late.arrive();
+    s.build();
+    s.build();
+    const auto errors = log.entries(D_LOG_ERROR, "nonexistent sprite frame");
+    ASSERT_EQ(errors.size(), 1u) << log.describeErrors();
+    EXPECT_NE(errors[0].message.find("nope"), std::string::npos) << errors[0].message;
+    EXPECT_NE(errors[0].message.find(late.path), std::string::npos) << errors[0].message;
+    EXPECT_EQ(s.sprite->getFrameIndex(), 0);
+    EXPECT_EQ(s.page().getPath(), late.pageTexture);
+}
+
+// #1016: an index and a tag chosen right after a sheet change apply to the new sheet once it has
+// loaded; an index past its frames is one error naming the sheet
+TEST(SpriteTest, IndexAndTagChosenRightAfterASheetChangeWaitForIt){
+    {
+        SCOPED_TRACE("index");
+        const LateSheet late = lateSheet("index", "i", 3);
+        SpriteScene s;
+        s.sprite->setSheet(late.path);
+        s.sprite->setFrame(2);
+        s.build();
+        late.arrive();
+        s.build();
+        EXPECT_EQ(s.sprite->getFrameIndex(), 2);
+        EXPECT_EQ(s.sprite->getFrameName(), "i2");
+        expectRect(s.textureRect(), frameRectOf(late, "i2"));
+    }
+    {
+        SCOPED_TRACE("index past the frames");
+        const LateSheet late = lateSheet("index-past", "p", 2);
+        test::LogCapture log;
+        SpriteScene s;
+        s.sprite->setSheet(late.path);
+        s.sprite->setFrame(5);
+        s.build();
+        late.arrive();
+        s.build();
+        s.build();
+        const auto errors = log.entries(D_LOG_ERROR, "invalid sprite frame");
+        ASSERT_EQ(errors.size(), 1u) << log.describeErrors();
+        EXPECT_NE(errors[0].message.find(late.path), std::string::npos) << errors[0].message;
+        EXPECT_EQ(s.sprite->getFrameIndex(), 0);
+    }
+    {
+        SCOPED_TRACE("tag");
+        const LateSheet late = lateSheet("tag", "t", 3);
+        test::LogCapture log;
+        SpriteScene s;
+        s.sprite->setSheet(late.path);
+        s.sprite->playTag("walk");
+        EXPECT_TRUE(s.sprite->isTagPlaying());
+        s.build();
+        late.arrive();
+        s.build();
+        EXPECT_EQ(s.sprite->getTag(), "walk");
+        EXPECT_TRUE(s.sprite->isTagPlaying());
+        EXPECT_EQ(s.sprite->getFrameIndex(), 1);
+        EXPECT_EQ(log.count(D_LOG_ERROR, "playTag"), 0u) << log.describeErrors();
+    }
+}
+
+// #1016: sheets swapped quickly, each with its frame: the last sheet and its frame win, whichever
+// loads first
+TEST(SpriteTest, RapidSheetSwapsKeepTheLastSheetAndFrame){
+    const LateSheet first = lateSheet("swap-first", "c", 2);
+    const LateSheet last = lateSheet("swap-last", "d", 2);
+    test::LogCapture log;
+    SpriteScene s;
+    s.sprite->setSheet(first.path);
+    s.sprite->setFrame("c1");
+    s.sprite->setSheet(last.path);
+    s.sprite->setFrame("d1");
+    first.arrive();
+    s.build();
+    EXPECT_NE(s.page().getPath(), first.pageTexture) << "a sheet set before the last one is never drawn";
+    last.arrive();
+    s.build();
+    EXPECT_EQ(s.page().getPath(), last.pageTexture);
+    EXPECT_EQ(s.sprite->getFrameName(), "d1");
+    EXPECT_EQ(s.sprite->getFrameIndex(), 1);
+    EXPECT_EQ(log.count(D_LOG_ERROR, "sprite frame"), 0u) << log.describeErrors();
+}
+
+
+// #1016: a frame chosen for a sheet that fails to load: the pool's one error naming the sheet, no
+// frame error and nothing logged again frame after frame; the next sheet set drops the request
+TEST(SpriteTest, FrameChosenForASheetThatFailsIsOneErrorAndDropsWithTheNextSheet){
+    const std::string broken = brokenSheet("broken");
+    const LateSheet next = lateSheet("after-broken", "n", 2);
+    next.arrive();
+    test::LogCapture log;
+    SpriteScene s;
+    s.sprite->setSheet(broken);
+    s.sprite->setFrame("x1");
+    for (int i = 0; i < 5; i++){
+        s.build();
+    }
+    EXPECT_EQ(log.errors().size(), 1u) << log.describeErrors();
+    EXPECT_EQ(log.count(D_LOG_ERROR, broken), 1u) << log.describeErrors();
+    EXPECT_EQ(log.count(D_LOG_ERROR, "sprite frame"), 0u) << log.describeErrors();
+    s.sprite->setSheet(next.path);
+    s.build();
+    EXPECT_EQ(s.sprite->getFrameIndex(), 0);
+    EXPECT_EQ(s.sprite->getFrameName(), "n0");
+    EXPECT_EQ(log.errors().size(), 1u) << log.describeErrors();
+}
+
+// #1016: a pending frame and tag are runtime only: a cooked copy keeps the frame by its name (as a
+// saved sprite is found again by its frame name) and starts no tag
+TEST(SpriteTest, PendingFrameAndTagAreNotSaved){
+    const LateSheet late = lateSheet("cooked", "k", 3);
+    SpriteScene s;
+    s.sprite->setSheet(late.path);
+    s.sprite->setFrame("k2");
+    s.sprite->playTag("walk");
+    const cook::ComponentTable* table = cook::findComponentTableByName("SpriteComponent");
+    ASSERT_NE(table, nullptr);
+
+    Scene copy;
+    const Entity entity = copy.createEntity();
+    cook::StringTable strings;
+    cook::Writer writer(strings, [](Entity e) { return static_cast<uint32_t>(e); });
+    cook::WriteContext writeContext;
+    writeContext.registry = &s.scene;
+    writeContext.entity = s.sprite->getEntity();
+    cook::writeComponent(writer, *table, &s.scene.getComponent<SpriteComponent>(s.sprite->getEntity()), writeContext);
+    cook::Reader reader(std::span<const uint8_t>(writer.data().data(), writer.data().size()), strings.strings(),
+                        [](uint32_t id) { return static_cast<Entity>(id); });
+    cook::LoadContext loadContext;
+    loadContext.registry = &copy;
+    loadContext.scene = &copy;
+    loadContext.entity = entity;
+    ASSERT_TRUE(cook::readComponent(reader, loadContext));
+    EXPECT_FALSE(reader.failed()) << reader.error();
+
+    Sprite read(&copy, entity);
+    EXPECT_EQ(read.getSheet(), late.path);
+    EXPECT_EQ(read.getFrameName(), "k2");
+    EXPECT_FALSE(read.isTagPlaying());
 }
 
 }  // namespace SpriteTest_cpp
