@@ -10,6 +10,8 @@ R33-R36; AC6, AC7, AC11-AC13, AC16, AC17), on a new project holding three item t
 - get_asset_info: a texture's sprite_mode (the name@WxH grid) and packed_in;
 - AC11: set_sprite_frames {texture, slice} writes the texture's import.spriteSheet and makes the
   Sprite a sheet sprite, one undo puts both back; inline: true keeps the inline frames;
+- #1015: a scene left open as a tab, in an editor stopped cleanly and started again, loads with
+  the project: its sheet sprite keeps its frame among the texture's frames, no "has no frame";
 - AC7: a scene showing hero_idle.aseprite and items/sword.png draws the same picture with the mode
   Disabled and Enabled, and Enabled draws both from one and the same page;
   Enabled for Builds draws the sources; two atlases packing one source warn on both;
@@ -307,6 +309,37 @@ async def test_frames_join_the_textures_frames(ed: Editor):
     # a slice is the whole sheet again
     sliced = await ed.call("set_sprite_frames", scene=S["main"], entity="Gem", slice={"tile_size": [24, 24]})
     check(len(sliced["frames"]) == 1 and "frame_indices" not in sliced, f"a slice rewrites the Sprite Mode: {sliced}")
+
+
+async def test_tab_scene_keeps_its_sheet_frames_after_a_restart(ed: Editor):
+    """#1015: the scenes a start opens (the workspace's tabs) load before the editor's import queues
+    attach; a sheet sprite there read its texture as one frame and showed frame 0 from then on"""
+    texture = "assets/restart/strip.png"
+    async with Editor(create=True, name="SheetRestart", keep=True) as first:
+        await first.call("tool_groups", enable=["sprites"])
+        (first.project / texture).parent.mkdir(parents=True, exist_ok=True)
+        (first.project / texture).write_bytes(item_png(3, size=24, inset=0))
+        await first.call("sync_files", paths=[texture])
+        scene = (await first.call("create_scene", name="Strip", type="2D", path="Strip.scene"))["scene"]["id"]
+        made = await first.call("set_sprite_frames", scene=scene, create={"name": "Hero"}, texture=texture,
+                                frames=[{"name": f"s{i}", "rect": [i * 8, 0, 8, 24]} for i in range(3)], frame=2)
+        check(made["frame"] == 2 and len(made["frames"]) == 3, f"the sprite shows s2 of three: {made}")
+        await first.call("save_scene", scene=scene)
+        project, scratch = first.project, first.scratch.root
+    try:
+        # the same files, the scene still a tab: a clean start, nothing removed or damaged
+        async with Editor(project=project) as second:
+            scenes = (await second.call("list_scenes"))["scenes"]
+            check(any(s.get("id") == scene and s.get("opened") for s in scenes),
+                  f"the tab opened the scene with the project: {scenes}")
+            # drawn a few frames: the sprite's frame was built from its sheet
+            await second.call("wait", frames=5)
+            sprite = (await second.call("get_entity", scene=scene, entity="Hero", components=["sprite"]))["components"]["sprite"]
+            check(sprite.get("frame") == 2 and sprite.get("frameName") == "s2", f"the sprite still shows s2: {sprite}")
+            entries = await second.console_since(None, contains="has no frame")
+            check(not entries, f"no frame went missing: {[e.get('message') for e in entries]}")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 async def test_set_sprite_frames_atlas_frame(ed: Editor):

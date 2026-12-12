@@ -6,7 +6,8 @@
 // sprites named after the layers and keyed by their layer ids, packed trimmed into a page, and a
 // prefab with the group as a parent, each Sprite at its layer's place (within 0.5 px) and the
 // stack order as Order in Layer. A reimport of the edited document (a layer renamed, one added on
-// top) keeps each layer's key and prefab GameObject id.
+// top) keeps each layer's key and prefab GameObject id. A cached import whose sheet.json does
+// not read (empty, cut short, zeros, garbage) is imported again, not given up on.
 
 #include <gtest/gtest.h>
 
@@ -14,6 +15,14 @@
 #include "titleart/interchange/psd/PsdWriter.h"
 
 #include "Catalog.h"
+#include "Project.h"
+#include "sprite/SpriteSheetIO.h"
+#include "support/EditorTestSupport.h"
+#include "support/TestTempDir.h"
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 
 #include <cmath>
 #include <map>
@@ -228,6 +237,56 @@ TEST(PsdLayerImportTest, CharacterRigBindsLayersToBones) {
     const YAML::Node position = objects["hat"].components[Catalog::getComponentName(ComponentType::Transform, true)]["position"];
     EXPECT_NEAR(position[0].as<float>(), 32.0f - kDocW / 2.0f, 0.5f);
     EXPECT_NEAR(position[1].as<float>(), kDocH / 2.0f - 6.0f, 0.5f);
+}
+
+// a damaged cache record of a layered PSD (what a power cut can leave) is imported again
+TEST(PsdLayerImportTest, ADamagedCachedSheetIsImportedAgain) {
+    editor::test::ensureEngine();
+    jasperengine::test::TestTempDir dir("psd-damaged-sheet");
+    Project project;
+    project.setSkipProjectLock(true);
+    std::string error;
+    ASSERT_TRUE(project.createProjectAt(dir.path() / "Game", "Game", &error)) << error;
+    const std::filesystem::path psd = project.getAssetsPath() / "art" / "hero.psd";
+    std::filesystem::create_directories(psd.parent_path());
+    const std::vector<uint8_t> bytes = bytesOf(character("Hat", false));
+    {
+        std::ofstream out(psd, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        std::ofstream meta(psd.string() + ".meta");
+        meta << "import:\n  textureImporter:\n    version: 1\n    importMode: layers\n";
+    }
+    PsdLayerImporter& importer = PsdLayerImporter::get();
+    importer.attach(&project);
+    const std::string asset = "art/hero.psd";
+    std::string file;
+    ASSERT_TRUE(importer.resolve(asset, "sheet", file));
+    auto readSheet = [](const std::string& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    const std::string good = readSheet(file);
+    ASSERT_TRUE(parseSheet(good).ok());
+    const std::vector<std::pair<std::string, std::string>> damage = {
+        {"empty", std::string()}, {"cut short", good.substr(0, good.size() / 2)},
+        {"zeros", std::string(good.size(), '\0')}, {"garbage", std::string(good.size(), 'x')}};
+    for (const auto& [name, text] : damage) {
+        SCOPED_TRACE(name);
+        {
+            std::ofstream out(file, std::ios::binary | std::ios::trunc);
+            out << text;
+        }
+        // (the memo goes, as with an edit of the file; the source's bytes and the key stay)
+        importer.invalidate(asset);
+        std::string again;
+        ASSERT_TRUE(importer.resolve(asset, "sheet", again));
+        EXPECT_EQ(again, file);
+        SpriteSheetParseResult parsed = parseSheet(readSheet(again));
+        ASSERT_TRUE(parsed.ok()) << parsed.error;
+        EXPECT_EQ(parsed.sheet->frames.size(), 3u);
+    }
+    importer.attach(nullptr);
+    editor::test::closeProject(project);
 }
 
 }  // namespace PsdLayerImportTest_cpp
