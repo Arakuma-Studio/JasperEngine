@@ -682,6 +682,8 @@ Json playAudioJson(Project* project) {
         if (db > -60.0f) meters[group] = std::round(db * 10.0f) / 10.0f;
     }
     Json out = {{"voices", AudioSystem::getVoiceCount()}, {"mixer_meters", meters}};
+    // an echo or reverb of a source still ringing after its sound ended (not in voices)
+    if (const unsigned int tails = AudioSystem::getVoiceTailCount()) out["voice_tails"] = tails;
     if (!AudioSystem::isOutputAvailable()) out["output"] = "none (mixing without a device)";
     if (AudioSystem::isListenerPaused()) out["listener_paused"] = true;
     // the music system (S39 R20)

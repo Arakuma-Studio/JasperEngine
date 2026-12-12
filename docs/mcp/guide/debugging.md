@@ -223,6 +223,7 @@ adds a table. Initial mode: `debug.overlay_stats`; corner: `debug.overlay_stats_
 | `processMemoryBytes` | resident memory of the process (Linux/Android RSS, Windows working set, Apple physical footprint, Web the WebAssembly heap; 0 when unknown) |
 | `luaMemoryBytes` | the Lua heap |
 | `audioVoices`, `audioVoicesMax` | sounds playing now, and the most that can play at once |
+| `audioVoiceTails` | voices whose sound ended and whose Audio Source's echo or reverb still rings out (not in `audioVoices`) |
 | `bodies2D`, `bodies3D` | physics bodies of the running scenes |
 | `entities`, `scenes` | of the running scenes (`Engine.getSceneLayers()`) |
 | `coroutines`, `timers` | engine coroutines (running or waiting) and pending timers (`self:startCoroutine`, `self:invoke`, `Timer.after/every`) |

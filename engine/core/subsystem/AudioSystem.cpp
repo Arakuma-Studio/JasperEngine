@@ -1294,6 +1294,10 @@ void AudioSystem::deInit(){
 
 // ---------------------------------------------------------------- the voice budget
 
+unsigned int AudioSystem::getVoiceTailCount(){
+    return inited ? getSoloud().getTailVoiceCount() : 0u;
+}
+
 unsigned int AudioSystem::getVoiceCount(){
     pruneVoices();
     return (unsigned int)voices().size();
@@ -1596,6 +1600,8 @@ void AudioSystem::pruneMainVoices(AudioSourceComponent& audio){
 
 void AudioSystem::stopVoices(AudioSourceComponent& audio){
     stopMainVoices(audio);
+    // stop(), a disable, a removal: the echo or reverb of a sound that ended stops too (S97 REQ-47)
+    SourceEffects::stopTails(audio);
     for (const AudioOneShot& shot : audio.oneShots) {
         stopVoice(shot.handle);
     }
@@ -1637,6 +1643,8 @@ bool AudioSystem::desiredPause(const AudioSourceComponent& audio) const{
 void AudioSystem::applyPause(AudioSourceComponent& audio){
     const bool pause = desiredPause(audio);
     audio.listenerPaused = listenerPaused && !audio.ignoreListenerPause;
+    // its effect tails (S97 REQ-47) take its volume and pause; only a source with an effect runtime
+    if (audio.effectRuntime) SourceEffects::followTails(audio, (float)audio.volume, pause);
     if (!inited || pause == audio.voicePaused) return;
     if (audio.handle != 0) {
         getSoloud().setPause(audio.handle, pause);
@@ -2712,7 +2720,8 @@ void AudioSystem::update(double dt){
         if (audio.occlusion && sounding) {
             if (updateOcclusion(scene, audio, entity, placed && !view.mapped ? &worldPosition : nullptr, view, unscaledDt, !voiced, occlusionRays))
                 audio.lastVolumeApplied = -1;
-        } else if (audio.occlusionGain != 1.0f || audio.occlusionWait >= 0.0) {
+        } else if ((audio.occlusionGain != 1.0f || audio.occlusionWait >= 0.0) && !SourceEffects::hasTails(audio)) {
+            // (a ringing tail keeps the muffle it ended with, S97 REQ-47: it opens when the tail ends)
             audio.occlusionAmount = 0.0f;
             audio.occlusionTarget = 0.0f;
             audio.occlusionWait = -1.0;
@@ -2753,6 +2762,8 @@ void AudioSystem::update(double dt){
             if (audio.handle != 0 || !audio.oneShots.empty() || !audio.pendingOneShots.empty()) {
                 const StopReason disabled("disabled");
                 stopVoices(audio);
+            } else if (audio.effectRuntime) {
+                SourceEffects::stopTails(audio);
             }
             if (audio.state == AudioSourceState::Paused) {
                 audio.state = AudioSourceState::Stopped;

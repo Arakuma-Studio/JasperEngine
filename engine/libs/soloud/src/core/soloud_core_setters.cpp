@@ -227,6 +227,22 @@ namespace SoLoud
 		FOR_ALL_VOICES_POST
 	}
 
+	void Soloud::setVoiceTail(handle aVoiceHandle, float aSeconds)
+	{
+		if (!(aSeconds > 0))
+			aSeconds = 0;
+		FOR_ALL_VOICES_PRE
+			AudioSourceInstance *voice = mVoice[ch];
+			voice->mTailSeconds = aSeconds;
+			// during its tail: that long from where the tail started (a shorter one ends at the next block)
+			if (voice->mTailOf != 0)
+			{
+				const double frames = ceil((double)aSeconds * voice->mSamplerate);
+				voice->mTailFrames = frames > 0x7fffffff ? 0x7fffffffu : (unsigned int)frames;
+			}
+		FOR_ALL_VOICES_POST
+	}
+
 	void Soloud::setDelaySamples(handle aVoiceHandle, unsigned int aSamples)
 	{
 		FOR_ALL_VOICES_PRE
