@@ -923,7 +923,7 @@ TEST(TextureCookQueue, ACookThatReadAFileStillBeingWrittenCooksItAgain){
     const fs::path root = scratch.path / "project";
     const fs::path file = root / "assets" / "textures" / "wall.png";
     fs::create_directories(file.parent_path());
-    std::ofstream(root / "project.yaml") << "name: cookstillwritten\n";
+    std::ofstream(root / "project.yaml") << "name: cookstillwritten\nassetsDir: assets\n";
     const size_t half = bytes.size() / 2;
     {
         std::ofstream out(file, std::ios::binary | std::ios::trunc);
