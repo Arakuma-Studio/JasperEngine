@@ -729,6 +729,7 @@ Test.case("no replay", {perf = {p95Ms = 10}}, function(t) end)
     EXPECT_NE(noReplay.failures[0].message.find("perf budgets need replay"), std::string::npos) << noReplay.failures[0].message;
     EXPECT_TRUE(noReplay.perf.is_null());
     input::ScriptRunner::stopAll();
+}
 
 // #979: the static listing reads literals only, and a session starts before its file runs; an option
 // the file computes (a scene in a variable) starts the session once more with it. A case of literals
