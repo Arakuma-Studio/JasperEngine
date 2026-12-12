@@ -79,6 +79,7 @@ Run the generator and commit its output:
 | `docs/mcp/guide/html-ui-effects.md`, `docs/mcp/guide/img/effects/`, `engine/shaderlib/effects/LICENSE.shaders-com.txt` | `tools/htmlui/gen_effects_docs.py` |
 | `engine/core/htmlui/effects/BuiltinEffectManifests.gen.cpp` | `tools/htmlui/gen_effect_manifests.py` |
 | `engine/core/render/BlueNoise64.h` | `tools/gen_blue_noise.py` |
+| `tools/ci/unit-timings.json` | `python3 -I tools/ci/unit_split.py timings --out tools/ci/unit-timings.json --key core\|htmlui <whole runs' XML>` |
 | `editor/resources/vfx/patterns/`, `editor/resources/vfx/sprites/` | `python3 -I tools/vfx/gen_patterns.py` |
 | `editor/resources/vfx/thumbnails/*.png` | `tools/with-xvfb.sh jasperengine-editor vfx-library bake-thumbnails` |
 | `editor/resources/titleart/templates/sfx/*.titletemplate` | `jasperengine-editor title-library build-templates --recipes tools/titleart/templates/sfx.json` |
