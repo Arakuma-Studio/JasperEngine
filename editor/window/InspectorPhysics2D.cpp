@@ -306,7 +306,7 @@ void editor::InspectorWindow::drawRigidbody2DComponent(ComponentType cpType, Sce
         float width = defaultSize;
         float height = defaultSize;
 
-        if (SpriteComponent* spriteComp = sceneProject->scene->findComponent<SpriteComponent>(entity)){
+        if (sceneProject->scene->findComponent<SpriteComponent>(entity)){
             // world units: the pixel size over its Pixels Per Unit (S41), a native size measured
             // from its texture or frame (#1006)
             const Vector2 worldSize = MeshSystem::spriteDrawnWorldSize(sceneProject->scene, entity);
