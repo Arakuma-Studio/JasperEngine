@@ -21,6 +21,7 @@
 #include "texture/TextureFilterMode.h"
 #include "texture/TexturePrepare.h"
 
+#include "util/YamlValue.h"
 #include "yaml-cpp/yaml.h"
 
 #include <array>
@@ -175,7 +176,7 @@ namespace jasperengine::editor {
         std::optional<TextureConvolution> convolution;
         std::array<TexturePlatformSettings, kTextureFamilyCount> platforms;
         // keys this version does not know, kept as they were
-        YAML::Node unknown;
+        YamlValue unknown;
 
         // false with a reason on a malformed section (a wrong type, an unknown enum value)
         static bool parse(const YAML::Node& node, TextureImportSettings& out, std::string* error = nullptr);

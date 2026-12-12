@@ -245,6 +245,41 @@ async def test_path_and_guid_naming_two_assets_warn(ed: Editor):
         (ed.project / "Closed.scene").write_bytes(original)
 
 
+async def test_a_doubled_assets_folder_loads_without_a_write(ed: Editor):
+    """#998: a reference an older editor stored as given, project-relative in an assets-relative field
+    ("assets/ui/hud.html" for ui/hud.html), is no missing asset: the load takes the file in memory and
+    says so once, the scene is written with it only when saved (a close without saving leaves the file
+    as it was), and the Missing Assets check an export runs lists nothing for it"""
+    original = (ed.project / "Closed.scene").read_bytes()
+    closed = yaml.safe_load(original)
+    for entity in closed["entities"]:
+        if entity["name"] == "Hud":
+            document = entity["components"]["uidocument"]
+            document["filename"] = "assets/ui/hud.html"
+            document.pop("filenameGuid", None)
+    doubled = yaml.safe_dump(closed, sort_keys=False).encode()
+    (ed.project / "Closed.scene").write_bytes(doubled)
+
+    def hud_missing(listing: dict) -> list:
+        return [g for g in listing["missing"] if "hud.html" in (g.get("last_path") or "")]
+
+    try:
+        ed.check_eq(hud_missing(await ed.call("list_missing_assets")), [], "closed: the doubled path is not missing")
+        cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+        await ed.call("open_scene", scene="Closed.scene")
+        hud = json.dumps(await ed.call("get_entity", scene="Closed.scene", entity="Hud", components=["uidocument"], properties=["filename"]))
+        ed.check("assets/ui/hud.html" in hud and "assets/assets" not in hud, f"the file it names: {hud}")
+        console = await ed.call("read_console", since=cursor, limit=200)
+        said = [e["message"] for e in console.get("entries", []) if "written with the assets folder twice were corrected" in e.get("message", "")]
+        ed.check(len(said) == 1 and "1 asset path" in said[0], f"one line with the count: {said}")
+        ed.check_eq(hud_missing(await ed.call("list_missing_assets", scope="open_scenes")), [], "open: not missing")
+    finally:
+        await ed.call("close_scene", scene="Closed.scene", unsaved="discard")
+    ed.check((ed.project / "Closed.scene").read_bytes() == doubled, "an open and a close without saving wrote the scene")
+    (ed.project / "Closed.scene").write_bytes(original)
+    await ed.call("list_missing_assets")
+
+
 async def test_clear_is_undoable(ed: Editor):
     mask = meta_guid(ed, "assets/textures/mask.png")
     await ed.call("delete_asset", paths=["assets/textures/mask.png"])
