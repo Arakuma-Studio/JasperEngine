@@ -740,3 +740,8 @@ wait until clicked, shot). Red controls are named per criterion.
   nothing. Measured on release glcore players (`tools/build.sh players`, this branch before and after,
   the same image): lite3d `.text` 23,854,482 -> 23,600,946 bytes (-253,536; `.rodata` -9,888); the full
   player, which keeps the module, 40,666,306 -> 40,665,538.
+- **Markers and the replay transport (`replay-transport-and-benchmark.md`).** Recordings gain an
+  optional `markers` list (`{frame, name}`, added by `InputRecording.marker(name)` while recording;
+  no version bump), and the editor's replays gain pause points, Pause At Divergence, Speed, Fast
+  Forward and Run To (backward: a restart plus a run to the point). §2's "no timeline editor" and
+  "no state snapshots" stand: there is no scrub timeline and no marker editor.

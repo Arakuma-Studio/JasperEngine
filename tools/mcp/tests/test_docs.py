@@ -1,7 +1,8 @@
 """W4 docs: jasper://guide and jasper://docs/* resources, the project resources, engine API search,
 prompts; and the docs gate of docs/mcp/TOOLS.md (S31 R22): `gen_tool_docs.py --check` passes on
 the committed file and fails after a description edit that was not regenerated (red control), the
-header names the editor version, each tool shows its group and the sections follow _meta modules."""
+header names the editor but not its version (a commit: every regeneration would rewrite the line and
+branches would conflict on it), each tool shows its group and the sections follow _meta modules."""
 
 import asyncio
 import os
@@ -9,6 +10,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 from mcp.shared.exceptions import MCPError
 
@@ -167,11 +169,14 @@ async def run_gen_check(out: Path) -> tuple[int, str]:
 
 
 async def test_tool_docs_current(ed: Editor):
+    tools = await ed.tools(groups="all")
+    info, protocol = ed.init_result.server_info, ed.init_result.protocol_version
+    text = gen_tool_docs.render(tools, info, protocol)
+    other = gen_tool_docs.render(tools, SimpleNamespace(name=info.name, version=info.version + "-other"), protocol)
+    ed.check(text == other, f"the editor version is not in the file: {text.splitlines()[2]}")
+    ed.check(f"of jasperengine-editor (protocol {protocol})" in text.splitlines()[2], "the header names the editor and the protocol")
     code, out = await run_gen_check(TOOLS_MD)
     ed.check(code == 0, f"docs/mcp/TOOLS.md is stale: regenerate it with tools/mcp/gen_tool_docs.py\n{out[-2000:]}")
-    text = gen_tool_docs.render(await ed.tools(groups="all"), ed.init_result.server_info, ed.init_result.protocol_version)
-    version = ed.init_result.server_info.version
-    ed.check(f"jasperengine-editor {version} (protocol" in text.splitlines()[2], f"the header names the version {version}")
     ed.check("Group: `core`" in text and "## Core" in text and "## HTML/CSS UI" in text, "groups and _meta sections")
 
 
@@ -187,11 +192,6 @@ async def test_tool_docs_red_control(ed: Editor):
         copy.write_text(text.replace(description, description + " Changed."), encoding="utf-8")
         code, out = await run_gen_check(copy)
         ed.check(code == 1 and "is stale" in out and "Changed." in out, f"a stale file fails --check: {code}\n{out[-1500:]}")
-        # the version in the header alone is not staleness
-        lines = text.splitlines(keepends=True)
-        lines[2] = lines[2].replace(" (protocol", "-other-version (protocol", 1)
-        copy.write_text("".join(lines), encoding="utf-8")
-        ed.check(gen_tool_docs.stale_diff(copy, text) == [], "a different version in the header is not stale")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

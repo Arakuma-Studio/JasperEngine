@@ -13,6 +13,7 @@
 #include "component/ButtonComponent.h"
 #include "camera/ShakerRuntime.h"
 #include "component/CameraFollowComponent.h"
+#include "component/WorldMarkerComponent.h"
 #include "component/CameraShakerComponent.h"
 #include "component/CharacterController2DComponent.h"
 #include "component/CharacterControllerComponent.h"
@@ -83,6 +84,9 @@
 #include "object/physics/Rigidbody2D.h"
 #include "subsystem/NavigationSystem.h"
 #include "subsystem/PhysicsSystem.h"
+#include "physics/PhysicsVolumes.h"
+#include "component/LaunchPadComponent.h"
+#include "component/EffectorComponents.h"
 #include "object/GameObject.h"
 #include "script/LuaBinding.h"
 #include "script/LuaHooks.h"
@@ -683,6 +687,8 @@ Json playAudioJson(Project* project) {
         if (db > -60.0f) meters[group] = std::round(db * 10.0f) / 10.0f;
     }
     Json out = {{"voices", AudioSystem::getVoiceCount()}, {"mixer_meters", meters}};
+    // an echo or reverb of a source still ringing after its sound ended (not in voices)
+    if (const unsigned int tails = AudioSystem::getVoiceTailCount()) out["voice_tails"] = tails;
     if (!AudioSystem::isOutputAvailable()) out["output"] = "none (mixing without a device)";
     if (AudioSystem::isListenerPaused()) out["listener_paused"] = true;
     // the music system (S39 R20)
@@ -1821,6 +1827,80 @@ void replyWithOptionalScreenshot(const CallPtr& call, ToolResult result) {
 
 void playStart(const CallPtr& call, const Json& sceneRef);
 
+// pause_at (a frame number or a marker name) as the transport's point after `afterFrame`; false + error
+// pause_at as text (a frame number or a marker's name); false + error
+bool pausePointText(const Json& args, std::string& text, std::string& error) {
+    const Json& value = args["pause_at"];
+    if (value.is_number_unsigned() || (value.is_number_integer() && value.get<int64_t>() >= 0)) text = std::to_string(value.get<uint64_t>());
+    else if (value.is_string() && !value.get<std::string>().empty()) text = value.get<std::string>();
+    else {
+        error = "pause_at is a frame number (0 or more) or a marker's name.";
+        return false;
+    }
+    if (state().time.autoPause) {
+        error = "pause_at runs the replay to its frame: turn auto_pause off (play {action: \"set\", auto_pause: false}).";
+        return false;
+    }
+    return true;
+}
+
+bool pausePointArg(const Json& args, const std::string& file, const input::ParsedScript& script, int64_t afterFrame,
+                   recordinput::TransportOptions& transport, std::string& error) {
+    std::string text;
+    if (!pausePointText(args, text, error)) return false;
+    uint32_t frame = 0;
+    std::string marker;
+    if (!recordinput::resolvePausePoint(script, file, text, afterFrame, frame, marker, error)) return false;
+    transport.pauseAt = frame;
+    transport.pauseMarker = marker;
+    transport.fastForward = true;
+    return true;
+}
+
+// play start / resume with pause_at (R28): replies once the replay pauses (or ends, or Play ends).
+// A restart (a point behind the replay) is a new replay session: its first pause counts
+void replyWhenReplayPauses(const CallPtr& call, uint64_t serialBefore, uint64_t pausesBefore, double timeout, const std::string& prefix) {
+    auto paused = [serialBefore, pausesBefore]() {
+        const recordinput::RecordInput& rec = recordinput::RecordInput::get();
+        return rec.replaySerial() == serialBefore ? rec.pauseCount() > pausesBefore : rec.pauseCount() > 0;
+    };
+    call->waitUntil([call, paused]() {
+        McpContext& c = call->ctx();
+        observeSession(c);
+        const recordinput::RecordInput& rec = recordinput::RecordInput::get();
+        // a restart stops Play first: not an end
+        if (rec.restartPending()) return false;
+        return paused() || c.project()->getPlaySessionSceneId() == NULL_PROJECT_SCENE || (rec.replayStarted() && !rec.replayRunning());
+    }, static_cast<int>(timeout * 1000.0), [call, paused, prefix](bool timedOut) {
+        McpContext& c = call->ctx();
+        observeSession(c);
+        const recordinput::RecordInput& rec = recordinput::RecordInput::get();
+        Json data = w3::playStateJson(c);
+        if (paused() && rec.lastPause()) {
+            const recordinput::PauseReport& pause = *rec.lastPause();
+            data["paused"] = pause.toJson();
+            data["next"] = pause.next();
+            std::string why = pause.reason + (pause.marker.empty() ? std::string() : " " + pause.marker);
+            for (const Json& probe : pause.divergedProbes)
+                why += "; " + probe.value("probe", std::string()) + " moved " + std::to_string(probe.value("distance", 0.0)).substr(0, 6);
+            replyWithOptionalScreenshot(call, ToolResult::success(prefix + "The replay paused at frame " + std::to_string(pause.frame) + " (" +
+                                                                  why + "). Next: " + pause.next(), data));
+            return;
+        }
+        if (timedOut) {
+            call->ok(prefix + "The replay is still running to its pause point: poll get_play_state (input.replaying.paused).", data);
+            return;
+        }
+        if (c.project()->getPlaySessionSceneId() == NULL_PROJECT_SCENE) {
+            call->fail(prefix + "Play ended before the replay paused: " + sessionSummaryText(state().last), data);
+            return;
+        }
+        const Json replaying = rec.replayingJson();
+        call->fail(prefix + "The replay ended at frame " + std::to_string(rec.replayFrame()) + " without pausing" +
+                   (replaying.contains("error") ? ": " + replaying["error"].get<std::string>() : std::string(".")), data);
+    });
+}
+
 void playStop(const CallPtr& call, std::function<void()> after) {
     McpContext& ctx = call->ctx();
     Project* project = ctx.project();
@@ -1955,11 +2035,27 @@ void playStart(const CallPtr& call, const Json& sceneRef) {
     const std::string inputFile = args.value("input", "");
     Json sceneToPlay = sceneRef;
     state().replayWarnings = Json::array();
+    // the replay transport (replay-transport-and-benchmark.md R28): pause points and divergence pauses
+    recordinput::TransportOptions transport;
+    const bool hasPauseAt = args.contains("pause_at") && !args["pause_at"].is_null();
+    if ((hasPauseAt || (args.contains("pause_on_divergence") && !args["pause_on_divergence"].is_null())) && inputFile.empty()) {
+        call->fail(std::string(hasPauseAt ? "pause_at" : "pause_on_divergence") +
+                   " needs input: play {action: \"start\", input: \"<file>\", pause_at: N}.");
+        return;
+    }
     if (!inputFile.empty()) {
         std::string error;
         if (!recordinput::RecordInput::get().loadReplay(inputFile, replay, error)) {
             call->fail(error);
             return;
+        }
+        transport.pauseOnDivergence = args.value("pause_on_divergence", true);
+        if (hasPauseAt) {
+            // a replay about to start: a marker at frame 0 is the first one (-1: before any frame)
+            if (!pausePointArg(args, inputFile, *replay, -1, transport, error)) {
+                call->fail(error);
+                return;
+            }
         }
         const std::string& recordedScene = replay->header.scene;
         if (replay->header.kind == input::ScriptKind::Recording && !recordedScene.empty()) {
@@ -2041,7 +2137,7 @@ void playStart(const CallPtr& call, const Json& sceneRef) {
     releaseHeldInput(ctx);
     const uint64_t startLogId = Out::lastLogId();
     state().pendingStartLogId = startLogId;
-    if (replay) recordinput::RecordInput::get().prepareReplay(replay, inputFile);
+    if (replay) recordinput::RecordInput::get().prepareReplay(replay, inputFile, {}, true, transport);
     if (args.contains("data")) gametests::PlayData::get().setNextSession(data);
     project->start(sp->id, McpUndo::callClient(*call).key);
     if (project->getPlaySessionSceneId() != sp->id) {
@@ -2074,6 +2170,22 @@ void playStart(const CallPtr& call, const Json& sceneRef) {
     if (!wait) {
         call->ok("Play is starting (job " + job->id() + "). Poll get_job or get_play_state; play {action:\"start\"} "
                  "again joins it.", Json{{"job_id", job->id()}, {"state", "loading"}});
+        return;
+    }
+    // pause_at: the reply waits for the replay to pause there (it runs there without drawing)
+    if (replay && hasPauseAt) {
+        call->waitUntil([job]() { return job->finished(); }, static_cast<int>(timeout * 1000.0), [call, job, timeout](bool timedOut) {
+            if (timedOut) {
+                call->ok("Play is still starting (job " + job->id() + "): poll get_job.", job->toJson(10));
+                return;
+            }
+            ToolResult result = playStartResult(call->ctx(), *job, false);
+            if (result.isError) {
+                call->reply(std::move(result));
+                return;
+            }
+            replyWhenReplayPauses(call, recordinput::RecordInput::get().replaySerial(), 0, timeout, result.text + "\n");
+        });
         return;
     }
     // Screenshots only make sense once it plays: reply, then shoot
@@ -2171,6 +2283,10 @@ void playTool(const CallPtr& call) {
             return;
         }
     }
+    if (args.contains("pause_at") && !args["pause_at"].is_null() && action != "start" && action != "restart" && action != "resume") {
+        call->fail("pause_at is for start (with input), restart and resume.");
+        return;
+    }
     if (action == "set") {
         Json data = w3::playStateJson(ctx);
         call->ok(timeSummary() + (project->getPlaySessionSceneId() == NULL_PROJECT_SCENE
@@ -2222,6 +2338,37 @@ void playTool(const CallPtr& call) {
         project->pause(playId);
         replyWithOptionalScreenshot(call, ToolResult::success("Paused \"" + sp->name + "\". Use step to advance frame by frame, resume to continue.",
                                                              w3::playStateJson(ctx)));
+        return;
+    }
+    if (action == "resume" && args.contains("pause_at") && !args["pause_at"].is_null()) {
+        // run to a point of the replay (R28): ahead, it fast-forwards there; behind (or once it
+        // ended), the session restarts from Play's start on the same Play Data and runs to it
+        recordinput::RecordInput& rec = recordinput::RecordInput::get();
+        if (!rec.replayScript() || !rec.replayStarted()) {
+            call->fail("pause_at needs a replay: play {action: \"start\", input: \"<file>\", pause_at: N}.");
+            return;
+        }
+        std::string text, error;
+        if (!pausePointText(args, text, error)) {
+            call->fail(error);
+            return;
+        }
+        const uint64_t serial = rec.replaySerial();
+        const uint64_t before = rec.pauseCount();
+        const bool restarts = !rec.replayRunning() || [&]() {
+            uint32_t frame = 0;
+            std::string marker, ignored;
+            return recordinput::resolvePausePoint(*rec.replayScript(), rec.replayFileName(), text, rec.replayFrame(), frame, marker, ignored) &&
+                   recordinput::runToRestarts(rec.replayFrame(), false, frame);
+        }();
+        if (!rec.runTo(text, error)) {
+            call->fail(error);
+            return;
+        }
+        const double timeout = std::clamp(args.value("timeout_seconds", 120.0), 1.0, 3600.0);
+        replyWhenReplayPauses(call, serial, before, timeout,
+                              restarts ? "Behind the replay: restarted \"" + sp->name + "\" from Play's start on the same data. "
+                                       : "Resumed \"" + sp->name + "\". ");
         return;
     }
     if (action == "resume") {
@@ -2847,11 +2994,31 @@ Json shakerRuntimeJson(const CameraShakerComponent& shaker) {
             {"offset_position", McpValues::toJson(position)}, {"offset_rotation", McpValues::toJson(rotation)}};
 }
 
-Json followRuntimeJson(const CameraFollowComponent& follow) {
+Json followRuntimeJson(Scene* scene, const CameraFollowComponent& follow) {
     Json runtime = {{"velocity", McpValues::toJson(follow.velocity)}, {"desired", McpValues::toJson(follow.desired)},
                     {"placed", follow.placed}};
     if (follow.foreignWriteDetected) runtime["foreign_write"] = true;
     if (follow.targetPersistent) runtime["target_persistent"] = true;
+    // obstacle avoidance: what blocks the view now, and how far from the target the camera is
+    if (follow.avoidObstacles) {
+        runtime["obstructed"] = follow.obstructed;
+        if (follow.obstructed && follow.obstructedBy != NULL_ENTITY && scene->isEntityCreated(follow.obstructedBy))
+            runtime["obstructed_by"] = {{"entity", follow.obstructedBy}, {"name", scene->getEntityName(follow.obstructedBy)}};
+        runtime["distance"] = McpValues::number(follow.currentDistance);
+        runtime["desired_distance"] = McpValues::number(follow.desiredDistance);
+    }
+    return runtime;
+}
+
+// a World Marker this frame (indicators-camera-avoidance-stick-response R11): where its pivot is on
+// the canvas, on screen or clamped to the edge, the arrow's angle, the distance, the fade and age
+Json worldMarkerRuntimeJson(const WorldMarkerComponent& marker) {
+    Json runtime = {{"resolved", marker.resolved}, {"on_screen", marker.onScreen}, {"clamped", marker.clamped}, {"behind", marker.behind},
+                    {"screen_position", {McpValues::number(marker.screenPosition.x), McpValues::number(marker.screenPosition.y)}},
+                    {"arrow_angle", McpValues::number(marker.arrowAngle)}, {"distance", McpValues::number(marker.distance)},
+                    {"alpha", McpValues::number(marker.alpha)}};
+    if (marker.lifetime > 0.0f) runtime["age"] = McpValues::number(marker.age);
+    if (marker.targetScene) runtime["target_in_other_scene"] = true;
     return runtime;
 }
 
@@ -2912,6 +3079,16 @@ Json physicsContactsJson(SceneProject* sp, Entity entity) {
     }
 #endif
     const std::vector<std::string> callbacks = ScriptMessages::describeReceivers(scene, entity, PhysicsCallbacks::ALL_3D | PhysicsCallbacks::ALL_2D);
+    // docs/specs/physics-gameplay-volumes.md R18: the effectors that acted on it in the last step
+    // (bodies and Character Controllers)
+    const std::vector<Entity> effectors = physics->getVolumes().effectorsOn(entity);
+    if (!effectors.empty()) {
+        Json list = Json::array();
+        for (Entity effector : effectors) {
+            if (scene->isEntityCreated(effector)) list.push_back({{"entity", effector}, {"path", EntityPath::of(scene, effector)}});
+        }
+        out["effectors"] = list;
+    }
     if (!hasBody && callbacks.empty()) return out;
     if (hasBody) {
         Json list = Json::array();
@@ -2930,6 +3107,25 @@ Json physicsContactsJson(SceneProject* sp, Entity entity) {
 
 Json vec3Json(const Vector3& v) {
     return Json::array({v.x, v.y, v.z});
+}
+
+// docs/specs/physics-gameplay-volumes.md R18: a Launch Pad's last solve and launches, an
+// effector's bodies of the last step
+Json launchPadReadoutJson(Scene* scene, const LaunchPadRuntime& runtime, bool is2D) {
+    auto vec = [is2D](const Vector3& v) { return is2D ? Json::array({v.x, v.y}) : vec3Json(v); };
+    Json out = {{"target_point", vec(runtime.targetPoint)}, {"reachable", runtime.reachable}, {"velocity", vec(runtime.velocity)},
+                {"flight_time", runtime.flightTime}, {"min_speed", runtime.minSpeed}, {"launches", runtime.launches}};
+    out["last_launched"] = runtime.lastLaunched != NULL_ENTITY && scene->isEntityCreated(runtime.lastLaunched)
+        ? Json(EntityPath::of(scene, runtime.lastLaunched)) : Json(nullptr);
+    return out;
+}
+
+Json effectorReadoutJson(Scene* scene, const EffectorRuntime& runtime) {
+    Json bodies = Json::array();
+    for (Entity body : runtime.bodies) {
+        if (scene->isEntityCreated(body)) bodies.push_back({{"entity", body}, {"path", EntityPath::of(scene, body)}});
+    }
+    return Json{{"bodies", bodies}};
 }
 
 Json rigidbody3DReadoutsJson(Scene* scene, Entity entity) {
@@ -3039,7 +3235,9 @@ void getRuntimeEntityTool(const CallPtr& call) {
         if (type == ComponentType::CameraShakerComponent) {
             props["runtime"] = shakerRuntimeJson(sp->scene->getComponent<CameraShakerComponent>(entity));
         } else if (type == ComponentType::CameraFollowComponent) {
-            props["runtime"] = followRuntimeJson(sp->scene->getComponent<CameraFollowComponent>(entity));
+            props["runtime"] = followRuntimeJson(sp->scene, sp->scene->getComponent<CameraFollowComponent>(entity));
+        } else if (type == ComponentType::WorldMarkerComponent) {
+            props["runtime"] = worldMarkerRuntimeJson(sp->scene->getComponent<WorldMarkerComponent>(entity));
         }
         components[componentNameOf(type)] = props;
     }
@@ -3084,6 +3282,24 @@ void getRuntimeEntityTool(const CallPtr& call) {
     if ((only.empty() || only.count(ComponentType::RigidbodyComponent)) && sp->scene->findComponent<RigidbodyComponent>(entity)) {
         data["rigidbody"] = rigidbody3DReadoutsJson(sp->scene, entity);
     }
+    if (const LaunchPadComponent* pad = sp->scene->findComponent<LaunchPadComponent>(entity)) {
+        data["launch_pad"] = launchPadReadoutJson(sp->scene, pad->runtime, false);
+    }
+    if (const LaunchPad2DComponent* pad = sp->scene->findComponent<LaunchPad2DComponent>(entity)) {
+        data["launch_pad"] = launchPadReadoutJson(sp->scene, pad->runtime, true);
+    }
+    if (const AreaEffectorComponent* effector = sp->scene->findComponent<AreaEffectorComponent>(entity)) {
+        data["effector"] = effectorReadoutJson(sp->scene, effector->runtime);
+    }
+    if (const AreaEffector2DComponent* effector = sp->scene->findComponent<AreaEffector2DComponent>(entity)) {
+        data["effector"] = effectorReadoutJson(sp->scene, effector->runtime);
+    }
+    if (const SurfaceEffectorComponent* effector = sp->scene->findComponent<SurfaceEffectorComponent>(entity)) {
+        data["effector"] = effectorReadoutJson(sp->scene, effector->runtime);
+    }
+    if (const SurfaceEffector2DComponent* effector = sp->scene->findComponent<SurfaceEffector2DComponent>(entity)) {
+        data["effector"] = effectorReadoutJson(sp->scene, effector->runtime);
+    }
     // physics-contacts: what the body touches now and the contact callbacks its scripts define
     {
         const Json physics = physicsContactsJson(sp, entity);
@@ -3100,6 +3316,8 @@ void getRuntimeEntityTool(const CallPtr& call) {
     if (data.contains("selectable")) text += "\nselectable: " + data["selectable"].dump();
     if (data.contains("video")) text += "\nvideo: " + data["video"].dump();
     if (data.contains("joint2d")) text += "\njoint2d: " + data["joint2d"].dump();
+    if (data.contains("launch_pad")) text += "\nlaunch_pad: " + data["launch_pad"].dump();
+    if (data.contains("effector")) text += "\neffector: " + data["effector"].dump();
     if (data.contains("rigidbody2d")) text += "\nrigidbody2d: " + data["rigidbody2d"].dump();
     if (data.contains("physics")) text += "\nphysics: " + data["physics"].dump();
     if (data.contains("joint3d")) text += "\njoint3d: " + data["joint3d"].dump();
@@ -3722,7 +3940,10 @@ void waitTool(const CallPtr& call) {
         if (!input) return;
     }
 
-    const bool pausedSteps = sp && sp->playState == ScenePlayState::PAUSED && frames > 0;
+    // a replay paused at a point already (replay-transport-and-benchmark.md R29): a wait for a
+    // condition ends at once with the pause; frames alone still step it
+    const bool replayHeld = recordinput::RecordInput::get().pausedAtLastPause() && (!until.empty() || (gameSeconds > 0.0 && frames <= 0));
+    const bool pausedSteps = sp && sp->playState == ScenePlayState::PAUSED && frames > 0 && !replayHeld;
     const bool stallGuard = playing && frameCapped && !explicitTimeout;
     double timeout = args.value("timeout_seconds", until.empty() || capped ? 0.0 : 30.0);
     if (timeout <= 0.0) timeout = std::max({seconds + 30.0, frames / 10.0 + 30.0, gameSeconds * 10.0 + 30.0});
@@ -3749,9 +3970,12 @@ void waitTool(const CallPtr& call) {
         Clock::time_point progressGameAt;
         Clock::time_point timeScaleZeroAt;  // since when the time scale is 0 (epoch: it is not)
         Clock::time_point progressSentAt;   // the last notifications/progress
+        uint64_t replayPauses = 0;          // the replay transport's pauses when the wait began
         Advance advance;
     };
     auto ws = std::make_shared<WaitState>();
+    ws->replayPauses = recordinput::RecordInput::get().pauseCount();
+    if (replayHeld) ws->replayPauses--;
     ws->cursor = Out::lastLogId();
     ws->serial = state().current.serial;
     ws->start = Clock::now();
@@ -3783,6 +4007,10 @@ void waitTool(const CallPtr& call) {
         }
         if (playing && (p->getPlaySessionSceneId() != playId || state().current.serial != ws->serial)) {
             ws->reason = "play_ended";
+            return true;
+        }
+        if (recordinput::RecordInput::get().pauseCount() > ws->replayPauses) {
+            ws->reason = "replay_paused";
             return true;
         }
         // A game_seconds-only wait into a game whose own pause set the time scale to 0 has not
@@ -3933,6 +4161,12 @@ void waitTool(const CallPtr& call) {
                     : Engine::isPaused() ? "the app is paused by an app event: send_input {type: \"app\", action: \"resume\"}"
                                          : "is it rendering, or the time scale 0?") + ").";
             isError = true;
+        } else if (ws->reason == "replay_paused" && recordinput::RecordInput::get().lastPause()) {
+            const recordinput::PauseReport& pause = *recordinput::RecordInput::get().lastPause();
+            data["replay_paused"] = pause.toJson();
+            data["next"] = pause.next();
+            text = "The replay paused at frame " + std::to_string(pause.frame) + " (" + pause.reason +
+                   (pause.marker.empty() ? std::string() : " " + pause.marker) + ", " + elapsed + "). Next: " + pause.next();
         } else if (ws->reason == "time_scale_zero") {
             data["next"] = "the time scale is 0: wait with seconds or frames, or unpause";
             text = "Waited " + elapsed + "; the time scale is 0, so game time does not advance: wait with seconds or "
@@ -4097,26 +4331,29 @@ void registerPlayTools(McpRegistry& registry) {
         tool.activity = ToolActivity::Control;  // busy policy (McpServer::busyRefusal)
         tool.title = "Play Mode";
         tool.description =
-            "start: saves only your scenes, builds C++, waits; returns state + problems (isError: "
-            "build/script errors). stop: restores edit state. step: `frames` frames while paused. Script errors "
-            "stop play.\nClock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause (runs only "
-            "in wait / send_input / step), render.";
+            "start: saves only your scenes, builds C++; returns state + problems (isError: "
+            "build/script errors). stop: restores edit state. step: `frames` while paused."
+            "\nClock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause (runs in "
+            "wait/send_input/step), render.";
         tool.inputSchema = object({
             {"action", stringEnum("", {"start", "stop", "restart", "pause", "resume", "step", "set"})},
-            {"scene", sceneRef("start: default the start scene.")},
+            {"scene", sceneRef("start: default start scene.")},
             {"wait", withDefault(boolean("start; false: a job."), true)},
             {"timeout_seconds", withDefault(number("start/stop: then a job.", 1, 3600), 120)},
-            {"frames", withDefault(integer("", 1, 600), 1)},
-            {"time_scale", withDefault(number("", 0, 100), 1)},
-            {"fixed_fps", withDefault(integer("0 = real time.", 0, 1000), 0)},
-            {"auto_pause", withDefault(boolean(""), false)},
+            {"frames", integer("", 1, 600)},
+            {"time_scale", number("", 0, 100)},
+            {"fixed_fps", integer("0 = real time.", 0, 1000)},
+            {"auto_pause", boolean("")},
             {"render", boolean("")},
             {"screenshot", screenshotOption},
             {"max_width", maxWidth},
-            {"keep_changes", stringEnum("stop: keep all or none of the play edits (else get_play_changes).",
+            {"keep_changes", stringEnum("stop: keep all or no play edits.",
                                         {"none", "all"})},
             {"input", string("start: replay a .input.json.")},
-            {"data", string("start: project, clean or a Tests/Data snapshot.")},
+            {"pause_at", Json{{"type", Json::array({"integer", "string"})},
+                              {"description", "Pause at a frame or marker."}}},
+            {"pause_on_divergence", boolean("")},
+            {"data", string("start: project, clean or a snapshot.")},
             {"owner", string("start: claim the session (others need it, or force).")},
             {"force", boolean("")}
         }, {"action"});

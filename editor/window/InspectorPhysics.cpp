@@ -7,6 +7,7 @@
 #include "InspectorWindow.h"
 #include "util/TextFit.h"
 #include "component/MeshComponent.h"
+#include "util/MeshTriangles.h"
 #include "component/TerrainComponent.h"
 #include "Engine.h"
 #include "object/physics/Joint3D.h"
@@ -89,6 +90,7 @@
 #include "subsystem/ActionSystem.h"
 #include "subsystem/PhysicsSystem.h"
 #include "physics/AttachedColliders.h"
+#include "physics/ColliderMeshSource.h"
 #include "util/WaterEditorUtils.h"
 #include "component/BuoyancyComponent.h"
 #include "component/CharacterController2DComponent.h"
@@ -255,6 +257,75 @@ void editor::InspectorWindow::drawRigidbodyComponent(ComponentType cpType, Scene
         ImGui::EndDisabled();
     }
 
+    // Unity's Constraints: the frozen axes, the inverse of the allowed DOFs the body stores
+    if (!attachedToParent && body.type != BodyType::STATIC &&
+        ImGui::TreeNodeEx("Constraints##rigidbody3d", ImGuiTreeNodeFlags_DefaultOpen)){
+        struct Axis { uint8_t allowed; const char* label; };
+        static constexpr Axis position[] = {{RigidbodyAllowedDOF_TranslationX, "X"}, {RigidbodyAllowedDOF_TranslationY, "Y"}, {RigidbodyAllowedDOF_TranslationZ, "Z"}};
+        static constexpr Axis rotation[] = {{RigidbodyAllowedDOF_RotationX, "X"}, {RigidbodyAllowedDOF_RotationY, "Y"}, {RigidbodyAllowedDOF_RotationZ, "Z"}};
+        auto allowedOf = [&](Entity entity){
+            return sceneProject->scene->getComponent<RigidbodyComponent>(entity).allowedDOFs;
+        };
+        // every selected body takes the new state of the axis (one undo step); a body keeps one
+        // free axis (Jolt makes none without), so the last one cannot be frozen
+        auto setFrozen = [&](uint8_t bits, bool frozen){
+            MultiPropertyCmd* multiCmd = new MultiPropertyCmd();
+            bool any = false;
+            for (Entity entity : entities){
+                const uint8_t allowed = allowedOf(entity);
+                const uint8_t next = frozen ? static_cast<uint8_t>(allowed & ~bits) : static_cast<uint8_t>(allowed | bits);
+                if (next != 0 && next != allowed){
+                    multiCmd->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, "constraints", next);
+                    any = true;
+                }
+            }
+            if (!any){
+                delete multiCmd;
+                return;
+            }
+            multiCmd->setNoMerge();
+            CommandHandle::get(project->getSelectedSceneId())->addCommand(multiCmd);
+        };
+        auto axesRow = [&](const char* label, const Axis (&axes)[3], uint8_t group){
+            bool anyFrozen = false;
+            for (Entity entity : entities){
+                anyFrozen = anyFrozen || (allowedOf(entity) & group) != group;
+            }
+            prefabRowProperty = "constraints";
+            if (propertyHeader(label, -1, anyFrozen)){
+                setFrozen(group, false);
+            }
+            for (const Axis& axis : axes){
+                bool frozen = (allowedOf(entities[0]) & axis.allowed) == 0;
+                bool mixed = false;
+                bool last = true;
+                for (Entity entity : entities){
+                    const uint8_t allowed = allowedOf(entity);
+                    mixed = mixed || (((allowed & axis.allowed) == 0) != frozen);
+                    last = last && allowed == axis.allowed;
+                }
+                ImGui::BeginDisabled(last);
+                ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, mixed);
+                if (ImGui::Checkbox((std::string(axis.label) + "##" + label).c_str(), &frozen)){
+                    setFrozen(axis.allowed, frozen);
+                }
+                ImGui::PopItemFlag();
+                ImGui::EndDisabled();
+                if (last){
+                    ImGui::SetItemTooltip("A Rigidbody keeps one free axis: to freeze it all, set Body Type to Static or Kinematic");
+                }
+                if (&axis != &axes[2]){
+                    ImGui::SameLine();
+                }
+            }
+        };
+        beginTable(cpType, getLabelSize("Contacts With Static/Kinematic"), "rigidbody_constraints");
+        axesRow("Freeze Position", position, static_cast<uint8_t>(RigidbodyAllowedDOF_TranslationX | RigidbodyAllowedDOF_TranslationY | RigidbodyAllowedDOF_TranslationZ));
+        axesRow("Freeze Rotation", rotation, static_cast<uint8_t>(RigidbodyAllowedDOF_RotationX | RigidbodyAllowedDOF_RotationY | RigidbodyAllowedDOF_RotationZ));
+        endTable();
+        ImGui::TreePop();
+    }
+
     if (!attachedToParent && ImGui::TreeNode("Advanced##rigidbody3d")){
         beginTable(cpType, getLabelSize("Contacts With Static/Kinematic"), "rigidbody_advanced");
         propertyRow(RowPropertyType::FloatPositive, cpType, "maxLinearVelocity", "Max Linear Velocity", sceneProject, entities, settingsBodyValue);
@@ -341,6 +412,11 @@ void editor::InspectorWindow::drawRigidbodyComponent(ComponentType cpType, Scene
                     }
                 }
 
+                // a model with one active mesh node of several gives that node, as edit_colliders does (#1041)
+                if (shape.source == Collider3DSource::ENTITY_MESH && shape.sourceEntity == entity){
+                    shape.sourceEntity = defaultColliderMeshSource(sceneProject->scene, entity).source;
+                }
+
                 // the whole list: one undo step
                 std::vector<Collider3D> colliders = bodyComp->colliders;
                 colliders.push_back(shape);
@@ -384,6 +460,14 @@ void editor::InspectorWindow::drawRigidbodyComponent(ComponentType cpType, Scene
         }
 
         return source;
+    };
+
+    // a model Source GameObject whose switched-off mesh nodes the physics still reads (#1041)
+    auto drawMeshSourceWarning = [&](Entity source){
+        const ColliderMeshSource nodes = colliderMeshNodes(sceneProject->scene, source);
+        if (nodes.inactive == 0) return;
+        propertyHeader("");
+        ImGui::TextColored(Theme::Colors::WarningText, "%s", colliderMeshSourceHint(sceneProject->scene, source, nodes, "Source GameObject").c_str());
     };
 
     for (size_t s = 0; s < numColliders; s++){
@@ -573,6 +657,7 @@ void editor::InspectorWindow::drawRigidbodyComponent(ComponentType cpType, Scene
             propertyRow(RowPropertyType::Enum, cpType, shapeKey + ".source", "Source", sceneProject, entities, settingsShapeSourceConvexHull);
             if (normalizedSourceUI == Collider3DSource::ENTITY_MESH){
                 propertyRow(RowPropertyType::LocalEntity, cpType, shapeKey + ".sourceEntity", "Source GameObject", sceneProject, entities, settingsShapeValue);
+                drawMeshSourceWarning(shape.sourceEntity == NULL_ENTITY ? entities[0] : shape.sourceEntity);
             }else if (normalizedSourceUI == Collider3DSource::RAW_VERTICES){
                 propertyHeader("Vertices");
                 ImGui::Text("%zu", shape.vertices.size());
@@ -687,7 +772,52 @@ void editor::InspectorWindow::drawRigidbodyComponent(ComponentType cpType, Scene
             }
             if (normalizedSourceUI == Collider3DSource::ENTITY_MESH){
                 propertyRow(RowPropertyType::LocalEntity, cpType, shapeKey + ".sourceEntity", "Source GameObject", sceneProject, entities, settingsShapeValue);
-            }else if (normalizedSourceUI == Collider3DSource::RAW_MESH){
+                drawMeshSourceWarning(shape.sourceEntity == NULL_ENTITY ? entities[0] : shape.sourceEntity);
+            }
+            // docs/specs/physics-gameplay-volumes.md R29: a physics material per submesh slot, named
+            // by the slot's render material (one undo step each)
+            if (entities.size() == 1){
+                std::vector<std::string> slotNames;
+                if (normalizedSourceUI == Collider3DSource::RAW_MESH){
+                    slotNames.push_back("Mesh");
+                }else{
+                    const Entity meshEntity = shape.sourceEntity == NULL_ENTITY ? entities[0] : shape.sourceEntity;
+                    for (Entity source : MeshTriangles::meshSourceEntities(sceneProject->scene, meshEntity)){
+                        const MeshComponent* mesh = sceneProject->scene->findComponent<MeshComponent>(source);
+                        for (unsigned int sub = 0; mesh && sub < mesh->numSubmeshes; sub++){
+                            slotNames.push_back(mesh->submeshes[sub].material.name);
+                        }
+                    }
+                }
+                ImGui::PushID(("physics_materials_" + std::to_string(s)).c_str());
+                propertyHeader("Physics Materials");
+                if (slotNames.empty()){
+                    ImGui::TextDisabled("No submesh yet (the source mesh is loading or empty)");
+                }else{
+                    ImGui::TextDisabled("%zu slot%s", slotNames.size(), slotNames.size() == 1 ? "" : "s");
+                }
+                const Entity entity = entities[0];
+                for (size_t slot = 0; slot < slotNames.size(); slot++){
+                    const std::string current = slot < shape.physicsMaterials.size() ? shape.physicsMaterials[slot] : std::string();
+                    const std::string label = "  Element " + std::to_string(slot) + (slotNames[slot].empty() ? "" : " (" + slotNames[slot] + ")");
+                    physicsMaterialField("slot_" + std::to_string(slot), label,
+                                         "The physics material of this slot's triangles; None: the collider's Material", current, false,
+                                         [&, slot](const std::string& value){
+                        RigidbodyComponent* bodyComp = sceneProject->scene->findComponent<RigidbodyComponent>(entity);
+                        if (!bodyComp || s >= bodyComp->colliders.size()) return;
+                        Collider3D shapeValue = bodyComp->colliders[s];
+                        if (shapeValue.physicsMaterials.size() <= slot) shapeValue.physicsMaterials.resize(slot + 1);
+                        shapeValue.physicsMaterials[slot] = value;
+                        while (!shapeValue.physicsMaterials.empty() && shapeValue.physicsMaterials.back().empty()) shapeValue.physicsMaterials.pop_back();
+                        MultiPropertyCmd* multiCmd = new MultiPropertyCmd();
+                        multiCmd->addPropertyCmd<Collider3D>(project, sceneProject->id, entity, cpType, shapeKey, shapeValue);
+                        multiCmd->setNoMerge();
+                        CommandHandle::get(project->getSelectedSceneId())->addCommand(multiCmd);
+                    });
+                }
+                ImGui::PopID();
+            }
+            if (normalizedSourceUI == Collider3DSource::RAW_MESH){
                 // Vertices
                 propertyHeader("Vertices");
                 ImGui::Text("%zu", shape.vertices.size());
@@ -1375,6 +1505,13 @@ void editor::InspectorWindow::drawCharacterController2DComponent(ComponentType c
     propertyRow(RowPropertyType::FloatPositive, cpType, "pushStrength", "Push Strength", sceneProject, entities, settingsPush);
     propertyRow(RowPropertyType::Bool, cpType, "pushBodies", "Push Bodies", sceneProject, entities, settings);
     propertyRow(RowPropertyType::Bool, cpType, "movingPlatforms", "Moving Platforms", sceneProject, entities, settingsPlatforms);
+    // docs/specs/physics-gameplay-volumes.md R16
+    RowSettings settingsEffectors2D = settings;
+    settingsEffectors2D.help = "Area and Surface Effectors 2D push it: the push moves it after each physics step, beside its own moves";
+    propertyRow(RowPropertyType::Bool, cpType, "affectedByEffectors", "Affected By Effectors", sceneProject, entities, settingsEffectors2D);
+    RowSettings settingsMass2D = settings;
+    settingsMass2D.help = "kg: an Area Effector 2D's force moves it by force / mass";
+    propertyRow(RowPropertyType::FloatPositive, cpType, "mass", "Mass", sceneProject, entities, settingsMass2D);
     endTable();
 
     for (Entity entity : entities){
@@ -1443,6 +1580,10 @@ void editor::InspectorWindow::drawCharacterControllerComponent(ComponentType cpT
     propertyRow(RowPropertyType::Bool, cpType, "detectCollisions", "Detect Collisions", sceneProject, entities, settingsDetect);
     propertyRow(RowPropertyType::Bool, cpType, "characterCollisions", "Character Collisions", sceneProject, entities, settingsCharacters);
     propertyRow(RowPropertyType::Bool, cpType, "enhancedEdgeRemoval", "Enhanced Edge Removal", sceneProject, entities, settingsEdges);
+    // docs/specs/physics-gameplay-volumes.md R16
+    RowSettings settingsEffectors;
+    settingsEffectors.help = "Area and Surface Effectors push it: the push moves it after each physics step, beside its own moves";
+    propertyRow(RowPropertyType::Bool, cpType, "affectedByEffectors", "Affected By Effectors", sceneProject, entities, settingsEffectors);
     endTable();
 
     for (Entity entity : entities){
@@ -1466,6 +1607,8 @@ void editor::InspectorWindow::drawCharacterControllerComponent(ComponentType cpT
         ImGui::TextDisabled("Collision Flags:%s", flags.empty() ? " None" : flags.c_str());
         ImGui::TextDisabled("Velocity: %.2f, %.2f, %.2f", controller.velocity.x, controller.velocity.y, controller.velocity.z);
         ImGui::TextDisabled("Ground Velocity: %.2f, %.2f, %.2f", controller.groundVelocity.x, controller.groundVelocity.y, controller.groundVelocity.z);
+        ImGui::TextDisabled("External Velocity: %.2f, %.2f, %.2f%s", controller.externalVelocity.x, controller.externalVelocity.y,
+                            controller.externalVelocity.z, controller.isLaunched ? " (launched)" : "");
     }
 }
 

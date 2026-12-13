@@ -21,10 +21,10 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"Plane", 0xdc3127fcu},
         {"AABB", 0xd4223d35u},
         {"OBB", 0xbf5e79a2u},
-        {"RayReturn", 0xa1f1ddc8u},
+        {"RayReturn", 0xf23b0ea9u},
         {"Ray", 0x3727652du},
         {"Angle", 0x213e3b03u},
-        {"Base64", 0x811c9dc5u},
+        {"Base64", 0xb1bee96du},
         {"Color", 0xc47156c1u},
         {"Keyframe", 0x73fa28f4u},
         {"AnimationCurve", 0xdac0a235u},
@@ -40,7 +40,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"InputBinding", 0xca780f92u},
         {"InputAction", 0x82b8c81bu},
         {"InputActionMap", 0xcddbff0bu},
-        {"InputActions", 0xcd452d01u},
+        {"InputActions", 0x8db61bfcu},
         {"Log", 0xeeef4a57u},
         {"LogCategory", 0xe96f7290u},
         {"System", 0x83950f95u},
@@ -56,7 +56,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"ControllerStateInfo", 0x4c569349u},
         // (spatial-queries' overlap*NonAlloc reviewed: GameObject ids into a table, nothing drawn;
         // raycastXY: numbers into a table)
-        {"Physics2D", 0x8b36388bu},
+        {"Physics2D", 0x0cb83107u},
         {"PhysicsSystem", 0x20f6cb78u},
         // S96: movePosition / moveRotation, attachToParentBody / attachedRigidbody, a joint's
         // gameObject and destroy (bodies and joints draw nothing); the numeric getters, setters and
@@ -67,11 +67,11 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"Joint2D", 0x85abe0c4u},
         {"Joint3D", 0x8c95c8b0u},
         {"Contact2D", 0x9896e5eau},
-        {"Contact3D", 0x1ed07a59u},
+        {"Contact3D", 0x1f37020du},
         {"Manifold2D", 0x44d54ffau},
         {"CollideShapeResult3D", 0x5fa5c569u},
-        {"CharacterController", 0x2db0f562u},
-        {"CharacterController2D", 0x1552b032u},
+        {"CharacterController", 0xf75ba330u},
+        {"CharacterController2D", 0xb6eb9cf4u},
         {"ControllerColliderHit", 0x8de113a0u},
         // S96: what the queries return (a collider's GameObject, body, index, tag and trigger flag)
         {"Collider", 0x0940b3f2u},
@@ -238,6 +238,25 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "getWaterVolume", "getSplineAnimate", "getRay", "getAnimationPlayer", "hasAnimationPlayer",
             "hasVertexAnimator", "getAnimator", "hasAnimator", "getTitleArt", "position", "rotation", "scale", "visible",
             "localMatrix", "modelMatrix", "normalMatrix"}},
+        // HTTP (NetClassesLua.cpp; content-bundles.md, Deviations: a game's bundle download flow is
+        // Http.get + Http.download + Bundles.compare/mount). Requests, their bytes, files, headers,
+        // JSON and progress are values and files, never something drawn. Not the texture from a URL:
+        // Http.getTexture decodes an image and HttpResponse.textureData hands it to the script to put
+        // on an Image or a material, and a texture slot that gets filled can select another variant
+        // (RenderSystem: a material's normalTexture present sets the variant's Nmp bit, HAS_NORMAL_MAP in
+        // ShaderVariantCompiler), so those two stay relevant. Bundles and SaveGame are no Lua API
+        // classes (luaL_newlib tables, which the scan never counts): Bundles.mount registers scenes
+        // whose variants their bundle ships, cooked by the same collector as a build's scenes
+        // (BundleClosure, R33; one nobody shipped takes the nearest shipped variant with a warning on a
+        // player without the compiler), and SaveGame keeps Lua values in files
+        {"Http", {
+            "get", "head", "delete", "post", "put", "patch", "request", "download", "cancelAll", "isAvailable",
+            "encodeUrl", "decodeUrl", "maxConcurrentRequests", "userAgent", "timeout", "logFailures"}},
+        {"HttpRequest", {
+            "id", "url", "method", "state", "progress", "bytesReceived", "bytesTotal", "response", "isDone", "cancel"}},
+        {"HttpResponse", {
+            "ok", "status", "errorCode", "error", "url", "method", "redirected", "file", "elapsed", "bytesReceived",
+            "headers", "body", "data", "json", "header"}},
         // its projection, transform and culling (not its render target, sorting or depth test)
         {"Camera", {
             "activate", "setOrtho", "setPerspective", "setType", "setTarget", "disableTarget",

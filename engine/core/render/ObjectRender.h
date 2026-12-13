@@ -149,6 +149,9 @@ namespace jasperengine {
         // the last beginDraw was false because a pipeline (or its shader) is still being created
         // or warmed (spec S32), not because it failed or is gone: draw nothing and wait, no reload
         bool isDrawWaiting() const;
+        // the last beginDraw drew with the view variant it was given (false: none, or the shaded
+        // pipeline in its place because the variant could not be made)
+        bool isViewDrawn() const;
         // the draws that waited so far (render thread): a pass whose result is kept for later
         // frames (a cached shadow slot, a probe capture) is drawn again when it grew meanwhile
         static uint32_t getWaitingDrawCount();

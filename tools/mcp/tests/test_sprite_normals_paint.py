@@ -111,8 +111,11 @@ def pixel(path: Path, x: int, y: int) -> tuple[int, int, int, int]:
 
 
 def files_under(project: Path) -> set[str]:
-    # (the assets' S04 .meta sidecars aside: the asset database writes them for every file)
-    return {p.relative_to(project).as_posix() for p in (project / "assets").rglob("*") if p.is_file() and p.suffix != ".meta"}
+    # (the assets' S04 .meta sidecars aside: the asset database writes them for every file, in the
+    # background, through a temporary sibling ".<name>.meta.<pid>-<n>.je-tmp" that is there for a
+    # millisecond: a snapshot that caught it found it gone at the comparison)
+    return {p.relative_to(project).as_posix() for p in (project / "assets").rglob("*")
+            if p.is_file() and p.suffix != ".meta" and not (p.name.startswith(".") and p.name.endswith(".je-tmp"))}
 
 
 async def gen(ed: Editor, **args):
@@ -145,7 +148,8 @@ async def test_preview_with_paint(ed: Editor):
     before = files_under(ed.project)
     r = await gen(ed, source=BALL, paint=FLAT)
     v = r.structured
-    check(files_under(ed.project) == before, "a preview writes nothing")
+    now = files_under(ed.project)
+    check(now == before, f"a preview writes nothing: added {sorted(now - before)}, removed {sorted(before - now)}")
     p = v.get("paint")
     check(isinstance(p, dict), f"paint object: {v.keys()}")
     check(p["mode"] == "keep" and p["kept_from"] is None, f"mode / kept_from: {p}")
@@ -234,7 +238,8 @@ async def test_errors_and_warnings(ed: Editor):
     for args, field, needle in cases:
         got = await gen_error(ed, source=BALL, **args)
         check("invalid_paint" in got["kinds"] and field in got["fields"] and needle in got["text"], f"{args}: {got['kinds']} {got['fields']} {got['text'][:500]}")
-    check(files_under(ed.project) == before, "errors write nothing")
+    now = files_under(ed.project)
+    check(now == before, f"errors write nothing: added {sorted(now - before)}, removed {sorted(before - now)}")
 
     # an empty selection is a warning
     r = await gen(ed, source=BALL, paint=[{"op": "flatten", "where": {"rect": [0, 0, 2, 2]}}])

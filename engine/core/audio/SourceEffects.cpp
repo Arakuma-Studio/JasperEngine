@@ -82,17 +82,87 @@ namespace {
         return it->second;
     }
 
-    // a chain's voices that ended are let go, and so are its wrappers without voices
-    void pruneSourceEffectChain(SourceEffectChain& chain) {
+    // REQ-47: how long one effect rings out after the sound it filters ends, at the values its voices get
+    double sourceEffectTailOf(const SourceEffectSlot& slot, float sampleRate) {
+        const std::vector<float> attrs = sourceEffectAttributes(slot, sampleRate);
+        // bypassed, wet 0, a filter at its off value
+        if (attrs.empty() || !(attrs[0] > 0.0f)) return 0.0;
+        auto attr = [&](const char* name) {
+            const AudioEffectParamInfo* param = AudioEffects::findParam(slot.type, name);
+            return param && (size_t)param->attribute < attrs.size() ? attrs[(size_t)param->attribute] : 0.0f;
+        };
+        const double cap = SourceEffects::maxTailSeconds;
+        switch (slot.type) {
+            case AudioEffectType::Echo: {
+                // each repeat is decay x the one before: -60 dB after 3 / -log10(decay) delays
+                const double decay = attr("decay");
+                if (!(decay > 0.0)) return 0.0;
+                if (decay >= 1.0) return cap;
+                return (double)std::max(0.01f, attr("delay")) * std::ceil(3.0 / -std::log10(decay));
+            }
+            case AudioEffectType::Reverb: {
+                // Freeze holds it for good. Otherwise Freeverb's combs (the longest 1617 + 23 frames at
+                // any rate, a gain of 0.7 + 0.28 x room size a pass) to -60 dB, then its four allpasses
+                // (a gain of 0.5 a pass, ten passes each)
+                if (attr("freeze") >= 0.5f) return cap;
+                const double gain = 0.7 + 0.28 * std::clamp((double)attr("roomSize"), 0.0, 1.0);
+                const double frames = 3.0 * (1617 + 23) / -std::log10(gain) + 10.0 * (556 + 441 + 341 + 225 + 4 * 23);
+                return frames / sampleRate;
+            }
+            case AudioEffectType::Flanger:
+                return attr("delay");
+            default:
+                return 0.0;
+        }
+    }
+
+    // effects in series ring out one after the other
+    float sourceEffectTail(const std::vector<const SourceEffectSlot*>& slots, float sampleRate) {
+        double total = 0.0;
+        for (const SourceEffectSlot* slot : slots) {
+            if (slot) total += sourceEffectTailOf(*slot, sampleRate);
+        }
+        return (float)std::min(total, (double)SourceEffects::maxTailSeconds);
+    }
+
+    std::vector<const SourceEffectSlot*> sourceEffectSlotPointers(const std::vector<SourceEffectSlot>& slots) {
+        std::vector<const SourceEffectSlot*> pointers;
+        for (const SourceEffectSlot& slot : slots) pointers.push_back(&slot);
+        return pointers;
+    }
+
+    // A chain's voices that ended are let go: one with a tail is followed under the handle SoLoud
+    // gave its tail (REQ-47), until that ends. Its wrappers without voices or tails go.
+    void pruneSourceEffectChain(SourceEffectChain& chain, float sourceVolume) {
         const bool inited = AudioSystem::isInited();
         for (auto& sound : chain.sounds) {
             auto& handles = sound->handles;
-            handles.erase(std::remove_if(handles.begin(), handles.end(), [inited](unsigned int handle) {
-                return !inited || !AudioSystem::getSoloud().isValidVoiceHandle(handle);
-            }), handles.end());
+            for (auto it = handles.begin(); it != handles.end();) {
+                if (inited && AudioSystem::getSoloud().isValidVoiceHandle(*it)) {
+                    ++it;
+                    continue;
+                }
+                if (inited && sound->tailSeconds > 0.0f) {
+                    SoLoud::Soloud& soloud = AudioSystem::getSoloud();
+                    if (const unsigned int handle = soloud.getVoiceTail(*it)) {
+                        SourceEffectTail tail;
+                        tail.handle = handle;
+                        tail.scale = sourceVolume > 0.0f ? soloud.getVolume(handle) / sourceVolume : 1.0f;
+                        tail.volume = sourceVolume;
+                        sound->tails.push_back(tail);
+                    }
+                }
+                it = handles.erase(it);
+            }
+            auto& tails = sound->tails;
+            tails.erase(std::remove_if(tails.begin(), tails.end(), [inited](const SourceEffectTail& tail) {
+                return !inited || !AudioSystem::getSoloud().isValidVoiceHandle(tail.handle);
+            }), tails.end());
         }
         chain.sounds.erase(std::remove_if(chain.sounds.begin(), chain.sounds.end(),
-                                          [](const std::unique_ptr<SourceEffectSound>& sound) { return sound->handles.empty(); }),
+                                          [](const std::unique_ptr<SourceEffectSound>& sound) {
+                                              return sound->handles.empty() && sound->tails.empty();
+                                          }),
                            chain.sounds.end());
     }
 
@@ -122,9 +192,14 @@ namespace {
         if (!AudioSystem::isInited()) return;
         SoLoud::Soloud& soloud = AudioSystem::getSoloud();
         const std::vector<int> mapping = sourceEffectMapping(chain, slots);
+        std::vector<const SourceEffectSlot*> mapped(chain.types.size(), nullptr);
+        for (size_t slot = 0; slot < chain.types.size(); slot++) {
+            if (mapping[slot] >= 0) mapped[slot] = &slots[(size_t)mapping[slot]];
+        }
         for (const auto& sound : chain.sounds) {
             const float rate = sourceSampleRate(*sound->getSample());
             sound->applied.resize(chain.types.size());
+            bool changed = false;
             for (size_t slot = 0; slot < chain.types.size(); slot++) {
                 if (mapping[slot] < 0) continue;
                 const SourceEffectSlot& effect = slots[(size_t)mapping[slot]];
@@ -134,24 +209,34 @@ namespace {
                 const bool fade = moving[effect.index] && unscaledDt > 0.0;
                 for (size_t attr = 0; attr < attrs.size(); attr++) {
                     if (applied[attr] == attrs[attr] || !sourceEffectWritable(effect.type, attr)) continue;
-                    for (unsigned int handle : sound->handles) {
+                    auto write = [&](unsigned int handle) {
                         if (fade && !std::isnan(applied[attr])) {
                             soloud.fadeFilterParameter(handle, (unsigned int)slot, (unsigned int)attr, attrs[attr], unscaledDt);
                         } else {
                             soloud.setFilterParameter(handle, (unsigned int)slot, (unsigned int)attr, attrs[attr]);
                         }
-                    }
+                    };
+                    for (unsigned int handle : sound->handles) write(handle);
+                    // a ringing tail hears the change too
+                    for (const SourceEffectTail& tail : sound->tails) write(tail.handle);
                     applied[attr] = attrs[attr];
+                    changed = true;
                 }
+            }
+            // the tail follows the values (REQ-47); a tail already ringing lasts the new length from its start
+            if (changed) {
+                sound->tailSeconds = sourceEffectTail(mapped, rate);
+                for (unsigned int handle : sound->handles) soloud.setVoiceTail(handle, sound->tailSeconds);
+                for (const SourceEffectTail& tail : sound->tails) soloud.setVoiceTail(tail.handle, sound->tailSeconds);
             }
         }
     }
 
     // the list's structure changed: the chain's voices keep it until they end, the next start
     // makes a new one (REQ-2)
-    void retireSourceEffectChain(SourceEffectRuntime& runtime, const std::vector<AudioEffectType>& types) {
+    void retireSourceEffectChain(SourceEffectRuntime& runtime, const std::vector<AudioEffectType>& types, float sourceVolume) {
         if (!runtime.chain || runtime.chain->types == types) return;
-        pruneSourceEffectChain(*runtime.chain);
+        pruneSourceEffectChain(*runtime.chain, sourceVolume);
         if (runtime.chain->hasVoices()) runtime.retired.push_back(runtime.chain);
         runtime.chain.reset();
     }
@@ -198,7 +283,7 @@ SoLoud::AudioSourceInstance* SourceEffectSound::createInstance(){
 
 bool SourceEffectChain::hasVoices() const{
     for (const auto& sound : sounds) {
-        if (!sound->handles.empty()) return true;
+        if (!sound->handles.empty() || !sound->tails.empty()) return true;
     }
     return false;
 }
@@ -233,7 +318,7 @@ SoLoud::AudioSource* SourceEffects::wrap(AudioSourceComponent& audio, const std:
     SourceEffectRuntime& runtime = *audio.effectRuntime;
     const std::vector<SourceEffectSlot> slots = sourceEffectSlots(audio);
     const std::vector<AudioEffectType> types = sourceEffectTypes(slots);
-    retireSourceEffectChain(runtime, types);
+    retireSourceEffectChain(runtime, types, (float)audio.volume);
     if (!runtime.chain) {
         auto chain = std::make_shared<SourceEffectChain>();
         chain->types = types;
@@ -270,6 +355,9 @@ void SourceEffects::started(AudioSourceComponent& audio, SoLoud::AudioSource& so
             }
         }
         if (own->applied.empty()) own->applied = std::move(attrs);
+        // its effects ring out after its sound ends (REQ-47); a voice without a tail is left as it was
+        own->tailSeconds = sourceEffectTail(sourceEffectSlotPointers(slots), rate);
+        if (own->tailSeconds > 0.0f) soloud.setVoiceTail(handle, own->tailSeconds);
         return;
     }
 }
@@ -305,9 +393,9 @@ void SourceEffects::update(AudioSourceComponent& audio, double scaledDt, double 
     for (const SourceEffectSlot& slot : slots) {
         if (slot.cutoffCap > 0.0f && slot.index < moving.size()) moving[slot.index] = true;
     }
-    retireSourceEffectChain(runtime, sourceEffectTypes(slots));
+    retireSourceEffectChain(runtime, sourceEffectTypes(slots), (float)audio.volume);
     for (auto it = runtime.retired.begin(); it != runtime.retired.end();) {
-        pruneSourceEffectChain(**it);
+        pruneSourceEffectChain(**it, (float)audio.volume);
         if ((*it)->sounds.empty()) it = runtime.retired.erase(it);
         else ++it;
     }
@@ -315,7 +403,7 @@ void SourceEffects::update(AudioSourceComponent& audio, double scaledDt, double 
     // values reach every live voice in this frame, those of an earlier structure too (REQ-2)
     for (const auto& chain : runtime.retired) applySourceEffectValues(*chain, slots, moving, unscaledDt);
     if (runtime.chain) {
-        pruneSourceEffectChain(*runtime.chain);
+        pruneSourceEffectChain(*runtime.chain, (float)audio.volume);
         applySourceEffectValues(*runtime.chain, slots, moving, unscaledDt);
         if (runtime.chain->sounds.empty()) runtime.chain.reset();
     }
@@ -367,6 +455,61 @@ bool SourceEffects::getParameter(const AudioSourceComponent& audio, size_t index
     if (!param) return false;
     value = paramValue(def, info->type, *param);
     return true;
+}
+
+float SourceEffects::tailSeconds(const AudioSourceComponent& audio, float sampleRate){
+    const std::vector<SourceEffectSlot> slots = sourceEffectSlots(audio);
+    return sourceEffectTail(sourceEffectSlotPointers(slots), sampleRate);
+}
+
+namespace {
+
+    template <typename Visit>
+    void eachSourceEffectTail(SourceEffectRuntime& runtime, const Visit& visit) {
+        auto chain = [&](SourceEffectChain& each) {
+            for (auto& sound : each.sounds) {
+                for (SourceEffectTail& tail : sound->tails) visit(*sound, tail);
+            }
+        };
+        if (runtime.chain) chain(*runtime.chain);
+        for (const auto& retired : runtime.retired) chain(*retired);
+    }
+
+}
+
+void SourceEffects::followTails(AudioSourceComponent& audio, float volume, bool paused){
+    if (!audio.effectRuntime || !AudioSystem::isInited()) return;
+    SoLoud::Soloud& soloud = AudioSystem::getSoloud();
+    eachSourceEffectTail(*audio.effectRuntime, [&](SourceEffectSound&, SourceEffectTail& tail) {
+        if (tail.volume != volume) {
+            soloud.setVolume(tail.handle, volume * tail.scale);
+            tail.volume = volume;
+        }
+        if (tail.paused != paused) {
+            soloud.setPause(tail.handle, paused);
+            tail.paused = paused;
+        }
+    });
+}
+
+bool SourceEffects::hasTails(const AudioSourceComponent& audio){
+    if (!audio.effectRuntime) return false;
+    bool any = false;
+    eachSourceEffectTail(*audio.effectRuntime, [&](SourceEffectSound&, SourceEffectTail&) { any = true; });
+    return any;
+}
+
+void SourceEffects::stopTails(AudioSourceComponent& audio){
+    if (!audio.effectRuntime) return;
+    const bool inited = AudioSystem::isInited();
+    eachSourceEffectTail(*audio.effectRuntime, [&](SourceEffectSound&, SourceEffectTail& tail) {
+        if (inited) AudioSystem::getSoloud().stop(tail.handle);
+    });
+    auto clear = [](SourceEffectChain& chain) {
+        for (auto& sound : chain.sounds) sound->tails.clear();
+    };
+    if (audio.effectRuntime->chain) clear(*audio.effectRuntime->chain);
+    for (const auto& retired : audio.effectRuntime->retired) clear(*retired);
 }
 
 SoLoud::AudioSource* SourceEffects::sampleOf(SoLoud::AudioSource* sound){

@@ -386,7 +386,11 @@ bool editor::CopyFileCmd::execute(){
             return fail("Couldn't " + std::string(copy ? "copy " : "move ") + FileUtils::pathToUtf8(fdata.filename) + ": " + result.error);
         }
         fdata.went = true;
-        if (report) report->landed.push_back(fdata.destination);
+        if (report) {
+            report->landed.push_back(fdata.destination);
+            report->metasSkipped.insert(report->metasSkipped.end(), result.metasSkipped.begin(), result.metasSkipped.end());
+            report->unityMetas += result.unityMetas;
+        }
         went.emplace_back(source, fdata.destination);
     }
 

@@ -116,7 +116,7 @@ json PlayerConfig::toJson() const {
         out["scenes"].push_back({{"id", scene.id}, {"name", scene.name}, {"file", scene.file}, {"involved", scene.involved}, {"active", scene.active}});
     out["prefabs"] = json::array();
     for (const GamePrefab& prefab : prefabs)
-        out["prefabs"].push_back({{"id", prefab.id}, {"name", prefab.name}, {"guid", prefab.guid}, {"file", prefab.file}});
+        out["prefabs"].push_back({{"guid", prefab.guid}, {"name", prefab.name}, {"file", prefab.file}});
     out["window"] = {{"mode", kWindowModes[std::clamp(windowMode, 0, 2)]}, {"width", windowWidth}, {"height", windowHeight},
                      {"resizable", resizable}, {"title", title}, {"vsync", vsync}, {"icon", icon}, {"storageId", storageId}};
     out["canvas"] = {{"width", canvasWidth}, {"height", canvasHeight}, {"scaling", nameOf(kScaling, scaling)},
@@ -130,6 +130,9 @@ json PlayerConfig::toJson() const {
                         {"ioThreads", threading.ioThreads}, {"webPumpBudgetMs", threading.webPumpBudgetMs}};
     if (particleWorldBudget != 0)
         out["particleWorldBudget"] = particleWorldBudget;
+    // written only when changed: an older player reads the config it always read
+    if (maxDecals != 256)
+        out["maxDecals"] = maxDecals;
     if (vfxReduceFlashing != 1.0f)
         out["vfx"] = {{"reduceFlashing", vfxReduceFlashing}};
     out["atmosphereQuality"] = {nameOf(kAtmosphere, atmosphereQuality[0]), nameOf(kAtmosphere, atmosphereQuality[1]),
@@ -270,6 +273,7 @@ json PlayerConfig::toJson() const {
     if (!buildProfile.empty()) out["defines"] = defines;
     if (consoleCommands != "development") out["consoleCommands"] = consoleCommands;
     if (saveGame != savegame::SaveSettings()) out["saveGame"] = {{"backups", saveGame.backups}, {"maxSlotMiB", saveGame.maxSlotMiB}};
+    if (applyUpdates == ApplyUpdates::WhenMounted) out["bundles"] = {{"applyUpdates", "when_mounted"}};
     return out;
 }
 
@@ -286,6 +290,11 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
         }
         if (schema > SCHEMA_VERSION) {
             error = "game.json is schema " + std::to_string(schema) + ", this player reads " + std::to_string(SCHEMA_VERSION) +
+                    " (build the game with the editor of this player's version)";
+            return false;
+        }
+        if (schema < SCHEMA_VERSION) {
+            error = "game.json is schema " + std::to_string(schema) + " of an older editor, this player reads " + std::to_string(SCHEMA_VERSION) +
                     " (build the game with the editor of this player's version)";
             return false;
         }
@@ -307,10 +316,13 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
         }
         for (const json& prefab : in.value("prefabs", json::array())) {
             GamePrefab item;
-            item.id = prefab.at("id").get<uint32_t>();
+            item.guid = prefab.at("guid").get<std::string>();
             item.name = prefab.value("name", "");
-            item.guid = prefab.value("guid", "");
             item.file = prefab.at("file").get<std::string>();
+            if (item.guid.empty()) {
+                error = "game.json: prefab " + item.file + " has no guid";
+                return false;
+            }
             config.prefabs.push_back(std::move(item));
         }
         if (const auto window = in.find("window"); window != in.end()) {
@@ -340,6 +352,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.asyncLoading = loading->value("async", config.asyncLoading);
         }
         config.particleWorldBudget = in.value("particleWorldBudget", config.particleWorldBudget);
+        config.maxDecals = in.value("maxDecals", config.maxDecals);
         if (const auto effects = in.find("vfx"); effects != in.end() && effects->is_object()) {
             const float reduce = effects->value("reduceFlashing", 1.0f);
             config.vfxReduceFlashing = std::isfinite(reduce) ? std::clamp(reduce, 0.0f, 1.0f) : 1.0f;
@@ -619,6 +632,12 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
         if (const auto saveGame = in.find("saveGame"); saveGame != in.end() && saveGame->is_object()) {
             config.saveGame.backups = saveGame->value("backups", config.saveGame.backups);
             config.saveGame.maxSlotMiB = saveGame->value("maxSlotMiB", config.saveGame.maxSlotMiB);
+        }
+        // absent, or a value this player does not know: At Next Start, which changes nothing already loaded
+        if (const auto bundles = in.find("bundles"); bundles != in.end() && bundles->is_object()) {
+            const auto apply = bundles->find("applyUpdates");
+            if (apply != bundles->end() && apply->is_string() && apply->get<std::string>() == "when_mounted")
+                config.applyUpdates = ApplyUpdates::WhenMounted;
         }
         if (config.title.empty()) config.title = config.name;
         if (config.storageId.empty()) config.storageId = config.appId.empty() ? config.name : config.appId;
