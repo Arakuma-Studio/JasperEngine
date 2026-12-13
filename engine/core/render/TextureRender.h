@@ -77,6 +77,10 @@ namespace jasperengine {
         // false when not uploaded: past the frame's stream staging buffer (try again next
         // frame), a wrong size, no data
         bool updateTexture(const void* data, size_t size);
+        // updated already in this frame: a second update waits for the next frame
+        bool isUpdatedThisFrame() const;
+        // updates of a texture in a frame it was updated in already, since the process started (tests)
+        static uint64_t getRepeatedUpdateCount();
 
         // a second view of source's image with a nearest, non-comparison sampler (the raw depths
         // of a shadow atlas); source must outlive it

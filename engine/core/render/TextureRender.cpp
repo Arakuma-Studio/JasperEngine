@@ -100,6 +100,14 @@ bool TextureRender::updateTexture(const void* data, size_t size){
     return backend.updateTexture(data, size);
 }
 
+bool TextureRender::isUpdatedThisFrame() const{
+    return backend.isUpdatedThisFrame();
+}
+
+uint64_t TextureRender::getRepeatedUpdateCount(){
+    return SokolTexture::getRepeatedUpdateCount();
+}
+
 bool TextureRender::createAliasView(const TextureRender& source, const char* label){
     return backend.createAliasView(source.backend, label);
 }

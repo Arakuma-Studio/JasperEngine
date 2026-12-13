@@ -36,6 +36,8 @@ namespace jasperengine{
         ColorFormat uploadFormat = ColorFormat::RGBA;
         // sokol takes one update of a stream image a frame (two terrains may share one map)
         uint64_t lastMapUpdateFrame = UINT64_MAX;
+        // the frame (SystemRender::getFrameCount) of the last update that went to sokol
+        uint64_t lastUpdateFrame = UINT64_MAX;
 
         sg_image_type getTextureType(TextureType textureType);
         sg_filter getFilter(TextureFilter textureFilter);
@@ -132,6 +134,10 @@ namespace jasperengine{
         bool isDynamicMap() const { return dynamicMap; }
         ColorFormat getUploadFormat() const { return uploadFormat; }
         bool updateTexture(const void* data, size_t size);
+        bool isUpdatedThisFrame() const;
+        // updates of an image in a frame it was updated in already (sokol takes one per image and
+        // frame; its validation in debug builds refuses the second), since the process started
+        static uint64_t getRepeatedUpdateCount();
 
         void destroyTexture();
 
