@@ -20,6 +20,7 @@
 #include "bundle/Bundles.h"
 #include "io/ContentFiles.h"
 #include "io/File.h"
+#include "io/FileData.h"
 #include "io/JPak.h"
 #include "io/ResourcePack.h"
 #include "io/watch/FileWatcher.h"
@@ -1036,6 +1037,20 @@ TEST_F(BundleRuntimeTest, PathsOnlyASupersededEmbeddedBundleHoldsAreNotServed) {
     for (const ContentFiles::Entry& entry : entries) names.push_back(entry.name);
     EXPECT_EQ(names, (std::vector<std::string>{"kept.txt"}));
     EXPECT_EQ(content("asset://dir/kept.txt"), "kept");
+
+    // nor does a loose copy stand in for it (a run beside the project's files), for the read
+    // interface or for what asks FileData (an animation's and a particle system's asset paths)
+    const std::string assetsBefore = test::TestSystem::get().getAssetPath();
+    test::TempDir loose;
+    loose.write("dir/old.txt", "loose");
+    loose.write("dir/only-loose.txt", "loose");
+    test::TestSystem::get().setAssetPath(loose.str());
+    EXPECT_FALSE(ContentFiles::exists("asset://dir/old.txt"));
+    EXPECT_FALSE(FileData::isAssetReadable("asset://dir/old.txt"));
+    EXPECT_TRUE(FileData::isAssetReadable("asset://dir/only-loose.txt"));
+    EXPECT_TRUE(FileData::isAssetReadable("asset://dir/kept.txt"));
+    EXPECT_FALSE(FileData::isAssetReadable("asset://dir")) << "a folder is no asset";
+    test::TestSystem::get().setAssetPath(assetsBefore);
 
     // the embedded build active again: its file is
     std::filesystem::remove(folder() / "base.jbundle");
