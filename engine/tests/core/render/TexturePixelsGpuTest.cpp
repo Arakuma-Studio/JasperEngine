@@ -330,6 +330,43 @@ TEST_F(TexturePixelsGpu, WritesThroughGetTextureShowOnASpriteShowingAFile){
     EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
 }
 
+// The written pixels of a file a Sprite shows survive a view loss: the image made again after it
+// is made of the id's one buffer, the written one, and the next apply() goes up again
+TEST_F(TexturePixelsGpu, AWrittenFileASpriteShowsKeepsItsWritesAcrossAViewLoss){
+    LogCapture log;
+    TempDir dir;
+    const std::string path = halvesPng(dir, "gpu-lost");
+    TextureDataPool::setProcessingProvider([](const std::string& source, TextureProcessing& out){
+        if (source.find("gpu-lost") == std::string::npos)
+            return false;
+        out = TextureProcessing();
+        out.keepSourceChannels = true;
+        return true;
+    });
+    luabridge::setGlobal(L, path, "pixelsGpuPath");
+    ASSERT_EQ(run("pixelsGpuSprite:setTexture(pixelsGpuPath)"), "");
+    ASSERT_TRUE(settle());
+    ASSERT_EQ(run(R"lua(
+        pixelsGpuFile = pixelsGpuSprite:getTexture()
+        pixelsGpuFile:setPixel(0, 0, 0, 1, 0, 1)
+        pixelsGpuFile:apply()
+    )lua"), "");
+    GpuEnvironment::drawFrames(2);
+    ASSERT_TRUE(drawn()[0].is(0, 255, 0)) << "the write, before the view loss";
+
+    Engine::systemViewDestroyed();
+    Engine::systemViewLoaded();
+    Engine::systemViewChanged();
+    ASSERT_TRUE(settle());
+    std::vector<Shown> texels = drawn();
+    EXPECT_TRUE(texels[0].is(0, 255, 0)) << "the written texel, drawn after the view loss";
+    EXPECT_TRUE(texels[1].is(0, 0, 255)) << "the rest of the image";
+    ASSERT_EQ(run("pixelsGpuFile:setPixel(1, 0, 0, 1, 0, 1) pixelsGpuFile:apply()"), "");
+    GpuEnvironment::drawFrames(2);
+    EXPECT_TRUE(drawn()[1].is(0, 255, 0)) << "an apply() after the view loss";
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
 // Old content draws the same: a file Texture given to a Sprite without its pixels loaded Read/Write
 // goes to the alpha-border-fixed entry, as it did before pixel writes existed
 TEST_F(TexturePixelsGpu, AFileTextureNotLoadedReadWriteShowsTheBorderFixedEntryAsBefore){

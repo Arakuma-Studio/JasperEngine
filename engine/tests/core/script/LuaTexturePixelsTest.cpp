@@ -213,6 +213,31 @@ TEST(LuaTexturePixels, AReadWriteFileTextureIsWritable){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// One buffer per id: a write through one Texture of a file shows through every other Texture naming
+// it, also after the shared pixels were released and loaded again by one of them
+TEST(LuaTexturePixels, EveryTextureOfAnIdSharesItsPixels){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    LogCapture log;
+    TempDir dir;
+    const std::string path = pixelsPng(dir, "shared");
+    ReadWritePaths readWrite("shared.png");
+    luabridge::setGlobal(L, path, "pixelsSharedPath");
+    EXPECT_EQ(runPixelsLua(L, R"lua(
+        local a, b = Texture(pixelsSharedPath), Texture(pixelsSharedPath)
+        a:setPixel(2, 0, 0, 1, 0, 1)
+        assert(b:getPixel(2, 0).y == 1 and b:getPixel(2, 0).z == 0, "a write through a, read through b")
+        -- released (by either: they share them), then loaded again by a write through a
+        b:releaseData()
+        a:setPixel(3, 0, 1, 1, 0, 1)
+        local r, g = b:getPixelRGBA(3, 0)
+        assert(r == 1 and g == 1, "b reads the buffer a loaded again and wrote")
+        local copy = Texture(pixelsSharedPath)
+        assert(copy:getPixel(3, 0).x == 1, "a third Texture of the file reads it too")
+    )lua"), "");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // R15: with the collector stopped, the pixel calls leave Lua's heap as it was
 TEST(LuaTexturePixels, PixelCallsMakeNoGarbage){
     lua_State* L = LuaBinding::getLuaState();
