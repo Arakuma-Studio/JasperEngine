@@ -15,6 +15,7 @@
 #include "Log.h"
 #include "SceneManager.h"
 #include "registry/EntityCloner.h"
+#include "object/EntityHandle.h"
 #include "script/LuaBinding.h"
 #include "script/ScriptRuntime.h"
 #include "subsystem/CameraControlSystem.h"
@@ -403,6 +404,10 @@ void destroyNow(Scene* scene, const std::vector<Entity>& roots) {
     for (Entity entity : entities) {
         destroying.erase({scene, entity});
     }
+    // a moved GameObject destroyed: its record goes
+    if (EntityHandle::hasMoveRecords()) {
+        EntityHandle::sweepMoves();
+    }
     if (destroyListener) {
         destroyListener(scene, entities);
     }
@@ -588,6 +593,10 @@ std::vector<Entity> ObjectManager::moveToScene(Scene* from, Entity root, Scene* 
     std::vector<Entity> originals(sources.rbegin(), sources.rend());
     from->destroyEntities(originals);
 
+    // the handles Lua still holds of the originals (a table, a closure, another script) follow
+    // them when next read
+    EntityHandle::recordMove(from, to, map);
+
     return copies;
 }
 
@@ -627,6 +636,7 @@ void ObjectManager::update(double deltatime) {
 
 void ObjectManager::forgetScene(Scene* scene) {
     SceneManager::forgetPendingMoves(scene);
+    EntityHandle::forgetMovesInto(scene);
     activeScenes.erase(std::remove(activeScenes.begin(), activeScenes.end(), scene), activeScenes.end());
     pendingDestroys.erase(std::remove_if(pendingDestroys.begin(), pendingDestroys.end(),
         [scene](const PendingDestroy& entry) { return entry.scene == scene; }), pendingDestroys.end());
@@ -634,6 +644,7 @@ void ObjectManager::forgetScene(Scene* scene) {
 
 void ObjectManager::clearAll() {
     pendingDestroys.clear();
+    EntityHandle::clearMoves();
     activeScenes.clear();
     destroyListener = nullptr;
     moveListener = nullptr;

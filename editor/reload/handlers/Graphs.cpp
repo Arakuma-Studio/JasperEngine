@@ -26,7 +26,8 @@ namespace fs = std::filesystem;
 namespace {
 
     // #607: the files whose errors the Console has, by the content it was told about: a file is
-    // reported once (the project-open scan, then the watcher only for a new content)
+    // reported once (the project-open scan, then the watcher only for a new content); a graph's
+    // content leaves out its GUID (graphFileFindings)
     std::map<std::string, uint64_t>& graphErrorsLogged() {
         static std::map<std::string, uint64_t> logged;
         return logged;
@@ -36,6 +37,13 @@ namespace {
         uint64_t hash = 1469598103934665603ull;
         for (char c : text) hash = (hash ^ static_cast<unsigned char>(c)) * 1099511628211ull;
         return hash;
+    }
+
+    // a graph file that is gone leaves the table: written again with the same broken content, it is told again
+    void forgetGoneGraph(const fs::path& projectRoot, const fs::path& path) {
+        std::error_code ec;
+        if (fs::exists(path, ec) || ec) return;
+        graphErrorsLogged().erase(ProjectChecks::projectRelative(projectRoot, path));
     }
 
 }
@@ -55,6 +63,12 @@ reload::GraphFileFindings reload::graphFileFindings(const fs::path& projectRoot,
         found.consoleLine = found.relative + " is not a graph file: " + problem + ". Fix the file (its editor cannot open it).";
         return found;
     }
+    // the content the Console was told about is the user's graph: the in-file identity the asset database
+    // writes into a new file (rewritten canonically) is no new content, or one save reads as two
+    graph::Graph content = loaded;
+    content.passthrough.erase("guid");
+    content.passthrough.erase("formerGuids");
+    found.contentHash = graphTextHash(graph::save(content));
     for (const std::string& warning : graph::fileWarnings(report)) {
         found.problems.push_back({{"path", found.relative}, {"severity", "warning"}, {"message", warning}});
     }
@@ -103,6 +117,7 @@ void reload::forgetLoggedGraphs() {
 void reload::addGraphFileProblems(Project& project, const fs::path& path, Json& problems) {
     const GraphFileFindings found = graphFileFindings(project.getProjectPath(), path);
     for (const Json& problem : found.problems) problems.push_back(problem);
+    if (found.relative.empty()) forgetGoneGraph(project.getProjectPath(), path);
     logGraphFindings(found);
 }
 
@@ -111,6 +126,8 @@ void reload::reloadGraphs(Context& ctx, const std::vector<fs::path>& external, c
         addGraphFileProblems(ctx.project, path, ctx.result.problems);
         ctx.service.recordDone("graph", path, 0.0);
     }
+    // (removed and moved-away files come as documents)
+    for (const fs::path& path : documents) forgetGoneGraph(ctx.project.getProjectPath(), path);
     std::vector<fs::path> reread = external;
     reread.insert(reread.end(), documents.begin(), documents.end());
     if (!reread.empty()) GraphDocument::filesChanged(reread);

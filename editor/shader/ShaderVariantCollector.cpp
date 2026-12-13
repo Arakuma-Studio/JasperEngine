@@ -42,6 +42,7 @@
 #include "component/WaterWakeComponent.h"
 #include "component/CameraComponent.h"
 #include "render/LightingTiers.h"
+#include "render/PostProcessingResolve.h"
 #include "device/QualityResolver.h"
 #include "component/SkyboxComponent.h"
 #include "component/SpriteBatchComponent.h"
@@ -315,7 +316,7 @@ namespace {
             readsSceneDepth(scene->getDefaultCustomShader(ShaderType::POINTS), {}) ||
             postProcessReadsDepth(scene) ||
             // depth of field's pre-pass (docs/specs/depth-of-field.md)
-            scene->getPostProcessing().depthOfFieldEnabled;
+            PostProcessingScene::passSettings(scene).depthOfFieldEnabled;
         environment.litQualityHigh = QualityResolver::litQuality(scene->getLitQuality()) == LitQuality::HIGH;
         // S57: capsule shadows of a scene enabling them; Tiled and contact shadows follow the
         // device's tier as well (lightingStates adds their other state); OIT a camera asking
@@ -334,7 +335,7 @@ namespace {
         environment.lightPatterns = (facts & FACT_LIGHT_PATTERNS) != 0;
         environment.bakedDepthTiles = (facts & FACT_BAKED_DEPTH_TILES) != 0;
         // S100: Cavity's depth programs with normals ('Cvn'; collectSceneUnderTier adds a script's switch)
-        environment.cavityNormals = scene->getPostProcessing().cavityEnabled;
+        environment.cavityNormals = PostProcessingScene::passSettings(scene).cavityEnabled;
         return environment;
     }
 
@@ -379,9 +380,10 @@ namespace {
     }
 
     // the states of the post-processing colour bit (RenderSystem::getPostProcessingTiers) the
-    // scene's variants can be in: its settings', and both when a script changes them
+    // scene's variants can be in: its settings' (with what its Post-processing Volumes turn on),
+    // and both when a script changes them
     std::vector<bool> postColorStates(Scene* scene, bool scriptsSetPostProcessing){
-        const bool own = RenderSystem::getPostProcessingTiers(scene->getPostProcessing()).tailColor;
+        const bool own = RenderSystem::getPostProcessingTiers(PostProcessingScene::passSettings(scene)).tailColor;
         if (scriptsSetPostProcessing)
             return {own, !own};
         return {own};
@@ -1729,8 +1731,11 @@ void editor::ShaderVariantCollector::collectScene(Scene* scene, const ShaderVari
     // project's settings decide which states exist; each distinct one is collected once.
     QualityResolver::pushState();
     std::set<std::string> resolved;
+    // the pass set's settings: the scene's, with what its Post-processing Volumes turn on
+    // (scene-rendering-controls R3), whatever the camera
+    const PostProcessingSettings passSettings = PostProcessingScene::passSettings(scene);
     auto collectUnderTier = [&](){
-        const PostProcessingTiers tiers = RenderSystem::getPostProcessingTiers(scene->getPostProcessing());
+        const PostProcessingTiers tiers = RenderSystem::getPostProcessingTiers(passSettings);
         const std::string signature = std::to_string(tiers.uberFeatures) + (tiers.uber ? "u" : "") + (tiers.tailColor ? "t" : "") +
             (QualityResolver::ssao(true) ? "s" : "") + (QualityResolver::bloom(true) ? "b" : "") +
             std::to_string((int)QualityResolver::litQuality(LitQuality::HIGH)) +
@@ -1800,7 +1805,7 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
         return scriptsSetPostProcessing &&
                std::find(scriptPostProcessingFields.begin(), scriptPostProcessingFields.end(), field) != scriptPostProcessingFields.end();
     };
-    const bool cavity = scene->getPostProcessing().cavityEnabled;
+    const bool cavity = PostProcessingScene::passSettings(scene).cavityEnabled;
     const bool scriptsSwitchCavity = scriptsName(getScriptableCavityFields()[0]);
     const bool scriptsPickCavityType = scriptsName(getScriptableCavityFields()[1]);
     // depth of field's pre-pass: a script naming its switch may turn it on (depth programs for all)
@@ -1857,7 +1862,7 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
     // leave them); a script naming the switches (none: all, as plausibleUberFeatures) may turn
     // them on
     {
-        const PostProcessingSettings& post = scene->getPostProcessing();
+        const PostProcessingSettings post = PostProcessingScene::passSettings(scene);
         const PostProcessingTiers tiers = RenderSystem::getPostProcessingTiers(post);
         const bool vignetteOrDither = (post.vignetteEnabled && post.vignetteIntensity > 0.0f) || post.ditherEnabled;
         bool namesEffect = false;
@@ -1908,7 +1913,7 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
     }
     if (stretchFill)
         keys.insert(ShaderPool::getShaderKey(ShaderType::BLIT, UBER_SHARP_BILINEAR));
-    for (uint32_t features : plausibleUberFeatures(scene->getPostProcessing(), scriptsSetPostProcessing, scriptPostProcessingFields)){
+    for (uint32_t features : plausibleUberFeatures(PostProcessingScene::passSettings(scene), scriptsSetPostProcessing, scriptPostProcessingFields)){
         keys.insert(ShaderPool::getShaderKey(ShaderType::BLIT, features));
         if (stretchFill)
             keys.insert(ShaderPool::getShaderKey(ShaderType::BLIT, features | UBER_SHARP_BILINEAR));
@@ -1924,7 +1929,7 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
         for (const std::string& name : scriptPostProcessingFields)
             namesEffect = namesEffect || std::find(getScriptableEffectFields().begin(), getScriptableEffectFields().end(), name) !=
                                          getScriptableEffectFields().end();
-        depthOfField = scene->getPostProcessing().depthOfFieldEnabled ||
+        depthOfField = PostProcessingScene::passSettings(scene).depthOfFieldEnabled ||
                        (scriptsSetPostProcessing && (!namesEffect || scriptsName("depthOfFieldEnabled")));
     }
     if (bloom || blur || halation || depthOfField){

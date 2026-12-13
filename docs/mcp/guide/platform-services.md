@@ -195,7 +195,7 @@ function Music:onVisibilityChanged(visible) self.sound.volume = visible and 1 or
 | `Screen.dpi`, `Screen.refreshRate` | `Screen.dpi`, `Screen.currentResolution.refreshRateRatio` | 0 = unknown dpi. iOS dpi is an approximation (163 / 132 points per inch); the web measures the refresh rate over its first frames |
 
 Device information is read once and cached; `getInternetReachability` is asked every time (cheap,
-but not for every frame). The pixel size stays `System.getScreenWidth()/getScreenHeight()`.
+but not for every frame). The pixel size is `Screen.width` / `Screen.height` (as `System.getScreenWidth()/getScreenHeight()`).
 
 ## Agents (MCP)
 

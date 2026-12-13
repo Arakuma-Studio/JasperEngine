@@ -4,6 +4,7 @@
 #include "ShaderLibraryMatrix.h"
 
 #include "pool/ShaderPool.h"
+#include "render/ViewDrawMode.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "subsystem/RenderSystem.h"
 #include "util/ProjectChecks.h"
@@ -330,6 +331,13 @@ std::vector<editor::ShaderLibraryMatrix::Variant> editor::ShaderLibraryMatrix::b
                     add(modeLabel + ", vertex color view " + (channel ? "a" : "rgb") + " [" + featureLabel(ShaderReference::getFeatures(referenceOf({}))) + "]",
                         referenceOf({}), ShaderType::MESH, view.properties | ShaderPool::getVertexColorViewProperties(channel));
                 }
+                // scene-rendering-controls R29: a library shader has no material channel hook, so
+                // its material Draw Modes' view is the stand-in over its own program
+                SubmeshShaderInputs materialInputs = inputs;
+                materialInputs.features = ShaderReference::getFeatures(depthReferenceOf(referenceOf({})));
+                const SubmeshShaderVariant materialView = RenderSystem::getSubmeshShaderVariant(environment, materialInputs);
+                add(modeLabel + ", material channel view [" + featureLabel(ShaderReference::getFeatures(referenceOf({}))) + "]",
+                    referenceOf({}), ShaderType::MESH, materialView.properties | ShaderPool::getMaterialChannelViewProperties(materialChannelOf(ViewDrawMode::ALBEDO)));
             }
 
             // the mesh variants, with the default features and with all of them
@@ -831,6 +839,51 @@ std::vector<editor::ShaderLibraryMatrix::Variant> editor::ShaderLibraryMatrix::b
             variant.properties |= ShaderPool::getVertexColorViewProperties(channel);
             add(std::string("vertex color view ") + (channel == 0 ? "rgb" : (channel == 1 ? "r" : "a")) + ", " + viewCase.label, variant, true);
         }
+    }
+    // scene-rendering-controls R29: the material channel Draw Modes' view, every channel on a lit
+    // textured, normal-mapped mesh; the ones that read maps or derivatives on the inputs they read
+    // them through (unlit, alpha clip, a second UV set, a painted terrain with holes)
+    {
+        SubmeshShaderInputs inputs = mesh;
+        inputs.lighting = MaterialLighting::PIXEL;
+        for (int mode = (int)ViewDrawMode::UNLIT; mode <= (int)ViewDrawMode::VALIDATE_ALBEDO; mode++){
+            SubmeshShaderVariant variant = RenderSystem::getSubmeshShaderVariant(worst, inputs);
+            variant.properties |= ShaderPool::getMaterialChannelViewProperties(materialChannelOf((ViewDrawMode)mode));
+            add("material channel view " + std::to_string(materialChannelOf((ViewDrawMode)mode)) + ", pixel", variant, true);
+        }
+        for (ViewDrawMode mode : {ViewDrawMode::UNLIT, ViewDrawMode::NORMALS, ViewDrawMode::MIPMAPS, ViewDrawMode::VALIDATE_ALBEDO}){
+            const uint64_t view = ShaderPool::getMaterialChannelViewProperties(materialChannelOf(mode));
+            const std::string label = "material channel view " + std::to_string(materialChannelOf(mode));
+            SubmeshShaderVariant unlit = RenderSystem::getSubmeshShaderVariant(MeshShaderEnvironment(), inputs);
+            unlit.properties |= view;
+            add(label + ", unlit", unlit, true);
+            SubmeshShaderInputs clipped = inputs;
+            clipped.alphaMode = MaterialAlphaMode::MASK;
+            clipped.texCoord2 = true;
+            SubmeshShaderVariant clip = RenderSystem::getSubmeshShaderVariant(worst, clipped);
+            clip.properties |= view;
+            add(label + ", alpha clip, uv2", clip, true);
+            SubmeshShaderInputs terrain = baseMeshInputs(nullptr);
+            terrain.terrain = true;
+            terrain.terrainBlendMaps = true;
+            terrain.terrainSurface = true;
+            terrain.baseColorTexture = true;
+            terrain.terrainHoles = true;
+            SubmeshShaderVariant painted = RenderSystem::getSubmeshShaderVariant(worst, terrain);
+            painted.properties |= view;
+            add(label + ", painted terrain with holes", painted, true);
+        }
+        Material masked = all;
+        masked.pbr.edit().vertexColor.use = VertexColorUse::MASKS;
+        masked.pbr.edit().vertexColor.r = VertexColorTarget::OCCLUSION;
+        masked.pbr.edit().vertexColor.b = VertexColorTarget::EMISSION;
+        SubmeshShaderInputs lobes = inputs;
+        lobes.vertexColor4 = true;
+        lobes.material = &masked;
+        lobes.pbrTransmission = true;
+        SubmeshShaderVariant variant = RenderSystem::getSubmeshShaderVariant(worst, lobes);
+        variant.properties |= ShaderPool::getMaterialChannelViewProperties(materialChannelOf(ViewDrawMode::AMBIENT_OCCLUSION));
+        add("material channel view 5, all lobes, masks", variant);
     }
     // and of a material with every lobe and its masks
     {

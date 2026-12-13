@@ -456,7 +456,9 @@ using namespace jasperengine::bundle;
         addLua(old, enemy, "enemy-old", oldEnemy);
         old.scriptProperties[enemy] = {{"speed", "number"}, {"target", "entity"}};
 
-        const auto tableWith = [&](std::vector<ScriptProperty> declared, int compat) {
+        // bundle:: by name: a unity build puts this source in one unit with tests that include
+        // script/LuaBinding.h, whose jasperengine::ScriptProperty made the bare name ambiguous
+        const auto tableWith = [&](std::vector<bundle::ScriptProperty> declared, int compat) {
             BundleManifest next = manifestOf("next", 200);
             LuaFile nextEnemy;
             nextEnemy.properties = std::move(declared);

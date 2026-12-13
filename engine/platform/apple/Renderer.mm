@@ -89,6 +89,8 @@ static CGSize _screenSize;
 - (void)drawInMTKView:(nonnull MTKView *)view
 {
     jasperengine::Engine::systemDraw();
+    // the frame's drawable is presented with its commit
+    jasperengine::Engine::systemFramePresented();
 }
 
 - (void)mtkView:(nonnull MTKView *)view drawableSizeWillChange:(CGSize)size

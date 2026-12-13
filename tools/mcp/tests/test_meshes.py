@@ -9,6 +9,9 @@ next, dry runs and failed batches that write nothing, undo and redo by hash, sam
 element cap and the editor selection, from_texture on a 4-colour checker with hard edges, the
 Vertex Color draw mode, get_model_info's facts, bake_mesh_colors' model and the CLI's schema.
 
+Material channel draw modes (docs/specs/scene-rendering-controls.md R25-R31, AC14): every key accepted and
+drawn unlike Shaded, kept in the workspace by name, a hook-less library shader named in next.
+
 .mesh assets (docs/specs/S98-editor-tooling-gaps.md F1, ledger E1: scene files embedded mesh buffers):
 - test_scene_save_moves_large_meshes_into_mesh_assets: a scene save writes a sphere's geometry to
   "<scene folder>/<scene name>/<GameObject>.mesh" and the scene names it instead of holding its buffers
@@ -506,6 +509,72 @@ async def test_mesh_colors_vertex_color_view(ed: Editor):
         ed.check(black >= 0.95 * len(green), f"channel g of red draws black: {black}/{len(green)} ({green[:4]})")
     finally:
         await ed.call("set_scene_camera", scene=s["scene"], display={"draw_mode": "shaded"})
+
+
+MATERIAL_DRAW_MODES = ["unlit", "albedo", "normals", "roughness", "metallic", "ambient_occlusion", "emission", "mipmaps", "validate_albedo"]
+
+
+def box_difference(a: list, b: list) -> float:
+    """the mean channel difference of two central boxes"""
+    total = sum(abs(x - y) for pa, pb in zip(a, b) for x, y in zip(pa, pb))
+    return total / max(1, 3 * min(len(a), len(b)))
+
+
+async def test_material_draw_modes(ed: Editor):
+    """scene-rendering-controls AC14 (R25, R30, R31): each material channel key is accepted and draws something else
+    than Shaded; the workspace keeps the mode by name; a library shader without the hook is named in next as drawn
+    slate; a bad key's error lists the new keys"""
+    ed.require_tools("set_scene_camera", "frame_entity", "select_entities", "set_properties", "delete_entities")
+    s = await setup(ed)
+    ball = (await ed.call("create_entity", scene=s["scene"], type="sphere", name="MaterialBall", position=[40, 0, 0]))["entity_id"]
+    # a mid grey dielectric: inside Validate Albedo's default range (sRGB luminance about 128)
+    await ed.call("set_properties", scene=s["scene"], entity=ball, values={"mesh": {"submeshes[0].material.baseColorFactor": [0.22, 0.22, 0.22, 1],
+                                                                                   "submeshes[0].material.metallicFactor": 0.0}})
+    await ed.call("select_entities", scene=s["scene"], entities=[])
+    await ed.call("frame_entity", scene=s["scene"], entity=ball)
+    toon = None
+    try:
+        await ed.call("set_scene_camera", scene=s["scene"], display={"draw_mode": "shaded"})
+        shaded = central_box(await ed.screenshot("scene", scene=s["scene"]))
+        for key in MATERIAL_DRAW_MODES:
+            r = await ed.call("set_scene_camera", scene=s["scene"], display={"draw_mode": key})
+            ed.check_eq(r["display"]["draw_mode"], key, f"{key} is accepted")
+            # (the view variants build off the main thread: wait until next stops saying so)
+            for _ in range(40):
+                if "still compiling" not in r.get("next", ""):
+                    break
+                await ed.call("wait", frames=5)
+                r = await ed.call("set_scene_camera", scene=s["scene"])
+            shot = central_box(await ed.screenshot("scene", scene=s["scene"]))
+            ed.check(box_difference(shaded, shot) > 3.0, f"{key} draws something else than Shaded ({shot[:2]} vs {shaded[:2]})")
+        workspace = (ed.project / ".jasperengine" / "user" / "workspace.yaml").read_text()
+        ed.check("drawMode: validate_albedo" in workspace, "the workspace keeps the mode by its key")
+        # R28, R31: the range is a project setting, shown on the next frame
+        inside = central_box(await ed.screenshot("scene", scene=s["scene"]))
+        grey = sum(1 for p in inside if abs(p[0] - p[2]) < 12)
+        ed.check(grey >= 0.9 * len(inside), f"mid grey inside the default range draws grey: {inside[:4]}")
+        await ed.call("set_project_settings", values={"materials.qa.validate_albedo_min_luminance": 200})
+        try:
+            dark = central_box(await ed.screenshot("scene", scene=s["scene"]))
+            red = sum(1 for p in dark if p[0] > p[1] + 80 and p[0] > p[2] + 80)
+            ed.check(red >= 0.9 * len(dark), f"below a minimum of 200 it draws red: {dark[:4]}")
+        finally:
+            await ed.call("set_project_settings", values={"materials.qa.validate_albedo_min_luminance": 30})
+        # an empty range is refused, with how to get there
+        await ed.check_error("set_project_settings", values={"materials.qa.validate_albedo_min_luminance": 250}, contains="Validate Albedo")
+
+        toon = (await ed.call("create_entity", scene=s["scene"], type="sphere", name="ToonBall", position=[42, 0, 0]))["entity_id"]
+        await ed.call("set_properties", scene=s["scene"], entity=toon, values={"mesh": {"submeshes[0].material.shader": "library:toon"}})
+        # (the mesh loads again on its new shader in the next frames)
+        await ed.call("wait", frames=4)
+        r = await ed.call("set_scene_camera", scene=s["scene"], display={"draw_mode": "albedo"})
+        ed.check("library:toon" in r.get("next", "") and "drawn slate" in r.get("next", ""), f"next names the stand-in: {r.get('next')}")
+
+        bad = await ed.call_raw("set_scene_camera", {"scene": s["scene"], "display": {"draw_mode": "albedo_view"}})
+        ed.check(bad.is_error and "validate_albedo" in bad.text and "ambient_occlusion" in bad.text, f"the error lists the keys: {bad.text}")
+    finally:
+        await ed.call("set_scene_camera", scene=s["scene"], display={"draw_mode": "shaded"})
+        await ed.call("delete_entities", scene=s["scene"], entities=[e for e in (ball, toon) if e is not None])
 
 
 async def test_bake_mesh_colors_model_has_color0(ed: Editor):

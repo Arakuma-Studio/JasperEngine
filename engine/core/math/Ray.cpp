@@ -16,6 +16,7 @@
 #ifdef JASPERENGINE_PHYSICS_3D
 #include "object/physics/Rigidbody.h"
 #include "util/JoltPhysicsAux.h"
+#include "physics/JoltSurfaceMaterial.h"
 #endif
 #include <algorithm>
 #include <stdlib.h>
@@ -460,6 +461,7 @@ RayReturn Ray::intersects(const Rigidbody& body) const{
 
             RayReturn result = {true, hit.mFraction, getPoint(hit.mFraction), Vector3(normal.GetX(), normal.GetY(), normal.GetZ()), body.getEntity(), colliderIndex};
             result.scene = body.getScene();
+            result.part = JoltSurfaceMaterial::anyParts() ? JoltSurfaceMaterial::partOf(shapeRef->GetMaterial(hit.mSubShapeID2)) : -1;
             return result;
         }
     }
@@ -481,6 +483,7 @@ RayReturn Ray::intersects(const Rigidbody& body, size_t shape) const{
 
                 RayReturn result = {true, hit.mFraction, getPoint(hit.mFraction), Vector3(normal.GetX(), normal.GetY(), normal.GetZ()), body.getEntity(), shape};
                 result.scene = body.getScene();
+                result.part = JoltSurfaceMaterial::anyParts() ? JoltSurfaceMaterial::partOf(bodycomp.colliders[shape].shape->GetMaterial(hit.mSubShapeID2)) : -1;
                 return result;
             }
         }
@@ -699,15 +702,18 @@ RayReturn Ray::cast(Scene* scene, RayFilter raytest, int broadPhaseLayer3D, bool
                 JPH::Vec3 normal = JPH::Vec3::sZero();
                 Entity entity = NULL_ENTITY;
                 size_t colliderIndex = 0;
+                int part = -1;
                 JPH::BodyLockRead lock(physicsSystem->getBodyLockInterface3D(), bodyId);
                 if (lock.Succeeded()){
                     const JPH::Body &hit_body = lock.GetBody();
                     normal = hit_body.GetWorldSpaceSurfaceNormal(subShapeId, ray.GetPointOnRay(fraction));
                     entity = PhysicsCallbacks::bodyEntity(hit_body.GetUserData());
                     colliderIndex = hit_body.GetShape()->GetSubShapeUserData(subShapeId);
+                    part = JoltSurfaceMaterial::anyParts() ? JoltSurfaceMaterial::partOf(hit_body.GetShape()->GetMaterial(subShapeId)) : -1;
                 }
                 RayReturn result = {true, fraction, getPoint(fraction), Vector3(normal.GetX(), normal.GetY(), normal.GetZ()), entity, colliderIndex};
                 result.scene = scene;
+                result.part = part;
                 return result;
             };
 

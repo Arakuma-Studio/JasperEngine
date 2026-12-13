@@ -24,6 +24,8 @@ namespace {
 
     HINSTANCE gInstance = nullptr;
     HWND gWindow = nullptr;
+    // System.quit before create(): no window to close yet (JasperEngineWin::init ends the run)
+    bool gQuitBeforeWindow = false;
     const wchar_t* gClassName = nullptr;
     bool gClassRegistered = false;
 
@@ -224,6 +226,7 @@ void WindowWin::destroy() {
         DestroyWindow(gWindow);
         gWindow = nullptr;
     }
+    gQuitBeforeWindow = false;
     if (gClassRegistered) {
         UnregisterClassW(gClassName, gInstance);
         gClassRegistered = false;
@@ -389,6 +392,11 @@ void WindowWin::setTitle(const std::string& title) {
 
 void WindowWin::quit() {
     if (gWindow) PostMessageW(gWindow, WM_CLOSE, 0, 0);
+    else gQuitBeforeWindow = true;
+}
+
+bool WindowWin::quitPending() {
+    return gQuitBeforeWindow;
 }
 
 void WindowWin::setMouseCursor(CursorType type) {

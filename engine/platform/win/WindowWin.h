@@ -97,6 +97,8 @@ namespace jasperengine {
         // Posts WM_CLOSE, so the caller's message handler runs its own shutdown
         // instead of the window disappearing from under a script call.
         static void quit();
+        // a quit() that came before the window existed (a script's System.quit in init())
+        static bool quitPending();
 
         static void setMouseCursor(CursorType type);
         static void setMouseMode(MouseMode mode);

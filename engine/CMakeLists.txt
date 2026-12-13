@@ -1951,6 +1951,7 @@ set(JASPERENGINE_SRCS
     core/object/environment/Fog.cpp
     core/object/environment/LocalVolumetricFog.cpp
     core/object/environment/FogZone.cpp
+    core/object/environment/PostProcessingVolume.cpp
     core/object/environment/ReflectionProbe.cpp
     core/object/environment/Skybox.cpp
     core/object/environment/Water.cpp
@@ -2007,6 +2008,9 @@ set(JASPERENGINE_SRCS
     core/physics/ConvexDecomposition.cpp
     core/physics/JoltShapeBuilder.cpp
     core/physics/JoltTerrainRefresh.cpp
+    core/physics/LaunchSolver.cpp
+    core/physics/PhysicsSurfaces.cpp
+    core/physics/PhysicsVolumes.cpp
     core/physics/PhysicsDebugLines.cpp
     core/physics/PhysicsMaterial.cpp
     core/physics/PhysicsQueries2D.cpp
@@ -2024,6 +2028,9 @@ set(JASPERENGINE_SRCS
     core/render/AtmospherePresets.cpp
     core/render/FogProfile.cpp
     core/render/FogResolve.cpp
+    core/render/PostProcessingProfile.cpp
+    core/render/PostProcessingResolve.cpp
+    core/render/RuntimeDecals.cpp
     core/render/AtmosphereQuality.cpp
     core/render/BufferRender.cpp
     core/render/CameraRender.cpp
@@ -2035,6 +2042,7 @@ set(JASPERENGINE_SRCS
     core/render/LineRibbonBuilder.cpp
     core/render/LodFade.cpp
     core/render/ObjectRender.cpp
+    core/render/RenderCost.cpp
     core/render/ShaderRender.cpp
     core/render/SSRProbeSlots.cpp
     core/render/SystemRender.cpp
@@ -2097,6 +2105,8 @@ set(JASPERENGINE_SRCS
     core/script/binding/DebugClassesLua.cpp
     core/script/binding/GameplayClassesLua.cpp
     core/script/binding/PhysicsQueriesLua.cpp
+    core/script/binding/PhysicsLaunchLua.cpp
+    core/script/binding/PhysicsVolumesLua.cpp
     core/script/binding/SplineClassesLua.cpp
     core/script/binding/TerrainClassesLua.cpp
     core/script/binding/VertexColorClassesLua.cpp
@@ -2247,6 +2257,7 @@ set(JASPERENGINE_SRCS
     core/profiler/EngineProfiling.cpp
     core/profiler/FrameTimes.cpp
     core/profiler/GpuMemory.cpp
+    core/profiler/LoadTiming.cpp
     core/profiler/PerfSampler.cpp
     core/profiler/Profiler.cpp
     core/profiler/ThreadCpuClock.cpp
@@ -2431,7 +2442,7 @@ if(JASPERENGINE_REMOTE_CONSOLE)
     list(APPEND JASPERENGINE_SRCS core/debug/RemoteConsole.cpp)
 endif()
 if(JASPERENGINE_TEST_RUNNER)
-    list(APPEND JASPERENGINE_SRCS core/test/TestOptions.cpp core/test/TestResults.cpp core/test/TestRunner.cpp core/test/TestScan.cpp
+    list(APPEND JASPERENGINE_SRCS core/test/ReplayTimings.cpp core/test/TestOptions.cpp core/test/TestResults.cpp core/test/TestRunner.cpp core/test/TestScan.cpp
                                   core/player/PlayerTests.cpp)
 endif()
 # Navigation (S19): navmeshes, crowds, grids, the NavigationSystem and its Lua objects
@@ -2582,8 +2593,10 @@ if(JASPERENGINE_TESTS)
     set_property(SOURCE core/pool/AnimationClipPool.cpp core/animation/ModelSubClips.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_ANIM_TEST_HOOKS)
     # the editor's Draw Modes (render/ViewDrawMode.h), which the GPU suites draw: on the sources that
-    # draw them (the headers declare the same whatever the define)
+    # draw them and the compiler that builds the material channel modes' variant (the headers
+    # declare the same whatever the define)
     set_property(SOURCE core/subsystem/RenderSystem.cpp core/subsystem/RenderSystemBatch.cpp core/subsystem/RenderSystemBakedLighting.cpp renders/sokol/SokolObject.cpp
+                        core/shader/ShaderVariantCompiler.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_VIEW_DRAW_MODES)
     # the test_tint GPU quirk (the equivalence checks' red control): its catalogue entry and its lever
     set_property(SOURCE core/device/GpuQuirks.cpp renders/sokol/SokolCamera.cpp
