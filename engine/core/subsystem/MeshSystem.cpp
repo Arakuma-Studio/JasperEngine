@@ -991,6 +991,11 @@ bool MeshSystem::usesTextureRect(const Submesh& submesh){
 }
 
 namespace{
+    // SpriteComponent::autoTexture of a texture id (32 bits: it sits in the component's padding)
+    uint32_t spriteTextureHash(const std::string& id){
+        return static_cast<uint32_t>(std::hash<std::string>{}(id));
+    }
+
     // a normalized frame rect's size in texels of a texture (no rect: the whole of it)
     void spriteFramePixels(const Rect& rect, unsigned int texWidth, unsigned int texHeight, unsigned int& width, unsigned int& height){
         const float w = std::fabs(rect.getWidth()) > 0.0f ? std::fabs(rect.getWidth()) : 1.0f;
@@ -1045,7 +1050,7 @@ bool MeshSystem::createSprite(SpriteComponent& sprite, MeshComponent& mesh, Came
         // is measured once, not on every frame
         if (textureSized)
             spriteFramePixels(mesh.submeshes[0].textureRect, texWidth, texHeight, sprite.autoWidth, sprite.autoHeight);
-        sprite.autoTexture = std::hash<std::string>{}(mainTexture.getId());
+        sprite.autoTexture = spriteTextureHash(mainTexture.getId());
     }
     const Vector2 pixels = spritePixelSize(sprite);
     const unsigned int width = (unsigned int)pixels.x;
@@ -1898,7 +1903,7 @@ Vector2 MeshSystem::spriteDrawnPixels(const SpriteComponent& sprite, const MeshC
         const Texture& texture = mesh->submeshes[0].material.baseColorTexture;
         const std::string& textureId = texture.getId();
         if (sprite.autoWidth > 0 && sprite.autoHeight > 0 && !sprite.needUpdateSprite && !sprite.needUpdateFrameRect &&
-                !textureId.empty() && std::hash<std::string>{}(textureId) == sprite.autoTexture){
+                !textureId.empty() && spriteTextureHash(textureId) == sprite.autoTexture){
             native = Vector2((float)sprite.autoWidth, (float)sprite.autoHeight);
         }else{
             // what createSprite will measure: the frame shown, in texels of its texture
@@ -8845,7 +8850,7 @@ bool MeshSystem::updateInlineAtlas(SpriteComponent& sprite, MeshComponent& mesh)
         // #549: the frame's size, as createSprite gives it (the source's: the page is not measured)
         sprite.autoWidth = (unsigned int)std::max(1L, std::lround(std::fabs(pixels.getWidth())));
         sprite.autoHeight = (unsigned int)std::max(1L, std::lround(std::fabs(pixels.getHeight())));
-        sprite.autoTexture = std::hash<std::string>{}(source);
+        sprite.autoTexture = spriteTextureHash(source);
     }
     if (texture.getPath() != page.texture){
         texture.setAlphaBorderAuto(true);
@@ -8925,7 +8930,7 @@ bool MeshSystem::createOrUpdateSprite(SpriteComponent& sprite, MeshComponent& me
     // again (an explicit size skips the compare)
     if (!sprite.needUpdateSprite && (sprite.width == 0 || sprite.height == 0)){
         const std::string& textureId = mesh.submeshes[0].material.baseColorTexture.getId();
-        if (!textureId.empty() && std::hash<std::string>{}(textureId) != sprite.autoTexture){
+        if (!textureId.empty() && spriteTextureHash(textureId) != sprite.autoTexture){
             sprite.needUpdateSprite = true;
         }
     }

@@ -93,11 +93,10 @@ namespace jasperengine{
         // draw mode draws the sprite's rect. Readers of the drawn size use spritePixelSize
         unsigned int width = 0;
         unsigned int height = 0;
-        // runtime: the native size MeshSystem last took from the frame shown (0: not yet) and a
-        // hash of the texture id it took it from, so another texture is measured again
+        // runtime: the native size MeshSystem last took from the frame shown (0: not yet); the
+        // texture it took it from is autoTexture (at the end)
         unsigned int autoWidth = 0;
         unsigned int autoHeight = 0;
-        uint64_t autoTexture = 0;
         // both axes native: Unity's Simple sprite (the Inspector's Native Size)
         bool isNativeSize() const { return width == 0 && height == 0; }
 
@@ -181,6 +180,9 @@ namespace jasperengine{
         size_t tagStep = 0;
         double tagElapsedMs = 0.0;
         float tagSpeed = 1.0f;
+        // runtime (#1006): a 32-bit hash of the texture id the native size was taken from, so
+        // another texture is measured again (in the tail padding after tagSpeed: no size cost)
+        uint32_t autoTexture = 0;
     };
 
     // the texels per world unit a pixelsPerUnit of a sprite or a tilemap stands for (0: the
