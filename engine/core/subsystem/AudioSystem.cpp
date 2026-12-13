@@ -3941,7 +3941,6 @@ int AudioSystem::stopFreeAndOneShots(const std::string& group){
         deferCall([group]() { stopFreeAndOneShots(group); });
         return 0;
     }
-    if (!inited) return 0;
     // every group is below Master
     bool all = group.empty() || group == "Master";
     std::set<std::string> groups;
@@ -3963,18 +3962,78 @@ int AudioSystem::stopFreeAndOneShots(const std::string& group){
             }
         }
     }
-    pruneVoices();
     std::vector<unsigned int> stopping;
-    for (const auto& [handle, record] : voices()) {
-        if (record.freeOrOneShot && (all || groups.count(record.groupId))) stopping.push_back(handle);
+    if (inited) {
+        pruneVoices();
+        for (const auto& [handle, record] : voices()) {
+            if (record.freeOrOneShot && (all || groups.count(record.groupId))) stopping.push_back(handle);
+        }
+        for (unsigned int handle : stopping) stopVoiceBecause(handle, "stop_all", 0);
     }
-    for (unsigned int handle : stopping) stopVoiceBecause(handle, "stop_all", 0);
-    // a scattered Audio.play fires no more either (an Ambience Zone's plays are the zones')
+    const auto stopped = [&](const std::string& groupId) { return all || groups.count(groupId) > 0; };
+    for (Scene* each : Engine::getSceneLayers()) {
+        if (std::shared_ptr<AudioSystem> system = each->findSystem<AudioSystem>()) system->dropPendingOneShots(stopped);
+    }
+    // a scattered Audio.play fires no more either (an Ambience Zone's plays are the zones'), and a play
+    // still waiting (its delay, a deferred call) whose voices would be stopped never starts: it has no
+    // voice yet, so its group is the one startFree would give them (#1071)
     std::lock_guard<std::recursive_mutex> lock(freeMutex());
     for (FreePlay& play : freePlays()) {
-        if (play.used && play.scattering && std::strcmp(play.ownerName, "free") == 0 && (all || groups.count(play.groupId))) releaseFreePlay(play);
+        if (!play.used) continue;
+        if (play.scattering) {
+            if (std::strcmp(play.ownerName, "free") == 0 && (all || groups.count(play.groupId))) releaseFreePlay(play);
+            continue;
+        }
+        if (!play.waiting || (std::strcmp(play.ownerName, "free") != 0 && std::strcmp(play.ownerName, "cue") != 0)) continue;
+        if (!all) {
+            std::string groupId;
+            if (!play.group.empty()) {
+                groupId = AudioMixer::findGroupId(play.group);
+            } else if (SoundEventLibrary::isEventName(play.name)) {
+                if (const SoundEventAsset* event = SoundEventLibrary::find(play.name)) groupId = play.owner->eventGroup(*event, "");
+            }
+            if (!groups.count(groupId)) continue;
+        }
+        releaseFreePlay(play);
     }
     return (int)stopping.size();
+}
+
+void AudioSystem::dropPendingOneShots(const std::function<bool(const std::string& groupId)>& stopped){
+    // the group its voice would get: the source's, or its event's (startEvent's rule)
+    const auto voiceGroup = [this](AudioSourceComponent& audio, Entity entity, bool isEvent, const std::string& name) {
+        const std::string groupId = resolveGroup(audio, entity);
+        const SoundEventAsset* event = isEvent ? SoundEventLibrary::find(name) : nullptr;
+        return event ? eventGroup(*event, groupId) : groupId;
+    };
+    // played, or its clip still loading, before this frame's update started it
+    auto audios = scene->getComponentArray<AudioSourceComponent>();
+    for (int i = 0; i < audios->size(); i++) {
+        AudioSourceComponent& audio = audios->getComponentFromIndex(i);
+        const Entity entity = audios->getEntity(i);
+        std::vector<AudioPendingOneShot>& pending = audio.pendingOneShots;
+        pending.erase(std::remove_if(pending.begin(), pending.end(), [&](const AudioPendingOneShot& shot) {
+            return stopped(voiceGroup(audio, entity, shot.isEvent, shot.filename));
+        }), pending.end());
+    }
+    // a queued trigger plays on its body's source, a pair's on both (drainTriggers): each stopped body is taken out
+    const auto stoppedAt = [&](Entity entity) {
+        AudioSourceComponent* audio = entity != NULL_ENTITY && scene->isEntityCreated(entity) ? scene->findComponent<AudioSourceComponent>(entity) : nullptr;
+        if (!audio) return true;
+        const bool isEvent = !audio->event.empty();
+        const std::string name = isEvent ? (audio->event.guid.isNull() ? audio->event.path : audio->event.guid.str()) : "";
+        return stopped(voiceGroup(*audio, entity, isEvent, name));
+    };
+    for (std::vector<TriggerEvent>* queue : {&triggerQueue, &contactQueue3D}) {
+        for (TriggerEvent& event : *queue) {
+            const bool otherPlays = event.other != NULL_ENTITY && event.other != event.entity;
+            if (stoppedAt(event.entity)) event.entity = NULL_ENTITY;
+            if (!otherPlays || stoppedAt(event.other)) event.other = NULL_ENTITY;
+        }
+        queue->erase(std::remove_if(queue->begin(), queue->end(), [](const TriggerEvent& event) {
+            return event.entity == NULL_ENTITY && event.other == NULL_ENTITY;
+        }), queue->end());
+    }
 }
 
 bool AudioSystem::freeIsValid(uint32_t id, uint32_t generation){
