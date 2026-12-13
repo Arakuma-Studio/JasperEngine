@@ -1576,10 +1576,38 @@ namespace {
         return 1;
     }
 
-    // the loaded chunk at the top becomes require's loader of the module kept under `key`: in the
-    // shared mode the module a run already made, else the chunk run once and kept
-    void shareModuleLoaderByKey(lua_State* L, const std::string& key) {
-        if (!sharedScriptModulesOn) return;
+    // Shared Script Modules off (#1010): a module (a file, or a bundle's copy, by its key) that runs
+    // as attached instances and as a require()d module is two separate states; said once per Play
+    // and module, when both exist. The instances' keys are kept by their registry ref, as made.
+    std::unordered_map<std::string, int> liveInstanceModules;
+    std::unordered_map<int, std::string> liveInstanceKeys;
+    std::set<std::string> requiredModuleKeys;
+    std::set<std::string> forkWarnedModules;
+
+    void warnForkedModule(const std::string& key, const std::string& shown) {
+        if (!forkWarnedModules.insert(key).second) return;
+        Log::warn("Lua: %s is attached to a GameObject and also loaded with require(): the required copy and the "
+                  "attached instances do not share module state (file-level locals, the class table). Project Settings > "
+                  "Scripting > Shared Script Modules makes them one module.", shown.c_str());
+    }
+
+    void clearModuleForks() {
+        liveInstanceModules.clear();
+        liveInstanceKeys.clear();
+        requiredModuleKeys.clear();
+        forkWarnedModules.clear();
+    }
+
+    // the loaded chunk at the top becomes require's loader of the module kept under `key` (`shown`
+    // names it to the user): in the shared mode the module a run already made, else the chunk run
+    // once and kept
+    void shareModuleLoaderByKey(lua_State* L, const std::string& key, const std::string& shown) {
+        if (!sharedScriptModulesOn) {
+            requiredModuleKeys.insert(key);
+            const auto live = liveInstanceModules.find(key);
+            if (live != liveInstanceModules.end() && live->second > 0) warnForkedModule(key, shown);
+            return;
+        }
         if (pushSharedModuleByKey(L, key)) {
             lua_remove(L, -2);
             lua_pushcclosure(L, returnSharedModule, 1);
@@ -1591,7 +1619,9 @@ namespace {
 
     // the same for the file `path` (content outside the bundles)
     void shareModuleLoader(lua_State* L, const std::string& path, bool preview) {
-        if (!preview) shareModuleLoaderByKey(L, sharedModuleKey(path));
+        if (preview) return;
+        const std::string key = sharedModuleKey(path);
+        shareModuleLoaderByKey(L, key, key);
     }
 
     // With content views a copy a bundle holds is one module per identity (its path and content
@@ -1671,7 +1701,7 @@ namespace {
         if (luaL_loadbuffer(L, reinterpret_cast<const char*>(source.bytes.data()), source.bytes.size(), chunkName.c_str()) == LUA_OK) {
             // tagged before the shared mode wraps it: the chunk's own cell names its view
             tagLuaViewChunk(L, -1, source.bundle, source.identity);
-            shareModuleLoaderByKey(L, source.identity);
+            shareModuleLoaderByKey(L, source.identity, path);
         }
         return true;
     }
@@ -2179,6 +2209,7 @@ void LuaBinding::cleanup(){
     ScriptScheduler::clear();
     releaseProfilerState();
     clearScriptChunks(luastate);
+    clearModuleForks();
     lua_reload::clearGenerations();
     if (luastate) {
         // the shared hook's clients stay armed for the next state (LuaHooks::stateCreated)
@@ -2342,6 +2373,8 @@ void LuaBinding::clearLoadedProjectModules() {
     // a new run: Data Assets and their classes are read again (what the last run changed is gone)
     DataAsset::clear(L);
     lua_reload::clearGenerations();
+    // a new run warns again about the files it forks
+    clearModuleForks();
     if (!L) return;
 
     // a shared module's state does not outlive its run
@@ -2492,6 +2525,10 @@ void LuaBinding::endPlaySession() {
         lua_setfield(L, LUA_REGISTRYINDEX, PLAY_GLOBALS_BEFORE);
     }
     lua_settop(L, top);
+
+    // the Play's modules do not reach edit mode (eval_lua, Edit Mode cases): require there loads
+    // the file again (#1010)
+    clearLoadedProjectModules();
 
     // The Play's garbage goes now, not during the next Play's frames: an editor session's heap
     // would otherwise carry every Play's leftovers into the collector's work (E135). Twice:
@@ -3008,6 +3045,15 @@ bool LuaBinding::createLuaScriptInstance(lua_State* L, Scene* scene, Entity enti
     }
 
     lua_pop(L, 1); // pop module
+    if (!shared && !preview) {
+        // the key require() uses for what this instance runs: the bundle's copy, else the file
+        // (sharedModuleKeyIn's answer, without resolving the view again)
+        const std::string shown = sharedModuleKey(scriptEntry.path.str());
+        const std::string key = copy.empty() ? shown : copy;
+        liveInstanceKeys[ref] = key;
+        ++liveInstanceModules[key];
+        if (requiredModuleKeys.count(key)) warnForkedModule(key, shown);
+    }
     ScriptMessages::notifyReceiversChanged(scene, entity);
     return true;
 }
@@ -3585,6 +3631,12 @@ void LuaBinding::releaseLuaScriptInstance(Scene* scene, ScriptEntry& scriptEntry
         lua_pop(luastate, 1);
     }
     removeScriptSubscriptions(ref);
+    const auto counted = liveInstanceKeys.find(ref);
+    if (counted != liveInstanceKeys.end()) {
+        const auto live = liveInstanceModules.find(counted->second);
+        if (live != liveInstanceModules.end() && live->second > 0) --live->second;
+        liveInstanceKeys.erase(counted);
+    }
     // the ref is free for another instance: its lifecycle state goes first
     ScriptRuntime::forgetInstance(scriptEntry.instance);
     releaseLuaRef(ref);

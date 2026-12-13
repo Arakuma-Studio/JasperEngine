@@ -97,7 +97,7 @@ an exported build's shutdown): `onApplicationQuit` to every script, then `onDisa
 
 | Step | What happens |
 |---|---|
-| Instance creation | Every Script component entry has an instance, enabled or not (Unity components exist when disabled), also on inactive GameObjects. The file's chunk is executed once **per instance** (compiled once, run per attached script); the instance gets its methods from the returned module table. So file-level `local` variables are per instance; `require`d modules are shared. `require` of an attached script's own file runs it once more as a module of its own: what it returns, and its file-level locals, are not any attached instance's (a `local instance` singleton read through `require` is another, empty one). Project setting `scripting.shared_script_modules` = true (1.1.1) runs each file once instead. |
+| Instance creation | Every Script component entry has an instance, enabled or not (Unity components exist when disabled), also on inactive GameObjects. The file's chunk is executed once **per instance** (compiled once, run per attached script); the instance gets its methods from the returned module table. So file-level `local` variables are per instance; a `require`d module that no GameObject has attached is one table for the running game (scene scripts, `*.test.lua` cases and `eval_lua` share it; Stop drops it). `require` of an attached script's own file runs it once more as a module of its own: what it returns, and its file-level locals, are not any attached instance's (a `local instance` singleton read through `require` is another, empty one); the Console warns once per Play. Project setting `scripting.shared_script_modules` = true (1.1.1) runs each file once instead. |
 | Fields set | `self.__name` (class name), `self.scene` (Scene userdata), `self.entity` (integer Entity id), then every property `self.<name>` = Inspector value (so a property hides a method of the same name: `check_script` and `check --lua` warn). |
 | References | After all instances of the scene exist, entity-reference properties are resolved (second pass). So in `init()` all references are valid, but the referenced script's own `init()` may not have run yet. |
 | Lifecycle | `init`, `onEnable`, `start`, ... as above. Register events in `init` (or `onEnable`, unregistering in `onDisable`). |
@@ -177,6 +177,7 @@ project turns it on; a Play or a game started after the change uses it):
 | The class table (`M.x = ...`, `M.cache`) | per instance | one table, shared |
 | `require` of an attached script's file | a copy of its own | the same class table, whatever spelling (`"a.b"`, `"a/b"`) |
 | `self.x = v` | per instance | per instance |
+| Hot reload | each instance takes the new code; the `require` copy is patched in place | the one table patched in place, its data kept |
 
 ```lua
 local hp = 100          -- on: ONE hp for every enemy; keep per-instance state in self.hp
@@ -188,7 +189,7 @@ end
 return Enemy
 ```
 
-A hot reload patches the one table in place (functions replaced, data kept). A Play's stop clears it.
+A Play's stop clears the shared modules.
 
 ### 1.2 `properties` entries
 
