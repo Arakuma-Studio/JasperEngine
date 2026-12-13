@@ -139,8 +139,11 @@ def write_textures(project: Path) -> None:
 
 
 def files_under(project: Path) -> set[str]:
-    # (the assets' S04 .meta sidecars aside)
-    return {p.relative_to(project).as_posix() for p in (project / "assets").rglob("*") if p.is_file() and p.suffix != ".meta"}
+    # (the assets' S04 .meta sidecars aside: the asset database writes them for every file, in the
+    # background, through a temporary sibling ".<name>.meta.<pid>-<n>.je-tmp" that is there for a
+    # millisecond: a snapshot that caught it found it gone at the comparison)
+    return {p.relative_to(project).as_posix() for p in (project / "assets").rglob("*")
+            if p.is_file() and p.suffix != ".meta" and not (p.name.startswith(".") and p.name.endswith(".je-tmp"))}
 
 
 def run_check(project: Path, *args: str) -> tuple[int, dict]:
@@ -199,7 +202,8 @@ async def test_preview_writes_nothing(ed: Editor):
     before = files_under(ed.project)
     r = await synth(ed)
     v = r.structured
-    check(files_under(ed.project) == before, "a preview writes nothing")
+    now = files_under(ed.project)
+    check(now == before, f"a preview writes nothing: added {sorted(now - before)}, removed {sorted(before - now)}")
     check(v["written"] is False and v["outputs"] == [], f"preview: {v}")
     check(v["seed"] == 7 and v["mode"] == "tileable" and v["quality"] == "draft", f"echoes: {v}")
     check((v["width"], v["height"]) == (64, 64), "size")

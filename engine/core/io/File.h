@@ -12,11 +12,27 @@
 
 #include "FileData.h"
 
+#include <memory>
+
 namespace jasperengine {
 
+    // A file read or written in place. A read of a content path (asset://, lua://, shader://,
+    // content://, asset-relative) that a mounted pack holds reads the pack's entry in parts
+    // (ResourcePack::RangeReader), with no FILE behind it (getFilePtr() is null); anything else,
+    // and every write, is the file system's file. Data::open reads in the same order.
     class JASPERENGINE_API File: public FileData {
+        friend class Data;
+        // its readBuild: the build's own copy, the bundles' layer passed by
+        friend class ResourcePack;
     protected:
         FILE *fileHandle;
+        // the pack's entry, when it is one (shared by copies, as the FILE is)
+        struct Packed;
+        std::shared_ptr<Packed> packed;
+
+    private:
+        // the file system's file alone (Data::open asked the pack already)
+        unsigned int openOnDisk(const char *aFilename, bool write);
 
     public:
 
