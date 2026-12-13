@@ -2622,8 +2622,13 @@ namespace jasperengine{
 		std::string postLutPath;
 		bool postLutFlipGreen = false;
 		std::shared_ptr<const CubeLut> postLut;
-		// the bake buffer, kept between bakes
-		std::vector<uint8_t> postLutPixels;
+		// each colour LUT's last bake, kept between bakes; it goes up once before the next pass
+		// samples it (uploadPostColorLuts): sokol takes one update per image and frame, and a
+		// scene's load and its first frame, or an apply and R8's throttle, may both bake one
+		std::vector<uint8_t> postTailLutPixels;
+		std::vector<uint8_t> postGradeLutPixels;
+		bool postTailLutPending = false;
+		bool postGradeLutPending = false;
 		bool postProcessKeepsOriginal = false; // a pass after the first reads the original scene
 		bool postProcessNeedsDepth;            // a pass samples the depth texture
 		bool postProcessNeedsGBuffer;          // a pass samples the G-buffer (needs SSR)
@@ -3055,6 +3060,7 @@ namespace jasperengine{
 		// targetHeight pixels; the post colour block (tiny block, frame and Lit's) and LUT of a draw
 		void applyPostProcessing();
 		void bakePostColorLut(TextureRender& texture, int& textureSize, PostColorLut::Stage stage);
+		void uploadPostColorLuts();
 		void setPassPostColor(const post_color_t& postColor);
 		void fillPassPostColor(bool active, const Rect& viewport, float targetHeight);
 		void applyPostColor(ObjectRender& render, const ShaderLibraryBindings& bindings);

@@ -6,7 +6,8 @@
 // shell rebakes the colour LUT at most 15 times a second and, once it stops, the frame is the exact
 // resolved look; a scene without a volume bakes nothing after its first bake; a cave on a new
 // scene's settings darkens inside only; a second view resolves at its own camera with its own LUT;
-// a bake the throttle holds back leaves the LUTs unsettled. The throttle reads a
+// a bake the throttle holds back leaves the LUTs unsettled; two bakes before one frame draw it with
+// the later (one upload per image and frame). The throttle reads a
 // clock the test steps 1/60 s per frame, so the counts do not depend on the machine's speed. A white sky fills
 // the view (the sky's shader applies the post-processing colour as every scene shader).
 
@@ -460,6 +461,38 @@ TEST_F(PostProcessingVolumeGpu, ThrottledBakeKeepsTheLutUnsettled){
     EXPECT_FALSE(render().isPostLutSettled()) << "a held-back bake is not settled";
     ASSERT_TRUE(settle());
     EXPECT_TRUE(render().isPostLutSettled());
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(PostProcessingVolumeGpu, TwoBakesBeforeAFrameDrawItWithTheLater){
+    // a scene's load bakes the LUT in its first update, and its first frame bakes it again when
+    // the settings changed between them (a volume or a script's settings): sokol takes one update
+    // per image and frame, so the frame draws with one upload, of the later values
+    JASPER_REQUIRE_GPU();
+    loaded();
+    auto exposed = [this](float exposure){
+        PostProcessingSettings settings = scene.getPostProcessing();
+        settings.exposure = exposure;
+        scene.setPostProcessing(settings);
+    };
+    exposed(-2.0f);
+    GpuEnvironment::drawFrames(2);
+    const int twoDown = centreRed();
+    exposed(-1.0f);
+    GpuEnvironment::drawFrames(2);
+    const int oneDown = centreRed();
+    ASSERT_GT(oneDown, twoDown + 10) << "one stop apart";
+
+    // the load's first update (RenderSystem::load) bakes two stops down, the frame one stop down
+    exposed(-2.0f);
+    const uint32_t bakes = render().getPostLutBakeCount();
+    render().update(0.0);
+    ASSERT_EQ(render().getPostLutBakeCount(), bakes + 1) << "the update baked";
+    exposed(-1.0f);
+    GpuEnvironment::drawFrames(1);
+    ASSERT_EQ(render().getPostLutBakeCount(), bakes + 2) << "and the frame baked again";
+    EXPECT_LE(std::abs(centreRed() - oneDown), 1) << "the frame draws with the later bake (two stops down: " << twoDown << ")";
+    EXPECT_TRUE(render().isPostLutCurrent());
     EXPECT_NO_ENGINE_ERRORS();
 }
 

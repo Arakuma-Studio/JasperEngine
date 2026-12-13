@@ -1384,6 +1384,8 @@ void RenderSystem::destroy(){
     // the post-processing LUTs, rebaked by the next applyPostProcessing
     postTailLut.destroyTexture();
     postTailLutSize = 0;
+    postTailLutPending = false;
+    postGradeLutPending = false;
     ssrIdentityLut.destroyTexture();
     ssrIdentityLutFailed = false;
     passPostColorLut = nullptr;
@@ -5868,8 +5870,27 @@ void RenderSystem::bakePostColorLut(TextureRender& texture, int& textureSize, Po
         shaper = getPostColorShaper(settings, n, postLut.get());
         postTailShaper = shaper;
     }
-    PostColorLut::bake(settings, postLut.get(), stage, n, postLutPixels, shaper);
-    texture.updateTexture(postLutPixels.data(), postLutPixels.size());
+    // (uploaded before the next pass: a later bake of the same frame replaces this one)
+    if (stage == PostColorLut::Stage::GRADE){
+        PostColorLut::bake(settings, postLut.get(), stage, n, postGradeLutPixels, shaper);
+        postGradeLutPending = true;
+    }else{
+        PostColorLut::bake(settings, postLut.get(), stage, n, postTailLutPixels, shaper);
+        postTailLutPending = true;
+    }
+}
+
+void RenderSystem::uploadPostColorLuts(){
+    if (postTailLutPending){
+        postTailLutPending = false;
+        if (postTailLut.isCreated())
+            postTailLut.updateTexture(postTailLutPixels.data(), postTailLutPixels.size());
+    }
+    if (postGradeLutPending){
+        postGradeLutPending = false;
+        if (postGradeLut.isCreated())
+            postGradeLut.updateTexture(postGradeLutPixels.data(), postGradeLutPixels.size());
+    }
 }
 
 void RenderSystem::applyPostProcessing(){
@@ -6132,6 +6153,8 @@ void RenderSystem::swapViewPostProcessing(uint32_t viewId){
 }
 
 bool RenderSystem::beginViewPostProcessing(uint32_t viewId, Entity camera, const Vector3& position){
+    // the frame's own bakes go up before the view's LUTs take the bake buffers
+    uploadPostColorLuts();
     if (!postResolveActive || !framePostProcessing || !postVolumeRender || viewId == 0)
         return false;
     PostVolumeRender::View& view = postVolumeRender->views[viewId];
@@ -6164,6 +6187,7 @@ bool RenderSystem::beginViewPostProcessing(uint32_t viewId, Entity camera, const
         bakePostColorLut(postTailLut, postTailLutSize, postTiers.tailGrade ? PostColorLut::Stage::ALL : PostColorLut::Stage::CURVE);
     if (grade)
         bakePostColorLut(postGradeLut, postGradeLutSize, PostColorLut::Stage::GRADE);
+    uploadPostColorLuts();
     markPostLutBaked();
     view.bakedRevision = postApplyRevision;
     return true;
@@ -22016,6 +22040,8 @@ void RenderSystem::draw(){
     syncWaterInteraction();
     // the scene lights' records, before any pass draws a mesh reading them (once a frame)
     syncLightRecords();
+    // the colour LUTs' last bakes of the update, before any pass samples them (once a frame)
+    uploadPostColorLuts();
     beginBatchFrame();
     {
         JE_PROFILE_SCOPE("Render Frame Passes");
@@ -25492,6 +25518,8 @@ void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
     // pipelines are baked at load: a camera needing a new one reloads the objects on
     // the next update, and until then they skip its pass
     viewPipelines |= colorPipeline(*sceneCamera, true);
+    // the frame's colour LUTs, as draw() uploads them, for a scene drawn only through views
+    uploadPostColorLuts();
 
     // documents of a view without editor overlays (the editor's Game view) render at the
     // view's size; the editor commits a sokol frame per view, so a Scene view frame that
