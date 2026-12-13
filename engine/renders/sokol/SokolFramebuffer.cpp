@@ -415,6 +415,8 @@ bool SokolFramebuffer::createFramebuffer(const FramebufferDesc& desc){
 }
 
 void SokolFramebuffer::initializeAttachments(size_t faces){
+    // new images: no pass has drawn them yet
+    drawn = false;
 #if defined(SOKOL_VULKAN)
     // A camera texture can be sampled before its camera has rendered once.
     // Give new attachments defined contents and a shader-readable layout.
@@ -446,6 +448,7 @@ void SokolFramebuffer::initializeAttachments(size_t faces){
 }
 
 void SokolFramebuffer::destroyFramebuffer(){
+    drawn = false;
     // the views and images of a lost context went with it (their ids may be other objects' now):
     // only forgotten (its textures forget theirs)
     const bool current = isCurrent();

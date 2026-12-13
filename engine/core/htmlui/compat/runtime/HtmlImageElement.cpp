@@ -5,7 +5,10 @@
 
 #include "htmlui/compat/runtime/CompatProperties.h"
 
+#include "HtmlUITexture.h"
 #include "Log.h"
+#include "RmlRenderer.h"
+#include "texture/Framebuffer.h"
 
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -20,8 +23,12 @@
 #include <RmlUi/Core/StyleSheetSpecification.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
+#include <mutex>
 #include <sstream>
+#include <unordered_map>
+#include <vector>
 
 using namespace jasperengine;
 using namespace jasperengine::htmlui::compat;
@@ -66,11 +73,161 @@ bool jasperengine::htmlui::compat::computeObjectFit(ObjectFit fit, Rml::Vector2f
     return true;
 }
 
+namespace {
+
+    // #1078: the elements showing each live target. Framebuffer's destructor reads it (any
+    // thread): an atomic count first, so a process with no bound element takes no lock
+    struct HtmlImageBoundTargets {
+        std::mutex mutex;
+        std::unordered_multimap<const Framebuffer*, HtmlImageElement*> elements;
+        std::atomic<size_t> count{0};
+    };
+
+    // never destroyed: a Framebuffer destroyed at exit still finds it
+    HtmlImageBoundTargets& htmlImageBoundTargets(){
+        static HtmlImageBoundTargets* targets = new HtmlImageBoundTargets();
+        return *targets;
+    }
+
+}
+
 RMLUI_RTTI_Define(HtmlImageElement)
 
 HtmlImageElement::HtmlImageElement(const Rml::String& tag): Rml::Element(tag) {}
 
-HtmlImageElement::~HtmlImageElement() = default;
+HtmlImageElement::~HtmlImageElement(){
+    unregisterBound();
+    // RmlUi gives the handle back to the renderer, which deletes the HtmlUITexture
+    releaseBoundTexture();
+}
+
+void HtmlImageElement::unregisterBound(){
+    if (!boundTarget)
+        return;
+    HtmlImageBoundTargets& targets = htmlImageBoundTargets();
+    std::lock_guard<std::mutex> lock(targets.mutex);
+    auto range = targets.elements.equal_range(boundTarget);
+    for (auto it = range.first; it != range.second; ++it){
+        if (it->second == this){
+            targets.elements.erase(it);
+            targets.count.store(targets.elements.size());
+            break;
+        }
+    }
+}
+
+void HtmlImageElement::releaseBoundTexture(){
+    // (boundLive is not touched: RmlUi may have released it already, a view loss)
+    boundTexture.Release();
+    boundLive = nullptr;
+}
+
+void HtmlImageElement::setBoundTexture(Framebuffer* framebuffer){
+    if (bound && framebuffer && framebuffer == boundTarget)
+        return;
+    unregisterBound();
+    releaseBoundTexture();
+    bound = framebuffer != nullptr;
+    boundTarget = framebuffer;
+    boundSize = framebuffer ? Rml::Vector2i((int)framebuffer->getWidth(), (int)framebuffer->getHeight()) : Rml::Vector2i(0, 0);
+    if (framebuffer){
+        HtmlImageBoundTargets& targets = htmlImageBoundTargets();
+        std::lock_guard<std::mutex> lock(targets.mutex);
+        targets.elements.emplace(framebuffer, this);
+        targets.count.store(targets.elements.size());
+    }
+    // unbound: `src` (unchanged meanwhile) loads again
+    sourceDirty = true;
+    geometryDirty = true;
+    DirtyLayout();
+}
+
+void HtmlImageElement::forgetFramebuffer(const Framebuffer* framebuffer){
+    HtmlImageBoundTargets& targets = htmlImageBoundTargets();
+    if (!framebuffer || targets.count.load() == 0)
+        return;
+    std::vector<HtmlImageElement*> gone;
+    {
+        std::lock_guard<std::mutex> lock(targets.mutex);
+        auto range = targets.elements.equal_range(framebuffer);
+        for (auto it = range.first; it != range.second; ++it)
+            gone.push_back(it->second);
+        targets.elements.erase(framebuffer);
+        targets.count.store(targets.elements.size());
+    }
+    for (HtmlImageElement* element : gone)
+        element->targetGone();
+}
+
+bool HtmlImageElement::contextShowsTarget(const Rml::Context* context){
+    HtmlImageBoundTargets& targets = htmlImageBoundTargets();
+    if (!context || targets.count.load() == 0)
+        return false;
+    std::lock_guard<std::mutex> lock(targets.mutex);
+    for (const auto& entry : targets.elements){
+        if (entry.second->GetContext() == context && entry.second->IsVisible(true))
+            return true;
+    }
+    return false;
+}
+
+void HtmlImageElement::targetGone(){
+    // (already out of the registry) nothing samples the freed image from now on
+    releaseBoundTexture();
+    boundTarget = nullptr;
+    geometryDirty = true;
+}
+
+HtmlImageElement::BoundState HtmlImageElement::getBoundState() const{
+    if (!bound)
+        return BoundState::NONE;
+    if (!boundTarget)
+        return BoundState::DESTROYED;
+    FramebufferRender& render = boundTarget->getRender();
+    if (render.getNumColorAttachments() < 1)
+        return BoundState::NO_COLOR;
+    if (!boundTarget->isCreated() || !render.isDrawn())
+        return BoundState::NOT_DRAWN;
+    return BoundState::LIVE;
+}
+
+TextureRender* HtmlImageElement::boundRender() const{
+    if (getBoundState() != BoundState::LIVE)
+        return nullptr;
+    return &boundTarget->getRender().getColorTexture();
+}
+
+bool HtmlImageElement::createBoundTexture(const Rml::CallbackTextureInterface& textureInterface){
+    boundLive = nullptr;
+    if (!boundTarget || boundSize.x <= 0 || boundSize.y <= 0)
+        return false;
+    // the target's image, owned by its Framebuffer: the renderer never destroys it
+    HtmlUITexture* created = new HtmlUITexture();
+    created->kind = HtmlUITexture::Kind::EXTERNAL;
+    created->render = boundRender();
+    created->width = boundSize.x;
+    created->height = boundSize.y;
+    // its texels change with no version the UI sees: a frame drawing it is always drawn (S92 R2)
+    created->liveContent = true;
+    textureInterface.SetTextureHandle(reinterpret_cast<Rml::TextureHandle>(created), boundSize);
+    boundLive = created;
+    return true;
+}
+
+void HtmlImageElement::OnUpdate(){
+    Rml::Element::OnUpdate();
+    if (!boundTarget)
+        return;
+    // a target made again at another size: a new natural size and texture
+    const Rml::Vector2i size((int)boundTarget->getWidth(), (int)boundTarget->getHeight());
+    if (size != boundSize){
+        boundSize = size;
+        releaseBoundTexture();
+        sourceDirty = true;
+        geometryDirty = true;
+        DirtyLayout();
+    }
+}
 
 void HtmlImageElement::ensureLoaded(){
     if (!sourceDirty)
@@ -84,6 +241,16 @@ void HtmlImageElement::ensureLoaded(){
     natural = Rml::Vector2f(0, 0);
     isSprite = false;
     spriteTexture = Rml::Texture();
+
+    if (bound){
+        // #1078: the target's texels at the image's scale; `src`, `sprite` and `rect` wait
+        hasSourceRect = false;
+        if (boundSize.x > 0 && boundSize.y > 0){
+            natural = Rml::Vector2f(boundSize) * Rml::ElementUtilities::GetDensityIndependentPixelRatio(this);
+            loaded = true;
+        }
+        return;
+    }
 
     // RmlUi's sprites first (RML documents)
     const std::string spriteName = GetAttribute<Rml::String>("sprite", "");
@@ -189,7 +356,26 @@ void HtmlImageElement::generateGeometry(){
 
     // the object's drawn size (for SVG rasterization): the quad before cropping
     const Rml::Vector2f drawn(quad.rect.width / std::max(1e-4f, quad.u1 - quad.u0), quad.rect.height / std::max(1e-4f, quad.v1 - quad.v0));
-    texture = isSprite ? spriteTexture : image.texture(this, drawn);
+    if (bound){
+        // an HtmlUITexture is the RmlRenderer's: another render interface (the check's, which
+        // draws nothing) would never give it back to be deleted
+        if (!boundTarget || !RmlRenderer::forContext(GetContext()))
+            return;
+        if (!boundTexture)
+            boundTexture = renderManager->MakeCallbackTexture([this](const Rml::CallbackTextureInterface& textureInterface) -> bool {
+                return createBoundTexture(textureInterface);
+            });
+        texture = Rml::Texture(boundTexture);
+        // a render target samples with its own wrap (a camera's repeats): the quad stops half a
+        // texel inside the edges it reaches, so linear filtering never takes the opposite edge
+        const float halfU = 0.5f / (float)std::max(boundSize.x, 1), halfV = 0.5f / (float)std::max(boundSize.y, 1);
+        quad.u0 = std::max(quad.u0, halfU);
+        quad.u1 = std::min(quad.u1, 1.0f - halfU);
+        quad.v0 = std::max(quad.v0, halfV);
+        quad.v1 = std::min(quad.v1, 1.0f - halfV);
+    }else{
+        texture = isSprite ? spriteTexture : image.texture(this, drawn);
+    }
 
     // a sprite or rect: the coordinates inside that part of the texture
     if (hasSourceRect){
@@ -204,7 +390,7 @@ void HtmlImageElement::generateGeometry(){
     // image-color x opacity, as RmlUi's img; a monochrome currentColor SVG x the CSS color too
     const Rml::ComputedValues& computed = GetComputedValues();
     Rml::Colourb base = computed.image_color();
-    if (!isSprite && image.tintsWithColor()){
+    if (!bound && !isSprite && image.tintsWithColor()){
         const Rml::Colourb color = computed.color();
         base = Rml::Colourb((Rml::byte)((base.red * color.red + 127) / 255), (Rml::byte)((base.green * color.green + 127) / 255),
                             (Rml::byte)((base.blue * color.blue + 127) / 255), (Rml::byte)((base.alpha * color.alpha + 127) / 255));
@@ -218,6 +404,14 @@ void HtmlImageElement::OnRender(){
     ensureLoaded();
     if (geometryDirty)
         generateGeometry();
+    // what the target holds where the document draws: the frame's camera image, or nothing while
+    // the target is not made, made and not drawn yet (uninitialised texels), or has no colour
+    if (boundTexture){
+        // made again by the callback when RmlUi released it (a view loss): boundLive is current after
+        Rml::Texture current = boundTexture;
+        if (current.GetDimensions().x > 0 && boundLive)
+            boundLive->render = boundRender();
+    }
     // trimmed to the content edge curve of a rounded box, as in CSS (a round avatar; the fork's
     // P4-G1)
     geometry.Render(this, texture);
@@ -231,6 +425,7 @@ void HtmlImageElement::OnAttributeChange(const Rml::ElementAttributes& changed_a
     Rml::Element::OnAttributeChange(changed_attributes);
     if (changed_attributes.count("src") || changed_attributes.count("sprite") || changed_attributes.count("rect") ||
         changed_attributes.count("decoding")){
+        // (a bound target keeps showing; `src` loads when it is unbound)
         sourceDirty = true;
         DirtyLayout();
     }
