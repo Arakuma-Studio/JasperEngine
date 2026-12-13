@@ -288,12 +288,15 @@ namespace jasperengine::editor{
         // a place whose Sound Events and snapshot play while the listener is in it (docs/specs/ambience-zones.md R7)
         AmbienceZoneComponent,
         // a UI element pinned over a world target (indicators-camera-avoidance-stick-response R8)
-        WorldMarkerComponent
+        WorldMarkerComponent,
+        // a place with its own post-processing look, blended by the camera's position
+        // (docs/specs/scene-rendering-controls.md R1)
+        PostProcessingVolumeComponent
     };
 
     // The last ComponentType: loops over every type (MCP lists, name lookups) run to it.
     // Move it with each new type appended above.
-    constexpr ComponentType LastComponentType = ComponentType::WorldMarkerComponent;
+    constexpr ComponentType LastComponentType = ComponentType::PostProcessingVolumeComponent;
     constexpr int ComponentTypeCount = static_cast<int>(LastComponentType) + 1;
     // (S12's name for it)
     constexpr ComponentType LAST_COMPONENT_TYPE = LastComponentType;

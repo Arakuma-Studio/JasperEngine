@@ -1208,6 +1208,144 @@ TEST_F(SoundEventRuntimeTest, SceneTeardownEndsItsFreeVoices) {
     EXPECT_EQ(AudioSystem::getVoiceCount(), 0u);
 }
 
+// #1071: Audio.stopAll cancels the plays still waiting on their delay by the rule it stops voices by, on the
+// deterministic driver at a fixed 1/30 s: play at frame N, stopAll at N+1, then past the delay
+
+namespace {
+
+    class AudioStopPendingTest : public SoundEventRuntimeTest {
+    protected:
+        void SetUp() override {
+            SoundEventRuntimeTest::SetUp();
+            AudioSystem::close();
+            AudioSystem::setBackend(AudioBackend::Deterministic);
+            std::string error;
+            ASSERT_TRUE(AudioMixer::loadFromText(R"({"format": "jasperengine.mixer", "version": 1, "groups": [
+                {"id": "00000001", "name": "Master", "parent": null},
+                {"id": "5fx00001", "name": "SFX", "parent": "00000001"},
+                {"id": "5fx00021", "name": "Action", "parent": "5fx00001"},
+                {"id": "5fx00002", "name": "UI", "parent": "00000001"}]})", "m.mixer", &error)) << error;
+        }
+
+        void TearDown() override {
+            SoundEventRuntimeTest::TearDown();
+            AudioSystem::setBackend(AudioBackend::Null);
+        }
+
+        void frame() {
+            const double dt = 1.0 / 30.0;
+            AudioMixer::update(dt, dt);
+            scene->getSystem<AudioSystem>()->update(dt);
+            AudioSystem::pumpDeterministic(dt);
+        }
+
+        bool started(const std::string& clip) const {
+            for (const AudioVoiceLine& line : starts()) {
+                if (line.clip == clip) return true;
+            }
+            return false;
+        }
+
+        // c0 on Action, c1 on UI, c2 on no group (Master), each 0.2 s late; true for each that started
+        std::vector<bool> playThenStop(const std::string& group) {
+            PlayOptions options;
+            options.scene = scene;
+            options.delay = 0.2f;
+            options.group = "Action";
+            SoundHandle action = Audio::play("c0.wav", options);
+            options.group = "UI";
+            SoundHandle ui = Audio::play("c1.wav", options);
+            options.group = "";
+            SoundHandle master = Audio::play("c2.wav", options);
+            frame();
+            Audio::stopAll(group);
+            const std::vector<bool> validAfterStop = {action.isValid(), ui.isValid(), master.isValid()};
+            for (int i = 0; i < 10; i++) frame();
+            const std::vector<bool> out = {started("c0.wav"), started("c1.wav"), started("c2.wav")};
+            for (size_t i = 0; i < out.size(); i++) {
+                EXPECT_EQ(validAfterStop[i], out[i]) << "the handle of play " << i << " says what happens to it";
+            }
+            return out;
+        }
+    };
+
+}
+
+TEST_F(AudioStopPendingTest, StopAllOfTheGroupCancelsItsWaitingPlay) {
+    ASSERT_TRUE(AudioSystem::init());
+    EXPECT_EQ(playThenStop("Action"), (std::vector<bool>{false, true, true})) << "Action, UI, Master";
+}
+
+TEST_F(AudioStopPendingTest, StopAllOfAnAncestorGroupCancelsTheWaitingPlayBelowIt) {
+    ASSERT_TRUE(AudioSystem::init());
+    EXPECT_EQ(playThenStop("SFX"), (std::vector<bool>{false, true, true})) << "Action, UI, Master";
+}
+
+TEST_F(AudioStopPendingTest, StopAllOfMasterOrOfNoGroupCancelsEveryWaitingPlay) {
+    ASSERT_TRUE(AudioSystem::init());
+    EXPECT_EQ(playThenStop("Master"), (std::vector<bool>{false, false, false})) << "Action, UI, Master";
+    lines.clear();
+    EXPECT_EQ(playThenStop(""), (std::vector<bool>{false, false, false})) << "Action, UI, Master";
+}
+
+TEST_F(AudioStopPendingTest, StopAllCancelsAWaitingPlayBeforeTheOutputOpens) {
+    ASSERT_FALSE(AudioSystem::isInited()) << "the waiting plays are the first sounds";
+    EXPECT_EQ(playThenStop("Action"), (std::vector<bool>{false, true, true})) << "Action, UI, Master";
+}
+
+// a source's one-shot is one of stopAll's voices before it starts too: played this frame before the audio
+// update, its clip still loading, or a trigger queued
+TEST_F(AudioStopPendingTest, StopAllDropsASourcesOneShotQueuedBeforeTheAudioUpdate) {
+    AudioSource action = source();
+    action.loadSound("c3.wav");
+    action.setOutputGroup("Action");
+    AudioSource ui = source();
+    ui.loadSound("c3.wav");
+    ui.setOutputGroup("UI");
+    frame();
+    action.playOneShot("c0.wav");
+    ui.playOneShot("c1.wav");
+    Audio::stopAll("SFX");
+    for (int i = 0; i < 3; i++) frame();
+    EXPECT_FALSE(started("c0.wav")) << "on Action, below SFX";
+    EXPECT_TRUE(started("c1.wav")) << "on UI";
+}
+
+TEST_F(AudioStopPendingTest, StopAllDropsAOneShotWhoseClipIsStillLoading) {
+    AudioSource action = source();
+    action.loadSound("c3.wav");
+    action.setOutputGroup("Action");
+    frame();
+    // what a one-shot holds when an earlier frame found its clip still loading
+    AudioPendingOneShot waited;
+    waited.filename = "c0.wav";
+    waited.waited = 0.05;
+    action.getComponent<AudioSourceComponent>().pendingOneShots.push_back(waited);
+    Audio::stopAll("Action");
+    for (int i = 0; i < 3; i++) frame();
+    EXPECT_FALSE(started("c0.wav"));
+}
+
+TEST_F(AudioStopPendingTest, StopAllDropsATriggerQueuedBeforeTheAudioUpdate) {
+    const auto clicked = [this](const std::string& clip, const std::string& group) {
+        AudioSource sound = source();
+        sound.loadSound(clip);
+        sound.setOutputGroup(group);
+        scene->addComponent<UIComponent>(sound.getEntity(), UIComponent());
+        sound.setPlayOn(AudioPlayOn_UIClick);
+        return sound;
+    };
+    AudioSource action = clicked("c0.wav", "Action");
+    AudioSource ui = clicked("c1.wav", "UI");
+    frame();
+    scene->getComponent<UIComponent>(action.getEntity()).onClick.call(1.0f, 2.0f);
+    scene->getComponent<UIComponent>(ui.getEntity()).onClick.call(1.0f, 2.0f);
+    Audio::stopAll("Action");
+    for (int i = 0; i < 3; i++) frame();
+    EXPECT_FALSE(started("c0.wav")) << "on Action";
+    EXPECT_TRUE(started("c1.wav")) << "on UI";
+}
+
 
 // ---- S104 (docs/specs/S104-audio-listener-occlusion-reverb.md): the Audio Listener, Audio Reverb Zones, occlusion
 

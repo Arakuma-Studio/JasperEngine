@@ -1,5 +1,5 @@
 # Frozen by ReflectParity (editor/tests/reflect/ReflectParityTest.cpp); JASPER_TEST_UPDATE_GOLDEN=1 rewrites it.
-digest 0e997f6a6f7a59f1
+digest f9e4e2a91420819f
 --- 0
 enabled: false
 type: camera_perspective
@@ -23,6 +23,9 @@ orthographicSize: 0.95039344
 framebufferWidth: 2264
 framebufferHeight: 4565
 framebufferFilter: linear_mipmap_linear
+updateMode: interval
+updateInterval: -.inf
+renderShadows: false
 oitWeightScale: 46
 --- 1
 enabled: true
@@ -46,6 +49,7 @@ autoResize: true
 framebufferWidth: 1454
 framebufferHeight: 1158
 framebufferFilter: nearest_mipmap_nearest
+updateMode: when_visible
 transparencyMode: order_independent
 --- 2
 enabled: false
@@ -69,6 +73,8 @@ autoResize: true
 framebufferWidth: 208
 framebufferHeight: 3775
 framebufferFilter: linear_mipmap_nearest
+updateMode: when_visible
+updateInterval: -0.89965135
 transparencyMode: order_independent
 oitWeightScale: -38.57143
 --- 3
@@ -93,7 +99,7 @@ autoResize: false
 framebufferWidth: 4185
 framebufferHeight: 662
 framebufferFilter: nearest_mipmap_nearest
-oitWeightScale: 3854.3372
+updateMode: via_scripting
 --- 4
 enabled: false
 type: camera_ui
@@ -117,6 +123,8 @@ orthographicSize: 72
 framebufferWidth: 2293
 framebufferHeight: 3069
 framebufferFilter: linear
+updateInterval: -82
+renderShadows: false
 oitWeightScale: -7.428571
 --- 5
 enabled: false
@@ -141,6 +149,7 @@ orthographicSize: 59
 framebufferWidth: 2481
 framebufferHeight: 4125
 framebufferFilter: linear
+updateInterval: 1e-45
 --- 6
 enabled: true
 type: camera_ui
@@ -164,6 +173,9 @@ orthographicSize: 7651.4404
 framebufferWidth: 2281
 framebufferHeight: 4294967295
 framebufferFilter: nearest
+updateMode: interval
+updateInterval: -137.57143
+renderShadows: false
 transparencyMode: order_independent
 oitWeightScale: 0.57460064
 --- 7

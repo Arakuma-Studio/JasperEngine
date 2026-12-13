@@ -3,6 +3,8 @@
 
 #include "Texture.h"
 
+#include <atomic>
+
 #include "Engine.h"
 
 #include "pixelart/PaletteRampTexture.h"
@@ -85,9 +87,24 @@ void Texture::setDestroyedFramebufferFallback(TextureRender* texture){
     destroyedFramebufferFallback = texture;
 }
 
+namespace {
+    // bumped by every texture that comes to show a render target (getFramebufferLinkRevision)
+    std::atomic<uint64_t> framebufferLinks{0};
+
+    void noteFramebufferLink(const Framebuffer* framebuffer){
+        if (framebuffer)
+            framebufferLinks.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+uint64_t Texture::getFramebufferLinkRevision(){
+    return framebufferLinks.load(std::memory_order_relaxed);
+}
+
 Texture::Texture(Framebuffer* framebuffer): Texture(){
     this->framebuffer = framebuffer;
     this->framebufferOwner = ownerOf(framebuffer);
+    noteFramebufferLink(framebuffer);
 }
 
 Texture::Texture(const Texture& rhs){
@@ -95,6 +112,7 @@ Texture::Texture(const Texture& rhs){
     renderRevision = rhs.renderRevision;
     framebuffer = rhs.framebuffer;
     framebufferOwner = rhs.framebufferOwner;
+    noteFramebufferLink(framebuffer);
     type = rhs.type;
     id = rhs.id;
     for (int i = 0; i < 6; i++){
@@ -123,6 +141,7 @@ Texture& Texture::operator=(const Texture& rhs){
         renderRevision = rhs.renderRevision;
         framebuffer = rhs.framebuffer;
         framebufferOwner = rhs.framebufferOwner;
+        noteFramebufferLink(framebuffer);
         type = rhs.type;
         id = rhs.id;
         for (int i = 0; i < 6; i++){
@@ -393,6 +412,7 @@ void Texture::setFramebuffer(Framebuffer* framebuffer){
 
     this->framebuffer = framebuffer;
     this->framebufferOwner = ownerOf(framebuffer);
+    noteFramebufferLink(framebuffer);
     this->id.clear();
     clearPathGuids(pathGuids);
     this->numFaces = 1;

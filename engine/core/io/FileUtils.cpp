@@ -4,6 +4,7 @@
 #include "FileUtils.h"
 #include "io/AtomicFile.h"
 
+#include "ContentFiles.h"
 #include "FileData.h"
 #include "Log.h"
 #include "ResourcePack.h"
@@ -35,6 +36,11 @@
 
 #if defined(__APPLE__)
     #include <TargetConditionals.h>
+#endif
+
+#if defined(__linux__) && !defined(__ANDROID__)
+    #include <pwd.h>
+    #include <cstdlib>
 #endif
 
 using namespace jasperengine;
@@ -413,11 +419,21 @@ bool FileUtils::makeDirs(const std::string& path, std::string& error){
 bool FileUtils::list(const std::string& dir, std::vector<std::string>& names, std::string& error){
     std::string normalized, systemPath;
     if (!resolve(dir, false, normalized, systemPath, error)) return false;
+    names.clear();
+    if (beginsWith(normalized, "asset://") || beginsWith(normalized, "lua://")){
+        // the game's content: what its packs hold and the loose folder, as its reads find them
+        std::vector<ContentFiles::Entry> entries;
+        if (!ContentFiles::list(normalized, entries)){
+            error = (ContentFiles::exists(normalized) ? "not a folder: " : "not found: ") + normalized;
+            return false;
+        }
+        for (const ContentFiles::Entry& entry : entries) names.push_back(entry.name);
+        return true;
+    }
     if (!beginsWith(normalized, "data://")){
-        error = "only data:// folders can be listed: " + normalized;
+        error = "only data://, asset:// and lua:// folders can be listed: " + normalized;
         return false;
     }
-    names.clear();
     const fs::path folder = pathFromUtf8(systemPath);
     std::error_code ec;
     if (!fs::is_directory(folder, ec)){
@@ -453,6 +469,29 @@ bool FileUtils::renameFile(const std::string& fromSystemPath, const std::string&
         return false;
     }
     return true;
+}
+
+std::string FileUtils::xdgDataFolder(const std::string& identifier){
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (identifier.empty()) return "";
+    std::string base;
+    // the XDG spec: a relative value is invalid and ignored
+    const char* xdg = std::getenv("XDG_DATA_HOME");
+    if (xdg && xdg[0] == '/') {
+        base = xdg;
+    } else {
+        const char* home = std::getenv("HOME");
+        if (!home || !home[0]) {
+            const passwd* user = getpwuid(getuid());
+            home = user ? user->pw_dir : nullptr;
+        }
+        if (home && home[0]) base = std::string(home) + "/.local/share";
+    }
+    return base.empty() ? std::string() : base + "/" + identifier;
+#else
+    (void)identifier;
+    return "";
+#endif
 }
 
 bool FileUtils::prepareUserDataFolder(const std::string& systemDir){

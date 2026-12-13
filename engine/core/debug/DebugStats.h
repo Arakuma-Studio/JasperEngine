@@ -31,6 +31,7 @@ namespace jasperengine {
         uint64_t luaMemoryBytes = 0;        // the Lua state's heap
         uint32_t audioVoices = 0;           // sounds playing now
         uint32_t audioVoicesMax = 0;        // the most that play at once (SoLoud's limit)
+        uint32_t audioVoiceTails = 0;       // voices whose sound ended, ringing out a source's echo or reverb
         uint32_t bodies2D = 0;              // physics bodies of the running scenes
         uint32_t bodies3D = 0;
         uint32_t entities = 0;              // entities of the running scenes (system ones included)

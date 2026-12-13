@@ -75,6 +75,7 @@ we can. Specs describe WHAT and the acceptance bar, not a step-by-step implement
 | S11 | Materials & lighting: extended PBR lobes + glTF extensions, specular AA, photometric units, hex tiling for terrain | 2 |
 | S12 | Atmosphere: height fog, volumetric fog (fragment raymarch), volumetric clouds | 2 |
 | S13 | Post FX: VHS, film simulation, halation, .cube LUT import, dynamic resolution | 2 |
+| `scene-rendering-controls.md` | Scene rendering controls: Post-processing Volumes with `.postprofile` override ticks and a throttled LUT rebake, render-texture camera Update Mode (When Visible, Interval, Via Scripting) and Render Shadows, material channel Draw Modes (Unlit, Albedo, Normals, Roughness, Metallic, Ambient Occlusion, Emission, Mipmaps, Validate Albedo), runtime decals (`Decals.spawn`, pool, terrain receivers, fade), `edit_post_processing_profile`, `edit_decals` | Scene rendering (spec-first) |
 | S14 | Texture compression pipeline: KTX2/Basis, per-platform ASTC/ETC2/BC formats, cooked cache, import settings | 2 |
 | S15 | Profiling & render diagnostics: GPU pass timings, VRAM panel, frame pass viewer, CPU profiler, MCP render stats | 2 |
 | S16 | UI rendering cost & text sharpness (draw batching, exact-scale/SDF glyphs) | 2 |
@@ -207,3 +208,4 @@ Named by feature, without an ID, written while fixing the issue they name.
 |---|---|---|
 | `depth-of-field.md` | Depth of field (#74): the blur chain weighted by each pixel's blur from the scene depth, mixed in by the uber pass; far and near blur; settings rows, Inspector, Lua, MCP keys | Rendering fixes |
 | `decal-projector.md` | Decal Projector (#584): a mesh decal clipped on the CPU from the surfaces in its box into its GameObject's Mesh, with no depth pre-pass, for every tier; editor, Lua, MCP | Rendering fixes |
+| `content-bundles.md` | Content bundles: scene-based bundles exported as signed, compressed `.jbundle` files, mounted by an installed game to add or replace content; newest build wins, private Lua module copies on a detected break, startup protection, `Bundles` Lua API, `build --bundle`, `build_project {bundle}`; Protect Content (encryption, Lua bytecode, hidden key, no symbols, repackaged APK refused) | Content bundles (spec-first) |
