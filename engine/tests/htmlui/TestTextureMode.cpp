@@ -1293,3 +1293,27 @@ TEST_F(CameraImageTest, MultisampledAndDepthOnlyTargets){
     msaa.destroy();
     depthOnly.getRender().destroyFramebuffer();
 }
+
+// A target no camera writes: a texture-mode document's (its straight-alpha copy is the UI's own
+// pass). The "drawn" bit is set by any engine pass into a framebuffer, so it shows
+TEST_F(CameraImageTest, TargetWrittenByAnotherPass){
+    UIDocument document = fixture->addDocument("p1/camera_image.rml");
+    UIDocument texture = fixture->addDocument("p1/texture_mode.rml", 1);
+    UIDocumentComponent& component = texture.getComponent<UIDocumentComponent>();
+    component.renderMode = UIDocumentRenderMode::TEXTURE;
+    component.textureWidth = 128;
+    component.textureHeight = 128;
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    UIDocumentSystem& system = *fixture->getScene().getSystem<UIDocumentSystem>();
+    Framebuffer* target = system.getTargetTexture(texture.getEntity());
+    ASSERT_NE(target, nullptr);
+    ASSERT_TRUE(document.getElementById("natural").setTexture(target));
+    Screen screen;
+    ASSERT_TRUE(capture(screen, 3));
+    htmlui::compat::HtmlImageElement* element = image(system, document.getEntity(), "natural");
+    ASSERT_NE(element, nullptr);
+    EXPECT_EQ(element->getBoundState(), htmlui::compat::HtmlImageElement::BoundState::LIVE);
+    // its opaque red square (document px 0..64) at the image's top left
+    EXPECT_TRUE(screen.is(520 + 16, 40 + 16, 255, 0, 0, 4));
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
+}
