@@ -56,6 +56,9 @@ namespace jasperengine{
         static void flushPixelUploads();
         // the stream images written by flushPixelUploads so far (tests)
         static uint64_t getPixelUploadCount();
+        // a script wrote pixels of the id and applied them (Texture::apply); one atomic load while
+        // no script ever did
+        static bool hasAppliedPixels(const std::string& id);
 
         // necessary for engine shutdown
         static void clear();

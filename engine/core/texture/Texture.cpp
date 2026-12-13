@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <set>
 
 using namespace jasperengine;
@@ -30,6 +31,18 @@ namespace {
         TextureFaceCleanup* cleanup = static_cast<TextureFaceCleanup*>(cleanupData);
         TextureDataPool::releasePixels(cleanup->data, cleanup->face);
         delete cleanup;
+    }
+
+    constexpr const char* ALPHA_BORDER_SUFFIX = "|alphaborder";
+
+    // once per written texture, whichever comes first: its apply() with the fixed copy shown, or the
+    // fixed copy's load after its apply()
+    void warnWritesNotShown(const std::string& writtenId, const std::string& path){
+        static std::set<std::string> warned;
+        if (warned.insert(writtenId).second)
+            Log::warn("Texture: '%s' is shown by a Sprite or UI Image as its alpha-border-fixed copy, which the pixels a script "
+                      "wrote into it do not change: write the texture it shows (sprite:getTexture()), or call load() before "
+                      "sprite:setTexture(texture)", path.c_str());
     }
 
     void clearPathGuids(Guid (&guids)[6]){
@@ -444,7 +457,7 @@ std::string Texture::buildPathTextureId() const {
     std::string pathId = TextureData::hasSvgExtension(paths[0].c_str()) ? TextureData::buildSvgScalePath(paths[0], svgScale) : paths[0];
     // a file loaded with and without the fix is two pool entries; no path is no file
     if (isAlphaBorderFixed() && !pathId.empty()) {
-        pathId += "|alphaborder";
+        pathId += ALPHA_BORDER_SUFFIX;
     }
     return pathId;
 }
@@ -536,6 +549,14 @@ TextureLoadResult Texture::load() {
         if (result && result.data) {
             adoptPoolData(result.data);
             needLoad = false;
+            // the fixed copy a Sprite or UI Image shows, of a file a script wrote and applied:
+            // those writes do not show here (one lookup, an atomic load while no script wrote)
+            if (isAlphaBorderFixed()){
+                const size_t suffix = id.size() - std::strlen(ALPHA_BORDER_SUFFIX);
+                if (id.size() > std::strlen(ALPHA_BORDER_SUFFIX) && id.compare(suffix, std::string::npos, ALPHA_BORDER_SUFFIX) == 0 &&
+                    TexturePool::hasAppliedPixels(id.substr(0, suffix)))
+                    warnWritesNotShown(id.substr(0, suffix), paths[0]);
+            }
         } else if (result.state == ResourceLoadState::Failed) {
             needLoad = false;
         }
@@ -1285,13 +1306,9 @@ void Texture::apply(){
         return;
     TexturePool::queuePixelUpload(id, data);
     // A Sprite or UI Image shows a file through its alpha-border-fixed entry unless it was given
-    // this texture with its pixels loaded (Mesh::setTexture): these writes would not show there
-    if (loadFromPath && !isAlphaBorderFixed() && TextureDataPool::get(id + "|alphaborder")){
-        static std::set<std::string> warned;
-        if (warned.insert(id).second)
-            Log::warn("Texture:apply: '%s' is shown by a Sprite or UI Image as its alpha-border-fixed copy, which these writes "
-                      "do not change: write the texture it shows (sprite:getTexture()), or call load() before sprite:setTexture(texture)",
-                      paths[0].c_str());
-    }
+    // this texture with its pixels loaded (Mesh::setTexture): these writes would not show there.
+    // (The other order, the Sprite loading that entry after these writes: load)
+    if (loadFromPath && !isAlphaBorderFixed() && TextureDataPool::get(id + ALPHA_BORDER_SUFFIX))
+        warnWritesNotShown(id, paths[0]);
 }
 

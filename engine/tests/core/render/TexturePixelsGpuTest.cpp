@@ -353,4 +353,41 @@ TEST_F(TexturePixelsGpu, WritesTheSpriteDoesNotShowAreWarnedAbout){
     EXPECT_EQ(warned, 1u) << "apply() says where the writes do not show and what to write instead";
 }
 
+// The other order: a script writes and applies a Read/Write file first, then a Sprite shows the file
+// (by its path) and loads its alpha-border-fixed copy. Its load warns, naming getTexture(); a later
+// apply() of the same texture does not warn again
+TEST_F(TexturePixelsGpu, ASpriteLoadingAFileAScriptWroteIsWarnedAboutOnce){
+    LogCapture log;
+    TempDir dir;
+    const std::string path = halvesPng(dir, "gpu-early");
+    TextureDataPool::setProcessingProvider([](const std::string& source, TextureProcessing& out){
+        if (source.find("gpu-early") == std::string::npos)
+            return false;
+        out = TextureProcessing();
+        out.keepSourceChannels = true;
+        return true;
+    });
+    luabridge::setGlobal(L, path, "pixelsGpuPath");
+    auto warnings = [&log](){
+        size_t count = 0;
+        for (const auto& entry : log.warnings())
+            count += entry.message.find("sprite:getTexture()") != std::string::npos ? 1 : 0;
+        return count;
+    };
+    ASSERT_EQ(run(R"lua(
+        pixelsGpuFile = Texture(pixelsGpuPath)
+        pixelsGpuFile:setPixel(0, 0, 0, 1, 0, 1)
+        pixelsGpuFile:apply()
+    )lua"), "");
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(warnings(), 0u) << "nothing shows the file yet";
+    ASSERT_EQ(run("pixelsGpuSprite:setTexture(pixelsGpuPath)"), "");
+    ASSERT_TRUE(settle());
+    EXPECT_TRUE(drawn()[0].is(0, 0, 255)) << "the Sprite shows the file's fixed copy, without the script's write";
+    EXPECT_EQ(warnings(), 1u) << "the fixed copy's load says where the writes do not show";
+    ASSERT_EQ(run("pixelsGpuFile:setPixel(1, 0, 0, 1, 0, 1) pixelsGpuFile:apply()"), "");
+    GpuEnvironment::drawFrames(2);
+    EXPECT_EQ(warnings(), 1u) << "once per texture, whichever order came first";
+}
+
 }  // namespace TexturePixelsGpuTest_cpp

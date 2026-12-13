@@ -383,6 +383,8 @@ namespace {
     }
 
     std::atomic<bool> pixelUploadsQueued{false};
+    // the ids in getPixelUploads (hasAppliedPixels looks only when there are some)
+    std::atomic<size_t> pixelUploadIds{0};
     std::atomic<uint64_t> pixelUploadCount{0};
 
     // the sampler a render id names (TexturePool::getRenderId): the id alone is linear and repeated
@@ -421,6 +423,7 @@ void TexturePool::queuePixelUpload(const std::string& id, const std::shared_ptr<
         upload = PixelUpload();
         upload.data = data;
     }
+    pixelUploadIds.store(uploads.size(), std::memory_order_release);
     // what the GPU shows already (an apply with no write since the last upload)
     if (revision == upload.uploaded)
         return;
@@ -521,4 +524,12 @@ void TexturePool::flushPixelUploads(){
 
 uint64_t TexturePool::getPixelUploadCount(){
     return pixelUploadCount.load(std::memory_order_relaxed);
+}
+
+bool TexturePool::hasAppliedPixels(const std::string& id){
+    if (pixelUploadIds.load(std::memory_order_acquire) == 0)
+        return false;
+    std::lock_guard<std::mutex> lock(pixelUploadsMutex());
+    auto it = getPixelUploads().find(id);
+    return it != getPixelUploads().end() && !it->second.data.expired() && (it->second.queued || it->second.uploaded != 0);
 }
