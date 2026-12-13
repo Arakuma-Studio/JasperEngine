@@ -480,14 +480,19 @@ async def test_prefab_instance_saved_landscape_stays_stretched_in_portrait(ed: E
 
 
 KEEPER_SCRIPT = """local Keeper = {}
-function Keeper:init() DontDestroyOnLoad(self.gameObject) end
+function Keeper:init()
+    DontDestroyOnLoad(self.gameObject)
+    -- the canvas the persistent scene lays its first update out in (an edit pending at the move converts there)
+    local c = SceneManager.persistentScene:getCanvasScaler().canvasSize
+    keeperInitUi = {c.x, c.y}
+end
 return Keeper
 """
 
 PERSISTED_SIZE = """local s = SceneManager.persistentScene
 local r = RectTransform(s, s:findEntity('KeeperCopy'))
 local c = s:getCanvasScaler().canvasSize
-return {ui = {c.x, c.y}, keeper = {r.width, r.height, r.anchorOffsetRight, r.anchorOffsetBottom}}
+return {ui = {c.x, c.y}, keeper = {r.width, r.height, r.anchorOffsetRight, r.anchorOffsetBottom}, init_ui = keeperInitUi}
 """
 
 
@@ -534,6 +539,8 @@ async def test_persisted_instance_root_stays_stretched(ed: Editor):
         ed.check(abs(got["keeper"][0] - got["ui"][0]) <= 1 and abs(got["keeper"][1] - got["ui"][1]) <= 1
                  and got["keeper"][2] == 0 and got["keeper"][3] == 0,
                  f"the persistent root covers the UI with offsets 0: {got}")
+        ed.check(abs(got["init_ui"][0] - got["ui"][0]) <= 1 and abs(got["init_ui"][1] - got["ui"][1]) <= 1,
+                 f"the persistent scene is made with the Play's canvas: {got}")
     finally:
         await ed.call("configure_game_view", resolution="free")
         await ed.call("set_project_settings", values={"graphics.ui_scale": {"mode": "follow_game_canvas"}})
