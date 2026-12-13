@@ -24,6 +24,7 @@
 #include "object/environment/ReflectionProbe.h"
 #include "object/environment/Skybox.h"
 #include "object/ui/Image.h"
+#include "pool/ShaderPool.h"
 #include "pool/TextureDataPool.h"
 #include "pool/TexturePool.h"
 #include "render/SystemRender.h"
@@ -679,6 +680,105 @@ TEST_F(TextureRebindGpu, TheRestOfAProgressiveLoadCountsUntilItIsAdopted){
     // and the next frame draws the whole image
     ASSERT_TRUE(settled());
     EXPECT_EQ(TexturePool::getKept("p1001/counted.png")->getLevelCount(), 11);
+
+    CookedTextures::setProvider(nullptr, "");
+    Engine::setAsyncLoading(asyncLoading);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #1001: the frame that replaces a shown image (a progressive load's rest adopted, a cook swapped
+// in) may still draw the old pixels: the editor's held frame updates its render system before the
+// pool adopts the rest, and the holders bind the new image only at their next update. Nothing is
+// loading by then, so a capture of loaded content takes neither that frame nor the next one
+// (Engine::isSettledForCapture). Here the rest is adopted late, after the tail was drawn and
+// counted no more, by TextureDataPool::update outside a frame, as the held frame's order does.
+// Content a game writes each frame (here new pixels replaced and invalidated every frame, as a
+// painted terrain or a palette ramp does) never holds the capture: only loads count.
+TEST_F(TextureRebindGpu, AFrameThatReplacesAShownImageIsNotSettledForACapture){
+    JASPER_REQUIRE_GPU();
+    uint64_t tailBytes = 0;
+    const std::vector<uint8_t> file = progressiveKtx2(1024, RED, BLUE, tailBytes);
+    ASSERT_GT(tailBytes, 0u);
+    const std::string cooked = dir.file("late.ktx2").generic_string();
+    std::ofstream(cooked, std::ios::binary).write(reinterpret_cast<const char*>(file.data()), (std::streamsize)file.size());
+    CookedTextureEntry entry;
+    entry.file = cooked;
+    entry.width = entry.height = 1024;
+    entry.format = "RGBA8";
+    entry.levels = 11;
+    entry.bytes = file.size();
+    entry.tailBytes = tailBytes;
+    const bool asyncLoading = Engine::isAsyncLoading();
+    Engine::setAsyncLoading(true);
+    CookedTextures::setProvider([entry](const std::string& path, CookedTextureEntry& out){
+        if (path != "p1001/late.png" && path != "p1001/warm.png")
+            return false;
+        out = entry;
+        // the warm-up image is read whole
+        if (path == "p1001/warm.png")
+            out.tailBytes = 0;
+        return true;
+    }, "desktop");
+
+    Stage stage;
+    scene = &stage.scene;
+    // the variant and everything else made first, with a whole image of the same file: then the
+    // only thing left to settle is the late image
+    Primitive warm(&stage.scene);
+    warm.createPlane(1.0f, 1.0f);
+    warm.setPosition(-1.2f, 0.0f, 0.0f);
+    warm.setMaterial(materialOfFile("p1001/warm.png"));
+    ASSERT_TRUE(settled());
+    ASSERT_TRUE(Engine::isSettledForCapture()) << "the warm-up never settled";
+    Primitive plane(&stage.scene);
+    plane.createPlane(3.0f, 3.0f);
+    plane.setMaterial(materialOfFile("p1001/late.png"));
+    std::shared_ptr<TextureRender> render;
+    for (int frame = 0; frame < 600 && !(render && render->isCreated()); frame++){
+        Engine::systemDraw();
+        render = TexturePool::getKept("p1001/late.png");
+    }
+    ASSERT_TRUE(render && render->isCreated()) << "the plane never drew its image";
+    ASSERT_LT(render->getLevelCount(), 11) << "the load was not progressive: the case shows nothing";
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+    while (TextureDataPool::getAdoptableCount() == 0 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    ASSERT_EQ(TextureDataPool::getAdoptableCount(), 1u) << "the rest never finished";
+    ASSERT_TRUE(ShaderPool::isCreationIdle()) << "a shader is still made: the case would show that";
+
+    // the rest adopted after the render update: the frame drawn now shows the tail
+    TextureDataPool::update();
+    ASSERT_EQ(TextureDataPool::getLoadingCount(), 0u);
+    ASSERT_EQ(TextureDataPool::getPendingReplacementCount(), 0u);
+    ASSERT_TRUE(render->isStale()) << "the tail was not replaced: the case shows nothing";
+    EXPECT_FALSE(Engine::isSettledForCapture()) << "the frame that still draws the tail counted as settled";
+    // the next frame binds the whole image; a capture waits one more
+    Engine::systemDraw();
+    EXPECT_FALSE(Engine::isSettledForCapture());
+    Engine::systemDraw();
+    Engine::systemDraw();
+    EXPECT_TRUE(Engine::isSettledForCapture()) << "nothing changes any more, and a capture still waits";
+    EXPECT_EQ(TexturePool::getKept("p1001/late.png")->getLevelCount(), 11);
+
+    // a texture the game rewrites every frame: settled all along
+    static std::vector<uint8_t> written(4 * 4 * 4, 0);
+    Primitive painted(&stage.scene);
+    painted.createPlane(1.0f, 1.0f);
+    painted.setPosition(1.2f, 0.0f, 0.0f);
+    painted.setTexture("p1001-painted", TextureData(4, 4, (unsigned int)written.size(), ColorFormat::RGBA, 4, written.data()));
+    ASSERT_TRUE(settled());
+    // (the pixels outlive the frames that upload them)
+    static std::vector<std::vector<uint8_t>> frames(8);
+    for (int frame = 0; frame < 8; frame++){
+        frames[frame].assign(written.size(), (uint8_t)(frame * 30));
+        std::array<TextureData, 6> pixels;
+        pixels[0] = TextureData(4, 4, (unsigned int)frames[frame].size(), ColorFormat::RGBA, 4, frames[frame].data());
+        pixels[0].setDataOwned(false);
+        TextureDataPool::replace("p1001-painted", TextureDataPool::shareDecoded(std::move(pixels)));
+        TexturePool::invalidate("p1001-painted");
+        Engine::systemDraw();
+        EXPECT_TRUE(Engine::isSettledForCapture()) << "frame " << frame << ": a texture the game writes held the capture";
+    }
 
     CookedTextures::setProvider(nullptr, "");
     Engine::setAsyncLoading(asyncLoading);

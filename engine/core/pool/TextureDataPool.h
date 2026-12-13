@@ -227,6 +227,15 @@ namespace jasperengine{
         static void setPendingReplacementCounter(PendingReplacementCounter counter);
         // 0 without a counter; `describe` (if given) names what is pending
         static size_t getPendingReplacementCount(std::string* describe = nullptr);
+        // A load replaced a shown image this frame (#1001): the rest of a progressive load adopted,
+        // an editor cook swapped in, a changed file or model reloaded. A frame drawn then may still
+        // show the old pixels (the holders bind the new image at their next update), so a capture
+        // of loaded content takes neither that frame nor the next (Engine::isSettledForCapture).
+        // Only loads stamp, never content a game writes (a terrain painted, a palette ramp, a
+        // texture a script rewrites each frame): those would hold a capture for good. One store.
+        static void noteLoadReplacedImage();
+        // The frame (SystemRender::getFrameCount) of the last noteLoadReplacedImage; false: none
+        static bool getLoadReplacedFrame(uint64_t& frame);
         // Once a frame, main thread (Engine::systemDraw): swaps finished progressive loads in,
         // runs the main thread's Basis transcodes (a 4 ms slice of each frame once the scenes are
         // loaded, web builds without threads) and reloads the textures the budget re-planned

@@ -1030,7 +1030,9 @@ TEST(TextureCookQueue, AShownRawTexturesCookCountsForACaptureUntilItSwapsIn){
     TextureCookQueue& queue = TextureCookQueue::get();
     queue.attach(project.get());
     queue.update();   // the project scan: unshown.png (and the others) queued in the background
-    EXPECT_TRUE(Engine::isSettledForCapture()) << "a cook of a texture nobody shows held a capture";
+    // (the pending count itself: the frame stamp of a load another test replaced stays in a binary
+    // that draws no frames)
+    EXPECT_EQ(TextureDataPool::getPendingReplacementCount(), 0u) << "a cook of a texture nobody shows held a capture";
 
     // the scene shows wall.png raw (by the path the queue swaps it in by)
     const fs::path shown = project->getAssetsPath() / "textures";
