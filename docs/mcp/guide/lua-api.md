@@ -2430,7 +2430,7 @@ sprites) sorted by their distance to the camera position, not by Z.
 | `setColor(r, g, b)`, `setColor(r, g, b, a)`, `setColor(Vector4)` | method |
 | `alpha` | rw |
 | `enabled` | rw (a model made of parts: every part) |
-| `setTexture(path)`, `setTexture(id, TextureData)`, `setTexture(framebuffer)` | method: submesh 0's main texture: the shader's `@texture ... main` (else its first `@texture`) for a custom or library shader, `baseColorTexture` for the built-in Lit |
+| `setTexture(path)`, `setTexture(id, TextureData)`, `setTexture(framebuffer)`, `setTexture(texture)`, `getTexture()` | method: submesh 0's main texture: the shader's `@texture ... main` (else its first `@texture`) for a custom or library shader, `baseColorTexture` for the built-in Lit |
 | `setShaderTexture(uniform, path or framebuffer [, submesh])`, `getShaderTexture(uniform [, submesh])` | methods: a `@texture` of the submesh's shader in its material (`""` back to the default; submesh 0 when not given; a `Framebuffer` is runtime only, never saved) |
 | `setPropertyBlock(block [, submesh])`, `getPropertyBlock([submesh])` | methods: the Mesh's `MaterialPropertyBlock` (or one submesh's, which wins); `getPropertyBlock` gives a copy; an empty block removes them |
 | `normalTexture` | rw path of submesh 0's normal map (`""` none; assigning `""` removes it) |
@@ -4142,7 +4142,9 @@ fog.profile = mine                 -- runtime only
   `Color.sRGBToLinear` converts. Writes stay on the CPU until `apply()`, which uploads the whole
   image once before the next draw; a written texture has no mips. A file texture needs Read/Write
   and an uncompressed RGBA8 import; the errors name the fix. Show one with `sprite:setTexture(t)`,
-  `image:setTexture(t)` or a material field. Memory: w*h*4 bytes on the CPU while it is held,
+  `image:setTexture(t)` or a material field. To write what a Sprite or Image already shows (a file
+  set in the editor), take it with `sprite:getTexture()` / `image:getTexture()`: a Sprite draws a
+  file through its own alpha-border-fixed copy, so a separate `Texture(path)` writes another copy. Memory: w*h*4 bytes on the CPU while it is held,
   twice that on the GPU after the first `apply()`.
 - `Terrain`, `ReflectionProbe`, `Mirror`, `Bone`: editor-configured; see bindings. A Terrain's painted layers (`TerrainSurfaceLayer`) also have `hexTiling` (anti-repetition of the flat projection) and `hexRotation` (0..1).
 - `Terrain` queries the surface at world X, Z (`getHeightAt`, `getNormalAt`, `isHoleAt`, `contains`, `raycast`) and, with Allow Runtime Edits on, edits it (`applyOps` with `edit_terrain`'s op tables, `getHeights`, `setHeights`): `docs/scripting/terrain.md`.

@@ -98,7 +98,11 @@ Functional
   - still loading: "call load() and write once ready";
   - argument shape: the count given and the count the rectangle needs.
 - R10 `Mesh:setTexture(texture)` and `Image:setTexture(texture)` show a `Texture` (a written one
-  included); Sprite, Model and Primitive get it through `Mesh`.
+  included) as it is: its alpha-border state is pinned, so a Sprite's AUTO fix does not move it to
+  another pool entry of the file. `Mesh:getTexture()` and `Image:getTexture()` give the texture
+  they show, the one a script writes to change what a Sprite or Image showing a file draws (a
+  Sprite draws a file through its `|alphaborder` entry: Texture::buildPathTextureId,
+  MeshSystem::createSprite). Sprite, Model and Primitive get them through `Mesh`.
 
 Platform and backends
 - R11 The upload is a sokol `stream_update` image updated with `sg_update_image`, on GL 4.1,
