@@ -1497,6 +1497,18 @@ bool editor::Project::isModelImportPending(const fs::path& fbxPath) const {
     return fbxImports->isPending(fbxPath);
 }
 
+bool editor::Project::isModelReloadPending(const std::string& filename) {
+    if (!FbxImporter::isFbxFile(filename)) {
+        return false;
+    }
+    const fs::path fbxPath = resolveAssetPath(FileUtils::pathFromUtf8(filename)).lexically_normal();
+    if (fbxImports->isPending(fbxPath)) {
+        return true;
+    }
+    std::lock_guard<std::mutex> lock(fbxImportMutex);
+    return modelReloads.count(fbxPath) > 0;
+}
+
 bool editor::Project::importFbxModel(const fs::path& fbxPath, bool force) {
     // REQ-32: the main thread never converts a model (nor waits for one)
     if (getEditorHost().isMainThread()) {

@@ -2864,6 +2864,10 @@ namespace jasperengine::editor{
         ModelImport requestModelImport(const std::filesystem::path& fbxPath, bool force = false);
         // Queued or converting
         bool isModelImportPending(const std::filesystem::path& fbxPath) const;
+        // A model file whose GameObjects are not the file as it is yet: its FBX import is queued or
+        // converting, or the reload of the scenes' models from a new import has not run (the reload
+        // runs on a later frame, refreshFbxImports). get_model_info says loading until it is over.
+        bool isModelReloadPending(const std::string& filename);
         // Imports an FBX into its .glb when that is missing or stale, or always when forced, on the
         // calling thread; false when there is nothing to load. Never waits on the main thread, where
         // it only queues (requestModelImport).

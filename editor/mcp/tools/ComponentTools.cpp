@@ -259,6 +259,9 @@ void getEntityTool(const CallPtr& call) {
     }
     // the size of what it draws (an imported model's, to choose its scale): its meshes and its children's
     if (Json bounds = McpValues::meshBoundsJson(registry, entity); !bounds.is_null()) data["bounds"] = std::move(bounds);
+    // a model whose meshes are being built again (a new import of its file reloads it on a later
+    // frame) has no bounds, or old ones, until get_model_info's loading is false
+    if (McpValues::isModelLoading(project, scene->id, entity)) data["loading"] = true;
 
     // prefab instance membership and overrides
     Prefab::ObjectOverrides overrides;
