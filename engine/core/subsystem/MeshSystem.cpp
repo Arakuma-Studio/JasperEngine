@@ -4957,10 +4957,11 @@ void MeshSystem::applyTerrainMapSettings(TerrainComponent& terrain){
     }
     // the terrain's heights are read back from its pixels
     terrain.heightMap.setReleaseDataAfterLoad(false);
-    // and its layers' physics materials from its blend weights (docs/specs/physics-gameplay-volumes.md R20)
+    // and its layers' physics materials from its blend weights (docs/specs/physics-gameplay-volumes.md R20),
+    // kept at runtime: the stored releaseDataAfterLoad stays the project's
     if (PhysicsSurfaces::hasLayerMaterials(terrain)){
         for (Texture& blendMap : terrain.blendMaps){
-            blendMap.setReleaseDataAfterLoad(false);
+            blendMap.setKeepCpuData(true);
         }
     }
 }
