@@ -406,16 +406,9 @@ async def test_collapse_single_root(ed: Editor):
     def near(got, want, what):
         ed.check(all(abs(g - w) < 0.01 for g, w in zip(got, want)), f"{what}: {got} (want {want})")
 
-    async def box(entity):
-        """the model's world bounds, once its meshes have them again (a reload rebuilds them)"""
-        async def ready():
-            got = await ed.call("get_entity", entity=entity, detail="summary")
-            return got.get("bounds", {}).get("world")
-        return await wait_until(ed, "the model's bounds", ready)
-
     async def centre(entity):
         await model_info(ed, entity)
-        return (await box(entity))["center"]
+        return (await ed.call("get_entity", entity=entity, detail="summary"))["bounds"]["world"]["center"]
 
     toilet = (await ed.call("create_entity", type="model", name="Toilet", model="assets/models/toilet.fbx",
                             position=[2, 0, 3]))["entity_id"]
@@ -447,7 +440,7 @@ async def test_collapse_single_root(ed: Editor):
 
     async def collapsed():
         info = await model_info(ed, toilet)
-        c = (await box(toilet))["center"]
+        c = (await ed.call("get_entity", entity=toilet, detail="summary"))["bounds"]["world"]["center"]
         return c if abs(c[1]) < 0.01 else None
 
     near(await wait_until(ed, "the placed model to reload collapsed", collapsed), [2, 0, 3], "collapsed: it stands at its Transform")
@@ -458,7 +451,7 @@ async def test_collapse_single_root(ed: Editor):
                 f"per instance: {relayout!r}")
     placed = await ed.call("get_entity", entity=toilet, detail="summary")
     near(placed["world"]["scale"], [1.5, 1.5, 1.5], "the node's scale is the model's now")
-    near((await box(toilet))["size"], [3, 3, 3], "with the node's 1.5")
+    near((await ed.call("get_entity", entity=toilet, detail="summary"))["bounds"]["world"]["size"], [3, 3, 3], "with the node's 1.5")
     after = await hierarchy(ed, toilet)
     ed.check(not any(name == "RootNode" for _, name, _ in after), f"no RootNode: {after!r}")
     created = (await ed.call("create_entity", type="model", name="Placed", model="assets/models/toilet.fbx", position=[-4, 0, 1]))["entity_id"]
@@ -508,7 +501,7 @@ async def test_collapse_single_root(ed: Editor):
                             scale=[2, 2, 2]))["entity_id"]
     await model_info(ed, ak)
     await model_info(ed, scaled)
-    before_box = await box(ak)
+    before_box = (await ed.call("get_entity", entity=ak, detail="summary"))["bounds"]["world"]
     near(before_box["size"], [200, 200, 200], "the AK at its real size before")
     cursor = (await ed.call("read_console", limit=1))["next_cursor"]
     await ed.call("set_model_import_settings", paths=["assets/models/ak47.fbx"], settings={"collapse_single_root": True}, timeout=600)
@@ -517,10 +510,9 @@ async def test_collapse_single_root(ed: Editor):
         info = await ed.call("get_entity", entity=ak, detail="summary")
         return info if not any(c["name"] == "RootNode" for c in info["children"]) and abs(info["world"]["scale"][0] - 100) < 0.01 else None
 
-    await wait_until(ed, "the AK to reload collapsed", ak_collapsed)
-    after = await box(ak)
-    near(after["size"], before_box["size"], "the same size after: the node's x100 is the model's")
-    near(after["center"], before_box["center"], "and the same place")
+    after = await wait_until(ed, "the AK to reload collapsed", ak_collapsed)
+    near(after["bounds"]["world"]["size"], before_box["size"], "the same size after: the node's x100 is the model's")
+    near(after["bounds"]["world"]["center"], before_box["center"], "and the same place")
     two = await ed.call("get_entity", entity=scaled, detail="summary")
     near(two["world"]["scale"], [2, 2, 2], "a scale the scene set stays")
 
