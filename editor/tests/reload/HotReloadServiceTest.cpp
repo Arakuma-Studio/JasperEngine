@@ -532,16 +532,16 @@ TEST_F(HotReloadServiceTests, AQueuedModelReloadSaysLoadingUntilItRuns) {
     scene->scene->addComponent<ModelComponent>(entity);
     scene->scene->getComponent<ModelComponent>(entity).filename = std::string("models/crate.fbx");
     EXPECT_FALSE(project.isModelReloadPending("models/crate.fbx"));
-    EXPECT_FALSE(McpValues::isModelLoading(&project, scene->id, entity));
+    EXPECT_FALSE(mcp::McpValues::isModelLoading(&project, scene->id, entity));
 
     ModelReloadTestAccess::queue(project, fbx);
     EXPECT_TRUE(project.isModelReloadPending("models/crate.fbx")) << "the reload has not run";
-    EXPECT_TRUE(McpValues::isModelLoading(&project, scene->id, entity)) << "get_model_info says loading";
+    EXPECT_TRUE(mcp::McpValues::isModelLoading(&project, scene->id, entity)) << "get_model_info says loading";
 
     // nothing of it is loaded, so the reload has nothing to wait for and ends here
     EXPECT_TRUE(ModelReloadTestAccess::apply(project).empty());
     EXPECT_FALSE(project.isModelReloadPending("models/crate.fbx"));
-    EXPECT_FALSE(McpValues::isModelLoading(&project, scene->id, entity));
+    EXPECT_FALSE(mcp::McpValues::isModelLoading(&project, scene->id, entity));
     scene->scene->destroyEntity(entity);
 }
 
