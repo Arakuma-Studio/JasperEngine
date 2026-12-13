@@ -113,14 +113,15 @@ namespace {
             }, 600);
         }
 
-        // the drawn texel (x, y) of the sprite, (0, 0) its bottom-left: the centre of its block
-        std::vector<Shown> drawn(){
+        // the drawn texel (x, y) of a sprite at (offset, 0), (0, 0) its bottom-left: the centre of
+        // its block (the target shows the 640 x 360 view one pixel a unit)
+        std::vector<Shown> drawn(int offset = 0){
             Framebuffer& target = GpuEnvironment::target();
             const int width = int(target.getWidth()), height = int(target.getHeight());
             std::vector<uint8_t> rgba;
             EXPECT_TRUE(readTexture(target.getRender().getColorTexture(), width, height, rgba));
             std::vector<Shown> texels;
-            const int left = width / 2 - kTexels * kScale / 2, top = height / 2 - kTexels * kScale / 2;
+            const int left = width / 2 + offset - kTexels * kScale / 2, top = height / 2 - kTexels * kScale / 2;
             for (int y = 0; y < kTexels; y++){
                 for (int x = 0; x < kTexels; x++){
                     const int px = left + x * kScale + kScale / 2, py = top + (kTexels - 1 - y) * kScale + kScale / 2;
@@ -220,7 +221,10 @@ TEST_F(TexturePixelsGpu, AReadWriteFileTextureKeepsItsPixelsAndShowsWrites){
         pixelsGpuFile = Texture(pixelsGpuPath)
         pixelsGpuFile.minFilter = TextureFilter.NEAREST
         pixelsGpuFile.magFilter = TextureFilter.NEAREST
+        -- loaded first: a Read/Write texture keeps its identity on the Sprite (no alpha-border copy)
+        pixelsGpuFile:load()
         pixelsGpuSprite:setTexture(pixelsGpuFile)
+        assert(pixelsGpuSprite:getTexture():getId() == pixelsGpuFile:getId(), "the Sprite shows this texture")
     )lua"), "");
     ASSERT_TRUE(settle());
     std::vector<Shown> texels = drawn();
@@ -275,10 +279,17 @@ TEST_F(TexturePixelsGpu, WritesThroughGetTextureShowOnASpriteShowingAFile){
         return true;
     });
     luabridge::setGlobal(L, path, "pixelsGpuPath");
+    // and a second Sprite of the same file: they share the entry, so a write shows on both
+    Sprite other(&scene);
+    other.setSize(kTexels * kScale, kTexels * kScale);
+    other.setPivotPreset(PivotPreset::CENTER);
+    other.setPosition(128.0f, 0.0f, 0.0f);
+    other.setTexture(path);
     ASSERT_EQ(run("pixelsGpuSprite:setTexture(pixelsGpuPath)"), "");
     ASSERT_TRUE(settle());
     std::vector<Shown> texels = drawn();
     ASSERT_TRUE(texels[0].is(0, 0, 255)) << "the PNG's bottom rows";
+    ASSERT_TRUE(drawn(128)[0].is(0, 0, 255)) << "the other Sprite";
     ASSERT_EQ(run(R"lua(
         pixelsGpuFile = pixelsGpuSprite:getTexture()
         assert(pixelsGpuFile.writable, "the file the Sprite shows, imported with Read/Write")
@@ -290,7 +301,56 @@ TEST_F(TexturePixelsGpu, WritesThroughGetTextureShowOnASpriteShowingAFile){
     EXPECT_TRUE(texels[0].is(0, 255, 0)) << "the write, on the Sprite showing the file";
     EXPECT_TRUE(texels[1].is(0, 0, 255)) << "the rest of the image as it was";
     EXPECT_TRUE(texels[kTexels * kTexels - 1].is(255, 0, 0));
+    EXPECT_TRUE(drawn(128)[0].is(0, 255, 0)) << "the other Sprite of the file shows the write too";
     EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// Old content draws the same: a file Texture given to a Sprite without its pixels loaded Read/Write
+// goes to the alpha-border-fixed entry, as it did before pixel writes existed
+TEST_F(TexturePixelsGpu, AFileTextureNotLoadedReadWriteShowsTheBorderFixedEntryAsBefore){
+    LogCapture log;
+    TempDir dir;
+    luabridge::setGlobal(L, halvesPng(dir, "gpu-plain"), "pixelsGpuPath");
+    ASSERT_EQ(run(R"lua(
+        pixelsGpuFile = Texture(pixelsGpuPath)
+        pixelsGpuSprite:setTexture(pixelsGpuFile)
+    )lua"), "");
+    ASSERT_TRUE(settle());
+    EXPECT_EQ(run(R"lua(
+        local shown = pixelsGpuSprite:getTexture():getId()
+        assert(shown == pixelsGpuPath .. "|alphaborder", "shown: " .. shown)
+    )lua"), "");
+    EXPECT_TRUE(drawn()[0].is(0, 0, 255));
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// A Read/Write file Texture given to a Sprite before its pixels were loaded: the Sprite shows the
+// alpha-border-fixed entry, so writes into the script's texture do not show there. Not silent: its
+// apply() warns, naming getTexture()
+TEST_F(TexturePixelsGpu, WritesTheSpriteDoesNotShowAreWarnedAbout){
+    LogCapture log;
+    TempDir dir;
+    const std::string path = halvesPng(dir, "gpu-late");
+    TextureDataPool::setProcessingProvider([](const std::string& source, TextureProcessing& out){
+        if (source.find("gpu-late") == std::string::npos)
+            return false;
+        out = TextureProcessing();
+        out.keepSourceChannels = true;
+        return true;
+    });
+    luabridge::setGlobal(L, path, "pixelsGpuPath");
+    ASSERT_EQ(run(R"lua(
+        pixelsGpuFile = Texture(pixelsGpuPath)
+        pixelsGpuSprite:setTexture(pixelsGpuFile)
+    )lua"), "");
+    ASSERT_TRUE(settle());
+    ASSERT_EQ(run("pixelsGpuFile:setPixel(0, 0, 0, 1, 0, 1) pixelsGpuFile:apply()"), "");
+    GpuEnvironment::drawFrames(2);
+    EXPECT_TRUE(drawn()[0].is(0, 0, 255)) << "the Sprite shows the fixed entry, not the script's texture";
+    size_t warned = 0;
+    for (const auto& entry : log.warnings())
+        warned += entry.message.find("sprite:getTexture()") != std::string::npos ? 1 : 0;
+    EXPECT_EQ(warned, 1u) << "apply() says where the writes do not show and what to write instead";
 }
 
 }  // namespace TexturePixelsGpuTest_cpp

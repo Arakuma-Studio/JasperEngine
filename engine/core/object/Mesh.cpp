@@ -361,8 +361,10 @@ void Mesh::setTexture(const Texture& texture){
     writeMainTexture(scene, getTargetMeshes(), [&texture](Texture& shown) {
         shown = texture;
         // a Sprite fixes the alpha border of a file it shows (AUTO), which is another pool entry
-        // of the file: pinned, it shows this texture's pixels, the ones a script writes
-        if (shown.getAlphaBorder() == TextureAlphaBorder::AUTO)
+        // of the file. A texture whose pixels a script writes (loaded Read/Write) is pinned, so it
+        // shows those pixels; any other file goes to the fixed entry as before (old content draws
+        // the same, and nothing is loaded here)
+        if (shown.getAlphaBorder() == TextureAlphaBorder::AUTO && texture.hasWritablePixels())
             shown.setAlphaBorder(texture.isAlphaBorderFixed() ? TextureAlphaBorder::FIX : TextureAlphaBorder::KEEP);
     });
 }

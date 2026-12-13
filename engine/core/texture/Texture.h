@@ -228,6 +228,9 @@ namespace jasperengine{
             // unique id when empty); an id that already names an image is refused
             bool createPixels(int width, int height, const std::string& id = "", std::string* error = nullptr);
             bool isWritable(std::string* reason = nullptr);
+            // its pixels are here and take writes, without loading anything: made from TextureData,
+            // or a file loaded with Read/Write (what a Sprite given it keeps it as: Mesh::setTexture)
+            bool hasWritablePixels() const;
             // outside the texture, x and y wrap or clamp by wrapU and wrapV
             bool setPixel(int x, int y, const Vector4& color, std::string* error = nullptr);
             bool getPixel(int x, int y, Vector4& color, std::string* error = nullptr);

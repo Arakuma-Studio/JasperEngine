@@ -98,8 +98,12 @@ Functional
   - still loading: "call load() and write once ready";
   - argument shape: the count given and the count the rectangle needs.
 - R10 `Mesh:setTexture(texture)` and `Image:setTexture(texture)` show a `Texture` (a written one
-  included) as it is: its alpha-border state is pinned, so a Sprite's AUTO fix does not move it to
-  another pool entry of the file. `Mesh:getTexture()` and `Image:getTexture()` give the texture
+  included) as it is when its pixels are writable and loaded (made from TextureData, or a file
+  loaded Read/Write): its alpha-border state is pinned, so a Sprite's AUTO fix does not move it to
+  another pool entry of the file. Any other file texture goes to the `|alphaborder` entry as before
+  (old content draws the same; setTexture loads nothing). A file texture the Sprite shows through
+  that entry instead warns at `apply()`, naming `getTexture()`. The entry `getTexture()` gives is
+  shared by every Sprite showing the file, and its reads give the border-fixed colours. `Mesh:getTexture()` and `Image:getTexture()` give the texture
   they show, the one a script writes to change what a Sprite or Image showing a file draws (a
   Sprite draws a file through its `|alphaborder` entry: Texture::buildPathTextureId,
   MeshSystem::createSprite). Sprite, Model and Primitive get them through `Mesh`.

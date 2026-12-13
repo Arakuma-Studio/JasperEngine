@@ -4,6 +4,7 @@
 #include "Texture.h"
 
 #include "Engine.h"
+#include "Log.h"
 
 #include "pixelart/PaletteRampTexture.h"
 #include "render/SystemRender.h"
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <set>
 
 using namespace jasperengine;
 
@@ -1162,6 +1164,12 @@ bool Texture::isWritable(std::string* reason){
     return findWritablePixels(reason) != nullptr;
 }
 
+bool Texture::hasWritablePixels() const{
+    refreshFromPool();
+    return !id.empty() && !framebuffer && type == TextureType::TEXTURE_2D && hasTexturePixels(data, 1) &&
+           (!loadFromPath || (data->at(0).getFlags() & TEXTURE_FLAG_CPU_READABLE));
+}
+
 bool Texture::setPixel(int x, int y, const Vector4& color, std::string* error){
     uint8_t* pixels = pixelsForWrite(error);
     if (!pixels)
@@ -1273,7 +1281,17 @@ void Texture::apply(){
         return;
     // (pixels a hot reload replaced are not this id's any more: never uploaded over the new ones)
     refreshFromPool();
-    if (hasTexturePixels(data, 1))
-        TexturePool::queuePixelUpload(id, data);
+    if (!hasTexturePixels(data, 1))
+        return;
+    TexturePool::queuePixelUpload(id, data);
+    // A Sprite or UI Image shows a file through its alpha-border-fixed entry unless it was given
+    // this texture with its pixels loaded (Mesh::setTexture): these writes would not show there
+    if (loadFromPath && !isAlphaBorderFixed() && TextureDataPool::get(id + "|alphaborder")){
+        static std::set<std::string> warned;
+        if (warned.insert(id).second)
+            Log::warn("Texture:apply: '%s' is shown by a Sprite or UI Image as its alpha-border-fixed copy, which these writes "
+                      "do not change: write the texture it shows (sprite:getTexture()), or call load() before sprite:setTexture(texture)",
+                      paths[0].c_str());
+    }
 }
 

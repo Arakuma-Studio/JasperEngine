@@ -4142,9 +4142,12 @@ fog.profile = mine                 -- runtime only
   `Color.sRGBToLinear` converts. Writes stay on the CPU until `apply()`, which uploads the whole
   image once before the next draw; a written texture has no mips. A file texture needs Read/Write
   and an uncompressed RGBA8 import; the errors name the fix. Show one with `sprite:setTexture(t)`,
-  `image:setTexture(t)` or a material field. To write what a Sprite or Image already shows (a file
-  set in the editor), take it with `sprite:getTexture()` / `image:getTexture()`: a Sprite draws a
-  file through its own alpha-border-fixed copy, so a separate `Texture(path)` writes another copy. Memory: w*h*4 bytes on the CPU while it is held,
+  `image:setTexture(t)` or a material field; a file texture keeps its identity there only when its
+  pixels are loaded Read/Write first (`t:load()`), else the Sprite shows the file's
+  alpha-border-fixed copy and `apply()` warns. To write what a Sprite or Image already shows (a
+  file set in the editor), take it with `sprite:getTexture()` / `image:getTexture()`: that copy is
+  shared by every Sprite showing the file (a write shows on all of them), and its reads give the
+  border-fixed colours (RGB under alpha 0 changed). Memory: w*h*4 bytes on the CPU while it is held,
   twice that on the GPU after the first `apply()`.
 - `Terrain`, `ReflectionProbe`, `Mirror`, `Bone`: editor-configured; see bindings. A Terrain's painted layers (`TerrainSurfaceLayer`) also have `hexTiling` (anti-repetition of the flat projection) and `hexRotation` (0..1).
 - `Terrain` queries the surface at world X, Z (`getHeightAt`, `getNormalAt`, `isHoleAt`, `contains`, `raycast`) and, with Allow Runtime Edits on, edits it (`applyOps` with `edit_terrain`'s op tables, `getHeights`, `setHeights`): `docs/scripting/terrain.md`.
