@@ -297,16 +297,26 @@ TEST_F(PointerTransformTest, ClientCoordinatesIgnoreATransformedParent){
 // On-screen controls in a HUD scaled to half: a touch area's deltas are the document px the finger
 // moved (main: twice them, in the area's own space), so a transform never moves the camera by
 // itself; a stick keeps measuring in its own space, where its base is drawn (half a drawn radius = 0.5).
+// An untransformed area in a document scaled by its Reference Size reports document px, as before.
 TEST_F(PointerTransformTest, OnScreenControlsInAScaledParent){
     InputActions::loadDefaults();
     InputActions::resetRuntimeState();
     load("html, body { margin: 0; }\n"
          "#hud { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; transform: scale(0.5); transform-origin: 0 0; }\n"
          "#stick { position: absolute; left: 0; top: 320px; width: 200px; height: 200px; }\n"
-         "#look { position: absolute; left: 640px; top: 0; width: 640px; height: 400px; }\n",
-         "<div id='hud'><onscreen-stick id='stick'></onscreen-stick><touch-area id='look' sensitivity='0.1'></touch-area></div>");
+         "#look { position: absolute; left: 640px; top: 0; width: 640px; height: 400px; }\n"
+         "#plain { position: absolute; left: 0; top: 0; width: 300px; height: 150px; }\n",
+         "<div id='hud'><onscreen-stick id='stick'></onscreen-stick><touch-area id='look' sensitivity='0.1'></touch-area></div>"
+         "<touch-area id='plain'></touch-area>");
     UIElement stick = document->getElementById("stick");
+    UIElement plain = document->getElementById("plain");
     ASSERT_TRUE(stick.isValid());
+    ASSERT_TRUE(plain.isValid());
+    std::vector<Rml::Vector2f> plainDrags;
+    plain.addEventListener("areadrag", [&](UIEvent& event){
+        UIValue detail = event.getDetail();
+        plainDrags.emplace_back((float)detail["dx"].asNumber(), (float)detail["dy"].asNumber());
+    });
     GpuEnvironment::drawFrames(2);
 
     // the look area is drawn at x 320..640, y 0..200
@@ -322,6 +332,22 @@ TEST_F(PointerTransformTest, OnScreenControlsInAScaledParent){
     EXPECT_EQ(stick.getAttribute("data-x"), "0.500");
     EXPECT_NEAR(InputActions::getAxis("Horizontal"), 0.5f, 0.01f);
     Engine::systemTouchEnd(0, 70, 210);
+
+    // the untransformed area: (10, -10) canvas px, then the document laid out at twice the canvas
+    // and (5, -5) canvas px, both (10, -10) document px
+    Engine::systemTouchStart(2, 50, 40);
+    Engine::systemTouchMove(2, 60, 30);
+    Engine::systemTouchEnd(2, 60, 30);
+    documentSystem(fixture->getScene()).setReferenceSize(2560, 1440);
+    GpuEnvironment::drawFrames(2);
+    Engine::systemTouchStart(2, 25, 20);
+    Engine::systemTouchMove(2, 30, 15);
+    Engine::systemTouchEnd(2, 30, 15);
+    ASSERT_EQ(plainDrags.size(), 2u);
+    for (const Rml::Vector2f& drag : plainDrags){
+        EXPECT_NEAR(drag.x, 10.0f, 0.01f);
+        EXPECT_NEAR(drag.y, -10.0f, 0.01f);
+    }
 }
 
 // ---- Back (Engine::systemBack): Escape, gamepad B and Android's Back button go to the top Is Menu
