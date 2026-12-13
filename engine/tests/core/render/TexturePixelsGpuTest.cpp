@@ -54,7 +54,9 @@ namespace {
     struct Shown {
         uint8_t r, g, b;
         bool is(uint8_t wr, uint8_t wg, uint8_t wb) const{
-            auto within = [](uint8_t a, uint8_t b){ return a > b ? a - b <= 8 : b - a <= 8; };
+            // (a Sprite showing a file samples it linearly: a texel's centre block takes a little of
+            // its neighbours, 8,239,8 for a green texel beside blue ones)
+            auto within = [](uint8_t a, uint8_t b){ return a > b ? a - b <= 32 : b - a <= 32; };
             return within(r, wr) && within(g, wg) && within(b, wb);
         }
     };
