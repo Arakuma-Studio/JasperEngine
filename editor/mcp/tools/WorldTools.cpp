@@ -53,6 +53,7 @@
 #include "command/type/WriteFilesCmd.h"
 #include "physics/PolygonDecomposition2D.h"
 #include "physics/PhysicsMaterial.h"
+#include "physics/ColliderMeshSource.h"
 #include "util/PhysicsMaterialAssets.h"
 #include "subsystem/PhysicsSystem.h"
 #include "component/ActionComponent.h"
@@ -1598,7 +1599,9 @@ Json collider2DJson(Project* project, Scene* scene, Entity entity, const Collide
     return out;
 }
 
-bool applyCollider3D(const Target& target, Entity entity, const Json& spec, Collider3D& shape, bool isNew, std::string& error) {
+// next: the line to pass on when a new shape's default source left inactive model nodes out or in (#1041)
+bool applyCollider3D(const Target& target, Entity entity, const Json& spec, Collider3D& shape, bool isNew, std::string& error,
+                     std::string* next = nullptr) {
     Scene* scene = target.engineScene();
     const std::string shapeName = isNew ? stringOr(spec, "shape", "box") : stringOr(spec, "shape", "");
     if (!shapeName.empty() && !pickName(collider3DTypes(), shapeName, shape.type, "shape", error)) return false;
@@ -1644,6 +1647,9 @@ bool applyCollider3D(const Target& target, Entity entity, const Json& spec, Coll
                 return false;
             }
         }
+    } else if ((shape.type == Collider3DType::CONVEX_HULL || shape.type == Collider3DType::MESH) && !isNew && !has(spec, "source") &&
+               shape.source == Collider3DSource::ENTITY_MESH && shape.sourceEntity != NULL_ENTITY) {
+        // an update naming other fields keeps the stored source (it reset to the GameObject, undoing a picked node: #1041)
     } else if (shape.type == Collider3DType::CONVEX_HULL || shape.type == Collider3DType::MESH) {
         Entity source = entity;
         if (has(spec, "source")) {
@@ -1653,6 +1659,11 @@ bool applyCollider3D(const Target& target, Entity entity, const Json& spec, Coll
         if (!scene->findComponent<MeshComponent>(source)) {
             error = "convex_hull and mesh colliders take their geometry from a mesh: the GameObject (or source) has none.";
             return false;
+        }
+        if (!has(spec, "source")) {
+            const ColliderMeshSource picked = defaultColliderMeshSource(scene, entity);
+            source = picked.source;
+            if (next) *next = colliderMeshSourceHint(scene, entity, picked, "source");
         }
         shape.source = Collider3DSource::ENTITY_MESH;
         shape.sourceEntity = source;
@@ -1739,6 +1750,37 @@ bool applyCollider3D(const Target& target, Entity entity, const Json& spec, Coll
             return false;
         }
     }
+    // docs/specs/physics-gameplay-volumes.md R19, R32: a .physicsmaterial per submesh slot (null: the collider's)
+    if (has(spec, "physics_materials")) {
+        const Json& list = spec["physics_materials"];
+        if (!list.is_array() && !list.is_null()) {
+            error = "physics_materials must be a list of .physicsmaterial paths (null: the collider's), one per submesh slot.";
+            return false;
+        }
+        std::vector<std::string> parts;
+        if (list.is_array()) {
+            for (size_t i = 0; i < list.size(); i++) {
+                if (list[i].is_null() || (list[i].is_string() && list[i].get<std::string>().empty())) {
+                    parts.push_back("");
+                    continue;
+                }
+                std::string stored;
+                if (!list[i].is_string() || !McpValues::assetPathFromJson(target.project, list[i].get<std::string>(), stored, error) ||
+                        !PhysicsMaterialAssets::isPhysicsMaterialFile(stored)) {
+                    error = "physics_materials[" + std::to_string(i) + "] must be a .physicsmaterial path or null (edit_physics_material creates one).";
+                    return false;
+                }
+                parts.push_back(stored);
+            }
+        }
+        // trailing empties mean nothing: an empty list is the collider's material everywhere
+        while (!parts.empty() && parts.back().empty()) parts.pop_back();
+        if (!parts.empty() && shape.type != Collider3DType::MESH) {
+            error = "physics_materials is for a mesh collider (one per submesh slot); a heightfield takes its terrain layers' physics_material.";
+            return false;
+        }
+        shape.physicsMaterials = parts;
+    }
     // a capsule's half_height may be 0: a sphere of its radius (S96 REQ-24)
     if (shape.halfHeight < 0.0f || (shape.halfHeight == 0.0f && shape.type == Collider3DType::CYLINDER)) {
         error = "half_height must be 0 or more (0: a capsule is a sphere of its radius); a cylinder's must be positive.";
@@ -1757,6 +1799,13 @@ Json collider3DJson(const Target& target, const Collider3D& shape) {
                 {"rotation", McpValues::toJson(shape.rotation)}, {"density", shape.density}};
     if (shape.isTrigger) out["is_trigger"] = true;
     if (!shape.material.empty()) out["material"] = McpValues::assetPathToJson(target.project, shape.material);
+    if (!shape.physicsMaterials.empty()) {
+        Json parts = Json::array();
+        for (const std::string& path : shape.physicsMaterials) {
+            parts.push_back(path.empty() ? Json(nullptr) : Json(McpValues::assetPathToJson(target.project, path)));
+        }
+        out["physics_materials"] = parts;
+    }
     if (shape.source == Collider3DSource::RAW_VERTICES || shape.source == Collider3DSource::RAW_MESH) {
         out["vertices"] = shape.vertices.size();
         if (shape.source == Collider3DSource::RAW_MESH) out["triangles"] = shape.indices.size() / 3;
@@ -1770,7 +1819,15 @@ Json collider3DJson(const Target& target, const Collider3D& shape) {
             out["top_radius"] = shape.topRadius; out["bottom_radius"] = shape.bottomRadius; out["half_height"] = shape.halfHeight; break;
         case Collider3DType::HEIGHTFIELD: out["samples_size"] = shape.samplesSize; break;
         default:
-            if (shape.sourceEntity != NULL_ENTITY) out["source"] = entityJson(target, shape.sourceEntity);
+            if (shape.sourceEntity != NULL_ENTITY) {
+                out["source"] = entityJson(target, shape.sourceEntity);
+                // a model source whose switched-off nodes the physics still reads
+                const ColliderMeshSource nodes = colliderMeshNodes(target.engineScene(), shape.sourceEntity);
+                if (nodes.inactive > 0) {
+                    out["meshes"] = nodes.meshes;
+                    out["inactive_meshes"] = nodes.inactive;
+                }
+            }
             break;
     }
     return out;
@@ -1785,7 +1842,7 @@ bool checkColliderFields(const Json& args, bool is2D, std::string& error) {
         "category_bits", "mask_bits", "group_index", "receiver"};
     static const std::vector<std::string> fields3D = {
         "shape", "fit", "center", "rotation", "size", "radius", "half_height", "top_radius", "bottom_radius", "vertices", "indices",
-        "source", "samples_size", "density", "is_trigger", "material", "friction", "restitution", "receiver"};
+        "source", "samples_size", "density", "is_trigger", "material", "physics_materials", "friction", "restitution", "receiver"};
     const std::vector<std::string>& fields = is2D ? fields2D : fields3D;
     for (const char* list : {"update", "add"}) {
         if (!has(args, list) || !args[list].is_array()) continue;
@@ -2015,6 +2072,7 @@ void editCollidersTool(const CallPtr& call) {
 
     [[maybe_unused]] size_t oldCount = 0;
     size_t newCount = 0;
+    std::vector<std::string> sourceHints;  // 3D: a new hull's or mesh's default source and a model's inactive nodes
     Json colliders = Json::array();
     Json bodyMaterial = Json::object();  // 3D friction / restitution given on shapes
     if (is2D) {
@@ -2072,8 +2130,10 @@ void editCollidersTool(const CallPtr& call) {
             shapes = body->colliders;
         }
         auto apply = [&](const Json& spec, Collider3D& shape, bool isNew, std::string& err) {
-            return applyCollider3D(target, target.entity, spec, shape, isNew, err) &&
-                   applyColliderReceiver(target, spec, shape.receiver, err);
+            std::string next;
+            if (!applyCollider3D(target, target.entity, spec, shape, isNew, err, &next)) return false;
+            if (!next.empty()) sourceHints.push_back(next);
+            return applyColliderReceiver(target, spec, shape.receiver, err);
         };
         // no limit on colliders per body
         if (!editShapes(args, shapes, SIZE_MAX, apply, error)) {
@@ -2207,6 +2267,11 @@ void editCollidersTool(const CallPtr& call) {
             }
         }
         if (!warnings.empty()) data["warnings"] = warnings;
+    }
+    if (!sourceHints.empty()) {
+        std::string next;
+        for (const std::string& hint : sourceHints) next += (next.empty() ? "" : " ") + hint;
+        data["next"] = next;
     }
     call->ok("\"" + scene->getEntityName(target.entity) + "\" now has " + std::to_string(newCount) + " collider(s)" +
              (hasBody ? "" : std::string(" on a new ") + (is2D ? "Rigidbody 2D" : "Rigidbody")) + " (one undo step)." +

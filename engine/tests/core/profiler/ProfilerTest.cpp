@@ -302,6 +302,168 @@ TEST_F(Profiler, CaptureRoundTripsThroughJetraceJson){
     profiler::dropCapture(loaded);
 }
 
+// GC Alloc (docs/specs/profiler-attribution.md AC1): to the innermost scope open, inclusive in the
+// rows as total ms is, and the frame's total has what no scope held
+TEST_F(Profiler, GcAllocGoesToTheInnermostScope){
+    profiler::noteAlloc(10, true);              // outside any scope: the frame only
+    {
+        JE_PROFILE_SCOPE("TestAllocRoot");
+        profiler::noteAlloc(100, true);
+        {
+            JE_PROFILE_SCOPE("TestAllocChild");
+            profiler::noteAlloc(40, true);
+            profiler::noteAlloc(8, false);      // a grown block: bytes, no call
+        }
+        profiler::noteAlloc(2, true);
+    }
+    nextFrame();
+    const profiler::Frame* frame = lastFrame();
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->gcAllocBytes, 160u);
+    EXPECT_EQ(frame->gcAllocCount, 4u);
+    const std::vector<profiler::TreeRow> rows = profiler::buildTree(*frame, profiler::mainThreadId());
+    const profiler::TreeRow* root = row(rows, "TestAllocRoot");
+    const profiler::TreeRow* child = row(rows, "TestAllocRoot/TestAllocChild");
+    ASSERT_TRUE(root && child);
+    EXPECT_EQ(root->allocBytes, 150u);
+    EXPECT_EQ(root->allocCount, 3u);
+    EXPECT_EQ(root->selfAllocBytes, 102u);
+    EXPECT_EQ(root->selfAllocCount, 2u);
+    EXPECT_EQ(child->allocBytes, 48u);
+    EXPECT_EQ(child->allocCount, 1u);
+    EXPECT_EQ(child->selfAllocBytes, 48u);
+    bool foundRoot = false, foundChild = false;
+    for (const profiler::FlatRow& flat : profiler::buildFlat(*frame)){
+        if (flat.name == "TestAllocRoot"){
+            foundRoot = true;
+            EXPECT_EQ(flat.allocBytes, 150u);
+            EXPECT_EQ(flat.allocCount, 3u);
+            EXPECT_EQ(flat.selfAllocBytes, 102u);
+        }else if (flat.name == "TestAllocChild"){
+            foundChild = true;
+            EXPECT_EQ(flat.allocBytes, 48u);
+            EXPECT_EQ(flat.selfAllocCount, 1u);
+        }
+    }
+    EXPECT_TRUE(foundRoot && foundChild);
+}
+
+// a scope open across the frame boundary: each part keeps what it allocated
+TEST_F(Profiler, GcAllocSplitsWithItsScope){
+    {
+        JE_PROFILE_SCOPE("TestAllocSpanning");
+        profiler::noteAlloc(7, true);
+        nextFrame();
+        profiler::noteAlloc(5, true);
+    }
+    nextFrame();
+    ASSERT_EQ(profiler::frameCount(), 3u);
+    const profiler::Frame& first = *profiler::frameAt(1);
+    const profiler::Frame& second = *profiler::frameAt(2);
+    const std::vector<profiler::TreeRow> a = profiler::buildTree(first, profiler::mainThreadId());
+    const std::vector<profiler::TreeRow> b = profiler::buildTree(second, profiler::mainThreadId());
+    const profiler::TreeRow* before = row(a, "TestAllocSpanning");
+    const profiler::TreeRow* after = row(b, "TestAllocSpanning");
+    ASSERT_TRUE(before && after);
+    EXPECT_EQ(first.gcAllocBytes, 7u);
+    EXPECT_EQ(before->allocBytes, 7u);
+    EXPECT_EQ(second.gcAllocBytes, 5u);
+    EXPECT_EQ(after->allocBytes, 5u);
+}
+
+// AC2: what was allocated while the profiler was off goes nowhere
+TEST_F(Profiler, GcAllocNotRecordedWhileOff){
+    profiler::setEnabled(false);
+    profiler::noteAlloc(1000, true);            // a caller that raced the flag
+    nextFrame();
+    profiler::setEnabled(true);
+    nextFrame();
+    {
+        JE_PROFILE_SCOPE("TestAllocAfter");
+        profiler::noteAlloc(5, true);
+    }
+    nextFrame();
+    const profiler::Frame* frame = lastFrame();
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->gcAllocBytes, 5u);
+    EXPECT_EQ(frame->gcAllocCount, 1u);
+}
+
+// review finding 18: a worker's GC Alloc left unwritten when a recording ended is not the next one's
+TEST_F(Profiler, GcAllocOfAnEarlierRecordingIsDropped){
+    std::atomic<int> step{0};
+    std::thread worker([&](){
+        profiler::noteAlloc(900, true);            // while recording, no scope follows
+        step = 1;
+        while (step.load() != 2){}
+        {
+            JE_PROFILE_SCOPE("TestAllocWorker");
+            profiler::noteAlloc(4, true);
+        }
+        step = 3;
+    });
+    while (step.load() != 1){}
+    profiler::setEnabled(false);
+    nextFrame();
+    profiler::setEnabled(true);
+    nextFrame();
+    step = 2;
+    while (step.load() != 3){}
+    worker.join();
+    nextFrame();
+    bool found = false;
+    for (const profiler::FlatRow& flat : profiler::buildFlat(*lastFrame())){
+        if (flat.name == "TestAllocWorker"){
+            found = true;
+            EXPECT_EQ(flat.allocBytes, 4u) << "the 900 bytes of the earlier recording are gone";
+        }
+    }
+    EXPECT_TRUE(found);
+}
+
+// AC3: captures keep GC Alloc; a scope without it has none after loading
+TEST_F(Profiler, GcAllocRoundTripsThroughJetraceJson){
+    const profiler::CaptureId id = profiler::startCapture(2);
+    ASSERT_NE(id, 0u);
+    for (int frame = 0; frame < 10; frame++){
+        {
+            JE_PROFILE_SCOPE("TestAllocCaptured");
+            profiler::noteAlloc(64, true);
+            JE_PROFILE_SCOPE("TestAllocQuiet");
+        }
+        nextFrame();
+    }
+    jasperengine::test::TempDir dir;
+    const std::string path = (dir.path() / "alloc.jetrace.json").string();
+    std::string error;
+    ASSERT_TRUE(profiler::saveCapture(id, path, &error)) << error;
+    const profiler::CaptureId loaded = profiler::loadCapture(path, error);
+    ASSERT_NE(loaded, 0u) << error;
+    const std::vector<profiler::Frame>* frames = profiler::captureFrames(loaded);
+    ASSERT_TRUE(frames);
+    ASSERT_EQ(frames->size(), 2u);
+    uint32_t mainThread = 0;
+    for (const profiler::ThreadInfo& thread : profiler::captureThreads(loaded)){
+        if (thread.main)
+            mainThread = thread.id;
+    }
+    for (const profiler::Frame& frame : *frames){
+        EXPECT_EQ(frame.gcAllocBytes, 64u);
+        EXPECT_EQ(frame.gcAllocCount, 1u);
+        const std::vector<profiler::TreeRow> rows = profiler::buildTree(frame, mainThread, [loaded](uint32_t nameId){
+            return profiler::captureNameOf(loaded, nameId);
+        });
+        const profiler::TreeRow* captured = row(rows, "TestAllocCaptured");
+        const profiler::TreeRow* quiet = row(rows, "TestAllocCaptured/TestAllocQuiet");
+        ASSERT_TRUE(captured && quiet);
+        EXPECT_EQ(captured->selfAllocBytes, 64u);
+        EXPECT_EQ(captured->allocCount, 1u);
+        EXPECT_EQ(quiet->allocBytes, 0u);
+    }
+    profiler::dropCapture(id);
+    profiler::dropCapture(loaded);
+}
+
 TEST_F(Profiler, MonitorsKeepSeries){
     for (int i = 1; i <= 5; i++){
         JE_PROFILE_COUNTER("Test series", i * 10);

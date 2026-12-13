@@ -84,6 +84,8 @@ namespace jasperengine::editor{
         GizmoLineBatch waterExcluderLines;
         GizmoLineBatch waterWakeLines;
         GizmoLineBatch buoyancyLines;
+        // Launch Pads and effectors (docs/specs/physics-gameplay-volumes.md R28)
+        GizmoLineBatch physicsVolumeLines;
         // S96: the Wheel Colliders' circles, travels and (in Play) contacts
         GizmoLineBatch wheelLines;
         // a selected Particle System's emitter shape, bounds and collision planes; a Force

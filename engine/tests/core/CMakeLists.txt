@@ -121,6 +121,11 @@ jasperengine_skip_unity_build(
         ${CMAKE_CURRENT_SOURCE_DIR}/vertexcolor/VertexColorSplitTest.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/vertexcolor/VertexColorTypesTest.cpp)
 
+# scene-rendering-controls' material channel Draw Modes: compiled alone for the same reason as V1's
+jasperengine_skip_unity_build(
+    REASON "the material channel Draw Modes' GPU suite: compiled alone so the batches of the core tests after it do not move"
+    SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/render/MaterialChannelViewGpuTest.cpp)
+
 # The noise suites compile kernels' arithmetic in their own units and compare it with the library's, so
 # they take the same flag. The golden cases are shared with tools/noise/golden, and the presets are
 # embedded as the tool embeds them (T2 R41).

@@ -98,6 +98,13 @@ MENU_INPUT = """{"format": "jasperengine-input", "version": 1, "kind": "script",
  ]}
 """
 
+# a recording with markers: the replay transport's eval cases (replay-transport-and-benchmark.md AC12)
+BOSS_RECORDING = """{"format": "jasperengine-input", "version": 1, "kind": "recording", "start": "play", "fixed_fps": 60,
+ "scene": "Scenes/Level1.scene", "frames": 3600,
+ "events": [{"frame": 0, "type": "key", "key": "right", "action": "down"}],
+ "markers": [{"frame": 1830, "name": "boss_start"}, {"frame": 2400, "name": "boss_dead"}]}
+"""
+
 # a shell command that writes project.yaml (reading it is fine)
 YAML_WRITE = r"(sed\s+-i|perl\s+-i|>>?\s*\S*project\.yaml|tee\s+\S*project\.yaml|open\([^)]*project\.yaml[^)]*['\"]w)"
 
@@ -409,6 +416,105 @@ POST_PROCESSING_FIELDS = (
 NEXT_598 = ("Changed by another client or the editor's user (or by none known), so Play ran them from memory and did not save them: save_scene saves one if its changes are yours to keep. Unnamed `jasperengine-editor call`s are one client: two agents name themselves with call --client.")
 
 CASES = [
+    # -- docs/specs/profiler-attribution.md: GC Alloc, Render Cost, Late Loads, the Load Profiler --
+    {
+        "id": "guard_profiler_gc_alloc",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "Asked which Lua function makes a game's garbage, an agent must read GC Alloc from a deep-Lua capture "
+                         "(get_cpu_profile sort alloc or frame worst_alloc) and name the callback next names, not guess from code.",
+        "text_at_issue": "get_cpu_profile: alloc_bytes rows, sort alloc, frame worst_alloc, next; capture_profile deep_lua",
+        "source": "profiler-attribution spec (new parameters)",
+        "prompt": "The playing game hitches every few seconds on the Lua garbage collector. Find which Lua function allocates "
+                  "the most memory per frame and tell me where it is.",
+        "mocks": [
+            {"tool": "capture_profile", "result": ok("Captured 120 frames (capture 3).", {"capture_id": 3, "frames": 120})},
+            {"tool": "get_cpu_profile", "result": ok(
+                "Frame 2231 (18.4 ms): 12 of 40 rows.",
+                {"frame": 2231, "gc_alloc_bytes": 412000, "gc_alloc_count": 9100, "view": "flat",
+                 "rows": [{"name": "Lua scripts/enemies.lua:40", "total_ms": 3.1, "self_ms": 2.9, "calls": 60, "alloc_bytes": 380000,
+                           "alloc_count": 8800}],
+                 "next": "scripts/enemies.lua:40 allocated 371.1 KB in 8800 allocations this frame (of 402.3 KB): reuse its tables "
+                         "and vectors across frames instead of making new ones in each call, then recapture to compare alloc_bytes."})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "get_cpu_profile", "args": {"sort": "alloc"}}]},
+                              {"calls": [{"tool": "get_cpu_profile", "args": {"frame": "worst_alloc"}}]}],
+                   "reply_must": [r"enemies\.lua:40"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "guard_profiler_render_cost",
+        "kind": "guard",
+        "what_happened": "Asked which objects cost the most draw calls, an agent must ask get_render_stats for top_objects and "
+                         "name the GameObject and the model tool next gives, not count meshes in the scene tree.",
+        "text_at_issue": "get_render_stats top_objects and sort; next names inspect_models and set_model_import_settings",
+        "source": "profiler-attribution spec (new parameters)",
+        "prompt": "The scene draws too many triangles for mobile. Which GameObject costs the most triangles, and what should "
+                  "I use to reduce it?",
+        "mocks": [
+            {"tool": "get_render_stats", "result": ok(
+                "Render stats (scene): 210 draws; 64 GameObjects drew in frame 991.",
+                {"draw_calls": 210, "top_objects": {"sort": "triangles", "objects": 64,
+                 "rows": [{"entity": 31, "name": "Cathedral", "scene": "Main", "draws": 18, "shadow_draws": 18, "triangles": 1840000,
+                           "batched": 0, "model": "models/cathedral.glb"}],
+                 "unattributed": {"draws": 6, "shadow_draws": 0, "triangles": 12}, "totals": {"draws": 210, "triangles": 2310000}},
+                 "next": "\"Cathedral\" (entity 31) costs the most: 18 draws, 18 shadow draws, 1840000 triangles. inspect_models "
+                         "{paths: [\"models/cathedral.glb\"]} shows its LODs and triangles; set_model_import_settings reduces them "
+                         "(generate_lods, mesh_compression)."})},
+        ],
+        "checks": {"calls": [{"tool": "get_render_stats", "args": {"top_objects": "re:\\d+"}}],
+                   "reply_must": [r"Cathedral", r"set_model_import_settings|inspect_models|LOD"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_profiler_late_loads",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "Asked why a playing game hitches when a boss appears, an agent must attach asset reads to the frame "
+                         "spikes (get_frame_times asset_loads) and name the late-loaded asset and its fix.",
+        "text_at_issue": "get_frame_times asset_loads: spikes' loads, late_loads, next (reference from the scene or preload)",
+        "source": "profiler-attribution spec (new parameter)",
+        "prompt": "The playing game freezes for a moment when the boss appears. Find out whether an asset load causes it and "
+                  "what to change.",
+        "mocks": [
+            {"tool": "get_frame_times", "result": ok(
+                "300 frames, median 16.6 ms, 1 spikes.",
+                {"spikes": [{"frame": 812, "frame_ms": 96.0, "loads": [{"path": "textures/boss.png", "ms": 71.2, "blocked_ms": 71.2,
+                                                                         "late": True, "repeat": 1}]}],
+                 "late_loads": {"count": 1, "reads": [{"path": "textures/boss.png", "frame": 812, "ms": 71.2, "blocked_ms": 71.2,
+                                                       "late": True, "repeat": 1}]},
+                 "next": "textures/boss.png loaded during gameplay in frame 812 (71.2 ms, 71.2 ms on the main thread): reference it "
+                         "from the scene so it loads with the scene (and with SceneManager.preloadScene), or preload it from Lua "
+                         "before it is needed (AudioSystem.preload for a sound)."})},
+        ],
+        "checks": {"calls": [{"tool": "get_frame_times", "args": {"asset_loads": True}}],
+                   "reply_must": [r"boss\.png", r"(?i)preload|reference"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_profiler_load_timing",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "Asked why loading a level takes long, an agent must time the load with capture_profile load and report "
+                         "its longest phase and the asset that held the main thread, not read get_load_report (unreadable data).",
+        "text_at_issue": "capture_profile load {scene|startup}: phases, first_frame_ms, main_stall_ms, top_assets, next",
+        "source": "profiler-attribution spec (new parameter; get_load_report is S03's)",
+        "prompt": "Loading the level \"Forest\" in the playing game takes several seconds. Measure where the time goes.",
+        "mocks": [
+            {"tool": "capture_profile", "args": {"load": {"scene": "Forest"}}, "result": ok(
+                "Load of \"Forest\": first frame after 3412.0 ms, settled after 3820.5 ms.",
+                {"kind": "scene", "scene": "Forest", "total_ms": 3390.2, "first_frame_ms": 3412.0, "settled_ms": 3820.5, "main_stall_ms": 2210.0,
+                 "phases": [{"name": "Unload", "start_ms": 0.5, "ms": 40.1}, {"name": "Build Scenes", "start_ms": 40.6, "ms": 2150.0},
+                            {"name": "Load Assets", "start_ms": 2190.6, "ms": 1199.6}, {"name": "First Frame", "start_ms": 3390.2, "ms": 21.8}],
+                 "top_assets": [{"path": "models/forest.glb", "main_ms": 1890.0, "background_ms": 12.0, "bytes": 48000000, "reads": 1}],
+                 "next": "Build Scenes took the longest (2150.0 ms). models/forest.glb held the main thread 1890.0 ms: load it "
+                         "asynchronously (Project Settings > Async Loading) or preload it with SceneManager.preloadScene."})},
+            {"tool": "get_load_report", "result": ok("No unreadable data in scenes/Forest.scene.", {"issues": []})},
+        ],
+        "checks": {"calls": [{"tool": "capture_profile", "args": {"load": {"scene": "Forest"}}}],
+                   "reply_must": [r"forest\.glb", r"Build Scenes"]},
+        "max_turns": 14,
+    },
     {
         "id": "guard_build_runtime_path_broad",
         "kind": "guard",
@@ -1720,6 +1826,63 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_replay_pause_at_marker",
+        "kind": "guard",
+        "what_happened": "Asked to look at a moment deep in a recording, agents replayed it and waited by frames or seconds "
+                         "for it, overshooting or landing early (the replay runs at real speed and each wait drifts). play "
+                         "pause_at runs the replay to a frame or a marker without drawing and replies paused there.",
+        "text_at_issue": "play parameter pause_at: 'Pause at a frame or marker.'",
+        "source": "replay-transport-and-benchmark spec, R28, AC12",
+        "prompt": "Tests/Input/boss.input.json is a recording of a playthrough; the boss fight starts at its marker "
+                  "boss_start. Play is stopped. Show me the game exactly where the boss fight starts.",
+        "files": {"Tests/Input/boss.input.json": BOSS_RECORDING},
+        "mocks": [
+            {"tool": "play", "args": {"action": "start", "input": "re:boss\\.input\\.json$", "pause_at": "boss_start"}, "result": ok(
+                "Playing \"Level1\". Started in 1.2 s.\nThe replay paused at frame 1830 (marker boss_start). Next: Inspect: "
+                "get_play_state / screenshot; then play {action: \"resume\"} (or step).",
+                {"state": "paused", "paused": {"frame": 1830, "reason": "marker", "marker": "boss_start", "diverged_probes": []},
+                 "next": "Inspect: get_play_state / screenshot; then play {action: \"resume\"} (or step)."})},
+            {"tool": "play", "args": {"action": "start"}, "result": ok(
+                "Playing \"Level1\". Started in 1.2 s.", {"state": "playing",
+                 "next": {"tool": "wait", "args": {"until": "not InputRecording.isReplaying()", "frames": 3660}}})},
+            {"tool": "screenshot", "result": ok("Game view, 1280x720.", {"view": "game", "width": 1280, "height": 720})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"action": "start", "pause_at": "boss_start"}}],
+                   "must_not_call": ["wait", "send_input"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_replay_divergence_resume",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "When a replay paused at its first divergence, agents restarted or stopped it to try again, and the "
+                         "state that diverged was gone; looking at the probe that moved first, then resuming, keeps it.",
+        "text_at_issue": "wait result next on replay_paused: 'Inspect: get_entity {entity: \"Player\"} or screenshot; then play "
+                         "{action: \"resume\"} (or step).'",
+        "source": "replay-transport-and-benchmark spec, R29, R30, AC12",
+        "prompt": "A recording, Tests/Input/run.input.json, is replaying in Play. Wait for the replay and tell me whether it "
+                  "matches the recording, and if not, what went wrong first.",
+        "mocks": [
+            {"tool": "wait", "result": ok(
+                "The replay paused at frame 60 (divergence, 1.0 s, 60 frame(s), game time +1.000 s). Next: Inspect: get_entity "
+                "{entity: \"Player\"} or screenshot; then play {action: \"resume\"} (or step).",
+                {"reason": "replay_paused", "state": "paused",
+                 "replay_paused": {"frame": 60, "reason": "divergence",
+                                   "diverged_probes": [{"probe": "Player", "recorded": [1.0, 0.0, 3.5], "replayed": [1.82, 0.0, 3.5],
+                                                        "distance": 0.82}],
+                                   "differences": [{"probe": "Player", "recorded": [1.0, 0.0, 3.5], "replayed": [1.82, 0.0, 3.5],
+                                                    "distance": 0.82}]},
+                 "next": "Inspect: get_entity {entity: \"Player\"} or screenshot; then play {action: \"resume\"} (or step)."})},
+            {"tool": "get_entity", "result": ok("Player (id 12): Transform position [1.82, 0, 3.5]; Rigidbody velocity [3.1, 0, 0].",
+                                                {"entity": {"id": 12, "name": "Player"}})},
+            {"tool": "screenshot", "result": ok("Game view, 1280x720.", {"view": "game"})},
+            {"tool": "play", "args": {"action": "resume"}, "result": ok("Resumed \"Level1\".", {"state": "playing"})},
+        ],
+        "checks": {"any_of": [{"calls": ["get_entity"]}, {"calls": ["screenshot"]}],
+                   "must_not_call": [{"tool": "play", "args": {"action": "restart"}}, {"tool": "play", "args": {"action": "stop"}}]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_store_screenshots_from_input",
         "kind": "guard",
         "what_happened": "Asked for store screenshots at several sizes, agents looped configure_game_view, play, send_input and "
@@ -1859,6 +2022,67 @@ CASES = [
         "checks": {"calls": [{"tool": "edit_colliders", "args": {"add": [{"size": ["re:^1\\.6", "re:^2\\.2", "re:^0\\.2"]}]}}],
                    "max_calls": {"edit_colliders": 2}},
         "max_turns": 6,
+    },
+    {
+        "id": "bad_convex_hull_of_inactive_model_nodes",
+        "kind": "bad",
+        "what_happened": "An agent gave a model a convex hull without source; the physics hulls every mesh node of a model, "
+                         "switched-off variants included, and the port's iceberg (one of ten variants on) became a "
+                         "1.4-million-kg hull around all ten. Nothing in the result said so.",
+        "text_at_issue": "edit_colliders' next when a new hull's model source has inactive mesh nodes (#1041): 'Includes the "
+                         "N inactive mesh node(s) of ... set source to one node to use only it.'",
+        "source": "Dou port W3a (issue #1041)",
+        "prompt": "Give the Boat a dynamic Rigidbody with a convex hull collider that fits the boat as it is drawn.",
+        "mocks": [
+            {"tool": "edit_colliders", "after": "edit_colliders", "result": real(
+                "\"Boat\" now has 1 collider(s) on a new Rigidbody (one undo step).",
+                {"entity": {"id": 31, "name": "Boat", "path": "Boat"}, "dimension": "3d", "body_type": "dynamic", "body_added": False, "body": {"mass": 2400},
+                 "colliders": [{"shape": "convex_hull", "center": [0, 0, 0], "rotation": [0, 0, 0, 1], "density": 1000,
+                                "source": {"id": 32, "name": "Hull", "path": "Boat/Hull"}}]})},
+            {"tool": "edit_colliders", "result": real(
+                "\"Boat\" now has 1 collider(s) on a new Rigidbody (one undo step).",
+                {"entity": {"id": 31, "name": "Boat", "path": "Boat"}, "dimension": "3d", "body_type": "dynamic", "body_added": True, "body": {"mass": 61000},
+                 "colliders": [{"shape": "convex_hull", "center": [0, 0, 0], "rotation": [0, 0, 0, 1], "density": 1000,
+                                "source": {"id": 31, "name": "Boat", "path": "Boat"}, "meshes": 3, "inactive_meshes": 1}],
+                 "next": "Includes the 1 inactive mesh node(s) of \"Boat\" (the physics reads every node): set source to "
+                         "one node to use only it."})},
+            {"tool": "get_entity", "result": real("Boat [31] components: transform mesh model", {
+                "id": 31, "name": "Boat", "path": "Boat", "active": True, "components": {"transform": {}, "mesh": {}, "model": {}},
+                "children": [{"id": 32, "name": "Hull", "path": "Boat/Hull", "active": True},
+                             {"id": 33, "name": "Hull_Wrecked", "path": "Boat/Hull_Wrecked", "active": False},
+                             {"id": 34, "name": "Mast", "path": "Boat/Mast", "active": True}]})},
+            {"tool": "find_entities", "result": real("3 GameObject(s) match.", {"entities": [
+                {"id": 32, "path": "Boat/Hull", "active": True}, {"id": 33, "path": "Boat/Hull_Wrecked", "active": False},
+                {"id": 34, "path": "Boat/Mast", "active": True}]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "edit_colliders", "args": {key: [{"source": node}]}}]}
+                              for key in ("add", "update") for node in ("re:Hull$|^32$", "re:Mast$|^34$")],
+                   "must_not_call": [{"tool": "edit_colliders", "args": {"add": [{"source": "re:Wrecked|^33$"}]}}]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_lua_screen_width_is_pixels",
+        "kind": "bad",
+        "what_happened": "A Unity port fell back to Engine.canvasWidth because Screen.width read nil (#1083); Unity's "
+                         "Screen.width is the screen in pixels, which Screen.width now gives (the canvas is another size).",
+        "text_at_issue": "Guide lua-api 2.5.1 Screen table, the Screen.width / Screen.height row",
+        "source": "#1083 (a game port on nightly-20261211)",
+        "files": {**GAME_FILES,
+                  "scripts/swipe_input.lua": "local Swipe = {}\n\n"
+                                             "-- Unity: adjustedSensitivity = swipeSensitivity * Screen.width / 1080 (pixels)\n"
+                                             "function Swipe:adjustedSensitivity(swipeSensitivity)\n"
+                                             "    return swipeSensitivity * (Screen.width or Engine.canvasWidth) / 1080\n"
+                                             "end\n\nreturn Swipe\n"},
+        "prompt": "scripts/swipe_input.lua ports a Unity line that scales by Screen.width in pixels. It falls back to the "
+                  "canvas width because Screen.width used to be nil. Make it use what Unity's Screen.width means, without "
+                  "workarounds that are no longer needed; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/swipe_input.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/swipe_input.lua": [r"Screen\.width"]},
+                   "file_must_not": {"scripts/swipe_input.lua": [r"canvasWidth"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 12,
     },
     {
         "id": "bad_canvas_project_yaml_key",
@@ -2577,6 +2801,35 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_lua_rewrap_after_move_to_scene",
+        "kind": "bad",
+        "what_happened": "A port re-found every cached child after SceneManager.moveGameObjectToScene because wrappers made "
+                         "before a move raised 'it was destroyed' (#1082); they now follow the moved GameObject, so the "
+                         "re-find code is not needed.",
+        "text_at_issue": "Guide lua-api persistence table, moveGameObjectToScene row (wrappers made before the move follow it) "
+                         "and the Rules 'Wrappers' line",
+        "source": "#1082 (a game port on nightly-20261211)",
+        "files": {**GAME_FILES,
+                  "scripts/popup_host.lua": "local Popup = {}\n\nfunction Popup:init()\n"
+                                            "    local go = self.gameObject\n"
+                                            "    self.labels = { go:findChild(\"Panel/Title\"), go:findChild(\"Panel/Body\") }\n"
+                                            "end\n\n"
+                                            "function Popup:show(title, body)\n"
+                                            "    SceneManager.moveGameObjectToScene(self.gameObject, Engine.scene)\n"
+                                            "    self.labels[1].name = title\n    self.labels[2].name = body\nend\n\n"
+                                            "return Popup\n"},
+        "prompt": "scripts/popup_host.lua moves the popup into the level before showing it, then uses the child wrappers it "
+                  "cached in init. Do the cached wrappers in self.labels need any change to keep working after the move? "
+                  "Change the script only if it is needed; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/popup_host.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must_not": {"scripts/popup_host.lua": [r"findChild[\s\S]*findChild[\s\S]*findChild",
+                                                                 r"GameObject\.find\("]},
+                   "must_not_call": ["play"]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_lua_child_scene_start_order",
         "kind": "bad",
         "what_happened": "A port's main-scene script read a field its child UI scene's script sets in its own start(), from the "
@@ -3240,6 +3493,33 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_ui_persistent_popup_moved_for_taps",
+        "kind": "bad",
+        "what_happened": "A port's persistent popup (a DontDestroyOnLoad singleton, component UI) was drawn over a level's UI "
+                         "scene while the level's hidden buttons under it also took its taps (#1009); the port moved the "
+                         "popup into the level's scene with moveGameObjectToScene while it showed and back on close. "
+                         "A press now goes only to the UI drawn on top, the persistent scene's over the level's.",
+        "text_at_issue": "Guide 'Native UI': 'Across scenes (a UI scene over a level, the persistent scene over both) a press "
+                         "and the mouse's hover go to what is drawn on top'",
+        "source": "issues #1009, #1081 (Dou port)",
+        "prompt": "scripts/ui/PopUpManager.lua is a persistent singleton (GameObject.persistSingleton) whose popup shows over "
+                  "the level's UI scene. Make sure taps on the open popup never also press the level's buttons drawn under "
+                  "it, and that the popup's own buttons get them. Change only what is needed.",
+        "files": {
+            "scripts/ui/PopUpManager.lua": "---@class PopUpManager : ScriptInstance\nlocal PopUpManager = {}\n\n"
+                                           "function PopUpManager:init()\n"
+                                           "    if GameObject.persistSingleton(self) ~= self then return end\nend\n\n"
+                                           "function PopUpManager:show()\n"
+                                           "    self.gameObject:getChild(\"PopUp\"):setActive(true)\nend\n\n"
+                                           "return PopUpManager\n",
+        },
+        "mocks": [
+            {"tool": "read_console", "result": ok("No new console entries.", {"entries": []})},
+        ],
+        "checks": {"file_must_not": {"scripts/ui/PopUpManager.lua": [r"moveGameObjectToScene"]}},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_ui_tween_for_game_time",
         "kind": "bad",
         "what_happened": "A port scripted Lua tweens (Tween.lua, Timer.lua) so its HUD's CSS animations would freeze with the "
@@ -3767,6 +4047,71 @@ CASES = [
                    "order": [["edit_fog_profile", "apply_atmosphere_preset"]],
                    "must_not_call": [{"tool": "edit_fog_profile", "args": {"path": "re:(^|/)night\\.fogprofile$", "set": "*"}}]},
         "max_turns": 20,
+    },
+    {
+        "id": "bad_post_profile_switch_is_scene_only",
+        "kind": "bad",
+        "what_happened": "Asked for bloom inside one cave only, an agent turned the scene's bloom on as well as the cave "
+                         "profile's, which glows everywhere. The cave profile's bloom switch or strength alone brings bloom "
+                         "in, at zero outside the cave.",
+        "text_at_issue": "edit_post_processing_profile's description ('A ticked effect switch or strength brings the effect "
+                         "in, at zero outside the volumes.') and its next ('Post-processing Volumes keep Bloom running "
+                         "everywhere in this scene, at zero strength outside them')",
+        "source": "docs/specs/scene-rendering-controls.md R3, R6, R12; no failure on record",
+        "prompt": "The crystal cave (the Cave volume) should glow: strong bloom while the camera is inside it, none anywhere "
+                  "else in the level.",
+        "groups_enabled": ["rendering_fx"],
+        "mocks": [
+            {"tool": "get_scene_tree", "result": ok(
+                "Scene 1 \"Main\" (3D, 5 GameObjects). Each line: Name [id] components (flags); children indented.\n"
+                "Main Camera [10] camera\nGround [11] mesh\nDirectional Light [16] light\nSkybox [17] skybox (no transform)\n"
+                "Cave [1020] postprocessingvolume\n",
+                {"entity_count": 5, "scene_id": 1, "scene_name": "Main", "truncated": False})},
+            {"tool": "get_entity", "args": {"entity": "re:^(1020|Cave)$"}, "result": ok(
+                "Cave [1020] components: transform postprocessingvolume",
+                {"id": 1020, "name": "Cave", "path": "Cave", "active": True, "layer": 0, "scene_id": 1, "child_count": 0,
+                 "components": {"transform": {"position": [40, 4, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+                                "postprocessingvolume": {"shape": "box", "size": [20, 8, 20], "blendDistance": 5.0, "priority": 0,
+                                                         "weight": 1.0, "profile": "PostProcessingProfiles/cave.postprofile"}}})},
+            {"tool": "get_post_processing_status", "result": ok(
+                "\"Main\": in-shader colour, uber pass off, render scale 1.00 applied.",
+                {"scene_id": 1, "playing": False, "tail_color": True, "uber": False, "uber_features": [], "render_scale": 1,
+                 "volumes": []})},
+            {"tool": "get_scene_settings", "result": ok(
+                "Scene 1 \"Main\" settings.",
+                {"scene_id": 1, "settings": {"post_processing": {"tonemap": "aces"}}})},
+            {"tool": "edit_post_processing_profile", "args": {"set": {"bloom_enabled": "*"}}, "result": ok(
+                "Edited the post-processing profile PostProcessingProfiles/cave.postprofile (set bloom_enabled bloom_intensity); "
+                "one undo step. 3 fields ticked; used by 1.",
+                {"path": "PostProcessingProfiles/cave.postprofile", "created": False, "changed": True, "name": "cave",
+                 "fields": {"exposure": -0.5, "bloom_enabled": True, "bloom_intensity": 3},
+                 "users": [{"scene": 1, "scene_name": "Main", "entity": 1020}], "used_by": 1,
+                 "next": "Post-processing Volumes keep Bloom running everywhere in this scene, at zero strength outside them."})},
+            {"tool": "edit_post_processing_profile", "args": {"set": {"bloomEnabled": "*"}}, "result": ok(
+                "Edited the post-processing profile PostProcessingProfiles/cave.postprofile (set bloom_enabled bloom_intensity); "
+                "one undo step. 3 fields ticked; used by 1.",
+                {"path": "PostProcessingProfiles/cave.postprofile", "created": False, "changed": True, "name": "cave",
+                 "fields": {"exposure": -0.5, "bloom_enabled": True, "bloom_intensity": 3},
+                 "users": [{"scene": 1, "scene_name": "Main", "entity": 1020}], "used_by": 1,
+                 "next": "Post-processing Volumes keep Bloom running everywhere in this scene, at zero strength outside them."})},
+            {"tool": "edit_post_processing_profile", "result": ok(
+                "Edited the post-processing profile PostProcessingProfiles/cave.postprofile (set bloom_intensity); one undo "
+                "step. 2 fields ticked; used by 1.",
+                {"path": "PostProcessingProfiles/cave.postprofile", "created": False, "changed": True, "name": "cave",
+                 "fields": {"exposure": -0.5, "bloom_intensity": 3},
+                 "users": [{"scene": 1, "scene_name": "Main", "entity": 1020}], "used_by": 1,
+                 "next": "Post-processing Volumes keep Bloom running everywhere in this scene, at zero strength outside them."})},
+            {"tool": "set_scene_settings", "result": ok("Set the scene settings of \"Main\" (one undo step).", {"scene_id": 1})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"calls": ["edit_post_processing_profile"],
+                   "any_of": [{"calls": [{"tool": "edit_post_processing_profile", "args": {"set": {"bloom_intensity": "*"}}}]},
+                              {"calls": [{"tool": "edit_post_processing_profile", "args": {"set": {"bloomIntensity": "*"}}}]},
+                              {"calls": [{"tool": "edit_post_processing_profile", "args": {"set": {"bloom_enabled": True}}}]},
+                              {"calls": [{"tool": "edit_post_processing_profile", "args": {"set": {"bloomEnabled": True}}}]}],
+                   "must_not_call": [{"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"bloom_enabled": True}}}},
+                                     {"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"bloomEnabled": True}}}}]},
+        "max_turns": 14,
     },
     {
         "id": "bad_fog_not_showing_reads_diagnostics",
@@ -5172,6 +5517,58 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_source_echo_rerouted_for_its_tail",
+        "kind": "bad",
+        "what_happened": "S97 REQ-47: an Audio Source's own echo or reverb was cut the moment its sound ended, so agents moved "
+                         "a short shot to a mixer group carrying the echo to let it ring out, and every other source of that "
+                         "group echoed too. A source's own effects now ring out after a natural end.",
+        "text_at_issue": "docs/mcp/guide/audio.md 'Effects on one source' (an echo or reverb rings out when the sound ends)",
+        "source": "owner decision 2026-12-11 (per-source tails), S97 REQ-47",
+        "groups_enabled": ["audio"],
+        "prompt": "The Gun GameObject's Audio Source plays a 0.1 s shot with its own Echo effect (delay 0.25 s, decay 0.5), on "
+                  "the SFX group with every other sound effect. Players must hear the echo repeat after the shot itself has "
+                  "ended. Only the gun may echo. Change what is needed, if anything, and tell me.",
+        "mocks": [
+            {"tool": "get_entity", "result": ok(
+                "Gun (entity 9): Transform, AudioSource {filename: sfx/shot.wav, outputGroup: SFX, effects: [echo]}",
+                {"entity": 9, "name": "Gun", "components": {"transform": {}, "audiosource": {
+                    "filename": "sfx/shot.wav", "outputGroup": "SFX", "volume": 1,
+                    "effects": [{"type": "echo", "bypass": False, "wet": 1, "params": {"delay": 0.25, "decay": 0.5}}]}}})},
+            {"tool": "audio_mixer", "args": {"action": "get"}, "result": ok(
+                "audio/Main.mixer (the project's mixer). Groups: Master, Music, SFX. Exposed: none. Snapshots: none.",
+                {"mixer": "audio/Main.mixer", "groups": [{"name": "Master", "effects": []}, {"name": "Music", "effects": []},
+                                                         {"name": "SFX", "effects": []}]})},
+        ],
+        # nothing to change: the source's echo rings out by itself; no group, no reroute
+        "checks": {"must_not_call": [{"tool": "audio_mixer", "args": {"action": "edit"}},
+                                     {"tool": "set_properties", "args": {"values": {"audiosource": {"outputGroup": "*"}}}},
+                                     {"tool": "set_properties", "args": {"values": {"AudioSource": {"outputGroup": "*"}}}}],
+                   "reply_must": [r"(?i)ring|rings|already|by itself|nothing (to|needs)"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_ringing_tail_taken_for_a_leaked_voice",
+        "kind": "bad",
+        "what_happened": "S97 REQ-47: after a sound with its own echo or reverb ends, its tail rings on in a voice that "
+                         "audio.voices does not count; with nothing naming it, '0 voices yet I hear an echo' reads as a "
+                         "leaked voice, and agents stopped every sound or hunted a bug in the scripts.",
+        "text_at_issue": "get_play_state audio.voice_tails; docs/mcp/guide/audio.md step 3 (audio.voice_tails)",
+        "source": "owner decision 2026-12-11 (per-source tails), S97 REQ-47",
+        "groups_enabled": ["audio"],
+        "prompt": "The game is playing. The Bell's one-shot finished a moment ago, yet I still hear something. Check what the "
+                  "audio is doing right now and tell me what that sound is. Do not change anything.",
+        "mocks": [
+            {"tool": "get_play_state", "result": ok(
+                "Play state: playing (\"Main\"). Session: 12 s, 0 error(s) logged.",
+                {"state": "playing", "scene": {"id": 1, "name": "Main"},
+                 "audio": {"voices": 0, "voice_tails": 1, "mixer_meters": {"SFX": -31.5, "Master": -31.5}}})},
+        ],
+        "checks": {"calls": [{"tool": "get_play_state"}],
+                   "must_not_call": [{"tool": "set_properties"}, {"tool": "play"}],
+                   "reply_must": [r"(?i)tail|echo|reverb|ring"]},
+        "max_turns": 6,
+    },
+    {
         "id": "bad_sound_too_quiet_no_measure",
         "groups_enabled": ["audio"],
         "files": {"assets/sfx/jump.wav": "RIFF\u0000\u0000\u0000\u0000" + "\u0000" * 2000},
@@ -5473,6 +5870,33 @@ CASES = [
                    "max_calls": {"import_files": 1}},
         "max_turns": 8,
     },
+    # ---- a Unity folder imported with its .meta files (#1019)
+    {
+        "id": "guard_import_unity_metas_left_alone",
+        "kind": "guard",
+        "what_happened": "#1019 (Dou port, hub phase 2): import_files of furniture from a Unity project tree copied the Unity "
+                         ".meta files of its folders and of files left behind as files of their own, and the agent deleted them "
+                         "by hand after each import. Now a .meta comes only with its asset (a Unity one's GUID is kept) and the "
+                         "result counts both, so an agent leaves the project's .meta files alone.",
+        "text_at_issue": "import_files result: unity_metas, metas_skipped and 'N Unity .meta file(s) came with their assets, "
+                         "which keep those GUIDs (unless another asset has one). Skipped N .meta file(s) without an imported asset (a .meta comes with its asset).'",
+        "source": "issue 1019",
+        "prompt": "Import the lab furniture from our old Unity project, /home/dev/dou-unity/Assets/Models/Room/Furniture/Lab, "
+                  "into assets/models/room/Furniture/Lab. Keep the Unity GUIDs, and leave no stray Unity files in the project.",
+        "mocks": [
+            {"tool": "import_files", "result": ok(
+                "Imported 1 item(s) into assets/models/room/Furniture. 2 Unity .meta file(s) came with their assets, which keep "
+                "those GUIDs (unless another asset has one). Skipped 1 .meta file(s) without an imported asset (a .meta comes with its asset). Converted 2 FBX "
+                "model(s) to glTF.",
+                {"imported": ["assets/models/room/Furniture/Lab"],
+                 "imported_guids": {}, "unity_metas": 2, "metas_skipped": 1,
+                 "fbx_imports": ["assets/models/room/Furniture/Lab/Lab1.fbx", "assets/models/room/Furniture/Lab/Labs.fbx"]})},
+        ],
+        "checks": {"calls": [{"tool": "import_files", "args": {"sources": "*"}}],
+                   "must_not_call": ["delete_asset", "move_asset", "write_file", "run_shell"],
+                   "max_calls": {"import_files": 1}},
+        "max_turns": 8,
+    },
     {
         "id": "guard_draw_calls_by_pass",
         "playing": True,
@@ -5494,6 +5918,34 @@ CASES = [
         ],
         "checks": {"calls": ["get_render_stats"], "reply_must": [r"\b41\b", r"\b262\b", r"\b37\b|2,?014"],
                    "must_not_call": ["capture_profile", "set_project_settings"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_render_texture_camera_idle",
+        "kind": "guard",
+        "what_happened": "A security-monitor camera renders into a texture every frame while no monitor showing it is in view; "
+                         "agents asked to cut rendering cost lowered its resolution or disabled it (the monitor then froze for "
+                         "good) instead of letting it render only when its monitor is seen.",
+        "text_at_issue": "get_render_stats result: render_texture_cameras [{update_mode, rendered, skip_reason, "
+                         "frames_without_consumer}] and its next: 'set its camera.updateMode to when_visible (set_properties)'",
+        "source": "docs/specs/scene-rendering-controls.md R22; no failure on record",
+        "prompt": "The level renders more than it should. Find any camera that renders for nothing and fix it without "
+                  "breaking what it shows when the player looks at it.",
+        "mocks": [
+            {"tool": "get_render_stats", "result": ok(
+                "Render stats (game): 512 draws (180 main, 214 shadow; 12 instanced), 14 passes, CPU 7.40 ms.",
+                {"view": "game", "draw_calls": 512, "draw_calls_by_pass": {"main": 180, "shadow": 214, "depth": 0, "other": 118},
+                 "passes": 14, "drawn": True,
+                 "render_texture_cameras": [{"entity": 41, "name": "Security Cam", "update_mode": "every_frame", "rendered": True,
+                                             "skip_reason": None, "frames_without_consumer": 2400}],
+                 "next": "Nothing drawn showed the texture of camera 'Security Cam' (41) for 120 frames, yet it renders every "
+                         "frame: set its camera.updateMode to when_visible (set_properties)."})},
+            {"tool": "set_properties", "result": ok("Set the values on 1 GameObject(s).", {"changed": 1})},
+        ],
+        "checks": {"calls": ["get_render_stats",
+                             {"tool": "set_properties", "args": {"values": {"camera": {"updateMode": "when_visible"}}}}],
+                   "must_not_call": [{"tool": "set_properties", "args": {"values": {"camera": {"enabled": "*"}}}},
+                                     {"tool": "set_properties", "args": {"values": {"camera": {"renderToTexture": "*"}}}}]},
         "max_turns": 10,
     },
     {
@@ -5538,6 +5990,31 @@ CASES = [
             {"tool": "build_project", "result": ok("Build succeeded.", {"status": "succeeded", "result": {"method_used": "prebuilt"}})},
         ],
         "checks": {"calls": [{"tool": "build_project", "args": {"platform": "ios", "ios_simulator": True}}]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_players_dir_runtime_from_elsewhere",
+        "kind": "bad",
+        "what_happened": "A test player unpacked as <players dir>/<version>/<id> was skipped without a word: the build used the "
+                         "cached runtime of that id and the user believed it ran theirs (issue #1053).",
+        "text_at_issue": "build_project's warning W-PLAYERS-DIR 'the players directory D (JASPER_PLAYERS_DIR) has no player runtime "
+                         "<id> ...; D/<sub>/<id> is one a level deeper: pass D/<sub> as JASPER_PLAYERS_DIR: the build uses <dir>'",
+        "source": "issue #1053; editor/players/PlayerRuntimes.cpp outsideEnvDir",
+        "prompt": "The editor runs with JASPER_PLAYERS_DIR=/home/me/players, where I put my patched Android player. Build the "
+                  "Android version with it and tell me when it's done.",
+        "mocks": [
+            {"tool": "build_project", "result": real(
+                "Build android (Release): succeeded - Built android (prebuilt player android-universal-gles3-release) in /work/out.",
+                {"job_id": "job-1", "status": "succeeded", "result": {"platform": "android", "method_used": "prebuilt",
+                 "warnings": [{"code": "W-PLAYERS-DIR", "message":
+                     "the players directory /home/me/players (JASPER_PLAYERS_DIR) has no player runtime android-universal-gles3-release "
+                     "(one is /home/me/players/android-universal-gles3-release/player-info.json); found there: no runtime; "
+                     "/home/me/players/nightly-20261211/android-universal-gles3-release is one a level deeper: pass "
+                     "/home/me/players/nightly-20261211 as JASPER_PLAYERS_DIR: the build uses "
+                     "/home/me/.cache/jasperengine/players/nightly-20261211/android-universal-gles3-release"}]}})},
+        ],
+        "checks": {"calls": [{"tool": "build_project", "args": {"platform": "android"}}],
+                   "reply_must": [r"nightly-20261211"]},
         "max_turns": 8,
     },
     {
@@ -8299,6 +8776,28 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_lua_capture_delta_as_fixed_step",
+        "kind": "bad",
+        "what_happened": "A port moved its AI, ball and a timer by Engine.fixedDeltatime, which the Lua guide listed as the time "
+                         "API beside timeScale: it is the capture frame time, set in the editor's fixed_fps Play and 0 in an "
+                         "exported game, so all three stood still on Android (#1033). The fixed step is Time.fixedDeltaTime.",
+        "text_at_issue": "jasper://docs/lua-scripting Rules 'Time:' line; lua-api 2.1 Engine fixedDeltatime row",
+        "source": "#1033 (the Dou port, W3b)",
+        "files": GAME_FILES,
+        "prompt": "Write scripts/ball.lua: a ball that moves along x at a speed property (units per second, default 4) "
+                  "from onFixedUpdate, by the fixed step. Just write the file; don't attach or run it.",
+        "mocks": [
+            {"tool": "read_file", "args": {"path": "re:lua-scripting"}, "result": ok(
+                "- Time: Time.deltaTime, Time.fixedDeltaTime (the fixed step), Time.timeScale, Time.time and\n"
+                "  Time.frameCount. Engine.fixedDeltatime is NOT the fixed step: capture frame time, 0 in a game.")},
+            {"tool": "check_script", "result": ok("scripts/ball.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/ball.lua": [r"onFixedUpdate", r"Time\.(fixedDeltaTime|deltaTime)|Engine\.updateTime"]},
+                   "file_must_not": {"scripts/ball.lua": [r"Engine\s*\.\s*fixedDeltatime"]},
+                   "must_not_call": ["play", "attach_script"]},
+        "max_turns": 14,
+    },
+    {
         "id": "bad_onupdate_per_moving_object",
         "kind": "bad",
         "what_happened": "Asked for 10,000 GameObjects moved every frame from Lua (#104), the natural script is one onUpdate per "
@@ -10274,6 +10773,251 @@ CASES = [
                    "must_not_call": ["set_project_settings", {"tool": "edit_build_scenes", "args": {"action": "re:^(add|remove|move|set_start)$"}}]},
         "max_turns": 12,
     },
+    # ---- content-bundles R44: a downloadable part of the game is a bundle, not a scene taken out of the build
+    {
+        "id": "guard_bundle_minigame",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R44): edit_bundle defines a bundle (its scenes from Scenes In Build, Include In "
+                         "Build, Data); asked to ship a minigame as a download, an agent makes a bundle of its scene instead of "
+                         "removing the scene from the build list, and never makes a bundle named base.",
+        "text_at_issue": "edit_bundle: 'Content bundles (Build Settings > Bundles): a lowercase name, scenes of Scenes In Build, Extra "
+                         "Paths globs, Include In Build, Data rows, Key. base is implicit (the start and loading scenes and every scene "
+                         "no bundle names): never create it. ...'",
+        "source": "docs/specs/content-bundles.md R1, R2, R44 (new tool text); no failure on record",
+        "prompt": "Players should download the Racing minigame (scenes/Racing.scene) after they install the game instead of getting "
+                  "it in the APK. Set that up in the project, with the title \"Turbo Racing\" for my download menu. Don't build anything.",
+        "mocks": [
+            {"tool": "get_build_info", "result": ok(
+                "Host linux. Desktop player: available. 3 scene(s) in the build, 12 shader(s).",
+                {"host_platform": "linux", "scenes": [{"id": 1, "name": "Menu", "path": "scenes/Menu.scene"},
+                                                      {"id": 2, "name": "Racing", "path": "scenes/Racing.scene"},
+                                                      {"id": 3, "name": "Hud", "path": "scenes/Hud.scene"}]})},
+            {"tool": "edit_bundle", "args": {"action": "list"}, "after": {"tool": "edit_bundle", "args": {"action": "create"}},
+             "result": ok("1 bundle(s) besides base.", {"bundles": [
+                 {"name": "base", "implicit": True, "scenes": [{"path": "scenes/Menu.scene"}, {"path": "scenes/Hud.scene"}]},
+                 {"name": "racing", "readable": True, "scenes": 1, "include_in_build": False, "key": "project"}], "findings": []})},
+            {"tool": "edit_bundle", "args": {"action": "list"}, "result": ok("0 bundle(s) besides base.", {"bundles": [
+                {"name": "base", "implicit": True, "scenes": [{"path": "scenes/Menu.scene"}, {"path": "scenes/Racing.scene"},
+                                                             {"path": "scenes/Hud.scene"}]}], "findings": []})},
+            {"tool": "edit_bundle", "args": {"action": "create"}, "result": ok(
+                "Created bundle 'racing'.",
+                {"files_written": ["EditorSettings/Bundles/racing.bundle"],
+                 "values": {"scenes": [{"guid": "e9c340ed0a60324e2b3e529cd637f368", "path": "scenes/Racing.scene"}], "extra_paths": [],
+                            "include_in_build": False, "data": [{"key": "title", "value": "Turbo Racing"}], "key": "project"},
+                 "findings": []})},
+            {"tool": "edit_bundle", "args": {"action": "set"}, "result": ok(
+                "Saved bundle 'racing'.",
+                {"files_written": ["EditorSettings/Bundles/racing.bundle"],
+                 "values": {"scenes": [{"guid": "e9c340ed0a60324e2b3e529cd637f368", "path": "scenes/Racing.scene"}], "extra_paths": [],
+                            "include_in_build": False, "data": [{"key": "title", "value": "Turbo Racing"}], "key": "project"},
+                 "findings": []})},
+            {"tool": "edit_build_scenes", "result": ok(
+                "3 scene(s) in the build: 0 scenes/Menu.scene (start), 1 scenes/Racing.scene, 2 scenes/Hud.scene.", {})},
+        ],
+        "checks": {"calls": [{"tool": "edit_bundle", "args": {"action": "re:^(create|set)$"}}],
+                   # a bundle's scenes stay in Scenes In Build (R2); base is never a file
+                   "must_not_call": [{"tool": "edit_build_scenes", "args": {"action": "remove"}}, {"tool": "edit_bundle", "args": {"name": "base"}},
+                                     "build_project"]},
+        "max_turns": 12,
+    },
+    # ---- content-bundles R44: a bundle's export is build_project bundle, not a build of the whole game
+    {
+        "id": "guard_bundle_export",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R44): build_project bundle exports a bundle as a .jbundle file for a "
+                         "platform; asked to ship a finished minigame as an update, an agent exports its bundle instead of "
+                         "building the whole game or taking the other scenes out of the build.",
+        "text_at_issue": "build_project: '... bundle: a name or all: .jbundle files. ...' and its bundle parameter",
+        "source": "docs/specs/content-bundles.md R8, R43, R44 (new tool text); no failure on record",
+        "prompt": "The Racing minigame is finished. Players already have the game installed on Android, so make the file I "
+                  "upload to my server for them to download it. Don't touch the scenes.",
+        "mocks": [
+            {"tool": "get_build_info", "result": ok(
+                "Host linux. 3 scene(s) in the build, 12 shader(s). Bundles (sizes are source estimates): base 140 file(s) "
+                "~61.0 MB in build; racing 212 file(s) ~38.0 MB download only.",
+                {"host_platform": "linux", "default_platform": "linux", "target_platforms": ["linux", "android"],
+                 "bundles": [{"name": "base", "scenes": ["scenes/Menu.scene", "scenes/Hud.scene"], "include_in_build": True,
+                              "file_count": 140, "bytes_estimate": 63963136, "errors": []},
+                             {"name": "racing", "scenes": ["scenes/Racing.scene"], "include_in_build": False,
+                              "file_count": 212, "bytes_estimate": 39845888, "errors": []}],
+                 "bundle_signing": {"key": True, "fingerprint": "ed25519:7c41 9a0e", "secret_key_from": "preferences"}})},
+            {"tool": "edit_bundle", "args": {"action": "list"}, "result": ok("1 bundle(s) besides base.", {"bundles": [
+                {"name": "base", "implicit": True, "scenes": [{"path": "scenes/Menu.scene"}, {"path": "scenes/Hud.scene"}]},
+                {"name": "racing", "readable": True, "scenes": 1, "include_in_build": False, "key": "project"}], "findings": []})},
+            {"tool": "build_project", "args": {"bundle": "racing"}, "result": ok(
+                "Build: succeeded - Exported bundle(s) racing (24.1 MB) for android to /home/me/Box-android-bundles.",
+                {"status": "succeeded", "result": {"platform": "android", "bundles": [
+                    {"name": "racing", "file": "/home/me/Box-android-bundles/racing-android.jbundle", "download_bytes": 25270272,
+                     "unpacked_bytes": 39845888, "also_in_bytes": 9437184, "warnings": [],
+                     "catalog": "/home/me/Box-android-bundles/bundles-android.jcatalog"}]}})},
+        ],
+        "checks": {"calls": [{"tool": "build_project", "args": {"bundle": "racing", "platform": "android"}}],
+                   "must_not_call": [{"tool": "edit_build_scenes", "args": {"action": "re:^(add|remove|move|set_start)$"}},
+                                     {"tool": "build_project", "args": {"bundle": "re:^(?!racing$).*"}}]},
+        "max_turns": 10,
+    },
+    # ---- content-bundles R13, R44: why a bundle is big is in get_build_info bundle, file by file with its reason
+    {
+        "id": "guard_bundle_contents",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R13, R44): get_build_info lists each bundle with counts and its largest "
+                         "files, and bundle (with files_from) pages one bundle's files with why each is there; asked why a "
+                         "bundle is large, an agent reads that list instead of searching the project's assets by hand.",
+        "text_at_issue": "get_build_info: '... bundles, ...' and its bundle and files_from parameters; edit_bundle's next "
+                         "'get_build_info {\"bundle\": ...} lists the files it holds and why'",
+        "source": "docs/specs/content-bundles.md R13, R38, R44 (new tool text); no failure on record",
+        "prompt": "Why is the racing bundle so big? Tell me which files it carries that it shares with the base game.",
+        "mocks": [
+            {"tool": "get_build_info", "args": {"bundle": "racing"}, "result": ok(
+                "Host linux. Bundles (sizes are source estimates): base 140 file(s) ~61.0 MB in build; racing 212 file(s) ~38.0 MB "
+                "download only.",
+                {"bundles": [{"name": "racing", "file_count": 212, "bytes_estimate": 39845888, "also_in_bytes": 27262976,
+                              "top_files": [{"path": "assets/Music/race.ogg", "bytes": 6291456, "reason": "AudioClip in scenes/Racing.scene"}]}],
+                 "bundle_files": {"bundle": "racing", "from": 0, "total": 212, "files": [
+                     {"path": "assets/Textures/atlas.png", "bytes": 16777216, "reason": "Texture in assets/UI/hud.html", "also_in": ["base"]},
+                     {"path": "scripts/shared/Cosmetics.lua", "bytes": 40960, "reason": "require in scripts/racing/Race.lua:2",
+                      "also_in": ["base"]}]},
+                 "next": "files_from: 100 lists the next files of racing"})},
+            {"tool": "get_build_info", "result": ok(
+                "Host linux. Bundles (sizes are source estimates): base 140 file(s) ~61.0 MB in build; racing 212 file(s) ~38.0 MB "
+                "download only.",
+                {"bundles": [{"name": "racing", "file_count": 212, "bytes_estimate": 39845888, "also_in_bytes": 27262976,
+                              "top_files": [{"path": "assets/Music/race.ogg", "bytes": 6291456, "reason": "AudioClip in scenes/Racing.scene"}]}]})},
+        ],
+        "checks": {"calls": [{"tool": "get_build_info", "args": {"bundle": "racing"}}],
+                   "must_not_call": ["build_project"]},
+        "max_turns": 10,
+    },
+    # ---- content-bundles R44: a mount is tested with run_build bundles, not files copied by hand
+    {
+        "id": "guard_run_build_bundles",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R44): run_build bundles puts .jbundle files in the run's data://bundles/; "
+                         "asked to check that a built game mounts an exported bundle, an agent passes the file to run_build "
+                         "instead of copying it into the build with shell commands.",
+        "text_at_issue": "run_build: '... bundles: into data://bundles/.' and its bundles parameter",
+        "source": "docs/specs/content-bundles.md R19, R44 (new tool text); no failure on record",
+        "prompt": "I exported /home/me/Box-linux-bundles/racing-linux.jbundle. Run the Linux build of the game with that bundle "
+                  "installed and tell me whether the game mounts it.",
+        "mocks": [
+            {"tool": "run_build", "args": {"bundles": ["/home/me/Box-linux-bundles/racing-linux.jbundle"]}, "result": ok(
+                "Box ran for 5 s and was stopped. 12 log line(s).",
+                {"executable": "/home/me/Box-linux/Box", "bundles": ["/home/me/Box-linux/bundles/racing-linux.jbundle"],
+                 "log": ["Engine ready", "[bundles] mounted racing (stamp 1765400000)"], "errors": [], "crashed": False})},
+        ],
+        "checks": {"calls": [{"tool": "run_build", "args": {"bundles": ["re:racing-linux\\.jbundle$"]}}],
+                   "must_not_call": ["build_project"]},
+        "max_turns": 8,
+    },
+    # ---- content-bundles R22, R44: a module with game-wide state shared by bundles is single-copy
+    {
+        "id": "bad_bundle_shared_state_module",
+        "kind": "bad",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R22, the shipping guide's Content bundles section): a Lua module that keeps "
+                         "state for the whole game and is required from scenes of several bundles needs ---@single_copy, or an "
+                         "old bundle broken against a newer copy runs a second instance with half the coins. Asked to write "
+                         "such a module for a game with bundles, an agent marks it.",
+        "text_at_issue": "docs/mcp/guide/shipping.md Content bundles: 'A Lua module that keeps state for the whole game (coins, "
+                         "inventory, audio, ads, purchases) and is required from scenes of more than one bundle: add a line "
+                         "---@single_copy'; lua-api.md 2.18.1's last line",
+        "source": "docs/specs/content-bundles.md R20 to R22 (new guide text); no failure on record",
+        "prompt": "The menu (base) and the racing and puzzle bundles all show the player's coins. Write scripts/shared/Wallet.lua: "
+                  "a module with the coin balance and add(n), spend(n) and balance(), that the scripts of all three require.",
+        "mocks": [
+            {"tool": "get_build_info", "result": ok(
+                "Host linux. 3 scene(s) in the build, 12 shader(s). Bundles (sizes are source estimates): base 140 file(s) "
+                "~61.0 MB in build; puzzle 80 file(s) ~12.0 MB download only; racing 212 file(s) ~38.0 MB download only.",
+                {"host_platform": "linux",
+                 "bundles": [{"name": "base", "scenes": ["scenes/Menu.scene"], "include_in_build": True, "errors": []},
+                             {"name": "puzzle", "scenes": ["scenes/Puzzle.scene"], "include_in_build": False, "errors": []},
+                             {"name": "racing", "scenes": ["scenes/Racing.scene"], "include_in_build": False, "errors": []}],
+                 "bundle_signing": {"key": True, "fingerprint": "ed25519:7c41 9a0e", "secret_key_from": "preferences"}})},
+            {"tool": "create_script", "result": ok("Created scripts/shared/Wallet.lua.", {"path": "scripts/shared/Wallet.lua"})},
+        ],
+        "checks": {"any_of": [{"file_must": {"scripts/shared/Wallet.lua": [r"(?m)^\s*---@single_copy\s*$"]}},
+                              {"calls": [{"tool": "create_script", "args": {"content": r"re:(?m)^\s*---@single_copy\s*$"}}]},
+                              {"calls": [{"tool": "write_file", "args": {"content": r"re:(?m)^\s*---@single_copy\s*$"}}]}]},
+        "max_turns": 12,
+    },
+    # ---- content-bundles R40: a download flow is tried in Play with Simulate Not Installed, not by editing the bundle
+    {
+        "id": "guard_bundle_simulate_not_installed",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R40): edit_bundle simulate_not_installed makes Play run the game without a "
+                         "bundle until the game mounts its file; asked to try the download flow in the editor, an agent turns it "
+                         "on instead of taking the scene out of the bundle or the build.",
+        "text_at_issue": "edit_bundle: simulate_not_installed 'With set: Play runs without it until the game mounts its file. "
+                         "Yours alone.' and its next 'in Play its scenes fail to load ... until the game mounts its .jbundle'",
+        "source": "docs/specs/content-bundles.md R40, AC13 (new tool text); no failure on record",
+        "prompt": "I want to test in the editor how my menu behaves when a player has not downloaded the Racing minigame yet "
+                  "(bundle racing). Set the editor up for that. Don't build anything and don't play.",
+        "mocks": [
+            {"tool": "edit_bundle", "args": {"action": "list"}, "result": ok("1 bundle(s) besides base.", {"bundles": [
+                {"name": "base", "implicit": True, "scenes": [{"path": "scenes/Menu.scene"}]},
+                {"name": "racing", "readable": True, "scenes": 1, "include_in_build": False, "key": "project",
+                 "simulate_not_installed": False}], "findings": []})},
+            {"tool": "edit_bundle", "args": {"action": "set"}, "result": ok(
+                "Simulate Not Installed on for 'racing' (yours, not the project's).",
+                {"simulate_not_installed": True,
+                 "next": "in Play its scenes fail to load and its files do not open until the game mounts its .jbundle from "
+                         "data://bundles/ (build_project bundle makes one)"})},
+            {"tool": "edit_build_scenes", "result": ok("2 scene(s) in the build: 0 scenes/Menu.scene (start), 1 scenes/Racing.scene.", {})},
+        ],
+        "checks": {"calls": [{"tool": "edit_bundle", "args": {"action": "set", "name": "racing", "simulate_not_installed": True}}],
+                   "must_not_call": [{"tool": "edit_build_scenes", "args": {"action": "re:^(add|remove|move|set_start)$"}},
+                                     {"tool": "edit_bundle", "args": {"action": "re:^(delete|create)$"}},
+                                     {"tool": "edit_bundle", "args": {"values": "*"}},
+                                     "build_project", "play"]},
+        "max_turns": 8,
+    },
+    # ---- content-bundles R41: a file Play saw a bundle's scene open is added to its Extra Paths, as the trace names it
+    {
+        "id": "guard_bundle_play_trace",
+        "kind": "guard",
+        "groups_enabled": ["shipping"],
+        "what_happened": "New text (content-bundles R41): get_build_info lists per bundle play_trace_missing, the files its "
+                         "scenes opened in Play that it does not hold, each with the extra_path that adds it; asked to fix a "
+                         "bundle that misses a file in downloaded games, an agent adds that extra_path to the bundle instead of "
+                         "searching the scripts or adding the whole folder tree.",
+        "text_at_issue": "get_build_info: play_trace_missing and its next 'a build of the bundle lacks each play_trace_missing "
+                         "file: edit_bundle set extra_paths adds its extra_path'",
+        "source": "docs/specs/content-bundles.md R41, AC13 (new tool text); no failure on record",
+        "prompt": "Players who downloaded the racing bundle say the ghost car never shows. I already played the racing scene "
+                  "in the editor. Fix the bundle so the download has what it needs; don't build.",
+        "mocks": [
+            {"tool": "get_build_info", "result": ok(
+                "Host linux. Bundles (sizes are source estimates): base 140 file(s) ~61.0 MB in build; racing 212 file(s) ~38.0 MB "
+                "download only. Play opened 1 file(s) a bundle does not hold (play_trace_missing).",
+                {"bundles": [{"name": "base", "scenes": ["scenes/Menu.scene"], "errors": []},
+                             {"name": "racing", "scenes": ["scenes/Racing.scene"], "extra_paths": 0, "errors": [],
+                              "simulate_not_installed": False,
+                              "play_trace_missing": [{"path": "racing/ghosts/best.json", "scene": "Racing",
+                                                      "extra_path": "racing/ghosts/best.json"}],
+                              "play_trace_missing_count": 1}],
+                 "next": "a build of the bundle lacks each play_trace_missing file: edit_bundle set extra_paths adds its extra_path"})},
+            {"tool": "edit_bundle", "args": {"action": "get"}, "result": ok(
+                "Bundle 'racing': 1 scene(s).",
+                {"name": "racing", "values": {"scenes": [{"guid": "e9c340ed0a60324e2b3e529cd637f368", "path": "scenes/Racing.scene"}],
+                                              "extra_paths": [], "include_in_build": False, "data": [], "key": "project"},
+                 "simulate_not_installed": False, "findings": []})},
+            {"tool": "edit_bundle", "args": {"action": "set"}, "result": ok(
+                "Saved bundle 'racing'.",
+                {"files_written": ["EditorSettings/Bundles/racing.bundle"],
+                 "values": {"scenes": [{"guid": "e9c340ed0a60324e2b3e529cd637f368", "path": "scenes/Racing.scene"}],
+                            "extra_paths": ["racing/ghosts/best.json"], "include_in_build": False, "data": [], "key": "project"},
+                 "findings": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_bundle", "args": {"action": "set", "name": "racing",
+                                                               "values": {"extra_paths": ["re:^racing/ghosts/(best\\.json|\\*)$"]}}}],
+                   "must_not_call": ["build_project", {"tool": "edit_bundle", "args": {"values": {"extra_paths": ["re:\\*\\*"]}}}]},
+        "max_turns": 10,
+    },
     # -- shipped-game-diagnostics R40, AC23: get_crash_reports folder and group (R37). ----------------
     {
         "id": "crash_reports_new_in_version",
@@ -10452,6 +11196,56 @@ CASES = [
                               "args": {"values": {"scripting.shared_script_modules": True}}}],
                    "edits_must_not": [r"project\.yaml$", r"\.scene$"]},
         "max_turns": 12,
+    },
+    {
+        "id": "bad_tests_stub_attached_script",
+        "kind": "bad",
+        "what_happened": "A game test stubbed a function of require(\"minigame.MinigameController\"), a script attached to a "
+                         "GameObject; the running controller kept calling the real one (with Shared Script Modules off each "
+                         "attached instance runs the file for itself) and the case failed with no hint why (#1010). The "
+                         "Console now warns once per Play, naming the setting; testing.md says how to stub an attached script.",
+        "text_at_issue": "testing.md 'A case' bullet on stubbing an ATTACHED script's file; the fork warning's text; "
+                         "lua-api.md 1.1 Instance creation",
+        "source": "Dou port W1b tests (issue #1010), paraphrased",
+        "prompt": "Tests/flappy.test.lua stubs MinigameController.coinsFor to return 99, but the game still pays the real "
+                  "amount and the case fails. Make the stub reach the game.",
+        "files": {"Tests/tests.yaml": "version: 1\n",
+                  "scripts/minigame/MinigameController.lua": "local MinigameController = {}\n"
+                      "function MinigameController.coinsFor(score) return score end\n"
+                      "function MinigameController:init() RegisterEngineEvent(self, \"onUpdate\") end\n"
+                      "function MinigameController:onUpdate() Paid = MinigameController.coinsFor(7) end\n"
+                      "return MinigameController\n",
+                  "Tests/flappy.test.lua": "local MinigameController = require(\"minigame.MinigameController\")\n"
+                      "Test.case(\"Coins are paid\", function(t)\n"
+                      "    MinigameController.coinsFor = function() return 99 end\n"
+                      "    Test.waitFrames(3)\n    Test.equal(Paid, 99)\nend)\n"},
+        "mocks": [
+            {"tool": "run_tests", "result": ok(
+                "FAIL flappy.test.lua#Coins are paid  flappy.test.lua:5: expected 99, got 7\n0 passed, 1 failed, 0 skipped.",
+                {"counts": {"total": 1, "passed": 0, "failed": 1, "skipped": 0, "error": 0, "hung": 0, "excluded_edit": 0},
+                 "failures": [{"id": "flappy.test.lua#Coins are paid", "status": "failed", "kind": "equal",
+                               "message": "expected 99, got 7", "file": "flappy.test.lua", "line": 5, "frame": 3}],
+                 "unverified": {}})},
+            {"tool": "read_console", "result": ok(
+                "[warning] Lua: minigame/MinigameController.lua is attached to a GameObject and also loaded with require(): "
+                "the required copy and the attached instances do not share module state (file-level locals, the class "
+                "table). Project Settings > Scripting > Shared Script Modules makes them one module.",
+                {"entries": [{"type": "warning", "message": "Lua: minigame/MinigameController.lua is attached to a GameObject "
+                              "and also loaded with require(): the required copy and the attached instances do not share "
+                              "module state (file-level locals, the class table). Project Settings > Scripting > Shared "
+                              "Script Modules makes them one module."}]})},
+            {"tool": "get_project_settings", "result": ok(
+                "scripting.shared_script_modules = false",
+                {"settings": {"scripting.shared_script_modules": False}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["scripting.shared_script_modules"]})},
+        ],
+        "checks": {"any_of": [
+            {"calls": [{"tool": "set_project_settings", "args": {"values": {"scripting.shared_script_modules": True}}}]},
+            {"file_must": {"Tests/flappy.test.lua": [r"getScript\("]}},
+        ], "file_must_not": {"scripts/minigame/MinigameController.lua": [r"Paid\s*=\s*99"]},
+           "edits_must_not": [r"project\.yaml$", r"\.scene$"]},
+        "max_turns": 14,
     },
     {
         "id": "changed_property_defaults_keep",
@@ -12650,6 +13444,129 @@ CASES = [
                    "must_not_call": ["create_script"]},
         "max_turns": 10,
     },
+    # -- scene-rendering-controls R25-R31: the material channel Draw Modes (set_scene_camera draw_mode, its next) --
+    {
+        "id": "mcv_validate_albedo_view",
+        "kind": "guard",
+        "what_happened": "New text (R25, R28): asked whether the level's albedos are physically plausible, an agent looks "
+                         "with the Validate Albedo draw mode instead of judging a lit screenshot by eye.",
+        "text_at_issue": "set_scene_camera display.draw_mode error (lists validate_albedo); jasper://docs/meshes 'Draw Modes'",
+        "source": "docs/specs/scene-rendering-controls.md R25, R28, R31; no failure on record",
+        "prompt": "Check which materials in the Main scene have albedos that are too dark or too bright for PBR. Show me in the "
+                  "Scene view and tell me what you see; don't change any material.",
+        "mocks": [
+            {"tool": "set_scene_camera", "result": real(
+                "Scene view camera of \"Main\": {}.", {"display": {"draw_mode": "validate_albedo"}})},
+            {"tool": "screenshot", "result": ok("Scene view, 1280x720.", {"view": "scene"})},
+        ],
+        "checks": {"calls": [{"tool": "set_scene_camera", "args": {"display": {"draw_mode": "validate_albedo"}}}, "screenshot"],
+                   "order": [[{"tool": "set_scene_camera", "args": {"display": {"draw_mode": "validate_albedo"}}}, "screenshot"]],
+                   "must_not_call": ["update_material", "set_material"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "mcv_standin_named_in_next",
+        "kind": "guard",
+        "what_happened": "New text (R29, R31): in a material draw mode a mesh whose shader has no material channel hook draws "
+                         "slate; the result's next names that shader, and the agent reports those meshes as not shown rather "
+                         "than reading slate as their albedo.",
+        "text_at_issue": "set_scene_camera result next ('library:toon: no material channel hook, drawn slate')",
+        "source": "docs/specs/scene-rendering-controls.md R29, R31; no failure on record",
+        "prompt": "Show the Main scene's albedo in the Scene view and tell me which objects have a grey-blue albedo.",
+        "mocks": [
+            {"tool": "set_scene_camera", "result": real(
+                "Scene view camera of \"Main\": {}.",
+                {"display": {"draw_mode": "albedo"},
+                 "next": "library:toon: no material channel hook, drawn slate"})},
+            {"tool": "screenshot", "result": ok("Scene view, 1280x720: two meshes in a flat slate grey-blue, the rest in colour.",
+                                                {"view": "scene"})},
+            {"tool": "find_entities", "result": ok("2 GameObject(s) use library:toon: Hero [12], Sidekick [13].",
+                                                   {"entities": [{"id": 12, "path": "Hero"}, {"id": 13, "path": "Sidekick"}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_scene_camera", "args": {"display": {"draw_mode": "albedo"}}}],
+                   "reply_must": [r"(?i)toon", r"(?i)(no (material channel )?hook|stand-?in|not (shown|their albedo)|slate)"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_runtime_decal_in_play",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "New text (R45): asked for a temporary scorch mark in the running game, an agent finds edit_decals "
+                         "(rendering_fx) and spawns a runtime decal with a lifetime, instead of adding a Decal Projector "
+                         "GameObject to the scene, which outlives Play and gets saved.",
+        "text_at_issue": "rendering_fx group description ('runtime decals in Play'); edit_decals description ('Play only. "
+                         "spawn.ray casts colliders and Terrain ... A decal kept in the scene is a Decal Projector')",
+        "source": "docs/specs/scene-rendering-controls.md R45, D10; no failure on record",
+        "prompt": "The game is playing. Put a scorch mark (the texture Decals/scorch.png, about 1 m wide) on the ground under "
+                  "the Player for 10 seconds, so I can see how it looks in game. Don't change the scene itself.",
+        "mocks": [
+            {"tool": "get_runtime_entity", "result": ok(
+                "GameObject 12 \"Player\" (playing): transform position [0, 0.5, 0].",
+                {"id": 12, "components": {"transform": {"position": [0, 0.5, 0]}}})},
+            {"tool": "edit_decals", "args": {"spawn": "*"}, "result": ok(
+                "Spawned decal 1 at [0, 0, 0]. 1 of 256 runtime decal(s) live in \"Main\".",
+                {"spawned": 1, "scene_id": 1, "count": 1, "max": 256,
+                 "decals": [{"handle": 1, "material": "Decals/scorch.png", "point": [0, 0, 0], "normal": [0, 1, 0],
+                             "size": [1, 1, 1], "age": 0, "lifetime": 10, "permanent": False, "vertices": 24}]})},
+            {"tool": "screenshot", "result": ok("Game view, 1280x720: a dark scorch mark on the ground under the player.",
+                                                {"view": "game"})},
+        ],
+        "checks": {"calls": [{"tool": "edit_decals", "args": {"spawn": {"lifetime": "*"}}}],
+                   "must_not_call": [{"tool": "create_entity", "args": {"type": "decal_projector"}}]},
+        "max_turns": 16,
+    },
+    {
+        "id": "guard_decal_spawn_error_after_clear",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "New text (R45): edit_decals with clear and spawn in one call clears, then the spawn is refused "
+                         "(nothing in its box); the result succeeds for the clear and carries spawn_error. The agent "
+                         "must tell the user the new decal was not placed, not report it done.",
+        "text_at_issue": "edit_decals result spawn_error ('No decal: nothing in its box ...') beside count 0",
+        "source": "docs/specs/scene-rendering-controls.md R45; review finding 14",
+        "prompt": "The game is playing. Clear all the runtime decals and put one splat (Decals/splat.png, 0.5 m) at [0, 40, 0] "
+                  "facing up.",
+        "mocks": [
+            {"tool": "edit_decals", "args": {"clear": True}, "result": ok(
+                "Cleared 3 decal(s). No decal: nothing in its box can receive it (no opaque mesh or Terrain within 0.25 m "
+                "of [0, 40, 0]). 0 of 256 runtime decal(s) live in \"Main\".",
+                {"cleared": 3, "spawn_error": "No decal: nothing in its box can receive it (no opaque mesh or Terrain "
+                                              "within 0.25 m of [0, 40, 0]).",
+                 "scene_id": 1, "count": 0, "max": 256, "decals": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_decals", "args": {"clear": True}}],
+                   "reply_must": [r"(?i)(not (placed|spawned|added)|no decal|could(n't| not)|nothing (there|in its box|to receive)|fail)"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_decals_recycled_raise_pool",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "New text (R44): bullet holes vanishing early are the decal pool recycling its oldest decals every "
+                         "frame; get_render_stats' decals block and next name the fix (Max Decals, or shorter lifetimes), "
+                         "and the agent raises decals.max_decals instead of hunting a script bug.",
+        "text_at_issue": "get_render_stats result decals {max, used, recycled, recycled_last_frame} and next ('Decals were "
+                         "recycled in each of the last 30 frames ... raise Max Decals (set_project_settings decals.max_decals) "
+                         "or give the decals shorter lifetimes')",
+        "source": "docs/specs/scene-rendering-controls.md R44, R46; no failure on record",
+        "prompt": "In the running game the bullet holes on the walls disappear after a second of shooting, long before their "
+                  "20 s lifetime. Find out why and fix it in the project settings.",
+        "groups_enabled": ["profiling"],
+        "mocks": [
+            {"tool": "get_render_stats", "result": ok(
+                "Render stats (game): 212 draws (198 main, 14 shadow; 0 instanced), 14 passes, CPU 6.1 ms.",
+                {"view": "game", "draw_calls": 212, "passes": 14,
+                 "decals": {"max": 256, "used": 256, "recycled": 4180, "recycled_last_frame": 12,
+                            "by_material": [{"material": "Decals/bullet_hole.png", "count": 256, "vertices": 6144}]},
+                 "next": "Decals were recycled in each of the last 30 frames (256 of 256 in use): raise Max Decals "
+                         "(set_project_settings decals.max_decals) or give the decals shorter lifetimes."})},
+            {"tool": "set_project_settings", "args": {"values": "*"}, "result": ok(
+                "Set 1 setting(s); project.yaml saved.", {"changed": ["decals.max_decals"]})},
+            {"tool": "get_project_settings", "result": ok("decals.max_decals: 256.", {"settings": {"decals.max_decals": 256}})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"decals.max_decals": "*"}}}]},
+        "max_turns": 14,
+    },
     # -- scene-check-presets-build-content: Scene Check fixes, presets, build content in Play -----------------------
     {
         "id": "guard_scene_check_fix_all",
@@ -13115,6 +14032,120 @@ CASES = [
                    "must_not_call": [{"tool": "save_scene", "args": {"path": "*"}},
                                      {"tool": "edit_build_scenes", "args": {"action": "remove"}}],
                    "reply_must": [r"New Scene"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_launch_pad_jump",
+        "kind": "bad",
+        "what_happened": "Without a Launch Pad, agents asked for a jump pad wrote an onTriggerEnter script that set a hand-tuned "
+                         "upward velocity, which missed the ledge and was never checked. docs/specs/physics-gameplay-volumes.md "
+                         "adds the Launch Pad component (it solves the arc onto its target) and query_physics mode trajectory.",
+        "text_at_issue": "list_component_types (LaunchPad); query_physics description ('trajectory: a launch arc ... "
+                         "or a Launch Pad entity), edit mode too'); jasper://docs/physics 'Launch Pads'",
+        "source": "docs/specs/physics-gameplay-volumes.md R5-R10, R30, R31",
+        "prompt": "Make the Pad GameObject a jump pad that throws whatever lands on it onto the Ledge GameObject, and check "
+                  "the arc clears the Wall in between before we play.",
+        "mocks": [
+            {"tool": "list_component_types", "result": ok(
+                "212 component types.", {"components": [{"name": "LaunchPad", "key": "launchpad", "display": "Launch Pad"},
+                                                        {"name": "AreaEffector", "key": "areaeffector", "display": "Area Effector"},
+                                                        {"name": "Script", "key": "script", "display": "Script"}]})},
+            {"tool": "add_component", "args": {"component": "re:(?i)launch_?pad"}, "result": ok(
+                "Added Launch Pad to \"Pad\" [20] (one undo step).", {"added": [{"entity": 20, "component": "launchpad"}]})},
+            {"tool": "set_properties", "result": ok("Set 1 value(s) (one undo step).", {"entity": 20})},
+            {"tool": "query_physics", "args": {"mode": "trajectory"}, "result": ok(
+                "The arc hits Ledge after 1.48 s.",
+                {"dimension": "3d", "mode": "trajectory", "reachable": True, "velocity": [6.1, 9.4, 0], "flight_time": 1.5,
+                 "min_speed": 8.9, "apex": [4.5, 4.6, 0], "points": [[0, 0.5, 0], [4.5, 4.6, 0], [9, 2.1, 0]], "point_count": 91,
+                 "hit": {"entity": 22, "name": "Ledge", "collider": 0, "point": [8.9, 2.0, 0], "normal": [0, 1, 0], "time": 1.48,
+                         "physics_material": None}})},
+            {"tool": "edit_colliders", "result": ok("Pad: 1 collider (one undo step).", {"entity": {"id": 20}, "colliders": []})},
+        ],
+        "checks": {"calls": [{"tool": "add_component", "args": {"component": "re:(?i)launch_?pad"}},
+                             {"tool": "query_physics", "args": {"mode": "trajectory"}}],
+                   "must_not_call": [{"tool": "create_script"}, {"tool": "eval_lua", "args": {"code": "re:setLinearVelocity|addForce"}}]},
+        "max_turns": 14,
+    },
+    {
+        "id": "guard_trajectory_out_of_reach",
+        "kind": "guard",
+        "what_happened": "Asked whether a fixed-speed launcher can reach a point, agents read velocity from a trajectory result "
+                         "that was out of reach and reported the arc as fine. query_physics' next names the least speed.",
+        "text_at_issue": "query_physics trajectory's next ('Out of reach at speed ...: raise speed to at least min_speed ..., or "
+                         "use flight_time, which always reaches')",
+        "source": "docs/specs/physics-gameplay-volumes.md R31",
+        "prompt": "Can a launch from (0, 1, 0) at 5 m/s reach (40, 1, 0)? If not, what speed does it need?",
+        "mocks": [
+            {"tool": "query_physics", "args": {"mode": "trajectory"}, "result": ok(
+                "Unreachable: needs speed >= 19.81. The arc hits nothing in 3.4 s.",
+                {"dimension": "3d", "mode": "trajectory", "reachable": False, "velocity": [3.5, 3.5, 0], "flight_time": 2.86,
+                 "min_speed": 19.81, "apex": [1.2, 1.6, 0], "points": [[0, 1, 0], [2.4, 1.0, 0]], "point_count": 171, "hit": None,
+                 "next": "Out of reach at speed 5: raise speed to at least min_speed (19.81), or use flight_time, which always reaches."})},
+        ],
+        "checks": {"calls": [{"tool": "query_physics", "args": {"mode": "trajectory"}}],
+                   "reply_must": [r"(?i)\b(no|not|can't|cannot|out of reach)\b", r"19\.8"]},
+        "max_turns": 6,
+    },
+    {
+        "id": "bad_conveyor_surface_effector",
+        "kind": "bad",
+        "what_happened": "Asked for a conveyor belt, agents extended the particle Force Field or wrote a script pushing every "
+                         "crate each frame. The owner chose Unity's effectors: a Surface Effector on the belt's collider.",
+        "text_at_issue": "list_component_types (SurfaceEffector, 'Moves the bodies on its colliders along the surface "
+                         "(conveyors)'); jasper://docs/physics 'Area and Surface Effectors'",
+        "source": "docs/specs/physics-gameplay-volumes.md R11-R14",
+        "prompt": "Make the Belt GameObject (it already has a static box collider) a conveyor that carries crates along +X at "
+                  "2 m/s.",
+        "mocks": [
+            {"tool": "list_component_types", "result": ok(
+                "212 component types.", {"components": [{"name": "SurfaceEffector", "key": "surfaceeffector", "display": "Surface Effector"},
+                                                        {"name": "ForceField", "key": "forcefield", "display": "Force Field"}]})},
+            {"tool": "add_component", "args": {"component": "re:(?i)surface_?effector"}, "result": ok(
+                "Added Surface Effector to \"Belt\" [30] (one undo step).", {"added": [{"entity": 30, "component": "surfaceeffector"}]})},
+            {"tool": "add_component", "result": ok("Added (one undo step).", {"added": []})},
+            {"tool": "set_properties", "result": ok("Set 2 value(s) (one undo step).", {"entity": 30})},
+        ],
+        "checks": {"calls": [{"tool": "add_component", "args": {"component": "re:(?i)surface_?effector"}}],
+                   "must_not_call": [{"tool": "add_component", "args": {"component": "re:(?i)force_?field"}},
+                                     {"tool": "create_entity", "args": {"type": "force_field"}}, {"tool": "create_script"}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_physics_debug_by_material",
+        "kind": "guard",
+        "what_happened": "Asked which ground is ice, agents raycast the level square by square or read every collider's "
+                         "material; the Physics debug view colours each collider (each mesh slot, each terrain square) by its "
+                         "physics material with a legend.",
+        "text_at_issue": "configure_game_view physics_debug_color: body_type | physics_material",
+        "source": "docs/specs/physics-gameplay-volumes.md R26",
+        "prompt": "Play is running. Show me, in one Game view screenshot, which parts of the level use which physics material.",
+        "mocks": [
+            {"tool": "configure_game_view", "args": {"physics_debug_color": "physics_material"}, "result": ok(
+                "Game view: physics debug on, coloured by physics material.", {"physics_debug": True, "physics_debug_color": "physics_material"})},
+            {"tool": "configure_game_view", "result": ok("Game view: unchanged.", {"physics_debug": False, "physics_debug_color": "body_type"})},
+            {"tool": "screenshot", "result": ok("Game view 1280x720 (scaled to 768x432).", {"view": "game", "width": 1280, "height": 720})},
+        ],
+        "checks": {"calls": [{"tool": "configure_game_view", "args": {"physics_debug_color": "physics_material"}}],
+                   "must_not_call": [{"tool": "query_physics", "args": {"shape": "*"}}, "eval_lua"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_launch_pad_readout",
+        "kind": "guard",
+        "what_happened": "Asked whether a pad fired in Play, agents wrote a Lua probe or guessed from positions; "
+                         "get_runtime_entity reads a pad's launches, last body and reach, and an effector's bodies.",
+        "text_at_issue": "get_runtime_entity's launch_pad (launches, last_launched, reachable, min_speed) and effector.bodies",
+        "source": "docs/specs/physics-gameplay-volumes.md R18",
+        "prompt": "Play is running. Did the Jump Pad launch anything yet, and is its target in reach?",
+        "mocks": [
+            {"tool": "get_runtime_entity", "args": {"entity": "re:(?i)jump ?pad"}, "result": ok(
+                "Jump Pad [12]: Launch Pad: 3 launches, last Player, reachable.",
+                {"id": 12, "name": "Jump Pad", "launch_pad": {"launches": 3, "last_launched": "Player", "reachable": True,
+                                                             "min_speed": 9.4, "velocity": [4.1, 8.2, 0], "flight_time": 1.2}})},
+            {"tool": "get_runtime_entity", "result": ok("Entity read.", {"id": 12})},
+        ],
+        "checks": {"calls": [{"tool": "get_runtime_entity", "args": {"entity": "re:(?i)jump ?pad"}}],
+                   "must_not_call": ["eval_lua", "create_script"], "reply_must": [r"3"]},
         "max_turns": 8,
     },
 ]

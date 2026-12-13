@@ -54,6 +54,7 @@
 #include "profiler/Profile.h"
 #include "command/PlayChangeReview.h"
 #include "command/type/RemovePreservedComponentCmd.h"
+#include "command/type/SceneStringTablesCmd.h"
 #include "StreamPreserved.h"
 #include "DocumentFile.h"
 #include "window/CanvasScalerFields.h"
@@ -309,6 +310,7 @@ static std::vector<editor::EnumEntry>& entriesTransparencyMode = *editor::Inspec
 static std::vector<editor::EnumEntry>& entriesCapsuleCastShadows = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCapsuleCastShadows);
 static std::vector<editor::EnumEntry>& entriesCapsuleDirection = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCapsuleDirection);
 // render-target framebuffers have no mipmaps, so only the non-mipmap filters apply
+static std::vector<editor::EnumEntry>& entriesCameraUpdateMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCameraUpdateMode);
 static std::vector<editor::EnumEntry>& entriesTextureFilter = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kTextureFilter, editor::reflect::enums::bit((int)TextureFilter::NEAREST) | editor::reflect::enums::bit((int)TextureFilter::LINEAR));
 // full filter set for a texture's minification (mipmap variants trigger mipmap generation)
 static std::vector<editor::EnumEntry>& entriesTextureMinFilter = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kTextureFilter);
@@ -2189,6 +2191,80 @@ void editor::InspectorWindow::drawSceneHtmlUi(SceneProject* sceneProject, ImGuiT
         "Project Settings > Graphics > HTML UI MSAA (Auto: 1 sample on phones and the web, 4 on desktop). More samples smooth "
         "rotated and curved edges at more GPU memory; rounded boxes and clips antialias at any count.");
     ImGui::EndTable();
+}
+
+// Scene Settings > Localization > String Tables (content-bundles R48): the tables the scene's texts
+// come from, so the bundle holding the scene carries them and no others. Every change is one step of
+// the scene's history.
+static void drawSceneStringTablesRows(editor::Project* project, editor::SceneProject* sceneProject, ImGuiTableFlags tableFlags){
+    ImGui::SeparatorText("Localization");
+    if (!ImGui::BeginTable("scene_string_tables_table", 2, tableFlags))
+        return;
+    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("String Tables").x + ImGui::GetStyle().CellPadding.x * 2.0f);
+    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("String Tables");
+    ImGui::SetItemTooltip("The String Tables this scene's texts come from. A content bundle holding the scene carries these tables "
+                          "(and those its UI documents, Text components and scripts name), not the other scenes' tables.");
+    ImGui::TableSetColumnIndex(1);
+
+    const uint32_t sceneId = sceneProject->id;
+    std::vector<AssetRef> tables = sceneProject->stringTables;
+    bool changed = false;
+    ImGui::BeginDisabled(sceneProject->playState != editor::ScenePlayState::STOPPED);
+    int removed = -1;
+    for (size_t i = 0; i < tables.size(); i++){
+        ImGui::PushID(static_cast<int>(i));
+        const bool missing = project->getAssetDatabase().getPath(tables[i].guid).empty();
+        if (ImGui::SmallButton("Remove")) removed = static_cast<int>(i);
+        ImGui::SameLine();
+        if (missing) ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "%s (missing)", tables[i].path.c_str());
+        else ImGui::TextUnformatted(tables[i].path.c_str());
+        ImGui::PopID();
+    }
+    if (removed >= 0){
+        tables.erase(tables.begin() + removed);
+        changed = true;
+    }
+
+    // Add: the project's tables not listed yet, or one dropped from the Project window
+    std::vector<AssetRef> candidates;
+    project->getAssetDatabase().forEachAsset([&](const editor::AssetDatabase::AssetInfo& info){
+        if (info.type != AssetType::StringTable) return;
+        if (std::none_of(tables.begin(), tables.end(), [&info](const AssetRef& listed){ return listed.guid == info.guid; }))
+            candidates.emplace_back(info.path, info.guid);
+    });
+    std::sort(candidates.begin(), candidates.end());
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##AddStringTable", candidates.empty() ? "No other String Tables" : "Add String Table...")){
+        for (const AssetRef& candidate : candidates){
+            if (ImGui::Selectable(candidate.path.c_str())){
+                tables.push_back(candidate);
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::BeginDragDropTarget()){
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("resource_files")){
+            for (const std::string& dropped : editor::Util::getStringsFromPayload(payload)){
+                AssetRef table;
+                std::string why;
+                const std::string relative = editor::FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(editor::FileUtils::pathFromUtf8(dropped)));
+                if (!editor::SceneStringTablesCmd::tableRef(*project, relative, table, why)) continue;
+                if (std::none_of(tables.begin(), tables.end(), [&table](const AssetRef& listed){ return listed.guid == table.guid; })){
+                    tables.push_back(table);
+                    changed = true;
+                }
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+    ImGui::EndDisabled();
+    ImGui::EndTable();
+    if (changed) editor::CommandHandle::get(sceneId)->addCommandNoMerge(new editor::SceneStringTablesCmd(project, sceneId, std::move(tables)));
 }
 
 // Unity's mask field label: Nothing, Everything, the one layer's name, or Mixed...
@@ -10339,10 +10415,44 @@ void editor::InspectorWindow::drawCameraComponent(ComponentType cpType, ScenePro
         filterSettings.enumEntries = &entriesTextureFilter;
 
         separatorText("Render Target");
-        beginTable(cpType, getLabelSize("Height"), "camera_framebuffer");
+        beginTable(cpType, std::max(getLabelSize("Render Shadows"), getLabelSize("Update Mode")), "camera_framebuffer");
         propertyRow(RowPropertyType::UInt, cpType, "framebufferWidth", "Width", sceneProject, entities, sizeSettings);
         propertyRow(RowPropertyType::UInt, cpType, "framebufferHeight", "Height", sceneProject, entities, sizeSettings);
         propertyRow(RowPropertyType::Enum, cpType, "framebufferFilter", "Filter", sceneProject, entities, filterSettings);
+
+        // scene-rendering-controls R24: when it renders, and whether its image has shadows
+        RowSettings updateSettings;
+        updateSettings.enumEntries = &entriesCameraUpdateMode;
+        updateSettings.help = "Every Frame renders each frame. When Visible renders when something drawn last frame showed its texture, "
+                              "or one showing it comes into view (frustum, not occlusion). Interval renders every Interval seconds of "
+                              "real time. Via Scripting renders only after camera:render(). A skipped frame keeps the last image.";
+        propertyRow(RowPropertyType::Enum, cpType, "updateMode", "Update Mode", sceneProject, entities, updateSettings);
+        if (camera.updateMode == CameraUpdateMode::INTERVAL){
+            RowSettings intervalSettings;
+            intervalSettings.indent = true;
+            intervalSettings.stepSize = 0.05f;
+            intervalSettings.format = "%.2f s";
+            intervalSettings.help = "Seconds between renders, unscaled: it keeps going at edit time and at time scale 0.";
+            propertyRow(RowPropertyType::FloatPositive, cpType, "updateInterval", "Interval", sceneProject, entities, intervalSettings);
+        }
+        RowSettings shadowSettings;
+        shadowSettings.help = "Off: its image shows no shadows and it makes no shadow map of its own.";
+        propertyRow(RowPropertyType::Bool, cpType, "renderShadows", "Render Shadows", sceneProject, entities, shadowSettings);
+
+        // what its Update Mode did in the last frame
+        if (entities.size() == 1 && camera.updateMode == CameraUpdateMode::WHEN_VISIBLE){
+            if (std::shared_ptr<RenderSystem> render = scene->getSystem<RenderSystem>()){
+                for (const RenderSystem::RenderTextureCameraStats& row : render->getRenderTextureCameraStats()){
+                    if (row.entity != entities[0] || !row.skipReason || std::strcmp(row.skipReason, "no_consumer") != 0)
+                        continue;
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(1);
+                    // (greyed; its ### id stays the same for find_ui_item and the UI probe)
+                    ImGui::Selectable("Skipped last frame: nothing visible shows this texture###camera_skipped_no_consumer", false,
+                                      ImGuiSelectableFlags_Disabled);
+                }
+            }
+        }
         endTable();
     }
 }
@@ -15379,8 +15489,9 @@ void editor::InspectorWindow::show(){
                 ImGui::EndTable();
             }
 
-            // every scene type: its screen documents
+            // every scene type: its screen documents and the String Tables of its texts
             drawSceneHtmlUi(sceneProject, tableFlags);
+            drawSceneStringTablesRows(project, sceneProject, tableFlags);
 
             ImGui::SeparatorText("Fixed Resolution");
             // R4: a Pixel Perfect Camera on the main camera drives the target instead

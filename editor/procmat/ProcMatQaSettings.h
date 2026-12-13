@@ -9,7 +9,8 @@
 namespace jasperengine::editor::procmat {
 
     // Project Settings > Graphics > Material Checks: the thresholds of preview_procedural_material's checks,
-    // bake_procedural_material's fail_on and check --materials (docs/specs/S90-procedural-material.md R36).
+    // bake_procedural_material's fail_on and check --materials (docs/specs/S90-procedural-material.md R36),
+    // and the range of the Scene view's Validate Albedo Draw Mode.
     // They are project settings, never tool parameters, so a check cannot be passed by asking for a looser
     // one; a result lists every threshold that differs from its default.
     struct ProcMatQaSettings {
@@ -28,6 +29,10 @@ namespace jasperengine::editor::procmat {
         // metallic: % of the texels between 0.1 and 0.9 that warns
         float metallicMidPercent = 10.0f;
         int fixRounds = 2;
+        // the Scene view's Validate Albedo Draw Mode (scene-rendering-controls R28): a non-metal
+        // albedo's sRGB luminance (0-255) below the minimum draws red, above the maximum blue
+        float validateAlbedoMin = 30.0f;
+        float validateAlbedoMax = 240.0f;
 
         bool operator==(const ProcMatQaSettings& other) const;
         bool operator!=(const ProcMatQaSettings& other) const { return !(*this == other); }
