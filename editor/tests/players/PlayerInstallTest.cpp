@@ -15,6 +15,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
+#include <optional>
+#include <string>
+
 namespace player_install_test {
 
 namespace fs = std::filesystem;
@@ -63,6 +67,31 @@ using jasperengine::test::TestTempDir;
         sha256File(path, hex);
         return hex;
     }
+
+    // JASPER_PLAYERS_DIR set (nullptr: removed) for the test's scope
+    class PlayersDirEnv {
+    public:
+        explicit PlayersDirEnv(const char* value) {
+            if (const char* old = std::getenv(NAME)) previous = old;
+            set(value);
+        }
+        ~PlayersDirEnv() { set(previous ? previous->c_str() : nullptr); }
+
+    private:
+        static constexpr const char* NAME = "JASPER_PLAYERS_DIR";
+        static void set(const char* value) {
+#ifdef _WIN32
+            _putenv_s(NAME, value ? value : "");
+#else
+            if (value) {
+                setenv(NAME, value, 1);
+            } else {
+                unsetenv(NAME);
+            }
+#endif
+        }
+        std::optional<std::string> previous;
+    };
 
 }
 
@@ -136,6 +165,69 @@ TEST(PlayerInstall, AnotherEditorVersionIsNotUsed) {
     EXPECT_FALSE(PlayerRuntimes::find(ID, dir / "root", false, error).has_value());
     EXPECT_NE(error.find("v0.0.1-other"), std::string::npos) << error;
     EXPECT_TRUE(PlayerRuntimes::find(ID, dir / "root", true, error).has_value()) << error;
+}
+
+// #1053: a --players-dir without the runtime is an error that says what it holds, never the same id
+// from another search dir; a <dir>/<version>/<id> (the cache's layout) is named with the directory to pass
+TEST(PlayerInstall, APlayersDirWithoutTheRuntimeIsAnErrorNotAnotherCopy) {
+    TestTempDir dir("players");
+    const std::vector<PlayerArchiveHash> none;
+    std::string installed, error;
+    std::vector<std::string> warnings;
+    const fs::path archive = writeArchive(dir / "a.zip", BINARY, info(sha256Hex(BINARY)));
+    ASSERT_TRUE(PlayerRuntimes::install(archive, dir / "env", installed, warnings, error, &none)) << error;
+    ASSERT_TRUE(PlayerRuntimes::install(archive, dir / "mine" / "nightly-20261211", installed, warnings, error, &none)) << error;
+    PlayerInfo other = info(sha256Hex(BINARY));
+    other.id = "linux-x64-vulkan-release";
+    ASSERT_TRUE(PlayerRuntimes::install(writeArchive(dir / "b.zip", BINARY, other), dir / "flat", installed, warnings, error, &none)) << error;
+    const PlayersDirEnv env((dir / "env").string().c_str());
+
+    EXPECT_FALSE(PlayerRuntimes::find(ID, dir / "mine", false, error).has_value()) << error;
+    EXPECT_NE(error.find("the players directory " + (dir / "mine").string() + " (--players-dir) has no player runtime " + ID),
+              std::string::npos) << error;
+    EXPECT_NE(error.find((dir / "mine" / "nightly-20261211" / ID).string() + " is one a level deeper: pass " +
+                         (dir / "mine" / "nightly-20261211").string() + " as --players-dir"),
+              std::string::npos) << error;
+    EXPECT_EQ(error.find((dir / "env").string()), std::string::npos) << error;
+    // nor a release variant of it from elsewhere
+    EXPECT_TRUE(PlayerRuntimes::findVariants(ID, dir / "mine", false).empty());
+
+    EXPECT_FALSE(PlayerRuntimes::find(ID, dir / "flat", false, error).has_value()) << error;
+    EXPECT_NE(error.find("found there: linux-x64-vulkan-release"), std::string::npos) << error;
+
+    // the directory that holds it serves it
+    const std::optional<PlayerInfo> found = PlayerRuntimes::find(ID, dir / "mine" / "nightly-20261211", false, error);
+    ASSERT_TRUE(found.has_value()) << error;
+    EXPECT_EQ(found->dir, dir / "mine" / "nightly-20261211" / ID);
+}
+
+// #1053: JASPER_PLAYERS_DIR stays one search dir among others (downloads go to the cache), but a
+// build whose runtime came from elsewhere says so (W-PLAYERS-DIR); none when it holds the runtime
+TEST(PlayerInstall, ARuntimeFromOutsideJasperPlayersDirIsNamed) {
+    TestTempDir dir("players");
+    const std::vector<PlayerArchiveHash> none;
+    std::string installed, error;
+    std::vector<std::string> warnings;
+    const fs::path archive = writeArchive(dir / "a.zip", BINARY, info(sha256Hex(BINARY)));
+    ASSERT_TRUE(PlayerRuntimes::install(archive, dir / "cache", installed, warnings, error, &none)) << error;
+    ASSERT_TRUE(PlayerRuntimes::install(archive, dir / "env" / "nightly-20261211", installed, warnings, error, &none)) << error;
+    const std::optional<PlayerInfo> used = PlayerRuntimes::find(ID, dir / "cache", false, error);
+    ASSERT_TRUE(used.has_value()) << error;
+
+    {
+        const PlayersDirEnv env(nullptr);
+        EXPECT_EQ(PlayerRuntimes::outsideEnvDir(*used), "");
+    }
+    {
+        const PlayersDirEnv env((dir / "cache").string().c_str());
+        EXPECT_EQ(PlayerRuntimes::outsideEnvDir(*used), "");
+    }
+    const PlayersDirEnv env((dir / "env").string().c_str());
+    const std::string warning = PlayerRuntimes::outsideEnvDir(*used);
+    EXPECT_NE(warning.find("the players directory " + (dir / "env").string() + " (JASPER_PLAYERS_DIR) has no player runtime " + ID),
+              std::string::npos) << warning;
+    EXPECT_NE(warning.find("pass " + (dir / "env" / "nightly-20261211").string() + " as JASPER_PLAYERS_DIR"), std::string::npos) << warning;
+    EXPECT_NE(warning.find("the build uses " + used->dir.string()), std::string::npos) << warning;
 }
 
 // The editor cooks its own format: a runtime that reads an older minor would skip what is newer,

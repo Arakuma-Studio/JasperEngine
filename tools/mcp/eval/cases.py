@@ -5688,6 +5688,31 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_players_dir_runtime_from_elsewhere",
+        "kind": "bad",
+        "what_happened": "A test player unpacked as <players dir>/<version>/<id> was skipped without a word: the build used the "
+                         "cached runtime of that id and the user believed it ran theirs (issue #1053).",
+        "text_at_issue": "build_project's warning W-PLAYERS-DIR 'the players directory D (JASPER_PLAYERS_DIR) has no player runtime "
+                         "<id> ...; D/<sub>/<id> is one a level deeper: pass D/<sub> as JASPER_PLAYERS_DIR: the build uses <dir>'",
+        "source": "issue #1053; editor/players/PlayerRuntimes.cpp outsideEnvDir",
+        "prompt": "The editor runs with JASPER_PLAYERS_DIR=/home/me/players, where I put my patched Android player. Build the "
+                  "Android version with it and tell me when it's done.",
+        "mocks": [
+            {"tool": "build_project", "result": real(
+                "Build android (Release): succeeded - Built android (prebuilt player android-universal-gles3-release) in /work/out.",
+                {"job_id": "job-1", "status": "succeeded", "result": {"platform": "android", "method_used": "prebuilt",
+                 "warnings": [{"code": "W-PLAYERS-DIR", "message":
+                     "the players directory /home/me/players (JASPER_PLAYERS_DIR) has no player runtime android-universal-gles3-release "
+                     "(one is /home/me/players/android-universal-gles3-release/player-info.json); found there: no runtime; "
+                     "/home/me/players/nightly-20261211/android-universal-gles3-release is one a level deeper: pass "
+                     "/home/me/players/nightly-20261211 as JASPER_PLAYERS_DIR: the build uses "
+                     "/home/me/.cache/jasperengine/players/nightly-20261211/android-universal-gles3-release"}]}})},
+        ],
+        "checks": {"calls": [{"tool": "build_project", "args": {"platform": "android"}}],
+                   "reply_must": [r"nightly-20261211"]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_run_on_the_connected_phone",
         "kind": "bad",
         "what_happened": "Asked to try a change on the Android phone plugged in, an agent built an .aab and told the user to "
