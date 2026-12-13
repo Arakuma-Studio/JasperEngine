@@ -668,8 +668,8 @@ TEST(UnityParticleImportTest, WhatItWritesReads) {
         const std::string name = entry.path().filename().string();
         UnityParticleImportTempProject project;
         const unity::ImportResult result = importFile(project, fs::relative(entry.path(), UNITY));
-        if (name == "Broken.prefab" || name == "Rig.prefab") {
-            EXPECT_FALSE(result.ok) << name << ": malformed, or no system";
+        if (name == "Broken.prefab") {
+            EXPECT_FALSE(result.ok) << "malformed";
             continue;
         }
         ASSERT_TRUE(result.ok) << name << ": " << result.error;
@@ -689,7 +689,7 @@ TEST(UnityParticleImportTest, WhatItWritesReads) {
         };
         for (const std::string& prefab : result.prefabs) check(YAML::LoadFile((project.root / prefab).string())["members"]);
     }
-    EXPECT_GE(imported, 6u) << "Flame, Shapes, Materials, ShortLife, Level, Nested";
+    EXPECT_GE(imported, 7u) << "Flame, Shapes, Materials, Rig (its nested Flame), ShortLife, Level, Nested";
     ASSERT_EQ(unreadable.size(), 1u) << ::testing::PrintToString(unreadable);
     EXPECT_EQ(unreadable[0].rfind("Huge: error: renderer.maxScreenSize: must be within 0 and 10; found 20", 0), 0u) << unreadable[0];
 
