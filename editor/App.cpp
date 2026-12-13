@@ -158,6 +158,7 @@
 #include "recorder/RecordInput.h"
 #include "recorder/RecorderSession.h"
 #include "test/PlayData.h"
+#include "bundle/BundlePlaySession.h"
 #include "test/TestRun.h"
 #include "window/TestRunnerWindow.h"
 #include "hub/HubPaths.h"
@@ -5192,7 +5193,9 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
 
     recorder::RecorderSession::get().prepareFrame();
     {
-        // the game's frame: its loads are checked against the build's content (PlayContentCheck)
+        // the game's frame: what it opens is the game's (the Play trace, content bundles R41), and
+        // its loads are checked against the build's content (PlayContentCheck)
+        const bundleplay::GameScope game;
         const StrippedAssets::GameScope gameScope;
         Engine::systemDraw();
     }
@@ -5292,6 +5295,7 @@ bool editor::App::runHiddenGameFrame() {
     }
     // waits for the GPU on Metal first
     recorder::RecorderSession::get().prepareFrame();
+    const bundleplay::GameScope game;
     {
         // a frame run without drawing (hidden window, render off): the game's loads are checked too
         const StrippedAssets::GameScope gameScope;

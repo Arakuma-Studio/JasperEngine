@@ -118,6 +118,10 @@ int runEditor(int argc, char* argv[]) {
     if (argc >= 2 && std::strcmp(argv[1], "players") == 0) {
         return editor::ShippingCommands::runPlayers(argc - 1, argv + 1, argv[0]);
     }
+    // content bundles: a bundle's or catalog's contents, what a set of bundles resolves to, the key
+    if (argc >= 2 && std::strcmp(argv[1], "bundle") == 0) {
+        return editor::ShippingCommands::runBundle(argc - 1, argv + 1, argv[0]);
+    }
     // S102/S103: the pinned toolchains and the vendor ones native builds need
     if (argc >= 2 && std::strcmp(argv[1], "toolchains") == 0) {
         return editor::ToolchainsCommand::run(argc - 1, argv + 1, argv[0]);

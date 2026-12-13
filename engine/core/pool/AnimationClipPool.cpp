@@ -12,9 +12,8 @@
 #include "pose/ModelRig.h"
 #include "Engine.h"
 #include "io/Data.h"
-#include "io/File.h"
 #include "io/FileData.h"
-#include "io/ResourcePack.h"
+#include "io/ContentFiles.h"
 #include "sprite/AsepriteClips.h"
 #include "subsystem/MeshSystem.h"
 #include "jobs/JobSystem.h"
@@ -437,10 +436,8 @@ namespace{
 
     // a file that cannot be opened counts as small: its error comes from the call
     bool smallAnim(const std::string& path){
-        uint64_t packed = 0;
-        if (ResourcePack::size(path, packed)) return packed < kAnimInCallBytes;
-        File file;
-        return file.open(path.c_str()) != 0 || file.length() < kAnimInCallBytes;
+        uint64_t size = 0;
+        return !ContentFiles::size(path, size) || size < kAnimInCallBytes;
     }
 
     bool hasAsyncLoad(const std::string& key){
