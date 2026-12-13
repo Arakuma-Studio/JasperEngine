@@ -8367,6 +8367,28 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_lua_capture_delta_as_fixed_step",
+        "kind": "bad",
+        "what_happened": "A port moved its AI, ball and a timer by Engine.fixedDeltatime, which the Lua guide listed as the time "
+                         "API beside timeScale: it is the capture frame time, set in the editor's fixed_fps Play and 0 in an "
+                         "exported game, so all three stood still on Android (#1033). The fixed step is Time.fixedDeltaTime.",
+        "text_at_issue": "jasper://docs/lua-scripting Rules 'Time:' line; lua-api 2.1 Engine fixedDeltatime row",
+        "source": "#1033 (the Dou port, W3b)",
+        "files": GAME_FILES,
+        "prompt": "Write scripts/ball.lua: a ball that moves along x at a speed property (units per second, default 4) "
+                  "from onFixedUpdate, by the fixed step. Just write the file; don't attach or run it.",
+        "mocks": [
+            {"tool": "read_file", "args": {"path": "re:lua-scripting"}, "result": ok(
+                "- Time: Time.deltaTime, Time.fixedDeltaTime (the fixed step), Time.timeScale, Time.time and\n"
+                "  Time.frameCount. Engine.fixedDeltatime is NOT the fixed step: capture frame time, 0 in a game.")},
+            {"tool": "check_script", "result": ok("scripts/ball.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/ball.lua": [r"onFixedUpdate", r"Time\.(fixedDeltaTime|deltaTime)|Engine\.updateTime"]},
+                   "file_must_not": {"scripts/ball.lua": [r"Engine\s*\.\s*fixedDeltatime"]},
+                   "must_not_call": ["play", "attach_script"]},
+        "max_turns": 14,
+    },
+    {
         "id": "bad_onupdate_per_moving_object",
         "kind": "bad",
         "what_happened": "Asked for 10,000 GameObjects moved every frame from Lua (#104), the natural script is one onUpdate per "
