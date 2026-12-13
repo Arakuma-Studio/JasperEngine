@@ -2721,13 +2721,14 @@ capsule's `h` is between its two half-sphere centres); `createTorus` lies in XZ 
 
 | Member | Kind |
 |---|---|
-| `width`, `height` | rw (points); both 0: the size of the frame shown, following each frame |
+| `width`, `height` | rw (points); an axis set to 0 is the native size: the frame shown, following each texture and frame. Reads give the size drawn |
+| `nativeSize` | rw: true = `width` and `height` 0 (Unity's Simple sprite); false keeps the size drawn now |
 | `setSize(w, h)` | method |
 | `flipX`, `flipY` | rw: Flip X mirrors the quad about the pivot; Flip Y draws the image upside down (Unity's, whatever the camera) |
 | `size` | rw `Vector2`: the quad in world units (Unity's `SpriteRenderer.size`, Sliced corners keep theirs); an axis at 0 is `width`/`height` over `pixelsPerUnit` |
 | `textureRect` | rw `Rect`; `setTextureRect(x, y, w, h)` |
 | `textureScaleFactor` | rw |
-| `pivotPreset` | rw `PivotPreset.*` |
+| `pivotPreset` | rw `PivotPreset.*`; a `Sprite(scene)` starts at `BOTTOM_LEFT`: set `FRAME` (the frame's pivot, a texture's centre) for Unity's placement |
 | `pixelsPerUnit` | rw: texels per world unit, 0 = the project's (`Engine.getPixelsPerUnit()`); `width`/`height` stay pixels |
 | `pixelRotation` | rw `PixelRotation.*`: under a Pixel Perfect Camera, `CAMERA` (its policy), `STEPS_90` or `ON_GRID` |
 | `sortingLayerId`, `sortingLayerName`, `sortingOrder` | rw: 2D draw order (4.9.3) |
