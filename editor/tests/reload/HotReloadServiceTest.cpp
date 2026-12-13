@@ -24,6 +24,7 @@
 #include "subsystem/MeshSystem.h"
 #include "texture/Texture.h"
 #include "Log.h"
+#include "util/AssetDatabase.h"
 #include "util/PngWriter.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VisualEffectDocument.h"
@@ -549,6 +550,12 @@ TEST_F(HotReloadServiceTests, AGraphsErrorsReachTheConsoleOncePerContent) {
     EXPECT_NE(found.consoleLine.find("scale_x"), std::string::npos) << found.consoleLine;
     EXPECT_TRUE(reload::logGraphFindings(found));
     EXPECT_FALSE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "the same content: not again";
+    // the asset database then writes the new file's GUID into it (the watcher read the save first): the
+    // editor's write, not a new content (seen once in the merge queue as the same line twice)
+    ASSERT_TRUE(AssetDatabase::writeInFileIdentity(file, Guid::parse("0123456789abcdef0123456789abcdef"), {}));
+    found = reload::graphFileFindings(root, file);
+    EXPECT_NE(found.consoleLine.find("scale_x"), std::string::npos) << found.consoleLine;
+    EXPECT_FALSE(reload::logGraphFindings(found)) << "its GUID written in: not again";
     hotReloadServiceWriteText(file, withScale(200));
     EXPECT_TRUE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "a new content with errors: again";
     hotReloadServiceWriteText(file, withScale(8));

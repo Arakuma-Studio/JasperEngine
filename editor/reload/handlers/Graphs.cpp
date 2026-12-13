@@ -26,7 +26,8 @@ namespace fs = std::filesystem;
 namespace {
 
     // #607: the files whose errors the Console has, by the content it was told about: a file is
-    // reported once (the project-open scan, then the watcher only for a new content)
+    // reported once (the project-open scan, then the watcher only for a new content); a graph's
+    // content leaves out its GUID (graphFileFindings)
     std::map<std::string, uint64_t>& graphErrorsLogged() {
         static std::map<std::string, uint64_t> logged;
         return logged;
@@ -55,6 +56,12 @@ reload::GraphFileFindings reload::graphFileFindings(const fs::path& projectRoot,
         found.consoleLine = found.relative + " is not a graph file: " + problem + ". Fix the file (its editor cannot open it).";
         return found;
     }
+    // the content the Console was told about is the user's graph: the in-file identity the asset database
+    // writes into a new file (rewritten canonically) is no new content, or one save reads as two
+    graph::Graph content = loaded;
+    content.passthrough.erase("guid");
+    content.passthrough.erase("formerGuids");
+    found.contentHash = graphTextHash(graph::save(content));
     for (const std::string& warning : graph::fileWarnings(report)) {
         found.problems.push_back({{"path", found.relative}, {"severity", "warning"}, {"message", warning}});
     }
