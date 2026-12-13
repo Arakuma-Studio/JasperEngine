@@ -309,7 +309,19 @@ TEST_F(TexturePixelsGpu, WritesThroughGetTextureShowOnASpriteShowingAFile){
                std::to_string(mesh.submeshes[0].material.shaderTextures.size()) + " shader textures, written render " +
                (writtenRender ? (writtenRender->isDynamicMap() ? "a stream image" : "not a stream image") : "none") +
                (writtenRender && writtenRender == base.peekRender() ? " (the base colour's)" : " (not the base colour's)") +
-               ", same pixels " + (written && written->hasData() && base.hasData() && &written->getData() == &base.getData() ? "yes" : "no");
+               ", same pixels " + (written && written->hasData() && base.hasData() && &written->getData() == &base.getData() ? "yes" : "no") +
+               ", base has pixels " + (base.hasData() ? "yes" : "no") + ", drawn (0, 0) " + std::to_string(texels[0].r) + "," +
+               std::to_string(texels[0].g) + "," + std::to_string(texels[0].b);
+        std::vector<uint8_t> gpu;
+        if (writtenRender && writtenRender->isDynamicMap() && readTextureRaw(*writtenRender, kTexels, kTexels, ColorFormat::RGBA, gpu) && gpu.size() >= 16){
+            // rows top first: (0, 0) is the first texel of the last row
+            const size_t at = (size_t)(kTexels - 1) * kTexels * 4;
+            seen += ", its stream image's (0, 0) " + std::to_string(gpu[at]) + "," + std::to_string(gpu[at + 1]) + "," + std::to_string(gpu[at + 2]);
+        }
+        if (written && written->hasData() && written->getData().getData()){
+            const uint8_t* cpu = static_cast<const uint8_t*>(written->getData().getData()) + (size_t)(kTexels - 1) * kTexels * 4;
+            seen += ", written pixels' (0, 0) " + std::to_string(cpu[0]) + "," + std::to_string(cpu[1]) + "," + std::to_string(cpu[2]);
+        }
     }
     EXPECT_TRUE(texels[0].is(0, 255, 0)) << "the write, on the Sprite showing the file: " << seen;
     EXPECT_TRUE(texels[1].is(0, 0, 255)) << "the rest of the image as it was";
