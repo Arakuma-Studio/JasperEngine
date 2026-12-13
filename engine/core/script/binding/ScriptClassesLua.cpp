@@ -240,18 +240,6 @@ namespace {
         return transform ? transform->parent : NULL_ENTITY;
     }
 
-    // "Name", "Parent/Name" (Name below a Parent anywhere) or "/Root/Name" (from a root)
-    bool matchesPath(Scene* scene, Entity entity, const std::vector<std::string>& path, bool fromRoot) {
-        Entity current = entity;
-        for (size_t i = path.size(); i-- > 0;) {
-            if (current == NULL_ENTITY || !scene->isEntityCreated(current) || scene->getEntityNameRef(current) != path[i]) {
-                return false;
-            }
-            current = parentOf(scene, current);
-        }
-        return !fromRoot || current == NULL_ENTITY;
-    }
-
     void pushGameObject(lua_State* L, Scene* scene, Entity entity) {
         if (!luabridge::push<GameObject>(L, GameObject(scene, entity))) {
             lua_pushnil(L);
@@ -554,25 +542,18 @@ int LuaBinding::luaFind(lua_State* L) {
     if (lua_type(L, 1) != LUA_TSTRING) {
         return luaL_error(L, "GameObject.find: name must be a string");
     }
-    std::string text = lua_tostring(L, 1);
-    const bool fromRoot = !text.empty() && text[0] == '/';
-    std::vector<std::string> path;
-    size_t start = fromRoot ? 1 : 0;
-    while (start <= text.size()) {
-        const size_t slash = text.find('/', start);
-        path.push_back(text.substr(start, slash == std::string::npos ? std::string::npos : slash - start));
-        if (slash == std::string::npos) break;
-        start = slash + 1;
-    }
-    if (path.empty() || path.back().empty()) {
+    // "Name", "Parent/Name" (Name below a Parent anywhere) or "/Root/Name" (from a root)
+    const std::string text = lua_tostring(L, 1);
+    const std::string name = text.substr(text.rfind('/') + 1);
+    if (name.empty()) {
         lua_pushnil(L);
         return 1;
     }
     for (Scene* scene : findScenes()) {
         for (Entity entity : scene->getEntityList()) {
             // a further Audio Source's slot entity is a component in Unity, not a GameObject to find
-            if (scene->isEntityCreated(entity) && scene->getEntityNameRef(entity) == path.back() &&
-                    scene->isEntityActiveInHierarchy(entity) && matchesPath(scene, entity, path, fromRoot) &&
+            if (scene->isEntityCreated(entity) && scene->getEntityNameRef(entity) == name &&
+                    scene->isEntityActiveInHierarchy(entity) && scene->matchesEntityPath(entity, text) &&
                     !AudioSourceSlots::isSlot(scene, entity)) {
                 pushGameObject(L, scene, entity);
                 return 1;
