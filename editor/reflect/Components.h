@@ -102,6 +102,7 @@ namespace jasperengine::editor::reflect {
     extern const ComponentDesc kUIDocumentDesc;
     extern const ComponentDesc kLocalVolumetricFogDesc;
     extern const ComponentDesc kFogZoneDesc;
+    extern const ComponentDesc kPostProcessingVolumeDesc;
     extern const ComponentDesc kDecalProjectorDesc;
     extern const ComponentDesc kAudioListenerDesc;
     extern const ComponentDesc kAudioReverbZoneDesc;
@@ -147,6 +148,7 @@ namespace jasperengine::editor::reflect {
     extern const ComponentDesc kTextEffectDesc;
     extern const ComponentDesc kVideoPlayerDesc;
     extern const ComponentDesc kSafeAreaDesc;
+    extern const ComponentDesc kWorldMarkerDesc;
     extern const ComponentDesc kAudioSnapshotDesc;
     extern const ComponentDesc kWaterExcluderDesc;
     extern const ComponentDesc kWaterWakeDesc;

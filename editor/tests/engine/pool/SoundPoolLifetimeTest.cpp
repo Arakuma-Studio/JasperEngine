@@ -10,6 +10,7 @@
 
 #include "ScriptDataTestSupport.h"
 
+#include "Project.h"
 #include "Scene.h"
 #include "audio/AudioMixer.h"
 #include "component/AudioSourceComponent.h"
@@ -134,6 +135,22 @@ using namespace jasperengine;
         }
 
         void removeSource(AudioSource& sound) { scene->removeComponent<AudioSourceComponent>(sound.getEntity()); }
+
+        // frames, with no other request, until a preload's state is no longer Loading
+        AudioLoadState settled(const std::string& file, AudioLoadType type = AudioLoadType::Auto) {
+            for (int i = 0; i < 2000 && AudioSystem::getLoadState(file, type) == AudioLoadState::Loading; i++) {
+                step();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return AudioSystem::getLoadState(file, type);
+        }
+
+        int holders(const std::string& file) {
+            for (const SoundPoolEntry& entry : SoundPool::getEntries()) {
+                if (entry.file == file) return entry.holders;
+            }
+            return -1;
+        }
     };
 
 }
@@ -318,6 +335,116 @@ TEST_F(SoundPoolLifetime, FadeInStartsWithTheVoice) {
     // the frame the voice started: at most the fade's gain after 20 ms (one frame)
     EXPECT_LE(started.volume, 0.02 + 1e-6);
     EXPECT_LE(AudioSystem::getSoloud().getVolume(started.handle), 0.02f + 1e-6f);
+}
+
+// #973: a preload with no source behind it reaches Loaded by itself, for each load type, and stays
+// pinned; nothing asks for the clip again
+TEST_F(SoundPoolLifetime, PreloadReachesLoadedWithoutASecondRequest) {
+    clip("a.wav", 44100);
+    Engine::setAsyncLoading(true);
+    for (AudioLoadType type : {AudioLoadType::DecompressOnLoad, AudioLoadType::CompressedInMemory, AudioLoadType::Streaming}) {
+        SCOPED_TRACE(SoundPool::loadTypeName(type));
+        ASSERT_TRUE(AudioSystem::preload("a.wav", type));
+        EXPECT_EQ(settled("a.wav", type), AudioLoadState::Loaded);
+        EXPECT_EQ(SoundPool::getLoadingCount(), 0u);
+        const std::string id = SoundPool::key("a.wav", type);
+        ASSERT_NE(SoundPool::get(id), nullptr);
+        EXPECT_EQ(SoundPool::get(id).use_count(), 3) << "the pool, the preload's pin and this";
+        EXPECT_EQ(AudioSystem::unload("a.wav", &type), 1);
+    }
+}
+
+// #973: a preload of a missing or corrupt file reaches Failed by itself
+TEST_F(SoundPoolLifetime, PreloadOfABadFileFailsWithoutASecondRequest) {
+    Engine::setAsyncLoading(true);
+    fs::create_directories(root / "assets");
+    std::ofstream(root / "assets" / "corrupt.wav", std::ios::binary) << "this is not a sound file";
+    ASSERT_TRUE(AudioSystem::preload("missing.wav", AudioLoadType::DecompressOnLoad));
+    ASSERT_TRUE(AudioSystem::preload("corrupt.wav", AudioLoadType::Streaming));
+    EXPECT_EQ(settled("missing.wav", AudioLoadType::DecompressOnLoad), AudioLoadState::Failed);
+    EXPECT_EQ(settled("corrupt.wav", AudioLoadType::Streaming), AudioLoadState::Failed);
+    EXPECT_EQ(SoundPool::getLoadingCount(), 0u);
+    // the reporter's workaround, preload again, still answers
+    EXPECT_FALSE(AudioSystem::preload("missing.wav", AudioLoadType::DecompressOnLoad));
+}
+
+// #973: a source asking for a clip a preload started takes the same sample, with one onLoad, and a
+// sample made meanwhile on the main thread (a Sound Event's pick) leaves no load counted
+TEST_F(SoundPoolLifetime, ASourceTakesTheCollectedPreload) {
+    clip("a.wav", 44100);
+    clip("b.wav", 44100);
+    Engine::setAsyncLoading(true);
+    SoundPool::holdLoads(true);
+    ASSERT_TRUE(AudioSystem::preload("a.wav"));
+    AudioSource sound(scene);
+    std::vector<bool> loads;
+    sound.getComponent<AudioSourceComponent>().onLoad.add("test", std::function<void(bool)>([&loads](bool ok) { loads.push_back(ok); }));
+    sound.loadSound("a.wav");
+    const uint64_t decodes = SoundPool::getDecodeCount();
+    SoundPool::holdLoads(false);
+    ASSERT_TRUE(until([&loads]() { return !loads.empty(); }));
+    run(0.1);
+    ASSERT_EQ(loads.size(), 1u);
+    EXPECT_TRUE(loads[0]);
+    EXPECT_EQ(sound.getLoadState(), AudioLoadState::Loaded);
+    EXPECT_LE(SoundPool::getDecodeCount() - decodes, 1u) << "one sample for both";
+    EXPECT_EQ(holders("a.wav"), 2) << "the pin and the source";
+
+    SoundPool::holdLoads(true);
+    ASSERT_TRUE(AudioSystem::preload("b.wav"));
+    ASSERT_EQ(SoundPool::loadClipNow("b.wav").state, ResourceLoadState::Finished);
+    SoundPool::holdLoads(false);
+    ASSERT_TRUE(until([]() { return SoundPool::getLoadingCount() == 0; })) << "the load it overtook is dropped";
+    EXPECT_EQ(AudioSystem::getLoadState("b.wav"), AudioLoadState::Loaded);
+}
+
+// #973 and the idle cost: with no load on its way the frame never looks at the pool's loads; a
+// collected load is looked at no more
+TEST_F(SoundPoolLifetime, NoPendingLoadCostsTheFrameNothing) {
+    clip("a.wav", 4410);
+    Engine::setAsyncLoading(true);
+    const uint64_t idle = SoundPool::getCollectPasses();
+    run(1.0);
+    EXPECT_EQ(SoundPool::getCollectPasses(), idle) << "50 idle frames";
+
+    ASSERT_TRUE(AudioSystem::preload("a.wav"));
+    ASSERT_EQ(settled("a.wav"), AudioLoadState::Loaded);
+    step();
+    const uint64_t done = SoundPool::getCollectPasses();
+    run(1.0);
+    EXPECT_EQ(SoundPool::getCollectPasses(), done) << "nothing pending after the load";
+}
+
+// #973: a Play stop is the game exiting: what its scripts preloaded is no longer pinned (cached as
+// unused, so the next Play reads it Loaded and clearUnused frees it); edit mode's pins stay
+TEST_F(SoundPoolLifetime, PlayStopReleasesTheGamesPreloads) {
+    clip("edit.wav", 4410);
+    clip("a.wav", 4410);
+    clip("slow.wav", 4410);
+    Engine::setAsyncLoading(true);
+    ASSERT_TRUE(AudioSystem::preload("edit.wav"));
+    ASSERT_EQ(settled("edit.wav"), AudioLoadState::Loaded);
+
+    editor::Project project;
+    project.resetPlayAudio(true);
+    ASSERT_TRUE(AudioSystem::preload("a.wav"));
+    ASSERT_EQ(settled("a.wav"), AudioLoadState::Loaded);
+    SoundPool::holdLoads(true);
+    ASSERT_TRUE(AudioSystem::preload("slow.wav"));
+    EXPECT_EQ(holders("a.wav"), 1);
+    project.resetPlayAudio(false);
+
+    SoundPool::holdLoads(false);
+    EXPECT_EQ(settled("slow.wav"), AudioLoadState::Loaded) << "a load still on its way at the stop ends";
+    EXPECT_EQ(holders("a.wav"), 0) << "unpinned";
+    EXPECT_EQ(holders("slow.wav"), 0) << "not pinned when it arrives";
+    EXPECT_EQ(holders("edit.wav"), 1) << "edit mode's pin stays";
+    EXPECT_EQ(AudioSystem::getLoadState("a.wav"), AudioLoadState::Loaded) << "cached for the next Play";
+
+    SoundPool::clearUnused();
+    EXPECT_FALSE(cached("a.wav"));
+    EXPECT_FALSE(cached("slow.wav"));
+    EXPECT_TRUE(cached("edit.wav"));
 }
 
 }  // namespace sound_pool_lifetime_test

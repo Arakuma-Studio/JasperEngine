@@ -9,6 +9,7 @@
 #include "util/ProjectUtils.h"
 #include "component/CanvasGroupComponent.h"
 #include "component/OnScreenControlComponents.h"
+#include "component/WorldMarkerComponent.h"
 #include "model/ModelAudit.h"
 #include "McpTools.h"
 #include "FoliageTools.h"
@@ -52,6 +53,7 @@
 #include "command/type/WriteFilesCmd.h"
 #include "physics/PolygonDecomposition2D.h"
 #include "physics/PhysicsMaterial.h"
+#include "physics/ColliderMeshSource.h"
 #include "util/PhysicsMaterialAssets.h"
 #include "subsystem/PhysicsSystem.h"
 #include "component/ActionComponent.h"
@@ -1597,7 +1599,9 @@ Json collider2DJson(Project* project, Scene* scene, Entity entity, const Collide
     return out;
 }
 
-bool applyCollider3D(const Target& target, Entity entity, const Json& spec, Collider3D& shape, bool isNew, std::string& error) {
+// next: the line to pass on when a new shape's default source left inactive model nodes out or in (#1041)
+bool applyCollider3D(const Target& target, Entity entity, const Json& spec, Collider3D& shape, bool isNew, std::string& error,
+                     std::string* next = nullptr) {
     Scene* scene = target.engineScene();
     const std::string shapeName = isNew ? stringOr(spec, "shape", "box") : stringOr(spec, "shape", "");
     if (!shapeName.empty() && !pickName(collider3DTypes(), shapeName, shape.type, "shape", error)) return false;
@@ -1643,6 +1647,9 @@ bool applyCollider3D(const Target& target, Entity entity, const Json& spec, Coll
                 return false;
             }
         }
+    } else if ((shape.type == Collider3DType::CONVEX_HULL || shape.type == Collider3DType::MESH) && !isNew && !has(spec, "source") &&
+               shape.source == Collider3DSource::ENTITY_MESH && shape.sourceEntity != NULL_ENTITY) {
+        // an update naming other fields keeps the stored source (it reset to the GameObject, undoing a picked node: #1041)
     } else if (shape.type == Collider3DType::CONVEX_HULL || shape.type == Collider3DType::MESH) {
         Entity source = entity;
         if (has(spec, "source")) {
@@ -1652,6 +1659,11 @@ bool applyCollider3D(const Target& target, Entity entity, const Json& spec, Coll
         if (!scene->findComponent<MeshComponent>(source)) {
             error = "convex_hull and mesh colliders take their geometry from a mesh: the GameObject (or source) has none.";
             return false;
+        }
+        if (!has(spec, "source")) {
+            const ColliderMeshSource picked = defaultColliderMeshSource(scene, entity);
+            source = picked.source;
+            if (next) *next = colliderMeshSourceHint(scene, entity, picked, "source");
         }
         shape.source = Collider3DSource::ENTITY_MESH;
         shape.sourceEntity = source;
@@ -1769,7 +1781,15 @@ Json collider3DJson(const Target& target, const Collider3D& shape) {
             out["top_radius"] = shape.topRadius; out["bottom_radius"] = shape.bottomRadius; out["half_height"] = shape.halfHeight; break;
         case Collider3DType::HEIGHTFIELD: out["samples_size"] = shape.samplesSize; break;
         default:
-            if (shape.sourceEntity != NULL_ENTITY) out["source"] = entityJson(target, shape.sourceEntity);
+            if (shape.sourceEntity != NULL_ENTITY) {
+                out["source"] = entityJson(target, shape.sourceEntity);
+                // a model source whose switched-off nodes the physics still reads
+                const ColliderMeshSource nodes = colliderMeshNodes(target.engineScene(), shape.sourceEntity);
+                if (nodes.inactive > 0) {
+                    out["meshes"] = nodes.meshes;
+                    out["inactive_meshes"] = nodes.inactive;
+                }
+            }
             break;
     }
     return out;
@@ -2014,6 +2034,7 @@ void editCollidersTool(const CallPtr& call) {
 
     [[maybe_unused]] size_t oldCount = 0;
     size_t newCount = 0;
+    std::vector<std::string> sourceHints;  // 3D: a new hull's or mesh's default source and a model's inactive nodes
     Json colliders = Json::array();
     Json bodyMaterial = Json::object();  // 3D friction / restitution given on shapes
     if (is2D) {
@@ -2071,8 +2092,10 @@ void editCollidersTool(const CallPtr& call) {
             shapes = body->colliders;
         }
         auto apply = [&](const Json& spec, Collider3D& shape, bool isNew, std::string& err) {
-            return applyCollider3D(target, target.entity, spec, shape, isNew, err) &&
-                   applyColliderReceiver(target, spec, shape.receiver, err);
+            std::string next;
+            if (!applyCollider3D(target, target.entity, spec, shape, isNew, err, &next)) return false;
+            if (!next.empty()) sourceHints.push_back(next);
+            return applyColliderReceiver(target, spec, shape.receiver, err);
         };
         // no limit on colliders per body
         if (!editShapes(args, shapes, SIZE_MAX, apply, error)) {
@@ -2206,6 +2229,11 @@ void editCollidersTool(const CallPtr& call) {
             }
         }
         if (!warnings.empty()) data["warnings"] = warnings;
+    }
+    if (!sourceHints.empty()) {
+        std::string next;
+        for (const std::string& hint : sourceHints) next += (next.empty() ? "" : " ") + hint;
+        data["next"] = next;
     }
     call->ok("\"" + scene->getEntityName(target.entity) + "\" now has " + std::to_string(newCount) + " collider(s)" +
              (hasBody ? "" : std::string(" on a new ") + (is2D ? "Rigidbody 2D" : "Rigidbody")) + " (one undo step)." +
@@ -3398,7 +3426,8 @@ void setSheetSpriteFrames(const CallPtr& call, Target& target, UndoStep& step, b
     pixelart::aseprite::SheetSpriteRequest request;
     std::string error;
     if (has(args, "sheet")) {
-        if (!args["sheet"].is_string() || !McpValues::assetPathFromJson(target.project, args["sheet"].get<std::string>(), request.sheet, error)) {
+        // project-relative, or relative to the assets folder as set_properties takes it (#998)
+        if (!args["sheet"].is_string() || !McpValues::storedAssetPathFromJson(target.project, args["sheet"].get<std::string>(), request.sheet, error)) {
             step.fail(call, "sheet: " + (error.empty() ? std::string("a path to an .aseprite file or a texture") : error));
             return;
         }
@@ -5277,6 +5306,7 @@ struct UiBuild {
     UndoStep* step = nullptr;
     int count = 0;
     bool layoutGroup = false;
+    bool worldMarker = false;
     // the GameObjects made by name, and the Explicit navigation targets that name one of them
     // (resolved once the whole tree exists)
     std::map<std::string, Entity> byName;
@@ -5292,7 +5322,8 @@ const std::vector<std::pair<const char*, EntityCreationType>>& uiTypes() {
         {"layout_group", EntityCreationType::LAYOUT_GROUP}, {"container", EntityCreationType::GAMEOBJECT},
         {"safe_area", EntityCreationType::SAFE_AREA},
         {"polygon", EntityCreationType::POLYGON}, {"onscreen_stick", EntityCreationType::ONSCREEN_STICK_FIXED},
-        {"onscreen_button", EntityCreationType::ONSCREEN_BUTTON}, {"touch_area", EntityCreationType::TOUCH_AREA}};
+        {"onscreen_button", EntityCreationType::ONSCREEN_BUTTON}, {"touch_area", EntityCreationType::TOUCH_AREA},
+        {"world_marker", EntityCreationType::WORLD_MARKER}};
     return table;
 }
 
@@ -5446,6 +5477,7 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
     }
     const Entity entity = create->getEntity();
     if (type == EntityCreationType::LAYOUT_GROUP) build.layoutGroup = true;
+    if (type == EntityCreationType::WORLD_MARKER) build.worldMarker = true;
     if (type == EntityCreationType::GAMEOBJECT &&
         !build.step->add(new AddComponentCmd(target.project, target.sceneId(), entity, ComponentType::RectTransformComponent))) {
         error = where + ": could not add the RectTransform.";
@@ -5605,6 +5637,81 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
             return false;
         }
     }
+    // a World Marker's settings (indicators-camera-avoidance-stick-response R8, D6)
+    if (has(node, "marker")) {
+        if (!scene->findComponent<WorldMarkerComponent>(entity) || !node["marker"].is_object()) {
+            error = where + ".marker {target, target_point, world_offset, camera, offscreen, padding, fade_by_distance, fade_start, "
+                    "fade_end, lifetime} is for world_marker.";
+            return false;
+        }
+        const Json& marker = node["marker"];
+        static const std::set<std::string> KEYS = {"target", "target_point", "world_offset", "camera", "offscreen", "padding",
+                                                   "fade_by_distance", "fade_start", "fade_end", "lifetime", "arrow"};
+        for (auto it = marker.begin(); it != marker.end(); ++it) {
+            if (!KEYS.count(it.key())) {
+                error = where + ".marker has target, target_point, world_offset, camera, offscreen, padding, fade_by_distance, "
+                        "fade_start, fade_end, lifetime and arrow, not \"" + it.key() + "\".";
+                return false;
+            }
+        }
+        for (const char* key : {"target", "camera"}) {
+            if (!has(marker, key)) continue;
+            std::string refError;
+            const Entity ref = resolveRef(target.scene, marker[key], refError);
+            if (ref == NULL_ENTITY) {
+                error = where + ".marker." + key + ": " + refError + " (a GameObject of this scene; one of another scene is set from "
+                        "Lua: marker.target = go)";
+                return false;
+            }
+            addProp<Entity>(*multi, target, entity, ComponentType::WorldMarkerComponent, key, ref);
+        }
+        for (const auto& [key, property] : {std::pair<const char*, const char*>{"target_point", "targetPoint"}, {"world_offset", "worldOffset"}}) {
+            Vector3 value;
+            if (!has(marker, key)) continue;
+            if (!readVec3(marker, key, value, error)) { error = where + ".marker." + error; return false; }
+            addProp<Vector3>(*multi, target, entity, ComponentType::WorldMarkerComponent, property, value);
+        }
+        if (has(marker, "offscreen")) {
+            static const std::vector<std::pair<const char*, WorldMarkerOffscreen>> modes = {
+                {"hide", WorldMarkerOffscreen::Hide}, {"clamp_to_edge", WorldMarkerOffscreen::ClampToEdge},
+                {"clamp_to_ellipse", WorldMarkerOffscreen::ClampToEllipse}};
+            WorldMarkerOffscreen mode;
+            if (!pickName(modes, lowerText(stringOr(marker, "offscreen", "")), mode, where + ".marker.offscreen", error)) return false;
+            addProp<WorldMarkerOffscreen>(*multi, target, entity, ComponentType::WorldMarkerComponent, "offscreen", mode);
+        }
+        for (const auto& [key, property] : {std::pair<const char*, const char*>{"padding", "padding"}, {"fade_start", "fadeStart"},
+                                            {"fade_end", "fadeEnd"}, {"lifetime", "lifetime"}}) {
+            if (!has(marker, key)) continue;
+            if (!marker[key].is_number() || !std::isfinite(marker[key].get<double>()) || marker[key].get<double>() < 0.0) {
+                error = where + ".marker." + key + " must be a number, 0 or more.";
+                return false;
+            }
+            addProp<float>(*multi, target, entity, ComponentType::WorldMarkerComponent, property, marker[key].get<float>());
+        }
+        // arrow: false makes a marker that only follows (a nameplate): no Arrow child
+        if (has(marker, "arrow")) {
+            if (!marker["arrow"].is_boolean()) {
+                error = where + ".marker.arrow must be true or false (false: no Arrow child).";
+                return false;
+            }
+            const WorldMarkerComponent* made = scene->findComponent<WorldMarkerComponent>(entity);
+            if (!marker["arrow"].get<bool>() && made && made->arrow != NULL_ENTITY) {
+                const Entity arrowEntity = made->arrow;
+                addProp<Entity>(*multi, target, entity, ComponentType::WorldMarkerComponent, "arrow", NULL_ENTITY);
+                if (!build.step->add(new DeleteEntityCmd(target.project, target.sceneId(), arrowEntity))) {
+                    error = where + ": could not remove the Arrow.";
+                    return false;
+                }
+            }
+        }
+        if (has(marker, "fade_by_distance")) {
+            if (!marker["fade_by_distance"].is_boolean()) {
+                error = where + ".marker.fade_by_distance must be true or false.";
+                return false;
+            }
+            addProp<bool>(*multi, target, entity, ComponentType::WorldMarkerComponent, "fadeByDistance", marker["fade_by_distance"].get<bool>());
+        }
+    }
     if (has(node, "placeholder")) {
         if (!scene->findComponent<InputFieldComponent>(entity)) {
             error = where + ".placeholder is for input_field.";
@@ -5690,6 +5797,9 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
         out["background"] = entityJson(target, stick->background);
         out["handle"] = entityJson(target, stick->handle);
     }
+    if (WorldMarkerComponent* marker = scene->findComponent<WorldMarkerComponent>(entity);
+            marker && marker->arrow != NULL_ENTITY && scene->isEntityCreated(marker->arrow))
+        out["arrow"] = entityJson(target, marker->arrow);
     if (has(node, "children")) {
         if (!node["children"].is_array()) {
             error = where + ".children must be an array of nodes.";
@@ -5760,6 +5870,14 @@ void createUiTool(const CallPtr& call) {
         text += " " + data["next"].get<std::string>();
     } else if (target.scene->sceneType != SceneType::SCENE_UI) {
         text += " Note: UI pointer events (button presses) reach a scene whose camera is a UI camera; a HUD usually lives in a UI scene (child scene).";
+    }
+    if (build.worldMarker) {
+        // where a marker is lives only in Play; a gameplay object of another scene is a script's to set
+        const std::string next = "In Play, get_runtime_entity {components: [\"worldmarker\"]} reads where the marker is "
+                                 "(on_screen, clamped, screen_position, arrow_angle); a target of another scene is set from Lua "
+                                 "(marker.target = go).";
+        data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + next : next;
+        text += " " + next;
     }
     Scene* scene = target.engineScene();
     if (uiMirrored(target) && (build.layoutGroup || (parent != NULL_ENTITY && scene->findComponent<LayoutGroupComponent>(parent)))) {
@@ -7298,15 +7416,15 @@ void registerWorldTools(McpRegistry& registry) {
 
     // ---------------------------------------------------------------- UI
     add("create_ui", "Create UI",
-        "Build a UI tree from one root node {type, name, layout, text, font_size, font, text_color, outline {width, "
+        "A UI tree from one root node {type, name, layout, text, font_size, font, text_color, outline {width, "
         "color}, shadow {offset, color, softness}, color, colors, texture, value, placeholder, direction, multiline, "
         "properties, children}. Types: panel (text = "
         "title), image, text, button (text = label, select_on_enable), input_field, progress_bar (value 0-1), scrollbar, "
-        "layout_group (direction), container, polygon, safe_area (fits Screen.safeArea); touch controls for Input actions: onscreen_stick, "
+        "layout_group (direction), container, polygon, safe_area (Screen.safeArea), world_marker (marker {target, "
+        "offscreen}: over a world target); Input touch controls: onscreen_stick, "
         "onscreen_button, touch_area. layout {anchor, size, position, pivot, margins}: px, y "
         "DOWN from the parent's top-left; an anchor (top_left, center, top_wide, ..., stretch) pins to the "
-        "parent (screen for roots), position offsets; stretch + margins [l,t,r,b] fills. Colors linear. canvas_group: true | {alpha, interactable, "
-        "blocks_raycasts, ignore_parent_groups, render_mode}.",
+        "parent (screen for roots), position offsets; stretch + margins [l,t,r,b] fills. Colors linear. canvas_group: true | {alpha, ...}.",
         object({
             {"scene", sceneRef()},
             {"parent", entityRef()},

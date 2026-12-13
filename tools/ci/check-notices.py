@@ -136,7 +136,7 @@ def install_manifest(repo: Path) -> list[tuple[Path, str]]:
 
 
 GAME_CONDITIONS = {"always", "htmlui", "video", "physics2d", "physics3d", "navigation", "runtimeshaders", "voxel", "tracy",
-                   "titleart", "editor"}
+                   "titleart", "bundles", "editor"}
 
 
 def when_conditions(entry: dict) -> list:
