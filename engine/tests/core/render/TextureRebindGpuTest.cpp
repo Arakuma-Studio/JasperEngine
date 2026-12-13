@@ -8,7 +8,8 @@
 // reference), then what holds a file of other pixels, and takes the new pixels of that file as the
 // hot reload does (reload::reloadTextures). What holds it must end up as the reference. The rest of
 // a progressive load (a cooked file's levels past its tail, read after the tail was bound) is the
-// same replacement, through a real cooked load. glcore and Vulkan.
+// same replacement, through a real cooked load, and it counts as loading until it is adopted
+// (#1001). glcore and Vulkan.
 
 #include "Engine.h"
 #include "Scene.h"
@@ -615,6 +616,69 @@ TEST_F(TextureRebindGpu, TheRestOfAProgressiveLoadReachesTheMeshDrawingItsTail){
     EXPECT_GE(render->getRevision(), 1u) << "the load was not progressive: the case shows nothing";
     EXPECT_EQ(render->getLevelCount(), 11);
     EXPECT_LT(rebindMeanDifference(after, reference), 1.0) << "the mesh still draws the tail";
+
+    CookedTextures::setProvider(nullptr, "");
+    Engine::setAsyncLoading(asyncLoading);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #1001: the rest of a progressive load counts as loading until TextureDataPool::update adopts
+// it, finished or not. The adoption replaces the image the draws bind, which take the new one
+// only at the next scene update: counted as done once it finished, the next frame was taken for
+// loaded (a game test's capture, a screenshot) while it still drew the tail
+TEST_F(TextureRebindGpu, TheRestOfAProgressiveLoadCountsUntilItIsAdopted){
+    JASPER_REQUIRE_GPU();
+    uint64_t tailBytes = 0;
+    const std::vector<uint8_t> file = progressiveKtx2(1024, RED, BLUE, tailBytes);
+    ASSERT_GT(tailBytes, 0u);
+    const std::string cooked = dir.file("counted.ktx2").generic_string();
+    std::ofstream(cooked, std::ios::binary).write(reinterpret_cast<const char*>(file.data()), (std::streamsize)file.size());
+    CookedTextureEntry entry;
+    entry.file = cooked;
+    entry.width = entry.height = 1024;
+    entry.format = "RGBA8";
+    entry.levels = 11;
+    entry.bytes = file.size();
+    entry.tailBytes = tailBytes;
+    const bool asyncLoading = Engine::isAsyncLoading();
+    Engine::setAsyncLoading(true);
+    CookedTextures::setProvider([entry](const std::string& path, CookedTextureEntry& out){
+        if (path != "p1001/counted.png")
+            return false;
+        out = entry;
+        return true;
+    }, "desktop");
+
+    Stage stage;
+    scene = &stage.scene;
+    Primitive plane(&stage.scene);
+    plane.createPlane(3.0f, 3.0f);
+    plane.setMaterial(materialOfFile("p1001/counted.png"));
+    // frames until the plane draws the tail, and no further: the rest is not adopted yet
+    std::shared_ptr<TextureRender> render;
+    for (int frame = 0; frame < 600 && !(render && render->isCreated()); frame++){
+        Engine::systemDraw();
+        render = TexturePool::getKept("p1001/counted.png");
+    }
+    ASSERT_TRUE(render && render->isCreated()) << "the plane never drew its image";
+    ASSERT_LT(render->getLevelCount(), 11) << "the load was not progressive: the case shows nothing";
+
+    // the rest finishes off the main thread (no frame runs: nothing adopts it)
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+    while (TextureDataPool::getAdoptableCount() == 0 && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    ASSERT_EQ(TextureDataPool::getAdoptableCount(), 1u) << "the rest never finished";
+    EXPECT_EQ(TextureDataPool::getLoadingCount(), 1u) << "a finished rest the next frame adopts counted as loaded";
+    EXPECT_TRUE(TextureDataPool::isLoading("p1001/counted.png"));
+    EXPECT_NE(TextureDataPool::describeLoading(8, false).find("p1001/counted.png"), std::string::npos);
+
+    TextureDataPool::update();
+    EXPECT_EQ(TextureDataPool::getAdoptableCount(), 0u);
+    EXPECT_EQ(TextureDataPool::getLoadingCount(), 0u);
+    EXPECT_FALSE(TextureDataPool::isLoading("p1001/counted.png"));
+    // and the next frame draws the whole image
+    ASSERT_TRUE(settled());
+    EXPECT_EQ(TexturePool::getKept("p1001/counted.png")->getLevelCount(), 11);
 
     CookedTextures::setProvider(nullptr, "");
     Engine::setAsyncLoading(asyncLoading);

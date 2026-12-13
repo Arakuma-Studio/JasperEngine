@@ -788,6 +788,16 @@ void setPropertiesTool(const CallPtr& call) {
                                  "object only and keep the link: set_shader_uniform {name, value, submesh, override: true}.";
         data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + next : next;
     }
+    // #1066: a 2D scene's camera made perspective keeps its sorting order while its depth test is off
+    if (std::any_of(changes.begin(), changes.end(), [](const McpValues::Change& c) {
+            return c.component == ComponentType::CameraComponent && c.property == "type"; })) {
+        for (Entity entity : entities) {
+            const std::string next = depthTest2DNext(current, entity);
+            if (next.empty()) continue;
+            data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + next : next;
+            break;
+        }
+    }
     const std::string bakeNext = lightingtools::bakeNext(project, sceneId, bake);
     if (!bakeNext.empty())
         data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + bakeNext : bakeNext;

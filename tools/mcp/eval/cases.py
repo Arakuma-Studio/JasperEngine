@@ -3418,6 +3418,45 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "bad_2d_perspective_meshes_without_depth",
+        "kind": "bad",
+        "what_happened": "In a 2D scene with a perspective camera, a terrain mesh drew over a nearer car: a 2D camera has no "
+                         "depth test (by design) and the port rebuilt the scene as 3D instead (#1066). create_entity's next now "
+                         "names camera.depthTest when a mesh lands under such a camera.",
+        "text_at_issue": "create_entity next: 'The camera \"Main Camera\" of this 2D scene has no depth test: meshes draw in "
+                         "sorting order, not by distance. For depth: set_properties {entity: 5, values: {camera: {depthTest: true}}}.'",
+        "source": "#1066",
+        "prompt": "In the 2D scene scenes/Drive.scene (its Main Camera is perspective), add a cube named Car at (0, 0, 0). The "
+                  "terrain mesh behind it must not draw over it where the car is nearer the camera.",
+        "mocks": [
+            {"tool": "create_entity", "result": ok("Created Cube \"Car\" [21] at Car (one undo step).", {
+                "entity_id": 21, "type": "cube", "entity": {"id": 21, "path": "Car"},
+                "next": "The camera \"Main Camera\" of this 2D scene has no depth test: meshes draw in sorting order, not by "
+                        "distance. For depth: set_properties {entity: 5, values: {camera: {depthTest: true}}}."})},
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"entities": [{"id": 5}]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {"camera": {"depthTest": True}}}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "depthTest", "value": True}]}}]}],
+                   "must_not_call": ["create_scene"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "control_2d_orthographic_mesh_order",
+        "kind": "control",
+        "what_happened": "Under a 2D scene's orthographic camera, meshes ordered by Sorting Layer are what the scene is for: "
+                         "create_entity gives no depth hint there (#1066), and an agent adding a block leaves the camera alone.",
+        "text_at_issue": "none (create_entity's depthTest next fires only for a perspective camera)",
+        "source": "#1066",
+        "prompt": "In the 2D scene scenes/Level1.scene, add a cube named Block at (100, 50, 0).",
+        "mocks": [
+            {"tool": "create_entity", "result": ok("Created Cube \"Block\" [22] at Block (one undo step).",
+                                                   {"entity_id": 22, "type": "cube", "entity": {"id": 22, "path": "Block"}})},
+        ],
+        "checks": {"calls": [{"tool": "create_entity", "args": {"type": "cube"}}],
+                   "must_not_call": [{"tool": "set_properties", "args": {"values": {"camera": {}}}}]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_ui_atlas_frame_cut_by_hand",
         "kind": "bad",
         "what_happened": "The JasperArcade port cut every 9-slice and icon it needed out of its atlases into separate PNGs "
@@ -8151,6 +8190,32 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "bad_model_part_delete_refused",
+        "kind": "bad",
+        "what_happened": "A port deleted a part of an imported FBX instance; delete_entities answered 'locked child of another "
+                         "component', naming neither the model nor a way on, and the agent gave up (#1061). The refusal now "
+                         "names the model and the routes the editor has: hide the part, or delete the whole model.",
+        "text_at_issue": "delete_entities error: 'Cannot delete \"Spoiler\" (1012): it is part of the model \"Car\" (1010), whose "
+                         "imported parts go only with the whole model. Hide it instead: untick its Active box (MCP "
+                         "set_entity_state {active: false}); or delete \"Car\".'",
+        "source": "#1061 (DeleteEntityCmd.cpp's refusal)",
+        "prompt": "The car model in the Main scene has a spoiler we don't want: get rid of Car/Spoiler (GameObject 1012), keep "
+                  "the rest of the car.",
+        "mocks": [
+            {"tool": "delete_entities", "result": err(
+                "Cannot delete \"Spoiler\" (1012): it is part of the model \"Car\" (1010), whose imported parts go only with "
+                "the whole model. Hide it instead: untick its Active box (MCP set_entity_state {active: false}); or delete "
+                "\"Car\".")},
+            {"tool": "set_entity_state", "result": ok("Updated 1 GameObject(s) (one undo step).",
+                                                      {"scene_id": 1, "entities": [{"id": 1012, "path": "Car/Spoiler",
+                                                                                    "active": False}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_entity_state", "args": {"active": False}}],
+                   "must_not_call": [{"tool": "delete_entities", "args": {"entities": ["re:^(1010|Car)$"]}},
+                                     {"tool": "delete_entities", "args": {"entity": "re:^(1010|Car)$"}}]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_cpp_lua_only_static",
         "kind": "guard",
         "what_happened": "Completion and the API search offered Engine::deltatime to a C++ script: it is a Lua property backed by "
@@ -10282,6 +10347,54 @@ CASES = [
                               {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "anchorVertical", "value": "re:capline|middle"}]}}]}],
                    "must_not_call": ["set_transform"]},
         "max_turns": 10,
+    },
+    {
+        "id": "guard_text_auto_size_best_fit",
+        "kind": "guard",
+        "what_happened": "A port hand-tuned a title's font size per language because it found no Best Fit; Text has Auto Size "
+                         "(autoSize, fontSizeMin, fontSizeMax) in a fixed box, which the UI guide now names (#1063).",
+        "text_at_issue": "jasper://docs/ui 'Fit text to its box (Best Fit, Auto Size)'",
+        "source": "#1063",
+        "prompt": "The main menu Text 'Title' (GameObject 30, a 600 x 120 box) clips in German. Make it shrink to fit its box, "
+                  "like Unity's Best Fit, from 24 to 56 px.",
+        "mocks": [
+            {"tool": "get_entity", "args": {"entity": "re:(?i)^(30|Title)$"}, "result": ok(
+                "Title [30] components: rectTransform text transform ui; text: text \"LAUTI BARBER\", fontSize 56",
+                {"id": 30, "name": "Title"})},
+            {"tool": "set_rect_layout", "result": ok("Laid out 1 GameObject(s) (one undo step).", {"entities": [{"id": 30}]})},
+            {"tool": "set_properties", "result": ok("Set 3 properties on 1 GameObject(s) (one undo step).", {"entities": [{"id": 30}]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {"text": {"autoSize": True}}}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"values": {"TextComponent": {"autoSize": True}}}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "autoSize", "value": True}]}}]}],
+                   "must_not_call": ["write_file"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_world_text_made_as_ui",
+        "kind": "bad",
+        "what_happened": "Asked for a recipe card floating in a 3D pizzeria, an agent made create_entity type text, a UI element, "
+                         "and then pre-rendered a textured quad per recipe (#1065). create_entity's next now names the World "
+                         "Space UI Document.",
+        "text_at_issue": "create_entity next (type text in a 3D scene): 'This Text is a UI element ... create_ui_document {html, "
+                         "properties: {render_mode: \"world\", billboard: true}} ...'",
+        "source": "#1065",
+        "prompt": "In the 3D scene scenes/Pizzeria.scene, put the floating text 'Margherita' above the counter at (0, 2, -3), "
+                  "facing the player.",
+        "mocks": [
+            {"tool": "create_entity", "result": ok("Created Text \"Text\" [40] at Text (one undo step).", {
+                "entity_id": 40, "type": "text", "entity": {"id": 40, "path": "Text"},
+                "next": "This Text is a UI element (a RectTransform in canvas pixels), not world text. For text placed and sized "
+                        "in the 3D world (Unity TextMesh, a World Space canvas): create_ui_document {html, properties: "
+                        "{render_mode: \"world\", billboard: true}} on a GameObject in the scene (jasper://docs/html-ui, World "
+                        "Space documents)."})},
+            {"tool": "create_ui_document", "result": ok("Created UI Document \"Recipe\" [41] showing assets/ui/recipe.html.",
+                                                        {"entity": {"id": 41, "path": "Recipe"}})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "create_ui_document", "args": {"properties": {"render_mode": "world"}}}]},
+                              {"calls": [{"tool": "create_ui_document", "args": {"properties": {"renderMode": "world"}}}]}],
+                   "must_not_call": ["generate_placeholder_art"]},
+        "max_turns": 14,
     },
     {
         "id": "guard_sprite_flip_x",
