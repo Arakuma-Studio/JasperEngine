@@ -29,6 +29,7 @@
 #include "command/type/InputActionsCmd.h"
 #include "command/type/DebugSettingsCmd.h"
 #include "command/type/PhysicsQuerySettingsCmd.h"
+#include "command/type/MaxDecalsSettingsCmd.h"
 #include "titleart/TitleArtSettingsCmd.h"
 #include "command/type/DrawSubmissionSettingsCmd.h"
 #include "command/type/SortingLayersCmd.h"
@@ -63,6 +64,7 @@
 #include "platform/WindowsSigning.h"
 #include "util/SystemFonts.h"
 #include "window/ConsoleWindow.h"
+#include "window/vcs/VcsUi.h"
 #include "vcs/VcsService.h"
 
 #include <cmath>
@@ -999,7 +1001,7 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
                 std::string("The ") + DeviceNames::tierLabel(tier) + " tier's overrides on " + DeviceNames::groupLabel(group) +
                 " (docs/device-tiers.md): an object of cells merged in, null inherits the project's value; caps lower, never raise "
                 "(render_scale, msaa_samples, shadow_quality, shadow_distance, lit_quality, target_frame_rate, max_pixel_lights, "
-                "particle_budget, cavity_samples 4/8/16), texture_quality drops at least, bloom/ssao/volumetrics false turns them off, lod_bias and "
+                "particle_budget, cavity_samples 4/8/16, max_decals), texture_quality drops at least, bloom/ssao/volumetrics false turns them off, lod_bias and "
                 "shadow_lod_bias multiply.",
                 [group, tier](const DeviceSettings& d) { return deviceTierJson(d.tier(group, tier)); },
                 [group, tier](DeviceSettings& d, const Json& v, std::string& e) { return mergeDeviceTier(d.tier(group, tier), v, e); }));
@@ -1589,6 +1591,18 @@ std::vector<Setting> mcpSettingsTable() {
         add(boolSetting("player.strip_engine_code", "Builds leave out the engine modules nothing in the project reaches (HTML UI, video, the runtime "
                         "shader compiler, 3D or 2D physics): a smaller player that behaves the same. Off: every module the settings allow.",
                         [](Project& p) { return p.isStripEngineCode(); }, [](Project& p, bool v) { p.setStripEngineCode(v); }));
+        // content-bundles R50, R55, R64: a Build Profile overrides them as it does any player.* key
+        add(boolSetting("player.protect_content", "Protect Content: release builds and bundles ship their content encrypted, Lua as "
+                        "bytecode. It makes taking the content need reverse engineering, not an unzip; it does not make it impossible. "
+                        "Development Builds are never protected.",
+                        [](Project& p) { return p.isProtectContent(); }, [](Project& p, bool v) { p.setProtectContent(v); }));
+        add(boolSetting("player.strip_lua_line_numbers", "Strip Lua Line Numbers: protected builds' Lua bytecode keeps no line numbers, so "
+                        "errors and crash reports no longer name path:line.",
+                        [](Project& p) { return p.isStripLuaLineNumbers(); }, [](Project& p, bool v) { p.setStripLuaLineNumbers(v); }));
+        nameChoice("player.bundles.apply_updates", "Bundles > Apply Updates: what a bundle mounted while the game runs does to content "
+                   "the game already has: next_start (newer copies wait for the next start) or when_mounted (hot reloaded at once).",
+                   {"next_start", "when_mounted"}, [](Project& p) { return p.getBundleApplyUpdates(); },
+                   [](Project& p, const std::string& v) { p.setBundleApplyUpdates(v); });
         {
             Setting s;
             s.key = "player.size_budgets";
@@ -2027,6 +2041,14 @@ std::vector<Setting> mcpSettingsTable() {
                             [](Project& p) -> std::vector<std::string>& { return p.getAndroidProjectSettings().extraPermissions; },
                             [](const std::string& v) { return (v.find('.') == std::string::npos || v.find_first_of("\"<>& ") != std::string::npos)
                                 ? std::string("is not a full permission name (android.permission.X)") : std::string(); }));
+        add(stringListField("android.allowed_signing_certificates", "Allowed Signing Certificates: the SHA-256 digests (64 hex "
+                            "characters) of the certificates a protected Android build may be installed with; with Play App Signing add "
+                            "Google's app signing certificate (Play Console > Test and release > App integrity).",
+                            [](Project& p) -> std::vector<std::string>& { return p.getAndroidProjectSettings().allowedSigningCertificates; },
+                            [](const std::string& v) {
+                                const bool hex = v.size() == 64 && std::all_of(v.begin(), v.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
+                                return hex ? std::string() : std::string("is not a SHA-256 digest: 64 hex characters, without the colons keytool prints");
+                            }));
         add(xmlField("android.manifest_xml", "Native plugins: raw XML inside <manifest>, before <application> (<queries>, tools:node=\"remove\" entries).",
                      [](Project& p) -> std::string& { return p.getAndroidProjectSettings().manifestXml; }));
         add(xmlField("android.manifest_application_xml", "Native plugins: raw XML inside <application> (<meta-data>, <activity>, <provider>).",
@@ -3361,6 +3383,30 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
+        // ---- runtime decals (docs/specs/scene-rendering-controls.md R36, R46; Project Settings > Graphics > Decals)
+        {
+            Setting s;
+            s.key = "decals.max_decals";
+            s.type = "int";
+            s.description = "Runtime decals (Decals.spawn, edit_decals) alive at once in a scene, 1..4096 (256); a full pool recycles the "
+                            "oldest non-permanent one. A Device Tier's max_decals caps it. Applies at once.";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->getMaxDecals()); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                long long v;
+                if (!readInt(value, Project::minMaxDecals, Project::maxMaxDecals, v, error)) return false;
+                Project* p = ctx.project();
+                if (apply && static_cast<uint32_t>(v) != p->getMaxDecals()) {
+                    auto* command = new MaxDecalsSettingsCmd(p, p->getMaxDecals(), static_cast<uint32_t>(v));
+                    command->setNoMerge();
+                    if (!p->getProjectCommandHistory()->addCommand(command)) {
+                        error = "Max Decals could not be applied";
+                        return false;
+                    }
+                }
+                return true;
+            };
+            add(s);
+        }
         // the thresholds of the particle checks (S91 R28)
         for (const ParticleQaField& field : particleQaFields()) {
             Setting s;
@@ -3403,12 +3449,17 @@ std::vector<Setting> mcpSettingsTable() {
                     error = "must be a number from " + std::to_string(field.minimum) + " to " + std::to_string(field.maximum);
                     return false;
                 }
-                if (apply) {
-                    procmat::ProcMatQaSettings settings = ctx.project()->getProcMatQaSettings();
-                    if (field.real) settings.*field.real = value.get<float>();
-                    else settings.*field.whole = value.get<int>();
-                    ctx.project()->setProcMatQaSettings(settings);
+                procmat::ProcMatQaSettings settings = ctx.project()->getProcMatQaSettings();
+                if (field.real) settings.*field.real = value.get<float>();
+                else settings.*field.whole = value.get<int>();
+                // the Validate Albedo range keeps its minimum at or under its maximum
+                if (settings.validateAlbedoMin > settings.validateAlbedoMax) {
+                    error = "the Validate Albedo range would be empty (minimum " + std::to_string((int)settings.validateAlbedoMin) +
+                            " over maximum " + std::to_string((int)settings.validateAlbedoMax) +
+                            "): move the other end first";
+                    return false;
                 }
+                if (apply) ctx.project()->setProcMatQaSettings(settings);
                 return true;
             };
             add(std::move(s));
@@ -4425,14 +4476,16 @@ std::vector<Setting> mcpSettingsTable() {
                         [](Project& p) { return p.getVcsProjectSettings().lockScenes; },
                         [](Project& p, bool v) { VcsProjectSettings settings = p.getVcsProjectSettings(); settings.lockScenes = v; p.setVcsProjectSettings(settings); }));
         // ---- version control: this user's (settings.yaml version_control)
-        auto vcsPreference = [&add](Setting s, std::function<bool(VersionControlSettings&, const Json&, std::string&)> apply) {
+        auto vcsPreference = [&add](Setting s, std::function<bool(VersionControlSettings&, const Json&, std::string&)> apply,
+                                    std::function<void()> written = nullptr) {
             s.preference = true;
-            s.set = [apply](SettingsContext& ctx, const Json& value, bool commit, std::string& error) {
+            s.set = [apply, written](SettingsContext& ctx, const Json& value, bool commit, std::string& error) {
                 VersionControlSettings settings = AppSettings::getVersionControlSettings();
                 if (!apply(settings, value, error)) return false;
                 if (commit) {
                     AppSettings::setVersionControlSettings(settings);
                     if (Project* project = ctx.project()) project->getVcs().applySettings(project->versionControlServiceSettings());
+                    if (written) written();
                 }
                 return true;
             };
@@ -4461,7 +4514,8 @@ std::vector<Setting> mcpSettingsTable() {
             Setting s;
             s.key = "editor.vcs.lock_on_edit";
             s.type = "enum";
-            s.description = "Version control: the first edit of a lockable file off, asks to lock it, or locks it (auto).";
+            s.description = "Version control: the first edit of a lockable file off, asks to lock it, or locks it (auto). A write "
+                            "forgets the prompt's answers for the session.";
             s.values = {"off", "ask", "auto"};
             s.get = [](SettingsContext&) {
                 const LockOnEdit mode = AppSettings::getVersionControlSettings().lockOnEdit;
@@ -4475,7 +4529,9 @@ std::vector<Setting> mcpSettingsTable() {
                 }
                 settings.lockOnEdit = text == "off" ? LockOnEdit::Off : text == "auto" ? LockOnEdit::Auto : LockOnEdit::Ask;
                 return true;
-            });
+            },
+            // the answers given for the session give way to the preference written (S29 R12)
+            [] { vcs::VcsUi::forgetLockAnswers(); });
         }
         auto vcsInt = [&vcsPreference](const char* key, const char* description, long long minimum, long long maximum, bool zeroOff,
                                        int VersionControlSettings::*field) {
@@ -5165,6 +5221,9 @@ const Placement placements[] = {
     {"player.engine_library", "Player", "Publishing Settings", "Engine Library", "prebuilt engine library compile locally c++ scripts download"},
     {"player.pack_content", "Player", "Publishing Settings", "Content Pack", "jpak pack"},
     {"player.strip_engine_code", "Player", "Publishing Settings", "Strip Engine Code", "size modules variant smaller"},
+    {"player.protect_content", "Player", "Build", "Protect Content", "protect encrypt encryption obfuscate bytecode key content bundles"},
+    {"player.strip_lua_line_numbers", "Player", "Build", "Strip Lua Line Numbers", "lua bytecode line numbers protect content"},
+    {"player.bundles.apply_updates", "Player", "Bundles", "Apply Updates", "bundles dlc mount update hot reload restart next start"},
     {"player.size_budgets", "Player", "Publishing Settings", "Size Budgets", "size budget download limit megabytes build report"},
     {"player.size_budget_action", "Player", "Publishing Settings", "When Over Budget", "size budget download warn fail build"},
     {"player.asset_stripping", "Player", "Build", "Asset Stripping", "strip unused unreferenced assets size referenced only ship all"},
@@ -5176,6 +5235,8 @@ const Placement placements[] = {
     {"android.package_format", "Player", "Android", "Package Format", "android apk aab bundle abi universal split"},
     {"android.keystore_path", "Player", "Android", "Keystore", "android signing key"},
     {"android.keystore_alias", "Player", "Android", "Key Alias", "android signing key"},
+    {"android.allowed_signing_certificates", "Player", "Android", "Allowed Signing Certificates",
+     "android signing certificate sha-256 digest play app signing repackaged apk protect content"},
     {"android.debug_package_suffix", "Player", "Android", "Debug Package Suffix", "android debug development applicationIdSuffix side by side install"},
     {"ios.team_id", "Player", "iOS", "Team ID", "ios signing apple developer"},
     {"ios.export_method", "Player", "iOS", "Export Method", "ios ipa app store ad hoc"},
@@ -5246,6 +5307,7 @@ const Placement placements[] = {
     {"graphics.html_ui_sdf_primitives", "Graphics", "", "HTML UI SDF Primitives", "batching shapes borders box shadows"},
     {"graphics.html_ui_transform_aware_text", "Graphics", "", "HTML UI Transform-Aware Text", "sharp text scale msdf distance field"},
     {"particles.world_budget", "Graphics", "", "World Particle Budget", "particles limit max effects sub-emitters"},
+    {"decals.max_decals", "Graphics", "Decals", "Max Decals", "decals runtime pool limit recycle impacts bullet holes footprints splats"},
     {"particles.qa.overdraw_mobile", "Graphics", "Particle Checks", "Overdraw Layers Mobile", "particles check overdraw fill rate"},
     {"particles.qa.overdraw_web", "Graphics", "Particle Checks", "Overdraw Layers Web", "particles check overdraw fill rate"},
     {"particles.qa.overdraw_desktop", "Graphics", "Particle Checks", "Overdraw Layers Desktop", "particles check overdraw fill rate"},
@@ -5264,6 +5326,8 @@ const Placement placements[] = {
     {"materials.qa.roughness_min_range", "Graphics", "Material Checks", "Roughness Min Range", "procedural material check roughness flat"},
     {"materials.qa.metallic_mid_percent", "Graphics", "Material Checks", "Metallic Mid (%)", "procedural material check metal"},
     {"materials.qa.fix_rounds", "Graphics", "Material Checks", "Fix Rounds", "procedural material check agent"},
+    {"materials.qa.validate_albedo_min_luminance", "Graphics", "Material Checks", "Validate Albedo Min Luminance", "scene view draw mode albedo dark luminance"},
+    {"materials.qa.validate_albedo_max_luminance", "Graphics", "Material Checks", "Validate Albedo Max Luminance", "scene view draw mode albedo bright luminance"},
     {"vfx.reduce_flashing", "Graphics", "Visual Effects", "Reduce Flashing", "visual effect vfx flash photosensitive epilepsy impact frame accessibility"},
     {"vfx.qa.overdraw_mobile", "Graphics", "Visual Effect Checks", "Overdraw Layers Mobile", "visual effect vfx check overdraw fill rate"},
     {"vfx.qa.overdraw_web", "Graphics", "Visual Effect Checks", "Overdraw Layers Web", "visual effect vfx check overdraw fill rate"},

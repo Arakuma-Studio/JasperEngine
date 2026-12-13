@@ -55,6 +55,10 @@ namespace {
             "Screen lines are unchanged; a tier never turns Cavity off.", OverrideKind::Cap, true, 4.0f, 16.0f, true, nullptr, 0},
         {"simulation_distance", "Simulation Distance", "Multiplies every Simulation Culling distance: below 1 simulates a smaller radius.",
             OverrideKind::Multiplier, false, 0.25f, 1.0f, false, nullptr, 0},
+        {"spring_bones", "Spring Bones", "Off turns Spring Bones off on this tier: hair, tails and cloth chains show the animation alone.",
+            OverrideKind::Off, true, 0.0f, 0.0f, false, kDeviceOffNames, 1},
+        {"max_decals", "Max Decals", "Runtime decals (Decals.spawn) alive in a scene at most: a full pool recycles its oldest one.",
+            OverrideKind::Cap, true, 1.0f, 4096.0f, false, nullptr, 0},
     };
 
     template<size_t N>
@@ -238,6 +242,7 @@ DeviceSettings::DeviceSettings(){
         low.set(DeviceOverride::SSAO, 0.0f);
         low.set(DeviceOverride::Cavity, 4.0f);
         low.set(DeviceOverride::SimulationDistance, 0.6f);
+        low.set(DeviceOverride::MaxDecals, 64.0f);
         DeviceTierOverrides& medium = tiers[group][(size_t)DeviceTier::Medium];
         medium.set(DeviceOverride::RenderScale, 0.85f);
         medium.set(DeviceOverride::Cavity, 8.0f);

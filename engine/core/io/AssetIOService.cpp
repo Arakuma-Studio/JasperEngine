@@ -17,6 +17,7 @@
 #include "io/Data.h"
 #include "io/File.h"
 #include "io/FileData.h"
+#include "jobs/JobSystem.h"
 #include "jobs/detail/Scheduler.h"
 #include "thread/ThreadUtil.h"
 #include "jobs/detail/TimedWait.h"
@@ -432,6 +433,14 @@ bool AssetIOService::helpRead(IoRequest* io){
 
 void AssetIOService::execute(IoRequest* io, bool holdsSlot){
     (void)holdsSlot;
+#ifdef JASPERENGINE_EDITOR
+    // the read is the work of whoever asked for it (jobs::threadMark: the editor's Play trace)
+    struct ReadMark {
+        bool previous;
+        explicit ReadMark(bool mark): previous(jobs::setThreadMark(mark)) {}
+        ~ReadMark() { jobs::setThreadMark(previous); }
+    } readMark(io->task && (io->task->flags & jobs::detail::kFlagMarked));
+#endif
     if (io->isDead()){
         fail(io, AssetIOService::cancelledError(), true);
         return;

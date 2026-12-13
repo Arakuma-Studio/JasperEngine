@@ -480,6 +480,56 @@ TEST(AndroidPackage, DeclaresAGame) {
     EXPECT_EQ(manifest.find("appCategory"), manifest.rfind("appCategory")) << manifest;
 }
 
+// content-bundles R32: a game's downloaded bundles (files/bundles) stay out of Android's Auto Backup,
+// whose 25 MB they would exceed (the whole backup is then skipped): the rules of API 23-30 and 31+,
+// each only when the SDK the manifest links against (the target) has its attribute, none when the
+// app is not backed up, and none from a runtime whose template has no marker (it has no rule files)
+TEST(AndroidPackage, KeepsDownloadedBundlesOutOfAutoBackup) {
+    std::ifstream in(fs::path(JASPER_TEST_REPO_DIR) / "engine/platform/android/player/AndroidManifest.template.xml");
+    ASSERT_TRUE(in);
+    const std::string templateText((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    platform::AndroidPackage package;
+    package.label = "Game";
+    package.applicationId = "com.example.game";
+    auto manifestOf = [&](bool allowBackup, unsigned int targetSdk, const std::string& text) {
+        package.settings.allowBackup = allowBackup;
+        package.settings.targetSdk = targetSdk;
+        std::string manifest, error;
+        EXPECT_TRUE(platform::writeAndroidManifest(package, text, manifest, error)) << error;
+        EXPECT_EQ(manifest.find("{{BACKUP_RULES}}"), std::string::npos) << manifest;
+        return manifest;
+    };
+    const char* const older = "android:fullBackupContent=\"@xml/jasperengine_backup_rules\"";
+    const char* const newer = "android:dataExtractionRules=\"@xml/jasperengine_data_extraction_rules\"";
+    const std::string manifest = manifestOf(true, 36, templateText);
+    const size_t application = manifest.find("<application");
+    for (const char* attribute : {older, newer}) {
+        const size_t at = manifest.find(attribute);
+        ASSERT_NE(at, std::string::npos) << manifest;
+        EXPECT_GT(at, application);
+        EXPECT_LT(at, manifest.find('>', application)) << "an attribute of <application>: " << manifest;
+    }
+    const std::string api30 = manifestOf(true, 30, templateText);
+    EXPECT_NE(api30.find(older), std::string::npos) << api30;
+    EXPECT_EQ(api30.find("dataExtractionRules"), std::string::npos) << "android-30's android.jar has no such attribute: " << api30;
+    EXPECT_EQ(manifestOf(true, 22, templateText).find("BackupContent"), std::string::npos);
+    EXPECT_EQ(manifestOf(false, 36, templateText).find("jasperengine_"), std::string::npos) << "no backup, no rules";
+    std::string noMarker = templateText;
+    noMarker.erase(noMarker.find("{{BACKUP_RULES}}"), std::string("{{BACKUP_RULES}}").size());
+    EXPECT_EQ(manifestOf(true, 36, noMarker).find("jasperengine_"), std::string::npos) << "a runtime of an older editor";
+
+    // the rule files the attributes name, among the player's resources, leave out data://bundles/
+    const fs::path xml = fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/androidstudio/app/src/main/res/xml";
+    for (const char* name : {"jasperengine_backup_rules.xml", "jasperengine_data_extraction_rules.xml"}) {
+        const std::string rules = TestTempDir::read(xml / name);
+        EXPECT_NE(rules.find("<exclude domain=\"file\" path=\"bundles/\" />"), std::string::npos) << name << ": " << rules;
+    }
+    // the compile route's app manifest names the same files
+    const std::string workspace = TestTempDir::read(fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/androidstudio/app/src/main/AndroidManifest.xml");
+    EXPECT_NE(workspace.find(older), std::string::npos);
+    EXPECT_NE(workspace.find(newer), std::string::npos);
+}
+
 // native libraries as the Android Gradle plugin packages them: compressed in an APK for devices
 // before Android 6 (extracted at install), stored from minSdk 23 and in a bundle
 TEST(AndroidPackage, NativeLibrariesCompressedBelowApi23) {
@@ -1221,6 +1271,36 @@ TEST(BuildMethod, AndroidPrefabPackagesImportEachModule) {
     EXPECT_NE(TestTempDir::read(fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/androidstudio/app/build.gradle")
                   .find(std::string("\"") + androidnative::pinnedAars()[1].coordinate + "\""), std::string::npos)
         << "the AAR the template pins";
+}
+
+// #971: the frame-pacing AAR has no Java classes, so Swappy loaded SwappyDisplayManager from dex bytes with a class
+// loader that knows no app library folder, and its System.loadLibrary(android.app.lib_name) logged an E line on every
+// launch of every player (prebuilt and compiled share the player's dex). The app's own dex carries the class now:
+// Swappy's activity class loader finds it first. Red before: no such source, no keep rule.
+TEST(AndroidPackage, PlayerDexCarriesSwappysDisplayManager) {
+    const fs::path repo = JASPER_TEST_REPO_DIR;
+    const fs::path dir = repo / "engine/platform/android/java/com/google/androidgamesdk";
+    const std::string source = TestTempDir::read(dir / "SwappyDisplayManager.java");
+    ASSERT_FALSE(source.empty()) << "the class is not in the player's Java sources";
+    // what Swappy 2.0.0's native side calls and registers (SwappyDisplayManager.cpp: <init>(JLandroid/app/Activity;)V,
+    // setPreferredDisplayModeId(I)V, terminate()V; natives (J[J[I)V and (JJJJ)V)
+    for (const char* member : {"package com.google.androidgamesdk;", "public SwappyDisplayManager(long cookie, Activity activity)",
+                               "public void setPreferredDisplayModeId(final int modeId)", "public void terminate()",
+                               "private native void nSetSupportedRefreshPeriods(long cookie,", "long[] refreshPeriods,",
+                               "int[] modeIds);", "private native void nOnRefreshPeriodChanged(long cookie,", "long refreshPeriod,",
+                               "long appOffset,", "long sfOffset);"})
+        EXPECT_NE(source.find(member), std::string::npos) << member;
+    // the copy matches the pinned AAR: a new pin means checking it again against the dex that AAR embeds
+    EXPECT_NE(TestTempDir::read(dir / "README.jasper.md").find(std::string("`") + androidnative::pinnedAars()[1].coordinate + "`"),
+              std::string::npos)
+        << "README.jasper.md names " << androidnative::pinnedAars()[1].coordinate;
+    EXPECT_TRUE(fs::is_regular_file(dir / "LICENSE"));
+    // the player's Gradle project compiles that folder, and R8 keeps a class only native code names
+    EXPECT_NE(TestTempDir::read(repo / "engine/workspaces/androidstudio/app/build.gradle").find("java.srcDirs = [jasperengineRootAbs+'/platform/android/java']"),
+              std::string::npos);
+    EXPECT_NE(TestTempDir::read(repo / "engine/workspaces/androidstudio/app/proguard-rules.pro")
+                  .find("-keep class com.google.androidgamesdk.SwappyDisplayManager {*;}"),
+              std::string::npos);
 }
 
 #ifndef _WIN32

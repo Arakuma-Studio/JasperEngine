@@ -9,6 +9,7 @@
 #include "component/PanelComponent.h"
 #include "component/ScrollbarComponent.h"
 #include "script/ScriptRuntime.h"
+#include "render/RuntimeDecals.h"
 #include "Scene.h"
 #include "lighting/BakedLightingData.h"
 #include "debug/DebugDraw.h"
@@ -37,6 +38,7 @@
 #include "subsystem/VfxSystem.h"
 #endif
 #include "subsystem/VideoPlayerSystem.h"
+#include "subsystem/SpringBonesSystem.h"
 #include "subsystem/ActionSystem.h"
 #include "subsystem/PoseAnimatorSystem.h"
 #include "subsystem/AnimatorSystem.h"
@@ -131,6 +133,10 @@ void Scene::init(){
     registerSystem<TitleArtSystem>();
     // after the scripts' frame, before RenderSystem converts the frames it hands over
     registerSystem<VideoPlayerSystem>();
+    // Spring Bones: the one late pass after every bone driver of the frame (the Animators, the
+    // lattices, the Vertex Animators, the ragdolls' interpolation, the scripts), before Render
+    // builds the world matrices and palettes (skeleton-sharing-spring-bones-variations.md D4)
+    registerSystem<SpringBonesSystem>();
     registerSystem<RenderSystem>();
     // after Render, whose update makes this frame's world transforms (the trails' heads)
     registerSystem<TrailSystem>();
@@ -196,6 +202,8 @@ Scene::~Scene(){
     ObjectManager::forgetScene(this);
     // and the starts of its scripts still queued
     ScriptRuntime::forgetScene(this);
+    // its runtime decals (their entities go with the scene)
+    RuntimeDecals::forgetScene(this);
     // sounds of a deleted scene would play on; not in destroy(), which also runs on view recreation
     getSystem<AudioSystem>()->stopSceneSounds();
     destroy();
@@ -206,6 +214,10 @@ bool Scene::isActivationObserved() const{
 }
 
 void Scene::onActiveInHierarchyChanged(const std::vector<Entity>& changed, bool nowActive){
+    // out of the queries before their scripts' onDisable runs, whatever the frame's fixed steps (#1055)
+    if (!nowActive){
+        getSystem<PhysicsSystem>()->takeOutOfWorld(changed.data(), changed.size());
+    }
     ScriptRuntime::onActiveInHierarchyChanged(this, changed, nowActive);
 }
 

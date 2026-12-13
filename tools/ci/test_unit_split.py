@@ -184,6 +184,87 @@ class Shards(unittest.TestCase):
     def test_one_shard_is_the_filter(self):
         self.assertEqual(us.shard_filter(self.suites(), "Vector3.*", 1, 1), "Vector3.*")
 
+    def seconds_of(self, flt: str, seconds: dict[str, float], listed: dict[str, list[str]]) -> float:
+        return sum(seconds.get(s, 0) for s, tests in listed.items()
+                   if any(matches(f"{s}.{t}", flt) and runnable(f"{s}.{t}") for t in tests))
+
+    def test_recorded_seconds_balance_the_shards(self):
+        # the core tests: one GPU suite of a test takes a quarter of the run (TitleArtScenesGpuSlow, 754 of
+        # 2,879 s, run 48820313378), the many small suites the rest: by test count one shard took 1,960 s
+        # and the other 919; by the suites' recorded seconds each takes half
+        listed = {"TitleGenGpuSlow": ["Deterministic"], "RenderGpu": ["Draws", "Clears", "Reads"],
+                  **{f"Math{i}": ["A", "B", "C", "D"] for i in range(10)}}
+        seconds = {"TitleGenGpuSlow": 600.0, "RenderGpu": 300.0, **{f"Math{i}": 30.0 for i in range(10)}}
+        shards = [us.shard_filter(listed, None, k, 2, seconds) for k in (1, 2)]
+        took = [self.seconds_of(f, seconds, listed) for f in shards]
+        self.assertEqual(sorted(took), [600.0, 600.0])
+        ran = [[t for t in names(listed) if matches(t, f)] for f in shards]
+        self.assertEqual(sorted(sum(ran, [])), sorted(names(listed)))
+        # by count (no timings): the slow suite's shard takes more than its half
+        counted = [self.seconds_of(us.shard_filter(listed, None, k, 2), seconds, listed) for k in (1, 2)]
+        self.assertGreater(max(counted), 700.0)
+
+    def test_a_suite_without_a_record_lands_in_one_shard_by_its_tests(self):
+        # a suite added after the timings were recorded weighs its tests at the recorded mean a test
+        # (here 10 s), so every job places it the same, and the recorded ones keep their balance
+        listed = {"Slow": ["A"], "Mid": ["A", "B"], "New": ["A", "B", "C"]}
+        seconds = {"Slow": 30.0, "Mid": 0.0}
+        self.assertEqual(us.suite_weights({s: t for s, t in listed.items()}, seconds),
+                         {"Slow": 30000, "Mid": 1, "New": 30000})
+        shards = [us.shard_filter(listed, None, k, 2, seconds) for k in (1, 2)]
+        ran = [[t for t in names(listed) if matches(t, f)] for f in shards]
+        self.assertEqual(sorted(sum(ran, [])), sorted(names(listed)))
+        self.assertEqual([t for t in ran[0] if t.startswith("New.")] or [t for t in ran[1] if t.startswith("New.")],
+                         ["New.A", "New.B", "New.C"])
+        # (whatever order a job lists them in)
+        again = [us.shard_filter(dict(reversed(listed.items())), None, k, 2, seconds) for k in (1, 2)]
+        self.assertEqual([[t for t in names(listed) if matches(t, f)] for f in again], ran)
+
+    def test_suites_recorded_at_zero_seconds_still_fill_every_shard(self):
+        # (a weight of 0 would leave every suite on the first shard and the second would run nothing)
+        listed = {"A": ["X"], "B": ["X"], "C": ["X"]}
+        wanted, ran = self.check_partition(None, 2, listed)
+        for seconds in ({"A": 0.0, "B": 0.0, "C": 0.0}, {"Other": 5.0}, {}):
+            shards = [us.shard_filter(listed, None, k, 2, seconds) for k in (1, 2)]
+            ran = [[t for t in names(listed) if matches(t, f)] for f in shards]
+            self.assertEqual(sorted(sum(ran, [])), sorted(wanted), seconds)
+            self.assertTrue(all(ran), (seconds, ran))
+
+    def test_timings_keep_the_planned_filter(self):
+        seconds = {"RenderGpu": 50.0, "TitleGenGpuSlow": 200.0, "Vector3": 1.0}
+        for base in (None, "Vector3.*:RenderGpu.*:Inst/*.*", "*-*Gpu*", "*Gpu*-RenderGpu.Clears", "RenderGpu.*", "TitleGenGpuSlow.*"):
+            listed = self.suites()
+            everything = names(listed)
+            wanted = [t for t in everything if matches(t, base or "*") and runnable(t)]
+            selected = {s: [t for t in tests if matches(f"{s}.{t}", base or "*")] for s, tests in listed.items()}
+            selected = {s: tests for s, tests in selected.items() if tests}
+            shards = [us.shard_filter(selected, base, k, 2, seconds) for k in (1, 2)]
+            ran = [[t for t in everything if matches(t, f) and runnable(t)] for f in shards]
+            self.assertEqual(sorted(set(sum(ran, []))), sorted(wanted), base)
+            self.assertTrue(all(ran), (base, ran))
+
+    def test_timings_of_a_binary(self):
+        self.assertEqual(us.timings_key("build/linux/core-tests/tests/core/jasperengine-core-tests"), "core")
+        self.assertEqual(us.timings_key("/b/htmlui-tests-glcore/tests/htmlui/jasperengine-htmlui-tests"), "htmlui")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "t.json"
+            path.write_text('{"core": {"A": 1.5}, "editor": {}}')
+            self.assertEqual(us.load_timings(path, "core"), {"A": 1.5})
+            # no entry, an empty one, no file or a broken one: balanced by test count
+            self.assertIsNone(us.load_timings(path, "editor"))
+            self.assertIsNone(us.load_timings(path, "htmlui"))
+            self.assertIsNone(us.load_timings(Path(tmp) / "none.json", "core"))
+            path.write_text("{")
+            self.assertIsNone(us.load_timings(path, "core"))
+            self.assertIsNone(us.load_timings(None, "core"))
+
+    def test_the_committed_timings_hold_the_split_suites(self):
+        # tools/ci/unit-timings.json: the core and HTML UI tests' suites (UNIT_PARTS, HTMLUI_PARTS)
+        doc = json.loads((HERE / "unit-timings.json").read_text())
+        for key in ("core", "htmlui"):
+            self.assertGreater(len(doc[key]), 100, key)
+            self.assertTrue(all(isinstance(v, (int, float)) and v >= 0 for v in doc[key].values()), key)
+
     def test_args_replace_the_filter_and_keep_the_rest(self):
         rest, flt = us.split_filter(["--gtest_repeat=2", "--gtest_filter=A.*", "--gtest_filter=B.*", "--x"])
         self.assertEqual((rest, flt), (["--gtest_repeat=2", "--x"], "B.*"))
@@ -351,6 +432,46 @@ class Cli(unittest.TestCase):
         ran = [[t for t in everything if matches(t, f) and runnable(t)] for f in outs]
         self.assertEqual(sorted(sum(ran, [])), sorted(wanted))
         self.assertTrue(all(ran))
+
+    def test_args_with_timings(self):
+        listing = self.dir / "listing.txt"
+        listing.write_text(LISTING)
+        binary = fake(self.dir / "jasperengine-core-tests", f'cat "{listing}"\n')
+        timings = self.dir / "timings.json"
+        timings.write_text(json.dumps({"core": {"TitleGenGpuSlow": 100.0, "RenderGpu": 1.0, "Vector3": 1.0}}))
+        outs = []
+        for k in (1, 2):
+            r = self.run_cli("args", "--binary", str(binary), "--shard", f"{k}/2", "--timings", str(timings))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            outs.append(r.stdout.split()[0].split("=", 1)[1])
+        # the slow suite alone in one shard, every other suite in the other
+        everything = names(us.parse_listing(LISTING))
+        ran = [[t for t in everything if matches(t, f) and runnable(t)] for f in outs]
+        self.assertEqual(sorted(sum(ran, [])), sorted(t for t in everything if runnable(t)))
+        self.assertIn(["TitleGenGpuSlow.Deterministic"], ran)
+
+    def test_timings_from_results(self):
+        runs = []
+        for k, (a, b) in enumerate(((1.0, 3.0), (3.0, 5.0))):
+            xml = self.dir / f"run{k}.xml"
+            xml.write_text('<?xml version="1.0"?><testsuites><testsuite name="S">'
+                           f'<testcase name="A" status="run" result="completed" time="{a}" classname="S"/>'
+                           f'<testcase name="B" status="run" result="completed" time="{b}" classname="S"/>'
+                           '<testcase name="C" status="run" result="skipped" time="9" classname="S"/>'
+                           '<testcase name="DISABLED_D" status="notrun" result="suppressed" time="9" classname="S"/>'
+                           '</testsuite><testsuite name="P/T">'
+                           '<testcase name="X/0" status="run" result="completed" time="0.04" classname="P/T"/>'
+                           '</testsuite></testsuites>' if k == 0 else
+                           '<?xml version="1.0"?><testsuites><testsuite name="S">'
+                           f'<testcase name="A" status="run" result="completed" time="{a}" classname="S"/>'
+                           f'<testcase name="B" status="run" result="completed" time="{b}" classname="S"/></testsuite></testsuites>')
+            runs.append(str(xml))
+        out = self.dir / "timings.json"
+        out.write_text('{"htmlui": {"Kept": 2.0}}')
+        r = self.run_cli("timings", "--out", str(out), "--key", "core", *runs)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # the mean over the runs a suite ran in; the other binaries' entries kept
+        self.assertEqual(json.loads(out.read_text()), {"core": {"P/T": 0.0, "S": 6.0}, "htmlui": {"Kept": 2.0}})
 
     def test_args_of_a_binary_that_lists_nothing_fail(self):
         binary = fake(self.dir / "tests", "echo 'Running main()'\n")

@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -32,6 +33,7 @@
 #include "component/SkyboxComponent.h"
 #include "component/FogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/VolumetricCloudsComponent.h"
 #include "component/MirrorComponent.h"
@@ -58,6 +60,7 @@
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
 #include "component/LightProbeGroupComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/SortingGroupComponent.h"
 #include "component/OutlineComponent.h"
@@ -69,6 +72,7 @@
 #include "component/TilemapCollider2DComponent.h"
 #include "component/TitleArtRendererComponent.h"
 #include "component/VisualEffectComponent.h"
+#include "component/WorldMarkerComponent.h"
 #include "component/SimulationCullingComponent.h"
 #include "component/DialogueRunnerComponent.h"
 #include "component/VertexColorsComponent.h"   // V1
@@ -78,6 +82,7 @@
 #include "component/MapImportComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/SpriteSkinComponent.h"
+#include "component/SpringBonesComponent.h"
 #include "component/SpriteAnimationComponent.h"
 #include "component/Transform.h"
 #include "component/LightComponent.h"
@@ -302,12 +307,20 @@ namespace jasperengine {
         // the same without a copy (valid until the entity is renamed or destroyed; "" when unknown)
         const std::string& getEntityNameRef(Entity entity) const;
 
-        // Looks up an existing entity by its name (as shown in the editor Structure panel).
-        // Returns the first match, or NULL_ENTITY when no entity has that name.
+        // Looks up an existing entity by its name (as shown in the editor Structure panel), at any
+        // depth, inactive ones too. Returns the first match (lowest id), or NULL_ENTITY when none.
+        // A name with '/' that no entity has as its own name is a path, as in GameObject.find:
+        // "Parent/Child" is a Child whose parent is a Parent, "/Root/Child" starts at a root; the
+        // first Child whose whole path matches. Unlike findChild, a path may start at any depth.
         Entity findEntity(const std::string& name) const;
         // Same lookup, but restricted to descendants of 'parent'. Use this to resolve a
-        // named child without depending on globally unique names.
+        // named child without depending on globally unique names. A path ("A/B") lies under
+        // 'parent'; a leading '/' makes its first name a direct child of 'parent'.
         Entity findEntity(const std::string& name, Entity parent) const;
+        // GameObject.find's path rule: 'entity' has the last name of 'path' and its parents the
+        // names before it, all below 'root' (NULL_ENTITY: the scene root); a leading '/' asks the
+        // first name's parent to be 'root'
+        bool matchesEntityPath(Entity entity, std::string_view path, Entity root = NULL_ENTITY) const;
 
         // GameObject active state (Unity SetActive / activeSelf / activeInHierarchy). An
         // inactive entity and all its Transform descendants are not rendered, simulated,

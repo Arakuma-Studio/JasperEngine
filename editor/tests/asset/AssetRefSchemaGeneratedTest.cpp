@@ -191,6 +191,10 @@ using namespace jasperengine::editor::test;
         const auto isVertexColors = [](const std::string& line) { return line.find("VertexColorsComponent.data") != std::string::npos; };
         EXPECT_EQ(std::count_if(results.begin(), results.end(), isVertexColors), 2);
         results.erase(std::remove_if(results.begin(), results.end(), isVertexColors), results.end());
+        // an Ambience Zone's events came after the freeze too (docs/specs/ambience-zones.md R7): its one event
+        const auto isAmbience = [](const std::string& line) { return line.find("AmbienceZoneComponent.events") != std::string::npos; };
+        EXPECT_EQ(std::count_if(results.begin(), results.end(), isAmbience), 1);
+        results.erase(std::remove_if(results.begin(), results.end(), isAmbience), results.end());
         EXPECT_EQ(results, readLines(frozenPath("asset_ref_results_frozen.txt")));
     }
 

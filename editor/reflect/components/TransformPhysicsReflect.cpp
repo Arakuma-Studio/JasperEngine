@@ -252,6 +252,71 @@ const StructDesc kCollider3DStruct = JE_STRUCT_DESC(Collider3D, "Collider3D", kC
 
 namespace {
 
+    // Unity's Rigidbody constraints: the axes a body does not move along or turn about, the inverse
+    // of the allowedDOFs bits it stores. A list of names for MCP and prefab overrides; the scene file
+    // keeps its allowedDOFs map (the codec), so the property is a view onto it, never saved itself.
+    struct RigidbodyConstraint {
+        const char* name;
+        uint8_t allowed;
+    };
+    constexpr RigidbodyConstraint kRigidbodyConstraints[] = {
+        {"freeze_position_x", RigidbodyAllowedDOF_TranslationX}, {"freeze_position_y", RigidbodyAllowedDOF_TranslationY},
+        {"freeze_position_z", RigidbodyAllowedDOF_TranslationZ}, {"freeze_rotation_x", RigidbodyAllowedDOF_RotationX},
+        {"freeze_rotation_y", RigidbodyAllowedDOF_RotationY}, {"freeze_rotation_z", RigidbodyAllowedDOF_RotationZ},
+    };
+
+    YAML::Node constraintsToYaml(const FieldDesc&, const void* value, const EncodeContext&) {
+        const uint8_t allowed = *static_cast<const uint8_t*>(value);
+        YAML::Node node(YAML::NodeType::Sequence);
+        node.SetStyle(YAML::EmitterStyle::Flow);
+        for (const RigidbodyConstraint& constraint : kRigidbodyConstraints) {
+            if (!(allowed & constraint.allowed)) node.push_back(constraint.name);
+        }
+        return node;
+    }
+
+    bool constraintsFromYaml(const FieldDesc&, const YAML::Node& node, void* value, const DecodeContext&, std::string& reason) {
+        if (!node.IsSequence() && !node.IsNull()) {
+            reason = "expected a list of the frozen axes (freeze_position_x, ..., freeze_rotation_z)";
+            return false;
+        }
+        uint8_t allowed = RigidbodyAllowedDOF_All;
+        for (const YAML::Node& item : node) {
+            const RigidbodyConstraint* found = nullptr;
+            for (const RigidbodyConstraint& constraint : kRigidbodyConstraints) {
+                if (item.IsScalar() && item.Scalar() == constraint.name) found = &constraint;
+            }
+            if (!found) {
+                reason = "unknown constraint '" + (item.IsScalar() ? item.Scalar() : std::string()) +
+                         "' (freeze_position_x/y/z, freeze_rotation_x/y/z)";
+                return false;
+            }
+            allowed = static_cast<uint8_t>(allowed & ~found->allowed);
+        }
+        // Jolt makes no body without a degree of freedom (Rigidbody::applyAllowedDOFs)
+        if (allowed == 0) {
+            reason = "a Rigidbody keeps one free axis; to freeze it all, set its type to static or kinematic";
+            return false;
+        }
+        *static_cast<uint8_t*>(value) = allowed;
+        return true;
+    }
+
+    Json constraintsSchema(const FieldDesc&) {
+        Json names = Json::array();
+        for (const RigidbodyConstraint& constraint : kRigidbodyConstraints) names.push_back(constraint.name);
+        return Json{{"type", "array"}, {"items", Json{{"type", "string"}, {"enum", names}}}, {"maxItems", 5}};
+    }
+
+    constexpr TypeOps rigidbodyConstraintsOps() {
+        TypeOps result = ops::UIntAs<uint8_t>;
+        result.toYaml = &constraintsToYaml;
+        result.fromYaml = &constraintsFromYaml;
+        result.schema = &constraintsSchema;
+        return result;
+    }
+    constexpr TypeOps kRigidbodyConstraintsOps = rigidbodyConstraintsOps();
+
     constexpr FieldDesc kRigidbody2DFields[] = {
         JE_FIELD(Rigidbody2DComponent, enabled),
         JE_FIELD(Rigidbody2DComponent, type, .enumDesc = &enums::kBodyType, .updateFlags = kBody2D),
@@ -309,6 +374,9 @@ namespace {
         JE_FIELD(RigidbodyComponent, inertiaTensorRotation, .updateFlags = UpdateFlags_Rigidbody_Params),
         JE_FIELD(RigidbodyComponent, allowSleeping, .updateFlags = UpdateFlags_Rigidbody_Params),
         JE_FIELD(RigidbodyComponent, collideKinematicVsNonDynamic, .updateFlags = UpdateFlags_Rigidbody_Params),
+        // the inverse of allowedDOFs (written by the codec), applied to the live body with its mass
+        JE_FIELD_NAMED(RigidbodyComponent, allowedDOFs, "constraints", .ops = &kRigidbodyConstraintsOps, .flags = Proxy | NoSave,
+                       .updateFlags = UpdateFlags_Rigidbody_Params),
         // read when the body is drawn
         JE_FIELD(RigidbodyComponent, interpolation, .enumDesc = &enums::kRigidbodyInterpolation),
         // S96 WP-C: its colliders join the nearest ancestor's body (AttachedColliders.h)

@@ -9,6 +9,7 @@
 #include "pool/SoundPool.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/AudioSnapshotComponent.h"
 #include "component/AudioSourceComponent.h"
 #include "component/CameraComponent.h"
@@ -37,6 +38,10 @@ namespace {
         return type == CameraType::CAMERA_ORTHO || type == CameraType::CAMERA_UI;
     }
     bool cameraRendersToTexture(const void* camera) { return static_cast<const CameraComponent*>(camera)->renderToTexture; }
+    bool cameraUpdatesOnInterval(const void* camera) {
+        const CameraComponent* component = static_cast<const CameraComponent*>(camera);
+        return component->renderToTexture && component->updateMode == CameraUpdateMode::INTERVAL;
+    }
     bool cameraOrderIndependent(const void* camera) {
         return static_cast<const CameraComponent*>(camera)->transparencyMode == TransparencyMode::ORDER_INDEPENDENT;
     }
@@ -101,6 +106,19 @@ namespace {
         JE_FIELD(CameraComponent, framebufferFilter, .enumDesc = &enums::kTextureFilter, .label = "Filter", .group = "Render Target",
                  .visibleIf = &cameraRendersToTexture, .uiOrder = 17,
                  .enumMask = enums::bit((int)TextureFilter::NEAREST) | enums::bit((int)TextureFilter::LINEAR)),
+        // scene-rendering-controls R15: read by RenderSystem::drawCameras each frame, written only
+        // away from their defaults (a scene saved before them: Every Frame, with shadows)
+        JE_FIELD(CameraComponent, updateMode, .enumDesc = &enums::kCameraUpdateMode, .flags = OmitIfDefault, .label = "Update Mode",
+                 .tooltip = "Every Frame renders each frame. When Visible renders when something drawn last frame showed its "
+                            "texture, or one showing it comes into view. Interval renders every Interval seconds of real time. "
+                            "Via Scripting renders only after camera:render(). A skipped frame keeps the last image.",
+                 .group = "Render Target", .visibleIf = &cameraRendersToTexture, .uiOrder = 20),
+        JE_FIELD(CameraComponent, updateInterval, .flags = OmitIfDefault, .unit = Unit::Seconds, .min = 0.001f, .label = "Interval",
+                 .tooltip = "Seconds between renders, unscaled: it keeps going at edit time and at time scale 0.", .group = "Render Target",
+                 .visibleIf = &cameraUpdatesOnInterval, .uiOrder = 21),
+        JE_FIELD(CameraComponent, renderShadows, .flags = OmitIfDefault, .label = "Render Shadows",
+                 .tooltip = "Off: its image shows no shadows and it makes no shadow map of its own.", .group = "Render Target",
+                 .visibleIf = &cameraRendersToTexture, .uiOrder = 22),
         // S57 R4: read by RenderSystem each frame (it reloads the variants itself), written only
         // away from their defaults
         JE_FIELD(CameraComponent, transparencyMode, .enumDesc = &enums::kTransparencyMode, .flags = OmitIfDefault,
@@ -335,6 +353,34 @@ namespace {
                  .format = "%.2f"),
     };
 
+    // ---------------------------------------------------------------- Ambience Zone (docs/specs/ambience-zones.md R7, R18)
+
+    bool ambienceZoneSphere(const void* zone) { return static_cast<const AmbienceZoneComponent*>(zone)->shape == AmbienceZoneShape::SPHERE; }
+    bool ambienceZoneBox(const void* zone) { return static_cast<const AmbienceZoneComponent*>(zone)->shape == AmbienceZoneShape::BOX; }
+
+    constexpr FieldDesc kAmbienceZoneFields[] = {
+        JE_FIELD(AmbienceZoneComponent, enabled),
+        JE_FIELD(AmbienceZoneComponent, shape, .enumDesc = &enums::kAmbienceZoneShape,
+                 .tooltip = "A sphere or a box round the GameObject: its Transform moves, turns and scales it. A 2D scene tests it in XY."),
+        JE_FIELD(AmbienceZoneComponent, radius, .ops = &ops::FiniteFloat, .flags = OmitIfNonFinite, .unit = Unit::Meters, .min = 0.0f,
+                 .step = 0.1f, .format = "%.2f", .tooltip = "The sphere's radius before the Transform's largest scale.",
+                 .visibleIf = &ambienceZoneSphere),
+        JE_FIELD(AmbienceZoneComponent, size, .unit = Unit::Meters, .min = 0.0f, .tooltip = "The box's size before the Transform's scale, centred on it.",
+                 .visibleIf = &ambienceZoneBox),
+        JE_FIELD(AmbienceZoneComponent, priority,
+                 .tooltip = "Of the zones the listener is in, the highest priority plays (the nearest centre on a tie)."),
+        JE_FIELD(AmbienceZoneComponent, requireLineOfSight, .flags = OmitIfDefault, .label = "Require Line Of Sight",
+                 .tooltip = "It counts only while no collider is between the listener and its centre (a ray four times a second)."),
+        JE_FIELD(AmbienceZoneComponent, events, .flags = OmitIfDefault | ListWhole, .asset = AssetKind::SoundEvent,
+                 .label = "Events",
+                 .tooltip = "Sound Events it plays: looping beds, scattered events (Scatter Around Listener), or one-shots once on entry."),
+        JE_FIELD(AmbienceZoneComponent, snapshot, .flags = OmitIfDefault, .label = "Snapshot",
+                 .tooltip = "A mixer snapshot reached while the zone plays; empty: none. Leaving gives back the one before."),
+        JE_FIELD(AmbienceZoneComponent, fadeTime, .ops = &ops::FiniteFloat, .flags = OmitIfNonFinite, .unit = Unit::Seconds, .min = 0.0f,
+                 .step = 0.05f, .format = "%.2f", .label = "Fade Time",
+                 .tooltip = "Seconds of the crossfade into this zone, and out of it when the listener leaves every zone."),
+    };
+
     // ---------------------------------------------------------------- Mixer Snapshot action (S40 R18)
 
     constexpr FieldDesc kAudioSnapshotFields[] = {
@@ -419,6 +465,13 @@ const ComponentDesc kAudioReverbZoneDesc{
     .displayName = "Audio Reverb Zone", .icon = ICON_FA_TOWER_BROADCAST,
     .body = JE_STRUCT_DESC(AudioReverbZoneComponent, "AudioReverbZoneComponent", kAudioReverbZoneFields),
     .hasEnabled = true, .structural = true, JE_COMPONENT_ACCESS(AudioReverbZoneComponent),
+};
+
+const ComponentDesc kAmbienceZoneDesc{
+    .type = ComponentType::AmbienceZoneComponent, .cppName = "AmbienceZoneComponent", .key = "ambiencezone", .displayName = "Ambience Zone",
+    .icon = ICON_FA_TREE,
+    .body = JE_STRUCT_DESC(AmbienceZoneComponent, "AmbienceZoneComponent", kAmbienceZoneFields),
+    .hasEnabled = true, .structural = true, JE_COMPONENT_ACCESS(AmbienceZoneComponent),
 };
 
 const ComponentDesc kAudioSourceDesc{

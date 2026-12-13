@@ -128,6 +128,30 @@ Counts: FIXED 3 (AU2, AU3, S5 audio), PARTIAL 3 (AU1, AU5, AU6), MISSING 1 (AU4)
   plays its sample directly, exactly as today: the same voice, no wrapper, no filter instance. A
   low-pass at or above 0.45 × the sample rate and a high-pass at or below 10 Hz count as bypassed
   (the mixer's rule, `AudioEffects.h:166-169`).
+- **REQ-47 Tails ring out (owner decision 2026-12-11).** When a voice's sound ends by itself, its
+  effects go on to their end on silence, as a group's do: an echo repeats, a reverb decays.
+  - Length, from the values at the end: an echo to -60 dB (delay x ceil(3 / -log10(decay))); a
+    reverb to -60 dB of Freeverb's combs plus its allpasses (room size 0.5: about 1.7 s at 48 kHz); a flanger
+    its delay; every other type nothing. Effects in series add up. At most 10 s: Freeze and a decay
+    of 1 stop there. The last tenth (at most 1 s) fades to 0. The computed time decides, never a
+    measured silence (an echo has silent gaps).
+  - The sound has ended for everything else: `isPlaying` is false, `onStop` runs, `getVoiceCount`
+    and the voice budget leave the voice out. `DebugOverlay.getStats().audioVoiceTails`, the
+    overlay's Audio line and `get_play_state`'s `audio.voice_tails` count the tails.
+  - `stop()`, a disable and a removal cut a tail at once, as they cut the sound. A `play()` cuts
+    nothing: the earlier tail rings under the new sound. A looping sound has no end and no tail.
+  - During a tail, a change of the source's volume, its pause, the editor's Pause,
+    `AudioListener.pause` and its effects' values reach the tail (an Audio Source has no mute; a
+    group's mute does). Its group's and the master's volume, mute and pause reach it, since it plays
+    on its group's bus. It is not placed: it keeps the position,
+    pan, distance attenuation and occlusion it had at the end, because a source that is not sounding
+    costs nothing per frame (the idle-source rule).
+  - A tail is the cheapest voice: past Max Real Voices it is the one left out, and one left out ends;
+    with every SoLoud voice taken it is the one taken.
+  - Cost: a source with no tail effect (none on, all bypassed, only filters) behaves and costs as
+    without this requirement (REQ-4). While a tail rings its source pays what its effects cost
+    while its sound plays: the filters on the audio thread, and on the game thread a handle check
+    and a compare per tail a frame.
 - **REQ-5 Unity names.** Add Component lists Audio Low Pass Filter, Audio High Pass Filter, Audio
   Echo Filter, Audio Distortion Filter and Audio Reverb Filter. Each one adds that effect to the
   GameObject's Audio Source, and adds an Audio Source first if the GameObject has none. The
@@ -342,7 +366,8 @@ Audio Source.
 - **REQ-51 Latency.** While it shifts, its delay moves between about 4 frames and 47 ms. Its average
   delay (18.5 ms pitched down; 15.5 ms + 10 ms × (pitch − 1) pitched up) counts in
   `AudioMixer::getGroupLatencyFrames`, so `audio_mixer get` `latency_ms` and
-  `AudioSystem.getOutputLatency` include it.
+  `AudioSystem.getOutputLatency` include it. On an Audio Source its tail (REQ-47) is its longest
+  delay, 47 ms, and 0 at its off values: what its delay line holds plays out when the sound ends.
 - **REQ-52 Budget.** No allocation while it mixes: its delay line and search windows are sized when
   its instance is made, on the main thread, for twice the larger of the rate it is given and 48 kHz.
   A higher rate shortens its windows instead. Channels past the second pass untouched. It runs on
@@ -465,9 +490,10 @@ narrowly: `UNIT_SUITE=editor UNIT_TEST_ARGS=--gtest_filter=<Suite>.*`,
 | AC26 | REQ-24, S5 | `AudioSourceSlots.SlotsMoveWithDontDestroyOnLoad`: a persistent GameObject with 2 playing sources keeps both voices across a load |
 | AC27 | REQ-34 | `tools/build.sh web` and `tools/build.sh android` build. The web gate (`tools/build.sh web-gate`) passes. `test_prebuilt_audio.py` passes with a source that has a low-pass and blend 0 |
 | AC28 | REQ-41, REQ-43, REQ-31, REQ-32 | `tools/lua_api/tests/test_lua_api.py` (it also runs the guide's Lua blocks, the D4 sketch among them); `tools/mcp/gen_tool_docs.py --check`; `tool_budget.py --check tools/mcp/budget.json`; the three eval cases pass on an Orquester account, each with its fail-without run recorded; `python3 tools/check_event_clears.py` |
+| AC30 | REQ-47 | `AudioSourceEffectTails.AnEchoRingsOutAfterTheSoundEnds`, `.AReverbRingsOutAfterTheSoundEnds`, `.StopAndDestroyCutATail`, `.ATailFollowsTheSourcesVolumeAndPause`, `.ATailFollowsItsGroupsMuteVolumeAndPause`, `.AFilterOnlySourceEndsAsWithoutEffects` (`editor/tests/engine/subsystem/AudioSourceEffectsTest.cpp`); `SoloudEffectTails.*` (`engine/tests/core/audio/SoloudPatchesTest.cpp`): the handle ends at the dry end, the tail plays to its frame, a voice without a tail ends at the same frame as before, a tail is the voice held and the voice taken |
 | AC29 | REQ-44, REQ-45 | `ReflectParity.*` with the new keys; `ReflectRegistry.CatalogSnapshot`; `AudioSourceSerializationTest.AbsentS97KeysAreTheirDefaults` (extend `AudioMixerTest.cpp:1054`); a compiled-export smoke (`SMOKE_METHOD=compile tools/smoke-test.sh`) of a scratch project with a filtered slot |
 | AC31 | REQ-48, REQ-50, REQ-52 | `PitchShiftFilter.*` (`engine/tests/core/audio/PitchShiftFilterTest.cpp`): a sine and a ten-harmonic voice at 0.5, 0.75, 1.4, 1.85 and 2.0 are heard at the ratio ±1 % (autocorrelation), mono and stereo, at 22.05 and 44.1 kHz too; a tone burst starts and ends within the longest delay, and 20 s of tone end within it; at pitch 1, at 1.0005 and at wet 0 the output is the input, byte for byte; back at 1 it is the input again after its crossfade; no allocation over sweeps of pitch, block size (1 to 4096), channels and rate; the block size does not change the output; silence past its delay line costs no tap work; non-finite input leaves no trace; lined-up splices keep a voice's level within 1 dB. Red: the binary does not build without the effect |
-| AC32 | REQ-49, REQ-50, REQ-51, REQ-53, REQ-54 | `AudioMixerIOTest.APitchShifterIsAKnownEffectAndKeepsVersionOne`; `AudioMixerRuntimeTest.APitchShifterGroupKeepsTheSpeedAndReportsItsDelay` (a 220 Hz clip through a group at 0.5 is heard at 110 Hz ±1 % and still plays; the group's latency is its average delay, 0 at pitch 1 and bypassed); `AudioLuaTest.LuaMovesAPitchShiftersPitchOverTime`; `AudioSourceEffects.APitchShifterMovesTheSourcesPitchAndKeepsItsSpeed` and `EmptyOrBypassedPlaysTheSampleDirectly` (a source's pitch shifter at 1 makes no wrapper). Red: main parses `pitchshift` as an unknown type, plays the clip unshifted and reports no delay |
+| AC32 | REQ-49, REQ-50, REQ-51, REQ-53, REQ-54 | `AudioMixerIOTest.APitchShifterIsAKnownEffectAndKeepsVersionOne`; `AudioMixerRuntimeTest.APitchShifterGroupKeepsTheSpeedAndReportsItsDelay` (a 220 Hz clip through a group at 0.5 is heard at 110 Hz ±1 % and still plays; the group's latency is its average delay, 0 at pitch 1 and bypassed); `AudioLuaTest.LuaMovesAPitchShiftersPitchOverTime`; `AudioSourceEffects.APitchShifterMovesTheSourcesPitchAndKeepsItsSpeed` and `EmptyOrBypassedPlaysTheSampleDirectly` (a source's pitch shifter at 1 makes no wrapper); `AudioSourceEffectTails.APitchShifterPlaysOutWhatItHolds` (the delayed end of a shot is heard after the sound ended, nothing after its longest delay). Red: main parses `pitchshift` as an unknown type, plays the clip unshifted and reports no delay |
 | AC33 | REQ-53 | `test_audio_mixer.py::test_pitch_shifter_group` (add by Unity's name, `latency_ms`, the valid parameters in an error, undo) and `test_audio_source_effects.py::test_set_properties_refuses_what_a_source_cannot_hold` (a source holds one); the eval case `guard_pitch_shifter_keeps_the_speed`; screenshots of both Add Effect menus from a scratch project |
 | AC34 | REQ-52 | `je-bench-audio`: `pitchshift_*_block_us` beside `reverb_block_us`, gated in `tools/perf/bench-thresholds.json` |
 

@@ -1113,6 +1113,29 @@ void inspectUiTool(const CallPtr& call) {
                                       {"y", std::round(point.y * 10.0f) / 10.0f}, {"over", over}};
         }
 
+        // the elements pinned over world points and their state (indicators-camera-avoidance-stick-response R6)
+        std::vector<hui::InspectAnchor> anchors;
+        std::string anchorsError;
+        if (hui::HtmlUIInspector::anchors(sp->scene, target.entity, anchors, anchorsError) && !anchors.empty()) {
+            Json list = Json::array();
+            for (const hui::InspectAnchor& a : anchors) {
+                const UIWorldAnchorState& st = a.state;
+                Json entry = {{"ref", a.ref}, {"offscreen", a.clamp ? "clamp" : "hide"}, {"onscreen", st.onscreen},
+                              {"clamped", st.clamped}, {"hidden", st.hidden}, {"occluded", st.occluded}, {"in_range", st.inRange},
+                              {"angle", std::round(st.angle * 10.0f) / 10.0f}, {"distance", std::round(st.distance * 100.0f) / 100.0f},
+                              {"x", std::round(st.x * 10.0f) / 10.0f}, {"y", std::round(st.y * 10.0f) / 10.0f}};
+                if (a.target != NULL_ENTITY) entry["target"] = {{"entity", a.target}, {"name", a.targetName}};
+                else entry["point"] = {a.point.x, a.point.y, a.point.z};
+                if (a.margin > 0.0f) entry["margin"] = a.margin;
+                if (a.maxDistance > 0.0f) entry["max_distance"] = a.maxDistance;
+                if (a.occlusion) entry["occlusion"] = true;
+                list.push_back(entry);
+                text += "\nanchor " + a.ref + (st.onscreen ? " onscreen" : st.clamped ? " clamped" : st.hidden ? " hidden" : " offscreen") +
+                        (st.occluded ? " occluded" : "") + (st.inRange ? "" : " out-of-range");
+            }
+            data["anchors"] = list;
+        }
+
         // the focused text field's soft keyboard (text-entry R30)
         bool focusPresent = false;
         hui::InspectFocus focus;
@@ -2102,8 +2125,8 @@ void registerHtmlUiTools(McpRegistry& registry) {
         tool.name = "inspect_ui";
         tool.title = "Inspect UI Document";
         tool.description =
-            "A live HTML/CSS UI document: element tree (ref = reusable selector, box [x,y,w,h] canvas px = "
-            "send_input coords, flags overflow/clipped/hidden/offscreen, effects), diagnostics. file: a .html/.css's "
+            "A live HTML/CSS UI document: element tree (ref = selector, box [x,y,w,h] canvas px = "
+            "send_input coords, flags overflow/clipped/hidden/offscreen, effects), diagnostics, anchors. file: a .html/.css's "
             "diagnostics (= "
             "`jasperengine-editor check --ui`). l10n: String Tables. Lua content: play only.";
         tool.inputSchema = object({

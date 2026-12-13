@@ -22,7 +22,8 @@ local InputCounter = { properties = {} }
 
 local function zero()
     counts = { down = 0, up = 0, held = 0, fixedDown = 0, fixedUp = 0, mouseDown = 0, mouseUp = 0,
-               padDown = 0, padUp = 0, touchDown = 0, touchUp = 0, touchEnded = 0, touchStart = 0, any = 0,
+               padDown = 0, padUp = 0, touchDown = 0, touchUp = 0, touchStart = 0, any = 0,
+               touchBegan = 0, touchBeganFlag = 0, touchEnded = 0, touchBeganFrame = -1, touchEndedFrame = -1,
                deltaX = 0, deltaY = 0, downFrame = -1, upFrame = -1 }
 end
 
@@ -48,10 +49,16 @@ function InputCounter:onUpdate()
     if Input.getGamepadButtonUp(0, Input.GAMEPAD_BUTTON_A) then counts.padUp = counts.padUp + 1 end
     if Input.getTouchDown(3) then counts.touchDown = counts.touchDown + 1 end
     if Input.getTouchUp(3) then counts.touchUp = counts.touchUp + 1 end
-    for i = 0, Input.getTouchCount() - 1 do
-        local touch = Input.getTouch(i)
-        if touch.pointer == 3 and touch.phase == Input.TOUCH_ENDED and touch.began then
-            counts.touchEnded = counts.touchEnded + 1
+    -- the guide's loop (phase == TouchPhase.Began), the began flag, and the end
+    for _, touch in ipairs(Input.touches) do
+        if touch.fingerId == 3 then
+            if touch.phase == TouchPhase.Began then
+                counts.touchBegan = counts.touchBegan + 1; counts.touchBeganFrame = Engine.frameCount
+            end
+            if touch.began then counts.touchBeganFlag = counts.touchBeganFlag + 1 end
+            if touch.phase == TouchPhase.Ended then
+                counts.touchEnded = counts.touchEnded + 1; counts.touchEndedFrame = Engine.frameCount
+            end
         end
     end
     if Input.anyKeyDown() then counts.any = counts.any + 1 end
@@ -219,10 +226,12 @@ async def test_touch_tap_in_one_frame(ed: Editor):
         touches = [t for t in state["touches"] if t["pointer"] == 3]
         ed.check(len(touches) == 1, f"one entry: {state['touches']}")
         ed.check_eq((touches[0]["phase"], touches[0]["began"], touches[0]["down"], touches[0]["up"]),
-                    ("ended", True, True, True), f"began and ended in the frame: {touches}")
+                    ("began", True, True, True), f"a tap inside one frame is Began first: {touches}")
         await ed.call("wait", frames=2)
         c = await counts(ed)
-        ed.check_eq((c["touchDown"], c["touchUp"], c["touchEnded"]), (1, 1, 1), f"{c}")
+        ed.check_eq((c["touchDown"], c["touchUp"], c["touchBegan"], c["touchBeganFlag"], c["touchEnded"]),
+                    (1, 1, 1, 1, 1), f"each idiom sees the tap once: {c}")
+        ed.check_eq(c["touchEndedFrame"] - c["touchBeganFrame"], 1, f"Ended the frame after Began: {c}")
     finally:
         await stop(ed)
 

@@ -577,6 +577,8 @@ Json ProceduralChecks::thresholds(const ProcMatQaSettings& qa) {
     qa::ThresholdAudit audit;
     const ProcMatQaSettings defaults;
     for (const ProcMatQaField& field : procMatQaFields()) {
+        // (the Scene view's Validate Albedo range sits beside them but judges no procedural material)
+        if (field.real == &ProcMatQaSettings::validateAlbedoMin || field.real == &ProcMatQaSettings::validateAlbedoMax) continue;
         if (field.real) audit.add(field.key, qa.*field.real, defaults.*field.real);
         else audit.add(field.key, qa.*field.whole, defaults.*field.whole);
     }
