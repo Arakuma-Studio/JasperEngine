@@ -12,8 +12,7 @@ new module needs no edit here); the MODULES list below is only the fallback for 
 sends none.
 
 --check writes nothing: it exits 1, with a diff, when the file differs from what would be
-generated (the editor version in the header line excepted), so a tool change that did not
-regenerate the docs fails.
+generated, so a tool change that did not regenerate the docs fails.
 """
 
 from __future__ import annotations
@@ -195,7 +194,9 @@ def render(tools, server_info, version) -> str:
     else:
         order = GROUPS + ["Other"]
         names = sorted(groups, key=lambda g: order.index(g) if g in order else len(order))
-    server = f"{server_info.name} {server_info.version}" if server_info else "unknown server"
+    # the server's name without its version: the version is the editor's commit, so it would change the
+    # header on every regeneration and make any two branches that regenerate conflict on that line
+    server = server_info.name if server_info else "unknown server"
     tool_groups: dict[str, int] = {}
     for t in tools:
         tool_groups[group_of(t)] = tool_groups.get(group_of(t), 0) + 1
@@ -231,20 +232,10 @@ def render(tools, server_info, version) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def without_version(text: str) -> list[str]:
-    """The document's lines with the header's server version masked (it changes every commit)."""
-    out = []
-    for line in text.splitlines():
-        if line.startswith(HEADER_PREFIX):
-            line = re.sub(r"(of \S+) \S+ \(protocol", r"\1 <version> (protocol", line)
-        out.append(line)
-    return out
-
-
 def stale_diff(path: Path, generated: str) -> list[str]:
     """Unified diff lines between the file and the generated text; empty when it is current."""
     current = path.read_text(encoding="utf-8") if path.exists() else ""
-    return list(difflib.unified_diff(without_version(current), without_version(generated),
+    return list(difflib.unified_diff(current.splitlines(), generated.splitlines(),
                                      str(path), "generated", lineterm="", n=1))
 
 
