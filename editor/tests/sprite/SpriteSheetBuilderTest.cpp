@@ -6,11 +6,20 @@
 // multiple frames with pivots and borders build their frames from the texture's pixels;
 // "coin@16x16.png" is a grid without any meta write, a size that does not divide the image warns
 // with the leftover pixels; a newer meta version is read-only; the MCP form validates; Aseprite's
-// json-hash and json-array data fill the frames (Slice... > From JSON).
+// json-hash and json-array data fill the frames (Slice... > From JSON). A scene the project's
+// load opens (a workspace tab) reads its sprites' texture sheets through the import cache, and
+// keeps their saved frames (#1015).
 
 #include "SpriteAtlasTestSupport.h"
 #include "sprite/SpriteMigration.h"
 #include "support/EditorTestSupport.h"
+
+#include "Project.h"
+#include "Scene.h"
+#include "Workspace.h"
+#include "component/SpriteComponent.h"
+#include "sprite/SpriteSheetPool.h"
+#include "subsystem/MeshSystem.h"
 
 #include <gtest/gtest.h>
 
@@ -301,6 +310,101 @@ TEST(SpriteSheetBuilder, CutFramesJoinTheTexturesFrames) {
     EXPECT_TRUE(sameRect(merged.sheet.frames[0].rect, Rect(0, 16, 16, 16)) && merged.sheet.frames[0].border == Vector4());
     EXPECT_EQ(merged.sheet.frames[3].name, "gem");
     EXPECT_EQ(merged.sheet.frames[4].name, "frame_1");
+}
+
+// #1015: a scene open as a workspace tab loads with the project, before the main loop attaches
+// the import queues: its sprites read their texture's sheet through the import cache (not the
+// texture's single frame), the load reports nothing about their frames, and the frames drawn and
+// written back are the saved ones
+TEST(SpriteSheetBuilder, ATabSceneLoadsItsSpritesSheetFrames) {
+    editor::test::ensureEngine();
+    ScratchDir dir("tab-scene-sheets");
+    const std::filesystem::path root = dir.root / "Game";
+    std::filesystem::copy(std::filesystem::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/pixel-art-bad", root, std::filesystem::copy_options::recursive);
+    PixelImage strip(32, 8);
+    for (int i = 0; i < 4; i++) strip.blit(memberImage(8, 8, IntRect{1, 1, 6, 6}, i), i * 8, 0);
+    ASSERT_TRUE(strip.savePng(root / "sprites" / "strip.png"));
+    TextureSheetSettings settings;
+    settings.mode = TextureSpriteMode::MULTIPLE;
+    for (int i = 0; i < 4; i++) {
+        TextureSheetFrame f;
+        f.name = "strip_" + std::to_string(i);
+        f.rect = Rect(static_cast<float>(i * 8), 0, 8, 8);
+        settings.frames.push_back(f);
+    }
+    writeSpriteMode(root / "sprites" / "strip.png", settings);
+    const std::string texture = "sprites/strip.png";
+
+    // the Hero of scenes/Main.scene shows frame "strip_2", saved; the scene left open as a tab
+    static std::unique_ptr<editor::Project> authoring, reopened;
+    authoring = std::make_unique<editor::Project>();
+    authoring->setSkipProjectLock(true);
+    editor::test::useProjectPaths(authoring.get());
+    ASSERT_TRUE(authoring->loadProject(root, false));
+    auto mainScene = [](editor::Project& project) -> editor::SceneProject* {
+        for (editor::SceneProject& scene : project.getScenes()) {
+            if (scene.filepath.filename() == "Main.scene") return &scene;
+        }
+        return nullptr;
+    };
+    auto hero = [](editor::SceneProject& scene) -> SpriteComponent* {
+        for (Entity entity : scene.entities) {
+            if (scene.scene->getEntityName(entity) == "Hero") return scene.scene->findComponent<SpriteComponent>(entity);
+        }
+        return nullptr;
+    };
+    {
+        editor::SceneProject* scene = mainScene(*authoring);
+        ASSERT_TRUE(scene && scene->scene);
+        SpriteComponent* sprite = hero(*scene);
+        ASSERT_TRUE(sprite);
+        sprite->sheet = AssetRef(texture);
+        sprite->frame = 2;
+        sprite->frameName = "strip_2";
+        std::string error;
+        ASSERT_TRUE(authoring->saveSceneNow(scene->id, {}, &error)) << error;
+    }
+    editor::test::closeProject(*authoring);
+    {
+        std::ofstream workspace(editor::Workspace::getUserDirectory(root) / "workspace.yaml");
+        workspace << "tabs:\n  - type: scene\n    filepath: scenes/Main.scene\n";
+    }
+    SpriteSheetPool::invalidate(texture);
+
+    reopened = std::make_unique<editor::Project>();
+    reopened->setSkipProjectLock(true);
+    editor::test::useProjectPaths(reopened.get());
+    ASSERT_TRUE(reopened->loadProject(root, false));
+    editor::SceneProject* scene = mainScene(*reopened);
+    ASSERT_TRUE(scene && scene->scene) << "the tab opened the scene with the project";
+    // what the load read for the sprite
+    std::shared_ptr<const SpriteSheetData> sheet = SpriteSheetPool::find(texture);
+    ASSERT_TRUE(sheet);
+    EXPECT_EQ(sheet->frameCount(), 4);
+    for (const editor::LoadIssue& issue : scene->loadReport.issues) {
+        EXPECT_EQ(issue.message.find("has no frame"), std::string::npos) << issue.message;
+    }
+    // drawn: the saved frame, which a save writes back
+    ASSERT_NE(scene->scene->getCamera(), NULL_ENTITY);
+    scene->scene->getSystem<MeshSystem>()->update(0);
+    SpriteComponent* sprite = hero(*scene);
+    ASSERT_TRUE(sprite);
+    EXPECT_EQ(sprite->frame, 2);
+    EXPECT_EQ(sprite->frameName, "strip_2");
+    std::string error;
+    ASSERT_TRUE(reopened->saveSceneNow(scene->id, {}, &error)) << error;
+    const YAML::Node saved = YAML::LoadFile((root / "scenes" / "Main.scene").string());
+    bool found = false;
+    for (const YAML::Node& entity : saved["entities"]) {
+        if (entity["name"].as<std::string>("") != "Hero") continue;
+        found = true;
+        const YAML::Node node = entity["components"]["sprite"];
+        EXPECT_EQ(node["frameName"].as<std::string>(""), "strip_2");
+        EXPECT_EQ(node["frame"].as<int>(-1), 2);
+    }
+    EXPECT_TRUE(found);
+    editor::test::closeProject(*reopened);
+    SpriteSheetPool::invalidate(texture);
 }
 
 }  // namespace SpriteSheetBuilderTest_cpp

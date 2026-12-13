@@ -78,6 +78,7 @@
 #include "component/TextEffectComponent.h"
 #include "component/TitleArtRendererComponent.h"
 #include "component/VisualEffectComponent.h"
+#include "component/WorldMarkerComponent.h"
 #include "subsystem/TitleArtSystem.h"
 #include "component/TilemapComponent.h"
 #include "component/TrailRendererComponent.h"
@@ -460,6 +461,12 @@ namespace {
             // before the sheet loads any index is kept (the sprite clamps it once it knows the count)
             if (id < 0 || (sprite->sheetData && id >= (long)sprite->sheetData->frames.size())) return false;
             sprite->frame = (int)id;
+            // (it replaces a frame a script chose before the sheet loaded, or one it lacks: #1016)
+            if (sprite->frameRequested || sprite->frameUnresolved){
+                sprite->frameRequested = false;
+                sprite->frameUnresolved = false;
+                sprite->frameName.clear();
+            }
             return true;
         }
         if (id < 0 || (unsigned long)id >= sprite->numFramesRect) return false;
@@ -750,6 +757,7 @@ namespace {
         rows.push_back(enabledRow<TextEffectComponent>("texteffect"));
         rows.push_back(enabledRow<VideoPlayerComponent>("videoplayer"));
         rows.push_back(enabledRow<SafeAreaComponent>("safearea"));
+        rows.push_back(enabledRow<WorldMarkerComponent>("worldmarker"));
         rows.push_back(enabledRow<CapsuleShadowCasterComponent>("capsuleshadowcaster"));
         rows.push_back(enabledRow<PixelPerfectCameraComponent>("pixelperfectcamera"));
         rows.push_back(enabledRow<SortingGroupComponent>("sortinggroup"));

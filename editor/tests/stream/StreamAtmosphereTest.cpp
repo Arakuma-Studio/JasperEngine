@@ -13,6 +13,7 @@
 #include "component/LightComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/VolumetricCloudsComponent.h"
 #include "reflect/Reflect.h"
 #include "StreamSchema.h"
@@ -296,6 +297,49 @@ TEST(StreamAtmosphere, FogProfileFieldsOmitIfDefault){
     for (const char* key : {"shape", "size", "blendDistance", "priority", "weight", "profile"})
         EXPECT_TRUE(StreamSchema::isKnownFieldKey(ComponentType::FogZoneComponent, key)) << key;
     EXPECT_TRUE(StreamSchema::isKnownFieldKey(ComponentType::FogComponent, "profile"));
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The Post-processing Volume (docs/specs/scene-rendering-controls.md R1, R14, AC7): key
+// "postprocessingvolume", the defaults R1 names from an empty node (an old scene has none of it),
+// the profile only when set, every key known to the schema
+TEST(StreamAtmosphere, PostProcessingVolumeRoundTrip){
+    const Guid guid = Guid::parse("fedcba9876543210fedcba9876543210");
+    const reflect::ComponentDesc* desc = reflect::findByKey("postprocessingvolume");
+    ASSERT_NE(desc, nullptr);
+    EXPECT_EQ(desc->type, ComponentType::PostProcessingVolumeComponent);
+    PostProcessingVolumeComponent volume;
+    EXPECT_EQ(streamAtmosphereKeys(reflect::encodeValue(ComponentType::PostProcessingVolumeComponent, &volume)),
+              (std::set<std::string>{"shape", "size", "blendDistance", "priority", "weight"}));
+    volume.shape = PostProcessingVolumeShape::SPHERE;
+    volume.size = Vector3(4.0f, 5.0f, 6.0f);
+    volume.blendDistance = 2.0f;
+    volume.priority = 7;
+    volume.weight = 0.5f;
+    volume.profile.set("PostProcessingProfiles/cave.postprofile", guid);
+    const YAML::Node node = reflect::encodeValue(ComponentType::PostProcessingVolumeComponent, &volume);
+    EXPECT_EQ(node["shape"].as<std::string>(), "sphere");
+    const PostProcessingVolumeComponent back =
+        reflect::decodeValue<PostProcessingVolumeComponent>(ComponentType::PostProcessingVolumeComponent, YAML::Load(YAML::Dump(node)));
+    EXPECT_EQ(back.shape, PostProcessingVolumeShape::SPHERE);
+    EXPECT_TRUE(back.size == volume.size);
+    EXPECT_FLOAT_EQ(back.blendDistance, 2.0f);
+    EXPECT_EQ(back.priority, 7);
+    EXPECT_FLOAT_EQ(back.weight, 0.5f);
+    EXPECT_EQ(back.profile.path, "PostProcessingProfiles/cave.postprofile");
+    EXPECT_EQ(back.profile.guid, guid);
+    EXPECT_EQ(YAML::Dump(reflect::encodeValue(ComponentType::PostProcessingVolumeComponent, &back)), YAML::Dump(node));
+
+    const PostProcessingVolumeComponent defaults =
+        reflect::decodeValue<PostProcessingVolumeComponent>(ComponentType::PostProcessingVolumeComponent, YAML::Load("{}"));
+    EXPECT_EQ(defaults.shape, PostProcessingVolumeShape::GLOBAL);
+    EXPECT_TRUE(defaults.size == Vector3(10.0f, 10.0f, 10.0f));
+    EXPECT_FLOAT_EQ(defaults.blendDistance, 5.0f);
+    EXPECT_EQ(defaults.priority, 0);
+    EXPECT_FLOAT_EQ(defaults.weight, 1.0f);
+    EXPECT_FALSE(defaults.profile.isSet());
+    for (const char* key : {"shape", "size", "blendDistance", "priority", "weight", "profile"})
+        EXPECT_TRUE(StreamSchema::isKnownFieldKey(ComponentType::PostProcessingVolumeComponent, key)) << key;
     EXPECT_NO_ENGINE_ERRORS();
 }
 

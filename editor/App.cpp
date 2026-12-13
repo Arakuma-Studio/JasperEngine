@@ -84,6 +84,7 @@
 #include "spline/SplineEditor.h"
 #include "particles/ParticleEffectLibrary.h"
 #include "render/FogProfile.h"
+#include "render/PostProcessingProfile.h"
 #include "pixelart/PaletteSwap.h"
 #include "util/ParticleMigrationReport.h"
 #include "AppMenuCommand.h"
@@ -157,6 +158,7 @@
 #include "recorder/RecordInput.h"
 #include "recorder/RecorderSession.h"
 #include "test/PlayData.h"
+#include "bundle/BundlePlaySession.h"
 #include "test/TestRun.h"
 #include "window/TestRunnerWindow.h"
 #include "hub/HubPaths.h"
@@ -1561,6 +1563,9 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             break;
         case AppMenuCommand::AssetsCreateFogProfile:
             projectWindow->createAsset(AssetCreateKind::FogProfile, projectWindow->createTargetDirectory());
+            break;
+        case AppMenuCommand::AssetsCreatePostProcessingProfile:
+            projectWindow->createAsset(AssetCreateKind::PostProcessingProfile, projectWindow->createTargetDirectory());
             break;
         case AppMenuCommand::AssetsCreateTileset:
             projectWindow->createAsset(AssetCreateKind::Tileset, projectWindow->createTargetDirectory());
@@ -4814,6 +4819,9 @@ void editor::App::engineRender(){
             if (rs && !rs->isAllLoaded()) active = true;
             // A Voxel Volume's builds and uploads move on only in the scene's frames (T6 R15-R18)
             if (auto vs = sp.scene->findSystem<VoxelSystem>(); vs && vs->hasPendingWork()) active = true;
+            // a Post-processing Volume's colour LUT held back by its rebake throttle: its final,
+            // exact bake needs a frame after the throttle's interval (scene-rendering-controls R8)
+            if (rs && !rs->isPostLutSettled()) active = true;
             // isAllLoaded skips empty UIs, and an image builds its geometry only once its texture loads
             auto us = sp.scene->getSystem<UISystem>();
             if (us && us->hasPendingImages()) active = true;
@@ -5185,7 +5193,9 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
 
     recorder::RecorderSession::get().prepareFrame();
     {
-        // the game's frame: its loads are checked against the build's content (PlayContentCheck)
+        // the game's frame: what it opens is the game's (the Play trace, content bundles R41), and
+        // its loads are checked against the build's content (PlayContentCheck)
+        const bundleplay::GameScope game;
         const StrippedAssets::GameScope gameScope;
         Engine::systemDraw();
     }
@@ -5285,6 +5295,7 @@ bool editor::App::runHiddenGameFrame() {
     }
     // waits for the GPU on Metal first
     recorder::RecorderSession::get().prepareFrame();
+    const bundleplay::GameScope game;
     {
         // a frame run without drawing (hidden window, render off): the game's loads are checked too
         const StrippedAssets::GameScope gameScope;
@@ -5494,6 +5505,8 @@ void editor::App::renderGameViewPass(SceneProject& sceneProject) {
     }
     jasperengine::pixelart::ScreenTransition::setEngineDrawEnabled(false);
     renderSystem->keepAtmosphereInfo(GAME_VIEW_ID);
+    // and its Post-processing Volume resolve, at the game camera (get_post_processing_status)
+    renderSystem->keepPostProcessingResolve(GAME_VIEW_ID);
 
     // the game camera's Pixel Perfect Camera laid this pass out; the editor's views lay out
     // without it (their next systemViewChanged would apply it over the editor's canvas)
@@ -6204,6 +6217,8 @@ void editor::App::prepareForProjectSwitch() {
     jasperengine::pixelart::PaletteLibrary::clear();
     // and its fog profiles (docs/specs/S101-vapor.md R5)
     FogProfileLibrary::clear();
+    // and its post-processing profiles (docs/specs/scene-rendering-controls.md R10)
+    PostProcessingProfileLibrary::clear();
     ParticleMigrationReport::clear();
     dockspaceNeedsRebuild = true;
 }
