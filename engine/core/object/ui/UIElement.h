@@ -117,7 +117,8 @@ namespace jasperengine{
         bool setStyleProperty(const std::string& name, const std::string& value);   // false + warning if RmlUi rejects it
         void removeStyleProperty(const std::string& name);
 
-        Rect getBoundingBox() const;                // border box, canvas px, top-left origin
+        // border box, canvas px, top-left origin: the layout box, without CSS transforms (getBoundingClientRect is the drawn one)
+        Rect getBoundingBox() const;
         bool isPseudoClassSet(const std::string& pseudoClass) const;   // "hover", "active", "focus"
 
         // --- phase 1 (p1-lua) ---

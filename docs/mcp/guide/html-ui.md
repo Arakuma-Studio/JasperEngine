@@ -2129,7 +2129,8 @@ without its key (the Android soft backspace) acts as that key.
 For the game itself: `Engine.mouseCursor = CursorType.GRAB`.
 
 **Testing input with `send_input`** (play mode): mouse and touch events take
-`"target": "<selector>"` (the center of the first visible match; `to_target` for drags and
+`"target": "<selector>"` (the drawn center of the first visible match; the event fails when another element covers
+that point or it is off-screen; `to_target` for drags and
 swipes; `document` picks the UI Document) instead of `x`/`y`, resolved when the event runs, so
 a panel opened by the previous click can be targeted. Without `document` the topmost document
 with a visible match wins (texture-mode documents are skipped); the result lists each resolved
@@ -2557,7 +2558,7 @@ shop.onChange("gold", [](const UIValue& value){ });
 
 - `UIElement` also has `setClass(name, bool)`, `hasClass`, `setStyleProperty` (false and a
   warning when RmlUi rejects the value), `removeStyleProperty`, `getBoundingBox()` (canvas
-  pixels), `isPseudoClassSet("hover")` and the Lottie methods. A call on an element that no
+  pixels, the layout box without CSS transforms; `getBoundingClientRect()` is the drawn one), `isPseudoClassSet("hover")` and the Lottie methods. A call on an element that no
   longer exists logs once per method and returns a default.
 - `UIDocumentSystem` (the scene's system): `reloadChangedFiles`, `getDiagnostics(entity)`,
   `getLoadCount(entity)`, `getDocumentFiles(entity)`, `setPreferredSampleCount` (MSAA),
