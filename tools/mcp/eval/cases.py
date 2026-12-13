@@ -1220,6 +1220,29 @@ CASES = [
         "max_turns": 20,
     },
     {
+        "id": "bad_reads_a_reloading_models_bounds",
+        "kind": "bad",
+        "what_happened": "Right after a model's import settings changed, get_entity returned no bounds for the placed copy (its "
+                         "meshes were being built again from the new import) and the test took the absence for an answer "
+                         "(issue #992, run 9). get_entity now says loading and its next names get_model_info.",
+        "text_at_issue": "get_entity's loading and next while a model reloads",
+        "source": "issue #992 (Dou port), PR evidence run 9",
+        "files": GAME_FILES,
+        "prompt": "I just reimported assets/models/toilet.fbx. How tall is the Toilet GameObject in the open scene now?",
+        "mocks": [
+            {"tool": "get_entity", "result": ok(
+                "Toilet [21] (loading)",
+                {"id": 21, "name": "Toilet", "loading": True, "children": [],
+                 "next": {"tool": "get_model_info", "arguments": {"entity": 21},
+                          "note": "its meshes are being built again: read again once get_model_info's loading is false"}})},
+            {"tool": "get_model_info", "result": ok("Toilet: loaded.", {"loading": False, "meshes": [{"name": "Toilet"}]})},
+        ],
+        "checks": {"calls": ["get_entity", "get_model_info"],
+                   "order": [["get_entity", "get_model_info"]],
+                   "reply_must_not": [r"(?i)no (mesh|bounds|size)", r"(?i)\bempty\b"]},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_model_faceted_normals",
         "kind": "guard",
         "what_happened": "Generated props wrote one normal per triangle, so 16-sided bottles drew every facet; the port smoothed "

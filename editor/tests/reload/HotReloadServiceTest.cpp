@@ -26,6 +26,7 @@
 #include "object/Model.h"
 #include "pool/TextureDataPool.h"
 #include "procmat/ProceduralMaterialKind.h"
+#include "mcp/McpValues.h"
 #include "reload/HotReloadService.h"
 #include "reload/handlers/ReloadHandlers.h"
 #include "subsystem/MeshSystem.h"
@@ -42,6 +43,16 @@
 #include <fstream>
 #include <functional>
 #include <thread>
+
+namespace jasperengine::editor {
+
+    // the queue of the scenes' model reloads, which the editor's frames run (Project::refreshFbxImports)
+    struct ModelReloadTestAccess {
+        static void queue(Project& project, const std::filesystem::path& fbx) { project.queueModelReload(fbx); }
+        static std::filesystem::path apply(Project& project) { return project.applyModelReloads(true); }
+    };
+
+}
 
 namespace HotReloadServiceTest_cpp {
 
@@ -506,6 +517,32 @@ TEST(ModelReloadTests, ACollapseChangeIsLeftToTheImportsReload) {
         ASSERT_TRUE(scene.isEntityCreated(hat));
         EXPECT_EQ(scene.getComponent<Transform>(hat).parent, arm);
     }
+}
+
+TEST_F(HotReloadServiceTests, AQueuedModelReloadSaysLoadingUntilItRuns) {
+    // #992: a new import of an FBX reaches the scenes' models on a later frame (applyModelReloads); in
+    // between, a model of it is not the file as it is, and get_model_info / get_entity say loading
+    SceneProject* scene = project.getSelectedScene();
+    ASSERT_NE(scene, nullptr);
+    ASSERT_NE(scene->scene, nullptr);
+    const fs::path fbx = (project.getAssetsPath() / "models" / "crate.fbx").lexically_normal();
+    hotReloadServiceWriteText(fbx, "; an FBX the test never converts");
+    const Entity entity = scene->scene->createUserEntity();
+    scene->scene->addComponent<Transform>(entity);
+    scene->scene->addComponent<ModelComponent>(entity);
+    scene->scene->getComponent<ModelComponent>(entity).filename = std::string("models/crate.fbx");
+    EXPECT_FALSE(project.isModelReloadPending("models/crate.fbx"));
+    EXPECT_FALSE(McpValues::isModelLoading(&project, scene->id, entity));
+
+    ModelReloadTestAccess::queue(project, fbx);
+    EXPECT_TRUE(project.isModelReloadPending("models/crate.fbx")) << "the reload has not run";
+    EXPECT_TRUE(McpValues::isModelLoading(&project, scene->id, entity)) << "get_model_info says loading";
+
+    // nothing of it is loaded, so the reload has nothing to wait for and ends here
+    EXPECT_TRUE(ModelReloadTestAccess::apply(project).empty());
+    EXPECT_FALSE(project.isModelReloadPending("models/crate.fbx"));
+    EXPECT_FALSE(McpValues::isModelLoading(&project, scene->id, entity));
+    scene->scene->destroyEntity(entity);
 }
 
 TEST(HotReloadKinds, FilesByKind) {

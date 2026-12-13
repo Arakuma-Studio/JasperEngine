@@ -1047,6 +1047,7 @@ namespace jasperengine::editor{
     class Project{
         friend struct PlaySessionTestAccess;
         friend struct PrefabMaterialsTestAccess;
+        friend struct ModelReloadTestAccess;
     private:
 
         Conector conector;
