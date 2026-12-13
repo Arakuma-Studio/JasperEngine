@@ -5,6 +5,9 @@
 #include "particles/ParticleEffectCodec.h"
 #include "particles/ParticleModules.h"
 #include "ParticleTestEffects.h"
+#include "serialization/codecs/CustomCodecs.h"
+#include "TestSystem.h"
+#include "support/TestTempDir.h"
 
 #include "AllocationCounter.h"
 
@@ -12,6 +15,9 @@
 
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -324,6 +330,47 @@ TEST(ParticleEffectCodec, LimitVelocityForDragWarnsWhenItClamps){
     EXPECT_EQ(warnings(R"("drag": 0.5, "dampen": 0)"), 0u);
     EXPECT_EQ(warnings(R"("drag": 0.5, "limit": 10)"), 0u);
     EXPECT_EQ(warnings(R"("limit": 3, "dampen": 0.5)"), 0u) << "a limit on its own is what it was added for";
+}
+
+// #1003: an effect main's Unity importer wrote into a project whose assets folder is "assets" names
+// its texture "assets/fx/textures/flame.png", which a game reads as assets/assets/fx/...: every load
+// of the document (a .particles file or a scene's inline effect, a cooked scene, an exported one)
+// reads it without the first "assets/" when only that names a file. A path that names a file as it
+// is (a folder really named "assets") is kept.
+TEST(ParticleEffectCodec, AnAssetsFolderTwiceIsReadWithoutIt){
+    test::TestTempDir dir("particles_assets_twice");
+    const std::filesystem::path assets = dir.path() / "assets";
+    std::filesystem::create_directories(assets / "fx" / "textures");
+    std::ofstream(assets / "fx" / "textures" / "flame.png") << "png";
+    std::filesystem::create_directories(assets / "assets" / "kept");
+    std::ofstream(assets / "assets" / "kept" / "smoke.png") << "png";
+    test::TestSystem::get().setAssetPath(assets.string());
+
+    ParticleEffectDocument broken;
+    broken.renderer.texture = "assets/fx/textures/flame.png";
+    broken.renderer.trailTexture = "assets/kept/smoke.png";
+    const std::string text = ParticleEffectCodec::write(broken);
+
+    ParticleEffectDocument read;
+    std::vector<Diagnostic> diagnostics;
+    ASSERT_TRUE(ParticleEffectCodec::read(text, read, diagnostics)) << ParticleEffectCodec::format(diagnostics);
+    EXPECT_EQ(read.renderer.texture, "fx/textures/flame.png") << "a .particles file, an inline effect";
+    EXPECT_EQ(read.renderer.trailTexture, "assets/kept/smoke.png") << "a folder named assets";
+
+    ParticleEffectDocument exported;
+    ASSERT_TRUE(readEffectText(text, exported));
+    EXPECT_EQ(exported.renderer.texture, "fx/textures/flame.png") << "an exported scene's inline effect";
+
+    jasperengine::cook::StringTable strings;
+    jasperengine::cook::Writer w(strings, [](Entity e) { return static_cast<uint32_t>(e); });
+    jasperengine::cook::Codec<ParticleEffectDocument>::write(w, broken);
+    const std::vector<std::string> names = strings.strings();
+    jasperengine::cook::Reader r(std::span<const uint8_t>(w.data().data(), w.data().size()), names, [](uint32_t id) { return static_cast<Entity>(id); });
+    ParticleEffectDocument cooked;
+    jasperengine::cook::Codec<ParticleEffectDocument>::read(r, cooked);
+    EXPECT_EQ(cooked.renderer.texture, "fx/textures/flame.png") << "a cooked scene's inline effect";
+
+    test::TestSystem::get().setAssetPath("");
 }
 
 }  // namespace ParticleEffectCodecTest_cpp

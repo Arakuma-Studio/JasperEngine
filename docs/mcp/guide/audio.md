@@ -213,7 +213,10 @@ lowpass:setParameter("cutoff", 525, 0.9)
   one-shots, Sound Events and music hold it.
 - **Load state**: `src:getAudioSourceComponent().onLoad = function(ok) ... end` runs once for each
   `loadSound`, in a later audio update (never inside it), with false for a missing file. A
-  `fadeIn` of a clip still loading starts from silence with its voice.
+  `fadeIn` of a clip still loading starts from silence with its voice. A loading screen polls
+  `AudioSystem.getLoadState(path)` after `AudioSystem.preload(path)`: it turns Loaded or Failed by
+  itself. The editor's Play stop ends a game's preloads; the next Play may read Loaded from the
+  cache.
 - **One-shots**: `sound:playOneShot("sfx/coin.wav", 0.8)` adds a voice (the source's group,
   volume x scale, pitch, pan; 3D voices follow the source). Ten coins from one source overlap up
   to `maxVoices`; past it the oldest one-shot stops. `stop()` stops them too. A one-shot of a clip
@@ -269,7 +272,9 @@ lowpass:setParameter("cutoff", 525, 0.9)
   `reverb`, wet 0). While the listener is within `maxDistance` the zone sets that effect's `wet` (its `wet` x the
   fade-in weight, full within `minDistance`), `roomSize`, `damp` and `width`; leaving puts the mixer's values back. The
   strongest zone wins. `get_play_state` `audio.reverb_zone` shows it and its weight; `has_reverb: false` means the group
-  needs a Reverb effect.
+  needs a Reverb effect. Selected in the Scene view, it draws its two spheres with handles that set the distances.
+- **Ambience Zone** (a forest, a cave's drips): `add_component ambiencezone` plays its Sound Events and snapshot while the
+  listener is in it, crossfaded; scattered events fire round the listener. See `jasper://docs/sound` Ambience.
 - **Several Audio Sources on one GameObject** (an engine and a horn on a car): the first is the
   GameObject's own; `add_component AudioSource` on a GameObject that has one (Inspector: Add
   Component > Audio Source) adds a further one and returns its entity in `added[].audio_source`.

@@ -8,6 +8,13 @@
 // one entry, so tests read through ResourcePack as an exported game does. ResourcePack finds
 // it in the working directory (the checkout's root under tools/build.sh), where .gitignore
 // keeps it out of git and out of the build servers' sync, which deleted it mid-run.
+// And .jpak content packs (JPak.h), mounted for one test.
+
+#include "io/JPak.h"
+#include "io/ResourcePack.h"
+#include "util/Fnv.h"
+
+#include <gtest/gtest.h>
 
 #include <algorithm>
 #include <chrono>
@@ -15,9 +22,83 @@
 #include <cstdio>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace testsupport {
+
+    // a .jpak of these files written by the format in JPak.h (independent of the editor's
+    // writer); `corrupt` flips a byte of the last blob after its hash was taken
+    inline std::vector<uint8_t> makeTestJPak(const std::vector<std::pair<std::string, std::string>>& files, bool corrupt = false,
+                                             uint32_t version = jasperengine::JPak::VERSION) {
+        using jasperengine::JPak;
+        auto put32 = [](std::vector<uint8_t>& out, uint32_t v) {
+            for (int i = 0; i < 4; i++) out.push_back(static_cast<uint8_t>(v >> (i * 8)));
+        };
+        auto put64 = [](std::vector<uint8_t>& out, uint64_t v) {
+            for (int i = 0; i < 8; i++) out.push_back(static_cast<uint8_t>(v >> (i * 8)));
+        };
+        std::vector<uint8_t> index;
+        uint64_t indexBytes = 0;
+        for (const auto& [path, data] : files) indexBytes += 4 + path.size() + 24;
+        uint64_t offset = JPak::HEADER_BYTES + indexBytes;
+        std::vector<uint64_t> offsets;
+        for (const auto& [path, data] : files) {
+            offset = (offset + 15) / 16 * 16;
+            offsets.push_back(offset);
+            put32(index, static_cast<uint32_t>(path.size()));
+            index.insert(index.end(), path.begin(), path.end());
+            put64(index, offset);
+            put64(index, data.size());
+            put64(index, jasperengine::fnv1a64(data.data(), data.size()));
+            offset += data.size();
+        }
+        std::vector<uint8_t> pack(JPak::MAGIC, JPak::MAGIC + 8);
+        put32(pack, version);
+        put32(pack, static_cast<uint32_t>(files.size()));
+        put64(pack, indexBytes);
+        pack.insert(pack.end(), index.begin(), index.end());
+        for (size_t i = 0; i < files.size(); i++) {
+            pack.resize(offsets[i], 0);
+            pack.insert(pack.end(), files[i].second.begin(), files[i].second.end());
+        }
+        if (corrupt && !files.empty() && !files.back().second.empty()) pack[offsets.back()] ^= 0xFF;
+        return pack;
+    }
+
+    // A content pack mounted (ResourcePack::mountContentPack) while this lives, the only holder
+    // of its files: what reads them reads the pack. Gone at the end, so the binary's later tests
+    // read their own files.
+    class ScopedContentPack {
+    public:
+        // the files are given as Files{{path, bytes}, ...}: a bare braced list also reads as a copy
+        // or as the pack-file constructor, and does not compile
+        using Files = std::vector<std::pair<std::string, std::string>>;
+
+        // in memory, as the web player mounts it
+        explicit ScopedContentPack(const std::vector<std::pair<std::string, std::string>>& files): bytes(makeTestJPak(files)) {
+            std::string error;
+            EXPECT_TRUE(jasperengine::ResourcePack::mountContentPack(bytes, &error)) << error;
+        }
+        // a file (positional reads), as a desktop player mounts content.jpak
+        ScopedContentPack(const std::vector<std::pair<std::string, std::string>>& files, const std::string& file) {
+            const std::vector<uint8_t> pack = makeTestJPak(files);
+            if (FILE* out = std::fopen(file.c_str(), "wb")) {
+                EXPECT_EQ(std::fwrite(pack.data(), 1, pack.size(), out), pack.size());
+                std::fclose(out);
+            }
+            std::string error;
+            EXPECT_TRUE(jasperengine::ResourcePack::mountContentPack(file, &error)) << error;
+        }
+        ~ScopedContentPack() {
+            jasperengine::ResourcePack::unmountContentPack();
+        }
+        ScopedContentPack(const ScopedContentPack&) = delete;
+        ScopedContentPack& operator=(const ScopedContentPack&) = delete;
+
+    private:
+        std::vector<uint8_t> bytes;
+    };
 
     // the packed entry: an asset-relative path and its content
     inline const char* testPackPath(){ return "packed/hello.txt"; }

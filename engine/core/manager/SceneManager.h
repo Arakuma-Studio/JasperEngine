@@ -252,6 +252,14 @@ namespace jasperengine {
         static void cancelPreload(const std::string& name);
         static void cancelPreload(uint32_t id);
 
+        // True while a preloadScene() has files still to load (a finished one only holds them)
+        static bool isPreloading();
+
+        // Forgets a registered scene stack (a content bundle that stopped being active):
+        // loadScene() no longer finds it; its scenes that exist stay with their owner. False when
+        // the id is not registered.
+        static bool unregisterScene(uint32_t id);
+
         // Called by Engine after the scenes draw.
         static void updateLoading();
 
@@ -275,6 +283,8 @@ namespace jasperengine {
 
         // The name of a stored scene pointer's scene (setScenePtr), or "" (messages)
         static std::string getSceneNameOf(const Scene* scene);
+        // The id of a stored scene pointer's scene (setScenePtr), or 0
+        static uint32_t getSceneIdOf(const Scene* scene);
 
         // Return all registered scene names in registration order.
         static std::vector<std::string> getSceneNames();

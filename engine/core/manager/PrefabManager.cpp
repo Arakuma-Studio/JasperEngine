@@ -14,6 +14,7 @@ std::unordered_map<uint32_t, size_t> PrefabManager::byId;
 std::unordered_map<std::string, size_t> PrefabManager::byName;
 std::unordered_map<std::string, size_t> PrefabManager::byGuid;
 uint32_t PrefabManager::revision = 1;
+uint32_t PrefabManager::nextHandle = 1;
 
 namespace {
 
@@ -68,22 +69,32 @@ const PrefabManager::PrefabEntry* PrefabManager::findEntry(uint32_t id) {
     return it != byId.end() ? &entries[it->second] : nullptr;
 }
 
-void PrefabManager::registerPrefab(uint32_t id, const std::string& name, const std::string& guid, std::function<bool(Scene*, Entity)> factory) {
+uint32_t PrefabManager::registerPrefab(const std::string& guid, const std::string& name, std::function<bool(Scene*, Entity)> factory) {
     const std::string cleanName = withoutPrefabExtension(name);
-    auto it = byId.find(id);
-    if (it != byId.end()) {
-        PrefabEntry& entry = entries[it->second];
-        entry.name = cleanName;
-        entry.guid = guid;
-        entry.factory = std::move(factory);
+    PrefabEntry* known = nullptr;
+    if (!guid.empty()) {
+        auto it = byGuid.find(guid);
+        if (it != byGuid.end()) known = &entries[it->second];
     } else {
-        entries.push_back({id, cleanName, guid, std::move(factory)});
+        for (PrefabEntry& entry : entries)
+            if (entry.guid.empty() && entry.name == cleanName) known = &entry;
+    }
+    // a prefab registered again (a newer copy of it) keeps its handle: what scripts hold still names it
+    uint32_t handle = 0;
+    if (known) {
+        known->name = cleanName;
+        known->factory = std::move(factory);
+        handle = known->id;
+    } else {
+        handle = nextHandle++;
+        entries.push_back({handle, cleanName, guid, std::move(factory)});
     }
     rebuildIndex();
+    return handle;
 }
 
-void PrefabManager::registerPrefab(uint32_t id, const std::string& name, std::function<bool(Scene*, Entity)> factory) {
-    registerPrefab(id, name, std::string(), std::move(factory));
+uint32_t PrefabManager::registerPrefab(const std::string& name, std::function<bool(Scene*, Entity)> factory) {
+    return registerPrefab(std::string(), name, std::move(factory));
 }
 
 uint32_t PrefabManager::findPrefabByGuid(const std::string& guid) {
@@ -211,5 +222,6 @@ uint32_t PrefabManager::getRevision() {
 
 void PrefabManager::clearAll() {
     entries.clear();
+    nextHandle = 1;
     rebuildIndex();
 }
