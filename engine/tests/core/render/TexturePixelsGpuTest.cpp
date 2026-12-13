@@ -16,6 +16,7 @@
 #include "object/Mesh.h"
 #include "object/Sprite.h"
 #include "pool/TextureDataPool.h"
+#include "pool/TexturePool.h"
 #include "render/TextureRender.h"
 #include "script/LuaBinding.h"
 #include "subsystem/RenderSystem.h"
@@ -298,7 +299,22 @@ TEST_F(TexturePixelsGpu, WritesThroughGetTextureShowOnASpriteShowingAFile){
     )lua"), "");
     GpuEnvironment::drawFrames(2);
     texels = drawn();
-    EXPECT_TRUE(texels[0].is(0, 255, 0)) << "the write, on the Sprite showing the file";
+    // what the write went into against what the Sprite draws (read when this fails)
+    std::string seen;
+    {
+        Texture* written = luaTexture("pixelsGpuFile");
+        const Texture shown = sprite.getTexture();
+        const MeshComponent& mesh = sprite.getComponent<MeshComponent>();
+        TextureRender* writtenRender = written ? written->getRender() : nullptr;
+        seen = "written id '" + (written ? written->getId() : std::string("?")) + "', render id '" +
+               (written ? written->getRenderId() : std::string("?")) + "', shown id '" + shown.getId() + "', shown render id '" +
+               shown.getRenderId() + "', base colour id '" + mesh.submeshes[0].material.baseColorTexture.getId() + "', " +
+               std::to_string(mesh.submeshes[0].material.shaderTextures.size()) + " shader textures, written render " +
+               (writtenRender ? (writtenRender->isDynamicMap() ? "a stream image" : "not a stream image") : "none") +
+               ", same pixels " + (written && written->hasData() && shown.hasData() && &written->getData() == &shown.getData() ? "yes" : "no") +
+               ", uploads " + std::to_string(TexturePool::getPixelUploadCount());
+    }
+    EXPECT_TRUE(texels[0].is(0, 255, 0)) << "the write, on the Sprite showing the file: " << seen;
     EXPECT_TRUE(texels[1].is(0, 0, 255)) << "the rest of the image as it was";
     EXPECT_TRUE(texels[kTexels * kTexels - 1].is(255, 0, 0));
     EXPECT_TRUE(drawn(128)[0].is(0, 255, 0)) << "the other Sprite of the file shows the write too";
