@@ -11,6 +11,12 @@
 `COPYING`, `AUTHORS`, `include/ogg/ogg.h`, `include/ogg/os_types.h`, `src/bitwise.c`,
 `src/framing.c`, `src/crctable.h`. Not vendored: `doc/`, the build files and the test programs.
 
+## Patches
+
+None: every vendored file is byte for byte the release's. Our own file is `include/ogg/config_types.h` (below),
+written in place of configure's output, not a patch to an upstream file. A change to an upstream file goes here,
+numbered, and the changed place carries a `JasperEngine patch` comment.
+
 ## Ours
 - `include/ogg/config_types.h`: written by hand in place of configure's output of
   `config_types.h.in`: the `<stdint.h>` fixed-width types.

@@ -19,6 +19,11 @@ Not vendored: `vorbisfile` (the engine decodes with stb_vorbis), the tools of `l
 `psytune.c`, `tone.c`), `test/`, `examples/`, `doc/`, `vq/`, the platform folders and the
 autotools/CMake files.
 
+## Patches
+
+None: every vendored file is byte for byte the release's. A change to one goes here, numbered, and the changed
+place carries a `JasperEngine patch` comment.
+
 ## Ours
 - No source changes.
 - `CMakeLists.txt` (root): the static library `vorbis_encoder` with libogg (`libs/ogg/`),
