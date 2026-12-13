@@ -94,6 +94,18 @@ uint32_t ObjectRender::getWaitingDrawCount(){
     return SokolObject::getWaitingDrawCount();
 }
 
+void ObjectRender::watchWindowOnlyDraws(bool watch){
+    SokolObject::watchWindowOnlyDraws(watch);
+}
+
+uint32_t ObjectRender::getWindowOnlyDrawCount(){
+    return SokolObject::getWindowOnlyDrawCount();
+}
+
+const std::string& ObjectRender::describeWindowOnlyDraws(){
+    return SokolObject::describeWindowOnlyDraws();
+}
+
 bool ObjectRender::prewarmWith(ShaderRender* shader){
     return backend.prewarmWith(shader);
 }

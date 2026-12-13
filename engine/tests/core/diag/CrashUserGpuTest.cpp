@@ -10,6 +10,8 @@
 #include "Scene.h"
 #include "diag/UserReport.h"
 #include "object/Camera.h"
+#include "object/Primitive.h"
+#include "subsystem/RenderSystem.h"
 
 #include "GpuEnvironment.h"
 
@@ -116,6 +118,69 @@ TEST_F(CrashUserGpu, CaptureRetriesWhilePipelinesArePending) {
     EXPECT_FALSE(ok);
     EXPECT_EQ(error, "screenshot_unavailable: shaders still building");
     EXPECT_FALSE(diag::userreport::draftHasScreenshot());
+}
+
+
+// #1091: a user report asked for while the game draws on the window (a player: no engine target)
+// has the objects that loaded for it, a scene layer's among them: its capture frame is not held, so
+// its update loads them again for the offscreen target before the draw
+TEST_F(CrashUserGpu, AReportFromTheWindowHasTheLayersObjects) {
+    JASPER_REQUIRE_GPU();
+    // the engine's own check: what its update made is created before the frame is read
+    diag::userreport::setCreationIdleProbeForTesting(nullptr);
+    Scene layer;
+    Camera layerCamera{&layer};
+    Primitive plane{&layer};
+    layerCamera.setType(CameraType::CAMERA_PERSPECTIVE);
+    layerCamera.setPosition(0.0f, 3.0f, 5.0f);
+    layerCamera.setTarget(0.0f, 0.0f, 0.0f);
+    layerCamera.activate();
+    plane.createPlane(2.0f, 2.0f);
+    plane.setColor(0.0f, 1.0f, 0.0f);
+    plane.setReceiveLights(false);
+    struct Restore {
+        Framebuffer* target = Engine::getFramebuffer();
+        Scene* layer;
+        ~Restore() {
+            Engine::removeScene(layer);
+            Engine::setFramebuffer(target);
+        }
+    } restore{Engine::getFramebuffer(), &layer};
+    Engine::setFramebuffer(nullptr);
+    Engine::addSceneLayer(&layer);
+    Scene* current = &layer;
+    ASSERT_TRUE(GpuEnvironment::runFrames([current]() { return current->getSystem<RenderSystem>()->isAllLoaded(); }));
+
+    bool called = false, ok = false;
+    std::string error;
+    diag::userreport::begin([&](bool shot, const std::string& why) {
+        called = true;
+        ok = shot;
+        error = why;
+    });
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!called && std::chrono::steady_clock::now() < until) GpuEnvironment::drawFrames(1);
+    ASSERT_TRUE(called) << "the callback never ran";
+    ASSERT_TRUE(ok) << error;
+    diag::userreport::Options options;
+    options.note = "x";
+    std::string createError;
+    const auto report = diag::userreport::create(options, createError);
+    ASSERT_TRUE(report) << createError;
+    const std::optional<std::string> jpeg = diag::crash::readReportFile(report->id, "screenshot.jpg");
+    ASSERT_TRUE(jpeg);
+    int width = 0, height = 0, channels = 0;
+    unsigned char* pixels = stbi_load_from_memory(reinterpret_cast<const unsigned char*>(jpeg->data()), static_cast<int>(jpeg->size()),
+                                                  &width, &height, &channels, 3);
+    ASSERT_NE(pixels, nullptr);
+    size_t green = 0;
+    for (int i = 0; i < width * height; i++) {
+        const unsigned char* p = pixels + static_cast<size_t>(i) * 3;
+        green += (p[1] > 170 && p[0] < 90 && p[2] < 90) ? 1 : 0;
+    }
+    stbi_image_free(pixels);
+    diag::crash::markHandled(report->id);
+    EXPECT_GT(green, 500u) << "the layer's plane is in the report";
 }
 
 }  // namespace CrashUserGpuTest_cpp

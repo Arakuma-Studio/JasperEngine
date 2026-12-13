@@ -527,6 +527,12 @@ namespace jasperengine {
         static bool userCaptureFrame;
         // that frame: the composite, or the host's own target (the editor's Game view)
         static bool readUserReportFrame(std::vector<uint8_t>& rgba, int& width, int& height, std::string& error);
+        // the last capture frame's draws left out (their objects made for the window only): its
+        // readers fail with it, so no capture misses objects silently (#1091); empty when none
+        static std::string captureDropError;
+        // an update has run since the frames began drawing into the composite (a frame on the window
+        // ends the stretch): until then a capture frame lacks what loaded for the window
+        static bool compositeUpdated;
 
         static bool transformCoordPos(float& x, float& y);
         // ui-multitouch D6: a pointer ends without a click in the documents and the component
