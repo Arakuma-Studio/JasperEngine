@@ -3261,6 +3261,10 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (project->getBuildMethod() != "auto") exportNode["method"] = project->getBuildMethod();
         if (project->isPackContent()) exportNode["pack"] = true;
         if (!project->isStripEngineCode()) exportNode["stripEngineCode"] = false;
+        // content-bundles R50, R55, R19: written only when set, so a project without them saves as it was
+        if (project->isProtectContent()) exportNode["protectContent"] = true;
+        if (project->isStripLuaLineNumbers()) exportNode["stripLuaLineNumbers"] = true;
+        if (project->getBundleApplyUpdates() != "next_start") exportNode["bundles"]["applyUpdates"] = project->getBundleApplyUpdates();
         if (!project->getSizeBudgets().empty()) {
             YAML::Node budgetsNode(YAML::NodeType::Sequence);
             for (const SizeBudgetRow& row : project->getSizeBudgets()) {
@@ -3573,6 +3577,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         encodeStringList(androidNode, "gradleProperties", android.gradleProperties);
         encodeStringList(androidNode, "gradlePlugins", android.gradlePlugins);
         encodeStringList(androidNode, "extraPermissions", android.extraPermissions);
+        encodeStringList(androidNode, "allowedSigningCertificates", android.allowedSigningCertificates);
         if (!android.manifestXml.empty()) androidNode["manifestXml"] = android.manifestXml;
         if (!android.manifestApplicationXml.empty()) androidNode["manifestApplicationXml"] = android.manifestApplicationXml;
         if (androidNode.size()) root["android"] = androidNode;
@@ -3617,6 +3622,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (threadingNode.size()) root["threading"] = threadingNode;
         // only when set: an old project.yaml stays as it was
         if (project->getParticleWorldBudget() != 0) root["particleWorldBudget"] = project->getParticleWorldBudget();
+        if (project->getMaxDecals() != Project::defaultMaxDecals) root["maxDecals"] = project->getMaxDecals();
         {
             const ParticleQaSettings& qa = project->getParticleQaSettings();
             const ParticleQaSettings defaults;
@@ -4508,6 +4514,14 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         }
         project->setPackContent(exportNode["pack"] && exportNode["pack"].as<bool>());
         project->setStripEngineCode(!exportNode["stripEngineCode"] || exportNode["stripEngineCode"].as<bool>());
+        // absent: off, and Apply Updates At Next Start (every project before content-bundles)
+        project->setProtectContent(exportNode["protectContent"] && YamlNumbers::as<bool>(exportNode["protectContent"]));
+        project->setStripLuaLineNumbers(exportNode["stripLuaLineNumbers"] && YamlNumbers::as<bool>(exportNode["stripLuaLineNumbers"]));
+        {
+            const YAML::Node bundlesNode = exportNode["bundles"];
+            const YAML::Node applyNode = bundlesNode && bundlesNode.IsMap() ? bundlesNode["applyUpdates"] : YAML::Node(YAML::NodeType::Undefined);
+            project->setBundleApplyUpdates(applyNode && applyNode.IsScalar() && applyNode.Scalar() == "when_mounted" ? "when_mounted" : "next_start");
+        }
         // build-size-tools R40: optional, none and warn by default; a row this editor cannot read is dropped
         std::vector<SizeBudgetRow> sizeBudgets;
         if (exportNode["sizeBudgets"] && exportNode["sizeBudgets"].IsSequence()) {
@@ -4827,6 +4841,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         android.gradleProperties = decodeStringList(androidNode["gradleProperties"]);
         android.gradlePlugins = decodeStringList(androidNode["gradlePlugins"]);
         android.extraPermissions = decodeStringList(androidNode["extraPermissions"]);
+        android.allowedSigningCertificates = decodeStringList(androidNode["allowedSigningCertificates"]);
         if (androidNode["manifestXml"]) android.manifestXml = androidNode["manifestXml"].as<std::string>();
         if (androidNode["manifestApplicationXml"]) android.manifestApplicationXml = androidNode["manifestApplicationXml"].as<std::string>();
     }
@@ -4878,6 +4893,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         project->setThreadingSettings(threading);
         // missing: 0, the platform's default
         project->setParticleWorldBudget(node["particleWorldBudget"] ? std::min(YamlNumbers::as<unsigned int>(node["particleWorldBudget"]), Project::maxParticleWorldBudget) : 0u);
+        // missing: the default pool (setMaxDecals clamps to 1..4096)
+        project->setMaxDecals(node["maxDecals"] ? YamlNumbers::as<unsigned int>(node["maxDecals"]) : Project::defaultMaxDecals);
         ParticleQaSettings particleQa;
         if (node["particleQa"] && node["particleQa"].IsMap()) {
             const YAML::Node qaNode = node["particleQa"];
@@ -5025,6 +5042,10 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
     if (!project->setInputSchemeOverride(workspace.getInputScheme()))
         project->setInputSchemeOverride("auto");
     project->setCustomResolutions(workspace.getCustomResolutions());
+
+    // the scenes below read their sprites' sheets (the frame names): through this project's
+    // import cache, not the textures' single frame (#1015)
+    project->provideImportedSheets();
 
     // Which scenes are open is a per-user choice, so the tab list decides it. With no
     // workspace yet, the first scene opens, as it does for a fresh clone.
@@ -5201,6 +5222,19 @@ YAML::Node editor::Stream::encodeSceneProject(const Project* project, const Scen
             childScenesNode.push_back(childSceneNode);
         }
         root["childScenes"] = childScenesNode;
+    }
+
+    // content-bundles R48: only a scene that lists String Tables has the keys, so a scene saved
+    // before them saves as it was
+    if (!sceneProject->stringTables.empty()) {
+        YAML::Node pathsNode(YAML::NodeType::Sequence);
+        YAML::Node guidsNode(YAML::NodeType::Sequence);
+        for (const AssetRef& table : sceneProject->stringTables) {
+            pathsNode.push_back(table.path);
+            guidsNode.push_back(table.guid.isNull() ? std::string() : table.guid.str());
+        }
+        root["stringTables"] = pathsNode;
+        root["stringTablesGuid"] = guidsNode;
     }
 
     if (!sceneProject->cppScripts.empty()) {
@@ -5462,6 +5496,18 @@ void editor::Stream::decodeSceneProject(SceneProject* sceneProject, const YAML::
                 childSceneRef.startActive = YamlNumbers::as<bool>(childSceneNode["startActive"]);
             }
             sceneProject->childScenes.push_back(childSceneRef);
+        }
+    }
+
+    // absent (every scene before content-bundles R48): none
+    sceneProject->stringTables.clear();
+    if (node["stringTables"] && node["stringTables"].IsSequence()) {
+        const YAML::Node guids = node["stringTablesGuid"];
+        for (size_t i = 0; i < node["stringTables"].size(); i++) {
+            const YAML::Node pathNode = node["stringTables"][i];
+            if (!pathNode.IsScalar() || pathNode.Scalar().empty()) continue;
+            const bool hasGuid = guids && guids.IsSequence() && i < guids.size() && guids[i].IsScalar();
+            sceneProject->stringTables.emplace_back(pathNode.Scalar(), hasGuid ? Guid::parse(guids[i].Scalar()) : Guid());
         }
     }
 
@@ -7571,6 +7617,13 @@ YAML::Node editor::Stream::encodeCameraFollowComponent(const CameraFollowCompone
     node["boundsMin"] = encodeVector3(follow.boundsMin);
     node["boundsMax"] = encodeVector3(follow.boundsMax);
     node["unscaledTime"] = YamlNumbers::text(follow.unscaledTime);
+    // Obstacle Avoidance: each key only away from its default, so a scene that never used it saves as before
+    const CameraFollowComponent defaults;
+    if (follow.avoidObstacles != defaults.avoidObstacles) node["avoidObstacles"] = YamlNumbers::text(follow.avoidObstacles);
+    if (follow.obstacleRadius != defaults.obstacleRadius) encodeFinite(node, "obstacleRadius", follow.obstacleRadius);
+    if (follow.obstacleLayers != defaults.obstacleLayers) node["obstacleLayers"] = follow.obstacleLayers;
+    if (follow.obstacleMinDistance != defaults.obstacleMinDistance) encodeFinite(node, "obstacleMinDistance", follow.obstacleMinDistance);
+    if (follow.obstacleRecoverTime != defaults.obstacleRecoverTime) encodeFinite(node, "obstacleRecoverTime", follow.obstacleRecoverTime);
     return node;
 }
 
@@ -7594,6 +7647,11 @@ CameraFollowComponent editor::Stream::decodeCameraFollowComponent(const YAML::No
         follow.boundsMin = defaults.boundsMin;
         follow.boundsMax = defaults.boundsMax;
         follow.unscaledTime = defaults.unscaledTime;
+        follow.avoidObstacles = defaults.avoidObstacles;
+        follow.obstacleRadius = defaults.obstacleRadius;
+        follow.obstacleLayers = defaults.obstacleLayers;
+        follow.obstacleMinDistance = defaults.obstacleMinDistance;
+        follow.obstacleRecoverTime = defaults.obstacleRecoverTime;
         // a scene file names a GameObject of its own scene
         follow.targetPersistent = false;
     }
@@ -7620,5 +7678,10 @@ CameraFollowComponent editor::Stream::decodeCameraFollowComponent(const YAML::No
     if (node["boundsMin"]) follow.boundsMin = decodeVector3(node["boundsMin"]);
     if (node["boundsMax"]) follow.boundsMax = decodeVector3(node["boundsMax"]);
     if (node["unscaledTime"]) follow.unscaledTime = YamlNumbers::as<bool>(node["unscaledTime"]);
+    if (node["avoidObstacles"]) follow.avoidObstacles = YamlNumbers::as<bool>(node["avoidObstacles"]);
+    if (node["obstacleRadius"]) follow.obstacleRadius = std::max(0.0f, decodeFinite(node["obstacleRadius"], follow.obstacleRadius));
+    if (node["obstacleLayers"]) follow.obstacleLayers = decodeLayerMask(node["obstacleLayers"], follow.obstacleLayers);
+    if (node["obstacleMinDistance"]) follow.obstacleMinDistance = std::max(0.0f, decodeFinite(node["obstacleMinDistance"], follow.obstacleMinDistance));
+    if (node["obstacleRecoverTime"]) follow.obstacleRecoverTime = std::max(0.0f, decodeFinite(node["obstacleRecoverTime"], follow.obstacleRecoverTime));
     return follow;
 }

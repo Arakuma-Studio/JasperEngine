@@ -742,7 +742,10 @@ std::string editor::Generator::buildInitSceneScriptsSource(const std::vector<Sce
     sourceContent += "using namespace jasperengine;\n";
 
     sourceContent += "\n";
-    sourceContent += "#if defined(_MSC_VER)\n";
+    // Exported only from the editor's Play library, which the editor loads and looks them up in. A
+    // game's executable calls them itself, and a release one exports nothing (content bundles R60):
+    // with them exported, every Windows Compile build of a release failed its symbol check
+    sourceContent += "#if defined(_MSC_VER) && defined(JASPERENGINE_EDITOR_PLUGIN)\n";
     sourceContent += "    #define PROJECT_API __declspec(dllexport)\n";
     sourceContent += "#else\n";
     sourceContent += "    #define PROJECT_API\n";
@@ -918,6 +921,17 @@ std::string editor::Generator::buildInitSceneScriptsSource(const std::vector<Sce
     }
     sourceContent += "    (void)instance;\n";
     sourceContent += "    return nullptr;\n";
+    sourceContent += "}\n\n";
+
+    // the C++ script classes this game has: a content bundle whose scenes use another is not
+    // mounted (content bundles R25)
+    sourceContent += "extern \"C\" PROJECT_API bool jasper_hasScriptClass(const char* className) {\n";
+    sourceContent += "    const std::string name = className ? className : \"\";\n";
+    for (const auto& s : scriptFiles) {
+        sourceContent += "    if (name == \"" + s.className + "\") return true;\n";
+    }
+    sourceContent += "    (void)name;\n";
+    sourceContent += "    return false;\n";
     sourceContent += "}\n\n";
 
     sourceContent += "extern \"C\" void PROJECT_API initEntityScripts(jasperengine::Scene* scene, const jasperengine::Entity* entities, size_t count) {\n";
@@ -2230,6 +2244,7 @@ std::string editor::Generator::mainSource() {
     mainContent += "extern \"C\" void initEntityScripts(jasperengine::Scene* scene, const jasperengine::Entity* entities, size_t count);\n";
     mainContent += "extern \"C\" void cleanupEntityScripts(jasperengine::Scene* scene, const jasperengine::Entity* entities, size_t count);\n";
     mainContent += "extern \"C\" void moveEntityScripts(jasperengine::Scene* from, jasperengine::Scene* to, const jasperengine::Entity* oldEntities, const jasperengine::Entity* newEntities, size_t count);\n";
+    mainContent += "extern \"C\" bool jasper_hasScriptClass(const char* className);\n";
     mainContent += "\n";
 
     // Entry point of the native application backend for this OS. On Apple the
@@ -2287,6 +2302,7 @@ std::string editor::Generator::mainSource() {
     mainContent += "    hooks.initEntityScripts = initEntityScripts;\n";
     mainContent += "    hooks.cleanupEntityScripts = cleanupEntityScripts;\n";
     mainContent += "    hooks.moveEntityScripts = moveEntityScripts;\n";
+    mainContent += "    hooks.hasScriptClass = jasper_hasScriptClass;\n";
     mainContent += "    player::runGame(game, hooks, content);\n";
     mainContent += "}\n";
     return mainContent;

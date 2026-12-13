@@ -19,6 +19,7 @@
 #include "input/InputVirtualControls.h"
 #endif
 
+#include <cmath>
 #include <optional>
 #include <string>
 #include <vector>
@@ -53,6 +54,65 @@ namespace {
         }
         lua_pop(L, 1);
         return list;
+    }
+
+    // InputActions.setBindingProcessorOverride(bindingId, {scale, invert, invertX, invertY}): a
+    // player's sensitivity and invert (nil or {} removes it)
+    int luaSetBindingProcessorOverride(lua_State* L){
+        const std::string id = luaL_checkstring(L, 1);
+        InputProcessorOverride player;
+        if (lua_istable(L, 2)){
+            lua_pushnil(L);
+            while (lua_next(L, 2) != 0){
+                const char* key = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : "";
+                const std::string name = key;
+                if (name == "scale"){
+                    if (lua_type(L, -1) != LUA_TNUMBER || !std::isfinite(lua_tonumber(L, -1)))
+                        return luaL_error(L, "InputActions.setBindingProcessorOverride: scale must be a number");
+                    player.scale = (float)lua_tonumber(L, -1);
+                }else if (name == "invert" || name == "invertX" || name == "invertY"){
+                    if (lua_type(L, -1) != LUA_TBOOLEAN)
+                        return luaL_error(L, "InputActions.setBindingProcessorOverride: %s must be true or false", key);
+                    const bool value = lua_toboolean(L, -1) != 0;
+                    if (name == "invert") player.invert = value;
+                    else if (name == "invertX") player.invertX = value;
+                    else player.invertY = value;
+                }else{
+                    return luaL_error(L, "InputActions.setBindingProcessorOverride: the override has scale, invert, invertX and invertY, "
+                                         "not '%s'", key);
+                }
+                lua_pop(L, 1);
+            }
+        }else if (!lua_isnoneornil(L, 2)){
+            return luaL_error(L, "InputActions.setBindingProcessorOverride: argument 2 is a table {scale, invert, invertX, invertY} or nil");
+        }
+        if (!InputActions::getBinding(id).isValid())
+            return luaL_error(L, "InputActions.setBindingProcessorOverride: no binding '%s' (binding ids: action:getBindings())", id.c_str());
+        InputActions::setBindingProcessorOverride(id, player);
+        return 0;
+    }
+
+    // the override as a table, nil without one
+    int luaGetBindingProcessorOverride(lua_State* L){
+        InputProcessorOverride player;
+        if (!InputActions::getBindingProcessorOverride(luaL_checkstring(L, 1), player)){
+            lua_pushnil(L);
+            return 1;
+        }
+        lua_newtable(L);
+        if (player.scale){
+            lua_pushnumber(L, *player.scale);
+            lua_setfield(L, -2, "scale");
+        }
+        if (player.invert){
+            lua_pushboolean(L, *player.invert);
+            lua_setfield(L, -2, "invert");
+        }
+        lua_pushboolean(L, player.invertX);
+        lua_setfield(L, -2, "invertX");
+        lua_pushboolean(L, player.invertY);
+        lua_setfield(L, -2, "invertY");
+        return 1;
     }
 
     const char* rebindStatusName(InputRebindStatus status){
@@ -266,6 +326,9 @@ void LuaBinding::registerGameplayClasses(lua_State *L){
         .addStaticFunction("saveOverrides", &InputActions::saveOverrides)
         .addStaticFunction("loadOverrides", &InputActions::loadOverrides)
         .addStaticFunction("resetOverrides", &InputActions::resetOverrides)
+        .addStaticFunction("setBindingProcessorOverride", &luaSetBindingProcessorOverride)
+        .addStaticFunction("getBindingProcessorOverride", &luaGetBindingProcessorOverride)
+        .addStaticFunction("removeBindingProcessorOverride", &InputActions::removeBindingProcessorOverride)
         .addStaticFunction("getBindingDisplayName", &InputActions::getBindingDisplayName)
         .addStaticFunction("getControlDisplayName", [] (const std::string& path) { return InputActions::getControlDisplayName(path, 0); })
         .addStaticFunction("isControlBound", &InputActions::isControlBound)

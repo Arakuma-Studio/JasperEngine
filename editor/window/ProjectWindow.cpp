@@ -74,6 +74,8 @@
 #include "command/type/GraphEditCmd.h"
 #include "command/type/FogProfileAssetCmd.h"
 #include "render/FogProfile.h"
+#include "command/type/PostProcessingProfileAssetCmd.h"
+#include "render/PostProcessingProfile.h"
 #include "noise/TerrainPresets.h"
 #include "camera/ShakePreset.h"
 #include "camera/ShakePresets.h"
@@ -5398,6 +5400,32 @@ void editor::ProjectWindow::assetsCreateFogProfile(const fs::path& directory) {
     selectCreated(directory, created.filename().string(), true);
 }
 
+void editor::ProjectWindow::assetsCreatePostProcessingProfile(const fs::path& directory) {
+    if (!fs::is_directory(directory)) {
+        Backend::getApp().registerAlert("Create", "The folder " + FileUtils::pathToUtf8(directory) + " is gone.");
+        return;
+    }
+    if (!project->isInsideAssetsPath(directory)) {
+        Backend::getApp().registerAlert("Create Post-processing Profile",
+                                        "A Post-processing Profile goes in the assets folder, where Post-processing Volumes can link it.");
+        return;
+    }
+    focusProjectPanel(this);
+    std::error_code ec;
+    std::string folder = FileUtils::pathToGenericUtf8(fs::relative(directory, project->getAssetsPath(), ec));
+    if (folder == ".") folder.clear();
+    PostProcessingProfileData data;
+    data.name = "New Post-processing Profile";
+    const std::string path = PostProcessingProfileAssetCmd::freePath(*project, folder, data.name);
+    project->getProjectCommandHistory()->addCommandNoMerge(PostProcessingProfileAssetCmd::create(project, path, data));
+    const fs::path created = project->getAssetsPath() / FileUtils::pathFromUtf8(path);
+    if (!fs::exists(created, ec)) {
+        Backend::getApp().registerAlert("Create Post-processing Profile", "Could not write " + path + " (the Console has why).");
+        return;
+    }
+    selectCreated(directory, created.filename().string(), true);
+}
+
 void editor::ProjectWindow::assetsCreateTitleArt(const fs::path& directory) {
     if (!fs::is_directory(directory)) {
         Backend::getApp().registerAlert("Create", "The folder " + FileUtils::pathToUtf8(directory) + " is gone.");
@@ -6250,6 +6278,7 @@ void editor::ProjectWindow::createAsset(AssetCreateKind kind, const fs::path& di
         case AssetCreateKind::PhysicsMaterial2D: assetsCreatePhysicsMaterial(true, directory); break;
         case AssetCreateKind::ShakePreset: assetsCreateShakePreset(directory); break;
         case AssetCreateKind::FogProfile: assetsCreateFogProfile(directory); break;
+        case AssetCreateKind::PostProcessingProfile: assetsCreatePostProcessingProfile(directory); break;
         case AssetCreateKind::TitleArt: assetsCreateTitleArt(directory); break;
         case AssetCreateKind::VisualEffect: assetsCreateVisualEffect(directory); break;
         case AssetCreateKind::ProceduralMaterial: assetsCreateProceduralMaterial(directory); break;
