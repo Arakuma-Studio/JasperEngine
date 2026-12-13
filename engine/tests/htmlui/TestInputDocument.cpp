@@ -14,11 +14,13 @@
 #include "input/InputScheme.h"
 #include "object/ui/UIEvent.h"
 
+#include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -128,6 +130,198 @@ TEST_F(DocumentInputTest, ModifiersAndScaledView){
     EXPECT_FALSE(button.isPseudoClassSet("hover"));
 
     GpuEnvironment::setView(640, 360, 640, 360, Scaling::FITWIDTH);
+}
+
+// ---- #1092: clientX/clientY are document px whatever transform the listener or its parents
+// have; RmlUi's mouse_x/mouse_y are projected into each transformed listener's own space
+
+namespace {
+
+    class PointerTransformTest : public InspectorTestBase {
+    protected:
+        std::unique_ptr<SceneFixture> fixture;
+        std::optional<UIDocument> document;
+
+        void SetUp() override{
+            InspectorTestBase::SetUp();
+            if (HasFatalFailure())
+                return;
+            fixture.reset(new SceneFixture());
+            // the reporter's frames: the press transition runs on fixed 1/30 s steps
+            Engine::setFixedDeltatime(1.0 / 30.0);
+        }
+
+        void TearDown() override{
+            Engine::systemTouchCancel();
+            Engine::setFixedDeltatime(0.0);
+            InputActions::resetRuntimeState();
+            document.reset();
+            fixture.reset();
+            EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u) << logText(D_LOG_ERROR);
+            InspectorTestBase::TearDown();
+        }
+
+        void load(const std::string& css, const std::string& body){
+            page("pointer", css, body);
+            document.emplace(fixture->addDocument("ui/pointer.html"));
+            ASSERT_TRUE(fixture->waitUntilLoaded());
+        }
+
+        Rml::Element* rmlElement(const char* id){
+            Rml::ElementDocument* rml = fixture->getScene().getSystem<UIDocumentSystem>()->getDocument(document->getEntity());
+            return rml ? rml->GetElementById(id) : nullptr;
+        }
+    };
+
+    // the reporter's HUD button (#1092) inside an untransformed wrapper
+    const char* pressCss =
+        "html, body { margin: 0; }\n"
+        "button { position: absolute; left: 1015px; top: 496px; width: 155px; height: 155px; box-sizing: border-box;"
+        " padding: 0; margin: 0; touch-action: none; transition: transform 110ms cubic-bezier(0.16, 1.32, 0.41, 1); }\n"
+        "button.held { transform: translateY(4px) scale(0.94); }\n";
+
+}
+
+// The issue's sequence: pressed at (1095, 577), the button captures the finger and scales itself
+// down, then the finger moves by (10, 0) and, on a second press, by (-1, 0). Main reported
+// (10.798, -4.032) and (-0.904, -4.032) to the button. A listener on the untransformed wrapper
+// (capture and bubble) hears the same coordinates as the button. Again on a document laid out at
+// twice the canvas (Reference Size): the deltas are document px, twice the canvas px moved.
+TEST_F(PointerTransformTest, ClientCoordinatesIgnoreTheListenersOwnTransform){
+    load(pressCss, "<div id='hud'><button id='press'></button></div>");
+    UIElement press = document->getElementById("press");
+    UIElement hud = document->getElementById("hud");
+    ASSERT_TRUE(press.isValid());
+    ASSERT_TRUE(hud.isValid());
+
+    float x0 = 0, y0 = 0;
+    bool transitioned = false;
+    std::vector<Rml::Vector2f> pressMoves, hudCaptureMoves, hudBubbleMoves;
+    press.addEventListener("pointerdown", [&](UIEvent& event){
+        x0 = event.getClientX();
+        y0 = event.getClientY();
+        event.preventDefault();
+        event.getCurrentTarget().setPointerCapture(event.getPointerId());
+        event.getTarget().addClass("held");
+    });
+    press.addEventListener("pointermove", [&](UIEvent& event){ pressMoves.emplace_back(event.getClientX(), event.getClientY()); });
+    press.addEventListener("transitionend", [&](UIEvent&){ transitioned = true; });
+    hud.addEventListener("pointermove", [&](UIEvent& event){ hudCaptureMoves.emplace_back(event.getClientX(), event.getClientY()); }, true);
+    hud.addEventListener("pointermove", [&](UIEvent& event){ hudBubbleMoves.emplace_back(event.getClientX(), event.getClientY()); });
+
+    // canvasPerDocument: canvas px per document px; dx in document px
+    auto pressAndMove = [&](float dx, float canvasPerDocument, const char* label){
+        SCOPED_TRACE(label);
+        pressMoves.clear();
+        hudCaptureMoves.clear();
+        hudBubbleMoves.clear();
+        transitioned = false;
+        Engine::systemTouchStart(4, 1095.0f * canvasPerDocument, 577.0f * canvasPerDocument);
+        EXPECT_FLOAT_EQ(x0, 1095.0f);
+        EXPECT_FLOAT_EQ(y0, 577.0f);
+        EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return transitioned; })) << "the press transition ends";
+        // the button is drawn scaled: its own space is not the document's at the move's point
+        Rml::Vector2f local(1095.0f + dx, 577.0f);
+        EXPECT_TRUE(rmlElement("press")->Project(local));
+        EXPECT_GT(std::fabs(local.y - 577.0f), 1.0f) << "the press transform is drawn";
+
+        Engine::systemTouchMove(4, (1095.0f + dx) * canvasPerDocument, 577.0f * canvasPerDocument);
+        if (!pressMoves.empty()){
+            EXPECT_NEAR(pressMoves.back().x - x0, dx, 0.01f);
+            EXPECT_NEAR(pressMoves.back().y - y0, 0.0f, 0.01f);
+        }else{
+            ADD_FAILURE() << "the button heard no pointermove";
+        }
+        if (!hudCaptureMoves.empty() && !hudBubbleMoves.empty() && !pressMoves.empty()){
+            EXPECT_EQ(hudCaptureMoves.back(), pressMoves.back()) << "one event, one client position";
+            EXPECT_EQ(hudBubbleMoves.back(), pressMoves.back()) << "one event, one client position";
+        }else{
+            ADD_FAILURE() << "the wrapper heard no pointermove";
+        }
+
+        Engine::systemTouchEnd(4, (1095.0f + dx) * canvasPerDocument, 577.0f * canvasPerDocument);
+        transitioned = false;
+        press.removeClass("held");
+        EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return transitioned; })) << "back at rest";
+    };
+
+    pressAndMove(10.0f, 1.0f, "(10, 0), document px = canvas px");
+    pressAndMove(-1.0f, 1.0f, "(-1, 0), document px = canvas px");
+
+    documentSystem(fixture->getScene()).setReferenceSize(2560, 1440);
+    GpuEnvironment::drawFrames(2);
+    pressAndMove(10.0f, 0.5f, "(10, 0), document px = canvas px * 2");
+    pressAndMove(-1.0f, 0.5f, "(-1, 0), document px = canvas px * 2");
+}
+
+// The listener is a scaled, moved PARENT of the pressed element (no transform of its own): it and
+// the target hear the document px the finger moved, not their own space's (main: 12.5 for 10).
+TEST_F(PointerTransformTest, ClientCoordinatesIgnoreATransformedParent){
+    load("html, body { margin: 0; }\n"
+         "#panel { position: absolute; left: 100px; top: 100px; width: 400px; height: 300px; transform: translate(30px, 20px) scale(0.8); touch-action: none; }\n"
+         "#item { position: absolute; left: 50px; top: 50px; width: 100px; height: 100px; touch-action: none; }\n",
+         "<div id='panel'><div id='item'></div></div>");
+    UIElement panel = document->getElementById("panel");
+    UIElement item = document->getElementById("item");
+    ASSERT_TRUE(panel.isValid());
+    ASSERT_TRUE(item.isValid());
+
+    // the item's layout centre (200, 200) is drawn at (250, 230): origin (300, 250) + (30, 20) + 0.8 * (-100, -50)
+    std::string target;
+    std::vector<Rml::Vector2f> panelPoints, itemPoints;
+    panel.addEventListener("pointerdown", [&](UIEvent& event){
+        target = event.getTarget().getId();
+        panelPoints.emplace_back(event.getClientX(), event.getClientY());
+    });
+    panel.addEventListener("pointermove", [&](UIEvent& event){ panelPoints.emplace_back(event.getClientX(), event.getClientY()); });
+    item.addEventListener("pointermove", [&](UIEvent& event){ itemPoints.emplace_back(event.getClientX(), event.getClientY()); });
+
+    for (float dx : {10.0f, -1.0f}){
+        SCOPED_TRACE(dx);
+        panelPoints.clear();
+        itemPoints.clear();
+        Engine::systemTouchStart(4, 250.0f, 230.0f);
+        Engine::systemTouchMove(4, 250.0f + dx, 230.0f);
+        Engine::systemTouchEnd(4, 250.0f + dx, 230.0f);
+        EXPECT_EQ(target, "item");
+        ASSERT_GE(panelPoints.size(), 2u);
+        ASSERT_FALSE(itemPoints.empty());
+        EXPECT_FLOAT_EQ(panelPoints.front().x, 250.0f);
+        EXPECT_FLOAT_EQ(panelPoints.front().y, 230.0f);
+        EXPECT_NEAR(panelPoints.back().x - panelPoints.front().x, dx, 0.01f);
+        EXPECT_NEAR(panelPoints.back().y - panelPoints.front().y, 0.0f, 0.01f);
+        EXPECT_EQ(itemPoints.back(), panelPoints.back()) << "one event, one client position";
+    }
+}
+
+// On-screen controls in a HUD scaled to half: a touch area's deltas are the document px the finger
+// moved (main: twice them, in the area's own space), so a transform never moves the camera by
+// itself; a stick keeps measuring in its own space, where its base is drawn (half a drawn radius = 0.5).
+TEST_F(PointerTransformTest, OnScreenControlsInAScaledParent){
+    InputActions::loadDefaults();
+    InputActions::resetRuntimeState();
+    load("html, body { margin: 0; }\n"
+         "#hud { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; transform: scale(0.5); transform-origin: 0 0; }\n"
+         "#stick { position: absolute; left: 0; top: 320px; width: 200px; height: 200px; }\n"
+         "#look { position: absolute; left: 640px; top: 0; width: 640px; height: 400px; }\n",
+         "<div id='hud'><onscreen-stick id='stick'></onscreen-stick><touch-area id='look' sensitivity='0.1'></touch-area></div>");
+    UIElement stick = document->getElementById("stick");
+    ASSERT_TRUE(stick.isValid());
+    GpuEnvironment::drawFrames(2);
+
+    // the look area is drawn at x 320..640, y 0..200
+    Engine::systemTouchStart(1, 400, 100);
+    Engine::systemTouchMove(1, 410, 80);
+    EXPECT_NEAR(InputActions::getAxis("Mouse X"), 1.0f, 0.01f);
+    EXPECT_NEAR(InputActions::getAxis("Mouse Y"), 2.0f, 0.01f) << "a drag up is Mouse Y up";
+    Engine::systemTouchEnd(1, 410, 80);
+
+    // the stick's base (160 px, centred) is drawn around (50, 210) with radius 40
+    Engine::systemTouchStart(0, 50, 210);
+    Engine::systemTouchMove(0, 70, 210);
+    EXPECT_EQ(stick.getAttribute("data-x"), "0.500");
+    EXPECT_NEAR(InputActions::getAxis("Horizontal"), 0.5f, 0.01f);
+    Engine::systemTouchEnd(0, 70, 210);
 }
 
 // ---- Back (Engine::systemBack): Escape, gamepad B and Android's Back button go to the top Is Menu
