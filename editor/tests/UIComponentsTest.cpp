@@ -744,9 +744,13 @@ TEST_F(UIComponentsTest, APressGoesToTheUIDrawnOnTopAcrossScenes) {
     ASSERT_EQ(Engine::getViewRect().getWidth(), 1000.0f);
     Scene* persistent = uiScene();
     Scene* child = uiScene();
+    // the persistent modal: a dark full-screen backdrop, its OK button over it (#1101)
+    const Entity backdrop = element("Backdrop", 0, 0, 1000, 1000, NULL_ENTITY, persistent);
+    uic(backdrop, persistent).color = Vector4(0.0f, 0.0f, 0.0f, 0.78f);
     const Entity popup = button("Popup", 100, 100, persistent);
     const Entity modal = button("Modal", 100, 100, child);
     const Entity menu = button("Menu", 400, 400, child);
+    const Entity play = button("Play", 600, 600, child);
     start();
     LuaBinding::initializeLuaScripts(persistent);
     LuaBinding::initializeLuaScripts(child);
@@ -754,6 +758,7 @@ TEST_F(UIComponentsTest, APressGoesToTheUIDrawnOnTopAcrossScenes) {
     count(btn(popup, persistent).onClick, "persistentClick");
     count(btn(modal, child).onPress, "child");
     count(btn(modal, child).onClick, "childClick");
+    count(btn(play, child).onPress, "play");
     int gamePresses = 0;
     Engine::onTouchStart.add("uicomponents-top", std::function<void(int, float, float)>([&](int, float, float) { gamePresses++; }));
     Engine::onMouseDown.add("uicomponents-top", std::function<void(int, float, float, int)>([&](int, float, float, int) { gamePresses++; }));
@@ -772,6 +777,7 @@ TEST_F(UIComponentsTest, APressGoesToTheUIDrawnOnTopAcrossScenes) {
         ui(child).setSelected(menu);
         counts.clear();
 
+        // #1101 (b): one tap on the button drawn on top (the modal's OK over the level's button)
         Engine::systemTouchStart(1, 150, 125);
         Engine::systemTouchEnd(1, 150, 125);
         EXPECT_EQ(counts[top], 1) << "a finger: the button drawn on top";
@@ -789,6 +795,15 @@ TEST_F(UIComponentsTest, APressGoesToTheUIDrawnOnTopAcrossScenes) {
         EXPECT_EQ(counts[top], 3) << "the gamepad cursor";
         EXPECT_EQ(counts[under], 0) << "the gamepad cursor";
         EXPECT_EQ(counts[under + "Click"], 0);
+
+        // #1101 (a): a tap on the persistent modal's backdrop where the level's PLAY button is
+        Engine::systemTouchStart(2, 650, 625);
+        Engine::systemTouchEnd(2, 650, 625);
+        if (c.above == persistent) {
+            EXPECT_EQ(counts["play"], 0) << "the backdrop drawn over the level's button takes the tap";
+        } else {
+            EXPECT_EQ(counts["play"], 1) << "the level's button drawn over the backdrop";
+        }
 
         if (c.above == persistent) {
             // the press on the persistent popup is a press elsewhere for the level's menu
