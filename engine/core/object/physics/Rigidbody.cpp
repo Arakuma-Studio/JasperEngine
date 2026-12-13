@@ -1196,6 +1196,10 @@ Vector3 Rigidbody::getCenterOfMassPosition(){
 
 void Rigidbody::setEnabled(bool enabled){
     getComponent<RigidbodyComponent>().enabled = enabled;
+    // out of the queries at once, as an inactive GameObject's (#1055); back at the next step
+    if (!enabled){
+        scene->getSystem<PhysicsSystem>()->takeOutOfWorld(&entity, 1);
+    }
 }
 
 bool Rigidbody::isEnabled() const{

@@ -141,6 +141,7 @@ namespace {
         &kLightProbeGroupDesc,
         &kSpringBonesDesc,
         &kAmbienceZoneDesc,
+        &kWorldMarkerDesc,
     };
     static_assert(std::size(kAll) == static_cast<size_t>(LAST_COMPONENT_TYPE) + 1, "a ComponentType without a description");
 
@@ -240,6 +241,7 @@ namespace {
         &kTextEffectDesc,
         &kVideoPlayerDesc,
         &kSafeAreaDesc,
+        &kWorldMarkerDesc,
         &kAudioSnapshotDesc,
         &kWaterExcluderDesc,
         &kWaterWakeDesc,
@@ -367,6 +369,7 @@ namespace {
         &kTextEffectDesc,
         &kVideoPlayerDesc,
         &kSafeAreaDesc,
+        &kWorldMarkerDesc,
         &kAudioSnapshotDesc,
         &kWaterExcluderDesc,
         &kWaterWakeDesc,

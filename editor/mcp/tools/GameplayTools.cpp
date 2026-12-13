@@ -156,6 +156,12 @@ Json gamepadsJson() {
 }
 
 
+std::string shortNumber(float value) {
+    char text[32];
+    std::snprintf(text, sizeof(text), "%g", value);
+    return text;
+}
+
 Json toJson(const InputJson& value) {
     return Json::parse(value.dump());
 }
@@ -187,6 +193,20 @@ Json actionsStateJson() {
             };
             const std::string consumer = action->getConsumedBy();
             if (!consumer.empty()) item["consumed_by"] = consumer;
+            // the bindings read this frame: the control's value and the value after the binding's
+            // processors (deadzones, response curve, look acceleration, scale, invert)
+            Json bindings = Json::array();
+            for (const InputBinding& binding : action->getBindings()) {
+                Vector2 raw, processed;
+                float multiplier = 1.0f;
+                if (!InputActions::getBindingValues(binding.getId(), raw, processed, multiplier) || (raw.x == 0.0f && raw.y == 0.0f))
+                    continue;
+                Json entry = {{"id", binding.getId()}, {"path", binding.isComposite() ? std::string("composite") : binding.getPath()},
+                              {"raw", vec2Json(raw)}, {"processed", vec2Json(processed)}};
+                if (multiplier > 1.0f) entry["multiplier"] = rounded(multiplier);
+                bindings.push_back(entry);
+            }
+            if (!bindings.empty()) item["bindings"] = bindings;
             actions.push_back(item);
         }
         Json item = {{"name", map.name}, {"priority", map.priority}, {"enabled", map.enabled}, {"actions", actions}};
@@ -320,6 +340,27 @@ void editInputActionsTool(const CallPtr& call) {
     }
     const std::string undoName = names.size() == 1 ? names.front() : "Edit Input Actions (" + std::to_string(names.size()) + " Changes)";
     Json data = assetJson(asset);
+    // an outer deadzone at or under the inner one the binding inherits (its action's, else Project
+    // Settings > Input's) is dropped at run time: said, with the fix
+    std::string outer;
+    for (const InputActionMapDesc& map : asset.maps) {
+        for (const InputActionDesc& action : map.actions) {
+            auto visit = [&](const InputBindingDesc& binding) {
+                if (!binding.deadzoneMax) return;
+                const float inner = binding.deadzone ? *binding.deadzone : action.deadzone ? *action.deadzone : InputActions::getDefaultDeadzone();
+                if (*binding.deadzoneMax <= inner)
+                    outer += (outer.empty() ? "" : ", ") + binding.id + " (deadzone_max " + shortNumber(*binding.deadzoneMax) +
+                             " <= inner " + shortNumber(inner) + ")";
+            };
+            for (const InputBindingDesc& binding : action.bindings) {
+                visit(binding);
+                for (const auto& part : binding.parts) visit(part.second);
+            }
+        }
+    }
+    if (!outer.empty())
+        data["next"] = "The outer deadzone of " + outer + " is not above the inner deadzone it inherits, so it is ignored: raise "
+                       "deadzone_max or give the binding a lower deadzone.";
     data["applied"] = names.size();
     data["undo_name"] = undoName;
     data["created"] = !exists;
@@ -333,7 +374,8 @@ void editInputActionsTool(const CallPtr& call) {
     std::error_code ec;
     fs::create_directories(file.parent_path(), ec);
     project->getProjectCommandHistory()->addCommandNoMerge(new InputActionsEditCmd(file, before, after, undoName, !exists));
-    call->ok(undoName + " (" + std::to_string(names.size()) + " op(s))." + assetSummary(asset), data);
+    call->ok(undoName + " (" + std::to_string(names.size()) + " op(s))." + assetSummary(asset) +
+             (data.contains("next") ? " " + data["next"].get<std::string>() : std::string()), data);
 }
 
 void getInputStateTool(const CallPtr& call) {
@@ -540,7 +582,7 @@ void registerGameplayTools(McpRegistry& registry) {
             "What the game reads from Input at the last frame that ran: levels (held), the frame's edges "
             "(down/up: getKeyDown/getKeyUp), mouse delta and scroll delta, pointer lock, touches with "
             "phases, gamepads, and the Input Actions maps (priority, enabled, blocked) with each action's value, "
-            "phase and consumer. auto_pause + "
+            "phase, consumer and its bindings' raw and processed values. auto_pause + "
             "send_input frames_after 0: the frame the input landed in.";
         tool.inputSchema = object({
             {"fields", array(stringEnum("", {"raw", "touches", "gamepads", "actions"}), "Default: all.")}
@@ -575,7 +617,9 @@ void registerGameplayTools(McpRegistry& registry) {
             "name, type BUTTON|AXIS|VECTOR2} | add_binding {action Map/Action, path keyboard/space, gamepad/a, "
             "gamepad/left_stick, mouse/delta, touch/primary/press, virtual/<name>..., groups?, required_mods?} | "
             "add_composite {action, composite axis1d|dpad2d, parts {up: path...}} | add_part {binding, part, path} | "
-            "add_input_manager (Unity's 11 axes) | set {map|action|binding id, values} | remove | rename {map|action, "
+            "add_input_manager (Unity's 11 axes) | set {map|action|binding id, values; a binding's processors deadzone_max, "
+            "response_curve linear|quadratic|cubic|smooth|a number 0.1-10, look_acceleration {threshold, ramp_time, max_multiplier}} | "
+            "remove | rename {map|action, "
             "name} | move {..., index} | duplicate. A bad op changes nothing.";
         tool.inputSchema = object({
             {"path", string("")},

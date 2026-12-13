@@ -566,6 +566,9 @@ namespace jasperengine::editor::sprite {
 
     void SpriteSheetBuilder::attach(Project* newProject) {
         std::lock_guard<std::mutex> lock(mutex);
+        // the main loop's attach after the load's (SpriteAtlasBuilder::provideSheets): the memos,
+        // stamped by file times and sizes, still hold
+        if (newProject && newProject == project) return;
         project = newProject;
         memos.clear();
         assetsRoot = project ? project->getAssetsPath() : fs::path();
