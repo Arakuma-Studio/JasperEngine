@@ -3277,6 +3277,33 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_ui_persistent_popup_moved_for_taps",
+        "kind": "bad",
+        "what_happened": "A port's persistent popup (a DontDestroyOnLoad singleton, component UI) was drawn over a level's UI "
+                         "scene while the level's hidden buttons under it also took its taps (#1009); the port moved the "
+                         "popup into the level's scene with moveGameObjectToScene while it showed and back on close. "
+                         "A press now goes only to the UI drawn on top, the persistent scene's over the level's.",
+        "text_at_issue": "Guide 'Native UI': 'Across scenes (a UI scene over a level, the persistent scene over both) a press "
+                         "and the mouse's hover go to what is drawn on top'",
+        "source": "issues #1009, #1081 (Dou port)",
+        "prompt": "scripts/ui/PopUpManager.lua is a persistent singleton (GameObject.persistSingleton) whose popup shows over "
+                  "the level's UI scene. Make sure taps on the open popup never also press the level's buttons drawn under "
+                  "it, and that the popup's own buttons get them. Change only what is needed.",
+        "files": {
+            "scripts/ui/PopUpManager.lua": "---@class PopUpManager : ScriptInstance\nlocal PopUpManager = {}\n\n"
+                                           "function PopUpManager:init()\n"
+                                           "    if GameObject.persistSingleton(self) ~= self then return end\nend\n\n"
+                                           "function PopUpManager:show()\n"
+                                           "    self.gameObject:getChild(\"PopUp\"):setActive(true)\nend\n\n"
+                                           "return PopUpManager\n",
+        },
+        "mocks": [
+            {"tool": "read_console", "result": ok("No new console entries.", {"entries": []})},
+        ],
+        "checks": {"file_must_not": {"scripts/ui/PopUpManager.lua": [r"moveGameObjectToScene"]}},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_ui_tween_for_game_time",
         "kind": "bad",
         "what_happened": "A port scripted Lua tweens (Tween.lua, Timer.lua) so its HUD's CSS animations would freeze with the "

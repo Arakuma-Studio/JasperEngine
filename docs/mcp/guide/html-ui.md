@@ -1815,10 +1815,12 @@ downloads each once into `assets/htmlui-imports/` and records it in
 ### Pointer input and pass-through
 
 Documents get the mouse (buttons, move, wheel), multi-touch, the keyboard, gamepads, text with
-IME and the clipboard, in play mode, in exported games and through `send_input`. A pointer event
-goes to the screen documents first (top scene layer first, then higher `sortOrder`), then to the
-component UI, then to documents on meshes, then to the game. Keys, gamepad buttons and text go to
-the focused document before the game.
+IME and the clipboard, in play mode, in exported games and through `send_input`. A press goes to
+the UI in the order it is drawn, top first: documents in Screen Space - Overlay (Above Layers),
+then each scene from the top layer down (its screen documents, higher `sortOrder` first, then its
+component UI); then to documents on meshes, then to the game. The first that takes it stops it:
+a component button of an upper scene takes the press over a document of a lower one. Keys,
+gamepad buttons and text go to the focused document before the game.
 
 **An event a document handles does not reach the game**: not the component UI under it, nor,
 while `Engine.ignoreEventsHandledByUI` is on (the default), the game's `onMouseDown`,
@@ -1830,8 +1832,8 @@ page or the document.**
 
 - The pointer is taken where it is over an element of the document, or over a page (`html` /
   `body`) that paints a background (any colour with alpha, gradient or image).
-- Where a page has neither, the pointer goes on to the next document below (lower
-  `sortOrder` or scene layer), then to the game. A HUD under a transparent menu document still
+- Where a page has neither, the pointer goes on to what is drawn below (a lower `sortOrder`,
+  the scene's component UI, a lower scene layer), then to the game. A HUD under a transparent menu document still
   gets clicks where the menu has nothing, and the game gets the rest.
 - To make a transparent page take every press (a modal, "click outside closes the menu"),
   give it a background (`rgba(0, 0, 0, 0.01)` is enough) or add a press listener (`click`,
