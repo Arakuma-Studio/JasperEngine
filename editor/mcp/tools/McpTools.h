@@ -86,6 +86,8 @@ namespace jasperengine::editor::mcp {
     void registerPublishTools(McpRegistry& registry);   // S30
     // BuildProfileTools.cpp: edit_build_profile (build-profiles), registered with the publish tools
     void registerBuildProfileTools(McpRegistry& registry);
+    // BundleTools.cpp: edit_bundle (content-bundles R44), registered with the publish tools
+    void registerBundleTools(McpRegistry& registry);
     void registerWorldTools(McpRegistry& registry);
     // spatial-queries: query_physics (PhysicsQueryTools.cpp)
     void registerPhysicsQueryTools(McpRegistry& registry);

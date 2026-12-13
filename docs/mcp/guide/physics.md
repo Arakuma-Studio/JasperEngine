@@ -124,6 +124,7 @@ what bodies did before these fields, so old scenes move as they did):
 | `automaticCenterOfMass`, `centerOfMass` | true, (0,0,0) | body-local, world units; a low one makes a box self-right |
 | `automaticInertiaTensor`, `inertiaTensor`, `inertiaTensorRotation` | true, (1,1,1), identity | principal moments, kg m^2 (auto: from the colliders, scaled with an explicit mass) |
 | `allowSleeping` | true | false: never sleeps |
+| `constraints` | [] | Unity Freeze Position / Rotation: the frozen axes, `freeze_position_x`..`freeze_rotation_z` (one stays free: freeze all with a static or kinematic type; Lua `setAllowedDOFs`) |
 | `collideKinematicVsNonDynamic` | false | a kinematic body also touches static and kinematic ones (always with a trigger collider) |
 | `interpolation` | `scene` | `none`, `interpolate`, `extrapolate` (Interpolation below) |
 | `material` | "" | default `.physicsmaterial` of the colliders without one |

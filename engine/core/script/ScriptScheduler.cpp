@@ -254,6 +254,8 @@ namespace {
     // A script error: the editor's crash handler when one is set (the same as an event
     // callback's error: LuaFunctionBase), else the log
     void reportScriptError(const std::string& tag, const std::string& message){
+        // content bundles' startup protection counts it (R30), whoever reports it
+        LuaBinding::notifyScriptError();
         // oe-port's CrashHook (upstream's FunctionSubscribeGlobal crash handler)
         if (CrashHook::active() && CrashHook::report(tag, message)) return;
         Log::error("%s", message.c_str());

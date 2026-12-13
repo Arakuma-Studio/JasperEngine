@@ -165,6 +165,10 @@ void editor::Exporter::runAndroidCompile(const BuildMethodChoice& choice) {
     androidDebugMetadata.clear();
     config.selectedBackends = {shaderBackendOf(config.platform, config.graphicBackend)};
 
+    // content-bundles R59, R61: the keys, the stamp and the certificates the generated key routine
+    // (copyGenerated, compiled into the game's library) is made for
+    if (!prepareProtection(BuildMethod::Compile)) return;
+
     androidCompile = true;
     holdFinish = true;
     runExport();
@@ -300,6 +304,10 @@ bool editor::Exporter::buildAndroidAbi(const std::string& abi, const fs::path& e
         }
         androidLibraries[abi].push_back(output);
     }
+    if (!checkReleaseSymbols(androidLibraries[abi], false,
+                             "llvm-strip --strip-unneeded left them, or the link exported more than platform/android/exports.map keeps; "
+                             "or make a Development Build"))
+        return false;
     const fs::path symbols = config.targetDir / "build" / "symbols" / abi;
     fs::create_directories(symbols, ec);
     fs::copy_file(library, symbols / library.filename(), fs::copy_options::overwrite_existing, ec);
@@ -459,9 +467,12 @@ bool editor::Exporter::stageAndroidCompileContent() {
     fs::remove_all(contentDir, ec);
     fs::create_directories(contentDir, ec);
     std::string error;
-    if (!androidMergeTree(getExportProjectRoot() / "assets", contentDir, {"je-cooked/desktop", "je-cooked/web"}, error) ||
-        !androidMergeTree(getExportProjectRoot() / "lua", contentDir, {}, error) ||
-        !androidMergeTree(getExportProjectRoot() / "content", contentDir, {}, error)) {
+    // content-bundles R50: a protected build packs its content in a content root's layout instead
+    if (protection) {
+        if (!stageProtectedLayout(contentDir, {"je-cooked/desktop", "je-cooked/web"})) return false;
+    } else if (!androidMergeTree(getExportProjectRoot() / "assets", contentDir, {"je-cooked/desktop", "je-cooked/web"}, error) ||
+               !androidMergeTree(getExportProjectRoot() / "lua", contentDir, {}, error) ||
+               !androidMergeTree(getExportProjectRoot() / "content", contentDir, {}, error)) {
         setError(error);
         return false;
     }
@@ -480,9 +491,23 @@ bool editor::Exporter::stageAndroidCompileContent() {
     }
     // the symbols under the first library's hash (publish prepare finds them through the manifest)
     if (!androidLibraries.empty() && !keepBuildSymbols(androidLibraries.begin()->second.front())) return false;
-    if (!writeContentManifest(false)) return false;
+    // R50: one encrypted pack at the assets root, where the game's library looks (its manifest inside)
+    if (protection ? !protectCompiledContent(contentDir / "content.jpak", true) : !writeContentManifest(false)) return false;
     if (isCancelled()) {
         setError("Build cancelled");
+        return false;
+    }
+    return true;
+}
+
+bool editor::Exporter::stageProtectedLayout(const fs::path& dir, const std::vector<std::string>& skip) {
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    std::string error;
+    if (!androidMergeTree(getExportProjectRoot() / "assets", dir / "assets", skip, error) ||
+        !androidMergeTree(getExportProjectRoot() / "lua", dir / "lua", {}, error) ||
+        !androidMergeTree(getExportProjectRoot() / "content", dir, {}, error)) {
+        setError(error);
         return false;
     }
     return true;
