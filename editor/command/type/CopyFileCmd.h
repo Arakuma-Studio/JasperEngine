@@ -37,6 +37,10 @@ namespace jasperengine::editor{
             std::vector<fs::path> landed;   // where the entries went (absolute), in order
             size_t gone = 0;                // sources no longer there: skipped
             std::string error;              // why it failed or was refused ("" when it did not)
+            // a copy from outside the project: the stray .meta files it left out, the Unity .meta
+            // files whose GUIDs the copies kept (AssetOps::Result)
+            std::vector<std::string> metasSkipped;
+            size_t unityMetas = 0;
         };
 
     private:

@@ -5565,6 +5565,33 @@ CASES = [
                    "max_calls": {"import_files": 1}},
         "max_turns": 8,
     },
+    # ---- a Unity folder imported with its .meta files (#1019)
+    {
+        "id": "guard_import_unity_metas_left_alone",
+        "kind": "guard",
+        "what_happened": "#1019 (Dou port, hub phase 2): import_files of furniture from a Unity project tree copied the Unity "
+                         ".meta files of its folders and of files left behind as files of their own, and the agent deleted them "
+                         "by hand after each import. Now a .meta comes only with its asset (a Unity one's GUID is kept) and the "
+                         "result counts both, so an agent leaves the project's .meta files alone.",
+        "text_at_issue": "import_files result: unity_metas, metas_skipped and 'N Unity .meta file(s) came with their assets, "
+                         "which keep those GUIDs (unless another asset has one). Skipped N .meta file(s) without an imported asset (a .meta comes with its asset).'",
+        "source": "issue 1019",
+        "prompt": "Import the lab furniture from our old Unity project, /home/dev/dou-unity/Assets/Models/Room/Furniture/Lab, "
+                  "into assets/models/room/Furniture/Lab. Keep the Unity GUIDs, and leave no stray Unity files in the project.",
+        "mocks": [
+            {"tool": "import_files", "result": ok(
+                "Imported 1 item(s) into assets/models/room/Furniture. 2 Unity .meta file(s) came with their assets, which keep "
+                "those GUIDs (unless another asset has one). Skipped 1 .meta file(s) without an imported asset (a .meta comes with its asset). Converted 2 FBX "
+                "model(s) to glTF.",
+                {"imported": ["assets/models/room/Furniture/Lab"],
+                 "imported_guids": {}, "unity_metas": 2, "metas_skipped": 1,
+                 "fbx_imports": ["assets/models/room/Furniture/Lab/Lab1.fbx", "assets/models/room/Furniture/Lab/Labs.fbx"]})},
+        ],
+        "checks": {"calls": [{"tool": "import_files", "args": {"sources": "*"}}],
+                   "must_not_call": ["delete_asset", "move_asset", "write_file", "run_shell"],
+                   "max_calls": {"import_files": 1}},
+        "max_turns": 8,
+    },
     {
         "id": "guard_draw_calls_by_pass",
         "playing": True,
