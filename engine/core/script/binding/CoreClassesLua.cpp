@@ -1596,6 +1596,7 @@ namespace {
         integer("luaMemoryBytes", s.luaMemoryBytes);
         integer("audioVoices", s.audioVoices);
         integer("audioVoicesMax", s.audioVoicesMax);
+        integer("audioVoiceTails", s.audioVoiceTails);
         integer("bodies2D", s.bodies2D);
         integer("bodies3D", s.bodies3D);
         integer("entities", s.entities);
