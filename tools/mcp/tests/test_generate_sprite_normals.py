@@ -234,8 +234,11 @@ def rgba(png: bytes) -> tuple[int, int, list[tuple[int, int, int, int]]]:
 
 
 def files_under(project: Path) -> set[str]:
-    # (the assets' S04 .meta sidecars aside: the asset database writes them for every file)
-    return {p.relative_to(project).as_posix() for p in (project / "assets").rglob("*") if p.is_file() and p.suffix != ".meta"}
+    # (the assets' S04 .meta sidecars aside: the asset database writes them for every file, in the
+    # background, through a temporary sibling ".<name>.meta.<pid>-<n>.je-tmp" that is there for a
+    # millisecond: a snapshot that caught it found it gone at the comparison)
+    return {p.relative_to(project).as_posix() for p in (project / "assets").rglob("*")
+            if p.is_file() and p.suffix != ".meta" and not (p.name.startswith(".") and p.name.endswith(".je-tmp"))}
 
 
 def write_inputs(project: Path) -> None:
@@ -313,7 +316,8 @@ async def test_invalid_arguments_write_nothing(ed: Editor):
     check("bogus" in msg and "strength" in msg, f"unknown key lists the valid ones: {msg}")
     msg = (await gen_error(ed, source="Nobody"))["text"]
     check("no image file 'Nobody'" in msg and "GameObject" in msg, f"both attempts named: {msg}")
-    check(files_under(ed.project) == before, f"errors write nothing: {files_under(ed.project) - before}")
+    now = files_under(ed.project)
+    check(now == before, f"errors write nothing: added {sorted(now - before)}, removed {sorted(before - now)}")
 
 
 # ---------------------------------------------------------------------------- 10.1.2 preview
@@ -322,7 +326,8 @@ async def test_preview_writes_nothing(ed: Editor):
     before = files_under(ed.project)
     r = await gen(ed, source=BALL)
     v = r.structured
-    check(files_under(ed.project) == before, "a preview writes nothing")
+    now = files_under(ed.project)
+    check(now == before, f"a preview writes nothing: added {sorted(now - before)}, removed {sorted(before - now)}")
     check(len(r.images) == 1 and r.images[0][1] == "image/png" and r.images[0][0].startswith(b"\x89PNG"), "one PNG image")
     w, h, _, _ = decode_png(r.images[0][0])
     check(w <= 1024 and h <= 1024, f"sheet {w}x{h} within 1024")
@@ -594,7 +599,8 @@ async def test_quantize_toon_steps(ed: Editor):
     check("directions, tilts, flat_deg, rotation_deg" in got["data"]["errors"][0]["fix"], f"the valid keys: {got['data']['errors']}")
     got = await gen_error(ed, source=BALL, preset="cel")
     check("toon" in got["data"]["errors"][0]["message"], f"the presets listed: {got['data']['errors']}")
-    check(files_under(ed.project) == before, "refusals write nothing")
+    now = files_under(ed.project)
+    check(now == before, f"refusals write nothing: added {sorted(now - before)}, removed {sorted(before - now)}")
 
 
 async def test_frames_json(ed: Editor):
@@ -769,7 +775,8 @@ async def test_outputs_through_symbolic_links(ed: Editor):
         got = await gen_error(ed, source=GIF, output={"atlas": f"{SPR}/out/torch_sheet.png"})
         check("output_invalid" in got["kinds"] and "symbolic link" in got["text"], f"the atlas through the link: {got['kinds']} {got['text'][:400]}")
         check(not any(outside.iterdir()), f"nothing written outside (dangling links included): {list(outside.iterdir())}")
-        check(files_under(ed.project) == before, f"nothing written: {files_under(ed.project) - before}")
+        now = files_under(ed.project)
+        check(now == before, f"nothing written: added {sorted(now - before)}, removed {sorted(before - now)}")
         # the source through a link: never replaced, even with overwrite
         src = (spr / "ball.png").read_bytes()
         got = await gen_error(ed, source=BALL, output=f"{SPR}/ball_alias.png", overwrite=True)

@@ -15,6 +15,10 @@
 #      package that lost a content file (JASPER_TEST_ANDROID_DROP_ENTRY) fails naming it; the
 #      bundle's content is the install-time asset pack game_content (bundletool dump manifest), and
 #      its universal APK holds all of it; the debug key's package takes the Debug Package Suffix.
+#   3c. Content bundles (docs/specs/content-bundles.md AC12): tools/fixtures/bundles, its minigame
+#      download-only: the APK holds bundles/index.json and base.json under assets/game and nothing only
+#      the minigame holds; the minigame exported for Android. On the emulator (4, development flavour)
+#      the bundle put in the app's files/bundles/ mounts at start and its scene plays.
 #   4. The emulator (tools/android-emulator-test.sh; needs KVM): the APK installs, runs, relaunches and
 #      its screen is compared with tools/fixtures/unified-lighting/golden/android/screen.png.
 #      The bundle goes through bundletool build-apks and install-apks and is compared the same way.
@@ -95,6 +99,10 @@ cat >> "$OUT/debug/Main Scene.scene" <<'SCENE'
 SCENE
 # the emulator's renderer has no ASTC: without ETC2 cooks these textures fail to load there
 printf 'texture:\n  androidEtc2Fallback: true\n' >> "$OUT/debug/project.yaml"
+# content bundles (docs/specs/content-bundles.md AC12): a menu and a download-only minigame bundle
+cp -r tools/fixtures/bundles "$OUT/bundles"
+printf 'android:\n  packageName: com.jasperengine.bundles\n  architectures:\n    armeabi-v7a: false\n    arm64-v8a: false\n    x86_64: true\n' \
+    >> "$OUT/bundles/project.yaml"
 make_project release '  keystore:' "    path: ../release.jks" '    alias: game'
 make_project release-ec '  keystore:' "    path: ../release-ec.p12" '    alias: ec'
 make_project wrong-alias '  keystore:' "    path: ../release.jks" '    alias: nosuchkey'
@@ -222,6 +230,35 @@ JSON
     must_refuse 'lacks 1 file(s) of the game' debug apk dropped-apk
     must_refuse 'game_content/assets/game/assets/_Onboarding/level.json' debug aab dropped-aab
     unset JASPER_TEST_ANDROID_DROP_ENTRY
+
+    # ---- 3c. content bundles (docs/specs/content-bundles.md AC12): a build whose minigame bundle is
+    # download-only carries bundles/index.json and base's manifest in assets/game, and neither the
+    # minigame's manifest nor the files only it holds; the minigame exported for Android is what the
+    # emulator mounts (4)
+    dbus-run-session -- build/linux/editor-install/bin/jasperengine-editor bundle create-key --project \$OUT/bundles \
+        --secret \$OUT/bundles-key/game.jbkey > \$OUT/logs/bundles-key.log 2>&1 || { tail -n 20 \$OUT/logs/bundles-key.log; fail 'bundle create-key'; }
+    export JASPER_BUNDLE_SIGNING_KEY=\$OUT/bundles-key/game.jbkey
+    must_build bundles apk bundles-apk
+    unzip -Z1 \$OUT/bundles-apk/*.apk > \$OUT/logs/bundles-apk-entries.txt
+    for entry in assets/game/bundles/index.json assets/game/bundles/base.json assets/game/assets/data/bundle-url.txt assets/game/lua/Menu.lua; do
+        grep -qx \"\$entry\" \$OUT/logs/bundles-apk-entries.txt || fail \"the bundles APK has no \$entry\"
+    done
+    if grep -E 'bundles/minigame\.json|data/mini\.txt\$|/Mini\.lua\$' \$OUT/logs/bundles-apk-entries.txt; then
+        fail 'the bundles APK holds what only the download-only minigame holds'
+    fi
+    ok 'a build with a download-only bundle: bundles/index.json and base.json in assets/game, nothing only the minigame holds'
+    # (R32) Auto Backup leaves files/bundles/ out: the manifest names the player's rules
+    \$BT/aapt2 dump xmltree --file AndroidManifest.xml \$OUT/bundles-apk/*.apk > \$OUT/logs/bundles-manifest.txt
+    for rules in fullBackupContent dataExtractionRules; do
+        grep -q \"android:\$rules\" \$OUT/logs/bundles-manifest.txt || fail \"the bundles APK's manifest has no \$rules\"
+    done
+    ok 'the manifest names the backup rules that leave files/bundles/ out'
+    dbus-run-session -- env JASPER_PLAYERS_DIR=/src/build/players build/linux/editor-install/bin/jasperengine-editor build --project \$OUT/bundles \
+        --platform android --bundle minigame --stamp 2000 --out \$OUT/bundles-export > \$OUT/logs/bundles-export.log 2>&1 \
+        || { tail -n 30 \$OUT/logs/bundles-export.log; fail 'the Android export of the minigame bundle'; }
+    ls \$OUT/bundles-export/minigame-android*.jbundle > /dev/null || fail 'the minigame export wrote no minigame-android .jbundle'
+    ok \"the minigame bundle exported for Android: \$(cd \$OUT/bundles-export && ls minigame-android*.jbundle)\"
+    unset JASPER_BUNDLE_SIGNING_KEY
 "
 echo "ok: the packaging, signing and bundletool checks passed"
 
@@ -236,6 +273,13 @@ tools/android-emulator-test.sh "$OUT/debug-aab/UnifiedLighting.aab" --bundletool
 for run in emulator-apk emulator-aab; do
     grep -q "^found .*Engine presented:" "$OUT/$run/result.txt" || { echo "FAIL: $run never saw 'Engine presented:'" >&2; exit 1; }
 done
+# content bundles (AC12): the minigame in the app's files/bundles/ before the start (as a download leaves
+# it; run-as: the development flavour) is verified and mounted from the internal data path, and its scene plays
+if [[ "$FLAVOUR" == development ]]; then
+    tools/android-emulator-test.sh "$(ls "$OUT"/bundles-apk/*.apk | head -n 1)" --out "$OUT/emulator-bundles" --timeout 600 --ordered \
+        --push-data "$(ls "$OUT"/bundles-export/minigame-android*.jbundle | head -n 1)" bundles/minigame.jbundle \
+        --expect "Bundles: 1 embedded, 1 files in" --expect "[bundles] the minigame was there at start" --expect "[bundles] mini scene: mini-only"
+fi
 
 # ---- the source export, when asked for: the same picture from what Gradle builds
 if [[ "${ANDROID_PACKAGING_SOURCE:-0}" == 1 ]]; then

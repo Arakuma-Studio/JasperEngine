@@ -29,6 +29,7 @@
 #include "command/type/RemoveChildSceneCmd.h"
 #include "command/type/SceneNameCmd.h"
 #include "command/type/ScenePropertyCmd.h"
+#include "command/type/SceneStringTablesCmd.h"
 #include "command/type/SetChildSceneStartActiveCmd.h"
 #include "command/type/SetMainCameraCmd.h"
 #include "asset/AssetFileWrite.h"
@@ -1021,7 +1022,7 @@ void setMainCameraTool(const CallPtr& call) {
 
 enum class SettingKind { Bool, Int, Float, Vector2, Vector3, Vector4, String, ShadowQuality, SceneColorScale, LightState, LitQuality, AmbientMode, Filter, PostProcess,
                          PostProcessing, PostProcessingField, ShadowDebugView, CanvasScaler, PlanarReflectionResolution, LayerMask, ShaderUniforms,
-                         WaterWakeResolution, UIRenderMode };
+                         WaterWakeResolution, UIRenderMode, StringTables };
 
 struct SceneSetting {
     std::string name;
@@ -1135,7 +1136,10 @@ const std::vector<SceneSetting>& sceneSettings() {
         {"post_processing", SettingKind::PostProcessing,
          "the engine's post-processing of the main camera: {field: value} of the fields away from their defaults; "
          "setting an object changes the fields it names, null resets all. Each field is also the setting "
-         "post_processing.<field>"}
+         "post_processing.<field>"},
+        {"string_tables", SettingKind::StringTables,
+         "the scene's String Tables in order: .stringtable paths or GUIDs (edit_string_table lists them); a content bundle carries "
+         "its scenes' tables and no others. null clears"}
     };
     static const std::vector<SceneSetting> all = [](){
         std::vector<SceneSetting> list = settings;
@@ -1331,6 +1335,7 @@ const char* kindName(SettingKind kind) {
         case SettingKind::PostProcessingField: return "post_processing_field";
         case SettingKind::CanvasScaler: return "canvas_scaler";
         case SettingKind::ShaderUniforms: return "shader_uniforms";
+        case SettingKind::StringTables: return "asset_list";
     }
     return "unknown";
 }
@@ -1507,6 +1512,15 @@ Json settingValue(Scene* scene, const SceneSetting& setting, bool defaults = fal
             json["use_project_default"] = value.useProjectDefault;
             return json;
         }
+        case SettingKind::StringTables: {
+            // a list of the scene's project file (SceneProject), not of the engine scene
+            Json list = Json::array();
+            if (defaults || !scene || !project) return list;
+            for (const SceneProject& owner : project->getScenes())
+                if (owner.scene == scene)
+                    for (const AssetRef& table : owner.stringTables) list.push_back(table.path);
+            return list;
+        }
     }
     return nullptr;
 }
@@ -1554,6 +1568,25 @@ Command* buildSettingCommand(Project* project, SceneProject* scene, const SceneS
         return nullptr;
     };
     switch (setting.kind) {
+        case SettingKind::StringTables: {
+            if (!value.is_null() && !value.is_array()) return expect("a list of .stringtable paths or GUIDs (null clears it)");
+            std::vector<AssetRef> tables;
+            for (const Json& item : value.is_null() ? Json::array() : value) {
+                AssetRef table;
+                std::string why;
+                if (!item.is_string()) return expect("a list of .stringtable paths or GUIDs (null clears it)");
+                if (!SceneStringTablesCmd::tableRef(*project, item.get<std::string>(), table, why)) {
+                    error = name + ": " + why + ".";
+                    return nullptr;
+                }
+                if (std::any_of(tables.begin(), tables.end(), [&table](const AssetRef& listed) { return listed.guid == table.guid; })) {
+                    error = name + ": " + table.path + " is listed twice; keep one.";
+                    return nullptr;
+                }
+                tables.push_back(table);
+            }
+            return new SceneStringTablesCmd(project, id, std::move(tables));
+        }
         case SettingKind::Bool:
             if (!value.is_boolean()) return expect("true or false");
             return new ScenePropertyCmd<bool>(project, id, name, value.get<bool>());
