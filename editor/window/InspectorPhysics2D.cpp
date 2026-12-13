@@ -178,24 +178,7 @@ namespace {
 
     // every .physicsmaterial below the assets directory, asset-relative
     std::vector<std::string> listPhysicsMaterials(Project* project){
-        std::vector<std::string> files;
-        std::error_code ec;
-        const fs::path root = project->getAssetsPath();
-        for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
-             it != fs::recursive_directory_iterator(); it.increment(ec)){
-            if (ec) break;
-            const fs::path& path = it->path();
-            const std::string name = path.filename().string();
-            if (((!name.empty() && name[0] == '.') || ExcludedFolders::isExcluded(path)) && it->is_directory(ec)){
-                it.disable_recursion_pending();
-                continue;
-            }
-            if (it->is_regular_file(ec) && PhysicsMaterialAssets::isPhysicsMaterialFile(path.string())){
-                files.push_back(project->normalizeToAssetsRelative(path).generic_string());
-            }
-        }
-        std::sort(files.begin(), files.end());
-        return files;
+        return PhysicsMaterialAssets::list(project);
     }
 
     // a joint field's value on every selected joint
@@ -222,12 +205,6 @@ bool editor::InspectorWindow::physicsMaterialRow(ComponentType cpType, const std
         else if (value != current) mixed = true;
     }
 
-    propertyHeader(label);
-    if (!help.empty() && ImGui::IsItemHovered()){
-        ImGui::SetTooltip("%s", help.c_str());
-    }
-
-    bool changed = false;
     auto apply = [&](const std::string& value){
         MultiPropertyCmd* multi = new MultiPropertyCmd();
         for (Entity entity : entities){
@@ -237,10 +214,24 @@ bool editor::InspectorWindow::physicsMaterialRow(ComponentType cpType, const std
         }
         multi->setNoMerge();
         CommandHandle::get(project->getSelectedSceneId())->addCommand(multi);
+    };
+    return physicsMaterialField(property, label, help, current, mixed, apply);
+}
+
+bool editor::InspectorWindow::physicsMaterialField(const std::string& id, const std::string& label, const std::string& help,
+                                                   const std::string& current, bool mixed, const std::function<void(const std::string&)>& set){
+    propertyHeader(label);
+    if (!help.empty() && ImGui::IsItemHovered()){
+        ImGui::SetTooltip("%s", help.c_str());
+    }
+
+    bool changed = false;
+    auto apply = [&](const std::string& value){
+        set(value);
         changed = true;
     };
 
-    ImGui::PushID(property.c_str());
+    ImGui::PushID(id.c_str());
     const float buttonWidth = ImGui::GetFrameHeight();
     const float fieldWidth = std::max(60.0f, ImGui::GetContentRegionAvail().x - (buttonWidth + ImGui::GetStyle().ItemSpacing.x) * (current.empty() ? 1 : 2));
     std::string shown = mixed ? std::string("\xE2\x80\x94") : (current.empty() ? std::string("None (Physics Material)") : fs::path(current).stem().string());

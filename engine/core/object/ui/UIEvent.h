@@ -41,7 +41,8 @@ namespace jasperengine{
         std::string getEnterKeyHint() const;
         bool getCtrlKey() const; bool getShiftKey() const; bool getAltKey() const; bool getMetaKey() const;
 
-        // pointer position in document px; button in DOM numbering (0 left, 1 middle, 2 right)
+        // pointer position in document px, whatever transform the listener has (the same for every
+        // listener of the event); button in DOM numbering (0 left, 1 middle, 2 right)
         float getClientX() const; float getClientY() const; int getButton() const;
 
         float getDeltaX() const; float getDeltaY() const;   // wheel steps, positive down/right

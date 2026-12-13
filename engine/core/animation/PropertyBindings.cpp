@@ -25,6 +25,8 @@
 #include "component/SortingGroupComponent.h"
 #include "component/OutlineComponent.h"
 #include "component/DecalProjectorComponent.h"
+#include "component/LaunchPadComponent.h"
+#include "component/EffectorComponents.h"
 #include "component/SpriteBatchComponent.h"
 #include "component/SpriteSkinComponent.h"
 #include "component/HitStopExemptComponent.h"
@@ -782,6 +784,13 @@ namespace {
         rows.push_back(enabledRow<WaterExcluderComponent>("waterexcluder"));
         rows.push_back(enabledRow<WaterWakeComponent>("waterwake"));
         rows.push_back(enabledRow<BuoyancyComponent>("buoyancy"));
+        // docs/specs/physics-gameplay-volumes.md: their switches, as every component's with one
+        rows.push_back(enabledRow<LaunchPadComponent>("launchpad"));
+        rows.push_back(enabledRow<LaunchPad2DComponent>("launchpad2d"));
+        rows.push_back(enabledRow<AreaEffectorComponent>("areaeffector"));
+        rows.push_back(enabledRow<AreaEffector2DComponent>("areaeffector2d"));
+        rows.push_back(enabledRow<SurfaceEffectorComponent>("surfaceeffector"));
+        rows.push_back(enabledRow<SurfaceEffector2DComponent>("surfaceeffector2d"));
         rows.push_back(enabledRow<NavMeshSurfaceComponent>("navmeshsurface"));
         rows.push_back(enabledRow<NavMeshAgentComponent>("navmeshagent"));
         rows.push_back(enabledRow<NavMeshObstacleComponent>("navmeshobstacle"));

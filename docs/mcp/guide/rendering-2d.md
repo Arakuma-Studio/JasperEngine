@@ -24,6 +24,11 @@ A 2D camera (no depth test) draws renderers by, in this order:
    a Sprite's bounds' centre (`spriteSortPoint: center`) or its pivot (`pivot`).
 4. The Hierarchy.
 
+So a mesh drawn later covers a nearer one, even under a perspective camera. When a 2D scene's
+meshes need depth (3D models, a perspective camera): turn the camera's Depth Test on,
+`set_properties {entity: <camera>, values: {camera: {depthTest: true}}}` (Inspector: Camera > Depth
+Test; Lua `cam.depthTest = true`).
+
 UI (RectTransform subtrees) keeps its place and Hierarchy order. A 3D camera's transparent queue
 compares Sorting Layer and Order in Layer before `sortPriority` and the distance.
 `graphics.transparency_sort_mode` picks that distance: `orthographic` the depth along the camera's

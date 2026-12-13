@@ -88,9 +88,9 @@ async def wait_until(ed: Editor, what: str, probe, timeout: float = 60.0):
         await asyncio.sleep(0.5)
 
 
-async def model_info(ed: Editor, entity) -> dict:
+async def model_info(ed: Editor, entity, **where) -> dict:
     async def loaded():
-        info = await ed.call("get_model_info", entity=entity)
+        info = await ed.call("get_model_info", entity=entity, **where)
         return info if not info["loading"] else None
     return await wait_until(ed, "the model to load", loaded)
 
@@ -181,6 +181,29 @@ async def test_node_material_error_names_root(ed: Editor):
     drawn = harness.find_key(info["mesh_nodes"][0]["drawn_by"], "id", "entity_id")
     ed.check(drawn != shark, f"each node draws its own mesh: {info['mesh_nodes']!r}")
     await ed.call("set_properties", entity=drawn, values={"mesh": {"castShadows": False}})
+
+
+async def test_delete_model_part_names_the_model(ed: Editor):
+    """#1061: delete_entities on an imported part of a model fails naming the model and what works:
+    the part made inactive (kept when the scene is saved and reopened), or the whole model deleted."""
+    sid = (await ed.call("create_scene", name="Parts", type="3D", path="scenes/Parts"))["scene"]["id"]
+    crate = (await ed.call("create_entity", scene=sid, type="model", name="Crate", model="assets/models/box.gltf"))["entity_id"]
+    info = await model_info(ed, crate, scene=sid)
+    part = harness.find_key(info["mesh_nodes"][0]["drawn_by"], "id", "entity_id")
+    ed.check(part not in (None, crate), f"a child GameObject draws the mesh: {info['mesh_nodes']!r}")
+    msg = await ed.check_error("delete_entities", scene=sid, entities=[part], contains="\"Crate\"")
+    ed.check_in("set_entity_state", msg, "the error names the way to hide the part")
+    ed.check("locked child of another component" not in msg, f"not the generic refusal: {msg}")
+
+    await ed.call("set_entity_state", scene=sid, entity=part, active=False)
+    await ed.call("save_scene", scene=sid)
+    await ed.call("close_scene", scene=sid, unsaved="discard")
+    sid = (await ed.call("open_scene", scene="scenes/Parts.scene"))["scene"]["id"]
+    await model_info(ed, "Crate", scene=sid)
+    hidden = await ed.call("find_entities", scene=sid, under="Crate", active=False)
+    ed.check(hidden["count"] >= 1, f"the part stays inactive after a reopen: {hidden}")
+    await ed.call("delete_entities", scene=sid, entities=["Crate"])
+    await ed.call("close_scene", scene=sid, unsaved="discard")
 
 
 async def test_create_entity_animation_entities_false(ed: Editor):

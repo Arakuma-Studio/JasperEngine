@@ -3099,6 +3099,8 @@ PROPERTY_OVERRIDES = {
     ('RayReturn', 'gameObject'): ('GameObject|nil', False),
     ('RayReturn', 'rigidbody'): ('Rigidbody|Rigidbody2D|nil', False),
     ('RayReturn', 'transform'): ('GameObject|nil', False),
+    # docs/specs/physics-gameplay-volumes.md R23: the material of the part hit, nil without one
+    ('RayReturn', 'physicsMaterial'): ('PhysicsMaterial|nil', False),
     ('NativeCall', 'errorMessage'): ('string|nil', False),
     ('HttpResponse', 'headers'): ('table<string, string>', True),
     ('HttpResponse', 'body'): ('string', False),
@@ -3309,6 +3311,21 @@ for _name, _shape, _args in (
     OVERRIDES[('Physics', 'check' + _name)] = {
         'doc': [f'Whether any collider touches the {_shape}, stopping at the first (Unity Physics.Check{_name}).'],
         'overloads': [([('scene', 'Scene')] + _args + _Q3, 'boolean')]}
+# docs/specs/physics-gameplay-volumes.md R4: the launch solver and the arc's sweep (PhysicsLaunchLua.cpp,
+# lua_CFunctions); options: stubs/Physics.lua
+for _cls, _vec, _units in (('Physics', 'Vector3', ''), ('Physics2D', 'Vector2', ' (points)')):
+    OVERRIDES[(_cls, 'solveLaunch')] = {
+        'doc': [f'The velocity that takes a point from `from` to `to`{_units} under gravity: given options.flightTime (always',
+                'reaches) or options.speed with arc "low" or "high". Returns velocity, flightTime; nil, minSpeed when the speed',
+                'cannot reach. options.rigidbody takes its gravity, damping and the fixed step so the body lands on `to`.',
+                'An optional Scene first gives the gravity (else the current scene\'s).'],
+        'overloads': [([('scene?', 'Scene'), ('from', _vec), ('to', _vec), ('options', 'LaunchSolveOptions')], f'{_vec}|nil, number')]}
+    OVERRIDES[(_cls, 'predictTrajectory')] = {
+        'doc': [f'The arc of a point launched at `velocity`{_units}, one point per fixed step, and the first collider a sphere',
+                'of options.radius (0: a ray) swept along it hits (triggers ignored unless options.triggers says).',
+                'Returns points, hit (nil for none), time (the hit\'s, else the last point\'s).'],
+        'overloads': [([('scene?', 'Scene'), ('position', _vec), ('velocity', _vec), ('options?', 'TrajectoryQueryOptions')],
+                       f'{_vec}[], RayReturn|nil, number')]}
 OVERRIDES[('Physics', 'closestPoint')] = {
     'doc': ['The point of a convex collider nearest to `point`, `point` itself inside (Unity Physics.ClosestPoint);',
             'an error for a mesh or heightfield collider.'],
@@ -3521,6 +3538,33 @@ OVERRIDES[('VisualEffect', 'onMarker')] = {
     'doc': ['Calls `handler` each time playback crosses the marker going forward (never on a seek); replaces the',
             'previous handler of that marker.'],
     'overloads': [([('marker', 'string'), ('handler', 'fun(name: string)')], '')]}
+
+# Runtime decals (docs/specs/scene-rendering-controls.md R32, R39, R40; DecalProjectorLua.cpp): plain
+# lua_CFunctions taking an options table (DecalSpawnOptions in engine/core/script/binding/stubs/Decals.lua)
+OVERRIDES[('Decals', 'spawn')] = {
+    'doc': ['Puts a decal on the opaque meshes and Terrain in a box centred on `point`, projected along `-normal`;',
+            '`size` is a number (a square as deep as wide) or a Vector3 (width, height, depth). `material` is a',
+            '`.material` on a mesh of the running scenes, or a texture path drawn alpha-blended. Returns its handle,',
+            'or nil with the reason in the log when nothing can receive it. Drawn from the next frame (clipped on',
+            'a job); a full pool (Decals.max()) recycles the oldest non-permanent decal; a moving receiver drops it.',
+            '`local id = Decals.spawn("Decals/hole.png", hit.point, hit.normal, 0.2, {lifetime = 20, fade = 2})`'],
+    'overloads': [([('material', 'string'), ('point', 'Vector3'), ('normal', 'Vector3'), ('size', 'number|Vector3'),
+                    ('options?', 'DecalSpawnOptions')], 'integer|nil')]}
+OVERRIDES[('Decals', 'remove')] = {
+    'doc': ['Removes the decal; false when it is not alive.'],
+    'overloads': [([('handle', 'integer')], 'boolean')]}
+OVERRIDES[('Decals', 'clear')] = {
+    'doc': ['Removes every runtime decal of the scene (default Engine.scene).'],
+    'overloads': [([('scene?', 'Scene')], '')]}
+OVERRIDES[('Decals', 'count')] = {
+    'doc': ['The live runtime decals of the scene (default Engine.scene), those still being clipped included.'],
+    'overloads': [([('scene?', 'Scene')], 'integer')]}
+OVERRIDES[('Decals', 'max')] = {
+    'doc': ['The pool size: Project Settings > Graphics > Decals > Max Decals under the Device Tier\'s Max Decals.'],
+    'overloads': [([], 'integer')]}
+OVERRIDES[('Decals', 'isAlive')] = {
+    'doc': ['Whether the decal is still there (not removed, recycled, replaced, expired or dropped by its receiver).'],
+    'overloads': [([('handle', 'integer')], 'boolean')]}
 
 # HTML UI (phase 1, p1-lua): the element API's lua_CFunctions (they take Lua functions and
 # option tables, and raise errors with no C++ object alive)
@@ -3887,6 +3931,9 @@ PROPERTY_OVERRIDES[('Fog', 'profile')] = ('FogProfile|nil', False)
 PROPERTY_OVERRIDES[('AmbienceZoneComponent', 'events')] = ('string[]', True)
 PROPERTY_OVERRIDES[('AmbienceZoneComponent', 'size')] = ('Vector3', True)
 PROPERTY_OVERRIDES[('FogZone', 'profile')] = ('FogProfile|nil', False)
+# scene-rendering-controls.md R13: a .postprofile path or nil, and the resolved settings (a copy)
+PROPERTY_OVERRIDES[('PostProcessingVolume', 'profile')] = ('string|nil', False)
+PROPERTY_OVERRIDES[('Scene', 'resolvedPostProcessing')] = ('PostProcessingSettings', True)
 
 # S48 PixelFX player: lua_CFunctions taking a GameObject, an effect name and an options table
 # (PixelFXOptions in engine/core/script/binding/stubs/PixelFX.lua)

@@ -230,7 +230,7 @@ namespace vertex_color_gpu_test {
             Scene* current = &scene;
             return GpuEnvironment::runFrames([current](){
                 const auto system = current->getSystem<RenderSystem>();
-                return system->isAllLoaded() && !system->isVertexColorViewPending();
+                return system->isAllLoaded() && !system->isViewVariantPending();
             });
         }
 
@@ -273,7 +273,7 @@ TEST_F(VertexColorGpu, DrawModeShowsTheRawColours){
     render().setDrawMode(ViewDrawMode::SHADED);
     ASSERT_TRUE(settle());
     GpuEnvironment::drawFrames(6);
-    EXPECT_FALSE(render().isVertexColorViewPending());
+    EXPECT_FALSE(render().isViewVariantPending());
     EXPECT_NO_ENGINE_ERRORS();
 }
 

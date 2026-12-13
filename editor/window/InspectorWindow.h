@@ -94,6 +94,8 @@ namespace jasperengine::editor{
 
     // the Fog and Fog Zone inspectors' profile state (InspectorFogProfiles.cpp)
     struct InspectorFogState;
+    // the Post-processing Volume inspectors' state (InspectorPostProcessingVolumes.cpp)
+    struct InspectorPostVolumeState;
 
     struct InspectorVatState;
     struct InspectorVatStateDeleter{
@@ -534,6 +536,9 @@ namespace jasperengine::editor{
         // the view stops: an edit still held goes to the file, nothing is held for later
         void leaveMaterialAsset();
         // a .physicsmaterial path field (drop from the Project window, pick, clear) with undo
+        // the material field of physicsMaterialRow over any value: drop, pick, clear call `set` (one undo step each)
+        bool physicsMaterialField(const std::string& id, const std::string& label, const std::string& help, const std::string& current, bool mixed,
+                                  const std::function<void(const std::string&)>& set);
         bool physicsMaterialRow(ComponentType cpType, const std::string& property, const std::string& label,
                                 SceneProject* sceneProject, const std::vector<Entity>& entities, const std::string& help = "");
         void drawCreateCrowdDialog();
@@ -999,6 +1004,8 @@ namespace jasperengine::editor{
                               const reflect::FieldDesc& field, const std::string& path, const RowSettings& base);
         // what a component drawn by default shows after its rows (a warning)
         void drawDefaultComponentNotes(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities);
+        // Launch Pads and effectors (InspectorPhysicsVolumes.cpp, docs/specs/physics-gameplay-volumes.md R27)
+        void drawPhysicsVolumeNotes(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities);
 
         void drawTransform(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawMeshComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
@@ -1132,6 +1139,17 @@ namespace jasperengine::editor{
         // a profile edit's undo step, merging until the edit ends
         void pushFogProfileCommand(CommandHistory* history, Command* command, bool commit);
         Command* fogProfileEditCmd = nullptr;
+        // ---- Post-processing Volumes (InspectorPostProcessingVolumes.cpp, docs/specs/scene-rendering-controls.md R9, R10)
+        std::shared_ptr<InspectorPostVolumeState> postState;
+        InspectorPostVolumeState& postVolumeState();
+        // Mode, Size, Blend Distance, Priority, Weight, the Profile row, the profile's ticked
+        // fields and Add Field, the R3 / R6 warnings and the weight now (R9)
+        void drawPostProcessingVolumeComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        // the asset field and its menu (presets, Looks, the project's profiles, None), Used by N,
+        // New, Clone and Unlink (LinkPostProcessingProfileCmd)
+        void drawPostProcessingProfileRow(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities);
+        // a .postprofile picked in the Project window (R10); edits through pushFogProfileCommand
+        void drawPostProcessingProfileAsset(const std::filesystem::path& asset);
         // drawn by the next propertyHeader before the row's label (the Fog's Set by profile box)
         std::function<void()> propertyLabelPrefix;
         // shown by the next propertyHeader while its label is hovered (a script property's `tooltip`, S106 R115)

@@ -669,4 +669,32 @@ return E
     EXPECT_TRUE(truth("rawequal(OldEnemy.kind, ProbeOld.kind) and ProbeOld.kindName == 'old'")) << "the old copy's module is left alone";
 }
 
+// #1010 with views: Shared Script Modules off, an attached script and require() of the same copy
+// are two states, said once and by the file's path; a require of another copy of the path is not
+// the attached one's
+TEST_F(LuaContentViewsTest, AttachedCopyRequiredWarnsOnce) {
+    const char* enemy = "local E = { kindName = '%s' }\nfunction E:kind() return E.kindName end\nreturn E\n";
+    views.put(1, "scripts/Enemy.lua", fill(enemy, "old"));
+    views.put(2, "scripts/Enemy.lua", fill(enemy, "new"));
+    views.privateCopies[1]["scripts/Enemy.lua"] = 1;
+    views.put(1, "probe/old.lua", "return require('scripts.Enemy')");
+    views.scenes[9102] = 2;
+    const std::string warning = "scripts/Enemy.lua is attached to a GameObject and also loaded with require()";
+    test::TestSystem::get().clearLogs();
+
+    TestScene newScene(9102);
+    const Entity entity = newScene.add("scripts/Enemy.lua");
+    LuaBinding::createLuaScripts(&newScene.scene);
+    EXPECT_EQ(call(newScene.entry(entity), "kind"), "new");
+    ASSERT_EQ(lua("ProbeOld = require('probe.old')"), "");
+    EXPECT_EQ(text("ProbeOld.kindName"), "old");
+    EXPECT_EQ(test::TestSystem::get().countLogs(D_LOG_WARN, warning), 0u) << "another copy of the path";
+
+    ASSERT_EQ(lua("Newest = require('scripts.Enemy')"), "");
+    EXPECT_EQ(text("Newest.kindName"), "new");
+    EXPECT_EQ(test::TestSystem::get().countLogs(D_LOG_WARN, warning), 1u) << "the attached copy required";
+    ASSERT_EQ(lua("Newest = require('scripts.Enemy')"), "");
+    EXPECT_EQ(test::TestSystem::get().countLogs(D_LOG_WARN, warning), 1u) << "once, not per call";
+}
+
 }  // namespace LuaContentViewsTest_cpp

@@ -199,6 +199,7 @@ const std::vector<EntityKind>& entityKinds() {
         {"fog", EntityCreationType::FOG, "Fog"},
         {"local_volumetric_fog", EntityCreationType::LOCAL_VOLUMETRIC_FOG, "Local Volumetric Fog"},
         {"fog_zone", EntityCreationType::FOG_ZONE, "Fog Zone"},
+        {"post_processing_volume", EntityCreationType::POST_PROCESSING_VOLUME, "Post-processing Volume"},
         {"volumetric_clouds", EntityCreationType::VOLUMETRIC_CLOUDS, "Volumetric Clouds"},
         {"decal_projector", EntityCreationType::DECAL_PROJECTOR, "Decal Projector"},
         {"reflection_probe", EntityCreationType::REFLECTION_PROBE, "Reflection Probe"},
@@ -253,6 +254,18 @@ const std::vector<EntityKind>& entityKinds() {
         {"lattice", EntityCreationType::LATTICE, "Lattice"}
     };
     return kinds;
+}
+
+// the kinds that draw a 3D mesh (a flat quad is a 2D scene's own)
+bool isSolidMesh(EntityCreationType type) {
+    switch (type) {
+        case EntityCreationType::BOX: case EntityCreationType::PLANE: case EntityCreationType::WALL:
+        case EntityCreationType::SPHERE: case EntityCreationType::CYLINDER: case EntityCreationType::CONE:
+        case EntityCreationType::CAPSULE: case EntityCreationType::TORUS: case EntityCreationType::MODEL:
+            return true;
+        default:
+            return false;
+    }
 }
 
 const EntityKind* findKind(const std::string& given) {
@@ -839,6 +852,20 @@ void createEntityRun(const CallPtr& call, bool waited) {
             extra = " Bound to " + std::to_string(bound.size()) + " target(s); edit it with edit_lattice.";
             for (const Json& note : notes) extra += " " + note.get<std::string>();
         }
+        // #1065: a Text is a UI element wherever it is made; world text is a World Space UI Document
+        if (kind->type == EntityCreationType::TEXT && current->sceneType == SceneType::SCENE_3D) {
+            data["next"] = "This Text is a UI element (a RectTransform in canvas pixels), not world text. For text placed and "
+                           "sized in the 3D world (Unity TextMesh, a World Space canvas): create_ui_document {html, properties: "
+                           "{render_mode: \"world\", billboard: true}} on a GameObject in the scene (jasper://docs/html-ui, World "
+                           "Space documents).";
+        }
+        if (isSolidMesh(kind->type)) {
+            Entity camera = current->mainCamera != NULL_ENTITY ? current->mainCamera : current->scene->getCamera();
+            if (current->scene->isDefaultCamera(camera)) camera = NULL_ENTITY;
+            // an orthographic 2D camera ordering meshes by Sorting Layer is what a 2D scene is for
+            const std::string next = depthTest2DNext(current, camera);
+            if (!next.empty()) data["next"] = next;
+        }
         call->ok("Created " + std::string(kind->label) + " \"" + current->scene->getEntityName(entity) + "\" [" +
                  std::to_string(entity) + "] at " + data["entity"]["path"].get<std::string>() + " (one undo step)." + extra, data);
     };
@@ -1325,9 +1352,9 @@ void registerEntityTools(McpRegistry& registry) {
         tool.name = "create_entity";
         tool.title = "Create Entity";
         tool.description =
-            "GameObject > Create: parent, name (default: Unity's), transform, components, values ({component: "
-            "{property: value}} or set_properties changes). empty: Transform only; bare: no components; model: a "
-            "file; lattice: binds targets. id: kept on rebuilds (1001+, free).";
+            "GameObject > Create: parent, name, transform, components, values ({component: {property: value}} or "
+            "set_properties changes). empty: Transform; bare: nothing; model: a file; lattice: binds targets. id: kept "
+            "on rebuilds (1001+, free).";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"type", withDefault(stringEnum("", types), "empty")},

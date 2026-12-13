@@ -18,6 +18,9 @@
 #include "component/WaterVolumeComponent.h"
 #include "component/WaterExcluderComponent.h"
 #include "component/BuoyancyComponent.h"
+#include "component/EffectorComponents.h"
+#include "physics/LaunchSolver.h"
+#include "registry/PhysicsLayers.h"
 #include "component/SplineAnimateComponent.h"
 #include "component/SplineExtrudeComponent.h"
 #include "component/SplineInstantiateComponent.h"
@@ -36,6 +39,7 @@
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
 #include "component/AmbienceZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/VolumetricCloudsComponent.h"
 #include "render/shadow/ShadowTypes.h"
 #include "render/LodFade.h"
@@ -213,6 +217,9 @@ namespace luabridge
     template<> struct Stack<jasperengine::WaterExcluderShape> : EnumWrapper<jasperengine::WaterExcluderShape>{};
     template<> struct Stack<jasperengine::WaterWakeResolution> : EnumWrapper<jasperengine::WaterWakeResolution>{};
     template<> struct Stack<jasperengine::BuoyancyColumns> : EnumWrapper<jasperengine::BuoyancyColumns>{};
+    template<> struct Stack<jasperengine::LaunchMode> : EnumWrapper<jasperengine::LaunchMode>{};
+    template<> struct Stack<jasperengine::EffectorForceTarget> : EnumWrapper<jasperengine::EffectorForceTarget>{};
+    template<> struct Stack<jasperengine::PhysicsDebugColor> : EnumWrapper<jasperengine::PhysicsDebugColor>{};
     template<> struct Stack<jasperengine::spline::SplineType> : EnumWrapper<jasperengine::spline::SplineType>{};
     template<> struct Stack<jasperengine::spline::TangentMode> : EnumWrapper<jasperengine::spline::TangentMode>{};
     template<> struct Stack<jasperengine::SplineExtrudeShape> : EnumWrapper<jasperengine::SplineExtrudeShape>{};
@@ -255,11 +262,13 @@ namespace luabridge
     template<> struct Stack<jasperengine::FogVolumeFalloff> : EnumWrapper<jasperengine::FogVolumeFalloff>{};
     template<> struct Stack<jasperengine::FogZoneShape> : EnumWrapper<jasperengine::FogZoneShape>{};
     template<> struct Stack<jasperengine::AmbienceZoneShape> : EnumWrapper<jasperengine::AmbienceZoneShape>{};
+    template<> struct Stack<jasperengine::PostProcessingVolumeShape> : EnumWrapper<jasperengine::PostProcessingVolumeShape>{};
     template<> struct Stack<jasperengine::CloudsPreset> : EnumWrapper<jasperengine::CloudsPreset>{};
     template<> struct Stack<jasperengine::CloudsRendering> : EnumWrapper<jasperengine::CloudsRendering>{};
     template<> struct Stack<jasperengine::AtmosphereQuality> : EnumWrapper<jasperengine::AtmosphereQuality>{};
     template<> struct Stack<jasperengine::AtmosphereQualityOverride> : EnumWrapper<jasperengine::AtmosphereQualityOverride>{};
     template<> struct Stack<jasperengine::CameraType> : EnumWrapper<jasperengine::CameraType>{};
+    template<> struct Stack<jasperengine::CameraUpdateMode> : EnumWrapper<jasperengine::CameraUpdateMode>{};
     template<> struct Stack<jasperengine::PlayMode> : EnumWrapper<jasperengine::PlayMode>{};
     template<> struct Stack<jasperengine::FrustumPlane> : EnumWrapper<jasperengine::FrustumPlane>{};
     template<> struct Stack<jasperengine::LightType> : EnumWrapper<jasperengine::LightType>{};

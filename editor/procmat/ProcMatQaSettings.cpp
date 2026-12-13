@@ -16,6 +16,8 @@ const std::vector<ProcMatQaField>& jasperengine::editor::procmat::procMatQaField
         {"materials.qa.roughness_min_range", "roughnessMinRange", "Roughness Min Range", "A roughness range (p99 - p1) below this warns that it is flat.", &S::roughnessMinRange, nullptr, 0, 1},
         {"materials.qa.metallic_mid_percent", "metallicMidPercent", "Metallic Mid (%)", "Share of the texels between 0.1 and 0.9 metallic that warns: metals are near 0 or 1.", &S::metallicMidPercent, nullptr, 0, 100},
         {"materials.qa.fix_rounds", "fixRounds", "Fix Rounds", "Consecutive failures of a check after which an agent stops and reports.", nullptr, &S::fixRounds, 1, 10},
+        {"materials.qa.validate_albedo_min_luminance", "validateAlbedoMinLuminance", "Validate Albedo Min Luminance", "The Scene view's Validate Albedo Draw Mode draws a non-metal albedo red below this sRGB luminance (0 to 255).", &S::validateAlbedoMin, nullptr, 0, 255},
+        {"materials.qa.validate_albedo_max_luminance", "validateAlbedoMaxLuminance", "Validate Albedo Max Luminance", "The Scene view's Validate Albedo Draw Mode draws a non-metal albedo blue above this sRGB luminance (0 to 255).", &S::validateAlbedoMax, nullptr, 0, 255},
     };
     return fields;
 }
