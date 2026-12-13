@@ -1816,10 +1816,25 @@ bool HtmlUIInspector::pointerTarget(Scene* scene, Entity entity, const std::stri
             out.blocked = "nothing takes the pointer at its centre " + at + " (pointer-events: none on it, or an ancestor clips it there)";
         }else if (!isInclusiveAncestor(pick, hit)){
             std::string cover;
-            if (hit->GetOwnerDocument() == doc.document)
+            Rml::ElementDocument* owner = hit->GetOwnerDocument();
+            if (owner == doc.document){
                 cover = refs.of(hit);
-            else
-                cover = (hit->GetId().empty() ? "<" + hit->GetTagName() + ">" : "#" + hit->GetId()) + " of another document";
+            }else{
+                // another document of the context: its page (a listener makes it take presses) or an element, and its file
+                if (hit == owner || hit == hc::LuaHooks::body(owner))
+                    cover = hit == owner ? "the page (<html>)" : "the page (<body>)";
+                else
+                    cover = hit->GetId().empty() ? "<" + hit->GetTagName() + ">" : "#" + hit->GetId();
+                std::string file;
+                for (Entity other : HtmlUIInspector::documents(doc.scene)){
+                    if (doc.system->getDocument(other) != owner)
+                        continue;
+                    if (const UIDocumentComponent* component = doc.scene->findComponent<UIDocumentComponent>(other))
+                        file = component->filename;
+                    break;
+                }
+                cover += " of " + (file.empty() ? std::string("another document") : file);
+            }
             out.blocked = "its centre " + at + " is under " + cover + ", which takes the pointer there: close or move what covers it first";
         }
     }
