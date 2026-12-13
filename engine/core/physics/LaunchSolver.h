@@ -44,7 +44,7 @@ namespace jasperengine{
         BOX2D
     };
 
-    struct LaunchOptions{
+    struct LaunchSolveOptions{
         LaunchMode mode = LaunchMode::FIXED_FLIGHT_TIME;
         float flightTime = 1.5f;
         float speed = 15.0f;
@@ -82,7 +82,7 @@ namespace jasperengine{
 
     class JASPERENGINE_API LaunchSolver{
     public:
-        static LaunchSolution solve(const Vector3& from, const Vector3& to, const Vector3& gravity, const LaunchOptions& options);
+        static LaunchSolution solve(const Vector3& from, const Vector3& to, const Vector3& gravity, const LaunchSolveOptions& options);
 
         // The velocity that lands on `to` after `steps` integration steps of h (the discrete form)
         static Vector3 velocityForSteps(const Vector3& from, const Vector3& to, const Vector3& gravity, float drag, float h,
@@ -98,7 +98,7 @@ namespace jasperengine{
                              std::vector<Vector3>& points);
 
         // Why the solve's inputs cannot be used, or null
-        static const char* invalidOptions(const LaunchOptions& options);
+        static const char* invalidOptions(const LaunchSolveOptions& options);
 
         // Sweeps `points` segment by segment with cast(from, unitDirection, length) -> RayReturn
         // (its distance in world units along the segment); at the first hit the points end where the

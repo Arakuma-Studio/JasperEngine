@@ -59,7 +59,7 @@ namespace {
 TEST(LaunchSolver, FlightTimeReachesTheTargetContinuous){
     const Vector3 from(0.0f, 1.0f, 0.0f);
     const Vector3 to(12.0f, 4.0f, -5.0f);
-    LaunchOptions options;
+    LaunchSolveOptions options;
     options.flightTime = 1.25f;
     const LaunchSolution solution = LaunchSolver::solve(from, to, GRAVITY, options);
     ASSERT_TRUE(solution.reachable);
@@ -74,7 +74,7 @@ TEST(LaunchSolver, FlightTimeReachesTheTargetContinuous){
 TEST(LaunchSolver, FlightTimeWithDragReachesTheTarget){
     const Vector3 from(0.0f, 0.0f, 0.0f);
     const Vector3 to(20.0f, 0.0f, 0.0f);
-    LaunchOptions options;
+    LaunchSolveOptions options;
     options.flightTime = 2.0f;
     options.drag = 0.4f;
     const LaunchSolution solution = LaunchSolver::solve(from, to, GRAVITY, options);
@@ -89,7 +89,7 @@ TEST(LaunchSolver, DiscreteStepsLandExactlyForJoltAndBox2D){
     const Vector3 to(9.0f, -1.0f, 7.0f);
     for (LaunchDamping damping : {LaunchDamping::JOLT, LaunchDamping::BOX2D}){
         for (float drag : {0.0f, 0.05f, 0.5f}){
-            LaunchOptions options;
+            LaunchSolveOptions options;
             options.flightTime = 1.3f;
             options.drag = drag;
             options.timeStep = 1.0f / 60.0f;
@@ -107,7 +107,7 @@ TEST(LaunchSolver, DiscreteStepsLandExactlyForJoltAndBox2D){
 TEST(LaunchSolver, FixedSpeedLowAndHighArcsKeepTheSpeedAndReach){
     const Vector3 from(0.0f, 0.0f, 0.0f);
     const Vector3 to(15.0f, 2.0f, 4.0f);
-    LaunchOptions options;
+    LaunchSolveOptions options;
     options.speed = 16.0f;
     options.mode = LaunchMode::FIXED_SPEED_LOW_ARC;
     const LaunchSolution low = LaunchSolver::solve(from, to, GRAVITY, options);
@@ -126,7 +126,7 @@ TEST(LaunchSolver, FixedSpeedLowAndHighArcsKeepTheSpeedAndReach){
 TEST(LaunchSolver, FixedSpeedWithDragKeepsTheSpeedAndReaches){
     const Vector3 from(0.0f, 0.0f, 0.0f);
     const Vector3 to(18.0f, 3.0f, 0.0f);
-    LaunchOptions options;
+    LaunchSolveOptions options;
     options.speed = 20.0f;
     options.drag = 0.3f;
     for (LaunchMode mode : {LaunchMode::FIXED_SPEED_LOW_ARC, LaunchMode::FIXED_SPEED_HIGH_ARC}){
@@ -141,7 +141,7 @@ TEST(LaunchSolver, FixedSpeedWithDragKeepsTheSpeedAndReaches){
 TEST(LaunchSolver, UnreachableReturnsTheMinimumSpeed){
     const Vector3 from(0.0f, 0.0f, 0.0f);
     const Vector3 to(30.0f, 5.0f, 0.0f);
-    LaunchOptions options;
+    LaunchSolveOptions options;
     options.mode = LaunchMode::FIXED_SPEED_LOW_ARC;
     options.speed = 10.0f;
     const LaunchSolution solution = LaunchSolver::solve(from, to, GRAVITY, options);
@@ -159,7 +159,7 @@ TEST(LaunchSolver, UnreachableReturnsTheMinimumSpeed){
 TEST(LaunchSolver, ZeroGravityIsAStraightLine){
     const Vector3 from(1.0f, 1.0f, 1.0f);
     const Vector3 to(4.0f, 5.0f, 1.0f);
-    LaunchOptions options;
+    LaunchSolveOptions options;
     options.mode = LaunchMode::FIXED_SPEED_HIGH_ARC;
     options.speed = 10.0f;
     const LaunchSolution solution = LaunchSolver::solve(from, to, Vector3(0.0f, 0.0f, 0.0f), options);
@@ -169,7 +169,7 @@ TEST(LaunchSolver, ZeroGravityIsAStraightLine){
 }
 
 TEST(LaunchSolver, InvalidOptionsAreRefused){
-    LaunchOptions options;
+    LaunchSolveOptions options;
     options.flightTime = 0.0f;
     EXPECT_NE(LaunchSolver::invalidOptions(options), nullptr);
     EXPECT_FALSE(LaunchSolver::solve(Vector3(0, 0, 0), Vector3(1, 0, 0), GRAVITY, options).reachable);
@@ -181,7 +181,7 @@ TEST(LaunchSolver, InvalidOptionsAreRefused){
 TEST(LaunchSolver, PredictFollowsTheIntegratorAndFitsMaxPoints){
     const Vector3 from(0.0f, 0.0f, 0.0f);
     const Vector3 to(10.0f, 0.0f, 0.0f);
-    LaunchOptions launch;
+    LaunchSolveOptions launch;
     launch.flightTime = 1.0f;
     launch.timeStep = 1.0f / 60.0f;
     const LaunchSolution solution = LaunchSolver::solve(from, to, GRAVITY, launch);
@@ -232,7 +232,7 @@ TEST(LaunchSolver, SweepStopsAtTheFirstHit){
 TEST(LaunchSolver, SidewaysGravityTargetBelowAndStraightUp){
     // gravity along +X: a discrete Jolt solve lands where an independent integration puts it
     const Vector3 sideways(9.81f, 0.0f, 0.0f);
-    LaunchOptions options;
+    LaunchSolveOptions options;
     options.flightTime = 1.0f;
     options.timeStep = 1.0f / 60.0f;
     LaunchSolution solution = LaunchSolver::solve(Vector3(0, 0, 0), Vector3(0, 10, 3), sideways, options);
@@ -241,7 +241,7 @@ TEST(LaunchSolver, SidewaysGravityTargetBelowAndStraightUp){
 
     // a target 5 m below, Fixed Speed both arcs: the speed kept, the target reached
     for (LaunchMode mode : {LaunchMode::FIXED_SPEED_LOW_ARC, LaunchMode::FIXED_SPEED_HIGH_ARC}){
-        LaunchOptions speed;
+        LaunchSolveOptions speed;
         speed.mode = mode;
         speed.speed = 10.0f;
         solution = LaunchSolver::solve(Vector3(0, 5, 0), Vector3(8, 0, 0), GRAVITY, speed);
@@ -252,7 +252,7 @@ TEST(LaunchSolver, SidewaysGravityTargetBelowAndStraightUp){
     EXPECT_LT(solution.minSpeed, std::sqrt(9.81f * (-5.0f + std::sqrt(25.0f + 64.0f))) + 0.01f) << "below: less than level ground needs";
 
     // straight up 3 m at 10 m/s: the low arc rises, the high one comes back down onto it
-    LaunchOptions up;
+    LaunchSolveOptions up;
     up.mode = LaunchMode::FIXED_SPEED_LOW_ARC;
     up.speed = 10.0f;
     solution = LaunchSolver::solve(Vector3(0, 0, 0), Vector3(0, 3, 0), GRAVITY, up);
@@ -275,7 +275,7 @@ TEST(LaunchSolver, SidewaysGravityTargetBelowAndStraightUp){
 // R2: the least speed with drag (the search), checked against an independent integration: a hair
 // above it reaches, a hair below does not
 TEST(LaunchSolver, MinimumSpeedWithDrag){
-    LaunchOptions options;
+    LaunchSolveOptions options;
     options.mode = LaunchMode::FIXED_SPEED_LOW_ARC;
     options.speed = 1.0f;
     options.drag = 0.3f;
@@ -294,7 +294,7 @@ TEST(LaunchSolver, MinimumSpeedWithDrag){
 // The high arc is capped at maxFlightTime: a speed above what that flight needs throws on the
 // capped flight, at that flight's (lower) speed, and still lands
 TEST(LaunchSolver, HighArcCappedAtMaxFlightTime){
-    LaunchOptions options;
+    LaunchSolveOptions options;
     options.mode = LaunchMode::FIXED_SPEED_HIGH_ARC;
     options.speed = 500.0f;
     options.maxFlightTime = 4.0f;
