@@ -728,7 +728,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.htmlui_jobs) }}
     env:
-      JASPER_CI_REPRO: ${{ matrix.shard && format('HTMLUI_SHARD={0} ', matrix.shard) || '' }}JASPER_HTMLUI_PERF_SLACK=3 tools/build.sh htmlui-tests
+      JASPER_CI_REPRO: ${{ matrix.shard && format('HTMLUI_SHARD={0} ', matrix.shard) || '' }}JASPER_HTMLUI_PERF_SLACK=3 WERROR=1 tools/build.sh htmlui-tests
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -760,7 +760,7 @@ jobs:
           args=""
           [[ -n "$FILTER" ]] && args="HTMLUI_TEST_ARGS=$(printf %q "--gtest_filter=$FILTER") "
           [[ -n "$SHARD" ]] && args="HTMLUI_SHARD=$SHARD $args"
-          tools/ci/logged.sh htmlui "${BUILD_ONLY}JASPER_HTMLUI_PERF_SLACK=3 ${args}tools/build.sh htmlui-tests"
+          tools/ci/logged.sh htmlui "${BUILD_ONLY}JASPER_HTMLUI_PERF_SLACK=3 ${args}WERROR=1 tools/build.sh htmlui-tests"
 
       - name: Ninja deps dumps
         if: github.event_name == 'push'
