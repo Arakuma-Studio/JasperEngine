@@ -573,7 +573,8 @@ class Rules(unittest.TestCase):
                 self.assertTrue(r["lanes"]["linux"]["run"] and r["lanes"]["windows"]["run"], f)
         for f in ("engine/platform/apple/Renderer.mm", "engine/platform/apple/ios/Foo.mm", "engine/platform/mac/MacViewMetal.mm",
                   "engine/workspaces/xcode/JasperEngine.xcodeproj/project.pbxproj", "engine/workspaces/xcode/ios/Info.plist",
-                  "tools/xcode_sync_sources.py", "tools/test_xcode_sync_sources.py", "engine/shaders/msl21ios.h",
+                  "tools/xcode_sync_sources.py", "tools/particles/xcode_sync_particles.py", "tools/test_xcode_sync_sources.py",
+                  "engine/shaders/msl21ios.h",
                   "tools/ci/macos.sh", "tools/ci/platform-common.sh", ".github/actions/report/action.yml"):
             r = decide("pull_request", plan([f, "editor/App.cpp"]))
             for name in pl.APPLE_LANES:

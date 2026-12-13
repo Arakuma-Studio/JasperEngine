@@ -145,3 +145,13 @@ A level's camera can follow a player that survives scene loads (`DontDestroyOnLo
 While it is enabled, Camera Follow owns the camera's Transform. If a script also moves the
 camera, Camera Follow wins and the Inspector warns you. A Camera Shaker on the same camera shakes
 on top of the followed position.
+
+### Obstacle Avoidance
+
+Open **Obstacle Avoidance** and turn on **Avoid Obstacles** (3D cameras) so the camera never ends up
+inside a wall: a sphere of **Radius** is cast from the target (plus Look At's Offset) to where the
+camera would be, against **Layers**. When something blocks it, the camera moves in front of it at
+once, never closer than **Min Distance**; when the view is clear again it goes back out over
+**Recover Time**. The target's own GameObjects (its whole hierarchy) never count, and a low ceiling
+lowers a camera that sits above the target. In Play the foldout shows what blocks the view and how
+far the camera is. Off, nothing is cast and the camera behaves as before.

@@ -9,6 +9,7 @@
 #include "pool/SoundPool.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/AudioSnapshotComponent.h"
 #include "component/AudioSourceComponent.h"
 #include "component/CameraComponent.h"
@@ -335,6 +336,34 @@ namespace {
                  .format = "%.2f"),
     };
 
+    // ---------------------------------------------------------------- Ambience Zone (docs/specs/ambience-zones.md R7, R18)
+
+    bool ambienceZoneSphere(const void* zone) { return static_cast<const AmbienceZoneComponent*>(zone)->shape == AmbienceZoneShape::SPHERE; }
+    bool ambienceZoneBox(const void* zone) { return static_cast<const AmbienceZoneComponent*>(zone)->shape == AmbienceZoneShape::BOX; }
+
+    constexpr FieldDesc kAmbienceZoneFields[] = {
+        JE_FIELD(AmbienceZoneComponent, enabled),
+        JE_FIELD(AmbienceZoneComponent, shape, .enumDesc = &enums::kAmbienceZoneShape,
+                 .tooltip = "A sphere or a box round the GameObject: its Transform moves, turns and scales it. A 2D scene tests it in XY."),
+        JE_FIELD(AmbienceZoneComponent, radius, .ops = &ops::FiniteFloat, .flags = OmitIfNonFinite, .unit = Unit::Meters, .min = 0.0f,
+                 .step = 0.1f, .format = "%.2f", .tooltip = "The sphere's radius before the Transform's largest scale.",
+                 .visibleIf = &ambienceZoneSphere),
+        JE_FIELD(AmbienceZoneComponent, size, .unit = Unit::Meters, .min = 0.0f, .tooltip = "The box's size before the Transform's scale, centred on it.",
+                 .visibleIf = &ambienceZoneBox),
+        JE_FIELD(AmbienceZoneComponent, priority,
+                 .tooltip = "Of the zones the listener is in, the highest priority plays (the nearest centre on a tie)."),
+        JE_FIELD(AmbienceZoneComponent, requireLineOfSight, .flags = OmitIfDefault, .label = "Require Line Of Sight",
+                 .tooltip = "It counts only while no collider is between the listener and its centre (a ray four times a second)."),
+        JE_FIELD(AmbienceZoneComponent, events, .flags = OmitIfDefault | ListWhole, .asset = AssetKind::SoundEvent,
+                 .label = "Events",
+                 .tooltip = "Sound Events it plays: looping beds, scattered events (Scatter Around Listener), or one-shots once on entry."),
+        JE_FIELD(AmbienceZoneComponent, snapshot, .flags = OmitIfDefault, .label = "Snapshot",
+                 .tooltip = "A mixer snapshot reached while the zone plays; empty: none. Leaving gives back the one before."),
+        JE_FIELD(AmbienceZoneComponent, fadeTime, .ops = &ops::FiniteFloat, .flags = OmitIfNonFinite, .unit = Unit::Seconds, .min = 0.0f,
+                 .step = 0.05f, .format = "%.2f", .label = "Fade Time",
+                 .tooltip = "Seconds of the crossfade into this zone, and out of it when the listener leaves every zone."),
+    };
+
     // ---------------------------------------------------------------- Mixer Snapshot action (S40 R18)
 
     constexpr FieldDesc kAudioSnapshotFields[] = {
@@ -419,6 +448,13 @@ const ComponentDesc kAudioReverbZoneDesc{
     .displayName = "Audio Reverb Zone", .icon = ICON_FA_TOWER_BROADCAST,
     .body = JE_STRUCT_DESC(AudioReverbZoneComponent, "AudioReverbZoneComponent", kAudioReverbZoneFields),
     .hasEnabled = true, .structural = true, JE_COMPONENT_ACCESS(AudioReverbZoneComponent),
+};
+
+const ComponentDesc kAmbienceZoneDesc{
+    .type = ComponentType::AmbienceZoneComponent, .cppName = "AmbienceZoneComponent", .key = "ambiencezone", .displayName = "Ambience Zone",
+    .icon = ICON_FA_TREE,
+    .body = JE_STRUCT_DESC(AmbienceZoneComponent, "AmbienceZoneComponent", kAmbienceZoneFields),
+    .hasEnabled = true, .structural = true, JE_COMPONENT_ACCESS(AmbienceZoneComponent),
 };
 
 const ComponentDesc kAudioSourceDesc{

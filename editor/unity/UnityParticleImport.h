@@ -29,7 +29,10 @@ namespace jasperengine::editor::unity {
         std::filesystem::path file;            // the .prefab / .unity
         std::filesystem::path engineProject;   // the engine project the files go into
         std::string object;                    // a GameObject path ("Player/Camera/EndParticles"); empty: every root with systems
-        std::string dest = "assets/fx";        // project-relative output folder
+        std::string dest = "assets/fx";        // project-relative output folder, inside the assets folder
+        // the engine project's assets folder (absolute); empty: project.yaml's assetsDir. The effects
+        // name their textures relative to it, as the runtime reads them (#1003)
+        std::filesystem::path assetsPath;
         std::filesystem::path unityProject;    // empty: the nearest ancestor with Assets/ and ProjectSettings/
         bool dryRun = false;                   // report only, no file written
         bool overwrite = false;                // false: a numbered name next to an existing prefab, existing materials and textures reused

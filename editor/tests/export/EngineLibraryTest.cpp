@@ -35,7 +35,7 @@ namespace {
 
     const char* const VERSION = "v1.2.3";
     const std::vector<std::string> ALL = {"htmlui", "video", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer",
-                                          "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx"};
+                                          "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx", "bundles"};
 
     toolchains::Probe readyProbe(const std::string& tool) {
         toolchains::Probe probe;

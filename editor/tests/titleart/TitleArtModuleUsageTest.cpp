@@ -86,7 +86,7 @@ TEST(TitleArtModuleUsage, VariantsCarryTheModule) {
     EXPECT_EQ(player::moduleDisplayName("titleart"), "Title Art (Realtime and Glyph Atlas)");
     for (const PlayerVariant& variant : PlayerRuntimes::variants()){
         const bool has = std::find(variant.modules.begin(), variant.modules.end(), "titleart") != variant.modules.end();
-        const bool lite = variant.name == "lite2d" || variant.name == "lite3d";
+        const bool lite = variant.name.rfind("lite", 0) == 0;
         EXPECT_EQ(has, !lite) << variant.name << ": full, ui and core carry titleart, the lite ones do not (R59)";
     }
     // R59: a Realtime title takes the smallest variant with the module

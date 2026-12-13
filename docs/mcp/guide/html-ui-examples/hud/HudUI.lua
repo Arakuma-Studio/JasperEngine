@@ -4,6 +4,8 @@
 --   HudUI:damage(n)   the shield takes it first, then health; the screen flashes red
 --   HudUI:fire()      one round less (false when the magazine is empty)
 --   HudUI:reload()    refills the magazine from the reserve
+--   HudUI:setObjective(gameObject)  the objective marker over a world target (clamped to the
+--                     screen's edge with an arrow when it is off screen); clearObjective() hides it
 -- Set the "demo" property to have it fire, reload and take damage by itself.
 ---@class HudUI : ScriptInstance
 ---@field demo boolean
@@ -46,6 +48,7 @@ function HudUI:init()
         ammo = MAGAZINE,
         reserve = 90,
         abilities = { { cooldown = 0 }, { cooldown = 65 }, { cooldown = 0 } },
+        objectiveDistance = "",
     })
     self.score = 12450
     self.elapsed = 0          -- game seconds since the start (pauses with the game)
@@ -61,6 +64,29 @@ end
 -- After the first load and every reload: the vignette starts hidden
 function HudUI:onDocumentLoad()
     byId(self.doc, "damage-vignette").style.opacity = "0"
+end
+
+-- The objective marker over `target` (a GameObject): on the screen's edge (56 px in from the safe
+-- area) when it is off screen, its distance in metres below the flag, dimmed behind walls
+---@param target GameObject
+function HudUI:setObjective(target)
+    local marker = byId(self.doc, "objective-marker")
+    self.doc:setWorldAnchor(marker, target, {
+        offset = Vector3(0, 1.5, 0),
+        offscreen = "clamp",
+        margin = 56,
+        occlusion = true,
+    })
+    marker.classList:add("active")
+    self.objective = marker
+    self.shownMetres = -1
+end
+
+function HudUI:clearObjective()
+    if not self.objective then return end
+    self.doc:clearWorldAnchor(self.objective)
+    self.objective.classList:remove("active")
+    self.objective = nil
 end
 
 ---@param amount number
@@ -112,6 +138,16 @@ function HudUI:onUpdate()
         if left > 0 then
             self.cooldownLeft[i] = math.max(0, left - dt)
             self.model.abilities[i].cooldown = math.ceil(self.cooldownLeft[i] / COOLDOWNS[i] * 100)
+        end
+    end
+
+    -- the objective's distance, written when the whole metres change
+    if self.objective then
+        local anchor = self.doc:getWorldAnchorState(self.objective)
+        local metres = anchor and math.floor(anchor.distance + 0.5) or -1
+        if metres ~= self.shownMetres then
+            self.shownMetres = metres
+            self.model.objectiveDistance = metres >= 0 and (metres .. " m") or ""
         end
     end
 
