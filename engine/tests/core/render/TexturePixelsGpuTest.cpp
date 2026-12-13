@@ -84,7 +84,7 @@ namespace {
 
         void TearDown() override{
             if (L)
-                run("pixelsGpuSprite = nil pixelsGpuTex = nil pixelsGpuFile = nil collectgarbage() collectgarbage()");
+                run("pixelsGpuSprite = nil pixelsGpuTex = nil pixelsGpuFile = nil pixelsGpuKept = nil collectgarbage() collectgarbage()");
             TextureDataPool::setProcessingProvider(nullptr);
             Engine::removeScene(&scene);
         }
@@ -209,7 +209,7 @@ TEST_F(TexturePixelsGpu, AReadWriteFileTextureKeepsItsPixelsAndShowsWrites){
     TempDir dir;
     const std::string path = halvesPng(dir, "gpu-readwrite");
     TextureDataPool::setProcessingProvider([](const std::string& source, TextureProcessing& out){
-        if (source.find("gpu-readwrite.png") == std::string::npos)
+        if (source.find("gpu-readwrite") == std::string::npos)
             return false;
         out = TextureProcessing();
         out.keepSourceChannels = true;
@@ -228,12 +228,22 @@ TEST_F(TexturePixelsGpu, AReadWriteFileTextureKeepsItsPixelsAndShowsWrites){
     EXPECT_TRUE(texels[kTexels * kTexels - 1].is(255, 0, 0)) << "its top rows";
     Texture* texture = luaTexture("pixelsGpuFile");
     ASSERT_NE(texture, nullptr);
-    // the script's texture makes its GPU texture too: a texture that releases its pixels after
-    // the upload (releaseDataAfterLoad, true for a file) frees them there
-    ASSERT_EQ(run("assert(pixelsGpuFile:getRender(TextureRender()) ~= nil, 'its GPU texture')"), "");
-    ASSERT_TRUE(texture->isReleaseDataAfterLoad());
-    ASSERT_TRUE(texture->hasData());
-    EXPECT_TRUE(texture->getData().hasPixels()) << "Read/Write: the pixels stay on the CPU after the first upload";
+    // a file texture loaded and made into a GPU texture by itself (a path no one drew yet): one
+    // that releases its pixels after the upload (releaseDataAfterLoad, a file's default) frees
+    // them as it makes it
+    const std::string keptPath = halvesPng(dir, "gpu-readwrite-kept");
+    luabridge::setGlobal(L, keptPath, "pixelsGpuKeptPath");
+    ASSERT_EQ(run(R"lua(
+        pixelsGpuKept = Texture(pixelsGpuKeptPath)
+        pixelsGpuKept:load()
+        assert(pixelsGpuKept:getRender(TextureRender()) ~= nil, "its GPU texture")
+    )lua"), "");
+    Texture* kept = luaTexture("pixelsGpuKept");
+    ASSERT_NE(kept, nullptr);
+    ASSERT_TRUE(kept->isReleaseDataAfterLoad());
+    ASSERT_TRUE(kept->hasData());
+    EXPECT_TRUE(kept->getData().getFlags() & TEXTURE_FLAG_CPU_READABLE);
+    EXPECT_TRUE(kept->getData().hasPixels()) << "Read/Write: the pixels stay on the CPU after the first upload";
     TextureRender* render = texture->getRender();
     ASSERT_NE(render, nullptr);
     EXPECT_GT(render->getLevelCount(), 1) << "the file's mip chain was uploaded";
