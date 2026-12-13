@@ -2554,7 +2554,7 @@ sprites) sorted by their distance to the camera position, not by Z.
 | `setColor(r, g, b)`, `setColor(r, g, b, a)`, `setColor(Vector4)` | method |
 | `alpha` | rw |
 | `enabled` | rw (a model made of parts: every part) |
-| `setTexture(path)`, `setTexture(id, TextureData)`, `setTexture(framebuffer)` | method: submesh 0's main texture: the shader's `@texture ... main` (else its first `@texture`) for a custom or library shader, `baseColorTexture` for the built-in Lit |
+| `setTexture(path)`, `setTexture(id, TextureData)`, `setTexture(framebuffer)`, `setTexture(texture)`, `getTexture()` | method: submesh 0's main texture: the shader's `@texture ... main` (else its first `@texture`) for a custom or library shader, `baseColorTexture` for the built-in Lit |
 | `setShaderTexture(uniform, path or framebuffer [, submesh])`, `getShaderTexture(uniform [, submesh])` | methods: a `@texture` of the submesh's shader in its material (`""` back to the default; submesh 0 when not given; a `Framebuffer` is runtime only, never saved) |
 | `setPropertyBlock(block [, submesh])`, `getPropertyBlock([submesh])` | methods: the Mesh's `MaterialPropertyBlock` (or one submesh's, which wins); `getPropertyBlock` gives a copy; an empty block removes them |
 | `normalTexture` | rw path of submesh 0's normal map (`""` none; assigning `""` removes it) |
@@ -4316,6 +4316,24 @@ fog.profile = mine                 -- runtime only
   given a texture keeps drawing its old one until the new one is ready. To swap without that
   frame, preload: keep `local t = Texture(path); t:load()` for the scene, and swap once
   `t.ready` (the first draw of it, or `t:getRender()`, makes the GPU texture).
+- Texture pixels (Unity's `new Texture2D(w, h)`, `SetPixel(s)`, `GetPixel(s)`, `Apply`):
+  `Texture.create(width, height [, id])` (RGBA8, transparent black; an id already in use errors),
+  `setPixel(x, y, color)` or `(x, y, r, g, b [, a])`, `getPixel(x, y)` -> `Vector4`,
+  `getPixelRGBA(x, y)` -> 4 numbers (no garbage), `setPixels(x, y, w, h, values)` and
+  `getPixels(x, y, w, h [, out])` (flat r, g, b, a a texel, rows bottom-up; the rectangle must be
+  inside), `fillRect(x, y, w, h, color)` (clipped), `apply()`, ro `writable`. (0, 0) is the
+  bottom-left texel; a single pixel outside wraps or clamps by `wrapU`/`wrapV`. Values 0..1 are the
+  stored bytes, no colour conversion: on a colour texture 0.5 shows as a PNG's 128 does (sRGB);
+  `Color.sRGBToLinear` converts. Writes stay on the CPU until `apply()`, which uploads the whole
+  image once before the next draw; a written texture has no mips. A file texture needs Read/Write
+  and an uncompressed RGBA8 import; the errors name the fix. Show one with `sprite:setTexture(t)`,
+  `image:setTexture(t)` or a material field; a file texture keeps its identity there only when its
+  pixels are loaded Read/Write first (`t:load()`), else the Sprite shows the file's
+  alpha-border-fixed copy and `apply()` warns. To write what a Sprite or Image already shows (a
+  file set in the editor), take it with `sprite:getTexture()` / `image:getTexture()`: that copy is
+  shared by every Sprite showing the file (a write shows on all of them), and its reads give the
+  border-fixed colours (RGB under alpha 0 changed). Memory: w*h*4 bytes on the CPU while it is held,
+  twice that on the GPU after the first `apply()`.
 - `Terrain`, `ReflectionProbe`, `Mirror`, `Bone`: editor-configured; see bindings. A Terrain's painted layers (`TerrainSurfaceLayer`) also have `hexTiling` (anti-repetition of the flat projection) and `hexRotation` (0..1).
 - `Terrain` queries the surface at world X, Z (`getHeightAt`, `getNormalAt`, `isHoleAt`, `contains`, `raycast`) and, with Allow Runtime Edits on, edits it (`applyOps` with `edit_terrain`'s op tables, `getHeights`, `setHeights`): `docs/scripting/terrain.md`.
 - `ObjectRender.getLivePipelineCount()` (static, diagnostics): the render pipelines objects

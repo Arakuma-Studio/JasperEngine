@@ -68,8 +68,11 @@ namespace jasperengine {
         // RGBA8, linear, clamped, rewritten whole by updateTexture (width * height * 4 bytes)
         // at most once a frame (the post-processing colour LUTs)
         bool createDynamicColorTexture(const std::string& label, int width, int height);
-        // T1 DC9: a terrain map's stream image (SokolTexture::createDynamicMapTexture)
-        bool createDynamicMapTexture(const std::string& label, int width, int height, ColorFormat colorFormat);
+        // T1 DC9: a terrain map's stream image (SokolTexture::createDynamicMapTexture), and a
+        // script's written texture with its own sampler (TexturePool::flushPixelUploads); one level
+        bool createDynamicMapTexture(const std::string& label, int width, int height, ColorFormat colorFormat,
+                                     TextureFilter minFilter = TextureFilter::LINEAR, TextureFilter magFilter = TextureFilter::LINEAR,
+                                     TextureWrap wrapU = TextureWrap::CLAMP_TO_EDGE, TextureWrap wrapV = TextureWrap::CLAMP_TO_EDGE);
         bool isDynamicMap() const;
         // what updateTexture takes per texel of a dynamic map: RED16, R32F, R16F, RED or RGBA
         ColorFormat getUploadFormat() const;

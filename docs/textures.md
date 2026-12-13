@@ -153,6 +153,14 @@ cook BC as always.
 - **Sizes**: `Texture.width` / `height` stay the source's (layout never moves);
   `getStoredWidth()` / `getStoredHeight()` are the GPU image's.
 - **CPU data**: `Texture:getData()` of a compressed texture is empty and logs once.
+- **Pixel writes** (docs/specs/texture-pixel-writes.md): `Texture::setPixel`, `setPixels`, `fillRect`
+  write the pooled RGBA8 pixels of an id (a `createPixels` texture, one made from `TextureData`, or a
+  Read/Write file texture, whose mip chain is let go at the first write). `apply()` queues the id
+  (`TexturePool::queuePixelUpload`) when its pixel revision moved since the last upload;
+  `TexturePool::flushPixelUploads`, at the top of `RenderSystem::update`, makes a stream image in
+  place of each GPU texture of the id (its sampler kept, level 0 only), moves the rebind epoch, and
+  updates it whole, once a frame. A view loss keeps the CPU pixels; the next draw makes the GPU
+  texture from them. A Read/Write texture never releases its CPU pixels after its upload.
 - **Late images**: a material whose image has no GPU texture yet and nothing loading it (no pixels
   pooled, no generator) binds a stand-in (white, a flat normal) and binds again once an image can
   be made (pixels pooled or replaced, a generator registered, a GPU texture made:
