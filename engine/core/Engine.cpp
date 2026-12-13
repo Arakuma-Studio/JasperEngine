@@ -3255,16 +3255,18 @@ void Engine::runFrame(bool draw){
         JE_PROFILE_SCOPE("Commit");
         SystemRender::commit();
     }
+    // no update has run since the frames left the window (the game held or the app paused all along):
+    // an object that failed a draw waits for an update to load again, so draws nothing, uncounted
+    const bool composedHeld = capturing && captureReadsComposite && !compositeUpdated;
     if (capturing){
         ObjectRender::watchWindowOnlyDraws(false);
         captureDropError.clear();
-        if (const uint32_t dropped = ObjectRender::getWindowOnlyDrawCount()){
+        // (a user report alone waits for such a frame to pass, below: no error)
+        if (const uint32_t dropped = ObjectRender::getWindowOnlyDrawCount(); dropped > 0 && !(composedHeld && !captureFrame)){
             captureDropError = std::to_string(dropped) + " draws left out of this capture: their pipelines were not made "
                 "for the offscreen target (" + ObjectRender::describeWindowOnlyDraws() + (dropped > 3 ? ", ..." : "") + ")";
             Log::error("%s", captureDropError.c_str());
-        } else if (captureReadsComposite && !compositeUpdated){
-            // no update has run since the frames left the window (the game held all along): an object
-            // that failed a draw waits for the update to load again, so draws nothing and is not counted
+        } else if (composedHeld && captureFrame){
             captureDropError = "the capture frame is the first drawn offscreen and the game is held: no update made its "
                 "objects' offscreen pipelines, so what loaded for the window is left out (ask for the capture before holding the game)";
             Log::error("%s", captureDropError.c_str());
@@ -3322,7 +3324,10 @@ void Engine::runFrame(bool draw){
     diag::userreport::update();
     if (userCaptureFrame){
         userCaptureFrame = false;
-        diag::userreport::frameDrawn(&Engine::readUserReportFrame);
+        // a report asked for while the game is held or the app paused is read from the first frame
+        // that updated into the composite (the frames until then draw offscreen for it)
+        if (!composedHeld)
+            diag::userreport::frameDrawn(&Engine::readUserReportFrame);
     }
 
 #if JASPERENGINE_PROFILER
