@@ -7,6 +7,7 @@
 #include "component/TerrainComponent.h"
 #include "ProjectSettingsWindow.h"
 #include "buildprofile/BuildProfile.h"
+#include "bundle/ContentProtection.h"
 #include "localization/StringTableDocument.h"
 #include "window/ProjectWindow.h"
 #include "io/watch/LinkedFolders.h"
@@ -40,6 +41,7 @@
 #include "EditorHost.h"
 #include "command/type/DebugSettingsCmd.h"
 #include "command/type/PhysicsQuerySettingsCmd.h"
+#include "command/type/MaxDecalsSettingsCmd.h"
 #include "command/type/SortingLayersCmd.h"
 #include "component/SortingGroupComponent.h"
 #include "component/MeshComponent.h"
@@ -1159,6 +1161,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_physicsQueries = project->getPhysicsQuerySettings();
     m_physics2DNewScenes = project->getPhysics2DNewSceneSettings();
     m_particleWorldBudget = (int)project->getParticleWorldBudget();
+    m_maxDecals = (int)project->getMaxDecals();
     m_particleQa = project->getParticleQaSettings();
     m_procMatQa = project->getProcMatQaSettings();
     m_vfxQa = project->getVfxQaSettings();
@@ -2192,6 +2195,46 @@ void ProjectSettingsWindow::drawAssetStrippingSettings() {
     globList("player.exclude_from_build", "Exclude From Build", m_assetStripping.exclude, m_excludeInput, sizeof(m_excludeInput),
              "ExcludeFromBuild", "Project-relative globs no build ships, under either mode. Wins over Always Include. Also in the Project "
              "window's context menu.");
+    // content-bundles R50, R55, R58, R64: each change is one step of the project history
+    if (settingsui::beginRow("player.protect_content")) {
+        bool protect = m_project->isProtectContent();
+        if (projectBeginSettingsRow("Protect Content", protect)) protect = false;
+        ImGui::Checkbox("##ProtectContent", &protect);
+        if (protect != m_project->isProtectContent())
+            applySizeBudgetValue(m_project, "player.protect_content", protect, protect ? "Turn On Protect Content" : "Turn Off Protect Content");
+        // R58's text, the one Build Settings shows beside the level (bundle/ContentProtection.h)
+        static const std::string protectHelp = std::string(PROTECT_CONTENT_TEXT) + " Development Builds are never protected. A Build Profile can override it.";
+        endSettingsRow(protectHelp.c_str());
+    }
+    if (settingsui::beginRow("player.strip_lua_line_numbers")) {
+        bool strip = m_project->isStripLuaLineNumbers();
+        if (projectBeginSettingsRow("Strip Lua Line Numbers", strip)) strip = false;
+        ImGui::BeginDisabled(!m_project->isProtectContent());
+        ImGui::Checkbox("##StripLuaLineNumbers", &strip);
+        ImGui::EndDisabled();
+        if (strip != m_project->isStripLuaLineNumbers())
+            applySizeBudgetValue(m_project, "player.strip_lua_line_numbers", strip,
+                                 strip ? "Turn On Strip Lua Line Numbers" : "Turn Off Strip Lua Line Numbers");
+        endSettingsRow("With Protect Content, the Lua bytecode keeps no line numbers either: errors and crash reports no longer "
+                       "name the script's line.");
+    }
+    ImGui::EndTable();
+
+    if (!settingsFoldout("Bundles") || !beginSettingsTable("##PlayerBundlesTable")) return;
+    if (settingsui::beginRow("player.bundles.apply_updates")) {
+        static const char* applyNames[] = {"next_start", "when_mounted"};
+        static const char* applyLabels[] = {"At Next Start", "When Mounted"};
+        const int current = m_project->getBundleApplyUpdates() == "when_mounted" ? 1 : 0;
+        int picked = current;
+        if (projectBeginSettingsRow("Apply Updates", current != 0)) picked = 0;
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        ImGui::Combo("##BundleApplyUpdates", &picked, applyLabels, IM_ARRAYSIZE(applyLabels));
+        if (picked != current) applySizeBudgetValue(m_project, "player.bundles.apply_updates", applyNames[picked], "Set Apply Updates");
+        endSettingsRow("What a bundle mounted while the game runs does to content the game already has. At Next Start: the newer "
+                       "copies, a newer build of a mounted bundle and its settings wait for the next start. When Mounted: the game "
+                       "is brought to them at once, scripts hot reloaded, assets in use replaced when next loaded. A mount can "
+                       "choose for itself (Bundles.mount options.apply).");
+    }
     ImGui::EndTable();
 }
 
@@ -2491,6 +2534,20 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                 "and smaller on screen emit less. 0 keeps the platform's default (262,144 on desktop, 131,072 on the web, 65,536 on mobile).");
         }
 
+        // the runtime decals' pool (Decals.spawn, docs/specs/scene-rendering-controls.md R36, R46)
+        if (settingsui::sectionVisible("Decals")) {
+            ImGui::SeparatorText("Decals");
+            if (settingsui::beginRow("decals.max_decals")) {
+                if (projectBeginSettingsRow("Max Decals", m_maxDecals != (int)Project::defaultMaxDecals))
+                    m_maxDecals = (int)Project::defaultMaxDecals;
+                ImGui::SetNextItemWidth(-1);
+                ImGui::DragInt("##MaxDecals", &m_maxDecals, 1.0f, (int)Project::minMaxDecals, (int)Project::maxMaxDecals);
+                m_maxDecals = std::clamp(m_maxDecals, (int)Project::minMaxDecals, (int)Project::maxMaxDecals);
+                endSettingsRow("The most runtime decals (Decals.spawn) alive at once in a scene, 1 to 4096: a spawn into a full pool "
+                               "recycles the oldest one that is not permanent. A Device Tier's Max Decals caps it (64 on Low by default).");
+            }
+        }
+
         // the thresholds of the particle checks (Particle Effect window, preview_particle_effect)
         if (settingsui::sectionVisible("Particle Checks")) {
             ImGui::SeparatorText("Particle Checks");
@@ -2530,7 +2587,8 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                 ImGui::SetNextItemWidth(-helpMarkerWidth());
                 ImGui::PushID(field.key);
                 if (field.real) {
-                    ImGui::DragFloat("##value", &(m_procMatQa.*field.real), 0.01f, (float)field.minimum, (float)field.maximum);
+                    // (the Validate Albedo range is in sRGB steps of 0 to 255)
+                    ImGui::DragFloat("##value", &(m_procMatQa.*field.real), field.maximum >= 255 ? 1.0f : 0.01f, (float)field.minimum, (float)field.maximum);
                     m_procMatQa.*field.real = std::clamp(m_procMatQa.*field.real, (float)field.minimum, (float)field.maximum);
                 } else {
                     ImGui::DragInt("##value", &(m_procMatQa.*field.whole), 1.0f, (int)field.minimum, (int)field.maximum);
@@ -3020,6 +3078,7 @@ namespace {
             case DeviceOverride::ParticleBudget: return 16384.0f;
             case DeviceOverride::Cavity: return 8.0f;
             case DeviceOverride::SimulationDistance: return 0.8f;
+            case DeviceOverride::MaxDecals: return 64.0f;
             default: return 0.0f;
         }
     }
@@ -5643,6 +5702,42 @@ void ProjectSettingsWindow::drawAndroidSettings() {
         ImGui::EndDisabled();
     }
 
+    if (settingsui::beginRow("android.allowed_signing_certificates")) {
+        // the digest being typed; added once it is one
+        static char certificateInput[96] = "";
+        std::vector<std::string> certificates = m_project->getAndroidProjectSettings().allowedSigningCertificates;
+        if (projectBeginSettingsRow("Allowed Signing Certificates", !certificates.empty())) certificates.clear();
+        int remove = -1;
+        for (size_t i = 0; i < certificates.size(); i++) {
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::TextUnformatted(certificates[i].c_str());
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Remove")) remove = static_cast<int>(i);
+            ImGui::PopID();
+        }
+        if (remove >= 0) certificates.erase(certificates.begin() + remove);
+        ImGui::SetNextItemWidth(-helpMarkerWidth() - ImGui::CalcTextSize("Add").x - ImGui::GetStyle().FramePadding.x * 2.0f -
+                                ImGui::GetStyle().ItemSpacing.x);
+        ImGui::InputTextWithHint("##AllowedCertificate", "SHA-256 digest (64 hex characters)", certificateInput, sizeof(certificateInput));
+        ImGui::SameLine();
+        std::string digest;
+        for (char c : std::string(certificateInput))
+            if (c != ':' && c != ' ') digest.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        const bool valid = digest.size() == 64 && std::all_of(digest.begin(), digest.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
+        ImGui::BeginDisabled(!valid);
+        if (ImGui::Button("Add##AllowedCertificate")) {
+            if (std::find(certificates.begin(), certificates.end(), digest) == certificates.end()) certificates.push_back(digest);
+            certificateInput[0] = '\0';
+        }
+        ImGui::EndDisabled();
+        if (certificates != m_project->getAndroidProjectSettings().allowedSigningCertificates)
+            applySizeBudgetValue(m_project, "android.allowed_signing_certificates", mcp::Json(certificates), "Change Allowed Signing Certificates");
+        endSettingsRow("With Protect Content, an Android build runs only when installed with one of these certificates, so a "
+                       "repackaged APK cannot read its content. The keystore the build signs with is added for you. With Play App "
+                       "Signing, add Google's app signing certificate too (Play Console > Test and release > App integrity), or no "
+                       "player can start the game. Paste the SHA-256 digest; keytool's colons are removed.");
+    }
+
     if (settingsui::beginRow("android.debug_package_suffix")) {
         if (projectBeginSettingsRow("Debug Package Suffix", m_androidDebugPackageSuffixBuffer[0] != '\0')) m_androidDebugPackageSuffixBuffer[0] = '\0';
         ImGui::SetNextItemWidth(-helpMarkerWidth());
@@ -7139,7 +7234,17 @@ bool ProjectSettingsWindow::applySettings() {
         m_project->setDefaultPalette(FileUtils::pathFromUtf8(m_defaultPalette));
     m_project->setPhysics3DWorldSettings(m_physics3DWorld);
     m_project->setParticleWorldBudget((uint32_t)std::clamp(m_particleWorldBudget, 0, (int)Project::maxParticleWorldBudget));
+    // undoable: the pool size applies to the running game at once
+    if (const uint32_t maxDecals = (uint32_t)std::clamp(m_maxDecals, (int)Project::minMaxDecals, (int)Project::maxMaxDecals);
+            maxDecals != m_project->getMaxDecals()) {
+        auto* command = new MaxDecalsSettingsCmd(m_project, m_project->getMaxDecals(), maxDecals);
+        command->setNoMerge();
+        m_project->getProjectCommandHistory()->addCommand(command);
+    }
     m_project->setParticleQaSettings(m_particleQa);
+    // (the Validate Albedo range keeps its minimum under its maximum: dragged past, they swap)
+    if (m_procMatQa.validateAlbedoMin > m_procMatQa.validateAlbedoMax)
+        std::swap(m_procMatQa.validateAlbedoMin, m_procMatQa.validateAlbedoMax);
     m_project->setProcMatQaSettings(m_procMatQa);
     m_project->setVfxQaSettings(m_vfxQa);
     m_project->setVfxReduceFlashing(m_vfxReduceFlashing);

@@ -179,6 +179,25 @@ cross-fade with a dither for `mesh_lod_cross_fade_duration` seconds (0.5) when
   `draw_mode: "vertex_color"` draws each mesh's raw vertex colours unlit (white without any),
   `vertex_color_channel` `rgb` (default), `r`, `g`, `b` or `a` one channel as grey.
 
+## Material draw modes
+
+- **To check a material's inputs, not the lit image:** `set_scene_camera {display: {draw_mode: <key>}}`, then
+  `screenshot {view: "scene"}`. Editor only; Play draws Shaded.
+  - `unlit`: base colour and emission, no lights or fog, transparency kept.
+  - `albedo`: the base colour (texture, factor, vertex tint), opaque.
+  - `normals`: the world-space shading normal, normal map included, as `n * 0.5 + 0.5` (+Y is (128, 255, 128)).
+  - `roughness`, `metallic`, `ambient_occlusion`: the value as grey (black 0, white 1).
+  - `emission`: the emissive colour.
+  - `mipmaps`: blue where the base colour texture could be larger, grey about right, red where it is larger
+    than the view needs; mid grey without a texture, and on Terrain (its layers are not judged).
+  - `validate_albedo`: a non-metal albedo too dark red, too bright blue, else its luminance; metals and unlit
+    materials dark grey. The range is `set_project_settings` `materials.qa.validate_albedo_min_luminance` (30)
+    and `materials.qa.validate_albedo_max_luminance` (240), sRGB 0-255.
+- **Slate means no data:** a shader without the Lit path's hook (a library shader, a custom one not forked
+  from the built-in Lit) draws flat slate in these modes; the result's `next` names it. Report those meshes as
+  not shown, never their colour as albedo.
+- The first use of a mode compiles its variants: a mesh draws shaded until its own is ready.
+
 ## Draw submission
 
 - **GPU Instancing** (project setting `graphics.gpu_instancing`, on by default; Project Settings >

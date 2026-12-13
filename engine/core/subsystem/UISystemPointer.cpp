@@ -894,7 +894,44 @@ void UISystem::applyScrollbarPointerPosition(Entity entity, float x, float y){
     }
 }
 
+void UISystem::pressElsewhereTakesFocus(Entity hit){
+    auto layouts = scene->getComponentArray<RectTransformComponent>();
+    std::vector<Entity> focused;
+    for (int i = 0; i < layouts->size(); i++){
+        const Entity entity = layouts->getEntity(i);
+        if (UIComponent* ui = scene->findComponent<UIComponent>(entity)){
+            if (ui->focused && entity != hit)
+                focused.push_back(entity);
+        }
+    }
+    for (Entity entity : focused){
+        UIComponent* ui = scene->findComponent<UIComponent>(entity);
+        if (!ui || !ui->focused)
+            continue;
+        ui->focused = false;
+        ui->onLostFocus.call();
+        if (InputFieldComponent* inputfield = scene->findComponent<InputFieldComponent>(entity))
+            inputfield->needUpdateInputField = true;
+    }
+}
+
 // ---- the entry points
+
+void UISystem::eventOnPointerDownCovered(int pointerId, int button, bool touch){
+    syncCanvasGroups();
+    validatePointers();
+    // a down without an up (a lost release): that press ends first, as for any down
+    if (UIPointerState* old = findPointer(pointerId)){
+        if (old->down)
+            endPress(pointerId, false);
+    }
+    // a press elsewhere for this scene's UI: no element is hit, nothing is pressed, and the
+    // soft keyboard stays (the UI above may just have shown it)
+    if (touch || button == D_MOUSE_BUTTON_LEFT){
+        pressElsewhereTakesFocus(NULL_ENTITY);
+        pointerSelects(NULL_ENTITY);
+    }
+}
 
 bool UISystem::eventOnPointerDown(int pointerId, int button, float x, float y, bool touch){
     // canvas pixels to UI units (the scene's Canvas Scaler; the same point without one)
@@ -935,24 +972,7 @@ bool UISystem::eventOnPointerDown(int pointerId, int button, float x, float y, b
 
     // a press elsewhere takes the keyboard focus from the focused element (left button, a finger)
     if (primary){
-        auto layouts = scene->getComponentArray<RectTransformComponent>();
-        std::vector<Entity> focused;
-        for (int i = 0; i < layouts->size(); i++){
-            const Entity entity = layouts->getEntity(i);
-            if (UIComponent* ui = scene->findComponent<UIComponent>(entity)){
-                if (ui->focused && entity != hit)
-                    focused.push_back(entity);
-            }
-        }
-        for (Entity entity : focused){
-            UIComponent* ui = scene->findComponent<UIComponent>(entity);
-            if (!ui || !ui->focused)
-                continue;
-            ui->focused = false;
-            ui->onLostFocus.call();
-            if (InputFieldComponent* inputfield = scene->findComponent<InputFieldComponent>(entity))
-                inputfield->needUpdateInputField = true;
-        }
+        pressElsewhereTakesFocus(hit);
         // with a selection (a keyboard or gamepad menu), the press moves it or lets it go
         pointerSelects(hit);
     }
@@ -1044,7 +1064,7 @@ bool UISystem::eventOnPointerDown(int pointerId, int button, float x, float y, b
     return captured;
 }
 
-bool UISystem::eventOnPointerMove(int pointerId, float x, float y, bool touch){
+bool UISystem::eventOnPointerMove(int pointerId, float x, float y, bool touch, bool covered){
     toUISpace(x, y);
     syncCanvasGroups();
     validatePointers();
@@ -1075,7 +1095,8 @@ bool UISystem::eventOnPointerMove(int pointerId, float x, float y, bool touch){
 
     CursorType cursor = CursorType::ARROW;
     Entity panelHit = NULL_ENTITY;
-    const Entity hit = raycastHit(point, &panelHit);
+    // under the UI of a scene drawn above, nothing here is under the pointer (its hover leaves)
+    const Entity hit = covered ? NULL_ENTITY : raycastHit(point, &panelHit);
     bool consumed = false;
 
     for (size_t m = 0; m < movedCount; m++){
@@ -1201,7 +1222,8 @@ bool UISystem::eventOnPointerMove(int pointerId, float x, float y, bool touch){
             }
         }
     }
-    if (!touch)
+    // the cursor is the one of the UI the pointer is over
+    if (!touch && !covered)
         Engine::setMouseCursor(cursor);
 
     return consumed;

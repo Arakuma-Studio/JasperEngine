@@ -5,6 +5,7 @@
 // the draws by vertex-buffer offset. What a view keeps is FoliageSystem's; this file owns the GPU.
 
 #include "profiler/Profile.h"
+#include "render/DrawSource.h"
 #include "component/Transform.h"
 #include "RenderSystem.h"
 
@@ -228,6 +229,8 @@ void RenderSystem::applyFoliageUniforms(ObjectRender& render, int slot, Entity e
 }
 
 void RenderSystem::drawFoliageSubmesh(ObjectRender& render, Entity entity, MeshComponent& mesh, unsigned int submeshIndex, InstancedMeshComponent& instmesh, int instanceView) {
+    // the draws below are this GameObject's in the draw list (docs/specs/profiler-attribution.md R5)
+    const DrawSourceScope drawSource(scene, entity);
     FoliageViewList* list = currentFoliageList(instanceView);
     if (!list || instmesh.foliageSlot >= list->ranges.size()) return;
     const std::pair<uint32_t, uint32_t> range = list->ranges[instmesh.foliageSlot];

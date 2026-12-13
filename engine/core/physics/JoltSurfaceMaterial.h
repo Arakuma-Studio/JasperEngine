@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // The surface of one collider of a 3D body as Jolt sees it (physics-3d 6.1.4): one per collider,
+// and one per part with a material of its own (docs/specs/physics-gameplay-volumes.md R22),
 // set on its leaf shape (ConvexShape::SetMaterial, the mesh and heightfield material lists), so
 // the contact listener and the combine functions find it from a contact's sub-shape id.
 // - friction / restitution / the combine modes: the collider's resolved PhysicsMaterial (its own,
@@ -20,8 +21,13 @@
 #include "Jolt/Physics/Collision/PhysicsMaterial.h"
 
 #include <cstdint>
+#include <memory>
+#include <atomic>
+#include <string>
 
 namespace jasperengine{
+
+    class PhysicsMaterialRuntime;
 
     class JoltSurfaceMaterial : public JPH::PhysicsMaterial{
     public:
@@ -35,8 +41,31 @@ namespace jasperengine{
         PhysicsMaterialCombine bounceCombine = PhysicsMaterialCombine::NONE;
         bool isTrigger = false;
         uint32_t colliderIndex = 0;
+        // docs/specs/physics-gameplay-volumes.md R22: the part of the collider it is the surface of
+        // (a submesh slot, a terrain layer), -1 for the collider's own; set with setPart
+        int part = -1;
+        // a part's own .physicsmaterial (resolved again whenever the materials are)
+        std::string partPath;
+        // the material it was resolved from (null: none), what hits and contacts report
+        std::shared_ptr<PhysicsMaterialRuntime> resolved;
 
         virtual const char* GetDebugName() const override { return typeName; }
+
+        ~JoltSurfaceMaterial() override{
+            if (part >= 0) liveParts.fetch_sub(1, std::memory_order_relaxed);
+        }
+
+        void setPart(int value){
+            if (part < 0 && value >= 0) liveParts.fetch_add(1, std::memory_order_relaxed);
+            if (part >= 0 && value < 0) liveParts.fetch_sub(1, std::memory_order_relaxed);
+            part = value;
+        }
+
+        // some shape has parts: without any, hits and contacts skip the sub-shape material lookup
+        // (R35: the feature off costs nothing)
+        static bool anyParts(){
+            return liveParts.load(std::memory_order_relaxed) > 0;
+        }
 
         bool hasMaterial() const { return frictionCombine != PhysicsMaterialCombine::NONE; }
 
@@ -44,6 +73,15 @@ namespace jasperengine{
         static const JoltSurfaceMaterial* of(const JPH::PhysicsMaterial* material){
             return (material && material->GetDebugName() == typeName) ? static_cast<const JoltSurfaceMaterial*>(material) : nullptr;
         }
+
+        // the part of a hit or contact's sub-shape, -1 for a collider's own surface
+        static int partOf(const JPH::PhysicsMaterial* material){
+            const JoltSurfaceMaterial* surface = of(material);
+            return surface ? surface->part : -1;
+        }
+
+    private:
+        static inline std::atomic<int> liveParts{0};
     };
 
 }

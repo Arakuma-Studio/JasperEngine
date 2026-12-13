@@ -32,6 +32,10 @@ namespace fs = std::filesystem;
 
 namespace {
 
+    // a cook that failed on a file still being written (an scp, a copy) tries again once after this
+    constexpr std::chrono::milliseconds kRereadDelay{500};
+    constexpr const char* kChangedWhileRead = "changed while it was read (still being written?)";
+
     // The Console line of a Pixel Art Cleanup step that did not apply (S46 R33), once per
     // texture and guard
     void warnPixelCleanupStep(const std::string& assetPath, const TextureSourceAnalysis& analysis, std::set<std::string>& warned){
@@ -308,6 +312,7 @@ void TextureCookQueue::attach(Project* newProject){
         loaderInbox.clear();
         metaWrites.clear();
         cpuRequests.clear();
+        rereads.clear();
         cpuRecooks.clear();
         progressDone = progressTotal = 0;
         memoryInUse = 0;
@@ -566,6 +571,7 @@ void TextureCookQueue::invalidate(const std::string& assetPath){
             if (key.first != assetPath)
                 continue;
             entry.epoch++;
+            entry.reread = false;
             if (entry.job){
                 entry.job->cancel = true;
                 entry.job.reset();
@@ -702,6 +708,7 @@ bool TextureCookQueue::update(){
     collectJobs();
     writeInferredSettings();
     applyCpuRequests();
+    startRereads();
     startJobs();
     collectSwaps();
     reportInferredWrites();
@@ -715,7 +722,7 @@ void TextureCookQueue::scanProject(){
 
 bool TextureCookQueue::isBusy() const{
     std::lock_guard<std::mutex> lock(mutex);
-    if (!running.empty() || !swaps.empty() || !metaWrites.empty())
+    if (!running.empty() || !swaps.empty() || !metaWrites.empty() || !rereads.empty())
         return true;
     for (const auto& [key, entry] : entries)
         if (entry.queued)
@@ -935,6 +942,11 @@ void TextureCookQueue::collectJobs(){
         // the source went away while it cooked (deleted, moved): no cook and no error
         std::error_code missing;
         const bool gone = !job->result.ok && !fs::is_regular_file(job->inputs.absolute, missing);
+        // a failure on a file that is not the one the cook read (still being written when the
+        // watcher delivered it): not a broken file. Stat'ed after a failure only.
+        const bool changed = !job->result.ok && !job->result.error.empty() && !gone && !job->result.cancelled && !job->cancel &&
+                             TextureSourceStamp::of(job->inputs.absolute).changedSince(job->result.plan.sourceStamp);
+        bool reread = false;
         {
             std::lock_guard<std::mutex> lock(mutex);
             if (job->cooking)
@@ -978,6 +990,15 @@ void TextureCookQueue::collectJobs(){
                     swap = job->family == getViewFamily();
                 }else if (job->result.cancelled || job->cancel || gone){
                     state.status = TextureCookStatus::None;
+                }else if (changed){
+                    // once more by itself, a little later; then the watcher's report of the
+                    // finished file cooks it (sourceChanged)
+                    state.status = TextureCookStatus::None;
+                    state.error = kChangedWhileRead;
+                    reread = !entry.reread;
+                    entry.reread = true;
+                    if (reread)
+                        rereads.push_back({{job->assetPath, (int)job->family}, std::chrono::steady_clock::now() + kRereadDelay});
                 }else{
                     state.status = TextureCookStatus::Failed;
                     state.error = job->result.error;
@@ -994,11 +1015,14 @@ void TextureCookQueue::collectJobs(){
         // S46 R33: a Pixel Art Cleanup step that did not apply is said once per texture until it changes
         if (job->result.ok && !job->sourceOnly)
             warnPixelCleanupStep(job->assetPath, job->result.plan.analysis, cleanupWarned);
+        else if (changed)
+            Out::info("Texture %s %s: %s", job->assetPath.c_str(), kChangedWhileRead,
+                      reread ? "cooking it again in a moment" : "it cooks when the file watcher reports it again");
         else if (!job->result.ok && !job->result.cancelled && !job->cancel && !gone)
             Out::error("Texture cook of %s for %s failed: %s", job->assetPath.c_str(), textureFamilyName(job->family),
                        job->result.error.c_str());
         // what a CPU reader waiting for it is told (CookedTextures::getCpuReadFailure)
-        if (job->cpuRead && job->family == getViewFamily() && !job->result.cancelled && !job->cancel && !gone){
+        if (job->cpuRead && job->family == getViewFamily() && !job->result.cancelled && !job->cancel && !gone && !changed){
             CookedTextures::setCpuReadFailure(job->assetPath, job->result.ok ? std::string() :
                 "its CPU-readable cook failed (" + job->result.error + "); fix the file, then reimport it (reimport_textures)");
         }
@@ -1108,6 +1132,36 @@ bool TextureCookQueue::isReadOnCpu(const std::string& assetPath) const{
     return false;
 }
 
+void TextureCookQueue::startRereads(){
+    std::vector<std::pair<std::string, int>> due;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (rereads.empty())
+            return;
+        const auto now = std::chrono::steady_clock::now();
+        for (auto it = rereads.begin(); it != rereads.end();){
+            if (now < it->second){
+                ++it;
+                continue;
+            }
+            due.push_back(it->first);
+            it = rereads.erase(it);
+        }
+    }
+    for (const auto& [assetPath, family] : due){
+        int priority = Background;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            auto it = entries.find({assetPath, family});
+            // cooked meanwhile, or queued again by the watcher
+            if (it == entries.end() || it->second.state.status != TextureCookStatus::None || it->second.queued || it->second.job)
+                continue;
+            priority = it->second.priority;
+        }
+        request(assetPath, (TextureFamily)family, priority);
+    }
+}
+
 void TextureCookQueue::applyCpuRequests(){
     std::vector<std::string> requests;
     {
@@ -1210,6 +1264,9 @@ bool TextureCookQueue::waitFor(const std::vector<std::string>& assetPaths, const
                         pending = true;
                 }
             }
+            for (const auto& reread : rereads)
+                for (const std::string& path : assetPaths)
+                    pending = pending || reread.first.first == path;
         }
         if (!pending)
             return true;

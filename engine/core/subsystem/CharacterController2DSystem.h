@@ -103,6 +103,8 @@ namespace jasperengine{
         // a move by a displacement in metres over dt, `withSteps` for a script's move
         int moveBy(Entity entity, CharacterController2DComponent& controller, Runtime& runtime, b2Vec2 motion, float dt, bool scripted);
         float moveDelta() const;
+        // R17: the move by externalVelocity after the world step
+        void moveExternal(Entity entity, CharacterController2DComponent& controller, Runtime& runtime, float dt);
 
     public:
         CharacterController2DSystem(Scene* scene, PhysicsSystem* physics);
@@ -118,6 +120,11 @@ namespace jasperengine{
         // motion and speed in points (per second for speed)
         int move(Entity entity, const Vector2& motion);
         bool simpleMove(Entity entity, const Vector2& speed);
+
+        // The colliders the controller's capsule touches or comes within `grow` points of,
+        // sensors included, as (body GameObject, collider key) (docs/specs/physics-gameplay-volumes.md
+        // R7, R16); false when it cannot be placed
+        bool overlaps(Entity entity, float grow, std::vector<std::pair<Entity, int>>& out);
 
         // the component went
         void remove(Entity entity);

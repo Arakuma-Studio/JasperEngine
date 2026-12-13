@@ -25,6 +25,8 @@
 #include "component/SortingGroupComponent.h"
 #include "component/OutlineComponent.h"
 #include "component/DecalProjectorComponent.h"
+#include "component/LaunchPadComponent.h"
+#include "component/EffectorComponents.h"
 #include "component/SpriteBatchComponent.h"
 #include "component/SpriteSkinComponent.h"
 #include "component/HitStopExemptComponent.h"
@@ -461,6 +463,12 @@ namespace {
             // before the sheet loads any index is kept (the sprite clamps it once it knows the count)
             if (id < 0 || (sprite->sheetData && id >= (long)sprite->sheetData->frames.size())) return false;
             sprite->frame = (int)id;
+            // (it replaces a frame a script chose before the sheet loaded, or one it lacks: #1016)
+            if (sprite->frameRequested || sprite->frameUnresolved){
+                sprite->frameRequested = false;
+                sprite->frameUnresolved = false;
+                sprite->frameName.clear();
+            }
             return true;
         }
         if (id < 0 || (unsigned long)id >= sprite->numFramesRect) return false;
@@ -776,6 +784,13 @@ namespace {
         rows.push_back(enabledRow<WaterExcluderComponent>("waterexcluder"));
         rows.push_back(enabledRow<WaterWakeComponent>("waterwake"));
         rows.push_back(enabledRow<BuoyancyComponent>("buoyancy"));
+        // docs/specs/physics-gameplay-volumes.md: their switches, as every component's with one
+        rows.push_back(enabledRow<LaunchPadComponent>("launchpad"));
+        rows.push_back(enabledRow<LaunchPad2DComponent>("launchpad2d"));
+        rows.push_back(enabledRow<AreaEffectorComponent>("areaeffector"));
+        rows.push_back(enabledRow<AreaEffector2DComponent>("areaeffector2d"));
+        rows.push_back(enabledRow<SurfaceEffectorComponent>("surfaceeffector"));
+        rows.push_back(enabledRow<SurfaceEffector2DComponent>("surfaceeffector2d"));
         rows.push_back(enabledRow<NavMeshSurfaceComponent>("navmeshsurface"));
         rows.push_back(enabledRow<NavMeshAgentComponent>("navmeshagent"));
         rows.push_back(enabledRow<NavMeshObstacleComponent>("navmeshobstacle"));

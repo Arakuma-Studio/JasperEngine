@@ -28,7 +28,7 @@ using namespace jasperengine;
 namespace {
 
     // a GameObject handle (any wrapper) at `index`: its scene and entity
-    bool handleArg(lua_State* L, int index, Scene*& scene, Entity& entity){
+    bool markerHandleArg(lua_State* L, int index, Scene*& scene, Entity& entity){
         if (!luabridge::isInstance<EntityHandle>(L, index))
             return false;
         auto handle = luabridge::get<EntityHandle*>(L, index);
@@ -72,7 +72,7 @@ namespace {
             else if (!lua_isnil(L, -1)) return luaL_error(L, "WorldMarker.spawn: scene is the world the point is in (a Scene), or nil (the main scene)");
             lua_pop(L, 1);
             lua_getfield(L, 3, "parent");
-            if (!lua_isnil(L, -1) && !handleArg(L, lua_gettop(L), parentScene, parent))
+            if (!lua_isnil(L, -1) && !markerHandleArg(L, lua_gettop(L), parentScene, parent))
                 return luaL_error(L, "WorldMarker.spawn: parent is the GameObject the marker goes under (a prefab's), or nil");
             lua_pop(L, 1);
         }else if (!lua_isnoneornil(L, 3)){
@@ -104,7 +104,7 @@ namespace {
             marker.setTargetPoint(point, worldScene);
             if (lifetime >= 0.0f) marker.setLifetime(lifetime);
             made = instance;
-        }else if (handleArg(L, 1, scene, source)){
+        }else if (markerHandleArg(L, 1, scene, source)){
             if (!scene->findComponent<WorldMarkerComponent>(source))
                 return luaL_error(L, "WorldMarker.spawn: the template has no World Marker (GameObject > UI > World Marker makes one)");
             made = WorldMarker::spawn(scene, source, point, worldScene, lifetime);
@@ -139,7 +139,7 @@ void LuaBinding::registerWorldMarkerClasses(lua_State *L){
                 Scene* scene = nullptr;
                 Entity entity = NULL_ENTITY;
                 if (lua_isnil(L, index)) self->setTarget(nullptr, NULL_ENTITY);
-                else if (handleArg(L, index, scene, entity)) self->setTarget(scene, entity);
+                else if (markerHandleArg(L, index, scene, entity)) self->setTarget(scene, entity);
                 else luaL_error(L, "WorldMarker.target: a GameObject or nil");
             })
         // The world point followed without a target (setting it clears the target): of the main scene
@@ -159,7 +159,7 @@ void LuaBinding::registerWorldMarkerClasses(lua_State *L){
                 Scene* scene = nullptr;
                 Entity entity = NULL_ENTITY;
                 if (lua_isnil(L, index)) self->setCamera(nullptr, NULL_ENTITY);
-                else if (handleArg(L, index, scene, entity)) self->setCamera(scene, entity);
+                else if (markerHandleArg(L, index, scene, entity)) self->setCamera(scene, entity);
                 else luaL_error(L, "WorldMarker.camera: a Camera or nil");
             })
         // "hide", "clamp_to_edge" or "clamp_to_ellipse"
@@ -182,7 +182,7 @@ void LuaBinding::registerWorldMarkerClasses(lua_State *L){
                 Scene* scene = nullptr;
                 Entity entity = NULL_ENTITY;
                 if (lua_isnil(L, index)) self->setArrow(NULL_ENTITY);
-                else if (handleArg(L, index, scene, entity) && scene == self->getScene()) self->setArrow(entity);
+                else if (markerHandleArg(L, index, scene, entity) && scene == self->getScene()) self->setArrow(entity);
                 else luaL_error(L, "WorldMarker.arrow: a GameObject of the marker's scene (its child), or nil");
             })
         .addProperty("fadeByDistance", &WorldMarker::isFadeByDistance, &WorldMarker::setFadeByDistance)

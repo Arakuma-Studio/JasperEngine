@@ -87,6 +87,12 @@ namespace jasperengine{
         unsigned int framebufferWidth = 512;
         unsigned int framebufferHeight = 512;
         TextureFilter framebufferFilter = TextureFilter::LINEAR;
+        // a render-to-texture camera's Update Mode (RenderSystem::drawCameras): a skipped frame
+        // keeps the last image and costs no pass. updateInterval is seconds of scene time (Interval)
+        CameraUpdateMode updateMode = CameraUpdateMode::EVERY_FRAME;
+        float updateInterval = 1.0f;
+        // off: its pass draws lit surfaces without shadows and plans no shadow map of its own
+        bool renderShadows = true;
 
         // draw transparent renderables back to front (needs depthTest)
         bool transparentSort = true;

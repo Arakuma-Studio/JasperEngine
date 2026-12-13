@@ -11,6 +11,8 @@
 #include "util/TextFit.h"
 
 #include "AppSettings.h"
+#include "bundle/ContentProtection.h"
+#include "util/UIProbe.h"
 #include "Backend.h"
 #include "Generator.h"
 #include "Out.h"
@@ -305,6 +307,22 @@ void ExportWindow::drawPlayerRows() {
             for (const std::string& r : m_methodChoice.reasons) all += "- " + r + "\n";
             ImGui::SetItemTooltip("%s", all.c_str());
         }
+    }
+
+    // ---- content-bundles R58, R64: what Protect Content gives this build, and what it does not
+    {
+        const bool protect = m_project->isProtectContent();
+        const bool development = m_project->isDevelopmentBuild();
+        const ProtectionLevel level = protectionLevel(protect, development, m_methodChoice.method);
+        beginRow("Content Protection");
+        ImGui::AlignTextToFramePadding();
+        if (level == ProtectionLevel::None) ImGui::TextDisabled("%s", protectionLevelLabel(level));
+        else ImGui::TextColored(okColor, "%s", protectionLevelLabel(level));
+        UIProbe::item("build_settings.content_protection");
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextDisabled("%s", protectionLevelText(level, protect, development).c_str());
+        if (protect) ImGui::TextDisabled("%s", PROTECT_CONTENT_TEXT);
+        ImGui::PopTextWrapPos();
     }
 
     // ---- S102 R11: the engine library a compiled build links

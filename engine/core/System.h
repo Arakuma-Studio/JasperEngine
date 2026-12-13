@@ -441,6 +441,11 @@ namespace jasperengine {
         // The user data directory holds what earlier runs saved there. The web build
         // restores it from IndexedDB after it starts; what is written before that is lost.
         virtual bool isUserDataLoaded();
+        // A folder of user data the game can download again (data://bundles/) is kept out of the
+        // platform's backups: iOS and macOS mark it excluded (Apple's storage guidelines; creating
+        // it, so what is written into it later is excluded with it). Elsewhere nothing: Android
+        // excludes it by the backup rules of the app's manifest
+        virtual void excludeFromBackup(const std::string& folder);
 
         // The engine logs through Logger (log/Logger.h), not through this: it is only called
         // by a PlatformSink, which an override of installLogSinks adds. The default prints

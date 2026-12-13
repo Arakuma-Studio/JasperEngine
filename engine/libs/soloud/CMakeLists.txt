@@ -52,6 +52,22 @@
 # far 3D sound went on from where it went silent. Its start delay counts down, a loop wraps at its loop
 # point, one that does not loop ends at its end (stopVoice_internal, as a natural end), and under a paused
 # bus it stands still.
+# Effect tails (S97 REQ-47): after a natural end a voice with mTailSeconds > 0 plays its filters on silence for
+# that long (an Audio Source's own echo or reverb rings out) under a new play index, so the handle the engine
+# holds is invalid at the dry end as upstream (include/soloud_audiosource.h mTailSeconds, mTailOf, mTailFrames,
+# mTailPlayed, mTailGain, set in the constructor, src/core/soloud_audiosource.cpp; include/soloud.h and
+# src/core/soloud_core_setters.cpp setVoiceTail, src/core/soloud_core_getters.cpp getVoiceTail and
+# getTailVoiceCount, src/core/soloud.cpp startTail_internal). Upstream lines touched, each for a reason:
+# mixBus_internal's end test at the start of a block (an ended voice with a tail does not break: it counts the
+# block, starts the tail on its first one, and sets the fade gain of its last tenth, at most 1 s) and its stop
+# test after panAndExpand (it stops once the tail is played); updateVoiceVolume_internal multiplies by
+# mTailGain (1 for every other voice; src/core/soloud_core_voiceops.cpp); calcActiveVoices_internal's partial
+# sort ranks a tail below every other voice (activeVoiceRank_internal), so past mMaxActiveVoices the tail is
+# the one held, and advanceHeldVoices_internal stops a held tail (it is not heard); findFreeVoice_internal,
+# with every voice taken, stops a tail before the oldest voice (a second pass that runs only then). A voice
+# with mTailSeconds 0 pays one compare in each of the two end tests in the call where it ends, a multiply by
+# 1 when its volume changes, one compare a mix while it is held, one a comparison of the sort past
+# mMaxActiveVoices, and nothing per block it plays; an inaudible-ticked voice ends at its end as upstream.
 
 include_directories ("${CMAKE_CURRENT_SOURCE_DIR}/include")
 

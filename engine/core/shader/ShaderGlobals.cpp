@@ -465,6 +465,16 @@ void ShaderGlobals::forgetFramebuffer(const Framebuffer* framebuffer) {
     }
 }
 
+bool ShaderGlobals::bindsFramebuffer(const Framebuffer* framebuffer) {
+    if (!framebuffer)
+        return false;
+    for (const Entry& entry : state().entries) {
+        if (entry.texture.getFramebuffer() == framebuffer)
+            return true;
+    }
+    return false;
+}
+
 // ---------------------------------------------------------------------------- values
 
 bool ShaderGlobals::setFloat(int id, float value) {
