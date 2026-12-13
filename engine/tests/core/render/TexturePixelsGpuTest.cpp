@@ -260,4 +260,37 @@ TEST_F(TexturePixelsGpu, AReadWriteFileTextureKeepsItsPixelsAndShowsWrites){
     EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
 }
 
+// #1059's case: a Sprite showing a Read/Write file (set by its path, as the editor does) draws its
+// own entry of the file, alpha border fixed (MeshSystem::createSprite sets AUTO's fix: another pool
+// id, Texture::buildPathTextureId). A script writes what it shows through sprite:getTexture()
+TEST_F(TexturePixelsGpu, WritesThroughGetTextureShowOnASpriteShowingAFile){
+    LogCapture log;
+    TempDir dir;
+    const std::string path = halvesPng(dir, "gpu-shown");
+    TextureDataPool::setProcessingProvider([](const std::string& source, TextureProcessing& out){
+        if (source.find("gpu-shown") == std::string::npos)
+            return false;
+        out = TextureProcessing();
+        out.keepSourceChannels = true;
+        return true;
+    });
+    luabridge::setGlobal(L, path, "pixelsGpuPath");
+    ASSERT_EQ(run("pixelsGpuSprite:setTexture(pixelsGpuPath)"), "");
+    ASSERT_TRUE(settle());
+    std::vector<Shown> texels = drawn();
+    ASSERT_TRUE(texels[0].is(0, 0, 255)) << "the PNG's bottom rows";
+    ASSERT_EQ(run(R"lua(
+        pixelsGpuFile = pixelsGpuSprite:getTexture()
+        assert(pixelsGpuFile.writable, "the file the Sprite shows, imported with Read/Write")
+        pixelsGpuFile:setPixel(0, 0, 0, 1, 0, 1)
+        pixelsGpuFile:apply()
+    )lua"), "");
+    GpuEnvironment::drawFrames(2);
+    texels = drawn();
+    EXPECT_TRUE(texels[0].is(0, 255, 0)) << "the write, on the Sprite showing the file";
+    EXPECT_TRUE(texels[1].is(0, 0, 255)) << "the rest of the image as it was";
+    EXPECT_TRUE(texels[kTexels * kTexels - 1].is(255, 0, 0));
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
 }  // namespace TexturePixelsGpuTest_cpp

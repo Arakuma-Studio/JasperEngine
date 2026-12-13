@@ -40,6 +40,8 @@ namespace jasperengine{
         void setTexture(Framebuffer* framebuffer);
         // a Texture as it is (one a script writes: Texture::setPixel); its sampler with it
         void setTexture(const Texture& texture);
+        // the texture it shows: a script's pixel writes into it show
+        Texture getTexture() const;
 
         void setTextureScaleFactor(float textureScaleFactor);
         float getTextureScaleFactor() const;

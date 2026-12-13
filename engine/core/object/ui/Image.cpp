@@ -157,9 +157,16 @@ void Image::setTexture(const Texture& texture){
     UIComponent& ui = getComponent<UIComponent>();
 
     ui.texture = texture;
+    // as Mesh::setTexture: the UI fixes the alpha border of a file it shows (another pool entry)
+    if (ui.texture.getAlphaBorder() == TextureAlphaBorder::AUTO)
+        ui.texture.setAlphaBorder(texture.isAlphaBorderFixed() ? TextureAlphaBorder::FIX : TextureAlphaBorder::KEEP);
 
     ui.needUpdateTexture = true;
     markChanged<UIComponent>();
+}
+
+Texture Image::getTexture() const{
+    return getComponent<UIComponent>().texture;
 }
 
 void Image::setTextureScaleFactor(float textureScaleFactor){

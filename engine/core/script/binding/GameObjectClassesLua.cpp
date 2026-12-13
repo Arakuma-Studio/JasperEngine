@@ -2880,6 +2880,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             luabridge::overload<const std::string&,TextureData>(&Mesh::setTexture),
             luabridge::overload<Framebuffer*>(&Mesh::setTexture),
             luabridge::overload<const Texture&>(&Mesh::setTexture))
+        .addFunction("getTexture", &Mesh::getTexture)
         // the normal map (tangent-space, OpenGL green up; answers Light 2Ds with height > 0) of
         // submesh 0 or of a submesh; "" removes it
         .addFunction("setNormalTexture",
@@ -4513,6 +4514,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
             luabridge::overload<const std::string&,TextureData>(&Image::setTexture),
             luabridge::overload<Framebuffer*>(&Image::setTexture),
             luabridge::overload<const Texture&>(&Image::setTexture))
+        .addFunction("getTexture", &Image::getTexture)
         .addProperty("textureScaleFactor", &Image::getTextureScaleFactor, &Image::setTextureScaleFactor)
         .addProperty("color", &Image::getColor, (void(Image::*)(Vector4))&Image::setColor)
         .addFunction("setColor", 
