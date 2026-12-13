@@ -3028,7 +3028,9 @@ void editor::SceneWindow::focusOnBounds(SceneProject* sceneProject, const AABB& 
     distance = std::max(distance, paddedRadius * 2.0f);
     distance = std::clamp(distance, MIN_EDITOR_CAMERA_DISTANCE, MAX_EDITOR_CAMERA_DISTANCE);
 
-    Vector3 direction = camera->getWorldDirection();
+    // back from the bounds along the view, so the camera stays on its side (getWorldDirection points
+    // back: subtracting it put the camera past the bounds, looking back, every other press)
+    Vector3 direction = camera->getWorldForward();
     direction.normalize();
     Vector3 newPos = center - direction * distance;
 
