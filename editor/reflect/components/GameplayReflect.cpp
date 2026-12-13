@@ -37,6 +37,11 @@ namespace {
         JE_FIELD(CharacterController2DComponent, pushStrength, .unit = Unit::Newtons),
         JE_FIELD(CharacterController2DComponent, pushBodies),
         JE_FIELD(CharacterController2DComponent, movingPlatforms),
+        // docs/specs/physics-gameplay-volumes.md R16, R17
+        JE_FIELD(CharacterController2DComponent, affectedByEffectors, .flags = OmitIfDefault, .label = "Affected By Effectors",
+                 .tooltip = "Area and Surface Effectors 2D push it: their push moves it after each physics step, beside its own moves."),
+        JE_FIELD(CharacterController2DComponent, mass, .flags = OmitIfDefault, .unit = Unit::Kilograms, .min = 0.001f,
+                 .tooltip = "kg: an Area Effector 2D's force moves it by force / mass."),
         JE_FIELD(CharacterController2DComponent, categoryBits, .ops = &ops::UIntAs<uint16_t>, .flags = Derived | Hidden),
         JE_FIELD(CharacterController2DComponent, maskBits, .ops = &ops::UIntAs<uint16_t>, .flags = Derived | Hidden),
     };
@@ -44,8 +49,8 @@ namespace {
     const ComponentCodec kCharacterController2DCodec = JE_STREAM_CODEC(CharacterController2DComponent, encodeCharacterController2DComponent,
                                                                        decodeCharacterController2DComponent);
 
-    constexpr const char* kCharacterController2DKnownKeys[] = {"categoryBits", "center", "enabled", "height", "maskBits", "minMoveDistance",
-        "movingPlatforms", "pushBodies", "pushStrength", "radius", "skinWidth", "slopeLimit", "stepOffset"};
+    constexpr const char* kCharacterController2DKnownKeys[] = {"affectedByEffectors", "categoryBits", "center", "enabled", "height", "maskBits",
+        "mass", "minMoveDistance", "movingPlatforms", "pushBodies", "pushStrength", "radius", "skinWidth", "slopeLimit", "stepOffset"};
 
     // ---------------------------------------------------------------- Character Controller
 
@@ -67,6 +72,9 @@ namespace {
         JE_FIELD(CharacterControllerComponent, detectCollisions),
         JE_FIELD(CharacterControllerComponent, characterCollisions),
         JE_FIELD(CharacterControllerComponent, enhancedEdgeRemoval),
+        // docs/specs/physics-gameplay-volumes.md R16, R17
+        JE_FIELD(CharacterControllerComponent, affectedByEffectors, .flags = OmitIfDefault, .label = "Affected By Effectors",
+                 .tooltip = "Area and Surface Effectors push it: their push moves it after each physics step, beside its own moves."),
         JE_FIELD(CharacterControllerComponent, categoryBits, .ops = &ops::UIntAs<uint16_t>, .flags = Derived | Hidden),
         JE_FIELD(CharacterControllerComponent, maskBits, .ops = &ops::UIntAs<uint16_t>, .flags = Derived | Hidden),
     };
@@ -74,7 +82,7 @@ namespace {
     const ComponentCodec kCharacterControllerCodec = JE_STREAM_CODEC(CharacterControllerComponent, encodeCharacterControllerComponent,
                                                                      decodeCharacterControllerComponent);
 
-    constexpr const char* kCharacterControllerKnownKeys[] = {"categoryBits", "center", "characterCollisions", "detectCollisions", "enabled",
+    constexpr const char* kCharacterControllerKnownKeys[] = {"affectedByEffectors", "categoryBits", "center", "characterCollisions", "detectCollisions", "enabled",
         "enhancedEdgeRemoval", "height", "inheritPlatformYaw", "maskBits", "mass", "minMoveDistance", "movingPlatforms", "pushBodies",
         "pushStrength", "pushedByKinematics", "radius", "skinWidth", "slopeLimit", "stepOffset"};
 

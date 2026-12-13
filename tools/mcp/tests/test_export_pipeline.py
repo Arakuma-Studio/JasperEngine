@@ -6,6 +6,8 @@ checks what landed:
 - an earlier export left inside the project is left out of the next one, with W-EXPORT-FOLDER-SKIPPED;
   an output folder inside the project is refused by MCP and the CLI alike;
 - the saved shader keys of a deleted fork go at the next save (a split vert|frag fork keeps its own);
+- with Runtime Shader Compilation off, a build whose scripts can make objects drawn with variants it may
+  not carry warns W-SCRIPT-SHADER-VARIANTS (not when the scripts make nothing, nor with the setting on);
 - Stop puts the variants of the objects scripts made during Play, in scenes a load replaced too, in the
   warm-up list, never in a scene file;
 - a never-saved scene is cooked (game.json loads it), with W-SCENE-UNSAVED;
@@ -211,6 +213,44 @@ async def test_dead_fork_keys_dropped(ed: Editor):
 
     job = await source_export(ed, ed.scratch.root / "export-forks")
     ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
+
+
+HUD = """local Hud = {}
+function Hud:init()
+  -- a UI Image no scene holds: its variant exists only once the game makes it
+  self.image = Image(self.scene)
+end
+return Hud
+"""
+
+
+async def test_script_made_variants_warn_without_runtime_shaders(ed: Editor):
+    """Runtime Shader Compilation off: a build whose scripts can make objects drawn with variants it
+    may not carry says so, with the three ways out (before: no word until the game logged "Missing
+    shader"). Scripts that make nothing, or the setting on, give no warning."""
+    code = "W-SCRIPT-SHADER-VARIANTS"
+    job = await source_export(ed, ed.scratch.root / "export-shaders-none")
+    ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
+    ed.check(code not in warning_codes(job), f"scripts that make nothing: no warning: {job['result'].get('warnings')}")
+
+    await ed.call("write_file", path="Hud.lua", content=HUD)
+    job = await source_export(ed, ed.scratch.root / "export-shaders-hud")
+    ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
+    found = [w for w in job["result"].get("warnings", []) if isinstance(w, dict) and w.get("code") == code]
+    ed.check_eq(len(found), 1, f"one {code} warning: {job['result'].get('warnings')}")
+    if found:
+        message = found[0].get("message", "")
+        for part in ("Hud.lua", "Runtime Shader Compilation", "Build Settings", "warm-up list"):
+            ed.check_in(part, message, f"the warning names {part}")
+    ed.check_in("graphics.runtime_shaders", job.get("next", ""), "next names the setting")
+
+    await ed.call("set_project_settings", values={"graphics.runtime_shaders": True})
+    job = await source_export(ed, ed.scratch.root / "export-shaders-on")
+    await ed.call("set_project_settings", values={"graphics.runtime_shaders": False})
+    ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
+    ed.check(code not in warning_codes(job), f"the setting on: no warning: {job['result'].get('warnings')}")
+    (ed.project / "Hud.lua").unlink()
+    await ed.call("sync_files")
 
 
 async def test_play_created_objects_record_variants(ed: Editor):

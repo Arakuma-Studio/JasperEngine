@@ -24,6 +24,7 @@
 #include "texture/TexturePrepare.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -207,6 +208,9 @@ namespace jasperengine::editor {
             int priority = Background;
             uint64_t epoch = 0;             // bumped by invalidate: a finished job of an older epoch is dropped
             bool queued = false;
+            // a cook that failed on a file that changed while it was read was cooked again once by
+            // itself; the next try waits for the watcher (sourceChanged)
+            bool reread = false;
             uint64_t order = 0;
             std::shared_ptr<Job> job;
         };
@@ -238,6 +242,8 @@ namespace jasperengine::editor {
         std::vector<std::shared_ptr<SwapIn>> swaps;
         std::deque<std::pair<std::string, std::string>> metaWrites;   // assetPath, YAML of inferred settings
         std::vector<std::string> cpuRequests;   // found cooked GPU-only by a CPU reader, for update()
+        // cooks that failed on a file still being written, and when they go again (update())
+        std::vector<std::pair<std::pair<std::string, int>, std::chrono::steady_clock::time_point>> rereads;
         std::set<std::string> cpuRecooks;       // their next cook goes CPU-readable
         std::set<std::string> cleanupWarned;    // "<asset>|<guard>": said on the Console (S46 R33)
         uint64_t sequence = 0;              // request order among equal priorities
@@ -255,6 +261,7 @@ namespace jasperengine::editor {
         void writeInferredSettings();
         void reportInferredWrites();
         void applyCpuRequests();
+        void startRereads();
         void scanProject();
         std::filesystem::path absoluteOf(const std::string& assetPath) const;
         std::string assetPathOf(const std::filesystem::path& absolute) const;

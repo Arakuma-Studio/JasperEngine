@@ -4,7 +4,7 @@ image of docker/runtime.Dockerfile:
 
     tools/build.sh linux                      # the editor install (build/linux/editor-install)
     tools/build.sh players                    # Linux runtimes; PLAYER_PLATFORM=web for the web ones
-    tools/build.sh exec runtime python3 tools/ci/test_player_cli.py [--only linux,audio,components,variants,web,bundles-web,bundles-off,bundles-lite,model-capacity,fallback]
+    tools/build.sh exec runtime python3 tools/ci/test_player_cli.py [--only linux,input-exit,audio,components,variants,web,bundles-web,bundles-off,bundles-lite,model-capacity,fallback]
 
 - linux (AC1): `jasperengine-editor build --platform linux` of tools/fixtures/unified-lighting
   with each Linux backend whose runtime is installed (--backends), timed (R28: <= 20 s with a warm
@@ -12,6 +12,9 @@ image of docker/runtime.Dockerfile:
   --fixed-fps 60 --screenshot --fail-on-error exits 0, and its frame matches
   golden/prebuilt-linux-<backend>.png (pngdiff --tolerance 24 --max-fraction 0.01). Content of
   another player exits 5, a bad option 2.
+- input-exit (R19, input scripts R26): with --headless --quit-after-input, a missing or malformed --input-script
+  exits 10 within 120 s, also with no display; a valid one exits 0 (10 in a variant without input scripts);
+  --quit-after 0 exits 2.
 - components: tools/fixtures/reflection-parity (every component type, assets missing) built with
   the release player and run headless --after-ready: it gets ready (missing assets are logged, not
   waited for) and exits 0, with no cooked component unknown or unreadable (the release link keeps
@@ -212,6 +215,54 @@ def check_linux(args, players: Path, out: Path) -> None:
         if other.returncode != 5:
             raise Failure(f"content of another player exited {other.returncode}, not 5\n{other.stderr[-2000:]}")
         print("ok: exit codes 2 (bad option) and 5 (content of another player)")
+
+
+def check_input_exit(args, players: Path, out: Path) -> None:
+    """R19 with --input-script --quit-after-input (input-recorder-and-input-scripts R26): a file that cannot run fails
+    the run during the engine's start, before the window exists, and the player exits 10 at once (#1073: it ran on
+    until killed), also with no display; a valid file plays and exits 0 (10 in a variant without input scripts);
+    --quit-after 0 exits 2. Every run is bounded, so a player that does not exit is a failure, not a stuck test."""
+    installed = {p.name for p in players.iterdir()} if players.is_dir() else set()
+    backend = next((b for b in args.backends.split(",") if f"linux-x64-{b}-release" in installed), None)
+    if not backend:
+        raise Failure(f"no Linux player runtime in {players} for {args.backends}: run tools/build.sh players")
+    project = fresh_copy(FIXTURES / "unified-lighting", out / "input-exit-project")
+    result = build(args.editor, players, project, out / f"input-exit-{backend}", "linux", "--backend", backend)
+    # a compiled game would test the editor's engine sources, not the player
+    if lines(result, "method") != ["prebuilt"]:
+        raise Failure(f"input-exit: not built with the prebuilt player:\n{result.stdout}")
+    exe = Path(lines(result, "executable")[0])
+    scripts = out / "input-exit-scripts"
+    scripts.mkdir(parents=True, exist_ok=True)
+    malformed = scripts / "malformed.input.json"
+    malformed.write_text("{ not json")
+    valid = scripts / "valid.input.json"
+    valid.write_text(json.dumps({"format": "jasperengine-input", "version": 1, "kind": "script",
+                                 "events": [{"type": "wait", "frames": 5}]}))
+    has_scripts = "inputscripts" not in lines(result, "left_out")[0].split()
+    script_args = ["--headless", "--quit-after-input", "--fixed-fps", "60", "--input-script"]
+    cases = [("a missing file", [*script_args, scripts / "missing.input.json"], 10, True),
+             ("a malformed file", [*script_args, malformed], 10, True),
+             ("a missing file and no display", [*script_args, scripts / "missing.input.json"], 10, False),
+             ("a valid file", [*script_args, valid], 0 if has_scripts else 10, True),
+             ("--quit-after 0", ["--headless", "--quit-after", "0"], 2, True)]
+    failures = []
+    with Xvfb():
+        for what, game_args, expected, display in cases:
+            env = dict(os.environ)
+            if not display:
+                env.pop("DISPLAY", None)
+            try:
+                game = run([exe, *game_args], cwd=exe.parent, env=env, timeout=120, check=False)
+            except subprocess.TimeoutExpired:
+                failures.append(f"{what}: the player did not exit within 120 s (expected {expected})")
+                continue
+            if game.returncode != expected:
+                failures.append(f"{what}: exited {game.returncode}, not {expected}\n{game.stdout[-1500:]}\n{game.stderr[-1500:]}")
+                continue
+            print(f"ok: {what} exits {expected} in {game.seconds:.1f} s")
+    if failures:
+        raise Failure("input-exit:\n" + "\n".join(failures))
 
 
 def check_audio(args, players: Path, out: Path) -> None:
@@ -819,7 +870,7 @@ def main() -> int:
     parser.add_argument("--players", type=Path, default=REPO / "build/players")
     parser.add_argument("--out", type=Path, default=REPO / "build/player-cli")
     parser.add_argument("--backends", default="glcore,gles3,vulkan")
-    parser.add_argument("--only", default="linux,audio,components,variants,web,bundles-web,bundles-off,bundles-lite,model-capacity,fallback")
+    parser.add_argument("--only", default="linux,input-exit,audio,components,variants,web,bundles-web,bundles-off,bundles-lite,model-capacity,fallback")
     parser.add_argument("--skip", default="", help="checks of --only left out (audio without a development player)")
     parser.add_argument("--write-goldens", action="store_true")
     parser.add_argument("--titleart-off-build", type=Path, default=REPO / "build/linux/engine-titleart-off",
@@ -829,7 +880,7 @@ def main() -> int:
         print(f"no editor at {args.editor}: run tools/build.sh linux", file=sys.stderr)
         return 1
     args.out.mkdir(parents=True, exist_ok=True)
-    checks = {"linux": check_linux, "audio": check_audio, "components": check_components, "variants": check_variants, "web": check_web,
+    checks = {"linux": check_linux, "input-exit": check_input_exit, "audio": check_audio, "components": check_components, "variants": check_variants, "web": check_web,
               "bundles-web": check_bundles_web, "bundles-off": check_bundles_off, "bundles-lite": check_bundles_lite, "model-capacity": check_model_capacity, "fallback": check_fallback, "titleart-off": check_titleart_off}
     try:
         skipped = [name for name in args.skip.split(",") if name]

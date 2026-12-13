@@ -42,6 +42,9 @@ namespace jasperengine{
         // the other's mask and the Layer Collision Matrix lets their layers collide
         uint16_t categoryBits = 1;
         uint16_t maskBits = 0xFFFF;
+        // Area and Surface Effectors push it (docs/specs/physics-gameplay-volumes.md R16, R17);
+        // Launch Pads launch it either way
+        bool affectedByEffectors = false;
 
         // ---- runtime state (not saved): the last move and the last step
         bool isGrounded = false;                // standing on walkable ground (Jolt OnGround)
@@ -51,6 +54,13 @@ namespace jasperengine{
         Vector3 groundNormal;
         Entity groundEntity = NULL_ENTITY;
         Vector3 groundVelocity;
+        // R17: the velocity effectors and launch pads give it, moved by after each world step
+        // apart from the script's own moves; a script may read or set it
+        Vector3 externalVelocity;
+        // a Launch Pad threw it and it has not landed: gravity acts on externalVelocity
+        bool isLaunched = false;
+        // an effector acted on it in the last step
+        bool effected = false;
 
         // its GameObject has a Rigidbody as well: it does nothing (logged once)
         bool refusedWithRigidbody = false;

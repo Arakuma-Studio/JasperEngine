@@ -1750,6 +1750,37 @@ bool applyCollider3D(const Target& target, Entity entity, const Json& spec, Coll
             return false;
         }
     }
+    // docs/specs/physics-gameplay-volumes.md R19, R32: a .physicsmaterial per submesh slot (null: the collider's)
+    if (has(spec, "physics_materials")) {
+        const Json& list = spec["physics_materials"];
+        if (!list.is_array() && !list.is_null()) {
+            error = "physics_materials must be a list of .physicsmaterial paths (null: the collider's), one per submesh slot.";
+            return false;
+        }
+        std::vector<std::string> parts;
+        if (list.is_array()) {
+            for (size_t i = 0; i < list.size(); i++) {
+                if (list[i].is_null() || (list[i].is_string() && list[i].get<std::string>().empty())) {
+                    parts.push_back("");
+                    continue;
+                }
+                std::string stored;
+                if (!list[i].is_string() || !McpValues::assetPathFromJson(target.project, list[i].get<std::string>(), stored, error) ||
+                        !PhysicsMaterialAssets::isPhysicsMaterialFile(stored)) {
+                    error = "physics_materials[" + std::to_string(i) + "] must be a .physicsmaterial path or null (edit_physics_material creates one).";
+                    return false;
+                }
+                parts.push_back(stored);
+            }
+        }
+        // trailing empties mean nothing: an empty list is the collider's material everywhere
+        while (!parts.empty() && parts.back().empty()) parts.pop_back();
+        if (!parts.empty() && shape.type != Collider3DType::MESH) {
+            error = "physics_materials is for a mesh collider (one per submesh slot); a heightfield takes its terrain layers' physics_material.";
+            return false;
+        }
+        shape.physicsMaterials = parts;
+    }
     // a capsule's half_height may be 0: a sphere of its radius (S96 REQ-24)
     if (shape.halfHeight < 0.0f || (shape.halfHeight == 0.0f && shape.type == Collider3DType::CYLINDER)) {
         error = "half_height must be 0 or more (0: a capsule is a sphere of its radius); a cylinder's must be positive.";
@@ -1768,6 +1799,13 @@ Json collider3DJson(const Target& target, const Collider3D& shape) {
                 {"rotation", McpValues::toJson(shape.rotation)}, {"density", shape.density}};
     if (shape.isTrigger) out["is_trigger"] = true;
     if (!shape.material.empty()) out["material"] = McpValues::assetPathToJson(target.project, shape.material);
+    if (!shape.physicsMaterials.empty()) {
+        Json parts = Json::array();
+        for (const std::string& path : shape.physicsMaterials) {
+            parts.push_back(path.empty() ? Json(nullptr) : Json(McpValues::assetPathToJson(target.project, path)));
+        }
+        out["physics_materials"] = parts;
+    }
     if (shape.source == Collider3DSource::RAW_VERTICES || shape.source == Collider3DSource::RAW_MESH) {
         out["vertices"] = shape.vertices.size();
         if (shape.source == Collider3DSource::RAW_MESH) out["triangles"] = shape.indices.size() / 3;
@@ -1804,7 +1842,7 @@ bool checkColliderFields(const Json& args, bool is2D, std::string& error) {
         "category_bits", "mask_bits", "group_index", "receiver"};
     static const std::vector<std::string> fields3D = {
         "shape", "fit", "center", "rotation", "size", "radius", "half_height", "top_radius", "bottom_radius", "vertices", "indices",
-        "source", "samples_size", "density", "is_trigger", "material", "friction", "restitution", "receiver"};
+        "source", "samples_size", "density", "is_trigger", "material", "physics_materials", "friction", "restitution", "receiver"};
     const std::vector<std::string>& fields = is2D ? fields2D : fields3D;
     for (const char* list : {"update", "add"}) {
         if (!has(args, list) || !args[list].is_array()) continue;

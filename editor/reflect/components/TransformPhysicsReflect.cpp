@@ -240,6 +240,9 @@ namespace {
         // upstream (physics-3d / physics-contacts): per-collider trigger, material, receiver
         JE_FIELD(Collider3D, isTrigger, .updateFlags = kBody3D),
         JE_FIELD(Collider3D, material, .updateFlags = kBody3D),
+        // docs/specs/physics-gameplay-volumes.md R19: a Mesh Collider's material per submesh slot
+        JE_FIELD(Collider3D, physicsMaterials, .ops = &ops::Array<std::string>, .flags = ListWhole | OmitIfDefault, .updateFlags = kBody3D,
+                 .label = "Physics Materials", .tooltip = "A .physicsmaterial per submesh slot of a Mesh Collider (empty: the collider's)."),
         JE_FIELD(Collider3D, receiver, .ops = &ops::Entity, .updateFlags = kBody3D),
     };
 
