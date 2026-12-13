@@ -29,7 +29,6 @@
 #include "object/Sprite.h"
 #include "object/ui/UIElement.h"
 #include "render/CameraRender.h"
-#include "render/RenderStats.h"
 #include "render/SystemRender.h"
 #include "subsystem/RenderSystem.h"
 
@@ -894,32 +893,6 @@ namespace {
             CameraImageRig::over(texel, opacity, under, expected);
             return screen.is(probe[0], probe[1], expected[0], expected[1], expected[2], tolerance);
         }
-
-        // the labels of the passes of the newest frame, in order
-        static std::vector<std::string> passLabels(){
-            // a reader asks for the passes' details: the frames after record them
-            SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false);
-            GpuEnvironment::drawFrames(2);
-            std::vector<std::string> labels;
-            for (const PassRecord& pass : SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false).passes)
-                labels.push_back(pass.label);
-            return labels;
-        }
-
-        static int firstIndex(const std::vector<std::string>& labels, const std::string& prefix){
-            for (size_t i = 0; i < labels.size(); i++){
-                if (labels[i].rfind(prefix, 0) == 0)
-                    return (int)i;
-            }
-            return -1;
-        }
-
-        static std::string joined(const std::vector<std::string>& labels){
-            std::string text;
-            for (const std::string& label : labels)
-                text += label + "; ";
-            return text;
-        }
     };
 
 }
@@ -1116,38 +1089,57 @@ TEST_F(CameraImageTest, ThisFramesImageAndTheTextureDocumentLoop){
     EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
 }
 
-// The passes of a frame: with no bound <img> the documents draw before every camera, as before
-// #1078; with one, after the render-to-texture camera and before the camera that shows them
-TEST_F(CameraImageTest, PassOrder){
+// When the screen documents draw: with no bound <img> renderOffscreen draws them at once, before
+// every camera, as before #1078 (the htmlui binary has no pass recorder, JASPERENGINE_PROFILER is
+// off there: the renderer's frame says it); with one, they wait for renderDeferred, which
+// RenderSystem calls after the render-to-texture cameras
+TEST_F(CameraImageTest, UnboundDrawsAtOnceBoundWaitsForTheCameras){
     RmlRenderer::setFrameReuseForTesting(false);
     CameraImageRig rig(&fixture->getScene());
     UIDocument document = fixture->addDocument("p1/camera_image.rml");
     ASSERT_TRUE(fixture->waitUntilLoaded());
+    UIDocumentSystem& system = *fixture->getScene().getSystem<UIDocumentSystem>();
+    HtmlUIContext* screen = system.getContext();
+    ASSERT_NE(screen, nullptr);
+    const Rect view(0.0f, 0.0f, 640.0f, 360.0f);
 
-    std::vector<std::string> labels = passLabels();
-    int ui = firstIndex(labels, "html ui"), rtt = firstIndex(labels, "camera rtt");
-    ASSERT_GE(ui, 0) << joined(labels);
-    ASSERT_GE(rtt, 0) << joined(labels);
-    EXPECT_LT(ui, rtt) << "unbound: the documents first " << joined(labels);
-    EXPECT_FALSE(fixture->getScene().getSystem<UIDocumentSystem>()->isScreenRenderDeferred());
+    // (a frame not committed yet: what renderOffscreen draws is its frame's)
+    GpuEnvironment::drawFrames(1);
+    uint64_t frame = SystemRender::getFrameCount();
+    system.renderOffscreen(view, true);
+    EXPECT_FALSE(system.isScreenRenderDeferred());
+    EXPECT_TRUE(screen->getRenderer().hasFrame(frame)) << "unbound: drawn at once";
+    GpuEnvironment::drawFrames(1);
 
     ASSERT_TRUE(document.getElementById("preview").setTexture(rig.framebuffer()));
-    labels = passLabels();
-    ui = firstIndex(labels, "html ui");
-    rtt = firstIndex(labels, "camera rtt");
-    int display = -1;
-    for (size_t i = 0; i < labels.size(); i++){
-        if (labels[i] == "camera")
-            display = (int)i;
-    }
-    ASSERT_GE(ui, 0) << joined(labels);
-    EXPECT_LT(rtt, ui) << joined(labels);
-    EXPECT_LT(ui, display) << joined(labels);
+    GpuEnvironment::drawFrames(1);
+    frame = SystemRender::getFrameCount();
+    system.renderOffscreen(view, true);
+    EXPECT_TRUE(system.isScreenRenderDeferred());
+    EXPECT_FALSE(screen->getRenderer().hasFrame(frame)) << "bound: waits";
+    // a second call in the frame keeps waiting (the editor's views ask again)
+    system.renderOffscreen(view, true);
+    EXPECT_TRUE(system.isScreenRenderDeferred());
+    system.renderDeferred();
+    EXPECT_FALSE(system.isScreenRenderDeferred());
+    EXPECT_TRUE(screen->getRenderer().hasFrame(frame)) << "drawn by renderDeferred";
+    // without deferScreen (a caller with no camera round after it) it draws at once
+    GpuEnvironment::drawFrames(1);
+    frame = SystemRender::getFrameCount();
+    system.renderOffscreen(view, false);
+    EXPECT_FALSE(system.isScreenRenderDeferred());
+    EXPECT_TRUE(screen->getRenderer().hasFrame(frame));
+    GpuEnvironment::drawFrames(1);
 
-    // unbound again: back to the first order
+    // unbound again: at once
     ASSERT_TRUE(document.getElementById("preview").setTexture(nullptr));
-    labels = passLabels();
-    EXPECT_LT(firstIndex(labels, "html ui"), firstIndex(labels, "camera rtt")) << joined(labels);
+    GpuEnvironment::drawFrames(1);
+    frame = SystemRender::getFrameCount();
+    system.renderOffscreen(view, true);
+    EXPECT_FALSE(system.isScreenRenderDeferred());
+    EXPECT_TRUE(screen->getRenderer().hasFrame(frame));
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
 }
 
 // The deferral never costs the document a frame: with no camera enabled, and bound to a destroyed
