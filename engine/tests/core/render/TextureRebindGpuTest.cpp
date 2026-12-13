@@ -50,6 +50,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -760,25 +761,29 @@ TEST_F(TextureRebindGpu, AFrameThatReplacesAShownImageIsNotSettledForACapture){
     EXPECT_TRUE(Engine::isSettledForCapture()) << "nothing changes any more, and a capture still waits";
     EXPECT_EQ(TexturePool::getKept("p1001/late.png")->getLevelCount(), 11);
 
-    // a texture the game rewrites every frame: settled all along
-    static std::vector<uint8_t> written(4 * 4 * 4, 0);
-    Primitive painted(&stage.scene);
-    painted.createPlane(1.0f, 1.0f);
-    painted.setPosition(1.2f, 0.0f, 0.0f);
-    painted.setTexture("p1001-painted", TextureData(4, 4, (unsigned int)written.size(), ColorFormat::RGBA, 4, written.data()));
-    ASSERT_TRUE(settled());
-    // (the pixels outlive the frames that upload them)
-    static std::vector<std::vector<uint8_t>> frames(8);
-    for (int frame = 0; frame < 8; frame++){
-        frames[frame].assign(written.size(), (uint8_t)(frame * 30));
-        std::array<TextureData, 6> pixels;
-        pixels[0] = TextureData(4, 4, (unsigned int)frames[frame].size(), ColorFormat::RGBA, 4, frames[frame].data());
-        pixels[0].setDataOwned(false);
-        TextureDataPool::replace("p1001-painted", TextureDataPool::shareDecoded(std::move(pixels)));
-        TexturePool::invalidate("p1001-painted");
-        Engine::systemDraw();
-        EXPECT_TRUE(Engine::isSettledForCapture()) << "frame " << frame << ": a texture the game writes held the capture";
+    // a texture the game rewrites every frame: settled all along. The first image's pixels are
+    // the test's (setData keeps them as given); each replacement's are malloc'ed for the pool,
+    // whose decoded images free their pixels when let go (shareDecoded)
+    static std::vector<uint8_t> first(4 * 4 * 4, 0);
+    {
+        Primitive painted(&stage.scene);
+        painted.createPlane(1.0f, 1.0f);
+        painted.setPosition(1.2f, 0.0f, 0.0f);
+        painted.setTexture("p1001-painted", TextureData(4, 4, (unsigned int)first.size(), ColorFormat::RGBA, 4, first.data()));
+        ASSERT_TRUE(settled());
+        for (int frame = 0; frame < 8; frame++){
+            const unsigned int bytes = (unsigned int)first.size();
+            unsigned char* raw = static_cast<unsigned char*>(std::malloc(bytes));
+            std::memset(raw, frame * 30, bytes);
+            std::array<TextureData, 6> pixels;
+            pixels[0] = TextureData(4, 4, bytes, ColorFormat::RGBA, 4, raw);
+            TextureDataPool::replace("p1001-painted", TextureDataPool::shareDecoded(std::move(pixels)));
+            TexturePool::invalidate("p1001-painted");
+            Engine::systemDraw();
+            EXPECT_TRUE(Engine::isSettledForCapture()) << "frame " << frame << ": a texture the game writes held the capture";
+        }
     }
+    TextureDataPool::remove("p1001-painted");
 
     CookedTextures::setProvider(nullptr, "");
     Engine::setAsyncLoading(asyncLoading);
