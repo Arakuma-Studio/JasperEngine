@@ -504,6 +504,10 @@ bool editor::Exporter::selectPlayerVariant() {
              fittingId + "`) for a smaller game.");
     }
     player = std::make_shared<PlayerInfo>(*best);
+    // (with --players-dir, find looked nowhere else)
+    if (config.playersDir.empty()) {
+        if (const std::string outside = PlayerRuntimes::outsideEnvDir(*player); !outside.empty()) warn("W-PLAYERS-DIR", outside);
+    }
     {
         std::lock_guard<std::mutex> lock(progressMutex);
         if (!fittingInstalled && fitting.modules.size() < bestModules && best->shippedBytes > 0)

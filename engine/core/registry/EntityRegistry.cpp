@@ -30,6 +30,9 @@
 #include "component/FluidSimulationComponent.h"
 #include "component/FogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
+#include "component/LaunchPadComponent.h"
+#include "component/EffectorComponents.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
 #include "component/LightProbeGroupComponent.h"
@@ -295,6 +298,15 @@ EntityRegistry::EntityRegistry() {
     registerComponent<AmbienceZoneComponent>(ComponentOrder::Insertion, "AmbienceZoneComponent");
     // indicators-camera-avoidance-stick-response R8: appended, so no ComponentType moves
     registerComponent<WorldMarkerComponent>(ComponentOrder::Insertion, "WorldMarkerComponent");
+    // docs/specs/scene-rendering-controls.md R1, R14: appended, so no ComponentType moves
+    registerComponent<PostProcessingVolumeComponent>(ComponentOrder::Insertion, "PostProcessingVolumeComponent");
+    // docs/specs/physics-gameplay-volumes.md: appended, so no ComponentType moves
+    registerComponent<LaunchPadComponent>(ComponentOrder::Insertion, "LaunchPadComponent");
+    registerComponent<LaunchPad2DComponent>(ComponentOrder::Insertion, "LaunchPad2DComponent");
+    registerComponent<AreaEffectorComponent>(ComponentOrder::Insertion, "AreaEffectorComponent");
+    registerComponent<AreaEffector2DComponent>(ComponentOrder::Insertion, "AreaEffector2DComponent");
+    registerComponent<SurfaceEffectorComponent>(ComponentOrder::Insertion, "SurfaceEffectorComponent");
+    registerComponent<SurfaceEffector2DComponent>(ComponentOrder::Insertion, "SurfaceEffector2DComponent");
     // complete: markChangedComponent may look into it
     std::lock_guard<std::mutex> lock(liveRegistriesMutex());
     liveRegistries().push_back(this);

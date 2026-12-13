@@ -1051,10 +1051,11 @@ SANITIZE=address,undefined HTMLUI_TEST_ARGS='--gtest_filter=-*Golden*' tools/bui
 
 `engine/cmake/JasperSanitizers.cmake` adds `-fsanitize=<list> -fno-omit-frame-pointer` to every
 target of the tree, vendored libraries included (uninstrumented code gives TSan false positives),
-plus `-fno-sanitize-recover=undefined -fno-sanitize=vptr` with `undefined` (`function` too on
+plus `-fno-sanitize-recover=undefined -fno-sanitize=vptr,pointer-overflow` with `undefined` (`function` too on
 Clang), `-O1` in Debug (at `-O0` the editor test binary's instrumentation data alone passed the
-2 GB that x86-64's small code model reaches, and it did not link), and defines
-`JASPERENGINE_SANITIZE_ADDRESS`, `_UNDEFINED` and `_THREAD` so tests can relax time budgets.
+2 GB that x86-64's small code model reaches, and it did not link; GCC's ASan pads and describes
+every UBSan check's record, and the pointer-overflow checks, about a third of them, took it past again
+at `-O1`), and defines `JASPERENGINE_SANITIZE_ADDRESS`, `_UNDEFINED` and `_THREAD` so tests can relax time budgets.
 `thread` with `address` is a configure error, as are `thread` and `undefined` on MSVC and any
 sanitizer on Emscripten, Android or iOS. On MSVC, `address` switches to the DLL runtime, drops `/RTC1`,
 links with `/INCREMENTAL:NO`, defines `_DISABLE_STL_ANNOTATION`, and copies
@@ -1235,7 +1236,7 @@ Jobs of `ci.yml`; a lane's command is also its repro.
 | `lint` | the repository's and the workflows' lints |
 | `linux` | `WERROR=1 tools/build.sh linux`; its editor install feeds `mcp` and `smoke` |
 | `unit` (two jobs per test binary: `core-1`, `core-2`; `editor-1`, `editor-2`) | `UNIT_SHARD=<k>/2 UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>' WERROR=1 tools/build.sh unit-tests`, plus in `core-1` the scalar picking rerun and, when planned, the crash ctests (`UNIT_CTEST=crash`: "Native crash diagnostics"); each part after compiling half the objects (`UNIT_BUILD_PART=<k>/2`) and taking the other half from the other part (below); in the advisory run with `--gtest_shuffle --gtest_random_seed=<seed>` added (below) |
-| `asan` (one job per test binary: `core`, `editor`) | `SANITIZE=address,undefined UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>-*GpuSlow*' tools/build.sh unit-tests`, the unit lane's filter (on a PR: below) without the `*GpuSlow*` suites (the nightly runs them under ASan); the editor job prints how much of x86-64's 2 GiB relocation reach its test binary uses (`tools/ci/reloc_reach.py`) |
+| `asan` (one job per test binary: `core`, `editor`) | `SANITIZE=address,undefined UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>-*GpuSlow*' tools/build.sh unit-tests`, the unit lane's filter (on a PR: below) without the `*GpuSlow*` suites (the nightly runs them under ASan); the editor job prints how much of x86-64's 2 GiB relocation reach its test binary uses (`tools/ci/reloc_reach.py`), with a warning annotation past 90 % |
 | `htmlui` (`htmlui-1`, `htmlui-2`) | `HTMLUI_SHARD=<k>/2 JASPER_HTMLUI_PERF_SLACK=3 WERROR=1 tools/build.sh htmlui-tests`: each builds the tree from the lane's cache and runs half the suites (below); `htmlui-1` saves the cache |
 | `mcp` (one job per shard) | `tools/ci/mcp_shard.sh <k> build/ci-plan`: the CI suite's planned files, `-j 2`, without the fixture project |
 | `smoke` | `SMOKE_METHOD=compile tools/smoke-test.sh tools/fixtures/post-processing`, the prebuilt `tools/fixtures/unified-lighting` and a project from each template |

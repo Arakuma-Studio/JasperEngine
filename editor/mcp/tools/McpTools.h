@@ -17,6 +17,7 @@
 
 namespace jasperengine::editor {
     class Project;
+    struct SceneProject;
 }
 
 namespace jasperengine::editor::texsynth {
@@ -139,7 +140,15 @@ namespace jasperengine::editor::mcp {
         // "" when no baked light went stale
         std::string bakeNext(Project* project, uint32_t sceneId, const BakeBaseline& before);
     }
+    // #1066: a camera of a 2D scene draws without a depth test (CreateEntityCmd), so meshes keep their
+    // sorting order whatever their distance; turned perspective, that surprises (an orthographic one
+    // ordering by Sorting Layer is what a 2D scene is for). The next naming depthTest for a perspective
+    // camera without one in a 2D scene, else "" (SceneTools.cpp); create_entity (a mesh) and
+    // set_properties (camera.type) give it.
+    std::string depthTest2DNext(SceneProject* scene, Entity camera);
     void registerProfilerTools(McpRegistry& registry);
+    // docs/specs/scene-rendering-controls.md R45: edit_decals (DecalTools.cpp, group rendering_fx)
+    void registerDecalTools(McpRegistry& registry);
     // S54: capture_model_lods (group meshes, shared with S53's model import tools)
     void registerMeshLodTools(McpRegistry& registry);
     void registerMeshColorTools(McpRegistry& registry);   // V1 (vertex colors)

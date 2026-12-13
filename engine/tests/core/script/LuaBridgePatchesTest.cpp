@@ -1,12 +1,13 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// LuaBridge's local changes 7, 8, 9, 10 and 11 (engine/libs/luabridge3/PATCHES.md) on classes of their own:
+// LuaBridge's local changes 7 to 13 (engine/libs/luabridge3/PATCHES.md) on classes of their own:
 // a NaN or infinite float crosses into Lua and back (it raised "can't fit inside a lua number"); a
 // class-typed member read from Lua (a data member, a member function returning a reference) holds
 // its object, so a kept `hit.point` no longer reads freed memory once the hit is collected; a class
 // may refuse an object as the object of a member call, before the call runs; a pointer pushed with
-// a token is refused once its object is stale or deleted, without reading the object.
+// a token is refused once its object is stale or deleted, without reading the object; a class may
+// bring its object up to date before an argument or an explicit get reads it.
 
 #include "script/LuaBinding.h"
 
@@ -121,6 +122,21 @@ namespace patchtypes {
         return 1;
     }
 
+    // change 13: a Badge with a pending number is brought up to date before it is read
+    struct Badge {
+        int number = 1;
+        int pending = 0;
+        int getNumber() const { return number; }
+    };
+    void luabridgeFollowObject(Badge* badge) {
+        if (badge->pending != 0) {
+            badge->number = badge->pending;
+            badge->pending = 0;
+        }
+    }
+    int badgeByValue(Badge badge) { return badge.number; }
+    int badgeByPointer(const Badge* badge) { return badge ? badge->number : 0; }
+
     // every allocation of a state made by countingState
     std::size_t luaAllocations = 0;
     void* countingAlloc(void* ud, void* ptr, std::size_t osize, std::size_t nsize) {
@@ -189,6 +205,12 @@ namespace patchtypes {
                 .addFunction("proxySeats", +[](const Hall* hall) { return hall->seats(); })
                 .addProperty("exists", &hallExists)
             .endClass()
+            .beginClass<Badge>("Badge")
+                .addFunction("getNumber", &Badge::getNumber)
+                .addFunction("proxyNumber", +[](const Badge* badge) { return badge->number; })
+            .endClass()
+            .addFunction("badgeByValue", &badgeByValue)
+            .addFunction("badgeByPointer", &badgeByPointer)
             .addFunction("seatsOf", &seatsOf)
             .addFunction("sidesOf", &sidesOf)
             .addFunction("grow", &grow)
@@ -345,6 +367,34 @@ TEST(LuaBridgePatches, RefusedArgumentRaisesAtTheDecode) {
         end
         assert(torn:isTorn(), "still a member call's object")
     )LUA"), "");
+}
+
+// Change 13 (#1082): an object is brought up to date before a by-value argument is copied from it, a
+// pointer argument and a function bound as a member read it, and an explicit get returns it; a member
+// function's own object is not (the class's change 9 hook does that where it needs to)
+TEST(LuaBridgePatches, FollowedObjectIsUpToDateBeforeTheRead) {
+    LuaState state;
+    Badge copied, pointed, proxied, read, own;
+    for (Badge* badge : {&copied, &pointed, &proxied, &read, &own}) badge->pending = 7;
+    luabridge::setGlobal(state.L, &copied, "copied");
+    luabridge::setGlobal(state.L, &pointed, "pointed");
+    luabridge::setGlobal(state.L, &proxied, "proxied");
+    luabridge::setGlobal(state.L, &read, "read");
+    luabridge::setGlobal(state.L, &own, "own");
+    EXPECT_EQ(state.run(R"LUA(
+        assert(badgeByValue(copied) == 7, "the copy is made after: " .. badgeByValue(copied))
+        assert(badgeByPointer(pointed) == 7, "a pointer argument")
+        assert(proxied:proxyNumber() == 7, "a function bound as a member")
+        assert(own:getNumber() == 1, "a member function's own object is left to change 9's hook")
+    )LUA"), "");
+    EXPECT_EQ(copied.number, 7) << "the object itself, not only its copy";
+    EXPECT_EQ(copied.pending, 0);
+    EXPECT_EQ(own.pending, 7);
+    lua_getglobal(state.L, "read");
+    auto result = luabridge::get<Badge*>(state.L, -1);
+    lua_pop(state.L, 1);
+    ASSERT_TRUE(result && *result);
+    EXPECT_EQ((*result)->number, 7) << "an explicit get";
 }
 
 // Change 12: a pointer pushed with a token is refused as a member call's object (its own members,

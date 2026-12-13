@@ -33,11 +33,13 @@
 #include "pixelart/BitmapTextCache.h"
 #include "pixelart/ScreenTransition.h"
 #include "player/ContentManifest.h"
+#include "profiler/LoadTiming.h"
 #include "player/RunControl.h"
 #include "registry/PhysicsLayers.h"
 #include "registry/SortingLayers.h"
 #include "registry/TagManager.h"
 #include "render/LightingTiers.h"
+#include "render/RuntimeDecals.h"
 #include "render/shadow/ShadowTiers.h"
 #include "save/SaveGameStore.h"
 #include "script/LuaBinding.h"
@@ -120,12 +122,19 @@ namespace {
                 made.push_back(id);
             }
         }
+        // a load's Build Scenes in two (docs/specs/profiler-attribution.md R14); an additive stack's
+        // build is not a phase of the load under way
+        const bool timed = SceneManager::isFactoryRunning();
+        if (timed && !made.empty())
+            loadtiming::phase("Read Scenes");
         for (uint32_t id : made) {
             const GameScene* info = state.game.findScene(id);
             std::string error;
             if (!info || !CookedSceneLoader::loadScene(state.slots[id], state.contentUrl + info->file, &error))
                 Log::error("Scene %u: %s", id, info ? error.c_str() : "not in game.json");
         }
+        if (timed && !made.empty())
+            loadtiming::phase("Start Scripts");
         for (uint32_t id : made) initSceneScripts(state.slots[id]);
     }
 
@@ -473,6 +482,7 @@ void applySettings(const PlayerConfig& game) {
     if (game.hasPhysics3DCapacity) PhysicsSystem::setWorldCapacity3D(game.maxBodies3D, game.maxBodyPairs3D, game.maxContactConstraints3D);
 #endif
     if (game.particleWorldBudget != 0) particles::ParticleWorld::setProjectBudget(game.particleWorldBudget);
+    RuntimeDecals::setProjectMaxDecals(game.maxDecals);
     // the voices and the project's mixer, before the first scene
     applyAudio(game);
     // Player > Saved Data, before a script can save

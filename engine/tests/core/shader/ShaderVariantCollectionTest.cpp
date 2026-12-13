@@ -46,12 +46,16 @@ TEST(ShaderKey, CustomShadersAreInterned){
 TEST(ShaderKey, NormalizeDropsBitsWithoutAProperty){
     const uint64_t valid = ShaderPool::getValidPropertyMask(ShaderType::MESH);
     // MESH bit 5, the old 'Pcf', is Stochastic Tiling since the 64-bit keys (the stale bit of
-    // older files is stripped where they are read, editor::Stream); bit 63 names nothing
+    // older files is stripped where they are read, editor::Stream); bit 63 is the material channel
+    // Draw Modes' 'Mcv'. DEPTH names 27 bits: 63 goes
     EXPECT_NE(valid & (uint64_t(1) << 5), 0u);
-    EXPECT_EQ(valid & (uint64_t(1) << 63), 0u);
+    EXPECT_NE(valid & (uint64_t(1) << 63), 0u);
     const ShaderKey key = ShaderPool::getShaderKey(ShaderType::MESH, ~uint64_t(0), 2);
     EXPECT_EQ(ShaderPool::getPropertiesFromKey(ShaderPool::normalizeKey(key)), valid);
     EXPECT_EQ(ShaderPool::getCustomIdFromKey(ShaderPool::normalizeKey(key)), 2u);
+    const uint64_t depthValid = ShaderPool::getValidPropertyMask(ShaderType::DEPTH);
+    EXPECT_EQ(depthValid & (uint64_t(1) << 63), 0u);
+    EXPECT_EQ(ShaderPool::getPropertiesFromKey(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::DEPTH, ~uint64_t(0)))), depthValid);
 }
 
 TEST(ShaderKey, ShadowsHQNeedsShadows){
@@ -124,9 +128,10 @@ TEST(ShaderVariantCollection, AddsEachVariantOnce){
 
 TEST(ShaderVariantCollection, KeysAreNormalized){
     ShaderVariantCollection collection;
-    EXPECT_TRUE(collection.addKey(ShaderPool::getShaderKey(ShaderType::MESH, 0x1 | (uint64_t(1) << 63))));
-    EXPECT_TRUE(collection.contains(ShaderType::MESH, 0x1));
-    EXPECT_FALSE(collection.add(ShaderType::MESH, 0x1));
+    // (a bit past the type's count: MESH uses all 64 since the material channel view's 63)
+    EXPECT_TRUE(collection.addKey(ShaderPool::getShaderKey(ShaderType::DEPTH, 0x1 | (uint64_t(1) << 40))));
+    EXPECT_TRUE(collection.contains(ShaderType::DEPTH, 0x1));
+    EXPECT_FALSE(collection.add(ShaderType::DEPTH, 0x1));
 }
 
 TEST(ShaderVariantCollection, CustomShadersAreSeparateVariants){

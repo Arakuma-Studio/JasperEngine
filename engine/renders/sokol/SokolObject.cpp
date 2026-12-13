@@ -9,10 +9,12 @@
 #include "Log.h"
 #include "SokolAsyncCreate.h"
 #include "SokolCmdQueue.h"
+#include "SokolPassRecorder.h"
 #include "SokolPipelineCache.h"
 #include "SokolShader.h"
 #include "SokolSystem.h"
 #include "Engine.h"
+#include "render/DrawSource.h"
 #include "render/RenderContext.h"
 #include "render/SystemRender.h"
 #include "render/ViewDrawMode.h"
@@ -866,6 +868,10 @@ bool SokolObject::prewarmWith(ShaderRender* shader){
     return ready;
 }
 
+bool SokolObject::isViewDrawn() const{
+    return viewDrawn;
+}
+
 bool SokolObject::isDrawWaiting() const{
     return drawWaiting;
 }
@@ -1490,6 +1496,7 @@ bool SokolObject::beginDraw(PipelineType pipType, bool disableFaceCulling, bool 
     RenderBackendTime::Scope backendTime;   // (tests: the backend's share of a frame)
     sg_pipeline selectedPipeline = pipelineOf(pipType);
     drawWaiting = false;
+    viewDrawn = false;
 
     // Deferred resource creation can leave an allocated handle in FAILED state.
     // Never apply it: doing so would turn one creation error into a cascade of
@@ -1529,6 +1536,7 @@ bool SokolObject::beginDraw(PipelineType pipType, bool disableFaceCulling, bool 
         waitingDraws += drawWaiting ? 1 : 0;
         return false;
     }
+    viewDrawn = viewShader != nullptr;
 
     {
         const int index = pipelineIndex(pipType);
@@ -1692,6 +1700,8 @@ namespace {
         uint32_t variantPipeline = SG_INVALID_ID;  // its pipeline of this draw's type
         int objectSlot = -1;
         float lodFade = 0.0f;
+        // the GameObject it draws for (render/DrawSource.h), back in place when it is submitted
+        DrawSource source;
 
         void reset(SokolObject* drawing, sg_pipeline drawPipeline){
             object = drawing;
@@ -2013,6 +2023,9 @@ bool SokolDrawBatch::holdDraw(SokolObject* object, unsigned int base, unsigned i
     draw.variant = object->nextBatchVariant;
     draw.objectSlot = object->nextBatchObjectSlot;
     draw.lodFade = object->nextBatchLodFade;
+#if JASPERENGINE_PROFILER
+    draw.source = drawsource::current;
+#endif
     object->nextBatchVariant = nullptr;
     draw.variantPipeline = (draw.variant && draw.pipelineIndex >= 0 && draw.pipelineIndex < SokolObject::PIPELINE_TYPES)
         ? draw.variant->pipelines[draw.pipelineIndex].id : (uint32_t)SG_INVALID_ID;
@@ -2077,6 +2090,8 @@ void SokolDrawBatch::flush(){
     state.headOpen = false;
     HeldDraw& head = state.head;
     const uint32_t count = state.heldInstances;
+    // the batch is its first object's (docs/specs/profiler-attribution.md R5)
+    const DrawSourceScope source(head.source);
     if (count == 1){
         drawHeld(head);
         return;
@@ -2123,8 +2138,13 @@ void SokolDrawBatch::flush(){
         SokolSystem::countSkippedDraw();
         return;
     }
-    if (!bindAndDraw(bindings, (int)head.base, (int)head.count, (int)count))
+    if (drawsource::recording)
+        SokolPassRecorder::annotateNextInstances((uint16_t)std::min<uint32_t>(count, UINT16_MAX));
+    if (!bindAndDraw(bindings, (int)head.base, (int)head.count, (int)count)){
+        if (drawsource::recording)
+            SokolPassRecorder::annotateNextInstances(0);
         return;
+    }
     Engine::addDrawStats(count, trianglesOf(head.primitive, head.count) * count, (uint64_t)head.count * count);
     state.frame.instancedDraws++;
     state.frame.batchedInstances += count;
