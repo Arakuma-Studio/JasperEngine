@@ -3,6 +3,8 @@
 
 #include "Texture.h"
 
+#include <atomic>
+
 #include "Engine.h"
 #include "Log.h"
 
@@ -106,9 +108,24 @@ void Texture::setDestroyedFramebufferFallback(TextureRender* texture){
     destroyedFramebufferFallback = texture;
 }
 
+namespace {
+    // bumped by every texture that comes to show a render target (getFramebufferLinkRevision)
+    std::atomic<uint64_t> framebufferLinks{0};
+
+    void noteFramebufferLink(const Framebuffer* framebuffer){
+        if (framebuffer)
+            framebufferLinks.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+uint64_t Texture::getFramebufferLinkRevision(){
+    return framebufferLinks.load(std::memory_order_relaxed);
+}
+
 Texture::Texture(Framebuffer* framebuffer): Texture(){
     this->framebuffer = framebuffer;
     this->framebufferOwner = ownerOf(framebuffer);
+    noteFramebufferLink(framebuffer);
 }
 
 Texture::Texture(const Texture& rhs){
@@ -116,6 +133,7 @@ Texture::Texture(const Texture& rhs){
     renderRevision = rhs.renderRevision;
     framebuffer = rhs.framebuffer;
     framebufferOwner = rhs.framebufferOwner;
+    noteFramebufferLink(framebuffer);
     type = rhs.type;
     id = rhs.id;
     for (int i = 0; i < 6; i++){
@@ -128,6 +146,7 @@ Texture::Texture(const Texture& rhs){
     numFaces = rhs.numFaces;
     loadFromPath = rhs.loadFromPath;
     releaseDataAfterLoad = rhs.releaseDataAfterLoad;
+    keepCpuData = rhs.keepCpuData;
     needLoad = rhs.needLoad;
     minFilter = rhs.minFilter;
     magFilter = rhs.magFilter;
@@ -144,6 +163,7 @@ Texture& Texture::operator=(const Texture& rhs){
         renderRevision = rhs.renderRevision;
         framebuffer = rhs.framebuffer;
         framebufferOwner = rhs.framebufferOwner;
+        noteFramebufferLink(framebuffer);
         type = rhs.type;
         id = rhs.id;
         for (int i = 0; i < 6; i++){
@@ -156,6 +176,7 @@ Texture& Texture::operator=(const Texture& rhs){
         numFaces = rhs.numFaces;
         loadFromPath = rhs.loadFromPath;
         releaseDataAfterLoad = rhs.releaseDataAfterLoad;
+        keepCpuData = rhs.keepCpuData;
         needLoad = rhs.needLoad;
         minFilter = rhs.minFilter;
         magFilter = rhs.magFilter;
@@ -414,6 +435,7 @@ void Texture::setFramebuffer(Framebuffer* framebuffer){
 
     this->framebuffer = framebuffer;
     this->framebufferOwner = ownerOf(framebuffer);
+    noteFramebufferLink(framebuffer);
     this->id.clear();
     clearPathGuids(pathGuids);
     this->numFaces = 1;
@@ -718,8 +740,9 @@ TextureRender* Texture::findRender(TextureRender* fallBackTexture){
         render = TexturePool::get(getRenderId(), type, data, minFilter, magFilter, wrapU, wrapV);
     }
 
-    // Read/Write keeps the pixels on the CPU (Lua getData, the pixel calls), as Unity's does
-    if (render && releaseDataAfterLoad && data && !(data->at(0).getFlags() & TEXTURE_FLAG_CPU_READABLE)){
+    // a runtime reader keeps the pixels (keepCpuData), and Read/Write does (Lua getData, the pixel
+    // calls), as Unity's does
+    if (render && releaseDataAfterLoad && !keepCpuData && data && !(data->at(0).getFlags() & TEXTURE_FLAG_CPU_READABLE)){
         for (int f = 0; f < numFaces; f++){
             SystemRender::scheduleCleanup(cleanupTextureFace, new TextureFaceCleanup{data, (size_t)f});
         }
@@ -879,6 +902,14 @@ void Texture::setReleaseDataAfterLoad(bool releaseDataAfterLoad){
 
 bool Texture::isReleaseDataAfterLoad() const{
     return this->releaseDataAfterLoad;
+}
+
+void Texture::setKeepCpuData(bool keep){
+    this->keepCpuData = keep;
+}
+
+bool Texture::isKeepCpuData() const{
+    return this->keepCpuData;
 }
 
 void Texture::releaseData(){

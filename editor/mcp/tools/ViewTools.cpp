@@ -50,6 +50,7 @@
 #include "component/CameraComponent.h"
 #include "component/SkyboxComponent.h"
 #include "manager/SceneManager.h"
+#include "render/SceneDrawModes.h"
 #include "render/SceneRender.h"
 #include "render/SceneRender2D.h"
 #include "pool/ShaderPool.h"
@@ -1373,6 +1374,7 @@ void finishSceneCamera(const CallPtr& call, uint32_t sceneId, std::vector<std::s
             else if (it.key() == "grid_spacing_3d" && it.value().is_number()) s->displaySettings.gridSpacing3D = it.value().get<float>();
             else if (it.key() == "draw_mode") drawModeFromKey(it.value().get<std::string>(), s->displaySettings.drawMode);
             else if (it.key() == "vertex_color_channel") vertexColorChannelFromKey(it.value().get<std::string>(), s->displaySettings.vertexColorChannel);
+            else if (it.key() == "render_cost_metric") renderCostMetricFromKey(it.value().get<std::string>().c_str(), s->displaySettings.renderCostMetric);
             else if (displayFlags().count(it.key())) s->displaySettings.*(displayFlags().at(it.key())) = it.value().get<bool>();
         }
         changed.push_back("display");
@@ -1386,7 +1388,24 @@ void finishSceneCamera(const CallPtr& call, uint32_t sceneId, std::vector<std::s
     displayJson["draw_mode"] = drawModeKey(s->displaySettings.drawMode);
     if (s->displaySettings.drawMode == ViewDrawMode::VERTEX_COLOR)
         displayJson["vertex_color_channel"] = vertexColorChannelKey(s->displaySettings.vertexColorChannel);
+    if (s->displaySettings.drawMode == ViewDrawMode::RENDER_COST)
+        displayJson["render_cost_metric"] = renderCostMetricKey(s->displaySettings.renderCostMetric);
     data["display"] = displayJson;
+    // R31: a material channel mode names the shaders it draws in the stand-in slate; else, while
+    // its variants are still being built, says the meshes draw shaded until then
+    if (isMaterialChannelDrawMode(s->displaySettings.drawMode) && s->scene) {
+        if (RenderSystem* render = s->scene->getSystem<RenderSystem>().get()) {
+            std::string next;
+            for (const std::string& shader : render->getMaterialChannelStandIns())
+                next += (next.empty() ? "" : "; ") + shader + ": no material channel hook, drawn slate";
+            for (const std::string& shaded : render->getViewVariantsDrawnShaded())
+                next += (next.empty() ? "" : "; ") + shaded + ", drawn shaded";
+            if (next.empty() && render->isViewVariantPending())
+                next = "The draw mode's shader variants are still compiling: meshes draw shaded until they are ready; screenshot again.";
+            if (!next.empty())
+                data["next"] = next;
+        }
+    }
     std::string text = (changed.empty() ? "Scene view camera of \"" : "Moved the Scene view camera of \"") + s->name +
                        "\": " + data["camera"].dump() + ".";
     if (std::find(changed.begin(), changed.end(), "left_preview") != changed.end()) {
@@ -1564,8 +1583,7 @@ void setSceneCameraTool(const CallPtr& call) {
             if (it.key() == "draw_mode") {
                 ViewDrawMode mode;
                 if (!it.value().is_string() || !drawModeFromKey(it.value().get<std::string>(), mode)) {
-                    call->fail("display.draw_mode must be shaded, wireframe, shaded_wireframe, lod_level, overdraw, vertex_color, baked_shadow_mask, "
-                               "lightmap_texel_density or baked_bounce.");
+                    call->fail("display.draw_mode must be " + drawModeKeyList() + ".");
                     return;
                 }
                 if (!is3D && mode != ViewDrawMode::SHADED) {
@@ -1582,11 +1600,19 @@ void setSceneCameraTool(const CallPtr& call) {
                 }
                 continue;
             }
+            if (it.key() == "render_cost_metric") {
+                RenderCostMetric metric;
+                if (!it.value().is_string() || !renderCostMetricFromKey(it.value().get<std::string>().c_str(), metric)) {
+                    call->fail("display.render_cost_metric must be draws, triangles or shadow_draws (what draw_mode render_cost tints by).");
+                    return;
+                }
+                continue;
+            }
             if (!displayFlags().count(it.key()) || !it.value().is_boolean()) {
                 std::string valid;
                 for (const auto& [name, member] : displayFlags()) valid += " " + name;
                 call->fail("display." + it.key() + " is not a boolean display flag. Valid:" + valid +
-                           ", grid_spacing_2d, grid_spacing_3d (numbers), draw_mode, vertex_color_channel.");
+                           ", grid_spacing_2d, grid_spacing_3d (numbers), draw_mode, vertex_color_channel, render_cost_metric.");
                 return;
             }
         }
@@ -2646,6 +2672,16 @@ void configureGameViewTool(const CallPtr& call) {
         Physics::setDebugDrawContacts(args.value("physics_debug_contacts", false));
         changed.push_back("physics_debug_contacts");
     }
+    // docs/specs/physics-gameplay-volumes.md R26
+    if (args.contains("physics_debug_color")) {
+        const std::string color = args["physics_debug_color"].is_string() ? args["physics_debug_color"].get<std::string>() : std::string();
+        if (color != "body_type" && color != "physics_material") {
+            call->fail("physics_debug_color must be body_type or physics_material.");
+            return;
+        }
+        Physics::setDebugDrawColor(color == "physics_material" ? PhysicsDebugColor::PHYSICS_MATERIAL : PhysicsDebugColor::BODY_TYPE);
+        changed.push_back("physics_debug_color");
+    }
     if (args.contains("physics_debug_queries")) {
         Physics::setDebugDrawQueries(args.value("physics_debug_queries", false));
         changed.push_back("physics_debug_queries");
@@ -2830,6 +2866,7 @@ void replyGameViewSettings(const CallPtr& call, const std::vector<std::string>& 
         {"physics_debug", Physics::isDebugDraw()},
         {"physics_debug_contacts", Physics::isDebugDrawContacts()},
         {"physics_debug_queries", Physics::isDebugDrawQueries()},
+        {"physics_debug_color", Physics::getDebugDrawColor() == PhysicsDebugColor::PHYSICS_MATERIAL ? "physics_material" : "body_type"},
         {"physics_debug_lines", physicsDebugLines},
         {"culling_debug", CullingSystem::isDebugDraw()},
         {"debug_draw", DebugDraw::isVisible()},
@@ -3054,6 +3091,7 @@ void registerViewTools(McpRegistry& registry) {
             {"physics_debug", boolean("")},
             {"physics_debug_contacts", boolean("")},
             {"physics_debug_queries", boolean("")},
+            {"physics_debug_color", stringEnum("", {"body_type", "physics_material"})},
             {"culling_debug", boolean("")},
             {"debug_draw", boolean("")},
             {"event_lines", boolean("")},

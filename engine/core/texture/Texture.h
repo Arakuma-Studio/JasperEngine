@@ -50,6 +50,9 @@ namespace jasperengine{
 
             bool loadFromPath;
             bool releaseDataAfterLoad;
+            // a runtime reader of the pixels needs them (never stored: releaseDataAfterLoad is the
+            // project's setting)
+            bool keepCpuData = false;
             bool needLoad;
 
             //render properties
@@ -116,6 +119,9 @@ namespace jasperengine{
 
             void setCubeDatas(const std::string& id, TextureData front, TextureData back, TextureData left, TextureData right, TextureData up, TextureData down);
             void setFramebuffer(Framebuffer* framebuffer);
+            // grows each time a texture comes to show a render target (made, set or copied with one):
+            // a scan for what samples a render target holds until it changes (RenderSystem's Update Mode)
+            static uint64_t getFramebufferLinkRevision();
 
             Texture(const Texture& rhs);
             Texture& operator=(const Texture& rhs);
@@ -184,6 +190,10 @@ namespace jasperengine{
 
             void setReleaseDataAfterLoad(bool releaseDataAfterLoad);
             bool isReleaseDataAfterLoad() const;
+            // keeps the CPU pixels after the upload whatever releaseDataAfterLoad says, for a
+            // runtime reader (a terrain's layer physics materials read its blend maps); not saved
+            void setKeepCpuData(bool keep);
+            bool isKeepCpuData() const;
 
             void releaseData();
 

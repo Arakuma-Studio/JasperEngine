@@ -34,9 +34,10 @@ namespace jasperengine {
         ParticleBudget,   // live particles at most
         Cavity,           // Cavity's World samples at most (4, 8, 16; S100): never turns Cavity off
         SimulationDistance, // multiplies every Simulation Culling distance (0.25..1)
-        SpringBones       // 0: Spring Bones off (the bones show the animation)
+        SpringBones,      // 0: Spring Bones off (the bones show the animation)
+        MaxDecals         // runtime decals alive in a scene at most (RuntimeDecals' pool)
     };
-    constexpr int DEVICE_OVERRIDE_COUNT = 17;
+    constexpr int DEVICE_OVERRIDE_COUNT = 18;
 
     struct DeviceOverrideInfo {
         enum class Kind { Cap, Multiplier, AtLeast, Off };
@@ -101,7 +102,8 @@ namespace jasperengine {
 
         // the defaults (spec S56 R3): Low halves the render scale, has Low shadows, LOD Bias 0.5,
         // no volumetrics and no SSAO; Medium renders at 0.85; High and Ultra are the project.
-        // Cavity's World samples (S100): at most 8 on Medium, 4 on Low
+        // Cavity's World samples (S100): at most 8 on Medium, 4 on Low. Max Decals 64 on Low
+        // (docs/specs/scene-rendering-controls.md R49)
         DeviceSettings();
 
         DeviceTierOverrides& tier(DevicePlatformGroup group, DeviceTier tier){ return tiers[(size_t)group][(size_t)tier]; }

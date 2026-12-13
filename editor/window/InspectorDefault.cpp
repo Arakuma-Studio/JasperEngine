@@ -482,6 +482,7 @@ void editor::InspectorWindow::drawDefaultComponentNotes(ComponentType cpType, Sc
             ImGui::TextDisabled("No Target: the marker follows Target Point (a script may set a GameObject of the gameplay scene).");
         }
     }
+    drawPhysicsVolumeNotes(cpType, sceneProject, entities);
     if (cpType == ComponentType::OutlineComponent) {
         // an Outline draws the Mesh of its GameObject and, with Include Children, the ones below
         Scene* scene = sceneProject->scene;
@@ -596,6 +597,7 @@ editor::InspectorWindow::ComponentDrawer editor::InspectorWindow::componentDrawe
         case ComponentType::CapsuleShadowCasterComponent: return &InspectorWindow::drawCapsuleShadowCasterComponent;
         case ComponentType::FogComponent: return &InspectorWindow::drawFogComponent;
         case ComponentType::FogZoneComponent: return &InspectorWindow::drawFogZoneComponent;
+        case ComponentType::PostProcessingVolumeComponent: return &InspectorWindow::drawPostProcessingVolumeComponent;
         case ComponentType::VolumetricCloudsComponent: return &InspectorWindow::drawVolumetricCloudsComponent;
         case ComponentType::ReflectionProbeComponent: return &InspectorWindow::drawReflectionProbeComponent;
         case ComponentType::UIDocumentComponent: return &InspectorWindow::drawUIDocumentComponent;

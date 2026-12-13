@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "SceneRender3D.h"
+#include "PhysicsVolumeGizmos.h"
+#include "component/LaunchPadComponent.h"
+#include "component/EffectorComponents.h"
 #include "animation/AnimatorDebug.h"
 #include "animation/AnimatorInstance.h"
 #include "animation/BoneOverlay.h"
@@ -19,6 +22,7 @@
 #include "component/LightProbeGroupComponent.h"
 #include "lighting/BakedLightingRuntime.h"
 #include "render/ViewDrawMode.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/DecalProjectorComponent.h"
 #include "component/Joint3DComponent.h"
 #include "component/MeshPolygonComponent.h"
@@ -115,7 +119,7 @@ editor::SceneRender3D::~SceneRender3D(){
 std::vector<editor::GizmoLineBatch*> editor::SceneRender3D::lineBatches(){
     return {&lightLines, &cameraLines, &bodyLines, &jointLines, &boneLines, &linePointLines, &polygonPointLines, &trackLines,
             &reflectionProbeLines, &fogVolumeLines, &fogZoneLines, &decalLines, &controllerLines, &waterVolumeLines, &waterExcluderLines, &waterWakeLines,
-            &buoyancyLines, &wheelLines, &particleLines, &forceFieldLines, &animatorLines, &capsuleShadowLines, &springBoneLines};
+            &buoyancyLines, &physicsVolumeLines, &wheelLines, &particleLines, &forceFieldLines, &animatorLines, &capsuleShadowLines, &springBoneLines};
 }
 
 void editor::SceneRender3D::createLines(){
@@ -1731,6 +1735,21 @@ void editor::SceneRender3D::update(std::vector<Entity> selEntities, std::vector<
             createOrUpdateFogZoneLines(entity, transform, zone, selectedEntities.find(entity) != selectedEntities.end());
         }
 
+        // a Post-processing Volume's Box or Sphere and blend shell, drawn as a Fog Zone's (the
+        // resolve measures them alike, R11); a Global one has no shape
+        if (scene->isComponentRegistered<PostProcessingVolumeComponent>() && signature.test(scene->getComponentId<PostProcessingVolumeComponent>()) &&
+            signature.test(scene->getComponentId<Transform>())) {
+            const PostProcessingVolumeComponent& volume = scene->getComponent<PostProcessingVolumeComponent>(entity);
+            if (volume.shape != PostProcessingVolumeShape::GLOBAL) {
+                FogZoneComponent shape;
+                shape.shape = volume.shape == PostProcessingVolumeShape::SPHERE ? FogZoneShape::SPHERE : FogZoneShape::BOX;
+                shape.size = volume.size;
+                shape.blendDistance = volume.blendDistance;
+                Transform& transform = scene->getComponent<Transform>(entity);
+                createOrUpdateFogZoneLines(entity, transform, shape, selectedEntities.find(entity) != selectedEntities.end());
+            }
+        }
+
         if (signature.test(scene->getComponentId<DecalProjectorComponent>()) && signature.test(scene->getComponentId<Transform>())) {
             const DecalProjectorComponent& projector = scene->getComponent<DecalProjectorComponent>(entity);
             Transform& transform = scene->getComponent<Transform>(entity);
@@ -1762,6 +1781,15 @@ void editor::SceneRender3D::update(std::vector<Entity> selEntities, std::vector<
             Transform& transform = scene->getComponent<Transform>(entity);
             const bool highlighted = isDescendantSelected(entity);
             createOrUpdateBuoyancyLines(entity, transform, buoyancy, displaySettings.showAllBodies || highlighted, highlighted);
+        }
+
+        if ((signature.test(scene->getComponentId<LaunchPadComponent>()) || signature.test(scene->getComponentId<AreaEffectorComponent>()) ||
+                signature.test(scene->getComponentId<SurfaceEffectorComponent>())) && signature.test(scene->getComponentId<Transform>())) {
+            const bool highlighted = isDescendantSelected(entity);
+            if (displaySettings.showAllBodies || highlighted) {
+                physicsVolumeGizmos(scene, entity, highlighted, false,
+                                    [this](const Vector3& a, const Vector3& b, const Vector4& color) { physicsVolumeLines.addLine(a, b, color); });
+            }
         }
 
         if (signature.test(scene->getComponentId<WheelColliderComponent>()) && signature.test(scene->getComponentId<Transform>())) {

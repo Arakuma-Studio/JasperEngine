@@ -455,3 +455,48 @@ async def test_runtime_built_paths_are_named_not_counted(ed: Editor):
     star = await ed.call("find_references", asset="assets/runtime_ui/badges/star.png")
     ed.check_eq(star["references"], [])
     ed.check_eq(star.get("runtime_paths"), [{"script": "scripts/RuntimeIcons.lua", "line": 8, "pattern": "assets/runtime_ui/badges/*.png"}])
+
+
+def unity_meta(guid: str, importer: str = "TextureImporter") -> str:
+    return f"fileFormatVersion: 2\nguid: {guid}\n{importer}:\n  serializedVersion: 9\n  userData: \n"
+
+
+async def test_import_files_takes_unity_metas_with_their_assets_only(ed: Editor):
+    """#1019: from a Unity project tree, a .meta comes only with its asset, and the copy keeps the Unity
+    GUID; a folder's .meta, an orphan .meta and a .meta named as a source are not copied; the result
+    counts both."""
+    png = (ed.project / "assets/textures/mask.png").read_bytes()
+    src = Path(tempfile.mkdtemp(prefix="jasper-unity-import-"))
+    try:
+        lab_guid, sign_guid, chair_guid = "0a1b2c3d4e5f60718293a4b5c6d7e8f9", "1b2c3d4e5f60718293a4b5c6d7e8f90a", "2c3d4e5f60718293a4b5c6d7e8f90a1b"
+        tree = src / "Furniture"
+        (tree / "Lab").mkdir(parents=True)
+        (tree / "Lab" / "lab.png").write_bytes(png)
+        (tree / "Lab" / "lab.png.meta").write_text(unity_meta(lab_guid))
+        (tree / "Lab" / "gone.png.meta").write_text(unity_meta("3d4e5f60718293a4b5c6d7e8f90a1b2c"))
+        (tree / "Lab.meta").write_text("fileFormatVersion: 2\nguid: 4e5f60718293a4b5c6d7e8f90a1b2c3d\nfolderAsset: yes\n")
+        (tree / "sign.png").write_bytes(png)
+        (tree / "sign.png.meta").write_text(unity_meta(sign_guid))
+        (src / "Furniture.meta").write_text("fileFormatVersion: 2\nguid: 5f60718293a4b5c6d7e8f90a1b2c3d4e\nfolderAsset: yes\n")
+        (src / "chair.png").write_bytes(png)
+        (src / "chair.png.meta").write_text(unity_meta(chair_guid))
+
+        # a folder: its files with their metas, not its subfolder's meta nor an orphan
+        r = await ed.call("import_files", sources=[str(tree)], to_dir="assets/unity")
+        dest = ed.project / "assets/unity/Furniture"
+        ed.check_eq(r["imported"], ["assets/unity/Furniture"], "the folder is the item imported")
+        ed.check_eq(sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()),
+                    ["Lab/lab.png", "Lab/lab.png.meta", "sign.png", "sign.png.meta"], "what landed of the folder")
+        ed.check_eq(meta_guid(ed, "assets/unity/Furniture/Lab/lab.png"), lab_guid, "the Unity GUID is the copy's")
+        ed.check_eq(meta_guid(ed, "assets/unity/Furniture/sign.png"), sign_guid, "the Unity GUID is the copy's")
+        ed.check_eq((r.get("unity_metas"), r.get("metas_skipped")), (2, 2), f"the counts: {r}")
+
+        # a list naming a file and its meta, an orphan meta and a folder's meta: the file and its meta only
+        r = await ed.call("import_files", sources=[str(src / "chair.png"), str(src / "chair.png.meta"),
+                                                   str(tree / "Lab" / "gone.png.meta"), str(src / "Furniture.meta")], to_dir="assets/listed")
+        ed.check_eq(r["imported"], ["assets/listed/chair.png"], "only the asset is an item imported")
+        ed.check_eq(sorted(p.name for p in (ed.project / "assets/listed").iterdir()), ["chair.png", "chair.png.meta"], "what landed of the list")
+        ed.check_eq(r["imported_guids"].get("assets/listed/chair.png"), chair_guid, "the Unity GUID is the copy's")
+        ed.check_eq((r.get("unity_metas"), r.get("metas_skipped")), (1, 3), f"the counts: {r}")
+    finally:
+        shutil.rmtree(src, ignore_errors=True)

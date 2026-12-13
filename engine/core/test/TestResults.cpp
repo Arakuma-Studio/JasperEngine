@@ -210,21 +210,24 @@ Json caseJson(const CaseResult& r, size_t maxConsole) {
         if (!line.file.empty()) entry["source"] = {{"file", line.file}, {"line", line.line}};
         console.push_back(std::move(entry));
     }
-    return Json{{"id", r.spec.id},
-                {"file", r.spec.file},
-                {"line", r.spec.line},
-                {"name", r.spec.name},
-                {"mode", modeName(r.spec.mode)},
-                {"status", statusName(r.status)},
-                {"tags", r.spec.tags},
-                {"frames", r.frames},
-                {"game_seconds", round3(r.gameSeconds)},
-                {"wall_ms", std::round(r.wallMs)},
-                {"skip_reason", r.skipReason},
-                {"failures", failures},
-                {"captures", r.captures},
-                {"console", console},
-                {"log", r.log}};
+    Json out{{"id", r.spec.id},
+             {"file", r.spec.file},
+             {"line", r.spec.line},
+             {"name", r.spec.name},
+             {"mode", modeName(r.spec.mode)},
+             {"status", statusName(r.status)},
+             {"tags", r.spec.tags},
+             {"frames", r.frames},
+             {"game_seconds", round3(r.gameSeconds)},
+             {"wall_ms", std::round(r.wallMs)},
+             {"skip_reason", r.skipReason},
+             {"failures", failures},
+             {"captures", r.captures},
+             {"console", console},
+             {"log", r.log}};
+    // a perf case's numbers (replay-transport-and-benchmark.md R17): an optional key of v1
+    if (!r.perf.is_null()) out["perf"] = r.perf;
+    return out;
 }
 
 Json countsJson(const Counts& c) {
@@ -285,6 +288,7 @@ bool caseFromJson(const Json& j, CaseResult& out, std::string& error) {
         }
     }
     if (j.contains("captures") && j["captures"].is_array()) out.captures = j["captures"];
+    if (j.contains("perf") && j["perf"].is_object()) out.perf = j["perf"];
     if (j.contains("console") && j["console"].is_array()) {
         for (const Json& c : j["console"]) {
             if (!c.is_object()) continue;

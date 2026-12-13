@@ -9,6 +9,7 @@
 #include "component/PanelComponent.h"
 #include "component/ScrollbarComponent.h"
 #include "script/ScriptRuntime.h"
+#include "render/RuntimeDecals.h"
 #include "Scene.h"
 #include "lighting/BakedLightingData.h"
 #include "debug/DebugDraw.h"
@@ -201,6 +202,8 @@ Scene::~Scene(){
     ObjectManager::forgetScene(this);
     // and the starts of its scripts still queued
     ScriptRuntime::forgetScene(this);
+    // its runtime decals (their entities go with the scene)
+    RuntimeDecals::forgetScene(this);
     // sounds of a deleted scene would play on; not in destroy(), which also runs on view recreation
     getSystem<AudioSystem>()->stopSceneSounds();
     destroy();

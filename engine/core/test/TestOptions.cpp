@@ -3,6 +3,8 @@
 
 #include "test/TestOptions.h"
 
+#include "test/ReplayTimings.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -66,6 +68,10 @@ namespace {
                 }
             } else if (key == "replay") {
                 if (!wantString(spec.replay)) return false;
+            } else if (key == "perf") {
+                PerfBudget budget;
+                if (!parseBudget(v, budget, error)) return false;
+                spec.perf = v;
             } else if (key == "fixedFps") {
                 int64_t fps = spec.fixedFps;
                 if (!wantPositive(1, 1000, fps)) return false;
@@ -104,7 +110,7 @@ namespace {
                     return false;
                 }
             } else {
-                error = "unknown option \"" + key + "\" (mode, scene, data, replay, fixedFps, resolution, timeoutFrames, tags, "
+                error = "unknown option \"" + key + "\" (mode, scene, data, replay, perf, fixedFps, resolution, timeoutFrames, tags, "
                         "platforms, skip, expectErrors)";
                 return false;
             }
@@ -147,6 +153,11 @@ bool applyOptions(CaseSpec& spec, const Settings& settings, const Json& config, 
     const bool optionsOk = applyOne(spec, options, optionError);
     if (!configOk) error = "Test.config: " + configError;
     else if (!optionsOk) error = optionError;
+    // budgets time a recording's frames (replay-transport-and-benchmark.md R15)
+    if (configOk && optionsOk && !spec.perf.is_null() && spec.replay.empty()) {
+        error = "perf budgets need replay = \"Input/<file>.input.json\": they time a recording's frames";
+        return false;
+    }
     return configOk && optionsOk;
 }
 

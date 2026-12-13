@@ -60,6 +60,17 @@ namespace jasperengine::editor {
         static bool fromJson(const Json& json, TextureSourceAnalysis& out);
     };
 
+    // A source file's size and modification time as a cook saw it before reading it
+    struct TextureSourceStamp {
+        bool valid = false;                 // false: the file could not be stat'ed
+        uint64_t size = 0;
+        int64_t mtime = 0;
+
+        static TextureSourceStamp of(const std::filesystem::path& absolute);
+        // the file is not the one `read` saw: a read that failed may have met it half-written
+        bool changedSince(const TextureSourceStamp& read) const;
+    };
+
     // A cooked artifact's record (<k>.json)
     struct TextureCookRecord {
         std::string key;
@@ -96,9 +107,11 @@ namespace jasperengine::editor {
 
         // SHA-256 of a source and its analysis, from the sources table while its size and
         // mtime stay; `analyze` decodes it otherwise (false: the file cannot be read). `variant`
-        // names a step's analysis of the same file (S46 R33), remembered apart ("": the plain one)
+        // names a step's analysis of the same file (S46 R33), remembered apart ("": the plain one).
+        // `read`, when given, gets the stamp taken before the file was read.
         bool sourceHash(const std::filesystem::path& absolute, std::string& sha256, TextureSourceAnalysis& analysis,
-                        const std::function<bool(TextureSourceAnalysis&)>& analyze, const std::string& variant = std::string());
+                        const std::function<bool(TextureSourceAnalysis&)>& analyze, const std::string& variant = std::string(),
+                        TextureSourceStamp* read = nullptr);
         void saveSources();
 
         // `stepKey` (TextureCookStep::key, "" none) joins the hash only when there is one, with

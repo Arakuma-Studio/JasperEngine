@@ -14,6 +14,7 @@
 #include "util/SubscriptionOwnerIndex.h"
 #include "Scene.h"
 #include "Log.h"
+#include "object/EntityHandle.h"
 #include "manager/ObjectManager.h"
 #include "manager/SceneManager.h"
 #include "component/ScriptComponent.h"
@@ -620,6 +621,10 @@ void ScriptRuntime::unloadScenes(const std::vector<Scene*>& scenes) {
     // where its Scene stays alive (the editor keeps a replaced Play scene until Stop) or plays again
     for (auto& [scene, entities] : unloading) {
         scene->markUnloaded();
+    }
+    // the move records leading into an unloaded scene go (its GameObjects are gone to the scripts)
+    if (!unloading.empty() && EntityHandle::hasMoveRecords()) {
+        EntityHandle::sweepMoves();
     }
 }
 

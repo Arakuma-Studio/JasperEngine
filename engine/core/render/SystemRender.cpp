@@ -6,8 +6,10 @@
 #include "GpuWorkerContext.h"
 #include "sokol/SokolAsyncCreate.h"
 #include "sokol/SokolPassPreview.h"
+#include "sokol/SokolPassRecorder.h"
 #include "sokol/SokolPipelineCache.h"
 #include "sokol/SokolPipelineRecord.h"
+#include "RenderCost.h"
 #include "ShaderRender.h"
 #include "sokol/SokolSystem.h"
 #include "sokol/SokolObject.h"
@@ -413,20 +415,6 @@ uint32_t SystemRender::getViewTag(){
     return SokolSystem::getViewTag();
 }
 
-namespace {
-    enum class PassKind { MAIN, SHADOW, DEPTH, OTHER };
-
-    PassKind passKind(const std::string& label){
-        if (label == "camera" || label == "camera layer")
-            return PassKind::MAIN;
-        if (label == "shadow" || label == "shadow static" || label == "point shadow" || label == "point shadow static")
-            return PassKind::SHADOW;
-        if (label == "depth pre-pass" || label == "gbuffer")
-            return PassKind::DEPTH;
-        return PassKind::OTHER;
-    }
-}
-
 RenderStats SystemRender::getRenderStats(uint32_t viewTag){
     RenderStats stats = SokolSystem::getRenderStats(viewTag);
     const PassList list = SokolSystem::getPassList(viewTag, false);
@@ -440,19 +428,19 @@ RenderStats SystemRender::getRenderStats(uint32_t viewTag){
         }
         if (!pass.executed)
             continue;
-        switch (passKind(pass.label)){
-        case PassKind::MAIN:
+        switch (renderPassKind(pass.label)){
+        case RenderPassKind::Main:
             stats.mainDraws += pass.draws;
             stats.mainTriangles += pass.triangles;
             break;
-        case PassKind::SHADOW:
+        case RenderPassKind::Shadow:
             stats.shadowDraws += pass.draws;
             stats.shadowTriangles += pass.triangles;
             break;
-        case PassKind::DEPTH:
+        case RenderPassKind::Depth:
             stats.depthDraws += pass.draws;
             break;
-        case PassKind::OTHER:
+        case RenderPassKind::Other:
             stats.otherDraws += pass.draws;
             break;
         }
@@ -520,6 +508,10 @@ std::vector<uint32_t> SystemRender::getRecordedViewTags(){
 
 void SystemRender::setDrawListEnabled(bool enabled){
     SokolSystem::setDrawListEnabled(enabled);
+}
+
+void SystemRender::leaseDrawList(uint32_t frames){
+    SokolPassRecorder::leaseDrawList(frames);
 }
 
 void SystemRender::acquireGpuTiming(){
