@@ -187,6 +187,13 @@ Texture compression (cooked KTX2 textures, spec S14, `docs/textures.md`). Games 
 | [astc-encoder](https://github.com/ARM-software/astc-encoder) | 5.7.0 | `engine/libs/astcenc/` (`LICENSE.txt`, `README.jasper.md`) | Apache-2.0 | ASTC 4x4-12x12 encoding and decoding of mobile textures (editor only) |
 | [bc7enc_rdo](https://github.com/richgel999/bc7enc_rdo) | `master` at `b9438627eef7` | `engine/libs/bc7enc_rdo/` (`LICENSE`, `README.jasper.md`) | MIT or Unlicense | BC1/BC3/BC4/BC5/BC7 encoding with rate-distortion optimisation of desktop textures (editor only) |
 
+Audio export cook of the editor (editor-only: games decode the Ogg Vorbis it writes with SoLoud's stb_vorbis, never link these):
+
+| Library | Version | Location | License | Used for |
+|---|---|---|---|---|
+| [libvorbis](https://xiph.org/vorbis/) | 1.3.7 (`libvorbis-1.3.7.tar.xz`), the `vorbis` and `vorbisenc` sources (no `vorbisfile`, tools or tests), unchanged | `libs/vorbis/` (`COPYING`, `AUTHORS`, `README.jasper.md`) | BSD-3-Clause | encoding clips as Ogg Vorbis when their Compression Format is Vorbis (`editor/audio/AudioCook`) |
+| [libogg](https://xiph.org/ogg/) | 1.3.6 (`libogg-1.3.6.tar.xz`), `bitwise.c`, `framing.c` and their headers; local file: a hand-written `config_types.h` | `libs/ogg/` (`COPYING`, `AUTHORS`, `README.jasper.md`) | BSD-3-Clause | the Ogg pages of those files |
+
 Shipping of the editor (S30, `docs/shipping.md`; editor-only: never part of a game):
 
 | Library | Version | Location | License | Used for |
