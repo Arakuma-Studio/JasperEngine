@@ -102,7 +102,10 @@ struct ClipView {
 // Compression Format, Quality and Sample Rate Setting: Default edits the clip's own values (unset: the
 // project's platform default), a platform tab its block, whose values win only with its override on
 void drawCookSettings(const Project* project, ClipView& view) {
-    ImGui::SeparatorText("Export");
+    // closed until the clip sets a value: most clips ship as they are, and the rows above stay in view
+    const bool any = !view.stored.cook.empty() ||
+                     std::any_of(view.stored.platforms.begin(), view.stored.platforms.end(), [](const AudioCookPlatform& p) { return !p.empty(); });
+    if (!ImGui::TreeNodeEx("Export", any ? ImGuiTreeNodeFlags_DefaultOpen : 0)) return;
     if (ImGui::BeginTabBar("##AudioCookTabs")) {
         if (ImGui::BeginTabItem("Default")) {
             view.cookTab = 0;
@@ -186,6 +189,7 @@ void drawCookSettings(const Project* project, ClipView& view) {
         ImGui::TextDisabled("%s exports: %s", audioPlatformLabel(shownPlatform),
                             resolved.compression == AudioCompression::Original ? "the file as it is" : resolved.canonical().c_str());
     }
+    ImGui::TreePop();
 }
 
 // audioClip.detectTempo asked for this asset (the Project window's menu selects it first, so the

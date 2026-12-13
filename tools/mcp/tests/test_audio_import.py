@@ -306,8 +306,8 @@ async def test_vorbis_cook_export(ed: Editor):
     ed.check_eq(r["items"][0]["resolved"]["cook"]["mobile"], "vorbis q100 preserve", "the reply's cook per platform")
     importer = section_lines(meta_of(ed, wav).read_text(), "import")
     ed.check(any(line.strip() == "compression_format: vorbis" for line in importer), f"the key in the .meta: {importer}")
-    # the library's drone is about 58 kbit/s: quality 20 would not be smaller
-    await ed.call("set_audio_import_settings", paths=[low], settings={"compression_format": "vorbis", "quality": 20})
+    # the library's drone is about 58 kbit/s: quality 100 is not smaller
+    await ed.call("set_audio_import_settings", paths=[low], settings={"compression_format": "vorbis", "quality": 100})
 
     first = await source_export(ed, "cook-a")
     cooked_wav = shipped_file(first, wav).read_bytes()
