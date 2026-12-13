@@ -5583,9 +5583,15 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
                 if (lua_type(L, index) != LUA_TNUMBER)
                     luaL_error(L, "CameraFollow.obstacleMinDistance: a number (world units)");
                 const float distance = (float)lua_tonumber(L, index);
-                const std::string problem = self->obstacleMinDistanceProblem(distance);
-                if (!problem.empty())
-                    luaL_error(L, "CameraFollow.obstacleMinDistance: %s", problem.c_str());
+                // the message leaves its std::string before the raise: luaL_error longjmps over
+                // this frame (Lua is built as C), and a live string's buffer would be lost
+                char problem[256] = {};
+                {
+                    const std::string text = self->obstacleMinDistanceProblem(distance);
+                    std::snprintf(problem, sizeof(problem), "%s", text.c_str());
+                }
+                if (problem[0] != '\0')
+                    luaL_error(L, "CameraFollow.obstacleMinDistance: %s", problem);
                 self->setObstacleMinDistance(distance);
             })
         // Seconds to go back out (99%) once clear
