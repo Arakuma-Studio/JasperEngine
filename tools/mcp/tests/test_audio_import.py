@@ -345,7 +345,7 @@ async def test_vorbis_cook_export(ed: Editor):
         r = await ed.call("set_audio_import_settings", paths=[plain], settings={"gain_db": None})
         ed.check_eq((r["items"][0]["resolved"]["cook"]["mobile"], r["items"][0]["resolved"]["cook"]["desktop"]),
                     ("vorbis q40 preserve", "original"), "the project's mobile default, the built-in elsewhere")
-        out = ed.scratch.root / "cook-c"
+        out = ed.scratch.root / "cook-d"
         job = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", timeout_seconds=900)
         deadline = time.monotonic() + TIMEOUT
         while job.get("status") == "running" and time.monotonic() < deadline:
