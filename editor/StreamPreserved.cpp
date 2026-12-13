@@ -774,6 +774,10 @@ std::string StreamLoad::entityPath(const EntityRegistry* registry, Entity entity
     return path;
 }
 
+std::string StreamLoad::currentEntityPath() {
+    return currentRegistry && currentEntity != NULL_ENTITY ? entityPath(currentRegistry, currentEntity) : std::string();
+}
+
 // ---- encoding ----
 
 void StreamSave::applyToComponents(const EntityRegistry* registry, Entity entity, YAML::Node& compNode, bool wholeEntity) {

@@ -2170,10 +2170,25 @@ ParticleSystemComponent editor::Stream::decodeParticleSystemComponent(const YAML
         particles.effect.clear();
         particles::ParticleEffectDocument document;
         std::vector<particles::Diagnostic> diagnostics;
-        if (particles::ParticleEffectCodec::read(node["inlineEffect"].as<std::string>(), document, diagnostics)){
+        const bool effectRead = particles::ParticleEffectCodec::read(node["inlineEffect"].as<std::string>(), document, diagnostics);
+        // the GameObject and the file: the effect's own paths ("main.startLifetime") do not say which
+        const std::string entityPath = StreamLoad::currentEntityPath();
+        std::string place = entityPath.empty() ? std::string("a GameObject") : "\"" + entityPath + "\"";
+        if (const LoadReport* report = ScopedLoadReport::current(); report && !report->documentPath.empty()){
+            const size_t slash = report->documentPath.find_last_of("/\\");
+            place += " (" + (slash == std::string::npos ? report->documentPath : report->documentPath.substr(slash + 1));
+            const YAML::Mark mark = node["inlineEffect"].Mark();
+            if (mark.line >= 0) place += ":" + std::to_string(mark.line + 1);
+            place += ")";
+        }
+        if (effectRead){
             particles.inlineEffect = document;
+            for (const particles::Diagnostic& d : diagnostics){
+                if (d.code == "start_lifetime_raised")
+                    Out::warning("The inline particle effect of %s: %s: %s", place.c_str(), d.path.c_str(), d.message.c_str());
+            }
         }else{
-            Out::error("The inline particle effect does not read: %s", particles::ParticleEffectCodec::format(diagnostics).c_str());
+            Out::error("The inline particle effect of %s does not read: %s", place.c_str(), particles::ParticleEffectCodec::format(diagnostics).c_str());
         }
     }
     if (node["playOnAwake"]) particles.playOnAwake = YamlNumbers::as<bool>(node["playOnAwake"]);

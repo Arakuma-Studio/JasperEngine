@@ -185,6 +185,8 @@ namespace jasperengine::editor {
         std::string locate(const YAML::Node& root, const YAML::Node& target);
         // "Player/Arm": the entity's name below its Transform ancestors' names
         std::string entityPath(const EntityRegistry* registry, Entity entity);
+        // entityPath of the entity whose node is decoding (EntityScope), empty outside one
+        std::string currentEntityPath();
     }
 
     // ---- encoding ----

@@ -90,6 +90,7 @@
 #include "component/ActionComponent.h"
 
 #include "LogCapture.h"
+#include "Out.h"
 
 #include <gtest/gtest.h>
 #include <yaml-cpp/yaml.h>
@@ -463,6 +464,52 @@ TEST(StreamComponent, ParticleSystemUnscaledTimeOnlyWhenOn){
     const ParticleSystemComponent over = Stream::decodeParticleSystemComponent(plainNode, &unscaled);
     EXPECT_FALSE(over.useUnscaledTime);
     EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #1102: an inline effect that does not read names its GameObject and the file and line it is
+// in (the console said only "main.startLifetime", and the two that failed were looked for in the
+// wrong scene); one stored with a Start Lifetime under 0.001 s (Unity's 0.0001) reads raised,
+// with one named warning, where it used to not read at all
+TEST(StreamComponent, ParticleSystemInlineEffectProblemsNameTheGameObject){
+    if (!Out::memorySinkId()) Out::startLogging();
+    auto sceneWith = [](const std::string& effect){
+        return "formatVersion: 1\nid: 79\nname: Fx\nscene:\n  backgroundColor: [0, 0, 0, 1]\nsceneType: scene_3d\nmainCamera: 0\n"
+               "entities:\n  - type: Entity\n    entity: 1001\n    name: Explosion\n    components:\n      transform:\n        position: [0, 0, 0]\n"
+               "      particlesystem:\n        inlineEffect: '" + effect + "'\n";
+    };
+    auto logsSince = [](uint64_t cursor, LogType type){
+        std::vector<std::string> lines;
+        for (const jasperengine::editor::LogEntry& entry : Out::getLogsSince(cursor)){
+            if (entry.type == type && entry.message.find("inline particle effect") != std::string::npos) lines.push_back(entry.message);
+        }
+        return lines;
+    };
+
+    uint64_t cursor = Out::lastLogId();
+    jasperengine::editor::test::DecodedScene raised = jasperengine::editor::test::decodeSceneText(sceneWith(
+        R"({"version": 1, "modules": [{"type": "main", "startLifetime": {"mode": "twoConstants", "constant": 0.0001, "constantMax": 2}}]})"));
+    ASSERT_TRUE(raised.scene);
+    const ParticleSystemComponent* system = raised.scene->scene->findComponent<ParticleSystemComponent>(1001);
+    ASSERT_NE(system, nullptr);
+    EXPECT_FLOAT_EQ(system->inlineEffect.main.startLifetime.constant, 0.001f) << "read, raised";
+    EXPECT_FLOAT_EQ(system->inlineEffect.main.startLifetime.constantMax, 2.0f);
+    std::vector<std::string> warnings = logsSince(cursor, LogType::Warning);
+    ASSERT_EQ(warnings.size(), 1u);
+    EXPECT_EQ(warnings[0].rfind("The inline particle effect of \"Explosion\" (test.scene:", 0), 0u) << warnings[0];
+    EXPECT_NE(warnings[0].find("): main.startLifetime: must be within 0.001 and 100000; "
+                               "found Random Between Two Constants 0.0001 to 2; read as Random Between Two Constants 0.001 to 2"), std::string::npos)
+        << warnings[0];
+    EXPECT_TRUE(logsSince(cursor, LogType::Error).empty());
+
+    cursor = Out::lastLogId();
+    jasperengine::editor::test::DecodedScene broken = jasperengine::editor::test::decodeSceneText(sceneWith(
+        R"({"version": 1, "modules": [{"type": "main", "startSize": {"mode": "twoConstants", "constant": -1, "constantMax": 2}}]})"));
+    ASSERT_TRUE(broken.scene);
+    std::vector<std::string> errors = logsSince(cursor, LogType::Error);
+    ASSERT_EQ(errors.size(), 1u);
+    EXPECT_EQ(errors[0].rfind("The inline particle effect of \"Explosion\" (test.scene:", 0), 0u) << errors[0];
+    EXPECT_NE(errors[0].find(") does not read: error: main.startSize: must be within 0 and "), std::string::npos) << errors[0];
+    EXPECT_NE(errors[0].find("; found Random Between Two Constants -1 to 2"), std::string::npos) << errors[0];
 }
 
 // (runtime-core) an action's Start Offset and Random Start: written only away from their defaults
