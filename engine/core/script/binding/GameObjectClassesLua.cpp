@@ -201,7 +201,13 @@ namespace{
 // GameObject's destruction makes each call log an engine error (or throw after logging): all are
 // refused here, before the call, with an error a pcall catches and nothing logged
 bool jasperengine::luabridgeRefuseSelf(lua_State* L, const EntityHandle* handle){
-    if (handle->existsInLoadedScene() || runningEntityHandleProbe(L))
+    if (handle->existsInLoadedScene())
+        return false;
+    // its GameObject moved to another scene (moveGameObjectToScene, DontDestroyOnLoad): the handle
+    // follows it. The handle is Lua's object, never a const one (LuaBridge's const is Lua-side)
+    if (EntityHandle::hasMoveRecords() && const_cast<EntityHandle*>(handle)->followMove() && handle->existsInLoadedScene())
+        return false;
+    if (runningEntityHandleProbe(L))
         return false;
     const lua_Integer entity = static_cast<lua_Integer>(handle->getEntity());
     if (!handle->hasLoadedScene())
