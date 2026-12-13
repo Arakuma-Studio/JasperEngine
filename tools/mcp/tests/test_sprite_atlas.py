@@ -87,6 +87,10 @@ def hashes(root: Path) -> dict:
         rel = path.relative_to(root).as_posix()
         if rel.startswith(".jasperengine") or not path.is_file() or rel.startswith("editor") or rel.endswith(".log"):
             continue
+        # the asset database's background .meta write goes through a temporary sibling,
+        # ".<name>.meta.<pid>-<n>.je-tmp", there for a millisecond
+        if path.name.startswith(".") and path.name.endswith(".je-tmp"):
+            continue
         out[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
     return out
 
