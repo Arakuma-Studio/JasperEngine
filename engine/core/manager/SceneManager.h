@@ -313,6 +313,8 @@ namespace jasperengine {
 
         // Remove a stored scene pointer.
         static void removeScenePtr(uint32_t id);
+        // A scene being deleted (Scene::~Scene): every id stored with it goes
+        static void forgetScenePtr(const Scene* scene);
 
         // Every stored scene pointer (the game's created scenes, also while their scripts
         // start, before they run), by scene ID.

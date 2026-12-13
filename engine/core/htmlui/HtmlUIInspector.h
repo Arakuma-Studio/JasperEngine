@@ -89,6 +89,14 @@ struct InspectMedia {
     InspectRect controlsBar, playButton, timeline, muteButton;
 };
 
+// #1078: the live render target an <img> shows (UIElement::setTexture): its size in texels and
+// "live" (drawn and shown), "not-drawn" (not made, or made and no pass drew it yet: nothing shown),
+// "no-color" or "destroyed" (nothing shown until bound again)
+struct InspectTexture {
+    int width = 0, height = 0;
+    std::string state;
+};
+
 // A virtual view's window (S17 R39): <list-view>, <grid-view>, <tree-view>, <table-view>. Indices
 // are 0-based (data-model indices, data-for's i); -1 for none
 struct InspectWidget {
@@ -126,6 +134,7 @@ struct InspectElement {
     std::vector<InspectEffect> effects;   // p5-tooling: the effects it draws with, in property order
     std::shared_ptr<InspectMedia> media;  // p6-video: a <video>'s state, null for other elements
     std::shared_ptr<InspectWidget> widget;   // S17: a virtual view's window, null for other elements
+    std::shared_ptr<InspectTexture> texture; // #1078: an <img>'s bound render target, null when none
 };
 
 struct InspectBoxModel {
@@ -206,6 +215,13 @@ struct InspectFocus {
     bool keyboardOpen = false;   // the soft keyboard is shown for it
 };
 
+// Where a pointer reaches an element (HtmlUIInspector::pointerTarget)
+struct InspectPointerTarget {
+    std::string ref;          // the element
+    float x = 0, y = 0;       // canvas px: the centre of its border box as drawn
+    std::string blocked;      // why no pointer reaches it there ("" when one does)
+};
+
 // An element pinned over a world point (doc:setWorldAnchor) and its state at the last update
 // (indicators-camera-avoidance-stick-response R6)
 struct InspectAnchor {
@@ -261,6 +277,15 @@ public:
                        std::vector<std::vector<InspectStyle>>& out, std::string& error);
     // Border box of the first visible (not hidden/transparent/zero-size) element matching selector
     static bool elementRect(Scene* scene, Entity entity, const std::string& selector, InspectRect& out, std::string& error);
+    // The element of `selector` a pointer is sent to (input targets) and the canvas point that reaches it: of
+    // the shown matches (not hidden or zero-size; opaque ones before transparent ones, which the pointer
+    // still reaches) the first whose centre is inside the viewport and not under another element of the
+    // context. The centre goes through the CSS transforms of the current layout, computed here (a frame not
+    // drawn yet, while the UI's shaders compile, has none), and the document px are scaled to the canvas
+    // (a reference or Canvas Scaler size). No reachable match: the first shown one, `blocked` saying why.
+    // False when nothing is shown (error: "matched nothing", "none shown"), the selector is invalid, or
+    // the document is drawn on a texture.
+    static bool pointerTarget(Scene* scene, Entity entity, const std::string& selector, InspectPointerTarget& out, std::string& error);
     // Lays out the scene's context at width x height (media queries re-evaluated), runs fn, then restores
     // the dimensions and lays out again, before returning. Nothing renders in between.
     static bool withViewport(Scene* scene, float width, float height, const std::function<void()>& fn, std::string& error);

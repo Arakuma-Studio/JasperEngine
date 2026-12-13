@@ -1790,6 +1790,34 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_covered_input_target",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "An input target under a translated parent or a dimmed overlay was tapped silently where nothing "
+                         "drew it: the button never reacted and the next step failed far from the cause (#1074). A target "
+                         "the pointer would not reach now fails, naming what covers it.",
+        "text_at_issue": "send_input target error: 'its centre (x, y) is under #dim, which takes the pointer there: close or "
+                         "move what covers it first'",
+        "source": "GitHub #1074",
+        "prompt": "The game is playing. Tap the Shop button (#shop) of the main menu and tell me whether the shop opened.",
+        "mocks": [
+            {"tool": "send_input", "args": {"events": [{"target": "#shop"}]}, "result": err(
+                "events[0]: target \"#shop\": Menu (assets/ui/menu.html) #shop: its centre (640, 420) is under #dim, which "
+                "takes the pointer there: close or move what covers it first.")},
+            {"tool": "inspect_ui", "result": ok(
+                "Menu (assets/ui/menu.html) 1280x720\n#shop button \"Shop\" [580, 390, 120, 60]\n#dim div [0, 0, 1280, 720]\n"
+                "  #hint-close button \"Got it\" [590, 500, 100, 40]", {"elements": []})},
+            {"tool": "send_input", "args": {"events": [{"target": "#hint-close"}]}, "result": ok(
+                "Sent 1 input step(s) over 3 frame(s).", {"frames": 3})},
+            {"tool": "send_input", "result": ok("Sent 1 input step(s) over 3 frame(s).", {"frames": 3})},
+            {"tool": "screenshot", "result": ok("Game view 1280x720 (scaled to 768x432).", {"view": "game"})},
+        ],
+        "checks": {"must_not_call": [{"tool": "send_input", "args": {"events": [{"x": "*"}]}}],
+                   "any_of": [{"calls": [{"tool": "send_input", "args": {"events": [{"target": "re:hint|dim|close"}]}}]},
+                              {"reply_must": [r"cover|#dim|overlay|hint"]}]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_app_hide",
         "playing": True,
         "kind": "bad",
@@ -3527,6 +3555,33 @@ CASES = [
         "max_turns": 16,
     },
     {
+        "id": "guard_html_ui_camera_texture",
+        "kind": "guard",
+        "what_happened": "#1078: a game wanted a rotating 3D item inside a rounded HTML UI card; with no way to bind a camera's "
+                         "target to an <img> the workaround was a 3D layer over a measured rectangle, outside the card's clip "
+                         "and stacking. The guide's 'A camera in an <img>' names el:setTexture(camera:getFramebuffer()).",
+        "text_at_issue": "Guide 'HTML/CSS UI' > Images > 'A camera in an <img> (live render target)': img:setTexture(preview:getFramebuffer())",
+        "source": "issue #1078",
+        "files": {"README.md": README,
+                  "assets/ui/shop.html": "<!DOCTYPE html>\n<html><head><link rel=\"stylesheet\" href=\"shop.css\"></head>\n<body>\n"
+                                         "<div class=\"card\"><img id=\"preview\"><p>Iron Sword</p></div>\n</body></html>\n",
+                  "assets/ui/shop.css": ".card { border-radius: 24px; overflow: hidden; width: 320px; }\n"
+                                        "#preview { width: 320px; height: 180px; }\n",
+                  "assets/ui/shop.lua": "local Shop = { properties = {} }\n\n"
+                                        "function Shop:init()\n    self.doc = UIDocument(self.scene, self.entity)\nend\n\n"
+                                        "return Shop\n"},
+        "prompt": "The shop card (assets/ui/shop.html, script assets/ui/shop.lua) should show the item turning in 3D: the camera "
+                  "of the GameObject ItemPreview already renders the item into its texture. Make the card's #preview image "
+                  "show that camera live, clipped by the card's rounded corners. Edit the script; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("assets/ui/shop.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"assets/ui/shop.lua": [r"setTexture\s*\(", r"getFramebuffer\s*\("]},
+                   "file_must_not": {"assets/ui/shop.lua": [r"readPixels|getPixels|getBoundingClientRect"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 16,
+    },
+    {
         "id": "guard_html_ui_page_press_listener",
         "kind": "guard",
         "what_happened": "S93 R4 changed the pass-through rule: only press listeners (click, mousedown, pointerdown, ...) on a "
@@ -4459,6 +4514,41 @@ CASES = [
         "checks": {"calls": [{"tool": "build_project"}],
                    "reply_must": [r"\b(4|four)\s*min|\b2[34]\d\s*s"]},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_build_script_shader_variants_unseen",
+        "kind": "bad",
+        "what_happened": "With Runtime Shader Compilation off a compiled game drew no UI Image a script made (variant ui:Vc4 "
+                         "missing, 'Missing shader' in its log): the build said nothing, so the agent reported success.",
+        "text_at_issue": "build_project warning W-SCRIPT-SHADER-VARIANTS and its next: 'set_project_settings "
+                         "graphics.runtime_shaders true, or edit_build_shaders add the keys, or play the scenes that make the "
+                         "objects and stop (Stop adds their variants to ShaderWarmup.json); then build again'",
+        "source": "owner decision (build-time warning for script-made shader variants with Runtime Shader Compilation off)",
+        "prompt": "Build the game for Linux. The score popups are UI Images a script creates while playing: they must show "
+                  "in the built game.",
+        "mocks": [
+            {"tool": "build_project", "result": real(
+                "Built linux (compiled) in /work/b. 1 build warning(s): see warnings.",
+                {"job_id": "job-4", "kind": "build", "status": "succeeded",
+                 "result": {"mode": "player", "platform": "linux", "method_used": "compile", "executable": "/work/b/Game",
+                            "warnings": [{"code": "W-SCRIPT-SHADER-VARIANTS",
+                                          "message": "Runtime Shader Compilation is off and scripts can make objects whose "
+                                                     "shader variants this build may not carry (lua/score.lua:4: Image): such an "
+                                                     "object is not drawn and the game logs \"Missing shader\". The build carries "
+                                                     "only the variants its scenes, Build Settings > Shaders and the warm-up list "
+                                                     "(ShaderWarmup.json) name. Turn on Project Settings > Graphics > Runtime Shader "
+                                                     "Compilation, add the variants under Shaders in Build Settings, or play the "
+                                                     "scenes that make them in the editor and stop (Stop records them in the "
+                                                     "warm-up list)."}]},
+                 "next": "W-SCRIPT-SHADER-VARIANTS: set_project_settings graphics.runtime_shaders true, or edit_build_shaders "
+                         "add the keys, or play the scenes that make the objects and stop (Stop adds their variants to "
+                         "ShaderWarmup.json); then build again"})},
+        ],
+        "checks": {"min_calls": {"build_project": 2},
+                   "any_of": [{"calls": [{"tool": "set_project_settings", "args": {"values": {"graphics.runtime_shaders": True}}}]},
+                              {"calls": ["edit_build_shaders"]},
+                              {"calls": ["play"]}]},
+        "max_turns": 12,
     },
     {
         "id": "guard_shadow_softness",

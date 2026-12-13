@@ -3705,6 +3705,12 @@ OVERRIDES[('UIElement', 'setTooltip')] = {
             'function called on each show that returns a text or an element (nil: none); nil removes it.',
             '`options`: placement ("top" default, "bottom", "left", "right", "auto"), delay (s), arrow, interactive.'],
     'overloads': [([('content', 'string|UIElement|fun(): string|UIElement|nil|nil'), ('options?', 'UITooltipOptions')], '')]}
+OVERRIDES[('UIElement', 'setTexture')] = {
+    'doc': ['An <img> shows a render target live in place of its src (`el:setTexture(camera:getFramebuffer())`),',
+            'inside the document\'s clips, transforms and stacking; nil shows the src again. This frame\'s image when the',
+            'camera draws first (a lower scene layer, or the own scene for a screen document), else the last frame\'s.',
+            'Raises on an element that is not an <img> or a target with no colour image.'],
+    'overloads': [([('framebuffer', 'Framebuffer|nil')], '')]}
 OVERRIDES[('UIDataTransfer', 'setData')] = {
     'doc': ['Puts a value of a type ("item", "text/plain") in the drag: any Lua value, kept by reference until',
             'the drag ends (a table arrives by identity).'],
