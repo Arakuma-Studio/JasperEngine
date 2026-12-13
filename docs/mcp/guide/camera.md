@@ -33,9 +33,11 @@ size; a bound written later turns it off. A Pixel Perfect Camera sets the bounds
 
 ## Aiming at a point
 
-A camera made by `create_entity` looks down its -Z (`useTarget` false). `camera.target` (a world
-point) given by `create_entity` values or `set_properties` turns `useTarget` on in the same undo
-step, as Lua's `Camera:setTarget` does, unless the call also sets `useTarget`.
+A camera made by `create_entity` looks down its -Z (`useTarget` false). In Lua,
+`camera:getWorldForward()` is that view direction; `getWorldDirection()` is the camera's +Z, the
+opposite way. `camera.target` (a world point) given by `create_entity` values or `set_properties`
+turns `useTarget` on in the same undo step, as Lua's `Camera:setTarget` does, unless the call also
+sets `useTarget`.
 
 ## Render-texture cameras: Update Mode
 
@@ -322,7 +324,7 @@ never shaken. `offsetPosition` and `offsetRotation` on the CameraShaker give the
 frame.
 
 **What is shaken.** The drawn view is: picking (`screenToRay`), `worldToScreenPoint()`, `getViewMatrix()` and
-`getWorldDirection()` / `getWorldUp()` / `getWorldRight()` follow the shaken view, as they would
+`getWorldForward()` / `getWorldDirection()` / `getWorldUp()` / `getWorldRight()` follow the shaken view, as they would
 in Unity where the shaker moves the camera. The camera's `direction`, `right`, `target` and
 Transform stay steady, and so does the 3D audio listener (it hears from the unshaken pose).
 

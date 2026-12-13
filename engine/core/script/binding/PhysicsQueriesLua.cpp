@@ -23,6 +23,7 @@
 #include "object/physics/Collision.h"
 #include "object/physics/Collision2D.h"
 #include "registry/PhysicsLayers.h"
+#include "physics/PhysicsSurfaces.h"
 
 #ifdef JASPERENGINE_PHYSICS_3D
 #include "component/RigidbodyComponent.h"
@@ -259,6 +260,17 @@ namespace jasperengine::pqlua {
         }
 #endif
         return luabridge::LuaRef(L);
+    }
+
+    // docs/specs/physics-gameplay-volumes.md R23: the material of the part hit, else its
+    // collider's, else its body's; nil when none
+    luabridge::LuaRef hitPhysicsMaterial(const RayReturn* self, lua_State* L){
+        if (!self->hit || !self->scene || !self->scene->isEntityCreated(self->body)){
+            return luabridge::LuaRef(L);
+        }
+        const PhysicsMaterial material = self->body2D ? PhysicsSurfaces::materialOf2D(self->scene, self->body, (int)self->colliderIndex)
+                                                      : PhysicsSurfaces::materialOf3D(self->scene, self->body, (int)self->colliderIndex, self->part);
+        return material.valid() ? luabridge::LuaRef(L, material) : luabridge::LuaRef(L);
     }
 
     luabridge::LuaRef hitGameObject(const RayReturn* self, lua_State* L){
@@ -686,6 +698,8 @@ void LuaBinding::registerPhysicsQueryClasses(lua_State* L){
         .addProperty("gameObject", &hitGameObject)
         .addProperty("rigidbody", &hitRigidbody)
         .addProperty("transform", &hitGameObject)
+        .addProperty("physicsMaterial", &hitPhysicsMaterial)
+        .addProperty("part", +[](const RayReturn* self) { return self->part; })
         .endClass();
 
     luabridge::getGlobalNamespace(L)
@@ -748,4 +762,6 @@ void LuaBinding::registerPhysicsQueryClasses(lua_State* L){
         .addFunction("castAll", &bodyCast2D<true>)
         .endClass();
 #endif
+
+    luaphysics::registerLaunch(L);
 }

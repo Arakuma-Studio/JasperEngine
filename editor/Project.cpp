@@ -66,6 +66,7 @@
 #include "util/CrashHook.h"
 #include "util/Scheduler.h"
 #include "io/AtomicFile.h"
+#include "profiler/LoadTiming.h"
 #include "profiler/Profile.h"
 #include "subsystem/PhysicsSystem.h"
 #include "animation/AnimationClipDocument.h"
@@ -12277,6 +12278,7 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 }
                 // so Engine::onSceneLoaded fires, as for the exported start scene
                 SceneManager::setCurrentScene(sceneId);
+                loadtiming::phase("Start Scripts");
 
                 // By index, and guarded: a script here can call addChildScene(), which
                 // initializes another entry and appends to runtimeScenes. Initializing from
@@ -12311,6 +12313,7 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                     session->runtimeScenes[i].initializing = false;
                 }
                 SceneManager::endStartingScenes();
+                loadtiming::phase("Load Assets", false);
 
                 finalizeStart(sceneProject, session->runtimeScenes);
                 // the game's first frames: its scripts' start, its documents and pipelines
@@ -12628,6 +12631,10 @@ SceneResources editor::Project::collectPlaySceneResources(uint32_t sceneId) {
     return resources;
 }
 
+editor::SceneProject* editor::Project::findSceneProjectOfAddress(const void* scene) {
+    return scene ? findSceneProjectByScene(static_cast<Scene*>(const_cast<void*>(scene))) : nullptr;
+}
+
 editor::SceneProject* editor::Project::findSceneProjectByScene(Scene* scene) {
     for (auto& sp : scenes) {
         if (sp.scene == scene) return &sp;
@@ -12678,6 +12685,14 @@ void editor::Project::start(uint32_t sceneId, const std::string& saveFor) {
         editor::getEditorHost().registerAlert("Cannot Play", busyReason);
         return;
     }
+
+    // the editor's startup (the Load Profiler, docs/specs/profiler-attribution.md R13): from here to
+    // the first frame after the played scene loaded; from now on loads can be late
+    loadtiming::setGameplay(true);
+    // (a load an earlier Play left open is closed first: this start is timed from now)
+    loadtiming::abandonLoad();
+    loadtiming::beginLoad(loadtiming::Kind::Startup, sceneProject->name);
+    loadtiming::phase("Play Start");
 
     // Play's Lua may now be interrupted when it runs away (Preferences > Diagnostics)
     EditorDiagnostics::setPlaying(true, sceneProject->name);
@@ -12884,6 +12899,9 @@ void editor::Project::stop(uint32_t sceneId) {
         return;
     }
     const diag::BusyScope busy("Stopping Play", 120'000);
+    loadtiming::setGameplay(false);
+    // a load Stop cut short ends here, and recording with it (the Edit mode records nothing)
+    loadtiming::abandonLoad();
     EditorDiagnostics::setPlaying(false, sceneProject->name);
     if (sceneProject->playState != ScenePlayState::STOPPED) journalPlay("stop");
     finishShaderWarmupRecording();

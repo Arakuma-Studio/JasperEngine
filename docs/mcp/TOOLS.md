@@ -1487,25 +1487,27 @@ GameObjects of the running game (id, name, path), runtime-spawned ones included 
 
 Group: `core`
 
-start: saves only your scenes, builds C++, waits; returns state + problems (isError: build/script errors). stop: restores edit state. step: `frames` frames while paused. Script errors stop play.
-Clock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause (runs only in wait / send_input / step), render.
+start: saves only your scenes, builds C++; returns state + problems (isError: build/script errors). stop: restores edit state. step: `frames` while paused.
+Clock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause (runs in wait/send_input/step), render.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `action` | `"start"` \| `"stop"` \| `"restart"` \| `"pause"` \| `"resume"` \| `"step"` \| `"set"` | yes |  |
 | `auto_pause` | boolean |  |  |
-| `data` | string |  | start: project, clean or a Tests/Data snapshot. |
-| `fixed_fps` | integer (0..1000) |  | 0 = real time. Default: `0`. |
+| `data` | string |  | start: project, clean or a snapshot. |
+| `fixed_fps` | integer (0..1000) |  | 0 = real time. |
 | `force` | boolean |  |  |
-| `frames` | integer (1..600) |  | Default: `1`. |
+| `frames` | integer (1..600) |  |  |
 | `input` | string |  | start: replay a .input.json. |
-| `keep_changes` | `"none"` \| `"all"` |  | stop: keep all or none of the play edits (else get_play_changes). |
+| `keep_changes` | `"none"` \| `"all"` |  | stop: keep all or no play edits. |
 | `max_width` | integer (0..4096) |  | Default: `768`. |
 | `owner` | string |  | start: claim the session (others need it, or force). |
+| `pause_at` | integer or string |  | Pause at a frame or marker. |
+| `pause_on_divergence` | boolean |  |  |
 | `render` | boolean |  |  |
-| `scene` | integer or string |  | start: default the start scene. |
+| `scene` | integer or string |  | start: default start scene. |
 | `screenshot` | boolean or `"game"` \| `"scene"` \| `"editor"` |  | Also an image (true: game). |
-| `time_scale` | number (0..100) |  | Default: `1`. |
+| `time_scale` | number (0..100) |  |  |
 | `timeout_seconds` | number (1..3600) |  | start/stop: then a job. Default: `120`. |
 | `wait` | boolean |  | start; false: a job. Default: `true`. |
 
@@ -1610,6 +1612,7 @@ Read (no args) or set the Game view toolbar (editor preferences; no undo): aspec
 | `network` | `"online"` \| `"offline"` |  |  |
 | `orientation` | `"portrait"` \| `"portrait_upside_down"` \| `"landscape_left"` \| `"landscape_right"` |  |  |
 | `physics_debug` | boolean |  |  |
+| `physics_debug_color` | `"body_type"` \| `"physics_material"` |  |  |
 | `physics_debug_contacts` | boolean |  |  |
 | `physics_debug_queries` | boolean |  |  |
 | `pixel_scale` | integer (0..8) |  | Pixel Perfect scale; 0 auto. |
@@ -4173,28 +4176,33 @@ Edit-time physics placement (the scene's own physics never runs): drop, separate
 
 Group: `physics` (listed once `tool_groups` enables it, callable either way). Hints: read-only, idempotent
 
-The running game's colliders (Play only): ray/sphere/box/capsule/point cast, cast_all, overlap or check; verify compares an overlap with a brute-force sweep. 2D in points. drawn: mesh/tree bounds, edit mode too.
+The running game's colliders (Play only): ray/sphere/box/capsule/point cast, cast_all, overlap or check; verify compares an overlap with a brute-force sweep. 2D in points. drawn: mesh/tree bounds, edit mode too. trajectory: a launch arc (to + speed or flight_time, or a Launch Pad entity), edit mode too.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `angle` | number |  |  |
+| `arc` | `"low"` \| `"high"` |  |  |
 | `dimension` | `"2d"` \| `"3d"` \| `"drawn"` |  |  |
 | `direction` | array of number |  |  |
 | `draw` | boolean |  |  |
+| `entity` | integer or string |  |  |
+| `flight_time` | number |  |  |
 | `half_extents` | array[3] of number |  |  |
 | `hit_from_inside` | boolean |  |  |
 | `ignore` | array of integer or string |  |  |
 | `layer_mask` |  |  |  |
 | `max_distance` | number |  |  |
-| `mode` | `"cast"` \| `"cast_all"` \| `"overlap"` \| `"check"` \| `"verify"` |  | Default: `"cast"`. |
+| `mode` | `"cast"` \| `"cast_all"` \| `"overlap"` \| `"check"` \| `"verify"` \| `"trajectory"` |  | Default: `"cast"`. |
 | `origin` | array of number |  |  |
 | `point_a` | array of number |  |  |
 | `point_b` | array of number |  |  |
 | `radius` | number |  |  |
 | `rotation` | array[4] of number or object {euler} |  |  |
 | `scene` | integer or string |  |  |
-| `shape` | `"ray"` \| `"sphere"` \| `"box"` \| `"capsule"` \| `"point"` | yes |  |
+| `shape` | `"ray"` \| `"sphere"` \| `"box"` \| `"capsule"` \| `"point"` |  |  |
 | `size` | array[2] of number |  |  |
+| `speed` | number |  |  |
+| `to` | array of number |  |  |
 | `triggers` | `"use_global"` \| `"ignore"` \| `"collide"` |  |  |
 
 
@@ -4640,15 +4648,16 @@ An image of what one pass of the frame wrote (get_gpu_passes lists them): pass i
 
 *Capture Profile*
 
-Group: `profiling` (listed once `tool_groups` enables it, callable either way). Hints: read-only
+Group: `profiling` (listed once `tool_groups` enables it, callable either way)
 
-Records `frames` frames (views redraw meanwhile), then replies: capture_id, frame/cpu/gpu ms summaries, per-category ms, worst_frame, overhead_note (recorded times include the profiler's cost), `path` when save_path is given (.jetrace.json: Perfetto/chrome://tracing). The frame after arming is skipped. gpu: time passes too.
+Records `frames` frames (views redraw meanwhile), then replies: capture_id, frame/cpu/gpu ms summaries, per-category ms, worst_frame, overhead_note (recorded times include the profiler's cost), `path` when save_path is given (.jetrace.json: Perfetto/chrome://tracing). The frame after arming is skipped. gpu: time passes too. load: time a scene load or Play's startup instead (in Play).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `deep_lua` | boolean |  | A scope per Lua callback. |
 | `frames` | integer (1..600) |  | Default: `120`. |
 | `gpu` | boolean |  | Default: `true`. |
+| `load` | object {scene, startup} |  |  |
 | `save_path` | string |  | Project-relative or absolute. |
 
 
@@ -4658,14 +4667,15 @@ Records `frames` frames (views redraw meanwhile), then replies: capture_id, fram
 
 Group: `profiling` (listed once `tool_groups` enables it, callable either way). Hints: read-only, idempotent
 
-CPU scopes of one frame of a capture (or of the live recording): tree rows {name,depth,total_ms,self_ms,calls} of a thread (default main), flat rows with per-thread totals, or per-thread busy %. Job workers are 'Job Worker #n'.
+CPU scopes of one frame of a capture (or of the live recording): a thread's tree (default main), flat rows with per-thread totals, or per-thread busy %; rows carry Lua GC Alloc. Job workers are 'Job Worker #n'.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `capture_id` | integer |  |  |
 | `filter` | string |  | Name substring. |
-| `frame` | integer or string |  | Index, latest, worst or median. |
+| `frame` | integer or string |  | Index, latest, worst, median or worst_alloc. |
 | `max_rows` | integer (1..1000) |  | Default: `64`. |
+| `sort` | `"time"` \| `"alloc"` |  |  |
 | `thread` | integer or string |  | Name or id. |
 | `view` | `"tree"` \| `"flat"` \| `"threads"` |  | Default: `"tree"`. |
 
@@ -4680,6 +4690,7 @@ Frame-time history (always on, 600 frames; the editor only counts frames it draw
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `asset_loads` | boolean |  | Spikes' asset reads, late loads. |
 | `frames` | integer (0..600) |  | Default: `20`. |
 | `min_frame_ms` | number |  | Spike threshold. |
 | `monitors` | array of string |  | Monitor names. |
@@ -4714,6 +4725,8 @@ A view's last drawn frame: draws, instances, triangles, vertices, passes, pipeli
 |---|---|---|---|
 | `batch_breaks` | integer (0..100) |  | Lists the first N draws that did not batch and why. |
 | `samples` | integer (1..120) |  |  |
+| `sort` | `"draws"` \| `"triangles"` \| `"shadow_draws"` |  |  |
+| `top_objects` | integer (0..100) |  | The N costliest GameObjects. |
 | `view` | string or integer |  | game\|scene\|tag. Omitted: the engine's frame (game while playing, else scene). |
 
 

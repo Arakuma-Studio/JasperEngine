@@ -3212,6 +3212,9 @@ namespace jasperengine::editor{
 
         SceneProject* getScene(uint32_t sceneId);
         const SceneProject* getScene(uint32_t sceneId) const;
+        // the open or playing scene whose engine Scene this is, by address alone (a profiler
+        // record's key may outlive its scene: it is never dereferenced); null when none
+        SceneProject* findSceneProjectOfAddress(const void* scene);
         SceneProject* getSelectedScene();
         const SceneProject* getSelectedScene() const;
 

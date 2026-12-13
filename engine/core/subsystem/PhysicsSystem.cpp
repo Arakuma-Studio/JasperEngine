@@ -3,6 +3,10 @@
 
 #include "PhysicsSystem.h"
 #include "physics/PhysicsQueryDebug.h"
+#include "physics/PhysicsVolumes.h"
+#include "physics/PhysicsSurfaces.h"
+#include "component/EffectorComponents.h"
+#include "component/LaunchPadComponent.h"
 #include "terrain/TerrainEditModule.h"
 #if JASPERENGINE_TERRAIN_EDIT
 #include "physics/JoltTerrainRefresh.h"
@@ -354,8 +358,17 @@ PhysicsSystem::PhysicsSystem(Scene* scene): SubSystem(scene){
 	declareHookType(scene->getComponentId<RagdollComponent>());
 #endif
 
+	// their removal changes what the bodies' contacts are recorded for
+	declareHookType(scene->getComponentId<LaunchPadComponent>());
+	declareHookType(scene->getComponentId<LaunchPad2DComponent>());
+	declareHookType(scene->getComponentId<AreaEffectorComponent>());
+	declareHookType(scene->getComponentId<AreaEffector2DComponent>());
+	declareHookType(scene->getComponentId<SurfaceEffectorComponent>());
+	declareHookType(scene->getComponentId<SurfaceEffector2DComponent>());
+
 	this->scene = scene;
 	water = std::make_unique<WaterSystem>(scene, this);
+	volumes = std::make_unique<PhysicsVolumes>(scene, this);
 
     // the contact callbacks follow the scripts that define them
     ScriptMessages::addReceiversChangedListener(&PhysicsSystem::onScriptReceiversChanged);
@@ -1638,8 +1651,8 @@ void PhysicsSystem::createCollider2DShapesOf(Entity entity, Rigidbody2DComponent
     shapeDef.enableHitEvents = shapeData.enableHitEvents;
     shapeDef.enablePreSolveEvents = shapeData.preSolveEvents;
     // authored, or a script of the body listens (physics-contacts D16)
-    shapeDef.enableContactEvents = shapeData.contactEvents || (body.listenerMask & PhysicsCallbacks::COLLISION_2D) != 0;
-    shapeDef.enableSensorEvents = shapeData.sensorEvents || shapeData.sensor || (body.listenerMask & PhysicsCallbacks::TRIGGER_2D) != 0;
+    shapeDef.enableContactEvents = shapeData.contactEvents || (body.listenerMask & (PhysicsCallbacks::COLLISION_2D | PhysicsCallbacks::VOLUME_2D)) != 0;
+    shapeDef.enableSensorEvents = shapeData.sensorEvents || shapeData.sensor || (body.listenerMask & (PhysicsCallbacks::TRIGGER_2D | PhysicsCallbacks::VOLUME_2D)) != 0;
     shapeDef.filter = Box2DLayers::makeFilter(layer, shapeData.categoryBits, shapeData.maskBits, shapeData.groupIndex);
     // the body's mass is computed once its dirty colliders are all made
     shapeDef.updateBodyMass = false;
@@ -2126,6 +2139,23 @@ bool PhysicsSystem::createCollider3DForIndex(Entity bodyEntity, RigidbodyCompone
         shapeData.surface = new JoltSurfaceMaterial();
     }
     shapeData.surface->colliderIndex = (uint32_t)index;
+    // and its parts' with materials of their own, on their triangles or squares
+    // (docs/specs/physics-gameplay-volumes.md R19-R22)
+    const size_t parts = PhysicsSurfaces::partCount(scene, entity, shapeData);
+    shapeData.partSurfaces.resize(parts);
+    for (size_t part = 0; part < parts; part++){
+        const std::string path = PhysicsSurfaces::partPath(scene, entity, shapeData, (int)part);
+        if (path.empty()){
+            shapeData.partSurfaces[part] = nullptr;
+            continue;
+        }
+        if (!shapeData.partSurfaces[part]){
+            shapeData.partSurfaces[part] = new JoltSurfaceMaterial();
+        }
+        shapeData.partSurfaces[part]->setPart((int)part);
+        shapeData.partSurfaces[part]->partPath = path;
+        shapeData.partSurfaces[part]->colliderIndex = (uint32_t)index;
+    }
 
     std::string error;
     shapeData.shape = JoltShapeBuilder::buildColliderShape(scene, entity, shapeData, &error, shapeData.surface.GetPtr());
@@ -2199,17 +2229,7 @@ namespace {
 
     // the material a collider uses: its own (a script's, else its asset), else the body's
     std::shared_ptr<PhysicsMaterialRuntime> colliderMaterial3D(const RigidbodyComponent& body, const Collider3D& collider){
-        std::shared_ptr<PhysicsMaterialRuntime> material = collider.materialInstance;
-        if (!material && !collider.material.empty()){
-            material = PhysicsMaterialPool::getOrLoad(collider.material);
-        }
-        if (!material){
-            material = body.materialInstance;
-        }
-        if (!material && !body.material.empty()){
-            material = PhysicsMaterialPool::getOrLoad(body.material);
-        }
-        return material;
+        return PhysicsSurfaces::colliderMaterial3D(body, collider);
     }
 
     bool anyTrigger3D(const RigidbodyComponent& body){
@@ -2298,7 +2318,8 @@ void PhysicsSystem::resolveColliderSurfaces3D(const RigidbodyComponent& body){
         JoltSurfaceMaterial& surface = *collider.surface;
         surface.colliderIndex = (uint32_t)i;
         surface.isTrigger = collider.isTrigger;
-        if (std::shared_ptr<PhysicsMaterialRuntime> material = colliderMaterial3D(body, collider)){
+        surface.resolved = colliderMaterial3D(body, collider);
+        if (std::shared_ptr<PhysicsMaterialRuntime> material = surface.resolved){
             surface.friction = material->getFriction();
             surface.restitution = material->getBounciness();
             surface.frictionCombine = material->getFrictionCombine();
@@ -2312,12 +2333,39 @@ void PhysicsSystem::resolveColliderSurfaces3D(const RigidbodyComponent& body){
             surface.frictionCombine = PhysicsMaterialCombine::NONE;
             surface.bounceCombine = PhysicsMaterialCombine::NONE;
         }
+        // a part with a material of its own: that material's surface, the collider's otherwise
+        for (const JPH::Ref<JoltSurfaceMaterial>& part : collider.partSurfaces){
+            if (!part){
+                continue;
+            }
+            part->colliderIndex = surface.colliderIndex;
+            part->isTrigger = surface.isTrigger;
+            part->friction = surface.friction;
+            part->restitution = surface.restitution;
+            part->frictionCombine = surface.frictionCombine;
+            part->bounceCombine = surface.bounceCombine;
+            part->resolved = surface.resolved;
+            if (std::shared_ptr<PhysicsMaterialRuntime> material = PhysicsMaterialPool::getOrLoad(part->partPath)){
+                part->resolved = material;
+                part->friction = material->getFriction();
+                part->restitution = material->getBounciness();
+                part->frictionCombine = material->getFrictionCombine() == PhysicsMaterialCombine::NONE ? PhysicsMaterialCombine::AVERAGE : material->getFrictionCombine();
+                part->bounceCombine = material->getBounceCombine() == PhysicsMaterialCombine::NONE ? PhysicsMaterialCombine::AVERAGE : material->getBounceCombine();
+            }
+        }
     }
 }
 
 // Jolt merges the manifolds of a body pair into one when it can; a body whose colliders differ
 // (a trigger, another surface) needs each collider's own contacts (physics-contacts 6.1.4)
 bool PhysicsSystem::usesManifoldReduction3D(const RigidbodyComponent& body) const{
+    // parts with materials of their own (docs/specs/physics-gameplay-volumes.md R24): a merged
+    // manifold would report one triangle's material for another's
+    if (JoltSurfaceMaterial::anyParts()) for (size_t i = 0; i < AttachedColliders::colliderCount(body); i++){
+        if (!AttachedColliders::colliderAt(body, i).partSurfaces.empty()){
+            return false;
+        }
+    }
     if (AttachedColliders::colliderCount(body) <= 1){
         return true;
     }
@@ -4687,6 +4735,8 @@ void PhysicsSystem::restartWorlds(bool keepContactPairs){
         vehicles3D = std::make_unique<VehicleSystem>(scene, this);
     }
 #endif
+    // the pads' launch times and what acted on what belong to the worlds that went
+    volumes->clear();
 }
 
 bool PhysicsSystem::rebuildWorlds(bool keepVelocities){
@@ -4879,6 +4929,8 @@ void PhysicsSystem::fixedUpdate(double dt){
             }
             // where the platforms the 2D controllers stand on are before the step
             characters2D->preStep();
+            // the Launch Pads and effectors act on what touched them in the last step
+            volumes->preStep2D(fixedStep);
             steppingWorld2D = true;
             {
                 // what the PreSolve and filter callbacks destroy goes after the step
@@ -5073,6 +5125,8 @@ void PhysicsSystem::fixedUpdate(double dt){
 		Water::applyBuoyancy(scene, fixedStep);
 		// and the ones a Buoyancy floats in Water Volumes, by its columns (WaterSystem)
 		water->applyBuoyancy(fixedStep);
+		// the Launch Pads and effectors act on what touched them in the last step
+		volumes->preStep3D(fixedStep);
 
 		JPH::EPhysicsUpdateError errors = JPH::EPhysicsUpdateError::None;
 		{
@@ -5133,6 +5187,9 @@ void PhysicsSystem::fixedUpdate(double dt){
     characters3D->postStep(fixedStep);
     vehicles3D->postStep(fixedStep);
 #endif
+
+    // the Launch Pads' onLaunched of this step, after its contact callbacks
+    volumes->dispatchEvents();
 }
 
 void PhysicsSystem::interpolate(double alpha){
@@ -5403,6 +5460,12 @@ void PhysicsSystem::takeOutOfWorld(const Entity* entities, size_t count) {
 }
 
 void PhysicsSystem::onComponentRemoved(Entity entity, ComponentId componentId) {
+	if (componentId == scene->getComponentId<LaunchPadComponent>() || componentId == scene->getComponentId<LaunchPad2DComponent>() ||
+	        componentId == scene->getComponentId<AreaEffectorComponent>() || componentId == scene->getComponentId<AreaEffector2DComponent>() ||
+	        componentId == scene->getComponentId<SurfaceEffectorComponent>() || componentId == scene->getComponentId<SurfaceEffector2DComponent>()) {
+		// its body no longer needs its pairs recorded (unless another pad or effector does)
+		markListenerMasksDirty();
+	}
 #ifdef JASPERENGINE_PHYSICS_2D
 	if (componentId == scene->getComponentId<Rigidbody2DComponent>()) {
 		// the other sides get their Exit now, while this GameObject still exists (D6)

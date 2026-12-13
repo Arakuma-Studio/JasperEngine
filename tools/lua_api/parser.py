@@ -3099,6 +3099,8 @@ PROPERTY_OVERRIDES = {
     ('RayReturn', 'gameObject'): ('GameObject|nil', False),
     ('RayReturn', 'rigidbody'): ('Rigidbody|Rigidbody2D|nil', False),
     ('RayReturn', 'transform'): ('GameObject|nil', False),
+    # docs/specs/physics-gameplay-volumes.md R23: the material of the part hit, nil without one
+    ('RayReturn', 'physicsMaterial'): ('PhysicsMaterial|nil', False),
     ('NativeCall', 'errorMessage'): ('string|nil', False),
     ('HttpResponse', 'headers'): ('table<string, string>', True),
     ('HttpResponse', 'body'): ('string', False),
@@ -3309,6 +3311,21 @@ for _name, _shape, _args in (
     OVERRIDES[('Physics', 'check' + _name)] = {
         'doc': [f'Whether any collider touches the {_shape}, stopping at the first (Unity Physics.Check{_name}).'],
         'overloads': [([('scene', 'Scene')] + _args + _Q3, 'boolean')]}
+# docs/specs/physics-gameplay-volumes.md R4: the launch solver and the arc's sweep (PhysicsLaunchLua.cpp,
+# lua_CFunctions); options: stubs/Physics.lua
+for _cls, _vec, _units in (('Physics', 'Vector3', ''), ('Physics2D', 'Vector2', ' (points)')):
+    OVERRIDES[(_cls, 'solveLaunch')] = {
+        'doc': [f'The velocity that takes a point from `from` to `to`{_units} under gravity: given options.flightTime (always',
+                'reaches) or options.speed with arc "low" or "high". Returns velocity, flightTime; nil, minSpeed when the speed',
+                'cannot reach. options.rigidbody takes its gravity, damping and the fixed step so the body lands on `to`.',
+                'An optional Scene first gives the gravity (else the current scene\'s).'],
+        'overloads': [([('scene?', 'Scene'), ('from', _vec), ('to', _vec), ('options', 'LaunchSolveOptions')], f'{_vec}|nil, number')]}
+    OVERRIDES[(_cls, 'predictTrajectory')] = {
+        'doc': [f'The arc of a point launched at `velocity`{_units}, one point per fixed step, and the first collider a sphere',
+                'of options.radius (0: a ray) swept along it hits (triggers ignored unless options.triggers says).',
+                'Returns points, hit (nil for none), time (the hit\'s, else the last point\'s).'],
+        'overloads': [([('scene?', 'Scene'), ('position', _vec), ('velocity', _vec), ('options?', 'TrajectoryQueryOptions')],
+                       f'{_vec}[], RayReturn|nil, number')]}
 OVERRIDES[('Physics', 'closestPoint')] = {
     'doc': ['The point of a convex collider nearest to `point`, `point` itself inside (Unity Physics.ClosestPoint);',
             'an error for a mesh or heightfield collider.'],

@@ -2472,6 +2472,8 @@ YAML::Node editor::Stream::encodeSceneDisplaySettings(const SceneDisplaySettings
         sceneNode["drawMode"] = drawModeKey(ds.drawMode);
     if (ds.vertexColorChannel != ViewVertexColorChannel::RGB)
         sceneNode["vertexColorChannel"] = vertexColorChannelKey(ds.vertexColorChannel);
+    if (ds.renderCostMetric != RenderCostMetric::Draws)
+        sceneNode["renderCostMetric"] = renderCostMetricKey(ds.renderCostMetric);
     if (ds.showStats)
         sceneNode["showStats"] = ds.showStats;
     if (ds.frameChecks)
@@ -2535,6 +2537,9 @@ void editor::Stream::decodeSceneDisplaySettings(const YAML::Node& node, SceneDis
     ds.vertexColorChannel = ViewVertexColorChannel::RGB;
     if (node["vertexColorChannel"] && node["vertexColorChannel"].IsScalar())
         vertexColorChannelFromKey(node["vertexColorChannel"].as<std::string>(), ds.vertexColorChannel);
+    ds.renderCostMetric = RenderCostMetric::Draws;
+    if (node["renderCostMetric"] && node["renderCostMetric"].IsScalar())
+        renderCostMetricFromKey(node["renderCostMetric"].as<std::string>().c_str(), ds.renderCostMetric);
     ds.showStats = node["showStats"] ? YamlNumbers::as<bool>(node["showStats"]) : false;
     ds.frameChecks = node["frameChecks"] ? YamlNumbers::as<bool>(node["frameChecks"]) : false;
     ds.fieldGizmos = node["fieldGizmos"] ? YamlNumbers::as<bool>(node["fieldGizmos"]) : false;
