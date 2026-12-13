@@ -2288,11 +2288,17 @@ bool importLocalFiles(const CallPtr& call, const std::vector<std::string>& local
     std::error_code ec;
     std::vector<std::string> sources;
     Json imported = Json::array();
+    // a .meta goes with its asset (a Unity one too: the copy keeps its GUID), never as a file of its own (#1019)
+    size_t metasSkipped = 0;
     for (const std::string& item : local) {
         const fs::path source = FileUtils::pathFromUtf8(item).lexically_normal();
         if (!source.is_absolute() || !fs::exists(source, ec)) {
             call->fail(item + " must be an existing absolute path (or an http(s) URL).");
             return false;
+        }
+        if (fs::is_regular_file(source, ec) && AssetTypes::isMetaFile(source)) {
+            metasSkipped++;
+            continue;
         }
         // "already in the project" checked where it resolves, not just as spelled: /proc/self/root,
         // a \\?\ prefix, a symbolic link or a case variant all land inside the project
@@ -2329,12 +2335,17 @@ bool importLocalFiles(const CallPtr& call, const std::vector<std::string>& local
             return false;
         }
     }
-    auto* copyCmd = new CopyFileCmd(project, sources, target.string(), true);
-    copyCmd->setOverwrite(args.value("overwrite", false));
-    if (!addProjectCommand(call->ctx(), copyCmd)) {
-        call->fail("Copying the files failed.");
-        return false;
+    auto report = std::make_shared<CopyFileCmd::Report>();
+    if (!sources.empty()) {
+        auto* copyCmd = new CopyFileCmd(project, sources, target.string(), true);
+        copyCmd->setOverwrite(args.value("overwrite", false));
+        copyCmd->reportTo(report);
+        if (!addProjectCommand(call->ctx(), copyCmd)) {
+            call->fail("Copying the files failed.");
+            return false;
+        }
     }
+    metasSkipped += report->metasSkipped.size();
     std::vector<fs::path> changed;
     for (const Json& rel : imported) changed.push_back(project->getProjectPath() / FileUtils::pathFromUtf8(rel.get<std::string>()));
     syncFiles(call->ctx(), changed, false);
@@ -2364,6 +2375,14 @@ bool importLocalFiles(const CallPtr& call, const std::vector<std::string>& local
     }
     data["imported_guids"] = importedGuids;
     text = "Imported " + std::to_string(imported.size()) + " item(s) into " + projectRelative(project, target) + ".";
+    if (report->unityMetas > 0) {
+        data["unity_metas"] = report->unityMetas;
+        text += " " + std::to_string(report->unityMetas) + " Unity .meta file(s) came with their assets, which keep those GUIDs (unless another asset has one).";
+    }
+    if (metasSkipped > 0) {
+        data["metas_skipped"] = metasSkipped;
+        text += " Skipped " + std::to_string(metasSkipped) + " .meta file(s) without an imported asset (a .meta comes with its asset).";
+    }
     if (!project->isInsideAssetsPath(target)) {
         text += " Note: outside the assets directory (" + projectRelative(project, project->getAssetsPath()) + "), components can't reference them.";
     }

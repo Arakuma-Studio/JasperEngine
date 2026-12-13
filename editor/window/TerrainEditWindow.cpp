@@ -18,6 +18,7 @@
 #include "widget/ColorPickerWindow.h"
 #include "DocumentFile.h"
 #include "util/FileUtils.h"
+#include "util/PhysicsMaterialAssets.h"
 #include "util/SafeWrite.h"
 
 #include "Backend.h"
@@ -2068,6 +2069,36 @@ void editor::TerrainEditWindow::drawLayerSurface(TerrainComponent& terrain, int 
         if (ImGui::SliderFloat("##hex_rotation", &hexRotation, 0.0f, 1.0f, "%.2f")){
             edit([&](TerrainSurfaceLayer& target){ target.hexRotation = hexRotation; }, true);
         }
+    }
+    // docs/specs/physics-gameplay-volumes.md R20, R29: what the ground is where this layer is the strongest
+    terrainPropertyRow("Physics Material", "The .physicsmaterial of the terrain's collider where this layer is the strongest "
+                       "(rays, contacts and friction there); None: the collider's own. Drop one from the Project window.", true);
+    const std::string physicsMaterial = layer.physicsMaterial;
+    const std::string shownMaterial = physicsMaterial.empty() ? std::string("None (Physics Material)") : fs::path(physicsMaterial).stem().string();
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::BeginCombo("##layer_physics_material", shownMaterial.c_str())){
+        if (ImGui::Selectable("None", physicsMaterial.empty())){
+            edit([&](TerrainSurfaceLayer& target){ target.physicsMaterial.clear(); });
+        }
+        // the assets walked once each time the list opens, not every frame it is open
+        static std::vector<std::string> materials;
+        if (ImGui::IsWindowAppearing()) materials = PhysicsMaterialAssets::list(project);
+        for (const std::string& file : materials){
+            if (ImGui::Selectable(file.c_str(), file == physicsMaterial)){
+                edit([&](TerrainSurfaceLayer& target){ target.physicsMaterial = file; });
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::BeginDragDropTarget()){
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("resource_files")){
+            std::vector<std::string> received = editor::Util::getStringsFromPayload(payload);
+            if (!received.empty() && PhysicsMaterialAssets::isPhysicsMaterialFile(received[0])){
+                const std::string dropped = project->normalizeToAssetsRelative(project->resolveAssetPath(fs::path(received[0]))).generic_string();
+                edit([&](TerrainSurfaceLayer& target){ target.physicsMaterial = dropped; });
+            }
+        }
+        ImGui::EndDragDropTarget();
     }
 }
 

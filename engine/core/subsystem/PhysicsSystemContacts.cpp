@@ -8,6 +8,8 @@
 
 #include "PhysicsSystem.h"
 #include "physics/AttachedColliders.h"
+#include "physics/PhysicsVolumes.h"
+#include "component/EffectorComponents.h"
 #include "subsystem/AudioSystem.h"
 #include "audio/AudioMarkers.h"
 #include "component/CharacterControllerComponent.h"
@@ -217,8 +219,8 @@ bool PhysicsSystem::applyShapeEventFlags2D(const Collider2D& collider, uint16_t 
     if (!b2Shape_IsValid(shape)){
         return false;
     }
-    const bool contact = authoredContactEvents(&collider, shape) || (mask & PhysicsCallbacks::COLLISION_2D) != 0;
-    const bool sensor = authoredSensorEvents(collider, shape) || (mask & PhysicsCallbacks::TRIGGER_2D) != 0;
+    const bool contact = authoredContactEvents(&collider, shape) || (mask & (PhysicsCallbacks::COLLISION_2D | PhysicsCallbacks::VOLUME_2D)) != 0;
+    const bool sensor = authoredSensorEvents(collider, shape) || (mask & (PhysicsCallbacks::TRIGGER_2D | PhysicsCallbacks::VOLUME_2D)) != 0;
     bool changed = false;
     if (b2Shape_AreContactEventsEnabled(shape) != contact){
         b2Shape_EnableContactEvents(shape, contact);
@@ -239,7 +241,8 @@ void PhysicsSystem::refreshListenerMask2D(Entity entity, Rigidbody2DComponent& b
     for (const AttachedCollider2D& attached : body.attachedColliders){
         receivers.push_back(attached.child);
     }
-    body.listenerMask = computeListenerMask(entity, receivers);
+    // a Launch Pad or effector on it needs its pairs too (docs/specs/physics-gameplay-volumes.md R15)
+    body.listenerMask = computeListenerMask(entity, receivers) | volumes->listenerBits2D(entity);
     if (!b2Body_IsValid(body.body) || steppingWorld2D){
         return;
     }
@@ -432,8 +435,9 @@ void PhysicsSystem::processContacts2D(){
     ContactTracker::CurrentMap now;
     for (const auto& [key, contact] : state.shapes){
         const uint16_t masks = listenerMask2D(scene, contact.keyA.entity) | listenerMask2D(scene, contact.keyB.entity);
-        // a trigger pair for trigger listeners, a solid one for collision listeners
-        const uint16_t wanted = contact.sensor ? PhysicsCallbacks::TRIGGER_2D : PhysicsCallbacks::COLLISION_2D;
+        // a trigger pair for trigger listeners, a solid one for collision listeners; either for
+        // a Launch Pad or effector
+        const uint16_t wanted = (contact.sensor ? PhysicsCallbacks::TRIGGER_2D : PhysicsCallbacks::COLLISION_2D) | PhysicsCallbacks::VOLUME_2D;
         if (!(masks & wanted) || !b2Shape_IsValid(contact.shapeA) || !b2Shape_IsValid(contact.shapeB)){
             continue;
         }
@@ -772,14 +776,19 @@ namespace {
 
     // a collider pair's manifolds of the step, merged; normal and impulse in the a -> b sense
     struct PairData3D{
+        // a Launch Pad's or effector's pair: its normal is kept for the next step
+        bool volume = false;
         Vector3 normalAB;
         float deepest = -1e30f;
         Vector3 impulseOnB;
         Vector3 velocityA, velocityB;
+        // the parts of the deepest manifold (docs/specs/physics-gameplay-volumes.md R24)
+        int partA = -1, partB = -1;
         struct Point{
             Vector3 point;
             float separation;
             Vector3 impulseOnB;
+            int partA = -1, partB = -1;
         };
         std::vector<Point> points;
     };
@@ -791,6 +800,8 @@ namespace {
             pair.normalAB = normal;
             pair.velocityA = body1IsA ? raw.velocity1 : raw.velocity2;
             pair.velocityB = body1IsA ? raw.velocity2 : raw.velocity1;
+            pair.partA = body1IsA ? raw.part1 : raw.part2;
+            pair.partB = body1IsA ? raw.part2 : raw.part1;
         }
         const uint8_t count = std::min(raw.numPoints1, raw.numPoints2);
         for (uint8_t i = 0; i < count; i++){
@@ -805,6 +816,8 @@ namespace {
                 impulseOn2 = raw.normal * raw.contactImpulses[i] + raw.tangent1 * raw.frictionImpulses1[i] + raw.tangent2 * raw.frictionImpulses2[i];
             }
             point.impulseOnB = body1IsA ? impulseOn2 : impulseOn2 * -1.0f;
+            point.partA = body1IsA ? raw.part1 : raw.part2;
+            point.partB = body1IsA ? raw.part2 : raw.part1;
             pair.impulseOnB = pair.impulseOnB + point.impulseOnB;
             pair.points.push_back(point);
         }
@@ -864,7 +877,7 @@ void PhysicsSystem::refreshListenerMask3D(Entity entity, RigidbodyComponent& bod
         const Collider3D& collider = AttachedColliders::colliderAt(body, i);
         if (collider.receiver != NULL_ENTITY) receivers.push_back(collider.receiver);
     }
-    const uint16_t mask = computeListenerMask(entity, receivers);
+    const uint16_t mask = computeListenerMask(entity, receivers) | volumes->listenerBits3D(entity);
     if (mask == body.listenerMask){
         return;
     }
@@ -999,7 +1012,7 @@ void PhysicsSystem::processContacts3D(){
     std::vector<PairData3D> data;
     ContactTracker::CurrentMap now;
     for (const RawContact3D& raw : raws){
-        const uint16_t wanted = raw.sensor ? PhysicsCallbacks::TRIGGER_3D : PhysicsCallbacks::COLLISION_3D;
+        const uint16_t wanted = (raw.sensor ? PhysicsCallbacks::TRIGGER_3D : PhysicsCallbacks::COLLISION_3D) | PhysicsCallbacks::VOLUME_3D;
         if (raw.kind == RawContact3D::Removed || !((raw.mask1 | raw.mask2) & wanted)){
             continue;
         }
@@ -1022,6 +1035,13 @@ void PhysicsSystem::processContacts3D(){
             found->second.trigger = found->second.trigger || raw.sensor;
         }
         addManifold(data[(size_t)found->second.data], raw, pairKey.a == key1);
+        data[(size_t)found->second.data].volume |= ((raw.mask1 | raw.mask2) & PhysicsCallbacks::VOLUME_3D) != 0;
+    }
+    // the Surface Effectors' tangents come from these, before the next step (none: no loop)
+    if (scene->getComponentArray<SurfaceEffectorComponent>()->size() > 0) for (const auto& [key, current] : now){
+        if (current.data >= 0 && data[(size_t)current.data].volume && !current.trigger){
+            volumes->recordNormal3D(key, data[(size_t)current.data].normalAB);
+        }
     }
     // pairs whose bodies fell asleep: Jolt removed their contacts, they still touch (D7). Kept
     // while no body of the pair is active and both are in the world with the colliders.
@@ -1068,6 +1088,7 @@ void PhysicsSystem::processContacts3D(){
         const Vector3 normal = pair.normalAB * sign;
         collision.impulse = pair.impulseOnB * sign;
         collision.relativeVelocity = selfIsA ? pair.velocityB - pair.velocityA : pair.velocityA - pair.velocityB;
+        collision.otherPart = selfIsA ? pair.partB : pair.partA;
         std::vector<PairData3D::Point> points = pair.points;
         if (points.size() > 8){
             std::stable_sort(points.begin(), points.end(), [](const PairData3D::Point& x, const PairData3D::Point& y){ return x.separation < y.separation; });
@@ -1081,6 +1102,8 @@ void PhysicsSystem::processContacts3D(){
             contact.impulse = point.impulseOnB * sign;
             contact.thisCollider = collision.thisCollider;
             contact.otherCollider = collision.otherCollider;
+            contact.thisPart = selfIsA ? point.partA : point.partB;
+            contact.otherPart = selfIsA ? point.partB : point.partA;
             collision.contacts.push_back(contact);
         }
         return collision;

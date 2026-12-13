@@ -680,4 +680,17 @@ size_t PhysicsQueries2D::castAll(Scene* scene, Entity body, Vector2 direction, f
     return hits.size();
 }
 
+RayReturn PhysicsQueries2D::predictTrajectory(Scene* scene, Vector2 position, Vector2 velocity, Vector2 gravity, float radius,
+                                              const TrajectoryOptions& trajectory, std::vector<Vector3>& points, float& hitTime,
+                                              const QueryOptions& options){
+    const float step = LaunchSolver::predict(Vector3(position.x, position.y, 0.0f), Vector3(velocity.x, velocity.y, 0.0f),
+                                             Vector3(gravity.x, gravity.y, 0.0f), trajectory, points);
+    return LaunchSolver::sweep(points, step, 0.05f, [&](const Vector3& from, const Vector3& direction, float length){
+        const Vector2 origin(from.x, from.y);
+        const Vector2 along(direction.x, direction.y);
+        return radius > 0.0f ? circleCast(scene, origin, radius, along, length, options)
+                             : Physics2D::raycast(scene, origin, along, length, options);
+    }, hitTime);
+}
+
 #endif // JASPERENGINE_PHYSICS_2D

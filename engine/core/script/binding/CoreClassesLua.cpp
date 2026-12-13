@@ -73,6 +73,7 @@
 #include "subsystem/MeshSystem.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
+#include "render/PostProcessingResolve.h"
 #include "subsystem/UISystem.h"
 #include "pool/ShaderPool.h"
 #include "render/ObjectRender.h"
@@ -1595,6 +1596,7 @@ namespace {
         integer("luaMemoryBytes", s.luaMemoryBytes);
         integer("audioVoices", s.audioVoices);
         integer("audioVoicesMax", s.audioVoicesMax);
+        integer("audioVoiceTails", s.audioVoiceTails);
         integer("bodies2D", s.bodies2D);
         integer("bodies3D", s.bodies3D);
         integer("entities", s.entities);
@@ -1648,7 +1650,15 @@ namespace {
                 break;
             if (std::strcmp(name, "self") == 0 && lua_istable(L, -1))
                 self = lua_topointer(L, -1);
+            // A parameter always has its name, unless the chunk shipped without local names
+            // (protected content, engine/libs/lua/PATCHES.md 4), where every one reads
+            // "(temporary)": a method's self is then its first parameter
+            const bool unnamedFirstParameter = i == 1 && name[0] == '(' && lua_getinfo(L, "u", &ar) && ar.nparams > 0;
+            if (unnamedFirstParameter && lua_istable(L, -1))
+                self = lua_topointer(L, -1);
             lua_pop(L, 1);
+            if (unnamedFirstParameter)
+                break;
             if (self || std::strcmp(name, "self") == 0)
                 break;
         }
@@ -3620,7 +3630,9 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticProperty("maxDeltatime", &Engine::getMaxDeltatime, &Engine::setMaxDeltatime)
         .addStaticProperty("systemTime", &Engine::getSystemTime)
         .addStaticProperty("timeScale", &Engine::getTimeScale, &Engine::setTimeScale)
-        .addStaticProperty("fixedDeltatime", &Engine::getFixedDeltatime, &Engine::setFixedDeltatime)
+        // the capture frame time (Time.captureDeltaTime), 0 in a game: NOT the fixed step (Time.fixedDeltaTime).
+        // A read warns once per Play
+        .addStaticProperty("fixedDeltatime", &Engine::getScriptFixedDeltatime, &Engine::setFixedDeltatime)
         .addStaticProperty("gameTime", &Engine::getGameTime)
         // a shipped game run with --headless, and the end of a run with its exit code (S30 R19)
         .addStaticFunction("isHeadless", &Engine::isHeadless)
@@ -4803,6 +4815,14 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addProperty("waterWakeFade", &Scene::getWaterWakeFade, &Scene::setWaterWakeFade)
         // a copy (edit it and assign it back, which applies it)
         .addProperty("postProcessing", [] (const Scene* self) { return PostProcessingSettings(self->getPostProcessing()); }, &Scene::setPostProcessing)
+        // read-only: what the renderer's last resolve gave the passes (the Post-processing Volumes
+        // at the main camera), the scene's own settings when none ran (a copy; scene-rendering-controls R13)
+        .addProperty("resolvedPostProcessing", [] (const Scene* self) {
+            std::shared_ptr<RenderSystem> render = const_cast<Scene*>(self)->findSystem<RenderSystem>();
+            if (const PostProcessingResolve* resolve = render ? render->getPostProcessingResolve() : nullptr)
+                return PostProcessingSettings(resolve->resolved);
+            return PostProcessingSettings(self->getPostProcessing());
+        })
         .addProperty("ssaoDebug", &Scene::isSSAODebug, &Scene::setSSAODebug)
         .addProperty("ssrEnabled", &Scene::isSSREnabled, &Scene::setSSREnabled)
         .addProperty("ssrMaxDistance", &Scene::getSSRMaxDistance, &Scene::setSSRMaxDistance)
@@ -5526,6 +5546,9 @@ void LuaBinding::registerCoreClasses(lua_State *L){
             [] () { return Screen::getAutorotate(ScreenOrientation::LandscapeRight); },
             [] (bool allowed) { Screen::setAutorotate(ScreenOrientation::LandscapeRight, allowed); })
         .addStaticProperty("sleepTimeout", &Screen::getSleepTimeout, &Screen::setSleepTimeout)
+        // Unity's Screen.width / height: the view's pixels, read now (the canvas is Engine.canvasWidth)
+        .addStaticProperty("width", &Screen::getWidth)
+        .addStaticProperty("height", &Screen::getHeight)
         .addStaticProperty("dpi", &Screen::getDpi)
         .addStaticProperty("refreshRate", &Screen::getRefreshRate)
         .addStaticProperty("safeArea", &Screen::getSafeArea)

@@ -2,12 +2,23 @@
 -- Hand-written: Test is bound with the Lua C API (engine/core/test/TestRunner.cpp), only inside
 -- test chunks (*.test.lua under the project's Tests/ folder), never in _G (docs/game-tests.md).
 
+---Fixed frame-time budgets of a replay case, in milliseconds per frame; a number over its budget fails
+---the case as perf_budget
+---@class TestPerfBudget
+---@field p50Ms? number
+---@field p95Ms? number
+---@field p99Ms? number
+---@field maxMs? number
+---@field meanMs? number
+---@field warmupFrames? integer # the replay's first frames not timed (default 0)
+
 ---Options of a case (Test.case) or of a file's cases (Test.config)
 ---@class TestCaseOptions
 ---@field mode? "play"|"edit" # default "play": a fresh Play session; "edit": the editor, read-only, no waits
 ---@field scene? string # Build Settings name or path; default the start scene
 ---@field data? string # "clean" (default, an empty data:// folder) or a Tests/Data snapshot name
 ---@field replay? string # an Input/*.input.json recording
+---@field perf? TestPerfBudget # fixed frame-time budgets over the replay's frames (needs replay)
 ---@field fixedFps? integer # default tests.yaml fixed_fps (60)
 ---@field resolution? string # "WxH", default tests.yaml resolution
 ---@field timeoutFrames? integer # the case fails past it (default tests.yaml timeout_frames)
