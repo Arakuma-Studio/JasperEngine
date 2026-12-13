@@ -255,6 +255,75 @@ void editor::InspectorWindow::drawRigidbodyComponent(ComponentType cpType, Scene
         ImGui::EndDisabled();
     }
 
+    // Unity's Constraints: the frozen axes, the inverse of the allowed DOFs the body stores
+    if (!attachedToParent && body.type != BodyType::STATIC &&
+        ImGui::TreeNodeEx("Constraints##rigidbody3d", ImGuiTreeNodeFlags_DefaultOpen)){
+        struct Axis { uint8_t allowed; const char* label; };
+        static constexpr Axis position[] = {{RigidbodyAllowedDOF_TranslationX, "X"}, {RigidbodyAllowedDOF_TranslationY, "Y"}, {RigidbodyAllowedDOF_TranslationZ, "Z"}};
+        static constexpr Axis rotation[] = {{RigidbodyAllowedDOF_RotationX, "X"}, {RigidbodyAllowedDOF_RotationY, "Y"}, {RigidbodyAllowedDOF_RotationZ, "Z"}};
+        auto allowedOf = [&](Entity entity){
+            return sceneProject->scene->getComponent<RigidbodyComponent>(entity).allowedDOFs;
+        };
+        // every selected body takes the new state of the axis (one undo step); a body keeps one
+        // free axis (Jolt makes none without), so the last one cannot be frozen
+        auto setFrozen = [&](uint8_t bits, bool frozen){
+            MultiPropertyCmd* multiCmd = new MultiPropertyCmd();
+            bool any = false;
+            for (Entity entity : entities){
+                const uint8_t allowed = allowedOf(entity);
+                const uint8_t next = frozen ? static_cast<uint8_t>(allowed & ~bits) : static_cast<uint8_t>(allowed | bits);
+                if (next != 0 && next != allowed){
+                    multiCmd->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, "constraints", next);
+                    any = true;
+                }
+            }
+            if (!any){
+                delete multiCmd;
+                return;
+            }
+            multiCmd->setNoMerge();
+            CommandHandle::get(project->getSelectedSceneId())->addCommand(multiCmd);
+        };
+        auto axesRow = [&](const char* label, const Axis (&axes)[3], uint8_t group){
+            bool anyFrozen = false;
+            for (Entity entity : entities){
+                anyFrozen = anyFrozen || (allowedOf(entity) & group) != group;
+            }
+            prefabRowProperty = "constraints";
+            if (propertyHeader(label, -1, anyFrozen)){
+                setFrozen(group, false);
+            }
+            for (const Axis& axis : axes){
+                bool frozen = (allowedOf(entities[0]) & axis.allowed) == 0;
+                bool mixed = false;
+                bool last = true;
+                for (Entity entity : entities){
+                    const uint8_t allowed = allowedOf(entity);
+                    mixed = mixed || (((allowed & axis.allowed) == 0) != frozen);
+                    last = last && allowed == axis.allowed;
+                }
+                ImGui::BeginDisabled(last);
+                ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, mixed);
+                if (ImGui::Checkbox((std::string(axis.label) + "##" + label).c_str(), &frozen)){
+                    setFrozen(axis.allowed, frozen);
+                }
+                ImGui::PopItemFlag();
+                ImGui::EndDisabled();
+                if (last){
+                    ImGui::SetItemTooltip("A Rigidbody keeps one free axis: to freeze it all, set Body Type to Static or Kinematic");
+                }
+                if (&axis != &axes[2]){
+                    ImGui::SameLine();
+                }
+            }
+        };
+        beginTable(cpType, getLabelSize("Contacts With Static/Kinematic"), "rigidbody_constraints");
+        axesRow("Freeze Position", position, static_cast<uint8_t>(RigidbodyAllowedDOF_TranslationX | RigidbodyAllowedDOF_TranslationY | RigidbodyAllowedDOF_TranslationZ));
+        axesRow("Freeze Rotation", rotation, static_cast<uint8_t>(RigidbodyAllowedDOF_RotationX | RigidbodyAllowedDOF_RotationY | RigidbodyAllowedDOF_RotationZ));
+        endTable();
+        ImGui::TreePop();
+    }
+
     if (!attachedToParent && ImGui::TreeNode("Advanced##rigidbody3d")){
         beginTable(cpType, getLabelSize("Contacts With Static/Kinematic"), "rigidbody_advanced");
         propertyRow(RowPropertyType::FloatPositive, cpType, "maxLinearVelocity", "Max Linear Velocity", sceneProject, entities, settingsBodyValue);

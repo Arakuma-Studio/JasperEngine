@@ -65,6 +65,7 @@
 #include "component/CameraComponent.h"
 #include "component/MeshPolygonComponent.h"
 #include "component/ModelComponent.h"
+#include "animation/ModelWearEdit.h"
 #include "component/SpriteComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/Transform.h"
@@ -659,6 +660,8 @@ const std::vector<editor::CreateMenuEntry>& editor::HierarchyWindow::getCreateMe
         {"Effects", "Local Volumetric Fog", ICON_FA_SMOG, T::LOCAL_VOLUMETRIC_FOG, "Local Volumetric Fog", CREATE_IN_3D},
         // a place with its own fog look, blended by the camera's position (docs/specs/S101-vapor.md R27)
         {"Effects", "Fog Zone", ICON_FA_SMOG, T::FOG_ZONE, "Fog Zone", CREATE_IN_3D},
+        // a place with its own post-processing look, Global by default (docs/specs/scene-rendering-controls.md R9)
+        {"Effects", "Post-processing Volume", ICON_FA_FILM, T::POST_PROCESSING_VOLUME, "Post-processing Volume", CREATE_IN_3D},
         {"Effects", "Volumetric Clouds", ICON_FA_CLOUD, T::VOLUMETRIC_CLOUDS, "Volumetric Clouds", CREATE_IN_3D},
         // a mesh decal from the surfaces in its box (docs/specs/decal-projector.md)
         {"Effects", "Decal Projector", ICON_FA_STAMP, T::DECAL_PROJECTOR, "Decal Projector", CREATE_IN_3D},
@@ -707,6 +710,8 @@ const std::vector<editor::CreateMenuEntry>& editor::HierarchyWindow::getCreateMe
         {"UI", "Canvas Group", ICON_FA_LAYER_GROUP, T::CANVAS_GROUP, "Canvas Group", CREATE_IN_ALL},
         {"UI", "Particle System", ICON_FA_FIRE, T::UI_PARTICLE_SYSTEM, "UI Particles", CREATE_IN_ALL},
         {"UI", "Safe Area", ICON_FA_MOBILE_SCREEN_BUTTON, T::SAFE_AREA, "Safe Area", CREATE_IN_ALL},
+        // an objective marker, nameplate or ping over a world target (indicators-camera-avoidance-stick-response R8)
+        {"UI", "World Marker", ICON_FA_LOCATION_ARROW, T::WORLD_MARKER, "World Marker", CREATE_IN_ALL},
         {"UI", "UI Document", ICON_FA_FILE_CODE, T::UI_DOCUMENT, "UI Document", CREATE_IN_ALL, true},
 
         {"Physics", "Rigidbody", ICON_FA_WEIGHT_HANGING, T::RIGIDBODY, "Rigidbody", CREATE_IN_3D},
@@ -2702,6 +2707,27 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
                 if (ImGui::BeginMenu(ICON_FA_CUBE "  Prefab")) {
                     showPrefabMenu(node);
                     ImGui::EndMenu();
+                }
+            }
+
+            // Wear on Skeleton (skeleton-sharing-spring-bones-variations.md R12): with the clicked
+            // model among two or more selected ones, the others wear the character's skeleton
+            SceneProject* wearScene = project->getScene(sceneId);
+            if (!entityDeleted && wearScene && wearScene->scene->findComponent<ModelComponent>(node.id) &&
+                    project->isSelectedEntity(sceneId, node.id)) {
+                Entity character = NULL_ENTITY;
+                std::vector<Entity> wearers;
+                std::string reason;
+                const bool canWear = !node.isLocked && modelwear::planWear(wearScene->scene, project->getSelectedEntities(sceneId),
+                                                                           character, wearers, reason);
+                if (ImGui::MenuItem(ICON_FA_SHIRT "  Wear on Selected Character", nullptr, false, canWear)) {
+                    if (Command* wear = modelwear::wearCommand(project, sceneId, wearScene->scene, character, wearers)) {
+                        CommandHandle::get(sceneId)->addCommandNoMerge(wear);
+                    }
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    if (canWear) ImGui::SetItemTooltip("The other selected models wear %s's skeleton", wearScene->scene->getEntityName(character).c_str());
+                    else ImGui::SetItemTooltip("%s", reason.c_str());
                 }
             }
 

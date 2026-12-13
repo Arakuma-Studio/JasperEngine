@@ -430,13 +430,14 @@ editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const Sha
     return status;
 }
 
-void editor::Project::collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks) const {
+void editor::Project::collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks,
+                                             const std::set<uint32_t>* onlyScenes) const {
     // the generated main.cpp registers every scene stack, so any of them can be loaded; the
     // prefabs every scene's keys read are gathered once
     std::unique_ptr<ShaderKeyPrefabs, void (*)(ShaderKeyPrefabs*)> prefabs(nullptr, [](ShaderKeyPrefabs*) {});
     for (const SceneProject& sceneProject : scenes) {
         // a scene opened without being listed is in no build (S98 REQ-28)
-        if (!sceneProject.inBuild) {
+        if (!sceneProject.inBuild || (onlyScenes && !onlyScenes->count(sceneProject.id))) {
             continue;
         }
         std::set<ShaderKey> sceneKeys = sceneProject.shaderKeys;

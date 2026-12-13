@@ -48,6 +48,9 @@
 #include "component/TerrainComponent.h"
 #include "component/ScriptComponent.h"
 #include "dataasset/DataAssets.h"
+#include "asset/AssetRefSchema.h"
+#include "particles/ParticleEffect.h"
+#include "particles/ParticleModules.h"
 #include "component/RectTransformComponent.h"
 #include "component/LightComponent.h"
 #include "lighting/LightModeRules.h"
@@ -300,6 +303,14 @@ bool isPlayerMaskGuidProperty(ComponentType component, const std::string& proper
            endsWith(propertyName, "].maskGuid");
 }
 
+// A Rigidbody's constraints: read and written in its reflected field's form, the frozen axes by
+// name over the allowed-DOF bits it stores (the field refuses an unknown name and all six)
+const reflect::FieldDesc* rigidbodyConstraintsField(ComponentType component, const std::string& propertyName) {
+    if (component != ComponentType::RigidbodyComponent || propertyName != "constraints") return nullptr;
+    const reflect::ComponentDesc* desc = reflect::find(component);
+    return desc ? reflect::findField(*desc, propertyName) : nullptr;
+}
+
 // A Vertex Animator's animation: a .vat (its GUID follows it, read-only over MCP)
 bool isVertexAnimationProperty(ComponentType component, const std::string& propertyName) {
     return component == ComponentType::VertexAnimatorComponent && propertyName == "animation";
@@ -317,6 +328,14 @@ bool isShakePresetPathProperty(ComponentType component, const std::string& prope
 bool isPhysicsMaterialProperty(ComponentType component, const std::string& propertyName) {
     return (component == ComponentType::Rigidbody2DComponent || component == ComponentType::RigidbodyComponent) &&
            (propertyName == "material" || (propertyName.compare(0, 10, "colliders[") == 0 && endsWith(propertyName, "].material")));
+}
+
+// #998: an asset reference (AssetRef) the asset-reference schema keeps relative to the assets
+// directory: read project-relative, written in either form and normalised, a missing file refused.
+// The fields isAssetPathProperty lists keep their own rules (a model loads, a clip has its GUID).
+bool isAssetsRelativeRef(ComponentType component, const std::string& propertyName) {
+    const AssetRefField* row = AssetRefSchema::findRow(AssetRefScope::Component, component, propertyName);
+    return row && !row->legacy && row->shape == AssetRefShape::Asset && row->base == AssetPathBase::Assets;
 }
 
 bool isAssetPathProperty(ComponentType component, const std::string& propertyName) {
@@ -1313,6 +1332,65 @@ bool McpValues::assetPathFromJson(Project* project, const std::string& requested
     }
     stored = project->normalizeToAssetsRelative(full).generic_string();
     return true;
+}
+
+McpValues::AssetPathRule McpValues::assetPathRule(ComponentType component, const std::string& propertyName) {
+    if (isAssetPathProperty(component, propertyName)) return AssetPathRule::OwnRule;
+    return isAssetsRelativeRef(component, propertyName) ? AssetPathRule::AssetsRelative : AssetPathRule::Verbatim;
+}
+
+// #998: an assets-relative reference given project-relative ("assets/sprites/hero.aseprite", as the
+// Project window and get_entity show it), in its stored form ("sprites/hero.aseprite") or by GUID
+bool McpValues::assetsRelativePathFromJson(Project* project, const std::string& what, std::string& text, std::string& error) {
+    const std::string given = text;
+    std::string stored;
+    std::string why;
+    std::error_code ec;
+    if (storedAssetPathFromJson(project, given, stored, why)) {
+        // "<file>#<key>": a part of a file names the file
+        const std::string file = stored.substr(0, stored.find('#'));
+        if (!stored.empty() && fs::exists(project->resolveAssetPath(file), ec)) {
+            text = stored;
+            return true;
+        }
+        why = "no file or folder is at \"" + given + "\".";
+    }
+    error = what + ": " + why + " Give the asset project-relative, as get_entity and the Project window show it (" +
+            FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(project->resolveAssetPath("sprites/hero.png"))) +
+            "), or relative to the assets folder (sprites/hero.png).";
+    return false;
+}
+
+bool McpValues::effectAssetPathsFromJson(Project* project, particles::ParticleEffectDocument& document,
+                                         const particles::ParticleEffectDocument* before, std::string& error) {
+    std::map<std::string, std::string> previous;
+    if (before) {
+        particles::ParticleEffectDocument copy = *before;
+        particles::ParticleModules::visitAssets(copy, [&](std::string& path, std::string&, particles::ParticleModules::AssetKind, const std::string& field) {
+            previous[field] = path;
+        });
+    }
+    bool ok = true;
+    particles::ParticleModules::visitAssets(document, [&](std::string& path, std::string& guid, particles::ParticleModules::AssetKind, const std::string& field) {
+        if (!ok || path.empty()) return;
+        // "builtin:...", "library:...": no file of the project (a drive letter is no scheme)
+        const size_t colon = path.find(':');
+        if (colon != std::string::npos && colon > 1 && colon < path.find('/')) return;
+        if (before) {
+            auto it = previous.find(field);
+            if (it != previous.end() && it->second == path) return;
+        }
+        std::string text = path;
+        if (!assetsRelativePathFromJson(project, field, text, error)) {
+            ok = false;
+            return;
+        }
+        if (text != path) {
+            path = text;
+            guid.clear();
+        }
+    });
+    return ok;
 }
 
 bool McpValues::storedAssetPathFromJson(Project* project, const std::string& text, std::string& stored, std::string& error) {
@@ -3005,7 +3083,7 @@ Json McpValues::readProperty(ReadContext& ctx, const std::string& name, const Pr
         }
         case PropertyType::Asset: {
             const std::string& value = static_cast<AssetRef*>(ref)->path;
-            return isAssetPathProperty(ctx.component, name) ? assetPathToJson(ctx.project, value) : value;
+            return isAssetPathProperty(ctx.component, name) || isAssetsRelativeRef(ctx.component, name) ? assetPathToJson(ctx.project, value) : value;
         }
         case PropertyType::Shader:
             return static_cast<ShaderRef*>(ref)->path;
@@ -3042,6 +3120,9 @@ Json McpValues::readProperty(ReadContext& ctx, const std::string& name, const Pr
         case PropertyType::Ease:
             return enumToJson((int)static_cast<Ease*>(ref)->getType(), easeOptions());
         case PropertyType::UInt:
+            if (const reflect::FieldDesc* field = rigidbodyConstraintsField(ctx.component, name)) {
+                return yamlToJson(field->ops->toYaml(*field, ref, reflect::EncodeContext{}));
+            }
             if (ctx.component == ComponentType::AudioSourceComponent && name == "playOn") {
                 Json names = Json::array();
                 const unsigned int flags = *static_cast<unsigned int*>(ref);
@@ -3447,6 +3528,10 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
                 }
             }
             if (isAssetPathProperty(component, propertyName) && !storedAssetPathFromJson(project, text, text, error)) return nullptr;
+            if (stringType == PropertyType::Asset && !text.empty() && !isAssetPathProperty(component, propertyName) &&
+                    isAssetsRelativeRef(component, propertyName) && !assetsRelativePathFromJson(project, propertyName, text, error)) {
+                return nullptr;
+            }
             // a light's IES Profile (S99 R36): an .ies file the renderer reads (TILT=NONE, Type C)
             if (component == ComponentType::LightComponent && propertyName == "iesProfile" && !text.empty()) {
                 std::string contents;
@@ -3707,6 +3792,15 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
                                          Ease(static_cast<EaseType>(parsed)), onChanged);
         }
         case PropertyType::UInt:
+            if (const reflect::FieldDesc* field = rigidbodyConstraintsField(component, propertyName)) {
+                uint8_t allowed = 0;
+                std::string why;
+                if (!field->ops->fromYaml(*field, jsonToYaml(value), &allowed, reflect::DecodeContext{}, why)) {
+                    error = "Property " + propertyName + ": " + why + ".";
+                    return nullptr;
+                }
+                return new PropertyCmd<unsigned int>(project, sceneId, entity, component, propertyName, allowed, onChanged);
+            }
             if (component == ComponentType::AudioSourceComponent && propertyName == "playOn") {
                 if (!value.is_array()) return expect("a list of names (ui_click, ui_press, ui_hover, collision_2d, collision_3d, sensor_2d, sensor_3d)");
                 unsigned int flags = 0;
@@ -4601,6 +4695,22 @@ namespace {
         return Json(McpValues::number(static_cast<float>(value))).dump();
     }
 
+    // Whole fields whose edits belong to a tool of their own (the tool keeps what a raw value would
+    // break: a script's file, class and declared properties; a layer's tiles and values): set_properties
+    // refuses them and names it. Their parts set here stay settable (scripts[i].<name>, scripts[i].enabled)
+    struct DedicatedToolRoute {
+        ComponentType component;
+        const char* property;
+        const char* route;
+    };
+    constexpr DedicatedToolRoute kDedicatedToolRoutes[] = {
+        {ComponentType::ScriptComponent, "scripts",
+         "attach_script adds a script, detach_script removes one, update_script_entry changes one; "
+         "set_script_properties sets their property values"},
+        {ComponentType::TilemapLayerComponent, "bakedTiles", "import_tilemap writes a layer's baked tiles"},
+        {ComponentType::TilemapLayerComponent, "valueTable", "edit_tilemap's values op edits a Values layer"},
+    };
+
     // "0..255", "at least 0", "at most 1"
     std::string rangeText(const reflect::FieldDesc& field) {
         const bool low = std::isfinite(field.min);
@@ -4626,6 +4736,13 @@ bool McpValues::checkReflectedChanges(std::vector<Change>& changes, std::vector<
                 warnings.push_back(std::string(desc->key) + "." + change.property + " is now " + desc->key + "." + canonical);
                 change.property = canonical;
             }
+        }
+        const auto routed = std::find_if(std::begin(kDedicatedToolRoutes), std::end(kDedicatedToolRoutes), [&](const DedicatedToolRoute& r) {
+            return r.component == change.component && change.property == r.property;
+        });
+        if (routed != std::end(kDedicatedToolRoutes)) {
+            error = component + "." + change.property + " is not set here: " + routed->route + ".";
+            return false;
         }
         if (field->flags & (reflect::ReadOnly | reflect::NoMcpWrite | reflect::Derived)) {
             error = component + "." + change.property + " is read-only: the editor sets it.";

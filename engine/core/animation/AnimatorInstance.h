@@ -105,6 +105,11 @@ namespace jasperengine::anim{
         bool startPending = false;
         double start = 0.0;
         float length = 0.0f;                // seconds of one cycle at speed 1 (the motion's weighted length)
+        int variation = -1;                 // the state's Variations: the clip in play, -1 when none
+        // an Each Loop pick in this update: the clip played before it, up to the loop at `tailTo`
+        // (its tail plays out; the new clip starts there)
+        int tailVariation = -1;
+        double tailTo = 0.0;
     };
 
     struct JASPERENGINE_API AnimatorLayerRun{
@@ -357,6 +362,19 @@ namespace jasperengine::anim{
         // a ragdoll gave the skins to the render system (AnimatorSystem::parkSkins)
         bool skinsParked = false;
         uint64_t evaluations = 0;
+        // culled this frame (Cull Update Transforms or Cull Completely while unseen, Simulation
+        // Culling): Spring Bones follow it
+        bool culled = false;
+        // Variations: the generator (splitmix64-seeded xorshift64*, as Sound Events'), its seed,
+        // whether a script or tool set it (a rebind keeps it then), and each state's last pick
+        // (sized only when the controller has variations)
+        uint64_t randomSeed = 0;
+        uint64_t randomState = 0;
+        bool randomSeedSet = false;
+        std::vector<int16_t> lastVariations;
+
+        // restarts the Variations generator; user: set by a script or tool (kept over rebinds)
+        void setRandomSeed(uint64_t seed, bool user = true);
 
         // ---- set up (main thread) ----
 
@@ -485,6 +503,9 @@ namespace jasperengine::anim{
             float speed = 1.0f;             // the state's speed times its speed parameter
             bool mirror = false;            // the state's humanoid playback flags (§12)
             bool footIK = false;
+            int variation = -1;             // the Variations clip in play, -1 when none
+            int variationCount = 0;
+            std::string variationClip;      // its path
         };
         StateInfo currentState(int layer) const;
         StateInfo nextState(int layer) const;
@@ -540,6 +561,14 @@ namespace jasperengine::anim{
         void advanceLayer(size_t layer, float dt);
         float stateSpeed(int state) const;
         float motionLength(const CompiledMotion& motion);
+        // the motion a run plays: its Variations clip, else the state's Motion
+        CompiledMotion runMotion(const AnimatorStateRun& run) const;
+        // its clip slot when it plays a clip, -1 otherwise (stateLoops' argument)
+        int runClipSlot(const AnimatorStateRun& run) const;
+        // a weighted pick of the run's state's Variations (none: -1), written to its parameter
+        void pickVariation(AnimatorStateRun& run);
+        double randomUniform();
+        StateInfo stateInfo(const AnimatorStateRun& run) const;
         bool stateLoops(int state, int clipSlot) const;
         // a looping state plays the clip back and forth (forced ping_pong, or a ping-pong clip
         // under inherit / loop)
@@ -585,6 +614,9 @@ namespace jasperengine::anim{
             int state = -1;
             bool next = false;              // a leaf of the layer's next state (else its current)
             double pendingStart = -1.0;     // clip seconds of a start its events did not fire at yet (-1: none)
+            // the new clip's part of a step that an Each Loop pick split: the index of the old
+            // clip's leaf it continues (events with it, root motion added, not averaged)
+            int continues = -1;
         };
         std::vector<LeafRun> leafRuns;
         std::vector<CrossedEvent> crossed;

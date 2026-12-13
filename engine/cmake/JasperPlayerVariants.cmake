@@ -27,6 +27,8 @@ set(JASPERENGINE_MODULE_OPTION_dialogue JASPERENGINE_DIALOGUE)
 set(JASPERENGINE_MODULE_OPTION_inputscripts JASPERENGINE_INPUT_SCRIPTS)
 # VFX R58: in every prebuilt variant
 set(JASPERENGINE_MODULE_OPTION_vfx JASPERENGINE_VFX)
+# content bundles and Protect Content's reader (content-bundles.md, Deviations)
+set(JASPERENGINE_MODULE_OPTION_bundles JASPERENGINE_BUNDLES)
 
 # jasperengine_player_variant(<name> <suffix variable>): sets every module option of the caller's
 # scope ON or OFF as the variant lists it, and the variant's id suffix ("" for the full player)

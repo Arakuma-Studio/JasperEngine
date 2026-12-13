@@ -245,6 +245,41 @@ async def test_path_and_guid_naming_two_assets_warn(ed: Editor):
         (ed.project / "Closed.scene").write_bytes(original)
 
 
+async def test_a_doubled_assets_folder_loads_without_a_write(ed: Editor):
+    """#998: a reference an older editor stored as given, project-relative in an assets-relative field
+    ("assets/ui/hud.html" for ui/hud.html), is no missing asset: the load takes the file in memory and
+    says so once, the scene is written with it only when saved (a close without saving leaves the file
+    as it was), and the Missing Assets check an export runs lists nothing for it"""
+    original = (ed.project / "Closed.scene").read_bytes()
+    closed = yaml.safe_load(original)
+    for entity in closed["entities"]:
+        if entity["name"] == "Hud":
+            document = entity["components"]["uidocument"]
+            document["filename"] = "assets/ui/hud.html"
+            document.pop("filenameGuid", None)
+    doubled = yaml.safe_dump(closed, sort_keys=False).encode()
+    (ed.project / "Closed.scene").write_bytes(doubled)
+
+    def hud_missing(listing: dict) -> list:
+        return [g for g in listing["missing"] if "hud.html" in (g.get("last_path") or "")]
+
+    try:
+        ed.check_eq(hud_missing(await ed.call("list_missing_assets")), [], "closed: the doubled path is not missing")
+        cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+        await ed.call("open_scene", scene="Closed.scene")
+        hud = json.dumps(await ed.call("get_entity", scene="Closed.scene", entity="Hud", components=["uidocument"], properties=["filename"]))
+        ed.check("assets/ui/hud.html" in hud and "assets/assets" not in hud, f"the file it names: {hud}")
+        console = await ed.call("read_console", since=cursor, limit=200)
+        said = [e["message"] for e in console.get("entries", []) if "written with the assets folder twice were corrected" in e.get("message", "")]
+        ed.check(len(said) == 1 and "1 asset path" in said[0], f"one line with the count: {said}")
+        ed.check_eq(hud_missing(await ed.call("list_missing_assets", scope="open_scenes")), [], "open: not missing")
+    finally:
+        await ed.call("close_scene", scene="Closed.scene", unsaved="discard")
+    ed.check((ed.project / "Closed.scene").read_bytes() == doubled, "an open and a close without saving wrote the scene")
+    (ed.project / "Closed.scene").write_bytes(original)
+    await ed.call("list_missing_assets")
+
+
 async def test_clear_is_undoable(ed: Editor):
     mask = meta_guid(ed, "assets/textures/mask.png")
     await ed.call("delete_asset", paths=["assets/textures/mask.png"])
@@ -420,3 +455,48 @@ async def test_runtime_built_paths_are_named_not_counted(ed: Editor):
     star = await ed.call("find_references", asset="assets/runtime_ui/badges/star.png")
     ed.check_eq(star["references"], [])
     ed.check_eq(star.get("runtime_paths"), [{"script": "scripts/RuntimeIcons.lua", "line": 8, "pattern": "assets/runtime_ui/badges/*.png"}])
+
+
+def unity_meta(guid: str, importer: str = "TextureImporter") -> str:
+    return f"fileFormatVersion: 2\nguid: {guid}\n{importer}:\n  serializedVersion: 9\n  userData: \n"
+
+
+async def test_import_files_takes_unity_metas_with_their_assets_only(ed: Editor):
+    """#1019: from a Unity project tree, a .meta comes only with its asset, and the copy keeps the Unity
+    GUID; a folder's .meta, an orphan .meta and a .meta named as a source are not copied; the result
+    counts both."""
+    png = (ed.project / "assets/textures/mask.png").read_bytes()
+    src = Path(tempfile.mkdtemp(prefix="jasper-unity-import-"))
+    try:
+        lab_guid, sign_guid, chair_guid = "0a1b2c3d4e5f60718293a4b5c6d7e8f9", "1b2c3d4e5f60718293a4b5c6d7e8f90a", "2c3d4e5f60718293a4b5c6d7e8f90a1b"
+        tree = src / "Furniture"
+        (tree / "Lab").mkdir(parents=True)
+        (tree / "Lab" / "lab.png").write_bytes(png)
+        (tree / "Lab" / "lab.png.meta").write_text(unity_meta(lab_guid))
+        (tree / "Lab" / "gone.png.meta").write_text(unity_meta("3d4e5f60718293a4b5c6d7e8f90a1b2c"))
+        (tree / "Lab.meta").write_text("fileFormatVersion: 2\nguid: 4e5f60718293a4b5c6d7e8f90a1b2c3d\nfolderAsset: yes\n")
+        (tree / "sign.png").write_bytes(png)
+        (tree / "sign.png.meta").write_text(unity_meta(sign_guid))
+        (src / "Furniture.meta").write_text("fileFormatVersion: 2\nguid: 5f60718293a4b5c6d7e8f90a1b2c3d4e\nfolderAsset: yes\n")
+        (src / "chair.png").write_bytes(png)
+        (src / "chair.png.meta").write_text(unity_meta(chair_guid))
+
+        # a folder: its files with their metas, not its subfolder's meta nor an orphan
+        r = await ed.call("import_files", sources=[str(tree)], to_dir="assets/unity")
+        dest = ed.project / "assets/unity/Furniture"
+        ed.check_eq(r["imported"], ["assets/unity/Furniture"], "the folder is the item imported")
+        ed.check_eq(sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()),
+                    ["Lab/lab.png", "Lab/lab.png.meta", "sign.png", "sign.png.meta"], "what landed of the folder")
+        ed.check_eq(meta_guid(ed, "assets/unity/Furniture/Lab/lab.png"), lab_guid, "the Unity GUID is the copy's")
+        ed.check_eq(meta_guid(ed, "assets/unity/Furniture/sign.png"), sign_guid, "the Unity GUID is the copy's")
+        ed.check_eq((r.get("unity_metas"), r.get("metas_skipped")), (2, 2), f"the counts: {r}")
+
+        # a list naming a file and its meta, an orphan meta and a folder's meta: the file and its meta only
+        r = await ed.call("import_files", sources=[str(src / "chair.png"), str(src / "chair.png.meta"),
+                                                   str(tree / "Lab" / "gone.png.meta"), str(src / "Furniture.meta")], to_dir="assets/listed")
+        ed.check_eq(r["imported"], ["assets/listed/chair.png"], "only the asset is an item imported")
+        ed.check_eq(sorted(p.name for p in (ed.project / "assets/listed").iterdir()), ["chair.png", "chair.png.meta"], "what landed of the list")
+        ed.check_eq(r["imported_guids"].get("assets/listed/chair.png"), chair_guid, "the Unity GUID is the copy's")
+        ed.check_eq((r.get("unity_metas"), r.get("metas_skipped")), (1, 3), f"the counts: {r}")
+    finally:
+        shutil.rmtree(src, ignore_errors=True)

@@ -34,6 +34,8 @@ TYPICAL_LIMIT = 80
 TOP_EDITOR_HEADERS = 20
 # fewer units than this: a tree that is not built (the editor alone has over a thousand)
 MIN_UNITS = 1000
+# the name of its verdict lines (tools/ci/report.py GATE_RE)
+GATE = "fanout_gate"
 SOURCES = (".c", ".cc", ".cpp", ".cxx", ".m", ".mm", ".S", ".asm", ".nasm")
 
 
@@ -105,6 +107,16 @@ def check_limits(rows: list[tuple[str, int, int]]) -> list[str]:
     return failures
 
 
+def verdict_lines(failures: list[str]) -> list[str]:
+    """The failures as gate verdicts, the fix first: tools/ci/report.py turns each `<gate>: FAIL: ` line,
+    with the lines of its gate above it, into a failure of CI's report."""
+    if not failures:
+        return []
+    return [f"{GATE}: a header that only names a component forward-declares it (engine/core/ecs/ComponentFwd.h); "
+            "only the sources that read it include it (docs/testing.md, \"Build speed\")"] + \
+        [f"{GATE}: FAIL: {failure}" for failure in failures]
+
+
 def table(title: str, rows: list[tuple[str, int, int]]) -> str:
     lines = [f"### {title}", "", "| Header | Editor units | Other units |", "|---|---:|---:|"]
     lines += [f"| `{h}` | {e} | {o} |" for h, e, o in rows]
@@ -149,12 +161,10 @@ def main(argv: list[str]) -> int:
     if args.json:
         args.json.write_text(json.dumps(fan, indent=0, sort_keys=True))
 
+    sys.stdout.flush()  # (the summary before the verdicts, which go to the unbuffered stderr)
     failures = check_limits(rows)
-    for failure in failures:
-        print(f"FAIL {failure}", file=sys.stderr)
-    if failures:
-        print("A header that only names a component forward-declares it (engine/core/ecs/ComponentFwd.h); "
-              "only the sources that read it include it (docs/testing.md, \"Build speed\").", file=sys.stderr)
+    for line in verdict_lines(failures):
+        print(line, file=sys.stderr)
     return 1 if failures else 0
 
 

@@ -12,6 +12,7 @@
 #include "texture/Material.h"
 #include "texture/Texture.h"
 #include "shader/ShaderManifest.h"
+#include "shader/ShaderBuildTypes.h"
 #include "yaml-cpp/yaml.h"
 
 #include <functional>
@@ -22,6 +23,10 @@
 
 namespace jasperengine {
     class Scene;
+}
+
+namespace jasperengine::particles {
+    struct ParticleEffectDocument;
 }
 
 namespace jasperengine::editor {
@@ -118,6 +123,22 @@ namespace jasperengine::editor::mcp {
                                              std::function<void()> onChanged = nullptr,
                                              const std::string* shaderReference = nullptr,
                                              const std::set<std::string>* editedKeys = nullptr);
+
+        // #998: how set_properties takes the path of an asset reference (AssetRef) property:
+        // Verbatim (stored as given), OwnRule (a rule of its own: a model loads its file, a clip
+        // takes its GUID...), AssetsRelative (project-relative or relative to the assets folder,
+        // stored relative to it, a missing file refused; read project-relative)
+        enum class AssetPathRule { Verbatim, OwnRule, AssetsRelative };
+        static AssetPathRule assetPathRule(ComponentType component, const std::string& propertyName);
+        // That rule on one path: `text` given project-relative, relative to the assets folder or as
+        // a GUID becomes the stored form (relative to the assets folder) of a file or folder that
+        // exists; false with `error` ("<what>: ...", naming both forms) otherwise
+        static bool assetsRelativePathFromJson(Project* project, const std::string& what, std::string& text, std::string& error);
+        // #1003: every asset path of a particle effect (ParticleModules::visitAssets: textures,
+        // models, child effects, sound events, palettes) that differs from `before`'s (null: all)
+        // by that rule; a "<scheme>:" value (builtin:, library:) is kept as it is
+        static bool effectAssetPathsFromJson(Project* project, particles::ParticleEffectDocument& document,
+                                             const particles::ParticleEffectDocument* before, std::string& error);
 
         // A value set on a script property "scripts[N].<name>" as its script declares it (S106 R43, R44):
         // `out` is the value with numbers clamped to min/max; false (error names the fix) for an enum
@@ -285,6 +306,12 @@ namespace jasperengine::editor::mcp {
         static bool checkShaderReference(Project* project, const std::string& reference, ShaderType type, std::string& error);
         // The library shaders, "library:a, library:b"
         static std::string libraryShaderNamesText();
+        // A `backends` argument (generate_shaders, build_project, check_shader): a list or a
+        // comma-separated string of graphics API names (ShaderPool::parseShaderBackend) or
+        // "all". False with `error` naming the valid ones.
+        static bool shaderBackendsFromJson(const Json& value, std::set<ShaderBackend>& out, std::string& error);
+        // The graphics API names, "opengl, opengles, ..."
+        static std::string shaderBackendTokensText();
         // A manifest as list_shaders gives it
         static Json manifestToJson(const std::string& reference, const ShaderManifest& manifest, bool detail = true);
         // ShaderRequire_SceneDepth / _SceneColor bits as names: [], ["scenedepth"], ["scenecolor"] or both

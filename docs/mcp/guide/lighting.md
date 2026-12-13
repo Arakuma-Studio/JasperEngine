@@ -56,6 +56,10 @@ For agents: what to set and how to check it. The full reference is `docs/renderi
   after the opaque objects (only the pixels they leave are shaded), first under a camera without
   `depthTest`. On mobile and web, `library:panoramic_sky` with the `VERTEX_MAPPING` feature
   (Per-Vertex Mapping) costs one texture read a pixel. Unity's rotations: `docs/unity-glossary.md`.
+- Sky images: `set_properties` `skybox.texture` takes one image holding the six faces
+  (`{"cube": "assets/sky.png"}`) or six by name: `{"cube": {"px": ..., "nx": ..., "py": ..., "ny": ...,
+  "pz": ..., "nz": ...}}` (+X right, +Y up, +Z front; the Inspector's Positive X ... Negative Z; `""` for an
+  empty face). `get_entity` shows them so.
 
 ## Checking
 

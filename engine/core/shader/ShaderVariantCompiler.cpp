@@ -11,6 +11,7 @@
 #include "lattice/LatticeTypes.h"
 #include "animation/VertexAnimation.h"
 #include "shader/ShaderManifest.h"
+#include "render/ViewDrawMode.h"
 #include "texture/MaterialPbr.h"
 
 #include <algorithm>
@@ -438,14 +439,21 @@ void addMeshPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, con
     if (prop & ShaderPool::getTileClampProperty()) defs.push_back({"TILE_CLAMP_FRAME", "1"}); // 'Tcl'
     if (prop & ShaderPool::getSpriteBatchProperty(ShaderType::MESH, ShaderPool::SpriteBatchInput::SNAP_PIVOT)) defs.push_back({"HAS_SNAP_PIVOT", "1"}); // 'Spv'
     // V1 R102: the Vertex Color Draw Mode's view of the variant ('Vcv', 'Vcs', 'Vk1', 'Vk2'; its
-    // main is wrapped, prepareVariantArgs): -1 the colour, 0-3 one channel (R, G, B, A)
-    if (prop & ShaderPool::getVertexColorViewProperties(0)) {
+    // main is wrapped, prepareVariantArgs): -1 the colour, 0-3 one channel (R, G, B, A). With
+    // 'Mcv' the same bits are the material channel view's
+    if ((prop & ShaderPool::getVertexColorViewProperties(0)) && ShaderPool::getMaterialChannel(prop) < 0) {
         defs.push_back({"VERTEX_COLOR_VIEW", "1"});
         int channel = -1;
         if (prop & shaderPropertyBit(57))
             channel = ((prop & shaderPropertyBit(58)) ? 1 : 0) + ((prop & shaderPropertyBit(59)) ? 2 : 0);
         defs.push_back({"VERTEX_COLOR_VIEW_CHANNEL", std::to_string(channel)});
     }
+#ifdef JE_VIEW_DRAW_MODES
+    // scene-rendering-controls R29: the material channel Draw Modes' view ('Mcv', its channel in
+    // 56-59; its main is wrapped, prepareVariantArgs): 0 Unlit .. 8 Validate Albedo
+    if (ShaderPool::getMaterialChannel(prop) >= 0)
+        defs.push_back({"MATERIAL_CHANNEL_VIEW", std::to_string(ShaderPool::getMaterialChannel(prop))});
+#endif
     // S105 R57: a baked receiver's shadow masks ('Bk2'), with its bounce light ('Bk1' too; prepareVariantArgs
     // drops both for a vertex stage without the lightmap coordinate), the moving objects' depth tiles
     // ('Bk1' alone), the light patterns ('Lpt')
@@ -960,6 +968,35 @@ const std::unordered_map<std::string, std::string>& ShaderVariantCompiler::getLi
         return map;
     }();
     return *sources;
+}
+
+bool ShaderVariantCompiler::hasMaterialChannelHook(const CustomShaderSources* customSources){
+#ifdef JE_VIEW_DRAW_MODES
+    // the define mesh.frag makes (a fork of it keeps it), in the entry point or a project file it includes
+    static const std::string marker = "MATERIAL_CHANNEL_VIEW_HOOK";
+    const auto& library = getLibrarySources();
+    if (!customSources){
+        // (a build without the library draws its precompiled built-in variants, mesh.frag's)
+        auto builtin = library.find("mesh.frag");
+        return builtin == library.end() || builtin->second.find(marker) != std::string::npos;
+    }
+    if (!customSources->valid)
+        return false;
+    auto own = customSources->files.find(customSources->fragFile);
+    if (own == customSources->files.end()){
+        auto entry = library.find(customSources->fragFile);
+        if (entry != library.end() && entry->second.find(marker) != std::string::npos)
+            return true;
+    }
+    for (const auto& [path, content] : customSources->files){
+        if (content.find(marker) != std::string::npos)
+            return true;
+    }
+    return false;
+#else
+    (void)customSources;
+    return false;
+#endif
 }
 
 uint64_t ShaderVariantCompiler::hash(const std::string& data, uint64_t seed){
@@ -1574,7 +1611,7 @@ bool prepareVariantArgs(ShaderKey key, ShaderBackend backend, const CustomShader
     // the fragment stage draws that colour, its own main left behind a test no fragment passes,
     // so the view variant keeps every block, texture and sampler of its base at the same slots
     // (the draw keeps the base's bindings, RenderSystem::sameLodFadeBindings)
-    if (shaderType == ShaderType::MESH && (properties & ShaderPool::getVertexColorViewProperties(0))){
+    if (shaderType == ShaderType::MESH && (properties & ShaderPool::getVertexColorViewProperties(0)) && ShaderPool::getMaterialChannel(properties) < 0){
         if (properties & ShaderPool::getLightingProperty(ShaderPool::LightingFeature::OIT)){
             error = "The Vertex Color Draw Mode has no Order Independent transparency variant";
             return false;
@@ -1598,6 +1635,40 @@ bool prepareVariantArgs(ShaderKey key, ShaderBackend backend, const CustomShader
             args.fileBuffers[file] = wrapped;
         }
     }
+
+#ifdef JE_VIEW_DRAW_MODES
+    // scene-rendering-controls R29, D8: the material channel Draw Modes' view of a mesh variant.
+    // The Lit path (mesh.frag) writes the channel and returns where its material values are known
+    // (MATERIAL_CHANNEL_VIEW); a fragment stage without its marker draws the stand-in, its own main
+    // left behind a test no fragment passes. Either way every block, texture and sampler of the
+    // base stays at its slot (RenderSystem::sameLodFadeBindings), and the vertex stage is the base's
+    if (shaderType == ShaderType::MESH && ShaderPool::getMaterialChannel(properties) >= 0){
+        if (properties & ShaderPool::getLightingProperty(ShaderPool::LightingFeature::OIT)){
+            error = "The material Draw Modes have no Order Independent transparency variant";
+            return false;
+        }
+        auto source = args.fileBuffers.find(args.frag_file);
+        const size_t versionEnd = source == args.fileBuffers.end() ? std::string::npos : source->second.find('\n');
+        if (versionEnd == std::string::npos || source->second.compare(0, 8, "#version") != 0){
+            error = "The material Draw Modes need a mesh fragment shader starting with #version (" + args.frag_file + ")";
+            return false;
+        }
+        if (!ShaderVariantCompiler::hasMaterialChannelHook(customId == 0 ? nullptr : customSources))
+            args.defines.push_back({"MATERIAL_CHANNEL_VIEW_STANDIN", "1"});
+        std::string wrapped = source->second;
+        wrapped.insert(versionEnd + 1, "#define main materialChannelShadeMain\n#line 2\n");
+        wrapped += "\n#undef main\n#include \"includes/material_channel_view.glsl\"\n"
+                   "void main(){\n"
+                   "#ifdef MATERIAL_CHANNEL_VIEW_STANDIN\n"
+                   "    if (gl_FragCoord.x < -1.0){\n        materialChannelShadeMain();\n        return;\n    }\n"
+                   "    g_finalColor = vec4(MATERIAL_CHANNEL_STANDIN_COLOR, 1.0);\n"
+                   "#else\n"
+                   "    materialChannelShadeMain();\n"
+                   "#endif\n"
+                   "}\n";
+        args.fileBuffers[args.frag_file] = wrapped;
+    }
+#endif
 
     // S100's normals of the depth pre-pass ('Cvn'): the program's own main runs, then
     // includes/depth_normals.glsl writes the second attachment, so a fork of depth.frag of any

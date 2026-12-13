@@ -74,7 +74,10 @@ the generated code and `SceneManager.loadScene("Level1")`).
 - **Save All saves every scene.** File > Save All saves the scenes with changes, then asks where
   to save each scene that was never saved (Ctrl+S on an untitled scene asks too, changed or not).
   Cancel stops there. The save before quitting or switching projects leaves out an untitled scene
-  with no changes (there is nothing in it to keep). The first scene saved becomes the project's
+  with no changes (there is nothing in it to keep). MCP `save_project` saves an untitled scene with
+  changes to `<untitled_scene_dir>/<name>.scene`, and one without changes only while no saved scene
+  is in the build (a new project's scene, so it reaches the build); otherwise it leaves that scene
+  unsaved and out of the build, as `save_scene all` does, and names it. The first scene saved becomes the project's
   start scene when it has none. A file read in an older format is migrated in memory and not
   marked modified, so Save All leaves it as it is; MCP `save_scene all migrated` writes every
   scene and prefab file read in an older format in the current one.
@@ -218,7 +221,9 @@ the current format by its next save.
   its key, aliases and enum names are known from it. A component with a codec of its own lists
   the keys its decoder reads in its table's `extraKeys`; other keys go into
   `editor/StreamSchema.cpp` (`knownNestedKeys` or `knownRootKeys`). `tools/check_stream_keys.py`
-  and `StreamSchemaTest` fail otherwise.
+  and `StreamSchemaTest` fail otherwise. A key a hand-written encoder writes is read by its decoder
+  (the same script checks it); a value derived from others is not written. A key old files carry
+  and nothing writes any more stays in the table, read as nothing.
 - Renaming, moving or re-typing a key, or changing what a value means: **bump the kind's
   version** and add a migration (a pure `void(YAML::Node& root, MigrationLog&)` in
   `StreamMigrations.cpp`, appended to its table), with a fixture under
