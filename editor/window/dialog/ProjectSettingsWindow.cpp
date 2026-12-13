@@ -3697,8 +3697,11 @@ void ProjectSettingsWindow::drawAudioSettings() {
                         for (const std::string& text : texts) names.push_back(text.c_str());
                         int index = 0;
                         if (values.sampleRate) index = (int)(std::find(rates.begin(), rates.end(), *values.sampleRate) - rates.begin()) + 1;
+                        // only Override Sample Rate takes it (Unity shows it only then)
+                        ImGui::BeginDisabled(values.sampleRateSetting != SampleRateSetting::Override);
                         drawComboSetting(("Sample Rate (" + label + ")").c_str(), ("##AudioSampleRate" + platform).c_str(), names.data(), (int)names.size(),
-                                         index, 0, "The rate Override Sample Rate takes.");
+                                         index, 0, "The rate Override Sample Rate takes; unused by Preserve and Optimize.");
+                        ImGui::EndDisabled();
                         values.sampleRate = index == 0 ? std::optional<unsigned int>() : std::optional<unsigned int>(rates[(size_t)index - 1]);
                     }
                 }

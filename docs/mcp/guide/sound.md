@@ -51,7 +51,7 @@ fresh analysis. A null key resets it; a default key is not written.
 | `compression_format` | `original` (ships as it is), `vorbis` (re-encoded as Ogg Vorbis at the same path, any source format) | the project's default, else `original` |
 | `quality` | 0-100: libvorbis's quality x 100, not Unity's scale | 40 |
 | `sample_rate_setting` | `preserve`, `optimize`, `override` (takes `sample_rate`); never raises a rate | `preserve` |
-| `sample_rate` | 8000, 11025, 22050, 44100, 48000, 96000, 192000 | 22050 |
+| `sample_rate` | 8000, 11025, 22050, 44100, 48000, 96000, 192000; read only under `override` | 22050 |
 | `platforms` | `{desktop\|mobile\|web: {override: true, <the four keys above>}}`: a platform's values win with `override` | none |
 
 The engine plays these in Play and in every export: a looping voice wraps at the loop region, and fades

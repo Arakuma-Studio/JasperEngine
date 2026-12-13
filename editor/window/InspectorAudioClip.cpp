@@ -170,6 +170,15 @@ void drawCookSettings(const Project* project, ClipView& view) {
         ImGui::SetItemTooltip("Optimize takes the lowest rate whose lost content stays 60 dB under the clip's strongest band (music: "
                               "22050 Hz at least). Override takes Sample Rate. Neither raises a rate.");
     }
+    // Sample Rate means something only under Override Sample Rate (Unity shows it only then): on the
+    // Default tab, when any platform resolves to it
+    bool overrides = false;
+    for (size_t p = 0; p < kAudioPlatformCount; p++) {
+        if (view.cookTab > 0 && p != (size_t)(view.cookTab - 1)) continue;
+        const AudioCookValues platformDefault = project ? project->getAudioSettings().importDefaults[p] : AudioCookValues();
+        overrides = overrides || view.edited.resolveCook((AudioPlatform)p, platformDefault).sampleRateSetting == SampleRateSetting::Override;
+    }
+    ImGui::BeginDisabled(!overrides);
     {
         const std::vector<unsigned int>& rates = audioSampleRates();
         std::vector<std::string> texts = {view.cookTab == 0 ? std::string("Project Default") : "Inherit (" + std::to_string(inherited.sampleRate) + " Hz)"};
@@ -181,8 +190,9 @@ void drawCookSettings(const Project* project, ClipView& view) {
         if (ImGui::Combo("Sample Rate", &index, labels.data(), (int)labels.size())) {
             values->sampleRate = index == 0 ? std::optional<unsigned int>() : std::optional<unsigned int>(rates[(size_t)index - 1]);
         }
-        ImGui::SetItemTooltip("The rate Override Sample Rate takes.");
+        ImGui::SetItemTooltip("The rate Override Sample Rate takes; unused by the other settings.");
     }
+    ImGui::EndDisabled();
     ImGui::EndDisabled();
     const ResolvedAudioCook resolved = view.edited.resolveCook(shownPlatform, projectDefault);
     if (view.cookTab > 0) {
