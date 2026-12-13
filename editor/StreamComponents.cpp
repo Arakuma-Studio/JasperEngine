@@ -2188,7 +2188,13 @@ ParticleSystemComponent editor::Stream::decodeParticleSystemComponent(const YAML
                     Out::warning("The inline particle effect of %s: %s: %s", place.c_str(), d.path.c_str(), d.message.c_str());
             }
         }else{
-            Out::error("The inline particle effect of %s does not read: %s", place.c_str(), particles::ParticleEffectCodec::format(diagnostics).c_str());
+            // the authored effect is kept and written back while the effect is not changed
+            // (docs/data-safety.md): a save must not replace it with the default it reads as;
+            // the load report names the GameObject, file and line
+            const std::string reason = "the inline particle effect does not read: " + particles::ParticleEffectCodec::format(diagnostics);
+            StreamLoad::unreadableDocument(node["inlineEffect"], reason);
+            if (!ScopedLoadReport::current())
+                Out::error("The inline particle effect of %s does not read: %s", place.c_str(), particles::ParticleEffectCodec::format(diagnostics).c_str());
         }
     }
     if (node["playOnAwake"]) particles.playOnAwake = YamlNumbers::as<bool>(node["playOnAwake"]);

@@ -470,7 +470,7 @@ TEST(StreamComponent, ParticleSystemUnscaledTimeOnlyWhenOn){
 // in (the console said only "main.startLifetime", and the two that failed were looked for in the
 // wrong scene); one stored with a Start Lifetime under 0.001 s (Unity's 0.0001) reads raised,
 // with one named warning, where it used to not read at all
-TEST(StreamComponent, ParticleSystemInlineEffectProblemsNameTheGameObject){
+TEST(StreamComponent, ParticleSystemInlineEffectProblemsNameTheGameObjectAndKeepTheEffect){
     if (!Out::memorySinkId()) Out::startLogging();
     auto sceneWith = [](const std::string& effect){
         return "formatVersion: 1\nid: 79\nname: Fx\nscene:\n  backgroundColor: [0, 0, 0, 1]\nsceneType: scene_3d\nmainCamera: 0\n"
@@ -501,15 +501,35 @@ TEST(StreamComponent, ParticleSystemInlineEffectProblemsNameTheGameObject){
         << warnings[0];
     EXPECT_TRUE(logsSince(cursor, LogType::Error).empty());
 
-    cursor = Out::lastLogId();
-    jasperengine::editor::test::DecodedScene broken = jasperengine::editor::test::decodeSceneText(sceneWith(
-        R"({"version": 1, "modules": [{"type": "main", "startSize": {"mode": "twoConstants", "constant": -1, "constantMax": 2}}]})"));
+    // one that does not read: the load report names the GameObject, file and line (the console
+    // line of the report), and the authored effect is kept: a save writes it back as it was, not
+    // the default effect the component holds (it used to be lost by the next save)
+    const std::string brokenEffect =
+        R"({"version": 1, "modules": [{"type": "main", "startSize": {"mode": "twoConstants", "constant": -1, "constantMax": 2}}]})";
+    jasperengine::editor::test::DecodedScene broken = jasperengine::editor::test::decodeSceneText(sceneWith(brokenEffect));
     ASSERT_TRUE(broken.scene);
-    std::vector<std::string> errors = logsSince(cursor, LogType::Error);
-    ASSERT_EQ(errors.size(), 1u);
-    EXPECT_EQ(errors[0].rfind("The inline particle effect of \"Explosion\" (test.scene:", 0), 0u) << errors[0];
-    EXPECT_NE(errors[0].find(") does not read: error: main.startSize: must be within 0 and "), std::string::npos) << errors[0];
-    EXPECT_NE(errors[0].find("; found Random Between Two Constants -1 to 2"), std::string::npos) << errors[0];
+    const LoadIssue* issue = nullptr;
+    for (const LoadIssue& each : broken.report.issues) {
+        if (each.field == "inlineEffect") issue = &each;
+    }
+    ASSERT_NE(issue, nullptr) << "the load report says it";
+    EXPECT_EQ(issue->fate, LoadIssueFate::Preserved);
+    EXPECT_EQ(issue->entityPath, "Explosion");
+    EXPECT_GT(issue->line, 0);
+    EXPECT_TRUE(issue->value.empty()) << "the reason, not the whole effect's text";
+    const std::string line = issue->consoleLine();
+    EXPECT_NE(line.find("test.scene:"), std::string::npos) << line;
+    EXPECT_NE(line.find("main.startSize: must be within 0 and "), std::string::npos) << line;
+    EXPECT_NE(line.find("; found Random Between Two Constants -1 to 2"), std::string::npos) << line;
+    EXPECT_NE(line.find("(in Explosion)"), std::string::npos) << line;
+
+    const YAML::Node saved = YAML::Load(jasperengine::editor::test::encodeSceneText(broken));
+    YAML::Node savedSystem;
+    for (const YAML::Node& entity : saved["entities"]) {
+        if (entity["name"] && entity["name"].as<std::string>() == "Explosion") savedSystem = entity["components"]["particlesystem"];
+    }
+    ASSERT_TRUE(savedSystem && savedSystem["inlineEffect"]) << jasperengine::editor::test::encodeSceneText(broken);
+    EXPECT_EQ(savedSystem["inlineEffect"].as<std::string>(), brokenEffect) << "written back as authored";
 }
 
 // (runtime-core) an action's Start Offset and Random Start: written only away from their defaults
