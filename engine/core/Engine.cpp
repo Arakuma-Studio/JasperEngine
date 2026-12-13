@@ -125,6 +125,7 @@
 #include "picking/PickCache.h"
 #include "profiler/FrameTimes.h"
 #include "profiler/PerfSampler.h"
+#include "profiler/LoadTiming.h"
 #include "profiler/Profile.h"
 #if JASPERENGINE_PROFILER
 #include "profiler/EngineProfiling.h"
@@ -266,6 +267,8 @@ bool Engine::releasingScenesGpu = false;
 std::atomic<bool> Engine::viewLoaded = false;
 std::atomic<bool> Engine::paused = false;
 bool Engine::gameEventsPaused = false;
+bool Engine::gameFrameCounted = true;
+bool Engine::drawEventsWithoutDraw = false;
 bool Engine::gameTimeHeld = false;
 bool Engine::osPaused = false;
 bool Engine::nativePaused = false;
@@ -633,6 +636,18 @@ bool Engine::advanceGameClocks(Scheduler& scheduler, double frameTime) {
     scheduler.advance(TimeDomain::Unscaled, frameTime);
     scheduler.advance(TimeDomain::Frames, 1.0);
     return true;
+}
+
+bool Engine::isGameFrameCounted() {
+    return gameFrameCounted;
+}
+
+void Engine::setDrawEventsWithoutDraw(bool on) {
+    drawEventsWithoutDraw = on;
+}
+
+bool Engine::getDrawEventsWithoutDraw() {
+    return drawEventsWithoutDraw;
 }
 
 bool Engine::areGameEventsPaused() {
@@ -2381,6 +2396,12 @@ namespace {
 
 void Engine::systemInit(int argc, char* argv[], System* system, bool startProject){
     jobs::markMainThread();
+#ifndef JASPERENGINE_EDITOR
+    // a player's startup, to the first frame after its first scene loaded (the Load Profiler,
+    // docs/specs/profiler-attribution.md R13; the editor's startup is its Play start)
+    loadtiming::beginLoad(loadtiming::Kind::Startup, std::string());
+    loadtiming::phase("Engine Init");
+#endif
 
     System::setSystemInstance(system);
     // the thread that delivers async results (MainThreadQueue)
@@ -2444,6 +2465,7 @@ void Engine::systemInit(int argc, char* argv[], System* system, bool startProjec
 }
 
 void Engine::systemStartProject(){
+    loadtiming::phase("Project Init");
     #ifndef NO_LUA_INIT
     LuaBinding::init();
     // native plugins' init hooks (Apple +jasperInit) before any script can call them
@@ -2467,6 +2489,8 @@ const ShaderCreationSettings& Engine::getShaderCreationSettings(){
 }
 
 void Engine::systemViewLoaded(){
+    // within a player's startup, whatever phase it was in goes on after
+    const loadtiming::PhaseScope rendererSetup("Renderer Setup");
     SystemRender::setup();
     // which graphics API and context the game really runs on (support, and the checks that a
     // gles3 player runs on an OpenGL ES context)
@@ -2727,6 +2751,8 @@ bool Engine::isReadySignalled(){
 }
 
 void Engine::systemFramePresented(){
+    // the Load Profiler's first frame is the first present after a load's drawn frame
+    loadtiming::onFramePresented();
     if (!readySignalled || presentedSinceReady >= PRESENTED_FRAMES_SIGNAL)
         return;
     if (++presentedSinceReady == PRESENTED_FRAMES_SIGNAL)
@@ -2786,6 +2812,7 @@ void Engine::runFrame(bool draw){
     SystemRender::setViewTag(SystemRender::FRAME_STATS_FRAME);
 
     Logger::setFrame(++drawnFrames);
+    gameFrameCounted = false;
     // the game's main-loop heartbeat, and what a hang report says about the frames
     diag::heartbeat();
     diag::watchdog::setFrameInfo(drawnFrames, static_cast<float>(framePeriod * 1000.0));
@@ -2964,8 +2991,11 @@ void Engine::runFrame(bool draw){
         vfx::ScreenCollector::instance().clear();
 #endif
         // input scripts apply what is due into the pending window this frame latches, as the
-        // recorded run's events arrived before it
-        if (input::ScriptRunner::isActive())
+        // recorded run's events arrived before it; not while the game's events are paused (the
+        // editor's Play pause, a player held until ready): the game stands still, so a replay
+        // does too, and a Step's frame (its events let go) is one replay frame
+        const bool scriptsRun = input::ScriptRunner::isActive() && !gameEventsPaused;
+        if (scriptsRun)
             input::ScriptRunner::beforeFrame(true);
         // the input of the frame: the events since the last running frame (Input.h), then
         // the actions it drives (their callbacks, onButtonDown / onButtonUp run here, before the
@@ -2987,6 +3017,7 @@ void Engine::runFrame(bool draw){
             gameFrames++;
         totalGameTime += frameDelta;
         totalGameFrames++;
+        gameFrameCounted = true;
         // the scenes' game-time clocks (Scene::getSceneTime), before the fixed steps, so the
         // physics, the update and the draw of the frame see one value; a paused scene holds
         for (int i = 0; i < scenes.size(); i++)
@@ -3131,7 +3162,7 @@ void Engine::runFrame(bool draw){
         }
         ScriptScheduler::updatePhase();
         Engine::onPostUpdate.call();
-        if (input::ScriptRunner::isActive())
+        if (scriptsRun && input::ScriptRunner::isActive())
             input::ScriptRunner::afterUpdate();
         if (input::InputRecorder::isActive())
             input::InputRecorder::afterUpdate();
@@ -3194,6 +3225,10 @@ void Engine::runFrame(bool draw){
     const bool gpuCreationIdleForDraw = SystemRender::isGpuCreationIdle();
     // the next frames' creation budget, once the transition has moved
     SystemRender::setGpuCreationCoveredBudget(coveredCreationBudgetForFrame(framePeriod * 1000.0));
+
+    // a frame that does not draw (a replay's Fast Forward) still calls what scripts subscribe to
+    if (!draw && drawEventsWithoutDraw)
+        Engine::onDraw.call();
 
     if (draw){
         Engine::onDraw.call();
@@ -3273,6 +3308,27 @@ void Engine::runFrame(bool draw){
 
     // Coroutine.waitForEndOfFrame: after the draw (nothing when the update did not run)
     ScriptScheduler::endOfFramePhase();
+
+    // the Load Profiler: the first frame after a load, then the frame its uploads settled (before
+    // updateLoading, so a load marked Loaded below counts its first frame from the next one)
+    // (an undrawn frame, a hidden window's, counts as simulated, never as the first frame: that is
+    // the present of a drawn one, Engine::systemFramePresented)
+    if (loadtiming::isLoadOpen()){
+        loadtiming::PendingWork pending;
+        bool loaded = false;
+        if (draw){
+            const GpuCreationStats creation = SystemRender::getGpuCreationStats();
+            pending.uploads = (uint32_t)SystemRender::getDeferredUploadCount();
+            pending.shaders = (uint32_t)creation.pendingShaders;
+            pending.pipelines = (uint32_t)creation.pendingPipelines;
+            pending.textures = (uint32_t)TextureDataPool::getLoadingCount();
+            loaded = areScenesLoaded(false);
+        }
+        loadtiming::onFrameCommitted(draw, loaded, pending);
+    }else if (loadtiming::recordingFlag.load(std::memory_order_relaxed)){
+        // an MCP lease running out
+        loadtiming::onFrameCommitted(false, false, loadtiming::PendingWork());
+    }
 
     // after the draw, so the new scenes are drawn loaded before the loading scene goes
     SceneManager::updateLoading();
@@ -3461,6 +3517,7 @@ bool Engine::isReleasingScenesGpu(){
 }
 
 void Engine::systemShutdown(){
+    loadtiming::abandonLoad();
 #ifndef JASPERENGINE_EDITOR
     // teardown is watched on its own window; the job system is not read past here
     if (engineOwnsDiagnostics) diag::watchdog::beginShutdownWatch();

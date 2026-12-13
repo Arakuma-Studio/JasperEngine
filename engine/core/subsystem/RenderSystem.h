@@ -8,6 +8,7 @@
 #include "vfx/VfxSwitch.h"
 #include <functional>
 #include <optional>
+#include "render/RenderCost.h"
 #include "render/ViewDrawMode.h"
 #include <string>
 #include <vector>
@@ -1748,6 +1749,14 @@ namespace jasperengine{
 			// Vertex Color mode shows (drawn where JE_VIEW_DRAW_MODES is: render/ViewDrawMode.h)
 			ViewDrawMode drawMode = ViewDrawMode::SHADED;
 			ViewVertexColorChannel vertexColorChannel = ViewVertexColorChannel::RGB;
+			// the Render Cost Draw Mode: its metric, and each GameObject's cost over the most of the
+			// view's previous frame (renderCostShade), built once per frame
+			// (in every build, as drawMode: the class's layout must not depend on JE_VIEW_DRAW_MODES)
+			RenderCostMetric renderCostMetric = RenderCostMetric::Draws;
+			std::unordered_map<Entity, float> renderCostShades;
+			uint64_t renderCostBuiltFrame = ~0ull;
+			double renderCostMax = 0.0;
+			bool renderCostPending = false;     // the previous frame had no draw list yet
 
 #ifdef JASPERENGINE_EDITOR
 			bool secondary = false;
@@ -4497,6 +4506,12 @@ namespace jasperengine{
 		// the Draw Mode of the frame's view (the Scene view in Edit mode; editor only), and the
 		// channel of its Vertex Color mode
 		void setDrawMode(ViewDrawMode drawMode, ViewVertexColorChannel vertexColorChannel = ViewVertexColorChannel::RGB);
+		// the Render Cost Draw Mode's metric (docs/specs/profiler-attribution.md R21), and the most
+		// one GameObject cost in the Scene view's previous frame (its legend's top)
+		void setRenderCostMetric(RenderCostMetric metric);
+		double getRenderCostMax() const;
+		// the mode's tint waits for a frame drawn with the draw list (draw one more)
+		bool isRenderCostPending() const;
 		// the Mixed light whose coverage alone the Baked Shadow Mask Draw Mode shows (S105 R69;
 		// NULL_ENTITY: every light's)
 		void setBakedViewLight(Entity light){ bakedViewLight = light; }
@@ -4518,6 +4533,11 @@ namespace jasperengine{
 		// find: null while the scene never had one (R95)
 		VertexColorRenderer& getVertexColors();
 		const VertexColorRenderer* findVertexColors() const { return vertexColors.get(); }
+		// the Render Cost Draw Mode: the GameObject's cost in the view's previous frame over the
+		// most any had (0..1), the draw list leased meanwhile
+#ifdef JE_VIEW_DRAW_MODES
+		float renderCostShade(Entity entity);
+#endif
 		// an editor overlay (isEditorOverlay), which the Draw Modes draw as it is; none outside the editor
 		bool isDrawModeExempt(Entity entity) const{
 #ifdef JASPERENGINE_EDITOR

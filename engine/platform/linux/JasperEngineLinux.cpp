@@ -461,6 +461,9 @@ int JasperEngineLinux::init(int argc, char **argv) {
         beginFrame();
         Engine::systemDraw();
         endFrame();
+        // (a headless run presents nothing: its loads have no first frame)
+        if (!platform.headless)
+            Engine::systemFramePresented();
 
         frameLimiter.wait(Engine::getFramePacing().limiterFps);
     }

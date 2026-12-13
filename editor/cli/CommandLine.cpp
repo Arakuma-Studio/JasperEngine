@@ -408,6 +408,12 @@ static void printBenchmarkUsage(const std::string& commandName) {
         << "      --lit-quality <standard|high> Override the scene's Lit Quality.\n"
         << "      --play             Measure the scene playing (Play: scripts, animation, physics run)\n"
         << "                         as the Game view draws it, instead of the Scene view in edit mode.\n"
+        << "      --input <file.input.json>  Replay a recording (implies --play): its scene, seed and fixed\n"
+        << "                         delta, unpaced; --warmup frames draw it held at frame 0, then every\n"
+        << "                         replayed frame is measured: \"frameMs\", \"segments\" (split at its\n"
+        << "                         checkpoints and markers) and \"worstFrames\" by frame. Not with --frames.\n"
+        << "      --compare <result.json>  Add the deltas against an earlier result (\"compare\") and print them\n"
+        << "                         to stderr.\n"
         << "      --name <label>     Label written into the JSON result.\n"
         << "      --out <path>       Write JSON to this file in addition to stdout.\n"
         << "      --ui-stats         Add the scene's HTML UI statistics (draws, merged runs, stencil draws,\n"
@@ -418,8 +424,8 @@ static void printBenchmarkUsage(const std::string& commandName) {
         << "      --profile          Record the measured frames in the profiler (its overhead included).\n"
         << "      --gpu-quirk <name:on|off>  Force a GPU quirk on or off for the run (repeatable).\n"
         << "  -h, --help             Show this help.\n\n"
-        << "--project, --out and --profile-capture are absolute or relative to the current directory.\n"
-        << "Vsync is forced off. The scene camera is used for the capture.\n";
+        << "--project, --out, --compare and --profile-capture are absolute or relative to the current directory;\n"
+        << "--input is too, else relative to the project. Vsync is forced off. The scene camera is used for the capture.\n";
 }
 
 static void printShadersUsage(const std::string& commandName) {

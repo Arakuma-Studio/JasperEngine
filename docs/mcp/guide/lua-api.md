@@ -1652,6 +1652,43 @@ local hit = Physics.sphereCast(self.scene, self.gameObject.position, 0.3, Vector
 if hit then Log.print(hit.gameObject.name .. " at " .. hit.distance) end
 ```
 
+A hit's `physicsMaterial` (a `PhysicsMaterial`, nil without one) is the material where it landed: a
+Mesh Collider slot's or a terrain layer's (`part` the slot or layer, -1 the collider's own), else the
+collider's, else the body's. Contacts: `ContactPoint.thisMaterial` / `otherMaterial` /
+`thisPart` / `otherPart`, `Collision.otherMaterial` (and the 2D twins), `Contact3D:getMaterial1()`.
+
+```lua
+-- footsteps: what is under the player
+local ground = Physics.raycast(self.scene, self.gameObject.position, Vector3(0, -1, 0), 2)
+if ground and ground.physicsMaterial then Log.print("on " .. ground.physicsMaterial.path) end
+```
+
+### 2.10.4 Launches and trajectories (Physics, Physics2D)
+
+| Name | Notes |
+|---|---|
+| `Physics.solveLaunch([scene,] from, to, options)` | options `{flightTime = s}` (always reaches) or `{speed = n, arc = "low" \| "high"}`; `gravity`, `drag`, `timeStep`, `rigidbody` (its gravity, damping and the fixed step: lands exactly). -> `velocity, flightTime`, or `nil, minSpeed` out of reach |
+| `Physics.predictTrajectory([scene,] position, velocity [, options])` | options `radius` (0: a ray), `gravity`, `drag`, `timeStep`, `maxTime` (10), `maxPoints` (1024), `layerMask`, the query options (triggers ignored by default) -> `points, hit, time` |
+| `Physics2D.solveLaunch`, `Physics2D.predictTrajectory` | the same in points (`Vector2`) |
+| `Physics.debugDrawColor` | `PhysicsDebugColor.BODY_TYPE` (default) or `PHYSICS_MATERIAL` (a colour per material in the debug lines) |
+
+```lua
+-- throw a grenade onto the target with the body's own gravity and damping
+local body = self.gameObject:getRigidbody()
+local velocity, flight = Physics.solveLaunch(self.gameObject.position, target, {speed = 14, arc = "high", rigidbody = body})
+if velocity then body.linearVelocity = velocity end
+local points, hit = Physics.predictTrajectory(self.scene, self.gameObject.position, Vector3(6, 8, 0), {radius = 0.2})
+```
+
+The components (`GameObject:getLaunchPad()`, `addLaunchPad()`, `removeLaunchPad()`, and
+`AreaEffector`, `SurfaceEffector`, `LaunchPad2D`, `AreaEffector2D`, `SurfaceEffector2D` alike; nil
+without one) have the Inspector fields as properties (`pad.mode = LaunchMode.FIXED_SPEED_HIGH_ARC`,
+`area.forceTarget = EffectorForceTarget.COLLIDER`), the pad `onLaunched` (`function(entity, velocity)`)
+and the read-only `reachable`, `minSpeed`, `targetPoint`, `launches`, `lastLaunched`, an effector's
+`bodies` (what it acted on in the last step). `CharacterController.affectedByEffectors`,
+`externalVelocity` (rw: what effectors and pads give it, moved by after each step) and `isLaunched`;
+the 2D controller has them too, with `mass`.
+
 ### 2.10.1 Water (static)
 
 The water surfaces of a scene are its meshes drawn with `library:water` or a fork of it (a
@@ -1811,6 +1848,7 @@ local path = InputRecording.stop("data://recordings/run.input.json")   -- writte
 local replay = InputRecording.play("asset://demo/attract.input.json",
     { loop = true, stopOnRealInput = true, onFinished = function(r) self:showMenu() end })
 InputRecording.checkpoint("score", self.score)            -- a value checkpoints compare
+InputRecording.marker("boss_start")                       -- names this moment (nil, err when nothing records)
 local _ = replay:isDone(), replay.frame, replay.diverged, InputRecording.frame
 replay:stop(); InputRecording.stopReplay()
 ```
@@ -1823,6 +1861,9 @@ replay:stop(); InputRecording.stopReplay()
   `stopOnRealInput` the first real key, button or touch ends it and reaches the game (attract mode).
 - `replay.diverged` is nil or `{frame, differences}` (recordings with checkpoints, on the platform
   that recorded them). `Coroutine.waitFor(replay)` waits for it.
+- `marker(name)` while a recording records (Record Input's or `start()`'s) adds `{frame, name}` to
+  its `markers` (1 to 64 characters, at most 1000): the editor's replay runs to it (`play {pause_at:
+  "boss_start"}`, the replay bar's Run To) and `benchmark --input` splits its numbers there.
 
 ### 2.14 Profiler (static): samples, counters, frame statistics
 
@@ -1836,6 +1877,8 @@ Profiler.enabled = true                      -- start recording (read it to know
 local s = Profiler.frameStats()              -- {drawCalls, instances, triangles, cpuMs, fps, gpuMs?, gpuPasses?}
 Profiler.gpuTiming = true                    -- time every render pass on the GPU (false again: the timers stop)
 for _, pass in ipairs(Profiler.frameStats().gpuPasses or {}) do Log.info(pass.name .. " " .. pass.ms) end
+local garbage = Profiler.frameStats().gcAllocBytes -- while recording: the Lua memory the last frame allocated
+local load = Profiler.lastLoadTiming()       -- {kind, scene, firstFrameMs, totalMs?, mainStallMs?, settledMs?, phases?} or nil
 local r = scene:getRenderStats()             -- by pass: mainDrawCalls, shadowDrawCalls, mainTriangles, instancedDraws...
 ```
 
@@ -1849,8 +1892,15 @@ local r = scene:getRenderStats()             -- by pass: mainDrawCalls, shadowDr
 - `Profiler.gpuTiming = true` keeps GPU timing on until it is set false or the game stops; while it
   is on, `frameStats().gpuPasses` lists `{name, ms}` per pass of the newest timed frame (the names
   `get_gpu_passes` gives). Where the backend has no GPU timer it stays false, with one warning.
+- `frameStats().gcAllocBytes` and `gcAllocCalls` are there only while the profiler records: the
+  Lua memory the last recorded frame allocated and its new allocations (GC Alloc).
+- `Profiler.lastLoadTiming()` is the last scene load (from `SceneManager.loadScene`) or startup
+  (`kind` `"startup"`: the game's launch, Play's start in the editor) that reached its first
+  frame: `firstFrameMs` from the request to the end of the first frame drawn after it, `totalMs`
+  to loaded, `settledMs` to nothing left uploading, `mainStallMs`, and `phases` `{name, startMs,
+  ms}`; nil before any.
 - In a release game (no profiler) the functions do nothing, `enabled` and `gpuTiming` stay false,
-  and `frameStats()` still works.
+  `frameStats()` still works, and `lastLoadTiming()` has `kind`, `scene` and `firstFrameMs` only.
 
 ### 2.14.1 Performance (static): gameplay frame times in every build
 
@@ -4530,7 +4580,9 @@ file's own environment: a game script never sees it, and a game global named `Te
 `Test.waitGameSeconds(s)`, `Test.waitUntil(pred, {frames, gameSeconds, message})`. Also
 `Test.capture(name)`, `Test.expectError(pattern)`, `Test.skip(reason)`, `Test.log(...)`,
 `Test.target` (`platform`, `backend`, `editor`, `resolution`); the case `t` has `name`, `id`,
-`frame`, `gameTime`. The workflow: `jasper://docs/testing`.
+`frame`, `gameTime`. A replay case may fix frame-time budgets: `{replay = "Input/boss.input.json",
+perf = {p95Ms = 16.6, warmupFrames = 60}}` (`p50Ms`, `p95Ms`, `p99Ms`, `maxMs`, `meanMs`), failed as
+`perf_budget`. The workflow: `jasper://docs/testing`.
 
 ## 5. Enums (exact Lua spelling; values are integers)
 

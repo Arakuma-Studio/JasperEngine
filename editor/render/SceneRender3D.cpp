@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "SceneRender3D.h"
+#include "PhysicsVolumeGizmos.h"
+#include "component/LaunchPadComponent.h"
+#include "component/EffectorComponents.h"
 #include "animation/AnimatorDebug.h"
 #include "animation/AnimatorInstance.h"
 #include "animation/BoneOverlay.h"
@@ -116,7 +119,7 @@ editor::SceneRender3D::~SceneRender3D(){
 std::vector<editor::GizmoLineBatch*> editor::SceneRender3D::lineBatches(){
     return {&lightLines, &cameraLines, &bodyLines, &jointLines, &boneLines, &linePointLines, &polygonPointLines, &trackLines,
             &reflectionProbeLines, &fogVolumeLines, &fogZoneLines, &decalLines, &controllerLines, &waterVolumeLines, &waterExcluderLines, &waterWakeLines,
-            &buoyancyLines, &wheelLines, &particleLines, &forceFieldLines, &animatorLines, &capsuleShadowLines, &springBoneLines};
+            &buoyancyLines, &physicsVolumeLines, &wheelLines, &particleLines, &forceFieldLines, &animatorLines, &capsuleShadowLines, &springBoneLines};
 }
 
 void editor::SceneRender3D::createLines(){
@@ -1778,6 +1781,15 @@ void editor::SceneRender3D::update(std::vector<Entity> selEntities, std::vector<
             Transform& transform = scene->getComponent<Transform>(entity);
             const bool highlighted = isDescendantSelected(entity);
             createOrUpdateBuoyancyLines(entity, transform, buoyancy, displaySettings.showAllBodies || highlighted, highlighted);
+        }
+
+        if ((signature.test(scene->getComponentId<LaunchPadComponent>()) || signature.test(scene->getComponentId<AreaEffectorComponent>()) ||
+                signature.test(scene->getComponentId<SurfaceEffectorComponent>())) && signature.test(scene->getComponentId<Transform>())) {
+            const bool highlighted = isDescendantSelected(entity);
+            if (displaySettings.showAllBodies || highlighted) {
+                physicsVolumeGizmos(scene, entity, highlighted, false,
+                                    [this](const Vector3& a, const Vector3& b, const Vector4& color) { physicsVolumeLines.addLine(a, b, color); });
+            }
         }
 
         if (signature.test(scene->getComponentId<WheelColliderComponent>()) && signature.test(scene->getComponentId<Transform>())) {

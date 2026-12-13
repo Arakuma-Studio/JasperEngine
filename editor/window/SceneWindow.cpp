@@ -102,6 +102,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstring>
 
 using namespace jasperengine;
 
@@ -3528,43 +3529,20 @@ void editor::SceneWindow::show() {
                 ViewDrawMode& drawMode = sceneProject.displaySettings.drawMode;
                 ImGui::SetNextItemWidth(Theme::dpi(140.0f));
                 if (ImGui::BeginCombo(("##DrawMode" + std::to_string(sceneProject.id)).c_str(), drawModeLabel(drawMode))) {
-                    static const char* const help[SCENE_DRAW_MODE_COUNT] = {
-                        "The scene as the game draws it",
-                        "Only the meshes' edges, at the detail level each draws",
-                        "The shaded scene with the meshes' edges over it",
-                        "Each mesh tinted by the detail level it draws: LOD 0 green, 1 blue, 2 amber, 3 red; a cross-fade dithers two",
-                        "Every layer of the meshes adds heat, nothing hides another: bright areas draw their pixels many times",
-                        "Each mesh unlit in its vertex colours (white without any), or one channel as grey",
-                        "Baked receivers in grey by their baked shadow mask coverage (the selected Mixed light's alone); other meshes in slate",
-                        "Baked receivers as a checker of their lightmap texels: blue denser, red sparser than the bake's Texels Per Meter",
-                        "Baked receivers in their summed baked bounce light alone; other meshes in slate",
-                        "The shaded scene with the bake's light probes as spheres in their light, and the Light Probe Groups' boxes",
-                        "Each material's base colour and emission, without lights or fog, its transparency kept",
-                        "Each material's base colour (texture, colour and vertex tint), opaque",
-                        "The world-space shading normal, normal map included: red X, green Y, blue Z",
-                        "The material's roughness as grey: black smooth, white rough",
-                        "The material's metallic as grey: black dielectric, white metal",
-                        "The material's ambient occlusion as grey: its map times its vertex colour mask",
-                        "The material's emissive colour alone",
-                        "The base colour texture's mip level: blue where it could be larger, red where it is larger than the view needs",
-                        "Non-metal albedo against the Material Checks range: red too dark, blue too bright, else its luminance; metals dark grey",
-                    };
+                    // (each mode's group and help come with its row of the table, whatever the order)
+                    const char* group = nullptr;
                     for (int mode = 0; mode < SCENE_DRAW_MODE_COUNT; mode++) {
-                        if (mode == (int)ViewDrawMode::LOD_LEVEL)
-                            ImGui::SeparatorText("Mesh Analysis");
-                        if (mode == (int)ViewDrawMode::BAKED_SHADOW_MASK)
-                            ImGui::SeparatorText("Baked Lighting");
-                        if (mode == (int)ViewDrawMode::UNLIT)
-                            ImGui::SeparatorText("Material");
-                        if (mode == (int)ViewDrawMode::MIPMAPS)
-                            ImGui::SeparatorText("Texture");
                         const ViewDrawMode item = (ViewDrawMode)mode;
+                        const char* itemGroup = drawModeGroup(item);
+                        if (itemGroup && (!group || std::strcmp(group, itemGroup) != 0))
+                            ImGui::SeparatorText(itemGroup);
+                        group = itemGroup;
                         if (ImGui::Selectable(drawModeLabel(item), item == drawMode)) {
                             drawMode = item;
                             sceneProject.needUpdateRender = true;
                             project->saveWorkspaceFile();
                         }
-                        ImGui::SetItemTooltip("%s", help[mode]);
+                        ImGui::SetItemTooltip("%s", drawModeHelp(item));
                     }
                     ImGui::EndCombo();
                 }
@@ -3594,6 +3572,23 @@ void editor::SceneWindow::show() {
                         ImGui::EndCombo();
                     }
                     ImGui::SetItemTooltip("The channel the Vertex Color Draw Mode shows");
+                }
+                // what the Render Cost mode measures (docs/specs/profiler-attribution.md R21)
+                if (drawMode == ViewDrawMode::RENDER_COST) {
+                    ImGui::SameLine();
+                    RenderCostMetric& metric = sceneProject.displaySettings.renderCostMetric;
+                    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+                    if (ImGui::BeginCombo(("##RenderCostMetric" + std::to_string(sceneProject.id)).c_str(), renderCostMetricLabel(metric))) {
+                        for (RenderCostMetric item : {RenderCostMetric::Draws, RenderCostMetric::Triangles, RenderCostMetric::ShadowDraws}) {
+                            if (ImGui::Selectable(renderCostMetricLabel(item), item == metric)) {
+                                metric = item;
+                                sceneProject.needUpdateRender = true;
+                                project->saveWorkspaceFile();
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                    ImGui::SetItemTooltip("Metric: what the Render Cost Draw Mode tints by");
                 }
                 ImGui::SameLine();
                 bool& showStats = sceneProject.displaySettings.showStats;
@@ -4031,6 +4026,13 @@ void editor::SceneWindow::drawDrawModeOverlays(SceneProject& sceneProject, ImVec
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     if (sceneProject.displaySettings.drawMode == ViewDrawMode::LOD_LEVEL)
         drawLodLegend(drawList, imageMin, imageMax);
+    if (sceneProject.displaySettings.drawMode == ViewDrawMode::RENDER_COST && !project->isPlaySessionActive()){
+        RenderSystem* render = sceneProject.scene->getSystem<RenderSystem>().get();
+        drawRenderCostLegend(drawList, imageMin, imageMax, sceneProject.displaySettings.renderCostMetric, render ? render->getRenderCostMax() : 0.0);
+        // the tint reads the frame before: one drawn without draw records is drawn again
+        if (render && render->isRenderCostPending())
+            sceneProject.needUpdateRender = true;
+    }
     // the Mipmaps and Validate Albedo colours (scene-rendering-controls R30), while playing Shaded
     if (!project->isPlaySessionActive()){
         const procmat::ProcMatQaSettings& qa = project->getProcMatQaSettings();

@@ -21,11 +21,19 @@
 #include "Jolt/Physics/Collision/Shape/EmptyShape.h"
 #include "Jolt/Physics/Collision/Shape/HeightFieldShape.h"
 #include "Jolt/Physics/Collision/Shape/StaticCompoundShape.h"
+#include "component/TerrainComponent.h"
+#include "physics/JoltShapeBuilder.h"
+#include "physics/JoltSurfaceMaterial.h"
+#include "physics/PhysicsMaterial.h"
+#include "physics/PhysicsSurfaces.h"
+#include "pool/PhysicsMaterialPool.h"
+#include "terrain/TerrainLayers.h"
 #endif
 
 #include <algorithm>
 #include <cmath>
 #include <set>
+#include <string>
 
 using namespace jasperengine;
 
@@ -49,9 +57,27 @@ namespace {
 
 namespace {
 
-    JPH::ShapeRefC buildHeightField(const std::vector<float>& samples, int side, float spacing) {
+    // docs/specs/physics-gameplay-volumes.md R20 on a Terrain World: each square on its dominant
+    // layer's material (cellLayers per chunk; empty: one surface, the World's)
+    struct ChunkMaterials {
+        std::vector<JPH::Ref<JoltSurfaceMaterial>> layers;    // per surface layer, null: none
+        std::vector<int> cells;                               // (side - 1)^2 layers, -1 the base
+    };
+
+    JPH::ShapeRefC buildHeightField(const std::vector<float>& samples, int side, float spacing, const ChunkMaterials* materials = nullptr) {
         JPH::HeightFieldShapeSettings settings(samples.data(), JPH::Vec3::sZero(), JPH::Vec3(spacing, 1.0f, spacing), static_cast<JPH::uint32>(side));
         settings.mBitsPerSample = TerrainWorldCollision::CHUNK_BITS_PER_SAMPLE;
+        if (materials && !materials->cells.empty()) {
+            std::vector<const JPH::PhysicsMaterial*> parts;
+            for (const JPH::Ref<JoltSurfaceMaterial>& layer : materials->layers) parts.push_back(layer.GetPtr());
+            std::vector<uint8_t> layerIndex;
+            settings.mMaterials = JoltShapeBuilder::partMaterialList(nullptr, parts, layerIndex);
+            settings.mMaterialIndices.resize(materials->cells.size());
+            for (size_t cell = 0; cell < materials->cells.size(); cell++) {
+                const int layer = materials->cells[cell];
+                settings.mMaterialIndices[cell] = (layer >= 0 && static_cast<size_t>(layer) < layerIndex.size()) ? layerIndex[static_cast<size_t>(layer)] : 0;
+            }
+        }
         JPH::ShapeSettings::ShapeResult result = settings.Create();
         if (!result.IsValid()) return nullptr;
         return result.Get();
@@ -62,6 +88,7 @@ namespace {
 struct TerrainWorldCollision::Impl {
     struct Chunk {
         uint32_t revision = 0;
+        uint32_t layerRevision = 0;
         bool building = false;
         jobs::Task<JPH::ShapeRefC> task;
         JPH::ShapeRefC shape;
@@ -83,6 +110,48 @@ struct TerrainWorldCollision::Impl {
     double clock = 0.0;
     // the chunk size the chunks were built at, for colliders()
     int quads = 64;
+    // the World's surface layers' physics materials as the chunks were built with them
+    std::vector<std::string> layerPaths;
+    std::vector<JPH::Ref<JoltSurfaceMaterial>> layerSurfaces;
+    uint32_t layerRevision = 0;
+    uint64_t materialRevision = 0;
+    bool anyLayerMaterial = false;
+
+    // the layers' paths now: a change rebuilds every chunk (R21); a material asset's change
+    // refreshes the surfaces in place
+    void refreshLayers(Scene* scene, Entity world) {
+        std::vector<std::string> paths;
+        if (const TerrainComponent* terrain = scene->findComponent<TerrainComponent>(world)) {
+            const size_t count = std::min<size_t>(terrain->surfaceLayers.size(), static_cast<size_t>(terraincore::TERRAIN_MAX_LAYERS));
+            for (size_t i = 0; i < count; i++) paths.push_back(terrain->surfaceLayers[i].physicsMaterial);
+        }
+        const uint64_t revision = PhysicsMaterialRuntime::revision();
+        if (paths == layerPaths && revision == materialRevision) return;
+        if (paths != layerPaths) {
+            layerPaths = paths;
+            layerSurfaces.assign(paths.size(), nullptr);
+            anyLayerMaterial = false;
+            for (size_t i = 0; i < paths.size(); i++) {
+                if (paths[i].empty()) continue;
+                layerSurfaces[i] = new JoltSurfaceMaterial();
+                layerSurfaces[i]->setPart(static_cast<int>(i));
+                layerSurfaces[i]->partPath = paths[i];
+                anyLayerMaterial = true;
+            }
+            layerRevision++;
+        }
+        materialRevision = revision;
+        for (const JPH::Ref<JoltSurfaceMaterial>& surface : layerSurfaces) {
+            if (!surface) continue;
+            surface->resolved = PhysicsMaterialPool::getOrLoad(surface->partPath);
+            if (const std::shared_ptr<PhysicsMaterialRuntime>& material = surface->resolved) {
+                surface->friction = material->getFriction();
+                surface->restitution = material->getBounciness();
+                surface->frictionCombine = material->getFrictionCombine() == PhysicsMaterialCombine::NONE ? PhysicsMaterialCombine::AVERAGE : material->getFrictionCombine();
+                surface->bounceCombine = material->getBounceCombine() == PhysicsMaterialCombine::NONE ? PhysicsMaterialCombine::AVERAGE : material->getBounceCombine();
+            }
+        }
+    }
 };
 
 TerrainWorldCollision::TerrainWorldCollision(TerrainWorldRuntime& runtime): impl(std::make_unique<Impl>()), runtime(runtime) {}
@@ -172,6 +241,7 @@ void TerrainWorldCollision::pump(float collisionRadius, int chunkQuads) {
     const float maxHeight = runtime.maxHeight();
 
     if (!applyOnly) {
+        impl->refreshLayers(scene, worldEntity);
         const int quads = std::clamp(terraincore::isPowerOfTwo(chunkQuads) ? chunkQuads : 64, 32, lattice.tileQuads);
         impl->quads = quads;
         const int chunksPerTile = lattice.tileQuads / quads;
@@ -291,7 +361,7 @@ void TerrainWorldCollision::pump(float collisionRadius, int chunkQuads) {
             Impl::Chunk& chunk = impl->chunks[key];
             chunk.lastWanted = impl->clock;
             const uint32_t revision = runtime.tileRevision(tile);
-            if (chunk.building || (chunk.shape && chunk.revision == revision)) continue;
+            if (chunk.building || (chunk.shape && chunk.revision == revision && chunk.layerRevision == impl->layerRevision)) continue;
             if (started >= MAX_CHUNKS_PER_FRAME) continue;
             std::shared_ptr<const terraincore::WorldTile> data = runtime.resident(tile);
             if (!data) continue;
@@ -308,15 +378,26 @@ void TerrainWorldCollision::pump(float collisionRadius, int chunkQuads) {
             terraincore::worldChunkSamples(near, lattice, maxHeight, quads, chunkXOfKey(key), chunkZOfKey(key), *samples);
             const int side = quads + 1;
             const float spacing = lattice.spacing;
+            // its squares' layers from the tile's blend maps, here (the tile as it is now)
+            std::shared_ptr<ChunkMaterials> materials;
+            if (impl->anyLayerMaterial) {
+                materials = std::make_shared<ChunkMaterials>();
+                materials->layers = impl->layerSurfaces;
+                if (!PhysicsSurfaces::worldCellLayers(*data, lattice, static_cast<int>(impl->layerSurfaces.size()), chunkXOfKey(key) * quads,
+                                                      chunkZOfKey(key) * quads, quads, materials->cells)) {
+                    materials->cells.clear();
+                }
+            }
             chunk.revision = revision;
+            chunk.layerRevision = impl->layerRevision;
             chunk.originX = static_cast<float>(tile.x) * size + static_cast<float>(chunkXOfKey(key)) * chunkSize;
             chunk.originZ = static_cast<float>(tile.z) * size + static_cast<float>(chunkZOfKey(key)) * chunkSize;
             if (jobs::hasSystem()) {
-                chunk.task = jobs::submit([samples, side, spacing]() { return buildHeightField(*samples, side, spacing); },
+                chunk.task = jobs::submit([samples, side, spacing, materials]() { return buildHeightField(*samples, side, spacing, materials.get()); },
                                           {jobs::Lane::Background, jobs::GateClass::Default, "terrain-world-collision"});
                 chunk.building = true;
             } else {
-                chunk.shape = buildHeightField(*samples, side, spacing);
+                chunk.shape = buildHeightField(*samples, side, spacing, materials.get());
                 impl->dirty = true;
             }
             started++;
