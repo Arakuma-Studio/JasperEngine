@@ -120,7 +120,8 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
   exactly those). `HTMLUI_TEST_ARGS` filters, `JASPER_HTMLUI_PERF_SLACK` relaxes the performance
   targets on a loaded host; `MarkdownHtml.Perf20KB` and the CPU budgets of `HtmlUIRenderPerf.B1Examples`
   and `GatherCost` are enforced only when it is set (below, Writing load-robust tests). CI's htmlui
-  lanes set it to 3: run `JASPER_HTMLUI_PERF_SLACK=3 tools/build.sh htmlui-tests` to see what they see.
+  lanes set it to 3 and build with `WERROR=1`: run `JASPER_HTMLUI_PERF_SLACK=3 WERROR=1 tools/build.sh htmlui-tests`
+  to see what they see.
 - The HTML UI rendering suites of S16 (`docs/specs/S16-ui-render-text.md`): `RenderBatch.*`,
   `RenderClip.*`, `RenderPrimitive.*`, `TextSharpness.*`, `TestFontEngine.AtlasBudget*` and, in
   Release builds, the benchmark `HtmlUIRenderPerf.*` (`fixtures/bench/`; results in
@@ -230,7 +231,11 @@ takes about a second. So an MCP test compiles only when the compile path is what
   `test_navigation_export.py::test_desktop_export_ships_navmesh` (a baked `.navmesh` in the
   build's `content.jpak`, an agent of the headless player reaching its destination from Lua, and
   the preflight's stale-navmesh warning after static geometry moved; S19 AC27, S74 AC29) and
-  `test_call_cli.py::test_wait_job_build` (the CLI's `--wait-job` on a build job). The runtime is
+  `test_call_cli.py::test_wait_job_build` (the CLI's `--wait-job` on a build job) and
+  `test_bundles_runtime.py::test_bundles_in_a_real_player` (content bundles in the release player:
+  a downloaded bundle mounted and played, newest wins in either order, a module's own copy and a
+  single-copy refusal, an unsigned bundle refused, a base that fails twice disabled;
+  docs/content-bundles.md). The runtime is
   the one `tools/build.sh players` builds, from the same engine sources as the editor under
   test.
 
@@ -543,10 +548,13 @@ also holds `journal.txt` with it (`native-crash-journal` checks the same on the 
   a selection and says so in every summary. The MCP files outside the CI suite (`MCP_SUITE=all`)
   run only where someone runs them.
 - **check-changed runs the area lints** by the paths they read (`AREA_LINTS`): `tools/check_raw_writes.py` and
-  `tools/check_stream_keys.py` (file writes, decoders), `tools/check_event_clears.py` (engine events),
+  `tools/check_stream_keys.py` (file writes, decoders), `tools/check_content_reads.py` (content reads
+  around `ContentFiles`, `Data` and `File`), `tools/check_event_clears.py` (engine events),
   `tools/check_text_encoding.py` (code-page conversions, Win32 `-A` calls, Apple string encodings, vswhere)
   and `tools/ci/check-hardcoded-shortcuts.py` (editor keys). `tools/ci/check-notices.py` (vendored
-  libraries and `NOTICE.md`) runs in the lint lane.
+  libraries and `NOTICE.md`) runs in the lint lane. `tools/ci/check_stripped.py` checks built binaries,
+  so only its `--self-test` runs here, when it, `engine/platform/release-exports.txt`, the Android
+  `exports.map` or `editor/tests/fixtures/binary-symbols/` change (and in the lint lane).
 
 ### `tools/check-changed`
 
@@ -1228,7 +1236,7 @@ Jobs of `ci.yml`; a lane's command is also its repro.
 | `linux` | `WERROR=1 tools/build.sh linux`; its editor install feeds `mcp` and `smoke` |
 | `unit` (two jobs per test binary: `core-1`, `core-2`; `editor-1`, `editor-2`) | `UNIT_SHARD=<k>/2 UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>' WERROR=1 tools/build.sh unit-tests`, plus in `core-1` the scalar picking rerun and, when planned, the crash ctests (`UNIT_CTEST=crash`: "Native crash diagnostics"); each part after compiling half the objects (`UNIT_BUILD_PART=<k>/2`) and taking the other half from the other part (below); in the advisory run with `--gtest_shuffle --gtest_random_seed=<seed>` added (below) |
 | `asan` (one job per test binary: `core`, `editor`) | `SANITIZE=address,undefined UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>-*GpuSlow*' tools/build.sh unit-tests`, the unit lane's filter (on a PR: below) without the `*GpuSlow*` suites (the nightly runs them under ASan); the editor job prints how much of x86-64's 2 GiB relocation reach its test binary uses (`tools/ci/reloc_reach.py`) |
-| `htmlui` (`htmlui-1`, `htmlui-2`) | `HTMLUI_SHARD=<k>/2 JASPER_HTMLUI_PERF_SLACK=3 tools/build.sh htmlui-tests`: each builds the tree from the lane's cache and runs half the suites (below); `htmlui-1` saves the cache |
+| `htmlui` (`htmlui-1`, `htmlui-2`) | `HTMLUI_SHARD=<k>/2 JASPER_HTMLUI_PERF_SLACK=3 WERROR=1 tools/build.sh htmlui-tests`: each builds the tree from the lane's cache and runs half the suites (below); `htmlui-1` saves the cache |
 | `mcp` (one job per shard) | `tools/ci/mcp_shard.sh <k> build/ci-plan`: the CI suite's planned files, `-j 2`, without the fixture project |
 | `smoke` | `SMOKE_METHOD=compile tools/smoke-test.sh tools/fixtures/post-processing`, the prebuilt `tools/fixtures/unified-lighting` and a project from each template |
 | `web` | `tools/build.sh web && tools/build.sh web-gate`; the queue and full runs also the `core-utilities` and `texture-formats` gate projects, which a push builds without their gates |
@@ -1828,7 +1836,9 @@ it; the next run's `changes` reads it.
 - Both build through `build-release.yml`: every player variant of `engine/player/variants.json`, each with
   its engine library archives (`ENGINELIB=1`, S102 R1, R2: Android one per ABI, Windows a second compile
   without `/Z7`), checked in its job (`tools/ci/enginelib_check.sh`, AC2) and uploaded apart
-  (`enginelib-archives-*`); `player-hashes` checks that every release player has its archive
+  (`enginelib-archives-*`); each job also checks that its release runtimes' binaries have no symbols
+  (`tools/ci/check_stripped.py`, content-bundles R60; macOS, not the iOS static libraries), as do the
+  smoke lane for its Linux player and AC7 for the Android packages; `player-hashes` checks that every release player has its archive
   (`tools/ci/check_enginelib.py`) and hashes both kinds; then the editors embedding their hashes, launch checks,
   `SHA256SUMS`, and a draft release that is published once every asset is attached.
 - **Signing**: `tools/ci/macos.sh package` signs the macOS editor's `.app` (in the zip and the dmg)
