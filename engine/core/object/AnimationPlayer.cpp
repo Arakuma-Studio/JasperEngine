@@ -17,7 +17,6 @@
 #include "Log.h"
 #include "System.h"
 #include "io/FileData.h"
-#include "io/ResourcePack.h"
 
 #include <algorithm>
 #include <cmath>
@@ -510,23 +509,15 @@ AnimationStateInfo AnimationPlayer::getStateInfo(const std::string& name) const{
 
 namespace {
 
-    bool assetReadable(const std::string& path){
-        if (ResourcePack::contains(path)) return true;
-        FILE* file = System::instance().platformFopen(FileData::getSystemPath(path).c_str(), "rb");
-        if (!file) return false;
-        std::fclose(file);
-        return true;
-    }
-
     // #532: the editor's Project window and the MCP tools show an asset as "assets/anim/a.anim",
     // the player reads it relative to the assets folder ("anim/a.anim"): a path in the first form
     // that names no file is read in the second (a folder really named "assets" keeps working)
     std::string playerAssetPath(const std::string& path){
-        static const std::string prefix = "assets/";
-        if (path.compare(0, prefix.size(), prefix) != 0) return path;
+        const std::string stripped = FileData::withoutAssetsFolder(path);
+        if (stripped.empty()) return path;
         anim::SubClipReference reference;
         const std::string file = anim::parseSubClipReference(path, reference) ? reference.model : path;
-        return assetReadable(file) ? path : path.substr(prefix.size());
+        return FileData::isAssetReadable(file) ? path : stripped;
     }
 
 }
