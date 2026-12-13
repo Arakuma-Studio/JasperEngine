@@ -180,6 +180,16 @@ namespace jasperengine::editor {
         // Pixel Art Cleanup recipe; any thread
         bool settingsOf(const std::string& assetPath, TextureImportSettings& out, std::string* pixelCleanupRecipe = nullptr);
 
+        // The inferred settings this project's queue wrote into metas since it was attached (R2:
+        // once per texture, at its first use) and the asset folders they are in. Main thread.
+        struct InferredWrites {
+            int count = 0;
+            int reported = 0;               // said on the Console (one line each time the queue settles)
+            std::set<std::string> folders;  // assets-relative
+        };
+        InferredWrites getInferredWrites() const;
+        static std::string inferredWritesMessage(int count, const std::set<std::string>& folders);
+
         TextureCookCache& getCache() { return cache; }
         void setMemoryBudget(uint64_t bytes);
         uint64_t getMemoryBudget() const;
@@ -234,6 +244,7 @@ namespace jasperengine::editor {
         int progressDone = 0;
         int progressTotal = 0;
         bool scanned = false;               // the whole project queued once the index was ready
+        InferredWrites inferredWrites;
 
         bool cookedEntry(const std::string& assetPath, CookedTextureEntry& out);
         bool processingFor(const std::string& assetPath, TextureProcessing& out);
@@ -242,6 +253,7 @@ namespace jasperengine::editor {
         void startSwap(const std::string& assetPath);
         void collectSwaps();
         void writeInferredSettings();
+        void reportInferredWrites();
         void applyCpuRequests();
         void scanProject();
         std::filesystem::path absoluteOf(const std::string& assetPath) const;

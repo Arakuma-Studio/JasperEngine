@@ -231,4 +231,20 @@ TEST(TextureTypeInference, HoleMapStaysReadable){
     EXPECT_TRUE(inferenceHas(hole, TextureSlot::LinearData));
 }
 
+// S14 R2, Deviations 30 (#993): what a cook writes down of an inference
+TEST(TextureTypeInference, WrittenDownOnlyWithEvidence){
+    using U = TextureReferenceUse;
+    const TextureInference none = TextureTypeInference::fromUses({}, "icon.png");
+    EXPECT_FALSE(TextureTypeInference::hasEvidence(none));
+    EXPECT_TRUE(TextureTypeInference::hasEvidence(TextureTypeInference::fromUses({U{TextureSlot::Color, "a"}}, "icon.png")));
+    // what builds before wrote for an unused texture is provisional; anything an edit adds is not
+    TextureImportSettings stored = TextureTypeInference::inferredSettings(none);
+    EXPECT_TRUE(TextureTypeInference::isProvisional(stored));
+    stored.maxSize = 256;
+    EXPECT_FALSE(TextureTypeInference::isProvisional(stored));
+    TextureImportSettings explicitType;
+    explicitType.type = TextureImportType::Default;
+    EXPECT_FALSE(TextureTypeInference::isProvisional(explicitType)) << "an explicit type has no inferredFrom";
+}
+
 }  // namespace TextureTypeInferenceTest_cpp

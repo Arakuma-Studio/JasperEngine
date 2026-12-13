@@ -17,6 +17,7 @@
 #include "ShippingTypes.h"
 #include "util/CommandRunner.h"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -88,6 +89,14 @@ namespace jasperengine::editor::platform {
     // Run cannot reach its packages
     bool androidRuntimeHasDebuggableMarker(const std::filesystem::path& runtimeAndroidDir);
 
+    // The <application> attributes that keep data://bundles/ (files/bundles: content the game can
+    // download again) out of Android's Auto Backup, whose 25 MB quota a large file would exceed
+    // (the whole backup is then skipped): the rules of API 23 to 30 and those of 31 and later, each
+    // when the SDK the manifest is linked against (the target SDK) has its attribute. The rule files
+    // are resources of the player (engine/workspaces/androidstudio/app/src/main/res/xml). "" when
+    // the app is not backed up at all. A template's {{BACKUP_RULES}} marker takes them
+    std::string androidBackupRulesAttributes(bool allowBackup, unsigned int targetSdk);
+
     // the AndroidManifest.xml of a package (the runtime's template with the settings filled in;
     // {{DEBUGGABLE}}, when the template has it, says android:debuggable="true" for a debug package)
     bool writeAndroidManifest(const AndroidPackage& package, const std::string& templateText, std::string& manifest, std::string& error);
@@ -115,6 +124,13 @@ namespace jasperengine::editor::platform {
     // fingerprint (template.json "moved") are already written in. False with error when a sentinel is not there.
     bool writeTemplateManifest(const AndroidPackage& package, const std::string& mergedManifest, const std::vector<std::string>& expected,
                                std::string& manifest, std::string& error);
+
+    // content-bundles R61: the SHA-256 of the certificate of the key the package is signed with (the
+    // project's keystore, its passwords checked as signing checks them), what a protected build binds
+    // its content key to. `bound` false, and no digest, for the debug keystore: a debug-signed build
+    // is not bound (W-ANDROID-DEBUG-KEY says it is not for release)
+    bool androidSigningCertificate(const AndroidPackage& package, CommandRunner& runner, std::vector<BuildWarning>& warnings,
+                                   std::array<uint8_t, 32>& digest, bool& bound, std::string& error);
 
     // the project's selected ABIs (Project Settings > Android > Architectures), in package order
     std::vector<std::string> selectedAndroidAbis(const AndroidProjectSettings& settings);

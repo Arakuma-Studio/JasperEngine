@@ -2786,6 +2786,11 @@ entities:
         boundsMin: [9, 5, 6.9]
         boundsMax: [9, 6.1, 2.4]
         unscaledTime: true
+        avoidObstacles: true
+        obstacleRadius: 0.35
+        obstacleLayers: 5
+        obstacleMinDistance: 1.2
+        obstacleRecoverTime: 0.8
   - type: Entity
     entity: 1088
     name: TextEffectComponent
@@ -3578,3 +3583,53 @@ entities:
             length: 0.4
             direction: x_axis
         teleportDistance: 2
+  - type: Entity
+    entity: 1123
+    name: AmbienceZoneComponent
+    components:
+      transform:
+        position: [122, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      ambiencezone:
+        enabled: false
+        shape: box
+        radius: 8.7
+        size: [3.4, 8.5, 2]
+        priority: 6
+        requireLineOfSight: true
+        events:
+          - path: sounds/parity.soundevent
+        snapshot: "text: [1, 2]"
+        fadeTime: 3.6
+  - type: Entity
+    entity: 1124
+    name: WorldMarkerComponent
+    components:
+      transform:
+        position: [123, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      worldmarker:
+        enabled: false
+        target: 0
+        targetPoint: [4, 5, 6]
+        worldOffset: [0, 2.5, 0]
+        camera: 0
+        offscreen: clamp_to_ellipse
+        padding: 18
+        arrow: 0
+        fadeByDistance: true
+        fadeStart: 12
+        fadeEnd: 40
+        lifetime: 3.5

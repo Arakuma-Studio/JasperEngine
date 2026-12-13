@@ -35,6 +35,7 @@
 #include "component/TextComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/VolumetricCloudsComponent.h"
 #include "render/shadow/ShadowTypes.h"
 #include "render/LodFade.h"
@@ -253,6 +254,7 @@ namespace luabridge
     template<> struct Stack<jasperengine::FogVolumeShape> : EnumWrapper<jasperengine::FogVolumeShape>{};
     template<> struct Stack<jasperengine::FogVolumeFalloff> : EnumWrapper<jasperengine::FogVolumeFalloff>{};
     template<> struct Stack<jasperengine::FogZoneShape> : EnumWrapper<jasperengine::FogZoneShape>{};
+    template<> struct Stack<jasperengine::AmbienceZoneShape> : EnumWrapper<jasperengine::AmbienceZoneShape>{};
     template<> struct Stack<jasperengine::CloudsPreset> : EnumWrapper<jasperengine::CloudsPreset>{};
     template<> struct Stack<jasperengine::CloudsRendering> : EnumWrapper<jasperengine::CloudsRendering>{};
     template<> struct Stack<jasperengine::AtmosphereQuality> : EnumWrapper<jasperengine::AtmosphereQuality>{};

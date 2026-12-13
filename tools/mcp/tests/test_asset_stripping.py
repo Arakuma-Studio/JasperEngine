@@ -227,7 +227,8 @@ async def test_shader_shipped_once(ed: Editor):
 
 # ---- a Development Build names a stripped asset (REQ-10) ----
 
-COMPUTED = """local Computed = {}
+# (a name of its own: the Play check's COMPUTED below loads another file)
+COMPUTED_HIDDEN = """local Computed = {}
 function Computed:init()
   -- a path built at runtime: no literal names the file, so Referenced Only leaves it out
   local name = "textures/" .. "hidden" .. ".png"
@@ -374,7 +375,7 @@ async def test_development_build_names_a_stripped_asset():
         (ed.project / "textures" / "hidden.png").write_bytes(hidden_png())
         await ed.call("sync_files")
         made = await ed.call("create_entity", name="Loader", type="box")
-        await ed.call("create_script", kind="lua", name="Computed", directory="scripts", content=COMPUTED, entity=made["entity_id"])
+        await ed.call("create_script", kind="lua", name="Computed", directory="scripts", content=COMPUTED_HIDDEN, entity=made["entity_id"])
         s = await ed.call("save_project", untitled_scene_dir="scenes")
         await ed.call("edit_build_scenes", action="set_start", scene=s["scenes_in_build"][0]["id"])
         await ed.call("set_project_settings", values={

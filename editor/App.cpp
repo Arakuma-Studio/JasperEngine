@@ -157,6 +157,7 @@
 #include "recorder/RecordInput.h"
 #include "recorder/RecorderSession.h"
 #include "test/PlayData.h"
+#include "bundle/BundlePlaySession.h"
 #include "test/TestRun.h"
 #include "window/TestRunnerWindow.h"
 #include "hub/HubPaths.h"
@@ -4104,6 +4105,12 @@ void editor::App::playStarting(uint32_t) {
     if (pixelart::PixelArtMode::get().playHookRegistered()) pixelart::PixelArtMode::get().playStarting(&project);
 }
 
+void editor::App::applyPlayViewSize() {
+    // until the game's first frame the Engine's view is the last one drawn (a Scene view's)
+    Platform::setShownOrientation(gameWindow->getLayoutOrientation());
+    Platform::setSizes(gameWindow->getRenderWidth(), gameWindow->getRenderHeight());
+}
+
 void editor::App::setupRecorder() {
     recorder::Host host;
     auto playScene = [this]() -> SceneProject* { return project.getScene(project.getPlaySessionSceneId()); };
@@ -5179,7 +5186,9 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
 
     recorder::RecorderSession::get().prepareFrame();
     {
-        // the game's frame: its loads are checked against the build's content (PlayContentCheck)
+        // the game's frame: what it opens is the game's (the Play trace, content bundles R41), and
+        // its loads are checked against the build's content (PlayContentCheck)
+        const bundleplay::GameScope game;
         const StrippedAssets::GameScope gameScope;
         Engine::systemDraw();
     }
@@ -5279,6 +5288,7 @@ bool editor::App::runHiddenGameFrame() {
     }
     // waits for the GPU on Metal first
     recorder::RecorderSession::get().prepareFrame();
+    const bundleplay::GameScope game;
     {
         // a frame run without drawing (hidden window, render off): the game's loads are checked too
         const StrippedAssets::GameScope gameScope;

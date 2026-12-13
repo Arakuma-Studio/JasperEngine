@@ -44,6 +44,7 @@ namespace jasperengine{
 
     struct InstanceData;
     struct ModelSkinBinding;
+    struct SpriteSheetData;
     struct SpriteSlicedMesh;
     struct SpriteFrame;
     struct SpriteFrameGeometryInput;
@@ -208,6 +209,9 @@ namespace jasperengine{
         // Sprite:playTag (S44 R38): the tag's frames at the sheet's durations, at the tag's speed; a
         // step longer than the tag goes round whole loops (or ends it) at once
         static void stepSpriteTag(SpriteComponent& sprite, double dt);
+        // starts the sheet's tag `name` on the sprite; false (one error listing the sheet's tags)
+        // when the sheet has none of that name
+        static bool startSpriteTag(SpriteComponent& sprite, const SpriteSheetData& sheet, const std::string& name, float speed);
         MeshSystem(Scene* scene);
         virtual ~MeshSystem();
 

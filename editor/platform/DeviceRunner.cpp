@@ -971,6 +971,11 @@ namespace {
                 error = "no player at " + FileUtils::pathToGenericUtf8(executable);
                 return false;
             }
+            // the display's windows before it starts: a player window without _NET_WM_PID is a new one
+            const DeviceRuns::HostCapture& capture = DeviceRuns::hostCapture();
+            const std::optional<std::vector<unsigned long>> windows = capture.windows ? capture.windows() : std::nullopt;
+            windowsRecorded = windows.has_value();
+            windowsBefore = windows.value_or(std::vector<unsigned long>());
             std::vector<std::string> argv;
 #ifndef _WIN32
             // a player's stdout into a pipe is block-buffered: line-buffered through stdbuf
@@ -1011,11 +1016,11 @@ namespace {
 
         bool screenshot(std::vector<uint8_t>& png, std::string& error) override {
             const DeviceRuns::HostCapture& capture = DeviceRuns::hostCapture();
-            if (!capture) {
+            if (!capture.capture) {
                 error = "this computer's player cannot be captured here";
                 return false;
             }
-            return capture(playerRunner.processId(), png, error);
+            return capture.capture(playerRunner.processId(), windowsRecorded ? &windowsBefore : nullptr, png, error);
         }
 
         bool installed(const std::string&) override { return true; }
@@ -1023,6 +1028,8 @@ namespace {
     private:
         CommandRunner playerRunner;
         std::thread playerThread;
+        std::vector<unsigned long> windowsBefore;
+        bool windowsRecorded = false;
 
         void halt() {
             playerRunner.cancel();
