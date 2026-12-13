@@ -60,6 +60,8 @@
 #include "component/AudioReverbZoneComponent.h"
 #include "component/LightProbeGroupComponent.h"
 #include "component/AmbienceZoneComponent.h"
+#include "component/LaunchPadComponent.h"
+#include "component/EffectorComponents.h"
 #include "component/VisualEffectComponent.h"
 #include "component/WorldMarkerComponent.h"
 #include "component/PixelPerfectCameraComponent.h"
@@ -1233,6 +1235,42 @@ void prepare<TilemapComponent>(TilemapComponent& tilemap, Entity, CloneContext&)
     tilemap.needUpdateTilemap = true;
 }
 
+// docs/specs/physics-gameplay-volumes.md: a copy aims at the copy of its target, starts with no
+// launches, events or bodies of its own
+template<>
+void prepare<LaunchPadComponent>(LaunchPadComponent& pad, Entity, CloneContext& ctx) {
+    pad.target = ctx.remap(pad.target);
+    pad.onLaunched.clear();
+    pad.runtime = LaunchPadRuntime();
+}
+
+template<>
+void prepare<LaunchPad2DComponent>(LaunchPad2DComponent& pad, Entity, CloneContext& ctx) {
+    pad.target = ctx.remap(pad.target);
+    pad.onLaunched.clear();
+    pad.runtime = LaunchPadRuntime();
+}
+
+template<>
+void prepare<AreaEffectorComponent>(AreaEffectorComponent& effector, Entity, CloneContext&) {
+    effector.runtime = EffectorRuntime();
+}
+
+template<>
+void prepare<AreaEffector2DComponent>(AreaEffector2DComponent& effector, Entity, CloneContext&) {
+    effector.runtime = EffectorRuntime();
+}
+
+template<>
+void prepare<SurfaceEffectorComponent>(SurfaceEffectorComponent& effector, Entity, CloneContext&) {
+    effector.runtime = EffectorRuntime();
+}
+
+template<>
+void prepare<SurfaceEffector2DComponent>(SurfaceEffector2DComponent& effector, Entity, CloneContext&) {
+    effector.runtime = EffectorRuntime();
+}
+
 #ifdef JASPERENGINE_PHYSICS_2D
 template<>
 void prepare<Rigidbody2DComponent>(Rigidbody2DComponent& body, Entity, CloneContext& ctx) {
@@ -1299,6 +1337,9 @@ void prepare<CharacterController2DComponent>(CharacterController2DComponent& con
     controller.groundEntity = defaults.groundEntity;
     controller.groundVelocity = defaults.groundVelocity;
     controller.refusedWithRigidbody = defaults.refusedWithRigidbody;
+    controller.externalVelocity = defaults.externalVelocity;
+    controller.isLaunched = defaults.isLaunched;
+    controller.effected = defaults.effected;
 }
 #endif
 
@@ -1317,6 +1358,9 @@ void prepare<CharacterControllerComponent>(CharacterControllerComponent& control
     controller.groundEntity = defaults.groundEntity;
     controller.groundVelocity = defaults.groundVelocity;
     controller.refusedWithRigidbody = defaults.refusedWithRigidbody;
+    controller.externalVelocity = defaults.externalVelocity;
+    controller.isLaunched = defaults.isLaunched;
+    controller.effected = defaults.effected;
 }
 
 // S96 WP-A: the copy is a wheel of the copied body's vehicle (made at its next step), with the
@@ -1372,6 +1416,7 @@ void prepare<RigidbodyComponent>(RigidbodyComponent& body, Entity, CloneContext&
     for (Collider3D& collider : body.colliders) {
         collider.shape = nullptr;
         collider.surface = nullptr;
+        collider.partSurfaces.clear();
         collider.dirty = true;
         collider.sourceEntity = ctx.remap(collider.sourceEntity);
         collider.receiver = ctx.remap(collider.receiver);
@@ -1600,6 +1645,12 @@ void copyComponents(EntityRegistry* source, Entity sourceEntity, Scene* target, 
     copyComponent<LightProbeGroupComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<AmbienceZoneComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<VisualEffectComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<LaunchPadComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<LaunchPad2DComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<AreaEffectorComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<AreaEffector2DComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<SurfaceEffectorComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
+    copyComponent<SurfaceEffector2DComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<TitleArtRendererComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<SpriteComponent>(source, sourceEntity, signature, target, targetEntity, ctx);
     copyComponent<SpriteSkinComponent>(source, sourceEntity, signature, target, targetEntity, ctx);

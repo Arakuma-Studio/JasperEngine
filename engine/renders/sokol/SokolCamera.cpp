@@ -130,6 +130,7 @@ void SokolCamera::startRenderPass(FramebufferRender* framebuffer, size_t face){
     // a target of a lost render context gives no views: the pass is skipped, where empty
     // attachments would begin a swapchain pass
     pass.swapchain.invalid = pass.attachments.colors[0].id == SG_INVALID_ID && pass.attachments.depth_stencil.id == SG_INVALID_ID;
+    drawnTarget = pass.swapchain.invalid ? nullptr : &framebuffer->backend;
     if (multisample){
         // the samples resolve into the framebuffer at the end and are dropped
         sg_pass resolved = pass;
@@ -199,6 +200,7 @@ void SokolCamera::startSplitRenderPass(FramebufferRender* framebuffer){
     // depth and stencil default to DONTCARE (invalidated on GLES and tilers)
     split.action.depth.store_action = SG_STOREACTION_STORE;
     split.action.stencil.store_action = SG_STOREACTION_STORE;
+    drawnTarget = &framebuffer->backend;
     beginPass(split);
 }
 
@@ -218,6 +220,7 @@ void SokolCamera::resumeRenderPass(FramebufferRender* framebuffer, bool split, b
     resumed.action.colors[0].load_action = loadColor ? SG_LOADACTION_LOAD : SG_LOADACTION_DONTCARE;
     resumed.action.depth.load_action = SG_LOADACTION_LOAD;
     resumed.action.stencil.load_action = SG_LOADACTION_LOAD;
+    drawnTarget = &framebuffer->backend;
     beginPass(resumed);
 }
 
@@ -269,6 +272,10 @@ void SokolCamera::endRenderPass(){
     RenderBackendTime::Scope backendTime;   // (tests: the backend's share of a frame)
     // (the Frame Debugger's preview of this pass, when it asked for it)
     SokolSystem::endPass();
+    if (drawnTarget){
+        drawnTarget->markDrawn();
+        drawnTarget = nullptr;
+    }
 
     if (textureView.id != SG_INVALID_ID){
         sg_destroy_view(textureView);

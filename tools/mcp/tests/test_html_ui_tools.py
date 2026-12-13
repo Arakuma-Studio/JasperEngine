@@ -1040,6 +1040,31 @@ async def test_send_input_target_click(ed: Editor):
         await ed.call("play", action="stop")
 
 
+async def test_send_input_target_in_a_scaled_document(ed: Editor):
+    """#1074: a target is clicked where it is drawn, in canvas px: a document the Canvas Scaler lays out at
+    half the canvas (its px are not canvas px)."""
+    await ensure_scene(ed)
+    await play_scene(ed)
+    settings = await ed.call("get_scene_settings", scene=S["play"])
+    original = (settings["settings"] if "settings" in settings else settings)["canvas_scaler"]
+    await ed.call("set_scene_settings", scene=S["play"], settings={"canvas_scaler": {"mode": "constant_pixel_size", "scale_factor": 2}})
+    try:
+        await ed.call("play", action="start", scene=S["play"])
+        try:
+            await ed.call("wait", frames=10)
+            await ed.console_since(None, limit=1)
+            box = (await ed.call("inspect_ui", entity=S["clicks"], selector="#ok", depth=0))["elements"][0]["box"]
+            r = await ed.call_raw("send_input", {"events": [{"type": "mouse", "action": "click", "target": "#ok"}], "frames_after": 5})
+            ed.check(not r.is_error, r.text)
+            ed.check("tools: ok" in await console_lines(ed), f"the Lua listener ran: {r.text}")
+            point = r.structured["targets"][0]["point"]
+            ed.check(point[0] > box[0] + box[2] / 2 + 10, f"canvas px {point}, not the document px of #ok's box {box}")
+        finally:
+            await ed.call("play", action="stop")
+    finally:
+        await ed.call("set_scene_settings", scene=S["play"], settings={"canvas_scaler": original})
+
+
 async def test_send_input_target_late_resolution(ed: Editor):
     await ensure_scene(ed)
     await play_scene(ed)

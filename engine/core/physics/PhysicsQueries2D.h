@@ -16,6 +16,7 @@
 #include "math/Ray.h"
 #include "math/Vector2.h"
 #include "object/physics/Collision2D.h"
+#include "physics/LaunchSolver.h"
 #include "physics/PhysicsQueryOptions.h"
 
 #include <cstddef>
@@ -63,6 +64,12 @@ namespace jasperengine{
         // the body itself; cast() the nearest hit, castAll() every collider's
         static RayReturn cast(Scene* scene, Entity body, Vector2 direction, float distance, const QueryOptions& options = {});
         static size_t castAll(Scene* scene, Entity body, Vector2 direction, float distance, std::vector<RayReturn>& hits, const QueryOptions& options = {});
+
+        // PhysicsQueries3D::predictTrajectory in the 2D world: points, velocity and gravity in points
+        // (points per second, per second squared), a circle of `radius` points (0: a ray)
+        static RayReturn predictTrajectory(Scene* scene, Vector2 position, Vector2 velocity, Vector2 gravity, float radius,
+                                           const TrajectoryOptions& trajectory, std::vector<Vector3>& points, float& hitTime,
+                                           const QueryOptions& options = {});
 
         // Why the arguments cannot be used, or null (the Lua bindings raise it, C++ logs it)
         static const char* invalidDirection(const Vector2& direction, float distance);

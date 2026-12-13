@@ -4,19 +4,22 @@
 // The hidden state of an exported game's X11 window (engine/platform/linux/X11Visibility;
 // platform-lifecycle spec D3): unmapped, or _NET_WM_STATE_HIDDEN as mutter sets it when it
 // minimizes without unmapping. On the tests' Xvfb (no window manager: the test sets the property
-// itself), on a display connection of its own, not WindowLinux's.
+// itself), on a display connection of its own, not WindowLinux's. And WindowLinux's quit before
+// its window exists (#1073), which the entry point honours instead of dropping.
 
 #if defined(__linux__) && defined(JASPER_TEST_HAS_GPU)
 
 // gtest first: Xlib defines None, Bool and Status as macros, which break its declarations
 #include <gtest/gtest.h>
 
+#include "WindowLinux.h"
 #include "X11Visibility.h"
 
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <functional>
 #include <thread>
 
@@ -137,6 +140,18 @@ TEST_F(X11VisibilityTest, AttachReadsAHiddenWindow){
     X11Visibility adopted;
     adopted.attach(display, window, true);
     EXPECT_TRUE(adopted.isHidden());
+}
+
+// System.quit in a script's init() runs before JasperEngineLinux::init creates the window: there
+// is no window to send WM_DELETE_WINDOW to, so the quit is kept for the entry point to end the run
+TEST(WindowLinuxQuit, BeforeTheWindowIsKept){
+    // in a process of its own: this one may hold the GPU tests' window
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT({
+        if (WindowLinux::handle() != 0 || WindowLinux::quitPending()) std::exit(2);
+        WindowLinux::quit();
+        std::exit(WindowLinux::quitPending() ? 0 : 1);
+    }, ::testing::ExitedWithCode(0), "");
 }
 
 }  // namespace X11VisibilityTest_cpp

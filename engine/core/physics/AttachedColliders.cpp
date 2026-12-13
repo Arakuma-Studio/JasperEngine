@@ -224,6 +224,7 @@ void PhysicsSystem::composeAttached3D(){
                 entry.collider = source;
                 entry.collider.shape = nullptr;
                 entry.collider.surface = nullptr;
+                entry.collider.partSurfaces.clear();
                 entry.collider.dirty = true;
                 entry.collider.position = matrix * source.position;
                 entry.collider.rotation = (rotation * source.rotation).normalized();
@@ -234,6 +235,7 @@ void PhysicsSystem::composeAttached3D(){
                         if (old.child == child.child && old.index == i && old.collider.shape){
                             entry.collider.shape = old.collider.shape;
                             entry.collider.surface = old.collider.surface;
+                            entry.collider.partSurfaces = old.collider.partSurfaces;
                             entry.collider.dirty = false;
                             break;
                         }

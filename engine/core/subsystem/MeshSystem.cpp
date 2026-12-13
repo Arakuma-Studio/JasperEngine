@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "MeshSystem.h"
+#include "physics/PhysicsSurfaces.h"
 #include "model/MeshAsset.h"
 #include "render/RuntimeDecals.h"
 #include "terrain/TerrainEditModule.h"
@@ -4954,6 +4955,13 @@ void MeshSystem::applyTerrainMapSettings(TerrainComponent& terrain){
     }
     // the terrain's heights are read back from its pixels
     terrain.heightMap.setReleaseDataAfterLoad(false);
+    // and its layers' physics materials from its blend weights (docs/specs/physics-gameplay-volumes.md R20),
+    // kept at runtime: the stored releaseDataAfterLoad stays the project's
+    if (PhysicsSurfaces::hasLayerMaterials(terrain)){
+        for (Texture& blendMap : terrain.blendMaps){
+            blendMap.setKeepCpuData(true);
+        }
+    }
 }
 
 unsigned int MeshSystem::loadedVertexCount(const MeshComponent& mesh, const Submesh& submesh){

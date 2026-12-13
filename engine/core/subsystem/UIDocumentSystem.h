@@ -95,7 +95,14 @@ namespace jasperengine{
         void onComponentRemoved(Entity entity, ComponentId componentId) override;  // unload that document
 
         // RenderSystem hooks; one-line delegations to the context
-        void renderOffscreen(const Rect& viewRect);                 // context->render(viewRect)
+        void renderOffscreen(const Rect& viewRect, bool deferScreen = false);   // context->render(viewRect)
+        // #1078: with deferScreen, a screen document whose <img> shows a render target
+        // (UIElement::setTexture) is drawn by renderDeferred instead, which RenderSystem calls after
+        // the cameras that render into targets and before any pass composites the documents; a
+        // frame without such an <img> draws as before. renderDeferred does nothing when nothing
+        // waits (or what waits was another frame's)
+        void renderDeferred();
+        bool isScreenRenderDeferred() const;
         // the screen documents filling the pass's viewport: the camera pass of a Screen Space -
         // Camera scene, or the pass that writes the main camera's output (S92 R13: the uber pass,
         // a blit) of a Screen Space - Overlay one; msaaSamples as below. viewCanvasWidth and

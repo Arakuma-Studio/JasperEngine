@@ -125,6 +125,7 @@ Texture::Texture(const Texture& rhs){
     numFaces = rhs.numFaces;
     loadFromPath = rhs.loadFromPath;
     releaseDataAfterLoad = rhs.releaseDataAfterLoad;
+    keepCpuData = rhs.keepCpuData;
     needLoad = rhs.needLoad;
     minFilter = rhs.minFilter;
     magFilter = rhs.magFilter;
@@ -154,6 +155,7 @@ Texture& Texture::operator=(const Texture& rhs){
         numFaces = rhs.numFaces;
         loadFromPath = rhs.loadFromPath;
         releaseDataAfterLoad = rhs.releaseDataAfterLoad;
+        keepCpuData = rhs.keepCpuData;
         needLoad = rhs.needLoad;
         minFilter = rhs.minFilter;
         magFilter = rhs.magFilter;
@@ -709,7 +711,7 @@ TextureRender* Texture::findRender(TextureRender* fallBackTexture){
         render = TexturePool::get(getRenderId(), type, data, minFilter, magFilter, wrapU, wrapV);
     }
 
-    if (render && releaseDataAfterLoad && data){
+    if (render && releaseDataAfterLoad && !keepCpuData && data){
         for (int f = 0; f < numFaces; f++){
             SystemRender::scheduleCleanup(cleanupTextureFace, new TextureFaceCleanup{data, (size_t)f});
         }
@@ -869,6 +871,14 @@ void Texture::setReleaseDataAfterLoad(bool releaseDataAfterLoad){
 
 bool Texture::isReleaseDataAfterLoad() const{
     return this->releaseDataAfterLoad;
+}
+
+void Texture::setKeepCpuData(bool keep){
+    this->keepCpuData = keep;
+}
+
+bool Texture::isKeepCpuData() const{
+    return this->keepCpuData;
 }
 
 void Texture::releaseData(){

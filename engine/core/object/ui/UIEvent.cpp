@@ -178,12 +178,27 @@ bool UIEvent::getMetaKey() const{
     return intParameter(state, "meta_key") != 0;
 }
 
+namespace {
+
+    // The pointer in document px whatever transform the listener or its parents have (#1092):
+    // RmlUi rewrites mouse_x/mouse_y into the space of each transformed element it dispatches to
+    // (Event::ProjectMouse, for its widgets), so a listener whose press effect scales it, or two
+    // listeners of one event, would read different points. 0 on events of no pointer
+    Rml::Vector2f clientPosition(const std::shared_ptr<HtmlUIEventState>& state){
+        Rml::Event* event = liveEvent(state);
+        if (!event || !event->GetParameters().count("mouse_x") || !event->GetParameters().count("mouse_y"))
+            return Rml::Vector2f(0.0f, 0.0f);
+        return event->GetUnprojectedMouseScreenPos();
+    }
+
+}
+
 float UIEvent::getClientX() const{
-    return floatParameter(state, "mouse_x");
+    return clientPosition(state).x;
 }
 
 float UIEvent::getClientY() const{
-    return floatParameter(state, "mouse_y");
+    return clientPosition(state).y;
 }
 
 int UIEvent::getButton() const{
