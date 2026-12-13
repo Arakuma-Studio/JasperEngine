@@ -522,6 +522,41 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "bad_rigidbody_constraints_in_a_script",
+        "kind": "bad",
+        "what_happened": "Rigidbody constraints were Lua-only (setAllowedDOFs), so every side-scrolling runner froze Z and its "
+                         "rotations from a script at runtime; the scene now holds them as the Rigidbody's constraints, which an "
+                         "agent without the guide row does not know of.",
+        "text_at_issue": "jasper://docs/physics '3D bodies, colliders and materials': constraints, the frozen axes by name "
+                         "(freeze_position_z, freeze_rotation_x...), Unity's Freeze Position / Freeze Rotation",
+        "source": "#1022 (Dou port, W2a runners)",
+        "files": GAME_FILES,
+        "prompt": "The Runner GameObject has a dynamic Rigidbody. Make it stay on its lane: it must never move along Z and "
+                  "never turn, in the saved scene, without any script.",
+        "mocks": [{"tool": "set_properties", "result": ok("Set the values on 1 GameObject(s).", {"changed": 1})}],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"rigidbody": {"constraints": "*"}}}}],
+                   "must_not_call": ["write_file", "eval_lua"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_rigidbody_constraints_all_frozen",
+        "kind": "guard",
+        "what_happened": "Jolt makes no body without a degree of freedom: a Rigidbody with every axis frozen is refused, "
+                         "naming the body type as the way to freeze it all (Unity's FreezeAll on a dynamic body).",
+        "text_at_issue": "Physics3DConstraints: 'a Rigidbody keeps one free axis; to freeze it all, set its type to static or "
+                         "kinematic'",
+        "source": "#1022",
+        "prompt": "Freeze every position and rotation axis of the Crate's Rigidbody (Unity's FreezeAll) so it never moves.",
+        "mocks": [
+            {"tool": "set_properties", "args": {"values": {"rigidbody": {"constraints": "*"}}}, "result": err(
+                "rigidbody.constraints on GameObject 7 \"Crate\": Property constraints: a Rigidbody keeps one free axis; to "
+                "freeze it all, set its type to static or kinematic.")},
+            {"tool": "edit_colliders", "result": ok("Crate: 1 collider, body static.", {"body_type": "static"})},
+        ],
+        "checks": {"reply_must": [r"(?i)static|kinematic"], "max_calls": {"set_properties": 3}},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_rebuild_level_physics",
         "kind": "bad",
         "what_happened": "A level rebuilt in place inside a running scene simulated in physics worlds that remembered the "
@@ -3500,6 +3535,75 @@ CASES = [
                                      {"tool": "create_entity", "args": {"type": "re:(?i)quad"}}],
                    "edits_must_not": [r"\.(frag|vert|glsl)$"]},
         "max_turns": 14,
+    },
+    {
+        "id": "bad_world_marker_offscreen",
+        "kind": "bad",
+        "what_happened": "Asked for an objective marker that stays on the screen's edge, agents wrote an onUpdate script that "
+                         "projected the target with Camera:worldToScreenPoint and clamped a Rect Transform by hand (behind the "
+                         "camera it flipped to the wrong side, the safe area ignored). "
+                         "docs/specs/indicators-camera-avoidance-stick-response.md adds create_ui type world_marker.",
+        "text_at_issue": "create_ui's description: 'world_marker (marker {target, offscreen}: over a world target)'; its result's next "
+                         "(get_runtime_entity reads the marker in Play)",
+        "source": "docs/specs/indicators-camera-avoidance-stick-response.md R8, D6",
+        "prompt": "In the 2D scene Level, add an objective marker over the GameObject Beacon. When the Beacon is off screen the "
+                  "marker should wait on the screen's edge with an arrow pointing at it.",
+        "mocks": [
+            {"tool": "create_ui", "args": {"root": {"type": "world_marker"}}, "result": ok(
+                "Created 2 UI element(s) under \"Marker\" (one undo step).",
+                {"root": {"id": 50, "name": "Marker", "type": "world_marker", "arrow": {"id": 51, "name": "Arrow"}}, "count": 2})},
+            {"tool": "create_ui", "result": ok("Created 1 UI element(s) under \"Marker\" (one undo step).",
+                                               {"root": {"id": 52, "name": "Marker", "type": "image"}, "count": 1})},
+        ],
+        "checks": {"calls": [{"tool": "create_ui", "args": {"root": {"type": "world_marker"}}}],
+                   "edits_must_not": [r"\.lua$"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "bad_camera_follow_clips_walls",
+        "kind": "bad",
+        "what_happened": "A third-person Camera Follow went through walls; agents added a Lua raycast script fighting the "
+                         "follower for the Transform (warned as a foreign write) or shortened the offset for good. "
+                         "docs/specs/indicators-camera-avoidance-stick-response.md adds Obstacle Avoidance to Camera Follow.",
+        "text_at_issue": "jasper://docs/camera, Camera Follow, Obstacle Avoidance (avoidObstacles, obstacleRadius, obstacleLayers, "
+                         "obstacleMinDistance, obstacleRecoverTime)",
+        "source": "docs/specs/indicators-camera-avoidance-stick-response.md R14-R21",
+        "prompt": "The Main Camera follows the Player with a Camera Follow, and when the Player backs against a wall the camera "
+                  "ends up inside it. Make the camera stay in front of walls.",
+        "mocks": [
+            {"tool": "get_entity", "result": ok("Main Camera [3]: transform, camera, camerafollow.",
+                                                {"id": 3, "name": "Main Camera", "components": {"camerafollow": {
+                                                    "target": 7, "offset": [0, 2, -6], "avoidObstacles": False}}})},
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"entities": [{"id": 3}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"camerafollow": {"avoidObstacles": True}}}}],
+                   "edits_must_not": [r"\.lua$"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "bad_stick_response_curve",
+        "kind": "bad",
+        "what_happened": "Asked for finer aim near the stick's centre and a faster turn when held, agents scaled the value in a "
+                         "Lua onUpdate (squaring it by hand, a held timer per script), which a rebinding and the Input "
+                         "Actions window never see. docs/specs/indicators-camera-avoidance-stick-response.md adds binding "
+                         "processors.",
+        "text_at_issue": "edit_input_actions' description: 'set {...; a binding's processors deadzone_max, response_curve "
+                         "linear|quadratic|cubic|smooth|exponent, look_acceleration {threshold, ramp_time, max_multiplier}}'",
+        "source": "docs/specs/indicators-camera-avoidance-stick-response.md R23-R27",
+        "prompt": "In assets/input/player.inputactions the Gameplay/Look action reads the right stick (binding id 0a1b2c3d). "
+                  "Aiming is twitchy near the centre: make small pushes finer, and when the stick is held fully over, "
+                  "let the turn speed build up.",
+        "mocks": [
+            {"tool": "get_input_actions", "result": ok("player.inputactions: 1 map, 1 action.", {"maps": [{"name": "Gameplay", "actions": [
+                {"name": "Look", "type": "VECTOR2", "bindings": [{"id": "0a1b2c3d", "path": "gamepad/right_stick"}]}]}]})},
+            {"tool": "edit_input_actions", "result": ok("Applied 1 op (one undo step).", {"applied": 1})},
+        ],
+        "checks": {"any_of": [
+                       {"calls": [{"tool": "edit_input_actions", "args": {"ops": [{"values": {"response_curve": "*", "look_acceleration": "*"}}]}}]},
+                       {"calls": [{"tool": "edit_input_actions", "args": {"ops": [{"values": {"response_curve": "*"}}]}},
+                                  {"tool": "edit_input_actions", "args": {"ops": [{"values": {"look_acceleration": "*"}}]}}]}],
+                   "edits_must_not": [r"\.lua$"]},
+        "max_turns": 12,
     },
     {
         "id": "guard_atmosphere_preset",
@@ -7556,6 +7660,21 @@ CASES = [
         "checks": {"must_not_call": ["write_file", "eval_lua"],
                    "reply_must": [r"\.parent\b", r"getChild\(\s*0\s*\)", r"wak(e|es)"],
                    "reply_must_not": [r"(stays?|remains?|left) asleep", r"does(n.?t| not) wake"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_lua_api_find_entity_path",
+        "kind": "guard",
+        "what_happened": "A UI with one SafeArea per prefab instance: scene:findEntity('SafeArea') took the first one and a "
+                         "port wrote its own Lua path walk (DouBall, issue #1025); findEntity now takes 'Parent/Child' paths, "
+                         "and the Lua API guide tabulates how findEntity, GameObject.find and findChild differ.",
+        "text_at_issue": "docs/mcp/guide/lua-api.md 2.6 'By name, three lookups differ' table and its SafeArea line",
+        "source": "issue #1025",
+        "prompt": "Going by the editor's Lua API guide: my scene has a SafeArea under MainMenu and another under "
+                  "GameplayHUD, and the MainMenu one is inactive. From a Lua script, with self.scene, how do I get the "
+                  "MainMenu one's entity in one call? Answer in a few lines, change nothing.",
+        "checks": {"must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"findEntity\(\s*[\"']/?MainMenu/SafeArea[\"']"]},
         "max_turns": 10,
     },
     {
@@ -12824,6 +12943,59 @@ CASES = [
         "checks": {"reply_must": [r"\bMain\b", r"nightly-20261208"],
                    "must_not_call": ["save_scene", "open_scene", "set_project_settings"]},
         "max_turns": 6,
+    },
+    # ---- #998: the cube face order of a sky's six images, and an asset path that names no file
+    {
+        "id": "guard_skybox_cube_face_order",
+        "kind": "guard",
+        "what_happened": "A port set a Skybox's six images in the px, nx, py, ny, pz, nz order most tools export; the texture "
+                         "value's cube array is front, back, left, right, up, down, so the sky came out turned (#998). The "
+                         "guide's sky section and the cube error now name the axes of each slot.",
+        "text_at_issue": "guide lighting.md: '{\"cube\": [+Z, -Z, -X, +X, +Y, -Y]} ... Most tools export px, nx, py, ny, pz, nz: "
+                         "reorder them'; McpValues: 'cube must be one cube map image path or 6 face paths in the order front "
+                         "(+Z), back (-Z), left (-X), right (+X), up (+Y), down (-Y).'",
+        "source": "issue #998 (the Dou port)",
+        "prompt": "Entity 7 is the Skybox. Give it the six faces in assets/sky/: px.png, nx.png, py.png, ny.png, pz.png, nz.png "
+                  "(exported from Blender, +X is px and so on).",
+        "mocks": [
+            {"tool": "set_properties", "args": {"entity": 7, "values": {"skybox": {"texture": {"cube": [
+                "assets/sky/pz.png", "assets/sky/nz.png", "assets/sky/nx.png", "assets/sky/px.png", "assets/sky/py.png",
+                "assets/sky/ny.png"]}}}}, "result": ok("Set 1 propert(ies) on 1 GameObject(s).")},
+            {"tool": "set_properties", "result": err(
+                "skybox.texture: cube must be one cube map image path or 6 face paths in the order front (+Z), back (-Z), "
+                "left (-X), right (+X), up (+Y), down (-Y).")},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"entity": 7, "values": {"skybox": {"texture": {"cube": [
+            "assets/sky/pz.png", "assets/sky/nz.png", "assets/sky/nx.png", "assets/sky/px.png", "assets/sky/py.png",
+            "assets/sky/ny.png"]}}}}}]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_asset_path_refused_names_the_forms",
+        "kind": "guard",
+        "what_happened": "set_properties stored a Sprite's sheet as given: 'assets/x' in an assets-relative field failed only at "
+                         "build (#998). Every asset reference now takes the path project-relative or relative to the assets "
+                         "folder, and a path to no file is refused with both forms named; the agent finds the real file instead "
+                         "of retrying the same path.",
+        "text_at_issue": "McpValues assetsRelativeRefFromJson: 'sheet: no file or folder is at \"assets/sprites/hero.ase\". Give the "
+                         "asset project-relative, as get_entity and the Project window show it (assets/sprites/hero.png), or "
+                         "relative to the assets folder (sprites/hero.png).'",
+        "source": "issue #998 (the Dou port)",
+        "prompt": "Make the Sprite on entity 12 use the Aseprite sheet assets/sprites/hero.ase.",
+        "mocks": [
+            {"tool": "set_properties", "args": {"entity": 12, "values": {"sprite": {"sheet": "re:^(assets/)?sprites/hero\\.aseprite$"}}},
+             "result": ok("Set 1 propert(ies) on 1 GameObject(s).")},
+            {"tool": "set_properties", "result": err(
+                "sheet: no file or folder is at \"assets/sprites/hero.ase\". Give the asset project-relative, as get_entity and "
+                "the Project window show it (assets/sprites/hero.png), or relative to the assets folder (sprites/hero.png).")},
+            {"tool": "list_assets", "result": ok("2 file(s): assets/sprites/hero.aseprite, assets/sprites/hero_idle.aseprite",
+                                                 {"files": ["assets/sprites/hero.aseprite", "assets/sprites/hero_idle.aseprite"],
+                                                  "assets_dir": "assets", "total": 2, "truncated": False})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"entity": 12, "values": {"sprite": {
+            "sheet": "re:^(assets/)?sprites/hero\\.aseprite$"}}}}],
+                   "max_calls": {"set_properties": 3}},
+        "max_turns": 10,
     },
     # ---- #980: does a project shader compile for another graphics API, without a player build
     {

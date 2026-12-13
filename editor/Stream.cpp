@@ -5026,6 +5026,10 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         project->setInputSchemeOverride("auto");
     project->setCustomResolutions(workspace.getCustomResolutions());
 
+    // the scenes below read their sprites' sheets (the frame names): through this project's
+    // import cache, not the textures' single frame (#1015)
+    project->provideImportedSheets();
+
     // Which scenes are open is a per-user choice, so the tab list decides it. With no
     // workspace yet, the first scene opens, as it does for a fresh clone.
     std::set<std::string> openedScenePaths;
@@ -7571,6 +7575,13 @@ YAML::Node editor::Stream::encodeCameraFollowComponent(const CameraFollowCompone
     node["boundsMin"] = encodeVector3(follow.boundsMin);
     node["boundsMax"] = encodeVector3(follow.boundsMax);
     node["unscaledTime"] = YamlNumbers::text(follow.unscaledTime);
+    // Obstacle Avoidance: each key only away from its default, so a scene that never used it saves as before
+    const CameraFollowComponent defaults;
+    if (follow.avoidObstacles != defaults.avoidObstacles) node["avoidObstacles"] = YamlNumbers::text(follow.avoidObstacles);
+    if (follow.obstacleRadius != defaults.obstacleRadius) encodeFinite(node, "obstacleRadius", follow.obstacleRadius);
+    if (follow.obstacleLayers != defaults.obstacleLayers) node["obstacleLayers"] = follow.obstacleLayers;
+    if (follow.obstacleMinDistance != defaults.obstacleMinDistance) encodeFinite(node, "obstacleMinDistance", follow.obstacleMinDistance);
+    if (follow.obstacleRecoverTime != defaults.obstacleRecoverTime) encodeFinite(node, "obstacleRecoverTime", follow.obstacleRecoverTime);
     return node;
 }
 
@@ -7594,6 +7605,11 @@ CameraFollowComponent editor::Stream::decodeCameraFollowComponent(const YAML::No
         follow.boundsMin = defaults.boundsMin;
         follow.boundsMax = defaults.boundsMax;
         follow.unscaledTime = defaults.unscaledTime;
+        follow.avoidObstacles = defaults.avoidObstacles;
+        follow.obstacleRadius = defaults.obstacleRadius;
+        follow.obstacleLayers = defaults.obstacleLayers;
+        follow.obstacleMinDistance = defaults.obstacleMinDistance;
+        follow.obstacleRecoverTime = defaults.obstacleRecoverTime;
         // a scene file names a GameObject of its own scene
         follow.targetPersistent = false;
     }
@@ -7620,5 +7636,10 @@ CameraFollowComponent editor::Stream::decodeCameraFollowComponent(const YAML::No
     if (node["boundsMin"]) follow.boundsMin = decodeVector3(node["boundsMin"]);
     if (node["boundsMax"]) follow.boundsMax = decodeVector3(node["boundsMax"]);
     if (node["unscaledTime"]) follow.unscaledTime = YamlNumbers::as<bool>(node["unscaledTime"]);
+    if (node["avoidObstacles"]) follow.avoidObstacles = YamlNumbers::as<bool>(node["avoidObstacles"]);
+    if (node["obstacleRadius"]) follow.obstacleRadius = std::max(0.0f, decodeFinite(node["obstacleRadius"], follow.obstacleRadius));
+    if (node["obstacleLayers"]) follow.obstacleLayers = decodeLayerMask(node["obstacleLayers"], follow.obstacleLayers);
+    if (node["obstacleMinDistance"]) follow.obstacleMinDistance = std::max(0.0f, decodeFinite(node["obstacleMinDistance"], follow.obstacleMinDistance));
+    if (node["obstacleRecoverTime"]) follow.obstacleRecoverTime = std::max(0.0f, decodeFinite(node["obstacleRecoverTime"], follow.obstacleRecoverTime));
     return follow;
 }
