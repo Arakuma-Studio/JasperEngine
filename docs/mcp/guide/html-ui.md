@@ -838,6 +838,30 @@ local tag = doc:getElementById("enemy-tag")
 doc:setWorldAnchor(tag, enemy, Vector3(0, 2, 0))
 ```
 
+**Off-screen indicators.** An options table (last argument, or in place of the offset:
+`doc:setWorldAnchor(el, target, {offset = Vector3(0, 2, 0), offscreen = "clamp", margin = 24})`) turns
+the anchor into an objective marker. `offscreen = "clamp"` keeps the element on the safe area's edge
+less `margin` px while the point is off screen or behind the camera, on the side the point is
+(`"hide"`, the default, hides it behind the camera as above; the margin is a clamp's only).
+`maxDistance` (world units) and `occlusion = true` (a raycast from the camera, the target's own
+hierarchy ignored, at most 4 a frame round robin; `occlusionLayers` a layer mask) are state only. An
+anchor set with options gets, each frame and written on change only: `data-offscreen` (outside the
+area or behind), `data-occluded`, `data-in-range` (always without a maximum), `--anchor-angle`
+(degrees clockwise from up, from the centre of the safe area less the margin toward the point, in 0.5
+degree steps) and `--anchor-distance` (world units from the camera, 0.1 steps); one without options
+gets its position only, as before. Style them in CSS; declare `--anchor-angle: 0deg` on the element so
+`var()` is typed, and centre the element on its point (a clamped one then stays inside).
+`doc:getWorldAnchorState(el)` returns `{onscreen, offscreen, clamped, hidden, occluded, inRange, angle,
+distance, x, y}`; `inspect_ui` lists every anchor of the document under `anchors` with the same state.
+The `hud` template's objective marker (`HudUI:setObjective(go)`) is the pattern:
+
+```css
+.marker { --anchor-angle: 0deg; position: absolute; transform: translate(-50%, -50%); }
+.marker .arrow { display: none; transform: rotate(var(--anchor-angle)) translateY(-30px); }
+.marker[data-offscreen] .arrow { display: block; }
+.marker[data-occluded] { opacity: 0.5; }
+```
+
 ### Scripts inside a document: `<script type="text/lua">`
 
 A document can carry its own Lua, inline or `src="menu.lua"` (relative to the document). Each
@@ -1791,10 +1815,12 @@ downloads each once into `assets/htmlui-imports/` and records it in
 ### Pointer input and pass-through
 
 Documents get the mouse (buttons, move, wheel), multi-touch, the keyboard, gamepads, text with
-IME and the clipboard, in play mode, in exported games and through `send_input`. A pointer event
-goes to the screen documents first (top scene layer first, then higher `sortOrder`), then to the
-component UI, then to documents on meshes, then to the game. Keys, gamepad buttons and text go to
-the focused document before the game.
+IME and the clipboard, in play mode, in exported games and through `send_input`. A press goes to
+the UI in the order it is drawn, top first: documents in Screen Space - Overlay (Above Layers),
+then each scene from the top layer down (its screen documents, higher `sortOrder` first, then its
+component UI); then to documents on meshes, then to the game. The first that takes it stops it:
+a component button of an upper scene takes the press over a document of a lower one. Keys,
+gamepad buttons and text go to the focused document before the game.
 
 **An event a document handles does not reach the game**: not the component UI under it, nor,
 while `Engine.ignoreEventsHandledByUI` is on (the default), the game's `onMouseDown`,
@@ -1806,8 +1832,8 @@ page or the document.**
 
 - The pointer is taken where it is over an element of the document, or over a page (`html` /
   `body`) that paints a background (any colour with alpha, gradient or image).
-- Where a page has neither, the pointer goes on to the next document below (lower
-  `sortOrder` or scene layer), then to the game. A HUD under a transparent menu document still
+- Where a page has neither, the pointer goes on to what is drawn below (a lower `sortOrder`,
+  the scene's component UI, a lower scene layer), then to the game. A HUD under a transparent menu document still
   gets clicks where the menu has nothing, and the game gets the rest.
 - To make a transparent page take every press (a modal, "click outside closes the menu"),
   give it a background (`rgba(0, 0, 0, 0.01)` is enough) or add a press listener (`click`,

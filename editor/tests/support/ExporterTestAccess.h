@@ -125,6 +125,17 @@ namespace jasperengine::editor {
             exporter.result.engineLibraryId = id;
             exporter.fallBackFromPrebuiltEngine(reason);
         }
+
+        // a desktop build's check of its binaries (docs/specs/content-bundles.md R60, R62): whether the
+        // export goes on, its error, and what its result says the check found
+        static bool checkReleaseSymbols(Exporter& exporter, const std::vector<std::filesystem::path>& binaries, bool developmentBuild,
+                                        std::string& error, std::string& found) {
+            exporter.config.developmentBuild = developmentBuild;
+            const bool ok = exporter.checkReleaseSymbols(binaries, true, "make a Development Build");
+            error = exporter.getProgress().errorMessage;
+            found = exporter.getResult().symbolCheck;
+            return ok;
+        }
     };
 
 }

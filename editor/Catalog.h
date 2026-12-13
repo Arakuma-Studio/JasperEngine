@@ -117,6 +117,9 @@ namespace jasperengine::editor{
         // a Vertex Colors field (V1 R15): its data reads again when `data` changed and its streams bind
         // again (enabled, format, initial value)
         UpdateFlags_VertexColors        = (uint64_t)1 << 58,
+        // a terrain layer's Physics Material: its heightfield colliders take the layers again
+        // (docs/specs/physics-gameplay-volumes.md R21)
+        UpdateFlags_Terrain_Physics     = (uint64_t)1 << 59,
         // handlers that touch the whole scene, must be masked out when applying all flags
         UpdateFlags_SceneWide = UpdateFlags_Scene_Mesh_Reload | UpdateFlags_Scene_Mesh_Variant | UpdateFlags_Reflection_Probe_Recapture_All
     };
@@ -286,12 +289,25 @@ namespace jasperengine::editor{
         // hair, tails and cloth swinging after the animation (skeleton-sharing-spring-bones-variations.md R17)
         SpringBonesComponent,
         // a place whose Sound Events and snapshot play while the listener is in it (docs/specs/ambience-zones.md R7)
-        AmbienceZoneComponent
+        AmbienceZoneComponent,
+        // a UI element pinned over a world target (indicators-camera-avoidance-stick-response R8)
+        WorldMarkerComponent,
+        // a place with its own post-processing look, blended by the camera's position
+        // (docs/specs/scene-rendering-controls.md R1)
+        PostProcessingVolumeComponent,
+        // Launch Pads and Unity's Area and Surface Effectors, 3D and 2D
+        // (docs/specs/physics-gameplay-volumes.md)
+        LaunchPadComponent,
+        LaunchPad2DComponent,
+        AreaEffectorComponent,
+        AreaEffector2DComponent,
+        SurfaceEffectorComponent,
+        SurfaceEffector2DComponent
     };
 
     // The last ComponentType: loops over every type (MCP lists, name lookups) run to it.
     // Move it with each new type appended above.
-    constexpr ComponentType LastComponentType = ComponentType::AmbienceZoneComponent;
+    constexpr ComponentType LastComponentType = ComponentType::SurfaceEffector2DComponent;
     constexpr int ComponentTypeCount = static_cast<int>(LastComponentType) + 1;
     // (S12's name for it)
     constexpr ComponentType LAST_COMPONENT_TYPE = LastComponentType;

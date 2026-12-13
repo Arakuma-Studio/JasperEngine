@@ -2073,8 +2073,17 @@ OVERRIDES[('UIDocument', 'setWorldAnchor')] = {
     'doc': ["Pins `element` (of this screen document) over a GameObject, or a fixed world point: each frame, after",
             "everything moved, its left and top become the document px of the point (+ `offset`, world units) seen",
             "through `camera` (the target scene's camera by default); hidden while the point is behind the camera",
-            "or the GameObject inactive. Give the element position: absolute."],
-    'overloads': [([('element', 'UIElement'), ('target', 'EntityHandle|Vector3'), ('offset?', 'Vector3'), ('camera?', 'Camera')], '')],
+            "or the GameObject inactive. Give the element position: absolute. `options`: offscreen \"hide\" or \"clamp\"",
+            "(to the safe area's edge less `margin` px), `maxDistance`, `occlusion` (a budgeted raycast, `occlusionLayers`);",
+            "the element gets data-offscreen, data-occluded, data-in-range and --anchor-angle, --anchor-distance."],
+    'overloads': [([('element', 'UIElement'), ('target', 'EntityHandle|Vector3'), ('offset?', 'Vector3'), ('camera?', 'Camera'),
+                    ('options?', 'UIWorldAnchorOptions')], ''),
+                  ([('element', 'UIElement'), ('target', 'EntityHandle|Vector3'), ('options', 'UIWorldAnchorOptions')], '')],
+}
+OVERRIDES[('UIDocument', 'getWorldAnchorState')] = {
+    'doc': ["The element's anchor state at the last update (nil without an anchor): on screen, clamped, hidden,",
+            "occluded, in range, the angle toward the point (degrees clockwise from up), its distance and left, top."],
+    'overloads': [([('element', 'UIElement')], 'UIWorldAnchorState?')],
 }
 OVERRIDES[('Scene', 'hasComponent')] = {
     'doc': ["Whether `entity` exists and has the component of the wrapper `className` (\"Mesh\", \"Camera\"...);",
@@ -2512,7 +2521,7 @@ OVERRIDES.update({
         'doc': ['Makes the data:// folder and the missing ones above it: true, or nil and the message.'],
         'overloads': [([('path', 'string')], 'true?, string?')]},
     ('File', 'list'): {
-        'doc': ['Names of the files and folders in a data:// folder, sorted, or nil and the message.'],
+        'doc': ['Names of the files and folders in a data://, asset:// or lua:// folder, sorted, or nil and the message.'],
         'overloads': [([('dir', 'string')], 'string[]?, string?')]},
     ('PlayerPrefs', 'getInt'): {
         'doc': ["Unity's PlayerPrefs.GetInt: the stored integer, or `default` (0) when the key is not there."],
@@ -2538,6 +2547,18 @@ OVERRIDES.update({
     ('PlayerPrefs', 'setString'): {
         'doc': ['Stores a string (Json.encode a table to store it).'],
         'overloads': [([('key', 'string'), ('value', 'string')], '')]},
+})
+
+# #1000: Base64 (UtilClassesLua.cpp) over Lua byte strings; decode's text usually comes from a save
+OVERRIDES.update({
+    ('Base64', 'encode'): {
+        'doc': ['RFC 4648 Base64 of `bytes` (any bytes, zeros included), standard alphabet (+ /), padded with =.',
+                'A non-string raises.'],
+        'overloads': [([('bytes', 'string')], 'string')]},
+    ('Base64', 'decode'): {
+        'doc': ['The bytes of standard Base64 `text` (padding optional, right when present), or nil and why:',
+                'whitespace, the URL-safe - _ and other characters are refused, never raised.'],
+        'overloads': [([('text', 'string')], 'string?, string?')]},
 })
 
 # coroutines (binding/CoroutineClassesLua.cpp, lua_CFunctions of ScriptScheduler.cpp): the wait
@@ -3061,6 +3082,11 @@ PROPERTY_OVERRIDES = {
     ('Coroutine', 'owner'): ('ScriptInstance?', False),
     # the GameObject a Camera Follow follows (its scene or the persistent one), nil without one
     ('CameraFollow', 'target'): ('GameObject?', False),
+    ('CameraFollow', 'obstructedBy'): ('GameObject?', False),
+    # indicators-camera-avoidance-stick-response R8: a World Marker's GameObjects, of any scene
+    ('WorldMarker', 'target'): ('GameObject?', False),
+    ('WorldMarker', 'camera'): ('Camera?', False),
+    ('WorldMarker', 'arrow'): ('GameObject?', False),
     ('HttpRequest', 'response'): ('HttpResponse|nil', False),
     # #252: one proxy per element (HtmlUIClassesLua.cpp pushElementProxy), views of the element
     ('UIElement', 'style'): ('UIStyle', False),
@@ -3073,6 +3099,8 @@ PROPERTY_OVERRIDES = {
     ('RayReturn', 'gameObject'): ('GameObject|nil', False),
     ('RayReturn', 'rigidbody'): ('Rigidbody|Rigidbody2D|nil', False),
     ('RayReturn', 'transform'): ('GameObject|nil', False),
+    # docs/specs/physics-gameplay-volumes.md R23: the material of the part hit, nil without one
+    ('RayReturn', 'physicsMaterial'): ('PhysicsMaterial|nil', False),
     ('NativeCall', 'errorMessage'): ('string|nil', False),
     ('HttpResponse', 'headers'): ('table<string, string>', True),
     ('HttpResponse', 'body'): ('string', False),
@@ -3283,6 +3311,21 @@ for _name, _shape, _args in (
     OVERRIDES[('Physics', 'check' + _name)] = {
         'doc': [f'Whether any collider touches the {_shape}, stopping at the first (Unity Physics.Check{_name}).'],
         'overloads': [([('scene', 'Scene')] + _args + _Q3, 'boolean')]}
+# docs/specs/physics-gameplay-volumes.md R4: the launch solver and the arc's sweep (PhysicsLaunchLua.cpp,
+# lua_CFunctions); options: stubs/Physics.lua
+for _cls, _vec, _units in (('Physics', 'Vector3', ''), ('Physics2D', 'Vector2', ' (points)')):
+    OVERRIDES[(_cls, 'solveLaunch')] = {
+        'doc': [f'The velocity that takes a point from `from` to `to`{_units} under gravity: given options.flightTime (always',
+                'reaches) or options.speed with arc "low" or "high". Returns velocity, flightTime; nil, minSpeed when the speed',
+                'cannot reach. options.rigidbody takes its gravity, damping and the fixed step so the body lands on `to`.',
+                'An optional Scene first gives the gravity (else the current scene\'s).'],
+        'overloads': [([('scene?', 'Scene'), ('from', _vec), ('to', _vec), ('options', 'LaunchSolveOptions')], f'{_vec}|nil, number')]}
+    OVERRIDES[(_cls, 'predictTrajectory')] = {
+        'doc': [f'The arc of a point launched at `velocity`{_units}, one point per fixed step, and the first collider a sphere',
+                'of options.radius (0: a ray) swept along it hits (triggers ignored unless options.triggers says).',
+                'Returns points, hit (nil for none), time (the hit\'s, else the last point\'s).'],
+        'overloads': [([('scene?', 'Scene'), ('position', _vec), ('velocity', _vec), ('options?', 'TrajectoryQueryOptions')],
+                       f'{_vec}[], RayReturn|nil, number')]}
 OVERRIDES[('Physics', 'closestPoint')] = {
     'doc': ['The point of a convex collider nearest to `point`, `point` itself inside (Unity Physics.ClosestPoint);',
             'an error for a mesh or heightfield collider.'],
@@ -3364,6 +3407,24 @@ OVERRIDES[('InputActions', 'startRebind')] = {
                     ('options?', '{groups?: string[], exclude?: string[], cancel?: string|false, timeout?: number}'),
                     ('onComplete?', 'fun(result: {status: string, action: string, bindingId: string, path: string})')],
                    'boolean')]}
+# indicators-camera-avoidance-stick-response R8: a timed marker (a ping) from a template
+OVERRIDES[('WorldMarker', 'spawn')] = {
+    'doc': ['A copy of `template` (a GameObject with a World Marker, made active under the same parent) or an instance',
+            'of a prefab path whose root has one (under `options.parent`), aimed at the world point `point` of',
+            '`options.scene` (the main scene by default) and destroyed after `options.lifetime` game seconds (the',
+            'template\'s Lifetime when left out). nil when nothing was made.'],
+    'overloads': [([('template', 'GameObject|string'), ('point', 'Vector3'),
+                    ('options?', '{lifetime?: number, scene?: Scene, parent?: GameObject}')], 'WorldMarker?')]}
+# indicators-camera-avoidance-stick-response R26: a player's per-binding scale and invert
+_PROCESSOR_OVERRIDE = '{scale?: number, invert?: boolean, invertX?: boolean, invertY?: boolean}'
+OVERRIDES[('InputActions', 'setBindingProcessorOverride')] = {
+    'doc': ['A player\'s run-time sensitivity and invert of a binding (a settings screen): `scale` and `invert`',
+            'replace the asset\'s, `invertX` / `invertY` flip one component after. nil or {} removes it. Saved and',
+            'loaded with saveOverrides / loadOverrides, cleared by resetOverrides.'],
+    'overloads': [([('bindingId', 'string'), ('override?', _PROCESSOR_OVERRIDE)], '')]}
+OVERRIDES[('InputActions', 'getBindingProcessorOverride')] = {
+    'doc': ['The binding\'s player override, nil without one.'],
+    'overloads': [([('bindingId', 'string')], _PROCESSOR_OVERRIDE + '?')]}
 OVERRIDES[('InputActions', 'getConflicts')] = {
     'doc': ['The bindings of enabled maps in the same group as the binding with its path.'],
     'overloads': [([('action', 'string'), ('bindingId', 'string')],
@@ -3477,6 +3538,33 @@ OVERRIDES[('VisualEffect', 'onMarker')] = {
     'doc': ['Calls `handler` each time playback crosses the marker going forward (never on a seek); replaces the',
             'previous handler of that marker.'],
     'overloads': [([('marker', 'string'), ('handler', 'fun(name: string)')], '')]}
+
+# Runtime decals (docs/specs/scene-rendering-controls.md R32, R39, R40; DecalProjectorLua.cpp): plain
+# lua_CFunctions taking an options table (DecalSpawnOptions in engine/core/script/binding/stubs/Decals.lua)
+OVERRIDES[('Decals', 'spawn')] = {
+    'doc': ['Puts a decal on the opaque meshes and Terrain in a box centred on `point`, projected along `-normal`;',
+            '`size` is a number (a square as deep as wide) or a Vector3 (width, height, depth). `material` is a',
+            '`.material` on a mesh of the running scenes, or a texture path drawn alpha-blended. Returns its handle,',
+            'or nil with the reason in the log when nothing can receive it. Drawn from the next frame (clipped on',
+            'a job); a full pool (Decals.max()) recycles the oldest non-permanent decal; a moving receiver drops it.',
+            '`local id = Decals.spawn("Decals/hole.png", hit.point, hit.normal, 0.2, {lifetime = 20, fade = 2})`'],
+    'overloads': [([('material', 'string'), ('point', 'Vector3'), ('normal', 'Vector3'), ('size', 'number|Vector3'),
+                    ('options?', 'DecalSpawnOptions')], 'integer|nil')]}
+OVERRIDES[('Decals', 'remove')] = {
+    'doc': ['Removes the decal; false when it is not alive.'],
+    'overloads': [([('handle', 'integer')], 'boolean')]}
+OVERRIDES[('Decals', 'clear')] = {
+    'doc': ['Removes every runtime decal of the scene (default Engine.scene).'],
+    'overloads': [([('scene?', 'Scene')], '')]}
+OVERRIDES[('Decals', 'count')] = {
+    'doc': ['The live runtime decals of the scene (default Engine.scene), those still being clipped included.'],
+    'overloads': [([('scene?', 'Scene')], 'integer')]}
+OVERRIDES[('Decals', 'max')] = {
+    'doc': ['The pool size: Project Settings > Graphics > Decals > Max Decals under the Device Tier\'s Max Decals.'],
+    'overloads': [([], 'integer')]}
+OVERRIDES[('Decals', 'isAlive')] = {
+    'doc': ['Whether the decal is still there (not removed, recycled, replaced, expired or dropped by its receiver).'],
+    'overloads': [([('handle', 'integer')], 'boolean')]}
 
 # HTML UI (phase 1, p1-lua): the element API's lua_CFunctions (they take Lua functions and
 # option tables, and raise errors with no C++ object alive)
@@ -3843,6 +3931,9 @@ PROPERTY_OVERRIDES[('Fog', 'profile')] = ('FogProfile|nil', False)
 PROPERTY_OVERRIDES[('AmbienceZoneComponent', 'events')] = ('string[]', True)
 PROPERTY_OVERRIDES[('AmbienceZoneComponent', 'size')] = ('Vector3', True)
 PROPERTY_OVERRIDES[('FogZone', 'profile')] = ('FogProfile|nil', False)
+# scene-rendering-controls.md R13: a .postprofile path or nil, and the resolved settings (a copy)
+PROPERTY_OVERRIDES[('PostProcessingVolume', 'profile')] = ('string|nil', False)
+PROPERTY_OVERRIDES[('Scene', 'resolvedPostProcessing')] = ('PostProcessingSettings', True)
 
 # S48 PixelFX player: lua_CFunctions taking a GameObject, an effect name and an options table
 # (PixelFXOptions in engine/core/script/binding/stubs/PixelFX.lua)

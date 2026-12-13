@@ -3,9 +3,15 @@
 The component UI (Image, Text, Button, Panel, Scrollbar, Progressbar, InputField, Layout Group:
 Unity's uGUI) built with `create_ui` or GameObject > UI. Layout rules: the `create_ui` and
 `set_rect_layout` tool descriptions. Here: Canvas Group, Buttons (states, transitions, keyboard,
-gamepad and TV navigation), UI scaling (Canvas Scaler), text outline and shadow, text effects,
-particles in the UI. The HTML/CSS UI is a separate system (`jasper://docs/html-ui`)
+gamepad and TV navigation), UI scaling (Canvas Scaler), fitting text to its box, text in the 3D
+world, text outline and shadow, text effects, particles in the UI. The HTML/CSS UI is a separate system (`jasper://docs/html-ui`)
 that shares the Canvas Scaler and has `text-effect` and `<particle-system>`.
+
+Across scenes (a UI scene over a level, the persistent scene over both) a press and the mouse's
+hover go to what is drawn on top: the UI of the later scene layer, documents or component UI.
+What blocks them is what blocks them inside a scene and from the game: any active, visible Image
+(transparent too) unless it ignores events or a Canvas Group stops raycasts; a GameObject
+without an Image lets the press through.
 
 ## Canvas Group
 
@@ -291,6 +297,20 @@ camera draws y down, so there Top and Bottom swap on screen. `fontSizeUnit: em` 
 `fontSize` as the em square (CSS, TMP: about 10% larger glyphs than the default `pixel_height`).
 In Lua, `text.width` and `text.height` are final right after `text.text = ...`.
 
+## Fit text to its box (Best Fit, Auto Size)
+
+When a title or label is cut off, or changes with the language: Auto Size, Unity's Best Fit and
+TMP's Auto Size. The Text draws at the largest whole font size from `fontSizeMin` to `fontSizeMax`
+that fits its fixed box. Give it the box with `set_rect_layout {size}` (it fixes the Text's Width
+and Height), then `set_properties {text: {autoSize: true, fontSizeMin: 18, fontSizeMax: 72}}`.
+Inspector: Text > Auto Size; Lua `text.autoSize`, `text.effectiveFontSize` the size it fitted.
+
+## Text in the 3D world
+
+A Text is a UI element laid out in canvas pixels, in a 3D scene too. For text placed and sized in
+the world (Unity's TextMesh, a World Space canvas): a UI Document with `render_mode: "world"`
+(`jasper://docs/html-ui`, World Space documents).
+
 ## Text outline and shadow
 
 `Text` (TMP's outline and underlay): `outlineWidth` (UI units outside the glyph edge), `outlineColor`,
@@ -349,6 +369,33 @@ gradient with Mix Add is a Wave layer (amplitude `0.3 x A` em, duration T, phase
 Gradient layer (duration T, spread r, mix add, its stops); Grow and Unfold map one to one (duration,
 spread = ratio, amplitude A); Sketch is Shake (amplitude `0.1 x A`); Repeat is `loop`, AutoPlay `autoPlay`, ForWords
 `forWords`. TMP Effect runs on unscaled time, as the default here.
+
+## World Marker (objective markers, nameplates, pings)
+
+A World Marker (component `worldmarker`, GameObject > UI > World Marker, `create_ui` type
+`world_marker` with `marker {target, target_point, world_offset, camera, offscreen, padding,
+fade_by_distance, fade_start, fade_end, lifetime}`) keeps its Rect Transform's pivot over a world
+target, each frame of Play after the cameras moved. It goes in a UI scene (a HUD scene attached to
+the gameplay scene): the world is the target's scene, or the main scene for a point. Off screen or
+behind the camera, Off-screen **Hide** hides it (nameplates, health bars); **Clamp to Edge** and **Clamp
+to Ellipse** keep it on the Safe Area's edge less Padding (UI units), on the side the target is, with
+its **Arrow** child turned toward the target (shown only while clamped; its art points up). **Fade By
+Distance** drives the GameObject's Canvas Group alpha from 1 at Fade Start to 0 at Fade End (world
+units). **Lifetime** (game seconds) destroys it: a ping. While enabled it owns its Transform's x and y
+(its anchors are turned off). In a scene drawn through a perspective camera it holds and warns once.
+
+A scene file can name a Target of its own scene only; a HUD scene's marker gets a gameplay object
+from Lua: `marker.target = enemy` (any scene). `get_runtime_entity` shows `worldmarker.runtime`
+{on_screen, clamped, behind, screen_position (canvas px), arrow_angle (degrees clockwise from up),
+distance, alpha, age}; move the camera (`set_runtime_property`) and read it to check a marker.
+
+```lua
+local marker = self.object:getWorldMarker()
+marker.target = enemy                       -- a GameObject of the gameplay scene
+if marker.isClamped then print(marker.arrowAngle) end
+-- a 3-second ping at a point of the main scene, copied from a hidden template marker
+WorldMarker.spawn(pingTemplate, hitPoint, {lifetime = 3})
+```
 
 ## Particles in the UI
 

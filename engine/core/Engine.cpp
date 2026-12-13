@@ -125,6 +125,7 @@
 #include "picking/PickCache.h"
 #include "profiler/FrameTimes.h"
 #include "profiler/PerfSampler.h"
+#include "profiler/LoadTiming.h"
 #include "profiler/Profile.h"
 #if JASPERENGINE_PROFILER
 #include "profiler/EngineProfiling.h"
@@ -227,6 +228,7 @@ int Engine::smoothStartFramesLeft = 0;
 int Engine::maxFixedStepsPerFrame = 0;
 uint64_t Engine::droppedFixedSteps = 0;
 bool Engine::reportedDroppedFixedSteps = false;
+bool Engine::reportedScriptFixedDeltatime = false;
 
 double Engine::updateTime = 1.0 / 60.0; //60Hz
 double Engine::projectUpdateTime = 1.0 / 60.0;
@@ -265,6 +267,8 @@ bool Engine::releasingScenesGpu = false;
 std::atomic<bool> Engine::viewLoaded = false;
 std::atomic<bool> Engine::paused = false;
 bool Engine::gameEventsPaused = false;
+bool Engine::gameFrameCounted = true;
+bool Engine::drawEventsWithoutDraw = false;
 bool Engine::gameTimeHeld = false;
 bool Engine::osPaused = false;
 bool Engine::nativePaused = false;
@@ -632,6 +636,18 @@ bool Engine::advanceGameClocks(Scheduler& scheduler, double frameTime) {
     scheduler.advance(TimeDomain::Unscaled, frameTime);
     scheduler.advance(TimeDomain::Frames, 1.0);
     return true;
+}
+
+bool Engine::isGameFrameCounted() {
+    return gameFrameCounted;
+}
+
+void Engine::setDrawEventsWithoutDraw(bool on) {
+    drawEventsWithoutDraw = on;
+}
+
+bool Engine::getDrawEventsWithoutDraw() {
+    return drawEventsWithoutDraw;
 }
 
 bool Engine::areGameEventsPaused() {
@@ -1543,6 +1559,16 @@ double Engine::getFixedDeltatime(){
     return fixedDeltatime;
 }
 
+double Engine::getScriptFixedDeltatime(){
+    if (!reportedScriptFixedDeltatime){
+        reportedScriptFixedDeltatime = true;
+        Log::warn("Engine.fixedDeltatime is the capture frame time (now %g; 0 in a normal game and in an exported one), "
+                  "not the fixed step: read Time.fixedDeltaTime for the fixed step, Time.captureDeltaTime for this value. "
+                  "Logged once per Play", fixedDeltatime);
+    }
+    return fixedDeltatime;
+}
+
 void Engine::setDevelopmentBuild(bool development){
     developmentBuild = development;
 }
@@ -2370,6 +2396,12 @@ namespace {
 
 void Engine::systemInit(int argc, char* argv[], System* system, bool startProject){
     jobs::markMainThread();
+#ifndef JASPERENGINE_EDITOR
+    // a player's startup, to the first frame after its first scene loaded (the Load Profiler,
+    // docs/specs/profiler-attribution.md R13; the editor's startup is its Play start)
+    loadtiming::beginLoad(loadtiming::Kind::Startup, std::string());
+    loadtiming::phase("Engine Init");
+#endif
 
     System::setSystemInstance(system);
     // the thread that delivers async results (MainThreadQueue)
@@ -2433,6 +2465,7 @@ void Engine::systemInit(int argc, char* argv[], System* system, bool startProjec
 }
 
 void Engine::systemStartProject(){
+    loadtiming::phase("Project Init");
     #ifndef NO_LUA_INIT
     LuaBinding::init();
     // native plugins' init hooks (Apple +jasperInit) before any script can call them
@@ -2456,6 +2489,8 @@ const ShaderCreationSettings& Engine::getShaderCreationSettings(){
 }
 
 void Engine::systemViewLoaded(){
+    // within a player's startup, whatever phase it was in goes on after
+    const loadtiming::PhaseScope rendererSetup("Renderer Setup");
     SystemRender::setup();
     // which graphics API and context the game really runs on (support, and the checks that a
     // gles3 player runs on an OpenGL ES context)
@@ -2716,6 +2751,8 @@ bool Engine::isReadySignalled(){
 }
 
 void Engine::systemFramePresented(){
+    // the Load Profiler's first frame is the first present after a load's drawn frame
+    loadtiming::onFramePresented();
     if (!readySignalled || presentedSinceReady >= PRESENTED_FRAMES_SIGNAL)
         return;
     if (++presentedSinceReady == PRESENTED_FRAMES_SIGNAL)
@@ -2775,6 +2812,7 @@ void Engine::runFrame(bool draw){
     SystemRender::setViewTag(SystemRender::FRAME_STATS_FRAME);
 
     Logger::setFrame(++drawnFrames);
+    gameFrameCounted = false;
     // the game's main-loop heartbeat, and what a hang report says about the frames
     diag::heartbeat();
     diag::watchdog::setFrameInfo(drawnFrames, static_cast<float>(framePeriod * 1000.0));
@@ -2953,8 +2991,11 @@ void Engine::runFrame(bool draw){
         vfx::ScreenCollector::instance().clear();
 #endif
         // input scripts apply what is due into the pending window this frame latches, as the
-        // recorded run's events arrived before it
-        if (input::ScriptRunner::isActive())
+        // recorded run's events arrived before it; not while the game's events are paused (the
+        // editor's Play pause, a player held until ready): the game stands still, so a replay
+        // does too, and a Step's frame (its events let go) is one replay frame
+        const bool scriptsRun = input::ScriptRunner::isActive() && !gameEventsPaused;
+        if (scriptsRun)
             input::ScriptRunner::beforeFrame(true);
         // the input of the frame: the events since the last running frame (Input.h), then
         // the actions it drives (their callbacks, onButtonDown / onButtonUp run here, before the
@@ -2976,6 +3017,7 @@ void Engine::runFrame(bool draw){
             gameFrames++;
         totalGameTime += frameDelta;
         totalGameFrames++;
+        gameFrameCounted = true;
         // the scenes' game-time clocks (Scene::getSceneTime), before the fixed steps, so the
         // physics, the update and the draw of the frame see one value; a paused scene holds
         for (int i = 0; i < scenes.size(); i++)
@@ -3120,7 +3162,7 @@ void Engine::runFrame(bool draw){
         }
         ScriptScheduler::updatePhase();
         Engine::onPostUpdate.call();
-        if (input::ScriptRunner::isActive())
+        if (scriptsRun && input::ScriptRunner::isActive())
             input::ScriptRunner::afterUpdate();
         if (input::InputRecorder::isActive())
             input::InputRecorder::afterUpdate();
@@ -3148,6 +3190,11 @@ void Engine::runFrame(bool draw){
                 // the HTML elements pinned over GameObjects (#258) follow them there too
                 scenes[i]->getSystem<UIDocumentSystem>()->updateWorldAnchors(true);
             }
+        }
+        // the World Markers (indicators-camera-avoidance-stick-response R10): after every scene's
+        // cameras and the late pass, so a marker of a HUD scene sees this frame's gameplay camera
+        for (int i = 0; i < scenes.size(); i++) {
+            scenes[i]->getSystem<UISystem>()->updateWorldMarkers((float)frameDelta);
         }
         // what was for this frame only (the virtual sources' deltas) goes
         Input::endFrame();
@@ -3178,6 +3225,10 @@ void Engine::runFrame(bool draw){
     const bool gpuCreationIdleForDraw = SystemRender::isGpuCreationIdle();
     // the next frames' creation budget, once the transition has moved
     SystemRender::setGpuCreationCoveredBudget(coveredCreationBudgetForFrame(framePeriod * 1000.0));
+
+    // a frame that does not draw (a replay's Fast Forward) still calls what scripts subscribe to
+    if (!draw && drawEventsWithoutDraw)
+        Engine::onDraw.call();
 
     if (draw){
         Engine::onDraw.call();
@@ -3257,6 +3308,27 @@ void Engine::runFrame(bool draw){
 
     // Coroutine.waitForEndOfFrame: after the draw (nothing when the update did not run)
     ScriptScheduler::endOfFramePhase();
+
+    // the Load Profiler: the first frame after a load, then the frame its uploads settled (before
+    // updateLoading, so a load marked Loaded below counts its first frame from the next one)
+    // (an undrawn frame, a hidden window's, counts as simulated, never as the first frame: that is
+    // the present of a drawn one, Engine::systemFramePresented)
+    if (loadtiming::isLoadOpen()){
+        loadtiming::PendingWork pending;
+        bool loaded = false;
+        if (draw){
+            const GpuCreationStats creation = SystemRender::getGpuCreationStats();
+            pending.uploads = (uint32_t)SystemRender::getDeferredUploadCount();
+            pending.shaders = (uint32_t)creation.pendingShaders;
+            pending.pipelines = (uint32_t)creation.pendingPipelines;
+            pending.textures = (uint32_t)TextureDataPool::getLoadingCount();
+            loaded = areScenesLoaded(false);
+        }
+        loadtiming::onFrameCommitted(draw, loaded, pending);
+    }else if (loadtiming::recordingFlag.load(std::memory_order_relaxed)){
+        // an MCP lease running out
+        loadtiming::onFrameCommitted(false, false, loadtiming::PendingWork());
+    }
 
     // after the draw, so the new scenes are drawn loaded before the loading scene goes
     SceneManager::updateLoading();
@@ -3445,6 +3517,7 @@ bool Engine::isReleasingScenesGpu(){
 }
 
 void Engine::systemShutdown(){
+    loadtiming::abandonLoad();
 #ifndef JASPERENGINE_EDITOR
     // teardown is watched on its own window; the job system is not read past here
     if (engineOwnsDiagnostics) diag::watchdog::beginShutdownWatch();
@@ -3764,6 +3837,8 @@ void Engine::resetApplicationState(){
     // the step cap a script set, and the drops of the last Play (S96 WP-E)
     maxFixedStepsPerFrame = 0;
     resetDroppedFixedSteps();
+    // the next Play warns again on its first read of Engine.fixedDeltatime
+    reportedScriptFixedDeltatime = false;
 }
 
 bool Engine::isFocused(){
@@ -3907,12 +3982,14 @@ bool Engine::transformCoordPos(float& x, float& y){
     return ((x >= 0) && (x <= canvas.x) && (y >= 0) && (y <= canvas.y));
 }
 
-// ---- input. Order per pointer event (phase-1 spec §3.6.1, §3.15): HTML UI screen documents,
-// top scene layer first (the first scene whose document consumes stops the document walk);
-// then the component UI of every scene, except that a scene whose document took a press does
-// not give it to its component UI; then the documents on meshes (texture mode), which the
-// screen-space UI covers; then the game, unless the UI consumed it and ignoreEventsHandledByUI
-// is set. Keys and text: documents, then the game, then the component UI.
+// ---- input. Order of a press (phase-1 spec §3.6.1 Deviations, #1009): the screen-space UI in
+// the order it is drawn, top first: the documents drawn over every scene (the debug overlay's,
+// Screen Space - Overlay (Above Layers)), then each scene from the top layer down, its screen
+// documents, then its component UI; the first that takes it stops the walk (dispatchPress). Then
+// the documents on meshes (texture mode), which the screen-space UI covers; then the game, unless
+// the UI consumed it and ignoreEventsHandledByUI is set. Moves: documents top first, then the
+// component UI top first, covered under the scene the pointer is over. Keys and text: documents,
+// then the game, then the component UI.
 
 namespace {
 
@@ -3988,6 +4065,50 @@ namespace {
                 return scene;
         }
         return nullptr;
+    }
+
+    // A press, in the order the screen-space UI is drawn, top first (#1009, #1081): the documents
+    // drawn over every scene (the debug overlay's, Screen Space - Overlay (Above Layers)), then each
+    // scene from the top layer down, its screen documents (drawn over its component UI) then its
+    // component UI. The first that takes the press ends the walk: a document's never reaches the
+    // component UI (ui-multitouch); the component UI of the scenes under one that took it hears a
+    // press elsewhere (UISystem::eventOnPointerDownCovered). documentScene: the scene whose
+    // document took it, or null; componentUI: a scene's component UI took it.
+    struct PressRoute {
+        Scene* documentScene = nullptr;
+        bool componentUI = false;
+    };
+
+    PressRoute dispatchPress(const std::vector<Scene*>& scenes, const std::function<bool(UIDocumentSystem*)>& documentEvent,
+                             const std::function<bool(UISystem*)>& componentEvent, const std::function<void(UISystem*)>& coveredEvent){
+        PressRoute route;
+        const auto aboveLayers = [](Scene* scene){
+            return scene == DebugOverlay::getScene() || scene->getHtmlUiRenderMode() == UIRenderMode::OVERLAY_ABOVE_LAYERS;
+        };
+        for (Scene* scene : documentScenesTopFirst(scenes)){
+            if (!aboveLayers(scene))
+                break;
+            if (canSendDocumentEvents(scene) && documentEvent(scene->getSystem<UIDocumentSystem>().get())){
+                route.documentScene = scene;
+                return route;
+            }
+        }
+        for (auto it = scenes.rbegin(); it != scenes.rend(); ++it){
+            Scene* scene = *it;
+            if (!route.componentUI && !aboveLayers(scene) && canSendDocumentEvents(scene) &&
+                    documentEvent(scene->getSystem<UIDocumentSystem>().get())){
+                route.documentScene = scene;
+                return route;
+            }
+            if (!canSendUIEvents(scene))
+                continue;
+            UISystem* ui = scene->getSystem<UISystem>().get();
+            if (route.componentUI)
+                coveredEvent(ui);
+            else if (componentEvent(ui))
+                route.componentUI = true;
+        }
+        return route;
     }
 
     // A release reaches the documents of every scene not turned off, even one a loading scene
@@ -4345,22 +4466,17 @@ void Engine::systemTouchStart(int pointer, float x, float y){
         uiEventReceived = false;
         const std::vector<Scene*> scenes = getInputScenes(false);
 
-        // screen documents are in front of the component UI (one they consume does not reach
-        // it), which is in front of the documents on meshes
-        Scene* documentScene = dispatchToDocuments(scenes, [&](UIDocumentSystem* documents){
+        // the screen-space UI in the order it is drawn, top first, each finger on its own; it is
+        // in front of the documents on meshes
+        const PressRoute route = dispatchPress(scenes, [&](UIDocumentSystem* documents){
             return documents->eventOnPointerDown(pointer, D_MOUSE_BUTTON_1, x, y, Input::getModifiers(), true, false);
+        }, [&](UISystem* ui){
+            return ui->eventOnPointerDown(pointer, D_MOUSE_BUTTON_1, x, y, true);
+        }, [&](UISystem* ui){
+            ui->eventOnPointerDownCovered(pointer, D_MOUSE_BUTTON_1, true);
         });
-        if (documentScene)
+        if (route.documentScene || route.componentUI)
             uiEventReceived = true;
-
-        // per pointer: a finger a document took never reaches the component UI (ui-multitouch)
-        if (!documentScene){
-            for (Scene* scene : scenes){
-                if (canSendUIEvents(scene))
-                    if (scene->getSystem<UISystem>()->eventOnPointerDown(pointer, D_MOUSE_BUTTON_1, x, y, true))
-                        uiEventReceived = true;
-            }
-        }
 
         if (dispatchToWorldDocuments(scenes, uiEventReceived, false, [&](UIDocumentSystem* documents, bool covered){
                 return documents->dispatchWorldPointer(pointer, D_MOUSE_BUTTON_1, x, y, Input::getModifiers(), PointerPhase::DOWN, true, covered);
@@ -4578,23 +4694,20 @@ void Engine::systemMouseDown(int button, float x, float y, int mods){
         uiEventReceived = false;
         const std::vector<Scene*> scenes = getInputScenes(false);
 
-        // screen documents are in front of the component UI (one they consume does not reach
-        // it), which is in front of the documents on meshes
-        Scene* documentScene = dispatchToDocuments(scenes, [&](UIDocumentSystem* documents){
+        // the screen-space UI in the order it is drawn, top first; it is in front of the
+        // documents on meshes. The mouse's buttons are the component UI's pointers -1, -2, -3
+        // (Unity); the built-in widgets take the left one only
+        const bool componentButton = button >= D_MOUSE_BUTTON_LEFT && button <= D_MOUSE_BUTTON_MIDDLE;
+        const PressRoute route = dispatchPress(scenes, [&](UIDocumentSystem* documents){
             return documents->eventOnPointerDown(0, button, x, y, mods, false, false);
+        }, [&](UISystem* ui){
+            return componentButton && ui->eventOnPointerDown(-1 - button, button, x, y, false);
+        }, [&](UISystem* ui){
+            if (componentButton)
+                ui->eventOnPointerDownCovered(-1 - button, button, false);
         });
-        if (documentScene)
+        if (route.documentScene || route.componentUI)
             uiEventReceived = true;
-
-        // the mouse's buttons are pointers -1, -2, -3 (Unity); the built-in widgets take the
-        // left one only. A press a document took never reaches the component UI.
-        if (!documentScene && button >= D_MOUSE_BUTTON_LEFT && button <= D_MOUSE_BUTTON_MIDDLE){
-            for (Scene* scene : scenes){
-                if (canSendUIEvents(scene))
-                    if (scene->getSystem<UISystem>()->eventOnPointerDown(-1 - button, button, x, y, false))
-                        uiEventReceived = true;
-            }
-        }
 
         if (dispatchToWorldDocuments(scenes, uiEventReceived, false, [&](UIDocumentSystem* documents, bool covered){
                 return documents->dispatchWorldPointer(0, button, x, y, mods, PointerPhase::DOWN, false, covered);
@@ -4710,12 +4823,13 @@ void Engine::systemMouseMove(float x, float y, int mods){
             }
         }
 
-        // over a component UI element (hovered, not only pressed) the world is covered
+        // over a component UI element (hovered, not only pressed) the world is covered, and so is
+        // the component UI of the scenes drawn under it (#1009): top layer first
         bool overComponentUI = false;
-        for (Scene* scene : scenes){
-            if (canSendUIEvents(scene)){
-                UISystem* ui = scene->getSystem<UISystem>().get();
-                if (ui->eventOnPointerMove(-1, x, y, false))
+        for (auto it = scenes.rbegin(); it != scenes.rend(); ++it){
+            if (canSendUIEvents(*it)){
+                UISystem* ui = (*it)->getSystem<UISystem>().get();
+                if (ui->eventOnPointerMove(-1, x, y, false, overComponentUI))
                     uiEventReceived = true;
                 if (ui->isPointerOverUI(-1))
                     overComponentUI = true;
@@ -5293,16 +5407,14 @@ bool Engine::dispatchCursorPointer(CursorPhase phase, float x, float y){
         return dispatchCursorMove(x, y);
     const std::vector<Scene*> scenes = getInputScenes(false);
     if (phase == CURSOR_DOWN){
-        Scene* documentScene = dispatchToDocuments(scenes, [&](UIDocumentSystem* documents){
+        const PressRoute route = dispatchPress(scenes, [&](UIDocumentSystem* documents){
             return documents->eventOnPointerDown(0, button, x, y, 0, false, false);
+        }, [&](UISystem* ui){
+            return ui->eventOnPointerDown(-1 - button, button, x, y, false);
+        }, [&](UISystem* ui){
+            ui->eventOnPointerDownCovered(-1 - button, button, false);
         });
-        consumed = documentScene != nullptr;
-        if (!documentScene){
-            for (Scene* scene : scenes){
-                if (canSendUIEvents(scene) && scene->getSystem<UISystem>()->eventOnPointerDown(-1 - button, button, x, y, false))
-                    consumed = true;
-            }
-        }
+        consumed = route.documentScene || route.componentUI;
         if (dispatchToWorldDocuments(scenes, consumed, false, [&](UIDocumentSystem* documents, bool covered){
                 return documents->dispatchWorldPointer(0, button, x, y, 0, PointerPhase::DOWN, false, covered);
             }))
@@ -5353,11 +5465,12 @@ bool Engine::dispatchCursorMove(float x, float y){
             consumed = true;
         }
     }
+    // top layer first: the component UI of the scenes under the one the cursor is over is covered
     bool overComponentUI = false;
-    for (auto it = topFirst.rbegin(); it != topFirst.rend(); ++it){
-        if (canSendUIEvents(*it)){
-            UISystem* ui = (*it)->getSystem<UISystem>().get();
-            if (ui->eventOnPointerMove(-1, x, y, false))
+    for (Scene* scene : topFirst){
+        if (canSendUIEvents(scene)){
+            UISystem* ui = scene->getSystem<UISystem>().get();
+            if (ui->eventOnPointerMove(-1, x, y, false, overComponentUI))
                 consumed = true;
             overComponentUI = overComponentUI || ui->isPointerOverUI(-1);
         }

@@ -6,8 +6,10 @@
 
 #include "Scene.h"
 #include "Entity.h"
+#include <cstddef>
 #include <memory>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 
 struct lua_State;
@@ -17,6 +19,9 @@ namespace jasperengine{
     // declare its moves too (= default when it adds no state), else a "move" of it is a copy,
     // which never owns the entity, and the moved-from wrapper takes the entity along.
     class JASPERENGINE_API EntityHandle{
+
+    private:
+        static size_t moveRecordCount;
 
     protected:
         Entity entity;
@@ -97,6 +102,29 @@ namespace jasperengine{
         // moveToScene), this handle follows it (an owning handle watches the new scene)
         void rebind(Scene* scene, Entity entity);
 
+        // ---- move records (#1082): a handle made before ObjectManager::moveToScene (a Lua wrapper
+        // kept in a table, a closure, another script) finds where its GameObject went. It looks only
+        // when it is read and its GameObject may have left (luabridgeRefuseSelf, luabridgeFollowObject):
+        // with no record nothing is looked up.
+
+        // ObjectManager::moveToScene: each moved GameObject of `from` (old id -> new id in `to`);
+        // records that led into one of them lead on to `to` (a chain collapses)
+        static void recordMove(Scene* from, Scene* to, const std::unordered_map<Entity, Entity>& moved);
+        // Drops the records whose destination GameObject was destroyed or whose destination scene
+        // was unloaded or deleted (a destroy pass, every move)
+        static void sweepMoves();
+        // The scene goes away (ObjectManager::forgetScene): records leading into it go. Records out
+        // of it stay while their destination lives: the handles a script kept of the GameObjects
+        // DontDestroyOnLoad took from a level still find them after the level's unload
+        static void forgetMovesInto(Scene* scene);
+        static void clearMoves();
+        // GameObjects with a record (tests, diagnostics)
+        static size_t getMoveRecordCount();
+        static bool hasMoveRecords() { return moveRecordCount != 0; }
+        // This handle's GameObject moved: the handle now names it in its new scene. False when it
+        // has no live record
+        bool followMove();
+
         template <typename T>
         void addComponent() {
             scene->addComponent<T>(entity);
@@ -143,6 +171,13 @@ namespace jasperengine{
     // never enters C++ to be copied (a copy is stamped live: unloadsForCopy). A destroyed
     // GameObject of a loaded scene still passes (GameObject.destroy of it does nothing)
     JASPERENGINE_API const char* luabridgeRefuseArgument(const EntityHandle* handle);
+
+    // A handle read as an argument or by an engine read (PATCHES.md, change 13), before it is copied:
+    // one of a GameObject that moved to another scene follows it. One branch while nothing moved
+    inline void luabridgeFollowObject(EntityHandle* handle){
+        if (EntityHandle::hasMoveRecords())
+            handle->followMove();
+    }
 }
 
 #endif //ENTITYHANDLE_H

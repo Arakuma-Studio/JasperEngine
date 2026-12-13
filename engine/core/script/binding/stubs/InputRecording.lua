@@ -57,3 +57,12 @@ function InputRecording.stopReplay() end
 ---@return boolean|nil ok
 ---@return string? err
 function InputRecording.checkpoint(name, value) end
+
+---Names this moment of the recording that runs (Record Input or InputRecording.start): the editor's
+---replay runs to it (play pause_at, the replay bar's Run To) and benchmark --input splits its
+---numbers there. Refused when nothing records (harmless in a shipped game); 1 to 64 characters, at
+---most 1000 markers
+---@param name string
+---@return boolean|nil ok
+---@return string? err
+function InputRecording.marker(name) end
