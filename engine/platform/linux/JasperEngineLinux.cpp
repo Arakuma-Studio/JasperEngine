@@ -348,6 +348,13 @@ int JasperEngineLinux::init(int argc, char **argv) {
         Engine::setStartScreenSize(platform.width, platform.height);
     Engine::systemInit(argc, argv, new SystemLinux(&inputRouter));
 
+    // a quit asked during the start (an --input-script that cannot run, Engine.quit or
+    // System.quit in init()) found no window to close: the run ends here with its code
+    if (player::RunControl::quitRequested() || WindowLinux::quitPending()) {
+        Engine::systemShutdown();
+        return player::RunControl::finish();
+    }
+
     if (!WindowLinux::openDisplay()) {
         // a CI machine or a container without a display server (R19)
         std::fprintf(stderr, "No X display (DISPLAY is unset or cannot be reached): run the game under "

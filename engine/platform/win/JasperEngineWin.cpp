@@ -433,6 +433,13 @@ int JasperEngineWin::init(int argc, char **argv) {
         Engine::setStartScreenSize(config.width, config.height);
     Engine::systemInit(argc, argv, new SystemWin(&inputRouter));
 
+    // a quit asked during the start (an --input-script that cannot run, Engine.quit or
+    // System.quit in init()) found no window to close: the run ends here with its code
+    if (player::RunControl::quitRequested() || WindowWin::quitPending()) {
+        Engine::systemShutdown();
+        return player::RunControl::finish();
+    }
+
     config.resizable = platform.resizable;
     config.maximized = (platform.windowMode == 1);
     config.windowProc = windowProc;
