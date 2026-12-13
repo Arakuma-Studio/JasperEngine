@@ -39,6 +39,13 @@ namespace {
         return hash;
     }
 
+    // a graph file that is gone leaves the table: written again with the same broken content, it is told again
+    void forgetGoneGraph(const fs::path& projectRoot, const fs::path& path) {
+        std::error_code ec;
+        if (fs::exists(path, ec) || ec) return;
+        graphErrorsLogged().erase(ProjectChecks::projectRelative(projectRoot, path));
+    }
+
 }
 
 reload::GraphFileFindings reload::graphFileFindings(const fs::path& projectRoot, const fs::path& path) {
@@ -110,6 +117,7 @@ void reload::forgetLoggedGraphs() {
 void reload::addGraphFileProblems(Project& project, const fs::path& path, Json& problems) {
     const GraphFileFindings found = graphFileFindings(project.getProjectPath(), path);
     for (const Json& problem : found.problems) problems.push_back(problem);
+    if (found.relative.empty()) forgetGoneGraph(project.getProjectPath(), path);
     logGraphFindings(found);
 }
 
@@ -118,6 +126,8 @@ void reload::reloadGraphs(Context& ctx, const std::vector<fs::path>& external, c
         addGraphFileProblems(ctx.project, path, ctx.result.problems);
         ctx.service.recordDone("graph", path, 0.0);
     }
+    // (removed and moved-away files come as documents)
+    for (const fs::path& path : documents) forgetGoneGraph(ctx.project.getProjectPath(), path);
     std::vector<fs::path> reread = external;
     reread.insert(reread.end(), documents.begin(), documents.end());
     if (!reread.empty()) GraphDocument::filesChanged(reread);
