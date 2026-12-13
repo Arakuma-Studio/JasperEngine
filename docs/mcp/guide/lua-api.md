@@ -1219,6 +1219,16 @@ component (`"Camera"`, `"AudioSource"`, `"Rigidbody"`, `"Sprite"`, ...; `"GameOb
 error). Without `includeInactive`, only active GameObjects (and, for scripts, enabled ones)
 count. A tag the project does not define logs "Tag: X is not defined." and finds nothing.
 
+By name, three lookups differ (a path is names joined by `/`; a leading `/` starts at a root):
+
+| Lookup | Searches | Inactive | `"A/B"` |
+|---|---|---|---|
+| `GameObject.find(path)` | every running scene | skipped | a B whose parent is an A, at any depth |
+| `scene:findEntity(path [, parent])` | one scene (below `parent`) | found | the same; a GameObject's own name with `/` first |
+| `go:findChild(path)` | `go`'s direct children, per name | found | B, a child of A, a child of `go` |
+
+Repeated names (one `SafeArea` per UI prefab): `scene:findEntity("MainMenu/SafeArea")`.
+
 ### 2.7 PrefabAsset / PrefabManager
 
 | Name | Kind |
@@ -1394,7 +1404,7 @@ Entities are plain integers (`0` = none).
 | Method / property | Notes |
 |---|---|
 | `exists` | ro: false once the scene was unloaded or deleted (a Scene kept across a scene load); never raises |
-| `findEntity(name)` / `findEntity(name, parent)` | -> Entity (0 if not found) |
+| `findEntity(name)` / `findEntity(name, parent)` | -> Entity (0 if not found); the lowest id; a path `"A/B"` as in 2.6 (finding objects) |
 | `findByTag(tag)` / `findEntityByTag(tag)` | -> Entity |
 | `findAllByTag(tag)` / `findEntitiesByTag(tag)` | -> table of Entity |
 | `getEntityName(e)`, `setEntityName(e, name)` | |
