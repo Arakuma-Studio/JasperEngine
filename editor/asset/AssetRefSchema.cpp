@@ -329,6 +329,8 @@ namespace {
         row(Scope::SceneFile, "cppScripts[].path", Shape::Asset, AssetType::Script, Base::Project, Kind::CppScript);
         row(Scope::SceneFile, "cppScripts[].headerPath", Shape::Asset, AssetType::Script, Base::Project, Kind::CppScript);
         row(Scope::SceneFile, "childScenes[]", Shape::Asset, AssetType::Scene, Base::Project, Kind::ChildScene);
+        // the scene's String Tables (content-bundles R48): what its bundle carries of the texts
+        row(Scope::SceneFile, "stringTables", Shape::AssetList, AssetType::StringTable, Base::Project, Kind::SceneSettings);
 
         row(Scope::Project, "scenes[].filepath", Shape::Asset, AssetType::Scene, Base::Project, Kind::SceneList);
         row(Scope::Project, "standalonePrefabs[]", Shape::PrefabRef, AssetType::Prefab, Base::Project, Kind::ScenePrefabList);

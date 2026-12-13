@@ -7,7 +7,8 @@
 #   - apksigner verify --verbose: v2 signed; zipalign -c -P 16 4 passes;
 #   - aapt2 dump badging: the project's applicationId, versionCode and label;
 #   - bundletool validate passes on the .aab;
-#   - unzip -l: only the selected ABIs (the universal APK both; each per-ABI APK its own).
+#   - unzip -l: only the selected ABIs (the universal APK both; each per-ABI APK its own);
+#   - tools/ci/check_stripped.py: no symbol table, debug section or engine export in their libraries.
 #
 #   tools/build.sh linux                                   # the editor install
 #   PLAYER_PLATFORM=android PLAYER_FLAVOURS=release tools/build.sh players   # or players install
@@ -68,6 +69,9 @@ tools/build.sh exec android bash -euo pipefail -c "
     [[ \"\$abis\" == 'arm64-v8a x86_64' ]] || { echo \"FAIL: the bundle holds the ABIs '\$abis'\"; exit 1; }
     echo \"ok: UnifiedLighting.aab: bundletool validate passes, ABIs \$abis\"
 "
+# docs/specs/content-bundles.md R60: every library in the release packages stripped, the engine's exporting the
+# JNI entry points alone (the editor's build checked the runtime's libraries before packaging them)
+python3 -I tools/ci/check_stripped.py "$OUT/apk" "$OUT/apk-per-abi" "$OUT/aab" || { echo "FAIL: a release package's library carries symbols" >&2; exit 1; }
 if [[ -s "$OUT/stubs/ran.log" ]]; then
     cat "$OUT/stubs/ran.log"
     echo "FAIL: the build ran a tool a prebuilt Android build must not need" >&2

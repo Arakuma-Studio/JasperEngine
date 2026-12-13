@@ -140,7 +140,9 @@ TEST(PlayerInstall, AnotherEditorVersionIsNotUsed) {
 
 // The editor cooks its own format: a runtime that reads an older minor would skip what is newer,
 // so it is not used unless --allow-player-mismatch asks for it (the error names the fix); a
-// runtime of a newer minor is
+// runtime of a newer minor is. One from before prefabs by GUID (PREFAB_GUID_MINOR, content-bundles
+// R12, R47) reads no build of this editor, so not even --allow-player-mismatch takes it. (While the
+// cooked minor is PREFAB_GUID_MINOR, every older runtime is one of those.)
 TEST(PlayerInstall, APlayerOfAnOlderContentMinorIsNotUsed) {
     static_assert(jasperengine::cook::FORMAT_MINOR > 0, "an older minor exists");
     // what a build without a Build Profile writes: the cooked files' format
@@ -154,10 +156,24 @@ TEST(PlayerInstall, APlayerOfAnOlderContentMinorIsNotUsed) {
     PlayerInfo old = info(sha256Hex(BINARY));
     old.contentFormatVersion = major + std::to_string(jasperengine::cook::FORMAT_MINOR - 1);
     ASSERT_TRUE(PlayerRuntimes::install(writeArchive(dir / "old.zip", BINARY, old), dir / "old", installed, warnings, error, &none)) << error;
-    EXPECT_FALSE(PlayerRuntimes::find(ID, dir / "old", false, error).has_value());
-    EXPECT_NE(error.find("reads content format " + old.contentFormatVersion + ", older than the " + writes +
-                         " this editor writes: update the player runtime"), std::string::npos) << error;
-    EXPECT_TRUE(PlayerRuntimes::find(ID, dir / "old", true, error).has_value()) << error;
+    if (jasperengine::cook::FORMAT_MINOR - 1 >= jasperengine::cook::PREFAB_GUID_MINOR) {
+        EXPECT_FALSE(PlayerRuntimes::find(ID, dir / "old", false, error).has_value());
+        EXPECT_NE(error.find("reads content format " + old.contentFormatVersion + ", older than the " + writes +
+                             " this editor writes: update the player runtime"), std::string::npos) << error;
+        EXPECT_TRUE(PlayerRuntimes::find(ID, dir / "old", true, error).has_value()) << error;
+    }
+
+    // a runtime before prefabs by GUID: refused, with or without --allow-player-mismatch
+    PlayerInfo beforeGuids = info(sha256Hex(BINARY));
+    beforeGuids.contentFormatVersion = major + std::to_string(jasperengine::cook::PREFAB_GUID_MINOR - 1);
+    const std::string guids = major + std::to_string(jasperengine::cook::PREFAB_GUID_MINOR);
+    ASSERT_TRUE(PlayerRuntimes::install(writeArchive(dir / "guids.zip", BINARY, beforeGuids), dir / "guids", installed, warnings, error, &none)) << error;
+    for (bool allowMismatch : {false, true}) {
+        EXPECT_FALSE(PlayerRuntimes::find(ID, dir / "guids", allowMismatch, error).has_value());
+        EXPECT_NE(error.find("reads content format " + beforeGuids.contentFormatVersion + ", older than the " + guids +
+                             " every build needs (prefabs by GUID): update the player runtime"), std::string::npos) << error;
+        EXPECT_TRUE(PlayerRuntimes::findVariants(ID, dir / "guids", allowMismatch).empty());
+    }
 
     PlayerInfo newer = info(sha256Hex(BINARY));
     newer.contentFormatVersion = major + std::to_string(jasperengine::cook::FORMAT_MINOR + 1);

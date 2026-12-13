@@ -109,7 +109,8 @@ namespace jasperengine::editor {
         // lacks: content above the cooked files' layout (a Build Profile's game.json) is never run
         // by a runtime that would ignore it, nor is a Build Profile's build (`buildProfile`) by a
         // runtime older than BUILD_PROFILE_MINOR, which ignores game.json's profile and defines
-        // whatever the cooked layout's minor. `content` "": a build without a Build Profile
+        // whatever the cooked layout's minor, nor is any build by a runtime older than
+        // PREFAB_GUID_MINOR, which reads no build of this editor. `content` "": a build without a Build Profile
         // (cook::buildContentFormatVersion)
         static std::optional<PlayerInfo> find(const std::string& id, const std::filesystem::path& override, bool allowMismatch,
                                               std::string& error, const std::string& content = std::string(), bool buildProfile = false);

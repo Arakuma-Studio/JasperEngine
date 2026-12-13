@@ -2,7 +2,9 @@
 
 A Play with a 2 MB clip (Auto: streamed) and two small decoded ones: the three are counted, the stream
 holds 0 bytes, `largest` is sorted by bytes, a decoded clip holds frames x 4 bytes (mono float), and a
-destroySound through eval_lua drops its clip from the count.
+destroySound through eval_lua drops its clip from the count. And (#973) a script's AudioSystem.preload
+reaches Loaded, or Failed for a missing file, with no second request, in a Play that loads clips
+asynchronously as a Play with a sound device does.
 
 Oracles: the frame counts of the WAVs this test writes, and SoundPool's streaming threshold (1 MiB).
 """
@@ -46,5 +48,28 @@ async def test_play_state_clips(ed: Editor):
         clips = (await ed.call("get_play_state"))["audio"]["clips"]
         ed.check_eq(clips["count"], 2, f"destroySound freed a.wav: {clips}")
         ed.check("sounds/a.wav" not in {c["path"] for c in clips["largest"]}, f"{clips}")
+    finally:
+        await ed.call("play", action="stop")
+
+
+async def test_preload_reaches_its_state_by_itself(ed: Editor):
+    write_tone(ed.project / "sounds/pre.wav", seconds=0.5)
+    await ed.call("sync_files")
+    scene = (await ed.call("create_scene", name="Preload", type="2D", path="scenes/Preload.scene"))["scene"]["id"]
+    await ed.call("save_scene", scene=scene)
+    # no capture: without a sound device a Play would mix on the deterministic driver, where clips
+    # load synchronously (editor/Project.cpp preparePlayAudioCapture, SoundPool::loadClip)
+    await ed.call("audio_session", action="arm", capture=False)
+    await ed.call("play", action="start", scene=scene, fixed_fps=60, auto_pause=True)
+    try:
+        values = (await ed.call("eval_lua", code="""
+            return AudioSystem.preload('sounds/pre.wav'), AudioSystem.getLoadState('sounds/pre.wav'),
+                   AudioSystem.preload('sounds/none.wav'), AudioSystem.getLoadState('sounds/none.wav')"""))["values"]
+        ed.check_eq(values, [True, 1, True, 1], "both load asynchronously: Loading after the preload")
+        await ed.call("wait", until="AudioSystem.getLoadState('sounds/pre.wav') ~= AudioLoadState.Loading and "
+                                    "AudioSystem.getLoadState('sounds/none.wav') ~= AudioLoadState.Loading", frames=600)
+        states = (await ed.call("eval_lua", code="""
+            return AudioSystem.getLoadState('sounds/pre.wav'), AudioSystem.getLoadState('sounds/none.wav')"""))["values"]
+        ed.check_eq(states, [2, 3], "Loaded and Failed, with no second preload")
     finally:
         await ed.call("play", action="stop")

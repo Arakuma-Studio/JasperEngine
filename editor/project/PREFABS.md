@@ -161,8 +161,8 @@ marked modified (`SceneProject::prefabRefsChanged`). Paths inside prefab files a
 memory only (`resolveRegistryPrefabRefs`); the files get the new hint when saved anyway.
 Renaming or moving a prefab rewrites nothing on disk but the project's standalone list.
 
-Exported games: generated code sets `PrefabComponent::{name, path, guid}` on spawned
-roots, and PrefabManager registers every prefab of the build with its id, name and GUID;
+Exported games: the cooked prefab sets `PrefabComponent::{name, path, guid}` on spawned
+roots, and PrefabManager registers every prefab of the build by its GUID, with its name;
 Prefab script properties find theirs by GUID (section 18).
 
 ## 4. Missing Prefab
@@ -1101,16 +1101,20 @@ targetRoot)` copies them, across registries too (Play copies from a template sce
 - Resolution at runtime: by GUID in `PrefabManager` (registered with GUIDs), the path only
   when the property has no GUID or the registry entry has none.
 
-### The build's prefabs and their ids (`collectAllPrefabs`)
+### The build's prefabs and their handles (`collectAllPrefabs`)
 
-One list for Play (`registerPrefabManager`) and the export (`Generator::configure` ->
-`main.cpp`): the prefabs scenes list (`sceneProject.prefabs`: instances, Missing Prefabs,
+One list for Play (`registerPrefabManager`) and the build (`SceneCooker::cookPrefabs` ->
+game.json): the prefabs scenes list (`sceneProject.prefabs`: instances, Missing Prefabs,
 and, through `updateScenePrefabs` -> `addScriptPrefabReferences`, the prefabs the scene's
 Prefab script properties reference, saved in the scene file's `prefabs:` so closed scenes
 keep them), the open scenes' script references as they are now, the standalone list, then
 everything those prefabs nest or their scripts reference, to any depth; files that exist
-only. Sorted by path: the id is the position + 1, the same in Play and the export,
-whatever is loaded. `loadBuildPrefabs()` (from `writeSceneSource` and Play) loads them all
+only. Sorted by path, whatever is loaded. A build cooks each one to `prefabs/<guid>.jpfb` and
+game.json lists them by GUID (content-bundles R12): no file name or entry depends on what else
+the build holds. The id Lua and C++ see is a handle `PrefabManager::registerPrefab(guid, name,
+factory)` hands out in registration order (1, 2, 3, ... for game.json's list, the same in Play);
+a later registration gets the next handle, and registering a GUID again replaces its factory
+under the handle it had. `loadBuildPrefabs()` (from `writeSceneSource` and Play) loads them all
 so `writePrefabSources` writes their sources; `appendPrefabCppScripts` adds the C++ scripts
 of those prefabs to the build (a prefab only scripts instantiate can carry C++ scripts
 no scene holds).
@@ -1127,12 +1131,13 @@ dropped, and the GameObjects kept (`playPrefabTemplates`). Each instantiate is t
 
 ### Export
 
-`main.cpp`: `PrefabManager::registerPrefab(id, name, guid, create_prefab_<name>)` per
-prefab, then `ObjectManager::setCppScriptHooks(initEntityScripts, cleanupEntityScripts)`.
+`player::runGame` (the prebuilt player and a Compile build alike):
+`PrefabManager::registerPrefab(guid, name, factory)` per prefab of game.json, the factory
+reading its cooked file, then `ObjectManager::setCppScriptHooks(initEntityScripts, cleanupEntityScripts)`.
 `scene_scripts.cpp` has, next to `initScripts` / `cleanupScripts`, those two functions
 (`extern "C"`; Play's script library exports them and `Conector::connect` hands them to
-the engine, `disconnect` takes them back). Factories build each instance in generated
-code: no file reading at runtime.
+the engine, `disconnect` takes them back). Factories build each instance from the cooked
+prefab, its file read once.
 
 ### Timings
 
