@@ -15,6 +15,7 @@
 #include "dialogue/DialogueProgram.h"
 #include "dialogue/DialogueRunner.h"
 #include "dialogue/DialogueVariables.h"
+#include "graph/Graph.h"
 #include "graph/GraphDocument.h"
 #include "graph/GraphRegistry.h"
 #include "io/watch/FileWatchService.h"
@@ -26,6 +27,7 @@
 #include "subsystem/MeshSystem.h"
 #include "texture/Texture.h"
 #include "Log.h"
+#include "util/AssetDatabase.h"
 #include "util/PngWriter.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VisualEffectDocument.h"
@@ -36,6 +38,7 @@
 #include <chrono>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <thread>
 
 namespace HotReloadServiceTest_cpp {
@@ -600,6 +603,25 @@ TEST_F(HotReloadServiceTests, AGraphsErrorsReachTheConsoleOncePerContent) {
     EXPECT_NE(found.consoleLine.find("scale_x"), std::string::npos) << found.consoleLine;
     EXPECT_TRUE(reload::logGraphFindings(found));
     EXPECT_FALSE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "the same content: not again";
+    // the asset database then writes the new file's GUID into it (the watcher read the save first): the
+    // editor's write, not a new content (seen once in the merge queue as the same line twice)
+    ASSERT_TRUE(AssetDatabase::writeInFileIdentity(file, Guid::parse("0123456789abcdef0123456789abcdef"), {}));
+    found = reload::graphFileFindings(root, file);
+    EXPECT_NE(found.consoleLine.find("scale_x"), std::string::npos) << found.consoleLine;
+    EXPECT_FALSE(reload::logGraphFindings(found)) << "its GUID written in: not again";
+    // the GUID kept, the graph changed (another value out of range): a new content
+    {
+        std::ifstream in(file, std::ios::binary);
+        const std::string stamped((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        graph::LoadReport report;
+        graph::Graph changed = graph::load(stamped, report);
+        ASSERT_TRUE(report.ok) << report.error;
+        ASSERT_TRUE(changed.passthrough.contains("guid")) << stamped;
+        ASSERT_NE(changed.findNode("n1"), nullptr);
+        changed.findNode("n1")->params["scale_x"] = 300;
+        hotReloadServiceWriteText(file, graph::save(changed));
+    }
+    EXPECT_TRUE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "the GUID kept, a new value: again";
     hotReloadServiceWriteText(file, withScale(200));
     EXPECT_TRUE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "a new content with errors: again";
     hotReloadServiceWriteText(file, withScale(8));
@@ -608,6 +630,17 @@ TEST_F(HotReloadServiceTests, AGraphsErrorsReachTheConsoleOncePerContent) {
     EXPECT_FALSE(reload::logGraphFindings(found));
     hotReloadServiceWriteText(file, withScale(200));
     EXPECT_TRUE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "broken again after a fix: told again";
+    // removed (the watcher's removal reaches the graphs as a document gone), then written again as it was
+    fs::remove(file);
+    service.apply(ChangeSet::fromPaths({file}), ApplyOptions());
+    hotReloadServiceWriteText(file, withScale(200));
+    EXPECT_TRUE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "removed and written again: told again";
+    // a file that is not a graph keeps its text as its content: the same text once, another text again
+    hotReloadServiceWriteText(file, "{ not json");
+    EXPECT_TRUE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "not a graph file: told";
+    EXPECT_FALSE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "the same broken text: not again";
+    hotReloadServiceWriteText(file, "{ not json either");
+    EXPECT_TRUE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "another broken text: again";
 }
 
 // dialogue-graphs.md R12, AC9: a dialogue edited while a runner plays it: the presented line's new
