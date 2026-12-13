@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react';
 import { animate, stagger } from 'animejs';
-import wordmarkUrl from '../assets/wordmark.svg';
+import aetherLogoUrl from '../assets/aether-logo.png';
 import { LANGS, PATHS, rememberLang, useI18n, type Lang } from '../i18n';
 import { initGlassPointer } from '../lib/glass';
 import { LINKS } from '../lib/links';
-import { GitHubIcon, HeartIcon, SpainFlag, UsFlag } from './Icons';
+import { GitHubIcon, SpainFlag, UsFlag } from './Icons';
 
 export type Page = 'home' | 'download' | 'notfound';
 
@@ -103,7 +103,7 @@ export function Nav({ page, onLang }: { page: Page; onLang?: (lang: Lang) => voi
             <div className="wrap">
                 <div className="nav__bar glass">
                     <a className="nav__brand" href={paths.home} aria-label={t.nav.home}>
-                        <img className="nav__wordmark" src={wordmarkUrl} alt="" width="313" height="60" />
+                        <img className="nav__wordmark" src={aetherLogoUrl} alt="" width="326" height="249" />
                     </a>
                     <nav className="nav__links" aria-label={t.nav.sections}>
                         {sections.map((s) => (
@@ -119,10 +119,6 @@ export function Nav({ page, onLang }: { page: Page; onLang?: (lang: Lang) => voi
                         <GitHubIcon />
                     </a>
                     <LangSwitch page={page} variant="bar" onLang={onLang} />
-                    <a className="btn btn--sponsor btn--small nav__sponsor" href={LINKS.sponsor} aria-label={t.nav.sponsorLabel}>
-                        <HeartIcon className="heart" />
-                        <span className="nav__sponsor-label">{t.nav.sponsor}</span>
-                    </a>
                     <a
                         className="btn btn--primary btn--small nav__cta"
                         href={paths.download}
@@ -150,9 +146,6 @@ export function Nav({ page, onLang }: { page: Page; onLang?: (lang: Lang) => voi
                 ))}
                 <a href={LINKS.features}>{t.nav.docs}</a>
                 <a href={LINKS.github}>GitHub</a>
-                <a href={LINKS.sponsor} className="nav__sheet-sponsor">
-                    <HeartIcon className="heart" /> {t.nav.sheetSponsor}
-                </a>
                 <LangSwitch page={page} variant="sheet" onLang={onLang} />
                 <a className="btn btn--primary" href={paths.download}>
                     {t.nav.sheetDownload}
@@ -171,7 +164,7 @@ export function Footer() {
             <div className="wrap">
                 <div className="footer__grid">
                     <div className="footer__brand">
-                        <img className="footer__wordmark" src={wordmarkUrl} alt="JasperEngine" width="300" height="58" loading="lazy" />
+                        <img className="footer__wordmark" src={aetherLogoUrl} alt="Aether logo" width="130" height="100" loading="lazy" />
                         <p>{f.blurb}</p>
                     </div>
                     <div className="footer__col">
@@ -225,11 +218,6 @@ export function Footer() {
                             </li>
                             <li>
                                 <a href={LINKS.contributing}>{f.contributing}</a>
-                            </li>
-                            <li>
-                                <a href={LINKS.sponsor} className="footer__sponsor">
-                                    <HeartIcon className="heart" /> {f.sponsor}
-                                </a>
                             </li>
                             <li>
                                 <a href={LINKS.license}>{f.license}</a>

@@ -78,8 +78,8 @@ describe('the Spanish pages', () => {
         ],
         'es/download/index.html': [
             'Download JasperEngine',
-            'Every platform and format',
-            'Check a download',
+            'Windows download',
+            'Verify the Windows download',
             'Build it from source',
             'Nightlies are pre-release builds',
             'Unzip the archive',
@@ -115,9 +115,9 @@ describe('every page', () => {
     // The real text each page must carry without JavaScript: its heading and a line of its body.
     const TEXT: Record<string, string[]> = {
         'index.html': ['Open-source', 'Tools for 2D and 3D in one editor', 'Script in Lua or C++'],
-        'download/index.html': ['Download', 'Every platform and format', 'Unzip the archive'],
+        'download/index.html': ['Download', 'Windows download', 'Unzip the archive'],
         'es/index.html': ['Motor de código abierto', 'Herramientas para 2D y 3D en un solo editor', 'Programa en Lua o C++'],
-        'es/download/index.html': ['Descarga', 'Todas las plataformas y formatos', 'Descomprime el archivo'],
+        'es/download/index.html': ['Descarga', 'Descarga para Windows', 'Descomprime el archivo'],
         '404.html': ['This page is not here', 'The link may be old'],
     };
 
@@ -128,6 +128,21 @@ describe('every page', () => {
         expect(html).not.toContain('<!--app-->');
         const text = textOf(html.split('<div id="root">')[1]!);
         for (const s of TEXT[file]!) expect(text).toContain(s);
+    });
+
+    it.each(['download/index.html', 'es/download/index.html'])('%s offers only the Windows editor build', (file) => {
+        const html = page(file);
+        expect(html.match(/<article class="pcard glass"/g)).toHaveLength(1);
+        expect(html).toContain('id="windows-card"');
+        expect(html).not.toContain('Download for macOS');
+        expect(html).not.toContain('Download for Linux');
+        expect(html).not.toContain('Descargar para macOS');
+        expect(html).not.toContain('Descargar para Linux');
+    });
+
+    it.each(['index.html', 'download/index.html', 'es/index.html', 'es/download/index.html'])('%s has no Sponsor CTA', (file) => {
+        const html = page(file);
+        expect(html).not.toMatch(/btn--sponsor|nav__sheet-sponsor|footer__sponsor/);
     });
 
     const PAIRS = [

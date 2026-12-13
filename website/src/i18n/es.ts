@@ -11,9 +11,6 @@ export const es: Dict = {
         agents: 'Agentes IA',
         docs: 'Docs',
         github: 'JasperEngine en GitHub',
-        sponsor: 'Patrocinar',
-        sponsorLabel: 'Patrocina JasperEngine en GitHub Sponsors',
-        sheetSponsor: 'Patrocina JasperEngine',
         download: 'Descargar',
         sheetDownload: 'Descarga el editor',
         openMenu: 'Abrir el menú',
@@ -38,7 +35,6 @@ export const es: Dict = {
         community: 'Comunidad',
         issues: 'Incidencias',
         contributing: 'Cómo contribuir',
-        sponsor: 'Patrocinar',
         license: 'Licencia MIT',
         copyright: { before: 'JasperDev, Eduardo Doria y colaboradores. Basado en ', after: '.' },
         ci: { before: 'La integración continua se ejecuta en ', after: '.' },
@@ -279,8 +275,8 @@ export const es: Dict = {
         steps: {
             download: {
                 title: 'Descarga el editor',
-                text: 'Windows .zip, macOS .dmg, o Linux .AppImage y .zip, de la compilación nightly más reciente.',
-                link: 'Mira todas las descargas',
+                text: 'Descarga el .zip de Windows de la compilación nightly más reciente.',
+                link: 'Ver la descarga para Windows',
             },
             template: {
                 title: 'Empieza con una plantilla',
@@ -303,8 +299,6 @@ export const es: Dict = {
         title: 'Código abierto con licencia MIT',
         lead: { before: 'JasperEngine se desarrolla en abierto, y los informes de errores y los pull requests son bienvenidos. Está basado en ', after: ', de Eduardo Doria y colaboradores.' },
         github: 'Abre JasperEngine en GitHub',
-        sponsorText: 'JasperEngine es gratis y tiene licencia MIT. Patrocinar a través de GitHub Sponsors apoya a Arakuma Studio, la organización que lo desarrolla.',
-        sponsor: 'Patrocinar en GitHub',
         cards: {
             star: { title: 'Dale una estrella al repositorio', text: 'El código, las incidencias y cada compilación nightly están en GitHub.' },
             bug: { title: 'Informa de un error', text: 'Abre una incidencia con los pasos, la plataforma y la API gráfica.' },
@@ -317,7 +311,7 @@ export const es: Dict = {
     },
     download: {
         title: 'Descarga JasperEngine',
-        lead: { before: 'El editor para Windows, macOS y Linux, compilado cada noche desde ', after: '.' },
+        lead: { before: 'La compilación del editor para Windows, generada cada noche desde ', after: '.' },
         install: {
             windows: [
                 'Descomprime el archivo y ejecuta jasperengine-editor.exe.',
@@ -364,12 +358,12 @@ export const es: Dict = {
             before: ' JasperEngine está en pleno desarrollo, y estas compilaciones son versiones previas de ',
             after: ', no versiones estables. Los formatos tienen versión y se migran, así que tus proyectos se siguen abriendo a medida que el motor avanza.',
         },
-        platformsTitle: 'Todas las plataformas y formatos',
+        platformsTitle: 'Descarga para Windows',
         allReleases: 'Todas las versiones',
-        moreTitle: 'Sumas de verificación, código fuente y otras plataformas',
+        moreTitle: 'Verifica la compilación de Windows y conoce más',
         check: {
-            title: 'Verifica una descarga',
-            text: 'El SHA-256 de cada compilación aparece arriba y en el archivo SHA256SUMS de la versión. Compáralo con el del archivo que has descargado:',
+            title: 'Verifica la descarga de Windows',
+            text: 'El SHA-256 de la compilación para Windows aparece arriba y en el archivo SHA256SUMS de la versión. Compáralo con el .zip que descargaste:',
         },
         source: {
             title: 'Compílalo desde el código fuente',

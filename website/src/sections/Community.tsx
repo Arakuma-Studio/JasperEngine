@@ -1,7 +1,7 @@
 import { animate, createTimeline, stagger } from 'animejs';
 import { useRef } from 'react';
 import logoUrl from '../assets/logo.svg';
-import { ArrowIcon, GitHubIcon, HeartIcon } from '../components/Icons';
+import { ArrowIcon, GitHubIcon } from '../components/Icons';
 import { useI18n, type Dict } from '../i18n';
 import { LINKS } from '../lib/links';
 import { useMotion, whenVisible } from '../lib/motion';
@@ -52,12 +52,6 @@ export function Community() {
                         <a className="btn btn--primary" href={LINKS.github} data-reveal>
                             <GitHubIcon /> {c.github}
                         </a>
-                        <div className="sponsor-card" data-reveal>
-                            <p>{c.sponsorText}</p>
-                            <a className="btn btn--sponsor btn--small" href={LINKS.sponsor}>
-                                <HeartIcon className="heart" /> {c.sponsor}
-                            </a>
-                        </div>
                     </div>
                     <ul className="community__cards">
                         {CARDS.map((card) => (

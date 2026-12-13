@@ -28,6 +28,4 @@ export const LINKS = {
     doriax: 'https://github.com/doriaxengine/doriax',
     sokol: 'https://github.com/floooh/sokol',
     namespace: 'https://namespace.so',
-    // .github/FUNDING.yml: the repository's own Sponsor button.
-    sponsor: 'https://github.com/sponsors/Arakuma-Studio',
 };

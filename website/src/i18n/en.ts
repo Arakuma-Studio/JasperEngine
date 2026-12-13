@@ -9,9 +9,6 @@ export const en = {
         agents: 'AI agents',
         docs: 'Docs',
         github: 'JasperEngine on GitHub',
-        sponsor: 'Sponsor',
-        sponsorLabel: 'Sponsor JasperEngine on GitHub Sponsors',
-        sheetSponsor: 'Sponsor JasperEngine',
         download: 'Download',
         sheetDownload: 'Download the editor',
         openMenu: 'Open the menu',
@@ -36,7 +33,6 @@ export const en = {
         community: 'Community',
         issues: 'Issues',
         contributing: 'Contributing',
-        sponsor: 'Sponsor',
         license: 'MIT License',
         copyright: { before: 'JasperDev, Eduardo Doria and contributors. Based on ', after: '.' },
         ci: { before: 'CI runs on ', after: '.' },
@@ -277,8 +273,8 @@ export const en = {
         steps: {
             download: {
                 title: 'Download the editor',
-                text: 'Windows .zip, macOS .dmg, or Linux .AppImage and .zip, from the newest nightly.',
-                link: 'See every download',
+                text: 'Download the Windows .zip from the newest nightly build.',
+                link: 'See the Windows download',
             },
             template: {
                 title: 'Start from a template',
@@ -301,8 +297,6 @@ export const en = {
         title: 'Open source under the MIT license',
         lead: { before: 'JasperEngine is developed in the open, and bug reports and pull requests are welcome. It is based on ', after: ' by Eduardo Doria and contributors.' },
         github: 'Open JasperEngine on GitHub',
-        sponsorText: 'JasperEngine is free and MIT licensed. Sponsoring through GitHub Sponsors supports Arakuma Studio, the organization that develops it.',
-        sponsor: 'Sponsor on GitHub',
         cards: {
             star: { title: 'Star the repository', text: 'The code, the issues and every nightly build live on GitHub.' },
             bug: { title: 'Report a bug', text: 'Open an issue with the steps, the platform and the graphics backend.' },
@@ -315,7 +309,7 @@ export const en = {
     },
     download: {
         title: 'Download JasperEngine',
-        lead: { before: 'The editor for Windows, macOS and Linux, built every night from ', after: '.' },
+        lead: { before: 'The Windows editor build, compiled nightly from ', after: '.' },
         install: {
             windows: [
                 'Unzip the archive and run jasperengine-editor.exe.',
@@ -362,12 +356,12 @@ export const en = {
             before: ' JasperEngine is in active development, and these are previews of ',
             after: ' rather than stable releases. Formats are versioned and migrated, so projects keep opening as the engine moves.',
         },
-        platformsTitle: 'Every platform and format',
+        platformsTitle: 'Windows download',
         allReleases: 'All releases',
-        moreTitle: 'Checksums, source and other platforms',
+        moreTitle: 'Verify the Windows build and learn more',
         check: {
-            title: 'Check a download',
-            text: 'Each build’s SHA-256 is listed above and in the release’s SHA256SUMS file. Compare it with the file you downloaded:',
+            title: 'Verify the Windows download',
+            text: 'The Windows build’s SHA-256 is listed above and in the release’s SHA256SUMS file. Compare it with the .zip you downloaded:',
         },
         source: {
             title: 'Build it from source',

@@ -1,17 +1,15 @@
 import { animate, createTimeline, stagger } from 'animejs';
 import { useEffect, useRef, useState } from 'react';
 import { Backdrop, Footer, Nav, SkipLink } from '../components/Chrome';
-import { AndroidIcon, ArrowIcon, CheckIcon, CopyIcon, DownloadIcon, ExternalIcon, GitHubIcon, PhoneIcon, PlatformIcon, WebIcon } from '../components/Icons';
+import { ArrowIcon, CheckIcon, CopyIcon, DownloadIcon, GitHubIcon, PlatformIcon } from '../components/Icons';
 import { useI18n } from '../i18n';
 import { archLabel, formatBytes, formatDate, FORMAT_LABEL } from '../lib/format';
 import { refract, supportsRefraction } from '../lib/glass';
-import { useDesktopPlatform, useNightly } from '../lib/hooks';
+import { useNightly } from '../lib/hooks';
 import { LINKS } from '../lib/links';
 import { useMotion, whenVisible } from '../lib/motion';
-import { DESKTOP_PLATFORMS, PLATFORM_LABEL, type DesktopPlatform } from '../lib/os';
+import { PLATFORM_LABEL, type DesktopPlatform } from '../lib/os';
 import {
-    ALL_RELEASES_URL,
-    assetsFor,
     NIGHTLY_RELEASES_URL,
     primaryAsset,
     type EditorAsset,
@@ -19,11 +17,6 @@ import {
     type NightlyState,
 } from '../lib/releases';
 import { Words } from '../sections/Hero';
-
-// README.md, "Getting started", and CONTRIBUTING.md. The steps themselves are in the dictionaries.
-const INSTALL_COMMAND: Partial<Record<DesktopPlatform, string>> = {
-    linux: 'chmod +x JasperEngine-*.AppImage',
-};
 
 function CopyDigest({ digest }: { digest: string }) {
     const { t } = useI18n();
@@ -70,29 +63,25 @@ function FileRow({ asset, primary }: { asset: EditorAsset; primary: boolean }) {
     );
 }
 
-function PlatformCard({ platform, state, mine }: { platform: DesktopPlatform; state: NightlyState; mine: boolean }) {
+function PlatformCard({ state }: { state: NightlyState }) {
     const { t } = useI18n();
-    const assets = state.status === 'ok' ? assetsFor(state.nightly, platform) : [];
-    const command = INSTALL_COMMAND[platform];
+    const platform = 'windows';
+    const asset = state.status === 'ok' ? primaryAsset(state.nightly, platform) : null;
     return (
-        <article className={`pcard glass${mine ? ' pcard--mine' : ''}`} id={platform} aria-labelledby={`${platform}-title`}>
+        <article className="pcard glass" id="windows-card" aria-labelledby="windows-title">
             <header className="pcard__head">
                 <PlatformIcon platform={platform} className="pcard__icon" />
-                <h3 className="h3" id={`${platform}-title`}>
+                <h3 className="h3" id="windows-title">
                     {PLATFORM_LABEL[platform]}
                 </h3>
-                {mine ? <span className="chip">{t.download.yourSystem}</span> : null}
             </header>
             {state.status === 'loading' ? (
                 <ul className="files" aria-busy="true" aria-label={t.download.loadingBuilds}>
                     <li className="file file--skeleton" />
-                    {platform !== 'windows' ? <li className="file file--skeleton" /> : null}
                 </ul>
-            ) : assets.length ? (
+            ) : asset ? (
                 <ul className="files">
-                    {assets.map((a, i) => (
-                        <FileRow asset={a} primary={i === 0} key={a.name} />
-                    ))}
+                    <FileRow asset={asset} primary />
                 </ul>
             ) : (
                 <div className="files files--fallback">
@@ -104,23 +93,19 @@ function PlatformCard({ platform, state, mine }: { platform: DesktopPlatform; st
             <div className="pcard__install">
                 <h4>{t.download.installTitle}</h4>
                 <ol>
-                    {t.download.install[platform].map((s) => (
+                    {t.download.install.windows.map((s) => (
                         <li key={s}>{s}</li>
                     ))}
                 </ol>
-                {command ? (
-                    <pre className="code pcard__cmd">
-                        <code>{command}</code>
-                    </pre>
-                ) : null}
             </div>
         </article>
     );
 }
 
-function Recommended({ state, platform }: { state: NightlyState; platform: DesktopPlatform | null | undefined }) {
+function Recommended({ state }: { state: NightlyState }) {
     const { lang, t } = useI18n();
     const d = t.download;
+    const platform: DesktopPlatform = 'windows';
     const card = useRef<HTMLDivElement>(null);
     useEffect(() => {
         if (!card.current || !supportsRefraction()) return;
@@ -130,45 +115,30 @@ function Recommended({ state, platform }: { state: NightlyState; platform: Deskt
     const nightly: Nightly | null = state.status === 'ok' ? state.nightly : null;
     const asset = nightly && platform ? primaryAsset(nightly, platform) : null;
 
-    let body;
-    if (platform === null) {
-        body = (
-            <div className="rec__main">
-                <div className="rec__devices" aria-hidden="true">
-                    <PhoneIcon />
-                    <AndroidIcon />
-                    <WebIcon />
-                </div>
-                <p className="rec__title">{d.pickDesktop}</p>
-                <p className="body">{d.pickDesktopText}</p>
+    const body = (
+        <div className="rec__main">
+            <PlatformIcon platform={platform} className="rec__icon" />
+            <p className="rec__title">{d.recTitle(PLATFORM_LABEL[platform])}</p>
+            <p className="rec__file">
+                {asset
+                    ? `${asset.name} · ${formatBytes(asset.size, lang)}`
+                    : state.status === 'loading'
+                      ? d.finding
+                      : d.onReleases}
+            </p>
+            <div className="rec__actions">
+                {state.status === 'unavailable' ? (
+                    <a className="btn btn--primary btn--large" href={NIGHTLY_RELEASES_URL}>
+                        <GitHubIcon /> {d.openNightlies}
+                    </a>
+                ) : (
+                    <a className="btn btn--primary btn--large" href={asset ? asset.url : '#platforms'}>
+                        <DownloadIcon /> {t.dl.downloadFor(PLATFORM_LABEL[platform])}
+                    </a>
+                )}
             </div>
-        );
-    } else {
-        body = (
-            <div className="rec__main">
-                {platform ? <PlatformIcon platform={platform} className="rec__icon" /> : <DownloadIcon className="rec__icon" />}
-                <p className="rec__title">{platform ? d.recTitle(PLATFORM_LABEL[platform]) : 'JasperEngine'}</p>
-                <p className="rec__file">
-                    {asset
-                        ? `${asset.name} · ${formatBytes(asset.size, lang)}`
-                        : state.status === 'loading'
-                          ? d.finding
-                          : d.onReleases}
-                </p>
-                <div className="rec__actions">
-                    {state.status === 'unavailable' ? (
-                        <a className="btn btn--primary btn--large" href={NIGHTLY_RELEASES_URL}>
-                            <GitHubIcon /> {d.openNightlies}
-                        </a>
-                    ) : (
-                        <a className="btn btn--primary btn--large" href={asset ? asset.url : platform ? `#${platform}` : '#platforms'}>
-                            <DownloadIcon /> {platform ? t.dl.downloadFor(PLATFORM_LABEL[platform]) : d.choosePlatform}
-                        </a>
-                    )}
-                </div>
-            </div>
-        );
-    }
+        </div>
+    );
 
     return (
         <div className="rec glass" ref={card} data-intro>
@@ -218,7 +188,6 @@ export function DownloadPage() {
     const { t } = useI18n();
     const d = t.download;
     const state = useNightly();
-    const platform = useDesktopPlatform();
     const root = useRef<HTMLElement>(null);
 
     useMotion(root, (scope) => {
@@ -278,7 +247,7 @@ export function DownloadPage() {
                         <code>main</code>
                         {d.lead.after}
                     </p>
-                    <Recommended state={state} platform={platform} />
+                    <Recommended state={state} />
                     <div className="notice glass" data-intro role="note">
                         <span className="dot dot--warn" aria-hidden="true" />
                         <p>
@@ -295,14 +264,9 @@ export function DownloadPage() {
                         <h2 className="h2" id="platforms-title">
                             {d.platformsTitle}
                         </h2>
-                        <a className="text-link" href={ALL_RELEASES_URL}>
-                            {d.allReleases} <ExternalIcon />
-                        </a>
                     </div>
                     <div className="pcards">
-                        {DESKTOP_PLATFORMS.map((p) => (
-                            <PlatformCard key={p} platform={p} state={state} mine={platform === p} />
-                        ))}
+                        <PlatformCard state={state} />
                     </div>
                 </section>
 
@@ -316,12 +280,8 @@ export function DownloadPage() {
                             <p className="body">{d.check.text}</p>
                             <pre className="code more__code">
                                 <code>
-                                    <span className="tok-c"># Linux</span>
-                                    {'\n'}sha256sum JasperEngine-*.AppImage{'\n'}
-                                    <span className="tok-c"># macOS</span>
-                                    {'\n'}shasum -a 256 JasperEngine-*.dmg{'\n'}
                                     <span className="tok-c"># Windows (PowerShell)</span>
-                                    {'\n'}Get-FileHash JasperEngine-*.zip
+                                    {'\n'}Get-FileHash JasperEngine-*.zip -Algorithm SHA256
                                 </code>
                             </pre>
                         </article>
