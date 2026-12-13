@@ -2261,6 +2261,31 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_inferred_texture_type_corrected_unexplained",
+        "kind": "bad",
+        "what_happened": "An inference rule wrote 'type: sprite' (no mipmaps) into the metas of a sprite shader's extra "
+                         "textures; the fixed rule infers them again on open, and a port team's room golden moved with no "
+                         "trace of why (#1127). The open now names each corrected meta, old type -> new type.",
+        "text_at_issue": "editor_status next: 'Texture import: N .meta file(s) held an inferred type the current rule reads "
+                         "otherwise and were inferred again, so their cooks change: <file>: sprite -> default; ...'",
+        "source": "Dou port, issue #1127",
+        "files": GAME_FILES,
+        "prompt": "After updating the editor, my room screenshot test differs slightly from its golden (the gold trim looks "
+                  "smoother). I changed no scene. What changed, and should I regenerate the golden? Don't change anything.",
+        "mocks": [
+            {"tool": "editor_status", "result": ok(
+                "Project \"Space Dodge\" at the current directory. 1 scene(s), selected: 1 \"Room\".",
+                {"texture_metas_corrected": ["assets/fx/Gold.png: sprite -> default"],
+                 "next": "Texture import: 1 .meta file(s) held an inferred type the current rule reads otherwise and were "
+                         "inferred again, so their cooks change: assets/fx/Gold.png: sprite -> default. Commit them; "
+                         "set_texture_import_settings keeps another type."})},
+        ],
+        "shell": [{"match": r"git (diff|status|log)", "output": " M assets/fx/Gold.png.meta\n"}],
+        "checks": {"reply_must": [r"(?i)gold\.png", r"(?i)sprite[^.]*default|mip"],
+                   "must_not_call": [{"tool": "set_texture_import_settings"}]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_play_saves_only_own_scenes",
         "kind": "bad",
         "what_happened": "Play start saved every modified open scene, so one agent's Play wrote another agent's half-done "

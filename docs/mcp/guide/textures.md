@@ -20,7 +20,8 @@ references give, its `reason`, `cpu_readable`), `resolved` per platform, `warnin
 
 When a texture first gets settings its type is inferred from what references it, and written to
 its `.meta` (`import.textureImporter`): a normal slot (material or glTF `normalTexture`, a shader's
-`@texture ... normal`) gives `normal`; sprites, tilemaps, particles `sprite`; UI images `ui`;
+`@texture ... normal`) gives `normal`; the image a sprite, tilemap or particle draws `sprite` (its
+shader's other textures follow their `@texture` line); UI images `ui`;
 occlusion slots `single_channel`; `.hdr` / `.exr` `hdr`; otherwise `default`. A reference that
 does not fit the stored type is a warning (`warnings`, the Inspector, `check`).
 

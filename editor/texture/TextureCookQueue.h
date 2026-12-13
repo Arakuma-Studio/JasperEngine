@@ -187,9 +187,13 @@ namespace jasperengine::editor {
             int count = 0;
             int reported = 0;               // said on the Console (one line each time the queue settles)
             std::set<std::string> folders;  // assets-relative
+            // inferences an earlier rule wrote, written again (#1127): "assets/a.png: sprite -> default"
+            std::vector<std::string> corrections;
+            size_t correctionsReported = 0;
         };
         InferredWrites getInferredWrites() const;
         static std::string inferredWritesMessage(int count, const std::set<std::string>& folders);
+        static std::string inferredCorrectionsMessage(const std::vector<std::string>& corrections);
 
         TextureCookCache& getCache() { return cache; }
         void setMemoryBudget(uint64_t bytes);
@@ -240,7 +244,12 @@ namespace jasperengine::editor {
         std::vector<std::string> loaderInbox;   // loaded through the raw path: cook at Loaded priority
         std::vector<std::shared_ptr<Job>> running;
         std::vector<std::shared_ptr<SwapIn>> swaps;
-        std::deque<std::pair<std::string, std::string>> metaWrites;   // assetPath, YAML of inferred settings
+        struct MetaWrite {
+            std::string assetPath;
+            std::string yaml;               // the inferred settings
+            std::string replaces;           // the superseded inference they replace ("" none)
+        };
+        std::deque<MetaWrite> metaWrites;
         std::vector<std::string> cpuRequests;   // found cooked GPU-only by a CPU reader, for update()
         // cooks that failed on a file still being written, and when they go again (update())
         std::vector<std::pair<std::pair<std::string, int>, std::chrono::steady_clock::time_point>> rereads;
