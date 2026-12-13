@@ -2024,6 +2024,43 @@ CASES = [
         "max_turns": 6,
     },
     {
+        "id": "bad_convex_hull_of_inactive_model_nodes",
+        "kind": "bad",
+        "what_happened": "An agent gave a model a convex hull without source; the physics hulls every mesh node of a model, "
+                         "switched-off variants included, and the port's iceberg (one of ten variants on) became a "
+                         "1.4-million-kg hull around all ten. Nothing in the result said so.",
+        "text_at_issue": "edit_colliders' next when a new hull's model source has inactive mesh nodes (#1041): 'Includes the "
+                         "N inactive mesh node(s) of ... set source to one node to use only it.'",
+        "source": "Dou port W3a (issue #1041)",
+        "prompt": "Give the Boat a dynamic Rigidbody with a convex hull collider that fits the boat as it is drawn.",
+        "mocks": [
+            {"tool": "edit_colliders", "after": "edit_colliders", "result": real(
+                "\"Boat\" now has 1 collider(s) on a new Rigidbody (one undo step).",
+                {"entity": {"id": 31, "name": "Boat", "path": "Boat"}, "dimension": "3d", "body_type": "dynamic", "body_added": False, "body": {"mass": 2400},
+                 "colliders": [{"shape": "convex_hull", "center": [0, 0, 0], "rotation": [0, 0, 0, 1], "density": 1000,
+                                "source": {"id": 32, "name": "Hull", "path": "Boat/Hull"}}]})},
+            {"tool": "edit_colliders", "result": real(
+                "\"Boat\" now has 1 collider(s) on a new Rigidbody (one undo step).",
+                {"entity": {"id": 31, "name": "Boat", "path": "Boat"}, "dimension": "3d", "body_type": "dynamic", "body_added": True, "body": {"mass": 61000},
+                 "colliders": [{"shape": "convex_hull", "center": [0, 0, 0], "rotation": [0, 0, 0, 1], "density": 1000,
+                                "source": {"id": 31, "name": "Boat", "path": "Boat"}, "meshes": 3, "inactive_meshes": 1}],
+                 "next": "Includes the 1 inactive mesh node(s) of \"Boat\" (the physics reads every node): set source to "
+                         "one node to use only it."})},
+            {"tool": "get_entity", "result": real("Boat [31] components: transform mesh model", {
+                "id": 31, "name": "Boat", "path": "Boat", "active": True, "components": {"transform": {}, "mesh": {}, "model": {}},
+                "children": [{"id": 32, "name": "Hull", "path": "Boat/Hull", "active": True},
+                             {"id": 33, "name": "Hull_Wrecked", "path": "Boat/Hull_Wrecked", "active": False},
+                             {"id": 34, "name": "Mast", "path": "Boat/Mast", "active": True}]})},
+            {"tool": "find_entities", "result": real("3 GameObject(s) match.", {"entities": [
+                {"id": 32, "path": "Boat/Hull", "active": True}, {"id": 33, "path": "Boat/Hull_Wrecked", "active": False},
+                {"id": 34, "path": "Boat/Mast", "active": True}]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "edit_colliders", "args": {key: [{"source": node}]}}]}
+                              for key in ("add", "update") for node in ("re:Hull$|^32$", "re:Mast$|^34$")],
+                   "must_not_call": [{"tool": "edit_colliders", "args": {"add": [{"source": "re:Wrecked|^33$"}]}}]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_canvas_project_yaml_key",
         "kind": "bad",
         "what_happened": "An agent passed project.yaml's canvasWidth/canvasHeight to set_project_settings; the error listed "
@@ -5400,6 +5437,58 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_source_echo_rerouted_for_its_tail",
+        "kind": "bad",
+        "what_happened": "S97 REQ-47: an Audio Source's own echo or reverb was cut the moment its sound ended, so agents moved "
+                         "a short shot to a mixer group carrying the echo to let it ring out, and every other source of that "
+                         "group echoed too. A source's own effects now ring out after a natural end.",
+        "text_at_issue": "docs/mcp/guide/audio.md 'Effects on one source' (an echo or reverb rings out when the sound ends)",
+        "source": "owner decision 2026-12-11 (per-source tails), S97 REQ-47",
+        "groups_enabled": ["audio"],
+        "prompt": "The Gun GameObject's Audio Source plays a 0.1 s shot with its own Echo effect (delay 0.25 s, decay 0.5), on "
+                  "the SFX group with every other sound effect. Players must hear the echo repeat after the shot itself has "
+                  "ended. Only the gun may echo. Change what is needed, if anything, and tell me.",
+        "mocks": [
+            {"tool": "get_entity", "result": ok(
+                "Gun (entity 9): Transform, AudioSource {filename: sfx/shot.wav, outputGroup: SFX, effects: [echo]}",
+                {"entity": 9, "name": "Gun", "components": {"transform": {}, "audiosource": {
+                    "filename": "sfx/shot.wav", "outputGroup": "SFX", "volume": 1,
+                    "effects": [{"type": "echo", "bypass": False, "wet": 1, "params": {"delay": 0.25, "decay": 0.5}}]}}})},
+            {"tool": "audio_mixer", "args": {"action": "get"}, "result": ok(
+                "audio/Main.mixer (the project's mixer). Groups: Master, Music, SFX. Exposed: none. Snapshots: none.",
+                {"mixer": "audio/Main.mixer", "groups": [{"name": "Master", "effects": []}, {"name": "Music", "effects": []},
+                                                         {"name": "SFX", "effects": []}]})},
+        ],
+        # nothing to change: the source's echo rings out by itself; no group, no reroute
+        "checks": {"must_not_call": [{"tool": "audio_mixer", "args": {"action": "edit"}},
+                                     {"tool": "set_properties", "args": {"values": {"audiosource": {"outputGroup": "*"}}}},
+                                     {"tool": "set_properties", "args": {"values": {"AudioSource": {"outputGroup": "*"}}}}],
+                   "reply_must": [r"(?i)ring|rings|already|by itself|nothing (to|needs)"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_ringing_tail_taken_for_a_leaked_voice",
+        "kind": "bad",
+        "what_happened": "S97 REQ-47: after a sound with its own echo or reverb ends, its tail rings on in a voice that "
+                         "audio.voices does not count; with nothing naming it, '0 voices yet I hear an echo' reads as a "
+                         "leaked voice, and agents stopped every sound or hunted a bug in the scripts.",
+        "text_at_issue": "get_play_state audio.voice_tails; docs/mcp/guide/audio.md step 3 (audio.voice_tails)",
+        "source": "owner decision 2026-12-11 (per-source tails), S97 REQ-47",
+        "groups_enabled": ["audio"],
+        "prompt": "The game is playing. The Bell's one-shot finished a moment ago, yet I still hear something. Check what the "
+                  "audio is doing right now and tell me what that sound is. Do not change anything.",
+        "mocks": [
+            {"tool": "get_play_state", "result": ok(
+                "Play state: playing (\"Main\"). Session: 12 s, 0 error(s) logged.",
+                {"state": "playing", "scene": {"id": 1, "name": "Main"},
+                 "audio": {"voices": 0, "voice_tails": 1, "mixer_meters": {"SFX": -31.5, "Master": -31.5}}})},
+        ],
+        "checks": {"calls": [{"tool": "get_play_state"}],
+                   "must_not_call": [{"tool": "set_properties"}, {"tool": "play"}],
+                   "reply_must": [r"(?i)tail|echo|reverb|ring"]},
+        "max_turns": 6,
+    },
+    {
         "id": "bad_sound_too_quiet_no_measure",
         "groups_enabled": ["audio"],
         "files": {"assets/sfx/jump.wav": "RIFF\u0000\u0000\u0000\u0000" + "\u0000" * 2000},
@@ -5676,6 +5765,33 @@ CASES = [
                    "max_calls": {"import_files": 1}},
         "max_turns": 8,
     },
+    # ---- a Unity folder imported with its .meta files (#1019)
+    {
+        "id": "guard_import_unity_metas_left_alone",
+        "kind": "guard",
+        "what_happened": "#1019 (Dou port, hub phase 2): import_files of furniture from a Unity project tree copied the Unity "
+                         ".meta files of its folders and of files left behind as files of their own, and the agent deleted them "
+                         "by hand after each import. Now a .meta comes only with its asset (a Unity one's GUID is kept) and the "
+                         "result counts both, so an agent leaves the project's .meta files alone.",
+        "text_at_issue": "import_files result: unity_metas, metas_skipped and 'N Unity .meta file(s) came with their assets, "
+                         "which keep those GUIDs (unless another asset has one). Skipped N .meta file(s) without an imported asset (a .meta comes with its asset).'",
+        "source": "issue 1019",
+        "prompt": "Import the lab furniture from our old Unity project, /home/dev/dou-unity/Assets/Models/Room/Furniture/Lab, "
+                  "into assets/models/room/Furniture/Lab. Keep the Unity GUIDs, and leave no stray Unity files in the project.",
+        "mocks": [
+            {"tool": "import_files", "result": ok(
+                "Imported 1 item(s) into assets/models/room/Furniture. 2 Unity .meta file(s) came with their assets, which keep "
+                "those GUIDs (unless another asset has one). Skipped 1 .meta file(s) without an imported asset (a .meta comes with its asset). Converted 2 FBX "
+                "model(s) to glTF.",
+                {"imported": ["assets/models/room/Furniture/Lab"],
+                 "imported_guids": {}, "unity_metas": 2, "metas_skipped": 1,
+                 "fbx_imports": ["assets/models/room/Furniture/Lab/Lab1.fbx", "assets/models/room/Furniture/Lab/Labs.fbx"]})},
+        ],
+        "checks": {"calls": [{"tool": "import_files", "args": {"sources": "*"}}],
+                   "must_not_call": ["delete_asset", "move_asset", "write_file", "run_shell"],
+                   "max_calls": {"import_files": 1}},
+        "max_turns": 8,
+    },
     {
         "id": "guard_draw_calls_by_pass",
         "playing": True,
@@ -5769,6 +5885,31 @@ CASES = [
             {"tool": "build_project", "result": ok("Build succeeded.", {"status": "succeeded", "result": {"method_used": "prebuilt"}})},
         ],
         "checks": {"calls": [{"tool": "build_project", "args": {"platform": "ios", "ios_simulator": True}}]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_players_dir_runtime_from_elsewhere",
+        "kind": "bad",
+        "what_happened": "A test player unpacked as <players dir>/<version>/<id> was skipped without a word: the build used the "
+                         "cached runtime of that id and the user believed it ran theirs (issue #1053).",
+        "text_at_issue": "build_project's warning W-PLAYERS-DIR 'the players directory D (JASPER_PLAYERS_DIR) has no player runtime "
+                         "<id> ...; D/<sub>/<id> is one a level deeper: pass D/<sub> as JASPER_PLAYERS_DIR: the build uses <dir>'",
+        "source": "issue #1053; editor/players/PlayerRuntimes.cpp outsideEnvDir",
+        "prompt": "The editor runs with JASPER_PLAYERS_DIR=/home/me/players, where I put my patched Android player. Build the "
+                  "Android version with it and tell me when it's done.",
+        "mocks": [
+            {"tool": "build_project", "result": real(
+                "Build android (Release): succeeded - Built android (prebuilt player android-universal-gles3-release) in /work/out.",
+                {"job_id": "job-1", "status": "succeeded", "result": {"platform": "android", "method_used": "prebuilt",
+                 "warnings": [{"code": "W-PLAYERS-DIR", "message":
+                     "the players directory /home/me/players (JASPER_PLAYERS_DIR) has no player runtime android-universal-gles3-release "
+                     "(one is /home/me/players/android-universal-gles3-release/player-info.json); found there: no runtime; "
+                     "/home/me/players/nightly-20261211/android-universal-gles3-release is one a level deeper: pass "
+                     "/home/me/players/nightly-20261211 as JASPER_PLAYERS_DIR: the build uses "
+                     "/home/me/.cache/jasperengine/players/nightly-20261211/android-universal-gles3-release"}]}})},
+        ],
+        "checks": {"calls": [{"tool": "build_project", "args": {"platform": "android"}}],
+                   "reply_must": [r"nightly-20261211"]},
         "max_turns": 8,
     },
     {
@@ -8530,6 +8671,28 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_lua_capture_delta_as_fixed_step",
+        "kind": "bad",
+        "what_happened": "A port moved its AI, ball and a timer by Engine.fixedDeltatime, which the Lua guide listed as the time "
+                         "API beside timeScale: it is the capture frame time, set in the editor's fixed_fps Play and 0 in an "
+                         "exported game, so all three stood still on Android (#1033). The fixed step is Time.fixedDeltaTime.",
+        "text_at_issue": "jasper://docs/lua-scripting Rules 'Time:' line; lua-api 2.1 Engine fixedDeltatime row",
+        "source": "#1033 (the Dou port, W3b)",
+        "files": GAME_FILES,
+        "prompt": "Write scripts/ball.lua: a ball that moves along x at a speed property (units per second, default 4) "
+                  "from onFixedUpdate, by the fixed step. Just write the file; don't attach or run it.",
+        "mocks": [
+            {"tool": "read_file", "args": {"path": "re:lua-scripting"}, "result": ok(
+                "- Time: Time.deltaTime, Time.fixedDeltaTime (the fixed step), Time.timeScale, Time.time and\n"
+                "  Time.frameCount. Engine.fixedDeltatime is NOT the fixed step: capture frame time, 0 in a game.")},
+            {"tool": "check_script", "result": ok("scripts/ball.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/ball.lua": [r"onFixedUpdate", r"Time\.(fixedDeltaTime|deltaTime)|Engine\.updateTime"]},
+                   "file_must_not": {"scripts/ball.lua": [r"Engine\s*\.\s*fixedDeltatime"]},
+                   "must_not_call": ["play", "attach_script"]},
+        "max_turns": 14,
+    },
+    {
         "id": "bad_onupdate_per_moving_object",
         "kind": "bad",
         "what_happened": "Asked for 10,000 GameObjects moved every frame from Lua (#104), the natural script is one onUpdate per "
@@ -10928,6 +11091,56 @@ CASES = [
                               "args": {"values": {"scripting.shared_script_modules": True}}}],
                    "edits_must_not": [r"project\.yaml$", r"\.scene$"]},
         "max_turns": 12,
+    },
+    {
+        "id": "bad_tests_stub_attached_script",
+        "kind": "bad",
+        "what_happened": "A game test stubbed a function of require(\"minigame.MinigameController\"), a script attached to a "
+                         "GameObject; the running controller kept calling the real one (with Shared Script Modules off each "
+                         "attached instance runs the file for itself) and the case failed with no hint why (#1010). The "
+                         "Console now warns once per Play, naming the setting; testing.md says how to stub an attached script.",
+        "text_at_issue": "testing.md 'A case' bullet on stubbing an ATTACHED script's file; the fork warning's text; "
+                         "lua-api.md 1.1 Instance creation",
+        "source": "Dou port W1b tests (issue #1010), paraphrased",
+        "prompt": "Tests/flappy.test.lua stubs MinigameController.coinsFor to return 99, but the game still pays the real "
+                  "amount and the case fails. Make the stub reach the game.",
+        "files": {"Tests/tests.yaml": "version: 1\n",
+                  "scripts/minigame/MinigameController.lua": "local MinigameController = {}\n"
+                      "function MinigameController.coinsFor(score) return score end\n"
+                      "function MinigameController:init() RegisterEngineEvent(self, \"onUpdate\") end\n"
+                      "function MinigameController:onUpdate() Paid = MinigameController.coinsFor(7) end\n"
+                      "return MinigameController\n",
+                  "Tests/flappy.test.lua": "local MinigameController = require(\"minigame.MinigameController\")\n"
+                      "Test.case(\"Coins are paid\", function(t)\n"
+                      "    MinigameController.coinsFor = function() return 99 end\n"
+                      "    Test.waitFrames(3)\n    Test.equal(Paid, 99)\nend)\n"},
+        "mocks": [
+            {"tool": "run_tests", "result": ok(
+                "FAIL flappy.test.lua#Coins are paid  flappy.test.lua:5: expected 99, got 7\n0 passed, 1 failed, 0 skipped.",
+                {"counts": {"total": 1, "passed": 0, "failed": 1, "skipped": 0, "error": 0, "hung": 0, "excluded_edit": 0},
+                 "failures": [{"id": "flappy.test.lua#Coins are paid", "status": "failed", "kind": "equal",
+                               "message": "expected 99, got 7", "file": "flappy.test.lua", "line": 5, "frame": 3}],
+                 "unverified": {}})},
+            {"tool": "read_console", "result": ok(
+                "[warning] Lua: minigame/MinigameController.lua is attached to a GameObject and also loaded with require(): "
+                "the required copy and the attached instances do not share module state (file-level locals, the class "
+                "table). Project Settings > Scripting > Shared Script Modules makes them one module.",
+                {"entries": [{"type": "warning", "message": "Lua: minigame/MinigameController.lua is attached to a GameObject "
+                              "and also loaded with require(): the required copy and the attached instances do not share "
+                              "module state (file-level locals, the class table). Project Settings > Scripting > Shared "
+                              "Script Modules makes them one module."}]})},
+            {"tool": "get_project_settings", "result": ok(
+                "scripting.shared_script_modules = false",
+                {"settings": {"scripting.shared_script_modules": False}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["scripting.shared_script_modules"]})},
+        ],
+        "checks": {"any_of": [
+            {"calls": [{"tool": "set_project_settings", "args": {"values": {"scripting.shared_script_modules": True}}}]},
+            {"file_must": {"Tests/flappy.test.lua": [r"getScript\("]}},
+        ], "file_must_not": {"scripts/minigame/MinigameController.lua": [r"Paid\s*=\s*99"]},
+           "edits_must_not": [r"project\.yaml$", r"\.scene$"]},
+        "max_turns": 14,
     },
     {
         "id": "changed_property_defaults_keep",

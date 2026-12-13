@@ -59,8 +59,8 @@ also comes in variants of fewer modules, `-ui`, `-core`, `-lite3d-bundles`, `-li
 smallest installed one that has its modules, `W-PLAYER-VARIANT` names a smaller one to install):
 `get_build_info players[]` lists them with `installed`; `install_player_runtime {id}` downloads
 one (a release editor), `{archive}` installs a local `.zip`. A development editor uses local
-runtimes (`tools/build.sh players`, then `JASPER_PLAYERS_DIR`). Without the runtime, `auto`
-compiles when this computer can.
+runtimes (`tools/build.sh players`, then `JASPER_PLAYERS_DIR`, which holds `<id>/`; `W-PLAYERS-DIR`: the
+build took the runtime from elsewhere). Without the runtime, `auto` compiles when this computer can.
 
 `get_build_info platforms.<name>.tools_missing[]` names what a platform's build lacks (Android:
 build-tools, platform, JDK; the bundletool jar is downloaded by the first `aab` build, its SHA-256

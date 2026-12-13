@@ -3905,11 +3905,18 @@ void editor::ProjectWindow::importExternalPaths(const std::vector<std::string>& 
     std::vector<std::string> validPaths;
     std::vector<fs::path> videos;
     std::vector<fs::path> unityAssets;
+    size_t metasSkipped = 0;
 
     for (const auto& sourcePath : sourcePaths) {
         fs::path source = fs::path(sourcePath).lexically_normal();
 
         std::error_code ec;
+        // a .meta comes with its asset (a Unity one too: the copy keeps its GUID), never as a file of
+        // its own (#1019); the metas inside a dropped folder are sorted the same way (AssetOps::copy)
+        if (fs::is_regular_file(source, ec) && AssetTypes::isMetaFile(source)) {
+            metasSkipped++;
+            continue;
+        }
         // a Unity .anim / .controller / .mask: the engine reads JSON, so the import is offered
         if (fs::is_regular_file(source, ec) && unity::isUnityAnimationAsset(source)) {
             unityAssets.push_back(source);
@@ -3930,6 +3937,10 @@ void editor::ProjectWindow::importExternalPaths(const std::vector<std::string>& 
         }
 
         validPaths.push_back(sourcePath);
+    }
+
+    if (metasSkipped > 0) {
+        Out::info("Skipped %d .meta file(s): a .meta comes with its asset", (int)metasSkipped);
     }
 
     if (!videos.empty()) {

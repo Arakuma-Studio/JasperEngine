@@ -1574,7 +1574,10 @@ YAML::Node editor::Stream::encodeTexture(const Texture& texture, bool embedData)
     if ((texture.empty() && !hasTexturePath(texture)) || texture.isFramebuffer())
         return node;
 
-    const bool isCube = texture.isCubeMap() || (texture.getNumFaces() == 6);
+    // a cube with an empty face is not a cube map yet (Texture::setCubePath): its faces are kept as one
+    bool hasOtherFace = false;
+    for (size_t f = 1; f < 6; f++) hasOtherFace = hasOtherFace || !texture.getPath(f).empty();
+    const bool isCube = texture.isCubeMap() || (texture.getNumFaces() == 6) || hasOtherFace;
     node["textureType"] = isCube ? "CUBE" : "2D";
 
     // Source selection: prefer filesystem paths; fall back to id only when there is no path.
@@ -1602,10 +1605,8 @@ YAML::Node editor::Stream::encodeTexture(const Texture& texture, bool embedData)
         }
     } else {
         bool hasAnyNonZeroFace = false;
-        bool hasAnyEmptyFace = false;
         for (int f = 1; f < 6; f++) {
             if (!texture.getPath((size_t)f).empty()) hasAnyNonZeroFace = true;
-            if (texture.getPath((size_t)f).empty()) hasAnyEmptyFace = true;
         }
 
         const bool singleFileCube = !texture.getPath(0).empty() && !hasAnyNonZeroFace;
@@ -1631,7 +1632,6 @@ YAML::Node editor::Stream::encodeTexture(const Texture& texture, bool embedData)
                 for (int f = 0; f < 6; f++) guidsNode.push_back(texture.getPathGuid((size_t)f).str());
                 node["guids"] = guidsNode;
             }
-            node["hasEmptyFaces"] = hasAnyEmptyFace;
         }
     }
 

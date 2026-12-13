@@ -16,6 +16,7 @@
 #include "object/GameObject.h"
 #include "pixelart/ScreenTransition.h"
 #include "script/LuaReload.h"
+#include "test/TestRunner.h"
 
 #include <algorithm>
 #include <cstring>
@@ -1602,6 +1603,135 @@ TEST_F(ScriptLifecycleTest, SharedScriptModulesReloadRunsTheFileOnce) {
     const std::string sb = "GameObject(testScene, " + std::to_string(b) + "):getScript('Store')";
     EXPECT_EQ(lua("local m = require('core.Store'); return m.kind() .. " + sa + ".kind() .. " + sb + ".kind() .. ' ' .. m.LIMIT .. ' ' .. "
                   "tostring(m.cache.A and m.cache.B)"), "newnewnew 7 true") << "the one table patched in place, its data kept";
+}
+
+// #1010: module identity. A plain module (never attached) is one table for the running game:
+// scene scripts, a game test's chunk and eval-style code share it, and its file runs once. An
+// attached file required as well is two states unless Shared Script Modules is on: said once.
+namespace {
+    const char* const PLAIN_MODULE =
+        "sharedRuns = (sharedRuns or 0) + 1\n"
+        "local Shared = {}\n"
+        "function Shared.word() return 'real' end\n"
+        "return Shared\n";
+
+    // an attached script that uses the plain module
+    const char* const MODULE_USER =
+        "local Shared = require('core.Shared')\n"
+        "local User = {}\n"
+        "function User:init()\n"
+        "    log[#log + 1] = self.gameObject.name .. ':' .. Shared.word() .. ':' .. tostring(rawequal(Shared, fromTest))\n"
+        "end\n"
+        "function User:say() return Shared.word() end\n"
+        "return User\n";
+
+    // the fork warnings the log has for `file`
+    int moduleForkWarnings(const std::vector<std::string>& lines, const std::string& file) {
+        ::jasperengine::Logger::flush();
+        int count = 0;
+        for (const std::string& line : lines) {
+            if (line.find(file + " is attached to a GameObject and also loaded with require()") != std::string::npos &&
+                line.find("Shared Script Modules") != std::string::npos) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    // a game test file's top level, run as run_tests runs it in the game's state
+    bool loadTestChunk(lua_State* L, const std::string& code, std::string& error) {
+        gametest::TestChunk chunk(L, gametest::Mode::Play, gametest::Settings(), gametest::Target(),
+                                  [](const std::string&, std::string&) { return false; });
+        return chunk.load(code, "module.test.lua", error);
+    }
+}
+
+TEST_F(ScriptLifecycleTest, PlainModuleIsOneTableForScriptsTestsAndEval) {
+    std::filesystem::create_directories(dir / "core");
+    writeScript("core/Shared", PLAIN_MODULE);
+    writeScript("User", MODULE_USER);
+    lua("sharedRuns = nil; fromTest = nil");
+    std::string error;
+    ASSERT_TRUE(loadTestChunk(L(), "local S = require('core.Shared')\n"
+                                   "S.word = function() return 'stub' end\n"
+                                   "_G.fromTest = S\n", error)) << error;
+    Scene* scene = newScene();
+    const Entity a = entity(scene, "A");
+    addScript(scene, a, "User");
+    addScript(scene, entity(scene, "B"), "User");
+    setScene("testScene", scene);
+    LuaBinding::initializeLuaScripts(scene);
+    EXPECT_EQ(takeLog(), "A:stub:true B:stub:true") << "the scene scripts get the table the test required and stubbed";
+    EXPECT_EQ(lua("return tostring(rawequal(require('core.Shared'), fromTest)) .. ' ' .. sharedRuns"), "true 1")
+        << "eval's require too; the file ran once";
+    EXPECT_EQ(moduleForkWarnings(system.logLines, "core/Shared.lua"), 0) << "a plain module is not forked";
+
+    // a hot reload patches the one table: every holder calls the new code
+    const lua_reload::Report report = lua_reload::reloadModule(L(), "core.Shared", "core/Shared.lua",
+        "local Shared = {}\nfunction Shared.word() return 'new' end\nreturn Shared\n");
+    ASSERT_FALSE(report.keptOld) << report.error;
+    EXPECT_EQ(lua("return fromTest.word() .. ' ' .. GameObject(testScene, " + std::to_string(a) + "):getScript('User'):say()"),
+              "new new");
+    lua("fromTest = nil");
+}
+
+TEST_F(ScriptLifecycleTest, PlainModuleStubInPackageLoadedIsWhatScriptsGet) {
+    std::filesystem::create_directories(dir / "core");
+    writeScript("core/Shared", PLAIN_MODULE);
+    writeScript("User", MODULE_USER);
+    lua("sharedRuns = nil; fromTest = nil");
+    std::string error;
+    ASSERT_TRUE(loadTestChunk(L(), "_G.fromTest = { word = function() return 'fake' end }\n"
+                                   "package.loaded['core.Shared'] = fromTest\n", error)) << error;
+    Scene* scene = newScene();
+    addScript(scene, entity(scene, "A"), "User");
+    LuaBinding::initializeLuaScripts(scene);
+    EXPECT_EQ(takeLog(), "A:fake:true") << "the stub a test put in package.loaded is the module";
+    EXPECT_EQ(lua("return tostring(sharedRuns)"), "nil") << "the file never ran";
+    lua("fromTest = nil");
+}
+
+TEST_F(ScriptLifecycleTest, AttachedFileRequiredWarnsOncePerRun) {
+    writeScript("Forked", "local Forked = {}\nfunction Forked:init() end\nreturn Forked\n");
+    Scene* scene = newScene();
+    addScript(scene, entity(scene, "A"), "Forked");
+    addScript(scene, entity(scene, "B"), "Forked");
+    LuaBinding::initializeLuaScripts(scene);
+    EXPECT_EQ(moduleForkWarnings(system.logLines, "Forked.lua"), 0) << "attached only: no fork";
+    lua("local m = require('Forked'); package.loaded.Forked = nil; m = require('Forked')");
+    EXPECT_EQ(moduleForkWarnings(system.logLines, "Forked.lua"), 1) << "required while instances live: once, not per call";
+
+    // the next run warns again; the other order (required first, then attached) too
+    LuaBinding::cleanupLuaScripts(scene);
+    LuaBinding::clearLoadedProjectModules();
+    lua("require('Forked')");
+    Scene* second = newScene();
+    addScript(second, entity(second, "A"), "Forked");
+    addScript(second, entity(second, "B"), "Forked");
+    LuaBinding::initializeLuaScripts(second);
+    EXPECT_EQ(moduleForkWarnings(system.logLines, "Forked.lua"), 2) << "an instance made from a required file: once per run, not per instance";
+}
+
+TEST_F(ScriptLifecycleTest, AttachedFileRequiredNoWarningWhenShared) {
+    SharedScriptModulesOn on;
+    writeScript("Forked", "local Forked = {}\nfunction Forked:init() end\nreturn Forked\n");
+    Scene* scene = newScene();
+    addScript(scene, entity(scene, "A"), "Forked");
+    LuaBinding::initializeLuaScripts(scene);
+    lua("require('Forked')");
+    EXPECT_EQ(moduleForkWarnings(system.logLines, "Forked.lua"), 0) << "one module: nothing forked";
+}
+
+TEST_F(ScriptLifecycleTest, PlayStopClearsProjectModules) {
+    std::filesystem::create_directories(dir / "core");
+    writeScript("core/Shared", PLAIN_MODULE);
+    lua("sharedRuns = nil");
+    LuaBinding::beginPlaySession();
+    lua("Pre = require('core.Shared')");
+    LuaBinding::endPlaySession();
+    EXPECT_EQ(lua("return tostring(package.loaded['core.Shared'] == nil) .. ' ' .. tostring(rawequal(require('core.Shared'), Pre)) .. "
+                  "' ' .. sharedRuns"), "true false 2") << "edit mode after Stop loads the file again";
+    lua("Pre = nil");
 }
 
 }  // namespace ScriptLifecycleTest_cpp

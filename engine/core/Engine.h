@@ -407,6 +407,8 @@ namespace jasperengine {
         static int maxFixedStepsPerFrame;
         static uint64_t droppedFixedSteps;
         static bool reportedDroppedFixedSteps;
+        // getScriptFixedDeltatime warned in this Play (or this run of a game)
+        static bool reportedScriptFixedDeltatime;
         static float framerate;
         static double framePeriod;
         static double frameCpuTime;
@@ -906,6 +908,10 @@ namespace jasperengine {
         // measured frame time (capped by maxDeltatime).
         static void setFixedDeltatime(double seconds);
         static double getFixedDeltatime();
+        // Engine.fixedDeltatime as Lua reads it: the same value, and on the first read of a Play (of a
+        // game's run) one warning that it is not the fixed step. Ports read it as Unity's
+        // Time.fixedDeltaTime and their motion stands still where nothing sets it: in every game (#1033)
+        static double getScriptFixedDeltatime();
 
         // The shader clock (frame.time.x of shaders, the waves of library:water): latched once a
         // frame (at the top of systemDraw for a game, by the editor's loop for it), so every fixed

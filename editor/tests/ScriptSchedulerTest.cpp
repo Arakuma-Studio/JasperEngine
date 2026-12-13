@@ -1079,6 +1079,33 @@ TEST_F(CoroutineTest, TimeValues) {
     EXPECT_NEAR(Engine::getTimeSinceLevelLoad(), 2.0 * 0.02, 1e-6);
 }
 
+// #1033: ports read Engine.fixedDeltatime as Unity's Time.fixedDeltaTime; it is the capture frame
+// time, 0 in a game, so their motion stood still on a device. Its first Lua read of a Play warns
+// once, naming both Time names; writes and Time.captureDeltaTime stay silent, the value is unchanged.
+// Red: main read it silently
+TEST_F(CoroutineTest, LegacyFixedDeltatimeReadWarnsOncePerPlay) {
+    const std::string warning = "Engine.fixedDeltatime is the capture frame time";
+    Engine::resetApplicationState();   // a new Play
+    ASSERT_EQ(run("Engine.fixedDeltatime = 0.025"), "");
+    EXPECT_EQ(eval("return string.format('%.3f', Time.captureDeltaTime)"), "0.025");
+    EXPECT_EQ(countOf(logged(), warning), 0u) << logged();
+
+    EXPECT_EQ(eval("return string.format('%.3f', Engine.fixedDeltatime)"), "0.025");
+    ASSERT_EQ(run("Engine.fixedDeltatime = 0"), "");
+    EXPECT_EQ(eval("return Engine.fixedDeltatime"), "0.0");
+    std::string text = logged();
+    EXPECT_EQ(countOf(text, warning), 1u) << text;
+    EXPECT_NE(text.find("(now 0.025;"), std::string::npos) << text;
+    EXPECT_NE(text.find("Time.fixedDeltaTime for the fixed step, Time.captureDeltaTime for this value"), std::string::npos) << text;
+
+    Engine::resetApplicationState();   // the next Play warns again, once
+    EXPECT_EQ(eval("return Engine.fixedDeltatime"), "0.0");
+    EXPECT_EQ(eval("return Engine.fixedDeltatime"), "0.0");
+    text = logged();
+    EXPECT_EQ(countOf(text, warning), 2u) << text;
+    EXPECT_NE(text.find("(now 0;"), std::string::npos) << text;
+}
+
 TEST_F(CoroutineTest, NothingRunsWhileTheGameEventsArePaused) {
     ASSERT_EQ(run("Coroutine.start(function() Coroutine.waitRealtime(0.05) Log('real') end) Timer.after(0, function() Log('timer') end, {unscaled = true})"), "");
     Engine::pauseGameEvents(true);

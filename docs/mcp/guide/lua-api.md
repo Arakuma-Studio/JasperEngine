@@ -97,7 +97,7 @@ an exported build's shutdown): `onApplicationQuit` to every script, then `onDisa
 
 | Step | What happens |
 |---|---|
-| Instance creation | Every Script component entry has an instance, enabled or not (Unity components exist when disabled), also on inactive GameObjects. The file's chunk is executed once **per instance** (compiled once, run per attached script); the instance gets its methods from the returned module table. So file-level `local` variables are per instance; `require`d modules are shared. `require` of an attached script's own file runs it once more as a module of its own: what it returns, and its file-level locals, are not any attached instance's (a `local instance` singleton read through `require` is another, empty one). Project setting `scripting.shared_script_modules` = true (1.1.1) runs each file once instead. |
+| Instance creation | Every Script component entry has an instance, enabled or not (Unity components exist when disabled), also on inactive GameObjects. The file's chunk is executed once **per instance** (compiled once, run per attached script); the instance gets its methods from the returned module table. So file-level `local` variables are per instance; a `require`d module that no GameObject has attached is one table for the running game (scene scripts, `*.test.lua` cases and `eval_lua` share it; Stop drops it). `require` of an attached script's own file runs it once more as a module of its own: what it returns, and its file-level locals, are not any attached instance's (a `local instance` singleton read through `require` is another, empty one); the Console warns once per Play. Project setting `scripting.shared_script_modules` = true (1.1.1) runs each file once instead. |
 | Fields set | `self.__name` (class name), `self.scene` (Scene userdata), `self.entity` (integer Entity id), then every property `self.<name>` = Inspector value (so a property hides a method of the same name: `check_script` and `check --lua` warn). |
 | References | After all instances of the scene exist, entity-reference properties are resolved (second pass). So in `init()` all references are valid, but the referenced script's own `init()` may not have run yet. |
 | Lifecycle | `init`, `onEnable`, `start`, ... as above. Register events in `init` (or `onEnable`, unregistering in `onDisable`). |
@@ -177,6 +177,7 @@ project turns it on; a Play or a game started after the change uses it):
 | The class table (`M.x = ...`, `M.cache`) | per instance | one table, shared |
 | `require` of an attached script's file | a copy of its own | the same class table, whatever spelling (`"a.b"`, `"a/b"`) |
 | `self.x = v` | per instance | per instance |
+| Hot reload | each instance takes the new code; the `require` copy is patched in place | the one table patched in place, its data kept |
 
 ```lua
 local hp = 100          -- on: ONE hp for every enemy; keep per-instance state in self.hp
@@ -188,7 +189,7 @@ end
 return Enemy
 ```
 
-A hot reload patches the one table in place (functions replaced, data kept). A Play's stop clears it.
+A Play's stop clears the shared modules.
 
 ### 1.2 `properties` entries
 
@@ -585,7 +586,7 @@ parents to the first script that defines it (otherwise the game gets Escape or B
 | `maxDeltatime` | rw | cap of a frame's delta (default 0.25 s; values <= 0 are ignored with a warning): `Time.maximumDeltaTime` |
 | `updateTime` | rw | fixed step in seconds (default 1/60), Unity's `Time.fixedDeltaTime`. Also `Engine.setUpdateTimeMS(ms)` |
 | `timeScale` | rw | game speed (Unity's `Time.timeScale`): scales the frame delta, physics steps, actions, animations, tweens, particles. 1 = real time, 0 = frozen (frames still draw, `onUpdate` runs with delta 0). Clamped to [0, 100] |
-| `fixedDeltatime` | rw | when > 0, every frame advances exactly this many seconds (before `timeScale`) whatever the wall clock measured: reproducible runs. 0 (default) = measured frame time. NOT the fixed step (that is `updateTime`): Unity's `Time.captureDeltaTime` |
+| `fixedDeltatime` | rw | the capture frame time, `Time.captureDeltaTime` (prefer that name); 0 (default, and in an exported game) = measured frames; when > 0 every frame advances exactly this many seconds (before `timeScale`): captures, reproducible runs. NOT the fixed step: `Time.fixedDeltaTime`. Reading this name logs one warning per Play |
 | `gameTime` | ro | scaled seconds the update loop has run since the game started (not while paused or held); 0 when the editor's Play starts, before the scripts' `init` |
 | `frameCount` | ro | frames the update loop has run since the game started (not while paused or held); 0 when the editor's Play starts |
 | `interpolationAlpha` | ro | fixed-step interpolation factor: how far the frame is between the last fixed step and the next (bodies are drawn this far from their pose before the last step) |
@@ -815,7 +816,7 @@ Graphy), details in `jasper://docs/debugging`:
 | `consoleVisible` | ro | |
 | `statsMode` | rw | `DebugOverlay.STATS_OFF`, `STATS_FPS`, `STATS_FULL` (another value raises an error) |
 | `consoleTab` | rw | `"console"` or `"variables"` (the Variables tab; another value raises an error) |
-| `getStats()` | fn | `{fps, frameMs, frameMsAvg, frameMsMin, frameMsMax, frameMs1PercentLow, drawCalls, instances, triangles, processMemoryBytes, luaMemoryBytes, audioVoices, audioVoicesMax, bodies2D, bodies3D, entities, scenes, coroutines, timers, htmlUiDrawCalls}`; works while not enabled |
+| `getStats()` | fn | `{fps, frameMs, frameMsAvg, frameMsMin, frameMsMax, frameMs1PercentLow, drawCalls, instances, triangles, processMemoryBytes, luaMemoryBytes, audioVoices, audioVoicesMax, audioVoiceTails, bodies2D, bodies3D, entities, scenes, coroutines, timers, htmlUiDrawCalls}`; works while not enabled |
 | `addCommand{name, description, aliases, args, cheat, run, complete, owner}` | fn | a typed console command: `args` `{name, type, optional, default, min, max, choices}` (`string`, `int`, `float`, `bool`, `enum`, `vector3`, `gameobject`, `rest`); `run(args, call)` gets them by name and position, `call:print(...)`, `call:fail(msg)`, its return is the result's `value`; `true` or `false, reason` |
 | `addCommand(name, description, fn [, owner])` | fn | the old form: `fn(args)` gets a list of strings; names `[a-z0-9_.-]`; removed with its script (`owner`, default the calling method's `self`) |
 | `executeCommand(line)` | fn | `{ok, status, command, lines, log, value, error, usage, cheat}`; the game's call, never gated |
@@ -2015,9 +2016,8 @@ Dialogue.variables.save("slot1")                                 -- values and v
   `run_dialogue` (jasper://docs/dialogue).
 ### 2.16 Time (static, Unity's Time)
 
-The game clocks under their Unity names. `Engine.deltatime` and the other `Engine` names stay;
-prefer `Time` in new code: its names are Unity's and they avoid the `Engine.updateTime` /
-`Engine.fixedDeltatime` trap.
+The game clocks under their Unity names. The old `Engine` names stay (the table below maps
+them); prefer `Time` in new code.
 
 | Name | Kind | Notes |
 |---|---|---|
@@ -2036,7 +2036,7 @@ prefer `Time` in new code: its names are Unity's and they avoid the `Engine.upda
 | `smoothStartFrames` | rw | frames after a scene load whose delta is capped at `fixedDeltaTime`: a slow frame (shaders being made, first draws) becomes slow motion instead of a jump. Starts at Project Settings > Time > Smooth Start Frames (`time.smooth_start_frames`, default 0: off); read at each load, so a script may set it before `SceneManager.loadScene` |
 | `maximumFixedStepsPerFrame` | rw | fixed steps a frame may run; 0 (default) automatic: as many as `maximumDeltaTime` lets through, whatever the time scale (none dropped at time scale 1), also the most a higher value gives. A lower cap drops the rest of a long frame (one warning per Play) |
 | `droppedFixedSteps` | ro | fixed steps the cap dropped since Play (or the game) started |
-| `captureDeltaTime` | rw | when > 0 every frame advances exactly this many seconds (before `timeScale`); 0 = measured frames |
+| `captureDeltaTime` | rw | when > 0 every frame advances exactly this many seconds (before `timeScale`); 0 (default, and in an exported game) = measured frames. Not the fixed step (`fixedDeltaTime`) |
 | `smoothDeltaTime` | ro | exponential average of `deltaTime` |
 | `inFixedTimeStep` | ro | true inside `onFixedUpdate`, the physics step and the coroutines waiting for it |
 

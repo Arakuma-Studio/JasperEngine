@@ -255,10 +255,7 @@ void SceneManager::runFactory(uint32_t id) {
     factoryRunning = nested;
 
     // above the new stack, below the loading scene
-    raisePersistentScene();
-    if (loadingSceneShown) {
-        raiseLoadingScene();
-    }
+    restackPersistentScene();
 }
 
 bool SceneManager::isFactoryRunning() {
@@ -966,10 +963,7 @@ bool SceneManager::addChildScene(uint32_t id) {
     loadtiming::setSceneLoadActive(true);
 
     // the persistent scene stays above the game's scenes, the loading scene above it
-    raisePersistentScene();
-    if (loadingSceneShown) {
-        raiseLoadingScene();
-    }
+    restackPersistentScene();
 
     return true;
 }
@@ -1155,11 +1149,15 @@ Scene* SceneManager::ensurePersistentScene() {
     if (scene->getCamera() == NULL_ENTITY) {
         scene->load();
     }
+    restackPersistentScene();
+    return scene;
+}
+
+void SceneManager::restackPersistentScene() {
     raisePersistentScene();
     if (loadingSceneShown) {
         raiseLoadingScene();
     }
-    return scene;
 }
 
 void SceneManager::raisePersistentScene() {

@@ -1596,6 +1596,7 @@ namespace {
         integer("luaMemoryBytes", s.luaMemoryBytes);
         integer("audioVoices", s.audioVoices);
         integer("audioVoicesMax", s.audioVoicesMax);
+        integer("audioVoiceTails", s.audioVoiceTails);
         integer("bodies2D", s.bodies2D);
         integer("bodies3D", s.bodies3D);
         integer("entities", s.entities);
@@ -3629,7 +3630,9 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticProperty("maxDeltatime", &Engine::getMaxDeltatime, &Engine::setMaxDeltatime)
         .addStaticProperty("systemTime", &Engine::getSystemTime)
         .addStaticProperty("timeScale", &Engine::getTimeScale, &Engine::setTimeScale)
-        .addStaticProperty("fixedDeltatime", &Engine::getFixedDeltatime, &Engine::setFixedDeltatime)
+        // the capture frame time (Time.captureDeltaTime), 0 in a game: NOT the fixed step (Time.fixedDeltaTime).
+        // A read warns once per Play
+        .addStaticProperty("fixedDeltatime", &Engine::getScriptFixedDeltatime, &Engine::setFixedDeltatime)
         .addStaticProperty("gameTime", &Engine::getGameTime)
         // a shipped game run with --headless, and the end of a run with its exit code (S30 R19)
         .addStaticFunction("isHeadless", &Engine::isHeadless)
