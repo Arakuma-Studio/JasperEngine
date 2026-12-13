@@ -360,9 +360,15 @@ namespace jasperengine{
         // its own (a Unity instance stores only what it overrides). Returns the fields taken.
         // release is its reverse, for a root that becomes a GameObject of its own again: a field
         // holding the root's value goes back to its default. Returns the fields given back.
-        static constexpr uint8_t ROOT_POSITION = 1, ROOT_ROTATION = 2, ROOT_SCALE = 4;
+        static constexpr uint8_t ROOT_POSITION = 1;
+        static constexpr uint8_t ROOT_ROTATION = 2;
+        static constexpr uint8_t ROOT_SCALE = 4;
         static uint8_t takeRootTransform(Transform& transform, const Matrix4& root);
         static uint8_t releaseRootTransform(Transform& transform, const Matrix4& root);
+        // What the rule does, or did, to a placed GameObject's Transform, without changing it: the
+        // fields it takes (collapsing) or gives back, counting a field that already holds the root's
+        // value as moved. False without a Transform.
+        static bool previewRootTransform(Scene* scene, Entity entity, const Matrix4& root, bool collapsing, uint8_t& moved);
         // What a model's submesh was built from (Submesh::sourcePrimitive): the primitive of its
         // node's mesh, or an OBJ's .mtl material, its material's name, and an FBX import's material
         // slot (-1 without). The loads list them last first (submesh i of n is primitive n-1-i; an

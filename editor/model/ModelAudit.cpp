@@ -8,7 +8,9 @@
 #include "animation/AnimationClipIO.h"
 #include "animation/AnimatorAssetIO.h"
 #include "component/ModelComponent.h"
-#include "component/Transform.h"
+#include "math/Matrix4.h"
+#include "math/Quaternion.h"
+#include "math/Vector3.h"
 #include "model/ModelCooker.h"
 #include "subsystem/MeshSystem.h"
 #include "util/FbxImporter.h"
@@ -590,11 +592,9 @@ Json ModelAudit::relayoutJson(Project& project, const std::string& assetPath, co
             Json instance = {{"scene", sceneProject.name}, {"entity", sceneProject.scene->getEntityName(entity)}};
             // the one rule (MeshSystem::takeRootTransform): a field at its default takes the root's
             // value, one the scene set keeps its own; a field holding it already took it
-            if (const Transform* transform = sceneProject.scene->findComponent<Transform>(entity); transform && !relayout.rootName.empty()) {
-                Transform asItIs = *transform, defaults = *transform;
-                const uint8_t holding = MeshSystem::releaseRootTransform(asItIs, rootMatrix);
-                const uint8_t atDefault = MeshSystem::takeRootTransform(defaults, rootMatrix);
-                const uint8_t fieldsMoved = relayout.collapsed ? static_cast<uint8_t>(holding | atDefault) : holding;
+            uint8_t fieldsMoved = 0;
+            if (!relayout.rootName.empty() &&
+                    MeshSystem::previewRootTransform(sceneProject.scene, entity, rootMatrix, relayout.collapsed, fieldsMoved)) {
                 Json fields = Json::object();
                 using Field = std::pair<uint8_t, const char*>;
                 for (const Field& entry : {Field{MeshSystem::ROOT_POSITION, "position"}, Field{MeshSystem::ROOT_ROTATION, "rotation"},

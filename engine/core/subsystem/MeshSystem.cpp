@@ -3609,6 +3609,18 @@ uint8_t MeshSystem::takeRootTransform(Transform& transform, const Matrix4& root)
     return taken;
 }
 
+bool MeshSystem::previewRootTransform(Scene* scene, Entity entity, const Matrix4& root, bool collapsing, uint8_t& moved){
+    const Transform* transform = scene ? scene->findComponent<Transform>(entity) : nullptr;
+    if (!transform){
+        return false;
+    }
+    Transform asItIs = *transform;
+    Transform defaults = *transform;
+    const uint8_t holding = releaseRootTransform(asItIs, root);
+    moved = collapsing ? static_cast<uint8_t>(holding | takeRootTransform(defaults, root)) : holding;
+    return true;
+}
+
 uint8_t MeshSystem::releaseRootTransform(Transform& transform, const Matrix4& root){
     Vector3 position, scale;
     Quaternion rotation;
