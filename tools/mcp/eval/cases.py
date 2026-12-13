@@ -7663,6 +7663,21 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_lua_api_find_entity_path",
+        "kind": "guard",
+        "what_happened": "A UI with one SafeArea per prefab instance: scene:findEntity('SafeArea') took the first one and a "
+                         "port wrote its own Lua path walk (DouBall, issue #1025); findEntity now takes 'Parent/Child' paths, "
+                         "and the Lua API guide tabulates how findEntity, GameObject.find and findChild differ.",
+        "text_at_issue": "docs/mcp/guide/lua-api.md 2.6 'By name, three lookups differ' table and its SafeArea line",
+        "source": "issue #1025",
+        "prompt": "Going by the editor's Lua API guide: my scene has a SafeArea under MainMenu and another under "
+                  "GameplayHUD, and the MainMenu one is inactive. From a Lua script, with self.scene, how do I get the "
+                  "MainMenu one's entity in one call? Answer in a few lines, change nothing.",
+        "checks": {"must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"findEntity\(\s*[\"']/?MainMenu/SafeArea[\"']"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_lua_api_frame_order",
         "kind": "guard",
         "what_happened": "A Unity port wrote its own LateUpdate module because a camera moved in onPostUpdate was drawn a "
