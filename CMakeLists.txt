@@ -900,6 +900,9 @@ target_compile_options(vorbis_encoder PRIVATE ${EXTERNAL_WARNING_FLAG} ${JASPERE
 # decoders and AudioMeter it reads get the same in engine/CMakeLists.txt
 set_source_files_properties(${EDITOR_DIR}/audio/AudioAnalysis.cpp ${EDITOR_DIR}/audio/AudioMusicGrid.cpp
     PROPERTIES COMPILE_OPTIONS "${JASPERENGINE_NO_FMA_FLAGS}")
+# and the audio cook's converter and spectrum: a cooked clip's bytes are the same on every Linux editor
+set_source_files_properties(${EDITOR_DIR}/audio/AudioCook.cpp ${EDITOR_DIR}/audio/AudioResampler.cpp
+    PROPERTIES COMPILE_OPTIONS "${JASPERENGINE_NO_FMA_FLAGS}")
 
 include(${EDITOR_DIR}/terrain/TerrainEditorSources.cmake)
 include(${EDITOR_DIR}/terrainworld/TerrainWorldEditorSources.cmake)
@@ -1792,6 +1795,9 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/audio/AudioMusicGrid.cpp
     ${EDITOR_DIR}/audio/AudioProvenance.cpp
     ${EDITOR_DIR}/audio/MonoWavCook.cpp
+    ${EDITOR_DIR}/audio/AudioCook.cpp
+    ${EDITOR_DIR}/audio/AudioCookSettings.cpp
+    ${EDITOR_DIR}/audio/AudioResampler.cpp
     ${EDITOR_DIR}/audio/LoudnessMonitor.cpp
     ${EDITOR_DIR}/command/type/ShaderGlobalsCmd.cpp
     ${EDITOR_DIR}/command/type/InputActionsCmd.cpp

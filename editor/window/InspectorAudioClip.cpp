@@ -71,6 +71,8 @@ struct ClipView {
     bool editBuiltin = false;
     // the handle being dragged: 0 none, 1 trim head, 2 trim tail, 3 fade in, 4 fade out, 5 loop start, 6 loop end
     int dragging = 0;
+    // the export tab shown: 0 Default (the clip's own values), 1 + an AudioPlatform
+    int cookTab = 0;
 
     // the spectrogram, made once per file on a Background job
     struct Picture {
@@ -96,6 +98,95 @@ struct ClipView {
     };
     std::shared_ptr<Detection> detection;
 };
+
+// Compression Format, Quality and Sample Rate Setting: Default edits the clip's own values (unset: the
+// project's platform default), a platform tab its block, whose values win only with its override on
+void drawCookSettings(const Project* project, ClipView& view) {
+    ImGui::SeparatorText("Export");
+    if (ImGui::BeginTabBar("##AudioCookTabs")) {
+        if (ImGui::BeginTabItem("Default")) {
+            view.cookTab = 0;
+            ImGui::EndTabItem();
+        }
+        for (size_t p = 0; p < kAudioPlatformCount; p++) {
+            if (ImGui::BeginTabItem(audioPlatformLabel((AudioPlatform)p))) {
+                view.cookTab = (int)p + 1;
+                ImGui::EndTabItem();
+            }
+        }
+        ImGui::EndTabBar();
+    }
+    AudioCookValues* values = &view.edited.cook;
+    bool enabled = true;
+    if (view.cookTab > 0) {
+        AudioCookPlatform& block = view.edited.platforms[(size_t)view.cookTab - 1];
+        const std::string label = std::string("Override for ") + audioPlatformLabel((AudioPlatform)(view.cookTab - 1));
+        ImGui::Checkbox(label.c_str(), &block.override);
+        values = &block.values;
+        enabled = block.override;
+    }
+    // what an unset value falls back to: the clip's own (platform tabs), then the project's default
+    const AudioPlatform shownPlatform = view.cookTab > 0 ? (AudioPlatform)(view.cookTab - 1) : AudioPlatform::Desktop;
+    const AudioCookValues projectDefault = project ? project->getAudioSettings().importDefaults[(size_t)shownPlatform] : AudioCookValues();
+    const ResolvedAudioCook inherited =
+        resolveAudioCook(view.cookTab > 0 ? view.edited.cook : AudioCookValues(), AudioCookPlatform(), view.cookTab > 0 ? projectDefault : AudioCookValues());
+    ImGui::BeginDisabled(!enabled);
+    {
+        const std::string inheritedLabel = view.cookTab == 0 ? std::string("Project Default") : std::string("Inherit (") + audioCompressionLabel(inherited.compression) + ")";
+        const char* labels[] = {inheritedLabel.c_str(), "Original", "Vorbis"};
+        int index = values->compression ? (int)*values->compression + 1 : 0;
+        if (ImGui::Combo("Compression Format", &index, labels, 3)) {
+            values->compression = index == 0 ? std::optional<AudioCompression>() : std::optional<AudioCompression>((AudioCompression)(index - 1));
+        }
+        ImGui::SetItemTooltip("Original ships the file as it is. Vorbis ships it as Ogg Vorbis at the same path, unless that is not smaller. "
+                              "Inherit: the project's Import Defaults (Project Settings > Audio).");
+    }
+    {
+        bool own = values->quality.has_value();
+        if (ImGui::Checkbox("##AudioCookQualityOwn", &own)) {
+            if (own) values->quality = inherited.quality;
+            else values->quality.reset();
+        }
+        ImGui::SetItemTooltip("Set the quality here (cleared: inherited)");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!own);
+        int quality = values->quality.value_or(inherited.quality);
+        if (ImGui::SliderInt("Quality", &quality, 0, 100) && own) values->quality = quality;
+        ImGui::SetItemTooltip("libvorbis's quality x 100, not Unity's scale. Built-in 40.");
+        ImGui::EndDisabled();
+    }
+    {
+        const std::string inheritedLabel =
+            view.cookTab == 0 ? std::string("Project Default") : std::string("Inherit (") + sampleRateSettingLabel(inherited.sampleRateSetting) + ")";
+        const char* labels[] = {inheritedLabel.c_str(), "Preserve Sample Rate", "Optimize Sample Rate", "Override Sample Rate"};
+        int index = values->sampleRateSetting ? (int)*values->sampleRateSetting + 1 : 0;
+        if (ImGui::Combo("Sample Rate Setting", &index, labels, 4)) {
+            values->sampleRateSetting =
+                index == 0 ? std::optional<SampleRateSetting>() : std::optional<SampleRateSetting>((SampleRateSetting)(index - 1));
+        }
+        ImGui::SetItemTooltip("Optimize takes the lowest rate whose lost content stays 60 dB under the clip's strongest band (music: "
+                              "22050 Hz at least). Override takes Sample Rate. Neither raises a rate.");
+    }
+    {
+        const std::vector<unsigned int>& rates = audioSampleRates();
+        std::vector<std::string> texts = {view.cookTab == 0 ? std::string("Project Default") : "Inherit (" + std::to_string(inherited.sampleRate) + " Hz)"};
+        for (unsigned int rate : rates) texts.push_back(std::to_string(rate) + " Hz");
+        std::vector<const char*> labels;
+        for (const std::string& text : texts) labels.push_back(text.c_str());
+        int index = 0;
+        if (values->sampleRate) index = (int)(std::find(rates.begin(), rates.end(), *values->sampleRate) - rates.begin()) + 1;
+        if (ImGui::Combo("Sample Rate", &index, labels.data(), (int)labels.size())) {
+            values->sampleRate = index == 0 ? std::optional<unsigned int>() : std::optional<unsigned int>(rates[(size_t)index - 1]);
+        }
+        ImGui::SetItemTooltip("The rate Override Sample Rate takes.");
+    }
+    ImGui::EndDisabled();
+    const ResolvedAudioCook resolved = view.edited.resolveCook(shownPlatform, projectDefault);
+    if (view.cookTab > 0) {
+        ImGui::TextDisabled("%s exports: %s", audioPlatformLabel(shownPlatform),
+                            resolved.compression == AudioCompression::Original ? "the file as it is" : resolved.canonical().c_str());
+    }
+}
 
 // audioClip.detectTempo asked for this asset (the Project window's menu selects it first, so the
 // request outlives the view's reset to the new asset)
@@ -560,6 +651,9 @@ void editor::InspectorWindow::drawAudioClipAsset(const fs::path& asset) {
             ImGui::SameLine();
             ImGui::TextDisabled("%s", !hint.empty() ? hint.c_str() : analysis.pending ? "(measuring the stereo width...)" : "(stereo width not measured)");
         }
+
+        // -- how exports ship it: the clip's values (Default) and each platform's override, as Unity's tabs
+        drawCookSettings(project, view);
 
         // -- tempo: beat 1 from the file's start, before the trims
         AudioImportSettings::Music& music = view.edited.music;

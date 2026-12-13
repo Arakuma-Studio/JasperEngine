@@ -1601,6 +1601,32 @@ bool buildReportInfo(Project* project, const Json& args, Json& data, std::string
                       {"budgets", budgets}, {"history", ids}};
     if (!report.reachability) data["report"]["reachability"] = nullptr;
     text = "Build Report " + report.platform + " " + name + ": " + BuildReport::formatBytes(report.totalBytes);
+    // the audio cook's clips (Compression Format Vorbis): before and after bytes, and why the original shipped
+    if (!report.audioCook.empty()) {
+        Json rows = Json::array();
+        uint64_t before = 0, after = 0;
+        size_t cooked = 0, kept = 0, flipped = 0;
+        for (const BuildReportAudioCook& row : report.audioCook) {
+            before += row.beforeBytes;
+            after += row.afterBytes;
+            if (row.kept.empty()) cooked++;
+            else kept++;
+            if (row.loadBefore != row.loadAfter) flipped++;
+            if (rows.size() >= 50) continue;
+            Json item = {{"path", row.path}, {"platform", row.platform}, {"before_bytes", row.beforeBytes}, {"after_bytes", row.afterBytes},
+                         {"rate", row.rate}, {"source_rate", row.sourceRate}, {"channels", row.channels}, {"source_channels", row.sourceChannels},
+                         {"cached", row.cached}, {"load_before", row.loadBefore}, {"load_after", row.loadAfter}};
+            if (!row.kept.empty()) item["kept"] = row.kept;
+            if (!row.note.empty()) item["note"] = row.note;
+            rows.push_back(item);
+        }
+        data["report"]["audio_cook"] = {{"cooked", cooked}, {"kept", kept}, {"before_bytes", before}, {"after_bytes", after},
+                                        {"clips", rows}, {"truncated", report.audioCook.size() > 50}};
+        text += "; audio cook: " + std::to_string(cooked) + " clip(s) re-encoded, " + std::to_string(kept) + " kept, " +
+                BuildReport::formatBytes(before) + " -> " + BuildReport::formatBytes(after);
+        if (kept) next.push_back("audio_cook rows with `kept` shipped their original bytes, and say why");
+        if (flipped) next.push_back(std::to_string(flipped) + " cooked clip(s) change how Load Type Auto holds them (load_before, load_after): set load_type to keep it");
+    }
 
     if (args.contains("compare_to")) {
         std::string against = args.value("compare_to", std::string());

@@ -3655,6 +3655,57 @@ void ProjectSettingsWindow::drawAudioSettings() {
             ImGui::EndTable();
         }
 
+        // how each platform's exports cook the clips that do not say (a clip's Inspector overrides it)
+        if (settingsFoldout("Import Defaults", ImGuiTreeNodeFlags_DefaultOpen)) {
+            drawSectionNote("How exports for each platform ship the clips whose import settings do not say. Original ships the file "
+                            "as it is; Vorbis re-encodes it as Ogg Vorbis at the same path, and ships the original when that is not "
+                            "smaller. Play always plays the source.");
+            if (beginSettingsTable("##AudioImportDefaultsTable")) {
+                for (size_t p = 0; p < kAudioPlatformCount; p++) {
+                    AudioCookValues& values = m_audioSettings.importDefaults[p];
+                    const std::string platform = audioPlatformName((AudioPlatform)p);
+                    const std::string label = audioPlatformLabel((AudioPlatform)p);
+                    const std::string key = "audio.defaults." + platform + ".";
+                    if (settingsui::beginRow((key + "compression_format").c_str())) {
+                        const char* names[] = {"Built-in (Original)", "Original", "Vorbis"};
+                        int index = values.compression ? (int)*values.compression + 1 : 0;
+                        drawComboSetting(("Compression Format (" + label + ")").c_str(), ("##AudioCompression" + platform).c_str(), names, 3, index, 0,
+                                         "Original ships the file as it is; Vorbis re-encodes it (never bigger).");
+                        values.compression = index == 0 ? std::optional<AudioCompression>() : std::optional<AudioCompression>((AudioCompression)(index - 1));
+                    }
+                    if (settingsui::beginRow((key + "quality").c_str())) {
+                        if (projectBeginSettingsRow(("Quality (" + label + ")").c_str(), values.quality.has_value())) values.quality.reset();
+                        int quality = values.quality.value_or(AUDIO_QUALITY_DEFAULT);
+                        ImGui::SetNextItemWidth(-helpMarkerWidth());
+                        if (ImGui::SliderInt(("##AudioQuality" + platform).c_str(), &quality, 0, 100)) values.quality = quality;
+                        endSettingsRow("Vorbis quality: libvorbis's quality x 100 (not Unity's scale). Built-in 40; a typical source Ogg is about 50.");
+                    }
+                    if (settingsui::beginRow((key + "sample_rate_setting").c_str())) {
+                        const char* names[] = {"Built-in (Preserve Sample Rate)", "Preserve Sample Rate", "Optimize Sample Rate", "Override Sample Rate"};
+                        int index = values.sampleRateSetting ? (int)*values.sampleRateSetting + 1 : 0;
+                        drawComboSetting(("Sample Rate Setting (" + label + ")").c_str(), ("##AudioRateSetting" + platform).c_str(), names, 4, index, 0,
+                                         "Optimize takes the lowest rate whose lost content stays 60 dB under the clip's strongest band "
+                                         "(music: 22050 Hz at least); Override takes Sample Rate. Never raises a rate.");
+                        values.sampleRateSetting =
+                            index == 0 ? std::optional<SampleRateSetting>() : std::optional<SampleRateSetting>((SampleRateSetting)(index - 1));
+                    }
+                    if (settingsui::beginRow((key + "sample_rate").c_str())) {
+                        const std::vector<unsigned int>& rates = audioSampleRates();
+                        std::vector<std::string> texts = {"Built-in (" + std::to_string(AUDIO_SAMPLE_RATE_DEFAULT) + " Hz)"};
+                        for (unsigned int rate : rates) texts.push_back(std::to_string(rate) + " Hz");
+                        std::vector<const char*> names;
+                        for (const std::string& text : texts) names.push_back(text.c_str());
+                        int index = 0;
+                        if (values.sampleRate) index = (int)(std::find(rates.begin(), rates.end(), *values.sampleRate) - rates.begin()) + 1;
+                        drawComboSetting(("Sample Rate (" + label + ")").c_str(), ("##AudioSampleRate" + platform).c_str(), names.data(), (int)names.size(),
+                                         index, 0, "The rate Override Sample Rate takes.");
+                        values.sampleRate = index == 0 ? std::optional<unsigned int>() : std::optional<unsigned int>(rates[(size_t)index - 1]);
+                    }
+                }
+                ImGui::EndTable();
+            }
+        }
+
         ImGui::Spacing();
         if (ImGui::Button(ICON_FA_SLIDERS " Open Audio Mixer")) {
             editor::getEditorHost().openAudioMixerWindow(m_audioMixerBuffer[0] ? m_project->resolveAssetPath(FileUtils::pathFromUtf8(m_audioMixerBuffer)) : fs::path());
