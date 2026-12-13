@@ -22,6 +22,9 @@
 #include <atomic>
 #include <cstring>
 #include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 #include <mutex>
 #include <unordered_map>
 
@@ -218,7 +221,7 @@ SokolObject::LoadingDesc::LoadingDesc(){
     loadingDescs++;
 }
 
-SokolObject::LoadingDesc::LoadingDesc(const LoadingDesc& other): desc(other.desc), shaderIdentity(other.shaderIdentity){
+SokolObject::LoadingDesc::LoadingDesc(const LoadingDesc& other): desc(other.desc), shaderIdentity(other.shaderIdentity), shaderRender(other.shaderRender){
     loadingDescs++;
 }
 
@@ -592,6 +595,7 @@ namespace {
 void SokolObject::setShader(ShaderRender* shader){
     loadingDesc().shader = shader->backend.get();
     loadDesc.make().shaderIdentity = shader->identity;
+    loadDesc.make().shaderRender = shader;
     shaderInputs = 0;
     for (const ShaderStage& stage : shader->shaderData.stages){
         if (stage.type != ShaderStageType::VERTEX)
@@ -1138,6 +1142,10 @@ sg_pipeline& SokolObject::pipelineOf(PipelineType pipType){
 // the shader declares drew nothing on NVIDIA once earlier draws had left garbage there.
 // The callers bind every input (RenderSystem::bindUnfedMorphInputs); one left out is
 // reported here, and counted for the tests.
+// The warning names what a reader needs to find the load: the inputs by name, the shader variant
+// (its name carries the variant's properties, 'Ist' instancing, 'Aui' automatic instancing...) and
+// the object and load path of the scope it ran in (LoadOwner). One per load, as before: loads run
+// when an object changes, not every frame, and the tests count them.
 void SokolObject::checkVertexInputs(){
     uint32_t unfed = 0;
     for (int slot = 0; slot < SG_MAX_VERTEX_ATTRIBUTES; slot++){
@@ -1146,8 +1154,89 @@ void SokolObject::checkVertexInputs(){
     }
     if (unfed){
         unfedVertexInputLoads++;
-        Log::warn("A pipeline leaves vertex inputs of its shader (locations mask 0x%x) without a buffer: undefined on Vulkan", unfed);
+        const ShaderRender* shaderRender = loadDesc ? loadDesc->shaderRender : nullptr;
+        std::string inputs = shaderRender ? describeVertexInputs(shaderRender->shaderData, unfed) : std::string();
+        std::string variant;
+        if (shaderRender){
+            for (const ShaderStage& stage : shaderRender->shaderData.stages){
+                if (stage.type == ShaderStageType::VERTEX)
+                    variant = stage.name;
+            }
+        }
+        const LoadOwner* owner = currentLoadOwner();
+        std::string object = (owner && owner->describe) ? owner->describe(*owner) : std::string();
+        Log::warn("A pipeline leaves vertex inputs of its shader without a buffer (undefined on Vulkan, invalid on Metal and D3D11): "
+                  "%s (locations mask 0x%x) of shader %s, loading %s%s%s",
+                  inputs.empty() ? "?" : inputs.c_str(), unfed, variant.empty() ? "?" : variant.c_str(),
+                  object.empty() ? "an object of no load scope" : object.c_str(),
+                  (owner && owner->path && owner->path[0]) ? " in the " : "",
+                  (owner && owner->path && owner->path[0]) ? owner->path : "");
     }
+}
+
+const SokolObject::LoadOwner*& SokolObject::currentLoadOwner(){
+    thread_local const LoadOwner* owner = nullptr;
+    return owner;
+}
+
+const SokolObject::LoadOwner* SokolObject::swapLoadOwner(const LoadOwner* owner){
+    const LoadOwner*& current = currentLoadOwner();
+    const LoadOwner* previous = current;
+    current = owner;
+    return previous;
+}
+
+std::string SokolObject::describeVertexInputs(const ShaderData& shaderData, uint32_t locations){
+    // the vertex stage's inputs at those locations, by location
+    std::vector<std::pair<int, std::string>> named;
+    uint32_t unnamed = locations;
+    for (const ShaderStage& stage : shaderData.stages){
+        if (stage.type != ShaderStageType::VERTEX)
+            continue;
+        for (const ShaderAttr& attr : stage.attributes){
+            if (attr.location >= 0 && attr.location < 32 && (locations & (1u << attr.location)) && (unnamed & (1u << attr.location))){
+                named.emplace_back(attr.location, attr.name);
+                unnamed &= ~(1u << attr.location);
+            }
+        }
+    }
+    for (int location = 0; location < 32; location++){
+        if (unnamed & (1u << location))
+            named.emplace_back(location, "location " + std::to_string(location));
+    }
+    std::sort(named.begin(), named.end());
+
+    // a name's stem and number ("i_matrix_col", 1): runs of one stem counting up join
+    auto split = [](const std::string& name, std::string& stem, int& number){
+        size_t digits = name.size();
+        while (digits > 0 && name[digits - 1] >= '0' && name[digits - 1] <= '9')
+            digits--;
+        stem = name.substr(0, digits);
+        number = (digits < name.size() && name.size() - digits < 9) ? std::stoi(name.substr(digits)) : -1;
+    };
+    std::string text;
+    size_t i = 0;
+    while (i < named.size()){
+        std::string stem;
+        int first = -1;
+        split(named[i].second, stem, first);
+        size_t end = i + 1;
+        int last = first;
+        while (first >= 0 && end < named.size() && named[end].first == named[end - 1].first + 1){
+            std::string nextStem;
+            int next = -1;
+            split(named[end].second, nextStem, next);
+            if (nextStem != stem || next != last + 1)
+                break;
+            last = next;
+            end++;
+        }
+        if (!text.empty())
+            text += ", ";
+        text += (end - i > 1) ? stem + std::to_string(first) + ".." + std::to_string(last) : named[i].second;
+        i = end;
+    }
+    return text;
 }
 
 bool SokolObject::endLoad(uint32_t types, const RenderState& state, int samples){

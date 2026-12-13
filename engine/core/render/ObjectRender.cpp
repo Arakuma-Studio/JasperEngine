@@ -240,6 +240,17 @@ int ObjectRender::getUnfedVertexInputLoads(){
     return SokolObject::getUnfedVertexInputLoads();
 }
 
+std::string ObjectRender::describeVertexInputs(const ShaderData& shaderData, uint32_t locations){
+    return SokolObject::describeVertexInputs(shaderData, locations);
+}
+
+ObjectRender::LoadOwnerScope::LoadOwnerScope(const LoadOwner& owner): previous(SokolObject::swapLoadOwner(&owner)){
+}
+
+ObjectRender::LoadOwnerScope::~LoadOwnerScope(){
+    SokolObject::swapLoadOwner(previous);
+}
+
 int ObjectRender::getLoadingDescCount(){
     return SokolObject::getLoadingDescCount();
 }

@@ -20,6 +20,18 @@ namespace jasperengine {
         SokolObject backend;
         //***
 
+        // What the loads of a scope load, for the unfed vertex input warning (SokolObject::LoadOwner)
+        using LoadOwner = SokolObject::LoadOwner;
+        class JASPERENGINE_API LoadOwnerScope {
+        public:
+            explicit LoadOwnerScope(const LoadOwner& owner);
+            ~LoadOwnerScope();
+            LoadOwnerScope(const LoadOwnerScope&) = delete;
+            LoadOwnerScope& operator=(const LoadOwnerScope&) = delete;
+        private:
+            const LoadOwner* previous;
+        };
+
         PrimitiveType primitiveType = PrimitiveType::TRIANGLES;
 
         ObjectRender();
@@ -171,6 +183,8 @@ namespace jasperengine {
         // loads that left a vertex input of their shader without a buffer (diagnostics: zero
         // when every load binds what its shader reads)
         static int getUnfedVertexInputLoads();
+        // the shader's vertex inputs at the locations of the mask by name (the warning's text)
+        static std::string describeVertexInputs(const ShaderData& shaderData, uint32_t locations);
         // objects holding a load's working description, only kept from beginLoad to endLoad
         // (diagnostics: zero once every object has loaded)
         static int getLoadingDescCount();

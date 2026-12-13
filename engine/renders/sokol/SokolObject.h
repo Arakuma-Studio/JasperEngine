@@ -16,6 +16,7 @@
 
 #include <map>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -219,6 +220,8 @@ namespace jasperengine{
             sg_pipeline_desc desc = {};
             // the loading shader's ShaderRender::identity (setShader), for the sort keys endLoad makes
             uint64_t shaderIdentity = 0;
+            // the loading shader (setShader): its reflection names the inputs a load leaves unfed
+            const ShaderRender* shaderRender = nullptr;
             LoadingDesc();
             LoadingDesc(const LoadingDesc& other);
             LoadingDesc& operator=(const LoadingDesc& other) = default;
@@ -376,6 +379,26 @@ namespace jasperengine{
         void resetPipelines();
 
     public:
+        // What is being loaded, named by the unfed vertex input warning only (the shader and the
+        // inputs it names itself): a load path ("mesh", "mesh depth", "outline", ...) and what
+        // describe(*this) says of the object (an entity's name, its scene's). Set for the loads
+        // of a scope (ObjectRender::LoadOwnerScope); describe runs only when a load warns.
+        struct LoadOwner {
+            const char* path = "";
+            std::string (*describe)(const LoadOwner& owner) = nullptr;
+            const void* object = nullptr;
+            uint32_t id = 0;
+        };
+        // makes owner the current thread's load owner (null: none), returns the one before
+        static const LoadOwner* swapLoadOwner(const LoadOwner* owner);
+        // the shader's vertex inputs at the locations of the mask by name, numbered runs joined
+        // ("i_matrix_col1..4, i_color, i_textureRect"); a location the reflection does not name
+        // as "location N"
+        static std::string describeVertexInputs(const ShaderData& shaderData, uint32_t locations);
+    private:
+        static const LoadOwner*& currentLoadOwner();
+    public:
+
         // the colour draws until it is turned off take the Overdraw variant (the editor's Scene
         // view Draw Mode; ignored outside the editor)
         static void setOverdraw(bool overdraw);

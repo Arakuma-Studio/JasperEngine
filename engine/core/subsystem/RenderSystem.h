@@ -4771,6 +4771,9 @@ namespace jasperengine{
 		// and its aspect (true when they changed)
 		static bool usesOrthographicSize(const CameraComponent& camera);
 		static bool applyOrthographicSize(CameraComponent& camera);
+		// what the loads of a scope load, for the unfed vertex input warning: the load path and the
+		// entity (its name, its scene's when known), described only when a load warns
+		static ObjectRender::LoadOwner entityLoadOwner(const char* path, const Scene* scene, Entity entity);
 		bool isInsideCamera(const float cameraFar, const Plane frustumPlanes[6], const AABB& box);
 		bool isInsideCamera(CameraComponent& camera, const AABB& box);
 		bool isInsideCamera(CameraComponent& camera, const Vector3& point);
