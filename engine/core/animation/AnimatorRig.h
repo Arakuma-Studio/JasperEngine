@@ -126,6 +126,10 @@ namespace jasperengine::anim{
         std::vector<RigSkin> skins;
         std::vector<RigProperty> properties;
         size_t unresolved = 0;              // requested paths that did not resolve at build
+        // bones written even with Write Bones Exposed: joints of outfits outside the root that
+        // wear them, bones Spring Bones move (skeleton-sharing-spring-bones-variations.md R6, R22)
+        std::vector<int> forcedWrites;
+        uint64_t inputsRevision = 0;        // Scene::getRigInputsRevision() at build
 
         // every bone still exists under the same parent with the same name (what a hierarchy
         // change elsewhere in the scene leaves alone)

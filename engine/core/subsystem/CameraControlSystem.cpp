@@ -18,6 +18,11 @@
 #include "manager/SceneManager.h"
 #include "pixelart/HitStop.h"
 #include "pixelart/PixelSnap.h"
+#include "physics/PhysicsQueryOptions.h"
+#ifdef JASPERENGINE_PHYSICS_3D
+#include "physics/PhysicsQueries3D.h"
+#include "registry/PhysicsLayers.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -194,7 +199,11 @@ FollowPlacement CameraControlSystem::computeFollow(Entity entity, CameraFollowCo
         parent = computeWorldNow(transform->parent);
     }
     const Matrix4 parentInverse = parent.matrix.inverse();
-    const Vector3 currentWorld = parent.matrix * transform->position;
+    CameraComponent* camera = scene->findComponent<CameraComponent>(entity);
+    // obstacle avoidance: the damping goes on from where the follower would be without obstacles
+    const bool avoiding = follow.avoidObstacles && avoidanceApplies(entity, follow, camera);
+    const Vector3 currentWorld = (avoiding && follow.hasFreePosition && !snapNow) ? follow.freePosition
+                                                                                  : parent.matrix * transform->position;
 
     Vector3 offset = follow.offset;
     if (follow.offsetSpace == FollowOffsetSpace::Target){
@@ -204,7 +213,6 @@ FollowPlacement CameraControlSystem::computeFollow(Entity entity, CameraFollowCo
     }
     Vector3 desired = target.position + offset;
 
-    CameraComponent* camera = scene->findComponent<CameraComponent>(entity);
     // the dead zone: in the view plane (world x / y) of a 2D camera, target moves inside the
     // rectangle centred on where the camera looks do not move it
     const bool deadZone = camera && isOrthographic(*camera) && (follow.deadZone.x > 0.0f || follow.deadZone.y > 0.0f);
@@ -239,11 +247,22 @@ FollowPlacement CameraControlSystem::computeFollow(Entity entity, CameraFollowCo
                         smoothDamp(currentWorld.z, desired.z, follow.velocity.z, follow.damping.z, follow.maxSpeed, dt));
     }
 
+    const Vector3 lookPoint = target.position + follow.lookAtOffset;
+    if (avoiding){
+        world = avoidObstacles(entity, follow, lookPoint, world, dt, snapNow);
+    }else if (follow.hasFreePosition || follow.obstructed){
+        // turned off (or now 2D): nothing is left of the last avoidance
+        follow.hasFreePosition = false;
+        follow.obstructed = false;
+        follow.obstructedBy = NULL_ENTITY;
+        follow.avoidPull = 0.0f;
+        follow.avoidDrop = 0.0f;
+    }
+
     placement.valid = true;
     placement.desired = desired;
     placement.position = parentInverse * world;
 
-    const Vector3 lookPoint = target.position + follow.lookAtOffset;
     if (follow.lookAt){
         if (camera && camera->useTarget){
             // CameraComponent::target is where updateCamera aims: in the parent's space, through
@@ -276,6 +295,106 @@ FollowPlacement CameraControlSystem::computeFollow(Entity entity, CameraFollowCo
         placement.cameraTarget = camera->target + (placement.position - transform->position);
     }
     return placement;
+}
+
+bool CameraControlSystem::avoidanceApplies(Entity entity, CameraFollowComponent& follow, const CameraComponent* camera){
+#ifdef JASPERENGINE_PHYSICS_3D
+    const bool twoD = (camera && isOrthographic(*camera)) ||
+                      (!camera && (scene->findComponent<UIComponent>(entity) || scene->findComponent<RectTransformComponent>(entity)));
+    if (!twoD) return true;
+    if (!follow.warnedAvoidIgnored){
+        follow.warnedAvoidIgnored = true;
+        Log::warn("Camera Follow on '%s': Avoid Obstacles is 3D only (a sphere cast in the 3D physics world); this follower is 2D "
+                  "(an orthographic or UI camera), so it is ignored", scene->getEntityName(entity).c_str());
+    }
+    return false;
+#else
+    (void)camera;
+    if (!follow.warnedAvoidIgnored){
+        follow.warnedAvoidIgnored = true;
+        Log::warn("Camera Follow on '%s': Avoid Obstacles needs 3D physics, which this build leaves out; it is ignored",
+                  scene->getEntityName(entity).c_str());
+    }
+    return false;
+#endif
+}
+
+Vector3 CameraControlSystem::avoidObstacles(Entity entity, CameraFollowComponent& follow, const Vector3& pivot, const Vector3& free,
+                                            float dt, bool snapNow){
+#ifdef JASPERENGINE_PHYSICS_3D
+    // never the target's hierarchy (its root's branch, when it is a GameObject of this scene) nor the follower
+    obstacleIgnore.clear();
+    obstacleIgnore.push_back(entity);
+    if (targetSceneOf(follow) == scene && scene->findComponent<Transform>(follow.target)){
+        const Entity root = scene->findOldestParent(follow.target);
+        auto transforms = scene->getComponentArray<Transform>();
+        if (scene->findComponent<Transform>(root)){
+            const size_t first = transforms->getIndex(root);
+            const size_t last = scene->findBranchLastIndex(root);
+            for (size_t k = first; k <= last && k < transforms->size(); k++)
+                obstacleIgnore.push_back(transforms->getEntity(k));
+        }
+    }
+    QueryOptions options;
+    options.layerMask = follow.obstacleLayers;
+    options.ignore = &obstacleIgnore;
+    options.triggers = QueryTriggerInteraction::IGNORE;
+    // a wall the sphere starts in (the target backed into it) blocks at once: distance 0
+    options.hitFromInside = true;
+    auto cast = [&](const Vector3& direction, float distance){
+        if (!(distance > 1e-5f) || follow.obstacleLayers == 0) return Ray::NO_HIT;
+        return follow.obstacleRadius > 0.0f ? PhysicsQueries3D::sphereCast(scene, pivot, follow.obstacleRadius, direction, distance, options)
+                                            : Physics::raycast(scene, pivot, direction, distance, options);
+    };
+    // in at once, out over Recover Time (99%, as rotationDamping)
+    const bool fresh = snapNow || !follow.hasFreePosition;
+    auto recover = [&](float current, float limit, bool inward){
+        if (fresh || inward || follow.obstacleRecoverTime <= 0.0f) return limit;
+        if (!(dt > 0.0f)) return current;
+        return limit + (current - limit) * std::exp(-4.6f * dt / follow.obstacleRecoverTime);
+    };
+
+    // the step-down: a blocked space above the pivot takes height off the camera
+    Vector3 wanted = free;
+    const float rise = free.y - pivot.y;
+    float drop = 0.0f;
+    if (rise > 1e-4f){
+        const RayReturn above = cast(Vector3(0, 1, 0), rise);
+        if (above.hit) drop = rise - std::max(0.0f, above.distance);
+    }
+    follow.avoidDrop = std::max(0.0f, recover(follow.avoidDrop, drop, drop > follow.avoidDrop));
+    wanted.y -= std::min(follow.avoidDrop, std::max(0.0f, rise));
+
+    const Vector3 toFollower = wanted - pivot;
+    const float desiredDistance = toFollower.length();
+    follow.desiredDistance = desiredDistance;
+    follow.freePosition = free;
+    follow.hasFreePosition = true;
+    if (!(desiredDistance > 1e-5f)){
+        follow.obstructed = false;
+        follow.obstructedBy = NULL_ENTITY;
+        follow.avoidPull = 0.0f;
+        follow.currentDistance = desiredDistance;
+        return wanted;
+    }
+    const Vector3 direction = toFollower * (1.0f / desiredDistance);
+    const RayReturn hit = cast(direction, desiredDistance);
+    // the pull toward the pivot (what the follower falls short of the unobstructed distance): an
+    // unobstructed follower that was never pulled is exactly where the damping put it
+    float pull = 0.0f;
+    follow.obstructed = hit.hit;
+    follow.obstructedBy = hit.hit ? hit.body : NULL_ENTITY;
+    if (hit.hit){
+        const float limit = std::max(std::min(follow.obstacleMinDistance, desiredDistance), std::max(0.0f, hit.distance));
+        pull = desiredDistance - limit;
+    }
+    follow.avoidPull = std::clamp(recover(follow.avoidPull, pull, pull > follow.avoidPull), 0.0f, desiredDistance);
+    follow.currentDistance = desiredDistance - follow.avoidPull;
+    return pivot + direction * follow.currentDistance;
+#else
+    (void)entity; (void)follow; (void)pivot; (void)dt; (void)snapNow;
+    return free;
+#endif
 }
 
 void CameraControlSystem::followOne(Entity entity, CameraFollowComponent& follow, float dt){
@@ -355,6 +474,10 @@ void CameraControlSystem::updateFollowers(float scaledDt, float unscaledDt){
             start.writtenTarget = follow.writtenTarget;
             start.followedTarget = follow.followedTarget;
             start.placed = follow.placed;
+            start.freePosition = follow.freePosition;
+            start.hasFreePosition = follow.hasFreePosition;
+            start.avoidPull = follow.avoidPull;
+            start.avoidDrop = follow.avoidDrop;
         }
         followOne(entity, follow, dt);
         if (follow.placed && follow.followedTarget == follow.target && targetAlive(follow, entity)){
@@ -393,6 +516,10 @@ bool CameraControlSystem::updateLateFollowers(){
         follow.writtenTarget = start.writtenTarget;
         follow.followedTarget = start.followedTarget;
         follow.placed = start.placed;
+        follow.freePosition = start.freePosition;
+        follow.hasFreePosition = start.hasFreePosition;
+        follow.avoidPull = start.avoidPull;
+        follow.avoidDrop = start.avoidDrop;
         followOne(entity, follow, start.dt);
         start.targetPosition = target.position;
         start.targetRotation = target.rotation;

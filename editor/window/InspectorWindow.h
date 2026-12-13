@@ -188,6 +188,9 @@ namespace jasperengine::editor{
         // Entities hidden from the LocalEntity picker and rejected on drag-drop
         // (e.g. to prevent self-references)
         std::vector<Entity> excludeEntities;
+        // LocalEntity rows: why a GameObject cannot be the value for one of the edited GameObjects
+        // ("" when it can): a refused pick or drop changes nothing and the reason is shown
+        std::function<std::string(Entity edited, Entity value)> entityRefusal = nullptr;
         // Texture rows: one more square button after the row's own (the Normal Texture's
         // Sprite Normal Map wand), drawn with the rows' button size
         std::function<void(const ImVec2&)> extraButton = nullptr;
@@ -1019,6 +1022,7 @@ namespace jasperengine::editor{
         void drawTitleArtRendererComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // S94 F49: InspectorSpriteSkin.cpp
         void drawSpriteSkinComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        void drawSpringBonesNotes(SceneProject* sceneProject, Entity entity);
         void drawLayoutGroupComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawCanvasGroupComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // the Pixel Perfect Camera (InspectorPixelArt.cpp, S41)

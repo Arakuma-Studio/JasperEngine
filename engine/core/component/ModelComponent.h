@@ -6,6 +6,7 @@
 
 #include "asset/AssetRef.h"
 #include "ecs/Entity.h"
+#include "ecs/EntityRef.h"
 #include "math/Matrix4.h"
 #include <vector>
 #include <map>
@@ -28,6 +29,9 @@ namespace jasperengine{
         // exposed), so a joint a script moves after it (onPostUpdate) poses the skin from the
         // Transforms in RenderSystem's late pass (#323)
         bool animatorWritesJoints = false;
+        // runtime: while the model wears a Root Bone Source, its own joints (`joints` then holds
+        // the source's bones where they matched); empty otherwise
+        std::vector<Entity> ownJoints;
     };
 
     struct JASPERENGINE_API ModelComponent{
@@ -85,6 +89,35 @@ namespace jasperengine{
         bool needUpdateModel = true;
         // runtime: a Mesh call refused on this model made of parts was logged (Mesh::refuseOnParts)
         bool refusedPartsCallLogged = false;
+
+        // Wear on Skeleton (Unity's Root Bone): a GameObject holding a Model whose bones this
+        // model's skins use instead of its own, matched by name, then by humanoid slot
+        // (anim::matchWear; docs/specs/skeleton-sharing-spring-bones-variations.md Part A)
+        Entity rootBoneSource = NULL_ENTITY;
+        // runtime: each load of the model's file (the skins rebuilt) increases it
+        uint64_t loadGeneration = 0;
+        // runtime (MeshSystem::updateWear), never saved: the source applied, what it was applied
+        // for (the load generations along its chain, the names), what matched, and the own matched
+        // bones with something else under them, paired with the source bone each follows in Play
+        // (an outfit's cape or a prop under its bones moves with the character)
+        Entity wornSource = NULL_ENTITY;
+        uint64_t wornGeneration = 0;
+        uint64_t wornChainKey = 0;
+        uint64_t wornNames = 0;
+        uint64_t wornHierarchy = 0;
+        int wornDepth = 0;
+        std::vector<std::pair<Entity, Entity>> wornFollow;
+        int wornMatched = 0;
+        int wornTotal = 0;
+        int wornByHumanoid = 0;
+        std::vector<std::string> wornUnmatched;
+        std::vector<std::string> wornWarnings;
+        bool wornWarned = false;
+        // runtime: the GameObject the field named when it was set (its creation serial). Once that
+        // GameObject is destroyed the field is lost: nothing is worn until it is set again, even
+        // when a new GameObject gets the same id
+        EntityRef wornSourceRef;
+        bool wornSourceLost = false;
     };
 
 }

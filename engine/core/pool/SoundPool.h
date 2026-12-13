@@ -61,10 +61,13 @@ namespace jasperengine{
     private:
         static sounds_t& getMap();
 
-        static std::unordered_map<std::string, jobs::Task<std::shared_ptr<SoLoud::AudioSource>>> pendingBuilds;
+        using PendingBuilds = std::unordered_map<std::string, jobs::Task<std::shared_ptr<SoLoud::AudioSource>>>;
+        static PendingBuilds pendingBuilds;
         static std::unordered_set<std::string> failedBuilds;
         static std::mutex cacheMutex;
         static std::atomic<bool> shutdownRequested;
+        // pendingBuilds' size, read without the lock: an idle frame's collectFinished reads only this
+        static std::atomic<size_t> pendingCount;
 
         static std::mutex& sizeMutex();
         static sounds_t& getPinned();
@@ -83,8 +86,13 @@ namespace jasperengine{
         static std::unordered_set<std::string>& getPendingPins();
         // ids unloaded while held: dropped, not cached, when their last holder lets go
         static std::unordered_set<std::string>& getDropOnRelease();
-        // a sample was cached under `id`: its bytes, a pending pin, then the budget
-        static void cached(const std::string& id);
+        // ids collectFinished cached for a requester that asks again later this frame (a source, a
+        // one-shot): no trim drops them before the next collectFinished
+        static std::unordered_set<std::string>& getFresh();
+        // the pins (and pending pins) there were when Play started: edit mode's (eval_lua)
+        static std::unordered_set<std::string>& getPinsBeforePlay();
+        // a sample was cached under `id`: its bytes, a pending pin, then the budget (unless `trim` is false)
+        static void cached(const std::string& id, bool trim = true);
         static void touch(const std::string& id);
         static size_t sampleBytes(SoLoud::AudioSource* sample);
 
@@ -97,6 +105,9 @@ namespace jasperengine{
         // waits for every pending load (cancelling those not started first when `cancel`)
         // and drops them; cacheMutex held
         static void quiescePending(bool cancel);
+        // a ready load of `it` into the cache (its pin) or the failed set, then out of pendingBuilds;
+        // an id cached meanwhile (loadClipNow) keeps its sample. Failed: false with the reason. cacheMutex held.
+        static bool collect(PendingBuilds::iterator it, std::string& error);
 
     public:
         // Auto streams a file from this size on (spec A8: on disk, compressed)
@@ -123,6 +134,10 @@ namespace jasperengine{
         // The clip now, on this thread, also while its asynchronous load is on its way (a Sound
         // Event's pick has to start this frame): Finished or Failed, never Loading
         static SoundLoadResult loadClipNow(const std::string& filename, AudioLoadType requested = AudioLoadType::Auto);
+        // The asynchronous loads that ended since the last call: cached (and pinned, for a preload)
+        // or failed, so a preload with no source behind it reaches Loaded or Failed by itself. Once a
+        // frame (AudioMixer::update); with no load on its way it reads one counter. Main thread.
+        static void collectFinished();
         // A failed file is not tried again until this or remove(); a file name retries every load type
         static void retry(const std::string& idOrFile);
 
@@ -151,6 +166,11 @@ namespace jasperengine{
         // `requested` resolves to) and drops those now unused; the count dropped. A held entry
         // stays until its last holder lets go.
         static int unload(const std::string& filename, const AudioLoadType* requested = nullptr);
+        // Editor Play start: the pins there are now stay at its stop
+        static void beginPlayPins();
+        // Editor Play stop (the game exits): the pins its scripts took go; their samples stay cached
+        // as unused, within the budget
+        static void endPlayPins();
         // Unity's AudioDataLoadState of a clip in the pool: Loaded when cached, Loading while its
         // load is on its way, Failed after a failed load, else Unloaded
         static AudioLoadState getLoadState(const std::string& filename, AudioLoadType requested = AudioLoadType::Auto);
@@ -161,6 +181,8 @@ namespace jasperengine{
         static size_t getUnusedBytes();
         // loads on their way (asynchronous loading)
         static size_t getLoadingCount();
+        // collectFinished's passes over the pending loads: a frame with none on its way adds none (tests)
+        static uint64_t getCollectPasses();
         // Test seam: while held, a finished asynchronous load still reads as Loading (a slow load)
         static void holdLoads(bool hold);
 

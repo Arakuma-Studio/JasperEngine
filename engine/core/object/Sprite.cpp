@@ -362,6 +362,12 @@ void Sprite::setFrame(int id){
         }
         spritecomp.frame = id;
         spritecomp.resolveFrameName = false;
+        spritecomp.frameUnresolved = false;
+        // a sheet not loaded yet (#1016: an import still running): checked when it arrives
+        spritecomp.frameRequested = !sheet;
+        if (!sheet){
+            spritecomp.frameName.clear();
+        }
         return;
     }
     if (id >= 0 && (unsigned int)id < spritecomp.numFramesRect){
@@ -375,13 +381,25 @@ void Sprite::setFrame(const std::string& name){
     SpriteComponent& spritecomp = getComponent<SpriteComponent>();
     if (!spritecomp.sheet.empty()){
         std::shared_ptr<const SpriteSheetData> sheet = getSheetData();
-        const int index = sheet ? sheet->findFrame(name) : -1;
+        if (!sheet){
+            // #1016: the sheet just set is not loaded yet (an import still running): the frame
+            // is found by its name in that sheet when it arrives, never in the one shown before
+            spritecomp.frameName = name;
+            spritecomp.frame = 0;
+            spritecomp.resolveFrameName = false;
+            spritecomp.frameRequested = true;
+            spritecomp.frameUnresolved = false;
+            return;
+        }
+        const int index = sheet->findFrame(name);
         if (index < 0){
             Log::error("Cannot use nonexistent sprite frame: %s (sheet %s)", name.c_str(), spritecomp.sheet.path.c_str());
             return;
         }
         spritecomp.frame = index;
         spritecomp.resolveFrameName = false;
+        spritecomp.frameRequested = false;
+        spritecomp.frameUnresolved = false;
         return;
     }
     for (unsigned int id = 0; id < spritecomp.numFramesRect; id++) {
@@ -483,8 +501,11 @@ void Sprite::setSheet(const std::string& path){
     spritecomp.frame = 0;
     spritecomp.frameName.clear();
     spritecomp.resolveFrameName = false;
+    spritecomp.frameRequested = false;
+    spritecomp.frameUnresolved = false;
     spritecomp.playingTag.clear();
     spritecomp.tagPlaying = false;
+    spritecomp.tagRequested = false;
     spritecomp.needUpdateSprite = true;
     if (path.empty()){
         // back to the inline frames and the mesh texture
@@ -515,6 +536,13 @@ int Sprite::getFrameIndex() const{
         // inline frames (#414): the frame drawn, as setFrame, a clip or startAnimation left it
         return MeshSystem::shownInlineFrame(spritecomp, getComponent<MeshComponent>());
     }
+    // #1016: a frame chosen by name before the sheet was loaded, once the sheet is there
+    if (spritecomp.frameRequested && !spritecomp.frameName.empty()){
+        if (std::shared_ptr<const SpriteSheetData> sheet = getSheetData()){
+            const int index = sheet->findFrame(spritecomp.frameName);
+            return index >= 0 ? index : 0;
+        }
+    }
     return spritecomp.frame;
 }
 
@@ -523,6 +551,11 @@ std::string Sprite::getFrameName() const{
     if (spritecomp.sheet.empty()){
         const int shown = MeshSystem::shownInlineFrame(spritecomp, getComponent<MeshComponent>());
         return shown >= 0 ? spritecomp.framesRect[(size_t)shown].name : std::string();
+    }
+    // #1016: a frame chosen by name before the sheet was loaded, or one the loaded sheet lacks:
+    // that name until it is shown
+    if ((spritecomp.frameRequested || spritecomp.frameUnresolved) && !spritecomp.frameName.empty()){
+        return spritecomp.frameName;
     }
     if (std::shared_ptr<const SpriteSheetData> sheet = getSheetData()){
         if (spritecomp.frame >= 0 && spritecomp.frame < sheet->frameCount()){
@@ -547,38 +580,30 @@ void Sprite::playTag(const std::string& name, float speed){
         Log::error("Sprite:playTag(\"%s\"): speed must be a number above 0 (got %g)", name.c_str(), (double)speed);
         return;
     }
-    std::shared_ptr<const SpriteSheetData> sheet = getSheetData();
-    if (!sheet){
+    if (spritecomp.sheet.empty()){
         Log::error("Sprite:playTag(\"%s\"): the sprite has no sheet", name.c_str());
         return;
     }
-    const int index = sheet->findTag(name);
-    if (index < 0){
-        std::string tags;
-        for (const SpriteTag& tag : sheet->tags){
-            tags += (tags.empty() ? "" : ", ") + tag.name;
-        }
-        Log::error("Sprite:playTag: %s has no tag \"%s\" (tags: %s)", spritecomp.sheet.path.c_str(), name.c_str(),
-                   tags.empty() ? "none" : tags.c_str());
+    std::shared_ptr<const SpriteSheetData> sheet = getSheetData();
+    if (!sheet){
+        // #1016: the sheet just set is not loaded yet: the tag starts when it arrives
+        spritecomp.playingTag = name;
+        spritecomp.tagSpeed = speed;
+        spritecomp.tagFrames.clear();
+        spritecomp.tagPlaying = false;
+        spritecomp.tagRequested = true;
         return;
     }
-    const SpriteTag& tag = sheet->tags[(size_t)index];
-    spritecomp.tagLoop = tag.repeat == 0;
-    spritecomp.tagFrames = spritecomp.tagLoop ? tag.sequence() : tag.playback();
-    spritecomp.playingTag = tag.name;
-    spritecomp.tagPlaying = !spritecomp.tagFrames.empty();
-    spritecomp.tagStep = 0;
-    spritecomp.tagElapsedMs = 0.0;
-    spritecomp.tagSpeed = speed;
-    if (spritecomp.tagPlaying){
-        spritecomp.frame = spritecomp.tagFrames[0];
-        spritecomp.resolveFrameName = false;
+    spritecomp.tagRequested = false;
+    if (MeshSystem::startSpriteTag(spritecomp, *sheet, name, speed)){
+        spritecomp.frameRequested = false;
     }
 }
 
 void Sprite::stopTag(){
     SpriteComponent& spritecomp = getComponent<SpriteComponent>();
     spritecomp.tagPlaying = false;
+    spritecomp.tagRequested = false;
     spritecomp.playingTag.clear();
     spritecomp.tagFrames.clear();
 }
@@ -588,7 +613,8 @@ std::string Sprite::getTag() const{
 }
 
 bool Sprite::isTagPlaying() const{
-    return getComponent<SpriteComponent>().tagPlaying;
+    const SpriteComponent& spritecomp = getComponent<SpriteComponent>();
+    return spritecomp.tagPlaying || spritecomp.tagRequested;
 }
 
 bool Sprite::getSliceRect(const std::string& name, Rect& bounds, Rect* center, Vector2* pivot) const{

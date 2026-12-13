@@ -9,6 +9,7 @@
 #include "util/ProjectUtils.h"
 #include "component/CanvasGroupComponent.h"
 #include "component/OnScreenControlComponents.h"
+#include "component/WorldMarkerComponent.h"
 #include "model/ModelAudit.h"
 #include "McpTools.h"
 #include "FoliageTools.h"
@@ -60,6 +61,8 @@
 #include "component/AudioSnapshotComponent.h"
 #include "component/AudioSourceComponent.h"
 #include "animation/ClipAudio.h"
+#include "animation/ModelWear.h"
+#include "animation/ModelWearEdit.h"
 #include "audio/AudioMixer.h"
 #include "component/BoneComponent.h"
 #include "component/ButtonComponent.h"
@@ -3378,7 +3381,8 @@ void setSheetSpriteFrames(const CallPtr& call, Target& target, UndoStep& step, b
     pixelart::aseprite::SheetSpriteRequest request;
     std::string error;
     if (has(args, "sheet")) {
-        if (!args["sheet"].is_string() || !McpValues::assetPathFromJson(target.project, args["sheet"].get<std::string>(), request.sheet, error)) {
+        // project-relative, or relative to the assets folder as set_properties takes it (#998)
+        if (!args["sheet"].is_string() || !McpValues::storedAssetPathFromJson(target.project, args["sheet"].get<std::string>(), request.sheet, error)) {
             step.fail(call, "sheet: " + (error.empty() ? std::string("a path to an .aseprite file or a texture") : error));
             return;
         }
@@ -5279,6 +5283,7 @@ struct UiBuild {
     UndoStep* step = nullptr;
     int count = 0;
     bool layoutGroup = false;
+    bool worldMarker = false;
     // the GameObjects made by name, and the Explicit navigation targets that name one of them
     // (resolved once the whole tree exists)
     std::map<std::string, Entity> byName;
@@ -5294,7 +5299,8 @@ const std::vector<std::pair<const char*, EntityCreationType>>& uiTypes() {
         {"layout_group", EntityCreationType::LAYOUT_GROUP}, {"container", EntityCreationType::GAMEOBJECT},
         {"safe_area", EntityCreationType::SAFE_AREA},
         {"polygon", EntityCreationType::POLYGON}, {"onscreen_stick", EntityCreationType::ONSCREEN_STICK_FIXED},
-        {"onscreen_button", EntityCreationType::ONSCREEN_BUTTON}, {"touch_area", EntityCreationType::TOUCH_AREA}};
+        {"onscreen_button", EntityCreationType::ONSCREEN_BUTTON}, {"touch_area", EntityCreationType::TOUCH_AREA},
+        {"world_marker", EntityCreationType::WORLD_MARKER}};
     return table;
 }
 
@@ -5448,6 +5454,7 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
     }
     const Entity entity = create->getEntity();
     if (type == EntityCreationType::LAYOUT_GROUP) build.layoutGroup = true;
+    if (type == EntityCreationType::WORLD_MARKER) build.worldMarker = true;
     if (type == EntityCreationType::GAMEOBJECT &&
         !build.step->add(new AddComponentCmd(target.project, target.sceneId(), entity, ComponentType::RectTransformComponent))) {
         error = where + ": could not add the RectTransform.";
@@ -5607,6 +5614,81 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
             return false;
         }
     }
+    // a World Marker's settings (indicators-camera-avoidance-stick-response R8, D6)
+    if (has(node, "marker")) {
+        if (!scene->findComponent<WorldMarkerComponent>(entity) || !node["marker"].is_object()) {
+            error = where + ".marker {target, target_point, world_offset, camera, offscreen, padding, fade_by_distance, fade_start, "
+                    "fade_end, lifetime} is for world_marker.";
+            return false;
+        }
+        const Json& marker = node["marker"];
+        static const std::set<std::string> KEYS = {"target", "target_point", "world_offset", "camera", "offscreen", "padding",
+                                                   "fade_by_distance", "fade_start", "fade_end", "lifetime", "arrow"};
+        for (auto it = marker.begin(); it != marker.end(); ++it) {
+            if (!KEYS.count(it.key())) {
+                error = where + ".marker has target, target_point, world_offset, camera, offscreen, padding, fade_by_distance, "
+                        "fade_start, fade_end, lifetime and arrow, not \"" + it.key() + "\".";
+                return false;
+            }
+        }
+        for (const char* key : {"target", "camera"}) {
+            if (!has(marker, key)) continue;
+            std::string refError;
+            const Entity ref = resolveRef(target.scene, marker[key], refError);
+            if (ref == NULL_ENTITY) {
+                error = where + ".marker." + key + ": " + refError + " (a GameObject of this scene; one of another scene is set from "
+                        "Lua: marker.target = go)";
+                return false;
+            }
+            addProp<Entity>(*multi, target, entity, ComponentType::WorldMarkerComponent, key, ref);
+        }
+        for (const auto& [key, property] : {std::pair<const char*, const char*>{"target_point", "targetPoint"}, {"world_offset", "worldOffset"}}) {
+            Vector3 value;
+            if (!has(marker, key)) continue;
+            if (!readVec3(marker, key, value, error)) { error = where + ".marker." + error; return false; }
+            addProp<Vector3>(*multi, target, entity, ComponentType::WorldMarkerComponent, property, value);
+        }
+        if (has(marker, "offscreen")) {
+            static const std::vector<std::pair<const char*, WorldMarkerOffscreen>> modes = {
+                {"hide", WorldMarkerOffscreen::Hide}, {"clamp_to_edge", WorldMarkerOffscreen::ClampToEdge},
+                {"clamp_to_ellipse", WorldMarkerOffscreen::ClampToEllipse}};
+            WorldMarkerOffscreen mode;
+            if (!pickName(modes, lowerText(stringOr(marker, "offscreen", "")), mode, where + ".marker.offscreen", error)) return false;
+            addProp<WorldMarkerOffscreen>(*multi, target, entity, ComponentType::WorldMarkerComponent, "offscreen", mode);
+        }
+        for (const auto& [key, property] : {std::pair<const char*, const char*>{"padding", "padding"}, {"fade_start", "fadeStart"},
+                                            {"fade_end", "fadeEnd"}, {"lifetime", "lifetime"}}) {
+            if (!has(marker, key)) continue;
+            if (!marker[key].is_number() || !std::isfinite(marker[key].get<double>()) || marker[key].get<double>() < 0.0) {
+                error = where + ".marker." + key + " must be a number, 0 or more.";
+                return false;
+            }
+            addProp<float>(*multi, target, entity, ComponentType::WorldMarkerComponent, property, marker[key].get<float>());
+        }
+        // arrow: false makes a marker that only follows (a nameplate): no Arrow child
+        if (has(marker, "arrow")) {
+            if (!marker["arrow"].is_boolean()) {
+                error = where + ".marker.arrow must be true or false (false: no Arrow child).";
+                return false;
+            }
+            const WorldMarkerComponent* made = scene->findComponent<WorldMarkerComponent>(entity);
+            if (!marker["arrow"].get<bool>() && made && made->arrow != NULL_ENTITY) {
+                const Entity arrowEntity = made->arrow;
+                addProp<Entity>(*multi, target, entity, ComponentType::WorldMarkerComponent, "arrow", NULL_ENTITY);
+                if (!build.step->add(new DeleteEntityCmd(target.project, target.sceneId(), arrowEntity))) {
+                    error = where + ": could not remove the Arrow.";
+                    return false;
+                }
+            }
+        }
+        if (has(marker, "fade_by_distance")) {
+            if (!marker["fade_by_distance"].is_boolean()) {
+                error = where + ".marker.fade_by_distance must be true or false.";
+                return false;
+            }
+            addProp<bool>(*multi, target, entity, ComponentType::WorldMarkerComponent, "fadeByDistance", marker["fade_by_distance"].get<bool>());
+        }
+    }
     if (has(node, "placeholder")) {
         if (!scene->findComponent<InputFieldComponent>(entity)) {
             error = where + ".placeholder is for input_field.";
@@ -5692,6 +5774,9 @@ bool buildUiNode(UiBuild& build, const Json& node, Entity parent, const std::str
         out["background"] = entityJson(target, stick->background);
         out["handle"] = entityJson(target, stick->handle);
     }
+    if (WorldMarkerComponent* marker = scene->findComponent<WorldMarkerComponent>(entity);
+            marker && marker->arrow != NULL_ENTITY && scene->isEntityCreated(marker->arrow))
+        out["arrow"] = entityJson(target, marker->arrow);
     if (has(node, "children")) {
         if (!node["children"].is_array()) {
             error = where + ".children must be an array of nodes.";
@@ -5762,6 +5847,14 @@ void createUiTool(const CallPtr& call) {
         text += " " + data["next"].get<std::string>();
     } else if (target.scene->sceneType != SceneType::SCENE_UI) {
         text += " Note: UI pointer events (button presses) reach a scene whose camera is a UI camera; a HUD usually lives in a UI scene (child scene).";
+    }
+    if (build.worldMarker) {
+        // where a marker is lives only in Play; a gameplay object of another scene is a script's to set
+        const std::string next = "In Play, get_runtime_entity {components: [\"worldmarker\"]} reads where the marker is "
+                                 "(on_screen, clamped, screen_position, arrow_angle); a target of another scene is set from Lua "
+                                 "(marker.target = go).";
+        data["next"] = data.contains("next") ? data["next"].get<std::string>() + " " + next : next;
+        text += " " + next;
     }
     Scene* scene = target.engineScene();
     if (uiMirrored(target) && (build.layoutGroup || (parent != NULL_ENTITY && scene->findComponent<LayoutGroupComponent>(parent)))) {
@@ -6465,6 +6558,34 @@ void addModelFileInfo(const Target& target, Entity entity, Json& info) {
     }
 }
 
+// Wear on Skeleton (skeleton-sharing-spring-bones-variations.md R13, R14): the Root Bone Source
+// and what of the skins' joints matched its bones; null without one. `next` gets the hint for
+// unmatched bones
+Json wearJson(const Target& target, Entity entity, std::string* next) {
+    Scene* scene = target.engineScene();
+    const ModelComponent& model = scene->getComponent<ModelComponent>(entity);
+    if (model.rootBoneSource == NULL_ENTITY) return Json();
+    if (model.wornSourceLost) return Json{{"source", Json()}, {"error", "the Root Bone Source was destroyed: set root_bone_source to null, then to the new source"}};
+    const anim::WearMatch match = anim::matchWear(scene, entity, model.rootBoneSource);
+    Json out = {{"source", scene->isEntityCreated(model.rootBoneSource) ? entityJson(target, model.rootBoneSource) : Json()}};
+    if (!match.error.empty()) {
+        out["error"] = match.error;
+        return out;
+    }
+    out["matched"] = match.matched;
+    out["total"] = match.total;
+    out["by_humanoid"] = match.byHumanoid;
+    out["unmatched"] = match.unmatched;
+    out["bind_pose"] = {{"max_distance", match.bindDistance}, {"max_angle_deg", match.bindAngleDeg}, {"worst_bone", match.worstBone}};
+    if (!match.warnings.empty()) out["warnings"] = match.warnings;
+    if (next && !match.unmatched.empty()) {
+        *next = std::to_string(match.unmatched.size()) + " joint(s) found no bone of \"" + scene->getEntityName(model.rootBoneSource) +
+                "\" and keep the outfit's own (" + match.unmatched.front() + (match.unmatched.size() > 1 ? ", ..." : "") +
+                "): rename them like the character's bones, or give both models a humanoid map (Avatar), then get_model_info shows wear.matched.";
+    }
+    return out;
+}
+
 void getModelInfoTool(const CallPtr& call) {
     Target target;
     if (!resolveEntityArg(call, target)) return;
@@ -6476,6 +6597,13 @@ void getModelInfoTool(const CallPtr& call) {
     Json info = modelInfoJson(target, target.entity);
     if (!boolOr(call->args(), "include_bones", true)) info.erase("bones");
     addModelFileInfo(target, target.entity, info);
+    {
+        const Entity source = scene->getComponent<ModelComponent>(target.entity).rootBoneSource;
+        info["root_bone_source"] = source != NULL_ENTITY && scene->isEntityCreated(source) ? entityJson(target, source) : Json();
+        std::string next;
+        if (Json wear = wearJson(target, target.entity, &next); !wear.is_null()) info["wear"] = wear;
+        if (!next.empty()) info["next"] = next;
+    }
     // its size in edit mode too (#510): the meshes of the model's GameObjects, null while it loads
     if (target.scene->playState == ScenePlayState::STOPPED) McpValues::refreshTransforms(target.scene);
     info["bounds"] = McpValues::meshBoundsJson(scene, target.entity);
@@ -6503,12 +6631,14 @@ void setModelTool(const CallPtr& call) {
     Scene* scene = target.engineScene();
     std::string error;
     const bool clear = boolOr(args, "clear", false);
-    if (!clear && !has(args, "path")) {
-        call->fail("Pass path (a .gltf / .glb / .obj / .fbx inside the assets directory) to load, or clear: true to clear the model.");
+    const bool wear = args.contains("root_bone_source");   // null clears
+    if (!clear && !has(args, "path") && !wear) {
+        call->fail("Pass path (a .gltf / .glb / .obj / .fbx inside the assets directory) to load, clear: true to clear the model, or "
+                   "root_bone_source to wear a character's skeleton.");
         return;
     }
     std::string stored;
-    if (!clear) {
+    if (!clear && has(args, "path")) {
         std::filesystem::path absolute;
         if (!McpRefs::resolveProjectPath(target.project, stringOr(args, "path", ""), absolute, error, true) ||
             !McpValues::assetPathFromJson(target.project, stringOr(args, "path", ""), stored, error)) {
@@ -6527,10 +6657,51 @@ void setModelTool(const CallPtr& call) {
         return;
     }
     // the model loads into the GameObject's Mesh (ModelLoadCmd refuses without one)
-    if (!clear && !scene->findComponent<MeshComponent>(target.entity)) {
+    if (!clear && has(args, "path") && !scene->findComponent<MeshComponent>(target.entity)) {
         step.fail(call, "\"" + scene->getEntityName(target.entity) + "\" has no Mesh component for the model to load into: "
                         "add_component mesh, then set_model again.");
         return;
+    }
+    // Wear on Skeleton: the character whose bones the skins use (null clears), in the same step
+    if (wear) {
+        Entity source = NULL_ENTITY;
+        if (!args["root_bone_source"].is_null()) {
+            source = McpRefs::resolveEntity(target.scene, args["root_bone_source"], error);
+            if (source == NULL_ENTITY) {
+                step.fail(call, "root_bone_source: " + error);
+                return;
+            }
+        }
+        const std::string refused = anim::wearSourceError(scene, target.entity, source);
+        if (!refused.empty()) {
+            step.fail(call, "root_bone_source: " + refused + ".");
+            return;
+        }
+        if (Command* command = modelwear::wearCommand(target.project, target.sceneId(), scene, source, {target.entity})) {
+            if (!step.add(command)) {
+                step.fail(call, "The editor could not set the Root Bone Source.");
+                return;
+            }
+        }
+        if (!clear && !has(args, "path")) {
+            step.commit();
+            std::string next;
+            Json out = {{"model", entityJson(target, target.entity)}, {"root_bone_source", source != NULL_ENTITY ? entityJson(target, source) : Json()}};
+            Json worn = wearJson(target, target.entity, &next);
+            out["wear"] = worn;
+            if (!next.empty()) out["next"] = next;
+            std::string text = source == NULL_ENTITY
+                ? "\"" + scene->getEntityName(target.entity) + "\" wears its own skeleton again (one undo step)."
+                : "\"" + scene->getEntityName(target.entity) + "\" wears \"" + scene->getEntityName(source) + "\"'s skeleton (one undo step)";
+            if (source != NULL_ENTITY && worn.contains("matched")) {
+                text += ": " + std::to_string(worn["matched"].get<int>()) + "/" + std::to_string(worn["total"].get<int>()) + " joints matched.";
+                if (!next.empty()) text += " " + next;
+            } else if (source != NULL_ENTITY) {
+                text += ".";
+            }
+            call->ok(text, out);
+            return;
+        }
     }
     if (clear) {
         std::string reason;
@@ -6567,6 +6738,9 @@ void setModelTool(const CallPtr& call) {
         Json info = modelInfoJson(target, target.entity);
         info["created"] = created;
         info.erase("bones");
+        std::string next;
+        if (Json worn = wearJson(target, target.entity, &next); !worn.is_null()) info["wear"] = worn;
+        if (!next.empty()) info["next"] = next;
         if (timedOut) {
             call->ok("The model is still loading; call get_model_info later.", info);
             return;
@@ -7219,15 +7393,15 @@ void registerWorldTools(McpRegistry& registry) {
 
     // ---------------------------------------------------------------- UI
     add("create_ui", "Create UI",
-        "Build a UI tree from one root node {type, name, layout, text, font_size, font, text_color, outline {width, "
+        "A UI tree from one root node {type, name, layout, text, font_size, font, text_color, outline {width, "
         "color}, shadow {offset, color, softness}, color, colors, texture, value, placeholder, direction, multiline, "
         "properties, children}. Types: panel (text = "
         "title), image, text, button (text = label, select_on_enable), input_field, progress_bar (value 0-1), scrollbar, "
-        "layout_group (direction), container, polygon, safe_area (fits Screen.safeArea); touch controls for Input actions: onscreen_stick, "
+        "layout_group (direction), container, polygon, safe_area (Screen.safeArea), world_marker (marker {target, "
+        "offscreen}: over a world target); Input touch controls: onscreen_stick, "
         "onscreen_button, touch_area. layout {anchor, size, position, pivot, margins}: px, y "
         "DOWN from the parent's top-left; an anchor (top_left, center, top_wide, ..., stretch) pins to the "
-        "parent (screen for roots), position offsets; stretch + margins [l,t,r,b] fills. Colors linear. canvas_group: true | {alpha, interactable, "
-        "blocks_raycasts, ignore_parent_groups, render_mode}.",
+        "parent (screen for roots), position offsets; stretch + margins [l,t,r,b] fills. Colors linear. canvas_group: true | {alpha, ...}.",
         object({
             {"scene", sceneRef()},
             {"parent", entityRef()},
@@ -7287,8 +7461,7 @@ void registerWorldTools(McpRegistry& registry) {
 
     // ---------------------------------------------------------------- models
     add("get_model_info", "Get Model Info",
-        "What a Model loaded: file, loading, mesh GameObjects, bones, animation clips (tracks, length, loop), "
-        "morph targets, skeleton.",
+        "What a Model loaded: file, loading, mesh GameObjects, bones, animation clips, morph targets, skeleton, wear.",
         object({
             {"scene", sceneRef()},
             {"entity", entityRef()},
@@ -7297,9 +7470,8 @@ void registerWorldTools(McpRegistry& registry) {
         getModelInfoTool, true, true);
 
     add("set_model", "Load / Clear Model",
-        "Load a .gltf/.glb/.obj/.fbx into a Model GameObject (replacing it), or clear it; create instead of entity "
-        "makes one; an .fbx loads through its glTF conversion, redone when it changes. Waits for the load; returns "
-        "get_model_info's summary.",
+        "Load a .gltf/.glb/.obj/.fbx (an .fbx via glTF) into a Model GameObject, replacing it, or clear it; create "
+        "makes one. Waits for the load; returns get_model_info's summary. root_bone_source: wear a character's bones.",
         object({
             {"scene", sceneRef()},
             {"entity", entityRef()},
@@ -7307,6 +7479,7 @@ void registerWorldTools(McpRegistry& registry) {
             {"path", assetPath("")},
             {"merge_static_meshes", boolean("")},
             {"clear", boolean("")},
+            {"root_bone_source", any("")},
             {"timeout_seconds", withDefault(integer("", 1, 600), 60)}
         }),
         setModelTool, false, false);

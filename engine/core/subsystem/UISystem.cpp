@@ -2304,7 +2304,8 @@ void UISystem::applySafeArea(SafeAreaComponent& safeArea, RectTransformComponent
     const float screenHeight = Screen::getSafeAreaCanvasHeight();
     const float sx = screenWidth > 0.0f ? canvasWidth / screenWidth : 1.0f;
     const float sy = screenHeight > 0.0f ? canvasHeight / screenHeight : 1.0f;
-    const Rect safe = safeArea.includeExtraInsets ? Screen::getSafeArea() : Screen::getDeviceSafeArea();
+    const Rect safe = neutralSafeArea ? Rect(0.0f, 0.0f, screenWidth, screenHeight)
+                                      : (safeArea.includeExtraInsets ? Screen::getSafeArea() : Screen::getDeviceSafeArea());
     const float safeLeft = safe.getX() * sx;
     const float safeRight = (safe.getX() + safe.getWidth()) * sx;
     // Screen's rectangle is top-left; a 2D (y-up) camera puts layout's "top" at the screen's
@@ -2383,25 +2384,44 @@ void UISystem::relayoutForReference(){
     update(0);
 }
 
+bool UISystem::hasInsetSafeAreaPanel(){
+    if (scene->getComponentArray<SafeAreaComponent>()->size() == 0)
+        return false;
+    const Rect safe = Screen::getSafeArea();
+    return safe.getX() != 0.0f || safe.getY() != 0.0f || safe.getWidth() != Screen::getSafeAreaCanvasWidth() ||
+           safe.getHeight() != Screen::getSafeAreaCanvasHeight();
+}
+
 void UISystem::pushStoredLayout(){
-    if (storedLayoutDepth++ > 0 || !hasViewOnlyLayout())
+    if (storedLayoutDepth++ > 0)
         return;
-    anchorReferenceWidth = storedReferenceWidth > 0.0f ? storedReferenceWidth : viewReferenceWidth;
-    anchorReferenceHeight = storedReferenceHeight > 0.0f ? storedReferenceHeight : viewReferenceHeight;
+    neutralSafeArea = true;
+    storedLayoutMoved = storedLayoutDiffers();
+    if (!storedLayoutMoved)
+        return;
+    if (hasViewOnlyLayout()){
+        anchorReferenceWidth = storedReferenceWidth > 0.0f ? storedReferenceWidth : viewReferenceWidth;
+        anchorReferenceHeight = storedReferenceHeight > 0.0f ? storedReferenceHeight : viewReferenceHeight;
+    }
     relayoutForReference();
 }
 
 void UISystem::popStoredLayout(){
     if (storedLayoutDepth == 0 || --storedLayoutDepth > 0)
         return;
-    if (anchorReferenceWidth == viewReferenceWidth && anchorReferenceHeight == viewReferenceHeight)
+    const bool moved = storedLayoutMoved;
+    storedLayoutMoved = false;
+    if (!moved && anchorReferenceWidth == viewReferenceWidth && anchorReferenceHeight == viewReferenceHeight){
+        neutralSafeArea = false;
         return;
+    }
     // an edit made meanwhile (an Inspector or MCP value) turns into anchor offsets in the layout
     // it was made in, before the view's moves it
     {
         JE_PROFILE_SCOPE("UI Stored Layout");
         update(0);
     }
+    neutralSafeArea = false;
     anchorReferenceWidth = viewReferenceWidth;
     anchorReferenceHeight = viewReferenceHeight;
     relayoutForReference();

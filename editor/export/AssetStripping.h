@@ -29,6 +29,15 @@ namespace jasperengine::editor {
     // Build: the Project window's toggles
     AssetStrippingSettings withBuildGlob(const AssetStrippingSettings& settings, bool exclude, const std::string& glob, bool on);
 
+    // The files a string literal may name, project-relative, in the order the S98 rule tries them
+    // (D3): relative to the assets folder (what the engine's loaders take), to the project, or to
+    // the Lua folder; "asset://" and "lua://" name their root. Empty when it cannot be a file path
+    // (no extension, absolute, a URL). The first that exists is the one named.
+    std::vector<std::string> literalPathCandidates(std::string literal, const AssetIndex::Roots& roots);
+    // A bitmap font's sheets and TrueType file (the dependency index does not hold them),
+    // project-relative; empty for any other file
+    std::vector<std::string> bitmapFontFiles(const std::string& projectRelative, const std::string& assetsDir);
+
     // What a path a shipped script builds at runtime made Referenced Only keep: every strippable
     // asset its pattern ("assets/ui/icons/*.png") matches. A broad one (a prefix that names no
     // folder below the assets folder) keeps all under it, and the build warns.
@@ -48,7 +57,7 @@ namespace jasperengine::editor {
         static AssetStrippingPlan make(Project& project);
 
         bool referencedOnly() const { return settings.mode == AssetStrippingMode::ReferencedOnly; }
-        // "" when the file ships, else "unreferenced" or "excluded: <glob>"
+        // "" when the file ships, else "unreferenced", "excluded: <glob>" or "not in bundle '<name>'"
         std::string leftOutReason(const std::string& projectRelative) const;
         // a reference found after the closure (an FBX import's linked textures)
         void keep(const std::string& projectRelative);
@@ -57,6 +66,14 @@ namespace jasperengine::editor {
         const std::vector<RuntimePathKept>& runtimePathsKept() const { return runtimeKept; }
         // W-RUNTIME-PATH-BROAD: what each broad one keeps and what the user can do about it
         std::vector<std::string> broadRuntimePathWarnings() const;
+
+        // content-bundles R8, R11: a build that ships bundles ships only their files (project-
+        // relative; a folder is kept while it holds one of them), whatever their type. Every stage
+        // that asks leftOutReason honours it, so no stage is forked for bundles.
+        void restrictTo(const std::string& bundles, std::set<std::string> files);
+        bool restricted() const { return restriction != nullptr; }
+        // true when a restriction leaves the file out
+        bool outsideRestriction(const std::string& projectRelative) const;
 
         // The file types Referenced Only may leave out: textures, models, audio, video, fonts,
         // materials, prefabs, UI documents and stylesheets, animation and particle assets, sprite
@@ -83,10 +100,15 @@ namespace jasperengine::editor {
         };
 
     private:
+        struct Restriction {
+            std::string bundles;
+            std::set<std::string> files;
+        };
         AssetStrippingSettings settings;
         std::string assetsDir;
         std::set<std::string> kept;
         std::vector<RuntimePathKept> runtimeKept;
+        std::shared_ptr<const Restriction> restriction;
     };
 
 }

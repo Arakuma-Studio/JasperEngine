@@ -239,8 +239,9 @@ has a budget too: the `guide` entry of `tools/mcp/budget.json`.
 ## Docs and test coverage
 
 - `docs/mcp/TOOLS.md` is generated: `tools/mcp/gen_tool_docs.py` (every group, sections from
-  `_meta["jasper/module"]`, the group per tool, the editor version in the header).
-  `gen_tool_docs.py --check` exits 1 when the file is stale (the version in the header aside);
+  `_meta["jasper/module"]`, the group per tool; the header names the editor without its version,
+  so a regeneration on another commit changes nothing).
+  `gen_tool_docs.py --check` exits 1 when the file is stale;
   `test_docs.py` runs it, with a red control. Regenerate after any tool change.
 - Every registered tool appears quoted (`"tool_name"`) in some `tools/mcp/tests/*.py`, or in
   `tools/mcp/tool_coverage_exempt.txt` with a reason (`test_tool_coverage.py`).

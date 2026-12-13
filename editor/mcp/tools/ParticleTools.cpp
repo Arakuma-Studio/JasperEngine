@@ -325,7 +325,18 @@ bool moduleFieldsJson(const Json& keys, Json& out, std::string& error) {
 bool buildEdit(const CallPtr& call, const EffectTarget& target, const Ordered& patch, std::vector<Diagnostic>& diagnostics, Command*& command) {
     bool refused = false;
     auto edit = [&](ParticleEffectDocument& document) {
+        const ParticleEffectDocument before = document;
         if (!ParticleEffectCodec::applyMergePatch(document, patch, diagnostics)) {
+            refused = true;
+            return false;
+        }
+        // the asset paths the patch sets, in the form the effect stores (#1003)
+        std::string pathError;
+        if (!McpValues::effectAssetPathsFromJson(target.project, document, &before, pathError)) {
+            Diagnostic d;
+            d.path = "$";
+            d.message = pathError;
+            diagnostics.push_back(std::move(d));
             refused = true;
             return false;
         }
@@ -410,6 +421,11 @@ void createEffectTool(const CallPtr& call) {
         if (effect.is_object() && !effect.contains("version")) effect["version"] = document.version;
         if (!ParticleEffectCodec::fromJson(effect, document, diagnostics)) {
             call->fail("effect is not a valid effect (" + firstError(diagnostics) + ").", Json{{"diagnostics", diagnosticsJson(diagnostics)}});
+            return;
+        }
+        // its asset paths in the form the effect stores (#1003)
+        if (!McpValues::effectAssetPathsFromJson(project, document, nullptr, error)) {
+            call->fail("effect: " + error);
             return;
         }
     } else if (args.contains("preset")) {

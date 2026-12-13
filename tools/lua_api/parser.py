@@ -2073,8 +2073,17 @@ OVERRIDES[('UIDocument', 'setWorldAnchor')] = {
     'doc': ["Pins `element` (of this screen document) over a GameObject, or a fixed world point: each frame, after",
             "everything moved, its left and top become the document px of the point (+ `offset`, world units) seen",
             "through `camera` (the target scene's camera by default); hidden while the point is behind the camera",
-            "or the GameObject inactive. Give the element position: absolute."],
-    'overloads': [([('element', 'UIElement'), ('target', 'EntityHandle|Vector3'), ('offset?', 'Vector3'), ('camera?', 'Camera')], '')],
+            "or the GameObject inactive. Give the element position: absolute. `options`: offscreen \"hide\" or \"clamp\"",
+            "(to the safe area's edge less `margin` px), `maxDistance`, `occlusion` (a budgeted raycast, `occlusionLayers`);",
+            "the element gets data-offscreen, data-occluded, data-in-range and --anchor-angle, --anchor-distance."],
+    'overloads': [([('element', 'UIElement'), ('target', 'EntityHandle|Vector3'), ('offset?', 'Vector3'), ('camera?', 'Camera'),
+                    ('options?', 'UIWorldAnchorOptions')], ''),
+                  ([('element', 'UIElement'), ('target', 'EntityHandle|Vector3'), ('options', 'UIWorldAnchorOptions')], '')],
+}
+OVERRIDES[('UIDocument', 'getWorldAnchorState')] = {
+    'doc': ["The element's anchor state at the last update (nil without an anchor): on screen, clamped, hidden,",
+            "occluded, in range, the angle toward the point (degrees clockwise from up), its distance and left, top."],
+    'overloads': [([('element', 'UIElement')], 'UIWorldAnchorState?')],
 }
 OVERRIDES[('Scene', 'hasComponent')] = {
     'doc': ["Whether `entity` exists and has the component of the wrapper `className` (\"Mesh\", \"Camera\"...);",
@@ -2179,6 +2188,20 @@ OVERRIDES.update({
 # `enabled` is required and the layer is an index or a name
 OVERRIDES[('Animator', 'setLayerMeshSpaceRotation')] = {'overloads': [([('layer', 'integer|string'), ('enabled', 'boolean')], '')]}
 OVERRIDES[('Animator', 'getLayerMeshSpaceRotation')] = {'overloads': [([('layer', 'integer|string')], 'boolean')]}
+
+# skeleton-sharing-spring-bones-variations.md R15, R39: read from the stack (a GameObject or its id,
+# a chain by index or name, a table of settings)
+OVERRIDES[('Model', 'getUnmatchedBones')] = {
+    'doc': ["The names of the skins' joints that found no bone of the Root Bone Source (they keep the model's own)."],
+    'overloads': [([], 'string[]')]}
+OVERRIDES[('SpringBones', 'getChain')] = {
+    'doc': ["A chain's settings by index (0-based) or name; an unknown chain is an error."],
+    'overloads': [([('chain', 'integer|string')], '{name: string, rootBone: string, enabled: boolean, stiffness: number, damping: number, '
+                                                  'gravity: Vector3, drag: number, angleLimit: number, radius: number}')]}
+OVERRIDES[('SpringBones', 'setChain')] = {
+    'doc': ["Sets the fields the table gives of a chain (by index, 0-based, or name), clamped to their ranges."],
+    'overloads': [([('chain', 'integer|string'), ('settings', '{enabled?: boolean, stiffness?: number, damping?: number, gravity?: Vector3, '
+                                                             'drag?: number, angleLimit?: number, radius?: number}')], '')]}
 
 # Line and Trail Renderers (lines and trails spec 6.6): the points by 0-based index (Unity's
 # SetPosition / GetPosition); an index out of range raises an error naming positionCount.
@@ -2498,7 +2521,7 @@ OVERRIDES.update({
         'doc': ['Makes the data:// folder and the missing ones above it: true, or nil and the message.'],
         'overloads': [([('path', 'string')], 'true?, string?')]},
     ('File', 'list'): {
-        'doc': ['Names of the files and folders in a data:// folder, sorted, or nil and the message.'],
+        'doc': ['Names of the files and folders in a data://, asset:// or lua:// folder, sorted, or nil and the message.'],
         'overloads': [([('dir', 'string')], 'string[]?, string?')]},
     ('PlayerPrefs', 'getInt'): {
         'doc': ["Unity's PlayerPrefs.GetInt: the stored integer, or `default` (0) when the key is not there."],
@@ -2524,6 +2547,18 @@ OVERRIDES.update({
     ('PlayerPrefs', 'setString'): {
         'doc': ['Stores a string (Json.encode a table to store it).'],
         'overloads': [([('key', 'string'), ('value', 'string')], '')]},
+})
+
+# #1000: Base64 (UtilClassesLua.cpp) over Lua byte strings; decode's text usually comes from a save
+OVERRIDES.update({
+    ('Base64', 'encode'): {
+        'doc': ['RFC 4648 Base64 of `bytes` (any bytes, zeros included), standard alphabet (+ /), padded with =.',
+                'A non-string raises.'],
+        'overloads': [([('bytes', 'string')], 'string')]},
+    ('Base64', 'decode'): {
+        'doc': ['The bytes of standard Base64 `text` (padding optional, right when present), or nil and why:',
+                'whitespace, the URL-safe - _ and other characters are refused, never raised.'],
+        'overloads': [([('text', 'string')], 'string?, string?')]},
 })
 
 # coroutines (binding/CoroutineClassesLua.cpp, lua_CFunctions of ScriptScheduler.cpp): the wait
@@ -2797,6 +2832,16 @@ OVERRIDES.update({
     ('Audio', 'getMusicPosition'): {
         'doc': ['Where the music is on its beat grid (bar and beat 1-based, 0 before the first beat); nil without music or tempo.'],
         'overloads': [([], 'MusicPosition?')]},
+    # docs/specs/ambience-zones.md R14
+    ('Audio', 'setAmbience'): {
+        'doc': ['Plays these Sound Events (a path or GUID, a list of them; {} is silence) as the ambience in place of the',
+                "Ambience Zones' choice, crossfaded over opts.fade (default 1 s), with opts.snapshot; until",
+                "Audio.setAmbience(nil [, opts]) hands back to the zones (default the active zone's Fade Time). Ends at Play stop."],
+        'overloads': [([('events', 'string|string[]|nil'), ('opts?', 'AmbienceOptions')], '')]},
+    ('Audio', 'getAmbience'): {
+        'doc': ['What the ambience plays now: the active zone (nil without one or under an override), its events, whether',
+                'it is crossfading, whether a script overrides the zones, and the snapshot it holds.'],
+        'overloads': [([], 'AmbienceStatus')]},
     ('SoundHandle', 'fadeOut'): {
         'doc': ['To silence over `seconds`, then stops (opts.pause: pauses); the volume is put back.'],
         'overloads': [([('seconds', 'number'), ('opts?', 'AudioFadeOutOptions')], '')]},
@@ -3011,6 +3056,8 @@ PROPERTY_OVERRIDES = {
     ('Mesh', 'material'): ('Material', True),
     # the active GPU quirks' names
     ('Device', 'gpuQuirks'): ('string[]', True),
+    # Wear on Skeleton: a GameObject or its id; nil when the model wears its own skeleton
+    ('Model', 'rootBoneSource'): ('GameObject|nil', False),
     # the Particle System module views (binding/stubs/ParticleSystemModules.lua, from
     # tools/gen_particle_stubs.py): live views, not copies
     **{('ParticleSystem', _m): ('ParticleSystem' + _m[0].upper() + _m[1:] + 'Module', False) for _m in (
@@ -3035,6 +3082,11 @@ PROPERTY_OVERRIDES = {
     ('Coroutine', 'owner'): ('ScriptInstance?', False),
     # the GameObject a Camera Follow follows (its scene or the persistent one), nil without one
     ('CameraFollow', 'target'): ('GameObject?', False),
+    ('CameraFollow', 'obstructedBy'): ('GameObject?', False),
+    # indicators-camera-avoidance-stick-response R8: a World Marker's GameObjects, of any scene
+    ('WorldMarker', 'target'): ('GameObject?', False),
+    ('WorldMarker', 'camera'): ('Camera?', False),
+    ('WorldMarker', 'arrow'): ('GameObject?', False),
     ('HttpRequest', 'response'): ('HttpResponse|nil', False),
     # #252: one proxy per element (HtmlUIClassesLua.cpp pushElementProxy), views of the element
     ('UIElement', 'style'): ('UIStyle', False),
@@ -3338,6 +3390,24 @@ OVERRIDES[('InputActions', 'startRebind')] = {
                     ('options?', '{groups?: string[], exclude?: string[], cancel?: string|false, timeout?: number}'),
                     ('onComplete?', 'fun(result: {status: string, action: string, bindingId: string, path: string})')],
                    'boolean')]}
+# indicators-camera-avoidance-stick-response R8: a timed marker (a ping) from a template
+OVERRIDES[('WorldMarker', 'spawn')] = {
+    'doc': ['A copy of `template` (a GameObject with a World Marker, made active under the same parent) or an instance',
+            'of a prefab path whose root has one (under `options.parent`), aimed at the world point `point` of',
+            '`options.scene` (the main scene by default) and destroyed after `options.lifetime` game seconds (the',
+            'template\'s Lifetime when left out). nil when nothing was made.'],
+    'overloads': [([('template', 'GameObject|string'), ('point', 'Vector3'),
+                    ('options?', '{lifetime?: number, scene?: Scene, parent?: GameObject}')], 'WorldMarker?')]}
+# indicators-camera-avoidance-stick-response R26: a player's per-binding scale and invert
+_PROCESSOR_OVERRIDE = '{scale?: number, invert?: boolean, invertX?: boolean, invertY?: boolean}'
+OVERRIDES[('InputActions', 'setBindingProcessorOverride')] = {
+    'doc': ['A player\'s run-time sensitivity and invert of a binding (a settings screen): `scale` and `invert`',
+            'replace the asset\'s, `invertX` / `invertY` flip one component after. nil or {} removes it. Saved and',
+            'loaded with saveOverrides / loadOverrides, cleared by resetOverrides.'],
+    'overloads': [([('bindingId', 'string'), ('override?', _PROCESSOR_OVERRIDE)], '')]}
+OVERRIDES[('InputActions', 'getBindingProcessorOverride')] = {
+    'doc': ['The binding\'s player override, nil without one.'],
+    'overloads': [([('bindingId', 'string')], _PROCESSOR_OVERRIDE + '?')]}
 OVERRIDES[('InputActions', 'getConflicts')] = {
     'doc': ['The bindings of enabled maps in the same group as the binding with its path.'],
     'overloads': [([('action', 'string'), ('bindingId', 'string')],
@@ -3813,6 +3883,9 @@ OVERRIDES[('Fog', 'clearOverride')] = {
     'doc': ['Drops the script\'s writes to the field in Play: the profile, blend and zones show again.'],
     'overloads': [([('field', 'string')], '')]}
 PROPERTY_OVERRIDES[('Fog', 'profile')] = ('FogProfile|nil', False)
+# docs/specs/ambience-zones.md R25: the zone's events as paths (a copy: assign the whole list), its box size
+PROPERTY_OVERRIDES[('AmbienceZoneComponent', 'events')] = ('string[]', True)
+PROPERTY_OVERRIDES[('AmbienceZoneComponent', 'size')] = ('Vector3', True)
 PROPERTY_OVERRIDES[('FogZone', 'profile')] = ('FogProfile|nil', False)
 
 # S48 PixelFX player: lua_CFunctions taking a GameObject, an effect name and an options table

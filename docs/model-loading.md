@@ -59,6 +59,34 @@ every attribute (position, UV, normal, colour) and orders each submesh's triangl
 cache and overdraw, and the vertices by first use, as a cooked mesh is; a blended submesh keeps its
 triangle order. What draws does not change (`ObjDedupTest`, `ObjDedupGpuTest`).
 
+## Wear on Skeleton
+
+An outfit, a helmet or a pair of hands modelled on a character's skeleton is a second model whose skin
+can use the character's bones. Set its Model's **Root Bone Source** (Inspector > Model, under Skeleton)
+to the character's GameObject, or select the outfits and the character and choose **Wear on Selected
+Character** (the Hierarchy's menu or the Model's): the character is the selected model with an Animator
+(else the one selected last). Each is one undo step.
+
+- The outfit's joints match the character's bones by name: exactly, then ignoring case and a namespace
+  (`mixamorig:Hips` is `Hips`), then, when both models have a humanoid map (Avatar), by humanoid slot.
+  **Matched Bones 52/54** says how many did; its tooltip lists the others, which keep the outfit's own
+  bones.
+- The outfit keeps its own bind poses and its own bones, untouched and saved as they were, so clearing
+  the field gives it its skeleton back. In Play, its own bones the character lacks (a cape, a skirt,
+  hair) follow their matched parent, so Spring Bones on them swing with the character. An outfit can
+  wear another outfit; the chain ends at the character's bones, and a loop is refused.
+- When the character is destroyed, the outfit takes its own bones back at once and wears nothing
+  until its Root Bone Source is cleared and set again (a new GameObject is never worn by accident).
+  While the character is inactive its bones stop moving, and the outfit holds their last pose. When the two rigs were bound in different rest poses the
+  outfit would distort: the row warns (above 1 cm or 5 degrees) and names the bone.
+- One evaluation then moves the character and everything it wears, whatever moves the bones: an
+  Animator (Write Bones All or Exposed, the outfit under it or anywhere), an Animation Player, a Pose
+  Animator, a ragdoll, Spring Bones or a script. The outfit's bounds and culling follow the bones it
+  wears. A Vertex Animator in Bones mode moves no bone, so an outfit stays in its bind pose there.
+- It works with prefabs (the reference follows the instance) and in games. Agents: `set_model {entity,
+  root_bone_source}` (null clears) and `get_model_info`'s `wear`. Lua: `model.rootBoneSource`,
+  `model:getUnmatchedBones()`.
+
 ## When a file has something the loader cannot read
 
 Each finding is one Console line, once per model, as `<message> (<fix>)`:
