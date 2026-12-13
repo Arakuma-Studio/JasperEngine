@@ -15265,9 +15265,12 @@ void RenderSystem::destroyMesh(Entity entity, MeshComponent& mesh, bool clearAss
         }
 
         if (instmesh){
-            //Destroy instmesh buffer
+            // the frame's instance bytes go; the layout stays: the Instanced Mesh owns it
+            // (MeshSystem::onComponentAdded made it once), not the mesh's load, so a structural
+            // reload (prepareMeshForDataReload) drew the instanced variant with its instance
+            // inputs unfed
             if (!preserveAssets){
-                instmesh->buffer.clearAll();
+                instmesh->buffer.setData(nullptr, 0);
             }
             instmesh->buffer.getRender()->destroyBuffer();
             instmesh->vatBuffer.getRender()->destroyBuffer();
