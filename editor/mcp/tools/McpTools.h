@@ -140,6 +140,8 @@ namespace jasperengine::editor::mcp {
         std::string bakeNext(Project* project, uint32_t sceneId, const BakeBaseline& before);
     }
     void registerProfilerTools(McpRegistry& registry);
+    // docs/specs/scene-rendering-controls.md R45: edit_decals (DecalTools.cpp, group rendering_fx)
+    void registerDecalTools(McpRegistry& registry);
     // S54: capture_model_lods (group meshes, shared with S53's model import tools)
     void registerMeshLodTools(McpRegistry& registry);
     void registerMeshColorTools(McpRegistry& registry);   // V1 (vertex colors)

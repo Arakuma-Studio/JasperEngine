@@ -37,6 +37,9 @@ namespace jasperengine {
         // RaycastHit's collider, gameObject and rigidbody resolve through
         Scene* scene = nullptr;
         bool body2D = false;
+        // the part of the collider hit with a physics material of its own (a Mesh Collider's
+        // submesh slot, a heightfield's terrain layer), -1 none (docs/specs/physics-gameplay-volumes.md R23)
+        int part = -1;
 
         operator bool() const {
             return hit;

@@ -58,6 +58,10 @@ namespace jasperengine{
         // side plane, for grass or sand that never sits on a cliff
         TerrainCliffProjection cliffProjection = TerrainCliffProjection::AUTO;
 
+        // docs/specs/physics-gameplay-volumes.md R20: the .physicsmaterial of the heightfield cells
+        // where this layer is the strongest ("" = the collider's)
+        std::string physicsMaterial;
+
         bool operator == (const TerrainSurfaceLayer& other) const{
             return pbr == other.pbr &&
                    colorTexture == other.colorTexture &&
@@ -80,7 +84,8 @@ namespace jasperengine{
                    stochasticRotation == other.stochasticRotation &&
                    hexTiling == other.hexTiling &&
                    hexRotation == other.hexRotation &&
-                   cliffProjection == other.cliffProjection;
+                   cliffProjection == other.cliffProjection &&
+                   physicsMaterial == other.physicsMaterial;
         }
 
         bool operator != (const TerrainSurfaceLayer& other) const{
@@ -111,6 +116,8 @@ namespace jasperengine{
         layer.hexTiling = previous.hexTiling;
         layer.hexRotation = previous.hexRotation;
         layer.cliffProjection = previous.cliffProjection;
+        // the surface's physics is the layer's own too
+        layer.physicsMaterial = previous.physicsMaterial;
         return layer;
     }
 

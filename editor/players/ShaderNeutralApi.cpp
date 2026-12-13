@@ -21,7 +21,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"Plane", 0xdc3127fcu},
         {"AABB", 0xd4223d35u},
         {"OBB", 0xbf5e79a2u},
-        {"RayReturn", 0xa1f1ddc8u},
+        {"RayReturn", 0xf23b0ea9u},
         {"Ray", 0x3727652du},
         {"Angle", 0x213e3b03u},
         {"Base64", 0xb1bee96du},
@@ -56,7 +56,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"ControllerStateInfo", 0x4c569349u},
         // (spatial-queries' overlap*NonAlloc reviewed: GameObject ids into a table, nothing drawn;
         // raycastXY: numbers into a table)
-        {"Physics2D", 0x8b36388bu},
+        {"Physics2D", 0x0cb83107u},
         {"PhysicsSystem", 0x20f6cb78u},
         // S96: movePosition / moveRotation, attachToParentBody / attachedRigidbody, a joint's
         // gameObject and destroy (bodies and joints draw nothing); the numeric getters, setters and
@@ -67,11 +67,11 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"Joint2D", 0x85abe0c4u},
         {"Joint3D", 0x8c95c8b0u},
         {"Contact2D", 0x9896e5eau},
-        {"Contact3D", 0x1ed07a59u},
+        {"Contact3D", 0x1f37020du},
         {"Manifold2D", 0x44d54ffau},
         {"CollideShapeResult3D", 0x5fa5c569u},
-        {"CharacterController", 0x2db0f562u},
-        {"CharacterController2D", 0x1552b032u},
+        {"CharacterController", 0xf75ba330u},
+        {"CharacterController2D", 0xb6eb9cf4u},
         {"ControllerColliderHit", 0x8de113a0u},
         // S96: what the queries return (a collider's GameObject, body, index, tag and trigger flag)
         {"Collider", 0x0940b3f2u},

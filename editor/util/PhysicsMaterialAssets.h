@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace jasperengine::editor {
 
@@ -35,6 +36,9 @@ namespace jasperengine::editor {
         // a material dropped on a GameObject: it becomes the material of every collider of its
         // Rigidbody and Rigidbody 2D, one undo step of the scene; false (error) when it has none
         static bool applyToObject(Project* project, uint32_t sceneId, Entity entity, const std::string& assetPath, std::string& error);
+        // every .physicsmaterial below the assets directory (hidden and excluded folders left out),
+        // asset-relative, sorted
+        static std::vector<std::string> list(Project* project);
     };
 
 }

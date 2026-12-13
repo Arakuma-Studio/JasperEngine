@@ -121,6 +121,14 @@ float Screen::getRefreshRate(){
     return System::hasInstance() ? System::instance().getRefreshRate() : 60.0f;
 }
 
+int Screen::getWidth(){
+    return System::hasInstance() ? System::instance().getScreenWidth() : 0;
+}
+
+int Screen::getHeight(){
+    return System::hasInstance() ? System::instance().getScreenHeight() : 0;
+}
+
 // ------------------------------------------------------------------ safe area
 
 EdgeInsets Screen::platformInsets;
