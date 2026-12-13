@@ -1556,6 +1556,35 @@ transforms, clipping and filters apply to them as to `<img>`.
   the drawing). `.svg` textures outside HTML UI (`Image`, `Sprite`, materials;
   `path.svg?svgScale=2`) use the same rasterizer.
 
+### A camera in an `<img>` (live render target)
+
+A 3D preview inside a card: a camera renders into its texture and an `<img>` shows it live, inside
+the card's rounded `overflow: hidden`, transforms, opacity, `object-fit` and stacking (no pixels
+read back).
+
+```lua
+local preview = Camera(scene)                    -- or the Camera of a preview GameObject
+preview.renderToTexture = true
+preview:setFramebufferSize(320, 180)
+local img = doc:querySelector("#preview")       -- <img id="preview"> (src optional: shown again by nil)
+img:setTexture(preview:getFramebuffer())        -- img:setTexture(nil) goes back to src
+```
+
+- The image is the camera's target at its size (the natural size; `width`/`height` and CSS size it
+  as any image). Clear the camera to transparent black (0, 0, 0, 0) for a see-through background:
+  its pixels are read as premultiplied. It shows the camera's final image: the Post Processing of
+  the scene's own camera when that camera renders to its texture; another render-to-texture camera
+  gets none.
+- Frame: this frame's image when the camera draws before the document (its own scene for a screen
+  document, or a scene layer below the document's), else the previous frame's (a scene layer above;
+  a texture-mode or World Space document of the camera's own scene).
+- Only `<img>` takes it; a Framebuffer with no colour image (depth only) is refused. A target
+  resized or made again shows nothing until the camera has drawn into it, then keeps showing; a
+  destroyed camera (or its scene) leaves the image empty until `setTexture` again.
+- `inspect_ui` lists the element with `texture:<w>x<h>` and `"texture": {"width", "height",
+  "state"}` (`live`, `not-drawn`, `no-color`, `destroyed`). While it is on screen the document is
+  drawn every frame.
+
 ### Lottie
 
 ```html

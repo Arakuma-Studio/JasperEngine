@@ -3475,6 +3475,33 @@ CASES = [
         "max_turns": 16,
     },
     {
+        "id": "guard_html_ui_camera_texture",
+        "kind": "guard",
+        "what_happened": "#1078: a game wanted a rotating 3D item inside a rounded HTML UI card; with no way to bind a camera's "
+                         "target to an <img> the workaround was a 3D layer over a measured rectangle, outside the card's clip "
+                         "and stacking. The guide's 'A camera in an <img>' names el:setTexture(camera:getFramebuffer()).",
+        "text_at_issue": "Guide 'HTML/CSS UI' > Images > 'A camera in an <img> (live render target)': img:setTexture(preview:getFramebuffer())",
+        "source": "issue #1078",
+        "files": {"README.md": README,
+                  "assets/ui/shop.html": "<!DOCTYPE html>\n<html><head><link rel=\"stylesheet\" href=\"shop.css\"></head>\n<body>\n"
+                                         "<div class=\"card\"><img id=\"preview\"><p>Iron Sword</p></div>\n</body></html>\n",
+                  "assets/ui/shop.css": ".card { border-radius: 24px; overflow: hidden; width: 320px; }\n"
+                                        "#preview { width: 320px; height: 180px; }\n",
+                  "assets/ui/shop.lua": "local Shop = { properties = {} }\n\n"
+                                        "function Shop:init()\n    self.doc = UIDocument(self.scene, self.entity)\nend\n\n"
+                                        "return Shop\n"},
+        "prompt": "The shop card (assets/ui/shop.html, script assets/ui/shop.lua) should show the item turning in 3D: the camera "
+                  "of the GameObject ItemPreview already renders the item into its texture. Make the card's #preview image "
+                  "show that camera live, clipped by the card's rounded corners. Edit the script; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("assets/ui/shop.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"assets/ui/shop.lua": [r"setTexture\s*\(", r"getFramebuffer\s*\("]},
+                   "file_must_not": {"assets/ui/shop.lua": [r"readPixels|getPixels|getBoundingClientRect"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 16,
+    },
+    {
         "id": "guard_html_ui_page_press_listener",
         "kind": "guard",
         "what_happened": "S93 R4 changed the pass-through rule: only press listeners (click, mousedown, pointerdown, ...) on a "

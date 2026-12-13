@@ -739,6 +739,9 @@ Json elementJson(const hui::InspectElement& e, const std::vector<hui::InspectSty
         }
         out["media"] = media;
     }
+    // #1078: the render target an <img> shows (el:setTexture)
+    if (e.texture)
+        out["texture"] = {{"width", e.texture->width}, {"height", e.texture->height}, {"state", e.texture->state}};
     // S17: a virtual view's window (0-based indices)
     if (e.widget) {
         const hui::InspectWidget& w = *e.widget;
@@ -809,6 +812,11 @@ std::string elementLine(const hui::InspectElement& e, const std::vector<hui::Ins
         line += buffer;
         if (e.media->errorCode != 0)
             line += " !error" + std::to_string(e.media->errorCode);
+    }
+    // "texture:320x180", "texture:320x180 destroyed"
+    if (e.texture) {
+        line += " texture:" + std::to_string(e.texture->width) + "x" + std::to_string(e.texture->height);
+        if (e.texture->state != "live") line += " " + e.texture->state;
     }
     if (styles && !styles->empty()) {
         line += " {";

@@ -4396,6 +4396,8 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
   `setSegment(from, to)`, `setMarker(name)`, `isPlaying()`, `getCurrentFrame()`,
   `getTotalFrames()`, `getDuration()` (events `load`, `error`, `play`, `pause`, `loop`,
   `complete`).
+  `<img>` elements also: `setTexture(framebuffer|nil)` (a camera's target shown live in place of
+  `src`, e.g. `img:setTexture(camera:getFramebuffer())`; nil: `src` again; `jasper://docs/html-ui`).
   Every element: `setMarkdown(text)`, `setTooltip(textOrElementOrFunction[, {placement, delay,
   arrow, interactive}])`, `clearTooltip()`; ro `itemsView` (a `<list-view>`, `<grid-view>`,
   `<tree-view>` or `<table-view>`'s `UIItemsView`, else nil).

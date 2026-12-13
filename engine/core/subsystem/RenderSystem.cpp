@@ -21926,8 +21926,9 @@ void RenderSystem::drawFramePasses(){
         renderDocuments = sceneCamera && sceneCamera->type != CameraType::CAMERA_PERSPECTIVE;
     }
 #endif
+    // (a screen document showing a camera's target waits for drawCameras' render-to-texture round)
     if (renderDocuments)
-        scene->getSystem<UIDocumentSystem>()->renderOffscreen(targetViewRect());
+        scene->getSystem<UIDocumentSystem>()->renderOffscreen(targetViewRect(), true);
 }
 
 // 2D light shadow pass (1D polar rows): world space, so every view shares it
@@ -22024,6 +22025,8 @@ void RenderSystem::draw(){
         JE_PROFILE_SCOPE("Render Cameras");
         drawCameras(true);
     }
+    // (drawCameras drew what renderOffscreen put off; nothing waits here)
+    scene->getSystem<UIDocumentSystem>()->renderDeferred();
     endBatchFrame();
     // the main camera's pass made every MVP with its view
     mainViewMVPStale = false;
@@ -22088,7 +22091,12 @@ void RenderSystem::drawCameras(bool includeMain){
     // not the previous one, and the first frame of a scene does not sample a texture
     // nothing has rendered into yet (fully transparent, so those objects vanished).
     // The render-to-texture cameras keep their component order among themselves.
-    for (int round = 0; round < 2; round++)
+    for (int round = 0; round < 2; round++){
+    // #1078: the screen documents that show a render target draw now, after the cameras rendering
+    // into targets and before the camera that composites them: this frame's image (a camera of a
+    // scene drawn after this one: its last frame's)
+    if (round == 1)
+        scene->getSystem<UIDocumentSystem>()->renderDeferred();
     for (int i = 0; i < cameras->size(); i++){
         Entity cameraEntity = cameras->getEntity(i);
         CameraComponent& camera = cameras->getComponentFromIndex(i);
@@ -22175,6 +22183,7 @@ void RenderSystem::drawCameras(bool includeMain){
         renderCameraPass(pass);
         foliagePassView = 0;
         passShadows = nullptr;
+    }
     }
 
     // what the view's atmosphere ran (get_atmosphere_info), its unused targets freed; a
@@ -25486,7 +25495,7 @@ void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
     // view's size; the editor commits a sokol frame per view, so a Scene view frame that
     // skipped them does not keep them from this one
     if (!desc.editorOverlays)
-        scene->getSystem<UIDocumentSystem>()->renderOffscreen(desc.viewRect);
+        scene->getSystem<UIDocumentSystem>()->renderOffscreen(desc.viewRect, true);
 
     beginBatchFrame();
 
@@ -25497,6 +25506,9 @@ void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
         drawCameras(false);
         frameDrawn = true;
     }
+    // a screen document showing a camera's target, put off above: the cameras of this frame have
+    // drawn (here or in an earlier view of the frame)
+    scene->getSystem<UIDocumentSystem>()->renderDeferred();
 
     const bool frameFlipped = isRenderingFlipped(*sceneCamera);
 

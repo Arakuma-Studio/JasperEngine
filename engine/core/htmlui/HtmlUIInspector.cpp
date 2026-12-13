@@ -24,6 +24,7 @@
 #include "htmlui/compat/SupportTables.h"
 #include "htmlui/compat/css/CssRewriter.h"
 #include "htmlui/compat/runtime/HtmlFormSupport.h"
+#include "htmlui/compat/runtime/HtmlImageElement.h"
 #include "htmlui/effects/EffectInstancers.h"
 #include "htmlui/effects/EffectRegistry.h"
 #include "htmlui/effects/EffectRuntime.h"
@@ -1258,6 +1259,19 @@ InspectElement inspect::describe(const Doc& doc, Refs& refs, Rml::Element* eleme
             effect.pathSamples = sim.pathSamples;
         }
         out.effects.push_back(std::move(effect));
+    }
+    if (auto* image = rmlui_dynamic_cast<hc::HtmlImageElement*>(element); image && image->hasBoundTexture()){
+        using BoundState = hc::HtmlImageElement::BoundState;
+        auto texture = std::make_shared<InspectTexture>();
+        texture->width = image->getBoundSize().x;
+        texture->height = image->getBoundSize().y;
+        switch (image->getBoundState()){
+            case BoundState::LIVE: texture->state = "live"; break;
+            case BoundState::NO_COLOR: texture->state = "no-color"; break;
+            case BoundState::DESTROYED: texture->state = "destroyed"; break;
+            default: texture->state = "not-drawn"; break;
+        }
+        out.texture = texture;
     }
 #if JASPERENGINE_VIDEO
     if (UIVideoElement* video = rmlui_dynamic_cast<UIVideoElement*>(element)){

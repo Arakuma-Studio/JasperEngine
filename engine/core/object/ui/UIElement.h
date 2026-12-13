@@ -27,6 +27,7 @@ namespace Rml {
 namespace jasperengine{
 
     class UIEvent;
+    class Framebuffer;
     class UIItemsView;        // UIItemsView.h (S17)
     struct UIElementHandle;   // UIElementInternal.h: holds Rml::ObserverPtr<Rml::Element>
     struct UIElementAccess;   // UIElementInternal.h: engine-internal access to the RmlUi element
@@ -288,6 +289,14 @@ namespace jasperengine{
         std::string getPoster() const; void setPoster(const std::string& poster);
         std::string getPreload() const; void setPreload(const std::string& preload);
         std::optional<UIMediaError> getMediaError() const;
+
+        // --- #1078: an <img> showing a live render target (a camera's: Camera::getFramebuffer) in
+        // place of its src, inside the document's clips, transforms and stacking. nullptr shows the
+        // src again. False (logged once, or the reason in error) on a dead element, an element that
+        // is not an <img>, or a target with no colour image. A destroyed target shows nothing ---
+
+        bool setTexture(Framebuffer* framebuffer, std::string* error = nullptr);
+        bool hasTexture() const;
 
     private:
         friend class UIDocumentSystem;

@@ -89,6 +89,14 @@ struct InspectMedia {
     InspectRect controlsBar, playButton, timeline, muteButton;
 };
 
+// #1078: the live render target an <img> shows (UIElement::setTexture): its size in texels and
+// "live" (drawn and shown), "not-drawn" (not made, or made and no pass drew it yet: nothing shown),
+// "no-color" or "destroyed" (nothing shown until bound again)
+struct InspectTexture {
+    int width = 0, height = 0;
+    std::string state;
+};
+
 // A virtual view's window (S17 R39): <list-view>, <grid-view>, <tree-view>, <table-view>. Indices
 // are 0-based (data-model indices, data-for's i); -1 for none
 struct InspectWidget {
@@ -126,6 +134,7 @@ struct InspectElement {
     std::vector<InspectEffect> effects;   // p5-tooling: the effects it draws with, in property order
     std::shared_ptr<InspectMedia> media;  // p6-video: a <video>'s state, null for other elements
     std::shared_ptr<InspectWidget> widget;   // S17: a virtual view's window, null for other elements
+    std::shared_ptr<InspectTexture> texture; // #1078: an <img>'s bound render target, null when none
 };
 
 struct InspectBoxModel {
