@@ -26,6 +26,7 @@
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
 #include "component/AmbienceZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/ReflectionProbeComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/TerrainComponent.h"
@@ -139,6 +140,13 @@ namespace {
         {v(CameraType::CAMERA_PERSPECTIVE), "camera_perspective", "Perspective", "CameraType::CAMERA_PERSPECTIVE", "perspective"},
     };
     constexpr int kCameraTypeOrder[] = {v(CameraType::CAMERA_ORTHO), v(CameraType::CAMERA_PERSPECTIVE), v(CameraType::CAMERA_UI)};
+
+    constexpr EnumItem kCameraUpdateModeItems[] = {
+        {v(CameraUpdateMode::EVERY_FRAME), "every_frame", "Every Frame", "CameraUpdateMode::EVERY_FRAME"},
+        {v(CameraUpdateMode::WHEN_VISIBLE), "when_visible", "When Visible", "CameraUpdateMode::WHEN_VISIBLE"},
+        {v(CameraUpdateMode::INTERVAL), "interval", "Interval", "CameraUpdateMode::INTERVAL"},
+        {v(CameraUpdateMode::VIA_SCRIPTING), "via_scripting", "Via Scripting", "CameraUpdateMode::VIA_SCRIPTING"},
+    };
 
     constexpr EnumItem kCascadeSplitModeItems[] = {
         {v(CascadeSplitMode::AUTO), "auto", "Auto", "CascadeSplitMode::AUTO"},
@@ -264,6 +272,11 @@ namespace {
     constexpr EnumItem kFogZoneShapeItems[] = {
         {v(FogZoneShape::BOX), "box", "Box", "FogZoneShape::BOX"},
         {v(FogZoneShape::SPHERE), "sphere", "Sphere", "FogZoneShape::SPHERE"},
+    };
+    constexpr EnumItem kPostProcessingVolumeShapeItems[] = {
+        {v(PostProcessingVolumeShape::GLOBAL), "global", "Global", "PostProcessingVolumeShape::GLOBAL"},
+        {v(PostProcessingVolumeShape::BOX), "box", "Box", "PostProcessingVolumeShape::BOX"},
+        {v(PostProcessingVolumeShape::SPHERE), "sphere", "Sphere", "PostProcessingVolumeShape::SPHERE"},
     };
 
     constexpr EnumItem kAmbienceZoneShapeItems[] = {
@@ -964,6 +977,7 @@ namespace jasperengine::editor::reflect::enums {
     const EnumDesc kAudioSourceState{"AudioSourceState", kAudioSourceStateItems, v(AudioSourceState::Stopped)};
     const EnumDesc kBodyType{"BodyType", kBodyTypeItems, v(BodyType::STATIC)};
     const EnumDesc kCameraType{"CameraType", kCameraTypeItems, v(CameraType::CAMERA_PERSPECTIVE), nullptr, kCameraTypeOrder};
+    const EnumDesc kCameraUpdateMode{"CameraUpdateMode", kCameraUpdateModeItems, v(CameraUpdateMode::EVERY_FRAME)};
     const EnumDesc kCascadeSplitMode{"CascadeSplitMode", kCascadeSplitModeItems, v(CascadeSplitMode::AUTO)};
     const EnumDesc kCloudsPreset{"CloudsPreset", kCloudsPresetItems, v(CloudsPreset::CLOUDY)};
     const EnumDesc kCloudsRendering{"CloudsRendering", kCloudsRenderingItems, v(CloudsRendering::AUTO)};
@@ -978,6 +992,7 @@ namespace jasperengine::editor::reflect::enums {
     const EnumDesc kFogVolumeShape{"FogVolumeShape", kFogVolumeShapeItems, v(FogVolumeShape::BOX)};
     const EnumDesc kFogZoneShape{"FogZoneShape", kFogZoneShapeItems, v(FogZoneShape::BOX)};
     const EnumDesc kAmbienceZoneShape{"AmbienceZoneShape", kAmbienceZoneShapeItems, v(AmbienceZoneShape::SPHERE)};
+    const EnumDesc kPostProcessingVolumeShape{"PostProcessingVolumeShape", kPostProcessingVolumeShapeItems, v(PostProcessingVolumeShape::GLOBAL)};
     const EnumDesc kJoint2DType{"Joint2DType", kJoint2DTypeItems, v(Joint2DType::DISTANCE)};
     const EnumDesc kJoint3DType{"Joint3DType", kJoint3DTypeItems, v(Joint3DType::FIXED)};
     const EnumDesc kLayoutGroupType{"LayoutGroupType", kLayoutGroupTypeItems, v(LayoutGroupType::VERTICAL)};

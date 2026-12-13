@@ -183,7 +183,7 @@ ASAN_JOB = "asan"
 # for a ci.yml change alone. The merge queue builds ios by the same rule: it is a compile check with the
 # Apple compiler the queue's macos lane runs on every C/C++ change, and nightly.yml's ios job builds it every night
 APPLE_INPUTS = ("engine/platform/apple/*", "engine/platform/mac/*", "engine/workspaces/xcode/*", "tools/xcode_sync_*",
-                "tools/test_xcode_sync_sources.py", "engine/shaders/msl21*", "tools/ci/macos.sh",
+                "tools/*/xcode_sync_*", "tools/test_xcode_sync_sources.py", "engine/shaders/msl21*", "tools/ci/macos.sh",
                 "tools/ci/platform-common.sh", "tools/ci/retry.sh", ".github/actions/report/*")
 APPLE_LANES = ("macos", "ios")
 # the macos lane in the merge queue, the last gate before main: what an Apple build alone reads
@@ -1332,7 +1332,7 @@ NAMESPACE_CACHE_GB = 20
 # The Android release players' jobs (build-release.yml players-android), one per release variant of
 # engine/player/variants.json (test_plan_lanes.py keeps the lists equal): one after another on one runner
 # they took 2 h 40 min (nightly 46192772195)
-ANDROID_RELEASE_VARIANTS = ("full", "ui", "core", "lite3d", "lite2d")
+ANDROID_RELEASE_VARIANTS = ("full", "ui", "core", "lite3d-bundles", "lite2d-bundles", "lite3d", "lite2d")
 WORKFLOW_JOBS = {
     "nightly": {"nightly-htmlui-vulkan": "linux", "nightly-htmlui-asan": "linux", "nightly-asan-gpu-slow": "linux",
                 "nightly-tsan": "linux", "nightly-texture-formats-vulkan": "linux", "nightly-draw-range-check": "linux",

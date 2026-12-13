@@ -149,6 +149,7 @@ const char* reflect::assetKindName(AssetKind kind) {
         case AssetKind::TileRules: return "tile_rules";
         case AssetKind::MapSource: return "map_source";
         case AssetKind::VisualEffect: return "visual_effect";
+        case AssetKind::PostProcessingProfile: return "post_processing_profile";
     }
     return "";
 }

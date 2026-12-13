@@ -155,7 +155,7 @@ const std::vector<PlayerVariant>& PlayerRuntimes::variants() {
         }
         std::stable_partition(out.begin(), out.end(), [](const PlayerVariant& v) { return v.suffix.empty(); });
         if (out.empty() || !out.front().suffix.empty())
-            out.insert(out.begin(), PlayerVariant{"full", "", {"htmlui", "video", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx"}});
+            out.insert(out.begin(), PlayerVariant{"full", "", {"htmlui", "video", "runtimeshaders", "physics3d", "physics2d", "navigation", "soundlayer", "noise", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx", "bundles"}});
         return out;
     }();
     return list;
@@ -245,13 +245,59 @@ std::vector<PlayerInfo> PlayerRuntimes::list(const fs::path& override) {
     return out;
 }
 
+std::string PlayerRuntimes::missingFromDir(const fs::path& dir, const std::string& name, const std::string& id) {
+    std::vector<std::string> direct;
+    std::vector<fs::path> deeper;
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        if (!entry.is_directory(ec)) continue;
+        PlayerInfo info;
+        std::string why;
+        if (PlayerInfo::load(entry.path(), info, why)) {
+            if (info.id == id) return std::string();
+            direct.push_back(info.id);
+            continue;
+        }
+        // a level deeper is what the cache holds (<version>/<id>), which a players directory is not
+        if (PlayerInfo::load(entry.path() / id, info, why) && info.id == id) deeper.push_back(entry.path());
+    }
+    std::sort(direct.begin(), direct.end());
+    std::string found;
+    for (size_t i = 0; i < direct.size() && i < 8; i++) found += (i ? ", " : "") + direct[i];
+    if (direct.size() > 8) found += ", +" + std::to_string(direct.size() - 8) + " more";
+    std::string out = "the players directory " + dir.string() + " (" + name + ") has no player runtime " + id + " (one is " +
+                      (dir / id / "player-info.json").string() + "); found there: " +
+                      (fs::is_directory(dir, ec) ? (found.empty() ? "no runtime" : found) : "nothing, it is not a directory");
+    for (const fs::path& sub : deeper) out += "; " + (sub / id).string() + " is one a level deeper: pass " + sub.string() + " as " + name;
+    return out;
+}
+
+std::string PlayerRuntimes::outsideEnvDir(const PlayerInfo& used) {
+    const char* env = std::getenv("JASPER_PLAYERS_DIR");
+    if (!env || !*env) return std::string();
+    const std::string missing = missingFromDir(env, "JASPER_PLAYERS_DIR", used.id);
+    return missing.empty() ? missing : missing + ": the build uses " + used.dir.string();
+}
+
 std::optional<PlayerInfo> PlayerRuntimes::find(const std::string& id, const fs::path& override, bool allowMismatch, std::string& error,
                                                const std::string& content, bool buildProfile) {
+    // a directory the command names is the only place looked in: a runtime of the same id from
+    // elsewhere would be built with while the user believes theirs was (#1053)
+    if (!override.empty()) {
+        error = missingFromDir(override, "--players-dir", id);
+        if (!error.empty()) {
+            error += isReleaseEditor() ? " (`jasperengine-editor players download " + id + " --players-dir " + override.string() + "`)"
+                                       : " (" + localRuntimeHint(id, buildPlatformName(hostBuildPlatform())) + ")";
+            return std::nullopt;
+        }
+    }
     const std::string writes = content.empty() ? jasperengine::cook::buildContentFormatVersion(false) : content;
     // what a runtime must read to apply a Build Profile (its game.json): BUILD_PROFILE_MINOR, also
     // once the cooked layout's minor is past it (S95's 1.12/1.13), where `writes` cannot tell
     const std::string profileContent =
         std::to_string(jasperengine::cook::FORMAT_MAJOR) + "." + std::to_string(jasperengine::cook::BUILD_PROFILE_MINOR);
+    const std::string prefabGuidContent =
+        std::to_string(jasperengine::cook::FORMAT_MAJOR) + "." + std::to_string(jasperengine::cook::PREFAB_GUID_MINOR);
     // content past the cooked files' layout is game.json's (a Build Profile): a runtime that does
     // not read it would run the build as another one, so not even --allow-player-mismatch takes it
     const bool needsGameConfig = !jasperengine::cook::readsContentFormat(jasperengine::cook::buildContentFormatVersion(false), writes);
@@ -271,6 +317,12 @@ std::optional<PlayerInfo> PlayerRuntimes::find(const std::string& id, const fs::
             if (needsGameConfig || (buildProfile && !jasperengine::cook::readsContentFormat(info.contentFormatVersion, profileContent))) {
                 rejected.push_back(info.dir.string() + " reads content format " + info.contentFormatVersion + ", older than the " + writes +
                                    " a Build Profile's build needs (its game.json's profile and defines): update the player runtime");
+                continue;
+            }
+            // nor does one from before prefabs by GUID: it reads no build of this editor at all
+            if (!jasperengine::cook::readsContentFormat(info.contentFormatVersion, prefabGuidContent)) {
+                rejected.push_back(info.dir.string() + " reads content format " + info.contentFormatVersion + ", older than the " +
+                                   prefabGuidContent + " every build needs (prefabs by GUID): update the player runtime");
                 continue;
             }
             if (!allowMismatch) {

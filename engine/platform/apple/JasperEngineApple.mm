@@ -285,6 +285,19 @@ std::string JasperEngineApple::getUserDataPath(){
     return [documentsDirectory UTF8String];
 }
 
+void JasperEngineApple::excludeFromBackup(const std::string& folder){
+    // Documents (iOS: what iCloud and the computer back up) and Application Support (Time Machine)
+    @autoreleasepool {
+        NSString* path = [NSString stringWithUTF8String:folder.c_str()];
+        if (!path) return;
+        NSURL* url = [NSURL fileURLWithPath:path isDirectory:YES];
+        NSError* error = nil;
+        if (![[NSFileManager defaultManager] createDirectoryAtURL:url withIntermediateDirectories:YES attributes:nil error:&error] ||
+            ![url setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&error])
+            jasperengine::Log::warn("%s stays in the backups: %s", folder.c_str(), error ? [[error localizedDescription] UTF8String] : "");
+    }
+}
+
 std::string JasperEngineApple::getCrashReportPath(){
 #if TARGET_OS_IPHONE
     // Library/Caches/crash: out of the backed-up Documents, inside the app's sandbox

@@ -35,7 +35,7 @@ meters, `isPlaying`, events and fades are real. Lua reference: `jasper://docs/lu
    name; `""` is Master). Music files of 1 MiB and more stream by themselves (`loadType` Auto).
 3. Play, then check what is heard: `eval_lua "return AudioMixer.getMeter('Music')"` (dB; above -40
    is clearly audible, -80 is silence) or `get_play_state` (`audio.mixer_meters`: the groups above
-   -60 dB, `audio.voices`). `audio_mixer {action: "get"}` in Play adds `volume_now`, `meter_db`,
+   -60 dB, `audio.voices`; `audio.voice_tails`: echoes or reverbs of ended sounds still ringing). `audio_mixer {action: "get"}` in Play adds `volume_now`, `meter_db`,
    `value_now` and `set_by_script` per group and parameter.
 4. Every `audio_mixer edit` is one undo step (`undo`, scope project) and is heard at once, in Play
    too (Unity's Edit in Play Mode is always on).
@@ -190,7 +190,9 @@ silent switch and stops the player's music), `ambient`, `solo_ambient`, `playbac
   source's voices (its clip, one-shots, its event's voices) before its group. A change of the list
   (add, remove, reorder, type) is heard from the next `play()`, values (`params`, `wet`, `bypass`)
   at once. With no effect on (none, all bypassed, a low-pass at 22000 Hz) the voice costs nothing
-  more. An echo's delay longer than the one its voice started with is cut to it.
+  more. An echo's delay longer than the one its voice started with is cut to it. When the sound ends
+  by itself, an echo or reverb rings out to its end (at most 10 s), from where the sound ended;
+  `isPlaying` is already false, `stop()` cuts it.
 
 ```lua
 local src = AudioSource(self.scene, self.entity)
@@ -211,7 +213,10 @@ lowpass:setParameter("cutoff", 525, 0.9)
   one-shots, Sound Events and music hold it.
 - **Load state**: `src:getAudioSourceComponent().onLoad = function(ok) ... end` runs once for each
   `loadSound`, in a later audio update (never inside it), with false for a missing file. A
-  `fadeIn` of a clip still loading starts from silence with its voice.
+  `fadeIn` of a clip still loading starts from silence with its voice. A loading screen polls
+  `AudioSystem.getLoadState(path)` after `AudioSystem.preload(path)`: it turns Loaded or Failed by
+  itself. The editor's Play stop ends a game's preloads; the next Play may read Loaded from the
+  cache.
 - **One-shots**: `sound:playOneShot("sfx/coin.wav", 0.8)` adds a voice (the source's group,
   volume x scale, pitch, pan; 3D voices follow the source). Ten coins from one source overlap up
   to `maxVoices`; past it the oldest one-shot stops. `stop()` stops them too. A one-shot of a clip
