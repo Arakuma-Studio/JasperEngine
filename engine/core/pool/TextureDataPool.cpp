@@ -94,6 +94,7 @@ namespace {
     std::set<std::string> poolPlannedReloads;
     TextureDataPool::ProcessingProvider poolProcessingProvider;
     std::mutex poolProviderMutex;
+    TextureDataPool::PendingReplacementCounter poolPendingReplacements;
 
     // the progressive tail is every level up to this size
     constexpr int kTextureTailSize = 64;
@@ -431,6 +432,21 @@ std::shared_ptr<std::array<TextureData,6>> TextureDataPool::get(const std::strin
 void TextureDataPool::setProcessingProvider(ProcessingProvider provider){
     std::lock_guard<std::mutex> lock(poolProviderMutex);
     poolProcessingProvider = std::move(provider);
+}
+
+void TextureDataPool::setPendingReplacementCounter(PendingReplacementCounter counter){
+    std::lock_guard<std::mutex> lock(poolProviderMutex);
+    poolPendingReplacements = std::move(counter);
+}
+
+size_t TextureDataPool::getPendingReplacementCount(std::string* describe){
+    // (a copy, called outside the pool's locks: the counter takes its owner's own)
+    PendingReplacementCounter counter;
+    {
+        std::lock_guard<std::mutex> lock(poolProviderMutex);
+        counter = poolPendingReplacements;
+    }
+    return counter ? counter(describe) : 0;
 }
 
 bool TextureDataPool::findCooked(const std::array<std::string, 6>& paths, size_t numFaces, std::vector<CookedTextureEntry>& entries){

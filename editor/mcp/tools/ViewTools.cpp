@@ -202,8 +202,9 @@ bool sceneContentLoaded(SceneProject* sp) {
     if (UIDocument::getPendingEffectReplays() > 0) return false;
     auto ms = sp->scene->getSystem<MeshSystem>();
     if (ms && ms->hasPendingAsyncModelLoads()) return false;
-    // a frame drawn while a texture loads shows a stand-in for it (the texture before, or none)
-    if (TextureDataPool::getLoadingCount() > 0) return false;
+    // a frame drawn while a texture loads shows a stand-in for it (the texture before, or none),
+    // and one the editor still cooks shows raw until its cook swaps in (#1001)
+    if (TextureDataPool::getLoadingCount() > 0 || TextureDataPool::getPendingReplacementCount() > 0) return false;
     // and while a queued upload waits for the upload budget (spec S56 R8), its object is not drawn
     if (SystemRender::getDeferredUploadCount() > 0) return false;
     return true;
@@ -212,7 +213,7 @@ bool sceneContentLoaded(SceneProject* sp) {
 // The asset loads a screenshot always waits for (a texture, a model): it never shows a stand-in
 // for one, and past the call's timeout it fails naming them
 bool assetsLoading(SceneProject* sp) {
-    if (TextureDataPool::getLoadingCount() > 0) return true;
+    if (TextureDataPool::getLoadingCount() > 0 || TextureDataPool::getPendingReplacementCount() > 0) return true;
     if (SystemRender::getDeferredUploadCount() > 0) return true;
     auto ms = sp && sp->scene ? sp->scene->getSystem<MeshSystem>() : nullptr;
     return ms && ms->hasPendingAsyncModelLoads();
@@ -227,6 +228,7 @@ std::string describeLoading(SceneProject* sp) {
         add(std::to_string(uploads) + " queued upload(s) waiting for the upload budget");
     // (only built when a wait gives up: each load's state goes to the log too)
     if (const std::string textures = TextureDataPool::describeLoading(8, true); !textures.empty()) add(textures);
+    if (std::string cooks; TextureDataPool::getPendingReplacementCount(&cooks) > 0) add(cooks);
     if (sp && sp->scene) {
         if (auto rs = sp->scene->getSystem<RenderSystem>()) {
             const std::vector<std::string> waiting = rs->describeNotLoaded();
@@ -760,7 +762,7 @@ void captureGame(const CaptureJobPtr& job) {
             if (!s || c.project()->getPlaySessionSceneId() != playId) return true;
             if (s->playState == ScenePlayState::PAUSED) s->needUpdateRender = true;
             // (two frames after its textures and shaders are in: drawn with them)
-            const bool loading = TextureDataPool::getLoadingCount() > 0 || !ShaderPool::isCreationIdle();
+            const bool loading = !Engine::isSettledForCapture();
             *frames = loading ? 0 : *frames + 1;
             return *frames >= 2 && c.gameWindow()->getFramebuffer()->isCreated();
         }, job->remainingMs(), [job, playId](bool timedOut) {
@@ -771,7 +773,7 @@ void captureGame(const CaptureJobPtr& job) {
                 return;
             }
             if (timedOut) {
-                if (TextureDataPool::getLoadingCount() > 0 || !ShaderPool::isCreationIdle())
+                if (!Engine::isSettledForCapture())
                     job->fail("The running game was not shot: still loading after the call's timeout_seconds (a screenshot "
                               "never shows a stand-in for it): " + describeLoading(nullptr) + ". Retry, or raise timeout_seconds.");
                 else
@@ -1144,7 +1146,7 @@ void captureView(const CallPtr& call, const CaptureRequest& request, std::functi
     // shaders still building, shaders and pipelines still being created off the render thread
     // (spec S32) and textures still loading are not drawn yet (stand-ins are): the image waits
     // for them, up to the call's timeout_seconds, then fails naming them
-    auto idle = []() { return ShaderPool::isCreationIdle() && TextureDataPool::getLoadingCount() == 0; };
+    auto idle = []() { return Engine::isSettledForCapture(); };
     if (idle()) {
         capture();
         return;

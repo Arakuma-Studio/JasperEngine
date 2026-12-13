@@ -2609,6 +2609,10 @@ namespace{
     }
 }
 
+bool Engine::isSettledForCapture(){
+    return ShaderPool::isCreationIdle() && TextureDataPool::getLoadingCount() == 0 && TextureDataPool::getPendingReplacementCount() == 0;
+}
+
 bool Engine::areScenesLoaded(bool textures){
     // and no shader, pipeline or GL warm draw still being created (spec S32 R9), and no texture
     // still loading: a frame drawn meanwhile shows a stand-in for it
