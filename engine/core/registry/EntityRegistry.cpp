@@ -30,6 +30,7 @@
 #include "component/FluidSimulationComponent.h"
 #include "component/FogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/AudioListenerComponent.h"
 #include "component/AudioReverbZoneComponent.h"
 #include "component/LightProbeGroupComponent.h"
@@ -295,6 +296,8 @@ EntityRegistry::EntityRegistry() {
     registerComponent<AmbienceZoneComponent>(ComponentOrder::Insertion, "AmbienceZoneComponent");
     // indicators-camera-avoidance-stick-response R8: appended, so no ComponentType moves
     registerComponent<WorldMarkerComponent>(ComponentOrder::Insertion, "WorldMarkerComponent");
+    // docs/specs/scene-rendering-controls.md R1, R14: appended, so no ComponentType moves
+    registerComponent<PostProcessingVolumeComponent>(ComponentOrder::Insertion, "PostProcessingVolumeComponent");
     // complete: markChangedComponent may look into it
     std::lock_guard<std::mutex> lock(liveRegistriesMutex());
     liveRegistries().push_back(this);

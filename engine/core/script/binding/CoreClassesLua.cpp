@@ -73,6 +73,7 @@
 #include "subsystem/MeshSystem.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
+#include "render/PostProcessingResolve.h"
 #include "subsystem/UISystem.h"
 #include "pool/ShaderPool.h"
 #include "render/ObjectRender.h"
@@ -4811,6 +4812,14 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addProperty("waterWakeFade", &Scene::getWaterWakeFade, &Scene::setWaterWakeFade)
         // a copy (edit it and assign it back, which applies it)
         .addProperty("postProcessing", [] (const Scene* self) { return PostProcessingSettings(self->getPostProcessing()); }, &Scene::setPostProcessing)
+        // read-only: what the renderer's last resolve gave the passes (the Post-processing Volumes
+        // at the main camera), the scene's own settings when none ran (a copy; scene-rendering-controls R13)
+        .addProperty("resolvedPostProcessing", [] (const Scene* self) {
+            std::shared_ptr<RenderSystem> render = const_cast<Scene*>(self)->findSystem<RenderSystem>();
+            if (const PostProcessingResolve* resolve = render ? render->getPostProcessingResolve() : nullptr)
+                return PostProcessingSettings(resolve->resolved);
+            return PostProcessingSettings(self->getPostProcessing());
+        })
         .addProperty("ssaoDebug", &Scene::isSSAODebug, &Scene::setSSAODebug)
         .addProperty("ssrEnabled", &Scene::isSSREnabled, &Scene::setSSREnabled)
         .addProperty("ssrMaxDistance", &Scene::getSSRMaxDistance, &Scene::setSSRMaxDistance)

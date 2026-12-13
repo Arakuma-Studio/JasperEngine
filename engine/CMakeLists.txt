@@ -1951,6 +1951,7 @@ set(JASPERENGINE_SRCS
     core/object/environment/Fog.cpp
     core/object/environment/LocalVolumetricFog.cpp
     core/object/environment/FogZone.cpp
+    core/object/environment/PostProcessingVolume.cpp
     core/object/environment/ReflectionProbe.cpp
     core/object/environment/Skybox.cpp
     core/object/environment/Water.cpp
@@ -2024,6 +2025,9 @@ set(JASPERENGINE_SRCS
     core/render/AtmospherePresets.cpp
     core/render/FogProfile.cpp
     core/render/FogResolve.cpp
+    core/render/PostProcessingProfile.cpp
+    core/render/PostProcessingResolve.cpp
+    core/render/RuntimeDecals.cpp
     core/render/AtmosphereQuality.cpp
     core/render/BufferRender.cpp
     core/render/CameraRender.cpp
@@ -2582,8 +2586,10 @@ if(JASPERENGINE_TESTS)
     set_property(SOURCE core/pool/AnimationClipPool.cpp core/animation/ModelSubClips.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_ANIM_TEST_HOOKS)
     # the editor's Draw Modes (render/ViewDrawMode.h), which the GPU suites draw: on the sources that
-    # draw them (the headers declare the same whatever the define)
+    # draw them and the compiler that builds the material channel modes' variant (the headers
+    # declare the same whatever the define)
     set_property(SOURCE core/subsystem/RenderSystem.cpp core/subsystem/RenderSystemBatch.cpp core/subsystem/RenderSystemBakedLighting.cpp renders/sokol/SokolObject.cpp
+                        core/shader/ShaderVariantCompiler.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_VIEW_DRAW_MODES)
     # the test_tint GPU quirk (the equivalence checks' red control): its catalogue entry and its lever
     set_property(SOURCE core/device/GpuQuirks.cpp renders/sokol/SokolCamera.cpp

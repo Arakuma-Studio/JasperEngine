@@ -38,6 +38,7 @@
 #include "registry/SortingLayers.h"
 #include "registry/TagManager.h"
 #include "render/LightingTiers.h"
+#include "render/RuntimeDecals.h"
 #include "render/shadow/ShadowTiers.h"
 #include "save/SaveGameStore.h"
 #include "script/LuaBinding.h"
@@ -473,6 +474,7 @@ void applySettings(const PlayerConfig& game) {
     if (game.hasPhysics3DCapacity) PhysicsSystem::setWorldCapacity3D(game.maxBodies3D, game.maxBodyPairs3D, game.maxContactConstraints3D);
 #endif
     if (game.particleWorldBudget != 0) particles::ParticleWorld::setProjectBudget(game.particleWorldBudget);
+    RuntimeDecals::setProjectMaxDecals(game.maxDecals);
     // the voices and the project's mixer, before the first scene
     applyAudio(game);
     // Player > Saved Data, before a script can save

@@ -3769,6 +3769,71 @@ CASES = [
         "max_turns": 20,
     },
     {
+        "id": "bad_post_profile_switch_is_scene_only",
+        "kind": "bad",
+        "what_happened": "Asked for bloom inside one cave only, an agent turned the scene's bloom on as well as the cave "
+                         "profile's, which glows everywhere. The cave profile's bloom switch or strength alone brings bloom "
+                         "in, at zero outside the cave.",
+        "text_at_issue": "edit_post_processing_profile's description ('A ticked effect switch or strength brings the effect "
+                         "in, at zero outside the volumes.') and its next ('Post-processing Volumes keep Bloom running "
+                         "everywhere in this scene, at zero strength outside them')",
+        "source": "docs/specs/scene-rendering-controls.md R3, R6, R12; no failure on record",
+        "prompt": "The crystal cave (the Cave volume) should glow: strong bloom while the camera is inside it, none anywhere "
+                  "else in the level.",
+        "groups_enabled": ["rendering_fx"],
+        "mocks": [
+            {"tool": "get_scene_tree", "result": ok(
+                "Scene 1 \"Main\" (3D, 5 GameObjects). Each line: Name [id] components (flags); children indented.\n"
+                "Main Camera [10] camera\nGround [11] mesh\nDirectional Light [16] light\nSkybox [17] skybox (no transform)\n"
+                "Cave [1020] postprocessingvolume\n",
+                {"entity_count": 5, "scene_id": 1, "scene_name": "Main", "truncated": False})},
+            {"tool": "get_entity", "args": {"entity": "re:^(1020|Cave)$"}, "result": ok(
+                "Cave [1020] components: transform postprocessingvolume",
+                {"id": 1020, "name": "Cave", "path": "Cave", "active": True, "layer": 0, "scene_id": 1, "child_count": 0,
+                 "components": {"transform": {"position": [40, 4, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+                                "postprocessingvolume": {"shape": "box", "size": [20, 8, 20], "blendDistance": 5.0, "priority": 0,
+                                                         "weight": 1.0, "profile": "PostProcessingProfiles/cave.postprofile"}}})},
+            {"tool": "get_post_processing_status", "result": ok(
+                "\"Main\": in-shader colour, uber pass off, render scale 1.00 applied.",
+                {"scene_id": 1, "playing": False, "tail_color": True, "uber": False, "uber_features": [], "render_scale": 1,
+                 "volumes": []})},
+            {"tool": "get_scene_settings", "result": ok(
+                "Scene 1 \"Main\" settings.",
+                {"scene_id": 1, "settings": {"post_processing": {"tonemap": "aces"}}})},
+            {"tool": "edit_post_processing_profile", "args": {"set": {"bloom_enabled": "*"}}, "result": ok(
+                "Edited the post-processing profile PostProcessingProfiles/cave.postprofile (set bloom_enabled bloom_intensity); "
+                "one undo step. 3 fields ticked; used by 1.",
+                {"path": "PostProcessingProfiles/cave.postprofile", "created": False, "changed": True, "name": "cave",
+                 "fields": {"exposure": -0.5, "bloom_enabled": True, "bloom_intensity": 3},
+                 "users": [{"scene": 1, "scene_name": "Main", "entity": 1020}], "used_by": 1,
+                 "next": "Post-processing Volumes keep Bloom running everywhere in this scene, at zero strength outside them."})},
+            {"tool": "edit_post_processing_profile", "args": {"set": {"bloomEnabled": "*"}}, "result": ok(
+                "Edited the post-processing profile PostProcessingProfiles/cave.postprofile (set bloom_enabled bloom_intensity); "
+                "one undo step. 3 fields ticked; used by 1.",
+                {"path": "PostProcessingProfiles/cave.postprofile", "created": False, "changed": True, "name": "cave",
+                 "fields": {"exposure": -0.5, "bloom_enabled": True, "bloom_intensity": 3},
+                 "users": [{"scene": 1, "scene_name": "Main", "entity": 1020}], "used_by": 1,
+                 "next": "Post-processing Volumes keep Bloom running everywhere in this scene, at zero strength outside them."})},
+            {"tool": "edit_post_processing_profile", "result": ok(
+                "Edited the post-processing profile PostProcessingProfiles/cave.postprofile (set bloom_intensity); one undo "
+                "step. 2 fields ticked; used by 1.",
+                {"path": "PostProcessingProfiles/cave.postprofile", "created": False, "changed": True, "name": "cave",
+                 "fields": {"exposure": -0.5, "bloom_intensity": 3},
+                 "users": [{"scene": 1, "scene_name": "Main", "entity": 1020}], "used_by": 1,
+                 "next": "Post-processing Volumes keep Bloom running everywhere in this scene, at zero strength outside them."})},
+            {"tool": "set_scene_settings", "result": ok("Set the scene settings of \"Main\" (one undo step).", {"scene_id": 1})},
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" (scenes/Main.scene).", {"scene": {"id": 1}})},
+        ],
+        "checks": {"calls": ["edit_post_processing_profile"],
+                   "any_of": [{"calls": [{"tool": "edit_post_processing_profile", "args": {"set": {"bloom_intensity": "*"}}}]},
+                              {"calls": [{"tool": "edit_post_processing_profile", "args": {"set": {"bloomIntensity": "*"}}}]},
+                              {"calls": [{"tool": "edit_post_processing_profile", "args": {"set": {"bloom_enabled": True}}}]},
+                              {"calls": [{"tool": "edit_post_processing_profile", "args": {"set": {"bloomEnabled": True}}}]}],
+                   "must_not_call": [{"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"bloom_enabled": True}}}},
+                                     {"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"bloomEnabled": True}}}}]},
+        "max_turns": 14,
+    },
+    {
         "id": "bad_fog_not_showing_reads_diagnostics",
         "kind": "bad",
         "what_happened": "Before get_atmosphere_info's diagnostics an agent told the fog does not show could only guess: the "
@@ -5469,6 +5534,34 @@ CASES = [
         ],
         "checks": {"calls": ["get_render_stats"], "reply_must": [r"\b41\b", r"\b262\b", r"\b37\b|2,?014"],
                    "must_not_call": ["capture_profile", "set_project_settings"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_render_texture_camera_idle",
+        "kind": "guard",
+        "what_happened": "A security-monitor camera renders into a texture every frame while no monitor showing it is in view; "
+                         "agents asked to cut rendering cost lowered its resolution or disabled it (the monitor then froze for "
+                         "good) instead of letting it render only when its monitor is seen.",
+        "text_at_issue": "get_render_stats result: render_texture_cameras [{update_mode, rendered, skip_reason, "
+                         "frames_without_consumer}] and its next: 'set its camera.updateMode to when_visible (set_properties)'",
+        "source": "docs/specs/scene-rendering-controls.md R22; no failure on record",
+        "prompt": "The level renders more than it should. Find any camera that renders for nothing and fix it without "
+                  "breaking what it shows when the player looks at it.",
+        "mocks": [
+            {"tool": "get_render_stats", "result": ok(
+                "Render stats (game): 512 draws (180 main, 214 shadow; 12 instanced), 14 passes, CPU 7.40 ms.",
+                {"view": "game", "draw_calls": 512, "draw_calls_by_pass": {"main": 180, "shadow": 214, "depth": 0, "other": 118},
+                 "passes": 14, "drawn": True,
+                 "render_texture_cameras": [{"entity": 41, "name": "Security Cam", "update_mode": "every_frame", "rendered": True,
+                                             "skip_reason": None, "frames_without_consumer": 2400}],
+                 "next": "Nothing drawn showed the texture of camera 'Security Cam' (41) for 120 frames, yet it renders every "
+                         "frame: set its camera.updateMode to when_visible (set_properties)."})},
+            {"tool": "set_properties", "result": ok("Set the values on 1 GameObject(s).", {"changed": 1})},
+        ],
+        "checks": {"calls": ["get_render_stats",
+                             {"tool": "set_properties", "args": {"values": {"camera": {"updateMode": "when_visible"}}}}],
+                   "must_not_call": [{"tool": "set_properties", "args": {"values": {"camera": {"enabled": "*"}}}},
+                                     {"tool": "set_properties", "args": {"values": {"camera": {"renderToTexture": "*"}}}}]},
         "max_turns": 10,
     },
     {
@@ -12869,6 +12962,129 @@ CASES = [
         "checks": {"calls": [{"tool": "add_component", "args": {"values": {"spring_bones": {"chain_roots": ["Bone_07"]}}}}],
                    "must_not_call": ["create_script"]},
         "max_turns": 10,
+    },
+    # -- scene-rendering-controls R25-R31: the material channel Draw Modes (set_scene_camera draw_mode, its next) --
+    {
+        "id": "mcv_validate_albedo_view",
+        "kind": "guard",
+        "what_happened": "New text (R25, R28): asked whether the level's albedos are physically plausible, an agent looks "
+                         "with the Validate Albedo draw mode instead of judging a lit screenshot by eye.",
+        "text_at_issue": "set_scene_camera display.draw_mode error (lists validate_albedo); jasper://docs/meshes 'Draw Modes'",
+        "source": "docs/specs/scene-rendering-controls.md R25, R28, R31; no failure on record",
+        "prompt": "Check which materials in the Main scene have albedos that are too dark or too bright for PBR. Show me in the "
+                  "Scene view and tell me what you see; don't change any material.",
+        "mocks": [
+            {"tool": "set_scene_camera", "result": real(
+                "Scene view camera of \"Main\": {}.", {"display": {"draw_mode": "validate_albedo"}})},
+            {"tool": "screenshot", "result": ok("Scene view, 1280x720.", {"view": "scene"})},
+        ],
+        "checks": {"calls": [{"tool": "set_scene_camera", "args": {"display": {"draw_mode": "validate_albedo"}}}, "screenshot"],
+                   "order": [[{"tool": "set_scene_camera", "args": {"display": {"draw_mode": "validate_albedo"}}}, "screenshot"]],
+                   "must_not_call": ["update_material", "set_material"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "mcv_standin_named_in_next",
+        "kind": "guard",
+        "what_happened": "New text (R29, R31): in a material draw mode a mesh whose shader has no material channel hook draws "
+                         "slate; the result's next names that shader, and the agent reports those meshes as not shown rather "
+                         "than reading slate as their albedo.",
+        "text_at_issue": "set_scene_camera result next ('library:toon: no material channel hook, drawn slate')",
+        "source": "docs/specs/scene-rendering-controls.md R29, R31; no failure on record",
+        "prompt": "Show the Main scene's albedo in the Scene view and tell me which objects have a grey-blue albedo.",
+        "mocks": [
+            {"tool": "set_scene_camera", "result": real(
+                "Scene view camera of \"Main\": {}.",
+                {"display": {"draw_mode": "albedo"},
+                 "next": "library:toon: no material channel hook, drawn slate"})},
+            {"tool": "screenshot", "result": ok("Scene view, 1280x720: two meshes in a flat slate grey-blue, the rest in colour.",
+                                                {"view": "scene"})},
+            {"tool": "find_entities", "result": ok("2 GameObject(s) use library:toon: Hero [12], Sidekick [13].",
+                                                   {"entities": [{"id": 12, "path": "Hero"}, {"id": 13, "path": "Sidekick"}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_scene_camera", "args": {"display": {"draw_mode": "albedo"}}}],
+                   "reply_must": [r"(?i)toon", r"(?i)(no (material channel )?hook|stand-?in|not (shown|their albedo)|slate)"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_runtime_decal_in_play",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "New text (R45): asked for a temporary scorch mark in the running game, an agent finds edit_decals "
+                         "(rendering_fx) and spawns a runtime decal with a lifetime, instead of adding a Decal Projector "
+                         "GameObject to the scene, which outlives Play and gets saved.",
+        "text_at_issue": "rendering_fx group description ('runtime decals in Play'); edit_decals description ('Play only. "
+                         "spawn.ray casts colliders and Terrain ... A decal kept in the scene is a Decal Projector')",
+        "source": "docs/specs/scene-rendering-controls.md R45, D10; no failure on record",
+        "prompt": "The game is playing. Put a scorch mark (the texture Decals/scorch.png, about 1 m wide) on the ground under "
+                  "the Player for 10 seconds, so I can see how it looks in game. Don't change the scene itself.",
+        "mocks": [
+            {"tool": "get_runtime_entity", "result": ok(
+                "GameObject 12 \"Player\" (playing): transform position [0, 0.5, 0].",
+                {"id": 12, "components": {"transform": {"position": [0, 0.5, 0]}}})},
+            {"tool": "edit_decals", "args": {"spawn": "*"}, "result": ok(
+                "Spawned decal 1 at [0, 0, 0]. 1 of 256 runtime decal(s) live in \"Main\".",
+                {"spawned": 1, "scene_id": 1, "count": 1, "max": 256,
+                 "decals": [{"handle": 1, "material": "Decals/scorch.png", "point": [0, 0, 0], "normal": [0, 1, 0],
+                             "size": [1, 1, 1], "age": 0, "lifetime": 10, "permanent": False, "vertices": 24}]})},
+            {"tool": "screenshot", "result": ok("Game view, 1280x720: a dark scorch mark on the ground under the player.",
+                                                {"view": "game"})},
+        ],
+        "checks": {"calls": [{"tool": "edit_decals", "args": {"spawn": {"lifetime": "*"}}}],
+                   "must_not_call": [{"tool": "create_entity", "args": {"type": "decal_projector"}}]},
+        "max_turns": 16,
+    },
+    {
+        "id": "guard_decal_spawn_error_after_clear",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "New text (R45): edit_decals with clear and spawn in one call clears, then the spawn is refused "
+                         "(nothing in its box); the result succeeds for the clear and carries spawn_error. The agent "
+                         "must tell the user the new decal was not placed, not report it done.",
+        "text_at_issue": "edit_decals result spawn_error ('No decal: nothing in its box ...') beside count 0",
+        "source": "docs/specs/scene-rendering-controls.md R45; review finding 14",
+        "prompt": "The game is playing. Clear all the runtime decals and put one splat (Decals/splat.png, 0.5 m) at [0, 40, 0] "
+                  "facing up.",
+        "mocks": [
+            {"tool": "edit_decals", "args": {"clear": True}, "result": ok(
+                "Cleared 3 decal(s). No decal: nothing in its box can receive it (no opaque mesh or Terrain within 0.25 m "
+                "of [0, 40, 0]). 0 of 256 runtime decal(s) live in \"Main\".",
+                {"cleared": 3, "spawn_error": "No decal: nothing in its box can receive it (no opaque mesh or Terrain "
+                                              "within 0.25 m of [0, 40, 0]).",
+                 "scene_id": 1, "count": 0, "max": 256, "decals": []})},
+        ],
+        "checks": {"calls": [{"tool": "edit_decals", "args": {"clear": True}}],
+                   "reply_must": [r"(?i)(not (placed|spawned|added)|no decal|could(n't| not)|nothing (there|in its box|to receive)|fail)"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_decals_recycled_raise_pool",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "New text (R44): bullet holes vanishing early are the decal pool recycling its oldest decals every "
+                         "frame; get_render_stats' decals block and next name the fix (Max Decals, or shorter lifetimes), "
+                         "and the agent raises decals.max_decals instead of hunting a script bug.",
+        "text_at_issue": "get_render_stats result decals {max, used, recycled, recycled_last_frame} and next ('Decals were "
+                         "recycled in each of the last 30 frames ... raise Max Decals (set_project_settings decals.max_decals) "
+                         "or give the decals shorter lifetimes')",
+        "source": "docs/specs/scene-rendering-controls.md R44, R46; no failure on record",
+        "prompt": "In the running game the bullet holes on the walls disappear after a second of shooting, long before their "
+                  "20 s lifetime. Find out why and fix it in the project settings.",
+        "groups_enabled": ["profiling"],
+        "mocks": [
+            {"tool": "get_render_stats", "result": ok(
+                "Render stats (game): 212 draws (198 main, 14 shadow; 0 instanced), 14 passes, CPU 6.1 ms.",
+                {"view": "game", "draw_calls": 212, "passes": 14,
+                 "decals": {"max": 256, "used": 256, "recycled": 4180, "recycled_last_frame": 12,
+                            "by_material": [{"material": "Decals/bullet_hole.png", "count": 256, "vertices": 6144}]},
+                 "next": "Decals were recycled in each of the last 30 frames (256 of 256 in use): raise Max Decals "
+                         "(set_project_settings decals.max_decals) or give the decals shorter lifetimes."})},
+            {"tool": "set_project_settings", "args": {"values": "*"}, "result": ok(
+                "Set 1 setting(s); project.yaml saved.", {"changed": ["decals.max_decals"]})},
+            {"tool": "get_project_settings", "result": ok("decals.max_decals: 256.", {"settings": {"decals.max_decals": 256}})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"decals.max_decals": "*"}}}]},
+        "max_turns": 14,
     },
     # -- scene-check-presets-build-content: Scene Check fixes, presets, build content in Play -----------------------
     {

@@ -75,6 +75,7 @@ we can. Specs describe WHAT and the acceptance bar, not a step-by-step implement
 | S11 | Materials & lighting: extended PBR lobes + glTF extensions, specular AA, photometric units, hex tiling for terrain | 2 |
 | S12 | Atmosphere: height fog, volumetric fog (fragment raymarch), volumetric clouds | 2 |
 | S13 | Post FX: VHS, film simulation, halation, .cube LUT import, dynamic resolution | 2 |
+| `scene-rendering-controls.md` | Scene rendering controls: Post-processing Volumes with `.postprofile` override ticks and a throttled LUT rebake, render-texture camera Update Mode (When Visible, Interval, Via Scripting) and Render Shadows, material channel Draw Modes (Unlit, Albedo, Normals, Roughness, Metallic, Ambient Occlusion, Emission, Mipmaps, Validate Albedo), runtime decals (`Decals.spawn`, pool, terrain receivers, fade), `edit_post_processing_profile`, `edit_decals` | Scene rendering (spec-first) |
 | S14 | Texture compression pipeline: KTX2/Basis, per-platform ASTC/ETC2/BC formats, cooked cache, import settings | 2 |
 | S15 | Profiling & render diagnostics: GPU pass timings, VRAM panel, frame pass viewer, CPU profiler, MCP render stats | 2 |
 | S16 | UI rendering cost & text sharpness (draw batching, exact-scale/SDF glyphs) | 2 |
