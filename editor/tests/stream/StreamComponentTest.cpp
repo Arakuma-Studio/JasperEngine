@@ -205,21 +205,25 @@ TEST(StreamComponent, CameraUpdateModeRoundTrip){
     EXPECT_EQ(node["updateMode"].as<std::string>(), "when_visible");
     EXPECT_FLOAT_EQ(node["updateInterval"].as<float>(), 0.25f);
     EXPECT_FALSE(node["renderShadows"].as<bool>());
-    const CameraComponent decoded = reflect::decodeValue<CameraComponent>(ComponentType::CameraComponent, node);
+    CameraComponent decoded = reflect::decodeValue<CameraComponent>(ComponentType::CameraComponent, node);
     EXPECT_EQ(decoded.updateMode, CameraUpdateMode::WHEN_VISIBLE);
     EXPECT_FLOAT_EQ(decoded.updateInterval, 0.25f);
     EXPECT_FALSE(decoded.renderShadows);
+    releaseOwned(decoded);
+    releaseOwned(component);
     // a camera saved before them
-    const CameraComponent old = reflect::decodeValue<CameraComponent>(ComponentType::CameraComponent,
+    CameraComponent old = reflect::decodeValue<CameraComponent>(ComponentType::CameraComponent,
         YAML::Load("renderToTexture: true\nframebufferWidth: 256\nframebufferHeight: 256\nframebufferFilter: linear\n"));
     EXPECT_EQ(old.updateMode, CameraUpdateMode::EVERY_FRAME);
     EXPECT_FLOAT_EQ(old.updateInterval, 1.0f);
     EXPECT_TRUE(old.renderShadows);
+    releaseOwned(old);
     for (const char* token : {"every_frame", "when_visible", "interval", "via_scripting"}){
         YAML::Node mode;
         mode["updateMode"] = token;
-        const CameraComponent read = reflect::decodeValue<CameraComponent>(ComponentType::CameraComponent, mode);
+        CameraComponent read = reflect::decodeValue<CameraComponent>(ComponentType::CameraComponent, mode);
         EXPECT_STREQ(reflect::enumToken(reflect::enums::kCameraUpdateMode, (int)read.updateMode), token);
+        releaseOwned(read);
     }
     EXPECT_NO_ENGINE_ERRORS();
 }
