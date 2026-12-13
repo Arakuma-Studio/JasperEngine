@@ -311,6 +311,8 @@ namespace jasperengine{
 		void applyPause(AudioSourceComponent& audio);
 		const std::string& resolveGroup(AudioSourceComponent& audio, Entity entity);
 		void startPendingOneShots(AudioSourceComponent& audio, Entity entity, bool use3D, const Vector3& position, double unscaledDt);
+		// stopFreeAndOneShots: the sources' one-shots and queued triggers not started yet whose voice's group `stopped` says
+		void dropPendingOneShots(const std::function<bool(const std::string& groupId)>& stopped);
 		// hasListener: 3D against the frame's listener; heard: where it hears a world position
 		void updatePointVoices(double unscaledDt, bool hasListener, const std::function<Vector3(const Vector3&)>& heard);
 		void updateFade(AudioSourceComponent& audio, double scaledDt, double unscaledDt, std::vector<std::pair<Entity, int>>& events, Entity entity);

@@ -16,7 +16,7 @@ using namespace jasperengine;
 
 namespace {
 
-    float nonNegative(float value, float fallback){
+    float markerSetting(float value, float fallback){
         return std::isfinite(value) ? std::max(0.0f, value) : fallback;
     }
 
@@ -128,7 +128,7 @@ std::string WorldMarker::getOffscreen() const{
 }
 
 void WorldMarker::setPadding(float padding){
-    getComponent<WorldMarkerComponent>().padding = nonNegative(padding, 32.0f);
+    getComponent<WorldMarkerComponent>().padding = markerSetting(padding, 32.0f);
 }
 
 float WorldMarker::getPadding() const{
@@ -152,7 +152,7 @@ bool WorldMarker::isFadeByDistance() const{
 }
 
 void WorldMarker::setFadeStart(float distance){
-    getComponent<WorldMarkerComponent>().fadeStart = nonNegative(distance, 20.0f);
+    getComponent<WorldMarkerComponent>().fadeStart = markerSetting(distance, 20.0f);
 }
 
 float WorldMarker::getFadeStart() const{
@@ -160,7 +160,7 @@ float WorldMarker::getFadeStart() const{
 }
 
 void WorldMarker::setFadeEnd(float distance){
-    getComponent<WorldMarkerComponent>().fadeEnd = nonNegative(distance, 60.0f);
+    getComponent<WorldMarkerComponent>().fadeEnd = markerSetting(distance, 60.0f);
 }
 
 float WorldMarker::getFadeEnd() const{
@@ -169,7 +169,7 @@ float WorldMarker::getFadeEnd() const{
 
 void WorldMarker::setLifetime(float seconds){
     WorldMarkerComponent& marker = getComponent<WorldMarkerComponent>();
-    marker.lifetime = nonNegative(seconds, 0.0f);
+    marker.lifetime = markerSetting(seconds, 0.0f);
     marker.age = 0.0f;
 }
 

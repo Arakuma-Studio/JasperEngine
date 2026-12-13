@@ -40,6 +40,9 @@ namespace {
     // a failure is tried once more after this (a file still being written, R11)
     constexpr std::chrono::milliseconds RELOAD_RETRY_DELAY{500};
     constexpr size_t RELOAD_RECORDS_MAX = 1000;
+    // a reload that failed on a file that changed under it: not a broken file (an scp, a copy)
+    constexpr const char* RELOAD_CHANGED_WHILE_READ =
+        "changed while it was read (still being written?); it reloads when the file watcher reports it again";
     // problems and UI reloads the watcher found that no MCP call took yet
     constexpr size_t RELOAD_LATE_MAX = 200;
 
@@ -473,6 +476,13 @@ ApplyResult HotReloadService::apply(const ChangeSet& set, const ApplyOptions& op
         sequence = std::max(sequence, change.sequence);
     }
 
+    // the jobs the handlers start keep their file's stat (startJob), until the handlers are done
+    struct SeenScope {
+        const std::map<std::string, Seen>*& slot;
+        ~SeenScope() { slot = nullptr; }
+    } seenScope{seenNow};
+    seenNow = &seenBefore;
+
     auto files = [](std::map<std::string, std::vector<fs::path>>& map, const char* kind) -> std::vector<fs::path>& { return map[kind]; };
     auto both = [&](const char* kind) {
         std::vector<fs::path> list = files(external, kind);
@@ -627,6 +637,11 @@ void HotReloadService::startJob(const std::string& kind, const fs::path& path, W
     job->work = std::move(work);
     job->started = Clock::now();
     job->texelBytes = texelBytes;
+    if (seenNow) {
+        auto seen = seenNow->find(appliedKey(path));
+        job->hasSeen = seen != seenNow->end();
+        if (job->hasSeen) job->seen = seen->second.stat;
+    }
     job->task = launch(job->work);
     batches[currentBatch].outstanding++;
     jobs.push_back(job);
@@ -733,7 +748,12 @@ bool HotReloadService::update() {
         }
         std::shared_ptr<Job> done = *it;
         it = jobs.erase(it);
-        finishJob(*done, ok, error, reloadMsSince(done->started));
+        // tried twice on a file that is not the one apply saw: it was still being written (a stat
+        // after a failure only)
+        watch::PathStat now;
+        const bool changed = !ok && done->hasSeen && watch::statPath(done->path, now) &&
+                             (!now.sameContent(done->seen) || now.identity != done->seen.identity);
+        finishJob(*done, ok, changed ? RELOAD_CHANGED_WHILE_READ : error, reloadMsSince(done->started), false, changed);
         adopted = true;
     }
 
@@ -767,7 +787,7 @@ void HotReloadService::reimportLinkedMaps(const std::vector<fs::path>& paths) {
     });
 }
 
-void HotReloadService::finishJob(Job& job, bool ok, const std::string& error, double ms, bool warning) {
+void HotReloadService::finishJob(Job& job, bool ok, const std::string& error, double ms, bool warning, bool changed) {
     Record record;
     record.path = relative(job.path);
     record.kind = job.kind;
@@ -779,6 +799,10 @@ void HotReloadService::finishJob(Job& job, bool ok, const std::string& error, do
     if (ok) {
         notify(job.path, job.kind, Event::Reloaded);
         notify(job.path, job.kind, Event::Content);
+    } else if (changed) {
+        // the watcher reports the finished file: no problem to report, nothing broken
+        JE_LOG_INFO(logCategoryAsset(), "[Hot Reload] %s %s", record.path.c_str(), error.c_str());
+        applied.erase(appliedKey(job.path));
     } else if (warning) {
         JE_LOG_WARN(logCategoryAsset(), "[Hot Reload] %s: %s (kept the previous version)", record.path.c_str(), error.c_str());
         addLateProblem({{"path", record.path}, {"severity", "warning"}, {"message", error}});
