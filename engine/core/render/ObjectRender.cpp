@@ -86,6 +86,10 @@ bool ObjectRender::isReady() const{
     return backend.isReady();
 }
 
+bool ObjectRender::isViewDrawn() const{
+    return backend.isViewDrawn();
+}
+
 bool ObjectRender::isDrawWaiting() const{
     return backend.isDrawWaiting();
 }

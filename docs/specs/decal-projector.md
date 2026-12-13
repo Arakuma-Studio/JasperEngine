@@ -121,4 +121,6 @@ projector's box) is the standard one.
 
 ## Deviations (implementation)
 
-- None yet.
+- **Terrain receivers and fades exist for runtime decals** (`scene-rendering-controls.md`, the
+  owner's request): `Decals.spawn` clips onto Terrain and fades by vertex alpha, reusing
+  `DecalGeometry`. The Decal Projector itself keeps this spec's out-of-scope list.

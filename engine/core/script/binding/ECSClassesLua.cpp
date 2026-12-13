@@ -60,6 +60,7 @@
 #include "component/FluidSimulationComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/VolumetricCloudsComponent.h"
 #include "component/VideoPlayerComponent.h"
 #include "component/TilemapComponent.h"
@@ -471,6 +472,13 @@ void LuaBinding::registerECSClasses(lua_State *L){
         .beginNamespace("FogZoneShape")
         .addVariable("BOX", FogZoneShape::BOX)
         .addVariable("SPHERE", FogZoneShape::SPHERE)
+        .endNamespace();
+
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("PostProcessingVolumeShape")
+        .addVariable("GLOBAL", PostProcessingVolumeShape::GLOBAL)
+        .addVariable("BOX", PostProcessingVolumeShape::BOX)
+        .addVariable("SPHERE", PostProcessingVolumeShape::SPHERE)
         .endNamespace();
 
     luabridge::getGlobalNamespace(L)

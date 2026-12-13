@@ -143,6 +143,20 @@ namespace jasperengine{
         void setFramebufferSize(int width, int height);
         void setFramebufferFilter(TextureFilter filter);
 
+        // a render-to-texture camera's Update Mode: Every Frame, When Visible (something drawn
+        // shows its texture), Interval (every updateInterval seconds of scene time) or Via
+        // Scripting (only after render()); a skipped frame keeps its last image
+        void setUpdateMode(CameraUpdateMode mode);
+        CameraUpdateMode getUpdateMode() const;
+        void setUpdateInterval(float seconds);
+        float getUpdateInterval() const;
+        // off: it draws without shadows and makes no shadow map of its own
+        void setRenderShadows(bool renderShadows);
+        bool isRenderShadows() const;
+        // renders a render-to-texture camera in the next frame, whatever its Update Mode (several
+        // calls before it: one render)
+        void render();
+
         void setTransparentSort(bool transparentSort);
         bool isTransparentSort() const;
 

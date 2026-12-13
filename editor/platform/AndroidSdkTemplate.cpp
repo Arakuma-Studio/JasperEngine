@@ -11,6 +11,7 @@
 #include "util/NativePluginMerge.h"
 #include "io/AtomicFile.h"
 #include "platform/AndroidIcons.h"
+#include "platform/AndroidPackager.h"
 #include "util/CommandRunner.h"
 #include "util/FileUtils.h"
 #include "util/NativeExportAndroid.h"
@@ -672,6 +673,7 @@ namespace {
         const bool writeOrientation = (build.full || inputs.moved.count(SETTING_ORIENTATION)) && !orientation.empty();
         templateReplaceAll(manifest, "{{PERMISSIONS}}", permissions);
         templateReplaceAll(manifest, "{{ALLOW_BACKUP}}", s.allowBackup ? "true" : "false");
+        templateReplaceAll(manifest, "{{BACKUP_RULES}}", androidBackupRulesAttributes(s.allowBackup, s.targetSdk));
         templateReplaceAll(manifest, "{{ICON}}", std::string("@mipmap/") + ICON_NAME + "\"\n        android:roundIcon=\"@mipmap/" + ICON_NAME + "_round");
         templateReplaceAll(manifest, "{{LABEL}}", value(SETTING_LABEL, SENTINEL_LABEL, templateXml(build.label)));
         templateReplaceAll(manifest, "{{THEME}}", value(SETTING_FULLSCREEN, SENTINEL_THEME, s.fullscreen ? "@style/AppTheme" : "@style/AppThemeWindowed"));

@@ -311,6 +311,8 @@ namespace jasperengine{
 		void applyPause(AudioSourceComponent& audio);
 		const std::string& resolveGroup(AudioSourceComponent& audio, Entity entity);
 		void startPendingOneShots(AudioSourceComponent& audio, Entity entity, bool use3D, const Vector3& position, double unscaledDt);
+		// stopFreeAndOneShots: the sources' one-shots and queued triggers not started yet whose voice's group `stopped` says
+		void dropPendingOneShots(const std::function<bool(const std::string& groupId)>& stopped);
 		// hasListener: 3D against the frame's listener; heard: where it hears a world position
 		void updatePointVoices(double unscaledDt, bool hasListener, const std::function<Vector3(const Vector3&)>& heard);
 		void updateFade(AudioSourceComponent& audio, double scaledDt, double unscaledDt, std::vector<std::pair<Entity, int>>& events, Entity entity);
@@ -514,6 +516,9 @@ namespace jasperengine{
 
 		// ---- the voice budget (every voice a source, a one-shot or playClipAtPoint started)
 		static unsigned int getVoiceCount();
+		// voices whose sound ended and whose source's echo or reverb still rings out (S97 REQ-47):
+		// getVoiceCount does not count them, they are not the source's sound any more
+		static unsigned int getVoiceTailCount();
 		// stops a voice the engine started (and forgets it)
 		static void stopVoice(unsigned int handle);
 		// the mixer moved a group's voices: they now count under `toGroupId`

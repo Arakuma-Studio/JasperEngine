@@ -16,6 +16,7 @@ extern "C" void cleanupScripts(jasperengine::Scene* scene);
 extern "C" void initEntityScripts(jasperengine::Scene* scene, const jasperengine::Entity* entities, size_t count);
 extern "C" void cleanupEntityScripts(jasperengine::Scene* scene, const jasperengine::Entity* entities, size_t count);
 extern "C" void moveEntityScripts(jasperengine::Scene* from, jasperengine::Scene* to, const jasperengine::Entity* oldEntities, const jasperengine::Entity* newEntities, size_t count);
+extern "C" bool jasper_hasScriptClass(const char* className);
 
 // JASPERENGINE_ENTRY_POINT_BEGIN
 #if defined(_WIN32)
@@ -61,5 +62,6 @@ JASPERENGINE_INIT void init() {
     hooks.initEntityScripts = initEntityScripts;
     hooks.cleanupEntityScripts = cleanupEntityScripts;
     hooks.moveEntityScripts = moveEntityScripts;
+    hooks.hasScriptClass = jasper_hasScriptClass;
     player::runGame(game, hooks, content);
 }

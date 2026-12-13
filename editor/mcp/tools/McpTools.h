@@ -86,6 +86,8 @@ namespace jasperengine::editor::mcp {
     void registerPublishTools(McpRegistry& registry);   // S30
     // BuildProfileTools.cpp: edit_build_profile (build-profiles), registered with the publish tools
     void registerBuildProfileTools(McpRegistry& registry);
+    // BundleTools.cpp: edit_bundle (content-bundles R44), registered with the publish tools
+    void registerBundleTools(McpRegistry& registry);
     void registerWorldTools(McpRegistry& registry);
     // spatial-queries: query_physics (PhysicsQueryTools.cpp)
     void registerPhysicsQueryTools(McpRegistry& registry);
@@ -138,6 +140,8 @@ namespace jasperengine::editor::mcp {
         std::string bakeNext(Project* project, uint32_t sceneId, const BakeBaseline& before);
     }
     void registerProfilerTools(McpRegistry& registry);
+    // docs/specs/scene-rendering-controls.md R45: edit_decals (DecalTools.cpp, group rendering_fx)
+    void registerDecalTools(McpRegistry& registry);
     // S54: capture_model_lods (group meshes, shared with S53's model import tools)
     void registerMeshLodTools(McpRegistry& registry);
     void registerMeshColorTools(McpRegistry& registry);   // V1 (vertex colors)

@@ -228,6 +228,7 @@ int Engine::smoothStartFramesLeft = 0;
 int Engine::maxFixedStepsPerFrame = 0;
 uint64_t Engine::droppedFixedSteps = 0;
 bool Engine::reportedDroppedFixedSteps = false;
+bool Engine::reportedScriptFixedDeltatime = false;
 
 double Engine::updateTime = 1.0 / 60.0; //60Hz
 double Engine::projectUpdateTime = 1.0 / 60.0;
@@ -1543,6 +1544,16 @@ void Engine::setFixedDeltatime(double seconds){
 }
 
 double Engine::getFixedDeltatime(){
+    return fixedDeltatime;
+}
+
+double Engine::getScriptFixedDeltatime(){
+    if (!reportedScriptFixedDeltatime){
+        reportedScriptFixedDeltatime = true;
+        Log::warn("Engine.fixedDeltatime is the capture frame time (now %g; 0 in a normal game and in an exported one), "
+                  "not the fixed step: read Time.fixedDeltaTime for the fixed step, Time.captureDeltaTime for this value. "
+                  "Logged once per Play", fixedDeltatime);
+    }
     return fixedDeltatime;
 }
 
@@ -3814,6 +3825,8 @@ void Engine::resetApplicationState(){
     // the step cap a script set, and the drops of the last Play (S96 WP-E)
     maxFixedStepsPerFrame = 0;
     resetDroppedFixedSteps();
+    // the next Play warns again on its first read of Engine.fixedDeltatime
+    reportedScriptFixedDeltatime = false;
 }
 
 bool Engine::isFocused(){
@@ -3957,12 +3970,14 @@ bool Engine::transformCoordPos(float& x, float& y){
     return ((x >= 0) && (x <= canvas.x) && (y >= 0) && (y <= canvas.y));
 }
 
-// ---- input. Order per pointer event (phase-1 spec §3.6.1, §3.15): HTML UI screen documents,
-// top scene layer first (the first scene whose document consumes stops the document walk);
-// then the component UI of every scene, except that a scene whose document took a press does
-// not give it to its component UI; then the documents on meshes (texture mode), which the
-// screen-space UI covers; then the game, unless the UI consumed it and ignoreEventsHandledByUI
-// is set. Keys and text: documents, then the game, then the component UI.
+// ---- input. Order of a press (phase-1 spec §3.6.1 Deviations, #1009): the screen-space UI in
+// the order it is drawn, top first: the documents drawn over every scene (the debug overlay's,
+// Screen Space - Overlay (Above Layers)), then each scene from the top layer down, its screen
+// documents, then its component UI; the first that takes it stops the walk (dispatchPress). Then
+// the documents on meshes (texture mode), which the screen-space UI covers; then the game, unless
+// the UI consumed it and ignoreEventsHandledByUI is set. Moves: documents top first, then the
+// component UI top first, covered under the scene the pointer is over. Keys and text: documents,
+// then the game, then the component UI.
 
 namespace {
 
@@ -4038,6 +4053,50 @@ namespace {
                 return scene;
         }
         return nullptr;
+    }
+
+    // A press, in the order the screen-space UI is drawn, top first (#1009, #1081): the documents
+    // drawn over every scene (the debug overlay's, Screen Space - Overlay (Above Layers)), then each
+    // scene from the top layer down, its screen documents (drawn over its component UI) then its
+    // component UI. The first that takes the press ends the walk: a document's never reaches the
+    // component UI (ui-multitouch); the component UI of the scenes under one that took it hears a
+    // press elsewhere (UISystem::eventOnPointerDownCovered). documentScene: the scene whose
+    // document took it, or null; componentUI: a scene's component UI took it.
+    struct PressRoute {
+        Scene* documentScene = nullptr;
+        bool componentUI = false;
+    };
+
+    PressRoute dispatchPress(const std::vector<Scene*>& scenes, const std::function<bool(UIDocumentSystem*)>& documentEvent,
+                             const std::function<bool(UISystem*)>& componentEvent, const std::function<void(UISystem*)>& coveredEvent){
+        PressRoute route;
+        const auto aboveLayers = [](Scene* scene){
+            return scene == DebugOverlay::getScene() || scene->getHtmlUiRenderMode() == UIRenderMode::OVERLAY_ABOVE_LAYERS;
+        };
+        for (Scene* scene : documentScenesTopFirst(scenes)){
+            if (!aboveLayers(scene))
+                break;
+            if (canSendDocumentEvents(scene) && documentEvent(scene->getSystem<UIDocumentSystem>().get())){
+                route.documentScene = scene;
+                return route;
+            }
+        }
+        for (auto it = scenes.rbegin(); it != scenes.rend(); ++it){
+            Scene* scene = *it;
+            if (!route.componentUI && !aboveLayers(scene) && canSendDocumentEvents(scene) &&
+                    documentEvent(scene->getSystem<UIDocumentSystem>().get())){
+                route.documentScene = scene;
+                return route;
+            }
+            if (!canSendUIEvents(scene))
+                continue;
+            UISystem* ui = scene->getSystem<UISystem>().get();
+            if (route.componentUI)
+                coveredEvent(ui);
+            else if (componentEvent(ui))
+                route.componentUI = true;
+        }
+        return route;
     }
 
     // A release reaches the documents of every scene not turned off, even one a loading scene
@@ -4395,22 +4454,17 @@ void Engine::systemTouchStart(int pointer, float x, float y){
         uiEventReceived = false;
         const std::vector<Scene*> scenes = getInputScenes(false);
 
-        // screen documents are in front of the component UI (one they consume does not reach
-        // it), which is in front of the documents on meshes
-        Scene* documentScene = dispatchToDocuments(scenes, [&](UIDocumentSystem* documents){
+        // the screen-space UI in the order it is drawn, top first, each finger on its own; it is
+        // in front of the documents on meshes
+        const PressRoute route = dispatchPress(scenes, [&](UIDocumentSystem* documents){
             return documents->eventOnPointerDown(pointer, D_MOUSE_BUTTON_1, x, y, Input::getModifiers(), true, false);
+        }, [&](UISystem* ui){
+            return ui->eventOnPointerDown(pointer, D_MOUSE_BUTTON_1, x, y, true);
+        }, [&](UISystem* ui){
+            ui->eventOnPointerDownCovered(pointer, D_MOUSE_BUTTON_1, true);
         });
-        if (documentScene)
+        if (route.documentScene || route.componentUI)
             uiEventReceived = true;
-
-        // per pointer: a finger a document took never reaches the component UI (ui-multitouch)
-        if (!documentScene){
-            for (Scene* scene : scenes){
-                if (canSendUIEvents(scene))
-                    if (scene->getSystem<UISystem>()->eventOnPointerDown(pointer, D_MOUSE_BUTTON_1, x, y, true))
-                        uiEventReceived = true;
-            }
-        }
 
         if (dispatchToWorldDocuments(scenes, uiEventReceived, false, [&](UIDocumentSystem* documents, bool covered){
                 return documents->dispatchWorldPointer(pointer, D_MOUSE_BUTTON_1, x, y, Input::getModifiers(), PointerPhase::DOWN, true, covered);
@@ -4628,23 +4682,20 @@ void Engine::systemMouseDown(int button, float x, float y, int mods){
         uiEventReceived = false;
         const std::vector<Scene*> scenes = getInputScenes(false);
 
-        // screen documents are in front of the component UI (one they consume does not reach
-        // it), which is in front of the documents on meshes
-        Scene* documentScene = dispatchToDocuments(scenes, [&](UIDocumentSystem* documents){
+        // the screen-space UI in the order it is drawn, top first; it is in front of the
+        // documents on meshes. The mouse's buttons are the component UI's pointers -1, -2, -3
+        // (Unity); the built-in widgets take the left one only
+        const bool componentButton = button >= D_MOUSE_BUTTON_LEFT && button <= D_MOUSE_BUTTON_MIDDLE;
+        const PressRoute route = dispatchPress(scenes, [&](UIDocumentSystem* documents){
             return documents->eventOnPointerDown(0, button, x, y, mods, false, false);
+        }, [&](UISystem* ui){
+            return componentButton && ui->eventOnPointerDown(-1 - button, button, x, y, false);
+        }, [&](UISystem* ui){
+            if (componentButton)
+                ui->eventOnPointerDownCovered(-1 - button, button, false);
         });
-        if (documentScene)
+        if (route.documentScene || route.componentUI)
             uiEventReceived = true;
-
-        // the mouse's buttons are pointers -1, -2, -3 (Unity); the built-in widgets take the
-        // left one only. A press a document took never reaches the component UI.
-        if (!documentScene && button >= D_MOUSE_BUTTON_LEFT && button <= D_MOUSE_BUTTON_MIDDLE){
-            for (Scene* scene : scenes){
-                if (canSendUIEvents(scene))
-                    if (scene->getSystem<UISystem>()->eventOnPointerDown(-1 - button, button, x, y, false))
-                        uiEventReceived = true;
-            }
-        }
 
         if (dispatchToWorldDocuments(scenes, uiEventReceived, false, [&](UIDocumentSystem* documents, bool covered){
                 return documents->dispatchWorldPointer(0, button, x, y, mods, PointerPhase::DOWN, false, covered);
@@ -4760,12 +4811,13 @@ void Engine::systemMouseMove(float x, float y, int mods){
             }
         }
 
-        // over a component UI element (hovered, not only pressed) the world is covered
+        // over a component UI element (hovered, not only pressed) the world is covered, and so is
+        // the component UI of the scenes drawn under it (#1009): top layer first
         bool overComponentUI = false;
-        for (Scene* scene : scenes){
-            if (canSendUIEvents(scene)){
-                UISystem* ui = scene->getSystem<UISystem>().get();
-                if (ui->eventOnPointerMove(-1, x, y, false))
+        for (auto it = scenes.rbegin(); it != scenes.rend(); ++it){
+            if (canSendUIEvents(*it)){
+                UISystem* ui = (*it)->getSystem<UISystem>().get();
+                if (ui->eventOnPointerMove(-1, x, y, false, overComponentUI))
                     uiEventReceived = true;
                 if (ui->isPointerOverUI(-1))
                     overComponentUI = true;
@@ -5343,16 +5395,14 @@ bool Engine::dispatchCursorPointer(CursorPhase phase, float x, float y){
         return dispatchCursorMove(x, y);
     const std::vector<Scene*> scenes = getInputScenes(false);
     if (phase == CURSOR_DOWN){
-        Scene* documentScene = dispatchToDocuments(scenes, [&](UIDocumentSystem* documents){
+        const PressRoute route = dispatchPress(scenes, [&](UIDocumentSystem* documents){
             return documents->eventOnPointerDown(0, button, x, y, 0, false, false);
+        }, [&](UISystem* ui){
+            return ui->eventOnPointerDown(-1 - button, button, x, y, false);
+        }, [&](UISystem* ui){
+            ui->eventOnPointerDownCovered(-1 - button, button, false);
         });
-        consumed = documentScene != nullptr;
-        if (!documentScene){
-            for (Scene* scene : scenes){
-                if (canSendUIEvents(scene) && scene->getSystem<UISystem>()->eventOnPointerDown(-1 - button, button, x, y, false))
-                    consumed = true;
-            }
-        }
+        consumed = route.documentScene || route.componentUI;
         if (dispatchToWorldDocuments(scenes, consumed, false, [&](UIDocumentSystem* documents, bool covered){
                 return documents->dispatchWorldPointer(0, button, x, y, 0, PointerPhase::DOWN, false, covered);
             }))
@@ -5403,11 +5453,12 @@ bool Engine::dispatchCursorMove(float x, float y){
             consumed = true;
         }
     }
+    // top layer first: the component UI of the scenes under the one the cursor is over is covered
     bool overComponentUI = false;
-    for (auto it = topFirst.rbegin(); it != topFirst.rend(); ++it){
-        if (canSendUIEvents(*it)){
-            UISystem* ui = (*it)->getSystem<UISystem>().get();
-            if (ui->eventOnPointerMove(-1, x, y, false))
+    for (Scene* scene : topFirst){
+        if (canSendUIEvents(scene)){
+            UISystem* ui = scene->getSystem<UISystem>().get();
+            if (ui->eventOnPointerMove(-1, x, y, false, overComponentUI))
                 consumed = true;
             overComponentUI = overComponentUI || ui->isPointerOverUI(-1);
         }
