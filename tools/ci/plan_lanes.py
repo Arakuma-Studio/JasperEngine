@@ -183,7 +183,7 @@ ASAN_JOB = "asan"
 # for a ci.yml change alone. The merge queue builds ios by the same rule: it is a compile check with the
 # Apple compiler the queue's macos lane runs on every C/C++ change, and nightly.yml's ios job builds it every night
 APPLE_INPUTS = ("engine/platform/apple/*", "engine/platform/mac/*", "engine/workspaces/xcode/*", "tools/xcode_sync_*",
-                "tools/test_xcode_sync_sources.py", "engine/shaders/msl21*", "tools/ci/macos.sh",
+                "tools/*/xcode_sync_*", "tools/test_xcode_sync_sources.py", "engine/shaders/msl21*", "tools/ci/macos.sh",
                 "tools/ci/platform-common.sh", "tools/ci/retry.sh", ".github/actions/report/*")
 APPLE_LANES = ("macos", "ios")
 # the macos lane in the merge queue, the last gate before main: what an Apple build alone reads
