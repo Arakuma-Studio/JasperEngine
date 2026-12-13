@@ -283,8 +283,8 @@ float PhysicsVolumes::variation(uint32_t step, Entity body, Entity effector){
     return (float)((double)(x >> 11) * (1.0 / 9007199254740992.0) * 2.0 - 1.0);
 }
 
-LaunchOptions PhysicsVolumes::padOptions(LaunchMode mode, float flightTime, float speed){
-    LaunchOptions options;
+LaunchSolveOptions PhysicsVolumes::padOptions(LaunchMode mode, float flightTime, float speed){
+    LaunchSolveOptions options;
     options.mode = mode;
     options.flightTime = flightTime;
     options.speed = speed;
@@ -400,7 +400,7 @@ bool PhysicsVolumes::padThrow(Scene* scene, Entity pad, bool is2D, LaunchSolutio
         return false;
     }
     Vector3 gravity;
-    LaunchOptions options;
+    LaunchSolveOptions options;
     if (!is2D){
         const LaunchPadComponent* component = scene->findComponent<LaunchPadComponent>(pad);
         if (!component || !targetPoint3D(scene, pad, *component, target)){
@@ -652,7 +652,7 @@ void PhysicsVolumes::launchPads3D(){
         const Transform* transform = scene->findComponent<Transform>(entity);
         {
             Vector3 gravity;
-            LaunchOptions options = padOptions(pad.mode, pad.flightTime, pad.speed);
+            LaunchSolveOptions options = padOptions(pad.mode, pad.flightTime, pad.speed);
             bodyIntegration3D(scene, NULL_ENTITY, gravity).apply(options);
             const LaunchSolution solution = LaunchSolver::solve(transform ? transform->worldPosition : target, target, gravity, options);
             pad.runtime.solved = true;
@@ -685,7 +685,7 @@ void PhysicsVolumes::launchPads3D(){
                 continue;
             }
             Vector3 gravity;
-            LaunchOptions options = padOptions(pad.mode, pad.flightTime, pad.speed);
+            LaunchSolveOptions options = padOptions(pad.mode, pad.flightTime, pad.speed);
             bodyIntegration3D(scene, touch.body, gravity).apply(options);
             const Vector3 from = volumeFromJolt(JPH::Vec3(bodies.GetCenterOfMassPosition(body->body)));
             const LaunchSolution solution = LaunchSolver::solve(from, target, gravity, options);
@@ -882,7 +882,7 @@ void PhysicsVolumes::characters3D(float dt){
                         targetPoint3D(scene, owner, *pad, target)){
                     // the capsule's centre: the Transform's position plus center
                     const Vector3 from = transform->worldPosition + controller.center * transform->worldScale;
-                    LaunchOptions options = padOptions(pad->mode, pad->flightTime, pad->speed);
+                    LaunchSolveOptions options = padOptions(pad->mode, pad->flightTime, pad->speed);
                     options.timeStep = Engine::getUpdateTime() > 0.0f ? Engine::getUpdateTime() : 1.0f / 60.0f;
                     const LaunchSolution solution = LaunchSolver::solve(from, target, physics->getGravity3D(), options);
                     controller.externalVelocity = solution.velocity;
@@ -1000,7 +1000,7 @@ void PhysicsVolumes::launchPads2D(){
         }
         {
             Vector3 gravity;
-            LaunchOptions options = padOptions(pad.mode, pad.flightTime, pad.speed);
+            LaunchSolveOptions options = padOptions(pad.mode, pad.flightTime, pad.speed);
             bodyIntegration2D(scene, NULL_ENTITY, gravity).apply(options);
             const Transform* transform = scene->findComponent<Transform>(entity);
             const Vector3 from = transform ? Vector3(transform->worldPosition.x, transform->worldPosition.y, 0.0f) : target;
@@ -1035,7 +1035,7 @@ void PhysicsVolumes::launchPads2D(){
                 continue;
             }
             Vector3 gravity;
-            LaunchOptions options = padOptions(pad.mode, pad.flightTime, pad.speed);
+            LaunchSolveOptions options = padOptions(pad.mode, pad.flightTime, pad.speed);
             bodyIntegration2D(scene, touch.body, gravity).apply(options);
             const b2Vec2 center = b2Body_GetWorldCenterOfMass(body->body);
             const Vector3 from(center.x * pointsPerMeter, center.y * pointsPerMeter, 0.0f);
@@ -1237,7 +1237,7 @@ void PhysicsVolumes::characters2D(float dt){
                     const Vector3 from(transform->worldPosition.x + controller.center.x * transform->worldScale.x,
                                        transform->worldPosition.y + controller.center.y * transform->worldScale.y, 0.0f);
                     const Vector2 gravity2D = physics->getGravity2D() * pointsPerMeter;
-                    LaunchOptions options = padOptions(pad->mode, pad->flightTime, pad->speed);
+                    LaunchSolveOptions options = padOptions(pad->mode, pad->flightTime, pad->speed);
                     options.timeStep = Engine::getUpdateTime() > 0.0f ? Engine::getUpdateTime() : 1.0f / 60.0f;
                     const LaunchSolution solution = LaunchSolver::solve(from, target, Vector3(gravity2D.x, gravity2D.y, 0.0f), options);
                     controller.externalVelocity = Vector2(solution.velocity.x, solution.velocity.y);

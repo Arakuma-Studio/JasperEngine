@@ -390,9 +390,10 @@ namespace {
 }
 
 void jasperengine::markTerrainLayerMaterials(TerrainComponent& terrain) {
-    // the squares' layers come from the blend weights: keep them on the CPU from now on
+    // the squares' layers come from the blend weights: keep them on the CPU from now on (at
+    // runtime only: the stored releaseDataAfterLoad is the user's and old scenes re-save unchanged)
     for (Texture& blendMap : terrain.blendMaps) {
-        blendMap.setReleaseDataAfterLoad(false);
+        blendMap.setKeepCpuData(true);
     }
     if (!terrain.editState) terrain.editState = std::make_shared<TerrainEditState>();
     TerrainEditState& state = *terrain.editState;

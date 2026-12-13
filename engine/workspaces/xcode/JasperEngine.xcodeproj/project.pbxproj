@@ -1516,6 +1516,7 @@
 		71F225482C587388006ED3CA /* ParticleSystem.h in Headers */ = {isa = PBXBuildFile; fileRef = 71F225462C587388006ED3CA /* ParticleSystem.h */; };
 		71F225492C587388006ED3CA /* ParticleSystem.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 71F225472C587388006ED3CA /* ParticleSystem.cpp */; };
 		71F2254A2C587388006ED3CA /* ParticleSystem.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 71F225472C587388006ED3CA /* ParticleSystem.cpp */; };
+		505254431E08EE5A518BBDB1 /* ParticlePath.h in Headers */ = {isa = PBXBuildFile; fileRef = 50525443CEC885E53863750A /* ParticlePath.h */; };
 		53504C4EB962F89A6F0AF69E /* SplineJson.h in Headers */ = {isa = PBXBuildFile; fileRef = 53504C4EF5518E9F72283A25 /* SplineJson.h */; };
 		53504C4E08E4DD6D64EA59DB /* SplineJson.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 53504C4E8DBD691E97BB952B /* SplineJson.cpp */; settings = {COMPILER_FLAGS = "-ffp-contract=off"; }; };
 		53504C4E9160A3A5603DDCA8 /* SplineJson.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 53504C4E8DBD691E97BB952B /* SplineJson.cpp */; settings = {COMPILER_FLAGS = "-ffp-contract=off"; }; };
@@ -7729,6 +7730,8 @@
 		71F225442C58736B006ED3CA /* InstancedMeshComponent.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = InstancedMeshComponent.h; sourceTree = "<group>"; };
 		71F225462C587388006ED3CA /* ParticleSystem.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ParticleSystem.h; sourceTree = "<group>"; };
 		71F225472C587388006ED3CA /* ParticleSystem.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ParticleSystem.cpp; sourceTree = "<group>"; };
+		50525443CEC885E53863750A /* ParticlePath.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ParticlePath.h; sourceTree = "<group>"; };
+		5052544398BEC9A0DA3C5205 /* ParticlePath.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ParticlePath.cpp; sourceTree = "<group>"; };
 		53504C4EF5518E9F72283A25 /* SplineJson.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SplineJson.h; sourceTree = "<group>"; };
 		53504C4E8DBD691E97BB952B /* SplineJson.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = SplineJson.cpp; sourceTree = "<group>"; };
 		505254434EB94ED208AA89AC /* PixelParticles.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PixelParticles.h; sourceTree = "<group>"; };
@@ -12106,6 +12109,8 @@
 				505254432A912516A3F4D9D8 /* PixelParticles.cpp */,
 				505254434EB94ED208AA89AC /* PixelParticles.h */,
 				4A534E5370E5B2A0BA98921A /* ParticlePath.cpp */,
+				5052544398BEC9A0DA3C5205 /* ParticlePath.cpp */,
+				50525443CEC885E53863750A /* ParticlePath.h */,
 			);
 			path = particles;
 			sourceTree = "<group>";
@@ -17469,6 +17474,7 @@
 				17145B3C2FF7FC5E00543CB7 /* Light2D.h in Headers */,
 				17145B3D2FF7FC5E00543CB7 /* ShadowCaster2D.h in Headers */,
 				71F225482C587388006ED3CA /* ParticleSystem.h in Headers */,
+				505254431E08EE5A518BBDB1 /* ParticlePath.h in Headers */,
 				53504C4EB962F89A6F0AF69E /* SplineJson.h in Headers */,
 				50525443DC9093376688DF37 /* PixelParticles.h in Headers */,
 				505254434397DF4E5E72ABF9 /* ParticlePixel.h in Headers */,

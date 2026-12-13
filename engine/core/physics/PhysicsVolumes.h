@@ -50,7 +50,7 @@ namespace jasperengine{
         int subSteps = 1;
         LaunchDamping damping = LaunchDamping::JOLT;
 
-        void apply(LaunchOptions& options) const{
+        void apply(LaunchSolveOptions& options) const{
             options.drag = drag;
             options.timeStep = timeStep;
             options.subSteps = subSteps;
@@ -96,7 +96,7 @@ namespace jasperengine{
         // A pad's target point in world space (2D: points, z 0); false when it cannot be placed
         static bool targetPoint3D(Scene* scene, Entity pad, const LaunchPadComponent& component, Vector3& point);
         static bool targetPoint2D(Scene* scene, Entity pad, const LaunchPad2DComponent& component, Vector3& point);
-        static LaunchOptions padOptions(LaunchMode mode, float flightTime, float speed);
+        static LaunchSolveOptions padOptions(LaunchMode mode, float flightTime, float speed);
         // An entity's world pose; false without a Transform
         static bool worldPose(Scene* scene, Entity entity, VolumePose& pose);
         // A pad's throw from where it stands (2D: its Launch Pad 2D, in points), as the step solves

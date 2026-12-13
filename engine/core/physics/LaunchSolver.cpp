@@ -87,7 +87,7 @@ namespace {
 
 }
 
-const char* LaunchSolver::invalidOptions(const LaunchOptions& options){
+const char* LaunchSolver::invalidOptions(const LaunchSolveOptions& options){
     if (options.mode == LaunchMode::FIXED_FLIGHT_TIME){
         if (!(options.flightTime > 0.0f) || !std::isfinite(options.flightTime)){
             return "flight time must be a positive finite number";
@@ -130,7 +130,7 @@ Vector3 LaunchSolver::positionAt(const Vector3& from, const Vector3& velocity, c
     return (LaunchVec(from) + LaunchVec(velocity) * a + LaunchVec(gravity) * b).toVector3();
 }
 
-LaunchSolution LaunchSolver::solve(const Vector3& fromIn, const Vector3& toIn, const Vector3& gravityIn, const LaunchOptions& options){
+LaunchSolution LaunchSolver::solve(const Vector3& fromIn, const Vector3& toIn, const Vector3& gravityIn, const LaunchSolveOptions& options){
     LaunchSolution solution;
     if (invalidOptions(options)){
         return solution;

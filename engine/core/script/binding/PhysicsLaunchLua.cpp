@@ -188,7 +188,7 @@ namespace jasperengine::launchlua {
             return luaL_error(L, "%s: argument %d (options) must be a table: {flightTime = seconds} or {speed = n, arc = \"low\"|\"high\"}",
                               function, table);
         }
-        LaunchOptions options;
+        LaunchSolveOptions options;
         const BodyDefaults body = rigidbodyField(L, table, function, is2D);
         if (!scene) scene = body.scene ? body.scene : Engine::getScene();
         Vector3 gravity = body.found ? body.gravity : sceneGravity(scene, is2D);

@@ -378,7 +378,7 @@ void queryTrajectoryTool(const CallPtr& call, Project* project) {
 
     // a Launch Pad: its own target, mode, speed and flight time, from where it stands
     Vector3 from, to, gravity;
-    LaunchOptions launch;
+    LaunchSolveOptions launch;
     Entity pad = NULL_ENTITY;
     if (args.contains("entity")) {
         pad = resolve(args["entity"]);

@@ -393,7 +393,11 @@ TEST_F(PhysicsMaterialPartsTest, ALayerMaterialChangeRebuildsTheCollider){
     TerrainComponent& component = scene->getComponent<TerrainComponent>(entity);
     const std::string mud = writeMaterial("mud.physicsmaterial", 0.7f, 0.0f);
     component.surfaceLayers[1].physicsMaterial = mud;
+    const bool stored = component.blendMaps[0].isReleaseDataAfterLoad();
     markTerrainLayerMaterials(component);
+    // the pixels are kept at runtime; the user's stored setting is not rewritten (a re-save is unchanged)
+    EXPECT_EQ(component.blendMaps[0].isReleaseDataAfterLoad(), stored);
+    EXPECT_TRUE(component.blendMaps[0].isKeepCpuData());
     step();
     EXPECT_EQ(materialUnder(2.0f, 3.0f).getPath(), mud) << "changed";
     EXPECT_EQ(materialUnder(-2.0f, 3.0f).getPath(), ice);
