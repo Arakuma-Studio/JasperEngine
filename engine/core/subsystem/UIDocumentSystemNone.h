@@ -48,6 +48,8 @@ namespace jasperengine{
         static void setPreferredSampleCount(int) {}
         static void setHtmlUiRenderOptions(int, bool, bool) {}
         static void setHtmlUiImageCacheMiB(int) {}
+        // no scene holds a context to let go of at engine shutdown
+        static void destroyAllContexts() {}
 
         bool eventOnPointerDown(int, int, float, float, int, bool, bool = true) { return false; }
         bool eventOnPointerUp(int, int, float, float, int, bool, bool = true) { return false; }
