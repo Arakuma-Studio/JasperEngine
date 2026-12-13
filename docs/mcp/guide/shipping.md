@@ -100,7 +100,8 @@ Every mode's result carries `warnings[{code, message}]` and `notes[]`: `W-EXPORT
 (an earlier export inside the project, left out: move it out), `W-SCENE-UNSAVED` (a scene or
 prefab with unsaved changes, or an untitled scene, shipped as the editor shows it; its file is not
 written: save_scene to keep it), `W-SHADER-FORK-MISSING` (variants of a deleted
-fork left out), `W-UNREADABLE-FOLDER`; a note when D3D11 shaders ship as HLSL source (built off
+fork left out), `W-UNREADABLE-FOLDER`, `W-SCRIPT-SHADER-VARIANTS` (`graphics.runtime_shaders` off and
+a script can make objects whose shader variants the build may lack: `next` names the three fixes); a note when D3D11 shaders ship as HLSL source (built off
 Windows). A failed build's message names what failed: the file a copy or write could not make, or
 the first compiler error (`errors[]` lists them with file and line). `output_dir` inside the
 project (or its assets or Lua folder) is refused, except below a hidden folder or `build/`. A web

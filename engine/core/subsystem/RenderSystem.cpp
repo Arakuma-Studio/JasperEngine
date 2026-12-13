@@ -22052,15 +22052,17 @@ void RenderSystem::draw(){
         const std::string shaderBackend = ShaderPool::getSuggestedCliBackend();
         const std::string shaderCommand = "jasperengine-editor shaders --out \"" + shaderOutputDir + "\" --backend " + shaderBackend + " --shader \"" + shaderSpec + "\"";
 
-        // why it was not compiled here instead
+        // why it was not compiled here instead, and how a build ships it
         const char* runtimeCompilation = ShaderPool::isRuntimeCompilationSupported()
-            ? "Runtime shader compilation is turned off (ShaderPool::setRuntimeCompilationEnabled)"
-            : "This build has no runtime shader compiler (Project Settings > Graphics > Runtime Shader Compilation)";
+            ? "Runtime shader compilation is turned off (ShaderPool::setRuntimeCompilationEnabled). Export the project again so it "
+              "includes it, add it under Shaders in the Build Settings window"
+            : "This build has no runtime shader compiler (Project Settings > Graphics > Runtime Shader Compilation). To ship it: "
+              "play the scene that makes it in the editor and stop (Stop records it in the warm-up list, ShaderWarmup.json), "
+              "add it under Shaders in the Build Settings window, or turn Runtime Shader Compilation on; then build again";
 
         Log::error(
             "Missing shader: the build has no precompiled shader '%s' (%s) in %s; "
-            "objects drawn with it are not shown. %s. Export the project again so it includes it, "
-            "add it under Shaders in the Build Settings window, or generate it with "
+            "objects drawn with it are not shown. %s. Or generate it with "
             "JasperEngine Editor: %s",
             shaderStr.c_str(), ShaderPool::getShaderLangStr().c_str(), shaderOutputDir.c_str(),
             runtimeCompilation, shaderCommand.c_str());
