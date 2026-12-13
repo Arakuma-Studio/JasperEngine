@@ -204,4 +204,15 @@ TEST(ProceduralChecks, AReferenceIsAdvisory) {
     EXPECT_GT(other["spectrum"].get<double>(), same["spectrum"].get<double>());
 }
 
+// scene-rendering-controls R28: the Scene view's Validate Albedo range sits in Material Checks but
+// judges no procedural material, so a changed range is no changed check threshold
+TEST(ProceduralChecks, TheValidateAlbedoRangeIsNoCheckThreshold) {
+    ProcMatQaSettings qa;
+    qa.validateAlbedoMin = 60.0f;
+    qa.validateAlbedoMax = 200.0f;
+    const qa::Json thresholds = ProceduralChecks::thresholds(qa);
+    EXPECT_TRUE(thresholds["changed"].empty()) << thresholds.dump();
+    EXPECT_FALSE(thresholds["values"].contains("materials.qa.validate_albedo_min_luminance")) << thresholds.dump();
+}
+
 }  // namespace ProceduralChecksTest_cpp

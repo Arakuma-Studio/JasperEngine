@@ -199,6 +199,7 @@ const std::vector<EntityKind>& entityKinds() {
         {"fog", EntityCreationType::FOG, "Fog"},
         {"local_volumetric_fog", EntityCreationType::LOCAL_VOLUMETRIC_FOG, "Local Volumetric Fog"},
         {"fog_zone", EntityCreationType::FOG_ZONE, "Fog Zone"},
+        {"post_processing_volume", EntityCreationType::POST_PROCESSING_VOLUME, "Post-processing Volume"},
         {"volumetric_clouds", EntityCreationType::VOLUMETRIC_CLOUDS, "Volumetric Clouds"},
         {"decal_projector", EntityCreationType::DECAL_PROJECTOR, "Decal Projector"},
         {"reflection_probe", EntityCreationType::REFLECTION_PROBE, "Reflection Probe"},
@@ -1351,9 +1352,9 @@ void registerEntityTools(McpRegistry& registry) {
         tool.name = "create_entity";
         tool.title = "Create Entity";
         tool.description =
-            "GameObject > Create: parent, name (default: Unity's), transform, components, values ({component: "
-            "{property: value}} or set_properties changes). empty: Transform only; bare: no components; model: a "
-            "file; lattice: binds targets. id: kept on rebuilds (1001+, free).";
+            "GameObject > Create: parent, name, transform, components, values ({component: {property: value}} or "
+            "set_properties changes). empty: Transform; bare: nothing; model: a file; lattice: binds targets. id: kept "
+            "on rebuilds (1001+, free).";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"type", withDefault(stringEnum("", types), "empty")},

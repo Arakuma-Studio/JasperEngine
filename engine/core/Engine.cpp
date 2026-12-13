@@ -227,6 +227,7 @@ int Engine::smoothStartFramesLeft = 0;
 int Engine::maxFixedStepsPerFrame = 0;
 uint64_t Engine::droppedFixedSteps = 0;
 bool Engine::reportedDroppedFixedSteps = false;
+bool Engine::reportedScriptFixedDeltatime = false;
 
 double Engine::updateTime = 1.0 / 60.0; //60Hz
 double Engine::projectUpdateTime = 1.0 / 60.0;
@@ -1540,6 +1541,16 @@ void Engine::setFixedDeltatime(double seconds){
 }
 
 double Engine::getFixedDeltatime(){
+    return fixedDeltatime;
+}
+
+double Engine::getScriptFixedDeltatime(){
+    if (!reportedScriptFixedDeltatime){
+        reportedScriptFixedDeltatime = true;
+        Log::warn("Engine.fixedDeltatime is the capture frame time (now %g; 0 in a normal game and in an exported one), "
+                  "not the fixed step: read Time.fixedDeltaTime for the fixed step, Time.captureDeltaTime for this value. "
+                  "Logged once per Play", fixedDeltatime);
+    }
     return fixedDeltatime;
 }
 
@@ -3149,6 +3160,11 @@ void Engine::runFrame(bool draw){
                 scenes[i]->getSystem<UIDocumentSystem>()->updateWorldAnchors(true);
             }
         }
+        // the World Markers (indicators-camera-avoidance-stick-response R10): after every scene's
+        // cameras and the late pass, so a marker of a HUD scene sees this frame's gameplay camera
+        for (int i = 0; i < scenes.size(); i++) {
+            scenes[i]->getSystem<UISystem>()->updateWorldMarkers((float)frameDelta);
+        }
         // what was for this frame only (the virtual sources' deltas) goes
         Input::endFrame();
     } else if (paused && input::ScriptRunner::isActive()) {
@@ -3764,6 +3780,8 @@ void Engine::resetApplicationState(){
     // the step cap a script set, and the drops of the last Play (S96 WP-E)
     maxFixedStepsPerFrame = 0;
     resetDroppedFixedSteps();
+    // the next Play warns again on its first read of Engine.fixedDeltatime
+    reportedScriptFixedDeltatime = false;
 }
 
 bool Engine::isFocused(){

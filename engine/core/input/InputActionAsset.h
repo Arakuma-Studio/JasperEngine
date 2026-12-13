@@ -46,12 +46,53 @@ namespace jasperengine {
         }
     };
 
+    // A stick's response (indicators-camera-avoidance-stick-response R23): the magnitude after the
+    // deadzones raised to an exponent (direction kept), or the smoothstep curve
+    enum class InputResponsePreset : int {
+        LINEAR = 0,         // exponent 1
+        QUADRATIC,          // exponent 2
+        CUBIC,              // exponent 3
+        SMOOTH,             // 3m^2 - 2m^3
+        EXPONENT            // `exponent`
+    };
+
+    struct JASPERENGINE_API InputResponseCurve {
+        static constexpr float MIN_EXPONENT = 0.1f;
+        static constexpr float MAX_EXPONENT = 10.0f;
+
+        InputResponsePreset preset = InputResponsePreset::LINEAR;
+        float exponent = 1.0f;              // EXPONENT only
+
+        // the curve of a magnitude in [0, 1]
+        float apply(float magnitude) const;
+        bool operator==(const InputResponseCurve& other) const{
+            return preset == other.preset && (preset != InputResponsePreset::EXPONENT || exponent == other.exponent);
+        }
+    };
+
+    // Look acceleration: held at or past threshold (the curved magnitude), the value is multiplied
+    // by a factor growing from 1 to maxMultiplier over rampTime seconds (unscaled); under it, 1
+    struct JASPERENGINE_API InputLookAcceleration {
+        float threshold = 0.9f;
+        float rampTime = 0.5f;
+        float maxMultiplier = 2.0f;
+
+        bool operator==(const InputLookAcceleration& other) const{
+            return threshold == other.threshold && rampTime == other.rampTime && maxMultiplier == other.maxMultiplier;
+        }
+    };
+
     struct JASPERENGINE_API InputBindingDesc {
         std::string id;                     // 8 hex digits, stable across edits and reorders
         std::string path;                   // a control path (InputControlPath); empty for a composite
         float scale = 1.0f;
         bool invert = false;
         std::optional<float> deadzone;      // overrides the action's (analog controls)
+        // the processors of an analog control (none: as before): the outer deadzone (a magnitude at
+        // or past it reads 1), the response curve and look acceleration
+        std::optional<float> deadzoneMax;
+        std::optional<InputResponseCurve> responseCurve;
+        std::optional<InputLookAcceleration> lookAcceleration;
         int requiredMods = 0;               // D_MODIFIER_* that must be held
         int forbiddenMods = 0;              // D_MODIFIER_* that must not be held
         std::vector<std::string> groups;    // control schemes: "Keyboard&Mouse", "Gamepad", "Touch"
@@ -69,6 +110,7 @@ namespace jasperengine {
 
         bool isComposite() const { return composite != InputCompositeType::NONE; }
         bool inGroup(const std::string& group) const;
+        bool hasProcessors() const { return deadzoneMax || responseCurve || lookAcceleration; }
     };
 
     struct JASPERENGINE_API InputActionDesc {
@@ -126,6 +168,11 @@ namespace jasperengine {
 
     JASPERENGINE_API const char* inputActionTypeName(InputActionType type);
     JASPERENGINE_API bool inputActionTypeFromName(const std::string& name, InputActionType& type);
+    // "linear", "quadratic", "cubic", "smooth"; the exponent's text ("2.5") for EXPONENT
+    JASPERENGINE_API std::string inputResponseCurveName(const InputResponseCurve& curve);
+    // a preset name, or an exponent in [MIN_EXPONENT, MAX_EXPONENT] given as a number; false + error
+    JASPERENGINE_API bool inputResponseCurveFromName(const std::string& name, InputResponseCurve& curve);
+    JASPERENGINE_API bool inputResponseCurveFromExponent(float exponent, InputResponseCurve& curve);
     JASPERENGINE_API const char* inputCompositeName(InputCompositeType type);
     // the part names (roles) of a composite, in order
     JASPERENGINE_API std::vector<std::string> inputCompositeParts(InputCompositeType type);

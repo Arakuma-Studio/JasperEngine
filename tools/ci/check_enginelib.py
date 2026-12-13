@@ -39,7 +39,8 @@ REPO = Path(__file__).resolve().parents[2]
 # an archive id (<platform>-<arch>-<backend>-<flavour>[-<variant>], R1) then the version, which may hold anything
 # git describe gives: the variants' suffixes (engine/player/variants.json) and Android's ABIs keep them apart
 VARIANTS = [v["suffix"] for v in json.loads((REPO / "engine/player/variants.json").read_text())["variants"] if v["suffix"]]
-ID = rf"[a-z]+-[a-z0-9_]+-[a-z0-9]+-(?:release|development)(?:-(?:{'|'.join(map(re.escape, VARIANTS))}))?"
+# (the longest first: lite2d-bundles is lite2d and more, and the version that follows may start with anything)
+ID = rf"[a-z]+-[a-z0-9_]+-[a-z0-9]+-(?:release|development)(?:-(?:{'|'.join(map(re.escape, sorted(VARIANTS, key=len, reverse=True)))}))?"
 NAME = re.compile(rf"^jasperengine-enginelib-(?P<id>{ID})-(?P<version>[0-9A-Za-z._+-]+?)(?P<symbols>-symbols)?\.zip$")
 PLAYER = re.compile(rf"^jasperengine-player-(?P<id>{ID})-(?P<version>[0-9A-Za-z._+-]+?)(?P<symbols>-symbols)?\.zip$")
 # the per-game units every R6 list must name, by stem (R6: the shader pool and the variant compiler include the

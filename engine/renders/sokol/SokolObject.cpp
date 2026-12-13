@@ -866,6 +866,10 @@ bool SokolObject::prewarmWith(ShaderRender* shader){
     return ready;
 }
 
+bool SokolObject::isViewDrawn() const{
+    return viewDrawn;
+}
+
 bool SokolObject::isDrawWaiting() const{
     return drawWaiting;
 }
@@ -1490,6 +1494,7 @@ bool SokolObject::beginDraw(PipelineType pipType, bool disableFaceCulling, bool 
     RenderBackendTime::Scope backendTime;   // (tests: the backend's share of a frame)
     sg_pipeline selectedPipeline = pipelineOf(pipType);
     drawWaiting = false;
+    viewDrawn = false;
 
     // Deferred resource creation can leave an allocated handle in FAILED state.
     // Never apply it: doing so would turn one creation error into a cascade of
@@ -1529,6 +1534,7 @@ bool SokolObject::beginDraw(PipelineType pipType, bool disableFaceCulling, bool 
         waitingDraws += drawWaiting ? 1 : 0;
         return false;
     }
+    viewDrawn = viewShader != nullptr;
 
     {
         const int index = pipelineIndex(pipType);

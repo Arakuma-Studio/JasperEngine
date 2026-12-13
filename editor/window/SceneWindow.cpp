@@ -55,6 +55,7 @@
 #include "render/SystemRender.h"
 #include "render/RenderStats.h"
 #include "render/SceneDrawModes.h"
+#include "procmat/ProcMatQaSettings.h"
 #include "util/GraphicUtils.h"
 #include "render/RenderUtil.h"
 #include "util/Util.h"
@@ -3540,12 +3541,25 @@ void editor::SceneWindow::show() {
                         "Baked receivers as a checker of their lightmap texels: blue denser, red sparser than the bake's Texels Per Meter",
                         "Baked receivers in their summed baked bounce light alone; other meshes in slate",
                         "The shaded scene with the bake's light probes as spheres in their light, and the Light Probe Groups' boxes",
+                        "Each material's base colour and emission, without lights or fog, its transparency kept",
+                        "Each material's base colour (texture, colour and vertex tint), opaque",
+                        "The world-space shading normal, normal map included: red X, green Y, blue Z",
+                        "The material's roughness as grey: black smooth, white rough",
+                        "The material's metallic as grey: black dielectric, white metal",
+                        "The material's ambient occlusion as grey: its map times its vertex colour mask",
+                        "The material's emissive colour alone",
+                        "The base colour texture's mip level: blue where it could be larger, red where it is larger than the view needs",
+                        "Non-metal albedo against the Material Checks range: red too dark, blue too bright, else its luminance; metals dark grey",
                     };
                     for (int mode = 0; mode < SCENE_DRAW_MODE_COUNT; mode++) {
                         if (mode == (int)ViewDrawMode::LOD_LEVEL)
                             ImGui::SeparatorText("Mesh Analysis");
                         if (mode == (int)ViewDrawMode::BAKED_SHADOW_MASK)
                             ImGui::SeparatorText("Baked Lighting");
+                        if (mode == (int)ViewDrawMode::UNLIT)
+                            ImGui::SeparatorText("Material");
+                        if (mode == (int)ViewDrawMode::MIPMAPS)
+                            ImGui::SeparatorText("Texture");
                         const ViewDrawMode item = (ViewDrawMode)mode;
                         if (ImGui::Selectable(drawModeLabel(item), item == drawMode)) {
                             drawMode = item;
@@ -4019,6 +4033,11 @@ void editor::SceneWindow::drawDrawModeOverlays(SceneProject& sceneProject, ImVec
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     if (sceneProject.displaySettings.drawMode == ViewDrawMode::LOD_LEVEL)
         drawLodLegend(drawList, imageMin, imageMax);
+    // the Mipmaps and Validate Albedo colours (scene-rendering-controls R30), while playing Shaded
+    if (!project->isPlaySessionActive()){
+        const procmat::ProcMatQaSettings& qa = project->getProcMatQaSettings();
+        drawMaterialDrawModeLegend(drawList, imageMin, imageMax, sceneProject.displaySettings.drawMode, qa.validateAlbedoMin, qa.validateAlbedoMax);
+    }
     if (sceneProject.sceneRender && !sceneProject.displaySettings.terrainOverlay.source.empty())
         drawTerrainOverlayLegend(drawList, imageMin, imageMax, "Terrain: " + sceneProject.displaySettings.terrainOverlay.source,
                                  sceneProject.sceneRender->getTerrainOverlayLegend(), sceneProject.displaySettings.drawMode == ViewDrawMode::LOD_LEVEL);

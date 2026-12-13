@@ -4,25 +4,38 @@
 // S94 F29, F30 (AC30, AC29's geometry): a Sprite's Size sets its quad's world size in every draw
 // mode (a legacy quad, a sheet frame, a sheet frame Sliced with its corners unscaled), the pivot at
 // the same fraction of it; Flip X mirrors the quad about the pivot with its texels, the vertices
-// still left to right (the triangles keep their winding) and the tangent turned. No GPU: the
-// MeshSystem builds the buffers.
+// still left to right (the triangles keep their winding) and the tangent turned. A sheet the pool
+// read before the editor's sheet provider came (#1015) is read again through it: the sprite draws
+// its saved frame. No GPU: the MeshSystem builds the buffers.
 
 #include "Engine.h"
 #include "Scene.h"
+#include "asset/ImportedAssets.h"
+#include "io/AtomicFile.h"
 #include "component/MeshComponent.h"
 #include "component/SpriteComponent.h"
 #include "object/Camera.h"
 #include "object/Sprite.h"
+#include "serialization/RuntimeFields.h"
 #include "sprite/SpriteSheet.h"
+#include "sprite/SpriteSheetIO.h"
 #include "sprite/SpriteSheetPool.h"
+#include "sprite/SpriteSheetSources.h"
 #include "subsystem/MeshSystem.h"
 #include "texture/TextureData.h"
+
+#include "ImageCompare.h"
+#include "LogCapture.h"
+#include "TestSystem.h"
+#include "TestTempDir.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -79,6 +92,14 @@ namespace {
             sprite->setPivotPreset(pivot);
         }
 
+        Texture& page(){
+            return scene.getComponent<MeshComponent>(sprite->getEntity()).submeshes[0].material.baseColorTexture;
+        }
+
+        Rect textureRect(){
+            return scene.getComponent<MeshComponent>(sprite->getEntity()).submeshes[0].textureRect;
+        }
+
         void sheet(SpriteDrawMode mode){
             sprite->setSheet(bordered());
             sprite->setFrame(0);
@@ -125,6 +146,142 @@ namespace {
         EXPECT_NEAR(box.getMinimum().y, y0, 1e-5f);
         EXPECT_NEAR(box.getMaximum().x, x1, 1e-5f);
         EXPECT_NEAR(box.getMaximum().y, y1, 1e-5f);
+    }
+
+    // #1016: a sheet whose import has not finished (an .aseprite file's background job): the pool
+    // has none until arrive() (the import landing invalidates the path, as the editor's importers
+    // do). Its frames f0..fn-1 are 8 x 8 cells of one page, and tag "walk" covers frames 1..2
+    struct LateSheet {
+        std::string path;
+        std::string pageTexture;
+        std::shared_ptr<std::atomic<bool>> ready;
+
+        void arrive() const{
+            ready->store(true);
+            SpriteSheetPool::invalidate(path);
+        }
+    };
+
+    LateSheet lateSheet(const std::string& name, const std::string& framePrefix, int frameCount){
+        LateSheet late;
+        late.path = "s1016-sprite-test://" + name;
+        late.pageTexture = "s1016|sprite|" + name;
+        late.ready = std::make_shared<std::atomic<bool>>(false);
+        SpriteSheetData data;
+        data.pages.push_back({late.pageTexture, 8 * frameCount, 8});
+        for (int i = 0; i < frameCount; i++){
+            SpriteFrame frame;
+            frame.name = framePrefix + std::to_string(i);
+            frame.rect = Rect(8.0f * (float)i, 0.0f, 8.0f, 8.0f);
+            frame.sourceSize = Vector2(8.0f, 8.0f);
+            data.frames.push_back(frame);
+        }
+        SpriteTag walk;
+        walk.name = "walk";
+        walk.from = 1;
+        walk.to = std::min(2, frameCount - 1);
+        data.tags.push_back(walk);
+        auto sheet = std::make_shared<const SpriteSheetData>(data);
+        std::shared_ptr<std::atomic<bool>> ready = late.ready;
+        const std::string path = late.path;
+        SpriteSheetPool::registerSource([path](const std::string& p){ return p == path; },
+                                        [sheet, ready](const std::string&) -> std::shared_ptr<const SpriteSheetData> {
+                                            return ready->load() ? sheet : nullptr;
+                                        });
+        return late;
+    }
+
+    // a sheet that never loads (no source gives one: a broken import)
+    std::string brokenSheet(const std::string& name){
+        const std::string path = "s1016-sprite-test://" + name;
+        SpriteSheetPool::registerSource([path](const std::string& p){ return p == path; },
+                                        [](const std::string&) -> std::shared_ptr<const SpriteSheetData> { return nullptr; });
+        return path;
+    }
+
+    // the component as the cook writes it (what an export or a saved copy holds), read back into
+    // `copy`: the entity it went to
+    Entity cookedCopy(Scene& scene, Entity entity, Scene& copy){
+        const cook::ComponentTable* table = cook::findComponentTableByName("SpriteComponent");
+        EXPECT_NE(table, nullptr);
+        const Entity to = copy.createEntity();
+        if (!table){
+            return to;
+        }
+        cook::StringTable strings;
+        cook::Writer writer(strings, [](Entity e) { return static_cast<uint32_t>(e); });
+        cook::WriteContext writeContext;
+        writeContext.registry = &scene;
+        writeContext.entity = entity;
+        cook::writeComponent(writer, *table, &scene.getComponent<SpriteComponent>(entity), writeContext);
+        cook::Reader reader(std::span<const uint8_t>(writer.data().data(), writer.data().size()), strings.strings(),
+                            [](uint32_t id) { return static_cast<Entity>(id); });
+        cook::LoadContext loadContext;
+        loadContext.registry = &copy;
+        loadContext.scene = &copy;
+        loadContext.entity = to;
+        EXPECT_TRUE(cook::readComponent(reader, loadContext));
+        EXPECT_FALSE(reader.failed()) << reader.error();
+        return to;
+    }
+
+    // a sheet that holds one frame (a wrong or short sheet: #1015's fallback, a reimport under way)
+    // until mend(), then its frames walk_0..walk_4 (8 x 8 cells of one page)
+    struct ShortSheet {
+        std::string path;
+        std::shared_ptr<std::atomic<bool>> mended;
+
+        void mend() const{
+            mended->store(true);
+            SpriteSheetPool::invalidate(path);
+        }
+    };
+
+    ShortSheet shortSheet(const std::string& name){
+        ShortSheet sheet;
+        sheet.path = "s1016-sprite-test://" + name;
+        sheet.mended = std::make_shared<std::atomic<bool>>(false);
+        SpriteSheetData whole;
+        whole.pages.push_back({"s1016|sprite|" + name, 40, 8});
+        for (int i = 0; i < 5; i++){
+            SpriteFrame frame;
+            frame.name = "walk_" + std::to_string(i);
+            frame.rect = Rect(8.0f * (float)i, 0.0f, 8.0f, 8.0f);
+            frame.sourceSize = Vector2(8.0f, 8.0f);
+            whole.frames.push_back(frame);
+        }
+        SpriteSheetData single;
+        single.pages.push_back({"s1016|sprite|" + name, 40, 8});
+        SpriteFrame stem;
+        stem.name = name;
+        stem.rect = Rect(0.0f, 0.0f, 40.0f, 8.0f);
+        stem.sourceSize = Vector2(40.0f, 8.0f);
+        single.frames.push_back(stem);
+        auto wholeData = std::make_shared<const SpriteSheetData>(whole);
+        auto singleData = std::make_shared<const SpriteSheetData>(single);
+        std::shared_ptr<std::atomic<bool>> mended = sheet.mended;
+        const std::string path = sheet.path;
+        SpriteSheetPool::registerSource([path](const std::string& p){ return p == path; },
+                                        [wholeData, singleData, mended](const std::string&) -> std::shared_ptr<const SpriteSheetData> {
+                                            return mended->load() ? wholeData : singleData;
+                                        });
+        return sheet;
+    }
+
+    // the texture rect a sprite shows for `frame` of a loaded sheet
+    Rect frameRectOf(const LateSheet& late, const std::string& frame){
+        SpriteScene reference;
+        reference.sprite->setSheet(late.path);
+        reference.sprite->setFrame(frame);
+        reference.build();
+        return reference.textureRect();
+    }
+
+    void expectRect(const Rect& a, const Rect& b){
+        EXPECT_FLOAT_EQ(a.getX(), b.getX());
+        EXPECT_FLOAT_EQ(a.getY(), b.getY());
+        EXPECT_FLOAT_EQ(a.getWidth(), b.getWidth());
+        EXPECT_FLOAT_EQ(a.getHeight(), b.getHeight());
     }
 
 }
@@ -286,6 +443,332 @@ TEST(SpriteTest, FlipYDrawsTheImageUpsideDown){
 
     s.sprite->setFlipY(false);
     EXPECT_EQ(s.column(AttributeType::TEXCOORD1, 1), vs);
+}
+
+// #1016: a sheet set and a frame chosen by name in one step: the frame is the new sheet's, once it
+// has loaded; until then the previous image is drawn (its page and its frame), never the old
+// sheet's frame on the new page nor another frame of the new sheet
+TEST(SpriteTest, FrameChosenRightAfterASheetChangeAppliesToTheNewSheet){
+    const LateSheet before = lateSheet("before", "a", 2);
+    const LateSheet after = lateSheet("after", "b", 3);
+    before.arrive();
+    test::LogCapture log;
+    SpriteScene s;
+    s.sprite->setSheet(before.path);
+    s.sprite->setFrame("a1");
+    s.build();
+    const Rect shown = s.textureRect();
+    ASSERT_EQ(s.page().getPath(), before.pageTexture);
+
+    s.sprite->setSheet(after.path);
+    s.sprite->setFrame("b2");
+    EXPECT_EQ(s.sprite->getFrameName(), "b2");
+    s.build();
+    s.build();
+    EXPECT_EQ(s.page().getPath(), before.pageTexture) << "the previous image until the new sheet is there";
+    expectRect(s.textureRect(), shown);
+
+    after.arrive();
+    s.build();
+    EXPECT_EQ(s.page().getPath(), after.pageTexture);
+    EXPECT_EQ(s.sprite->getFrameIndex(), 2);
+    EXPECT_EQ(s.sprite->getFrameName(), "b2");
+    expectRect(s.textureRect(), frameRectOf(after, "b2"));
+    EXPECT_EQ(log.count(D_LOG_ERROR, "sprite frame"), 0u) << log.describeErrors();
+}
+
+// #1016: a frame the new sheet really lacks is one error naming the frame and the sheet, once the
+// sheet has loaded (not while it loads); the sprite shows the sheet's first frame
+TEST(SpriteTest, FrameMissingFromTheNewSheetIsOneErrorOnceItLoads){
+    const LateSheet late = lateSheet("missing", "m", 2);
+    test::LogCapture log;
+    SpriteScene s;
+    s.sprite->setSheet(late.path);
+    s.sprite->setFrame("nope");
+    s.build();
+    EXPECT_EQ(log.count(D_LOG_ERROR, "sprite frame"), 0u) << log.describeErrors();
+    late.arrive();
+    s.build();
+    s.build();
+    const auto errors = log.entries(D_LOG_ERROR, "nonexistent sprite frame");
+    ASSERT_EQ(errors.size(), 1u) << log.describeErrors();
+    EXPECT_NE(errors[0].message.find("nope"), std::string::npos) << errors[0].message;
+    EXPECT_NE(errors[0].message.find(late.path), std::string::npos) << errors[0].message;
+    EXPECT_EQ(s.sprite->getFrameIndex(), 0);
+    EXPECT_EQ(s.page().getPath(), late.pageTexture);
+}
+
+// #1016: an index and a tag chosen right after a sheet change apply to the new sheet once it has
+// loaded; an index past its frames is one error naming the sheet
+TEST(SpriteTest, IndexAndTagChosenRightAfterASheetChangeWaitForIt){
+    {
+        SCOPED_TRACE("index");
+        const LateSheet late = lateSheet("index", "i", 3);
+        SpriteScene s;
+        s.sprite->setSheet(late.path);
+        s.sprite->setFrame(2);
+        s.build();
+        late.arrive();
+        s.build();
+        EXPECT_EQ(s.sprite->getFrameIndex(), 2);
+        EXPECT_EQ(s.sprite->getFrameName(), "i2");
+        expectRect(s.textureRect(), frameRectOf(late, "i2"));
+    }
+    {
+        SCOPED_TRACE("index past the frames");
+        const LateSheet late = lateSheet("index-past", "p", 2);
+        test::LogCapture log;
+        SpriteScene s;
+        s.sprite->setSheet(late.path);
+        s.sprite->setFrame(5);
+        s.build();
+        late.arrive();
+        for (int i = 0; i < 100; i++){
+            s.build();
+        }
+        // one line for the sheet, not one per update; the index chosen is kept (the last frame drawn)
+        const auto errors = log.entries(D_LOG_ERROR, "invalid sprite frame");
+        ASSERT_EQ(errors.size(), 1u) << log.describeErrors();
+        EXPECT_NE(errors[0].message.find(late.path), std::string::npos) << errors[0].message;
+        EXPECT_EQ(s.sprite->getFrameIndex(), 5);
+        expectRect(s.textureRect(), frameRectOf(late, "p1"));
+    }
+    {
+        SCOPED_TRACE("tag");
+        const LateSheet late = lateSheet("tag", "t", 3);
+        test::LogCapture log;
+        SpriteScene s;
+        s.sprite->setSheet(late.path);
+        s.sprite->playTag("walk");
+        EXPECT_TRUE(s.sprite->isTagPlaying());
+        s.build();
+        late.arrive();
+        s.build();
+        EXPECT_EQ(s.sprite->getTag(), "walk");
+        EXPECT_TRUE(s.sprite->isTagPlaying());
+        EXPECT_EQ(s.sprite->getFrameIndex(), 1);
+        EXPECT_EQ(log.count(D_LOG_ERROR, "playTag"), 0u) << log.describeErrors();
+    }
+}
+
+// #1016: sheets swapped quickly, each with its frame: the last sheet and its frame win, whichever
+// loads first
+TEST(SpriteTest, RapidSheetSwapsKeepTheLastSheetAndFrame){
+    const LateSheet first = lateSheet("swap-first", "c", 2);
+    const LateSheet last = lateSheet("swap-last", "d", 2);
+    test::LogCapture log;
+    SpriteScene s;
+    s.sprite->setSheet(first.path);
+    s.sprite->setFrame("c1");
+    s.sprite->setSheet(last.path);
+    s.sprite->setFrame("d1");
+    first.arrive();
+    s.build();
+    EXPECT_NE(s.page().getPath(), first.pageTexture) << "a sheet set before the last one is never drawn";
+    last.arrive();
+    s.build();
+    EXPECT_EQ(s.page().getPath(), last.pageTexture);
+    EXPECT_EQ(s.sprite->getFrameName(), "d1");
+    EXPECT_EQ(s.sprite->getFrameIndex(), 1);
+    EXPECT_EQ(log.count(D_LOG_ERROR, "sprite frame"), 0u) << log.describeErrors();
+}
+
+
+// #1016: a frame chosen for a sheet that fails to load: the pool's one error naming the sheet, no
+// frame error and nothing logged again frame after frame; the next sheet set drops the request
+TEST(SpriteTest, FrameChosenForASheetThatFailsIsOneErrorAndDropsWithTheNextSheet){
+    const std::string broken = brokenSheet("broken");
+    const LateSheet next = lateSheet("after-broken", "n", 2);
+    next.arrive();
+    test::LogCapture log;
+    SpriteScene s;
+    s.sprite->setSheet(broken);
+    s.sprite->setFrame("x1");
+    for (int i = 0; i < 5; i++){
+        s.build();
+    }
+    EXPECT_EQ(log.errors().size(), 1u) << log.describeErrors();
+    EXPECT_EQ(log.count(D_LOG_ERROR, broken), 1u) << log.describeErrors();
+    EXPECT_EQ(log.count(D_LOG_ERROR, "sprite frame"), 0u) << log.describeErrors();
+    s.sprite->setSheet(next.path);
+    s.build();
+    EXPECT_EQ(s.sprite->getFrameIndex(), 0);
+    EXPECT_EQ(s.sprite->getFrameName(), "n0");
+    EXPECT_EQ(log.errors().size(), 1u) << log.describeErrors();
+}
+
+// #1016: a pending frame and tag are runtime only: a cooked copy keeps the frame by its name (as a
+// saved sprite is found again by its frame name) and starts no tag
+TEST(SpriteTest, PendingFrameAndTagAreNotSaved){
+    const LateSheet late = lateSheet("cooked", "k", 3);
+    SpriteScene s;
+    s.sprite->setSheet(late.path);
+    s.sprite->setFrame("k2");
+    s.sprite->playTag("walk");
+    Scene copy;
+    const Entity entity = cookedCopy(s.scene, s.sprite->getEntity(), copy);
+    Sprite read(&copy, entity);
+    EXPECT_EQ(read.getSheet(), late.path);
+    EXPECT_EQ(read.getFrameName(), "k2");
+    EXPECT_FALSE(read.isTagPlaying());
+}
+
+
+// a sprite drawn from a sheet that lacks its authored frame (#1015's one-frame fallback, a sheet
+// reimported shorter) keeps the authored frame and name: one error naming both, the clamped frame
+// drawn, nothing lost in what is saved; the right sheet arriving shows the frame, with no new error
+TEST(SpriteTest, ASheetLackingTheAuthoredFrameKeepsItUntilTheRightSheetArrives){
+    const ShortSheet sheet = shortSheet("authored");
+    test::LogCapture log;
+    SpriteScene s;
+    // as a scene decodes it
+    SpriteComponent& authored = s.scene.getComponent<SpriteComponent>(s.sprite->getEntity());
+    authored.sheet = sheet.path;
+    authored.frame = 3;
+    authored.frameName = "walk_3";
+    // 100 updates in that state: one line, not one per update
+    for (int i = 0; i < 100; i++){
+        s.build();
+    }
+    const auto errors = log.entries(D_LOG_ERROR, "sprite frame");
+    ASSERT_EQ(errors.size(), 1u) << log.describeErrors();
+    EXPECT_NE(errors[0].message.find("walk_3"), std::string::npos) << errors[0].message;
+    EXPECT_NE(errors[0].message.find(sheet.path), std::string::npos) << errors[0].message;
+    const SpriteComponent& kept = s.scene.getComponent<SpriteComponent>(s.sprite->getEntity());
+    EXPECT_EQ(kept.frame, 3);
+    EXPECT_EQ(kept.frameName, "walk_3");
+    EXPECT_EQ(s.sprite->getFrameName(), "walk_3");
+    {
+        SCOPED_TRACE("saved");
+        Scene copy;
+        const Entity entity = cookedCopy(s.scene, s.sprite->getEntity(), copy);
+        const SpriteComponent& saved = copy.getComponent<SpriteComponent>(entity);
+        EXPECT_EQ(saved.frame, 3);
+        EXPECT_EQ(saved.frameName, "walk_3");
+        EXPECT_EQ(saved.sheet.path, sheet.path);
+    }
+
+    sheet.mend();
+    s.build();
+    EXPECT_EQ(s.sprite->getFrameIndex(), 3);
+    EXPECT_EQ(s.sprite->getFrameName(), "walk_3");
+    SpriteScene reference;
+    reference.sprite->setSheet(sheet.path);
+    reference.sprite->setFrame("walk_3");
+    reference.build();
+    expectRect(s.textureRect(), reference.textureRect());
+    EXPECT_EQ(log.count(D_LOG_ERROR, "sprite frame"), 1u) << log.describeErrors();
+}
+
+
+// a deserialized index (no frame name) past the frames of a sheet short for now: kept, the last
+// frame drawn, one line for 100 updates; the full sheet shows that index
+TEST(SpriteTest, ASheetTooShortForTheAuthoredIndexKeepsItUntilTheRightSheetArrives){
+    const ShortSheet sheet = shortSheet("authored-index");
+    test::LogCapture log;
+    SpriteScene s;
+    SpriteComponent& authored = s.scene.getComponent<SpriteComponent>(s.sprite->getEntity());
+    authored.sheet = sheet.path;
+    authored.frame = 3;
+    for (int i = 0; i < 100; i++){
+        s.build();
+    }
+    EXPECT_EQ(log.count(D_LOG_ERROR, "sprite frame"), 1u) << log.describeErrors();
+    EXPECT_EQ(s.scene.getComponent<SpriteComponent>(s.sprite->getEntity()).frame, 3);
+    EXPECT_EQ(s.sprite->getFrameIndex(), 3);
+    {
+        SCOPED_TRACE("saved");
+        Scene copy;
+        const Entity entity = cookedCopy(s.scene, s.sprite->getEntity(), copy);
+        EXPECT_EQ(copy.getComponent<SpriteComponent>(entity).frame, 3);
+    }
+    sheet.mend();
+    s.build();
+    EXPECT_EQ(s.sprite->getFrameIndex(), 3);
+    EXPECT_EQ(s.sprite->getFrameName(), "walk_3");
+    EXPECT_EQ(log.count(D_LOG_ERROR, "sprite frame"), 1u) << log.describeErrors();
+}
+
+// a script stepping the frame past the end of a loaded sheet (sprite.frame = sprite.frame + 1)
+// reads the last frame back, with main's error for each refused set and nothing kept unresolved
+TEST(SpriteTest, SteppingAnIndexPastALoadedSheetStopsAtItsLastFrame){
+    const LateSheet late = lateSheet("step", "s", 3);
+    late.arrive();
+    test::LogCapture log;
+    SpriteScene s;
+    s.sprite->setSheet(late.path);
+    s.build();
+    for (int i = 0; i < 5; i++){
+        s.sprite->setFrame(s.sprite->getFrameIndex() + 1);
+        s.build();
+    }
+    EXPECT_EQ(s.sprite->getFrameIndex(), 2);
+    EXPECT_EQ(s.sprite->getFrameName(), "s2");
+    const auto errors = log.entries(D_LOG_ERROR, "Cannot use invalid sprite frame: 3 (" + late.path + " has 3 frames)");
+    EXPECT_EQ(errors.size(), 3u) << log.describeErrors();
+    EXPECT_EQ(log.errors().size(), 3u) << log.describeErrors();
+}
+
+// #1015: a scene's load reads a sprite's sheet before the editor's sheet provider is installed
+// (the texture's single frame); with the provider the sprite draws the frame its saved name
+// names, its rect in the page, and keeps the name
+TEST(SpriteTest, SheetReadBeforeTheProviderDrawsTheSavedFrame){
+    jasperengine::test::TestTempDir dir("sprite-late-provider");
+    jasperengine::test::TestSystem::get().setAssetPath(dir.path().string());
+    std::filesystem::create_directories(dir.path() / "sprites");
+    ASSERT_TRUE(jasperengine::test::writePng((dir.path() / "sprites" / "strip.png").string(), std::vector<uint8_t>(32 * 8 * 4, 255), 32, 8));
+    const std::string texture = "sprites/strip.png";
+    SpriteSheetData strip;
+    strip.source = texture;
+    strip.pages.push_back({texture, 32, 8});
+    for (int i = 0; i < 4; i++){
+        SpriteFrame frame;
+        frame.name = "strip_" + std::to_string(i);
+        frame.rect = Rect(static_cast<float>(i * 8), 0.0f, 8.0f, 8.0f);
+        frame.key = SpriteSheetSources::frameTextureKey(frame.rect);
+        frame.sourceSize = Vector2(8.0f, 8.0f);
+        frame.pivot = Vector2(4.0f, 4.0f);
+        strip.frames.push_back(frame);
+    }
+    const std::filesystem::path record = dir.path() / "strip.json";
+    io::AtomicWriteOptions options;
+    options.durability = io::Durability::Cache;
+    ASSERT_TRUE(io::writeFileAtomic(record, writeSheet(strip), options).ok());
+    SpriteSheetPool::invalidate(texture);
+
+    SpriteScene s;
+    s.sprite->setSheet(texture);
+    // what the scene's decode leaves: the saved frame and its name, the name to resolve; and the
+    // load report's check, which reads the sheet (StreamComponents)
+    SpriteComponent& sprite = s.scene.getComponent<SpriteComponent>(s.sprite->getEntity());
+    sprite.frame = 2;
+    sprite.frameName = "strip_2";
+    sprite.resolveFrameName = true;
+    std::shared_ptr<const SpriteSheetData> single = SpriteSheetPool::get(texture);
+    ASSERT_TRUE(single);
+    ASSERT_EQ(single->frameCount(), 1);
+
+    // the editor attaches: its provider answers the texture's sheet
+    const std::string reference = ImportedAssets::reference(texture, "sheet");
+    ImportedAssets::setSheetProvider([&](const std::string& ref, std::string& out){
+        if (ref != reference) return false;
+        out = record.string();
+        return true;
+    });
+    const MeshComponent& mesh = s.build();
+    ImportedAssets::setSheetProvider(nullptr);
+    ASSERT_TRUE(sprite.sheetData);
+    EXPECT_EQ(sprite.sheetData->frameCount(), 4);
+    EXPECT_EQ(sprite.frame, 2);
+    EXPECT_EQ(sprite.frameName, "strip_2");
+    Rect rect = mesh.submeshes[0].textureRect;
+    EXPECT_NEAR(rect.getX(), 0.5f, 1e-5f);
+    EXPECT_NEAR(rect.getY(), 0.0f, 1e-5f);
+    EXPECT_NEAR(rect.getWidth(), 0.25f, 1e-5f);
+    EXPECT_NEAR(rect.getHeight(), 1.0f, 1e-5f);
+    EXPECT_EQ(mesh.submeshes[0].material.baseColorTexture.getPath(), texture);
+    SpriteSheetPool::invalidate(texture);
+    jasperengine::test::TestSystem::get().setAssetPath("");
 }
 
 }  // namespace SpriteTest_cpp

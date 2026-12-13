@@ -491,6 +491,10 @@ per-file header, so we add the OE copyright line to each copied file.
     which carries the pre-S13 block; a second round trip writing the same bytes is
     `Compat.CorpusRoundTrip` (editor tests, every `tools/fixtures` scene) and
     `test_materials_pbr.py::test_legacy_resave_identical`.
+16. **Post-processing Volumes are built by `scene-rendering-controls.md`**, reversing this spec's
+    out-of-scope line on volumes (the owner asked for them). The scene's settings stay the base; a
+    Post-processing Volume blends a `.postprofile`'s ticked continuous fields on top at the main
+    camera, and the pass and variant set still comes from the scene's settings only.
 
 ## Record (implementation)
 

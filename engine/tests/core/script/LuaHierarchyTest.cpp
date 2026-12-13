@@ -247,6 +247,56 @@ TEST(LuaHierarchy, FindEntityUnderParent){
     )lua"), "");
 }
 
+// #1025: scene:findEntity takes GameObject.find's paths (inactive objects too, exact names
+// first); GameObject.find's own forms are pinned here as they were (one path rule for both)
+TEST(LuaHierarchy, FindByPath){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+
+    Scene scene;
+    const Entity menu = named(scene, "MainMenu");
+    const Entity hud = named(scene, "GameplayHUD");
+    const Entity menuSafe = named(scene, "SafeArea", menu);
+    const Entity hudSafe = named(scene, "SafeArea", hud);
+    const Entity hudScore = named(scene, "Score", hudSafe);
+    const Entity off = named(scene, "Off");
+    const Entity offScore = named(scene, "Score", off);
+    scene.setEntityActive(off, false);
+    const Entity slashed = named(scene, "Menu/Item");
+    Engine::setScene(&scene);
+
+    luabridge::setGlobal(L, &scene, "pathScene");
+    lua_pushinteger(L, hud); lua_setglobal(L, "HUD");
+    lua_pushinteger(L, menuSafe); lua_setglobal(L, "MENU_SAFE");
+    lua_pushinteger(L, hudSafe); lua_setglobal(L, "HUD_SAFE");
+    lua_pushinteger(L, hudScore); lua_setglobal(L, "HUD_SCORE");
+    lua_pushinteger(L, offScore); lua_setglobal(L, "OFF_SCORE");
+    lua_pushinteger(L, slashed); lua_setglobal(L, "SLASHED");
+    const std::string result = runHierarchyLua(L, R"lua(
+        local s = pathScene
+        assert(s:findEntity("SafeArea") == MENU_SAFE, "a bare name: the first, as before")
+        assert(s:findEntity("GameplayHUD/SafeArea") == HUD_SAFE, "Parent/Child")
+        assert(s:findEntity("/GameplayHUD/SafeArea/Score") == HUD_SCORE, "from a root, three levels")
+        assert(s:findEntity("SafeArea/Score") == HUD_SCORE, "from any depth")
+        assert(s:findEntity("Off/Score") == OFF_SCORE, "inactive objects too")
+        assert(s:findEntity("Menu/Item") == SLASHED, "an entity's own name first")
+        assert(s:findEntity("MainMenu/Score") == 0, "a miss is 0")
+        assert(s:findEntity("SafeArea/Score", HUD) == HUD_SCORE, "below a parent")
+        assert(s:findEntity("/Score", HUD) == 0, "a leading '/': a direct child of the parent")
+
+        -- GameObject.find, unchanged: active objects only, a path from any depth or from a root
+        assert(GameObject.find("SafeArea").entity == MENU_SAFE, "find: bare name")
+        assert(GameObject.find("GameplayHUD/SafeArea").entity == HUD_SAFE, "find: Parent/Child")
+        assert(GameObject.find("SafeArea/Score").entity == HUD_SCORE, "find: from any depth")
+        assert(GameObject.find("/GameplayHUD/SafeArea/Score").entity == HUD_SCORE, "find: from a root")
+        assert(GameObject.find("/SafeArea/Score") == nil, "find: SafeArea is not a root")
+        assert(GameObject.find("Off/Score") == nil, "find: inactive skipped")
+        assert(GameObject.find("Nope") == nil and GameObject.find("SafeArea/") == nil, "find: misses")
+    )lua");
+    Engine::setScene(nullptr);
+    EXPECT_EQ(result, "");
+}
+
 namespace {
 
     // the world values a frame's transform pass computes, its flags cleared after (as
