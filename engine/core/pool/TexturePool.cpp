@@ -51,6 +51,16 @@ namespace {
         if (epoch.fetch_add(1, std::memory_order_acq_rel) + 1 == 0)
             epoch.fetch_add(1, std::memory_order_acq_rel);
     }
+
+    // TextureRender::identity: FNV-1a of the pool key (never 0, a texture the pool did not make)
+    uint32_t texturePoolIdentity(const std::string& id){
+        uint32_t hash = 2166136261u;
+        for (const char c : id){
+            hash ^= (uint8_t)c;
+            hash *= 16777619u;
+        }
+        return hash != 0 ? hash : 1;
+    }
 }
 
 uint32_t TexturePool::getReadyEpoch(){
@@ -201,6 +211,7 @@ std::shared_ptr<TextureRender> TexturePool::get(const std::string& id, TextureTy
 
 	if (!shared){
 		shared = std::make_shared<TextureRender>();
+		shared->identity = texturePoolIdentity(id);
 	}
 
 	// Stale entry with fresh data: swap the backend texture now, inside a single call with
@@ -263,6 +274,8 @@ bool TexturePool::holds(const std::string& id, const std::shared_ptr<TextureRend
 
 void TexturePool::add(const std::string& id, std::shared_ptr<TextureRender> render){
 	if (!id.empty() && render){
+		if (render->identity == 0)
+			render->identity = texturePoolIdentity(id);
 		std::lock_guard<std::mutex> lock(entriesMutex());
 		getMap()[id].swap(render);
 	}

@@ -4246,7 +4246,7 @@ void editor::App::setupRecorder() {
         height = static_cast<int>(framebuffer->getHeight());
         return true;
     };
-    input.assetsIdle = []() { return ShaderPool::isCreationIdle() && TextureDataPool::getLoadingCount() == 0; };
+    input.assetsIdle = []() { return Engine::isSettledForCapture(); };
     // one undo step (Edit > Undo removes the recording)
     input.writer = [this](const std::filesystem::path& path, const std::string& text, std::string& error) {
         return ProjectFileWrites::writeUndoable(&project, {{path, text}}, error, nullptr, nullptr, {}, false,
