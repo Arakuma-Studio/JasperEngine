@@ -644,7 +644,7 @@ TEST(AudioCookBench, DISABLED_HundredMiBOfSyntheticOgg) {
         std::vector<std::thread> makers;
         for (size_t k = 0; k < made.size(); k++) {
             const uint32_t seed = (uint32_t)(items.size() + k);
-            makers.emplace_back([&made, k, seed, rate, clipFrames]() { made[k] = oggOf(effect(2, rate, clipFrames, seed * 7919u + 1u), rate, 90); });
+            makers.emplace_back([&made, k, seed]() { made[k] = oggOf(effect(2, rate, clipFrames, seed * 7919u + 1u), rate, 90); });
         }
         for (std::thread& maker : makers) maker.join();
         for (std::string& bytes : made) {
