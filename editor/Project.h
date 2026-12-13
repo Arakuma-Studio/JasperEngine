@@ -1419,8 +1419,10 @@ namespace jasperengine::editor{
         // client's, which Play start did not save), else of its file
         SceneProject* createPlayRuntimeClone(const SceneProject* source);
         PlaySaveReport playSaveReport;
-        // ...from a scene node (the file's, or the played scene's Play-start snapshot)
-        SceneProject* createRuntimeCloneFromNode(const SceneProject* source, const YAML::Node& sceneNode);
+        // ...from a scene node (the file's, or the played scene's Play-start snapshot). A snapshot holds
+        // each prefab instance's members already, overrides applied: it is decoded as Stop restores it,
+        // without importing the instances' prefabs again (#1048)
+        SceneProject* createRuntimeCloneFromNode(const SceneProject* source, const YAML::Node& sceneNode, bool playSnapshot = false);
         // A load factory's first step: the session's scenes that load replaced (their scripts
         // unloaded) leave the game, so the stack is built anew as an exported build does
         void retireReplacedRuntimeScenes();
@@ -2004,6 +2006,9 @@ namespace jasperengine::editor{
         // profile's overrides here, and the open project, its file and the engine stay as they are.
         static std::shared_ptr<Project> makeSettingsSnapshot(Project& source);
         bool isSettingsSnapshot() const { return settingsSnapshot; }
+        // Stream::decodeProject, after the settings and before the first scene: sprite sheets
+        // resolve through this project's import cache from the first scene on (#1015)
+        void provideImportedSheets();
 
         // ---- The project's shader list (docs/specs/S64-shader-lists.md). One source for an export,
         // generate_shaders, get_build_info, Play's startup and the Build Settings window:

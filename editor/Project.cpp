@@ -490,6 +490,11 @@ editor::Project::Project(SettingsSnapshotTag): vcsService(std::make_unique<vcs::
     resetConfigs();
 }
 
+void editor::Project::provideImportedSheets(){
+    if (settingsSnapshot) return;
+    sprite::SpriteAtlasBuilder::get().provideSheets(this);
+}
+
 std::shared_ptr<editor::Project> editor::Project::makeSettingsSnapshot(Project& source){
     std::shared_ptr<Project> snapshot(new Project(SettingsSnapshotTag{}));
     // the validators of path settings (an icon) resolve against the project's folders
@@ -552,6 +557,8 @@ editor::Project::~Project(){
         shaderForkReaderProject = nullptr;
         ShaderManifests::setForkReader(nullptr);
     }
+    // (after the engine's shutdown the listeners it would remove are gone: nothing resolves then)
+    if (engineRunning) sprite::SpriteAtlasBuilder::get().releaseSheets(this);
     // the hooks point here: an editor or tool with a later Project installs its own
     if (UndoTimeline::getProjectHistory() == &projectHistory){
         UndoTimeline::setProjectHistory(nullptr);
@@ -4824,7 +4831,7 @@ void editor::Project::releaseSceneProbe(SceneProject* probe) {
     cleanupPrefabsForScene(sceneId);
 }
 
-editor::SceneProject* editor::Project::createRuntimeCloneFromNode(const SceneProject* source, const YAML::Node& sceneNode) {
+editor::SceneProject* editor::Project::createRuntimeCloneFromNode(const SceneProject* source, const YAML::Node& sceneNode, bool playSnapshot) {
     if (!source) {
         return nullptr;
     }
@@ -4840,7 +4847,7 @@ editor::SceneProject* editor::Project::createRuntimeCloneFromNode(const ScenePro
     // the file's id differs if loading replaced a duplicate
     runtime->id = source->id;
     runtime->defaultCamera = createDefaultCamera(runtime->sceneType, runtime->scene);
-    Stream::decodeSceneProjectEntities(this, runtime.get(), sceneNode);
+    Stream::decodeSceneProjectEntities(playSnapshot ? nullptr : this, runtime.get(), sceneNode);
     // clip references written before a rename point at the file by GUID (the play startup
     // worker may run this: the database is only read)
     resolveRegistryClipRefs(runtime->scene, false);
@@ -7533,6 +7540,8 @@ void editor::Project::resetConfigs() {
     if (sprite::SpriteAtlasBuilder::get().getProject() == this){
         sprite::SpriteAtlasBuilder::get().attach(nullptr);
     }
+    // what the last load provided before the main loop attached (a load that failed halfway too)
+    sprite::SpriteAtlasBuilder::get().releaseSheets(this);
     textureSettings = {};
     modelSettings = {};
     inspectedAssets.clear();
@@ -12325,7 +12334,7 @@ std::shared_ptr<editor::Project::PlaySession> editor::Project::buildRuntimeScene
                     // start, which an unsaved scene has no file for
                     const bool played = invSceneId == session->mainSceneId && sourceScene->playStateSnapshot &&
                                         !sourceScene->playStateSnapshot.IsNull();
-                    newEntry.copy = played ? createRuntimeCloneFromNode(sourceScene, sourceScene->playStateSnapshot)
+                    newEntry.copy = played ? createRuntimeCloneFromNode(sourceScene, sourceScene->playStateSnapshot, true)
                                            : createPlayRuntimeClone(sourceScene);
                     newEntry.ownedRuntime = true;
 

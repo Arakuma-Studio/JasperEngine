@@ -90,6 +90,10 @@ def hashes(root: Path) -> dict:
         # the import cache and the editor's own state may change; the project's files may not
         if rel.startswith(".jasperengine") or not path.is_file():
             continue
+        # the asset database's background .meta write goes through a temporary sibling,
+        # ".<name>.meta.<pid>-<n>.je-tmp", there for a millisecond
+        if path.name.startswith(".") and path.name.endswith(".je-tmp"):
+            continue
         out[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
     return out
 

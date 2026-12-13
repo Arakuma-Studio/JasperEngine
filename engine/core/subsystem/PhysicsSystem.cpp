@@ -2716,15 +2716,17 @@ bool PhysicsSystem::reshapeRigidbody3D(Entity entity, RigidbodyComponent& body){
             JPH::Body& jbody = lock.GetBody();
             JPH::MotionProperties* motion = jbody.GetMotionPropertiesUnchecked();
             if (motion){
+                // the component's DOFs: an editor edit of the constraints sets them there only
+                const JPH::EAllowedDOFs allowedDOFs = body.allowedDOFs != 0 ? static_cast<JPH::EAllowedDOFs>(body.allowedDOFs) : motion->GetAllowedDOFs();
                 if (body.overrideMassProperties){
                     JPH::MassProperties box;
                     box.SetMassAndInertiaOfSolidBox(toJolt(body.solidBoxSize), body.solidBoxDensity);
-                    motion->SetMassProperties(motion->GetAllowedDOFs(), box);
+                    motion->SetMassProperties(allowedDOFs, box);
                 }else if (overrideMass){
-                    motion->SetMassProperties(motion->GetAllowedDOFs(), mass);
+                    motion->SetMassProperties(allowedDOFs, mass);
                 }else if (!shape->MustBeStatic()){
                     // Jolt's own again (SetShape skips it for the same shape: back to automatic)
-                    motion->SetMassProperties(motion->GetAllowedDOFs(), shape->GetMassProperties());
+                    motion->SetMassProperties(allowedDOFs, shape->GetMassProperties());
                 }
             }
             jbody.SetUseManifoldReduction(usesManifoldReduction3D(body));

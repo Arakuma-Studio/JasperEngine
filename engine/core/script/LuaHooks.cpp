@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <climits>
+#include <mutex>
 
 using namespace jasperengine;
 
@@ -38,6 +39,11 @@ namespace {
     // what installHooks() put on the main thread last (armAsync adds the count to it)
     std::atomic<int> hookInstalledMask{0};
     std::atomic<int> hookInstalledCount{0};
+    // Lua's lua_sethook may be called from another thread while the VM runs, but two calls on one
+    // lua_State at once write its hook fields together: every lua_sethook (and every read of the
+    // hook settings) of the main thread's lua_State, here or in armAsync, holds this. Never held
+    // while Lua runs, so the watchdog's armAsync waits at most for one lua_sethook.
+    std::mutex hookMainMutex;
 
     void hookDispatch(lua_State* L, lua_Debug* ar);
 
@@ -57,7 +63,8 @@ namespace {
         return 0;
     }
 
-    // the steady hook (no pending async call) on one thread: none, the one client itself, or the dispatcher
+    // the steady hook (no pending async call) on one thread: none, the one client itself, or the
+    // dispatcher. The main thread's lua_State only with hookMainMutex held.
     void putSteady(lua_State* target) {
         const int mask = hookInstalledMask.load();
         if (mask == 0) {
@@ -88,10 +95,13 @@ namespace {
         hookInstalledCount.store(count);
         lua_State* L = LuaBinding::getLuaState();
         if (!L) return;
-        putSteady(L);
-        // an armAsync from the watchdog thread between the two stores above and here keeps its
-        // count of 1: it stored the flag before it set the hook, so one of the two sees the other
-        if (hookAsyncPending.load()) lua_sethook(L, hookDispatch, mask | LUA_MASKCOUNT, 1);
+        std::lock_guard<std::mutex> lock(hookMainMutex);
+        // an armAsync pending (it sets its flag and its hook under the lock) keeps its count of 1
+        if (hookAsyncPending.load()) {
+            lua_sethook(L, hookDispatch, mask | LUA_MASKCOUNT, 1);
+        } else {
+            putSteady(L);
+        }
     }
 
     void callHookClient(LuaHooks::Callback callback, lua_State* L, lua_Debug* ar) {
@@ -101,21 +111,29 @@ namespace {
 
     void hookDispatch(lua_State* L, lua_Debug* ar) {
         lua_State* main = LuaBinding::getLuaState();
-        // a coroutine keeps the hook it was resumed with: it takes the main thread's settings at
-        // its next event (a client disarmed meanwhile stops costing it anything)
-        if (main && L != main && lua_gethook(L) == hookDispatch && !hookAsyncPending.load()) {
-            const lua_Hook mainHook = lua_gethook(main);
-            if (mainHook != hookDispatch || lua_gethookmask(main) != lua_gethookmask(L) ||
-                lua_gethookcount(main) != lua_gethookcount(L)) {
-                putSteady(L);
-            }
+        // a coroutine keeps the hook it was resumed with: it takes the steady settings at its next
+        // event (a client disarmed meanwhile stops costing it anything). Compared with what
+        // installHooks recorded, never with the main thread's fields (the watchdog thread may be
+        // writing them)
+        if (main && L != main && !hookAsyncPending.load() &&
+            (hookDirect || lua_gethookmask(L) != hookInstalledMask.load() || lua_gethookcount(L) != hookInstalledCount.load())) {
+            putSteady(L);
         }
         const int event = ar->event;
         if (event == LUA_HOOKCOUNT) {
-            const int ran = std::max(1, lua_gethookcount(L));
-            if (hookAsyncPending.exchange(false)) {
+            int ran = 1;
+            bool pending = false;
+            {
+                // the main thread's count is the watchdog's to write too
+                std::unique_lock<std::mutex> lock(hookMainMutex, std::defer_lock);
+                if (L == main || hookAsyncPending.load()) lock.lock();
+                ran = std::max(1, lua_gethookcount(L));
+                // taken only under the lock, with the steady hook put back in the same hold
+                pending = lock.owns_lock() && hookAsyncPending.exchange(false);
                 // back to the steady hook first: a callback below may raise
-                if (main) putSteady(main);
+                if (pending && main) putSteady(main);
+            }
+            if (pending) {
                 if (L != main) putSteady(L);
                 for (size_t i = 0; i < kHookClients; i++) {
                     if (LuaHooks::Callback callback = hookAsyncCallbacks[i].exchange(nullptr)) callHookClient(callback, L, ar);
@@ -173,8 +191,10 @@ bool LuaHooks::armed(Client client) {
 
 bool LuaHooks::setThreadMask(lua_State* thread, Client client, int mask) {
     const size_t index = static_cast<size_t>(client);
-    if (index >= kHookClients || !thread || !hookDirect || hookClients[index].callback != hookDirect || hookAsyncPending.load()) return false;
-    if (lua_gethook(thread) != hookDirect) return false;
+    if (index >= kHookClients || !thread || !hookDirect || hookClients[index].callback != hookDirect) return false;
+    std::unique_lock<std::mutex> lock(hookMainMutex, std::defer_lock);
+    if (thread == LuaBinding::getLuaState()) lock.lock();
+    if (hookAsyncPending.load() || lua_gethook(thread) != hookDirect) return false;
     if (lua_gethookmask(thread) != mask) lua_sethook(thread, hookDirect, mask, hookInstalledCount.load());
     return true;
 }
@@ -182,15 +202,18 @@ bool LuaHooks::setThreadMask(lua_State* thread, Client client, int mask) {
 void LuaHooks::armAsync(Client client, Callback callback) {
     const size_t index = static_cast<size_t>(client);
     if (index >= kHookClients || !callback) return;
+    // the one lua_sethook made from another thread, as Lua allows (engine/libs/lua/ldebug.c), with
+    // the main thread's own lua_sethook calls kept out while it writes
+    std::lock_guard<std::mutex> lock(hookMainMutex);
     hookAsyncCallbacks[index].store(callback);
     hookAsyncPending.store(true);
-    // lua_sethook may be called from another thread (engine/libs/lua/ldebug.c)
     if (lua_State* L = LuaBinding::getLuaState()) lua_sethook(L, hookDispatch, hookInstalledMask.load() | LUA_MASKCOUNT, 1);
 }
 
 void LuaHooks::sync(lua_State* thread) {
     lua_State* main = LuaBinding::getLuaState();
     if (!thread || !main || thread == main) return;
+    std::lock_guard<std::mutex> lock(hookMainMutex);
     lua_sethook(thread, lua_gethook(main), lua_gethookmask(main), lua_gethookcount(main));
 }
 
@@ -200,6 +223,7 @@ void LuaHooks::stateCreated() {
 }
 
 void LuaHooks::stateClosing() {
+    std::lock_guard<std::mutex> lock(hookMainMutex);
     if (lua_State* L = LuaBinding::getLuaState()) lua_sethook(L, nullptr, 0, 0);
     hookAsyncPending.store(false);
     for (auto& callback : hookAsyncCallbacks) callback.store(nullptr);
