@@ -170,6 +170,17 @@ namespace jasperengine::pixelart {
         return ext == ".bitmapfont" || ext == ".fnt" || ext == ".jfont";
     }
 
+    std::string cookedBitmapFontPath(const std::string& path){
+#ifdef JASPERENGINE_EDITOR
+        (void)path;
+        return std::string();
+#else
+        if (!isBitmapFontPath(path) || path == kBuiltinPixelFont || lowerExtension(path) == ".jfont")
+            return std::string();
+        return path + ".jfont";
+#endif
+    }
+
     std::string codepointToUtf8(uint32_t codepoint){
         std::string out;
         appendUtf8(out, codepoint);
@@ -1196,16 +1207,15 @@ namespace jasperengine::pixelart {
         }
         const std::string ext = lowerExtension(path);
         std::vector<uint8_t> bytes;
-#ifndef JASPERENGINE_EDITOR
         // a shipped game reads the cooked font next to its source (R34); old exports keep the source
-        if (ext != ".jfont" && readBytes(path + ".jfont", bytes)){
+        const std::string cookedPath = cookedBitmapFontPath(path);
+        if (!cookedPath.empty() && readBytes(cookedPath, bytes)){
             std::shared_ptr<BitmapFont> cooked = loadCooked(bytes, reportOut);
             if (cooked){
                 cooked->path = path;
                 return cooked;
             }
         }
-#endif
         if (!readBytes(path, bytes)){
             BitmapFontReport failed;
             failed.errors.push_back(fontError("font_file_missing", "the font " + path + " cannot be read", "check the path", "path"));
