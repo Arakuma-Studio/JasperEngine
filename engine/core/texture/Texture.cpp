@@ -1121,6 +1121,15 @@ bool Texture::createPixels(int width, int height, const std::string& requestedId
     return true;
 }
 
+void Texture::adoptPoolPixels() const{
+    refreshFromPool();
+    if (id.empty() || framebuffer)
+        return;
+    std::shared_ptr<std::array<TextureData,6>> pooled = TextureDataPool::get(id);
+    if (pooled && pooled != data && hasTexturePixels(pooled, numFaces))
+        adoptPoolData(std::move(pooled));
+}
+
 TextureData* Texture::findWritablePixels(std::string* reason){
     // (the texts are made only for a refusal: a pixel call makes no string)
     auto refuse = [this, reason](const std::string& why){
@@ -1139,7 +1148,7 @@ TextureData* Texture::findWritablePixels(std::string* reason){
     }
     if (type != TextureType::TEXTURE_2D || numFaces != 1)
         return refuse(std::string("is a cube map: pixel writes take a 2D texture") + orCreate);
-    refreshFromPool();
+    adoptPoolPixels();
     if (!hasTexturePixels(data, 1)){
         const TextureLoadResult loaded = load();
         if (loaded.state == ResourceLoadState::Loading)
@@ -1186,7 +1195,7 @@ bool Texture::isWritable(std::string* reason){
 }
 
 bool Texture::hasWritablePixels() const{
-    refreshFromPool();
+    adoptPoolPixels();
     return !id.empty() && !framebuffer && type == TextureType::TEXTURE_2D && hasTexturePixels(data, 1) &&
            (!loadFromPath || (data->at(0).getFlags() & TEXTURE_FLAG_CPU_READABLE));
 }
@@ -1300,8 +1309,9 @@ bool Texture::fillRect(int x, int y, int width, int height, const Vector4& color
 void Texture::apply(){
     if (id.empty() || framebuffer)
         return;
-    // (pixels a hot reload replaced are not this id's any more: never uploaded over the new ones)
-    refreshFromPool();
+    // the id's one buffer (pixels a hot reload replaced are not this id's any more: never
+    // uploaded over the new ones)
+    adoptPoolPixels();
     if (!hasTexturePixels(data, 1))
         return;
     TexturePool::queuePixelUpload(id, data);

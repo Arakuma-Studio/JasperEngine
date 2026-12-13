@@ -87,6 +87,9 @@ namespace jasperengine{
             // one atomic load while nothing was replaced
             void refreshFromPool() const;
             void adoptPoolData(std::shared_ptr<std::array<TextureData,6>> pooled) const;
+            // the pixels of the id are the pool's entry, one buffer every Texture naming the id shares:
+            // a Texture holding another one (released, then loaded again by another holder) takes it
+            void adoptPoolPixels() const;
             // the pixels the write calls take (RGBA8, rows top first), checked: null with the reason
             TextureData* findWritablePixels(std::string* reason);
             // the same, made the texture's own plain level 0 first (a file's mip chain let go)
