@@ -2764,15 +2764,17 @@ bool PhysicsSystem::reshapeRigidbody3D(Entity entity, RigidbodyComponent& body){
             JPH::Body& jbody = lock.GetBody();
             JPH::MotionProperties* motion = jbody.GetMotionPropertiesUnchecked();
             if (motion){
+                // the component's DOFs: an editor edit of the constraints sets them there only
+                const JPH::EAllowedDOFs allowedDOFs = body.allowedDOFs != 0 ? static_cast<JPH::EAllowedDOFs>(body.allowedDOFs) : motion->GetAllowedDOFs();
                 if (body.overrideMassProperties){
                     JPH::MassProperties box;
                     box.SetMassAndInertiaOfSolidBox(toJolt(body.solidBoxSize), body.solidBoxDensity);
-                    motion->SetMassProperties(motion->GetAllowedDOFs(), box);
+                    motion->SetMassProperties(allowedDOFs, box);
                 }else if (overrideMass){
-                    motion->SetMassProperties(motion->GetAllowedDOFs(), mass);
+                    motion->SetMassProperties(allowedDOFs, mass);
                 }else if (!shape->MustBeStatic()){
                     // Jolt's own again (SetShape skips it for the same shape: back to automatic)
-                    motion->SetMassProperties(motion->GetAllowedDOFs(), shape->GetMassProperties());
+                    motion->SetMassProperties(allowedDOFs, shape->GetMassProperties());
                 }
             }
             jbody.SetUseManifoldReduction(usesManifoldReduction3D(body));
@@ -5415,6 +5417,45 @@ void PhysicsSystem::onEntityLayerChanged(Entity entity) {
 #ifdef JASPERENGINE_PHYSICS_3D
     refreshRigidbodyFilter3D(entity);
     characters3D->refreshLayer(entity);
+#endif
+}
+
+void PhysicsSystem::takeOutOfWorld(const Entity* entities, size_t count) {
+#ifdef JASPERENGINE_PHYSICS_2D
+    if (!steppingWorld2D){
+        for (size_t i = 0; i < count; i++){
+            const Entity entity = entities[i];
+            Rigidbody2DComponent* body = scene->findComponent<Rigidbody2DComponent>(entity);
+            if (body && b2Body_IsValid(body->body) && b2Body_IsEnabled(body->body)){
+                b2Body_Disable(body->body);
+            }
+        }
+    }
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+    if (steppingWorld3D || !world3DReady){
+        return;
+    }
+    JPH::BodyInterface& bodyInterface = getBodyInterface3D();
+    for (size_t i = 0; i < count; i++){
+        const Entity entity = entities[i];
+        const RigidbodyComponent* body = scene->findComponent<RigidbodyComponent>(entity);
+        // a body whose batch is being added joins at its finalizeBodies (as in the step's sync)
+        if (!body || body->body.IsInvalid() || batchAdding3D.count(body->body.GetIndexAndSequenceNumber()) ||
+                !bodyInterface.IsAdded(body->body)){
+            continue;
+        }
+        // what rests on it falls (Unity), as when the step takes it out
+        wakeAround3D(body->body);
+        leaving3D.push_back(body->body);
+        if (!body->triggerBody.IsInvalid() && bodyInterface.IsAdded(body->triggerBody)){
+            leaving3D.push_back(body->triggerBody);
+        }
+    }
+    if (!leaving3D.empty()){
+        bodyInterface.RemoveBodies(leaving3D.data(), static_cast<int>(leaving3D.size()));
+        leaving3D.clear();
+    }
 #endif
 }
 

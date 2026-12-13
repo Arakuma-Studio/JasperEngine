@@ -160,6 +160,7 @@
 #include "recorder/RecorderSession.h"
 #include "test/PlayData.h"
 #include "test/ReplayTimings.h"
+#include "bundle/BundlePlaySession.h"
 #include "test/TestRun.h"
 #include "window/TestRunnerWindow.h"
 #include "hub/HubPaths.h"
@@ -5251,9 +5252,11 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
 
     recorder::RecorderSession::get().prepareFrame();
     {
-        // the game's frame: its loads are checked against the build's content (PlayContentCheck), and a
-        // load's first frame is this one presented, when the Game view shows it (drawn into a hidden
-        // tab it is not presented: docs/specs/profiler-attribution.md R13)
+        // the game's frame: what it opens is the game's (the Play trace, content bundles R41), its
+        // loads are checked against the build's content (PlayContentCheck), and a load's first frame is
+        // this one presented, when the Game view shows it (drawn into a hidden tab it is not presented:
+        // docs/specs/profiler-attribution.md R13)
+        const bundleplay::GameScope game;
         const StrippedAssets::GameScope gameScope;
         // a replay above 1x (replay-transport-and-benchmark.md R9): the extra frames update without
         // drawing before the drawn one, each at the fixed delta; a pause point reached stops them
@@ -5365,6 +5368,7 @@ bool editor::App::runHiddenGameFrame() {
     }
     // waits for the GPU on Metal first
     recorder::RecorderSession::get().prepareFrame();
+    const bundleplay::GameScope game;
     {
         // a frame run without drawing (hidden window, render off, a replay's Fast Forward): the
         // game's loads are checked too

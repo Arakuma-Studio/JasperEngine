@@ -510,6 +510,73 @@ TEST_F(PhysicsContactsTest, DeactivateAndActivateEndAndStartThePair) {
     EXPECT_EQ(sequence("Ball"), "CE CE");
 }
 
+// #1055: GameObjects deactivated from inside contact callbacks (a ball's onCollisionEnter turns off
+// itself and the floor; a zone's onTriggerEnter turns off itself and the ball that entered) are out
+// of the queries the callback makes right after, with no step between; a watching trigger gets one
+// Exit for each, at the next step as before (that step's sync used to take them out), never again
+TEST_F(PhysicsContactsTest, DeactivatedInCallbacksLeaveTheQueriesAtOnceAndExitOnce) {
+    const std::string others =
+        "local function others(scene, at, radius)\n"
+        "  local n = 0\n"
+        "  for _, c in ipairs(Physics.overlapSphere(scene, at, radius)) do\n"
+        "    if not c.gameObject or c.gameObject.name ~= 'Watcher' then n = n + 1 end\n"
+        "  end\n"
+        "  return n\n"
+        "end\n";
+    writeScript("BallOff", std::string(LOGGER_LUA) + others +
+        "local base = M.onCollisionEnter\n"
+        "function M:onCollisionEnter(c) base(self, c)\n"
+        "  if offStep or not c.gameObject or c.gameObject.name ~= 'Floor' then return end\n"
+        "  offStep = step\n"
+        "  c.gameObject:setActive(false)\n"
+        "  self.gameObject:setActive(false)\n"
+        "  leftAfterCollision = others(self.scene, Vector3(0, -0.5, 0), 0.1) + others(self.scene, Vector3(0, 0.5, 0), 0.3)\n"
+        "end\n"
+        "return M\n");
+    writeScript("ZoneOff", std::string(LOGGER_LUA) + others +
+        "local base = M.onTriggerEnter\n"
+        "function M:onTriggerEnter(o) base(self, o)\n"
+        "  if zoneStep or not o.gameObject or o.gameObject.name ~= 'Ball2' then return end\n"
+        "  zoneStep = step\n"
+        "  o.gameObject:setActive(false)\n"
+        "  self.gameObject:setActive(false)\n"
+        "  leftAfterTrigger = others(self.scene, Vector3(10, 3, 0), 1.6)\n"
+        "end\n"
+        "return M\n");
+    const bool hitTriggers = Physics::getQueriesHitTriggers();
+    Physics::setQueriesHitTriggers(true);
+    lua("leftAfterCollision = -1; leftAfterTrigger = -1");
+    floor3D();
+    body3D("Ball", Vector3(0, 1.5f, 0), BodyType::DYNAMIC, {sphere(0.5f)}, false, "BallOff");
+    body3D("Zone", Vector3(10, 3, 0), BodyType::KINEMATIC, {box(2, 2, 2)}, true, "ZoneOff");
+    body3D("Ball2", Vector3(10, 6, 0), BodyType::DYNAMIC, {sphere(0.5f)}, false, "Contacts");
+    body3D("Watcher", Vector3(5, 2, 0), BodyType::KINEMATIC, {box(40, 10, 4)}, true, "Contacts");
+    start();
+    run(90);
+    const int offStep = (int)number("offStep");
+    const int zoneStep = (int)number("zoneStep");
+    run(30);
+    Physics::setQueriesHitTriggers(hitTriggers);
+
+    ASSERT_GT(offStep, 0) << "the ball reached the floor";
+    ASSERT_GT(zoneStep, 0) << "the second ball entered the zone";
+    EXPECT_EQ(number("leftAfterCollision"), 0.0) << "the floor and the ball, deactivated in onCollisionEnter";
+    EXPECT_EQ(number("leftAfterTrigger"), 0.0) << "the zone and the second ball, deactivated in onTriggerEnter";
+    for (const auto& [who, offAt] : std::vector<std::pair<std::string, int>>{{"Floor", offStep}, {"Ball", offStep}, {"Ball2", zoneStep}}) {
+        std::vector<int> exits;
+        int enters = 0;
+        for (const Event& event : of("Watcher")) {
+            if (event.other != who) continue;
+            if (event.method == "TX") exits.push_back(event.step);
+            if (event.method == "TE") enters++;
+        }
+        EXPECT_EQ(enters, 1) << who;
+        ASSERT_EQ(exits.size(), 1u) << who << ": one Exit, never twice";
+        EXPECT_EQ(exits[0], offAt + 1) << who << ": at the step after the switch";
+    }
+    EXPECT_EQ(count("Ball2", "TX"), 0) << "an inactive GameObject gets nothing";
+}
+
 // #433: a level section (road pieces and a trigger under one root) switched off and on with crates
 // resting on it: each crate's Exit and TriggerExit come once, in the step after the switch, in the
 // same order every time, nothing with the section after that; switched on, one Enter and one

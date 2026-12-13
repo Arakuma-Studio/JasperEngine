@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -308,12 +309,20 @@ namespace jasperengine {
         // the same without a copy (valid until the entity is renamed or destroyed; "" when unknown)
         const std::string& getEntityNameRef(Entity entity) const;
 
-        // Looks up an existing entity by its name (as shown in the editor Structure panel).
-        // Returns the first match, or NULL_ENTITY when no entity has that name.
+        // Looks up an existing entity by its name (as shown in the editor Structure panel), at any
+        // depth, inactive ones too. Returns the first match (lowest id), or NULL_ENTITY when none.
+        // A name with '/' that no entity has as its own name is a path, as in GameObject.find:
+        // "Parent/Child" is a Child whose parent is a Parent, "/Root/Child" starts at a root; the
+        // first Child whose whole path matches. Unlike findChild, a path may start at any depth.
         Entity findEntity(const std::string& name) const;
         // Same lookup, but restricted to descendants of 'parent'. Use this to resolve a
-        // named child without depending on globally unique names.
+        // named child without depending on globally unique names. A path ("A/B") lies under
+        // 'parent'; a leading '/' makes its first name a direct child of 'parent'.
         Entity findEntity(const std::string& name, Entity parent) const;
+        // GameObject.find's path rule: 'entity' has the last name of 'path' and its parents the
+        // names before it, all below 'root' (NULL_ENTITY: the scene root); a leading '/' asks the
+        // first name's parent to be 'root'
+        bool matchesEntityPath(Entity entity, std::string_view path, Entity root = NULL_ENTITY) const;
 
         // GameObject active state (Unity SetActive / activeSelf / activeInHierarchy). An
         // inactive entity and all its Transform descendants are not rendered, simulated,

@@ -13,6 +13,7 @@
 #include "ScriptProperty.h"
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -62,6 +63,25 @@ namespace jasperengine {
         // "scripts/player.lua:12: ..." (standard Lua and lua-language-server form)
         JASPERENGINE_API std::string chunkName(std::string_view path);
 
+        // A reload of one copy of a path while other copies of it may be alive (content bundles
+        // keep an old bundle's own copy beside the newest, docs/specs/content-bundles.md R21;
+        // LuaBinding::reloadForContentChange). Every copy is named "@<path>", so the callbacks of
+        // each are told apart by its identity. Without one a reload works on the path alone.
+        struct CopyReload {
+            std::string oldCopy;          // identity of the code replaced ("": the plain path's)
+            std::string newCopy;          // identity of the new code
+            // false: other instances still run the old copy's chunk, whose anonymous callbacks
+            // then keep running (they cannot be told from theirs)
+            bool retireOld = true;
+            // the new chunk at chunkIndex, compiled and not run yet
+            std::function<void(lua_State* L, int chunkIndex)> compiled;
+            // scripts: keeps the new chunk for later instances, in place of setScriptChunk(path)
+            std::function<void(lua_State* L, int chunkIndex)> install;
+        };
+        // The key of a chunk's callback generation: its chunk name, with the copy's identity when
+        // it has one (a chunk the content views loaded)
+        JASPERENGINE_API std::string generationKey(std::string_view source, std::string_view copy);
+
         // Compiles `code` (chunk "@<path>"), runs it once per live instance (the first run is the
         // probe: it must return a table), then, only when every run succeeded, makes the new
         // module table each instance's class (as at its creation: ScriptInstanceBase's methods
@@ -72,8 +92,13 @@ namespace jasperengine {
         // code made, and calls self:onReload(info). init is not run again. On any failure
         // nothing changes (keptOld). Later instances of the path use the new code. Each
         // entry's properties become newProps (with the instance's runtime values).
+        // `code` is source or a binary chunk (a protected bundle's bytecode, content-bundles
+        // R55), compiled with chunkName(path). A chunk compiled with Strip Lua Line Numbers
+        // carries no chunk name: its anonymous callbacks belong to no generation, so a reload
+        // does not drop them (named registrations still move to the new methods).
         JASPERENGINE_API Report reloadScript(lua_State* L, const std::string& path, std::string_view code,
-                                             const std::vector<ScriptInstanceRef>& instances, const std::vector<ScriptProperty>& newProps);
+                                             const std::vector<ScriptInstanceRef>& instances, const std::vector<ScriptProperty>& newProps,
+                                             const CopyReload* copy = nullptr);
 
         // A require()d module: the new chunk runs once and patches package.loaded[moduleName]
         // in place (functions replaced, added or removed; new data keys added, existing ones
@@ -82,9 +107,10 @@ namespace jasperengine {
         // required is left alone (instances 0). `path` names the chunk. The callbacks and
         // timers the old code of the chunk made stop (droppedCallbacks), as for a script;
         // retireOldCallbacks false leaves them to a reload of the same chunk that already
-        // retired them (a file required under two names, or also a script).
+        // retired them (a file required under two names, or also a script). `code` is source
+        // or a binary chunk, as for reloadScript.
         JASPERENGINE_API Report reloadModule(lua_State* L, const std::string& moduleName, const std::string& path, std::string_view code,
-                                             bool retireOldCallbacks = true);
+                                             bool retireOldCallbacks = true, const CopyReload* copy = nullptr);
         // Whether package.loaded holds moduleName (a project module that was required)
         JASPERENGINE_API bool isModuleLoaded(lua_State* L, const std::string& moduleName);
 

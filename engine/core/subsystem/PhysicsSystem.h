@@ -1029,6 +1029,11 @@ namespace jasperengine{
 		void onComponentAdded(Entity entity, ComponentId componentId) override;
 		void onComponentRemoved(Entity entity, ComponentId componentId) override;
 		void onEntityLayerChanged(Entity entity) override;
+		// Bodies that just went out of the simulation (their GameObject inactive in the hierarchy,
+		// a 3D Rigidbody disabled) leave the world now, not at the next step's sync, so a query
+		// later in the same frame misses them whatever the frame's fixed steps (#1055). The step's
+		// sync brings them back. Inside a step it leaves them to the next one.
+		void takeOutOfWorld(const Entity* entities, size_t count);
 	};
 
 }

@@ -1447,9 +1447,13 @@ void AppSettings::setLoggingSettings(const LoggingSettings& settings) {
 }
 
 void AppSettings::applyLoggingSettings() {
-    // every category back to Info, then the ones the preferences change
+    // every category back to Info, then the ones the preferences change. An opt-in category (the
+    // events trace) is left as it is unless the preferences name it: these apply at every start and
+    // settings reload, and must neither turn the trace on nor undo a set_log_level or the Console's
+    // Events button
     for (size_t i = 0; i < Logger::categoryCount(); i++) {
-        Logger::setCategoryLevel(Logger::categoryAt(i), LogLevel::Info);
+        LogCategory& category = Logger::categoryAt(i);
+        if (!Logger::isOptIn(category)) Logger::setCategoryLevel(category, LogLevel::Info);
     }
     for (const auto& [category, levelName] : loggingSettings.categoryLevels) {
         LogLevel level;
@@ -1874,6 +1878,20 @@ bool AppSettings::setCrashReportsLocations(const std::filesystem::path& projectF
         if (!value.symbols.empty()) entry["symbols"] = value.symbols.generic_string();
         local["crash_reports"] = entry;
     }
+    return storeLocalSettings(projectFile, local);
+}
+
+std::filesystem::path AppSettings::getBundleSigningKeyPath(const std::filesystem::path& projectFile) {
+    const YAML::Node entry = loadLocalSettings(projectFile)["bundle_signing_key"];
+    if (!entry || !entry.IsScalar()) return {};
+    return FileUtils::pathFromUtf8(entry.Scalar());
+}
+
+bool AppSettings::setBundleSigningKeyPath(const std::filesystem::path& projectFile, const std::filesystem::path& secretFile) {
+    if (getBundleSigningKeyPath(projectFile) == secretFile) return true;
+    YAML::Node local = loadLocalSettings(projectFile);
+    if (secretFile.empty()) local.remove("bundle_signing_key");
+    else local["bundle_signing_key"] = FileUtils::pathToGenericUtf8(secretFile);
     return storeLocalSettings(projectFile, local);
 }
 

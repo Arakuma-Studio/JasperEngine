@@ -41,6 +41,7 @@
 #include "component/MeshComponent.h"
 #include "buffer/InterleavedBuffer.h"
 #include "thread/MainThreadQueue.h"
+#include "io/ContentFiles.h"
 #include "io/FileData.h"
 #include "io/Data.h"
 #include "io/ResourcePack.h"
@@ -470,11 +471,8 @@ static std::string gltfExternalImagePath(const std::string& modelFilename, const
     const std::string path = CookedTextures::normalize(joined);
     if (path.empty())
         return std::string();
-    std::string assets = System::instance().getAssetPath();
-    if (!assets.empty() && assets.back() != '/' && assets.back() != '\\')
-        assets += '/';
-    std::error_code ec;
-    return std::filesystem::is_regular_file(std::filesystem::path(assets + path), ec) ? path : std::string();
+    // packed or loose, as the texture pool will read it
+    return ContentFiles::exists(path) ? path : std::string();
 }
 
 // tinygltf's warnings less the ones about external images that ship cooked only (not found,
@@ -8363,6 +8361,33 @@ void MeshSystem::stepSpriteTag(SpriteComponent& sprite, double dt){
     sprite.frame = sprite.tagFrames[sprite.tagStep];
 }
 
+bool MeshSystem::startSpriteTag(SpriteComponent& sprite, const SpriteSheetData& sheet, const std::string& name, float speed){
+    const int index = sheet.findTag(name);
+    if (index < 0){
+        std::string tags;
+        for (const SpriteTag& tag : sheet.tags){
+            tags += (tags.empty() ? "" : ", ") + tag.name;
+        }
+        Log::error("Sprite:playTag: %s has no tag \"%s\" (tags: %s)", sprite.sheet.path.c_str(), name.c_str(),
+                   tags.empty() ? "none" : tags.c_str());
+        return false;
+    }
+    const SpriteTag& tag = sheet.tags[(size_t)index];
+    sprite.tagLoop = tag.repeat == 0;
+    sprite.tagFrames = sprite.tagLoop ? tag.sequence() : tag.playback();
+    sprite.playingTag = tag.name;
+    sprite.tagPlaying = !sprite.tagFrames.empty();
+    sprite.tagStep = 0;
+    sprite.tagElapsedMs = 0.0;
+    sprite.tagSpeed = speed;
+    if (sprite.tagPlaying){
+        sprite.frame = sprite.tagFrames[0];
+        sprite.resolveFrameName = false;
+        sprite.frameUnresolved = false;
+    }
+    return true;
+}
+
 bool MeshSystem::updateSheetSprite(SpriteComponent& sprite, MeshComponent& mesh, SpriteSkinComponent* skin){
     // the sheet: loaded once, and again when the pool has a newer version (a reimport); the
     // previous one stays drawn until the new one is there (no flicker)
@@ -8391,22 +8416,44 @@ bool MeshSystem::updateSheetSprite(SpriteComponent& sprite, MeshComponent& mesh,
     }
     const SpriteSheetData& sheet = *sprite.sheetData;
     const int frameCount = (int)sheet.frames.size();
-    // the frame by its saved name (a renamed file or a reordered atlas keeps the frame), else by index
+    // the frame by its saved name (a renamed file or a reordered atlas keeps the frame), else by
+    // index. A sheet that lacks it (one wrong or short for now: a reimport, #1015's fallback) draws
+    // the clamped frame and leaves the authored frame and name alone, so nothing is lost on a save
+    // and the next sheet finds them again
     if (sprite.resolveFrameName){
         sprite.resolveFrameName = false;
+        sprite.frameUnresolved = false;
+        // (#1016: a frame a script chose before this sheet was loaded is found the same way, by
+        // its name, else its index; an index set on a loaded sheet never comes here: setFrame
+        // refuses one past its frames, and other writers are clamped below as before)
+        sprite.frameRequested = false;
         if (!sprite.frameName.empty()){
             const int named = sheet.findFrame(sprite.frameName);
             if (named >= 0){
                 sprite.frame = named;
-            }else if (sprite.frame < 0 || sprite.frame >= frameCount){
-                Log::warn("Sprite sheet %s has no frame '%s' and %d frames: showing frame %d",
-                          sprite.sheet.path.c_str(), sprite.frameName.c_str(), frameCount, std::clamp(sprite.frame, 0, frameCount - 1));
+            }else{
+                sprite.frameUnresolved = true;
+                Log::error("Cannot use nonexistent sprite frame: %s (sheet %s)", sprite.frameName.c_str(), sprite.sheet.path.c_str());
+            }
+        }else if (sprite.frame < 0 || sprite.frame >= frameCount){
+            sprite.frameUnresolved = true;
+            Log::error("Cannot use invalid sprite frame: %i (%s has %i frames)", sprite.frame, sprite.sheet.path.c_str(), frameCount);
+        }
+        // #1016: a tag a script started before this sheet was loaded starts now
+        if (sprite.tagRequested){
+            sprite.tagRequested = false;
+            const std::string tag = sprite.playingTag;
+            if (!startSpriteTag(sprite, sheet, tag, sprite.tagSpeed)){
+                sprite.playingTag.clear();
             }
         }
     }
-    sprite.frame = std::clamp(sprite.frame, 0, frameCount - 1);
+    const int shown = std::clamp(sprite.frame, 0, frameCount - 1);
+    if (!sprite.frameUnresolved){
+        sprite.frame = shown;
+    }
 
-    const SpriteFrame& frame = sheet.frames[(size_t)sprite.frame];
+    const SpriteFrame& frame = sheet.frames[(size_t)shown];
     // Sliced (S45 R6): a bordered frame as its 9-slice; the lattice's grid does not apply to it
     const bool sliced = sprite.drawMode == SpriteDrawMode::SLICED && spriteFrameHasBorder(frame);
     // S94 F49: a Sprite Skin draws a skinned frame through its bones (never instanced: a Sprite
@@ -8417,7 +8464,7 @@ bool MeshSystem::updateSheetSprite(SpriteComponent& sprite, MeshComponent& mesh,
     const int grid = (sliced || skinned) ? 1 : requestedSpriteGrid(mesh);
     const int previousGrid = (sprite.builtSliced || wasSkinned) ? 1 : builtSpriteGrid(mesh);
     const bool skinSame = skinned == wasSkinned && (!skinned || (skin->builtSkin == frame.skin && skin->builtFlipX == sprite.flipX));
-    if (!sprite.needUpdateSprite && sprite.frame == sprite.builtFrame && previousGrid == grid && sprite.builtSliced == sliced && skinSame){
+    if (!sprite.needUpdateSprite && shown == sprite.builtFrame && previousGrid == grid && sprite.builtSliced == sliced && skinSame){
         return true;
     }
 
@@ -8488,9 +8535,9 @@ bool MeshSystem::updateSheetSprite(SpriteComponent& sprite, MeshComponent& mesh,
         }
         if (skin) skin->builtSkinned = skinned;
         sprite.builtSliced = false;
-        sprite.frameName = frame.name;
+        if (!sprite.frameUnresolved) sprite.frameName = frame.name;
         sprite.needUpdateFrameRect = false;
-        sprite.builtFrame = sprite.frame;
+        sprite.builtFrame = shown;
         sprite.needUpdateSprite = false;
         return true;
     }
@@ -8510,7 +8557,7 @@ bool MeshSystem::updateSheetSprite(SpriteComponent& sprite, MeshComponent& mesh,
         }
         mesh.submeshes[0].hasTextureRect = true;
         sprite.builtSliced = sliced;
-        sprite.frameName = frame.name;
+        if (!sprite.frameUnresolved) sprite.frameName = frame.name;
         sprite.needUpdateFrameRect = false;
         if (mesh.loaded){
             // a GPU buffer keeps the size it was created with: 16 vertices and 4 differ
@@ -8520,7 +8567,7 @@ bool MeshSystem::updateSheetSprite(SpriteComponent& sprite, MeshComponent& mesh,
                 mesh.needUpdateBuffer = true;
             }
         }
-        sprite.builtFrame = sprite.frame;
+        sprite.builtFrame = shown;
         sprite.needUpdateSprite = false;
         return true;
     }
@@ -8536,7 +8583,7 @@ bool MeshSystem::updateSheetSprite(SpriteComponent& sprite, MeshComponent& mesh,
     }
     mesh.submeshes[0].textureRect = quad.textureRect;
     mesh.submeshes[0].hasTextureRect = true;
-    sprite.frameName = frame.name;
+    if (!sprite.frameUnresolved) sprite.frameName = frame.name;
     sprite.needUpdateFrameRect = false;
     if (rebuild){
         if (geometryOnly){
@@ -8554,7 +8601,7 @@ bool MeshSystem::updateSheetSprite(SpriteComponent& sprite, MeshComponent& mesh,
             }
         }
     }
-    sprite.builtFrame = sprite.frame;
+    sprite.builtFrame = shown;
     sprite.needUpdateSprite = false;
     return true;
 }

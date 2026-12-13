@@ -6578,6 +6578,11 @@
      262144,
      true
     ],
+    "constraints": [
+     9,
+     4503599627370496,
+     true
+    ],
     "enabled": [
      0,
      0,
@@ -6828,6 +6833,11 @@
     "colliders[].width": [
      2,
      262144,
+     true
+    ],
+    "constraints": [
+     9,
+     4503599627370496,
      true
     ],
     "enabled": [
@@ -36302,6 +36312,11 @@
    "colliders": [
     15,
     262144,
+    true
+   ],
+   "constraints": [
+    9,
+    4503599627370496,
     true
    ],
    "enabled": [
