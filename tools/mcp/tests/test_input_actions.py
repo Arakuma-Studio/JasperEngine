@@ -154,3 +154,50 @@ async def test_play_reads_actions_and_menu_blocks(ed: Editor):
     finally:
         await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
         await ed.call("set_project_settings", values={"input.actions": ""})
+
+
+async def test_stick_processors_raw_and_processed(ed: Editor):
+    """indicators-camera-avoidance-stick-response R23-R28 (AC14): edit_input_actions sets a stick binding's
+    outer deadzone, response curve and look acceleration as one undo step (bad values fail naming the fix,
+    a composite refuses them), and get_input_state shows the stick's raw and processed values in Play."""
+    await setup(ed)
+    text = json.loads(read_bytes(ed))
+    move = text["maps"][0]["actions"][0]
+    stick = [b for b in move["bindings"] if b.get("path") == "gamepad/left_stick"][0]["id"]
+    composite = move["bindings"][0]["id"]
+    before = read_bytes(ed)
+    await ed.call("edit_input_actions", path=ASSET, ops=[{"op": "set", "binding": stick,
+                                                          "values": {"deadzone_max": 0.9, "response_curve": "quadratic"}}])
+    saved = [b for b in json.loads(read_bytes(ed))["maps"][0]["actions"][0]["bindings"] if b["id"] == stick][0]
+    ed.check(saved.get("deadzoneMax") == 0.9 and saved.get("responseCurve") == "quadratic", f"saved in the file: {saved}")
+    for values, contains in (({"response_curve": "steep"}, "linear, quadratic, cubic, smooth"),
+                             ({"response_curve": 40}, "0.1 to 10"),
+                             ({"deadzone_max": 0.1, "deadzone": 0.2}, "raise it or lower deadzone"),
+                             ({"look_acceleration": {"threshold": 2}}, "at most 1")):
+        await ed.check_error("edit_input_actions", path=ASSET, ops=[{"op": "set", "binding": stick, "values": values}], contains=contains)
+    await ed.check_error("edit_input_actions", path=ASSET, ops=[{"op": "set", "binding": composite, "values": {"deadzone_max": 0.9}}],
+                         contains="composite's parts")
+    # under the inner deadzone the binding inherits (Project Settings > Input's 0.15): accepted, and said
+    low = await ed.call("edit_input_actions", path=ASSET, dry_run=True, ops=[{"op": "set", "binding": stick, "values": {"deadzone_max": 0.1}}])
+    ed.check("ignored" in low.get("next", "") and stick in low.get("next", ""), f"the inherited inner deadzone is named: {low.get('next')}")
+    await ed.call("undo", scope="project")
+    ed.check_eq(read_bytes(ed), before, "one undo step restores the file")
+    await ed.call("redo", scope="project")
+
+    await ed.call("set_project_settings", values={"input.actions": ASSET})
+    await ed.call("play", action="start", scene=S["scene"], auto_pause=True, fixed_fps=60)
+    try:
+        # 0.525 past the 0.15 deadzone of a 0.9 outer one: (0.525 - 0.15) / 0.75 = 0.5, squared 0.25
+        await ed.call("send_input", events=[{"type": "gamepad", "axis": "left_x", "value": 0.525}], frames_after=1)
+        state = await ed.call("get_input_state", fields=["actions"])
+        gameplay = [m for m in state["actions"]["maps"] if m["name"] == "Gameplay"][0]
+        moved = [a for a in gameplay["actions"] if a["name"] == "Move"][0]
+        read = [b for b in moved.get("bindings", []) if b["id"] == stick]
+        ed.check(len(read) == 1 and abs(read[0]["raw"][0] - 0.525) < 1e-3 and abs(read[0]["processed"][0] - 0.25) < 1e-3,
+                 f"raw and processed of the stick: {moved}")
+        await ed.call("send_input", events=[{"type": "gamepad", "axis": "left_x", "value": 0.0}], frames_after=1)
+    finally:
+        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+        await ed.call("set_project_settings", values={"input.actions": ""})
+    await ed.call("edit_input_actions", path=ASSET, ops=[{"op": "set", "binding": stick,
+                                                          "values": {"deadzone_max": None, "response_curve": None}}])

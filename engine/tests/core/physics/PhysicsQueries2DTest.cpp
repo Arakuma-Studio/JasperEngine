@@ -14,8 +14,10 @@
 #include "component/Rigidbody2DComponent.h"
 #include "component/Transform.h"
 #include "math/Ray.h"
+#include "object/physics/Rigidbody2D.h"
 #include "physics/PhysicsQueries2D.h"
 #include "registry/PhysicsLayers.h"
+#include "script/ScriptRuntime.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "util/Angle.h"
@@ -252,6 +254,48 @@ TEST_P(PhysicsQueries2DTest, TriggersAndIgnore){
     EXPECT_FALSE(PhysicsQueries2D::circleCast(s, at(0, 4), 0.25f * M, down, 10 * M, masked).hit);
     std::vector<ColliderRef2D> colliders;
     EXPECT_EQ(PhysicsQueries2D::overlapAreaAll(s, at(-5, -1), at(5, 5), colliders, masked), 0u);
+}
+
+TEST_P(PhysicsQueries2DTest, BodiesOutOfTheSimulationLeaveTheQueriesAtOnce){
+    // #1055 in 2D: a GameObject deactivated (itself or a parent) leaves the queries when it goes,
+    // not at the next step's sync, as a disabled Rigidbody 2D always did. A started scene (its
+    // scripts' awake) is told of the GameObjects that go inactive, as a game's is
+    Scene* s = scene.get();
+    const Entity self = box(Vector2(0, 0), Vector2(1, 1));
+    const Entity parent = test::makeTransformEntity(*scene);
+    Transform& parentTransform = scene->getComponent<Transform>(parent);
+    parentTransform.position = Vector3(5 * M, 0.0f, 0.0f);
+    parentTransform.needUpdate = true;
+    const Entity child = box(Vector2(0, 0), Vector2(1, 1));
+    scene->addEntityChild(parent, child, false);
+    const Entity disabled = box(Vector2(10, 0), Vector2(1, 1), BodyType::DYNAMIC);
+    step();
+    ScriptRuntime::awakeScene(s);
+
+    std::vector<ColliderRef2D> colliders;
+    const size_t before[3] = {PhysicsQueries2D::overlapPointAll(s, at(0, 0), colliders), PhysicsQueries2D::overlapPointAll(s, at(5, 0), colliders),
+                              PhysicsQueries2D::overlapPointAll(s, at(10, 0), colliders)};
+    scene->setEntityActive(self, false);
+    scene->setEntityActive(parent, false);
+    Rigidbody2D(s, disabled).setEnabled(false);
+    const size_t off[3] = {PhysicsQueries2D::overlapPointAll(s, at(0, 0), colliders), PhysicsQueries2D::overlapPointAll(s, at(5, 0), colliders),
+                           PhysicsQueries2D::overlapPointAll(s, at(10, 0), colliders)};
+    const bool rayOff = Physics2D::raycast(s, at(0, 3), Vector2(0, -1), 10 * M).hit;
+    scene->setEntityActive(self, true);
+    scene->setEntityActive(parent, true);
+    Rigidbody2D(s, disabled).setEnabled(true);
+    step();
+    const size_t on[3] = {PhysicsQueries2D::overlapPointAll(s, at(0, 0), colliders), PhysicsQueries2D::overlapPointAll(s, at(5, 0), colliders),
+                          PhysicsQueries2D::overlapPointAll(s, at(10, 0), colliders)};
+    ScriptRuntime::forgetScene(s);
+
+    const char* names[3] = {"the GameObject deactivated", "the child of a parent deactivated", "the disabled Rigidbody 2D"};
+    for (int i = 0; i < 3; i++){
+        EXPECT_EQ(before[i], 1u) << names[i];
+        EXPECT_EQ(off[i], 0u) << names[i];
+        EXPECT_EQ(on[i], 1u) << names[i] << ", back at the step";
+    }
+    EXPECT_FALSE(rayOff) << "the ray through the deactivated GameObject";
 }
 
 INSTANTIATE_TEST_SUITE_P(PointsPerMeter, PhysicsQueries2DTest, ::testing::Values(64.0f, 1.0f));

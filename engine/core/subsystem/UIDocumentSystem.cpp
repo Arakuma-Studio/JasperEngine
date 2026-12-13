@@ -24,6 +24,11 @@
 #include "object/Camera.h"
 #include "object/ui/UIElementInternal.h"
 #include "component/CameraComponent.h"
+#include "util/OffscreenIndicator.h"
+#include "physics/PhysicsQueryOptions.h"
+#ifdef JASPERENGINE_PHYSICS_3D
+#include "registry/PhysicsLayers.h"
+#endif
 
 #include <atomic>
 
@@ -473,6 +478,15 @@ void UIDocumentSystem::toContext(float& x, float& y) const{
 
 bool UIDocumentSystem::setWorldAnchor(Entity entity, const UIElement& element, Scene* targetScene, Entity target, Vector3 offset,
                                       Entity camera, std::string& error){
+    if (!setWorldAnchor(entity, element, targetScene, target, offset, camera, UIWorldAnchorOptions(), error))
+        return false;
+    // #258's anchor: positions only, as before (no state for CSS, no cost added)
+    worldAnchors.back().writesState = false;
+    return true;
+}
+
+bool UIDocumentSystem::setWorldAnchor(Entity entity, const UIElement& element, Scene* targetScene, Entity target, Vector3 offset,
+                                      Entity camera, const UIWorldAnchorOptions& options, std::string& error){
     Rml::Element* rmlElement = UIElementAccess::get(element);
     auto document = documents.find(entity);
     if (!rmlElement || document == documents.end() || rmlElement->GetOwnerDocument() != document->second){
@@ -487,6 +501,14 @@ bool UIDocumentSystem::setWorldAnchor(Entity entity, const UIElement& element, S
         error = "no scene to follow";
         return false;
     }
+    if (!std::isfinite(options.margin) || options.margin < 0.0f){
+        error = "margin is in document px: 0 or more";
+        return false;
+    }
+    if (!std::isfinite(options.maxDistance) || options.maxDistance < 0.0f){
+        error = "maxDistance is in world units: 0 (no limit) or more";
+        return false;
+    }
     clearWorldAnchor(element);
     WorldAnchor anchor;
     anchor.element = std::make_shared<UIElement>(element);
@@ -495,6 +517,7 @@ bool UIDocumentSystem::setWorldAnchor(Entity entity, const UIElement& element, S
     anchor.target = target;
     anchor.offset = offset;
     anchor.camera = camera;
+    anchor.options = options;
     worldAnchors.push_back(std::move(anchor));
     return true;
 }
@@ -502,6 +525,13 @@ bool UIDocumentSystem::setWorldAnchor(Entity entity, const UIElement& element, S
 bool UIDocumentSystem::clearWorldAnchor(const UIElement& element){
     for (auto it = worldAnchors.begin(); it != worldAnchors.end(); ++it){
         if (*it->element == element){
+            // its state for CSS goes with it (left, top and visibility stay, as before)
+            if (Rml::Element* rmlElement = UIElementAccess::get(element)){
+                for (const char* name : {"data-offscreen", "data-occluded", "data-in-range"})
+                    rmlElement->RemoveAttribute(name);
+                rmlElement->RemoveProperty("--anchor-angle");
+                rmlElement->RemoveProperty("--anchor-distance");
+            }
             worldAnchors.erase(it);
             return true;
         }
@@ -518,7 +548,25 @@ size_t UIDocumentSystem::getWorldAnchorCount(Entity entity) const{
     return count;
 }
 
-bool UIDocumentSystem::resolveWorldAnchor(const WorldAnchor& anchor, Vector3& canvasPoint) const{
+bool UIDocumentSystem::getWorldAnchorState(const UIElement& element, UIWorldAnchorState& out) const{
+    for (const WorldAnchor& anchor : worldAnchors){
+        if (*anchor.element == element){
+            out = anchor.state;
+            return true;
+        }
+    }
+    return false;
+}
+
+void UIDocumentSystem::forEachWorldAnchor(Entity entity, const std::function<void(const UIElement&, Scene*, Entity, const Vector3&,
+                                                                                     const UIWorldAnchorOptions&, const UIWorldAnchorState&)>& visit) const{
+    for (const WorldAnchor& anchor : worldAnchors){
+        if (anchor.document == entity && anchor.element->isValid())
+            visit(*anchor.element, anchor.targetScene, anchor.target, anchor.offset, anchor.options, anchor.state);
+    }
+}
+
+bool UIDocumentSystem::resolveWorldAnchor(const WorldAnchor& anchor, AnchorView& view) const{
     // a scene that stopped is not read: only its pointer is compared
     Scene* target = anchor.targetScene;
     if (target != scene && !Engine::isSceneRunning(target))
@@ -534,15 +582,104 @@ bool UIDocumentSystem::resolveWorldAnchor(const WorldAnchor& anchor, Vector3& ca
     if (cameraEntity == NULL_ENTITY || !target->isEntityCreated(cameraEntity) || !target->findComponent<CameraComponent>(cameraEntity) ||
         !target->findComponent<Transform>(cameraEntity))
         return false;
-    canvasPoint = Camera(target, cameraEntity).worldToScreenPoint(point);
-    return canvasPoint.z > 0.0f && std::isfinite(canvasPoint.x) && std::isfinite(canvasPoint.y);
+    const Camera camera(target, cameraEntity);
+    view.world = point;
+    view.canvas = camera.worldToScreenPoint(point);
+    view.eye = camera.worldToViewPoint(point);
+    view.orthographic = camera.isOrthographicProjection();
+    view.cameraPosition = GameObject(target, cameraEntity).getWorldPosition();
+    view.distance = (point - view.cameraPosition).length();
+    // where an occlusion ray starts: the camera, or for an orthographic one the point on its plane
+    // (its rays are parallel to its view)
+    view.rayOrigin = view.cameraPosition;
+    if (view.orthographic){
+        const Vector3 forward = GameObject(target, cameraEntity).getWorldRotation() * Vector3(0.0f, 0.0f, -1.0f);
+        view.rayOrigin = point - forward * (-view.eye.z);
+    }
+    return std::isfinite(view.eye.x) && std::isfinite(view.eye.y) && std::isfinite(view.eye.z);
+}
+
+bool UIDocumentSystem::testAnchorOcclusion(const WorldAnchor& anchor, const AnchorView& view){
+#ifdef JASPERENGINE_PHYSICS_3D
+    occlusionTests++;
+    const Vector3 toPoint = view.world - view.rayOrigin;
+    const float distance = toPoint.length();
+    if (!(distance > 1e-4f))
+        return false;
+    // the target's whole hierarchy (every GameObject under its root) is never what hides it: the
+    // nearest hit outside it counts
+    Scene* target = anchor.targetScene;
+    const Entity root = (anchor.target != NULL_ENTITY && target->findComponent<Transform>(anchor.target))
+                            ? target->findOldestParent(anchor.target) : NULL_ENTITY;
+    QueryOptions options;
+    options.layerMask = anchor.options.occlusionLayers;
+    options.triggers = QueryTriggerInteraction::IGNORE;
+    // a hair short of the point: a collider whose surface it sits on does not hide it
+    const std::vector<RayReturn> hits = Physics::raycastAll(target, view.rayOrigin, toPoint * (1.0f / distance),
+                                                            std::max(0.0f, distance - 0.01f), options);
+    for (const RayReturn& hit : hits){
+        if (root == NULL_ENTITY || !target->isEntityCreated(hit.body) || target->findOldestParent(hit.body) != root)
+            return true;
+    }
+    return false;
+#else
+    (void)anchor;
+    (void)view;
+    return false;
+#endif
 }
 
 void UIDocumentSystem::updateWorldAnchors(bool late){
     if (worldAnchors.empty() || !context)
         return;
     Rml::Context* rmlContext = context->getRmlContext();
+    const Rml::Vector2i dimensions = context->getDimensions();
     bool changed = false;
+
+    // the occlusion budget: the next OCCLUSION_TESTS_PER_FRAME anchors that ask for it, round robin
+    // (the late pass tests nothing: the update's results hold)
+    // one budget a frame: the update pass tests, the late pass keeps those results
+    if (!late)
+        occlusionTests = 0;
+    if (!late){
+        size_t asking = 0;
+        for (WorldAnchor& anchor : worldAnchors){
+            anchor.testOcclusion = false;
+            if (anchor.options.occlusion) asking++;
+        }
+        if (asking > 0){
+            const size_t budget = std::min(asking, OCCLUSION_TESTS_PER_FRAME);
+            const size_t first = occlusionCursor % asking;
+            size_t index = 0;
+            for (WorldAnchor& anchor : worldAnchors){
+                if (!anchor.options.occlusion) continue;
+                const size_t turn = (index + asking - first) % asking;
+                anchor.testOcclusion = turn < budget;
+                index++;
+            }
+            occlusionCursor = (first + budget) % asking;
+        }
+    }
+
+    // the clamp area: the document's viewport inside the safe area's insets (document px), each
+    // anchor's margin inside that
+    const EdgeInsets insets = Screen::getSafeAreaInsets();
+    const float safeWidth = Screen::getSafeAreaCanvasWidth();
+    const float safeHeight = Screen::getSafeAreaCanvasHeight();
+    const float sx = safeWidth > 0.0f ? (float)dimensions.x / safeWidth : 0.0f;
+    const float sy = safeHeight > 0.0f ? (float)dimensions.y / safeHeight : 0.0f;
+    const float left = std::max(0.0f, insets.left * sx), top = std::max(0.0f, insets.top * sy);
+    const float right = std::max(0.0f, insets.right * sx), bottom = std::max(0.0f, insets.bottom * sy);
+
+    auto setFlag = [&](Rml::Element* element, const char* name, bool on, int8_t& written){
+        if (written == (on ? 1 : 0))
+            return;
+        if (on) element->SetAttribute(name, Rml::String());
+        else element->RemoveAttribute(name);
+        written = on ? 1 : 0;
+        changed = true;
+    };
+
     for (size_t i = 0; i < worldAnchors.size();){
         WorldAnchor& anchor = worldAnchors[i];
         Rml::Element* element = UIElementAccess::get(*anchor.element);
@@ -551,11 +688,47 @@ void UIDocumentSystem::updateWorldAnchors(bool late){
             worldAnchors.erase(worldAnchors.begin() + (std::ptrdiff_t)i);
             continue;
         }
-        Vector3 point;
-        if (resolveWorldAnchor(anchor, point)){
-            float x = point.x;
-            float y = point.y;
-            toContext(x, y);
+        i++;
+        UIWorldAnchorState& state = anchor.state;
+        AnchorView view;
+        state.resolved = resolveWorldAnchor(anchor, view);
+        if (!state.resolved){
+            state.onscreen = false;
+            state.clamped = false;
+            if (!anchor.hidden){
+                element->SetProperty(Rml::PropertyId::Visibility, Rml::Property(Rml::Style::Visibility::Hidden));
+                anchor.hidden = true;
+                changed = true;
+            }
+            state.hidden = true;
+            continue;
+        }
+
+        float px = view.canvas.x;
+        float py = view.canvas.y;
+        toContext(px, py);
+        // the margin is where a clamped element waits; Hide counts the whole safe area as the screen
+        const float margin = anchor.options.clamp ? anchor.options.margin : 0.0f;
+        const Rect area(left + margin, top + margin, std::max(0.0f, (float)dimensions.x - left - right - 2.0f * margin),
+                        std::max(0.0f, (float)dimensions.y - top - bottom - 2.0f * margin));
+        // the eye's x and y in document px per view unit do not matter: only their side does
+        const IndicatorResult result = computeIndicator(view.eye, Vector2(px, py), view.orthographic, area,
+                                                        anchor.options.clamp ? IndicatorClamp::Rect : IndicatorClamp::None);
+        state.onscreen = result.inside;
+        state.clamped = result.clamped;
+        state.angle = result.angle;
+        state.distance = view.distance;
+        state.inRange = anchor.options.maxDistance <= 0.0f || view.distance <= anchor.options.maxDistance;
+        if (anchor.testOcclusion && !late)
+            state.occluded = testAnchorOcclusion(anchor, view);
+        else if (!anchor.options.occlusion)
+            state.occluded = false;
+
+        // Hide (the default, #258's rule): hidden while behind the camera; Clamp: shown on the edge
+        const bool show = anchor.options.clamp || (view.canvas.z > 0.0f && std::isfinite(view.canvas.x) && std::isfinite(view.canvas.y));
+        if (show){
+            const float x = result.point.x;
+            const float y = result.point.y;
             if (!anchor.written || anchor.hidden || x != anchor.left || y != anchor.top){
                 element->SetProperty(Rml::PropertyId::Left, Rml::Property(x, Rml::Unit::PX));
                 element->SetProperty(Rml::PropertyId::Top, Rml::Property(y, Rml::Unit::PX));
@@ -572,7 +745,32 @@ void UIDocumentSystem::updateWorldAnchors(bool late){
             anchor.hidden = true;
             changed = true;
         }
-        i++;
+        state.hidden = anchor.hidden;
+        state.x = anchor.left;
+        state.y = anchor.top;
+
+        // the state for CSS: attributes on change, custom properties when their step changes
+        if (!anchor.writesState)
+            continue;
+        setFlag(element, "data-offscreen", !result.inside, anchor.offscreenAttribute);
+        setFlag(element, "data-occluded", state.occluded, anchor.occludedAttribute);
+        setFlag(element, "data-in-range", state.inRange, anchor.inRangeAttribute);
+        const int32_t angleStep = (int32_t)std::lround(state.angle * 2.0f) % 720;
+        if (angleStep != anchor.angleStep){
+            char value[32];
+            std::snprintf(value, sizeof(value), "%gdeg", (double)angleStep * 0.5);
+            element->SetProperty("--anchor-angle", value);
+            anchor.angleStep = angleStep;
+            changed = true;
+        }
+        const int32_t distanceStep = (int32_t)std::lround(std::min(state.distance, 1.0e8f) * 10.0f);
+        if (distanceStep != anchor.distanceStep){
+            char value[32];
+            std::snprintf(value, sizeof(value), "%g", (double)distanceStep * 0.1);
+            element->SetProperty("--anchor-distance", value);
+            anchor.distanceStep = distanceStep;
+            changed = true;
+        }
     }
     // after the update's layout: lay out again what moved (positions only, an absolute element's
     // left and top need no new layout of the document)

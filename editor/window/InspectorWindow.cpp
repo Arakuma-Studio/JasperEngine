@@ -54,6 +54,7 @@
 #include "profiler/Profile.h"
 #include "command/PlayChangeReview.h"
 #include "command/type/RemovePreservedComponentCmd.h"
+#include "command/type/SceneStringTablesCmd.h"
 #include "StreamPreserved.h"
 #include "DocumentFile.h"
 #include "window/CanvasScalerFields.h"
@@ -2189,6 +2190,80 @@ void editor::InspectorWindow::drawSceneHtmlUi(SceneProject* sceneProject, ImGuiT
         "Project Settings > Graphics > HTML UI MSAA (Auto: 1 sample on phones and the web, 4 on desktop). More samples smooth "
         "rotated and curved edges at more GPU memory; rounded boxes and clips antialias at any count.");
     ImGui::EndTable();
+}
+
+// Scene Settings > Localization > String Tables (content-bundles R48): the tables the scene's texts
+// come from, so the bundle holding the scene carries them and no others. Every change is one step of
+// the scene's history.
+static void drawSceneStringTablesRows(editor::Project* project, editor::SceneProject* sceneProject, ImGuiTableFlags tableFlags){
+    ImGui::SeparatorText("Localization");
+    if (!ImGui::BeginTable("scene_string_tables_table", 2, tableFlags))
+        return;
+    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("String Tables").x + ImGui::GetStyle().CellPadding.x * 2.0f);
+    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("String Tables");
+    ImGui::SetItemTooltip("The String Tables this scene's texts come from. A content bundle holding the scene carries these tables "
+                          "(and those its UI documents, Text components and scripts name), not the other scenes' tables.");
+    ImGui::TableSetColumnIndex(1);
+
+    const uint32_t sceneId = sceneProject->id;
+    std::vector<AssetRef> tables = sceneProject->stringTables;
+    bool changed = false;
+    ImGui::BeginDisabled(sceneProject->playState != editor::ScenePlayState::STOPPED);
+    int removed = -1;
+    for (size_t i = 0; i < tables.size(); i++){
+        ImGui::PushID(static_cast<int>(i));
+        const bool missing = project->getAssetDatabase().getPath(tables[i].guid).empty();
+        if (ImGui::SmallButton("Remove")) removed = static_cast<int>(i);
+        ImGui::SameLine();
+        if (missing) ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "%s (missing)", tables[i].path.c_str());
+        else ImGui::TextUnformatted(tables[i].path.c_str());
+        ImGui::PopID();
+    }
+    if (removed >= 0){
+        tables.erase(tables.begin() + removed);
+        changed = true;
+    }
+
+    // Add: the project's tables not listed yet, or one dropped from the Project window
+    std::vector<AssetRef> candidates;
+    project->getAssetDatabase().forEachAsset([&](const editor::AssetDatabase::AssetInfo& info){
+        if (info.type != AssetType::StringTable) return;
+        if (std::none_of(tables.begin(), tables.end(), [&info](const AssetRef& listed){ return listed.guid == info.guid; }))
+            candidates.emplace_back(info.path, info.guid);
+    });
+    std::sort(candidates.begin(), candidates.end());
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##AddStringTable", candidates.empty() ? "No other String Tables" : "Add String Table...")){
+        for (const AssetRef& candidate : candidates){
+            if (ImGui::Selectable(candidate.path.c_str())){
+                tables.push_back(candidate);
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::BeginDragDropTarget()){
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("resource_files")){
+            for (const std::string& dropped : editor::Util::getStringsFromPayload(payload)){
+                AssetRef table;
+                std::string why;
+                const std::string relative = editor::FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(editor::FileUtils::pathFromUtf8(dropped)));
+                if (!editor::SceneStringTablesCmd::tableRef(*project, relative, table, why)) continue;
+                if (std::none_of(tables.begin(), tables.end(), [&table](const AssetRef& listed){ return listed.guid == table.guid; })){
+                    tables.push_back(table);
+                    changed = true;
+                }
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+    ImGui::EndDisabled();
+    ImGui::EndTable();
+    if (changed) editor::CommandHandle::get(sceneId)->addCommandNoMerge(new editor::SceneStringTablesCmd(project, sceneId, std::move(tables)));
 }
 
 // Unity's mask field label: Nothing, Everything, the one layer's name, or Mixed...
@@ -15379,8 +15454,9 @@ void editor::InspectorWindow::show(){
                 ImGui::EndTable();
             }
 
-            // every scene type: its screen documents
+            // every scene type: its screen documents and the String Tables of its texts
             drawSceneHtmlUi(sceneProject, tableFlags);
+            drawSceneStringTablesRows(project, sceneProject, tableFlags);
 
             ImGui::SeparatorText("Fixed Resolution");
             // R4: a Pixel Perfect Camera on the main camera drives the target instead

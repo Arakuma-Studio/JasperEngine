@@ -20,6 +20,7 @@
 #include "component/Transform.h"
 #include "math/Ray.h"
 #include "object/Model.h"
+#include "object/physics/Rigidbody.h"
 #include "physics/PhysicsQueries3D.h"
 #include "pool/TextureDataPool.h"
 #include "registry/PhysicsLayers.h"
@@ -48,6 +49,16 @@ namespace {
     constexpr float DT = 1.0f / 60.0f;
     constexpr float EPS = 1.0e-3f;
     const Vector3 DOWN(0.0f, -1.0f, 0.0f);
+
+    // the scene's scripts started (ScriptRuntime::awakeScene) for the test's scope: a started
+    // scene is told of the GameObjects that go inactive, as a game's is
+    struct StartedScene{
+        Scene* scene;
+        explicit StartedScene(Scene* started): scene(started){ ScriptRuntime::awakeScene(scene); }
+        ~StartedScene(){ ScriptRuntime::forgetScene(scene); }
+        StartedScene(const StartedScene&) = delete;
+        StartedScene& operator=(const StartedScene&) = delete;
+    };
 
     class PhysicsQueries3DTest : public ::testing::Test {
     protected:
@@ -538,6 +549,91 @@ TEST_F(PhysicsQueries3DTest, APausedGameSceneStillGetsItsBodiesFromItsLoad){
     physics->setPaused(false);
     scene->fixedUpdate(DT);
     EXPECT_TRUE(Physics::raycast(scene.get(), Vector3(-5, 0, 0), Vector3(1, 0, 0), 10.0f).hit);
+}
+
+TEST_F(PhysicsQueries3DTest, BodiesOutOfTheSimulationLeaveTheQueriesAtOnce){
+    // #1055: the exported player's first frame runs no fixed step (its delta is 0), so pooled
+    // GameObjects deactivated in start() stayed in the world for the onUpdate queries of that
+    // frame; a later script's query in any frame without a step saw them too. A body out of the
+    // simulation leaves the world when it goes out, not at the next step's sync: the GameObject
+    // itself, a parent, a body with a trigger collider beside its solid one (its trigger
+    // companion), and a disabled Rigidbody. No step runs between the switch and the queries.
+    Scene* s = scene.get();
+    const Entity self = body(Vector3(0, 0, 0), {boxCollider(Vector3(1, 1, 1))}, BodyType::KINEMATIC);
+    const Entity parent = entityAt(Vector3(10, 0, 0));
+    const Entity child = test::makeTransformEntity(*scene, parent);
+    RigidbodyComponent childBody;
+    childBody.type = BodyType::KINEMATIC;
+    childBody.colliders = {boxCollider(Vector3(1, 1, 1))};
+    scene->addComponent<RigidbodyComponent>(child, childBody);
+    const Entity mixed = body(Vector3(20, 0, 0), {boxCollider(Vector3(1, 1, 1)), sphereCollider(2.0f, true)}, BodyType::KINEMATIC);
+    const Entity disabled = body(Vector3(30, 0, 0), {boxCollider(Vector3(1, 1, 1))}, BodyType::DYNAMIC);
+    scene->getComponent<RigidbodyComponent>(disabled).gravityFactor = 0.0f;
+    step();
+    const StartedScene started(s);
+    ASSERT_FALSE(scene->getComponent<RigidbodyComponent>(mixed).triggerBody.IsInvalid()) << "the trigger collider has a companion body";
+
+    QueryOptions withTriggers;
+    withTriggers.triggers = QueryTriggerInteraction::COLLIDE;
+    std::vector<ColliderRef> colliders;
+    const auto found = [&](Vector3 at){ return PhysicsQueries3D::overlapSphere(s, at, 0.1f, colliders, withTriggers); };
+    const auto rayHits = [&](Vector3 at){ return Physics::raycast(s, at + Vector3(0, 5, 0), DOWN, 10.0f, withTriggers).hit; };
+    ASSERT_EQ(found(Vector3(0, 0, 0)), 1u);
+    ASSERT_EQ(found(Vector3(10, 0, 0)), 1u);
+    ASSERT_EQ(found(Vector3(21.5f, 0, 0)), 1u) << "the trigger collider, out of the solid box";
+    ASSERT_EQ(found(Vector3(30, 0, 0)), 1u);
+
+    scene->setEntityActive(self, false);
+    scene->setEntityActive(parent, false);
+    scene->setEntityActive(mixed, false);
+    Rigidbody(s, disabled).setEnabled(false);
+    EXPECT_EQ(found(Vector3(0, 0, 0)), 0u) << "the GameObject deactivated";
+    EXPECT_FALSE(rayHits(Vector3(0, 0, 0))) << "the GameObject deactivated";
+    EXPECT_EQ(found(Vector3(10, 0, 0)), 0u) << "the child of a parent deactivated";
+    EXPECT_FALSE(rayHits(Vector3(10, 0, 0))) << "the child of a parent deactivated";
+    EXPECT_EQ(found(Vector3(20, 0, 0)), 0u) << "the solid collider";
+    EXPECT_EQ(found(Vector3(21.5f, 0, 0)), 0u) << "the trigger collider";
+    EXPECT_EQ(found(Vector3(30, 0, 0)), 0u) << "the disabled Rigidbody";
+    EXPECT_FALSE(rayHits(Vector3(30, 0, 0))) << "the disabled Rigidbody";
+
+    // the step's sync brings them back
+    scene->setEntityActive(self, true);
+    scene->setEntityActive(parent, true);
+    scene->setEntityActive(mixed, true);
+    Rigidbody(s, disabled).setEnabled(true);
+    step();
+    EXPECT_EQ(found(Vector3(0, 0, 0)), 1u);
+    EXPECT_EQ(found(Vector3(10, 0, 0)), 1u);
+    EXPECT_EQ(found(Vector3(21.5f, 0, 0)), 1u);
+    EXPECT_EQ(found(Vector3(30, 0, 0)), 1u);
+    ASSERT_EQ(found(Vector3(10, 0, 0)), 1u);
+    EXPECT_EQ(colliders[0].entity, child);
+}
+
+TEST_F(PhysicsQueries3DTest, OffAndOnInOneFrameIsOffThenOn){
+    // #1055's consequence, as switching off, a step, then on always did (#432): a body that went
+    // out of the world comes back at rest at the step, even switched on again before that step;
+    // what rested on a body that goes is woken as the step's removal wakes it
+    Scene* s = scene.get();
+    const Entity floor = body(Vector3(0, -0.5f, 0), {boxCollider(Vector3(10, 1, 10))});
+    const Entity crate = body(Vector3(0, 0.5f, 0), {boxCollider(Vector3(1, 1, 1))}, BodyType::DYNAMIC);
+    const Entity thrown = body(Vector3(20, 5, 0), {sphereCollider(0.5f)}, BodyType::DYNAMIC);
+    scene->getComponent<RigidbodyComponent>(thrown).gravityFactor = 0.0f;
+    step();
+    const StartedScene started(s);
+    for (int i = 0; i < 240 && !Rigidbody(s, crate).isSleeping(); i++){
+        step();
+    }
+    ASSERT_TRUE(Rigidbody(s, crate).isSleeping()) << "the crate rests on the floor";
+
+    Rigidbody(s, thrown).setLinearVelocity(Vector3(5, 0, 0));
+    scene->setEntityActive(thrown, false);
+    scene->setEntityActive(thrown, true);
+    scene->setEntityActive(floor, false);
+    EXPECT_FALSE(Rigidbody(s, crate).isSleeping()) << "woken when the floor went";
+    step();
+    EXPECT_NEAR(Rigidbody(s, thrown).getLinearVelocity().x, 0.0f, 1.0e-3f) << "back at rest";
+    EXPECT_LT(Rigidbody(s, crate).getLinearVelocity().y, 0.0f) << "the crate falls";
 }
 
 }  // namespace PhysicsQueries3DTest_cpp

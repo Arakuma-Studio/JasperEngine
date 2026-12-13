@@ -4,6 +4,10 @@
 // Spec S53 R14 (AC9): SetAssetMetaCmd tells every write listener, so a texture's and a model's
 // import settings applied in one session both queue their cooks again (one listener slot let the
 // queue attached last silence the other), and one listener going leaves the others.
+// S14 R2 (Deviations 30, #993): opening a project and letting its texture cooks settle writes the
+// inferred settings of a texture into its .meta only from its first use, once, said on one Console
+// line; a texture nothing uses keeps its meta (Unity's or the editor's) byte for byte, and a reopen
+// writes nothing.
 
 #include <gtest/gtest.h>
 
@@ -14,9 +18,16 @@
 #include "command/type/SetAssetMetaCmd.h"
 #include "model/ModelCookQueue.h"
 #include "texture/TextureCookQueue.h"
+#include "Out.h"
+#include "util/PngWriter.h"
 
+#include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <map>
 #include <memory>
+#include <sstream>
+#include <thread>
 
 namespace SetAssetMetaCmdTest_cpp {
 
@@ -104,6 +115,218 @@ TEST(SetAssetMetaCmd, TextureAndModelAppliesBothRecook){
     textures.attach(nullptr);
     models.attach(nullptr);
     closeProject(*project);
+}
+
+namespace {
+
+    void metaOnOpenWrite(const fs::path& path, const std::string& text){
+        fs::create_directories(path.parent_path());
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << text;
+    }
+
+    std::string metaOnOpenRead(const fs::path& path){
+        std::ifstream in(path, std::ios::binary);
+        std::ostringstream text;
+        text << in.rdbuf();
+        return text.str();
+    }
+
+    void metaOnOpenPng(const fs::path& path){
+        const unsigned char pixels[4 * 4 * 4] = {200, 40, 40, 255};
+        fs::create_directories(path.parent_path());
+        ASSERT_TRUE(writePng(path, 4, 4, 4, pixels, 4 * 4));
+    }
+
+    // every file of the project but the editor's own folder, by content
+    std::map<std::string, std::string> metaOnOpenFiles(const fs::path& root){
+        std::map<std::string, std::string> files;
+        for (const fs::directory_entry& entry : fs::recursive_directory_iterator(root)){
+            const fs::path relative = entry.path().lexically_relative(root);
+            if (!entry.is_regular_file() || *relative.begin() == ".jasperengine")
+                continue;
+            files[relative.generic_string()] = metaOnOpenRead(entry.path());
+        }
+        return files;
+    }
+
+    std::vector<std::string> metaOnOpenChanged(const std::map<std::string, std::string>& before, const std::map<std::string, std::string>& after){
+        std::vector<std::string> changed;
+        for (const auto& [path, text] : after){
+            auto it = before.find(path);
+            if (it == before.end() || it->second != text) changed.push_back(path);
+        }
+        for (const auto& [path, text] : before)
+            if (!after.count(path)) changed.push_back(path + " (removed)");
+        return changed;
+    }
+
+    std::vector<std::string> metaOnOpenLines(uint64_t since){
+        std::vector<std::string> lines;
+        for (const jasperengine::editor::LogEntry& entry : Out::getLogsSince(since))
+            if (entry.message.rfind("Texture import:", 0) == 0) lines.push_back(entry.message);
+        return lines;
+    }
+
+    // what the editor's loop does once a project is open: the asset scan, then the texture queue's
+    // scan of every texture, until its plans, cooks and meta writes are done
+    std::unique_ptr<Project> metaOnOpenOpen(const fs::path& dir){
+        auto project = std::make_unique<Project>();
+        project->setSkipProjectLock(true);
+        if (!project->loadProject(dir, false))
+            return nullptr;
+        project->getAssetIndex().waitUntilReady();
+        TextureCookQueue& queue = TextureCookQueue::get();
+        queue.attach(project.get());
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(240);
+        do {
+            project->updateAssetScan();
+            queue.update();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        } while (queue.isBusy() && std::chrono::steady_clock::now() < end);
+        return project;
+    }
+
+    void metaOnOpenClose(std::unique_ptr<Project>& project){
+        TextureCookQueue::get().attach(nullptr);
+        closeProject(*project);
+        project.reset();
+    }
+
+    YAML::Node metaOnOpenImporter(const std::string& text){
+        const YAML::Node root = YAML::Load(text);
+        return root["import"] ? root["import"]["textureImporter"] : YAML::Node();
+    }
+
+    // (a default YAML::Node is a defined null, true as a condition)
+    bool metaOnOpenHasImporter(const std::string& text){
+        const YAML::Node importer = metaOnOpenImporter(text);
+        return importer.IsDefined() && importer.IsMap();
+    }
+
+    const char* const UNITY_META_BODY =
+        "TextureImporter:\n"
+        "  serializedVersion: 12\n"
+        "  mipmaps:\n"
+        "    enableMipMap: 0\n"
+        "  spriteMode: 1\n"
+        "  spritePivot: {x: 0.5, y: 0.5}\n"
+        "  userData: \n"
+        "  assetBundleName: \n";
+
+    std::string unityMeta(const std::string& guid){
+        return "fileFormatVersion: 2\nguid: " + guid + "\n" + UNITY_META_BODY;
+    }
+
+    std::string engineMeta(const std::string& guid, const std::string& importer = std::string()){
+        return "metaVersion: 1\nguid: " + guid + "\n" + (importer.empty() ? std::string() : "import:\n  textureImporter:\n" + importer);
+    }
+
+    const char* const NO_REFERENCES = "    version: 1\n    type: default\n    inferredFrom: no references\n";
+
+}
+
+TEST(TextureMetaOnOpen, OnlyAFirstUseWritesAndAReopenWritesNothing){
+    // the Console's store (main() starts it in the editor): what the open says is read from it
+    if (!Out::memorySinkId()) Out::startLogging();
+    jasperengine::test::TestTempDir dir{"meta-on-open"};
+    fs::copy(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/textures", dir.path(), fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    const fs::path ui = dir.path() / "assets" / "ui";
+    const std::map<std::string, std::string> metas = {
+        // nothing uses them: their metas stay as they are
+        {"unity_unused.png", unityMeta("1a2b3c4d5e6f40718293a4b5c6d7e801")},
+        {"engine_unused.png", engineMeta("1a2b3c4d5e6f40718293a4b5c6d7e802")},
+        {"provisional_unused.png", engineMeta("1a2b3c4d5e6f40718293a4b5c6d7e803", NO_REFERENCES)},
+        // used: their first use is written down once
+        {"unity_normal.png", unityMeta("1a2b3c4d5e6f40718293a4b5c6d7e804")},
+        {"engine_occlusion.png", engineMeta("1a2b3c4d5e6f40718293a4b5c6d7e805")},
+        // stored from no reference, used now: given way to the use, unless the use says the same
+        {"provisional_normal.png", engineMeta("1a2b3c4d5e6f40718293a4b5c6d7e806", NO_REFERENCES)},
+        {"provisional_colour.png", engineMeta("1a2b3c4d5e6f40718293a4b5c6d7e807", NO_REFERENCES)},
+        // the user's (a key an edit added): never touched
+        {"authored_normal.png", engineMeta("1a2b3c4d5e6f40718293a4b5c6d7e808", std::string(NO_REFERENCES) + "    maxSize: 256\n")},
+    };
+    for (const auto& [name, text] : metas){
+        metaOnOpenPng(ui / name);
+        metaOnOpenWrite(ui / (name + ".meta"), text);
+    }
+    auto slot = [](const char* key, const char* name){
+        return std::string(key) + ": {textureType: 2D, source: path, path: ui/" + name + ", minFilter: linear, magFilter: linear, wrapU: repeat, wrapV: repeat, releaseDataAfterLoad: true}\n";
+    };
+    metaOnOpenWrite(dir.path() / "materials" / "UiA.material",
+                    "name: materials/UiA.material\nbaseColorFactor: [1, 1, 1, 1]\n" + slot("baseColorTexture", "provisional_colour.png") +
+                    slot("normalTexture", "unity_normal.png") + slot("occlusionTexture", "engine_occlusion.png"));
+    metaOnOpenWrite(dir.path() / "materials" / "UiB.material",
+                    "name: materials/UiB.material\nbaseColorFactor: [1, 1, 1, 1]\n" + slot("normalTexture", "provisional_normal.png"));
+    metaOnOpenWrite(dir.path() / "materials" / "UiC.material",
+                    "name: materials/UiC.material\nbaseColorFactor: [1, 1, 1, 1]\n" + slot("normalTexture", "authored_normal.png"));
+
+    // the first open
+    const std::map<std::string, std::string> before = metaOnOpenFiles(dir.path());
+    uint64_t since = Out::lastLogId();
+    std::unique_ptr<Project> project = metaOnOpenOpen(dir.path());
+    ASSERT_TRUE(project);
+    ASSERT_FALSE(TextureCookQueue::get().isBusy()) << "the texture cooks settled";
+    // nothing uses sky.hdr: its type comes from its extension every session, in memory
+    TextureCookInputs sky;
+    ASSERT_TRUE(gatherTextureInputs(*project, "textures/sky.hdr", sky));
+    EXPECT_FALSE(sky.hasSettings);
+    EXPECT_EQ(sky.settings.resolvedType(), TextureImportType::HDR);
+    metaOnOpenClose(project);
+    const std::map<std::string, std::string> first = metaOnOpenFiles(dir.path());
+    EXPECT_FALSE(metaOnOpenHasImporter(first.at("assets/textures/sky.hdr.meta"))) << first.at("assets/textures/sky.hdr.meta");
+    for (const char* unused : {"unity_unused.png", "engine_unused.png", "provisional_unused.png", "provisional_colour.png", "authored_normal.png"}){
+        const std::string meta = std::string("assets/ui/") + unused + ".meta";
+        EXPECT_EQ(first.at(meta), before.at(meta)) << meta << " is byte-identical";
+    }
+    // a Unity meta gains only the import section: no metaVersion line of the editor's
+    const std::string unity = first.at("assets/ui/unity_normal.png.meta");
+    EXPECT_EQ(unity.rfind(before.at("assets/ui/unity_normal.png.meta"), 0), 0u) << unity;
+    EXPECT_EQ(unity.find("metaVersion"), std::string::npos) << unity;
+    EXPECT_EQ(metaOnOpenImporter(unity)["type"].as<std::string>(""), "normal") << unity;
+    EXPECT_NE(metaOnOpenImporter(unity)["inferredFrom"].as<std::string>("").find("UiA.material"), std::string::npos) << unity;
+    EXPECT_EQ(metaOnOpenImporter(first.at("assets/ui/engine_occlusion.png.meta"))["type"].as<std::string>(""), "single_channel");
+    const std::string provisional = first.at("assets/ui/provisional_normal.png.meta");
+    EXPECT_EQ(metaOnOpenImporter(provisional)["type"].as<std::string>(""), "normal") << provisional;
+    EXPECT_NE(metaOnOpenImporter(provisional)["inferredFrom"].as<std::string>("").find("UiB.material"), std::string::npos) << provisional;
+    // the fixture's own textures (no metas): a used one is written down at the first open, an unused one not
+    EXPECT_EQ(metaOnOpenImporter(first.at("assets/textures/normal.png.meta"))["type"].as<std::string>(""), "normal");
+    EXPECT_FALSE(metaOnOpenHasImporter(first.at("assets/textures/gradient.png.meta"))) << first.at("assets/textures/gradient.png.meta");
+    // one Console line, its count the metas whose import settings the open wrote
+    int importerWrites = 0;
+    for (const auto& [path, text] : first){
+        if (path.size() < 5 || path.compare(path.size() - 5, 5, ".meta") != 0) continue;
+        auto was = before.find(path);
+        if (!metaOnOpenHasImporter(text)) continue;
+        const bool had = was != before.end() && metaOnOpenHasImporter(was->second);
+        if (!had || YAML::Dump(metaOnOpenImporter(text)) != YAML::Dump(metaOnOpenImporter(was->second))) importerWrites++;
+    }
+    std::vector<std::string> lines = metaOnOpenLines(since);
+    ASSERT_EQ(lines.size(), 1u) << "one line for the open";
+    EXPECT_EQ(lines[0].rfind("Texture import: " + std::to_string(importerWrites) + " .meta file(s)", 0), 0u) << lines[0];
+    EXPECT_NE(lines[0].find("commit"), std::string::npos) << lines[0];
+
+    // the reopen: no file written, nothing said
+    since = Out::lastLogId();
+    project = metaOnOpenOpen(dir.path());
+    ASSERT_TRUE(project);
+    metaOnOpenClose(project);
+    const std::map<std::string, std::string> second = metaOnOpenFiles(dir.path());
+    EXPECT_EQ(metaOnOpenChanged(first, second), std::vector<std::string>()) << "files the reopen wrote";
+    EXPECT_EQ(metaOnOpenLines(since), std::vector<std::string>());
+
+    // an explicit edit: only its asset's meta changes, by its import section
+    project = metaOnOpenOpen(dir.path());
+    ASSERT_TRUE(project);
+    SetAssetMetaCmd edit(project.get(), "assets/ui/unity_unused.png", TextureImportSettings::metaKey, YAML::Load("{version: 1, maxSize: 256}"));
+    ASSERT_TRUE(edit.execute());
+    metaOnOpenClose(project);
+    const std::map<std::string, std::string> third = metaOnOpenFiles(dir.path());
+    EXPECT_EQ(metaOnOpenChanged(second, third), std::vector<std::string>{"assets/ui/unity_unused.png.meta"});
+    const std::string edited = third.at("assets/ui/unity_unused.png.meta");
+    EXPECT_EQ(edited.rfind(second.at("assets/ui/unity_unused.png.meta"), 0), 0u) << edited;
+    EXPECT_EQ(edited.find("metaVersion"), std::string::npos) << edited;
+    EXPECT_EQ(metaOnOpenImporter(edited)["maxSize"].as<int>(0), 256) << edited;
 }
 
 }  // namespace SetAssetMetaCmdTest_cpp

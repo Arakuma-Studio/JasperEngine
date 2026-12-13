@@ -15,9 +15,11 @@
 #include "util/Prefab.h"
 #include "util/Util.h"
 #include "audio/AudioImportRegistry.h"
+#include "bundle/BundleKeys.h"
 #include "animation/AnimationClipIO.h"
 #include "component/ActionComponent.h"
 #include "component/AudioSnapshotComponent.h"
+#include "component/AmbienceZoneComponent.h"
 #include "component/AudioSourceComponent.h"
 #include "util/LuaApiData.h"
 #include "player/PlayerModules.h"
@@ -298,6 +300,8 @@ namespace {
             for (const std::string& clip : scan.cueClips) add("soundlayer", clip, "animation clip with audio cues");
             for (const std::string& file : scan.dialogues) add("dialogue", file, "dialogue graph");
             for (const std::string& file : scan.visualEffects) add("vfx", file, "Visual Effect");
+            if (scan.bundleSigningKey) add("bundles", "Build Settings > Bundles", "the project has a bundle signing key");
+            if (scan.protectContent) add("bundles", "Project Settings > Player > Build", "Protect Content");
             for (const ModuleEvidence& need : scan.visualEffectNeeds) add(need.module, need.where, need.what);
             for (const std::string& source : scan.cppScripts)
                 for (const std::string& module : detectedModules()) add(module, source, "C++ script (it can use any engine code)");
@@ -407,6 +411,8 @@ namespace {
                 }
                 if (registry->findComponent<AudioSnapshotComponent>(entity) && registry->findComponent<ActionComponent>(entity))
                     add("soundlayer", content.label, "Mixer Snapshot action " + object);
+                // docs/specs/ambience-zones.md R17: its events play through the sound layer
+                if (registry->findComponent<AmbienceZoneComponent>(entity)) add("soundlayer", content.label, "Ambience Zone " + object);
                 if (has(registry->findComponent<UIDocumentComponent>(entity))) add("htmlui", content.label, "UI Document on " + object);
                 if (has(registry->findComponent<DialogueRunnerComponent>(entity))) add("dialogue", content.label, "Dialogue Runner on " + object);
                 if (has(registry->findComponent<VisualEffectComponent>(entity))) add("vfx", content.label, "Visual Effect on " + object);
@@ -689,6 +695,8 @@ ModuleScan ModuleUsageDetector::collect(Project* project) {
     ModuleScan scan;
     scan.stripEngineCode = project->isStripEngineCode();
     scan.navigationInBuilds = project->getNavigationSettings().includeInBuilds;
+    scan.bundleSigningKey = bundlekeys::hasSigningKey(project->getProjectPath());
+    scan.protectContent = project->isProtectContent();
     std::vector<std::string> importProblems;
     scan.audioImportTable = !AudioImportRegistry::collect(*project, importProblems).empty();
     const DebugSettings::Mode overlay = project->getDebugSettings().overlay;

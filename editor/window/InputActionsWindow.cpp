@@ -815,6 +815,89 @@ void InputActionsWindow::drawPathPicker(const std::string& bindingId){
     ImGui::EndPopup();
 }
 
+// Unity's processors of an analog control (Stick Deadzone min / max, a response curve, look
+// acceleration): each change is one op, so one undo step; in Play the binding's live values
+void InputActionsWindow::drawProcessors(const InputBindingDesc& binding){
+    auto setValue = [&](const char* key, InputJson value){
+        InputJson set = op("set");
+        set["binding"] = binding.id;
+        set["values"] = {{key, value}};
+        commit(set);
+    };
+    if (!ImGui::CollapsingHeader("Processors##BindingProcessors", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    ImGui::Indent();
+    // the processors shape analog controls; keys, buttons, the mouse and touch pass through
+    const InputControlKind kind = InputControlPath::parse(binding.path).kind;
+    if (kind != InputControlKind::GAMEPAD_AXIS && kind != InputControlKind::GAMEPAD_STICK && kind != InputControlKind::VIRTUAL)
+        ImGui::TextDisabled("%s", "Not used by this control: the processors shape gamepad sticks, axes and virtual controls.");
+    bool own = binding.deadzone.has_value();
+    if (ImGui::Checkbox("Override Deadzone", &own)) setValue("deadzone", own ? InputJson(InputActions::getDefaultDeadzone()) : InputJson());
+    ImGui::SetItemTooltip("The inner deadzone (Unity's Stick Deadzone Min): smaller magnitudes read 0. Off: the action's, else Project Settings > Input's.");
+    if (own){
+        float deadzone = *binding.deadzone;
+        ImGui::SliderFloat("Deadzone Min", &deadzone, 0.0f, 0.95f, "%.2f");
+        if (ImGui::IsItemDeactivatedAfterEdit()) setValue("deadzone", deadzone);
+    }
+    bool outer = binding.deadzoneMax.has_value();
+    if (ImGui::Checkbox("Outer Deadzone", &outer)) setValue("deadzone_max", outer ? InputJson(0.95f) : InputJson());
+    ImGui::SetItemTooltip("Unity's Stick Deadzone Max: a magnitude at or past it reads 1, so a stick that never reaches its rim still gives full.");
+    if (outer){
+        float max = *binding.deadzoneMax;
+        ImGui::SliderFloat("Deadzone Max", &max, 0.05f, 1.0f, "%.2f");
+        if (ImGui::IsItemDeactivatedAfterEdit()) setValue("deadzone_max", max);
+    }
+
+    const InputResponseCurve curve = binding.responseCurve ? *binding.responseCurve : InputResponseCurve();
+    static const char* const CURVES[] = {"Linear", "Quadratic", "Cubic", "Smooth", "Exponent"};
+    const int current = (int)curve.preset;
+    if (ImGui::BeginCombo("Response Curve", CURVES[current])){
+        for (int i = 0; i < 5; i++){
+            if (!ImGui::Selectable(CURVES[i], i == current) || i == current) continue;
+            if (i == (int)InputResponsePreset::LINEAR) setValue("response_curve", InputJson());
+            else if (i == (int)InputResponsePreset::EXPONENT) setValue("response_curve", 2.0f);
+            else setValue("response_curve", inputResponseCurveName(InputResponseCurve{(InputResponsePreset)i, 1.0f}));
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("How the magnitude past the deadzones maps to the value (the direction is kept): Quadratic and Cubic give "
+                          "fine aim near the centre, Smooth eases both ends, Exponent any power.");
+    if (curve.preset == InputResponsePreset::EXPONENT){
+        float exponent = curve.exponent;
+        ImGui::DragFloat("Exponent", &exponent, 0.05f, InputResponseCurve::MIN_EXPONENT, InputResponseCurve::MAX_EXPONENT, "%.2f",
+                         ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemDeactivatedAfterEdit()) setValue("response_curve", exponent);
+    }
+
+    bool accelerate = binding.lookAcceleration.has_value();
+    if (ImGui::Checkbox("Look Acceleration", &accelerate))
+        setValue("look_acceleration", accelerate ? InputJson::object() : InputJson());
+    ImGui::SetItemTooltip("Held past the threshold, the value is multiplied by a factor that grows to Max Multiplier over Ramp Time "
+                          "(unscaled seconds); under the threshold the factor is 1 again at once.");
+    if (accelerate){
+        const InputLookAcceleration& acceleration = *binding.lookAcceleration;
+        auto setAcceleration = [&](float threshold, float rampTime, float maxMultiplier){
+            setValue("look_acceleration", InputJson{{"threshold", threshold}, {"ramp_time", rampTime}, {"max_multiplier", maxMultiplier}});
+        };
+        float threshold = acceleration.threshold, rampTime = acceleration.rampTime, maxMultiplier = acceleration.maxMultiplier;
+        ImGui::SliderFloat("Threshold", &threshold, 0.05f, 1.0f, "%.2f");
+        if (ImGui::IsItemDeactivatedAfterEdit()) setAcceleration(threshold, acceleration.rampTime, acceleration.maxMultiplier);
+        ImGui::DragFloat("Ramp Time", &rampTime, 0.01f, 0.0f, 10.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemDeactivatedAfterEdit()) setAcceleration(acceleration.threshold, rampTime, acceleration.maxMultiplier);
+        ImGui::DragFloat("Max Multiplier", &maxMultiplier, 0.05f, 1.0f, 100.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemDeactivatedAfterEdit()) setAcceleration(acceleration.threshold, acceleration.rampTime, maxMultiplier);
+    }
+
+    // the live values while the game runs with this asset
+    if (project->isAnyScenePlaying() && InputActions::isLoaded()){
+        Vector2 raw, processed;
+        float multiplier = 1.0f;
+        if (InputActions::getBindingValues(binding.id, raw, processed, multiplier))
+            ImGui::TextDisabled("Raw (%.3f, %.3f) -> Processed (%.3f, %.3f)%s", raw.x, raw.y, processed.x, processed.y,
+                                multiplier > 1.0f ? (" x" + std::to_string(multiplier).substr(0, 4)).c_str() : "");
+    }
+    ImGui::Unindent();
+}
+
 void InputActionsWindow::drawBindingProperties(const InputBindingDesc& binding, bool isPart){
     auto setValue = [&](const char* key, InputJson value){
         InputJson set = op("set");
@@ -836,13 +919,7 @@ void InputActionsWindow::drawBindingProperties(const InputBindingDesc& binding, 
     bool invert = binding.invert;
     if (ImGui::Checkbox("Invert", &invert)) setValue("invert", invert);
     if (!binding.isComposite()){
-        bool own = binding.deadzone.has_value();
-        if (ImGui::Checkbox("Override Deadzone", &own)) setValue("deadzone", own ? InputJson(InputActions::getDefaultDeadzone()) : InputJson());
-        if (own){
-            float deadzone = *binding.deadzone;
-            ImGui::SliderFloat("Deadzone", &deadzone, 0.0f, 0.95f, "%.2f");
-            if (ImGui::IsItemDeactivatedAfterEdit()) setValue("deadzone", deadzone);
-        }
+        drawProcessors(binding);
         drawModifiers("Required Modifiers", "required_mods", binding.id, binding.requiredMods);
         drawModifiers("Forbidden Modifiers", "forbidden_mods", binding.id, binding.forbiddenMods);
     }

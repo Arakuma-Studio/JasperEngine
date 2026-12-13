@@ -24,7 +24,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"RayReturn", 0xa1f1ddc8u},
         {"Ray", 0x3727652du},
         {"Angle", 0x213e3b03u},
-        {"Base64", 0x811c9dc5u},
+        {"Base64", 0xb1bee96du},
         {"Color", 0xc47156c1u},
         {"Keyframe", 0x73fa28f4u},
         {"AnimationCurve", 0xdac0a235u},
@@ -40,7 +40,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"InputBinding", 0xca780f92u},
         {"InputAction", 0x82b8c81bu},
         {"InputActionMap", 0xcddbff0bu},
-        {"InputActions", 0xcd452d01u},
+        {"InputActions", 0x8db61bfcu},
         {"Log", 0xeeef4a57u},
         {"LogCategory", 0xe96f7290u},
         {"System", 0x83950f95u},
@@ -83,7 +83,8 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"MeshRaycast", 0x6b033ad7u},
         {"MeshOverlapHit", 0xc182acc9u},
         {"MeshRaycastHit", 0x79d628f8u},
-        {"Audio", 0xac3bc887u},
+        // (ambience-zones.md's setAmbience and getAmbience reviewed: which Sound Events play, nothing drawn)
+        {"Audio", 0x1cfd746fu},
         {"SoundHandle", 0x3606cf71u},
         // (S97's effects, Audio Source slots, load state and Load Type, Spatial Blend, AudioSystem.unload
         // reviewed: what a voice plays and how it is held; a slot is a child with a Transform and an
@@ -237,6 +238,25 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "getWaterVolume", "getSplineAnimate", "getRay", "getAnimationPlayer", "hasAnimationPlayer",
             "hasVertexAnimator", "getAnimator", "hasAnimator", "getTitleArt", "position", "rotation", "scale", "visible",
             "localMatrix", "modelMatrix", "normalMatrix"}},
+        // HTTP (NetClassesLua.cpp; content-bundles.md, Deviations: a game's bundle download flow is
+        // Http.get + Http.download + Bundles.compare/mount). Requests, their bytes, files, headers,
+        // JSON and progress are values and files, never something drawn. Not the texture from a URL:
+        // Http.getTexture decodes an image and HttpResponse.textureData hands it to the script to put
+        // on an Image or a material, and a texture slot that gets filled can select another variant
+        // (RenderSystem: a material's normalTexture present sets the variant's Nmp bit, HAS_NORMAL_MAP in
+        // ShaderVariantCompiler), so those two stay relevant. Bundles and SaveGame are no Lua API
+        // classes (luaL_newlib tables, which the scan never counts): Bundles.mount registers scenes
+        // whose variants their bundle ships, cooked by the same collector as a build's scenes
+        // (BundleClosure, R33; one nobody shipped takes the nearest shipped variant with a warning on a
+        // player without the compiler), and SaveGame keeps Lua values in files
+        {"Http", {
+            "get", "head", "delete", "post", "put", "patch", "request", "download", "cancelAll", "isAvailable",
+            "encodeUrl", "decodeUrl", "maxConcurrentRequests", "userAgent", "timeout", "logFailures"}},
+        {"HttpRequest", {
+            "id", "url", "method", "state", "progress", "bytesReceived", "bytesTotal", "response", "isDone", "cancel"}},
+        {"HttpResponse", {
+            "ok", "status", "errorCode", "error", "url", "method", "redirected", "file", "elapsed", "bytesReceived",
+            "headers", "body", "data", "json", "header"}},
         // its projection, transform and culling (not its render target, sorting or depth test)
         {"Camera", {
             "activate", "setOrtho", "setPerspective", "setType", "setTarget", "disableTarget",

@@ -70,7 +70,7 @@
 | **UI** | [HTML and CSS UI](docs/mcp/guide/html-ui.md) with flexbox, grid and Lua · a [Unity-style component UI](docs/mcp/guide/ui.md) with Canvas Scaler · multi-touch and on-screen sticks · [safe areas](docs/mcp/guide/safe-area.md) |
 | **Audio and video** | [Audio Mixer](docs/mcp/guide/audio.md) with effects and snapshots · 3D sound · a built-in library of CC0 sounds · a [Video Player](docs/mcp/guide/video.md) (WebM AV1 everywhere, MP4 through the platform) |
 | **Scripting** | [Lua 5.4](docs/mcp/guide/lua-api.md) and [C++](docs/mcp/guide/cpp-scripting.md) · coroutines, timers, `PlayerPrefs`, JSON, saves · [HTTP](docs/mcp/guide/networking.md) · [native calls](docs/mcp/guide/native-bridge.md) to Java, Kotlin, Swift, Objective-C and JavaScript |
-| **Export** | One Build Settings window for every target · a [prebuilt player](docs/shipping.md) that needs no compiler, or a compiled CMake project |
+| **Export** | One Build Settings window for every target · a [prebuilt player](docs/shipping.md) that needs no compiler, or a compiled CMake project · [content bundles](docs/content-bundles.md) an installed game downloads and mounts |
 | **Tooling and AI agents** | [MCP server](docs/mcp/README.md) and [tool reference](docs/mcp/TOOLS.md) · every tool from a shell with [`jasperengine-editor call`](docs/mcp/cli.md) · headless runs · an on-device [debug console](docs/mcp/guide/debugging.md) |
 
 The full list, with what each feature does, is in **[docs/features.md](docs/features.md)**.
@@ -186,6 +186,7 @@ build\Release\jasperengine-editor.exe
 
 - **[Features](docs/features.md)**: everything the engine does, in one list.
 - **[Shipping games](docs/shipping.md)**: Build Settings, the prebuilt player and each platform.
+- **[Content bundles](docs/content-bundles.md)**: minigames, DLC and updates an installed game downloads, and content protection.
 - **[Lua API](docs/mcp/guide/lua-api.md)** and **[C++ scripting](docs/mcp/guide/cpp-scripting.md)**: the scripting references.
 - **[Unity glossary](docs/unity-glossary.md)**: Unity's names and their JasperEngine equivalents.
 - **[MCP server](docs/mcp/README.md)**: connecting Claude Code, Codex, Cursor or any MCP client to the editor.
