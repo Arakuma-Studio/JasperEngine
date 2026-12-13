@@ -530,6 +530,14 @@ LUA_API void (lua_getalllines) (lua_State *L);
 LUA_API void (lua_setownedhook) (lua_State *L, int (*owned) (lua_Hook hook));
 
 
+/*
+** JasperEngine (PATCHES.md 4): lua_dump between its two stock modes. The chunk keeps its
+** source name and line information (an error still reads "path:line:") and loses the names of
+** its locals and upvalues, as with 'strip'. The stock lundump.c loads it.
+*/
+LUA_API int (lua_dumpkeeplines) (lua_State *L, lua_Writer writer, void *data);
+
+
 /******************************************************************************
 * Copyright (C) 1994-2024 Lua.org, PUC-Rio.
 *

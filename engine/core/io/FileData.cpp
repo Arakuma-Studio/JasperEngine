@@ -7,6 +7,7 @@
 #include "FileData.h"
 #include "io/UserDataOverride.h"
 #include "Data.h"
+#include "io/ContentFiles.h"
 #include "ResourcePack.h"
 #include "System.h"
 #include <cstdio>
@@ -139,11 +140,8 @@ std::string FileData::withoutAssetsFolder(const std::string& path){
 }
 
 bool FileData::isAssetReadable(const std::string& path){
-    if (ResourcePack::contains(path)) return true;
-    FILE* file = System::instance().platformFopen(getSystemPath(path).c_str(), "rb");
-    if (!file) return false;
-    std::fclose(file);
-    return true;
+    // the content read interface's answer: a file only a bundle that is not active holds is not there
+    return ContentFiles::exists(path);
 }
 
 std::string FileData::getSystemPath(std::string path){

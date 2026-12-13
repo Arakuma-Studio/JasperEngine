@@ -5363,6 +5363,45 @@ void PhysicsSystem::onEntityLayerChanged(Entity entity) {
 #endif
 }
 
+void PhysicsSystem::takeOutOfWorld(const Entity* entities, size_t count) {
+#ifdef JASPERENGINE_PHYSICS_2D
+    if (!steppingWorld2D){
+        for (size_t i = 0; i < count; i++){
+            const Entity entity = entities[i];
+            Rigidbody2DComponent* body = scene->findComponent<Rigidbody2DComponent>(entity);
+            if (body && b2Body_IsValid(body->body) && b2Body_IsEnabled(body->body)){
+                b2Body_Disable(body->body);
+            }
+        }
+    }
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+    if (steppingWorld3D || !world3DReady){
+        return;
+    }
+    JPH::BodyInterface& bodyInterface = getBodyInterface3D();
+    for (size_t i = 0; i < count; i++){
+        const Entity entity = entities[i];
+        const RigidbodyComponent* body = scene->findComponent<RigidbodyComponent>(entity);
+        // a body whose batch is being added joins at its finalizeBodies (as in the step's sync)
+        if (!body || body->body.IsInvalid() || batchAdding3D.count(body->body.GetIndexAndSequenceNumber()) ||
+                !bodyInterface.IsAdded(body->body)){
+            continue;
+        }
+        // what rests on it falls (Unity), as when the step takes it out
+        wakeAround3D(body->body);
+        leaving3D.push_back(body->body);
+        if (!body->triggerBody.IsInvalid() && bodyInterface.IsAdded(body->triggerBody)){
+            leaving3D.push_back(body->triggerBody);
+        }
+    }
+    if (!leaving3D.empty()){
+        bodyInterface.RemoveBodies(leaving3D.data(), static_cast<int>(leaving3D.size()));
+        leaving3D.clear();
+    }
+#endif
+}
+
 void PhysicsSystem::onComponentRemoved(Entity entity, ComponentId componentId) {
 #ifdef JASPERENGINE_PHYSICS_2D
 	if (componentId == scene->getComponentId<Rigidbody2DComponent>()) {

@@ -257,6 +257,11 @@ bool JPak::read(const Entry& entry, uint8_t* out, std::string* error) const {
     return true;
 }
 
+bool JPak::readRange(const Entry& entry, uint64_t from, void* out, uint64_t count) const {
+    if (from > entry.size || count > entry.size - from) return false;
+    return readAt(entry.offset + from, out, count);
+}
+
 bool JPak::read(std::string_view path, std::vector<uint8_t>& out, std::string* error) const {
     const Entry* entry = find(path);
     if (!entry) {

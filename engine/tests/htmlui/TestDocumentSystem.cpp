@@ -1113,13 +1113,13 @@ TEST_F(UIDocumentTest, WorldAnchorOrthographicSafeAreaAndHide){
         updateDocuments(scene);
         ASSERT_TRUE(document.getWorldAnchorState(box, state));
         EXPECT_TRUE(state.clamped);
-        if (c.angle >= 0.0f) EXPECT_NEAR(state.angle, c.angle, 0.5f) << "y up in the world is up on the screen";
+        if (c.angle >= 0.0f) { EXPECT_NEAR(state.angle, c.angle, 0.5f) << "y up in the world is up on the screen"; }
         // a diagonal meets whichever edge it reaches first: only the axis cases name theirs
         if (c.d.x != 0.0f && c.d.y != 0.0f) continue;
-        if (c.d.x > 0) EXPECT_NEAR(state.x, (float)dimensions.x - insets.right * sx - 10.0f, 0.5f);
-        if (c.d.x < 0) EXPECT_NEAR(state.x, insets.left * sx + 10.0f, 0.5f);
-        if (c.d.y > 0) EXPECT_NEAR(state.y, insets.top * sy + 10.0f, 0.5f);
-        if (c.d.y < 0) EXPECT_NEAR(state.y, (float)dimensions.y - insets.bottom * sy - 10.0f, 0.5f);
+        if (c.d.x > 0) { EXPECT_NEAR(state.x, (float)dimensions.x - insets.right * sx - 10.0f, 0.5f); }
+        if (c.d.x < 0) { EXPECT_NEAR(state.x, insets.left * sx + 10.0f, 0.5f); }
+        if (c.d.y > 0) { EXPECT_NEAR(state.y, insets.top * sy + 10.0f, 0.5f); }
+        if (c.d.y < 0) { EXPECT_NEAR(state.y, (float)dimensions.y - insets.bottom * sy - 10.0f, 0.5f); }
     }
 
     // Hide with a margin: a point inside the safe area but within the margin is on screen
