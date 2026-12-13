@@ -89,6 +89,7 @@
 #include "subsystem/ActionSystem.h"
 #include "subsystem/PhysicsSystem.h"
 #include "physics/AttachedColliders.h"
+#include "physics/ColliderMeshSource.h"
 #include "util/WaterEditorUtils.h"
 #include "component/BuoyancyComponent.h"
 #include "component/CharacterController2DComponent.h"
@@ -410,6 +411,11 @@ void editor::InspectorWindow::drawRigidbodyComponent(ComponentType cpType, Scene
                     }
                 }
 
+                // a model with one active mesh node of several gives that node, as edit_colliders does (#1041)
+                if (shape.source == Collider3DSource::ENTITY_MESH && shape.sourceEntity == entity){
+                    shape.sourceEntity = defaultColliderMeshSource(sceneProject->scene, entity).source;
+                }
+
                 // the whole list: one undo step
                 std::vector<Collider3D> colliders = bodyComp->colliders;
                 colliders.push_back(shape);
@@ -453,6 +459,14 @@ void editor::InspectorWindow::drawRigidbodyComponent(ComponentType cpType, Scene
         }
 
         return source;
+    };
+
+    // a model Source GameObject whose switched-off mesh nodes the physics still reads (#1041)
+    auto drawMeshSourceWarning = [&](Entity source){
+        const ColliderMeshSource nodes = colliderMeshNodes(sceneProject->scene, source);
+        if (nodes.inactive == 0) return;
+        propertyHeader("");
+        ImGui::TextColored(Theme::Colors::WarningText, "%s", colliderMeshSourceHint(sceneProject->scene, source, nodes, "Source GameObject").c_str());
     };
 
     for (size_t s = 0; s < numColliders; s++){
@@ -642,6 +656,7 @@ void editor::InspectorWindow::drawRigidbodyComponent(ComponentType cpType, Scene
             propertyRow(RowPropertyType::Enum, cpType, shapeKey + ".source", "Source", sceneProject, entities, settingsShapeSourceConvexHull);
             if (normalizedSourceUI == Collider3DSource::ENTITY_MESH){
                 propertyRow(RowPropertyType::LocalEntity, cpType, shapeKey + ".sourceEntity", "Source GameObject", sceneProject, entities, settingsShapeValue);
+                drawMeshSourceWarning(shape.sourceEntity == NULL_ENTITY ? entities[0] : shape.sourceEntity);
             }else if (normalizedSourceUI == Collider3DSource::RAW_VERTICES){
                 propertyHeader("Vertices");
                 ImGui::Text("%zu", shape.vertices.size());
@@ -756,6 +771,7 @@ void editor::InspectorWindow::drawRigidbodyComponent(ComponentType cpType, Scene
             }
             if (normalizedSourceUI == Collider3DSource::ENTITY_MESH){
                 propertyRow(RowPropertyType::LocalEntity, cpType, shapeKey + ".sourceEntity", "Source GameObject", sceneProject, entities, settingsShapeValue);
+                drawMeshSourceWarning(shape.sourceEntity == NULL_ENTITY ? entities[0] : shape.sourceEntity);
             }else if (normalizedSourceUI == Collider3DSource::RAW_MESH){
                 // Vertices
                 propertyHeader("Vertices");
