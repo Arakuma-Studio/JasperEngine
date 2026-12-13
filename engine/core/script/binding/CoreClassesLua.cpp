@@ -1648,7 +1648,15 @@ namespace {
                 break;
             if (std::strcmp(name, "self") == 0 && lua_istable(L, -1))
                 self = lua_topointer(L, -1);
+            // A parameter always has its name, unless the chunk shipped without local names
+            // (protected content, engine/libs/lua/PATCHES.md 4), where every one reads
+            // "(temporary)": a method's self is then its first parameter
+            const bool unnamedFirstParameter = i == 1 && name[0] == '(' && lua_getinfo(L, "u", &ar) && ar.nparams > 0;
+            if (unnamedFirstParameter && lua_istable(L, -1))
+                self = lua_topointer(L, -1);
             lua_pop(L, 1);
+            if (unnamedFirstParameter)
+                break;
             if (self || std::strcmp(name, "self") == 0)
                 break;
         }
@@ -4224,7 +4232,9 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addFunction("setPath", &Texture::setPath)
         .addFunction("setData", &Texture::setData)
         .addFunction("setId", &Texture::setId)
+        // one face by index: 0 +X (right), 1 -X (left), 2 +Y (up), 3 -Y (down), 4 +Z (front), 5 -Z (back)
         .addFunction("setCubePath", &Texture::setCubePath)
+        // six faces in the order front (+Z), back (-Z), left (-X), right (+X), up (+Y), down (-Y)
         .addFunction("setCubePaths", &Texture::setCubePaths)
         .addFunction("setFramebuffer", &Texture::setFramebuffer)
         .addFunction("load", &Texture::load)
@@ -4373,7 +4383,8 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addFunction("setShaderTexture", +[](MaterialPass* self, const std::string& name, const std::string& path) {
             ShaderLibraryValues::setTexture(self->shaderTextures, name, path);
         })
-        // a cube map (a @texture ... cube uniform): one image of the six faces, or six images
+        // a cube map (a @texture ... cube uniform): one image of the six faces, or six images in the
+        // order front (+Z), back (-Z), left (-X), right (+X), up (+Y), down (-Y)
         .addFunction("setShaderCubeTexture",
             luabridge::overload<MaterialPass*, const std::string&, const std::string&>(+[](MaterialPass* self, const std::string& name, const std::string& path) {
                 ShaderLibraryValues::setCubeTexture(self->shaderTextures, name, path);
@@ -4557,7 +4568,8 @@ void LuaBinding::registerCoreClasses(lua_State *L){
             luabridge::overload<Material*, const std::string&, const Texture&>(+[](Material* self, const std::string& name, const Texture& texture) {
                 ShaderLibraryValues::setTexture(self->shaderTextures, name, texture);
             }))
-        // a cube map (a @texture ... cube uniform): one image of the six faces, or six images
+        // a cube map (a @texture ... cube uniform): one image of the six faces, or six images in the
+        // order front (+Z), back (-Z), left (-X), right (+X), up (+Y), down (-Y)
         .addFunction("setShaderCubeTexture",
             luabridge::overload<Material*, const std::string&, const std::string&>(+[](Material* self, const std::string& name, const std::string& path) {
                 ShaderLibraryValues::setCubeTexture(self->shaderTextures, name, path);

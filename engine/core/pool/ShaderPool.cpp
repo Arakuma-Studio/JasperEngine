@@ -7,6 +7,7 @@
 
 #include "Log.h"
 #include "Engine.h"
+#include "io/ContentFiles.h"
 #include "io/FileData.h"
 #include "shader/RuntimeShaderCompiler.h"
 #include "shader/ShaderDataSerializer.h"
@@ -19,14 +20,12 @@
 #include <cstdint>
 #include <cstdlib>
 #include <algorithm>
-#include <filesystem>
 #include <vector>
 #include <string>
 #include <mutex>
 #include <cctype>
 #include <cerrno>
 #include <set>
-#include <system_error>
 
 #ifdef SOKOL_GLCORE
 #include "glsl410.h"
@@ -288,6 +287,21 @@ static std::set<ShaderKey>& buildStandInShaders(){
     return *set;
 };
 
+// What the build ships changed (a pack mounted, ResourcePack::contentGeneration): the variants it
+// lacked are looked for again, and what was reported missing may be there now
+static void forgetLookupsOfOtherContent(){
+    static std::atomic<uint64_t> seenGeneration{0};
+    const uint64_t generation = ContentFiles::generation();
+    if (seenGeneration.load(std::memory_order_acquire) == generation)
+        return;
+    std::lock_guard<std::mutex> lock(shaderEntriesMutex());
+    if (seenGeneration.exchange(generation, std::memory_order_acq_rel) == generation)
+        return;
+    notPrecompiledShaders().clear();
+    failedShaders().clear();
+    missingShaderNames().clear();
+}
+
 static bool isFailedShader(ShaderKey key){
     std::lock_guard<std::mutex> lock(shaderEntriesMutex());
     return failedShaders().count(key) > 0;
@@ -321,7 +335,8 @@ static std::shared_ptr<ShaderRender> findEntry(shaders_t& map, ShaderKey key){
 }
 
 // Custom shader registry: index = customId-1, value = project-relative base path.
-// Bumped whenever the registry is reset (clear/clearUnused): ids held elsewhere are stale.
+// Bumped when the shaders are reset (clear, clearUnused) or the registry too (clearCustomShaders):
+// what holds a shader or an id by it resolves it again.
 // read without the lock (UI effects ask for it every draw); changed under customShaderMutex()
 static std::atomic<uint32_t> customShaderGeneration{1};
 static std::function<std::string(const std::string&)>& customShaderNameResolver(){
@@ -1432,6 +1447,7 @@ std::shared_ptr<ShaderRender> ShaderPool::get(ShaderType shaderType, uint64_t pr
     }
 
     if (!shared->isCreated()) {
+        forgetLookupsOfOtherContent();
         // A previous attempt failed: don't retry every frame (it recompiles and spams
         // errors). Retried once remove()/destroyCustomShaders() clears the failure.
         if (isFailedShader(shaderKey)) {
@@ -1465,7 +1481,7 @@ std::shared_ptr<ShaderRender> ShaderPool::get(ShaderType shaderType, uint64_t pr
             if (!isNotPrecompiledShader(shaderKey) && loadPrecompiledShader(shaderKey, shaderStr, precompiled)){
                 shared->createShader(precompiled);
             } else {
-                // looked for once: what the build ships does not change
+                // looked for once while what the build ships stays (forgetLookupsOfOtherContent)
                 markNotPrecompiledShader(shaderKey);
 
                 if (RuntimeShaderCompiler::isEnabled()){
@@ -1636,13 +1652,14 @@ std::vector<ShaderKey> ShaderPool::getPrecompiledShaderKeys(){
         addName(name);
     }
 
-    // a binary export's shader directory (no listing where it is not a directory)
-    std::error_code ec;
-    const std::filesystem::path shaderDir(FileData::getSystemPath("shader://"));
-    for (std::filesystem::directory_iterator it(shaderDir, ec), end; !ec && it != end; it.increment(ec)){
-        const std::filesystem::path path = it->path();
-        if (path.extension() == ".sdat")
-            addName(path.stem().string());
+    // a binary export's shader directory, packed or loose (nothing where there is none)
+    static const std::string extension = ".sdat";
+    std::vector<ContentFiles::Entry> files;
+    ContentFiles::list("shader://", files);
+    for (const ContentFiles::Entry& file : files){
+        if (!file.folder && file.name.size() > extension.size() &&
+                file.name.compare(file.name.size() - extension.size(), extension.size(), extension) == 0)
+            addName(file.name.substr(0, file.name.size() - extension.size()));
     }
 
     return std::vector<ShaderKey>(keys.begin(), keys.end());
@@ -2384,7 +2401,12 @@ void ShaderPool::clear(){
     }
     // stops a compile in flight; what it compiled is in the disk cache for next time
     RuntimeShaderCompiler::shutdown();
+    // the registry stays (a key made before still names its shader), but what holds a shader by
+    // it is told the shaders were reset (the HTML UI effects drop their cached ones)
+    customShaderGeneration++;
+}
 
+void ShaderPool::clearCustomShaders(){
     std::lock_guard<std::mutex> lock(customShaderMutex());
     customShaderNames().clear();
     customShaderGeneration++;
@@ -2403,7 +2425,7 @@ void ShaderPool::clearUnused(){
         remove(getShaderTypeFromKey(key), getPropertiesFromKey(key), getCustomIdFromKey(key));
     }
     // Per-project bookkeeping: always reset so the next project does not inherit
-    // missing/failed entries or custom-shader name registrations.
+    // missing/failed entries.
     {
         std::lock_guard<std::mutex> lock(shaderEntriesMutex());
         missingShaderNames().clear();
@@ -2411,9 +2433,10 @@ void ShaderPool::clearUnused(){
         notPrecompiledShaders().clear();
         buildStandInShaders().clear();
     }
-    // its variants are keyed by the custom shader ids reset below
+    // (what it compiled is in the disk cache for next time)
     RuntimeShaderCompiler::shutdown();
-    std::lock_guard<std::mutex> lock(customShaderMutex());
-    customShaderNames().clear();
+    // The custom shader registry stays: this runs on a low-memory warning too (Device), where the
+    // keys made before (the warm-up's, a component's) must still name their shaders. A project
+    // change resets it (clearCustomShaders). What holds a shader by it re-resolves
     customShaderGeneration++;
 }

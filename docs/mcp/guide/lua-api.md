@@ -15,7 +15,7 @@ Notation used in the tables:
 | `Class.fn(args)` | `addStaticFunction` | `Class.fn(args)` (dot!) |
 | `Class.NAME` | static property / namespace constant | `Class.NAME` (no parentheses) |
 
-Lua 5.4, LuaBridge3. All standard libs are open (`math`, `string`, `table`, `os`, `io`, ...).
+Lua 5.4, LuaBridge3. Integers are 64-bit and floats are doubles on every platform. All standard libs are open (`math`, `string`, `table`, `os`, `io`, ...). In a release player `load`, `loadfile` and `dofile` take Lua text only: a binary chunk fails with "binary chunks are loaded only from the game's content" (the editor and Development Builds take both).
 
 ---
 
@@ -82,7 +82,11 @@ defines them (no registration):
 
 Order, deterministic: a scene load runs all `init` (parents before children, siblings in order,
 scripts in component order), then all `onEnable`, then the scene's HTML documents start;
-`start` follows at the next frame. A scene load first unloads the old scenes (their
+`start` follows at the next frame. A scene with child scenes: every scene's GameObjects exist
+before any script runs; the loaded scene's scripts run `init`/`onEnable` first, then each child
+scene's, depth-first in child-scene order; `start` runs at the next frame after all of them.
+A script that needs another scene's script reads it in `start`, never relying on that script's
+own `start` having run. A scene load first unloads the old scenes (their
 `onDisable`, then `onDestroy`), then the new ones `init`: a singleton clearing
 `Manager.instance` in `onDestroy` does not clobber the new one. `GameObject.instantiate`
 returns after the copies' `init` and `onEnable` ran. `go:setActive(true)` runs `init` (first
@@ -736,6 +740,7 @@ Maps of actions bound to controls, from an `.inputactions` asset (`jasper://docs
 | `InputActions.startRebind(action, bindingId, {groups, exclude, cancel, timeout}, fn(result))`, `cancelRebind()`, `isRebinding()` | `result.status` completed, canceled or timed_out; `result.path` |
 | `InputActions.getConflicts(action, bindingId)` | list of `{action, id, path, groups}` |
 | `InputActions.getBindingPath(id)`, `setOverride(id, path)`, `removeOverride(id)`, `saveOverrides()`, `loadOverrides()`, `resetOverrides()` | overrides persist in UserSettings |
+| `InputActions.setBindingProcessorOverride(id, {scale, invert, invertX, invertY})`, `getBindingProcessorOverride(id)`, `removeBindingProcessorOverride(id)` | a player's sensitivity and invert: `scale`, `invert` replace the asset's, `invertX`/`invertY` flip one component; saved, loaded and reset with the overrides |
 | `InputActions.getBinding(id)` | `InputBinding`: `id`, `path`, `displayName`, `composite`, `overridden`, `getDisplayName()`, `getGroups()`, `getParts()` |
 | `InputActions.getBindingDisplayName(id)`, `getControlDisplayName(path)`, `isControlBound(path)` | "Space", "Ctrl+S", "Left Stick" |
 | `InputActions.defaultDeadzone` | rw, 0.15 |
@@ -923,6 +928,21 @@ Object keys are written sorted. Options: encode `pretty` (indent 2), `indent` (0
 `invalidUtf8` (`"error"`/`"replace"`/`"ignore"`), `emptyTable` (`"array"`/`"object"`);
 decode `null` (`"sentinel"`/`"nil"`), `allowComments`. Unknown option names raise (typos).
 
+### 2.4.1.1 Base64 (static)
+
+`Base64.encode(bytes)` -> string: RFC 4648 Base64 of a Lua string's bytes (zeros included),
+alphabet `A-Z a-z 0-9 + /`, padded with `=` (`Convert.ToBase64String`); a non-string raises.
+`Base64.decode(text)` -> the bytes as a string, or `nil, message`, never a raise, for text
+from a save (`Convert.FromBase64String`). Padding may be left out, and where it is used it must
+be right. Whitespace or line breaks, the URL-safe `-` `_`, and any other character give `nil` and
+the byte where the problem is.
+
+```lua run
+local text = Base64.encode("id=7,count=3")      -- "aWQ9Nyxjb3VudD0z"
+local bytes, err = Base64.decode(text)          -- "id=7,count=3", nil
+local none, why = Base64.decode("aWQ9 Nyxj")    -- nil, "invalid character ' ' at byte 5 ..."
+```
+
 ### 2.4.2 Files and saves (File.*, data://)
 
 | Function | Returns |
@@ -933,7 +953,7 @@ decode `null` (`"sentinel"`/`"nil"`), `allowComments`. Unknown option names rais
 | `File.exists(path)` | boolean (files and folders) |
 | `File.remove(path)` | `true` (also when nothing was there), or `nil, message`; files only |
 | `File.makeDirs(path)` | `true`, or `nil, message` |
-| `File.list(dir)` | sorted names of the files and folders of a `data://` folder, or `nil, message` |
+| `File.list(dir)` | sorted names of the files and folders of a `data://`, `asset://` or `lua://` folder (packed or loose), or `nil, message` |
 | `Json.readFile(path [, opts])` | the decoded value, or `nil, "not found: data://save.json"` / `nil, "data://save.json: syntax error at ..."` |
 | `Json.writeFile(path, value [, opts])` | `true`, or `nil, message` (encode error or write error) |
 
@@ -952,8 +972,9 @@ if not ok then Log.warn("save failed: " .. err) end
 local state = Json.readFile("data://garden.json") or {coins = 0, plots = {}}
 ```
 
-Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata`; desktop
-exports a per-user folder named after Project Settings `application.identifier` (the project
+Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata`; a prebuilt
+desktop player its working directory (`run_build`'s: the build's folder); desktop Compile
+builds a per-user folder named after Project Settings `application.identifier` (the project
 name when it is the default): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`), Windows
 `%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (older builds saved in the
 working directory: `UserSettings.xml` is copied over once; other files they wrote there are
@@ -1199,6 +1220,16 @@ component (`"Camera"`, `"AudioSource"`, `"Rigidbody"`, `"Sprite"`, ...; `"GameOb
 error). Without `includeInactive`, only active GameObjects (and, for scripts, enabled ones)
 count. A tag the project does not define logs "Tag: X is not defined." and finds nothing.
 
+By name, three lookups differ (a path is names joined by `/`; a leading `/` starts at a root):
+
+| Lookup | Searches | Inactive | `"A/B"` |
+|---|---|---|---|
+| `GameObject.find(path)` | every running scene | skipped | a B whose parent is an A, at any depth |
+| `scene:findEntity(path [, parent])` | one scene (below `parent`) | found | the same; a GameObject's own name with `/` first |
+| `go:findChild(path)` | `go`'s direct children, per name | found | B, a child of A, a child of `go` |
+
+Repeated names (one `SafeArea` per UI prefab): `scene:findEntity("MainMenu/SafeArea")`.
+
 ### 2.7 PrefabAsset / PrefabManager
 
 | Name | Kind |
@@ -1374,7 +1405,7 @@ Entities are plain integers (`0` = none).
 | Method / property | Notes |
 |---|---|
 | `exists` | ro: false once the scene was unloaded or deleted (a Scene kept across a scene load); never raises |
-| `findEntity(name)` / `findEntity(name, parent)` | -> Entity (0 if not found) |
+| `findEntity(name)` / `findEntity(name, parent)` | -> Entity (0 if not found); the lowest id; a path `"A/B"` as in 2.6 (finding objects) |
 | `findByTag(tag)` / `findEntityByTag(tag)` | -> Entity |
 | `findAllByTag(tag)` / `findEntitiesByTag(tag)` | -> table of Entity |
 | `getEntityName(e)`, `setEntityName(e, name)` | |
@@ -1431,9 +1462,9 @@ The other subsystems (from `self.scene:getActionSystem()`, `getMeshSystem()`, ..
 `AudioSystem` (static): `AudioSystem.stopAll()`, `pauseAll()` / `resumeAll()` (the mixer's Master
 bus holds, as in the app pause but apart from it; a source a script paused stays paused), `AudioSystem.globalVolume` (rw,
 = `AudioListener.volume`), `preload(path [, loadType])` (decode or open a clip ahead; held until
-`unload`), `unload(path [, loadType])` (Unity's UnloadAudioData: the preload pin goes and the cached
+`unload` or the editor's Play stop), `unload(path [, loadType])` (Unity's UnloadAudioData: the preload pin goes and the cached
 copies nothing holds drop; returns how many; a held clip goes at its release), `getLoadState(path [,
-loadType])` (`AudioLoadState.*` of a clip in the cache), `isOutputAvailable()` (false without an audio device: sounds still mix, meters still read),
+loadType])` (`AudioLoadState.*` of a clip in the cache: a preload turns Loaded or Failed by itself), `isOutputAvailable()` (false without an audio device: sounds still mix, meters still read),
 `getVoiceCount()`, `getDspTime()` (Unity's `AudioSettings.dspTime`: seconds mixed since the output opened, on every
 driver), `getOutputLatency()` (seconds from a mix to the speaker: the mixer's path to Master and the device's buffer as
 its backend reports it; 0 without a device but that path).
@@ -1520,6 +1551,26 @@ without one the main camera hears. `go:addAudioReverbZone()` / `getAudioReverbZo
 (an `AudioReverbZoneComponent`: `enabled`, `minDistance`, `maxDistance`, `outputGroup`, `wet`, `roomSize`, `damp`,
 `width`). `AudioSourceComponent.occlusion`, `occlusionVolume`, `occlusionCutoff` (rw) and `occlusionAmount` (ro,
 0 open .. 1 blocked); `jasper://docs/audio` Audio Sources.
+
+Ambience (`jasper://docs/sound` Ambience): `go:addAmbienceZone()` / `getAmbienceZone()` / `removeAmbienceZone()` (an
+`AmbienceZoneComponent`: `enabled`, `shape` (`AmbienceZoneShape.SPHERE` / `BOX`), `radius`, `size` (Vector3), `priority`,
+`requireLineOfSight`, `events` (a table of Sound Event paths: a copy, assign the whole table; paths or GUIDs), `snapshot`,
+`fadeTime`). `Audio.setAmbience(events [, opts])` plays `events` (a Sound Event's path or GUID, a list of them; `{}` is
+silence) in place of the zones' choice, crossfaded over `opts.fade` (seconds, default 1) with `opts.snapshot`, until
+`Audio.setAmbience(nil [, {fade}])` hands back to the zones (default the active zone's Fade Time); it outlives scene
+loads (fading in again in the new scene) and ends at Play stop. `Audio.getAmbience()` -> `{zone = GameObject or nil,
+events = {path...}, fading, override, snapshot}`. `AudioSystem.stopAll()` silences the ambience until the zone changes or
+`Audio.setAmbience` is called; `Audio.stopAll()` leaves it. A scattered Sound Event played with `Audio.play` fires until
+`handle:stop()` (or `Audio.stopAll`).
+
+```lua run
+Audio.setAmbience({}, {fade = 0})
+assert(Audio.getAmbience().override == true)
+assert(#Audio.getAmbience().events == 0)
+Audio.setAmbience(nil)
+assert(Audio.getAmbience().override == false)
+assert(AmbienceZoneShape.BOX ~= AmbienceZoneShape.SPHERE)
+```
 
 `AudioMixer` (static, the project's Audio Mixer, Project Settings > Audio; `jasper://docs/audio`):
 `setFloat(name, value [, seconds [, opts]])` -> bool (an exposed parameter: a group volume in dB, an
@@ -2130,6 +2181,50 @@ Http.get("https://backend.example.com/Now", {responseType = "json", timeout = 10
 end)
 ```
 
+### 2.18.1 Bundles (static, content bundles)
+
+Content bundles: scenes and what they use, exported apart (`build_project {bundle}`) as
+`.jbundle` files the game downloads into `Bundles.directory` (`"data://bundles/"`) and mounts.
+Guide: `docs/content-bundles.md`. A failing call returns `nil, err` (`err.code`, `err.message`:
+the message names the fix). A game built without a bundle signing key, or a player without the
+`bundles` module (the `lite2d` and `lite3d` players), answers `not_available`, and
+`Bundles.list()` is empty.
+
+| Call | Meaning |
+|---|---|
+| `Bundles.list()` | every bundle the game knows, the newest build of a name first: `{name, stamp, version, source ("embedded"/"file"), path, status, data, scenes, privateModules, reason}` |
+| `Bundles.get(name)` | the one in use, else the newest known; `nil` when none |
+| `Bundles.info(path)` | a `data://` file read without mounting: `{name, stamp, version, platform, shaderLanguage, data, scenes, downloadSize, unpackedSize, locked, compatible, reason}` |
+| `Bundles.compare(catalog)` | the `.jcatalog` bytes (`Http.get` with `responseType = "binary"`, `res.body`) or a `data://` path: one row per bundle, `{name, file, path, version, downloadSize, unpackedSize, sha256, data, installedStamp, installedStatus, catalogStamp, ownKey, status, code?, reason?}`; download `file` (beside the catalog) to `path` |
+| `Bundles.mount(path [, options] [, callback])` | a `.jbundle` directly in `Bundles.directory`, verified off the main thread; `callback(result, err)` on the main thread. `options`: `apply` (`"next_start"`/`"when_mounted"`, default Project Settings > Player > Bundles > Apply Updates), `key`, `remember`. `result`: `{name, stamp, status, activated, scenes, waitingForRestart, reloaded, failedToReload, settingsWaitingForRestart, stopped, kept, replaced}` |
+| `Bundles.unlock(name, key [, {remember, apply}] [, callback])` | a `locked` bundle's own key (64 hex digits) from the game's server: `result` or `nil, err`; its own files are readable at once. Under When Mounted the rest applies at the next safe point (`result.applies == "next_frame"`) and `callback(result, err)` gets that result |
+| `Bundles.forget(name)`, `Bundles.remove(name)`, `Bundles.enable(name)` | drop a remembered key; delete that name's files (a mounted one stays in use until the game ends); put a disabled bundle back on probation (next start). `true` or `nil, err` |
+| `Bundles.markHealthy()` | this start is healthy: the bundles on probation leave it; `false` when none was |
+
+Statuses: `active`, `superseded`, `pending_restart`, `disabled`, `locked`, `needs_update`,
+`needs_app_update`, `wrong_platform`, `bad_signature`, `bad_key`, `corrupt`; errors add
+`restart_required`, `not_in_bundle_directory`, `not_available`. Compare rows: `not_installed`,
+`update_available`, `up_to_date` (also a build here waiting for its key), `installed_newer`,
+`disabled`, `incompatible` (`code` `needs_app_update` or `wrong_platform`) and `installed_unusable`
+(that build is here and refused: `code` is its status; do not download it again). At Next Start, a
+newer build of an active bundle is `pending_restart` (in `waitingForRestart`); a new name is active
+at once and its scenes load with `SceneManager.loadScene`. When Mounted waits for a safe point
+between frames (no load in flight), up to 20 s, else it mounts At Next Start and answers
+`restart_required`.
+
+```lua
+Http.download(serverFolder .. row.file, row.path, {owner = self}, function(res)
+    if not res.ok then Log.warn(res.error) return end
+    Bundles.mount(row.path, {}, function(result, err)
+        if err then Log.warn(err.code .. ": " .. err.message) return end
+        SceneManager.loadScene(result.scenes[1])
+    end)
+end)
+```
+
+A Lua module that keeps game-wide state and is shared by bundles gets a line `---@single_copy`;
+`---@compat <n>` marks a change of behaviour under the same names. Both are read at export.
+
 ### 2.14 Native (static, native code of the platform)
 
 Full reference, every platform's conventions, mocks and SDK settings: `jasper://docs/native-bridge`.
@@ -2446,7 +2541,7 @@ first, before distance); methods `setShaderParam(name, value)` (colours linear; 
 framebuffer)` or `setShaderTexture(uniform, texture)` (a copy; a framebuffer is runtime only),
 `setShaderCubeTexture(uniform, path)` (a `@texture ... cube` uniform: one image holding the six
 faces, the layouts a Skybox takes) or `setShaderCubeTexture(uniform, front, back, left, right,
-up, down)` (six images), `getShaderTexture(uniform)` (a cube map's single image or front
+up, down)` (six images: +Z, -Z, -X, +X, +Y, -Y), `getShaderTexture(uniform)` (a cube map's single image or front
 face), `setShaderFeature(define, on)` (a `@keywords` value is
 `"GROUP_VALUE"`), `isShaderFeatureEnabled(define)`, `setShaderGlobalBinding(member, global)`
 (the parameter follows a global shader value, 2.10.2, over its own; `nil` unbinds) and
@@ -2589,7 +2684,7 @@ capsule's `h` is between its two half-sphere centres); `createTorus` lies in XZ 
 | `startAnimation(framesTable, framesTimeTable, loop)`, `startAnimation(startFrame, endFrame, intervalMs, loop)`, `startAnimation(name, intervalMs, loop)` | methods |
 | `pauseAnimation()`, `stopAnimation()` | methods |
 | `getShadowCaster2D()`, `removeShadowCaster2D()` | methods |
-| sheet sprites: `sheet` (rw path: an `.aseprite` file, a texture or a `.spriteatlas`; setting it shows frame 0), `frame` (rw index, 0-based), `frameName` (rw), `frameCount` | properties |
+| sheet sprites: `sheet` (rw path: an `.aseprite` file, a texture or a `.spriteatlas`, relative to the assets folder or with `assets/` before it; setting it shows frame 0), `frame` (rw index, 0-based), `frameName` (rw), `frameCount` | properties |
 | inline frames: `frame`, `frameName` read the frame drawn (-1 and "" when its rect is none of them) | properties |
 | `drawMode` | rw `SpriteDrawMode.SIMPLE` / `SLICED` (a bordered frame as 9 parts at the sprite's size) |
 | `getSheet()` -> `SpriteSheet` or nil | method |
@@ -2652,7 +2747,10 @@ intervalMs, loop)`, plus Action: `start()`, `pause()`, `stop()`, `isRunning()`,
 before `loadModel` to give every node of the file its own GameObject), `getAnimationCount()`,
 `getPoseAnimator()` (the model's PoseAnimator, added when missing),
 `getHumanoidInfo()` (`{humanoid, animationType ("generic"/"humanoid"), humanScale, missing = {slot names},
-extraMapped, error?}`: its Avatar; nil without bones).
+extraMapped, error?}`: its Avatar; nil without bones), `rootBoneSource` (rw: the GameObject, set as a GameObject or its id, whose
+Model's bones this model's skins use, so an outfit moves with the character; nil: its own skeleton; a GameObject
+without a Model, the model itself or one that wears it logs an error and changes nothing), `getUnmatchedBones()`
+(the skins' joints that found no bone of the source, by name).
 
 **A model made of parts.** A glTF with several mesh nodes loads each into a child GameObject
 (a part; the Model's own mesh stays empty), and the Mesh and Model API reaches the parts: a mesh-wide
@@ -2949,7 +3047,8 @@ controller does not have warn once and do nothing.
 | `hasState(state [, layer])` | bool: the controller has the state (a name or `"Layer.Machine.State"`, in any layer or in `layer`); `play` / `crossFade` of a missing one only warn once |
 | `play(state [, layer, normalizedTime])` | at once; `state` a name or `"Layer.Machine.State"`; `normalizedTime` < 0 keeps the current time when it is the current state |
 | `crossFade(state, duration [, layer, offset])` | `duration` in the current state's lengths; `crossFadeInFixedTime` in seconds |
-| `getCurrentState(layer)`, `getNextState(layer)` | an `AnimatorStateInfo`: `valid`, `name`, `fullPath`, `tag`, `normalizedTime` (laps + fraction), `length` (s), `loop`, `speed`, `mirror` and `footIK` (the state's humanoid playback) |
+| `getCurrentState(layer)`, `getNextState(layer)` | an `AnimatorStateInfo`: `valid`, `name`, `fullPath`, `tag`, `normalizedTime` (laps + fraction), `length` (s, the chosen variation's), `loop`, `speed`, `mirror` and `footIK` (the state's humanoid playback), `variation` (the Variations clip in play, 0-based; -1 without variations) and `variationClip` (its path) |
+| `setRandomSeed(seed)` | restarts the generator of the states' Variations: the same seed and the same frames replay the same picks |
 | `isInTransition([layer])` | layer 0 by default |
 | `getLayerCount()`, `getLayerName(i)`, `getLayerIndex(name)`, `setLayerWeight(layer, w [, fade])`, `getLayerWeight(layer)` | `layer` an index or a name; `fade` seconds to reach `w`; the first layer always weighs 1. Set by index before the controller loaded, the weight applies when it loads; a layer the controller lacks warns once |
 | `setLayerMeshSpaceRotation(layer, enabled)`, `getLayerMeshSpaceRotation(layer)` | Mesh Space Rotation: the bones where the layer's mask starts or stops keep its direction relative to the character (an upper-body layer's torso faces where its clip faces, not where the base layer's hips turn); a runtime override of this Animator, not saved, cleared when the controller loads again; no effect on layer 0 or an Additive layer; an unknown layer is warned once and ignored (`false`) |
@@ -3138,6 +3237,28 @@ decal:rebuild()
 assert(decal.enabled)
 ```
 
+### 4.9.6 SpringBones
+
+Hair, tails and cloth that swing after the animation (`jasper://docs/animator`, Spring Bones).
+
+- `SpringBones(scene, entity)` or `go:getComponent("SpringBones")`: the GameObject's Spring Bones,
+  added when it has none. rw `enabled`; ro `chainCount`; `findChain(name)` (0-based, -1 when none);
+  `getChain(chain)` (a chain by index from 0 or by name: `{name, rootBone, enabled, stiffness, damping,
+  gravity (Vector3, m/s²), drag, angleLimit (degrees), radius}`; an unknown one is an error);
+  `setChain(chain, {stiffness = 0.3, ...})` (only the given fields change, clamped to their ranges);
+  `addImpulse(Vector3)` (a world velocity in m/s added once at the next update); `reset()` (every chain
+  back to the animated pose, at rest). They run in Play, after every other bone driver.
+
+```lua run
+local holder = GameObject(scene)
+local springs = SpringBones(scene, holder.entity)
+assert(springs.chainCount == 0 and springs:findChain("Tail") == -1)
+springs:addImpulse(Vector3(0, 0, 2))
+springs:reset()
+springs.enabled = false
+assert(not springs.enabled)
+```
+
 ### 4.9.1 CameraShake, CameraShaker, ShakeInstance, CameraFollow
 
 Camera shake (MilkShake's Shaker) and a small follow component. On a camera the shake is a view
@@ -3200,7 +3321,20 @@ overrides the shaker's `unscaledTime`, the fades override the preset's.
 | `lookAt`, `lookAtOffset` (Vector3), `rotationDamping` | rw; a `useTarget` camera gets its `target` set, others are turned |
 | `deadZone` (Vector2, world x/y; orthographic and UI cameras), `useBounds`, `boundsMin`, `boundsMax` | rw |
 | `unscaledTime`, `enabled` | rw |
+| `avoidObstacles`, `obstacleRadius`, `obstacleLayers` (layer mask), `obstacleRecoverTime` | rw; Obstacle Avoidance (3D): a sphere cast pulls the camera in at once, eases it out |
+| `obstacleMinDistance` | rw; never closer to the target; at or past the pivot distance (`offset - lookAtOffset`) raises an error naming the fix |
+| `isObstructed`, `obstructedBy` (GameObject or nil), `currentDistance`, `desiredDistance` | ro, this frame |
 | `snap()` | the next update places it without damping |
+
+| `WorldMarker` (EntityHandle) | Notes |
+|---|---|
+| `WorldMarker(scene, entity)` | adds the component when missing; `GameObject:getWorldMarker()` returns `nil` without one |
+| `target` | rw, a GameObject of any scene (a HUD scene's marker of a gameplay object), or `nil` (`targetPoint`) |
+| `targetPoint` (Vector3, of the main scene; setting it clears `target`), `worldOffset` (Vector3), `camera` (Camera or nil) | rw |
+| `offscreen` (`"hide"`, `"clamp_to_edge"`, `"clamp_to_ellipse"`), `padding` (UI units), `arrow` (a child GameObject or nil) | rw |
+| `fadeByDistance`, `fadeStart`, `fadeEnd`, `lifetime` (game seconds, 0 forever; setting it restarts the count), `enabled` | rw |
+| `isOnScreen`, `isClamped`, `isBehind`, `screenPosition` (canvas px, top-left), `arrowAngle` (degrees clockwise from up), `distance`, `alpha`, `age` | ro, this frame |
+| `WorldMarker.spawn(template, point, {lifetime, scene, parent})` | a copy of a GameObject with a World Marker (or an instance of a prefab path) aimed at a world point, destroyed after `lifetime`; `nil` when nothing was made |
 
 Camera Follow owns its Transform while enabled: a script that also moves it is overwritten
 (warned once). A target moved in `onPostUpdate`, a timer or a coroutine is followed in the same
@@ -4067,11 +4201,15 @@ fog.profile = mine                 -- runtime only
   `maxDistance`, `qualityOverride`.
 - `Light`: also rw `volumetricIntensity` (point and spot lights in the volumetric fog: 1, 2 or 4 by quality).
 - `Skybox`: `setTextures(positiveX, negativeX, positiveY, negativeY, positiveZ, negativeZ)` (six
-  images; `+Z` is the front), `setTexture(path)` (one image holding the six faces),
+  images in the Inspector's slot order Positive X ... Negative Z; `+Z` is the front, `+X` the right,
+  `+Y` up: not the front-first order of `Texture:setCubePaths` and MCP's `cube` array),
+  `setTexture(path)` (one image holding the six faces),
   `setTexturePositiveX(path)` ... `setTextureNegativeZ(path)` (one face), rw `color`, `alpha`, `rotation`,
   `visible` (false: no sky drawn nor captured by reflection probes, its lighting kept; also
   `setVisible(bool)`; an inactive sky entity draws none either).
-- `Texture` (`Texture(path)`, or a component's): `load()`, ro `width`, `height` (the source's size:
+- `Texture` (`Texture(path)`, or a component's): `setCubePaths(front, back, left, right, up, down)`
+  (six faces: +Z, -Z, -X, +X, +Y, -Y), `setCubePath(index, path)` (one face: 0 +X, 1 -X, 2 +Y,
+  3 -Y, 4 +Z, 5 -Z, the Inspector's Positive X ... Negative Z), `load()`, ro `width`, `height` (the source's size:
   layout never changes when Max Size, the texture quality or the budget shrink the GPU image),
   `getStoredWidth()`, `getStoredHeight()` (what the GPU holds), `isCompressed()`,
   `getGpuFormat()` (`"BC7"`, `"ASTC_6x6"`, `"RGBA8"`...), `getData()` (the pixels: empty, with a
@@ -4099,9 +4237,13 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
   `addStyleSheet(css[, name])`, `addStyleSheetFile(path)` (`.html` documents: CSS cascading after
   the document's own sheets, kept over reloads; returns a `UIStyleSheet`: rw `enabled`, ro `name`,
   `valid`, `remove()`; its rules' source is `injected:<name>:<line>`);
-  `setWorldAnchor(element, gameObjectOrVector3[, offset[, camera]])` (the element's `left` and `top`
-  follow the point through the camera each frame, hidden behind it: `jasper://docs/html-ui`, "Elements
-  over GameObjects"), `clearWorldAnchor(element)`, ro `worldAnchorCount`;
+  `setWorldAnchor(element, gameObjectOrVector3[, offset[, camera]][, options])` or `(element, target,
+  options)` (the element's `left` and `top` follow the point through the camera each frame, hidden
+  behind it; options `{offscreen = "hide"|"clamp", margin, maxDistance, occlusion, occlusionLayers,
+  offset, camera}` clamp it to the screen's edge and give it `data-offscreen`, `data-occluded`,
+  `data-in-range`, `--anchor-angle`, `--anchor-distance`: `jasper://docs/html-ui`, "Elements over
+  GameObjects"), `getWorldAnchorState(element)` (`{onscreen, offscreen, clamped, hidden, occluded,
+  inRange, angle, distance, x, y}` or nil), `clearWorldAnchor(element)`, ro `worldAnchorCount`;
   `load(file)`,
   `reload([{mode = "patch"|"rebuild"}])`, `show()`, `hide()`, `getElementById(id)`, `querySelector(sel)`,
   `querySelectorAll(sel)`, `createElement(tag)`, `createTextNode(text)`,

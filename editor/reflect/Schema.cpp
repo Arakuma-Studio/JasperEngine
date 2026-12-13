@@ -46,6 +46,10 @@ namespace {
     Json defaultJson(const FieldDesc& field, const void* value) {
         if (!value) return nullptr;
         if (field.ops->kind == Kind::Bool) return *static_cast<const bool*>(value);
+        // flags written as a list of names (a Rigidbody's constraints, an Audio Source's playOn)
+        if (field.ops->kind == Kind::UInt && field.ops->toYaml && !field.ops->scalar) {
+            return mcp::McpValues::yamlToJson(field.ops->toYaml(field, value, EncodeContext{}));
+        }
         if (field.ops->kind == Kind::Int) return *static_cast<const int*>(value);
         if (field.ops->kind == Kind::UInt || field.ops->kind == Kind::LayerMask) return readUnsigned(*field.ops, value);
         if (field.ops->kind == Kind::Float) return mcp::McpValues::number(*static_cast<const float*>(value));

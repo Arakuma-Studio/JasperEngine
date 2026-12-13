@@ -47,7 +47,7 @@ TEST(ExportTemplate, CookedContentReachesEveryContentRoot) {
     const std::string cmake = repoText("engine/CMakeLists.txt");
     // the web's preload bundle mounts it at the root, as it mounts assets/ and lua/
     EXPECT_NE(cmake.find("--preload-file \\\"${EM_PRELOAD_ROOT}/content@/\\\""), std::string::npos);
-    EXPECT_NE(cmake.find("foreach(preloadDir assets lua content)"), std::string::npos) << "an edited cooked scene relinks the page";
+    EXPECT_NE(cmake.find("foreach(preloadDir assets lua content protected)"), std::string::npos) << "an edited cooked scene (or protected pack) relinks the page";
     // desktop builds copy it beside the executable (and install it), Apple bundles into their resources
     const std::string block = standaloneBlock();
     EXPECT_NE(block.find("COMMAND \"${CMAKE_COMMAND}\" -E copy_directory ${PROJECT_ROOT}/content ${CONTENT_DEST_DIR}"), std::string::npos);

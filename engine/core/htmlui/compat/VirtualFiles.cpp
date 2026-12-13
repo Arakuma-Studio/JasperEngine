@@ -5,7 +5,7 @@
 
 #include "io/Data.h"
 #include "io/FileData.h"
-#include "io/ResourcePack.h"
+#include "io/ContentFiles.h"
 #include "System.h"
 #include "texture/CookedTextures.h"
 
@@ -158,15 +158,10 @@ bool jasperengine::htmlui::compat::assetFileExists(const FileAccess& access, con
     }
     if (path.empty())
         return false;
-    // without reading the file (images can be large): the resource pack's index, else an open
-    // through the platform (Android assets and the Web preload included)
-    if (ResourcePack::contains(path))
+    // without reading the file (images can be large): packed or loose (Android assets and the
+    // Web preload included)
+    if (ContentFiles::exists(path))
         return true;
-    FILE* file = System::instance().platformFopen(FileData::getSystemPath(path).c_str(), "rb");
-    if (file){
-        std::fclose(file);
-        return true;
-    }
     // a build ships a cooked texture in place of its source image, which the image loader reads
     CookedTextureEntry cooked;
     return CookedTextures::find(path, cooked);

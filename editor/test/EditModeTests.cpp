@@ -207,12 +207,24 @@ std::vector<gametest::CaseResult> runEditModeCases(const std::shared_ptr<mcp::Mc
             std::string code, error;
             if (!editModeReadText(root / FileUtils::pathFromUtf8(file), code)) error = "cannot read " + file;
             else chunk.load(code, file, error);
-            for (const gametest::CaseSpec* spec : byFile[file]) {
+            for (const gametest::CaseSpec* listed : byFile[file]) {
                 const auto started = std::chrono::steady_clock::now();
                 if (!error.empty()) {
-                    results.push_back(errorResult(*spec, error));
+                    results.push_back(errorResult(*listed, error));
                     continue;
                 }
+                // #979: the options the file computed, not only the literals the listing read
+                bool duplicate = false;
+                const gametest::TestChunk::Registered* reg = chunk.find(listed->name, duplicate);
+                gametest::CaseSpec evaluated = *listed;
+                if (reg) {
+                    evaluated.skip = reg->spec.skip;
+                    evaluated.platforms = reg->spec.platforms;
+                    evaluated.tags = reg->spec.tags;
+                    evaluated.expectErrors = reg->spec.expectErrors;
+                    evaluated.duplicate = listed->duplicate || duplicate;
+                }
+                const gametest::CaseSpec* spec = &evaluated;
                 gametest::CaseResult r;
                 r.spec = *spec;
                 if (!spec->skip.empty()) {
