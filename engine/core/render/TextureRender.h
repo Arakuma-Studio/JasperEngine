@@ -121,6 +121,11 @@ namespace jasperengine {
         void noteRebuilt() { revision++; }
         uint32_t getRevision() const { return revision; }
 
+        // what the texture is, by content (a hash of its TexturePool key: the same in every run,
+        // unlike its address), for the draw order of RenderSystem's opaque queue; 0 for one the
+        // pool did not make (a render target's, a fallback)
+        uint32_t identity = 0;
+
     private:
         bool stale = false;
         uint32_t revision = 0;

@@ -10585,16 +10585,36 @@ void RenderSystem::offerDrawBatch(ObjectRender& render, ObjectRender* variant, i
 }
 
 namespace {
-    // what a draw of the submesh binds and applies of its material, as a sort key (draws of one
-    // material sort together: a batch is drawn from consecutive draws). The textures are peeked:
-    // getRender here took a removed render target's new version before the draw, which then kept
-    // binding its freed image
+    // what a draw of the submesh binds and applies of its material, as a batch key (equal for
+    // the draws one batch may join: only compared for equality, so the addresses in it are
+    // fine; the draw order takes materialSortKey below). The textures are peeked: getRender here
+    // took a removed render target's new version before the draw, which then kept binding its
+    // freed image
     uint32_t materialKey(Submesh& submesh){
         Material& material = submesh.material;
         uint32_t key = VisibleList::mixKey(0, (uint64_t)(uintptr_t)submesh.shader.get());
         key = VisibleList::mixKey(key, (uint64_t)(uintptr_t)material.baseColorTexture.peekRender());
         key = VisibleList::mixKey(key, (uint64_t)(uintptr_t)material.normalTexture.peekRender());
         key = VisibleList::mixKey(key, (uint64_t)(uintptr_t)material.metallicRoughnessTexture.peekRender());
+        uint32_t factor[4];
+        std::memcpy(factor, &material.baseColorFactor, sizeof(factor));
+        key = VisibleList::mixKey(key, ((uint64_t)factor[0] << 32) | factor[1]);
+        key = VisibleList::mixKey(key, ((uint64_t)factor[2] << 32) | factor[3]);
+        return key;
+    }
+
+    // materialKey by content, for the draw order: identities, not addresses (by address the order
+    // changed from run to run, and so did which of two exactly coplanar surfaces showed: #1001)
+    uint32_t textureSortIdentity(const TextureRender* render){
+        return render ? render->identity : 0;
+    }
+
+    uint32_t materialSortKey(Submesh& submesh){
+        Material& material = submesh.material;
+        uint32_t key = VisibleList::mixKey(0, submesh.shader ? submesh.shader->identity : 0);
+        key = VisibleList::mixKey(key, textureSortIdentity(material.baseColorTexture.peekRender()));
+        key = VisibleList::mixKey(key, textureSortIdentity(material.normalTexture.peekRender()));
+        key = VisibleList::mixKey(key, textureSortIdentity(material.metallicRoughnessTexture.peekRender()));
         uint32_t factor[4];
         std::memcpy(factor, &material.baseColorFactor, sizeof(factor));
         key = VisibleList::mixKey(key, ((uint64_t)factor[0] << 32) | factor[1]);
@@ -10723,10 +10743,12 @@ void RenderSystem::buildVisibleQueue(std::vector<OpaqueRenderData>& queue, const
             if (!entry.mesh->loaded || entry.submeshMask == 0)
                 continue;
             Submesh& submesh = entry.mesh->submeshes[(unsigned int)std::countr_zero(entry.submeshMask)];
-            // (by content: a pipeline's handle is given as programs finish compiling, so sorting by
-            // it drew same-band objects in another order from run to run)
-            entry.stateKey = ((uint64_t)submesh.render.getPipelineSortKey(pipType) << 32) |
-                             VisibleList::mixKey(materialKey(submesh), meshKey(submesh.render));
+            // (by content: a pipeline's handle is given as programs finish compiling, and a
+            // material's textures and buffers live at other addresses in every run, so sorting by
+            // them drew same-band objects in another order from run to run, and exactly coplanar
+            // surfaces showed one or the other: #1001. The batch key above keeps the addresses:
+            // only its equality counts)
+            entry.stateKey = ((uint64_t)submesh.render.getPipelineSortKey(pipType) << 32) | materialSortKey(submesh);
         }
         std::sort(visibleEntries.begin(), visibleEntries.end(), OpaqueRenderComparison());
     }

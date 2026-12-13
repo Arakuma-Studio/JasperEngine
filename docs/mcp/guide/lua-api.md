@@ -3159,11 +3159,14 @@ gives the display its UI only, and the Game view says No cameras rendering. `sce
 it, so a script turns it on again; read-only `rendering` says whether it renders this frame.
 Methods: `activate()`, `setOrtho(l, r, b, t, near, far)`, `setPerspective(yfovDegrees, aspect, near,
 far)`, `setType(t)`, `setTarget(x, y, z)`, `disableTarget()`, `isUsingTarget()`, `setUp(x,y,z)`,
-`getDirection()`, `getRight()`, `getUp()`, `getWorldDirection()`, `getWorldTarget()`,
+`getDirection()`, `getRight()`, `getUp()`, `getWorldDirection()`, `getWorldForward()`, `getWorldTarget()`,
 `getWorldUp()`, `getWorldRight()`, `screenToRay(x, y)`, `rotateView(a)`,
 `rotatePosition(a)`, `elevateView(a)`, `elevatePosition(a)`, `walkForward(d)`, `zoom(d)`,
 `slide(d)`, `slideForward(d)`, `slideUp(d)`, `getViewMatrix()`, `getProjectionMatrix()`,
 `getViewProjectionMatrix()`, `getDistanceFromTarget()`, `updateCamera()`, `render()`.
+`getWorldForward()` is the way the camera looks (Unity's `transform.forward`). `getWorldDirection()`
+and `getDirection()` are the camera's +Z axis (world, local), as in OpenGL: they point back, out of
+the view, so `getWorldDirection()` is `-getWorldForward()`.
 `worldToScreenPoint(v3)` (Unity's `WorldToScreenPoint`) -> Vector3: x, y in canvas pixels from the
 top-left (as `screenToRay` and `Input` take them), z the distance in front of the camera in world
 units (below 0: behind it, x and y then mean nothing); `screenToWorldPoint(Vector3(x, y, distance))`

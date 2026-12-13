@@ -1509,11 +1509,18 @@ size_t TextureDataPool::pendingWorkCount(){
 
 size_t TextureDataPool::getLoadingCount(){
     std::lock_guard<std::mutex> lock(cacheMutex);
-    size_t count = basisJobs.size();
-    for (const auto* builds : {&pendingBuilds, &backgroundBuilds}){
-        for (const auto& [id, pending] : *builds){
-            if (!pending.task.isReady()) count++;
-        }
+    size_t count = basisJobs.size() + backgroundBuilds.size();
+    for (const auto& [id, pending] : pendingBuilds){
+        if (!pending.task.isReady()) count++;
+    }
+    return count;
+}
+
+size_t TextureDataPool::getAdoptableCount(){
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    size_t count = 0;
+    for (const auto& [id, pending] : backgroundBuilds){
+        if (pending.task.isReady()) count++;
     }
     return count;
 }
@@ -1523,11 +1530,9 @@ bool TextureDataPool::isLoading(const std::string& id){
     for (const auto& job : basisJobs){
         if (job->id == id) return true;
     }
-    for (const auto* builds : {&pendingBuilds, &backgroundBuilds}){
-        auto it = builds->find(id);
-        if (it != builds->end() && !it->second.task.isReady()) return true;
-    }
-    return false;
+    auto pending = pendingBuilds.find(id);
+    if (pending != pendingBuilds.end() && !pending->second.task.isReady()) return true;
+    return backgroundBuilds.count(id) > 0;
 }
 
 std::string TextureDataPool::describeLoading(size_t max, bool log){
@@ -1545,8 +1550,13 @@ std::string TextureDataPool::describeLoading(size_t max, bool log){
         std::lock_guard<std::mutex> lock(cacheMutex);
         for (const auto* builds : {&pendingBuilds, &backgroundBuilds}){
             for (const auto& [id, pending] : *builds){
-                if (pending.task.isReady()) continue;
+                // (a finished first load is the draw's to take; the rest of one counts until adopted)
+                if (pending.task.isReady() && builds == &pendingBuilds) continue;
                 if (++count > max) continue;
+                if (pending.task.isReady()){
+                    lines.push_back(id + " (read, adopted at the next frame, " + age(pending.started) + ")");
+                    continue;
+                }
                 bool queued = false, running = false;
                 for (const AssetIOService::ReadInfo& read : io.inFlight){
                     if (read.cancel != pending.cancel.getState()) continue;
