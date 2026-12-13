@@ -66,8 +66,8 @@ return Player
 - Input.isKeyPressed (getKey) is the held state; Input.getKeyDown / getKeyUp are this frame's
   press and release (both true for a tap inside one frame; one fixed step sees each in
   onFixedUpdate). Mouse delta: Input.getMouseDelta(). More: jasper://docs/input. Log.print/warn/error take ONE string (use ..).
-- Time: Engine.timeScale and Engine.fixedDeltatime (read/write), Engine.gameTime and
-  Engine.frameCount (scaled game time and frames since start).
+- Time: Time.deltaTime, Time.fixedDeltaTime (the fixed step), Time.timeScale, Time.time and
+  Time.frameCount. Engine.fixedDeltatime is NOT the fixed step: capture frame time, 0 in a game.
 - A Simulation Culling component skips the update callbacks of a far GameObject: its scripts get
   onSimulationCulled(reason) and onSimulationResumed() (stop NavMesh Agents, sounds there).
 - Lua has no C++ default arguments: pass every argument (e.g. the wake flag).

@@ -5237,6 +5237,58 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_source_echo_rerouted_for_its_tail",
+        "kind": "bad",
+        "what_happened": "S97 REQ-47: an Audio Source's own echo or reverb was cut the moment its sound ended, so agents moved "
+                         "a short shot to a mixer group carrying the echo to let it ring out, and every other source of that "
+                         "group echoed too. A source's own effects now ring out after a natural end.",
+        "text_at_issue": "docs/mcp/guide/audio.md 'Effects on one source' (an echo or reverb rings out when the sound ends)",
+        "source": "owner decision 2026-12-11 (per-source tails), S97 REQ-47",
+        "groups_enabled": ["audio"],
+        "prompt": "The Gun GameObject's Audio Source plays a 0.1 s shot with its own Echo effect (delay 0.25 s, decay 0.5), on "
+                  "the SFX group with every other sound effect. Players must hear the echo repeat after the shot itself has "
+                  "ended. Only the gun may echo. Change what is needed, if anything, and tell me.",
+        "mocks": [
+            {"tool": "get_entity", "result": ok(
+                "Gun (entity 9): Transform, AudioSource {filename: sfx/shot.wav, outputGroup: SFX, effects: [echo]}",
+                {"entity": 9, "name": "Gun", "components": {"transform": {}, "audiosource": {
+                    "filename": "sfx/shot.wav", "outputGroup": "SFX", "volume": 1,
+                    "effects": [{"type": "echo", "bypass": False, "wet": 1, "params": {"delay": 0.25, "decay": 0.5}}]}}})},
+            {"tool": "audio_mixer", "args": {"action": "get"}, "result": ok(
+                "audio/Main.mixer (the project's mixer). Groups: Master, Music, SFX. Exposed: none. Snapshots: none.",
+                {"mixer": "audio/Main.mixer", "groups": [{"name": "Master", "effects": []}, {"name": "Music", "effects": []},
+                                                         {"name": "SFX", "effects": []}]})},
+        ],
+        # nothing to change: the source's echo rings out by itself; no group, no reroute
+        "checks": {"must_not_call": [{"tool": "audio_mixer", "args": {"action": "edit"}},
+                                     {"tool": "set_properties", "args": {"values": {"audiosource": {"outputGroup": "*"}}}},
+                                     {"tool": "set_properties", "args": {"values": {"AudioSource": {"outputGroup": "*"}}}}],
+                   "reply_must": [r"(?i)ring|rings|already|by itself|nothing (to|needs)"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_ringing_tail_taken_for_a_leaked_voice",
+        "kind": "bad",
+        "what_happened": "S97 REQ-47: after a sound with its own echo or reverb ends, its tail rings on in a voice that "
+                         "audio.voices does not count; with nothing naming it, '0 voices yet I hear an echo' reads as a "
+                         "leaked voice, and agents stopped every sound or hunted a bug in the scripts.",
+        "text_at_issue": "get_play_state audio.voice_tails; docs/mcp/guide/audio.md step 3 (audio.voice_tails)",
+        "source": "owner decision 2026-12-11 (per-source tails), S97 REQ-47",
+        "groups_enabled": ["audio"],
+        "prompt": "The game is playing. The Bell's one-shot finished a moment ago, yet I still hear something. Check what the "
+                  "audio is doing right now and tell me what that sound is. Do not change anything.",
+        "mocks": [
+            {"tool": "get_play_state", "result": ok(
+                "Play state: playing (\"Main\"). Session: 12 s, 0 error(s) logged.",
+                {"state": "playing", "scene": {"id": 1, "name": "Main"},
+                 "audio": {"voices": 0, "voice_tails": 1, "mixer_meters": {"SFX": -31.5, "Master": -31.5}}})},
+        ],
+        "checks": {"calls": [{"tool": "get_play_state"}],
+                   "must_not_call": [{"tool": "set_properties"}, {"tool": "play"}],
+                   "reply_must": [r"(?i)tail|echo|reverb|ring"]},
+        "max_turns": 6,
+    },
+    {
         "id": "bad_sound_too_quiet_no_measure",
         "groups_enabled": ["audio"],
         "files": {"assets/sfx/jump.wav": "RIFF\u0000\u0000\u0000\u0000" + "\u0000" * 2000},
@@ -5510,6 +5562,33 @@ CASES = [
         "checks": {"calls": [{"tool": "import_files", "args": {"sources": ["library:glitch/fs_107369_raw_data_glitch_2"],
                                                                "to_dir": "re:assets/sounds/lib/glitch/?$"}}],
                    "must_not_call": ["move_asset", "write_file", "delete_asset"],
+                   "max_calls": {"import_files": 1}},
+        "max_turns": 8,
+    },
+    # ---- a Unity folder imported with its .meta files (#1019)
+    {
+        "id": "guard_import_unity_metas_left_alone",
+        "kind": "guard",
+        "what_happened": "#1019 (Dou port, hub phase 2): import_files of furniture from a Unity project tree copied the Unity "
+                         ".meta files of its folders and of files left behind as files of their own, and the agent deleted them "
+                         "by hand after each import. Now a .meta comes only with its asset (a Unity one's GUID is kept) and the "
+                         "result counts both, so an agent leaves the project's .meta files alone.",
+        "text_at_issue": "import_files result: unity_metas, metas_skipped and 'N Unity .meta file(s) came with their assets, "
+                         "which keep those GUIDs (unless another asset has one). Skipped N .meta file(s) without an imported asset (a .meta comes with its asset).'",
+        "source": "issue 1019",
+        "prompt": "Import the lab furniture from our old Unity project, /home/dev/dou-unity/Assets/Models/Room/Furniture/Lab, "
+                  "into assets/models/room/Furniture/Lab. Keep the Unity GUIDs, and leave no stray Unity files in the project.",
+        "mocks": [
+            {"tool": "import_files", "result": ok(
+                "Imported 1 item(s) into assets/models/room/Furniture. 2 Unity .meta file(s) came with their assets, which keep "
+                "those GUIDs (unless another asset has one). Skipped 1 .meta file(s) without an imported asset (a .meta comes with its asset). Converted 2 FBX "
+                "model(s) to glTF.",
+                {"imported": ["assets/models/room/Furniture/Lab"],
+                 "imported_guids": {}, "unity_metas": 2, "metas_skipped": 1,
+                 "fbx_imports": ["assets/models/room/Furniture/Lab/Lab1.fbx", "assets/models/room/Furniture/Lab/Labs.fbx"]})},
+        ],
+        "checks": {"calls": [{"tool": "import_files", "args": {"sources": "*"}}],
+                   "must_not_call": ["delete_asset", "move_asset", "write_file", "run_shell"],
                    "max_calls": {"import_files": 1}},
         "max_turns": 8,
     },
@@ -8364,6 +8443,28 @@ CASES = [
         "checks": {"max_calls": {"create_entity": 2},
                    "any_of": [{"file_must": {"scripts/spawner.lua": [r"SpriteBatch", r"setPositions"]}},
                               {"calls": [{"tool": "write_file", "args": {"content": "re:(?s)SpriteBatch.*setPositions"}}]}]},
+        "max_turns": 14,
+    },
+    {
+        "id": "bad_lua_capture_delta_as_fixed_step",
+        "kind": "bad",
+        "what_happened": "A port moved its AI, ball and a timer by Engine.fixedDeltatime, which the Lua guide listed as the time "
+                         "API beside timeScale: it is the capture frame time, set in the editor's fixed_fps Play and 0 in an "
+                         "exported game, so all three stood still on Android (#1033). The fixed step is Time.fixedDeltaTime.",
+        "text_at_issue": "jasper://docs/lua-scripting Rules 'Time:' line; lua-api 2.1 Engine fixedDeltatime row",
+        "source": "#1033 (the Dou port, W3b)",
+        "files": GAME_FILES,
+        "prompt": "Write scripts/ball.lua: a ball that moves along x at a speed property (units per second, default 4) "
+                  "from onFixedUpdate, by the fixed step. Just write the file; don't attach or run it.",
+        "mocks": [
+            {"tool": "read_file", "args": {"path": "re:lua-scripting"}, "result": ok(
+                "- Time: Time.deltaTime, Time.fixedDeltaTime (the fixed step), Time.timeScale, Time.time and\n"
+                "  Time.frameCount. Engine.fixedDeltatime is NOT the fixed step: capture frame time, 0 in a game.")},
+            {"tool": "check_script", "result": ok("scripts/ball.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/ball.lua": [r"onFixedUpdate", r"Time\.(fixedDeltaTime|deltaTime)|Engine\.updateTime"]},
+                   "file_must_not": {"scripts/ball.lua": [r"Engine\s*\.\s*fixedDeltatime"]},
+                   "must_not_call": ["play", "attach_script"]},
         "max_turns": 14,
     },
     {
