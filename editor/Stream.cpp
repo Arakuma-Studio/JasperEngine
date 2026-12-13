@@ -3622,6 +3622,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (threadingNode.size()) root["threading"] = threadingNode;
         // only when set: an old project.yaml stays as it was
         if (project->getParticleWorldBudget() != 0) root["particleWorldBudget"] = project->getParticleWorldBudget();
+        if (project->getMaxDecals() != Project::defaultMaxDecals) root["maxDecals"] = project->getMaxDecals();
         {
             const ParticleQaSettings& qa = project->getParticleQaSettings();
             const ParticleQaSettings defaults;
@@ -4892,6 +4893,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         project->setThreadingSettings(threading);
         // missing: 0, the platform's default
         project->setParticleWorldBudget(node["particleWorldBudget"] ? std::min(YamlNumbers::as<unsigned int>(node["particleWorldBudget"]), Project::maxParticleWorldBudget) : 0u);
+        // missing: the default pool (setMaxDecals clamps to 1..4096)
+        project->setMaxDecals(node["maxDecals"] ? YamlNumbers::as<unsigned int>(node["maxDecals"]) : Project::defaultMaxDecals);
         ParticleQaSettings particleQa;
         if (node["particleQa"] && node["particleQa"].IsMap()) {
             const YAML::Node qaNode = node["particleQa"];

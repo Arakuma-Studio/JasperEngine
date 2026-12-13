@@ -7431,6 +7431,28 @@
       "perspective",
       "Perspective"
      ]
+    ],
+    "updateMode": [
+     [
+      0,
+      "every_frame",
+      "Every Frame"
+     ],
+     [
+      1,
+      "when_visible",
+      "When Visible"
+     ],
+     [
+      2,
+      "interval",
+      "Interval"
+     ],
+     [
+      3,
+      "via_scripting",
+      "Via Scripting"
+     ]
     ]
    },
    "has_enabled": true,
@@ -7451,6 +7473,7 @@
     "nearClip",
     "oitWeightScale",
     "orthographicSize",
+    "renderShadows",
     "renderToTexture",
     "rightClip",
     "target",
@@ -7459,6 +7482,8 @@
     "transparentSort",
     "type",
     "up",
+    "updateInterval",
+    "updateMode",
     "useTarget",
     "yfov"
    ],
@@ -7534,6 +7559,11 @@
      2,
      true
     ],
+    "renderShadows": [
+     0,
+     0,
+     true
+    ],
     "renderToTexture": [
      0,
      2,
@@ -7572,6 +7602,16 @@
     "up": [
      5,
      2,
+     true
+    ],
+    "updateInterval": [
+     2,
+     0,
+     true
+    ],
+    "updateMode": [
+     13,
+     0,
      true
     ],
     "useTarget": [
@@ -7656,6 +7696,11 @@
      2,
      true
     ],
+    "renderShadows": [
+     0,
+     0,
+     true
+    ],
     "renderToTexture": [
      0,
      2,
@@ -7694,6 +7739,16 @@
     "up": [
      5,
      2,
+     true
+    ],
+    "updateInterval": [
+     2,
+     0,
+     true
+    ],
+    "updateMode": [
+     13,
+     0,
      true
     ],
     "useTarget": [
@@ -28457,6 +28512,108 @@
    "type": 123,
    "type_of_key": 123,
    "type_of_name": 123
+  },
+  {
+   "display_name": "Post-processing Volume",
+   "enum_options": {
+    "shape": [
+     [
+      0,
+      "global",
+      "Global"
+     ],
+     [
+      1,
+      "box",
+      "Box"
+     ],
+     [
+      2,
+      "sphere",
+      "Sphere"
+     ]
+    ]
+   },
+   "has_enabled": false,
+   "icon": "ef8088",
+   "key": "postprocessingvolume",
+   "known_keys": [
+    "blendDistance",
+    "priority",
+    "profile",
+    "shape",
+    "size",
+    "weight"
+   ],
+   "name": "PostProcessingVolumeComponent",
+   "properties_of_default": {
+    "blendDistance": [
+     2,
+     0,
+     true
+    ],
+    "priority": [
+     8,
+     0,
+     true
+    ],
+    "profile": [
+     18,
+     0,
+     true
+    ],
+    "shape": [
+     13,
+     0,
+     true
+    ],
+    "size": [
+     5,
+     0,
+     true
+    ],
+    "weight": [
+     2,
+     0,
+     true
+    ]
+   },
+   "properties_without_component": {
+    "blendDistance": [
+     2,
+     0,
+     true
+    ],
+    "priority": [
+     8,
+     0,
+     true
+    ],
+    "profile": [
+     18,
+     0,
+     true
+    ],
+    "shape": [
+     13,
+     0,
+     true
+    ],
+    "size": [
+     5,
+     0,
+     true
+    ],
+    "weight": [
+     2,
+     0,
+     true
+    ]
+   },
+   "structural_update_flags": 0,
+   "type": 124,
+   "type_of_key": 124,
+   "type_of_name": 124
   }
  ],
  "ease_options": [
@@ -29594,6 +29751,11 @@
     2,
     true
    ],
+   "renderShadows": [
+    0,
+    0,
+    true
+   ],
    "renderToTexture": [
     0,
     2,
@@ -29632,6 +29794,16 @@
    "up": [
     5,
     2,
+    true
+   ],
+   "updateInterval": [
+    2,
+    0,
+    true
+   ],
+   "updateMode": [
+    13,
+    0,
     true
    ],
    "useTarget": [
@@ -34665,6 +34837,38 @@
     5,
     0,
     false
+   ]
+  },
+  "PostProcessingVolumeComponent": {
+   "blendDistance": [
+    2,
+    0,
+    true
+   ],
+   "priority": [
+    8,
+    0,
+    true
+   ],
+   "profile": [
+    18,
+    0,
+    true
+   ],
+   "shape": [
+    13,
+    0,
+    true
+   ],
+   "size": [
+    5,
+    0,
+    true
+   ],
+   "weight": [
+    2,
+    0,
+    true
    ]
   },
   "PrefabComponent": {

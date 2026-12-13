@@ -1709,6 +1709,9 @@ const FieldEntry kBody_CameraComponent_fields[] = {
     JE_RF(CameraComponent, framebufferWidth, 0xd5ea99f5u, UInt),
     JE_RF(CameraComponent, framebufferHeight, 0xb5849a0cu, UInt),
     JE_RF(CameraComponent, framebufferFilter, 0xfb40220du, Enum),
+    JE_RF(CameraComponent, updateMode, 0xa2095cfeu, Enum),
+    JE_RF(CameraComponent, updateInterval, 0x609507acu, Float),
+    JE_RF(CameraComponent, renderShadows, 0xd274b585u, Bool),
     JE_RF(CameraComponent, transparencyMode, 0xf9256005u, Enum),
     JE_RF(CameraComponent, oitWeightScale, 0x73966c5au, Float),
 };
@@ -3314,6 +3317,16 @@ const FieldEntry kBody_WorldMarkerComponent_fields[] = {
 };
 const StructTable kBody_WorldMarkerComponent{"worldmarker", kBody_WorldMarkerComponent_fields, std::size(kBody_WorldMarkerComponent_fields)};
 
+const FieldEntry kBody_PostProcessingVolumeComponent_fields[] = {
+    JE_RF(PostProcessingVolumeComponent, shape, 0x84bca83du, Enum),
+    JE_RF(PostProcessingVolumeComponent, size, 0x119a6619u, Vector3),
+    JE_RF(PostProcessingVolumeComponent, blendDistance, 0x64f38a4cu, Float),
+    JE_RF(PostProcessingVolumeComponent, priority, 0x0b7ed360u, Int),
+    JE_RF(PostProcessingVolumeComponent, weight, 0x52eb87c8u, Float),
+    JE_RF(PostProcessingVolumeComponent, profile, 0x8e40480du, AssetPath),
+};
+const StructTable kBody_PostProcessingVolumeComponent{"postprocessingvolume", kBody_PostProcessingVolumeComponent_fields, std::size(kBody_PostProcessingVolumeComponent_fields)};
+
 const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(Transform, "transform", 0xe1ad931bu),
     JE_RF_COMPONENT(ScriptComponent, "script", 0x203e6faau),
@@ -3457,6 +3470,7 @@ const ComponentTable kComponentTables[] = {
     JE_RF_COMPONENT(SpringBonesComponent, "springbones", 0x2155fb73u),
     JE_RF_COMPONENT(AmbienceZoneComponent, "ambiencezone", 0xe25b361fu),
     JE_RF_COMPONENT(WorldMarkerComponent, "worldmarker", 0x3e48d6d1u),
+    JE_RF_COMPONENT(PostProcessingVolumeComponent, "postprocessingvolume", 0xf9d0b8b6u),
     JE_RF_COMPONENTS_END
 };
 

@@ -212,9 +212,16 @@ namespace jasperengine{
         // and their mask
         static uint64_t getVertexColorViewProperties(int channel);
         static uint64_t getVertexColorViewMask();
+        // MESH's material channel Draw Mode bits (scene-rendering-controls R29, D8): bit 63 ('Mcv')
+        // the view, the channel (0 Unlit .. 8 Validate Albedo, materialChannelOf) in bits 56-59,
+        // which the Vertex Color view's are not while 63 is set; the mask of all five, and the
+        // channel of a key with the view (-1 without)
+        static uint64_t getMaterialChannelViewProperties(int channel);
+        static uint64_t getMaterialChannelViewMask();
+        static int getMaterialChannel(uint64_t properties);
         // MESH's baked lighting bits (S105 R57): the 2-bit field at bits 60-61 ('Bk1', 'Bk2': 0
         // none, 1 depth tiles, 2 the shadow masks of a baked receiver, 3 the masks and bounce
-        // light) and bit 62 ('Lpt') for light patterns; their mask. Bit 63 stays free.
+        // light) and bit 62 ('Lpt') for light patterns; their mask.
         enum class BakedLighting { NONE, DEPTH_TILES, MASKS, MASKS_AND_BOUNCE };
         static uint64_t getBakedLightingProperty(BakedLighting field);
         static BakedLighting getBakedLighting(uint64_t properties);

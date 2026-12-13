@@ -1246,6 +1246,7 @@ namespace jasperengine::editor{
         LoadingSettings loadingSettings;
         ThreadingProjectSettings threadingSettings;
         uint32_t particleWorldBudget = 0;
+        uint32_t maxDecals = defaultMaxDecals;
         ParticleQaSettings particleQa;
         procmat::ProcMatQaSettings procMatQa;
         vfxedit::VfxQaSettings vfxQa;
@@ -2620,6 +2621,13 @@ namespace jasperengine::editor{
         static constexpr unsigned int maxParticleWorldBudget = 1u << 24;
         uint32_t getParticleWorldBudget() const;
         void setParticleWorldBudget(uint32_t budget);
+        // Project Settings > Graphics > Decals > Max Decals: the runtime decals' pool (RuntimeDecals),
+        // under the Device Tier's max_decals
+        static constexpr unsigned int defaultMaxDecals = 256;
+        static constexpr unsigned int minMaxDecals = 1;
+        static constexpr unsigned int maxMaxDecals = 4096;
+        uint32_t getMaxDecals() const;
+        void setMaxDecals(uint32_t max);
         // Project Settings > Graphics > Particle Checks (S91 R28)
         const ParticleQaSettings& getParticleQaSettings() const { return particleQa; }
         void setParticleQaSettings(const ParticleQaSettings& settings) { particleQa = settings; }

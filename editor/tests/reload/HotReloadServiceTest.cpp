@@ -7,6 +7,7 @@
 // and is left as it is; the file kinds the funnel dispatches on.
 
 #include "support/EditorTestSupport.h"
+#include "support/SystemTestAccess.h"
 #include "TempDir.h"
 
 #include "Project.h"
@@ -14,16 +15,19 @@
 #include "dialogue/DialogueProgram.h"
 #include "dialogue/DialogueRunner.h"
 #include "dialogue/DialogueVariables.h"
+#include "graph/Graph.h"
 #include "graph/GraphDocument.h"
 #include "graph/GraphRegistry.h"
 #include "io/watch/FileWatchService.h"
 #include "pool/TextureDataPool.h"
 #include "procmat/ProceduralMaterialKind.h"
+#include "render/PostProcessingProfile.h"
 #include "reload/HotReloadService.h"
 #include "reload/handlers/ReloadHandlers.h"
 #include "subsystem/MeshSystem.h"
 #include "texture/Texture.h"
 #include "Log.h"
+#include "util/AssetDatabase.h"
 #include "util/PngWriter.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VisualEffectDocument.h"
@@ -475,6 +479,55 @@ TEST_F(HotReloadServiceTests, VisualEffectChangeReloadsItsOpenDocument) {
     vfxedit::VisualEffectDocuments::closeAll();
 }
 
+// scene-rendering-controls R10: another program's write of a .postprofile reaches the volumes
+// using it on their next resolve (the library reads the file again); one nothing read yet is left
+// for its first use
+namespace {
+    // the editor's Platform answers the project's assets folder for assets-relative paths: the same
+    // here, for the profile library's reads (restored at the end of the test)
+    class HotReloadPostAssetsSystem : public System {
+    public:
+        std::string assets;
+        std::string getAssetPath() override { return assets; }
+        int getScreenWidth() override { return 1280; }
+        int getScreenHeight() override { return 720; }
+    };
+    struct HotReloadPostSystemScope {
+        HotReloadPostAssetsSystem system;
+        System* previous = nullptr;
+        explicit HotReloadPostSystemScope(const std::string& assets) { system.assets = assets; previous = SystemTestAccess::swap(&system); }
+        ~HotReloadPostSystemScope() { SystemTestAccess::swap(previous); }
+    };
+}
+
+TEST_F(HotReloadServiceTests, PostProfileChangeReachesItsVolumes) {
+    HotReloadPostSystemScope assetsSystem(project.getAssetsPath().string());
+    const fs::path file = project.getAssetsPath() / "PostProcessingProfiles" / "hot.postprofile";
+    // the key the volumes' references and the reload handler use
+    const std::string key = project.normalizeToAssetsRelative(file).generic_string();
+    PostProcessingSettings values;
+    values.exposure = -1.0f;
+    hotReloadServiceWriteText(file, PostProcessingProfileIO::write(PostProcessingProfileData::fromSettings(values, "hot")));
+    std::shared_ptr<const PostProcessingProfileData> before = PostProcessingProfileLibrary::get(key);
+    ASSERT_TRUE(before) << "the volumes read it";
+    EXPECT_FLOAT_EQ(before->values.exposure, -1.0f);
+    const uint32_t version = PostProcessingProfileLibrary::version(key);
+
+    values.exposure = -3.0f;
+    hotReloadServiceWriteText(file, PostProcessingProfileIO::write(PostProcessingProfileData::fromSettings(values, "hot")));
+    service.apply(ChangeSet::fromPaths({file}), ApplyOptions());
+    settle();
+    EXPECT_NE(PostProcessingProfileLibrary::version(key), version);
+    std::shared_ptr<const PostProcessingProfileData> after = PostProcessingProfileLibrary::get(key);
+    ASSERT_TRUE(after);
+    EXPECT_FLOAT_EQ(after->values.exposure, -3.0f) << "the next resolve reads the new file";
+    HotReloadService::Record record;
+    ASSERT_TRUE(service.lastRecordOf(reload::rel(project, file), record));
+    EXPECT_EQ(record.kind, "postprofile");
+    EXPECT_TRUE(record.ok);
+    PostProcessingProfileLibrary::clear();
+}
+
 TEST(ModelReloadTests, HierarchyMismatchIsReportedNotRebuilt) {
     editor::test::ensureEngine();
     TempDir dir;
@@ -649,6 +702,25 @@ TEST_F(HotReloadServiceTests, AGraphsErrorsReachTheConsoleOncePerContent) {
     EXPECT_NE(found.consoleLine.find("scale_x"), std::string::npos) << found.consoleLine;
     EXPECT_TRUE(reload::logGraphFindings(found));
     EXPECT_FALSE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "the same content: not again";
+    // the asset database then writes the new file's GUID into it (the watcher read the save first): the
+    // editor's write, not a new content (seen once in the merge queue as the same line twice)
+    ASSERT_TRUE(AssetDatabase::writeInFileIdentity(file, Guid::parse("0123456789abcdef0123456789abcdef"), {}));
+    found = reload::graphFileFindings(root, file);
+    EXPECT_NE(found.consoleLine.find("scale_x"), std::string::npos) << found.consoleLine;
+    EXPECT_FALSE(reload::logGraphFindings(found)) << "its GUID written in: not again";
+    // the GUID kept, the graph changed (another value out of range): a new content
+    {
+        std::ifstream in(file, std::ios::binary);
+        const std::string stamped((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        graph::LoadReport report;
+        graph::Graph changed = graph::load(stamped, report);
+        ASSERT_TRUE(report.ok) << report.error;
+        ASSERT_TRUE(changed.passthrough.contains("guid")) << stamped;
+        ASSERT_NE(changed.findNode("n1"), nullptr);
+        changed.findNode("n1")->params["scale_x"] = 300;
+        hotReloadServiceWriteText(file, graph::save(changed));
+    }
+    EXPECT_TRUE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "the GUID kept, a new value: again";
     hotReloadServiceWriteText(file, withScale(200));
     EXPECT_TRUE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "a new content with errors: again";
     hotReloadServiceWriteText(file, withScale(8));
@@ -657,6 +729,17 @@ TEST_F(HotReloadServiceTests, AGraphsErrorsReachTheConsoleOncePerContent) {
     EXPECT_FALSE(reload::logGraphFindings(found));
     hotReloadServiceWriteText(file, withScale(200));
     EXPECT_TRUE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "broken again after a fix: told again";
+    // removed (the watcher's removal reaches the graphs as a document gone), then written again as it was
+    fs::remove(file);
+    service.apply(ChangeSet::fromPaths({file}), ApplyOptions());
+    hotReloadServiceWriteText(file, withScale(200));
+    EXPECT_TRUE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "removed and written again: told again";
+    // a file that is not a graph keeps its text as its content: the same text once, another text again
+    hotReloadServiceWriteText(file, "{ not json");
+    EXPECT_TRUE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "not a graph file: told";
+    EXPECT_FALSE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "the same broken text: not again";
+    hotReloadServiceWriteText(file, "{ not json either");
+    EXPECT_TRUE(reload::logGraphFindings(reload::graphFileFindings(root, file))) << "another broken text: again";
 }
 
 // dialogue-graphs.md R12, AC9: a dialogue edited while a runner plays it: the presented line's new

@@ -3,6 +3,7 @@
 
 #include "MeshSystem.h"
 #include "model/MeshAsset.h"
+#include "render/RuntimeDecals.h"
 #include "terrain/TerrainEditModule.h"
 #include "subsystem/FoliageSystem.h"
 #include "component/ActionComponent.h"
@@ -9025,6 +9026,9 @@ void MeshSystem::update(double dt){
     if (paused) {
         return;
     }
+
+    // runtime decals: clip results in, lifetimes, moved receivers, their meshes (nothing without any)
+    RuntimeDecals::update(scene);
 
     // the project's Pixels Per Unit changed: what takes it builds again (S41)
     const bool pixelsPerUnitChanged = Engine::getPixelsPerUnit() != builtPixelsPerUnit;

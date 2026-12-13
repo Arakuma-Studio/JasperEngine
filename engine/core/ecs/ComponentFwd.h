@@ -43,6 +43,7 @@ namespace jasperengine{
     struct LineRendererComponent;
     struct LocalVolumetricFogComponent;
     struct FogZoneComponent;
+    struct PostProcessingVolumeComponent;
     struct MeshComponent;
     struct MeshPolygonComponent;
     struct MirrorComponent;
