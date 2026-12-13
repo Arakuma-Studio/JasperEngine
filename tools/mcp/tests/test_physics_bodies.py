@@ -9,6 +9,7 @@ bit: each Play makes its bodies again in new worlds, not in the worlds the last 
 another whose script destroyed bodies runs as the session's first (2D and 3D), as a game's run in a
 fresh process does."""
 
+import harness
 from harness import Editor
 
 CI = True
@@ -212,3 +213,43 @@ async def play_poses_2d(ed: Editor, sid: int) -> list:
         return poses
     finally:
         await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+
+
+CONSTRAINT_SHOTS = harness.REPO / "build" / "test-results" / "rigidbody-constraints"
+
+RUNNER_POSE = """local rb = object('Runner', 'GameObject'):getRigidbody()
+local p, q = rb.position, rb.rotation
+return string.format('%.6f %.6f %.6f %.6f', p.x, p.y, p.z, q.w)"""
+
+
+async def test_constraints_freeze_the_runners_axes(ed: Editor):
+    # #1022: Unity's Rigidbody constraints set through the property tools (the Dou port's runners
+    # froze Z and every rotation from Lua): read back by name, all six refused, and in Play a
+    # frozen axis does not move while a free one does
+    sid = await scene3d(ed, "Constraints")
+    # no mesh: the Inspector's Rigidbody rows sit under the Transform, in the window
+    await ed.call("create_entity", scene=sid, name="Runner", type="empty", position=[0, 3, 0])
+    await ed.call("edit_colliders", scene=sid, entity="Runner", body_type="dynamic", add=[{"shape": "box", "fit": False}])
+    frozen = ["freeze_position_z", "freeze_rotation_x", "freeze_rotation_y", "freeze_rotation_z"]
+    # the Inspector's Constraints rows, kept as evidence
+    await ed.call("select_entities", scene=sid, entities=["Runner"])
+    await ed.screenshot(view="editor", path=CONSTRAINT_SHOTS / "inspector_before.png", max_width=0)
+    await ed.call("set_properties", scene=sid, entity="Runner", values={"rigidbody": {"constraints": frozen}})
+    await ed.screenshot(view="editor", path=CONSTRAINT_SHOTS / "inspector_after.png", max_width=0)
+    got = await ed.call("get_entity", scene=sid, entity="Runner", components=["rigidbody"], properties=["constraints"])
+    ed.check_eq(got["components"]["rigidbody"]["constraints"], frozen, f"{got}")
+    await ed.check_error("set_properties", scene=sid, entity="Runner",
+                         values={"rigidbody": {"constraints": frozen + ["freeze_position_x", "freeze_position_y"]}}, contains="static or kinematic")
+    await ed.call("save_scene", scene=sid)
+    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+    try:
+        await ed.call("wait", frames=2)
+        await ed.call("eval_lua", code="local rb = object('Runner', 'GameObject'):getRigidbody(); "
+                                       "rb.linearVelocity = Vector3(1, 0, 2); rb.angularVelocity = Vector3(1, 2, 3); return true")
+        await ed.call("wait", frames=30)
+        x, y, z, w = (float(v) for v in (await ed.call("eval_lua", code=RUNNER_POSE))["values"][0].split())
+        ed.check(x > 0.3, f"X is free and moves: {x}")
+        ed.check(abs(z) < 1e-4, f"Z is frozen: {z}")
+        ed.check(abs(w) > 0.99999, f"no rotation: w {w}")
+    finally:
+        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)

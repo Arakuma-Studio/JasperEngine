@@ -122,6 +122,9 @@ namespace jasperengine::editor{
         RAGDOLL_WIZARD,
         // a full-stretch RectTransform the Safe Area component drives (GameObject > UI > Safe Area)
         SAFE_AREA,
+        // an Image pinned over a world target with an Arrow child (GameObject > UI > World Marker;
+        // indicators-camera-avoidance-stick-response R8)
+        WORLD_MARKER,
         // the legacy action timeline's sound (S40 R17, R18): an action with an AudioSource that plays
         // a clip or a Sound Event, and a Mixer Snapshot action
         AUDIO_ACTION,
@@ -165,6 +168,9 @@ namespace jasperengine::editor{
         // GameObject > Effects > Visual Effect, or a .vfx dropped in the Scene view or the Hierarchy
         // (VFX R24): a Transform and a Visual Effect (setVisualEffect: the effect it plays)
         VISUAL_EFFECT,
+        // GameObject > Effects > Post-processing Volume (docs/specs/scene-rendering-controls.md R9): a
+        // Transform and a Global Post-processing Volume
+        POST_PROCESSING_VOLUME,
         // not a kind: the number of them, kept last so a loop over every kind reaches a new one
         // (CreateEntityCmdTest holds each kind's Mesh to the submesh count it loads with)
         COUNT

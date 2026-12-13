@@ -50,6 +50,7 @@
 #include "component/CameraComponent.h"
 #include "component/SkyboxComponent.h"
 #include "manager/SceneManager.h"
+#include "render/SceneDrawModes.h"
 #include "render/SceneRender.h"
 #include "render/SceneRender2D.h"
 #include "pool/ShaderPool.h"
@@ -1342,6 +1343,7 @@ const std::map<std::string, bool SceneDisplaySettings::*>& displayFlags() {
         {"show_root_motion", &SceneDisplaySettings::showRootMotion},
         {"show_foot_trails", &SceneDisplaySettings::showFootTrails},
         {"show_torso_direction", &SceneDisplaySettings::showTorsoDirection},
+        {"show_spring_bones", &SceneDisplaySettings::showSpringBones},
         {"frame_checks", &SceneDisplaySettings::frameChecks},
         // S106 R113: every GameObject's script-field gizmos
         {"field_gizmos", &SceneDisplaySettings::fieldGizmos},
@@ -1386,6 +1388,21 @@ void finishSceneCamera(const CallPtr& call, uint32_t sceneId, std::vector<std::s
     if (s->displaySettings.drawMode == ViewDrawMode::VERTEX_COLOR)
         displayJson["vertex_color_channel"] = vertexColorChannelKey(s->displaySettings.vertexColorChannel);
     data["display"] = displayJson;
+    // R31: a material channel mode names the shaders it draws in the stand-in slate; else, while
+    // its variants are still being built, says the meshes draw shaded until then
+    if (isMaterialChannelDrawMode(s->displaySettings.drawMode) && s->scene) {
+        if (RenderSystem* render = s->scene->getSystem<RenderSystem>().get()) {
+            std::string next;
+            for (const std::string& shader : render->getMaterialChannelStandIns())
+                next += (next.empty() ? "" : "; ") + shader + ": no material channel hook, drawn slate";
+            for (const std::string& shaded : render->getViewVariantsDrawnShaded())
+                next += (next.empty() ? "" : "; ") + shaded + ", drawn shaded";
+            if (next.empty() && render->isViewVariantPending())
+                next = "The draw mode's shader variants are still compiling: meshes draw shaded until they are ready; screenshot again.";
+            if (!next.empty())
+                data["next"] = next;
+        }
+    }
     std::string text = (changed.empty() ? "Scene view camera of \"" : "Moved the Scene view camera of \"") + s->name +
                        "\": " + data["camera"].dump() + ".";
     if (std::find(changed.begin(), changed.end(), "left_preview") != changed.end()) {
@@ -1563,8 +1580,7 @@ void setSceneCameraTool(const CallPtr& call) {
             if (it.key() == "draw_mode") {
                 ViewDrawMode mode;
                 if (!it.value().is_string() || !drawModeFromKey(it.value().get<std::string>(), mode)) {
-                    call->fail("display.draw_mode must be shaded, wireframe, shaded_wireframe, lod_level, overdraw, vertex_color, baked_shadow_mask, "
-                               "lightmap_texel_density or baked_bounce.");
+                    call->fail("display.draw_mode must be " + drawModeKeyList() + ".");
                     return;
                 }
                 if (!is3D && mode != ViewDrawMode::SHADED) {

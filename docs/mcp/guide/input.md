@@ -57,8 +57,11 @@ names of a `Touch`: `fingerId` (= `pointer`), `deltaPosition` (= `delta`), `delt
 seconds since it last moved) and `tapCount`. `phase` is `Input.TOUCH_BEGAN` (`TouchPhase.Began`),
 `TOUCH_MOVED` (`Moved`), `TOUCH_STATIONARY` (`Stationary`), `TOUCH_ENDED` (`Ended`) or
 `TOUCH_CANCELED` (`Canceled`). The frame list holds the fingers down, then the ones lifted or
-cancelled in the window: a finger that touched and lifted in one frame appears once, with phase
-`TOUCH_ENDED` and `began = true`. `Input.getTouches()` still lists only the fingers down now.
+cancelled. A quick tap (touched and lifted between two frames, as every emulator and `send_input`
+`hold_frames: 0` tap is) is listed as in Unity: `Began` (with `began = true`) in its first frame,
+`Ended` (`began = false`) in the next, so the loop below sees it once in each. `getTouchDown` and
+`getTouchUp` are both true in its first frame. `Input.getTouches()` still lists only the fingers
+down now.
 
 ```lua
 for _, touch in ipairs(Input.touches) do
@@ -153,6 +156,18 @@ InputActions.getMap("Menu"):enable()                               -- an exclusi
 - **Composites.** `dpad2d` (parts up, down, left, right: W/A/S/D gives (0, 1) for W, diagonals
   normalized) and `axis1d` (negative, positive). A part may be a list (`"positive": [{"path":
   "keyboard/right"}, {"path": "keyboard/d"}]`: any of them; none reads 0).
+- **Stick processors.** A gamepad axis or stick binding (or a virtual one) may have `deadzoneMax`
+  (Unity's Stick Deadzone max: a magnitude at or past it reads 1; default 1), `responseCurve`
+  (`"linear"`, `"quadratic"`, `"cubic"`, `"smooth"`, or an exponent 0.1-10: applied to the magnitude
+  past the deadzones, the direction kept) and `lookAcceleration {threshold 0.9, rampTime 0.5,
+  maxMultiplier 2}` (held at or past the threshold the value is multiplied by a factor growing to the
+  maximum over `rampTime` unscaled seconds; under it the factor is 1 at once; it adds past a VECTOR2's
+  length clamp). Order: inner deadzone, outer, curve, acceleration, scale, invert. Unset: nothing
+  changes. `edit_input_actions` `set` takes `deadzone_max`, `response_curve`, `look_acceleration
+  {threshold, ramp_time, max_multiplier}` (null resets); Window > Input Actions has them under
+  Processors. `get_input_state` lists each binding read that frame with `raw` and `processed` (and
+  `multiplier`): send a stick value with `send_input` and compare. With a fixed delta (input scripts,
+  `--fixed-fps`) the same frames give the same values.
 - **Input Manager smoothing.** A binding's `smoothing {gravity, sensitivity, dead, snap}` (Unity's
   Key or Mouse Button entries): its value moves to the target at `sensitivity`/s, back at
   `gravity`/s (0: at once), reads 0 under `dead`, `snap` jumps through 0. Unscaled time.
@@ -177,7 +192,10 @@ InputActions.getMap("Menu"):enable()                               -- an exclusi
 - **Rebinding.** `InputActions.startRebind("Gameplay/Jump", bindingId, {groups = {"Gamepad"},
   exclude = {"mouse/delta*"}, cancel = "keyboard/escape", timeout = 5}, function(r) ... end)`
   takes the next key, button or axis past 0.5 (maps are suspended meanwhile) as an override;
-  `getConflicts`, `saveOverrides` (UserSettings, per asset), `resetOverrides`.
+  `getConflicts`, `saveOverrides` (UserSettings, per asset), `resetOverrides`. A settings screen's
+  sensitivity and invert look: `InputActions.setBindingProcessorOverride(bindingId, {scale = 1.5,
+  invertY = true})` (`scale` and `invert` replace the asset's, `invertX`/`invertY` flip one component),
+  `getBindingProcessorOverride`, `removeBindingProcessorOverride`; saved and reset with the paths.
   `binding:getDisplayName()` gives "Space", "Ctrl+S", "Left Stick", "Cross" on a PlayStation pad.
 
 ## Input scheme

@@ -9,11 +9,13 @@
 #include "media/VideoSourceFactory.h"
 #include "util/CommandRunner.h"
 #include "util/ShellEnv.h"
-#include "util/FileUtils.h"
+#include "util/Util.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <random>
@@ -76,8 +78,48 @@ namespace {
 
 }
 
+namespace {
+
+    // Whether an Ogg file carries a picture: every stream starts on a beginning-of-stream page,
+    // and those come first, so their first packets name the codecs (Vorbis, Opus, FLAC, Speex and
+    // Skeleton are not pictures). False for anything else, a file that is not Ogg included.
+    bool oggHasVideo(const fs::path& path){
+        std::ifstream in(path, std::ios::binary);
+        if (!in)
+            return false;
+        // a beginning-of-stream page holds only its codec's identification header: tens of bytes
+        unsigned char head[8192];
+        in.read(reinterpret_cast<char*>(head), sizeof(head));
+        const size_t length = (size_t)in.gcount();
+        size_t pos = 0;
+        while (pos + 27 <= length && std::memcmp(head + pos, "OggS", 4) == 0 && (head[pos + 5] & 0x02) != 0){
+            const size_t segments = head[pos + 26];
+            if (pos + 27 + segments > length)
+                break;
+            size_t body = 0;
+            for (size_t i = 0; i < segments; i++)
+                body += head[pos + 27 + i];
+            const unsigned char* packet = head + pos + 27 + segments;
+            const size_t available = std::min(body, length - std::min(length, pos + 27 + segments));
+            auto startsWith = [&](const char* magic, size_t size){ return available >= size && std::memcmp(packet, magic, size) == 0; };
+            if (startsWith("\x80theora", 7) || startsWith("\x80" "daala", 6) || startsWith("BBCD\0", 5) || startsWith("\x01video", 6))
+                return true;
+            pos += 27 + segments + body;
+        }
+        return false;
+    }
+
+}
+
 bool VideoImporter::isVideoFile(const fs::path& path){
-    return jasperengine::VideoFormats::isVideoPath(pathString(path));
+    const std::string name = pathString(path);
+    if (!jasperengine::VideoFormats::isVideoPath(name))
+        return false;
+    // the audio importer's extensions are sound unless the content has a picture (an Ogg with
+    // Theora): converting a sound to WebM would leave the project without its audio asset
+    if (jasperengine::editor::Util::isAudioFile(name))
+        return oggHasVideo(path);
+    return true;
 }
 
 namespace {

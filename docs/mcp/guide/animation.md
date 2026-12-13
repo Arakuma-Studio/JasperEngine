@@ -66,6 +66,8 @@ are in the `animation` group (`tool_groups {enable: ["animation"]}`) and run as 
 | Why does it pop? | `check_animation {entity, transition: {from, to}}` | `transition.max_step_mm`, `worst_joint`, `causes` |
 | Do they slide in the game? | `play`, then `check_animation {entity, record_seconds: 3}` | `foot_sliding` of the Animator's Foot IK and Foot Lock legs |
 | Does an upper-body layer turn the torso off its clip? | `check_animation {entity, layer_blend: {layer}}` | `layer_blend`, the finding's `next` (`jasper://docs/animator`) |
+| Do the Spring Bones settle, how far do they swing? | `sample_animation_pose {entity, simulate_seconds: 3, impulse: [0, 0, 2]}` | `spring_bones.chains[]`: `max_deflection_deg`, `at_limit`, `settle_seconds`, `next` |
+| Does the outfit use the character's bones? | `get_model_info {entity: outfit}` | `wear.matched` / `total`, `unmatched`, `bind_pose`, `next` |
 
 `ok: false` is a successful call that has findings (the `ProjectChecks` shape: `docs/mcp/checks.md`). Every
 mm is measured: both clips sampled with the runtime sampler at each key time and halfway between them, then

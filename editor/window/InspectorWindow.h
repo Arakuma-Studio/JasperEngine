@@ -94,6 +94,8 @@ namespace jasperengine::editor{
 
     // the Fog and Fog Zone inspectors' profile state (InspectorFogProfiles.cpp)
     struct InspectorFogState;
+    // the Post-processing Volume inspectors' state (InspectorPostProcessingVolumes.cpp)
+    struct InspectorPostVolumeState;
 
     struct InspectorVatState;
     struct InspectorVatStateDeleter{
@@ -188,6 +190,9 @@ namespace jasperengine::editor{
         // Entities hidden from the LocalEntity picker and rejected on drag-drop
         // (e.g. to prevent self-references)
         std::vector<Entity> excludeEntities;
+        // LocalEntity rows: why a GameObject cannot be the value for one of the edited GameObjects
+        // ("" when it can): a refused pick or drop changes nothing and the reason is shown
+        std::function<std::string(Entity edited, Entity value)> entityRefusal = nullptr;
         // Texture rows: one more square button after the row's own (the Normal Texture's
         // Sprite Normal Map wand), drawn with the rows' button size
         std::function<void(const ImVec2&)> extraButton = nullptr;
@@ -1019,6 +1024,7 @@ namespace jasperengine::editor{
         void drawTitleArtRendererComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // S94 F49: InspectorSpriteSkin.cpp
         void drawSpriteSkinComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        void drawSpringBonesNotes(SceneProject* sceneProject, Entity entity);
         void drawLayoutGroupComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawCanvasGroupComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         // the Pixel Perfect Camera (InspectorPixelArt.cpp, S41)
@@ -1128,6 +1134,17 @@ namespace jasperengine::editor{
         // a profile edit's undo step, merging until the edit ends
         void pushFogProfileCommand(CommandHistory* history, Command* command, bool commit);
         Command* fogProfileEditCmd = nullptr;
+        // ---- Post-processing Volumes (InspectorPostProcessingVolumes.cpp, docs/specs/scene-rendering-controls.md R9, R10)
+        std::shared_ptr<InspectorPostVolumeState> postState;
+        InspectorPostVolumeState& postVolumeState();
+        // Mode, Size, Blend Distance, Priority, Weight, the Profile row, the profile's ticked
+        // fields and Add Field, the R3 / R6 warnings and the weight now (R9)
+        void drawPostProcessingVolumeComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
+        // the asset field and its menu (presets, Looks, the project's profiles, None), Used by N,
+        // New, Clone and Unlink (LinkPostProcessingProfileCmd)
+        void drawPostProcessingProfileRow(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities);
+        // a .postprofile picked in the Project window (R10); edits through pushFogProfileCommand
+        void drawPostProcessingProfileAsset(const std::filesystem::path& asset);
         // drawn by the next propertyHeader before the row's label (the Fog's Set by profile box)
         std::function<void()> propertyLabelPrefix;
         // shown by the next propertyHeader while its label is hovered (a script property's `tooltip`, S106 R115)

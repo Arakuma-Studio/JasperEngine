@@ -35,6 +35,8 @@
 #include "component/TextComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/AmbienceZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/VolumetricCloudsComponent.h"
 #include "render/shadow/ShadowTypes.h"
 #include "render/LodFade.h"
@@ -253,11 +255,14 @@ namespace luabridge
     template<> struct Stack<jasperengine::FogVolumeShape> : EnumWrapper<jasperengine::FogVolumeShape>{};
     template<> struct Stack<jasperengine::FogVolumeFalloff> : EnumWrapper<jasperengine::FogVolumeFalloff>{};
     template<> struct Stack<jasperengine::FogZoneShape> : EnumWrapper<jasperengine::FogZoneShape>{};
+    template<> struct Stack<jasperengine::AmbienceZoneShape> : EnumWrapper<jasperengine::AmbienceZoneShape>{};
+    template<> struct Stack<jasperengine::PostProcessingVolumeShape> : EnumWrapper<jasperengine::PostProcessingVolumeShape>{};
     template<> struct Stack<jasperengine::CloudsPreset> : EnumWrapper<jasperengine::CloudsPreset>{};
     template<> struct Stack<jasperengine::CloudsRendering> : EnumWrapper<jasperengine::CloudsRendering>{};
     template<> struct Stack<jasperengine::AtmosphereQuality> : EnumWrapper<jasperengine::AtmosphereQuality>{};
     template<> struct Stack<jasperengine::AtmosphereQualityOverride> : EnumWrapper<jasperengine::AtmosphereQualityOverride>{};
     template<> struct Stack<jasperengine::CameraType> : EnumWrapper<jasperengine::CameraType>{};
+    template<> struct Stack<jasperengine::CameraUpdateMode> : EnumWrapper<jasperengine::CameraUpdateMode>{};
     template<> struct Stack<jasperengine::PlayMode> : EnumWrapper<jasperengine::PlayMode>{};
     template<> struct Stack<jasperengine::FrustumPlane> : EnumWrapper<jasperengine::FrustumPlane>{};
     template<> struct Stack<jasperengine::LightType> : EnumWrapper<jasperengine::LightType>{};

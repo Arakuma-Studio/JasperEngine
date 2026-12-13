@@ -1,6 +1,10 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "Log.h"
+#include "animation/ModelWear.h"
+#include "animation/ModelWearEdit.h"
+#include "component/AnimatorComponent.h"
 #include "util/CppIdentifier.h"
 #include "util/TextFit.h"
 #include "TerrainQualityPanel.h"
@@ -50,6 +54,7 @@
 #include "profiler/Profile.h"
 #include "command/PlayChangeReview.h"
 #include "command/type/RemovePreservedComponentCmd.h"
+#include "command/type/SceneStringTablesCmd.h"
 #include "StreamPreserved.h"
 #include "DocumentFile.h"
 #include "window/CanvasScalerFields.h"
@@ -305,6 +310,7 @@ static std::vector<editor::EnumEntry>& entriesTransparencyMode = *editor::Inspec
 static std::vector<editor::EnumEntry>& entriesCapsuleCastShadows = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCapsuleCastShadows);
 static std::vector<editor::EnumEntry>& entriesCapsuleDirection = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCapsuleDirection);
 // render-target framebuffers have no mipmaps, so only the non-mipmap filters apply
+static std::vector<editor::EnumEntry>& entriesCameraUpdateMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCameraUpdateMode);
 static std::vector<editor::EnumEntry>& entriesTextureFilter = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kTextureFilter, editor::reflect::enums::bit((int)TextureFilter::NEAREST) | editor::reflect::enums::bit((int)TextureFilter::LINEAR));
 // full filter set for a texture's minification (mipmap variants trigger mipmap generation)
 static std::vector<editor::EnumEntry>& entriesTextureMinFilter = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kTextureFilter);
@@ -1859,6 +1865,20 @@ void editor::InspectorWindow::handleComponentMenu(const char* popupId, SceneProj
             addMenuCommand(ComponentValuesCmd::buildReset(project, sceneProject->id, entities, cpType));
         }
         reasonTooltip(canReset, reason);
+        if (cpType == ComponentType::ModelComponent) {
+            // Wear on Skeleton (R12): the other selected models put on the selected character
+            Entity character = NULL_ENTITY;
+            std::vector<Entity> wearers;
+            std::string wearReason;
+            const bool canWear = !readOnly && modelwear::planWear(sceneProject->scene, project->getSelectedEntities(sceneProject->id), character,
+                                                                  wearers, wearReason);
+            if (ImGui::MenuItem(ICON_FA_SHIRT " Wear on Selected Character", nullptr, false, canWear)) {
+                if (Command* wear = modelwear::wearCommand(project, sceneProject->id, sceneProject->scene, character, wearers)) addMenuCommand(wear);
+            }
+            UIProbe::item("model.wear.menu");
+            if (canWear) ImGui::SetItemTooltip("The other selected models wear %s's skeleton", sceneProject->scene->getEntityName(character).c_str());
+            else reasonTooltip(false, wearReason);
+        }
         if (cpType == ComponentType::ModelComponent && entities.size() == 1) {
             // a model root: the Ragdoll wizard over its bones
             if (ImGui::MenuItem(ICON_FA_PERSON_FALLING " Create Ragdoll...")) {
@@ -2171,6 +2191,80 @@ void editor::InspectorWindow::drawSceneHtmlUi(SceneProject* sceneProject, ImGuiT
         "Project Settings > Graphics > HTML UI MSAA (Auto: 1 sample on phones and the web, 4 on desktop). More samples smooth "
         "rotated and curved edges at more GPU memory; rounded boxes and clips antialias at any count.");
     ImGui::EndTable();
+}
+
+// Scene Settings > Localization > String Tables (content-bundles R48): the tables the scene's texts
+// come from, so the bundle holding the scene carries them and no others. Every change is one step of
+// the scene's history.
+static void drawSceneStringTablesRows(editor::Project* project, editor::SceneProject* sceneProject, ImGuiTableFlags tableFlags){
+    ImGui::SeparatorText("Localization");
+    if (!ImGui::BeginTable("scene_string_tables_table", 2, tableFlags))
+        return;
+    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("String Tables").x + ImGui::GetStyle().CellPadding.x * 2.0f);
+    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("String Tables");
+    ImGui::SetItemTooltip("The String Tables this scene's texts come from. A content bundle holding the scene carries these tables "
+                          "(and those its UI documents, Text components and scripts name), not the other scenes' tables.");
+    ImGui::TableSetColumnIndex(1);
+
+    const uint32_t sceneId = sceneProject->id;
+    std::vector<AssetRef> tables = sceneProject->stringTables;
+    bool changed = false;
+    ImGui::BeginDisabled(sceneProject->playState != editor::ScenePlayState::STOPPED);
+    int removed = -1;
+    for (size_t i = 0; i < tables.size(); i++){
+        ImGui::PushID(static_cast<int>(i));
+        const bool missing = project->getAssetDatabase().getPath(tables[i].guid).empty();
+        if (ImGui::SmallButton("Remove")) removed = static_cast<int>(i);
+        ImGui::SameLine();
+        if (missing) ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "%s (missing)", tables[i].path.c_str());
+        else ImGui::TextUnformatted(tables[i].path.c_str());
+        ImGui::PopID();
+    }
+    if (removed >= 0){
+        tables.erase(tables.begin() + removed);
+        changed = true;
+    }
+
+    // Add: the project's tables not listed yet, or one dropped from the Project window
+    std::vector<AssetRef> candidates;
+    project->getAssetDatabase().forEachAsset([&](const editor::AssetDatabase::AssetInfo& info){
+        if (info.type != AssetType::StringTable) return;
+        if (std::none_of(tables.begin(), tables.end(), [&info](const AssetRef& listed){ return listed.guid == info.guid; }))
+            candidates.emplace_back(info.path, info.guid);
+    });
+    std::sort(candidates.begin(), candidates.end());
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##AddStringTable", candidates.empty() ? "No other String Tables" : "Add String Table...")){
+        for (const AssetRef& candidate : candidates){
+            if (ImGui::Selectable(candidate.path.c_str())){
+                tables.push_back(candidate);
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::BeginDragDropTarget()){
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("resource_files")){
+            for (const std::string& dropped : editor::Util::getStringsFromPayload(payload)){
+                AssetRef table;
+                std::string why;
+                const std::string relative = editor::FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(editor::FileUtils::pathFromUtf8(dropped)));
+                if (!editor::SceneStringTablesCmd::tableRef(*project, relative, table, why)) continue;
+                if (std::none_of(tables.begin(), tables.end(), [&table](const AssetRef& listed){ return listed.guid == table.guid; })){
+                    tables.push_back(table);
+                    changed = true;
+                }
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+    ImGui::EndDisabled();
+    ImGui::EndTable();
+    if (changed) editor::CommandHandle::get(sceneId)->addCommandNoMerge(new editor::SceneStringTablesCmd(project, sceneId, std::move(tables)));
 }
 
 // Unity's mask field label: Nothing, Everything, the one layer's name, or Mixed...
@@ -6060,8 +6154,11 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                                     for (Entity& entity : entities) {
                                         PropertyData prop = Catalog::findProperty(sceneProject->scene, entity, cpType, id);
                                         Material* matRef = static_cast<Material*>(prop.ref);
-                                        if (*matRef != cachedMatDropMaterial) {
-                                            *matRef = cachedMatDropMaterial;
+                                        // as the link will be: a Sprite or Tilemap keeps its own texture (#978)
+                                        Material previewed = cachedMatDropMaterial;
+                                        MeshSystem::keepRendererTexture(sceneProject->scene, entity, matDropOriginals[entity], previewed);
+                                        if (*matRef != previewed) {
+                                            *matRef = previewed;
                                             MeshComponent* mesh = sceneProject->scene->findComponent<MeshComponent>(entity);
                                             if (mesh) {
                                                 auto pos = id.find('[');
@@ -6248,7 +6345,14 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
 
         // Entity picker popup
         auto pickerResult = drawEntityPickerPopup(pickerPopupId, settings.entityFilter, sceneProject, false, newValue, 0, settings.excludeEntities);
-        if (pickerResult.chosen) {
+        std::string pickRefusal;
+        if (pickerResult.chosen && settings.entityRefusal && pickerResult.entity != NULL_ENTITY) {
+            for (Entity entity : entities) {
+                if (pickRefusal.empty()) pickRefusal = settings.entityRefusal(entity, pickerResult.entity);
+            }
+            if (!pickRefusal.empty()) Log::warn("%s: %s", label.c_str(), pickRefusal.c_str());
+        }
+        if (pickerResult.chosen && pickRefusal.empty()) {
             for (Entity& entity : entities) {
                 cmd = new PropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, id, pickerResult.entity, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -6264,9 +6368,18 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
                 const std::string otherScene = sameSceneDropProblem(*project, *entityPayload, sceneProject->id);
                 bool excluded = std::find(settings.excludeEntities.begin(), settings.excludeEntities.end(), droppedEntity) != settings.excludeEntities.end();
                 bool valid = otherScene.empty() && sceneProject->scene->isEntityCreated(droppedEntity) && !excluded;
+                std::string refusal;
+                if (valid && settings.entityRefusal) {
+                    for (Entity entity : entities) {
+                        if (refusal.empty()) refusal = settings.entityRefusal(entity, droppedEntity);
+                    }
+                    valid = refusal.empty();
+                }
 
                 if (!otherScene.empty()){
                     ImGui::SetTooltip("%s", otherScene.c_str());
+                }else if (!refusal.empty()){
+                    ImGui::SetTooltip("%s", refusal.c_str());
                 }else if (!valid && ImGui::IsItemHovered()){
                     ImGui::SetTooltip(excluded ? "Cannot reference this GameObject here" : "Invalid GameObject");
                 }
@@ -9016,6 +9129,59 @@ void editor::InspectorWindow::drawModelComponent(ComponentType cpType, SceneProj
 
     propertyRow(RowPropertyType::LocalEntity, cpType, "skeleton", "Skeleton", sceneProject, entities);
 
+    // Wear on Skeleton (skeleton-sharing-spring-bones-variations.md R11): the character whose bones
+    // the skins use, and how many of the skins' joints matched
+    {
+        // only a GameObject with a Model, never the model itself or one that wears it (R1)
+        RowSettings wearSettings;
+        wearSettings.entityFilter.set(sceneProject->scene->getComponentId<ModelComponent>());
+        wearSettings.excludeEntities = entities;
+        Scene* wearScene = sceneProject->scene;
+        wearSettings.entityRefusal = [wearScene](Entity edited, Entity value) { return anim::wearSourceError(wearScene, edited, value); };
+        propertyRow(RowPropertyType::LocalEntity, cpType, "rootBoneSource", "Root Bone Source", sceneProject, entities, wearSettings);
+    }
+    if (entities.size() == 1) {
+        const ModelComponent& wearer = sceneProject->scene->getComponent<ModelComponent>(entities[0]);
+        if (wearer.rootBoneSource != NULL_ENTITY) {
+            // what the wear applied (MeshSystem::updateWear); matched again only while it is not applied
+            anim::WearMatch match;
+            if (wearer.wornSourceLost) {
+                match.error = "the Root Bone Source was destroyed: clear the field, then set it again";
+            } else if (wearer.wornSource == wearer.rootBoneSource) {
+                match.matched = wearer.wornMatched;
+                match.total = wearer.wornTotal;
+                match.byHumanoid = wearer.wornByHumanoid;
+                match.unmatched = wearer.wornUnmatched;
+                match.warnings = wearer.wornWarnings;
+            } else {
+                match = anim::matchWear(sceneProject->scene, entities[0], wearer.rootBoneSource);
+            }
+            propertyHeader("Matched Bones");
+            if (!match.error.empty()) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", match.error.c_str());
+            } else {
+                const bool warn = !match.unmatched.empty() || !match.warnings.empty();
+                if (warn) ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %d/%d", match.matched, match.total);
+                else ImGui::Text("%d/%d", match.matched, match.total);
+                UIProbe::item("model.wear.matched");
+                std::string tip = std::to_string(match.matched) + " of the skins' " + std::to_string(match.total) + " joints use \"" +
+                                  sceneProject->scene->getEntityName(wearer.rootBoneSource) + "\"'s bones";
+                if (match.byHumanoid > 0) tip += " (" + std::to_string(match.byHumanoid) + " by humanoid slot)";
+                tip += ".";
+                if (!match.unmatched.empty()) {
+                    tip += "\nUnmatched (they keep this model's own bones): ";
+                    for (size_t i = 0; i < match.unmatched.size(); i++) tip += (i ? ", " : "") + match.unmatched[i];
+                    tip += "\nRename them like the character's bones, or give both models a humanoid map (Avatar).";
+                }
+                for (const std::string& warning : match.warnings) tip += "\n" + warning;
+                tip += "\nWhile the character is inactive its bones stop moving, and so does what wears them.";
+                if (sceneProject->scene->findComponent<AnimatorComponent>(entities[0]))
+                    tip += "\nThis model's own Animator no longer moves what it shows: remove it.";
+                ImGui::SetItemTooltip("%s", tip.c_str());
+            }
+        }
+    }
+
     endTable();
 
     if (entities.size() == 1) drawModelRig(cpType, sceneProject, entities[0]);
@@ -10249,10 +10415,44 @@ void editor::InspectorWindow::drawCameraComponent(ComponentType cpType, ScenePro
         filterSettings.enumEntries = &entriesTextureFilter;
 
         separatorText("Render Target");
-        beginTable(cpType, getLabelSize("Height"), "camera_framebuffer");
+        beginTable(cpType, std::max(getLabelSize("Render Shadows"), getLabelSize("Update Mode")), "camera_framebuffer");
         propertyRow(RowPropertyType::UInt, cpType, "framebufferWidth", "Width", sceneProject, entities, sizeSettings);
         propertyRow(RowPropertyType::UInt, cpType, "framebufferHeight", "Height", sceneProject, entities, sizeSettings);
         propertyRow(RowPropertyType::Enum, cpType, "framebufferFilter", "Filter", sceneProject, entities, filterSettings);
+
+        // scene-rendering-controls R24: when it renders, and whether its image has shadows
+        RowSettings updateSettings;
+        updateSettings.enumEntries = &entriesCameraUpdateMode;
+        updateSettings.help = "Every Frame renders each frame. When Visible renders when something drawn last frame showed its texture, "
+                              "or one showing it comes into view (frustum, not occlusion). Interval renders every Interval seconds of "
+                              "real time. Via Scripting renders only after camera:render(). A skipped frame keeps the last image.";
+        propertyRow(RowPropertyType::Enum, cpType, "updateMode", "Update Mode", sceneProject, entities, updateSettings);
+        if (camera.updateMode == CameraUpdateMode::INTERVAL){
+            RowSettings intervalSettings;
+            intervalSettings.indent = true;
+            intervalSettings.stepSize = 0.05f;
+            intervalSettings.format = "%.2f s";
+            intervalSettings.help = "Seconds between renders, unscaled: it keeps going at edit time and at time scale 0.";
+            propertyRow(RowPropertyType::FloatPositive, cpType, "updateInterval", "Interval", sceneProject, entities, intervalSettings);
+        }
+        RowSettings shadowSettings;
+        shadowSettings.help = "Off: its image shows no shadows and it makes no shadow map of its own.";
+        propertyRow(RowPropertyType::Bool, cpType, "renderShadows", "Render Shadows", sceneProject, entities, shadowSettings);
+
+        // what its Update Mode did in the last frame
+        if (entities.size() == 1 && camera.updateMode == CameraUpdateMode::WHEN_VISIBLE){
+            if (std::shared_ptr<RenderSystem> render = scene->getSystem<RenderSystem>()){
+                for (const RenderSystem::RenderTextureCameraStats& row : render->getRenderTextureCameraStats()){
+                    if (row.entity != entities[0] || !row.skipReason || std::strcmp(row.skipReason, "no_consumer") != 0)
+                        continue;
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(1);
+                    // (greyed; its ### id stays the same for find_ui_item and the UI probe)
+                    ImGui::Selectable("Skipped last frame: nothing visible shows this texture###camera_skipped_no_consumer", false,
+                                      ImGuiSelectableFlags_Disabled);
+                }
+            }
+        }
         endTable();
     }
 }
@@ -14687,7 +14887,7 @@ void editor::InspectorWindow::show(){
         const bool layoutSelected = std::any_of(entities.begin(), entities.end(), [&](Entity entity) {
             return sceneProject->scene->findComponent<RectTransformComponent>(entity) != nullptr;
         });
-        if (ui && ui->hasViewOnlyLayout() && layoutSelected) storedLayout.emplace(sceneProject->scene, ui, entities);
+        if (ui && layoutSelected && ui->storedLayoutDiffers()) storedLayout.emplace(sceneProject->scene, ui, entities);
     }
     layoutDrawing.sceneId = sceneProject->id;
     layoutDrawing.entities = entities;
@@ -15289,8 +15489,9 @@ void editor::InspectorWindow::show(){
                 ImGui::EndTable();
             }
 
-            // every scene type: its screen documents
+            // every scene type: its screen documents and the String Tables of its texts
             drawSceneHtmlUi(sceneProject, tableFlags);
+            drawSceneStringTablesRows(project, sceneProject, tableFlags);
 
             ImGui::SeparatorText("Fixed Resolution");
             // R4: a Pixel Perfect Camera on the main camera drives the target instead

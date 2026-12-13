@@ -84,6 +84,9 @@ namespace jasperengine { namespace test {
         void clearPathProvider();
         bool syncFileSystem() override;           // counts the calls
         int fileSystemSyncs = 0;
+        // the folders excludeFromBackup was given (recorded: nothing is marked)
+        void excludeFromBackup(const std::string& folder) override { backupExclusions.push_back(folder); }
+        std::vector<std::string> backupExclusions;
         // the URLs System::openURL handed to the platform (recorded, nothing opens; taken as opened)
         std::vector<std::string> openedUrls;
         std::string getCachePath() override;      // <binary>/userdata
@@ -126,6 +129,7 @@ namespace jasperengine { namespace test {
         int textInputAreaCalls = 0;
         CursorType mouseCursor = CursorType::ARROW;
 
+        // the log since the running test started (TestMain clears it then) or the last clearLogs
         std::vector<LogEntry> getLogs() const;
         // entries of that type whose message contains `text` (all of the type when empty)
         size_t countLogs(int type, const std::string& text = "") const;

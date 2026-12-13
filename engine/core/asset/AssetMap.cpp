@@ -3,11 +3,12 @@
 
 #include "AssetMap.h"
 
-#include "Data.h"
+#include "ContentFiles.h"
 #include "Log.h"
 
 #include <algorithm>
 #include <cstring>
+#include <map>
 #include <mutex>
 
 using namespace jasperengine;
@@ -52,6 +53,10 @@ namespace {
     std::mutex mapMutex;
     LoadedMap loaded;
     bool attempted = false;
+    // the map came from the content's file (not loadFromMemory), at this content generation: a
+    // mount reads it again
+    bool mapFromContent = false;
+    uint64_t mapContentGeneration = 0;
     const AssetMap::Resolver* resolver = nullptr;
 
     bool parse(std::vector<uint8_t> bytes, LoadedMap& map) {
@@ -83,20 +88,48 @@ namespace {
 
     // Under mapMutex
     void ensureLoaded() {
-        if (attempted) {
+        if (attempted && (!mapFromContent || mapContentGeneration == ContentFiles::generation())) {
             return;
         }
         attempted = true;
-        Data data;
+        mapFromContent = true;
+        mapContentGeneration = ContentFiles::generation();
+        loaded = LoadedMap();
         const std::string path = std::string("asset://") + AssetMap::fileName;
-        if (data.open(path.c_str()) != FileErrors::FILEDATA_OK) {
+        // one copy per mounted bundle, oldest first (content bundles R26): a GUID takes the newest
+        // copy's record. One copy (every game without bundles) is used as it is
+        std::vector<std::string> copies;
+        ContentFiles::readIndex(path, [&copies](const std::string& text) { copies.push_back(text); });
+        if (copies.empty()) {
             Log::warn("No %s in this build: Asset GUID queries find nothing", AssetMap::fileName);
             return;
         }
-        std::vector<uint8_t> bytes(data.getMemPtr(), data.getMemPtr() + data.length());
-        if (!parse(std::move(bytes), loaded)) {
-            Log::error("%s is malformed: Asset GUID queries find nothing", AssetMap::fileName);
+        if (copies.size() == 1) {
+            if (!parse(std::vector<uint8_t>(copies[0].begin(), copies[0].end()), loaded)) {
+                Log::error("%s is malformed: Asset GUID queries find nothing", AssetMap::fileName);
+            }
+            return;
         }
+        std::map<Guid, AssetMap::Entry> merged;
+        for (const std::string& text : copies) {
+            LoadedMap copy;
+            if (!parse(std::vector<uint8_t>(text.begin(), text.end()), copy)) {
+                Log::error("A copy of %s is malformed: its assets' GUIDs are not known", AssetMap::fileName);
+                continue;
+            }
+            for (uint32_t i = 0; i < copy.count; i++) {
+                AssetMap::Entry entry;
+                entry.guid = copy.guidAt(i);
+                entry.type = static_cast<AssetType>(copy.flagsAt(i) & ~formerFlag);
+                entry.former = (copy.flagsAt(i) & formerFlag) != 0;
+                entry.path = copy.pathAt(i);
+                merged[entry.guid] = std::move(entry);
+            }
+        }
+        std::vector<AssetMap::Entry> entries;
+        entries.reserve(merged.size());
+        for (auto& [guid, entry] : merged) entries.push_back(std::move(entry));
+        parse(AssetMap::encode(std::move(entries)), loaded);
     }
 
     void ensurePathIndex() {
@@ -234,6 +267,7 @@ std::vector<uint8_t> AssetMap::encode(std::vector<Entry> entries) {
 bool AssetMap::loadFromMemory(const uint8_t* bytes, size_t size) {
     std::lock_guard<std::mutex> lock(mapMutex);
     attempted = true;
+    mapFromContent = false;
     loaded = LoadedMap();
     return bytes && parse(std::vector<uint8_t>(bytes, bytes + size), loaded);
 }

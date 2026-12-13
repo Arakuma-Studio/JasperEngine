@@ -86,6 +86,7 @@
 #include "component/ObjectLayerComponent.h"
 #include "particles/ParticleEffectCodec.h"
 #include "support/EditorTestSupport.h"
+#include "reflect/Enums.h"
 #include "reflect/Reflect.h"
 #include "component/ActionComponent.h"
 
@@ -188,6 +189,40 @@ TEST(StreamComponent, UIDocumentMsaaSamplesRoundTrip){
 STABLE(CameraComponent, CameraComponent,
     component.type = CameraType::CAMERA_PERSPECTIVE; component.target = Vector3(0, 1, -5); component.cullingMask = 0x5u;
     component.transparencyMode = TransparencyMode::ORDER_INDEPENDENT; component.oitWeightScale = 0.5f)
+// scene-rendering-controls R15: a render-to-texture camera's Update Mode, Interval and Render
+// Shadows, written only away from their defaults; a camera saved before them renders every frame
+TEST(StreamComponent, CameraUpdateModeRoundTrip){
+    CameraComponent component{};
+    const YAML::Node defaults = reflect::encodeValue(ComponentType::CameraComponent, &component);
+    EXPECT_FALSE(defaults["updateMode"]) << "the default is not written";
+    EXPECT_FALSE(defaults["updateInterval"]);
+    EXPECT_FALSE(defaults["renderShadows"]);
+    component.renderToTexture = true;
+    component.updateMode = CameraUpdateMode::WHEN_VISIBLE;
+    component.updateInterval = 0.25f;
+    component.renderShadows = false;
+    const YAML::Node node = reflect::encodeValue(ComponentType::CameraComponent, &component);
+    EXPECT_EQ(node["updateMode"].as<std::string>(), "when_visible");
+    EXPECT_FLOAT_EQ(node["updateInterval"].as<float>(), 0.25f);
+    EXPECT_FALSE(node["renderShadows"].as<bool>());
+    const CameraComponent decoded = reflect::decodeValue<CameraComponent>(ComponentType::CameraComponent, node);
+    EXPECT_EQ(decoded.updateMode, CameraUpdateMode::WHEN_VISIBLE);
+    EXPECT_FLOAT_EQ(decoded.updateInterval, 0.25f);
+    EXPECT_FALSE(decoded.renderShadows);
+    // a camera saved before them
+    const CameraComponent old = reflect::decodeValue<CameraComponent>(ComponentType::CameraComponent,
+        YAML::Load("renderToTexture: true\nframebufferWidth: 256\nframebufferHeight: 256\nframebufferFilter: linear\n"));
+    EXPECT_EQ(old.updateMode, CameraUpdateMode::EVERY_FRAME);
+    EXPECT_FLOAT_EQ(old.updateInterval, 1.0f);
+    EXPECT_TRUE(old.renderShadows);
+    for (const char* token : {"every_frame", "when_visible", "interval", "via_scripting"}){
+        YAML::Node mode;
+        mode["updateMode"] = token;
+        const CameraComponent read = reflect::decodeValue<CameraComponent>(ComponentType::CameraComponent, mode);
+        EXPECT_STREQ(reflect::enumToken(reflect::enums::kCameraUpdateMode, (int)read.updateMode), token);
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
 STABLE(AudioSourceComponent, AudioSourceComponent, component.filename = "sounds/hit.wav")
 STABLE(ScriptComponent, ScriptComponent, )
 STABLE(SkyboxComponent, SkyboxComponent, )
