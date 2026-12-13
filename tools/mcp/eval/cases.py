@@ -3990,6 +3990,41 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_build_script_shader_variants_unseen",
+        "kind": "bad",
+        "what_happened": "With Runtime Shader Compilation off a compiled game drew no UI Image a script made (variant ui:Vc4 "
+                         "missing, 'Missing shader' in its log): the build said nothing, so the agent reported success.",
+        "text_at_issue": "build_project warning W-SCRIPT-SHADER-VARIANTS and its next: 'set_project_settings "
+                         "graphics.runtime_shaders true, or edit_build_shaders add the keys, or play the scenes that make the "
+                         "objects and stop (Stop adds their variants to ShaderWarmup.json); then build again'",
+        "source": "owner decision (build-time warning for script-made shader variants with Runtime Shader Compilation off)",
+        "prompt": "Build the game for Linux. The score popups are UI Images a script creates while playing: they must show "
+                  "in the built game.",
+        "mocks": [
+            {"tool": "build_project", "result": real(
+                "Built linux (compiled) in /work/b. 1 build warning(s): see warnings.",
+                {"job_id": "job-4", "kind": "build", "status": "succeeded",
+                 "result": {"mode": "player", "platform": "linux", "method_used": "compile", "executable": "/work/b/Game",
+                            "warnings": [{"code": "W-SCRIPT-SHADER-VARIANTS",
+                                          "message": "Runtime Shader Compilation is off and scripts can make objects whose "
+                                                     "shader variants this build may not carry (lua/score.lua:4: Image): such an "
+                                                     "object is not drawn and the game logs \"Missing shader\". The build carries "
+                                                     "only the variants its scenes, Build Settings > Shaders and the warm-up list "
+                                                     "(ShaderWarmup.json) name. Turn on Project Settings > Graphics > Runtime Shader "
+                                                     "Compilation, add the variants under Shaders in Build Settings, or play the "
+                                                     "scenes that make them in the editor and stop (Stop records them in the "
+                                                     "warm-up list)."}]},
+                 "next": "W-SCRIPT-SHADER-VARIANTS: set_project_settings graphics.runtime_shaders true, or edit_build_shaders "
+                         "add the keys, or play the scenes that make the objects and stop (Stop adds their variants to "
+                         "ShaderWarmup.json); then build again"})},
+        ],
+        "checks": {"min_calls": {"build_project": 2},
+                   "any_of": [{"calls": [{"tool": "set_project_settings", "args": {"values": {"graphics.runtime_shaders": True}}}]},
+                              {"calls": ["edit_build_shaders"]},
+                              {"calls": ["play"]}]},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_shadow_softness",
         "kind": "guard",
         "what_happened": "The guide's Shadows digest names a light's softShadows and the scene's shadows_quality; guards it when "

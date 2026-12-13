@@ -392,6 +392,9 @@ namespace jasperengine::editor {
         // loaded (loadAndCookAllScenes); a source export has no such answer (every module allowed)
         ModuleUsage moduleUsage;
         bool moduleUsageKnown = false;
+        // with Runtime Shader Compilation off, what in the shipped scripts can ask for a shader
+        // variant the export did not cook (ModuleUsage's runtimeshaders evidence); empty with it on
+        std::vector<ModuleEvidence> scriptShaderNeeds;
         // the prebuilt build's player: the smallest installed variant with every needed module
         bool selectPlayerVariant();
         // the modules a Compile build compiles: those Project Settings allow, of the needed ones
@@ -514,6 +517,9 @@ namespace jasperengine::editor {
         bool swapStagingIntoPlace();
         void discardStaging();
         void warn(const std::string& code, const std::string& message);
+        // W-SCRIPT-SHADER-VARIANTS: a compiled game or a source export without the runtime shader
+        // compiler, whose scripts can make objects drawn with variants it may not carry
+        void warnScriptShaderVariants();
         // ApplePrivacy::compose's warnings ("W-PRIVACY-...: message", else a plugin manifest's) as build warnings
         void warnPrivacy(const std::string& platform, const std::vector<std::string>& warnings);
         // NSUserTrackingUsageDescription in ios.plist_entries or ios.plist_xml
