@@ -164,6 +164,7 @@
 #include "audio/SoundEventLibrary.h"
 #include "audio/AudioImportRegistry.h"
 #include "subsystem/VideoPlayerSystem.h"
+#include "subsystem/SpringBonesSystem.h"
 #include "subsystem/TrailSystem.h"
 #include "subsystem/WaterInteractionSystem.h"
 #include "subsystem/NavigationSystem.h"
@@ -488,6 +489,11 @@ editor::Project::Project(SettingsSnapshotTag): vcsService(std::make_unique<vcs::
     resetConfigs();
 }
 
+void editor::Project::provideImportedSheets(){
+    if (settingsSnapshot) return;
+    sprite::SpriteAtlasBuilder::get().provideSheets(this);
+}
+
 std::shared_ptr<editor::Project> editor::Project::makeSettingsSnapshot(Project& source){
     std::shared_ptr<Project> snapshot(new Project(SettingsSnapshotTag{}));
     // the validators of path settings (an icon) resolve against the project's folders
@@ -552,6 +558,8 @@ editor::Project::~Project(){
         shaderForkReaderProject = nullptr;
         ShaderManifests::setForkReader(nullptr);
     }
+    // (after the engine's shutdown the listeners it would remove are gone: nothing resolves then)
+    if (engineRunning) sprite::SpriteAtlasBuilder::get().releaseSheets(this);
     // the hooks point here: an editor or tool with a later Project installs its own
     if (UndoTimeline::getProjectHistory() == &projectHistory){
         UndoTimeline::setProjectHistory(nullptr);
@@ -1267,6 +1275,8 @@ namespace {
                 if (material.name.empty() || std::filesystem::path(material.name).lexically_normal().generic_string() != filePath) continue;
                 jasperengine::Material updated = fileMaterial;
                 updated.name = jasperengine::AssetRef(filePath, material.name.guid);
+                // a Sprite or Tilemap keeps its own texture (#978)
+                jasperengine::MeshSystem::keepRendererTexture(registry, meshes->getEntity(i), material, updated);
                 if (material == updated) continue;
                 updateFlags |= jasperengine::editor::Catalog::getMaterialUpdateFlags(material, updated);
                 material = updated;
@@ -1339,10 +1349,17 @@ void editor::Project::applyLinkedMaterialFile(const std::string& relativePath, c
             it = materialFileLinks.erase(it);
             continue;
         }
-        if (it->second.filePath == filePath && !sameLinkedMaterial(mesh->submeshes[keySubmeshIndex].material, updatedMaterial)) {
+        if (it->second.filePath != filePath) {
+            ++it;
+            continue;
+        }
+        // a Sprite or Tilemap keeps its own texture (#978)
+        Material applied = updatedMaterial;
+        MeshSystem::keepRendererTexture(sceneProject->scene, keyEntity, mesh->submeshes[keySubmeshIndex].material, applied);
+        if (!sameLinkedMaterial(mesh->submeshes[keySubmeshIndex].material, applied)) {
             // a new shader, features or render state reload the mesh, parameters its uniforms
-            const uint64_t updateFlags = Catalog::getMaterialUpdateFlags(mesh->submeshes[keySubmeshIndex].material, updatedMaterial);
-            mesh->submeshes[keySubmeshIndex].material = updatedMaterial;
+            const uint64_t updateFlags = Catalog::getMaterialUpdateFlags(mesh->submeshes[keySubmeshIndex].material, applied);
+            mesh->submeshes[keySubmeshIndex].material = applied;
             mesh->submeshes[keySubmeshIndex].needUpdateTexture = true;
             Catalog::updateEntity(sceneProject->scene, keyEntity, updateFlags);
             sceneProject->needUpdateRender = true;
@@ -4317,6 +4334,9 @@ void editor::Project::resetPlayAudio(bool starting) const{
     if (starting) AudioMixer::loadRemembered();
     AudioSystem::resetSoundEventRuntime();
     MusicPlayer::reset();
+    // what the game's scripts preloaded is not held past its Play: no script is left to unload it
+    if (starting) SoundPool::beginPlayPins();
+    else SoundPool::endPlayPins();
     if (starting) AudioImportRegistry::registerProject(*this);
     else AudioImportTable::clear();
 }
@@ -4814,7 +4834,7 @@ void editor::Project::releaseSceneProbe(SceneProject* probe) {
     cleanupPrefabsForScene(sceneId);
 }
 
-editor::SceneProject* editor::Project::createRuntimeCloneFromNode(const SceneProject* source, const YAML::Node& sceneNode) {
+editor::SceneProject* editor::Project::createRuntimeCloneFromNode(const SceneProject* source, const YAML::Node& sceneNode, bool playSnapshot) {
     if (!source) {
         return nullptr;
     }
@@ -4830,7 +4850,7 @@ editor::SceneProject* editor::Project::createRuntimeCloneFromNode(const ScenePro
     // the file's id differs if loading replaced a duplicate
     runtime->id = source->id;
     runtime->defaultCamera = createDefaultCamera(runtime->sceneType, runtime->scene);
-    Stream::decodeSceneProjectEntities(this, runtime.get(), sceneNode);
+    Stream::decodeSceneProjectEntities(playSnapshot ? nullptr : this, runtime.get(), sceneNode);
     // clip references written before a rename point at the file by GUID (the play startup
     // worker may run this: the database is only read)
     resolveRegistryClipRefs(runtime->scene, false);
@@ -6939,8 +6959,13 @@ void editor::Project::loadSceneProjectData(SceneProject* sceneProject, const YAM
 
     Stream::decodeSceneProjectEntities(this, sceneProject, sceneNode);
     // references by GUID (S04 R10): a hint that changed is saved with the new path
+    const size_t correctedBefore = doubledAssetPathsCorrected;
     if (resolveSceneAssetRefs(*sceneProject, true)) {
         sceneProject->prefabRefsChanged = true;
+    }
+    if (const size_t corrected = doubledAssetPathsCorrected - correctedBefore; corrected > 0) {
+        Out::warning("Scene '%s': %zu asset path(s) written with the assets folder twice were corrected: saved with the scene's next save",
+                     sceneProject->name.c_str(), corrected);
     }
 
     for (Entity entity : sceneProject->entities) {
@@ -7387,6 +7412,8 @@ void editor::Project::resetConfigs() {
         // Scenes are gone: drop unreferenced pool assets from the previous project.
         // Keep entries still held by the editor/engine (fonts, active shaders, etc.).
         Engine::clearUnusedPools();
+        // and its custom shaders' ids: the next project's names are its own
+        ShaderPool::clearCustomShaders();
     }
 
     // Reset state
@@ -7514,6 +7541,8 @@ void editor::Project::resetConfigs() {
     if (sprite::SpriteAtlasBuilder::get().getProject() == this){
         sprite::SpriteAtlasBuilder::get().attach(nullptr);
     }
+    // what the last load provided before the main loop attached (a load that failed halfway too)
+    sprite::SpriteAtlasBuilder::get().releaseSheets(this);
     textureSettings = {};
     modelSettings = {};
     inspectedAssets.clear();
@@ -7630,6 +7659,8 @@ void editor::Project::pauseEngineScene(Scene* scene, bool pause, bool playHold) 
     scene->getSystem<UISystem>()->setEditMode(pause);
     // Video Players play nothing in edit mode (playOnAwake waits for Play)
     if (auto videos = scene->findSystem<VideoPlayerSystem>()) videos->setPaused(pause);
+    // Spring Bones swing in Play only: edit mode keeps the bones the scene saves
+    if (auto springs = scene->findSystem<SpringBonesSystem>()) springs->setPaused(pause);
     // Title Art's Live Time runs in Play only (S81 R38) and Edit mode takes the editor's frame budget
     if (auto titles = scene->findSystem<TitleArtSystem>()) titles->setPaused(pause);
     // trails keep no point in edit mode but a dragged GameObject's (TrailSystem's preview)
@@ -11904,10 +11935,12 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
     }
 
 
-    for (SceneProject& currentSceneProject : scenes) {
-        bool isInvolvedScene = std::find(involvedMainSceneIds.begin(), involvedMainSceneIds.end(), currentSceneProject.id) != involvedMainSceneIds.end();
-
-        if (isInvolvedScene) {
+    // in the exported game's order (game.json's involved list, GameRunner's setupStack): the played
+    // scene first, then its child scenes depth-first, whatever the project's scene list order
+    for (uint32_t involvedId : involvedMainSceneIds) {
+        SceneProject* involvedScene = getScene(involvedId);
+        if (involvedScene) {
+            SceneProject& currentSceneProject = *involvedScene;
             PlayRuntimeScene entry;
             entry.sourceSceneId = currentSceneProject.id;
 
@@ -12172,7 +12205,9 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 NativeBridge::initPlugins();
                 NativePlugins::warnStaleObjectiveC(getProjectPath());
 
-                // Apply project display settings before scripts read the canvas size.
+                // Apply project display settings before scripts read the canvas size, in the Game
+                // view's size (#997)
+                editor::getEditorHost().applyPlayViewSize();
                 Engine::setCanvasSize(canvasWidth, canvasHeight);
                 Engine::setScalingMode(scalingMode);
                 Engine::setPixelsPerUnit(pixelsPerUnit);
@@ -12297,7 +12332,7 @@ std::shared_ptr<editor::Project::PlaySession> editor::Project::buildRuntimeScene
                     // start, which an unsaved scene has no file for
                     const bool played = invSceneId == session->mainSceneId && sourceScene->playStateSnapshot &&
                                         !sourceScene->playStateSnapshot.IsNull();
-                    newEntry.copy = played ? createRuntimeCloneFromNode(sourceScene, sourceScene->playStateSnapshot)
+                    newEntry.copy = played ? createRuntimeCloneFromNode(sourceScene, sourceScene->playStateSnapshot, true)
                                            : createPlayRuntimeClone(sourceScene);
                     newEntry.ownedRuntime = true;
 

@@ -5,6 +5,7 @@
 
 #include "Log.h"
 #include "io/Data.h"
+#include "sprite/SpriteSheetPool.h"
 #include "texture/CookedTextures.h"
 
 #include "json.hpp"
@@ -102,14 +103,22 @@ bool ImportedAssets::find(const std::string& sourceRef, std::string& fileOut){
 
 void ImportedAssets::setProvider(Provider provider){
     ImportedState& s = importedState();
-    std::lock_guard<std::mutex> lock(s.mutex);
-    s.provider = std::move(provider);
+    {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        s.provider = std::move(provider);
+    }
+    // what the pool loaded through the previous answers (a texture's single frame, a failure it
+    // remembers) is not what this provider answers: loaded again on its next use (#1015)
+    SpriteSheetPool::clear();
 }
 
 void ImportedAssets::setSheetProvider(Provider provider){
     ImportedState& s = importedState();
-    std::lock_guard<std::mutex> lock(s.mutex);
-    s.sheetProvider = std::move(provider);
+    {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        s.sheetProvider = std::move(provider);
+    }
+    SpriteSheetPool::clear();
 }
 
 bool ImportedAssets::hasProvider(){

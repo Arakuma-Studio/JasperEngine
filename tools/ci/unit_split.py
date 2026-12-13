@@ -6,10 +6,14 @@
         sorted and dealt round-robin, so every job of the same configure gets the same parts; and
         DIR/unit-part.ninja to build them with: build.ninja without the libraries and executables CMake
         makes compiles and custom commands wait for (order-only), which would link everything first
-    python3 tools/ci/unit_split.py args --binary BIN --shard K/N [-- TEST_ARGS...]
+    python3 tools/ci/unit_split.py args --binary BIN --shard K/N [--timings JSON] [-- TEST_ARGS...]
         TEST_ARGS with --gtest_filter narrowed to shard K of N of the tests it selects: whole suites,
-        balanced by test count (single tests when there are fewer suites than shards; every shard
-        runs them all when there are fewer tests), so no shard runs nothing
+        balanced by the suites' recorded seconds in JSON's entry for the binary (jasperengine-<key>-tests),
+        else by test count (single tests when there are fewer suites than shards; every shard runs them
+        all when there are fewer tests), so no shard runs nothing
+    python3 tools/ci/unit_split.py timings --out JSON --key KEY XML [XML...]
+        JSON's entry KEY (the others kept): each suite's seconds in googletest XML results of whole runs,
+        the mean over the runs it ran in (tools/ci/unit-timings.json, AGENTS.md "Generated files")
     python3 tools/ci/unit_split.py order --sha SHA
         googletest's arguments for a shuffled order the commit fixes (the advisory run's and the
         nightly TSan suite's): a rerun of the same commit, shard and filter runs the same order
@@ -26,7 +30,8 @@
         under a tenth of its objects: the other part's objects hit the restored cache here too)
 
 A shard's filter is the planned filter (or *) minus the other shards' suites, so it never runs a
-test the plan left out. Standard library only; exit 1 on a failure, 2 on unusable arguments.
+test the plan left out. A suite the timings do not hold yet (a new one) weighs its tests at the
+recorded suites' mean seconds a test: every job lists the same tests, so it lands in the same shard. Standard library only; exit 1 on a failure, 2 on unusable arguments.
 """
 
 from __future__ import annotations
@@ -39,6 +44,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 OUTPUT_RE = re.compile(r"(?:^|\s)-o\s+(\S+\.o)(?=\s|$)")
@@ -133,8 +139,22 @@ def split_filter(args: list[str]) -> tuple[list[str], str | None]:
     return rest, flt
 
 
-def shard_filter(suites: dict[str, list[str]], base: str | None, k: int, n: int) -> str:
-    """The filter of shard k of n over the tests `--gtest_filter=<base>` listed (suites)."""
+def suite_weights(runnable: dict[str, list[str]], seconds: dict[str, float] | None) -> dict[str, int]:
+    """Each suite's weight: its recorded seconds in ms (at least 1, so the first n suites go to n
+    shards), a suite without a record its tests at the recorded suites' mean a test; no record of
+    any listed suite (or no timings), its test count. Integers: every job sums them the same."""
+    known = {s: seconds[s] for s in runnable if seconds and isinstance(seconds.get(s), (int, float))}
+    if not known:
+        return {s: len(tests) for s, tests in runnable.items()}
+    per_test = sum(known.values()) / sum(len(runnable[s]) for s in known)
+    return {s: max(1, round(1000 * (known[s] if s in known else per_test * len(tests))))
+            for s, tests in runnable.items()}
+
+
+def shard_filter(suites: dict[str, list[str]], base: str | None, k: int, n: int,
+                 seconds: dict[str, float] | None = None) -> str:
+    """The filter of shard k of n over the tests `--gtest_filter=<base>` listed (suites), its suites
+    balanced by seconds (suite -> recorded seconds) or, without them, by test count."""
     runnable = {s: [t for t in tests if not t.startswith("DISABLED_")]
                 for s, tests in suites.items() if not s.startswith("DISABLED_")}
     runnable = {s: tests for s, tests in runnable.items() if tests}
@@ -145,12 +165,13 @@ def shard_filter(suites: dict[str, list[str]], base: str | None, k: int, n: int)
     if n == 1 or total < n:
         return base or "*"
     if len(runnable) >= n:
+        weight = suite_weights(runnable, seconds)
         loads = [0] * n
         owner: dict[str, int] = {}
-        for s in sorted(runnable, key=lambda s: (-len(runnable[s]), s)):
+        for s in sorted(runnable, key=lambda s: (-weight[s], s)):
             i = min(range(n), key=lambda i: (loads[i], i))
             owner[s] = i
-            loads[i] += len(runnable[s])
+            loads[i] += weight[s]
         exclude = [f"{s}.*" for s in runnable if owner[s] != k - 1]
     else:
         tests = sorted(f"{s}.{t}" for s, ts in runnable.items() for t in ts)
@@ -158,6 +179,41 @@ def shard_filter(suites: dict[str, list[str]], base: str | None, k: int, n: int)
         exclude = [t for t in tests if t not in mine]
     negative = [p for p in neg.split(":") if p] + exclude
     return f"{pos or '*'}-{':'.join(negative)}"
+
+
+def timings_key(binary: str) -> str:
+    """The timings entry of a test binary: jasperengine-core-tests -> core."""
+    m = re.fullmatch(r"jasperengine-(.+)-tests", Path(binary).name)
+    return m.group(1) if m else Path(binary).name
+
+
+def load_timings(path: Path | None, key: str) -> dict[str, float] | None:
+    """The suites' seconds of key in path, or None (count balance) when there is none."""
+    if path is None:
+        return None
+    try:
+        entry = json.loads(path.read_text(encoding="utf-8")).get(key)
+    except (OSError, ValueError, AttributeError) as e:
+        print(f"unit_split: no timings from {path} ({e}): shards balanced by test count", file=sys.stderr)
+        return None
+    return entry if isinstance(entry, dict) and entry else None
+
+
+def run_seconds(xml: Path) -> dict[str, float]:
+    """A googletest XML result's seconds per suite, over the tests that ran."""
+    out: dict[str, float] = {}
+    for case in ET.parse(xml).getroot().iter("testcase"):
+        if case.get("status", "run") != "run" or case.get("result") in ("skipped", "suppressed"):
+            continue
+        suite = case.get("classname") or ""
+        out[suite] = out.get(suite, 0.0) + float(case.get("time") or 0)
+    return out
+
+
+def mean_seconds(runs: list[dict[str, float]]) -> dict[str, float]:
+    """Each suite's mean over the runs it ran in, to a tenth of a second, sorted by name."""
+    suites = sorted({s for run in runs for s in run})
+    return {s: round(sum(run[s] for run in runs if s in run) / sum(1 for run in runs if s in run), 1) for s in suites}
 
 
 def snapshot(ccache: Path) -> dict[str, int]:
@@ -239,7 +295,12 @@ def main(argv: list[str]) -> int:
     a = sub.add_parser("args")
     a.add_argument("--binary", required=True)
     a.add_argument("--shard", required=True)
+    a.add_argument("--timings", type=Path, help="recorded seconds per suite (tools/ci/unit-timings.json)")
     a.add_argument("test_args", nargs="*")
+    tm = sub.add_parser("timings")
+    tm.add_argument("--out", type=Path, required=True)
+    tm.add_argument("--key", required=True, help="the binary's entry: core for jasperengine-core-tests")
+    tm.add_argument("xml", type=Path, nargs="+", help="googletest XML results of whole runs")
     od = sub.add_parser("order")
     od.add_argument("--sha", required=True)
     sn = sub.add_parser("snapshot")
@@ -290,11 +351,20 @@ def main(argv: list[str]) -> int:
                 print(f"unit_split: {' '.join(listing)} failed ({r.returncode}): {r.stderr.strip()[-2000:]}", file=sys.stderr)
                 return 1
             try:
-                flt = shard_filter(parse_listing(r.stdout), base, k, n)
+                flt = shard_filter(parse_listing(r.stdout), base, k, n,
+                                   load_timings(args.timings, timings_key(args.binary)))
             except ValueError as e:
                 print(f"unit_split: no test to shard: {e}", file=sys.stderr)
                 return 1
             print(" ".join(rest + [f"--gtest_filter={flt}"]))
+            return 0
+        if args.cmd == "timings":
+            doc = json.loads(args.out.read_text(encoding="utf-8")) if args.out.is_file() else {}
+            doc[args.key] = mean_seconds([run_seconds(x) for x in args.xml])
+            tmp = args.out.with_name(args.out.name + ".tmp")
+            tmp.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+            os.replace(tmp, args.out)
+            print(f"unit_split: {len(doc[args.key])} suites of {args.key} from {len(args.xml)} run(s) into {args.out}")
             return 0
         if args.cmd == "order":
             print(order_args(args.sha))

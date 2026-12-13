@@ -771,6 +771,18 @@ Vector3 Camera::worldToScreenPoint(Vector3 world) const{
     return Vector3(x, y, -eye.z);
 }
 
+Vector3 Camera::worldToViewPoint(Vector3 world) const{
+    Matrix4 view;
+    Matrix4 projection;
+    getCurrentMatrices(view, projection);
+    return view * world;
+}
+
+bool Camera::isOrthographicProjection() const{
+    const CameraType type = getComponent<CameraComponent>().type;
+    return type == CameraType::CAMERA_ORTHO || type == CameraType::CAMERA_UI;
+}
+
 Vector3 Camera::screenToWorldPoint(Vector3 screen) const{
     Matrix4 view;
     Matrix4 projection;

@@ -2205,7 +2205,8 @@ void printCheckUsage(const std::string& commandName) {
         << "  -p, --project <path>     Project directory or project.yaml file (absolute, or relative to the\n"
         << "                           current directory).\n"
         << "      --lua                Lua scripts: syntax, and the top level run in an isolated Lua state\n"
-        << "                           (as the editor reads script properties).\n"
+        << "                           (as the editor reads script properties); a game test file declares\n"
+        << "                           its cases with the Test API, and no case runs.\n"
         << "      --shaders            Shader forks: compiled as the editor compiles them.\n"
         << "      --cpp                C++ scripts: configured and built like Play does (slow the first time).\n"
         << "      --ui                 HTML/CSS UI documents: the compatibility diagnostics (dropped or rewritten\n"
@@ -3445,7 +3446,11 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
                 continue;
             }
             lua_State* L = ProjectChecks::newIsolatedLuaState(luaRoot, engineGlobals);
-            const ProjectChecks::LuaScriptCheck check = ProjectChecks::checkLuaScript(code, ProjectChecks::projectRelative(root, file), L);
+            // a game test file declares its cases with the Test API run_tests binds (#972)
+            const fs::path testRoot = ProjectChecks::gameTestRootOf(root, file);
+            const std::string rel = ProjectChecks::projectRelative(root, file);
+            const ProjectChecks::LuaScriptCheck check = testRoot.empty() ? ProjectChecks::checkLuaScript(code, rel, L)
+                                                                         : ProjectChecks::checkGameTestScript(code, rel, L, testRoot);
             ProjectChecks::closeIsolatedLuaState(L);
             run.findings.insert(run.findings.end(), check.findings.begin(), check.findings.end());
             run.findings.insert(run.findings.end(), check.warnings.begin(), check.warnings.end());

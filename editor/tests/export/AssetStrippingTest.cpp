@@ -14,6 +14,8 @@
 #include "command/type/AssetStrippingSettingsCmd.h"
 #include "cook/BuildReport.h"
 #include "export/AssetStripping.h"
+#include "asset/MissingAssetTracker.h"
+#include "TestSystem.h"
 
 #include <gtest/gtest.h>
 
@@ -115,6 +117,52 @@ namespace {
         }
     };
 
+}
+
+namespace {
+
+    // #1003: Enemy.prefab (in the build through the scene) holds a Particle System whose inline
+    // effect names its texture as main's Unity importer wrote it in a project whose assets folder
+    // is "assets": project-relative, which an assets-relative field reads as assets/assets/...
+    class AssetStrippingDoubledEffectTest : public AssetStrippingProjectTest {
+    protected:
+        void prepare() override {
+            AssetStrippingProjectTest::prepare();
+            dir.write("assets/fx/textures/flame.png", "png");
+            std::string prefab = dir.read("prefabs/Enemy.prefab");
+            const size_t at = prefab.find("      script:\n");
+            ASSERT_NE(at, std::string::npos);
+            prefab.insert(at, "      particlesystem:\n        inlineEffect: \"{\\\"version\\\": 1, \\\"modules\\\": [{\\\"type\\\": "
+                              "\\\"renderer\\\", \\\"texture\\\": \\\"assets/fx/textures/flame.png\\\"}]}\"\n");
+            dir.write("prefabs/Enemy.prefab", prefab);
+            // the game's asset folder, as the editor's Platform gives it, before the project indexes its files
+            jasperengine::test::TestSystem::get().setAssetPath((dir.path() / "assets").string());
+        }
+        void TearDown() override {
+            AssetStrippingProjectTest::TearDown();
+            jasperengine::test::TestSystem::get().setAssetPath("");
+        }
+    };
+
+}
+
+// #1003: the build keeps that texture (Referenced Only ships it as assets/fx/textures/flame.png) and
+// its Missing Assets check, which a failed export reports, lists nothing for it
+TEST_F(AssetStrippingDoubledEffectTest, AnEffectWithTheAssetsFolderTwiceShipsItsTexture) {
+    ASSERT_NE(text("prefabs/Enemy.prefab").find("assets/fx/textures/flame.png"), std::string::npos);
+    project->getAssetIndex().waitUntilReady();
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    project->setAssetStripping(settings);
+    const AssetStrippingPlan plan = AssetStrippingPlan::make(*project);
+    ASSERT_TRUE(plan.referencedOnly());
+    EXPECT_EQ(plan.leftOutReason("assets/fx/textures/flame.png"), "") << "the effect's texture ships";
+    EXPECT_EQ(plan.leftOutReason("assets/textures/unused.png"), "unreferenced") << "the closure ran";
+    MissingAssetTracker& tracker = project->getMissingAssets();
+    tracker.update(project->getAssetDatabase(), project->getAssetIndex(), true);
+    for (const MissingAssetTracker::Group& group : tracker.getGroups()) {
+        EXPECT_EQ(group.lastPath.find("flame.png"), std::string::npos) << "missing: " << group.lastPath;
+    }
 }
 
 // scene-check-presets-build-content R33: a preset is editor-only, so what it references is no root
