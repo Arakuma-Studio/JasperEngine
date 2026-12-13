@@ -16,7 +16,6 @@
 #include "object/Mesh.h"
 #include "object/Sprite.h"
 #include "pool/TextureDataPool.h"
-#include "pool/TexturePool.h"
 #include "render/TextureRender.h"
 #include "script/LuaBinding.h"
 #include "subsystem/RenderSystem.h"
@@ -303,16 +302,14 @@ TEST_F(TexturePixelsGpu, WritesThroughGetTextureShowOnASpriteShowingAFile){
     std::string seen;
     {
         Texture* written = luaTexture("pixelsGpuFile");
-        const Texture shown = sprite.getTexture();
         const MeshComponent& mesh = sprite.getComponent<MeshComponent>();
+        const Texture& base = mesh.submeshes[0].material.baseColorTexture;
         TextureRender* writtenRender = written ? written->getRender() : nullptr;
-        seen = "written id '" + (written ? written->getId() : std::string("?")) + "', render id '" +
-               (written ? written->getRenderId() : std::string("?")) + "', shown id '" + shown.getId() + "', shown render id '" +
-               shown.getRenderId() + "', base colour id '" + mesh.submeshes[0].material.baseColorTexture.getId() + "', " +
+        seen = "written id '" + (written ? written->getRenderId() : std::string("?")) + "', base colour '" + base.getRenderId() + "', " +
                std::to_string(mesh.submeshes[0].material.shaderTextures.size()) + " shader textures, written render " +
                (writtenRender ? (writtenRender->isDynamicMap() ? "a stream image" : "not a stream image") : "none") +
-               ", same pixels " + (written && written->hasData() && shown.hasData() && &written->getData() == &shown.getData() ? "yes" : "no") +
-               ", uploads " + std::to_string(TexturePool::getPixelUploadCount());
+               (writtenRender && writtenRender == base.peekRender() ? " (the base colour's)" : " (not the base colour's)") +
+               ", same pixels " + (written && written->hasData() && base.hasData() && &written->getData() == &base.getData() ? "yes" : "no");
     }
     EXPECT_TRUE(texels[0].is(0, 255, 0)) << "the write, on the Sprite showing the file: " << seen;
     EXPECT_TRUE(texels[1].is(0, 0, 255)) << "the rest of the image as it was";
