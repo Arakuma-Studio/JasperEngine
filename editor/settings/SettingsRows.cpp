@@ -5669,6 +5669,21 @@ void meshRowPlacement(const std::string& key, SettingRow& row) {
     }
 }
 
+// audio.defaults.<platform>.<setting>: Project Settings > Audio > Import Defaults
+void audioDefaultsRowPlacement(const std::string& key, SettingRow& row) {
+    static const std::map<std::string, const char*> labels = {{"compression_format", "Compression Format"}, {"quality", "Quality"},
+                                                              {"sample_rate_setting", "Sample Rate Setting"}, {"sample_rate", "Sample Rate"}};
+    const std::string leaf = key.substr(key.rfind('.') + 1);
+    const std::string platform = key.substr(std::string("audio.defaults.").size(), key.rfind('.') - std::string("audio.defaults.").size());
+    AudioPlatform which = AudioPlatform::Desktop;
+    audioPlatformFromName(platform, which);
+    const auto label = labels.find(leaf);
+    row.label = std::string(label != labels.end() ? label->second : leaf.c_str()) + " (" + audioPlatformLabel(which) + ")";
+    row.page = "Audio";
+    row.section = "Import Defaults";
+    row.keywords = "audio import compression vorbis ogg quality sample rate export cook mobile web desktop platform";
+}
+
 const Placement* placementOf(const std::string& key) {
     for (const Placement& placement : placements) {
         if (key == placement.key) return &placement;
@@ -5796,6 +5811,8 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
             shaderCreationRowPlacement(setting.key, row);
         } else if (setting.key.rfind("debug.", 0) == 0) {
             debugRowPlacement(setting.key, row);
+        } else if (setting.key.rfind("audio.defaults.", 0) == 0) {
+            audioDefaultsRowPlacement(setting.key, row);
         } else if (!deviceRowPlacement(setting.key, row)) {
             row.page = setting.preference ? "General" : "Editor";
             row.label = titleCase(setting.key);
