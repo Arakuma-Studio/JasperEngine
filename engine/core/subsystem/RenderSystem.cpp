@@ -5961,6 +5961,7 @@ void RenderSystem::applyPostProcessing(){
         bakePostColorLut(postTailLut, postTailLutSize, tiers.tailGrade ? PostColorLut::Stage::ALL : PostColorLut::Stage::CURVE);
     }else if (postTailLut.isCreated()){
         postTailLut.destroyTexture();
+        postTailUpload = PostLutUpload();
         postTailLutSize = 0;
     }
     // the uber pass's grade (kept while a loaded variant samples it: loadUber frees it)
@@ -5968,6 +5969,7 @@ void RenderSystem::applyPostProcessing(){
         bakePostColorLut(postGradeLut, postGradeLutSize, PostColorLut::Stage::GRADE);
     }else if (postGradeLut.isCreated() && !(uberLoaded && (uberFeatures & UBER_LUT))){
         postGradeLut.destroyTexture();
+        postGradeUpload = PostLutUpload();
         postGradeLutSize = 0;
     }
     if (tiers.tailColor || (tiers.uberFeatures & UBER_LUT))
@@ -6431,6 +6433,7 @@ bool RenderSystem::loadUber(uint32_t features){
     // the grade LUT an old variant kept (applyPostProcessing) goes with it
     if (lut && !(features & UBER_LUT) && !(postTiers.uberFeatures & UBER_LUT) && postGradeLut.isCreated()){
         postGradeLut.destroyTexture();
+        postGradeUpload = PostLutUpload();
         postGradeLutSize = 0;
     }
     uberShader = shader;
