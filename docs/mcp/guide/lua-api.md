@@ -1121,7 +1121,7 @@ Platform services ([platform-services.md](platform-services.md) has the per-plat
 | Name | Kind | Notes |
 |---|---|---|
 | `Screen.orientation` | rw | `ScreenOrientation.*`: get = how the interface is shown now (never `AutoRotation`); set = a fixed orientation or `AutoRotation` |
-| `Screen.autorotateToPortrait`, `autorotateToPortraitUpsideDown`, `autorotateToLandscapeLeft`, `autorotateToLandscapeRight` | rw | bools: where `AutoRotation` may turn (the last one cannot be turned off) |
+| `Screen.autorotateToPortrait`, `autorotateToPortraitUpsideDown`, `autorotateToLandscapeLeft`, `autorotateToLandscapeRight` | rw | bools: where `AutoRotation` may turn; applied once at the frame's end (any order); all four off keeps the last set |
 | `Screen.sleepTimeout` | rw | `SleepTimeout.NeverSleep` (-1, keeps the screen on) or `SleepTimeout.SystemSetting` (-2) |
 | `Screen.dpi`, `Screen.refreshRate` | ro | dots per inch (0 unknown), Hz |
 | `Screen.safeArea` | ro `Rect` | the part no notch, rounded corner or home indicator covers: canvas units, top-left origin, extra insets included |

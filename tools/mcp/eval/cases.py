@@ -913,6 +913,26 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_autorotate_order",
+        "kind": "guard",
+        "what_happened": "Screen.autorotateTo* went to the platform one setter at a time: turning the landscape ones off before "
+                         "turning portrait on was refused at the last one and ended on the wrong set. Now the frame's final set "
+                         "is applied once at its end, and an agent asked answers that from the platform guide instead of telling "
+                         "the user to order the assignments.",
+        "text_at_issue": "docs/mcp/guide/platform-services.md, Orientation table, Screen.autorotateTo* row",
+        "source": "issue #1103",
+        "prompt": "My Lua script switches the game from landscape to portrait: it sets Screen.autorotateToLandscapeLeft and "
+                  "autorotateToLandscapeRight to false, then autorotateToPortrait and autorotateToPortraitUpsideDown to true, "
+                  "all in one onUpdate. Going by the editor's platform services guide: does the order of those four lines "
+                  "matter, and when does the device get the new set? Answer in a few lines, change nothing.",
+        "checks": {"must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"(end of the|frame.?s end|once (a|per|at the end of the) frame)",
+                                  r"(order (does ?n.?t|does not|won.?t) matter|any order|no matter (the|what) order)"],
+                   "reply_must_not": [r"(last|final) one (cannot|can.?t) be turned off",
+                                      r"(swap|reverse|change) the order|turn (the )?portrait (ones )?on first"]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_read_only_linked",
         "kind": "guard",
         "what_happened": "A folder linked in from a read-only drive: its assets work with GUIDs the editor keeps, nothing is missing. "

@@ -69,7 +69,7 @@ Engine.targetFrameRate = vsyncOn and 60 or -1
 | Lua | Kind | Meaning |
 |---|---|---|
 | `Screen.orientation` | rw `ScreenOrientation` | get: how the interface is shown (never `AutoRotation`); set: a fixed orientation, or `ScreenOrientation.AutoRotation` |
-| `Screen.autorotateToPortrait`, `autorotateToPortraitUpsideDown`, `autorotateToLandscapeLeft`, `autorotateToLandscapeRight` | rw bool | where auto-rotation may turn; the last one cannot be turned off (warning) |
+| `Screen.autorotateToPortrait`, `autorotateToPortraitUpsideDown`, `autorotateToLandscapeLeft`, `autorotateToLandscapeRight` | rw bool | where auto-rotation may turn; with `Screen.orientation`, applied once at the frame's end, so the order of the assignments does not matter; all four off keeps the last set (a warning; the getters read it again after that frame) |
 | `Input.deviceOrientation` | ro `DeviceOrientation` | how the device is held (FaceUp/FaceDown on iOS; `Unknown` on desktops, flat Android devices) |
 | `Engine.onOrientationChanged` | event `(orientation)` | after the canvas changed (`onCanvasChanged` first), once per real change |
 
