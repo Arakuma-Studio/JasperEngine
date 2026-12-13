@@ -781,3 +781,23 @@ TEST_F(InputTargetTest, ACoveredTargetFailsTheStep){
     EXPECT_EQ(a["click"], 1);
     EXPECT_EQ(b["click"], 0);
 }
+
+// a page above takes the tap only as the routing above says: a transparent one without a press listener lets
+// the target below be tapped; with a click listener on its document it takes every press, and the target
+// below fails, naming that page
+TEST_F(InputTargetTest, APageAboveCoversOnlyWhenItTakesThePointer){
+    UIDocument lower = add("lower", "html, body { margin: 0; }\n"
+                           "#menu { position: absolute; left: 100px; top: 100px; width: 120px; height: 40px; box-sizing: border-box; }\n",
+                           "<button id=\"menu\">Menu</button>", 0);
+    UIDocument upper = add("upper", "html, body { margin: 0; }\n", "<p>HUD</p>", 1);
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    expectTapLands(lower, 160.0f, 120.0f, "a transparent page above");
+
+    const uint64_t taking = upper.addEventListener("click", [](UIEvent&){});
+    ASSERT_NE(taking, 0u);
+    const std::unique_ptr<input::ScriptPlayer> player = replay(R"([{"type": "touch", "action": "tap", "target": "#menu"}])");
+    EXPECT_TRUE(player->report().failed);
+    EXPECT_EQ(player->errorText(), "Event 0 (touch tap): target \"#menu\": its centre (160, 120) is under the page (<html>) of "
+                                   "ui/upper.html, which takes the pointer there: close or move what covers it first");
+    upper.removeEventListener(taking);
+}
