@@ -46,6 +46,9 @@ end)
   compares tables deeply and prints both values.
 - An error line in the Console fails the case unless `Test.expectError(pattern)` (or
   `expectErrors`) expects it; an expectation never met fails too.
+- A case's `require` returns the game's own module table, so a stubbed function reaches the game's
+  scripts. To stub a function of an ATTACHED script's file, turn Shared Script Modules on
+  (lua-api 1.1.1) or patch the live instance (`GameObject.find(name):getScript(class)`).
 - Edit Mode cases (`mode = "edit"`) run in the editor without playing: `Editor.call` reaches only
   read-only tools and they cannot wait.
 - `skip = "reason"`, `Test.skip(reason)` and `platforms = {...}` give skipped, never passed.

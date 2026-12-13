@@ -76,6 +76,7 @@ def first_difference(actual: str, expected: str) -> str:
 # - a Light's worldDirection and a Mesh's or UI's worldAABB;
 # - a Terrain's ranges under Auto Ranges, set from the camera's far clip;
 # - of a mesh a component generates, the vertex counts of its submeshes and its bounds;
+# - a cube texture's hasEmptyFaces, derived from its faces' paths and no longer written (#1018);
 # - in the code: a mesh's vertexCount (set when it loads), a rigidbody's runtime flags and, of a mesh
 #   a component generates, the geometry (the scene file never held it, the code held it when a
 #   frame had made it).
@@ -107,7 +108,7 @@ def scene_golden_as_now(golden: str) -> str:
     dropped: set[int] = set()
     for i, line in enumerate(lines):
         text = line.strip()
-        if text.endswith(": " + VIEW_MASKED) or text.startswith("worldDirection: "):
+        if text.endswith(": " + VIEW_MASKED) or text.startswith("worldDirection: ") or text.startswith("hasEmptyFaces: "):
             dropped.add(i)
         elif text == "worldAABB:":
             dropped.update(range(i, block_end(lines, i)))

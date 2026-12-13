@@ -123,9 +123,16 @@ TEST(ReflectFixtures, AllComponentsScene) {
         for (ComponentType type : Catalog::findComponents(decoded.scene->scene, entity)) present.insert(type);
     }
     EXPECT_EQ(present.size(), static_cast<size_t>(LAST_COMPONENT_TYPE) + 1) << "a component type is missing from the fixture";
-    // a second round trip is stable
+    // a second round trip is stable, and what the first save wrote all reads back: saving the
+    // reloaded scene needs no allow_data_loss (a key written and not known is reported, #1018)
     const std::string first = encodeSceneText(decoded);
     DecodedScene again = decodeSceneText(first, "AllComponents.scene");
+    std::string againIssues;
+    for (const LoadIssue& issue : again.report.issues) {
+        if (issue.fate != LoadIssueFate::Info) againIssues += "\n  " + issue.consoleLine();
+    }
+    EXPECT_EQ(again.report.dropped(), 0u) << againIssues;
+    EXPECT_TRUE(againIssues.empty()) << againIssues;
     EXPECT_EQ(encodeSceneText(again), first);
 }
 

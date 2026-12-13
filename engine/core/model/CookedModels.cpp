@@ -4,7 +4,7 @@
 #include "CookedModels.h"
 
 #include "Log.h"
-#include "io/Data.h"
+#include "io/ContentFiles.h"
 #include "texture/CookedTextures.h"
 
 #include "json.hpp"
@@ -19,6 +19,8 @@ namespace {
         std::mutex mutex;
         CookedModels::Provider provider;
         bool loaded = false;
+        // the content generation the index was read at: a mount reads it again
+        uint64_t generation = 0;
         std::unordered_map<std::string, CookedModelEntry> entries;
     };
 
@@ -27,15 +29,9 @@ namespace {
         return *s;
     }
 
-    // first use: this build's family of the export's index (none: every model loads raw)
-    void ensureModelIndex(CookedModelState& s){
-        if (s.loaded)
-            return;
-        s.loaded = true;
-        Data file;
-        if (file.open(CookedModels::kIndexFile) != FileErrors::FILEDATA_OK)
-            return;
-        const nlohmann::json index = nlohmann::json::parse(file.readString(), nullptr, false);
+    // one copy of the index into the entries, over those of the copies before it
+    void parseModelIndex(CookedModelState& s, const std::string& text){
+        const nlohmann::json index = nlohmann::json::parse(text, nullptr, false);
         if (index.is_discarded() || !index.is_object() || !index.contains("models") || !index["models"].is_object()){
             Log::error("Cooked model index %s is not valid", CookedModels::kIndexFile);
             return;
@@ -63,6 +59,17 @@ namespace {
             if (entry.file.size() > dir.size())
                 s.entries[source] = std::move(entry);
         }
+    }
+
+    // first use, and the first after a mount: this build's family of the export's index (none:
+    // every model loads raw)
+    void ensureModelIndex(CookedModelState& s){
+        if (s.loaded && s.generation == ContentFiles::generation())
+            return;
+        s.loaded = true;
+        s.generation = ContentFiles::generation();
+        s.entries.clear();
+        ContentFiles::readIndex(CookedModels::kIndexFile, [&s](const std::string& text){ parseModelIndex(s, text); });
     }
 }
 

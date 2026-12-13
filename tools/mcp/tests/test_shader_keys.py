@@ -21,7 +21,7 @@ MESH, SKYBOX, DEPTH = 2, 3, 4   # ShaderType
 # key with one is wide
 WIDE_MESH = {"Ltc", "Shq", "Vat", "Vab", "Til", "Cap", "Cts", "Oit", "Lfd", "Aui", "Wex", "Wwk", "Dlo", "Pxs", "Sfx", "Sfr", "Spv", "Cin", "Wnd", "Dth", "Thl", "Twd", "Tcl", "Lst",
              "Vcv", "Vcs", "Vk1", "Vk2", "Bk1", "Bk2", "Lpt"}
-UNNAMED_BIT = 63
+UNNAMED_BIT = 40
 
 
 def packed(shader_type: int, properties: int, custom_id: int = 0) -> int:
@@ -54,7 +54,8 @@ def read_sdat_key(data: bytes) -> tuple:
 
 async def test_generate_shaders_takes_old_and_wide_keys(ed: Editor):
     out = ed.scratch.root / "shaders-keys"
-    wide = "0x" + f"{0:04x}{MESH:04x}{(1 << UNNAMED_BIT) | 0x41:016x}"   # a bit that names nothing: normalized away
+    # a bit that names nothing (DEPTH has none at 40; MESH names all 64 since the material channel view's 63): normalized away
+    wide = "0x" + f"{0:04x}{DEPTH:04x}{(1 << UNNAMED_BIT) | 0x3:016x}"
     r = await ed.call("generate_shaders", output_dir=str(out), backends=["opengl"], format="binary",
                       shaders=[hex(packed(MESH, 0x41)), wide, "sky:Pcl", str(packed(DEPTH, 0x3))], timeout_seconds=600)
     ed.check_eq(r["status"], "succeeded", f"{r}")

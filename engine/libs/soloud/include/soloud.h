@@ -307,6 +307,15 @@ namespace SoLoud
 		unsigned int getVoiceCount();
 		// Check if the handle is still valid, or if the sound has stopped.
 		bool isValidVoiceHandle(handle aVoiceHandle);
+		// JasperEngine local patch: effect tails. After a natural end the voice's filters go on for
+		// aSeconds on silence (its echo, its reverb) under a new handle, and the old one is no longer
+		// valid; 0, the default, ends it as upstream does. Set again during the tail, it lasts that
+		// long from where the tail started.
+		void setVoiceTail(handle aVoiceHandle, float aSeconds);
+		// The handle of the tail that aEndedHandle's voice plays now, 0 when none
+		handle getVoiceTail(handle aEndedHandle);
+		// The voices playing a tail
+		unsigned int getTailVoiceCount();
 		// Get current relative play speed.
 		float getRelativePlaySpeed(handle aVoiceHandle);
 		// Get current post-clip scaler value.
@@ -465,6 +474,8 @@ namespace SoLoud
 		void mapResampleBuffers_internal();
 		// JasperEngine local patch: the voices this mix does not read keep their time
 		void advanceHeldVoices_internal(unsigned int aSamples);
+		// JasperEngine local patch: a voice with a tail that ended goes on under a new handle
+		void startTail_internal(unsigned int aVoice);
 		// Perform mixing for a specific bus
 		void mixBus_internal(float *aBuffer, unsigned int aSamplesToRead, unsigned int aBufferSize, float *aScratch, unsigned int aBus, float aSamplerate, unsigned int aChannels, unsigned int aResampler);
 		// Find a free voice, stopping the oldest if no free voice is found.

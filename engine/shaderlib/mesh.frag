@@ -348,6 +348,13 @@ const float M_PI = 3.141592653589793;
 
 #include "includes/foliage_dither.glsl"
 
+// the editor's material channel Draw Modes (includes/material_channel_view.glsl): the hook below,
+// whose marker tells ShaderVariantCompiler this shader has it (keep both in a fork)
+#ifdef MATERIAL_CHANNEL_VIEW
+    #define MATERIAL_CHANNEL_VIEW_HOOK
+    #include "includes/material_channel_view.glsl"
+#endif
+
 void main() {
     #ifdef USE_FOLIAGE_DITHER
         foliageDitherDiscard();
@@ -362,6 +369,17 @@ void main() {
         vec2 tileTexel = 0.5 / vec2(textureSize(sampler2D(u_baseColorTexture, u_baseColor_smp), 0));
         tileClampedUV = clamp(tileRawUV(), min(v_tileFrame.xy, v_tileFrame.xy + v_tileFrame.zw) + tileTexel,
                               max(v_tileFrame.xy, v_tileFrame.xy + v_tileFrame.zw) - tileTexel);
+    #endif
+    #ifdef MATERIAL_CHANNEL_VIEW
+        // the Mipmaps mode's level, from derivatives taken before any discard
+        float materialChannelMip = 0.0;
+        // (a 1x1 base texture is the stand-in of an untextured material: no mip to judge)
+        bool materialChannelSized = false;
+        #if MATERIAL_CHANNEL_VIEW == 7 && (defined(HAS_UV_SET1) || defined(HAS_UV_SET2))
+            vec2 materialChannelSize = vec2(textureSize(sampler2D(u_baseColorTexture, u_baseColor_smp), 0));
+            materialChannelSized = max(materialChannelSize.x, materialChannelSize.y) > 1.0;
+            materialChannelMip = materialChannelMipLevel(getBaseColorUV(), materialChannelSize);
+        #endif
     #endif
     #ifdef PBR_HEX_ACTIVE
         pbrHexSetup();
@@ -398,6 +416,32 @@ void main() {
     #endif
 
     #ifdef MATERIAL_UNLIT
+        #ifdef MATERIAL_CHANNEL_VIEW
+            // the material channel Draw Modes: an unlit material is its base colour (no metallic,
+            // roughness or emission), drawn without the 2D lights and fog. The test keeps what follows
+            // in the program (the view binds what the shaded variant binds)
+            #if defined(HAS_NORMALS) && defined(HAS_TANGENTS)
+                vec3 unlitViewNormal = v_tbn[2];
+            #elif defined(HAS_NORMALS)
+                vec3 unlitViewNormal = v_normal;
+            #else
+                vec3 unlitViewNormal = vec3(0.0);
+            #endif
+            #if MATERIAL_CHANNEL_VIEW == 7 && (defined(HAS_UV_SET1) || defined(HAS_UV_SET2))
+                // (the unlit block has no room for the material's flag: its texture's size tells)
+                bool unlitViewTextured = materialChannelSized;
+            #else
+                bool unlitViewTextured = false;
+            #endif
+            if (gl_FragCoord.x >= -1.0){
+                g_finalColor = materialChannelViewColor(baseColor, unlitViewNormal, 1.0, 0.0, 1.0, vec3(0.0), materialChannelMip,
+                                                        materialChannelDefaults(unlitViewTextured), false);
+                #ifdef TERRAIN_HOLES
+                    terrainFinishHole();
+                #endif
+                return;
+            }
+        #endif
         #ifdef USE_LIGHT2D
             baseColor.rgb *= getLight2DIntensity(v_position, getNormal2D(), true);
         #endif
@@ -456,6 +500,40 @@ void main() {
         // Roughness is authored as perceptual roughness; as is convention,
         // convert to material roughness by squaring the perceptual roughness.
         materialInfo.alphaRoughness = materialInfo.perceptualRoughness * materialInfo.perceptualRoughness;
+
+        #ifdef MATERIAL_CHANNEL_VIEW
+            // the material channel Draw Modes: the material's values, before any light. Its maps
+            // are read here, in uniform control flow; the test keeps the lighting below in the
+            // program (the view binds what the shaded variant binds)
+            float viewOcclusion = 1.0;
+            #if defined(HAS_UV_SET1) || defined(HAS_UV_SET2)
+                viewOcclusion = getOcclusionTexture().r;
+            #endif
+            #ifdef LIT_VC_OCCLUSION
+                viewOcclusion *= vertexColorMask(1.0);
+            #endif
+            #ifdef HAS_TERRAIN_PBR
+                viewOcclusion *= terrainSurface.occlusion;
+            #endif
+            #ifdef HAS_VOXEL
+                viewOcclusion *= voxelSurface.occlusion;
+            #endif
+            vec3 viewEmission = pbrParams.emissiveFactor;
+            #if (defined(HAS_UV_SET1) || defined(HAS_UV_SET2)) && !defined(NO_EMISSIVE_TEXTURE)
+                viewEmission *= sRGBToLinear(getEmissiveTexture().rgb);
+            #endif
+            #ifdef LIT_VC_EMISSION
+                viewEmission *= vertexColorMask(5.0);
+            #endif
+            if (gl_FragCoord.x >= -1.0){
+                g_finalColor = materialChannelViewColor(baseColor, n, materialInfo.perceptualRoughness, materialInfo.metallic, viewOcclusion,
+                                                        viewEmission, materialChannelMip, materialChannelUnpack(pbrParams.foliageTransmission), true);
+                #ifdef TERRAIN_HOLES
+                    terrainFinishHole();
+                #endif
+                return;
+            }
+        #endif
 
         // Compute reflectance.
         float reflectance = max(max(materialInfo.f0.r, materialInfo.f0.g), materialInfo.f0.b);

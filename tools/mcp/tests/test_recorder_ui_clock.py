@@ -133,7 +133,7 @@ async def test_recorded_css_and_anime_clocks_repeat_at_exact_steps(ed: Editor):
                      f"recorder fps=30 owns GAME despite MCP fps=60, frame {index}: moved {position - first}")
         ed.check_eq(result["frames"], 64, "the ownership take records every requested frame")
         ed.check_eq(len(result["files"]), 64, "the ownership take saves every requested frame")
-        restored = await ed.call("eval_lua", code="return Engine.fixedDeltatime")
+        restored = await ed.call("eval_lua", code="return Time.captureDeltaTime")
         ed.check(abs(restored["values"][0] - 1 / 60) < 1e-9,
                  f"the deferred MCP clock applies after capture leaves Play running: {restored}")
         after_capture = await ed.call("get_play_state")

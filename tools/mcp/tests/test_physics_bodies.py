@@ -4,11 +4,20 @@ so the body can be dynamic and fall in Play; a capsule's half_height 0 is accept
 negative one refused naming the field; body attach_to_parent_body makes a child's collider part of
 its parent's body (query_physics names the child, its body the parent).
 
+#1041: a convex hull added without a source on a model whose variant nodes are switched off but
+one takes that node (the physics reads every node of a model source), and with several active
+keeps the model and says, in next, how many inactive nodes it includes and that source picks one; an
+update naming other fields keeps the stored source.
+
 #44: two Plays of the same physics scene (a pile of boxes and convex hulls) run the same, bit for
 bit: each Play makes its bodies again in new worlds, not in the worlds the last Play left. A Play after
 another whose script destroyed bodies runs as the session's first (2D and 3D), as a game's run in a
 fresh process does."""
 
+import json
+import struct
+
+import harness
 from harness import Editor
 
 CI = True
@@ -80,6 +89,73 @@ async def test_decompose_mesh_collider(ed: Editor):
         ed.check_eq(errors, [], "no static-only refusal")
     finally:
         await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+
+
+def variants_gltf(folder) -> None:
+    """Three 1 m cube nodes, VariantA at x -3, VariantB (2x) at x 3, VariantC (2x) at z 6."""
+    folder.mkdir(parents=True, exist_ok=True)
+    corners = [(x, y, z) for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-0.5, 0.5)]
+    faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    indices = [i for a, b, c, d in faces for i in (a, b, c, a, c, d)]
+    positions = struct.pack(f"<{len(corners) * 3}f", *[v for c in corners for v in c])
+    normals = struct.pack(f"<{len(corners) * 3}f", *[v * 2 / 3 ** 0.5 for c in corners for v in c])
+    index_bytes = struct.pack(f"<{len(indices)}H", *indices)
+    (folder / "variants.bin").write_bytes(positions + normals + index_bytes)
+    gltf = {
+        "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0, 1, 2]}],
+        "nodes": [{"name": "VariantA", "mesh": 0, "translation": [-3, 0, 0]},
+                  {"name": "VariantB", "mesh": 0, "translation": [3, 0, 0], "scale": [2, 2, 2]},
+                  {"name": "VariantC", "mesh": 0, "translation": [0, 0, 6], "scale": [2, 2, 2]}],
+        "meshes": [{"name": "Cube", "primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2}]}],
+        "buffers": [{"uri": "variants.bin", "byteLength": len(positions) * 2 + len(index_bytes)}],
+        "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(positions), "target": 34962},
+                        {"buffer": 0, "byteOffset": len(positions), "byteLength": len(normals), "target": 34962},
+                        {"buffer": 0, "byteOffset": len(positions) * 2, "byteLength": len(index_bytes), "target": 34963}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3",
+                       "min": [-0.5, -0.5, -0.5], "max": [0.5, 0.5, 0.5]},
+                      {"bufferView": 1, "componentType": 5126, "count": 8, "type": "VEC3"},
+                      {"bufferView": 2, "componentType": 5123, "count": len(indices), "type": "SCALAR"}],
+    }
+    (folder / "variants.gltf").write_text(json.dumps(gltf))
+
+
+async def test_convex_hull_of_a_model_with_inactive_variants(ed: Editor):
+    sid = await scene3d(ed, "Variants")
+    variants_gltf(ed.project / "assets" / "models")
+    await ed.call("sync_files", paths=["assets/models/variants.gltf"])
+    loaded = await ed.call("set_model", scene=sid, path="assets/models/variants.gltf", create={"name": "Iceberg"})
+    ed.check(not loaded["loading"], f"{loaded}")
+    await ed.call("set_entity_state", scene=sid, entities=["VariantB", "VariantC"], active=False)
+
+    # one active node of three: the hull is that node's 1 m cube (1000 kg), not all three
+    made = await ed.call("edit_colliders", scene=sid, entity="Iceberg", body_type="dynamic", add=[{"shape": "convex_hull"}])
+    hull = made["colliders"][0]
+    ed.check_eq((hull.get("source") or {}).get("name"), "VariantA", f"the active node is the source: {hull}")
+    ed.check(abs(made["body"]["mass"] - 1000) < 20, f"the mass of the 1 m cube alone: {made['body']}")
+    next_text = made.get("next", "")
+    ed.check("2 inactive mesh node(s)" in next_text and "source" in next_text, f"next names the inactive nodes and source: {made}")
+    # an update naming other fields keeps the stored source (it used to go back to the model)
+    made = await ed.call("edit_colliders", scene=sid, entity="Iceberg", update=[{"index": 0, "density": 500}])
+    ed.check_eq((made["colliders"][0].get("source") or {}).get("name"), "VariantA", f"the update kept the source: {made}")
+    ed.check(abs(made["body"]["mass"] - 500) < 10, f"the 1 m cube at 500 kg/m3: {made['body']}")
+
+    # two active of three: the model stays the source, and next says it includes the inactive one
+    await ed.call("set_entity_state", scene=sid, entities=["VariantC"], active=True)
+    made = await ed.call("edit_colliders", scene=sid, entity="Iceberg", clear=True, add=[{"shape": "convex_hull"}])
+    hull = made["colliders"][0]
+    ed.check_eq((hull.get("source") or {}).get("name"), "Iceberg", f"{hull}")
+    ed.check_eq([hull.get("meshes"), hull.get("inactive_meshes")], [3, 1], f"{hull}")
+    next_text = made.get("next", "")
+    ed.check("1 inactive mesh node(s)" in next_text and "source" in next_text, f"{made}")
+
+    # an explicit source wins, an inactive node included: the 2 m cube's hull (8000 kg)
+    made = await ed.call("edit_colliders", scene=sid, entity="Iceberg", clear=True, add=[{"shape": "convex_hull", "source": "VariantB"}])
+    ed.check_eq((made["colliders"][0].get("source") or {}).get("name"), "VariantB", f"{made}")
+    ed.check(abs(made["body"]["mass"] - 8000) < 160, f"the mass of the 2 m cube: {made['body']}")
+    ed.check("next" not in made, f"{made}")
+    # and an update naming other fields keeps it (it went back to the model)
+    made = await ed.call("edit_colliders", scene=sid, entity="Iceberg", update=[{"index": 0, "density": 500}])
+    ed.check_eq((made["colliders"][0].get("source") or {}).get("name"), "VariantB", f"the update kept the source: {made}")
 
 
 async def test_attach_to_parent_body(ed: Editor):
@@ -212,3 +288,43 @@ async def play_poses_2d(ed: Editor, sid: int) -> list:
         return poses
     finally:
         await ed.call("play", action="stop", fixed_fps=0, auto_pause=False)
+
+
+CONSTRAINT_SHOTS = harness.REPO / "build" / "test-results" / "rigidbody-constraints"
+
+RUNNER_POSE = """local rb = object('Runner', 'GameObject'):getRigidbody()
+local p, q = rb.position, rb.rotation
+return string.format('%.6f %.6f %.6f %.6f', p.x, p.y, p.z, q.w)"""
+
+
+async def test_constraints_freeze_the_runners_axes(ed: Editor):
+    # #1022: Unity's Rigidbody constraints set through the property tools (the Dou port's runners
+    # froze Z and every rotation from Lua): read back by name, all six refused, and in Play a
+    # frozen axis does not move while a free one does
+    sid = await scene3d(ed, "Constraints")
+    # no mesh: the Inspector's Rigidbody rows sit under the Transform, in the window
+    await ed.call("create_entity", scene=sid, name="Runner", type="empty", position=[0, 3, 0])
+    await ed.call("edit_colliders", scene=sid, entity="Runner", body_type="dynamic", add=[{"shape": "box", "fit": False}])
+    frozen = ["freeze_position_z", "freeze_rotation_x", "freeze_rotation_y", "freeze_rotation_z"]
+    # the Inspector's Constraints rows, kept as evidence
+    await ed.call("select_entities", scene=sid, entities=["Runner"])
+    await ed.screenshot(view="editor", path=CONSTRAINT_SHOTS / "inspector_before.png", max_width=0)
+    await ed.call("set_properties", scene=sid, entity="Runner", values={"rigidbody": {"constraints": frozen}})
+    await ed.screenshot(view="editor", path=CONSTRAINT_SHOTS / "inspector_after.png", max_width=0)
+    got = await ed.call("get_entity", scene=sid, entity="Runner", components=["rigidbody"], properties=["constraints"])
+    ed.check_eq(got["components"]["rigidbody"]["constraints"], frozen, f"{got}")
+    await ed.check_error("set_properties", scene=sid, entity="Runner",
+                         values={"rigidbody": {"constraints": frozen + ["freeze_position_x", "freeze_position_y"]}}, contains="static or kinematic")
+    await ed.call("save_scene", scene=sid)
+    await ed.call("play", action="start", scene=sid, fixed_fps=60, auto_pause=True)
+    try:
+        await ed.call("wait", frames=2)
+        await ed.call("eval_lua", code="local rb = object('Runner', 'GameObject'):getRigidbody(); "
+                                       "rb.linearVelocity = Vector3(1, 0, 2); rb.angularVelocity = Vector3(1, 2, 3); return true")
+        await ed.call("wait", frames=30)
+        x, y, z, w = (float(v) for v in (await ed.call("eval_lua", code=RUNNER_POSE))["values"][0].split())
+        ed.check(x > 0.3, f"X is free and moves: {x}")
+        ed.check(abs(z) < 1e-4, f"Z is frozen: {z}")
+        ed.check(abs(w) > 0.99999, f"no rotation: w {w}")
+    finally:
+        await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)

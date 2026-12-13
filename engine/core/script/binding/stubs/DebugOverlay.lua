@@ -30,6 +30,7 @@
 ---@field luaMemoryBytes integer # the Lua heap
 ---@field audioVoices integer # sounds playing now
 ---@field audioVoicesMax integer # the most that play at once
+---@field audioVoiceTails integer # voices whose sound ended, ringing out an Audio Source's echo or reverb (not in audioVoices)
 ---@field bodies2D integer # physics bodies of the running scenes
 ---@field bodies3D integer
 ---@field entities integer # entities of the running scenes

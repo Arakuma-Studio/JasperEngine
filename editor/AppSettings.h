@@ -425,6 +425,11 @@ public:
     static CrashReportsLocations getCrashReportsLocations(const std::filesystem::path& projectFile);
     static bool setCrashReportsLocations(const std::filesystem::path& projectFile, const CrashReportsLocations& value);
 
+    // content-bundles R27: where this machine keeps the project's secret bundle key file (outside
+    // the project; JASPER_BUNDLE_SIGNING_KEY wins over it). Empty: none set
+    static std::filesystem::path getBundleSigningKeyPath(const std::filesystem::path& projectFile);
+    static bool setBundleSigningKeyPath(const std::filesystem::path& projectFile, const std::filesystem::path& secretFile);
+
     // Initialization
     // preferUserDirectory: keep the files in the per-user config directory unless the working
     // directory already has a settings.yaml (MCP mode, started in the client's folder)

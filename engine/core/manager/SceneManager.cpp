@@ -248,10 +248,7 @@ void SceneManager::runFactory(uint32_t id) {
     factoryRunning = nested;
 
     // above the new stack, below the loading scene
-    raisePersistentScene();
-    if (loadingSceneShown) {
-        raiseLoadingScene();
-    }
+    restackPersistentScene();
 }
 
 bool SceneManager::isFactoryRunning() {
@@ -569,6 +566,27 @@ void SceneManager::cancelPreload(uint32_t id) {
         preload->pending.controllers.clear();
         preload->pending.bitmapFonts.clear();
     }
+}
+
+bool SceneManager::isPreloading() {
+    for (const Preload& preload : preloads) {
+        if (!preload.started && !preload.cancelled) return true;
+        const SceneResources& pending = preload.pending;
+        if (!pending.textures.empty() || !pending.sounds.empty() || !pending.models.empty() || !pending.clips.empty() || !pending.vats.empty() ||
+            !pending.masks.empty() || !pending.controllers.empty() || !pending.bitmapFonts.empty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SceneManager::unregisterScene(uint32_t id) {
+    auto it = std::find_if(entries.begin(), entries.end(), [id](const SceneEntry& entry) { return entry.id == id; });
+    if (it == entries.end()) return false;
+    if (findPreload(id)) cancelPreload(id);
+    if (loadingSceneId == id) loadingSceneId = 0;
+    entries.erase(it);
+    return true;
 }
 
 void SceneManager::startPreload(uint32_t id) {
@@ -911,10 +929,7 @@ bool SceneManager::addChildScene(uint32_t id) {
     }
 
     // the persistent scene stays above the game's scenes, the loading scene above it
-    raisePersistentScene();
-    if (loadingSceneShown) {
-        raiseLoadingScene();
-    }
+    restackPersistentScene();
 
     return true;
 }
@@ -981,6 +996,14 @@ std::string SceneManager::getSceneNameOf(const Scene* scene) {
         if (ptr == scene) return getSceneName(id);
     }
     return "";
+}
+
+uint32_t SceneManager::getSceneIdOf(const Scene* scene) {
+    if (!scene) return 0;
+    for (const auto& [id, ptr] : scenePtrs) {
+        if (ptr == scene) return id;
+    }
+    return 0;
 }
 
 std::vector<std::string> SceneManager::getSceneNames() {
@@ -1091,11 +1114,15 @@ Scene* SceneManager::ensurePersistentScene() {
     if (scene->getCamera() == NULL_ENTITY) {
         scene->load();
     }
+    restackPersistentScene();
+    return scene;
+}
+
+void SceneManager::restackPersistentScene() {
     raisePersistentScene();
     if (loadingSceneShown) {
         raiseLoadingScene();
     }
-    return scene;
 }
 
 void SceneManager::raisePersistentScene() {

@@ -2521,7 +2521,7 @@ OVERRIDES.update({
         'doc': ['Makes the data:// folder and the missing ones above it: true, or nil and the message.'],
         'overloads': [([('path', 'string')], 'true?, string?')]},
     ('File', 'list'): {
-        'doc': ['Names of the files and folders in a data:// folder, sorted, or nil and the message.'],
+        'doc': ['Names of the files and folders in a data://, asset:// or lua:// folder, sorted, or nil and the message.'],
         'overloads': [([('dir', 'string')], 'string[]?, string?')]},
     ('PlayerPrefs', 'getInt'): {
         'doc': ["Unity's PlayerPrefs.GetInt: the stored integer, or `default` (0) when the key is not there."],
@@ -3522,6 +3522,33 @@ OVERRIDES[('VisualEffect', 'onMarker')] = {
             'previous handler of that marker.'],
     'overloads': [([('marker', 'string'), ('handler', 'fun(name: string)')], '')]}
 
+# Runtime decals (docs/specs/scene-rendering-controls.md R32, R39, R40; DecalProjectorLua.cpp): plain
+# lua_CFunctions taking an options table (DecalSpawnOptions in engine/core/script/binding/stubs/Decals.lua)
+OVERRIDES[('Decals', 'spawn')] = {
+    'doc': ['Puts a decal on the opaque meshes and Terrain in a box centred on `point`, projected along `-normal`;',
+            '`size` is a number (a square as deep as wide) or a Vector3 (width, height, depth). `material` is a',
+            '`.material` on a mesh of the running scenes, or a texture path drawn alpha-blended. Returns its handle,',
+            'or nil with the reason in the log when nothing can receive it. Drawn from the next frame (clipped on',
+            'a job); a full pool (Decals.max()) recycles the oldest non-permanent decal; a moving receiver drops it.',
+            '`local id = Decals.spawn("Decals/hole.png", hit.point, hit.normal, 0.2, {lifetime = 20, fade = 2})`'],
+    'overloads': [([('material', 'string'), ('point', 'Vector3'), ('normal', 'Vector3'), ('size', 'number|Vector3'),
+                    ('options?', 'DecalSpawnOptions')], 'integer|nil')]}
+OVERRIDES[('Decals', 'remove')] = {
+    'doc': ['Removes the decal; false when it is not alive.'],
+    'overloads': [([('handle', 'integer')], 'boolean')]}
+OVERRIDES[('Decals', 'clear')] = {
+    'doc': ['Removes every runtime decal of the scene (default Engine.scene).'],
+    'overloads': [([('scene?', 'Scene')], '')]}
+OVERRIDES[('Decals', 'count')] = {
+    'doc': ['The live runtime decals of the scene (default Engine.scene), those still being clipped included.'],
+    'overloads': [([('scene?', 'Scene')], 'integer')]}
+OVERRIDES[('Decals', 'max')] = {
+    'doc': ['The pool size: Project Settings > Graphics > Decals > Max Decals under the Device Tier\'s Max Decals.'],
+    'overloads': [([], 'integer')]}
+OVERRIDES[('Decals', 'isAlive')] = {
+    'doc': ['Whether the decal is still there (not removed, recycled, replaced, expired or dropped by its receiver).'],
+    'overloads': [([('handle', 'integer')], 'boolean')]}
+
 # HTML UI (phase 1, p1-lua): the element API's lua_CFunctions (they take Lua functions and
 # option tables, and raise errors with no C++ object alive)
 _LISTENER = 'fun(event: UIEvent)'
@@ -3887,6 +3914,9 @@ PROPERTY_OVERRIDES[('Fog', 'profile')] = ('FogProfile|nil', False)
 PROPERTY_OVERRIDES[('AmbienceZoneComponent', 'events')] = ('string[]', True)
 PROPERTY_OVERRIDES[('AmbienceZoneComponent', 'size')] = ('Vector3', True)
 PROPERTY_OVERRIDES[('FogZone', 'profile')] = ('FogProfile|nil', False)
+# scene-rendering-controls.md R13: a .postprofile path or nil, and the resolved settings (a copy)
+PROPERTY_OVERRIDES[('PostProcessingVolume', 'profile')] = ('string|nil', False)
+PROPERTY_OVERRIDES[('Scene', 'resolvedPostProcessing')] = ('PostProcessingSettings', True)
 
 # S48 PixelFX player: lua_CFunctions taking a GameObject, an effect name and an options table
 # (PixelFXOptions in engine/core/script/binding/stubs/PixelFX.lua)
