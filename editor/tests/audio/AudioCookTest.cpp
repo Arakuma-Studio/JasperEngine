@@ -455,7 +455,7 @@ TEST(AudioCook, TheSameInputGivesTheSameBytes) {
     // Pinned on Linux x86-64 only: the export-parity lane compares Linux editors. Other systems' C
     // libraries round libvorbis's sin, cos, log and pow tables their own way, so their bytes may
     // differ: identity across operating systems is not promised, and this must not fail there.
-    EXPECT_EQ(hash, "0000000000000000000000000000000000000000000000000000000000000000")
+    EXPECT_EQ(hash, "d9bfb05902926dfa5064965b873c4dd1e1b787497bc08401b9f42d7e03afcdc3")
         << "the encoder's output changed: check the bytes decode as before, then pin the new hash and bump kAudioCookVersion";
 #endif
 }
@@ -549,7 +549,11 @@ TEST(AudioCookSettings, ClipKeysRoundTripAndDefaultsWriteNothing) {
     AudioImportSettings back;
     ASSERT_TRUE(AudioImportSettings::parse(YAML::Load(yaml), back, error)) << error << "\n" << yaml;
     EXPECT_TRUE(back == settings) << yaml;
-    EXPECT_TRUE(back.sameSound(AudioImportSettings())) << "the cook keys change no sound in Play";
+    AudioImportSettings withoutCook = back;
+    withoutCook.cook = AudioCookValues();
+    withoutCook.platforms = {};
+    EXPECT_TRUE(back.sameSound(withoutCook)) << "the cook keys change no sound in Play";
+    EXPECT_FALSE(back == withoutCook);
     EXPECT_FALSE(back.isDefault());
 
     // null resets; a whole platform block goes with null

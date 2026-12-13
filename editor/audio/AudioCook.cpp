@@ -242,7 +242,12 @@ void AudioCook::OptimizeMeter::frame(size_t count) {
     std::vector<float> buffer(2 * OPTIMIZE_FFT_SIZE);
     for (unsigned int c = 0; c < channels; c++) {
         std::fill(buffer.begin(), buffer.end(), 0.0f);
-        for (size_t j = 0; j < count; j++) buffer[2 * j] = pending[c][j] * window[j];
+        // a last, shorter frame gets a Hann window of its own length: cut off by the full one, its edge
+        // would spread over the whole spectrum and read as high content the clip does not have
+        for (size_t j = 0; j < count; j++) {
+            const float w = count == OPTIMIZE_FFT_SIZE ? window[j] : (float)(0.5 - 0.5 * std::cos(2.0 * cookPi * (double)j / (double)count));
+            buffer[2 * j] = pending[c][j] * w;
+        }
         SoLoud::FFT::fft(buffer.data(), (unsigned int)(2 * OPTIMIZE_FFT_SIZE));
         for (size_t k = 0; k <= bins; k++) power[k] += (double)buffer[2 * k] * buffer[2 * k] + (double)buffer[2 * k + 1] * buffer[2 * k + 1];
         pending[c].erase(pending[c].begin(), pending[c].begin() + (std::ptrdiff_t)count);
