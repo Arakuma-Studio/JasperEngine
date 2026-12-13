@@ -47,6 +47,9 @@ namespace jasperengine{
 
             bool loadFromPath;
             bool releaseDataAfterLoad;
+            // a runtime reader of the pixels needs them (never stored: releaseDataAfterLoad is the
+            // project's setting)
+            bool keepCpuData = false;
             bool needLoad;
 
             //render properties
@@ -177,6 +180,10 @@ namespace jasperengine{
 
             void setReleaseDataAfterLoad(bool releaseDataAfterLoad);
             bool isReleaseDataAfterLoad() const;
+            // keeps the CPU pixels after the upload whatever releaseDataAfterLoad says, for a
+            // runtime reader (a terrain's layer physics materials read its blend maps); not saved
+            void setKeepCpuData(bool keep);
+            bool isKeepCpuData() const;
 
             void releaseData();
 

@@ -1025,6 +1025,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/reflect/components/SortingReflect.cpp
     ${EDITOR_DIR}/reflect/components/OutlineReflect.cpp
     ${EDITOR_DIR}/reflect/components/DecalProjectorReflect.cpp
+    ${EDITOR_DIR}/reflect/components/PhysicsVolumesReflect.cpp
     ${EDITOR_DIR}/reflect/components/SpriteSkinReflect.cpp
     ${EDITOR_DIR}/reflect/components/SpringBonesReflect.cpp
     ${EDITOR_DIR}/reflect/components/TilemapReflect.cpp
@@ -1089,6 +1090,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/JobsMemoryWindow.cpp
     ${EDITOR_DIR}/window/AnimationStatisticsWindow.cpp
     ${EDITOR_DIR}/window/ReduceKeysDialog.cpp
+    ${EDITOR_DIR}/window/profiler/DrawSourceLookup.cpp
     ${EDITOR_DIR}/window/profiler/FrameDebuggerWindow.cpp
     ${EDITOR_DIR}/window/profiler/ProfilerWindow.cpp
     ${EDITOR_DIR}/mcp/McpAutoSync.cpp
@@ -1501,6 +1503,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/InspectorUpstream.cpp
     ${EDITOR_DIR}/window/InspectorButton.cpp
     ${EDITOR_DIR}/window/InspectorPhysics.cpp
+    ${EDITOR_DIR}/window/InspectorPhysicsVolumes.cpp
+    ${EDITOR_DIR}/render/PhysicsVolumeGizmos.cpp
     ${EDITOR_DIR}/window/InspectorVehicle.cpp
     ${EDITOR_DIR}/window/InspectorAnimation.cpp
     ${EDITOR_DIR}/window/InspectorRenderers.cpp

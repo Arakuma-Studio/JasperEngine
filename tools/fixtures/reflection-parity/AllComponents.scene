@@ -3652,3 +3652,136 @@ entities:
         blendDistance: 6.3
         priority: 5
         weight: 0.7
+  - type: Entity
+    entity: 1126
+    name: LaunchPadComponent
+    components:
+      transform:
+        position: [125, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      launchpad:
+        enabled: false
+        target: 1120
+        targetOffset: [1.5, 2.5, 8]
+        mode: fixed_speed_high_arc
+        flightTime: 2.25
+        speed: 17.5
+        refireDelay: 0.75
+        layers: 5
+  - type: Entity
+    entity: 1127
+    name: LaunchPad2DComponent
+    components:
+      transform:
+        position: [126, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      launchpad2d:
+        enabled: false
+        target: 1120
+        targetOffset: [96, 48]
+        mode: fixed_speed_low_arc
+        flightTime: 0.8
+        speed: 700
+        refireDelay: 1.25
+        layers: 3
+  - type: Entity
+    entity: 1128
+    name: AreaEffectorComponent
+    components:
+      transform:
+        position: [127, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      areaeffector:
+        enabled: false
+        useColliderMask: true
+        colliderMask: 6
+        useGlobalDirection: true
+        forceDirection: [0, 0, 1]
+        forceMagnitude: 12.5
+        forceVariation: 1.5
+        drag: 0.5
+        angularDrag: 0.25
+        forceTarget: collider
+  - type: Entity
+    entity: 1129
+    name: AreaEffector2DComponent
+    components:
+      transform:
+        position: [128, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      areaeffector2d:
+        enabled: false
+        useColliderMask: true
+        colliderMask: 9
+        useGlobalAngle: true
+        forceAngle: 45
+        forceMagnitude: 7.5
+        forceVariation: 0.5
+        drag: 0.75
+        angularDrag: 0.5
+        forceTarget: collider
+  - type: Entity
+    entity: 1130
+    name: SurfaceEffectorComponent
+    components:
+      transform:
+        position: [129, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      surfaceeffector:
+        enabled: false
+        useColliderMask: true
+        colliderMask: 12
+        speed: 2.5
+        speedVariation: 0.25
+        forceScale: 0.5
+        direction: [0, 0, -1]
+  - type: Entity
+    entity: 1131
+    name: SurfaceEffector2DComponent
+    components:
+      transform:
+        position: [130, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: [1, 0, 0, 0]
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+      surfaceeffector2d:
+        enabled: false
+        useColliderMask: true
+        colliderMask: 3
+        speed: -96
+        speedVariation: 8
+        forceScale: 0.25

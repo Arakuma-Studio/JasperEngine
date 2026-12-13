@@ -5546,6 +5546,9 @@ void LuaBinding::registerCoreClasses(lua_State *L){
             [] () { return Screen::getAutorotate(ScreenOrientation::LandscapeRight); },
             [] (bool allowed) { Screen::setAutorotate(ScreenOrientation::LandscapeRight, allowed); })
         .addStaticProperty("sleepTimeout", &Screen::getSleepTimeout, &Screen::setSleepTimeout)
+        // Unity's Screen.width / height: the view's pixels, read now (the canvas is Engine.canvasWidth)
+        .addStaticProperty("width", &Screen::getWidth)
+        .addStaticProperty("height", &Screen::getHeight)
         .addStaticProperty("dpi", &Screen::getDpi)
         .addStaticProperty("refreshRate", &Screen::getRefreshRate)
         .addStaticProperty("safeArea", &Screen::getSafeArea)

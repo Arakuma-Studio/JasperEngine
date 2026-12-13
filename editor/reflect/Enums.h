@@ -46,6 +46,9 @@ namespace jasperengine::editor::reflect::enums {
     extern const EnumDesc kSimulationState;
     extern const EnumDesc kSimulationCullReason;
     extern const EnumDesc kBuoyancyColumns;
+    // docs/specs/physics-gameplay-volumes.md (PhysicsVolumesReflect.cpp)
+    extern const EnumDesc kLaunchMode;
+    extern const EnumDesc kEffectorForceTarget;
     // S96 vehicles (VehicleReflect.cpp)
     extern const EnumDesc kVehicleTransmissionMode;
     // upstream's components (UpstreamReflect.cpp: Trail Renderer, Canvas Group, on-screen controls)

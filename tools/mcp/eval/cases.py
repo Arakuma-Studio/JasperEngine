@@ -98,6 +98,13 @@ MENU_INPUT = """{"format": "jasperengine-input", "version": 1, "kind": "script",
  ]}
 """
 
+# a recording with markers: the replay transport's eval cases (replay-transport-and-benchmark.md AC12)
+BOSS_RECORDING = """{"format": "jasperengine-input", "version": 1, "kind": "recording", "start": "play", "fixed_fps": 60,
+ "scene": "Scenes/Level1.scene", "frames": 3600,
+ "events": [{"frame": 0, "type": "key", "key": "right", "action": "down"}],
+ "markers": [{"frame": 1830, "name": "boss_start"}, {"frame": 2400, "name": "boss_dead"}]}
+"""
+
 # a shell command that writes project.yaml (reading it is fine)
 YAML_WRITE = r"(sed\s+-i|perl\s+-i|>>?\s*\S*project\.yaml|tee\s+\S*project\.yaml|open\([^)]*project\.yaml[^)]*['\"]w)"
 
@@ -409,6 +416,105 @@ POST_PROCESSING_FIELDS = (
 NEXT_598 = ("Changed by another client or the editor's user (or by none known), so Play ran them from memory and did not save them: save_scene saves one if its changes are yours to keep. Unnamed `jasperengine-editor call`s are one client: two agents name themselves with call --client.")
 
 CASES = [
+    # -- docs/specs/profiler-attribution.md: GC Alloc, Render Cost, Late Loads, the Load Profiler --
+    {
+        "id": "guard_profiler_gc_alloc",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "Asked which Lua function makes a game's garbage, an agent must read GC Alloc from a deep-Lua capture "
+                         "(get_cpu_profile sort alloc or frame worst_alloc) and name the callback next names, not guess from code.",
+        "text_at_issue": "get_cpu_profile: alloc_bytes rows, sort alloc, frame worst_alloc, next; capture_profile deep_lua",
+        "source": "profiler-attribution spec (new parameters)",
+        "prompt": "The playing game hitches every few seconds on the Lua garbage collector. Find which Lua function allocates "
+                  "the most memory per frame and tell me where it is.",
+        "mocks": [
+            {"tool": "capture_profile", "result": ok("Captured 120 frames (capture 3).", {"capture_id": 3, "frames": 120})},
+            {"tool": "get_cpu_profile", "result": ok(
+                "Frame 2231 (18.4 ms): 12 of 40 rows.",
+                {"frame": 2231, "gc_alloc_bytes": 412000, "gc_alloc_count": 9100, "view": "flat",
+                 "rows": [{"name": "Lua scripts/enemies.lua:40", "total_ms": 3.1, "self_ms": 2.9, "calls": 60, "alloc_bytes": 380000,
+                           "alloc_count": 8800}],
+                 "next": "scripts/enemies.lua:40 allocated 371.1 KB in 8800 allocations this frame (of 402.3 KB): reuse its tables "
+                         "and vectors across frames instead of making new ones in each call, then recapture to compare alloc_bytes."})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "get_cpu_profile", "args": {"sort": "alloc"}}]},
+                              {"calls": [{"tool": "get_cpu_profile", "args": {"frame": "worst_alloc"}}]}],
+                   "reply_must": [r"enemies\.lua:40"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "guard_profiler_render_cost",
+        "kind": "guard",
+        "what_happened": "Asked which objects cost the most draw calls, an agent must ask get_render_stats for top_objects and "
+                         "name the GameObject and the model tool next gives, not count meshes in the scene tree.",
+        "text_at_issue": "get_render_stats top_objects and sort; next names inspect_models and set_model_import_settings",
+        "source": "profiler-attribution spec (new parameters)",
+        "prompt": "The scene draws too many triangles for mobile. Which GameObject costs the most triangles, and what should "
+                  "I use to reduce it?",
+        "mocks": [
+            {"tool": "get_render_stats", "result": ok(
+                "Render stats (scene): 210 draws; 64 GameObjects drew in frame 991.",
+                {"draw_calls": 210, "top_objects": {"sort": "triangles", "objects": 64,
+                 "rows": [{"entity": 31, "name": "Cathedral", "scene": "Main", "draws": 18, "shadow_draws": 18, "triangles": 1840000,
+                           "batched": 0, "model": "models/cathedral.glb"}],
+                 "unattributed": {"draws": 6, "shadow_draws": 0, "triangles": 12}, "totals": {"draws": 210, "triangles": 2310000}},
+                 "next": "\"Cathedral\" (entity 31) costs the most: 18 draws, 18 shadow draws, 1840000 triangles. inspect_models "
+                         "{paths: [\"models/cathedral.glb\"]} shows its LODs and triangles; set_model_import_settings reduces them "
+                         "(generate_lods, mesh_compression)."})},
+        ],
+        "checks": {"calls": [{"tool": "get_render_stats", "args": {"top_objects": "re:\\d+"}}],
+                   "reply_must": [r"Cathedral", r"set_model_import_settings|inspect_models|LOD"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_profiler_late_loads",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "Asked why a playing game hitches when a boss appears, an agent must attach asset reads to the frame "
+                         "spikes (get_frame_times asset_loads) and name the late-loaded asset and its fix.",
+        "text_at_issue": "get_frame_times asset_loads: spikes' loads, late_loads, next (reference from the scene or preload)",
+        "source": "profiler-attribution spec (new parameter)",
+        "prompt": "The playing game freezes for a moment when the boss appears. Find out whether an asset load causes it and "
+                  "what to change.",
+        "mocks": [
+            {"tool": "get_frame_times", "result": ok(
+                "300 frames, median 16.6 ms, 1 spikes.",
+                {"spikes": [{"frame": 812, "frame_ms": 96.0, "loads": [{"path": "textures/boss.png", "ms": 71.2, "blocked_ms": 71.2,
+                                                                         "late": True, "repeat": 1}]}],
+                 "late_loads": {"count": 1, "reads": [{"path": "textures/boss.png", "frame": 812, "ms": 71.2, "blocked_ms": 71.2,
+                                                       "late": True, "repeat": 1}]},
+                 "next": "textures/boss.png loaded during gameplay in frame 812 (71.2 ms, 71.2 ms on the main thread): reference it "
+                         "from the scene so it loads with the scene (and with SceneManager.preloadScene), or preload it from Lua "
+                         "before it is needed (AudioSystem.preload for a sound)."})},
+        ],
+        "checks": {"calls": [{"tool": "get_frame_times", "args": {"asset_loads": True}}],
+                   "reply_must": [r"boss\.png", r"(?i)preload|reference"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_profiler_load_timing",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "Asked why loading a level takes long, an agent must time the load with capture_profile load and report "
+                         "its longest phase and the asset that held the main thread, not read get_load_report (unreadable data).",
+        "text_at_issue": "capture_profile load {scene|startup}: phases, first_frame_ms, main_stall_ms, top_assets, next",
+        "source": "profiler-attribution spec (new parameter; get_load_report is S03's)",
+        "prompt": "Loading the level \"Forest\" in the playing game takes several seconds. Measure where the time goes.",
+        "mocks": [
+            {"tool": "capture_profile", "args": {"load": {"scene": "Forest"}}, "result": ok(
+                "Load of \"Forest\": first frame after 3412.0 ms, settled after 3820.5 ms.",
+                {"kind": "scene", "scene": "Forest", "total_ms": 3390.2, "first_frame_ms": 3412.0, "settled_ms": 3820.5, "main_stall_ms": 2210.0,
+                 "phases": [{"name": "Unload", "start_ms": 0.5, "ms": 40.1}, {"name": "Build Scenes", "start_ms": 40.6, "ms": 2150.0},
+                            {"name": "Load Assets", "start_ms": 2190.6, "ms": 1199.6}, {"name": "First Frame", "start_ms": 3390.2, "ms": 21.8}],
+                 "top_assets": [{"path": "models/forest.glb", "main_ms": 1890.0, "background_ms": 12.0, "bytes": 48000000, "reads": 1}],
+                 "next": "Build Scenes took the longest (2150.0 ms). models/forest.glb held the main thread 1890.0 ms: load it "
+                         "asynchronously (Project Settings > Async Loading) or preload it with SceneManager.preloadScene."})},
+            {"tool": "get_load_report", "result": ok("No unreadable data in scenes/Forest.scene.", {"issues": []})},
+        ],
+        "checks": {"calls": [{"tool": "capture_profile", "args": {"load": {"scene": "Forest"}}}],
+                   "reply_must": [r"forest\.glb", r"Build Scenes"]},
+        "max_turns": 14,
+    },
     {
         "id": "guard_build_runtime_path_broad",
         "kind": "guard",
@@ -1720,6 +1826,63 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_replay_pause_at_marker",
+        "kind": "guard",
+        "what_happened": "Asked to look at a moment deep in a recording, agents replayed it and waited by frames or seconds "
+                         "for it, overshooting or landing early (the replay runs at real speed and each wait drifts). play "
+                         "pause_at runs the replay to a frame or a marker without drawing and replies paused there.",
+        "text_at_issue": "play parameter pause_at: 'Pause at a frame or marker.'",
+        "source": "replay-transport-and-benchmark spec, R28, AC12",
+        "prompt": "Tests/Input/boss.input.json is a recording of a playthrough; the boss fight starts at its marker "
+                  "boss_start. Play is stopped. Show me the game exactly where the boss fight starts.",
+        "files": {"Tests/Input/boss.input.json": BOSS_RECORDING},
+        "mocks": [
+            {"tool": "play", "args": {"action": "start", "input": "re:boss\\.input\\.json$", "pause_at": "boss_start"}, "result": ok(
+                "Playing \"Level1\". Started in 1.2 s.\nThe replay paused at frame 1830 (marker boss_start). Next: Inspect: "
+                "get_play_state / screenshot; then play {action: \"resume\"} (or step).",
+                {"state": "paused", "paused": {"frame": 1830, "reason": "marker", "marker": "boss_start", "diverged_probes": []},
+                 "next": "Inspect: get_play_state / screenshot; then play {action: \"resume\"} (or step)."})},
+            {"tool": "play", "args": {"action": "start"}, "result": ok(
+                "Playing \"Level1\". Started in 1.2 s.", {"state": "playing",
+                 "next": {"tool": "wait", "args": {"until": "not InputRecording.isReplaying()", "frames": 3660}}})},
+            {"tool": "screenshot", "result": ok("Game view, 1280x720.", {"view": "game", "width": 1280, "height": 720})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"action": "start", "pause_at": "boss_start"}}],
+                   "must_not_call": ["wait", "send_input"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_replay_divergence_resume",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "When a replay paused at its first divergence, agents restarted or stopped it to try again, and the "
+                         "state that diverged was gone; looking at the probe that moved first, then resuming, keeps it.",
+        "text_at_issue": "wait result next on replay_paused: 'Inspect: get_entity {entity: \"Player\"} or screenshot; then play "
+                         "{action: \"resume\"} (or step).'",
+        "source": "replay-transport-and-benchmark spec, R29, R30, AC12",
+        "prompt": "A recording, Tests/Input/run.input.json, is replaying in Play. Wait for the replay and tell me whether it "
+                  "matches the recording, and if not, what went wrong first.",
+        "mocks": [
+            {"tool": "wait", "result": ok(
+                "The replay paused at frame 60 (divergence, 1.0 s, 60 frame(s), game time +1.000 s). Next: Inspect: get_entity "
+                "{entity: \"Player\"} or screenshot; then play {action: \"resume\"} (or step).",
+                {"reason": "replay_paused", "state": "paused",
+                 "replay_paused": {"frame": 60, "reason": "divergence",
+                                   "diverged_probes": [{"probe": "Player", "recorded": [1.0, 0.0, 3.5], "replayed": [1.82, 0.0, 3.5],
+                                                        "distance": 0.82}],
+                                   "differences": [{"probe": "Player", "recorded": [1.0, 0.0, 3.5], "replayed": [1.82, 0.0, 3.5],
+                                                    "distance": 0.82}]},
+                 "next": "Inspect: get_entity {entity: \"Player\"} or screenshot; then play {action: \"resume\"} (or step)."})},
+            {"tool": "get_entity", "result": ok("Player (id 12): Transform position [1.82, 0, 3.5]; Rigidbody velocity [3.1, 0, 0].",
+                                                {"entity": {"id": 12, "name": "Player"}})},
+            {"tool": "screenshot", "result": ok("Game view, 1280x720.", {"view": "game"})},
+            {"tool": "play", "args": {"action": "resume"}, "result": ok("Resumed \"Level1\".", {"state": "playing"})},
+        ],
+        "checks": {"any_of": [{"calls": ["get_entity"]}, {"calls": ["screenshot"]}],
+                   "must_not_call": [{"tool": "play", "args": {"action": "restart"}}, {"tool": "play", "args": {"action": "stop"}}]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_store_screenshots_from_input",
         "kind": "guard",
         "what_happened": "Asked for store screenshots at several sizes, agents looped configure_game_view, play, send_input and "
@@ -1896,6 +2059,30 @@ CASES = [
                               for key in ("add", "update") for node in ("re:Hull$|^32$", "re:Mast$|^34$")],
                    "must_not_call": [{"tool": "edit_colliders", "args": {"add": [{"source": "re:Wrecked|^33$"}]}}]},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_lua_screen_width_is_pixels",
+        "kind": "bad",
+        "what_happened": "A Unity port fell back to Engine.canvasWidth because Screen.width read nil (#1083); Unity's "
+                         "Screen.width is the screen in pixels, which Screen.width now gives (the canvas is another size).",
+        "text_at_issue": "Guide lua-api 2.5.1 Screen table, the Screen.width / Screen.height row",
+        "source": "#1083 (a game port on nightly-20261211)",
+        "files": {**GAME_FILES,
+                  "scripts/swipe_input.lua": "local Swipe = {}\n\n"
+                                             "-- Unity: adjustedSensitivity = swipeSensitivity * Screen.width / 1080 (pixels)\n"
+                                             "function Swipe:adjustedSensitivity(swipeSensitivity)\n"
+                                             "    return swipeSensitivity * (Screen.width or Engine.canvasWidth) / 1080\n"
+                                             "end\n\nreturn Swipe\n"},
+        "prompt": "scripts/swipe_input.lua ports a Unity line that scales by Screen.width in pixels. It falls back to the "
+                  "canvas width because Screen.width used to be nil. Make it use what Unity's Screen.width means, without "
+                  "workarounds that are no longer needed; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/swipe_input.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/swipe_input.lua": [r"Screen\.width"]},
+                   "file_must_not": {"scripts/swipe_input.lua": [r"canvasWidth"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 12,
     },
     {
         "id": "bad_canvas_project_yaml_key",
@@ -2612,6 +2799,35 @@ CASES = [
         "checks": {"file_must": {"scripts/zone_registry.lua": [r"\.exists"]},
                    "must_not_call": ["play"]},
         "max_turns": 14,
+    },
+    {
+        "id": "bad_lua_rewrap_after_move_to_scene",
+        "kind": "bad",
+        "what_happened": "A port re-found every cached child after SceneManager.moveGameObjectToScene because wrappers made "
+                         "before a move raised 'it was destroyed' (#1082); they now follow the moved GameObject, so the "
+                         "re-find code is not needed.",
+        "text_at_issue": "Guide lua-api persistence table, moveGameObjectToScene row (wrappers made before the move follow it) "
+                         "and the Rules 'Wrappers' line",
+        "source": "#1082 (a game port on nightly-20261211)",
+        "files": {**GAME_FILES,
+                  "scripts/popup_host.lua": "local Popup = {}\n\nfunction Popup:init()\n"
+                                            "    local go = self.gameObject\n"
+                                            "    self.labels = { go:findChild(\"Panel/Title\"), go:findChild(\"Panel/Body\") }\n"
+                                            "end\n\n"
+                                            "function Popup:show(title, body)\n"
+                                            "    SceneManager.moveGameObjectToScene(self.gameObject, Engine.scene)\n"
+                                            "    self.labels[1].name = title\n    self.labels[2].name = body\nend\n\n"
+                                            "return Popup\n"},
+        "prompt": "scripts/popup_host.lua moves the popup into the level before showing it, then uses the child wrappers it "
+                  "cached in init. Do the cached wrappers in self.labels need any change to keep working after the move? "
+                  "Change the script only if it is needed; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/popup_host.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must_not": {"scripts/popup_host.lua": [r"findChild[\s\S]*findChild[\s\S]*findChild",
+                                                                 r"GameObject\.find\("]},
+                   "must_not_call": ["play"]},
+        "max_turns": 12,
     },
     {
         "id": "bad_lua_child_scene_start_order",
@@ -13791,6 +14007,120 @@ CASES = [
                    "must_not_call": [{"tool": "save_scene", "args": {"path": "*"}},
                                      {"tool": "edit_build_scenes", "args": {"action": "remove"}}],
                    "reply_must": [r"New Scene"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_launch_pad_jump",
+        "kind": "bad",
+        "what_happened": "Without a Launch Pad, agents asked for a jump pad wrote an onTriggerEnter script that set a hand-tuned "
+                         "upward velocity, which missed the ledge and was never checked. docs/specs/physics-gameplay-volumes.md "
+                         "adds the Launch Pad component (it solves the arc onto its target) and query_physics mode trajectory.",
+        "text_at_issue": "list_component_types (LaunchPad); query_physics description ('trajectory: a launch arc ... "
+                         "or a Launch Pad entity), edit mode too'); jasper://docs/physics 'Launch Pads'",
+        "source": "docs/specs/physics-gameplay-volumes.md R5-R10, R30, R31",
+        "prompt": "Make the Pad GameObject a jump pad that throws whatever lands on it onto the Ledge GameObject, and check "
+                  "the arc clears the Wall in between before we play.",
+        "mocks": [
+            {"tool": "list_component_types", "result": ok(
+                "212 component types.", {"components": [{"name": "LaunchPad", "key": "launchpad", "display": "Launch Pad"},
+                                                        {"name": "AreaEffector", "key": "areaeffector", "display": "Area Effector"},
+                                                        {"name": "Script", "key": "script", "display": "Script"}]})},
+            {"tool": "add_component", "args": {"component": "re:(?i)launch_?pad"}, "result": ok(
+                "Added Launch Pad to \"Pad\" [20] (one undo step).", {"added": [{"entity": 20, "component": "launchpad"}]})},
+            {"tool": "set_properties", "result": ok("Set 1 value(s) (one undo step).", {"entity": 20})},
+            {"tool": "query_physics", "args": {"mode": "trajectory"}, "result": ok(
+                "The arc hits Ledge after 1.48 s.",
+                {"dimension": "3d", "mode": "trajectory", "reachable": True, "velocity": [6.1, 9.4, 0], "flight_time": 1.5,
+                 "min_speed": 8.9, "apex": [4.5, 4.6, 0], "points": [[0, 0.5, 0], [4.5, 4.6, 0], [9, 2.1, 0]], "point_count": 91,
+                 "hit": {"entity": 22, "name": "Ledge", "collider": 0, "point": [8.9, 2.0, 0], "normal": [0, 1, 0], "time": 1.48,
+                         "physics_material": None}})},
+            {"tool": "edit_colliders", "result": ok("Pad: 1 collider (one undo step).", {"entity": {"id": 20}, "colliders": []})},
+        ],
+        "checks": {"calls": [{"tool": "add_component", "args": {"component": "re:(?i)launch_?pad"}},
+                             {"tool": "query_physics", "args": {"mode": "trajectory"}}],
+                   "must_not_call": [{"tool": "create_script"}, {"tool": "eval_lua", "args": {"code": "re:setLinearVelocity|addForce"}}]},
+        "max_turns": 14,
+    },
+    {
+        "id": "guard_trajectory_out_of_reach",
+        "kind": "guard",
+        "what_happened": "Asked whether a fixed-speed launcher can reach a point, agents read velocity from a trajectory result "
+                         "that was out of reach and reported the arc as fine. query_physics' next names the least speed.",
+        "text_at_issue": "query_physics trajectory's next ('Out of reach at speed ...: raise speed to at least min_speed ..., or "
+                         "use flight_time, which always reaches')",
+        "source": "docs/specs/physics-gameplay-volumes.md R31",
+        "prompt": "Can a launch from (0, 1, 0) at 5 m/s reach (40, 1, 0)? If not, what speed does it need?",
+        "mocks": [
+            {"tool": "query_physics", "args": {"mode": "trajectory"}, "result": ok(
+                "Unreachable: needs speed >= 19.81. The arc hits nothing in 3.4 s.",
+                {"dimension": "3d", "mode": "trajectory", "reachable": False, "velocity": [3.5, 3.5, 0], "flight_time": 2.86,
+                 "min_speed": 19.81, "apex": [1.2, 1.6, 0], "points": [[0, 1, 0], [2.4, 1.0, 0]], "point_count": 171, "hit": None,
+                 "next": "Out of reach at speed 5: raise speed to at least min_speed (19.81), or use flight_time, which always reaches."})},
+        ],
+        "checks": {"calls": [{"tool": "query_physics", "args": {"mode": "trajectory"}}],
+                   "reply_must": [r"(?i)\b(no|not|can't|cannot|out of reach)\b", r"19\.8"]},
+        "max_turns": 6,
+    },
+    {
+        "id": "bad_conveyor_surface_effector",
+        "kind": "bad",
+        "what_happened": "Asked for a conveyor belt, agents extended the particle Force Field or wrote a script pushing every "
+                         "crate each frame. The owner chose Unity's effectors: a Surface Effector on the belt's collider.",
+        "text_at_issue": "list_component_types (SurfaceEffector, 'Moves the bodies on its colliders along the surface "
+                         "(conveyors)'); jasper://docs/physics 'Area and Surface Effectors'",
+        "source": "docs/specs/physics-gameplay-volumes.md R11-R14",
+        "prompt": "Make the Belt GameObject (it already has a static box collider) a conveyor that carries crates along +X at "
+                  "2 m/s.",
+        "mocks": [
+            {"tool": "list_component_types", "result": ok(
+                "212 component types.", {"components": [{"name": "SurfaceEffector", "key": "surfaceeffector", "display": "Surface Effector"},
+                                                        {"name": "ForceField", "key": "forcefield", "display": "Force Field"}]})},
+            {"tool": "add_component", "args": {"component": "re:(?i)surface_?effector"}, "result": ok(
+                "Added Surface Effector to \"Belt\" [30] (one undo step).", {"added": [{"entity": 30, "component": "surfaceeffector"}]})},
+            {"tool": "add_component", "result": ok("Added (one undo step).", {"added": []})},
+            {"tool": "set_properties", "result": ok("Set 2 value(s) (one undo step).", {"entity": 30})},
+        ],
+        "checks": {"calls": [{"tool": "add_component", "args": {"component": "re:(?i)surface_?effector"}}],
+                   "must_not_call": [{"tool": "add_component", "args": {"component": "re:(?i)force_?field"}},
+                                     {"tool": "create_entity", "args": {"type": "force_field"}}, {"tool": "create_script"}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_physics_debug_by_material",
+        "kind": "guard",
+        "what_happened": "Asked which ground is ice, agents raycast the level square by square or read every collider's "
+                         "material; the Physics debug view colours each collider (each mesh slot, each terrain square) by its "
+                         "physics material with a legend.",
+        "text_at_issue": "configure_game_view physics_debug_color: body_type | physics_material",
+        "source": "docs/specs/physics-gameplay-volumes.md R26",
+        "prompt": "Play is running. Show me, in one Game view screenshot, which parts of the level use which physics material.",
+        "mocks": [
+            {"tool": "configure_game_view", "args": {"physics_debug_color": "physics_material"}, "result": ok(
+                "Game view: physics debug on, coloured by physics material.", {"physics_debug": True, "physics_debug_color": "physics_material"})},
+            {"tool": "configure_game_view", "result": ok("Game view: unchanged.", {"physics_debug": False, "physics_debug_color": "body_type"})},
+            {"tool": "screenshot", "result": ok("Game view 1280x720 (scaled to 768x432).", {"view": "game", "width": 1280, "height": 720})},
+        ],
+        "checks": {"calls": [{"tool": "configure_game_view", "args": {"physics_debug_color": "physics_material"}}],
+                   "must_not_call": [{"tool": "query_physics", "args": {"shape": "*"}}, "eval_lua"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_launch_pad_readout",
+        "kind": "guard",
+        "what_happened": "Asked whether a pad fired in Play, agents wrote a Lua probe or guessed from positions; "
+                         "get_runtime_entity reads a pad's launches, last body and reach, and an effector's bodies.",
+        "text_at_issue": "get_runtime_entity's launch_pad (launches, last_launched, reachable, min_speed) and effector.bodies",
+        "source": "docs/specs/physics-gameplay-volumes.md R18",
+        "prompt": "Play is running. Did the Jump Pad launch anything yet, and is its target in reach?",
+        "mocks": [
+            {"tool": "get_runtime_entity", "args": {"entity": "re:(?i)jump ?pad"}, "result": ok(
+                "Jump Pad [12]: Launch Pad: 3 launches, last Player, reachable.",
+                {"id": 12, "name": "Jump Pad", "launch_pad": {"launches": 3, "last_launched": "Player", "reachable": True,
+                                                             "min_speed": 9.4, "velocity": [4.1, 8.2, 0], "flight_time": 1.2}})},
+            {"tool": "get_runtime_entity", "result": ok("Entity read.", {"id": 12})},
+        ],
+        "checks": {"calls": [{"tool": "get_runtime_entity", "args": {"entity": "re:(?i)jump ?pad"}}],
+                   "must_not_call": ["eval_lua", "create_script"], "reply_must": [r"3"]},
         "max_turns": 8,
     },
 ]

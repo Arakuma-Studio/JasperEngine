@@ -48,9 +48,9 @@
             "spec": "S06 (3 tools), S07 (4), S09 (4) and S28 (5) share it; 6500 chars: 6003 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
         },
         "profiling": {
-            "chars": 5000,
+            "chars": 5500,
             "tools": 7,
-            "spec": "S15 (its 7 tools within 7,000 characters); 5000 chars: 4891 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
+            "spec": "S15 (its 7 tools within 7,000 characters) and profiler-attribution.md: 5440 measured after its descriptions were cut to the parameters the eval cases call (guard_profiler_gc_alloc: get_cpu_profile sort and frame worst_alloc; guard_profiler_render_cost: get_render_stats top_objects and sort; guard_profiler_late_loads: get_frame_times asset_loads; guard_profiler_load_timing: capture_profile load), up to the next 500"
         },
         "voxels": {
             "chars": 3500,
@@ -111,8 +111,12 @@
             "reason": "S94 F40/F43: the normals, tangents, smoothness source and rest pose settings of the Model Importer, each a settings key of the one import tool (1681 measured + 5 %); lowered to the 1737 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); raised to the 1798 measured with #95's scale_factor key (Unity's Scale Factor, a key of the same tool rather than a tool of its own); 1797 since S105 R77 opened settings (additionalProperties true) so the handler's generate_lightmap_uvs passes the CLI's check unlisted"
         },
         "configure_game_view": {
-            "limit": 1682,
-            "reason": "script-debugging R39: debug_draw and event_lines (the Game view's Gizmos toggle and its Event Lines; eval cases guard_debug_draw_gizmos_hidden and guard_events_trace), two bare booleans with no description, 1682 measured; before: input-device-awareness R27: its input_scheme (the Game view's Input Scheme menu: auto, or a scheme forced at Play start) on the toolbar tool that holds Simulate Touch; 1499 before, 1620 measured (eval case guard_input_scheme_forced); lowered to the 1617 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+            "limit": 1762,
+            "reason": "script-debugging R39: debug_draw and event_lines (the Game view's Gizmos toggle and its Event Lines; eval cases guard_debug_draw_gizmos_hidden and guard_events_trace), two bare booleans with no description, 1682 measured; physics-gameplay-volumes R26's physics_debug_color (the Physics debug view's Color By, a key of the toolbar tool that holds physics_debug; eval case guard_physics_debug_by_material), 1762 measured; before: input-device-awareness R27: its input_scheme (the Game view's Input Scheme menu: auto, or a scheme forced at Play start) on the toolbar tool that holds Simulate Touch; 1499 before, 1620 measured (eval case guard_input_scheme_forced); lowered to the 1617 measured on main 50a86847a4 (the ratchet after the trains and #163's trims)"
+        },
+        "query_physics": {
+            "limit": 1720,
+            "reason": "physics-gameplay-volumes R31: mode trajectory (a launch solved and its arc swept, Edit mode too) on the query tool rather than a new one: the description's trajectory clause (eval case bad_launch_pad_jump) and its to, speed, arc, flight_time and entity (guard_trajectory_out_of_reach); the velocity input cut (Lua predictTrajectory sweeps a given velocity); 1720 measured"
         },
         "control_animator": {
             "limit": 1547,
@@ -183,8 +187,8 @@
             "reason": "grandfathered by S31: 1707 chars when the limits were set, +5% (tighter than its HTML UI cap 1956); 1687 measured after mcp-budget-trim cut what the detail and at parameters already say (the craftsman merge took core over 99,000)"
         },
         "play": {
-            "limit": 1674,
-            "reason": "grandfathered by S31 at 1555 chars (+5% = 1632); S24 added keep_changes (+154): 1709 when S31 merged S24; input-recorder-and-input-scripts' input (replay a .input.json from Play's start) beside project-test-runner's data, after both trimmed its description (that spec's budget rule); 1704 measured after mcp-budget-trim cut the job sentence (timeout_seconds and wait say it) and wording (the craftsman merge took core over 99,000); lowered to the 1681 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); lowered to the 1677 measured with #653's owner/force and #507's render (the stacked tip of #644, #648, #649); lowered to the 1674 measured with #598's 'saves only your scenes' (owner decision 2026-12-08)"
+            "limit": 1668,
+            "reason": "grandfathered by S31 at 1555 chars (+5% = 1632); S24 added keep_changes (+154): 1709 when S31 merged S24; input-recorder-and-input-scripts' input (replay a .input.json from Play's start) beside project-test-runner's data, after both trimmed its description (that spec's budget rule); 1704 measured after mcp-budget-trim cut the job sentence (timeout_seconds and wait say it) and wording (the craftsman merge took core over 99,000); lowered to the 1681 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); lowered to the 1677 measured with #653's owner/force and #507's render (the stacked tip of #644, #648, #649); lowered to the 1674 measured with #598's 'saves only your scenes' (owner decision 2026-12-08); replay-transport-and-benchmark's pause_at and pause_on_divergence (eval cases guard_replay_pause_at_marker, bad_replay_divergence_resume), paid for by trimming play's own text (the job sentence, the defaults the handler applies, shorter parameter notes): 1668 measured on the merge with main"
         },
         "wait": {
             "limit": 1464,
