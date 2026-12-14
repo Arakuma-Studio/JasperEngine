@@ -13130,6 +13130,10 @@ bool RenderSystem::drawMeshDepth(Entity entity, MeshComponent& mesh, Transform& 
             }
 
             if (!depthRender.beginDraw(pipelineType, passNoFaceCulling(), mirroredDraw)){
+                // While a mesh keeps its old colour variant it may have no depth
+                // pipeline at all. The backend counts only pipelines still warming.
+                if (forSSAO && !depthRender.isDrawWaiting())
+                    ++unavailableDepthDraws;
                 if (pipelineType == PIP_DEPTH_NORMALS && !mesh.needVariantReload && !depthRender.isDrawWaiting())
                     fallBackFromDepthNormals(mesh.submeshes[i].depthShaderProperties);
                 // a submesh without this depth program is left out of a pre-pass (its scene
@@ -22819,9 +22823,9 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // Building a depth variant can change the vertex inputs. Its new pipeline
     // may still be warming after the shaders are ready. Do not feed partial
     // geometry to the estimator or retain it in a later frame's history.
-    auto skippedDepthDraws = [](){
+    auto skippedDepthDraws = [this](){
         return SystemRender::getUniformSkippedDraws() + SystemRender::getDescriptorSkippedDraws() +
-               ObjectRender::getWaitingDrawCount();
+               ObjectRender::getWaitingDrawCount() + unavailableDepthDraws + batcher.getStats().runsSkipped;
     };
     bool gbufferComplete = true;
     bool useSSR = false;

@@ -3215,6 +3215,68 @@ TEST_F(CortaoGpu, OldRadiusIsPreservedUntilAScriptRepairsIt){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+TEST_F(CortaoGpu, MissingVisibleDepthPipelineSuppressesClassicFallback){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step, 160, 90);
+    scene.setGlobalIllumination(0.6f);
+    scene.setSSAOEnabled(false);
+    ASSERT_TRUE(render());
+    const MeshComponent& mesh = scene.getComponent<MeshComponent>(step.getEntity());
+    ASSERT_FALSE(mesh.submeshes[0].depthShader);
+
+    // Keep the loaded colour variant drawing while its first depth program builds.
+    MeshShaderEnvironment environment;
+    environment.cavityNormals = true;
+    SubmeshShaderInputs inputs;
+    inputs.normal = true;
+    const ShaderKey held = ShaderPool::getShaderKey(ShaderType::DEPTH,
+        RenderSystem::getSubmeshShaderVariant(environment, inputs).depthProperties);
+    ShaderPool::remove(ShaderType::DEPTH, held.properties);
+    {
+        ShaderPool::setShaderBuilder([held](ShaderKey request){
+            if (request == held)
+                return ShaderBuildResult({}, ResourceLoadState::Loading);
+            return RuntimeShaderCompiler::request(request);
+        });
+        struct Restore{
+            bool batching = Engine::isDynamicBatching();
+            ~Restore(){
+                ShaderPool::setShaderBuilder(nullptr);
+                Engine::setDynamicBatching(batching);
+            }
+        } restore;
+
+        // An intentionally hidden caster leaves complete depth. This also warms
+        // Classic so the visible case cannot pass just because it is still loading.
+        step.setVisible(false);
+        scene.setSSAOEnabled(true);
+        ASSERT_TRUE(GpuEnvironment::runFrames([this](){ return ao().active; }));
+        ASSERT_STREQ(ao().effective, "classic");
+        ASSERT_EQ(ShaderPool::getShaderState(held), ResourceLoadState::Loading);
+
+        step.setVisible(true);
+        for (bool batching : {false, true}){
+            SCOPED_TRACE(batching);
+            Engine::setDynamicBatching(batching);
+            GpuEnvironment::drawFrames(1);
+            ASSERT_TRUE(mesh.loaded && mesh.needVariantReload);
+            ASSERT_FALSE(mesh.submeshes[0].depthShader);
+            EXPECT_FALSE(ao().active);
+            EXPECT_EQ(ao().draws, 0u);
+            EXPECT_STREQ(ao().reason, "pending");
+            const CavityFrame frame = cavityReadTarget();
+            ASSERT_TRUE(frame.valid());
+            int x = 0, y = 0;
+            ASSERT_TRUE(project(Vector3(0.0f, 0.0f, 0.65f), x, y));
+            EXPECT_GT(frame.luma(x, y), frame.luma(0, y) + CAVITY_VISIBLE);
+        }
+    }
+    ASSERT_TRUE(ready());
+    EXPECT_EQ(ao().receivers, 1u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 TEST_F(CortaoGpu, DroppedDrawsCannotPublishVisibilityOrSeedHistory){
     JASPER_REQUIRE_GPU();
     Mesh step(&scene);
