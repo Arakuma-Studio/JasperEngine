@@ -139,8 +139,9 @@ namespace jasperengine {
         uint32_t getVertexBufferId() const;
         uint32_t getIndexBufferId() const;
         // baseElement skips that many elements of the bound index (or vertex) range,
-        // used to draw a single sub-range of a submesh, like one tilemap chunk
-        void draw(unsigned int baseElement, unsigned int vertexCount, unsigned int instanceCount);
+        // used to draw a single sub-range of a submesh, like one tilemap chunk.
+        // True for an immediate draw, false if dropped or held for batching.
+        bool draw(unsigned int baseElement, unsigned int vertexCount, unsigned int instanceCount);
 
         void destroy();
 

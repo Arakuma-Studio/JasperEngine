@@ -40,6 +40,7 @@
 #include "shader/RuntimeShaderCompiler.h"
 #include "shader/ShaderUniforms.h"
 #include "shader/ShaderVariantCompiler.h"
+#include "sokol/SokolSystem.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/Material.h"
@@ -2724,6 +2725,30 @@ void main(){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+TEST_F(CortaoGpu, DroppedDrawsCannotPublishVisibilityOrSeedHistory){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    scene.setSSAOTemporal(true);
+    ASSERT_TRUE(ready());
+    GpuEnvironment::drawFrames(1);
+    ASSERT_TRUE(ao().historyValid);
+    const uint64_t before = SystemRender::getUniformSkippedDraws();
+    SokolSystem::overrideBudget(SokolSystem::UNIFORM_BUDGET, 0, true);
+    GpuEnvironment::drawFrames(1);
+    SokolSystem::restoreBudgets();
+    ASSERT_GT(SystemRender::getUniformSkippedDraws(), before);
+    EXPECT_FALSE(ao().active);
+    EXPECT_EQ(ao().draws, 0u);
+    EXPECT_STREQ(ao().finalPass, "");
+    GpuEnvironment::drawFrames(1);
+    EXPECT_TRUE(ao().active);
+    EXPECT_FALSE(ao().historyValid);
+    const LogCapture captured = LogCapture::sinceTestStart();
+    EXPECT_EQ(captured.errors().size(), 1u) << captured.describeErrors();
+    EXPECT_TRUE(captured.contains("GPU uniform buffer full"));
+}
+
 TEST_F(CortaoGpu, FailedEstimatorFallsBackToReadyClassicWithoutEditingTheScene){
     JASPER_REQUIRE_GPU();
     Mesh step(&scene);
@@ -2733,6 +2758,12 @@ TEST_F(CortaoGpu, FailedEstimatorFallsBackToReadyClassicWithoutEditingTheScene){
     ASSERT_TRUE(ao().active);
     const CavityFrame classic = cavityReadTarget();
     ASSERT_TRUE(classic.valid());
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    scene.setSSAOQuality(SSAOQuality::HIGH);
+    scene.setSSAOTemporal(true);
+    scene.setSSAOBentNormals(true);
+    scene.setSSAODepthPyramid(true);
+    ASSERT_TRUE(ready());
     constexpr uint64_t properties = ssao::estimatorKey(1, false, false);
     ShaderPool::remove(ShaderType::SSAO, properties);
     const ShaderKey broken = ShaderPool::getShaderKey(ShaderType::SSAO, properties);
@@ -2750,7 +2781,10 @@ TEST_F(CortaoGpu, FailedEstimatorFallsBackToReadyClassicWithoutEditingTheScene){
             ShaderPool::remove(ShaderType::SSAO, properties);
         }
     } reset;
-    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    scene.setSSAOQuality(SSAOQuality::MEDIUM);
+    scene.setSSAOTemporal(false);
+    scene.setSSAOBentNormals(false);
+    scene.setSSAODepthPyramid(false);
     ASSERT_TRUE(render());
     EXPECT_EQ(attempts.load(), 1);
     EXPECT_TRUE(ao().active);
@@ -2759,6 +2793,10 @@ TEST_F(CortaoGpu, FailedEstimatorFallsBackToReadyClassicWithoutEditingTheScene){
     EXPECT_STREQ(ao().reason, "fallback");
     EXPECT_EQ(scene.getSSAOMethod(), SSAOMethod::CORTAO);
     EXPECT_EQ(cavityDifferenceOf(classic, cavityReadTarget()).maxDiff, 0);
+    for (const gpumem::Allocation& allocation : gpumem::report(true, false).allocations){
+        if (allocation.owner == "CORTAO" && allocation.image)
+            EXPECT_EQ(allocation.slices, 16) << "fallback retained a view target: " << allocation.label;
+    }
     const LogCapture captured = LogCapture::sinceTestStart();
     EXPECT_EQ(captured.errors().size(), 1u) << captured.describeErrors();
     EXPECT_TRUE(captured.contains("Shader build failed: " + ShaderPool::getShaderStr(ShaderType::SSAO, properties)));

@@ -13282,8 +13282,10 @@ void RenderSystem::loadSSAO(){
     ndata[0] = (void*)noisePixels; nsize[0] = noiseDim * noiseDim * 4;
     if (!ssaoNoiseTexture.createTexture(
             "ssao|noise", noiseDim, noiseDim, ColorFormat::RGBA, TextureType::TEXTURE_2D, 1, ndata, nsize,
-            TextureFilter::NEAREST, TextureFilter::NEAREST, TextureWrap::REPEAT, TextureWrap::REPEAT))
+            TextureFilter::NEAREST, TextureFilter::NEAREST, TextureWrap::REPEAT, TextureWrap::REPEAT)){
+        ssaoNoiseTexture.destroyTexture();
         return;
+    }
 
     // fullscreen ssao pass (vertexless: no attributes added)
     ssaoRender.beginLoad(PrimitiveType::TRIANGLES);
@@ -13446,14 +13448,14 @@ bool RenderSystem::renderClassicSSAO(CameraComponent& camera, TextureRender* dep
     ssaoPassRender.setClearColor(Vector4(1.0, 1.0, 1.0, 1.0));
     ssaoPassRender.setLabel("ssao");
     ssaoPassRender.startRenderPass(&rv().ssaoFramebuffer.getRender());
-    const bool evaluated = ssaoRender.beginDraw(PIP_EFFECT);
-    if (evaluated){
+    bool evaluated = false;
+    if (ssaoRender.beginDraw(PIP_EFFECT)){
         ShaderData& sd = ssaoShader.get()->shaderData;
         ssaoRender.addTexture(sd.getTextureIndex(TextureShaderType::DEPTHTEXTURE), ShaderStageType::FRAGMENT, depthTexture);
         ssaoRender.addTexture(sd.getTextureIndex(TextureShaderType::GBUFFERTEXTURE), ShaderStageType::FRAGMENT, normalTexture);
         ssaoRender.addTexture(sd.getTextureIndex(TextureShaderType::NOISETEXTURE), ShaderStageType::FRAGMENT, &ssaoNoiseTexture);
         ssaoRender.applyUniformBlock(ssaoSlotParams, sizeof(fs_ssao_t), &fs_ssao);
-        ssaoRender.draw(0, 3, 1);
+        evaluated = ssaoRender.draw(0, 3, 1);
     }
     ssaoPassRender.endRenderPass();
 
@@ -13466,12 +13468,12 @@ bool RenderSystem::renderClassicSSAO(CameraComponent& camera, TextureRender* dep
     ssaoPassRender.setClearColor(Vector4(1.0, 1.0, 1.0, 1.0));
     ssaoPassRender.setLabel("ssao blur");
     ssaoPassRender.startRenderPass(&rv().ssaoBlurFramebuffer.getRender());
-    const bool blurred = ssaoBlurRender.beginDraw(PIP_EFFECT);
-    if (blurred){
+    bool blurred = false;
+    if (ssaoBlurRender.beginDraw(PIP_EFFECT)){
         ShaderData& bd = ssaoBlurShader.get()->shaderData;
         ssaoBlurRender.addTexture(bd.getTextureIndex(TextureShaderType::SSAOTEXTURE), ShaderStageType::FRAGMENT, &rv().ssaoFramebuffer.getRender().getColorTexture());
         ssaoBlurRender.applyUniformBlock(ssaoBlurSlotParams, sizeof(fs_ssao_blur_t), &fs_ssao_blur);
-        ssaoBlurRender.draw(0, 3, 1);
+        blurred = ssaoBlurRender.draw(0, 3, 1);
     }
     ssaoPassRender.endRenderPass();
 
@@ -13513,6 +13515,10 @@ TextureRender* RenderSystem::renderSSAO(CameraComponent& camera, TextureRender* 
         }
     }
 
+    // Drop the previous view targets before allocating the fallback. Under
+    // memory pressure, retaining even a partial history can prevent recovery.
+    if (rv().cortao && rv().cortao->raw.framebuffer.isCreated())
+        rv().cortao.reset();
     // A depth variant or the CORTAO shaders may still be compiling. Only a
     // complete Classic evaluation of this camera can stand in for them.
     if (!renderClassicSSAO(camera, depth, useGBufferNormal)){

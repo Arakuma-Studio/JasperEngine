@@ -103,8 +103,8 @@ bool CortaoRenderer::Program::run(CameraRender& camera, CortaoView::Target& targ
     state.target.color = target.format;
     state.target.depth = DepthStencilFormat::NONE;
     state.blend = BlendMode::NONE;
-    const bool ready = render.beginDraw(state);
-    if (ready){
+    bool submitted = false;
+    if (render.beginDraw(state)){
         size_t i = 0;
         for (TextureRender* input : inputs){
             if (input)
@@ -113,11 +113,12 @@ bool CortaoRenderer::Program::run(CameraRender& camera, CortaoView::Target& targ
         }
         if (data)
             render.applyUniformBlock(block, size, data);
-        render.draw(0, 3, 1);
-        ++stats.draws;
+        submitted = render.draw(0, 3, 1);
+        if (submitted)
+            ++stats.draws;
     }
     camera.endRenderPass();
-    return ready;
+    return submitted;
 }
 
 bool CortaoRenderer::prepare(const CortaoInputs& inputs, uint64_t key){
@@ -151,15 +152,21 @@ bool CortaoRenderer::prepare(const CortaoInputs& inputs, uint64_t key){
     if (!lut.isCreated()){
         // Two normalized bytes reproduce each integer mask on every backend,
         // independent of CPU byte order. The table is shared across all views.
-        std::array<uint8_t, cortao::OCCLUDER_MASKS.size() * 4> bytes{};
-        for (size_t i = 0; i < cortao::OCCLUDER_MASKS.size(); ++i){
-            const uint16_t mask = cortao::OCCLUDER_MASKS[i];
-            bytes[i * 4] = static_cast<uint8_t>(mask & 255);
-            bytes[i * 4 + 1] = static_cast<uint8_t>(mask >> 8);
-        }
+        // A queued upload can retain its source until the render thread consumes it.
+        static const auto bytes = [](){
+            std::array<uint8_t, cortao::OCCLUDER_MASKS.size() * 4> packed{};
+            for (size_t i = 0; i < cortao::OCCLUDER_MASKS.size(); ++i){
+                const uint16_t mask = cortao::OCCLUDER_MASKS[i];
+                packed[i * 4] = static_cast<uint8_t>(mask & 255);
+                packed[i * 4 + 1] = static_cast<uint8_t>(mask >> 8);
+            }
+            return packed;
+        }();
         JE_GPU_ALLOC_SCOPE(PostFX, "CORTAO");
-        if (!lut.createTexture3D("cortao|mask", 24, 24, 16, bytes.data(), bytes.size(), TextureFilter::NEAREST, TextureWrap::CLAMP_TO_EDGE))
+        if (!lut.createTexture3D("cortao|mask", 24, 24, 16, bytes.data(), bytes.size(), TextureFilter::NEAREST, TextureWrap::CLAMP_TO_EDGE)){
+            lut.destroyTexture();
             return false;
+        }
     }
     return true;
 }

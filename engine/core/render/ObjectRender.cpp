@@ -180,10 +180,10 @@ void ObjectRender::applyUniformBlock(int slot, unsigned int count, void* data){
     backend.applyUniformBlock(slot, count, data);
 }
 
-void ObjectRender::draw(unsigned int baseElement, unsigned int vertexCount, unsigned int instanceCount){
+bool ObjectRender::draw(unsigned int baseElement, unsigned int vertexCount, unsigned int instanceCount){
     // a draw skipped for want of uniform or descriptor buffer space is not counted
     if (!backend.draw(baseElement, vertexCount, instanceCount))
-        return;
+        return false;
 
     uint64_t triangles = 0;
     if (primitiveType == PrimitiveType::TRIANGLES)
@@ -192,6 +192,7 @@ void ObjectRender::draw(unsigned int baseElement, unsigned int vertexCount, unsi
         triangles = vertexCount - 2;
     const uint64_t instances = instanceCount > 0 ? instanceCount : 1;
     Engine::addDrawStats(instanceCount, triangles * instances, (uint64_t)vertexCount * instances);
+    return true;
 }
 
 void ObjectRender::addBatchInstanceAttributes(const int* locations, int count, BatchLayout layout){
