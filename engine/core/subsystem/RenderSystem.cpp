@@ -22863,31 +22863,6 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // were prepared. Wait for the update that takes ownership of its resources.
     const bool useSSAO = allowSSAO && qualitySSAO && !invalidDisk;
     const bool useCortao = useSSAO && scene->getSSAOMethod() == SSAOMethod::CORTAO;
-    const bool checkGBuffer = (sceneInputs & ShaderRequire_SceneDepth) || useSSAO || postSettings().cavityEnabled ||
-        !scene->getPostProcessPasses().empty();
-    const bool gbufferMatches = gbufferDepth && gbufferComplete && checkGBuffer &&
-        (gbufferDepthMismatch.empty() || !hasVisibleGBufferDepthMismatch(camera, isMainCamera ? 0 : -1));
-    TextureRender* sharedSceneDepth = gbufferMatches && ((sceneInputs & ShaderRequire_SceneDepth) || useSSAO) ? gbufferDepth : nullptr;
-
-    // Cavity (S100): the main camera's, as the other post settings, in a 3D pass with a depth
-    // test. Its normals come from the pass whose depth it reads (R2): SSR's G-buffer where its
-    // depth draws every visible opaque mesh as the colour pass does, else the depth pre-pass,
-    // whose targets then take the normals attachment (renderOpaqueDepth; once every mesh has
-    // its 'Cvn' depth programs)
-    bool useCavity = postSettings().cavityEnabled && cavityLoaded && isMainCamera && passWorld && (isBaseLayer() || pass.renderToTexture) &&
-        rv().postProcessing && !pass.reflection && sortsByDistance(camera) && camera.depthTest && !camera.invertCulling;
-#ifdef JASPERENGINE_EDITOR
-    useCavity = useCavity && rv().drawMode != ViewDrawMode::OVERDRAW;
-#endif
-    const bool cavityGBuffer = useCavity && gbufferMatches;
-    const bool prepassNormalsReady = cavityNormalPrograms && !cavityNormalsPending;
-    if (useCavity && !cavityGBuffer && !prepassNormalsReady)
-        useCavity = false;
-    passPrepassNormals = !gbufferMatches && (useCavity || (useCortao && prepassNormalsReady));
-    passNormalsDepth = nullptr;
-    passNormalsTexture = nullptr;
-    if (cavityHeld && isMainCamera && !passPrepassNormals)
-        releaseCavityTargets(rv());
 
     // User post-process chain: like SSR it needs the scene color offscreen, so it
     // follows the same destination-capture rule. Main scene only: its last pass
@@ -22921,6 +22896,29 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             usePostProcess = true;
         }
     }
+
+    // Cavity (S100) needs the normals of the pass that supplies its depth.
+    bool useCavity = postSettings().cavityEnabled && cavityLoaded && isMainCamera && passWorld && (isBaseLayer() || pass.renderToTexture) &&
+        rv().postProcessing && !pass.reflection && sortsByDistance(camera) && camera.depthTest && !camera.invertCulling;
+#ifdef JASPERENGINE_EDITOR
+    useCavity = useCavity && rv().drawMode != ViewDrawMode::OVERDRAW;
+#endif
+    // Check geometry only for a real depth reader. In particular a colour-only
+    // chain must not walk the meshes whose depth can differ from the G-buffer.
+    const bool postReadsDepth = usePostProcess && postProcessNeedsDepth;
+    const bool readsDepth = (sceneInputs & ShaderRequire_SceneDepth) || useSSAO;
+    const bool gbufferMatches = gbufferDepth && gbufferComplete && (readsDepth || postReadsDepth || useCavity) &&
+        (gbufferDepthMismatch.empty() || !hasVisibleGBufferDepthMismatch(camera, isMainCamera ? 0 : -1));
+    TextureRender* sharedSceneDepth = gbufferMatches && readsDepth ? gbufferDepth : nullptr;
+    const bool cavityGBuffer = useCavity && gbufferMatches;
+    const bool prepassNormalsReady = cavityNormalPrograms && !cavityNormalsPending;
+    if (useCavity && !cavityGBuffer && !prepassNormalsReady)
+        useCavity = false;
+    passPrepassNormals = !gbufferMatches && (useCavity || (useCortao && prepassNormalsReady));
+    passNormalsDepth = nullptr;
+    passNormalsTexture = nullptr;
+    if (cavityHeld && isMainCamera && !passPrepassNormals)
+        releaseCavityTargets(rv());
 
     // what the uber pass reads: the scene colour pass or SSR write it (the fixed-resolution
     // target, else the scene target at the render scale); after the user post-process chain, the
@@ -23036,7 +23034,6 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         }
         const unsigned int width = (unsigned int)sceneInputViewport.getWidth();
         const unsigned int height = (unsigned int)sceneInputViewport.getHeight();
-        const bool postReadsDepth = usePostProcess && postProcessNeedsDepth;
         bool depthComplete = true;
         // A chain that asks only for depth needs neither AO output target. The
         // pre-pass is shared with Cavity and on a G-buffer mismatch with scene depth.
