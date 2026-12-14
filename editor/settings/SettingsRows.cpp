@@ -2457,6 +2457,16 @@ std::vector<Setting> mcpSettingsTable() {
                             m.preserveHierarchyForNewModels = flag;
                             return true;
                         });
+            meshSetting("mesh.collapse_single_root", "bool",
+                        "Collapse Single Root of FBX models that do not set their own: a file of one top node imports it as the "
+                        "model's own GameObject, as Unity does (on in new projects; a change reimports those FBX).",
+                        [](const ModelProjectSettings& m) { return Json(m.collapseSingleRoot); },
+                        [](ModelProjectSettings& m, const Json& v, std::string& e) {
+                            bool flag = false;
+                            if (!readBool(v, flag, e)) return false;
+                            m.collapseSingleRoot = flag;
+                            return true;
+                        });
             meshSetting("mesh.generate_lightmap_uvs", "bool",
                         "Generate Lightmap UVs of models that do not set their own: the cook unwraps each mesh into its second UV "
                         "set for baked lighting.",
@@ -5659,7 +5669,8 @@ void meshRowPlacement(const std::string& key, SettingRow& row) {
         {"generate_lods", "Generate LODs"}, {"lod_count", "LOD Count"}, {"lod_reduction", "Reduction"}, {"ship_source", "Ship Source Files"},
         {"cache_size_mb", "Cache Size (MB)"}, {"keep_cpu_data_for_scripts", "Keep CPU Data for Scripts"},
         {"triangles", "Triangle Budget"}, {"draw_calls", "Draw Call Budget"}, {"mesh_memory_mb", "Mesh Memory Budget (MB)"},
-        {"download_mb", "Download Budget (MB)"}, {"material_creation_mode", "Material Creation Mode"}};
+        {"download_mb", "Download Budget (MB)"}, {"material_creation_mode", "Material Creation Mode"},
+        {"collapse_single_root", "Collapse Single Root"}};
     static const std::map<std::string, const char*> platforms = {{"desktop", "Desktop"}, {"mobile", "Mobile"}, {"web", "Web"}};
     const std::string leaf = key.substr(key.rfind('.') + 1);
     auto label = labels.find(leaf);
@@ -5674,8 +5685,11 @@ void meshRowPlacement(const std::string& key, SettingRow& row) {
         row.keywords = "render budget triangles draw calls memory download check_render_budgets";
     } else {
         row.page = "Mesh";
-        row.section = key.rfind("mesh.defaults.", 0) == 0 || key == "mesh.material_creation_mode" ? "Defaults" : "Cache";
-        row.keywords = key == "mesh.material_creation_mode" ? "mesh model import fbx materials textures creation none" : "mesh model import cook";
+        const bool fbxDefault = key == "mesh.material_creation_mode" || key == "mesh.collapse_single_root";
+        row.section = key.rfind("mesh.defaults.", 0) == 0 || fbxDefault ? "Defaults" : "Cache";
+        row.keywords = key == "mesh.material_creation_mode" ? "mesh model import fbx materials textures creation none"
+                     : key == "mesh.collapse_single_root" ? "mesh model import fbx root hierarchy preserve unity collapse"
+                     : "mesh model import cook";
     }
 }
 

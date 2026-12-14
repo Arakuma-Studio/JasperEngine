@@ -2723,6 +2723,10 @@ bool MeshSystem::modelHierarchyMatches(const ModelReload& reload, std::string& w
     }
     const auto& before = loaded->nodes;
     const auto& after = reload.result->gltfModel->nodes;
+    if (getCollapsedRootNode(*loaded) != getCollapsedRootNode(*reload.result->gltfModel)){
+        why = "Collapse Single Root moved its nodes";
+        return false;
+    }
     if (before.size() != after.size()){
         why = "it has " + std::to_string(after.size()) + " nodes instead of " + std::to_string(before.size());
         return false;
@@ -2786,11 +2790,21 @@ bool MeshSystem::rebuildModelFile(const std::string& filename){
 
 bool MeshSystem::reloadModelFile(const std::string& filename){
     const std::string key = getModelFilenameKey(filename);
+    // Collapse Single Root turned on or off (spec S94 F51) moves every node under the model: a
+    // GameObject loaded with the other collapse state is left to the editor's reload of the
+    // import, which rebuilds it and puts back what the user hung on its nodes (ModelLoadCmd). A
+    // name pairing would keep the old layout's GameObjects with the new file. The loaded parse
+    // decides, as the pooled one may be gone when the reload compared them.
+    const std::shared_ptr<tinygltf::Model> pooled = ModelPool::getGLTF(key);
+    const int pooledRoot = pooled ? getCollapsedRootNode(*pooled) : -1;
     bool any = false;
     auto models = scene->getComponentArray<ModelComponent>();
     for (int i = 0; i < models->size(); i++){
         ModelComponent& model = models->getComponentFromIndex(i);
         if (model.filename.empty() || getModelFilenameKey(model.filename) != key){
+            continue;
+        }
+        if (pooled && model.gltfModel && (getCollapsedRootNode(*model.gltfModel) >= 0) != (pooledRoot >= 0)){
             continue;
         }
         // the cached parse is the new one: createOrUpdateModel loads it on the GameObjects it has
@@ -3687,6 +3701,97 @@ std::string MeshSystem::getModelNodeName(const ModelComponent& model, int nodeId
     return model.gltfModel->nodes[nodeIdx].name;
 }
 
+namespace{
+    bool collapsedRootValueEqual(const Vector3& a, const Vector3& b){
+        const float tolerance = 1e-4f * std::max(1.0f, std::max(std::fabs(b.x), std::max(std::fabs(b.y), std::fabs(b.z))));
+        return std::fabs(a.x - b.x) <= tolerance && std::fabs(a.y - b.y) <= tolerance && std::fabs(a.z - b.z) <= tolerance;
+    }
+
+    bool collapsedRootValueEqual(const Quaternion& a, const Quaternion& b){
+        // q and -q are one rotation
+        const float dot = a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z;
+        return std::fabs(std::fabs(dot) - 1.0f) <= 1e-5f;
+    }
+}
+
+uint8_t MeshSystem::takeRootTransform(Transform& transform, const Matrix4& root){
+    Vector3 position, scale;
+    Quaternion rotation;
+    root.decompose(position, scale, rotation);
+    uint8_t taken = 0;
+    if (transform.position == Vector3::ZERO){
+        transform.position = position;
+        taken |= ROOT_POSITION;
+    }
+    if (transform.rotation == Quaternion::IDENTITY){
+        transform.rotation = rotation;
+        taken |= ROOT_ROTATION;
+    }
+    if (transform.scale == Vector3::UNIT_SCALE){
+        transform.scale = scale;
+        taken |= ROOT_SCALE;
+    }
+    transform.needUpdate = true;
+    return taken;
+}
+
+bool MeshSystem::previewRootTransform(Scene* scene, Entity entity, const Matrix4& root, bool collapsing, uint8_t& moved){
+    const Transform* transform = scene ? scene->findComponent<Transform>(entity) : nullptr;
+    if (!transform){
+        return false;
+    }
+    Transform asItIs = *transform;
+    Transform defaults = *transform;
+    const uint8_t holding = releaseRootTransform(asItIs, root);
+    moved = collapsing ? static_cast<uint8_t>(holding | takeRootTransform(defaults, root)) : holding;
+    return true;
+}
+
+uint8_t MeshSystem::releaseRootTransform(Transform& transform, const Matrix4& root){
+    Vector3 position, scale;
+    Quaternion rotation;
+    root.decompose(position, scale, rotation);
+    uint8_t released = 0;
+    if (collapsedRootValueEqual(transform.position, position)){
+        transform.position = Vector3::ZERO;
+        released |= ROOT_POSITION;
+    }
+    if (collapsedRootValueEqual(transform.rotation, rotation)){
+        transform.rotation = Quaternion::IDENTITY;
+        released |= ROOT_ROTATION;
+    }
+    if (collapsedRootValueEqual(transform.scale, scale)){
+        transform.scale = Vector3::UNIT_SCALE;
+        released |= ROOT_SCALE;
+    }
+    transform.needUpdate = true;
+    return released;
+}
+
+int MeshSystem::getCollapsedRootNode(const tinygltf::Model& gltf) {
+    // a file without the marker pays one lookup in an empty object
+    const int sceneIdx = gltf.defaultScene >= 0 ? gltf.defaultScene : 0;
+    if (sceneIdx >= (int)gltf.scenes.size()) {
+        return -1;
+    }
+    const tinygltf::Scene& root = gltf.scenes[sceneIdx];
+    if (!root.extras.IsObject() || !root.extras.Has(GLTF_COLLAPSED_ROOT_KEY) || root.nodes.size() != 1) {
+        return -1;
+    }
+    const tinygltf::Value& marker = root.extras.Get(GLTF_COLLAPSED_ROOT_KEY);
+    if (!marker.IsBool() || !marker.Get<bool>() || !isValidGLTFIndex(root.nodes[0], gltf.nodes)) {
+        return -1;
+    }
+    const int node = root.nodes[0];
+    // a joint keeps its own GameObject: a BoneComponent is never the model's
+    for (const tinygltf::Skin& skin : gltf.skins) {
+        if (std::find(skin.joints.begin(), skin.joints.end(), node) != skin.joints.end()) {
+            return -1;
+        }
+    }
+    return node;
+}
+
 bool MeshSystem::getSubmeshSource(Entity meshEntity, unsigned int submesh, SubmeshSource& out) const {
     out = SubmeshSource();
     const MeshComponent* mesh = scene->findComponent<MeshComponent>(meshEntity);
@@ -3761,8 +3866,10 @@ std::map<int, Entity> MeshSystem::getModelNodeDefaultParents(Entity modelEntity,
         parents[node.first] = modelEntity;
     }
     if (model.gltfModel) {
+        // a collapsed root's children hang from the model (its own GameObject only holds its mesh)
+        const int collapsedRoot = getCollapsedRootNode(*model.gltfModel);
         for (const auto& node : model.nodesIdMapping) {
-            if (isValidGLTFIndex(node.first, model.gltfModel->nodes)) {
+            if (isValidGLTFIndex(node.first, model.gltfModel->nodes) && node.first != collapsedRoot) {
                 for (int child : model.gltfModel->nodes[node.first].children) {
                     parents[child] = node.second;
                 }
@@ -4103,7 +4210,7 @@ Matrix4 MeshSystem::getGLTFInverseBindMatrix(const ModelComponent& model, int sk
 }
 
 bool MeshSystem::buildGLTFNodeHierarchy(Entity entity, ModelComponent& model,
-                                        const std::map<int, int>& nodesParent){
+                                        const std::map<int, int>& nodesParent, int collapsedRoot){
     if (!model.gltfModel)
         return false;
 
@@ -4122,6 +4229,12 @@ bool MeshSystem::buildGLTFNodeHierarchy(Entity entity, ModelComponent& model,
 
     for (size_t i = 0; i < model.gltfModel->nodes.size(); i++) {
         const tinygltf::Node& node = model.gltfModel->nodes[i];
+        // a collapsed root is the model entity: a GameObject of its own only holds its mesh, at
+        // identity (nodesParent already hangs its children from the model)
+        const bool collapsed = static_cast<int>(i) == collapsedRoot;
+        if (collapsed && node.mesh < 0) {
+            continue;
+        }
         // a model's entities are the file's content: user ids whatever the scene's default pool (S98 D9);
         // an editor preview's scene of the system pool would run out of its 1000 ids on a large file
         Entity nodeEntity = scene->createUserEntity();
@@ -4132,8 +4245,10 @@ bool MeshSystem::buildGLTFNodeHierarchy(Entity entity, ModelComponent& model,
 
         scene->addComponent<Transform>(nodeEntity);
         Transform& transform = scene->getComponent<Transform>(nodeEntity);
-        getGLTFNodeMatrix(static_cast<int>(i), model).decompose(
-            transform.position, transform.scale, transform.rotation);
+        if (!collapsed) {
+            getGLTFNodeMatrix(static_cast<int>(i), model).decompose(
+                transform.position, transform.scale, transform.rotation);
+        }
         transform.needUpdate = true;
 
         scene->setEntityName(nodeEntity,
@@ -6568,6 +6683,15 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
     for (int nodeIdx : meshNodes) {
         if (model.gltfModel->nodes[nodeIdx].skin >= 0) { meshNode = nodeIdx; break; }
     }
+    // Collapse Single Root (spec S94 F51): the marked root's transform is the entity's and its
+    // children hang from the entity, so every node's global below leaves it out. A thumbnail and
+    // a copy a system places keep the whole file in their vertices, as without the marker.
+    const int collapsedRoot = (preview || bakeSceneRoot) ? -1 : getCollapsedRootNode(*model.gltfModel);
+    if (collapsedRoot >= 0) {
+        for (int child : model.gltfModel->nodes[collapsedRoot].children) {
+            if (nodesParent[child] == collapsedRoot) nodesParent[child] = -1;
+        }
+    }
 
     // GPU buffers are a real limit: over it, what finds the pool full does not draw (SokolSystem)
     const size_t gpuBuffers = static_cast<size_t>(std::count_if(model.gltfModel->bufferViews.begin(), model.gltfModel->bufferViews.end(),
@@ -6655,7 +6779,7 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
                 meshOffset = getGLTFNodeMatrix(node, model) * meshOffset;
                 node = nodesParent[node];
             }
-            if (node < 0) {
+            if (node < 0 && collapsedRoot < 0) {
                 meshOffset = matrix.inverse() * meshOffset; // the mesh is under another scene root
             }
         }
@@ -6663,22 +6787,11 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
     const bool bakeMeshOffset = (meshOffset != Matrix4());
 
     // Child hierarchies carry glTF transforms themselves. The legacy multi-node skin path keeps
-    // skinned children at identity, so it still needs the scene-root transform on the model.
-    if (changeRootTransform && (!useChildEntities || (anyNodeSkinned && !useNodeHierarchy)) &&
-            !bakingFlatten) {
-        bool hasDefaultPosition = (transform.position == Vector3::ZERO);
-        bool hasDefaultRotation = (transform.rotation == Quaternion::IDENTITY);
-        bool hasDefaultScale    = (transform.scale    == Vector3::UNIT_SCALE);
-
-        Vector3    newPosition;
-        Vector3    newScale;
-        Quaternion newRotation;
-        matrix.decompose(newPosition, newScale, newRotation);
-
-        if (hasDefaultPosition) transform.position = newPosition;
-        if (hasDefaultRotation) transform.rotation = newRotation;
-        if (hasDefaultScale)    transform.scale    = newScale;
-        transform.needUpdate = true;
+    // skinned children at identity, so it still needs the scene-root transform on the model. A
+    // collapsed root is the model's in every layout.
+    if (changeRootTransform && (collapsedRoot >= 0 ||
+            ((!useChildEntities || (anyNodeSkinned && !useNodeHierarchy)) && !bakingFlatten))) {
+        takeRootTransform(transform, matrix);
     }
 
     // cullingMode is the user's (a glTF has none to give): a load keeps it
@@ -6689,7 +6802,7 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
     // the part of that compensation that is the entity's (the scene root on the transform: the
     // baked offset and a flattened or baked root are in the vertices), which the draw then must
     // not compensate again (RenderSystem::isMirroredDraw)
-    mesh.mirroredWinding = !bakeSceneRoot && !bakingFlatten && matrix.determinant() < 0.0;
+    mesh.mirroredWinding = !bakeSceneRoot && (!bakingFlatten || collapsedRoot >= 0) && matrix.determinant() < 0.0;
 
     if (asyncLoad) {
         ResourceProgress::updateProgress(buildId, 0.4f); // Transform processing done
@@ -6770,7 +6883,7 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
     // Creating node meshes may reallocate the MeshComponent array. Do it only after the root mesh
     // setup above; the child path does not dereference that root reference again.
     if (useNodeHierarchy && !skipEntities &&
-            !buildGLTFNodeHierarchy(entity, model, nodesParent)) {
+            !buildGLTFNodeHierarchy(entity, model, nodesParent, collapsedRoot)) {
         Log::error("Cannot create GLTF node hierarchy: %s", filename.c_str());
         if (asyncLoad)
             ResourceProgress::failBuild(buildId);
@@ -6841,10 +6954,11 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
                 if (Transform* rootTransform = scene->findComponent<Transform>(entity)) {
                     childTransform.visible = rootTransform->visible;
                 }
-                if (model.gltfModel->nodes[nodeIdx].skin >= 0) {
+                if (model.gltfModel->nodes[nodeIdx].skin >= 0 || nodeIdx == collapsedRoot) {
                     // Skinned nodes ignore their own transform (glTF spec): the skeleton drives the
                     // vertices in the model's space, so the child stays at identity under the root.
-                    // Its bonesMatrix is filled from the shared skeleton at render time.
+                    // Its bonesMatrix is filled from the shared skeleton at render time. A collapsed
+                    // root's transform is the model entity's.
                     childTransform.position = Vector3::ZERO;
                     childTransform.rotation = Quaternion::IDENTITY;
                     childTransform.scale    = Vector3::UNIT_SCALE;
@@ -6889,6 +7003,10 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
             double windingDet = nodeSkin && !useNodeHierarchy
                 ? matrix.determinant()
                 : getGLTFMeshGlobalMatrix(nodeIdx, model, nodesParent).determinant();
+            // a collapsed root's own global is the entity's matrix, which the others leave out
+            if (collapsedRoot >= 0 && nodeIdx != collapsedRoot && !(nodeSkin && !useNodeHierarchy)) {
+                windingDet *= matrix.determinant();
+            }
             mesh.windingOrder = (windingDet < 0.0) ? WindingOrder::CW : WindingOrder::CCW;
             // all of it on the entity transforms (the node's global, or the root's above a skinned child)
             mesh.mirroredWinding = windingDet < 0.0;
@@ -7781,7 +7899,10 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
 
                     if (foundTrack) {
                         auto targetNode = model.nodesIdMapping.find(channel.target_node);
-                        if (targetNode != model.nodesIdMapping.end())
+                        // a collapsed root moves the model entity; its weights stay its mesh's
+                        if (channel.target_node == collapsedRoot && channel.target_path != "weights")
+                            actiontrack.target = entity;
+                        else if (targetNode != model.nodesIdMapping.end())
                             actiontrack.target = targetNode->second;
                         else if (model.bonesIdMapping.count(channel.target_node))
                             actiontrack.target = model.bonesIdMapping[channel.target_node];
@@ -8311,6 +8432,10 @@ bool MeshSystem::getLegacyRootTransform(Entity entity, Matrix4& sceneRoot){
         return false;
     }
     const tinygltf::Model& gltf = *model->gltfModel;
+    // a collapsed root stays on the entity in both layouts: there is nothing to move
+    if (getCollapsedRootNode(gltf) >= 0){
+        return false;
+    }
     std::map<int, int> nodesParent;
     std::vector<int> meshNodes;
     collectGLTFNodes(gltf, nodesParent, meshNodes);
