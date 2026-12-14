@@ -40,6 +40,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -364,19 +365,20 @@ struct EditSummary {
     std::string text;
 };
 
-EditSummary editSummary(const ColorCall& c, const vce::EditResult& result, bool dryRun, bool wantHash, const std::string& undoName) {
+EditSummary editSummary(const Json& entity, const std::vector<vce::TargetInfo>& targetInfo, const vce::EditResult& result,
+                        bool dryRun, bool wantHash, const std::string& undoName) {
     EditSummary s;
     Json& out = s.out;
-    out["entity"] = McpRefs::entityJson(c.scene, c.entity);
+    out["entity"] = entity;
     out["dry_run"] = dryRun;
     out["created"] = Json{{"component", result.createdComponent}, {"file", result.createdFile}};
     Json targets = Json::array();
     Json warnings = Json::array();
     uint64_t vertices = 0, corners = 0, splits = 0;
     for (const vce::TargetResult& t : result.targets) {
-        const size_t index = findTarget(c.targets, t.target.key);
+        const size_t index = findTarget(targetInfo, t.target.key);
         Json entry = Json::object();
-        entry["target"] = index < c.targets.size() ? targetJson(index, c.targets[index]) : Json{{"name", t.target.key.describe()}};
+        entry["target"] = index < targetInfo.size() ? targetJson(index, targetInfo[index]) : Json{{"name", t.target.key.describe()}};
         uint64_t tv = 0, tc = 0, ts = 0;
         for (const vc::OpResult& op : t.result.ops) {
             tv += op.changedVertices;
@@ -399,10 +401,10 @@ EditSummary editSummary(const ColorCall& c, const vce::EditResult& result, bool 
     out["targets"] = targets;
     out["changed"] = Json{{"vertices", vertices}, {"corners", corners}, {"split_added", splits}};
     out["warnings"] = warnings;
-    const std::string id = std::to_string(c.entity);
     if (dryRun) {
         out["next"] = "Nothing changed. Call again without dry_run to apply.";
     } else {
+        const std::string id = std::to_string(entity["id"].get<Entity>());
         out["undo_name"] = undoName;
         std::string next;
         if (hasWarning(warnings, "material_ignores_channels")) next = "The material does not show some painted channels (see warnings): fix that first. ";
@@ -410,8 +412,9 @@ EditSummary editSummary(const ColorCall& c, const vce::EditResult& result, bool 
                 "{display: {draw_mode: \"vertex_color\"}} and screenshot {view: \"scene\"}: a shaded view hides what the material does not use.";
         out["next"] = next;
     }
-    s.text = std::string(dryRun ? "Dry run: " : "") + "\"" + c.name + "\": " + std::to_string(vertices) + " vertices and " + std::to_string(corners) +
-             " corners " + (dryRun ? "would change" : "changed") + " in " + std::to_string(result.targets.size()) + " target(s)" +
+    s.text = std::string(dryRun ? "Dry run: " : "") + "\"" + entity.value("name", "") + "\": " +
+             std::to_string(vertices) + " vertices and " + std::to_string(corners) + " corners " +
+             (dryRun ? "would change" : "changed") + " in " + std::to_string(result.targets.size()) + " target(s)" +
              (dryRun ? "; nothing was written." : " (one undo step).");
     if (splits > 0) s.text += " " + std::to_string(splits) + " corner override(s) made hard edges.";
     return s;
@@ -493,62 +496,65 @@ void editMeshColorsTool(const CallPtr& call) {
 // R97: the facade sends large edits and bakes to a job and hands the result back on the main thread
 void startEditJob(const CallPtr& call, const ColorCall& c, vce::EditRequest request, bool dryRun, bool wantHash, bool wait, double timeout) {
     struct Pending {
+        // applyEdit can report progress before it returns whether this edit needs a job.
+        std::mutex mutex;
         JobPtr job;
         std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
         std::optional<vce::EditResult> early;
-        bool returned = false;
     };
     auto pending = std::make_shared<Pending>();
-    const ColorCall context = c;
+    // Opening another scene can relocate Project's scene records while the worker runs.
+    const Json entity = McpRefs::entityJson(c.scene, c.entity);
     const std::string undoName = request.undoName;
-    auto finish = [pending, context, dryRun, wantHash, undoName](const vce::EditResult& result) {
-        if (!pending->job) {
-            pending->early = result;
-            return;
+    request.done = [pending, entity, targets = c.targets, dryRun, wantHash, undoName](const vce::EditResult& result) {
+        JobPtr job;
+        {
+            std::lock_guard<std::mutex> lock(pending->mutex);
+            job = pending->job;
+            if (!job) {
+                pending->early = result;
+                return;
+            }
         }
-        if (pending->job->cancelRequested() || pending->cancel->load()) {
-            pending->job->markCancelled("Cancelled: nothing was applied.");
+        if (job->cancelRequested() || pending->cancel->load()) {
+            job->markCancelled("Cancelled: nothing was applied.");
             return;
         }
         if (!result.ok) {
-            pending->job->fail(failText(result.error));
+            job->fail(failText(result.error));
             return;
         }
-        EditSummary summary = editSummary(context, result, dryRun, wantHash, undoName);
-        pending->job->succeed(summary.text, summary.out);
-    };
-    request.done = [pending, finish](const vce::EditResult& result) {
-        // a request that ran at once answers through applyEdit's return value
-        if (pending->returned && !pending->job) return;
-        finish(result);
+        EditSummary summary = editSummary(entity, targets, result, dryRun, wantHash, undoName);
+        job->succeed(summary.text, summary.out);
     };
     request.cancel = pending->cancel.get();
-    std::weak_ptr<Pending> weak = pending;
-    request.progress = [weak](float progress) {
-        if (auto p = weak.lock(); p && p->job) p->job->setProgress(progress, "editing vertex colors");
+    request.progress = [pending](float progress) {
+        std::lock_guard<std::mutex> lock(pending->mutex);
+        if (pending->job) pending->job->setProgress(progress, "editing vertex colors");
     };
 
     vce::EditResult result = vce::applyEdit(c.project, c.scene->id, request);
-    pending->returned = true;
     if (!result.async) {
         if (!result.ok) {
             call->fail(failText(result.error));
             return;
         }
-        EditSummary summary = editSummary(c, result, dryRun, wantHash, undoName);
+        EditSummary summary = editSummary(entity, c.targets, result, dryRun, wantHash, undoName);
         call->ok(summary.text, summary.out);
         return;
     }
-    pending->job = call->ctx().jobs().create("edit_mesh_colors", undoName);
-    pending->job->setProgress(-1.0, "editing vertex colors");
-    pending->job->setCancelHandler([cancel = pending->cancel]() { cancel->store(true); });
-    if (pending->early) {
-        const vce::EditResult early = *pending->early;
-        pending->early.reset();
-        finish(early);
+    JobPtr job = call->ctx().jobs().create("edit_mesh_colors", undoName);
+    job->setProgress(-1.0, "editing vertex colors");
+    job->setCancelHandler([cancel = pending->cancel]() { cancel->store(true); });
+    std::optional<vce::EditResult> early;
+    {
+        std::lock_guard<std::mutex> lock(pending->mutex);
+        pending->job = job;
+        early = std::move(pending->early);
     }
+    if (early) request.done(*early);
     call->detach();
-    replyWhenJobDone(call, pending->job, wait, timeout, meshJobResult);
+    replyWhenJobDone(call, job, wait, timeout, meshJobResult);
 }
 
 // ---------------------------------------------------------------- sample_mesh_colors
