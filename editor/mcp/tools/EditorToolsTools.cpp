@@ -590,7 +590,7 @@ void evaluateCurveTool(const CallPtr& call) {
         // a particle effect field by its keyed path ("sizeOverLifetime.size", "main.startColor")
         const ParticleSystemComponent* particles = scene->scene->findComponent<ParticleSystemComponent>(entity);
         particles::ParticleEffectDocument document;
-        if (!particles || !ParticleEffectEdit::read(*particles, document, nullptr)) {
+        if (!particles || !ParticleEffectEdit::read(scene->scene, entity, document, nullptr)) {
             call->fail("The GameObject's effect cannot be read (get_particle_effect shows why).");
             return;
         }

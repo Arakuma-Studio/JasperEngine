@@ -206,6 +206,9 @@ namespace jasperengine::editor {
         void applyRootKeys(const EntityRegistry* registry, Entity entity, YAML::Node& node);
         // A document block's stand-ins and unknown keys (the scene settings)
         void applyBlock(const EntityRegistry* registry, const std::string& block, YAML::Node& node);
+        // The authored value a save would write for a component field whose value did not read
+        // (d): held while the live value is what the load left; a null node otherwise
+        YAML::Node standIn(const EntityRegistry* registry, Entity entity, ComponentType type, const std::string& field);
     }
 
 }
