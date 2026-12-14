@@ -380,6 +380,10 @@ void SceneManager::resetLoadProgress() {
     loadingProgress = 0.0f;
 }
 
+void SceneManager::restartLoadTimeout() {
+    loadingProgressTime = Engine::getSystemTime();
+}
+
 uint64_t SceneManager::getShaderWorkStamp() {
     // what was made (a failed build settles its objects instead) and what waits: a phone's cold start
     // creates shaders and pipelines for seconds before an object finishes. Not "anything pending": a
@@ -394,10 +398,10 @@ uint64_t SceneManager::getShaderWorkStamp() {
 
 bool SceneManager::isLoadProgressing(size_t loaded, double now) {
     const uint64_t shaderWork = getShaderWorkStamp();
-    // a paused app (Android's onPause under a permission dialog, still drawing) or a held simulation
-    // does not update the scenes, where their objects load: the timer waits for the updates
-    const bool updatesHeld = Engine::isPaused() || Engine::isSimulationHeld();
-    if (loaded != loadingCount || shaderWork != loadingShaderWork || updatesHeld || ResourceProgress::hasActiveBuilds()) {
+    // a paused app (Android's onPause under a permission dialog, still drawing) does not update its
+    // scenes, where their objects load: the timer waits for the resume. (A held simulation keeps the
+    // timer: a tool holding the game while a load starts, a player's replay case, waits on its end)
+    if (loaded != loadingCount || shaderWork != loadingShaderWork || Engine::isPaused() || ResourceProgress::hasActiveBuilds()) {
         loadingCount = loaded;
         loadingShaderWork = shaderWork;
         loadingProgressTime = now;

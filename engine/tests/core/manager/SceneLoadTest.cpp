@@ -164,6 +164,30 @@ namespace {
         return state;
     }
 
+    // the app paused and back, as a platform does it (onPause; onResume with the focus)
+    struct AppPause {
+        bool paused = false;
+        void pause(){
+            Engine::systemPause();
+            paused = true;
+        }
+        void resume(){
+            Engine::systemResume();
+            Engine::systemFocusChanged(true);
+            Engine::systemFocus(true);
+            paused = false;
+        }
+        ~AppPause(){
+            if (paused)
+                resume();
+        }
+    };
+
+    // frames for `seconds` of real time, or until the load ends
+    void framesFor(double seconds){
+        framesUntilLoaded(seconds);
+    }
+
 }
 
 // #1137: shaders and pipelines being made (a cold start on a phone) keep the load waiting although
@@ -194,39 +218,77 @@ TEST_F(SceneLoad, ShaderWorkKeepsTheLoadWaitingUntilItStopsMoving){
 }
 
 // #1137 (the reporter's capture): a permission dialog over an Android app pauses it (onPause) while
-// it still draws; a paused app, or a held simulation, does not update its scenes, where their
-// objects load, so the load waits for the updates instead of being declared done 5 s later. Back,
+// it still draws; a paused app does not update its scenes, where their objects load, so its load
+// waits for the resume instead of being declared done 5 s into the dialog. Back after a pause with
+// no frame at all (backgrounded), the timeout counts from the resume, not from before the pause. Then
 // its objects finish and it completes without a line
-TEST_F(SceneLoad, ALoadWaitsWhileTheAppIsPausedOrTheSimulationHeld){
+TEST_F(SceneLoad, ALoadWaitsWhileTheAppIsPaused){
     addPoints(left, "Rock");
-    SceneManager::setLoadingTimeout(0.1f);
-    struct Resume {
-        ~Resume(){
-            Engine::setSimulationHeld(false);
-            Engine::systemResume();
-            // as a platform gives the focus back on return (EngineFrameGpu.ResumeClampsDelta)
-            Engine::systemFocusChanged(true);
-            Engine::systemFocus(true);
-        }
-    } resume;
+    SceneManager::setLoadingTimeout(0.3f);
+    AppPause app;
 
     LogCapture log;
     ASSERT_TRUE(SceneManager::loadScene("SceneLoadLeft"));
     loadFrame();
     ASSERT_TRUE(SceneManager::isLoading());
 
-    // ten times the timeout each
-    Engine::systemPause();
-    EXPECT_FALSE(framesUntilLoaded(1.0)) << "declared loaded while the app was paused";
-    Engine::systemResume();
-    Engine::setSimulationHeld(true);
-    EXPECT_FALSE(framesUntilLoaded(1.0)) << "declared loaded while the simulation was held";
-    Engine::setSimulationHeld(false);
+    // paused, drawing: five times the timeout
+    app.pause();
+    EXPECT_FALSE(framesUntilLoaded(1.5)) << "declared loaded while the app was paused";
+    app.resume();
+    // paused without a frame for twice the timeout, then the first frame back
+    app.pause();
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    app.resume();
+    loadFrame();
+    EXPECT_TRUE(SceneManager::isLoading()) << "the first frame back timed the pause";
     EXPECT_TRUE(stillLoadingLines(log).empty()) << stillLoadingLines(log).front();
 
     setAllLoaded(left);
     ASSERT_TRUE(framesUntilLoaded(10.0));
     EXPECT_TRUE(stillLoadingLines(log).empty());
+}
+
+// #1137: dialogs coming and going (each resume shorter than the timeout) do not end the load early,
+// and an app back for good whose load really stalls gives up a timeout after its last resume
+TEST_F(SceneLoad, AStalledLoadOfAnAppPausedOnAndOffGivesUpATimeoutAfterTheResume){
+    addPoints(left, "Rock");
+    SceneManager::setLoadingTimeout(0.3f);
+    AppPause app;
+
+    LogCapture log;
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadLeft"));
+    loadFrame();
+    for (int i = 0; i < 10; i++){
+        app.pause();
+        framesFor(0.1);
+        app.resume();
+        framesFor(0.1);
+    }
+    EXPECT_TRUE(SceneManager::isLoading()) << "a resume shorter than the timeout ended the load";
+    EXPECT_TRUE(stillLoadingLines(log).empty()) << stillLoadingLines(log).front();
+
+    const Clock::time_point lastResume = Clock::now() - std::chrono::milliseconds(100);
+    ASSERT_TRUE(framesUntilLoaded(10.0)) << "a stalled load held by its pauses for good";
+    const double after = std::chrono::duration<double>(Clock::now() - lastResume).count();
+    EXPECT_GE(after, 0.3) << "gave up before a timeout had passed since the resume";
+    EXPECT_EQ(stillLoadingLines(log).size(), 1u);
+}
+
+// A held simulation (a tool's hold: MCP auto_pause, a player's replay case waiting for its scene)
+// keeps the timer: what waits on the load's end under the hold still gets it
+TEST_F(SceneLoad, AHeldSimulationKeepsTheTimeout){
+    addPoints(left, "Rock");
+    SceneManager::setLoadingTimeout(0.1f);
+    struct Release {
+        ~Release(){ Engine::setSimulationHeld(false); }
+    } release;
+
+    LogCapture log;
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadLeft"));
+    Engine::setSimulationHeld(true);
+    EXPECT_TRUE(framesUntilLoaded(10.0));
+    EXPECT_EQ(stillLoadingLines(log).size(), 1u);
 }
 
 // #1137: a scene the game leaves while it loads is not reported (the count is the current stack's),
