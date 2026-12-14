@@ -3383,15 +3383,16 @@ namespace jasperengine::editor {
         // A hidden secondary view did not draw. Its old frame can belong to another camera.
         if (!rendered.scene || (game != primaryGame && !(game ? gameVisible : sceneVisible))) return {};
 
-        const bool playing = project.isPlaySessionActive();
+        const uint32_t playingScene = project.getPlaySessionSceneId();
         Entity camera = rendered.scene->getCamera();
-        if (game && !playing) {
+        if (game && playingScene == NULL_PROJECT_SCENE) {
             // getGameCamera would create a UI-only camera in a scene with no display camera.
             camera = project.getMainCamera(rendered.id);
-        } else if (!game && playing) {
+        } else if (!game && playingScene != NULL_PROJECT_SCENE) {
             // A load replacing the played scene mirrors the editor camera in the new scene.
+            // Stopped scenes beside it keep their own active camera, including View Through Camera.
             if (rendered.sceneViewMirror != NULL_ENTITY) camera = rendered.sceneViewMirror;
-            else if (rendered.sceneRender && rendered.sceneRender->getCamera())
+            else if (rendered.id == playingScene && rendered.sceneRender && rendered.sceneRender->getCamera())
                 camera = rendered.sceneRender->getCamera()->getEntity();
         }
         const auto renderer = rendered.scene->findSystem<RenderSystem>();
