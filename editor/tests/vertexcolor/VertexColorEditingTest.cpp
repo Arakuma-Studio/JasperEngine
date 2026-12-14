@@ -14,6 +14,7 @@
 #include "command/type/PropertyCmd.h"
 #include "component/InstancedMeshComponent.h"
 #include "lighting/LightBakeCollector.h"
+#include "lighting/LightBaker.h"
 #include "texture/Material.h"
 #include "texture/MaterialPbr.h"
 #include "texture/TextureData.h"
@@ -326,6 +327,91 @@ TEST_F(VertexColorEditing, SceneAoUsesVisibleInstancesInMeshSpaceForVerticesAndT
     contactCopy.color.w = 0;
     EXPECT_EQ(sample(), empty);
     EXPECT_EQ(steps(), 0u);
+}
+
+TEST_F(VertexColorEditing, SceneAoInterpolatesCutoutChannelsBeforeMultiplyingThem) {
+    const Entity box = addBox();
+    auto& mesh = scene()->getComponent<MeshComponent>(box);
+    mesh.contributeBakedLighting = true;
+    auto& material = mesh.submeshes[0].material;
+    material.alphaMode = MaterialAlphaMode::MASK;
+    material.alphaCutoff = 0.2f;
+    auto* color = mesh.buffer.getAttribute(AttributeType::COLOR);
+    ASSERT_NE(color, nullptr);
+    for (unsigned int i = 0; i < mesh.buffer.getCount(); ++i) {
+        const float red = mesh.buffer.getVector3(AttributeType::POSITION, i).x < 0 ? 1.0f : 0.0f;
+        mesh.buffer.setVector4(i, color, Vector4(red, 1 - red, 1, 0));
+    }
+    auto hit = [&](float x) {
+        auto input = LightBakeCollector::collectOccluders(*scene());
+        EXPECT_TRUE(input);
+        if (!input) return false;
+        const auto occluded = LightBaker::occlusionTest(*input);
+        input.reset();
+        return occluded(Vector3(x, -1, 0.125f), Vector3(0, 1, 0), 0.75f);
+    };
+    EXPECT_FALSE(hit(0)) << "the mesh's alpha is zero";
+    auto& channels = material.pbr.edit().vertexColor;
+    channels.alphaOpacity = false;
+    EXPECT_TRUE(hit(0));
+    channels.use = VertexColorUse::MASKS;
+    channels.r = VertexColorTarget::OPACITY;
+    channels.g = VertexColorTarget::OPACITY;
+    EXPECT_TRUE(hit(0)) << "R and G are both 0.5 at the hit, even though their product is zero at each vertex";
+    EXPECT_FALSE(hit(0.45f));
+    channels.use = VertexColorUse::OFF;
+    EXPECT_TRUE(hit(0.45f));
+}
+
+TEST_F(VertexColorEditing, SceneAoUsesLivePaintedCornersAndRejectsChangedCutouts) {
+    const Entity floor = addGrid("Floor", 2);
+    const Entity screen = addGrid("Screen", 2);
+    auto& mesh = scene()->getComponent<MeshComponent>(screen);
+    mesh.contributeBakedLighting = true;
+    auto& material = mesh.submeshes[0].material;
+    material.alphaMode = MaterialAlphaMode::MASK;
+    material.alphaCutoff = 0.5f;
+    const Vector4 clear(1, 1, 1, 0);
+    ASSERT_TRUE(edit(screen, {fillAll(kRed), leftFaces(screen, clear)}).ok);
+    const auto* data = vce::targetData(project.get(), sceneId, screen, firstKey(screen));
+    ASSERT_NE(data, nullptr);
+    ASSERT_TRUE(data->hasOverrides());
+    InstancedMeshComponent batch;
+    batch.instances.resize(2);
+    batch.instances[1].position.x = 4;
+    batch.instances[1].color.w = 0;
+    scene()->addComponent<InstancedMeshComponent>(screen, batch);
+    auto input = LightBakeCollector::collectOccluders(*scene());
+    ASSERT_TRUE(input);
+    const auto occluded = LightBaker::occlusionTest(*input);
+    input.reset();
+    auto hit = [&](float x) { return occluded(Vector3(x, -1, 0.25f), Vector3(0, 1, 0), 2.0f); };
+    EXPECT_FALSE(hit(-0.125f));
+    EXPECT_TRUE(hit(0.125f)) << "the painted faces disagree at their shared edge";
+    EXPECT_FALSE(hit(4.125f)) << "the copy's tint also controls opacity";
+
+    vc::Op ao;
+    ao.type = vc::OpType::BakeAO;
+    ao.channels = vc::CHANNEL_A;
+    ao.sceneScope = true;
+    vce::EditRequest request;
+    request.targets = {{floor, firstKey(floor)}};
+    request.ops = {ao};
+    const auto result = finishBakeAfter(request, [&]() {
+        ASSERT_TRUE(edit(screen, {fillAll(clear)}).ok);
+    });
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.error.find("changed"), std::string::npos) << result.error;
+    EXPECT_EQ(colorsOf(floor), nullptr);
+    EXPECT_TRUE(hit(0.125f)) << "the worker owns an immutable snapshot";
+    input = LightBakeCollector::collectOccluders(*scene());
+    ASSERT_TRUE(input);
+    const Vector3 origin(0.125f, -1, 0.25f), up(0, 1, 0);
+    EXPECT_FALSE(LightBaker::occlusionTest(*input)(origin, up, 2.0f));
+    colorsOf(screen)->enabled = false;
+    input = LightBakeCollector::collectOccluders(*scene());
+    ASSERT_TRUE(input);
+    EXPECT_TRUE(LightBaker::occlusionTest(*input)(origin, up, 2.0f)) << "disabling paint restores the asset";
 }
 
 TEST_F(VertexColorEditing, SceneAoBudgetsOnlyCopiesThatRaysCanReach) {
@@ -814,9 +900,11 @@ TEST_F(VertexColorEditing, TextureAoCancelsDuringTracingAndRechecksBeforePublish
     EXPECT_FALSE(stopped.ok);
     EXPECT_FALSE(fs::exists(project->getAssetsPath() / request.path));
     request.progress = {};
-    enum class Change { Cancel, Move, HideCopy, InstanceReceiver };
-    for (Change change : {Change::Cancel, Change::Move, Change::HideCopy, Change::InstanceReceiver}) {
+    enum class Change { Cancel, Move, MaskRouting, HideCopy, InstanceReceiver };
+    for (Change change : {Change::Cancel, Change::Move, Change::MaskRouting, Change::HideCopy, Change::InstanceReceiver}) {
         const bool cancelling = change == Change::Cancel;
+        auto& material = scene()->getComponent<MeshComponent>(box).submeshes[0].material;
+        if (change == Change::MaskRouting) material.alphaMode = MaterialAlphaMode::MASK;
         InstancedMeshComponent batch;
         batch.instances.resize(2);
         if (change == Change::HideCopy) scene()->addComponent<InstancedMeshComponent>(box, batch);
@@ -843,6 +931,7 @@ TEST_F(VertexColorEditing, TextureAoCancelsDuringTracingAndRechecksBeforePublish
         ASSERT_TRUE(started.async) << started.error;
         EXPECT_EQ(calls, 0);
         if (cancelling) cancel = true;
+        else if (change == Change::MaskRouting) material.pbr.edit().vertexColor.alphaOpacity = false;
         else if (change == Change::HideCopy) scene()->getComponent<InstancedMeshComponent>(box).instances[1].visible = false;
         else if (change == Change::InstanceReceiver) scene()->addComponent<InstancedMeshComponent>(floor, batch);
         else {

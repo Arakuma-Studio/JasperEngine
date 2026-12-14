@@ -54,6 +54,13 @@ namespace jasperengine::editor {
         std::vector<uint8_t> alpha;     // width * height
     };
 
+    // AO cutouts only. Per triangle corner so painted faces can disagree at a
+    // shared vertex. Only channels controlling opacity are stored, in RGBA order.
+    struct LightBakeAOOpacity {
+        unsigned int channels = 0;
+        std::vector<float> values;
+    };
+
     // A material's base colour on the CPU for a reflection capture (R24): linear RGB, at most 256
     // texels a side, rows top to bottom, sampled at the hit's UV0 like the alpha texture
     struct LightBakeColorTexture {
@@ -127,9 +134,10 @@ namespace jasperengine::editor {
         LightBakeAlphaMode alphaMode = LightBakeAlphaMode::SOLID;
         float alphaCutoff = 0.5f;
         float baseAlpha = 1.0f;         // the base colour factor's alpha
-        std::shared_ptr<const LightBakeAlphaTexture> alphaTexture;   // null: baseAlpha alone
+        std::shared_ptr<const LightBakeAlphaTexture> alphaTexture;   // null: no texture factor
         bool alphaUsesUV1 = false;     // Lit's base colour can sample the secondary UV set
-        uint8_t instanceOpacity = 0;   // instance colour channels feeding a cutout's opacity
+        uint8_t opacityChannels = 0;   // vertex and instance colour channels feeding a cutout's opacity
+        std::shared_ptr<const LightBakeAOOpacity> opacity;   // shared by all copies of the part
         TextureWrap alphaWrapU = TextureWrap::REPEAT;
         TextureWrap alphaWrapV = TextureWrap::REPEAT;
         Vector2 uvScale = Vector2(1.0f, 1.0f);    // the base colour texture's transform of UV0

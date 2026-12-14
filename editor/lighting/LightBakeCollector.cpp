@@ -14,6 +14,7 @@
 #include "component/LightProbeGroupComponent.h"
 #include "component/ReflectionProbeComponent.h"
 #include "component/SkyboxComponent.h"
+#include "component/VertexColorsComponent.h"
 #include "lighting/LightEffects.h"
 #include "texture/IBLEnvironment.h"
 #include "util/Angle.h"
@@ -938,6 +939,7 @@ namespace jasperengine::editor {
             bool solid = false, cutout = false;
             for (const LightBakeSubmesh& part : caster.submeshes){
                 bytes += part.indices.capacity() * sizeof(uint32_t);
+                if (part.opacity) bytes += part.opacity->values.capacity() * sizeof(float);
                 if (part.alphaTexture && images.insert(part.alphaTexture.get()).second) bytes += part.alphaTexture->alpha.capacity();
                 if (!part.occludes || part.indices.empty() || part.alphaMode == LightBakeAlphaMode::BLEND) continue;
                 const bool mask = part.alphaMode == LightBakeAlphaMode::MASK;
@@ -989,15 +991,74 @@ namespace jasperengine::editor {
             return copies;
         }
 
-        uint8_t lbcInstanceOpacity(const Material& material){
+        uint8_t lbcOpacityChannels(const Material& material){
             const auto& channels = material.pbr->vertexColor;
-            if (channels.use == VertexColorUse::TINT) return channels.alphaOpacity ? 8 : 0;
+            if (channels.use == VertexColorUse::TINT) return channels.alphaOpacity ? jasperengine::vertexcolor::CHANNEL_A : 0;
             if (channels.use != VertexColorUse::MASKS) return 0;
             uint8_t mask = 0;
             for (int c = 0; c < 4; ++c){
                 if (MaterialPbr::getVertexColorTarget(channels, c) == VertexColorTarget::OPACITY) mask |= (uint8_t)(1u << c);
             }
             return mask;
+        }
+
+        struct LbcAOPaint {
+            const jasperengine::vertexcolor::TargetData* data = nullptr;
+            jasperengine::vertexcolor::Format format = jasperengine::vertexcolor::Format::RGBA8;
+            std::shared_ptr<const jasperengine::vertexcolor::MeshView> mesh;
+        };
+
+        LbcAOPaint lbcAOPaint(const Scene& scene, Entity entity, unsigned int submesh){
+            if (!scene.getComponentArray<VertexColorsComponent>()->size()) return {};
+            // A model's mesh nodes draw the paint on its root. The render path's
+            // helpers populate the .vcolors and MeshView caches on the main thread.
+            Scene* cache = const_cast<Scene*>(&scene);
+            for (Entity owner = entity; owner != NULL_ENTITY; owner = lightingtransform::parentOf(scene, owner)){
+                auto* colors = lbcFind<VertexColorsComponent>(scene, owner);
+                if (!colors || !colors->enabled) continue;
+                for (const auto& target : lbcVc::resolveTargets(cache, owner)){
+                    if (target.meshEntity != entity || target.submesh != submesh) continue;
+                    if (!lbcVc::loadComponentData(cache, owner, *colors) || !colors->loaded) return {};
+                    const auto* data = colors->loaded->find(target.key);
+                    if (!data || data->base.size() != target.vertexCount) return {};
+                    auto view = jasperengine::vertexcolor::sceneMeshView(cache, owner, target.key);
+                    if (!view || !data->fingerprint.sameTopology(view->fingerprint())) return {};
+                    return {data, colors->format, std::move(view)};
+                }
+            }
+            return {};
+        }
+
+        std::shared_ptr<const LightBakeAOOpacity> lbcAOOpacity(const Scene& scene, Entity entity, const MeshComponent& mesh,
+                                                              unsigned int s, uint8_t channels){
+            if (!channels) return {};
+            const auto& part = mesh.submeshes[s];
+            const LbcAOPaint paint = lbcAOPaint(scene, entity, s);
+            const auto color = lbcVc::findAttribute(mesh, part, AttributeType::COLOR);
+            std::vector<uint32_t> assetIndices;
+            if (!paint.data){
+                if (!color || (channels == jasperengine::vertexcolor::CHANNEL_A && color.attribute.getElements() < 4)) return {};
+                ModelCpuData::ensure(mesh, "AO cutouts");
+                if (!lbcVc::readSubmeshIndices(mesh, part, lbcVc::submeshVertexCount(mesh, part), assetIndices)) return {};
+            }
+            const auto& indices = paint.data ? paint.mesh->indices : assetIndices;
+            auto result = std::make_shared<LightBakeAOOpacity>();
+            for (unsigned int c = 0; c < 4; ++c) if (channels & (1u << c)) ++result->channels;
+            result->values.reserve(indices.size() * result->channels);
+            for (size_t i = 0; i < indices.size(); ++i){
+                Vector4 value;
+                if (paint.data){
+                    value = jasperengine::vertexcolor::quantize(paint.data->cornerValue((uint32_t)i, indices), paint.format);
+                }else{
+                    float v[4];
+                    if (!lbcVc::readAttribute(color, indices[i], 4, v)) return {};
+                    value = Vector4(v[0], v[1], v[2], v[3]);
+                }
+                for (unsigned int c = 0; c < 4; ++c){
+                    if (channels & (1u << c)) result->values.push_back(value[c]);
+                }
+            }
+            return result;
         }
 
         struct LbcGeometryPart {
@@ -1064,9 +1125,15 @@ namespace jasperengine::editor {
                 const Material& material = submesh.material;
                 hash.put(material.alphaCutoff);
                 hash.put(material.baseColorFactor.w);
+                const uint8_t opacity = lbcOpacityChannels(material);
+                hash.put(opacity);
+                if (opacity){
+                    const auto stream = snapshot ? snapshot->contributors.at(i).submeshes.at(submeshIndex).opacity :
+                                                   lbcAOOpacity(scene, part.entity, mesh, s, opacity);
+                    hash.put((uint64_t)(stream ? stream->values.size() : 0));
+                    if (stream && !stream->values.empty()) hash.bytes(stream->values.data(), stream->values.size() * sizeof(float));
+                }
                 if (!part.instances.empty()){
-                    const uint8_t opacity = lbcInstanceOpacity(material);
-                    hash.put(opacity);
                     for (const auto& copy : part.instances){
                         for (int c = 0; c < 4; ++c){
                             if (opacity & (1u << c)) hash.put(copy.color[c]);
@@ -1154,7 +1221,8 @@ namespace jasperengine::editor {
                     if (submesh.alphaMode == LightBakeAlphaMode::MASK) submesh.alphaTexture = info.alpha;
                 }
                 if (!bake && submesh.alphaMode == LightBakeAlphaMode::MASK){
-                    if (!contributor.aoInstances.empty()) submesh.instanceOpacity = lbcInstanceOpacity(material);
+                    submesh.opacityChannels = lbcOpacityChannels(material);
+                    submesh.opacity = lbcAOOpacity(scene, entity, mesh, s, submesh.opacityChannels);
                     // AO follows Lit's base-colour UV selection. Tiling, offset and
                     // the sprite frame only apply to the primary coordinates.
                     submesh.alphaUsesUV1 = material.baseColorTexCoord == 1 && lbcVc::findAttribute(mesh, source, AttributeType::TEXCOORD2);
