@@ -38,7 +38,7 @@ namespace jasperengine::editor {
         // effect did not read as its scene loaded: the component then holds the default effect
         // while the file keeps the authored one (docs/data-safety.md), so an edit made from it
         // would write defaults over the effect (#1136). Every read-modify-write goes through here.
-        static bool read(const Scene* scene, Entity entity, particles::ParticleEffectDocument& document,
+        static bool read(Scene* scene, Entity entity, particles::ParticleEffectDocument& document,
                          std::vector<particles::Diagnostic>* diagnostics = nullptr);
         // The asset at an assets-relative path (as the effect library holds it)
         static bool readAsset(const std::string& assetPath, particles::ParticleEffectDocument& document,

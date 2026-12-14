@@ -39,7 +39,7 @@ bool ParticleEffectEdit::readAsset(const std::string& assetPath, particles::Part
     return true;
 }
 
-bool ParticleEffectEdit::read(const Scene* scene, Entity entity, particles::ParticleEffectDocument& document,
+bool ParticleEffectEdit::read(Scene* scene, Entity entity, particles::ParticleEffectDocument& document,
                               std::vector<particles::Diagnostic>* diagnostics) {
     const ParticleSystemComponent* found = scene ? scene->findComponent<ParticleSystemComponent>(entity) : nullptr;
     if (!found) {
