@@ -2928,8 +2928,9 @@ TEST_F(CortaoGpu, FailedEstimatorFallsBackToReadyClassicWithoutEditingTheScene){
     EXPECT_EQ(scene.getSSAOMethod(), SSAOMethod::CORTAO);
     EXPECT_EQ(cavityDifferenceOf(classic, cavityReadTarget()).maxDiff, 0);
     for (const gpumem::Allocation& allocation : gpumem::report(true, false).allocations){
-        if (allocation.owner == "CORTAO" && allocation.image)
+        if (allocation.owner == "CORTAO" && allocation.image){
             EXPECT_EQ(allocation.slices, 16) << "fallback retained a view target: " << allocation.label;
+        }
     }
     const LogCapture captured = LogCapture::sinceTestStart();
     EXPECT_EQ(captured.errors().size(), 1u) << captured.describeErrors();
