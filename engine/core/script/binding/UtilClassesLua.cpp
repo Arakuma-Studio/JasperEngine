@@ -744,7 +744,8 @@ namespace je_lua_base64 {
                 padding++;
                 continue;
             }
-            char where[96];
+            // (the longest: 31 characters, a 20-digit offset and the 53-character URL-safe hint)
+            char where[128];
             if (padding > 0){
                 std::snprintf(where, sizeof(where), "'=' padding before more text at byte %zu", i + 1 - padding);
                 return where;

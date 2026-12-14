@@ -961,7 +961,7 @@ void RecorderSession::applyDebugView() {
 }
 
 bool RecorderSession::assetsLoading() const {
-    if (!ShaderPool::isCreationIdle() || TextureDataPool::getLoadingCount() > 0) return true;
+    if (!Engine::isSettledForCapture()) return true;
     Scene* scene = host.gameScene ? host.gameScene() : nullptr;
     MeshSystem* meshes = scene ? scene->getSystem<MeshSystem>().get() : nullptr;
     return meshes && meshes->hasPendingAsyncModelLoads();
@@ -980,6 +980,7 @@ std::string RecorderSession::describeLoading() const {
     Scene* scene = host.gameScene ? host.gameScene() : nullptr;
     MeshSystem* meshes = scene ? scene->getSystem<MeshSystem>().get() : nullptr;
     if (meshes && meshes->hasPendingAsyncModelLoads()) out += (out.empty() ? "" : "; ") + std::string("models loading");
+    if (std::string cooks; TextureDataPool::getPendingReplacementCount(&cooks) > 0) out += (out.empty() ? "" : "; ") + cooks;
     return out;
 }
 

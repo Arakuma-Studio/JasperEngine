@@ -274,10 +274,13 @@ namespace {
 
     GridRequest gridArgs(lua_State* L, const NoiseGraphHandle& handle, int index) {
         luaL_checktype(L, index, LUA_TTABLE);
-        const luabridge::LuaRef table = luabridge::LuaRef::fromStack(L, index);
-        const auto number = [&table](const char* key, double fallback) {
-            const luabridge::LuaRef value = table[key];
-            return value.isNumber() ? value.unsafe_cast<double>() : fallback;
+        // the table is read off the stack, with no LuaRef: luaL_error longjmps over C++ destructors
+        // (Lua is built as C), and a LuaRef alive at the raise kept its registry slot
+        const auto number = [L, index](const char* key, double fallback) {
+            lua_getfield(L, index, key);
+            const double value = lua_type(L, -1) == LUA_TNUMBER ? lua_tonumber(L, -1) : fallback;
+            lua_pop(L, 1);
+            return value;
         };
         GridRequest request;
         const double step = number("step", 1.0);
@@ -294,15 +297,16 @@ namespace {
         request.domain.depth = static_cast<int>(depth);
         request.domain.unitsPerTexel = step;
         request.seed = static_cast<uint32_t>(static_cast<int64_t>(number("seed", 1.0)));
-        const luabridge::LuaRef output = table["output"];
-        if (output.isString()) {
-            const std::string name = output.unsafe_cast<std::string>();
+        lua_getfield(L, index, "output");
+        if (lua_type(L, -1) == LUA_TSTRING) {
+            const char* name = lua_tostring(L, -1);
             request.output = handle.compiled->outputIndex(name);
-            if (request.output < 0) luaL_error(L, "sampleGrid: the graph has no output '%s'", name.c_str());
+            if (request.output < 0) luaL_error(L, "sampleGrid: the graph has no output '%s'", name);
         } else {
             const int height = handle.compiled->outputIndex("height");
             request.output = height >= 0 ? height : 0;
         }
+        lua_pop(L, 1);
         return request;
     }
 
@@ -466,9 +470,11 @@ void LuaBinding::registerNoiseClasses(lua_State *L){
         .addFunction("sampleGridAsync", +[](lua_State* state) -> int {
             const NoiseGraphHandle* self = &graphSelf(state);
             refuseGridOnly(state, *self);
+            // (the arguments before the task: a refusal longjmps over its shared_ptr)
+            const GridRequest request = gridArgs(state, *self, 2);
             auto task = std::make_shared<TaskState>();
             task->graph = self->compiled;
-            task->request = gridArgs(state, *self, 2);
+            task->request = request;
             task->variables = *self->variables;
             task->maxHeight = self->maxHeight;
             task->total = static_cast<size_t>(task->request.domain.width) * static_cast<size_t>(task->request.domain.depth);
