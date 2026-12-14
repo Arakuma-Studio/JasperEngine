@@ -2113,7 +2113,7 @@ TEST_F(CortaoGpu, PassPreviewFollowsTheOffCentreCreaseInTheGameView){
         PassPreviewRequest request;
         request.viewTag = VIEW;
         request.label = ao().finalPass;
-        request.mode = 3; // Inspect AO and capture_pass_output mode r share this texture
+        request.mode = PassPreviewRequest::VISIBILITY;
         // The first request builds the preview pipeline asynchronously on Vulkan.
         // Read a fresh capture once that pipeline is idle.
         for (int i = 0; i < 2; ++i){
@@ -2135,6 +2135,10 @@ TEST_F(CortaoGpu, PassPreviewFollowsTheOffCentreCreaseInTheGameView){
         TextureRender* texture = SystemRender::getPassPreviewTexture();
         ASSERT_NE(texture, nullptr);
         ASSERT_TRUE(readTexture(*texture, preview.width, preview.height, preview.rgba));
+        for (size_t i = 0; i < preview.rgba.size(); i += 4){
+            ASSERT_EQ(preview.rgba[i], preview.rgba[i + 1]) << i / 4;
+            ASSERT_EQ(preview.rgba[i], preview.rgba[i + 2]) << i / 4;
+        }
         // Compare only Lit pixels around the crease. The opposite row is open.
         int aligned = 0, inverted = 0;
         for (int j = y - 10; j <= y + 10; ++j){

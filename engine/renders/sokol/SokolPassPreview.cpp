@@ -162,7 +162,7 @@ namespace {
         }
 
         PreviewParams params = {};
-        params.params[0] = (float)std::clamp(request.mode, 0, 5);
+        params.params[0] = (float)std::clamp(request.mode, 0, PassPreviewRequest::VISIBILITY);
         const int slices = type == SG_IMAGETYPE_3D ? std::max(sg_query_image_num_slices(image) >> attachment->mip, 1) : 1;
         params.params[1] = type == SG_IMAGETYPE_3D ? ((float)attachment->slice + 0.5f) / (float)slices : (float)attachment->slice;
         // Classic and CORTAO keep the depth buffer's native row order through every

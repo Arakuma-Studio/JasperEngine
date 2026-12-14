@@ -1490,7 +1490,7 @@ void getGpuPassesTool(const CallPtr& call){
 
 // ------------------------------------------------------------------ capture_pass_output
 
-const char* const PREVIEW_MODES[] = {"color", "alpha", "depth", "r", "g", "b"};
+const char* const PREVIEW_MODES[] = {"color", "alpha", "depth", "r", "g", "b", "visibility"};
 
 void capturePassOutputTool(const CallPtr& call){
     const Json& args = call->args();
@@ -1543,12 +1543,12 @@ void capturePassOutputTool(const CallPtr& call){
     }
     const std::string modeName = args.value("mode", std::string(attachment == 4 ? "depth" : "color"));
     int mode = -1;
-    for (int m = 0; m < 6; m++){
+    for (int m = 0; m <= PassPreviewRequest::VISIBILITY; m++){
         if (modeName == PREVIEW_MODES[m])
             mode = m;
     }
     if (mode < 0){
-        call->fail("mode must be color, alpha, depth, r, g or b.");
+        call->fail("Use color, alpha, depth, r, g, b or visibility for mode.");
         return;
     }
     const int maxWidth = std::clamp(args.value("max_width", 512), 16, 1024);
@@ -1901,15 +1901,14 @@ void registerProfilerTools(McpRegistry& registry){
         tool.name = "capture_pass_output";
         tool.title = "Capture Pass Output";
         tool.description =
-            "An image of what one pass of the frame wrote (get_gpu_passes lists them): pass index or label (+occurrence), an "
-            "attachment, mode color|alpha|depth (min-max normalised)|r|g|b. MSAA colour reads its resolve image; swapchain and "
-            "MSAA depth passes reply preview_unavailable with the reason.";
+            "Capture a pass from get_gpu_passes by index or label. Use visibility for grayscale screen AO. Depth is "
+            "min-max normalised. MSAA colour uses its resolve image. Swapchain and MSAA depth previews are unavailable.";
         tool.inputSchema = object({
             {"view", viewSchema()},
             {"pass", Json{{"type", Json::array({"integer", "string"})}, {"description", "Index or label."}}},
             {"occurrence", withDefault(integer("With a label: which of its passes.", 0, 4096), 0)},
             {"attachment", stringEnum("Default color0 (depth when none).", {"color0", "color1", "color2", "color3", "depth"})},
-            {"mode", stringEnum("Default color (depth for depth).", {"color", "alpha", "depth", "r", "g", "b"})},
+            {"mode", stringEnum("Default color (depth for depth).", {"color", "alpha", "depth", "r", "g", "b", "visibility"})},
             {"max_width", withDefault(integer("", 16, 1024), 512)}
         }, {"pass"});
         tool.annotations.readOnly = true;

@@ -136,11 +136,12 @@ namespace jasperengine{
 
     // a Frame Debugger pass output preview (SystemRender::requestPassPreview, SokolPassPreview)
     struct PassPreviewRequest {
+        static constexpr int VISIBILITY = 6; // red as grayscale, even with packed bent normals
         uint32_t viewTag = 0;
         std::string label;          // the pass's label
         uint32_t occurrence = 0;    // which pass of that label in the view's frame, from 0
         int attachment = 0;         // 0..3 colour, 4 depth
-        int mode = 0;               // 0 colour, 1 alpha, 2 depth, 3 red, 4 green, 5 blue
+        int mode = 0;               // 0 colour, 1 alpha, 2 depth, 3 red, 4 green, 5 blue, 6 visibility
         int maxSize = 1024;         // the preview's longest side
         float nearPlane = 0.0f;     // depth mode: linearised when far > near > 0
         float farPlane = 0.0f;

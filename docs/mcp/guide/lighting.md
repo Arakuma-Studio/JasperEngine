@@ -93,7 +93,8 @@ use visible depth and shade indirect light on Lit surfaces. For offscreen walls,
    (Low turns off both methods by default). Simulation applies in Play. Restore the
    original `simulation` after a device trial.
 3. If AO drew, inspect screen visibility alone with `capture_pass_output` in the same `view`,
-   `pass` set to the returned `ssao.final_pass` and `mode:"r"`. White is open.
+   `pass` set to the returned `ssao.final_pass` and `mode:"visibility"`. White is open
+   and black is fully occluded.
    Compare `ssao.raw_pass` before filtering. The Scene draw mode `ambient_occlusion`
    shows material AO.
 4. To revert a trial that made an undo step, pass the edit's `undo.id` to `undo` as

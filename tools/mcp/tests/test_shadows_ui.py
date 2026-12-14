@@ -485,7 +485,7 @@ async def test_screen_ao_inspector_compare_and_inspect(ed: Editor):
                                                          "attachment": attachment, "max_width": 128})
 
     cases = [("game", stats["final_pass"], "r", final_size), ("game", stats["final_pass"], "g", final_size),
-             ("game", stats["raw_pass"], "r", raw_size)]
+             ("game", stats["raw_pass"], "r", raw_size), ("game", stats["final_pass"], "visibility", final_size)]
     if both:
         scene_stats = await frame(view="scene")
         cases.append(("scene", scene_stats["final_pass"], "r", (scene_stats["output_width"], scene_stats["output_height"])))
@@ -494,8 +494,13 @@ async def test_screen_ao_inspector_compare_and_inspect(ed: Editor):
     for (view, _, mode, size), reply in zip(cases, replies[:-1]):
         ed.check(not reply.is_error and reply.images, f"each concurrent preview returns its own image: {reply.text}")
         ed.check_eq(reply.value["view"], view)
+        ed.check_eq(reply.value["mode"], mode)
         ed.check_eq((reply.value["source_width"], reply.value["source_height"]), size, "the pass that actually drew")
         rgba = pngdiff.decode(reply.images[0][0])[2]
+        if mode == "visibility":
+            ed.check(max(rgba[0::4]) > 0 and rgba[0::4] == rgba[1::4] == rgba[2::4],
+                     "Inspect AO and MCP both show grayscale visibility even with bent normals")
+            continue
         channel = 0 if mode == "r" else 1
         ed.check(max(rgba[channel::4]) > 0 and max(rgba[1 - channel::4]) == 0, f"requested channel {channel}: {reply.text}")
     refused = replies[-1]

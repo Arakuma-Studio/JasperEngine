@@ -125,7 +125,7 @@ void FrameDebuggerWindow::drawAOControls(){
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    textfit::text("R shows visibility. White means fully open.");
+    textfit::text("White is fully open. Black is fully occluded.");
     if (frozen) return;
 
     Project* project = app->getProject();
@@ -453,9 +453,13 @@ void FrameDebuggerWindow::drawPreview(const PassRecord& pass){
         }
         ImGui::EndCombo();
     }
+    if (ao.active){
+        ImGui::SameLine();
+        ImGui::RadioButton("Visibility", true);
+    }
     for (int m = 0; m < 6; m++){
         ImGui::SameLine();
-        if (ImGui::RadioButton(MODES[m], mode == m)){
+        if (ImGui::RadioButton(MODES[m], !ao.active && mode == m)){
             ao = {};
             mode = m;
             ProfilerSettings settings = AppSettings::getProfilerSettings();
@@ -487,7 +491,7 @@ void FrameDebuggerWindow::drawPreview(const PassRecord& pass){
     request.label = pass.label;
     request.occurrence = occurrence;
     request.attachment = attachment;
-    request.mode = mode;
+    request.mode = ao.active ? PassPreviewRequest::VISIBILITY : mode;
     if (mode == 2){
         request.nearPlane = linearDepth ? nearPlane : 0.0f;
         request.farPlane = linearDepth ? farPlane : 0.0f;

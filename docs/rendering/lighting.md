@@ -123,7 +123,7 @@ the **Cavity** post-processing effect off.
   [Device Tier](../device-tiers.md#game-view-device-simulation). Low disables both
   methods by default and Medium caps CORTAO at 12 samples.
 - **Inspect AO** opens the Frame Debugger at **Resolved AO**. Switch to **Raw AO** to
-  see the input to the filter. The red channel is visibility, white for fully open and
+  see the input to the filter. **Visibility** displays the red channel in grayscale, white for fully open and
   black for fully occluded. **Inspect AO** and **Hold to Compare** leave the scene
   and undo history unchanged. Use the Profiler for timing.
 - **Debug View** shows filtered screen AO on its Lit receivers. It records an undo step

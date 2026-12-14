@@ -349,7 +349,7 @@ the following fields describe a view where the selected tier suppresses AO.
 
 **Verification with existing tools.** Bring the intended view forward with `screenshot`.
 Check `get_gpu_passes` for that view. Capture the matching pass, for example
-`capture_pass_output {"view":"game","pass":"ssao blur","mode":"r"}` for Classic.
+`capture_pass_output {"view":"game","pass":"ssao blur","mode":"visibility"}` for Classic.
 Use the reported `ssao.raw_pass` and `ssao.final_pass` for CORTAO. Temporal filtering
 changes the final pass.
 A preview samples a subsequent draw and can be downscaled. Use full-resolution readback

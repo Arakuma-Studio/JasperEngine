@@ -4,7 +4,7 @@
 // copied into the preview target (RGBA8) right after the pass ended (SokolPassPreview). The
 // source is read texel-exact (unfilterable float: any colour format and depth alike) at the
 // pass's mip level, and its slice or cube face. Modes: 0 colour, 1 alpha, 2 depth, 3 red,
-// 4 green, 5 blue. Depth is linearised with the camera's near/far when known, else mapped from
+// 4 green, 5 blue, 6 visibility. Depth is linearised with the camera's near/far when known, else mapped from
 // [range.z, range.w] to black..white.
 
 in vec2 v_texcoord;
@@ -78,6 +78,8 @@ void main(){
         frag_color = vec4(0.0, texel.g, 0.0, 1.0);
     }else if (mode == 5){
         frag_color = vec4(0.0, 0.0, texel.b, 1.0);
+    }else if (mode == 6){
+        frag_color = vec4(vec3(texel.r), 1.0);
     }else{
         frag_color = vec4(texel.rgb, 1.0);
     }
