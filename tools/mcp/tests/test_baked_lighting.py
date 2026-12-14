@@ -65,9 +65,15 @@ async def test_baked_ao_is_findable_from_lighting(ed: Editor):
     ed.check_eq(len(meshes), 1, "one place to discover the mesh tools")
     ed.check("ambient occlusion" in meshes[0]["description"].lower(), meshes[0]["description"])
     lighting = next(t for t in await ed.tools(groups=None) if t.name == "bake_lighting")
-    ed.check("edit_mesh_colors" in lighting.description and "bake_ao" in lighting.description, lighting.description)
+    ed.check("jasper://docs/lighting" in lighting.description, lighting.description)
+    for tool in ("edit_mesh_colors", "bake_mesh_colors"):
+        ed.check(tool in meshes[0]["tools"], f"meshes lists {tool}")
+    for description in (meshes[0]["description"], lighting.description):
+        vertex, _, maps = description.lower().partition("ao maps")
+        ed.check("edit_mesh_colors" in vertex and "bake_ao" in vertex, f"vertex AO route missing from {description}")
+        ed.check("bake_mesh_colors" in maps, f"AO map route missing from {description}")
     guide = await ed.call_raw("read_file", {"path": "jasper://docs/lighting"})
-    for word in ("bake_ao", "occlusion_channels", "sample_mesh_colors"):
+    for word in ("bake_ao", "occlusion_channels", "sample_mesh_colors", "bake_mesh_colors", "ambient_occlusion"):
         ed.check(word in guide.text, f"the lighting guide explains {word}")
 
 

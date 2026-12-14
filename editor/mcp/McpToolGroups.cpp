@@ -16,7 +16,8 @@ std::vector<ToolGroupInfo> buildGroups() {
     std::vector<ToolGroupInfo> groups = {
         {CORE_TOOL_GROUP, "Scenes, GameObjects, components, prefabs, play, views, scripts, assets, build: always listed."},
         {"assets_pipeline", "Asset GUIDs and dependencies, file watching, texture compression and import settings."},
-        {"meshes", "Model import, compression, LODs and captures, mesh audit, render budgets, vertex colors and baked ambient occlusion (edit_mesh_colors)."},
+        {"meshes", "Model import, compression, LODs and captures, mesh audit, render budgets, vertex colors. "
+                   "Bake ambient occlusion on vertices (edit_mesh_colors with bake_ao) or as AO maps (bake_mesh_colors)."},
         {"data_safety", "Scene load reports and autosave backups."},
         {"diagnostics", "Jobs, memory, ECS, logging and crash/hang diagnostics."},
         {"editor_ux", "Undo history, command palette, layouts, search, bookmarks and Scene view tools."},

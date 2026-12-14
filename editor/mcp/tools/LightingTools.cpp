@@ -969,10 +969,10 @@ void registerLightingTools(McpRegistry& registry) {
         ToolDef tool;
         tool.name = "bake_lighting";
         tool.title = "Bake Lighting";
-        tool.description = "Bake Mixed shadows, Baked Indirect, light and reflection probes in edit mode. dirty updates stale data, "
-                           "full rebuilds, reflection_probes captures only, clear deletes. Settings apply in one undo. wait:false "
-                           "returns a job_id for get_job. Colour, intensity and effects need no bake. For vertex AO use "
-                           "edit_mesh_colors with bake_ao. jasper://docs/lighting.";
+        tool.description = "Bake Mixed shadows, Baked Indirect and probes (Edit only). dirty updates stale data, full rebuilds, "
+                           "reflection_probes captures only, clear deletes. Settings undo as one. wait:false gives job_id for "
+                           "get_job. Colour, intensity and effects need no bake. Vertex AO uses edit_mesh_colors with bake_ao. "
+                           "AO maps use bake_mesh_colors. jasper://docs/lighting.";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"mode", withDefault(stringEnum("", {"dirty", "full", "clear", "reflection_probes"}), "dirty")},
