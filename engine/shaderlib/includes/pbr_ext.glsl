@@ -222,6 +222,9 @@ float pbrApplyIorToRoughness(float roughness, float ior){
 // ---------------------------------------------------------------- per-fragment inputs
 
 struct PbrExtInfo{
+    #ifdef LIT_SSAO_IRRADIANCE
+        vec3 diffuseIrradiance; // supplied by Lit, separate from the environment specular
+    #endif
     float specularWeight;        // KHR_materials_specular's factor (dielectric share)
     float ior;
     vec3 f0Dielectric;
@@ -572,12 +575,19 @@ vec3 pbrExtReflection(MaterialInfo info, vec3 n, vec3 v){
 
 // Diffuse irradiance may come from a bent direction. The view term, reflections and
 // additional lobes still use the material's shading normals.
-void pbrExtEnvironment(MaterialInfo info, vec3 n, vec3 v, vec3 envLight, vec3 irradiance, inout vec3 diffuse, inout vec3 specular){
+void pbrExtEnvironment(MaterialInfo info, vec3 n, vec3 v, vec3 envLight, inout vec3 diffuse, inout vec3 specular){
     float NdotV = clampedDot(n, v);
     #ifdef USE_IBL
         vec3 radiance = getSpecularLight(pbrExtReflection(info, n, v), v_position, info.perceptualRoughness * ENV_GGX_LODS);
     #else
         vec3 radiance = envLight;
+    #endif
+    #ifdef LIT_SSAO_IRRADIANCE
+        vec3 irradiance = pbrExtInfo.diffuseIrradiance;
+    #elif defined(USE_IBL)
+        vec3 irradiance = getDiffuseLight(n);
+    #else
+        vec3 irradiance = envLight;
     #endif
     specular += pbrExtEnvSpecular(info, radiance, NdotV);
     diffuse += pbrExtEnvDiffuse(info, irradiance, NdotV);
@@ -601,16 +611,6 @@ void pbrExtEnvironment(MaterialInfo info, vec3 n, vec3 v, vec3 envLight, vec3 ir
         #endif
         pbrExtClearcoatLight += envRadianceGGX(coatRadiance, coatNdotV, pbrExtInfo.clearcoatRoughness, vec3(0.04));
     #endif
-}
-
-// Keep the original entry point for Lit forks.
-void pbrExtEnvironment(MaterialInfo info, vec3 n, vec3 v, vec3 envLight, inout vec3 diffuse, inout vec3 specular){
-    #ifdef USE_IBL
-        vec3 irradiance = getDiffuseLight(n);
-    #else
-        vec3 irradiance = envLight;
-    #endif
-    pbrExtEnvironment(info, n, v, envLight, irradiance, diffuse, specular);
 }
 
 #ifdef PBR_TRANSMISSION
