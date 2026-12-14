@@ -146,6 +146,8 @@ namespace jasperengine{
         float farPlane = 0.0f;
         float depthMin = 0.0f;      // else this depth range maps to black..white
         float depthMax = 1.0f;
+
+        bool operator==(const PassPreviewRequest&) const = default;
     };
 
     struct PassPreviewResult {
@@ -161,6 +163,12 @@ namespace jasperengine{
         int sourceHeight = 0;
         std::string format;
         bool resolved = false;      // read from the resolve image of an MSAA attachment
+
+        // The live debugger and one-shot captures share a single preview target.
+        // A refusal also completes a request, but only the one it names.
+        bool matches(const PassPreviewRequest& expected, uint64_t afterSerial, uint64_t firstFrame = 0) const {
+            return serial > afterSerial && frame >= firstFrame && (ready || unavailable) && request == expected;
+        }
     };
 
     // the counters of one view's frame

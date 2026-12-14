@@ -214,8 +214,10 @@ void SokolPassPreview::request(const PassPreviewRequest& request){
     s.requested = true;
 }
 
-void SokolPassPreview::cancel(){
-    state().requested = false;
+void SokolPassPreview::cancel(const PassPreviewRequest* expected){
+    State& s = state();
+    if (!expected || s.request == *expected)
+        s.requested = false;
 }
 
 bool SokolPassPreview::isRequested(){

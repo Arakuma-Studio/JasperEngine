@@ -33,6 +33,7 @@
 #include "render/SSAOFrameStats.h"
 #include "render/SSAOViews.h"
 #include "render/SystemRender.h"
+#include "render/TextureRender.h"
 #include "window/profiler/DrawSourceLookup.h"
 #include "manager/SceneManager.h"
 #include "profiler/FrameTimes.h"
@@ -1571,18 +1572,62 @@ void capturePassOutputTool(const CallPtr& call){
     request.maxSize = 1024;
     request.depthMin = 0.0f;
     request.depthMax = 1.0f;
-    const uint64_t before = SystemRender::getPassPreview().serial;
-    SystemRender::requestPassPreview(request);
+    // The Frame Debugger refreshes its own selection while this call waits. Other
+    // captures can run concurrently too. Only a completion for our exact request
+    // can supply the image or the refusal, even if a different one finished first.
+    struct Capture {
+        PassPreviewRequest request;
+        uint64_t before;
+        uint64_t firstFrame;
+    };
+    auto capture = std::make_shared<Capture>(Capture{request, SystemRender::getPassPreview().serial, FrameTimes::currentFrame()});
+    SystemRender::requestPassPreview(capture->request);
     App& app = call->ctx().app();
     app.requestContinuousFrames(1.0);
-    call->waitUntil([before, &app](){
+    call->waitUntil([call, capture, viewName, &app](){
+        if (call->cancelled()){
+            SystemRender::cancelPassPreview(capture->request);
+            return false;
+        }
         app.requestContinuousFrames(1.0);
-        return SystemRender::getPassPreview().serial > before;
-    }, 8000, [call, header, mode, maxWidth](bool timedOut) mutable {
         const PassPreviewResult result = SystemRender::getPassPreview();
+        // A tab switch can move Game between a second view and the engine frame.
+        // Follow a named view, but keep explicit numeric tags fixed.
+        if (viewName == "game" || viewName == "scene"){
+            const bool game = viewName == "game";
+            const SceneProject* host = profilerViewHost(call->ctx().project(), game ? GAME_VIEW_ID : SCENE_VIEW_ID);
+            const SSAOViews views = host ? SSAOViews::forScene(app, *host) : SSAOViews{};
+            const uint32_t currentTag = views.tag(game);
+            if (currentTag != capture->request.viewTag){
+                SystemRender::cancelPassPreview(capture->request);
+                capture->request.viewTag = currentTag;
+                capture->before = result.serial;
+                capture->firstFrame = FrameTimes::currentFrame();
+            }
+            if (game != views.primaryGame && !(game ? views.gameVisible : views.sceneVisible)){
+                SystemRender::cancelPassPreview(capture->request);
+                capture->before = result.serial;
+                return false;
+            }
+        }
+        if (result.matches(capture->request, capture->before, capture->firstFrame))
+            return true;
+        // Retry on a competing completion or cancellation, within the original timeout.
+        // Leave an in-progress request alone while its shader builds.
+        if (result.serial != capture->before || !SystemRender::isPassPreviewRequested()){
+            capture->before = result.serial;
+            SystemRender::requestPassPreview(capture->request);
+        }
+        return false;
+    }, 8000, [call, header, capture, maxWidth](bool timedOut) mutable {
         if (timedOut){
-            SystemRender::cancelPassPreview();
+            SystemRender::cancelPassPreview(capture->request);
             call->fail("The pass did not draw again within 8 s (or its preview shader is still building).", header);
+            return;
+        }
+        const PassPreviewResult result = SystemRender::getPassPreview();
+        if (!result.matches(capture->request, capture->before, capture->firstFrame)){
+            call->fail("The preview could not be read back.", header);
             return;
         }
         if (result.unavailable){
@@ -1592,13 +1637,15 @@ void capturePassOutputTool(const CallPtr& call){
             return;
         }
         std::vector<uint8_t> rgba;
-        if (!GraphicUtils::readRenderPixels(SystemRender::getPassPreviewTarget(), result.width, result.height, rgba)){
+        const TextureRender* texture = SystemRender::getPassPreviewTexture();
+        if (!texture || texture->getWidth() != result.width || texture->getHeight() != result.height ||
+            !GraphicUtils::readRenderPixels(SystemRender::getPassPreviewTarget(), result.width, result.height, rgba)){
             call->fail("The preview could not be read back.", header);
             return;
         }
         const size_t count = (size_t)result.width * result.height;
         // depth: the exact range of what the pass wrote maps to black..white
-        if (mode == 2 && count){
+        if (capture->request.mode == 2 && count){
             uint8_t low = 255, high = 0;
             for (size_t i = 0; i < count; i++){
                 low = std::min(low, rgba[i * 4]);

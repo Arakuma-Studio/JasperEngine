@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace jasperengine::editor {
@@ -57,6 +58,7 @@ namespace jasperengine::editor {
         float depthMin = 0.0f;
         float depthMax = 1.0f;
         std::chrono::steady_clock::time_point lastPreview{};
+        std::optional<PassPreviewRequest> requestedPreview;
 
         struct AOInspection {
             bool active = false;

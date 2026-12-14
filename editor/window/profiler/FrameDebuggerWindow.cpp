@@ -73,7 +73,9 @@ void FrameDebuggerWindow::setEnabled(bool on){
     enabled = on;
     if (!on){
         ao = {};
-        SystemRender::cancelPassPreview();
+        if (requestedPreview)
+            SystemRender::cancelPassPreview(*requestedPreview);
+        requestedPreview.reset();
     }
 }
 
@@ -480,26 +482,26 @@ void FrameDebuggerWindow::drawPreview(const PassRecord& pass){
         if (std::strcmp(passes.passes[i].label, pass.label) == 0)
             occurrence++;
     }
-    const auto now = std::chrono::steady_clock::now();
-    if (enabled && !frozen && now - lastPreview > std::chrono::milliseconds(100)){
-        PassPreviewRequest request;
-        request.viewTag = passes.viewTag;
-        request.label = pass.label;
-        request.occurrence = occurrence;
-        request.attachment = attachment;
-        request.mode = mode;
+    PassPreviewRequest request;
+    request.viewTag = passes.viewTag;
+    request.label = pass.label;
+    request.occurrence = occurrence;
+    request.attachment = attachment;
+    request.mode = mode;
+    if (mode == 2){
         request.nearPlane = linearDepth ? nearPlane : 0.0f;
         request.farPlane = linearDepth ? farPlane : 0.0f;
         request.depthMin = depthMin;
         request.depthMax = depthMax;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (enabled && !frozen && now - lastPreview > std::chrono::milliseconds(100)){
         SystemRender::requestPassPreview(request);
+        requestedPreview = request;
         lastPreview = now;
     }
     const PassPreviewResult result = SystemRender::getPassPreview();
-    const bool matches = result.request.label == pass.label && result.request.occurrence == occurrence &&
-                         result.request.viewTag == passes.viewTag && result.request.attachment == attachment &&
-                         result.request.mode == mode && (!ao.active || result.serial > ao.previousSerial);
-    if (!matches){
+    if (!result.matches(request, ao.active ? ao.previousSerial : 0)){
         ImGui::TextDisabled(enabled ? "Preparing the preview..." : "Enable to preview the pass's output.");
         return;
     }
