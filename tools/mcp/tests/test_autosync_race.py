@@ -277,7 +277,9 @@ async def test_completion_outside_a_handler_settles_before_its_result():
         git("config", "user.name", "Agent")
         git("config", "user.email", "agent@example.com")
         git("config", "commit.gpgsign", "false")
-        (ed.project / ".gitignore").write_text(".jasperengine/\n")
+        # appended: the editor's own lines (*.je-tmp) keep "git add -A" off its atomic-write temps
+        with (ed.project / ".gitignore").open("a") as f:
+            f.write("\n.jasperengine/\n")
         (ed.project / "notes.txt").write_text("one\n")
         git("add", "-A")
         git("commit", "-q", "-m", "initial")
