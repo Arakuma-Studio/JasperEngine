@@ -70,12 +70,16 @@ out vec3 v_normal;          // view space
     #endif
 #endif
 
-// a lattice's vertex colour mask (includes/lattice.glsl)
-#if defined(HAS_LATTICE) || defined(USE_FOLIAGE_WIND)
-    #if defined(HAS_VERTEX_COLOR_VEC3)
-        in vec3 a_color;
-    #elif defined(HAS_VERTEX_COLOR_VEC4)
-        in vec4 a_color;
+// Vertex colour can drive a lattice, foliage wind, or the material's occlusion.
+#if defined(HAS_VERTEX_COLOR_VEC3)
+    in vec3 a_color;
+#elif defined(HAS_VERTEX_COLOR_VEC4)
+    in vec4 a_color;
+#endif
+#ifdef GBUFFER_VERTEX_OCCLUSION
+    out vec4 v_color;
+    #if defined(HAS_INSTANCING) && !defined(HAS_COMPACT_INSTANCE)
+        in vec4 i_color;
     #endif
 #endif
 
@@ -124,6 +128,19 @@ vec3 getNormalObj(mat4 boneTransform, vec4 position){
 void main() {
     #ifdef HAS_COMPACT_INSTANCE
         compactInstanceSetup();
+    #endif
+    #ifdef GBUFFER_VERTEX_OCCLUSION
+        // As mesh.vert. Products of mapped channels must be taken after interpolation.
+        #if defined(HAS_VERTEX_COLOR_VEC3)
+            v_color = vec4(a_color, 1.0);
+        #elif defined(HAS_VERTEX_COLOR_VEC4)
+            v_color = a_color;
+        #else
+            v_color = vec4(1.0);
+        #endif
+        #ifdef HAS_INSTANCING
+            v_color *= i_color;
+        #endif
     #endif
     mat4 mvpMatrix = gbufferParams.viewProjectionMatrix * gbufferParams.modelMatrix;
 

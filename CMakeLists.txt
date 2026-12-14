@@ -887,10 +887,30 @@ set_source_files_properties(${EDITOR_DIR}/model/ModelCooker.cpp ${EDITOR_DIR}/mo
     PROPERTIES COMPILE_OPTIONS "${JASPERENGINE_NO_FMA_FLAGS}")
 # and the charts of Generate Lightmap UVs (S105 R15)
 target_compile_options(xatlas PRIVATE ${JASPERENGINE_NO_FMA_FLAGS})
+# libvorbis's encoder with libogg: the export's audio cook re-encodes clips as Ogg Vorbis
+# (editor/audio/AudioCook, libs/vorbis/README.jasper.md). No contraction, so every Linux editor
+# writes the same bytes for the same clip. Editor only: games decode with SoLoud's stb_vorbis.
+add_library(vorbis_encoder STATIC
+    libs/ogg/src/bitwise.c libs/ogg/src/framing.c
+    libs/vorbis/lib/mdct.c libs/vorbis/lib/smallft.c libs/vorbis/lib/block.c libs/vorbis/lib/envelope.c
+    libs/vorbis/lib/window.c libs/vorbis/lib/lsp.c libs/vorbis/lib/lpc.c libs/vorbis/lib/analysis.c
+    libs/vorbis/lib/synthesis.c libs/vorbis/lib/psy.c libs/vorbis/lib/info.c libs/vorbis/lib/floor1.c
+    libs/vorbis/lib/floor0.c libs/vorbis/lib/res0.c libs/vorbis/lib/mapping0.c libs/vorbis/lib/registry.c
+    libs/vorbis/lib/codebook.c libs/vorbis/lib/sharedbook.c libs/vorbis/lib/lookup.c libs/vorbis/lib/bitrate.c
+    libs/vorbis/lib/vorbisenc.c)
+target_include_directories(vorbis_encoder PRIVATE libs/vorbis/lib)
+target_include_directories(vorbis_encoder SYSTEM PUBLIC libs/ogg/include libs/vorbis/include)
+if(NOT WIN32)
+    target_compile_definitions(vorbis_encoder PRIVATE HAVE_ALLOCA_H)
+endif()
+target_compile_options(vorbis_encoder PRIVATE ${EXTERNAL_WARNING_FLAG} ${JASPERENGINE_NO_FMA_FLAGS})
 # The audio analysis (S36, S39's tempo grid): the committed library analysis.json and every agent's
 # numbers are the same on every CPU (arm64 Clang fuses a multiply and an add by default); the
 # decoders and AudioMeter it reads get the same in engine/CMakeLists.txt
 set_source_files_properties(${EDITOR_DIR}/audio/AudioAnalysis.cpp ${EDITOR_DIR}/audio/AudioMusicGrid.cpp
+    PROPERTIES COMPILE_OPTIONS "${JASPERENGINE_NO_FMA_FLAGS}")
+# and the audio cook's converter and spectrum: a cooked clip's bytes are the same on every Linux editor
+set_source_files_properties(${EDITOR_DIR}/audio/AudioCook.cpp ${EDITOR_DIR}/audio/AudioResampler.cpp
     PROPERTIES COMPILE_OPTIONS "${JASPERENGINE_NO_FMA_FLAGS}")
 
 include(${EDITOR_DIR}/terrain/TerrainEditorSources.cmake)
@@ -1812,6 +1832,9 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/audio/AudioMusicGrid.cpp
     ${EDITOR_DIR}/audio/AudioProvenance.cpp
     ${EDITOR_DIR}/audio/MonoWavCook.cpp
+    ${EDITOR_DIR}/audio/AudioCook.cpp
+    ${EDITOR_DIR}/audio/AudioCookSettings.cpp
+    ${EDITOR_DIR}/audio/AudioResampler.cpp
     ${EDITOR_DIR}/audio/LoudnessMonitor.cpp
     ${EDITOR_DIR}/command/type/ShaderGlobalsCmd.cpp
     ${EDITOR_DIR}/command/type/InputActionsCmd.cpp
@@ -2119,6 +2142,7 @@ function(configure_jasperengine_editor_target target_name)
         draco_decoder
         webp_decoder
         woff2_decoder
+        vorbis_encoder
     )
 
     if(WIN32)

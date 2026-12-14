@@ -30,7 +30,10 @@
 #include "subsystem/UIDocumentSystem.h"
 #include "render/LightingTiers.h"
 #include "render/RenderCost.h"
+#include "render/SSAOFrameStats.h"
+#include "render/SSAOViews.h"
 #include "render/SystemRender.h"
+#include "render/TextureRender.h"
 #include "window/profiler/DrawSourceLookup.h"
 #include "manager/SceneManager.h"
 #include "profiler/FrameTimes.h"
@@ -66,15 +69,26 @@ constexpr uint32_t FRAME_TAG = SystemRender::FRAME_STATS_FRAME;
 
 // ------------------------------------------------------------------ views
 
-// The view a tool reads: omitted, the frame the engine draws (the running game while playing,
-// else the Scene view); "game" and "scene" by name; an integer is a raw view tag
+const SceneProject* profilerViewHost(Project* project, uint32_t tag){
+    if (!project)
+        return nullptr;
+    if (tag == FRAME_TAG || tag == GAME_VIEW_ID){
+        const uint32_t playing = project->getPlaySessionSceneId();
+        if (playing != NULL_PROJECT_SCENE)
+            return project->getScene(playing);
+    }
+    return project->getSelectedScene();
+}
+
+// Omitted reads the engine frame. In Edit the Game preview owns that frame when
+// the Scene tab is hidden. Stats, pass lists and captures must agree on its tag.
 bool resolveView(const CallPtr& call, uint32_t& tag, std::string& name){
     const Json& args = call->args();
-    Project* project = call->ctx().project();
-    const bool playing = project && project->isPlaySessionActive();
+    const SceneProject* host = profilerViewHost(call->ctx().project(), FRAME_TAG);
+    const SSAOViews views = host ? SSAOViews::forScene(call->ctx().app(), *host) : SSAOViews{};
     if (!args.contains("view") || args["view"].is_null()){
         tag = FRAME_TAG;
-        name = playing ? "game" : "scene";
+        name = views.primaryGame ? "game" : "scene";
         return true;
     }
     const Json& view = args["view"];
@@ -85,12 +99,12 @@ bool resolveView(const CallPtr& call, uint32_t& tag, std::string& name){
         return true;
     }
     if (view == "game"){
-        tag = playing ? FRAME_TAG : GAME_VIEW_ID;
+        tag = views.tag(true);
         name = "game";
         return true;
     }
     if (view == "scene"){
-        tag = playing ? SCENE_VIEW_ID : FRAME_TAG;
+        tag = views.tag(false);
         name = "scene";
         return true;
     }
@@ -100,7 +114,7 @@ bool resolveView(const CallPtr& call, uint32_t& tag, std::string& name){
 
 Json viewSchema(){
     Json value = {{"type", Json::array({"string", "integer"})},
-                  {"description", "game|scene|tag. Omitted: the engine's frame (game while playing, else scene)."}};
+                  {"description", "game|scene|tag. Omit for the engine's frame."}};
     return value;
 }
 
@@ -349,6 +363,54 @@ Json topObjectsJson(Project* project, const RenderCostFrame& cost, RenderCostMet
                 {"totals", {{"draws", cost.draws}, {"triangles", cost.triangles}}}, {"frame", cost.frame}};
 }
 
+void addSSAOStats(const CallPtr& call, uint32_t tag, Json& data, std::string& text){
+    Project* project = call->ctx().project();
+    const SceneProject* host = profilerViewHost(project, tag);
+    SSAOFrameStats stats{};
+    if (host && host->scene){
+        const SSAOViews views = SSAOViews::forScene(call->ctx().app(), *host);
+        const SceneProject& source = SSAOViews::source(*project, *host);
+        if (tag == views.tag(true) || tag == views.tag(false)){
+            const bool game = tag == views.tag(true);
+            // A tab switch while top_objects waited for draw records can reassign the frame tag.
+            if (data["view"] != (game ? "scene" : "game"))
+                stats = views.snapshot(*project, source, game);
+        }else if (tag != SCENE_VIEW_ID && tag != GAME_VIEW_ID && source.scene){
+            // An explicit tag can also identify another pane.
+            if (std::shared_ptr<RenderSystem> render = source.scene->getSystem<RenderSystem>())
+                stats = render->getViewSSAOStats(tag);
+        }
+    }
+    if (!stats.valid){
+        data["ssao"] = {{"valid", false}, {"active", false}, {"bypassed", false}, {"raw_pass", ""}, {"final_pass", ""},
+                        {"reason", stats.reason}};
+        return;
+    }
+    Json ssao = {{"valid", true}, {"frame", stats.frame}, {"camera", stats.camera}, {"enabled", stats.enabled},
+                 {"requested", stats.requested}, {"effective", stats.effective}, {"active", stats.active}, {"bypassed", stats.bypassed},
+                 {"requested_quality", stats.requestedQuality}, {"quality", stats.quality}, {"samples", stats.samples},
+                 {"draws", stats.draws}, {"receivers", stats.receivers}, {"width", stats.width}, {"height", stats.height},
+                 {"output_width", stats.outputWidth}, {"output_height", stats.outputHeight}, {"normal_source", stats.normalSource},
+                 {"bent_normals", stats.bentNormals}, {"temporal", stats.temporal}, {"history_valid", stats.historyValid},
+                 {"half_resolution", stats.halfResolution}, {"depth_pyramid", stats.depthPyramid},
+                 {"raw_pass", stats.rawPass}, {"final_pass", stats.finalPass}, {"reason", stats.reason}};
+    if (ssao["reason"] == "tier_disabled")
+        ssao["next"] = "Check get_device_info for the active tier and simulation.";
+    else if (ssao["reason"] == "invalid_parameters")
+        ssao["next"] = "Set ssao_radius and ssao_intensity to positive values with set_scene_settings.";
+    else if (stats.cavityValleys)
+        ssao["next"] = "Cavity also darkens creases. Compare with post_processing.cavity_enabled off.";
+    if (stats.enabled){
+        text += std::string(", SSAO ") + stats.requested;
+        if (std::strcmp(stats.requested, stats.effective) != 0)
+            text += std::string(" -> ") + stats.effective;
+        text += " (" + std::to_string(stats.draws) + " draws, " + std::to_string(stats.receivers) + " Lit receivers)";
+        if (stats.reason && *stats.reason)
+            text += std::string(" ") + stats.reason;
+    }
+    data["ssao"] = std::move(ssao);
+}
+
 void getRenderStatsTool(const CallPtr& call){
     uint32_t tag = FRAME_TAG;
     std::string name;
@@ -535,11 +597,13 @@ void getRenderStatsTool(const CallPtr& call){
             data["draw_calls_by_pass"] = now["draw_calls_by_pass"];
             if (!next.empty())
                 data["next"] = next;
+            addSSAOStats(call, tag, data, text);
             text += "; " + std::to_string(cost.rows.size()) + " GameObjects drew in frame " + std::to_string(cost.frame);
             call->ok(text + ".", data);
         });
         return;
     }
+    addSSAOStats(call, tag, data, text);
     const int samples = std::clamp(call->args().value("samples", 1), 1, 120);
     if (samples <= 1){
         call->ok(text + ".", data);
@@ -1428,7 +1492,7 @@ void getGpuPassesTool(const CallPtr& call){
 
 // ------------------------------------------------------------------ capture_pass_output
 
-const char* const PREVIEW_MODES[] = {"color", "alpha", "depth", "r", "g", "b"};
+const char* const PREVIEW_MODES[] = {"color", "alpha", "depth", "r", "g", "b", "visibility"};
 
 void capturePassOutputTool(const CallPtr& call){
     const Json& args = call->args();
@@ -1481,12 +1545,12 @@ void capturePassOutputTool(const CallPtr& call){
     }
     const std::string modeName = args.value("mode", std::string(attachment == 4 ? "depth" : "color"));
     int mode = -1;
-    for (int m = 0; m < 6; m++){
+    for (int m = 0; m <= PassPreviewRequest::VISIBILITY; m++){
         if (modeName == PREVIEW_MODES[m])
             mode = m;
     }
     if (mode < 0){
-        call->fail("mode must be color, alpha, depth, r, g or b.");
+        call->fail("Use color, alpha, depth, r, g, b or visibility for mode.");
         return;
     }
     const int maxWidth = std::clamp(args.value("max_width", 512), 16, 1024);
@@ -1509,18 +1573,62 @@ void capturePassOutputTool(const CallPtr& call){
     request.maxSize = 1024;
     request.depthMin = 0.0f;
     request.depthMax = 1.0f;
-    const uint64_t before = SystemRender::getPassPreview().serial;
-    SystemRender::requestPassPreview(request);
+    // The Frame Debugger refreshes its own selection while this call waits. Other
+    // captures can run concurrently too. Only a completion for our exact request
+    // can supply the image or the refusal, even if a different one finished first.
+    struct Capture {
+        PassPreviewRequest request;
+        uint64_t before;
+        uint64_t firstFrame;
+    };
+    auto capture = std::make_shared<Capture>(Capture{request, SystemRender::getPassPreview().serial, FrameTimes::currentFrame()});
+    SystemRender::requestPassPreview(capture->request);
     App& app = call->ctx().app();
     app.requestContinuousFrames(1.0);
-    call->waitUntil([before, &app](){
+    call->waitUntil([call, capture, viewName, &app](){
+        if (call->cancelled()){
+            SystemRender::cancelPassPreview(capture->request);
+            return false;
+        }
         app.requestContinuousFrames(1.0);
-        return SystemRender::getPassPreview().serial > before;
-    }, 8000, [call, header, mode, maxWidth](bool timedOut) mutable {
         const PassPreviewResult result = SystemRender::getPassPreview();
+        // A tab switch can move Game between a second view and the engine frame.
+        // Follow a named view, but keep explicit numeric tags fixed.
+        if (viewName == "game" || viewName == "scene"){
+            const bool game = viewName == "game";
+            const SceneProject* host = profilerViewHost(call->ctx().project(), game ? GAME_VIEW_ID : SCENE_VIEW_ID);
+            const SSAOViews views = host ? SSAOViews::forScene(app, *host) : SSAOViews{};
+            const uint32_t currentTag = views.tag(game);
+            if (currentTag != capture->request.viewTag){
+                SystemRender::cancelPassPreview(capture->request);
+                capture->request.viewTag = currentTag;
+                capture->before = result.serial;
+                capture->firstFrame = FrameTimes::currentFrame();
+            }
+            if (game != views.primaryGame && !(game ? views.gameVisible : views.sceneVisible)){
+                SystemRender::cancelPassPreview(capture->request);
+                capture->before = result.serial;
+                return false;
+            }
+        }
+        if (result.matches(capture->request, capture->before, capture->firstFrame))
+            return true;
+        // Retry on a competing completion or cancellation, within the original timeout.
+        // Leave an in-progress request alone while its shader builds.
+        if (result.serial != capture->before || !SystemRender::isPassPreviewRequested()){
+            capture->before = result.serial;
+            SystemRender::requestPassPreview(capture->request);
+        }
+        return false;
+    }, 8000, [call, header, capture, maxWidth](bool timedOut) mutable {
         if (timedOut){
-            SystemRender::cancelPassPreview();
+            SystemRender::cancelPassPreview(capture->request);
             call->fail("The pass did not draw again within 8 s (or its preview shader is still building).", header);
+            return;
+        }
+        const PassPreviewResult result = SystemRender::getPassPreview();
+        if (!result.matches(capture->request, capture->before, capture->firstFrame)){
+            call->fail("The preview could not be read back.", header);
             return;
         }
         if (result.unavailable){
@@ -1530,13 +1638,15 @@ void capturePassOutputTool(const CallPtr& call){
             return;
         }
         std::vector<uint8_t> rgba;
-        if (!GraphicUtils::readRenderPixels(SystemRender::getPassPreviewTarget(), result.width, result.height, rgba)){
+        const TextureRender* texture = SystemRender::getPassPreviewTexture();
+        if (!texture || texture->getWidth() != result.width || texture->getHeight() != result.height ||
+            !GraphicUtils::readRenderPixels(SystemRender::getPassPreviewTarget(), result.width, result.height, rgba)){
             call->fail("The preview could not be read back.", header);
             return;
         }
         const size_t count = (size_t)result.width * result.height;
         // depth: the exact range of what the pass wrote maps to black..white
-        if (mode == 2 && count){
+        if (capture->request.mode == 2 && count){
             uint8_t low = 255, high = 0;
             for (size_t i = 0; i < count; i++){
                 low = std::min(low, rgba[i * 4]);
@@ -1793,15 +1903,14 @@ void registerProfilerTools(McpRegistry& registry){
         tool.name = "capture_pass_output";
         tool.title = "Capture Pass Output";
         tool.description =
-            "An image of what one pass of the frame wrote (get_gpu_passes lists them): pass index or label (+occurrence), an "
-            "attachment, mode color|alpha|depth (min-max normalised)|r|g|b. MSAA colour reads its resolve image; swapchain and "
-            "MSAA depth passes reply preview_unavailable with the reason.";
+            "Capture a pass from get_gpu_passes by index or label. Use visibility for grayscale screen AO. Depth is "
+            "min-max normalised. MSAA colour uses its resolve image. Swapchain and MSAA depth previews are unavailable.";
         tool.inputSchema = object({
             {"view", viewSchema()},
             {"pass", Json{{"type", Json::array({"integer", "string"})}, {"description", "Index or label."}}},
             {"occurrence", withDefault(integer("With a label: which of its passes.", 0, 4096), 0)},
             {"attachment", stringEnum("Default color0 (depth when none).", {"color0", "color1", "color2", "color3", "depth"})},
-            {"mode", stringEnum("Default color (depth for depth).", {"color", "alpha", "depth", "r", "g", "b"})},
+            {"mode", stringEnum("Default color (depth for depth).", {"color", "alpha", "depth", "r", "g", "b", "visibility"})},
             {"max_width", withDefault(integer("", 16, 1024), 512)}
         }, {"pass"});
         tool.annotations.readOnly = true;

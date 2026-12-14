@@ -161,6 +161,23 @@ TEST(Preservation, Retire) {
     EXPECT_FALSE(store->holds(player, "light", "areaSize"));
 }
 
+TEST(Preservation, RemovingAndRestoringAComponentKeepsItsNeighbours) {
+    PreservedStore store;
+    const Entity entity = 1001;
+    store.restorePreservedComponent(entity, "first", YAML::Load("{value: one}"), 0);
+    store.restorePreservedComponent(entity, "second", YAML::Load("{value: two}"), 1);
+    store.restorePreservedComponent(entity, "third", YAML::Load("{value: three}"), 2);
+    const YAML::Node first = store.preservedComponent(entity, "first");
+    ASSERT_TRUE(store.removePreservedComponent(entity, "first"));
+    EXPECT_EQ(store.preservedComponent(entity, "second")["value"].Scalar(), "two");
+    EXPECT_EQ(store.preservedComponent(entity, "third")["value"].Scalar(), "three");
+    store.restorePreservedComponent(entity, "first", first, 0);
+    EXPECT_EQ(store.preservedComponentNames(entity), (std::vector<std::string>{"first", "second", "third"}));
+    EXPECT_EQ(store.preservedComponent(entity, "first")["value"].Scalar(), "one");
+    EXPECT_EQ(store.preservedComponent(entity, "second")["value"].Scalar(), "two");
+    EXPECT_EQ(store.preservedComponent(entity, "third")["value"].Scalar(), "three");
+}
+
 TEST(Preservation, SingleComponentCopiesLeaveUnknownComponentsOut) {
     DecodedScene decoded = decodeSceneFile(fixture("data-safety/future.scene"));
     Scene* scene = decoded.scene->scene;

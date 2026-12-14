@@ -7,11 +7,11 @@
 // directional light. "The hit" is the floor pixels where the SSR debug view Reflection shows the
 // box's white at full confidence. Each test compares two renders of the same frame through the
 // same SSR path; Intensity 0 is SSR's composite with no reflection (every pixel returned as the
-// colour pass drew it). Only engine API older than the change is used here, so these tests run
-// on the commit before it too (the red controls of the fixes).
+// colour pass drew it).
 
 #include "Engine.h"
 #include "Scene.h"
+#include "SceneSettings.h"
 #include "component/MeshComponent.h"
 #include "object/Camera.h"
 #include "object/Light.h"
@@ -22,10 +22,12 @@
 #include "object/environment/Skybox.h"
 #include "shader/ShaderUniforms.h"
 #include "profiler/GpuMemory.h"
+#include "render/SSAOFrameStats.h"
 #include "render/SystemRender.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/Material.h"
+#include "texture/MaterialPbr.h"
 
 #include "GpuEnvironment.h"
 #include "HeadlessContext.h"
@@ -374,24 +376,197 @@ TEST_F(SSRCompositeGpu, ScreenOcclusionWeighsTheSwap){
     scene.setSSAOEnabled(true);
     scene.setSSAORadius(1.0f);
     scene.setSSAOIntensity(2.0f);
-    ASSERT_TRUE(render());
+    for (SSAOMethod method : {SSAOMethod::CLASSIC, SSAOMethod::CORTAO}){
+        const char* name = method == SSAOMethod::CLASSIC ? "classic" : "cortao";
+        SCOPED_TRACE(name);
+        scene.setSSAOMethod(method);
+        scene.setSSAODebug(false);
+        ASSERT_TRUE(render());
 
-    // the Occlusion view (no occlusion map here: SSAO alone) is the AO buffer the colour pass read
-    const std::vector<uint8_t> occlusion = shot(VIEW_OCCLUSION);
-    scene.setSSAODebug(true);
-    const std::vector<uint8_t> ssao = shot(VIEW_OFF, 0.0f);
-    std::vector<size_t> surface;
-    bool occluded = false;
-    for (size_t p = 0; p < occlusion.size() / 4; p++){
-        // the background is black in the debug views
-        if (occlusion[p * 4] == 0 && occlusion[p * 4 + 1] == 0 && occlusion[p * 4 + 2] == 0)
-            continue;
-        surface.push_back(p);
-        occluded = occluded || occlusion[p * 4] < 200;
+        // the Occlusion view (no occlusion map here: SSAO alone) is the AO buffer the colour pass read
+        const std::vector<uint8_t> occlusion = shot(VIEW_OCCLUSION);
+        scene.setSSAODebug(true);
+        const std::vector<uint8_t> ssao = shot(VIEW_OFF, 0.0f);
+        const SSAOFrameStats stats = scene.getSystem<RenderSystem>()->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME);
+        ASSERT_TRUE(stats.active) << stats.reason;
+        EXPECT_STREQ(stats.effective, name);
+        if (method == SSAOMethod::CORTAO){
+            EXPECT_STREQ(stats.normalSource, "gbuffer");
+        }
+        std::vector<size_t> surface;
+        bool occluded = false;
+        for (size_t p = 0; p < occlusion.size() / 4; p++){
+            // the background is black in the debug views
+            if (occlusion[p * 4] == 0 && occlusion[p * 4 + 1] == 0 && occlusion[p * 4 + 2] == 0)
+                continue;
+            surface.push_back(p);
+            occluded = occluded || occlusion[p * 4] < 200;
+        }
+        ASSERT_GE(surface.size(), MIN_HIT_PIXELS);
+        EXPECT_TRUE(occluded) << "SSAO darkens the floor at the box's foot";
+        EXPECT_LE(ssrMeasured("screen occlusion", ssrMaxDiff(occlusion, ssao, surface)), 2);
     }
-    ASSERT_GE(surface.size(), MIN_HIT_PIXELS);
-    EXPECT_TRUE(occluded) << "SSAO darkens the floor at the box's foot";
-    EXPECT_LE(ssrMeasured("screen occlusion", ssrMaxDiff(occlusion, ssao, surface)), 2);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The G-buffer stores material visibility. The composite must apply the selected combination
+// exactly once, including when the lighting pass receives a packed bent direction.
+TEST_F(SSRCompositeGpu, CortaoCombinesMaterialAndScreenVisibilityInTheSwap){
+    JASPER_REQUIRE_GPU();
+    build();
+    scene.setSSRMaxSteps(8);
+    auto& buffer = scene.getComponent<MeshComponent>(floor->getEntity()).buffer;
+    Attribute* colors = buffer.getAttribute(AttributeType::COLOR);
+    ASSERT_NE(colors, nullptr);
+    for (unsigned int i = 0; i < colors->getCount(); ++i)
+        buffer.setVector4(i, colors, Vector4(0.5f, 0.1f, 0.3f, 0.5f));
+    static std::vector<uint8_t> grey;
+    setFloorMaterial([](Material& m){
+        m.occlusionTexture = Texture("ssr-composite-ao-grey", ssrImage(grey, 4, 4, {0x808080FFu}));
+        auto& masks = m.pbr.edit().vertexColor;
+        masks.use = VertexColorUse::MASKS;
+        masks.r = masks.a = VertexColorTarget::OCCLUSION;
+    });
+    constexpr int baked = 32; // 128 (map) * 0.5 (R) * 0.5 (A)
+    const auto material = shot(VIEW_OCCLUSION);
+    ASSERT_FALSE(material.empty());
+
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    scene.setSSAOEnabled(true);
+    scene.setSSAOBentNormals(true);
+    scene.setSSAORadius(1.0f);
+    scene.setSSAOIntensity(2.0f);
+    scene.setSSAODebug(true);
+    const auto screen = shot(VIEW_OFF, 0.0f);
+    scene.setSSAODebug(false);
+    const auto product = shot(VIEW_OCCLUSION);
+    scene.setSSAOCombine(SSAOCombine::MINIMUM);
+    const auto minimum = shot(VIEW_OCCLUSION);
+    ASSERT_EQ(screen.size(), material.size());
+    ASSERT_EQ(product.size(), material.size());
+    ASSERT_EQ(minimum.size(), material.size());
+    int overlap = 0, worstProduct = 0, worstMinimum = 0;
+    for (size_t i = 0; i < material.size(); i += 4){
+        if (material[i] != baked)
+            continue; // only the floor has this map and vertex mask
+        const int expected = (baked * screen[i] + 127) / 255;
+        worstProduct = std::max(worstProduct, std::abs(product[i] - expected));
+        worstMinimum = std::max(worstMinimum, std::abs(minimum[i] - std::min<int>(baked, screen[i])));
+        if (screen[i] > 40 && screen[i] < 220)
+            ++overlap;
+    }
+    EXPECT_GT(overlap, 20) << "the map and screen occlusion must overlap at the foot of the box";
+    EXPECT_LE(worstProduct, 2);
+    EXPECT_LE(worstMinimum, 2);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// With SSR off, only Lit can combine the two visibilities. Red is entirely ambient
+// and blue entirely direct, so the same contact pixels exercise both lighting paths.
+TEST_F(SSRCompositeGpu, CortaoCombinesMaterialAndScreenVisibilityInLit){
+    JASPER_REQUIRE_GPU();
+    scene.setSSREnabled(false);
+    scene.setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
+    build(0.9f);
+    sun.setColor(0.0f, 0.0f, 1.0f);
+    scene.setGlobalIllumination(0.6f, Vector3(1.0f, 0.0f, 0.0f));
+    static std::vector<uint8_t> pixels;
+    setFloorMaterial([](Material& m){
+        m.metallicFactor = 0.0f;
+        m.occlusionTexture = Texture("lit-cortao-occlusion", ssrImage(pixels, 4, 4, {0x808080FFu}));
+    });
+    const auto material = shot(VIEW_OFF);
+    ASSERT_FALSE(material.empty());
+
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    scene.setSSAOEnabled(true);
+    scene.setSSAORadius(1.0f);
+    scene.setSSAOIntensity(2.0f);
+    scene.setSSAODebug(true);
+    const auto screen = shot(VIEW_OFF);
+    scene.setSSAODebug(false);
+    scene.setSSAOCombine(SSAOCombine::MULTIPLY);
+    const auto product = shot(VIEW_OFF);
+    scene.setSSAOCombine(SSAOCombine::MINIMUM);
+    const auto minimum = shot(VIEW_OFF);
+    const auto stats = scene.getSystem<RenderSystem>()->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME);
+    ASSERT_TRUE(stats.active) << stats.reason;
+    EXPECT_STREQ(stats.effective, "cortao");
+    EXPECT_STREQ(stats.normalSource, "prepass");
+    ASSERT_EQ(screen.size(), material.size());
+    ASSERT_EQ(product.size(), material.size());
+    ASSERT_EQ(minimum.size(), material.size());
+
+    int overlap = 0, worstProduct = 0, worstMinimum = 0, worstDirect = 0;
+    for (size_t i = 0; i < material.size(); i += 4){
+        // Exclude the white box, black background and fully open or blocked pixels.
+        if (material[i + 1] != 0 || material[i] < 60 || material[i + 2] < 40 || screen[i] < 40 || screen[i] > 220)
+            continue;
+        ++overlap;
+        // The baseline already contains the map's 128/255 visibility. Apply the
+        // ratio in linear light, accounting for Lit's 2.2 output gamma (srgb.glsl).
+        const int expectedProduct = (int)std::lround(material[i] * std::pow(screen[i] / 255.0, 1.0 / 2.2));
+        const int expectedMinimum = (int)std::lround(material[i] * std::pow(std::min(1.0, screen[i] / 128.0), 1.0 / 2.2));
+        worstProduct = std::max(worstProduct, std::abs(product[i] - expectedProduct));
+        worstMinimum = std::max(worstMinimum, std::abs(minimum[i] - expectedMinimum));
+        worstDirect = std::max({worstDirect, std::abs(product[i + 2] - material[i + 2]), std::abs(minimum[i + 2] - material[i + 2])});
+    }
+    EXPECT_GT(overlap, 20) << "expected partial contact occlusion at the foot of the box";
+    EXPECT_LE(ssrMeasured("Lit Multiply", worstProduct), 2);
+    EXPECT_LE(ssrMeasured("Lit Minimum", worstMinimum), 2);
+    EXPECT_LE(ssrMeasured("Lit direct light", worstDirect), 1);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(SSRCompositeGpu, CortaoOccludesOnlyTheEnvironmentOfCoatAndSheen){
+    JASPER_REQUIRE_GPU();
+    scene.setSSREnabled(false);
+    scene.setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
+    build(0.65f);
+    sun.setColor(0.0f, 0.0f, 1.0f);
+    scene.setGlobalIllumination(0.6f, Vector3(1.0f, 0.0f, 0.0f));
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    scene.setSSAORadius(1.0f);
+    scene.setSSAOIntensity(2.0f);
+    for (bool coat : {false, true}){
+        SCOPED_TRACE(coat ? "clearcoat" : "sheen");
+        setFloorMaterial([coat](Material& m){
+            m.metallicFactor = 0.0f;
+            m.baseColorFactor = Vector4(0.08f, 0.08f, 0.08f, 1.0f);
+            auto& pbr = m.pbr.edit();
+            pbr.sheen.enabled = !coat;
+            pbr.sheen.color = Vector3(1.0f, 1.0f, 1.0f);
+            pbr.sheen.roughness = 0.5f;
+            pbr.clearcoat.enabled = coat;
+            pbr.clearcoat.factor = 1.0f;
+            pbr.clearcoat.roughness = 0.4f;
+        });
+        scene.setSSAOEnabled(false);
+        const auto open = shot(VIEW_OFF);
+        scene.setSSAOEnabled(true);
+        scene.setSSAOBentNormals(coat);
+        scene.setSSAODebug(true);
+        const auto mask = shot(VIEW_OFF);
+        scene.setSSAODebug(false);
+        const auto shaded = shot(VIEW_OFF);
+        ASSERT_FALSE(open.empty());
+        ASSERT_EQ(open.size(), mask.size());
+        ASSERT_EQ(open.size(), shaded.size());
+        ASSERT_STREQ(scene.getSystem<RenderSystem>()->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME).effective, "cortao");
+        int samples = 0, ambientError = 0, directError = 0;
+        for (size_t i = 0; i < open.size(); i += 4){
+            // Only the floor receives red ambient and blue direct light, with no green.
+            if (open[i + 1] || open[i] < 30 || open[i + 2] < 10 || mask[i] < 40 || mask[i] > 220)
+                continue;
+            ++samples;
+            const int expected = (int)std::lround(open[i] * std::pow(mask[i] / 255.0, 1.0 / 2.2));
+            ambientError = std::max(ambientError, std::abs(shaded[i] - expected));
+            directError = std::max(directError, std::abs(shaded[i + 2] - open[i + 2]));
+        }
+        EXPECT_GT(samples, 20);
+        EXPECT_LE(ambientError, 2);
+        EXPECT_LE(directError, 1);
+    }
     EXPECT_NO_ENGINE_ERRORS();
 }
 

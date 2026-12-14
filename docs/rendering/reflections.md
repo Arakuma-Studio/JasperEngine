@@ -44,9 +44,10 @@ everywhere and the pillars' exact reflection where SSR sees them, never both on 
 
 The swap is weighed as the surface's own reflection is:
 
-- by its **ambient occlusion**: the material's occlusion map (on the UV set the material names,
-  through Stochastic Tiling when the material uses it), a painted terrain's occlusion, and SSAO.
-  A crevice that is dark without SSR stays dark with it;
+- by its **ambient occlusion**. The material uses the occlusion map on its chosen UV set
+  (through Stochastic Tiling when enabled), vertex masks and any terrain or voxel occlusion.
+  The scene's [Combine](lighting.md#combining-and-checking-ao) setting applies screen AO
+  with Multiply or Minimum. A crevice that is dark without SSR stays dark with it.
 - by the **fog** in front of it (distance fog, or the height fog): a reflection far away fades with
   the surface into the fog.
 
@@ -87,7 +88,7 @@ Debug View (`ssr_debug_mode`):
 | 5 | Albedo | the G-buffer's base colour |
 | 6 | Environment Specular | the reflection SSR swaps out (sky, probe or ambient), rebuilt per pixel |
 | 7 | Reflection Source | what SSR swaps against, by colour (below) |
-| 8 | Occlusion | the occlusion the swap is weighed by (occlusion map x terrain x SSAO) |
+| 8 | Occlusion | the combined visibility that weights the swap, including screen AO |
 
 Reflection Source colours: **blue** the sky, **red, green, yellow, cyan** a probe in slot 0, 1,
 2, 3 (darker where the probe blends into the sky at its box edge), **orange** a probe without a

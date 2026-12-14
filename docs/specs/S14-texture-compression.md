@@ -717,3 +717,13 @@ alternative, recorded here).
     and `editor_status` repeats it in `next`; a reopen writes nothing. Pixel Art Mode's import of
     an added image (S42 R1) still writes what its pixels decide. A meta write whose bytes equal the
     file's writes nothing, and a meta without `metaVersion` (another program's) does not gain one.
+31. **A sprite's other textures, and a corrected inference written again (coordinator decision 2026-12-13, #1127).**
+    R2's "SpriteComponent/Tilemap/particle → `sprite`" reached every texture of such an entity's Mesh: a
+    custom sprite shader's gold, noise or mask cooked without mips. Only the image the component draws
+    (the Mesh's `baseColorTexture`) is a sprite now; its other textures are what their slots say. A
+    shader texture's `@texture` line decides it in scenes, extra passes and `.material` files too (their
+    references are named `shaderTextures.<uniform>`, which R2 did not read before), a `library:` shader's
+    included. A stored block that is an inference and nothing else, whose reason names a reference the
+    current rule reads as another type or sRGB, is inferred again once and the Console says so file by
+    file (`editor_status` repeats it); any other block, one whose reference is gone, and an explicit
+    type stay as they are. A texture used both as a sprite's image and by a mesh is still a sprite.
