@@ -2658,10 +2658,8 @@ namespace jasperengine{
 		uint32_t sceneDepthIdleUpdates = 0;
 		uint32_t sceneColorIdleUpdates = 0;
 		bool sceneColorReaders = false;        // the colour readers kept (sceneColorRedirectAllowed's)
-		// the loaded opaque meshes whose depth the SSR G-buffer does not hold as the depth
-		// pre-pass draws it (a library @depth program or depth fork moving or clipping them,
-		// the opaque submeshes of a split mesh): a pass reading the scene depth with one of
-		// them visible makes its own pre-pass instead of taking the G-buffer's
+		// A visible mesh whose depth differs due to displacement, clipping,
+		// stencil or split queues requires a separate scene depth prepass.
 		std::unordered_set<Entity> gbufferDepthMismatch;
 		// which submeshes a drawMesh / drawMeshDepth call draws: a split mesh
 		// (MeshComponent::splitQueues) draws its opaque ones in the opaque queue and the
