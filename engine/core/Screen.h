@@ -30,6 +30,7 @@ namespace jasperengine {
         bool extraInPixels = false;   // extraInsets in view pixels instead of canvas units
     };
 
+    // Screen.cpp's sameResult compares every member (a structured binding of all of them)
     struct SafeAreaResult {
         Rect safeArea;                // canvas, extras included
         Rect deviceSafeArea;          // canvas, without extras
