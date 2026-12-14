@@ -219,8 +219,8 @@
             "reason": "S106 §6.1's cap for check_level (860 measured on the S106 gate); scene-check-presets-build-content R18 moved it to core with its scopes and fixes (only, epsilon, fix, output) and the scene rules: 1112 measured"
         },
         "bake_lighting": {
-            "limit": 1615,
-            "reason": "Baked probes and indirect R54 keeps the eight settings and reflection probe controls on the same bake tool. The handler validates ranges."
+            "limit": 1613,
+            "reason": "Baked probes and indirect R54 keeps the eight settings and reflection probe controls on one tool. The listing uses 1613 characters including the two baked AO routes."
         }
     },
     "core_trades": [
