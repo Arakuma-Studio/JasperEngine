@@ -381,19 +381,26 @@ async def test_pending_import_logs_no_error():
 
 
 
+def fresh_clone(project: Path) -> Path:
+    """What a clone has of the editor's own files: no shader list cache either (the report's copy)"""
+    (project / ".jasperengine" / "shader-lists.yaml").unlink(missing_ok=True)
+    return project
+
+
 async def test_play_during_first_import_logs_no_error():
     """A game port's report (no issue): a fresh clone (no .jasperengine/imported): get_build_info, the scene
     placing its FBX models opened and played at once. Before any "Importing" line the Console had "Model
     file not found: <project>/.jasperengine/imported/...fbx.glb" and "Can't load GLTF model ... File open
     error", 73 errors for 4 files: get_build_info's shader list loaded each unimported model on the main
     thread, at every read."""
-    project = await import_project_copy()
+    project = fresh_clone(await import_project_copy())
     async with Editor(project=str(project), label="import-play", env={DELAY_ENV: "3000"}) as ed:
         cursor = (await ed.call("read_console", limit=1)).get("next_cursor")
         started = time.monotonic()
         info = await ed.call("get_build_info")
         print(f"[import-play] get_build_info took {time.monotonic() - started:.2f} s, shader_list_ms "
-              f"{info.get('shader_list_ms')}, shaders_complete {info.get('shaders_complete')}")
+              f"{info.get('shader_list_ms')}, scenes read {info.get('shader_list_scenes_read')}, shaders_complete "
+              f"{info.get('shaders_complete')}, pending {info.get('shaders_pending_scenes')}, scenes {info.get('scenes')}")
         sid = (await ed.call("open_scene", scene=IMPORT_SCENE))["scene"]["id"]
         await ed.call("play", action="start", scene=sid, timeout_seconds=300)
         try:
@@ -413,15 +420,16 @@ async def test_shader_list_waits_for_the_first_imports():
     """The same fresh clone: get_build_info answered its shader list complete without the variants of the
     models whose first import had not landed, and generate_shaders built that short list. Now the list
     says it is not complete until the imports land, and both name what an imported copy names."""
-    project = await import_project_copy()
+    project = fresh_clone(await import_project_copy())
     async with Editor(project=str(project), label="import-list", env={DELAY_ENV: "3000"}) as ed:
         first = await ed.call("get_build_info", include_shaders=True)
         ed.check(not first["shaders_complete"], f"the list waits for the imports: complete {first['shaders_complete']}, "
-                                                 f"pending {first.get('shaders_pending_scenes')}, {len(first['shaders'])} shaders")
+                                                 f"pending {first.get('shaders_pending_scenes')}, read {first.get('shader_list_scenes_read')}, "
+                                                 f"scenes {first.get('scenes')}, {len(first['shaders'])} shaders")
         waited = listed(await build_info(ed))
         reference = listed(await build_info(ed))
         ed.check_eq(sorted(waited), sorted(reference), "the list it completes is the imported copy's")
-    project = await import_project_copy()
+    project = fresh_clone(await import_project_copy())
     async with Editor(project=str(project), label="import-generate", env={DELAY_ENV: "3000"}) as ed:
         built, _ = await generated(ed, ed.scratch.root / "fresh-shaders")
         imported = listed(await build_info(ed))
