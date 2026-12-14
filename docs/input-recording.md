@@ -37,7 +37,9 @@ player:
 
 The player waits for "Engine ready:", runs at the file's `fixed_fps`, logs `[input] begin`,
 `[input] shot`, `[input] done` (or `[input] failed`) and exits 0, 10 when a step failed, or 11 when a
-checkpoint differed with `--input-strict`. Real input is ignored meanwhile unless
+checkpoint differed with `--input-strict`. A file with `shot` steps makes the player draw offscreen
+from its first frame, as `--screenshot` does, so a shot has every object the window shows; a shot that
+would leave one out fails instead. Real input is ignored meanwhile unless
 `--input-allow-real`. On the web the file is a content path or a same-origin URL
 (`?input-script=/tests/menu.input.json&quit-after-input`), fetched before the start scene loads; a
 fetch that fails exits 10 naming the URL. From the editor, `run_build {input_script, resolutions,

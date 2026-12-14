@@ -20938,6 +20938,8 @@ void RenderSystem::update(double dt){
     spriteBatchStats = SpriteBatchStats();
     updateSpriteBatches();
 
+    // scripts' applied pixel writes go up first: a texture they made again in place is seen below
+    TexturePool::flushPixelUploads();
     // a GPU texture went stale or was made again since the last update: whoever bound one looks
     const uint32_t rebindEpoch = TexturePool::getRebindEpoch();
     const bool rendersMayBeOutdated = rebindEpoch != rebindEpochSeen;

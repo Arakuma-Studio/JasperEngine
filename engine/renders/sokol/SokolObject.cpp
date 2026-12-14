@@ -89,6 +89,12 @@ namespace {
     // result is kept (a cached shadow slot, a probe capture) draws again when it grew meanwhile
     uint32_t waitingDraws = 0;
 
+    // a capture frame's draws left out because the object was made for the window only: it has its
+    // swapchain pipeline and none for the offscreen target (SokolObject::watchWindowOnlyDraws)
+    bool watchingWindowOnly = false;
+    uint32_t windowOnlyDraws = 0;
+    std::string windowOnlyFirst;
+
     void destroyPipeline(sg_pipeline pipeline){
         if (pipeline.id == SG_INVALID_ID)
             return;
@@ -880,6 +886,40 @@ uint32_t SokolObject::getWaitingDrawCount(){
     return waitingDraws;
 }
 
+void SokolObject::noteWindowOnlyDraw(PipelineType pipType) const{
+    PipelineType window;
+    if (pipType == PIP_RTT)
+        window = PIP_DEFAULT;
+    else if (pipType == PIP_RTT_NODEPTH)
+        window = PIP_DEFAULT_NODEPTH;
+    else
+        return;
+    if (pipelines[pipelineIndex(window)].id == SG_INVALID_ID)
+        return;
+    windowOnlyDraws++;
+    if (windowOnlyDraws <= 3){
+        if (!windowOnlyFirst.empty())
+            windowOnlyFirst += ", ";
+        windowOnlyFirst += std::string(pipType == PIP_RTT ? "PIP_RTT" : "PIP_RTT_NODEPTH") + " of shader " + std::to_string(shader.id);
+    }
+}
+
+void SokolObject::watchWindowOnlyDraws(bool watch){
+    watchingWindowOnly = watch;
+    if (watch){
+        windowOnlyDraws = 0;
+        windowOnlyFirst.clear();
+    }
+}
+
+uint32_t SokolObject::getWindowOnlyDrawCount(){
+    return windowOnlyDraws;
+}
+
+const std::string& SokolObject::describeWindowOnlyDraws(){
+    return windowOnlyFirst;
+}
+
 uint32_t SokolObject::getPipelineId(PipelineType pipType) const{
     const int index = pipelineIndex(pipType);
     return index < PIPELINE_TYPES ? pipelines[index].id : (uint32_t)SG_INVALID_ID;
@@ -1506,6 +1546,8 @@ bool SokolObject::beginDraw(PipelineType pipType, bool disableFaceCulling, bool 
         sg_query_pipeline_state(selectedPipeline) != SG_RESOURCESTATE_VALID){
         drawWaiting = selectedPipeline.id != SG_INVALID_ID && sg_query_pipeline_state(selectedPipeline) == SG_RESOURCESTATE_ALLOC;
         waitingDraws += drawWaiting ? 1 : 0;
+        if (watchingWindowOnly && selectedPipeline.id == SG_INVALID_ID)
+            noteWindowOnlyDraw(pipType);
         return false;
     }
     // A pipeline outlives the shader it was built on when the shader goes before the objects

@@ -258,6 +258,9 @@ namespace jasperengine{
         static uint32_t getShaderHandleId(ShaderRender* shader);
 
         static void scheduleCleanup(void (*cleanupFunc)(void* cleanupData), void* cleanupData, int32_t numFramesToDefer = 0);
+        // cleanupFunc runs once every command queued so far, from any thread, has run (at once when
+        // none waits): the bytes a creation queued on the loading thread reads stay until then
+        static void scheduleCleanupAfterQueue(void (*cleanupFunc)(void* cleanupData), void* cleanupData);
         static void addQueueCommand(void (*custom_cb)(void* custom_data), void* custom_data);
     };
 }
