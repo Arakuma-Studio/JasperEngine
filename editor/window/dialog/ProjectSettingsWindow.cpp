@@ -3072,6 +3072,7 @@ namespace {
             case DeviceOverride::LodBias: return 0.75f;
             case DeviceOverride::ShadowLodBias: return 0.75f;
             case DeviceOverride::LitQuality: return 0.0f;
+            case DeviceOverride::SSAOQuality: return 1.0f;
             case DeviceOverride::TextureQuality: return 1.0f;
             case DeviceOverride::TargetFrameRate: return 30.0f;
             case DeviceOverride::MaxPixelLights: return 4.0f;
@@ -3126,6 +3127,7 @@ namespace {
                 break;
             }
             case DeviceOverride::ShadowQuality:
+            case DeviceOverride::SSAOQuality:
             case DeviceOverride::LitQuality: {
                 int index = std::clamp((int)value, 0, info.nameCount - 1);
                 if (ImGui::Combo("##Cell", &index, info.names, info.nameCount)) value = (float)index;
@@ -3265,9 +3267,8 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
             ImGui::EndTable();
         }
     }
-    for (int f = 0; f < DEVICE_OVERRIDE_COUNT; f++) {
-        const DeviceOverride field = (DeviceOverride)f;
-        if (!beginTierRow()) continue;
+    auto drawTierRow = [&](DeviceOverride field) {
+        if (!beginTierRow()) return;
         bool changed = false;
         for (int t = 0; t < DEVICE_TIER_COUNT; t++)
             changed = changed || d.tiers[g][t].get(field) != defaults.tiers[g][t].get(field);
@@ -3276,7 +3277,7 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
             for (int t = 0; t < DEVICE_TIER_COUNT; t++)
                 d.tiers[g][t].set(field, defaults.tiers[g][t].get(field));
         }
-        ImGui::PushID(f);
+        ImGui::PushID((int)field);
         if (tierTable("##DeviceTierRow")) {
             for (int t = 0; t < DEVICE_TIER_COUNT; t++) {
                 ImGui::TableNextColumn();
@@ -3289,6 +3290,13 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
             ImGui::EndTable();
         }
         ImGui::PopID();
+    };
+    // Keep the cap next to its switch without changing the saved field numbers.
+    for (int f = 0; f < DEVICE_OVERRIDE_COUNT; f++) {
+        const DeviceOverride field = (DeviceOverride)f;
+        if (field == DeviceOverride::SSAOQuality) continue;
+        drawTierRow(field);
+        if (field == DeviceOverride::SSAO) drawTierRow(DeviceOverride::SSAOQuality);
     }
 }
 

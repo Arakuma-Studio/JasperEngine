@@ -1237,14 +1237,14 @@ Jobs of `ci.yml`; a lane's command is also its repro.
 | `linux` | `WERROR=1 tools/build.sh linux`; its editor install feeds `mcp` and `smoke` |
 | `unit` (two jobs per test binary: `core-1`, `core-2`; `editor-1`, `editor-2`) | `UNIT_SHARD=<k>/2 UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>' WERROR=1 tools/build.sh unit-tests`, plus in `core-1` the scalar picking rerun and, when planned, the crash ctests (`UNIT_CTEST=crash`: "Native crash diagnostics"); each part after compiling half the objects (`UNIT_BUILD_PART=<k>/2`) and taking the other half from the other part (below); in the advisory run with `--gtest_shuffle --gtest_random_seed=<seed>` added (below) |
 | `asan` (one job per test binary: `core`, `editor`) | `SANITIZE=address,undefined UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>-*GpuSlow*' tools/build.sh unit-tests`, the unit lane's filter (on a PR: below) without the `*GpuSlow*` suites (the nightly runs them under ASan); the editor job prints how much of x86-64's 2 GiB relocation reach its test binary uses (`tools/ci/reloc_reach.py`), with a warning annotation past 90 % |
-| `htmlui` (`htmlui-1`, `htmlui-2`) | `HTMLUI_SHARD=<k>/2 JASPER_HTMLUI_PERF_SLACK=3 WERROR=1 tools/build.sh htmlui-tests`: each builds the tree from the lane's cache and runs half the suites (below); `htmlui-1` saves the cache |
-| `mcp` (one job per shard) | `tools/ci/mcp_shard.sh <k> build/ci-plan`: the CI suite's planned files, `-j 2`, without the fixture project |
+| `htmlui` | `HTMLUI_PARALLEL=4 JASPER_HTMLUI_PERF_SLACK=3 WERROR=1 tools/build.sh htmlui-tests`: runs 4 balanced shards in parallel on one VM (perf suites isolated sequentially afterwards) |
+| `mcp` (one job per shard) | `tools/ci/mcp_shard.sh <k> build/ci-plan`: the CI suite's planned files (hybrid pool on PRs/`merge_group`/`full`: shards `1..4` with `-j 4` on Namespace 8x16 + up to 16 overflow shards with `-j 2` on free `ubuntu-latest`; `advisory` up to 16 shards on `ubuntu-latest`), without the fixture project |
 | `smoke` | `SMOKE_METHOD=compile tools/smoke-test.sh tools/fixtures/post-processing`, the prebuilt `tools/fixtures/unified-lighting` and a project from each template |
-| `web` | `tools/build.sh web && tools/build.sh web-gate`; the queue and full runs also the `core-utilities` and `texture-formats` gate projects, which a push builds without their gates |
-| `android` | `tools/build.sh android` (`ANDROID_ABIS=arm64-v8a` on a PR; every ABI on a push, in the queue and full runs) |
-| `windows` (parallel jobs: `windows-editor`, `windows-engine-glcore`, `-d3d11`, `-vulkan`, `windows-compile`) | `tools/ci/windows.sh <step>` on `windows-latest` with MSVC: the editor with its CPU unit tests (`TEST_SUITES=editor`, reported as `windows-editor-tests`, stopped after `TEST_TIMEOUT`) and the call CLI; the engine on each backend, OpenGL's with the core tests (`TEST_SUITES=core`), the D3D11 and Vulkan legs on a PR and in the queue only for their inputs (below); then a Compile build of a fixture with the editor job's install. Each job keeps its own ccache entry |
+| `web` | `tools/build.sh web && tools/build.sh web-gate`; the queue and full runs also the `core-utilities` and `texture-formats` gate projects, which a push builds without their gates; path-gated to `WEB_LANE_INPUTS` |
+| `android` | `tools/build.sh android` (`ANDROID_ABIS=arm64-v8a` on a PR; every ABI on a push, in the queue and full runs); path-gated to `ANDROID_LANE_INPUTS` |
+| `windows` (parallel jobs: `windows-editor`, `windows-engine-glcore`, `-d3d11`, `-vulkan`) | `tools/ci/windows.sh <step>` on `windows-latest` with MSVC: the editor with its CPU unit tests (`TEST_SUITES=editor`, `TEST_PARALLEL=4`, reported as `windows-editor-tests`, stopped after `TEST_TIMEOUT`), the call CLI, and the Compile build of `tools/fixtures/post-processing`; the engine on each backend, OpenGL's with the core tests (`TEST_SUITES=core`, `TEST_PARALLEL=4`), each engine leg on a PR and in the queue only for its inputs (below). Each job keeps its own ccache entry |
 | `macos`, `ios` | `tools/ci/macos.sh <step>` on `macos-latest`: the editor (arm64), the engine, the CPU unit tests, a Compile build of a fixture; `XCODE_CAS=build/.cache/xcode-cas tools/ci/macos.sh xcode ios` (and `macos`) for the Xcode project, through Xcode's compilation cache |
-| `linux-clang` | `WERROR=1 tools/ci/linux_clang.sh`: the Linux players' configuration (the full variant, every module, release) with the pinned Clang toolchain (S102 R18, R20), warnings as errors, and the player's `.comment` must name Clang and LLD; blocking, for an engine or Linux toolchain change (below) |
+| `linux-clang` | `WERROR=1 tools/ci/linux_clang.sh`: `tools/toolchains/test_linux_toolchain.py` `NinjaRebuildTest` in the image (a second Ninja build of a C and C++ probe with nothing changed does no work, a touched source rebuilds its unit alone; skipped on a host without the toolchain, a failure here), then the Linux players' configuration (the full variant, every module, release) with the pinned Clang toolchain (S102 R18, R20), warnings as errors, and the player's `.comment` must name Clang and LLD; blocking, for an engine or Linux toolchain change (below) |
 | `prebuilt-enginelib-linux` | S102 R16: the Linux full-variant engine library archive (`PLAYER_VARIANTS=full PLAYER_ZIP=1 tools/build.sh players`), its checks (`tools/ci/check_enginelib.py`: R14's size, no per-game unit, its toolchain record), then `tools/ci/enginelib_link.py --platform linux --compare-local` (AC3, AC6) with the `linux` lane's editor; for an archive-path change (below); advisory until it has been green on `main` for a week |
 | `website` | `cd website && npm ci && npm run check && npm run build` (the site's lint, type check, tests and build), Node from `website/.nvmrc`; only for the site and the lane's own definition (below) |
 | `report` | writes the PR comment (below) |
@@ -2134,8 +2134,12 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   16 GB, the memory of GitHub's hosted runner where every lane passed, and no macOS job more than 14, since
   memory is what the plan's concurrency limit (Linux 160 vCPU and 320 GB, Windows 80 and 160, macOS 48 and
   112) runs out of first. So 8x16 for every build and test lane (`linux`, `unit`, `asan`, `htmlui`,
-  `smoke`, `web`, `android`, every Windows leg), 4x8 for each MCP shard, `lint` and `changes`, and 8x14
-  for `macos` and `ios`. The disk comes with the shape (32 GB plus 8 GB per vCPU or per 2 GB of memory,
+  `smoke`, `web`, `android`, MCP shards `1..4` with `-j 4`, every Windows leg), and 8x14
+  for `macos` and `ios`. `changes`, `lint`, `website`, `advisory` MCP shards, and MCP overflow shards
+  `5..20` (`-j 2`, weighted for `ubuntu-latest` CPU speed in `shard.py`) run on GitHub's free
+  `ubuntu-latest` pool so PRs and `merge_group` combine both pools for maximum parallelism while keeping
+  Namespace Linux vCPU free.
+  The disk comes with the shape (32 GB plus 8 GB per vCPU or per 2 GB of memory,
   whichever is more: 96 GB at 8x16), and `free-disk` does nothing there, so each Linux shape holds its
   job's measured use (Job setup). A build without `JOBS` runs as many compiles as the memory holds, 4 GB
   a unity or sanitizer unit and 2 another (`tools/ci/build_jobs.py`, read by `tools/build.sh` and
@@ -2152,22 +2156,23 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   without committing it, or commit one of their own ("ccache in CI", "ccache in the nightly"). Their
   Linux and Windows jobs get 8x16 and their Apple ones 8x14, under the same caps. The nightly's MCP and
   coverage shards (about 40 jobs) and the housekeeping jobs stay on GitHub's runners.
-- **Caches**: each Linux lane, `macos` and each Windows leg but `windows-compile` has its own cache
-  volume (tag `jasperengine-<lane>`, 20 GB; Windows mounts it at `K:\cache`).
-  Namespace forks it for each job and commits it from the jobs of a push
-  (`nscloud-cache-allow-commit-from-main`) and of the merge queue (no branch label: "ccache in CI"), with
-  `nscloud-cache-exp-do-not-commit` on every other event: pull requests and the advisory run read it, as
-  with the Actions cache. Each Namespace node keeps the last commit it saw, and a job on a node that has
-  not received the newest one forks an older one (Namespace's cache-volume docs), so a restore can be
-  hours older than the newest commit (`ccache-restore` prints which run saved it). ccache lives there
-  (`ccache-restore`: Linux binds `build/.cache/ccache` onto it with `namespacelabs/nscloud-cache-action`,
-  macOS and Windows point `CCACHE_DIR` into it), and `ccache-save` trims it and cuts it to the lane's
-  volume cap (`volume-max-size`, "ccache in CI"). A volume with no cache of its lane yet is seeded from
-  the lane's Actions-cache entry, which a push refreshes ("Seeds" above), so a new volume does not start
+- **Caches**: each Linux lane, `macos` and each Windows leg has its own cache
+  volume (tag `jasperengine-<lane>`, 20 GB; `nightly-prebuilt-enginelib-android` 30 GB; Windows mounts it at `K:\cache`),
+  backed by Namespace's shared remote build cache (`nsc cache sccache` via `tools/ci/ccache_remote_proxy.py` and
+  ccache 4.14.3's `CCACHE_REMOTE_STORAGE`), so any runner sees objects compiled by any other runner even across
+  cold volumes or stale nodes.
+  Namespace forks the volume for each job and commits it from the jobs of a push
+  (`nscloud-cache-allow-commit-from-main`), the merge queue (no branch label: "ccache in CI"), and `advisory`
+  on `main` for `asan-*`/`smoke`, with
+  `nscloud-cache-exp-do-not-commit` on every other event: pull requests read it, as
+  with the Actions cache. On Namespace volumes `ccache-save` does not run `--evict-older-than` or `--recompress 9`
+  (only `--cleanup` when above `volume-max-size`, which is sized to 3.0G-6.5G inside the 20 GB volume). A volume
+  with no cache of its lane yet is seeded from
+  the lane's Actions-cache entry, so a new volume does not start
   cold. The Linux volumes also hold the Docker images (`nscloud-container-image-cache`), and `android`'s
   holds the Gradle caches. A nightly job that reads a CI lane's volume commits nothing either
   (`nscloud-cache-exp-do-not-commit`).
-  `windows-compile`, `ios` (the nightly's Xcode cache entry) and `lint` keep the Actions cache.
+  `ios` (the nightly's Xcode cache entry) and `lint` keep the Actions cache.
   Namespace's docs show cache volumes on Ubuntu only; PR 621 probed Windows: the volume mounts at
   `K:\cache` (`NSC_CACHE_PATH`), and a rerun of `windows-engine-glcore` started from what the first run
   committed.

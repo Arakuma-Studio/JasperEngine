@@ -48,11 +48,16 @@ Cells: `render_scale` (0.5..1), `msaa_samples` (1, 2, 4), `shadow_quality` (`low
 refused), `target_frame_rate`, `max_pixel_lights`, `particle_budget`, `cavity_samples` (4, 8, 16:
 caps Cavity's World samples), `max_decals` (1..4096: caps the runtime decals' pool, 64 on Low).
 
-Example: Low on mobile at a 0.6 render scale, without MSAA, SSAO inherited:
+For CORTAO, `ssao_quality` caps the scene's request at `low`, `medium` or `high`
+(8, 12 or 16 samples, reported as 0, 1 or 2 in `applied_overrides`). Low defaults to
+`low` and Medium to `medium`. Low also sets `ssao:false`, disabling Classic and CORTAO.
+To allow CORTAO at 8 samples on mobile Low, inherit `ssao` and keep that cap.
 
 ```json
-{"values": {"quality.device_tiers.mobile.low": {"render_scale": 0.6, "msaa_samples": 1, "ssao": null}}}
+{"values":{"quality.device_tiers.mobile.low":{"ssao":null,"ssao_quality":"low"}}}
 ```
+
+Check what ran with `get_render_stats {view:"game"}` under `ssao` (`jasper://docs/lighting`).
 
 ## Testing a tier in Play
 

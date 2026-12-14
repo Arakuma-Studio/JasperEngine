@@ -94,6 +94,7 @@ namespace {
     std::set<std::string> poolPlannedReloads;
     TextureDataPool::ProcessingProvider poolProcessingProvider;
     std::mutex poolProviderMutex;
+    TextureDataPool::PendingReplacementCounter poolPendingReplacements;
 
     // the progressive tail is every level up to this size
     constexpr int kTextureTailSize = 64;
@@ -431,6 +432,36 @@ std::shared_ptr<std::array<TextureData,6>> TextureDataPool::get(const std::strin
 void TextureDataPool::setProcessingProvider(ProcessingProvider provider){
     std::lock_guard<std::mutex> lock(poolProviderMutex);
     poolProcessingProvider = std::move(provider);
+}
+
+namespace {
+    // the frame of the last load that replaced a shown image, plus one (0: none yet)
+    std::atomic<uint64_t> poolLoadReplacedFramePlusOne{0};
+}
+
+void TextureDataPool::noteLoadReplacedImage(){
+    poolLoadReplacedFramePlusOne.store(SystemRender::getFrameCount() + 1, std::memory_order_release);
+}
+
+bool TextureDataPool::getLoadReplacedFrame(uint64_t& frame){
+    const uint64_t plusOne = poolLoadReplacedFramePlusOne.load(std::memory_order_acquire);
+    frame = plusOne > 0 ? plusOne - 1 : 0;
+    return plusOne > 0;
+}
+
+void TextureDataPool::setPendingReplacementCounter(PendingReplacementCounter counter){
+    std::lock_guard<std::mutex> lock(poolProviderMutex);
+    poolPendingReplacements = std::move(counter);
+}
+
+size_t TextureDataPool::getPendingReplacementCount(std::string* describe){
+    // (a copy, called outside the pool's locks: the counter takes its owner's own)
+    PendingReplacementCounter counter;
+    {
+        std::lock_guard<std::mutex> lock(poolProviderMutex);
+        counter = poolPendingReplacements;
+    }
+    return counter ? counter(describe) : 0;
 }
 
 bool TextureDataPool::findCooked(const std::array<std::string, 6>& paths, size_t numFaces, std::vector<CookedTextureEntry>& entries){
@@ -1327,6 +1358,7 @@ void TextureDataPool::adopt(const std::string& id, LoadResult& result, bool repl
     if (replacing || pooled){
         replace(id, shared);
         TexturePool::invalidate(id);
+        noteLoadReplacedImage();
     }else{
         setEntry(id, shared);
         TexturePool::noteReady();

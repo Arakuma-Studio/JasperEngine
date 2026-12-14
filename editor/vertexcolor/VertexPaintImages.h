@@ -4,9 +4,9 @@
 #pragma once
 
 // docs/specs/V1-vertex-colors.md R33, R41: the pixels the brush stencil and From Texture sample, as the
-// op engine takes them (vc::Image, linear). The editor decodes; the engine only samples. Also the one
-// other thing the tools read from a target's MeshComponent (one unit includes it, docs/testing.md
-// "Build speed"): how the picking BVH numbers a submesh's triangles.
+// op engine takes them (vc::Image, linear). The editor decodes; the engine only samples. Also the
+// other things the tools read from a target's MeshComponent (one unit includes it, docs/testing.md
+// "Build speed"): the Lit material and alpha for AO and the picking BVH's triangle numbers.
 
 #include "vertexcolor/VertexColorEditing.h"
 
@@ -15,7 +15,9 @@
 #include <string>
 
 namespace jasperengine {
+    class Rect;
     class Scene;
+    struct Material;
 }
 
 namespace jasperengine::editor {
@@ -39,6 +41,11 @@ namespace jasperengine::editor::vertexcolor {
     // material's shader by its uniform name (R41 "any named texture", decoded as its import settings say)
     std::shared_ptr<const vc::Image> materialImage(Project* project, uint32_t sceneId, const TargetRef& target, const std::string& slot, std::string* error,
                                                    int* texCoord = nullptr);
+
+    // The submesh's Lit material, null when unlit or a shader override controls its vertex colors.
+    // drawnRect includes both the submesh's frame and the material's UV0 tiling and offset.
+    const Material* litPaintMaterial(Scene* scene, Entity meshEntity, uint32_t submesh, Rect* drawnRect = nullptr,
+                                     bool* receiveLights = nullptr);
 
     // where the picking BVH numbers a submesh's triangles (PickGeometry::submeshFirstTriangle's rule: a
     // source without float positions counts none, a strip n - 2); false unless it is a triangle list
