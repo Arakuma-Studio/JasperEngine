@@ -20,6 +20,7 @@
 #include "pool/MeshBufferPool.h"
 #include "pool/ShaderPool.h"
 #include "render/BufferRender.h"
+#include "render/CameraRender.h"
 #include "render/FramebufferRender.h"
 #include "render/SystemRender.h"
 #include "render/TextureRender.h"
@@ -831,6 +832,40 @@ TEST(GpuContextGpu, DISABLED_BenchHandleFetch){
     Engine::setGpuInstancingEnabled(true);
     buffer.destroyBuffer();
     texture.destroyTexture();
+}
+
+// A process that exits through exit() while its frames are still on the GPU, without the engine's
+// shutdown (an iOS game's XCTest host ends so, as a game calling exit() would): the exit handlers end
+// sokol's state with command buffers in flight. Before: on Metal it released the in-flight semaphore
+// with counts taken and libdispatch trapped (SIGTRAP in _dispatch_semaphore_dispose, sokol PATCHES.md
+// "An exit without sg_shutdown on Metal"). In a child process, as the game's test host
+TEST(GpuContextGpu, AnExitWithFramesOnTheGpuAndNoShutdownEndsCleanly){
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT({
+        if (!::jasperengine::test::GpuEnvironment::ensure())
+            std::exit(2);
+        FramebufferRender target;
+        FramebufferDesc desc;
+        desc.width = 1024;
+        desc.height = 1024;
+        desc.color = ColorFormat::RGBA;
+        desc.depth = DepthStencilFormat::NONE;
+        desc.label = "gpu-context-exit-test";
+        if (!target.createFramebuffer(desc))
+            std::exit(3);
+        SystemRender::commit();
+        // frames the GPU is still drawing when exit() runs
+        for (int frame = 0; frame < 3; frame++){
+            for (int pass = 0; pass < 32; pass++){
+                CameraRender clear;
+                clear.setColorActions(LoadAction::CLEAR, StoreAction::STORE, Vector4((float)pass / 32.0f, 0.5f, 0.25f, 1.0f));
+                clear.startRenderPass(&target);
+                clear.endRenderPass();
+            }
+            SystemRender::commit();
+        }
+        std::exit(0);
+    }, ::testing::ExitedWithCode(0), "");
 }
 
 } // namespace GpuContextGpuTest_cpp

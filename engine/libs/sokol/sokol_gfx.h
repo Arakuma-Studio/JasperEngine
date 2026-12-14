@@ -15582,6 +15582,13 @@ _SOKOL_PRIVATE void _sg_mtl_init_caps(void) {
 }
 
 //-- main Metal backend state and functions ------------------------------------
+// JasperEngine: an exit without sg_shutdown (PATCHES.md): a reference to the in-flight semaphore that no
+// destructor drops. A process that exits through exit() with command buffers still on the GPU (an XCTest
+// host, a game calling exit()) runs _sg's destructor, which released the semaphore while counts were
+// taken: libdispatch traps on a semaphore disposed below its initial value. Dropped by the backend's
+// discard, after it took every count back
+static void* _sgj_mtl_sem_keepalive = 0;
+
 _SOKOL_PRIVATE void _sg_mtl_setup_backend(const sg_desc* desc) {
     // assume already zero-initialized
     SOKOL_ASSERT(desc);
@@ -15592,6 +15599,12 @@ _SOKOL_PRIVATE void _sg_mtl_setup_backend(const sg_desc* desc) {
     _sg.mtl.valid = true;
     _sg.mtl.ub_size = desc->uniform_buffer_size;
     _sg.mtl.sem = dispatch_semaphore_create(SG_NUM_INFLIGHT_FRAMES);
+    #if __has_feature(objc_arc)  // JasperEngine: an exit without sg_shutdown (PATCHES.md)
+    _sgj_mtl_sem_keepalive = (void*)CFBridgingRetain(_sg.mtl.sem);
+    #else
+    dispatch_retain(_sg.mtl.sem);
+    _sgj_mtl_sem_keepalive = (void*)_sg.mtl.sem;
+    #endif
     _sg.mtl.device = (__bridge id<MTLDevice>) desc->environment.metal.device;
     _sg.mtl.cmd_queue = [_sg.mtl.device newCommandQueue];
 
@@ -15640,6 +15653,14 @@ _SOKOL_PRIVATE void _sg_mtl_discard_backend(void) {
     _sg_mtl_destroy_pool();
     _sg.mtl.valid = false;
 
+    if (_sgj_mtl_sem_keepalive) {  // JasperEngine: an exit without sg_shutdown (PATCHES.md): every count is back
+        #if __has_feature(objc_arc)
+        (void)CFBridgingRelease(_sgj_mtl_sem_keepalive);
+        #else
+        dispatch_release((dispatch_semaphore_t)_sgj_mtl_sem_keepalive);
+        #endif
+        _sgj_mtl_sem_keepalive = 0;
+    }
     _SG_OBJC_RELEASE(_sg.mtl.sem);
     _SG_OBJC_RELEASE(_sg.mtl.device);
     _SG_OBJC_RELEASE(_sg.mtl.cmd_queue);
@@ -16537,10 +16558,13 @@ _SOKOL_PRIVATE void _sg_mtl_begin_pass(const sg_pass* pass, const _sg_attachment
             _sg.mtl.cmd_buffer = [_sg.mtl.cmd_queue commandBufferWithUnretainedReferences];
         }
         [_sg.mtl.cmd_buffer enqueue];
+        // JasperEngine: an exit without sg_shutdown (PATCHES.md): the handler holds the semaphore it signals
+        // (it may run after _sg's destructor, when the process exits with this buffer on the GPU)
+        dispatch_semaphore_t sem = _sg.mtl.sem;
         [_sg.mtl.cmd_buffer addCompletedHandler:^(id<MTLCommandBuffer> cmd_buf) {
             // NOTE: this code is called on a different thread!
             _SOKOL_UNUSED(cmd_buf);
-            dispatch_semaphore_signal(_sg.mtl.sem);
+            dispatch_semaphore_signal(sem);
         }];
         _sg.mtl.frame_holds_count = true;  // JasperEngine: a frame holds an in-flight count (PATCHES.md)
     }
@@ -16598,9 +16622,10 @@ _SOKOL_PRIVATE void _sg_mtl_commit(void) {
     if (!_sg.mtl.frame_holds_count) {
         dispatch_semaphore_wait(_sg.mtl.sem, DISPATCH_TIME_FOREVER);
         id<MTLCommandBuffer> empty_cmd_buffer = [_sg.mtl.cmd_queue commandBufferWithUnretainedReferences];
+        dispatch_semaphore_t sem = _sg.mtl.sem;  // JasperEngine: an exit without sg_shutdown (PATCHES.md)
         [empty_cmd_buffer addCompletedHandler:^(id<MTLCommandBuffer> cmd_buf) {
             _SOKOL_UNUSED(cmd_buf);
-            dispatch_semaphore_signal(_sg.mtl.sem);
+            dispatch_semaphore_signal(sem);
         }];
         [empty_cmd_buffer commit];
     }
