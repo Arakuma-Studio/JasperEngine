@@ -8819,6 +8819,10 @@ const char* editor::Exporter::dynamicLightingLicensePath() {
     return "licenses/dynamiclighting-LICENSE.txt";
 }
 
+const char* editor::Exporter::cortaoLicensePath() {
+    return "licenses/CORTAO-LICENSE.txt";
+}
+
 const char* editor::Exporter::vfxLicensePath() {
     return "licenses/vfx-lab-LICENSE.txt";
 }
@@ -8932,12 +8936,18 @@ bool editor::Exporter::writeEffectLicense() {
         setError("The Dynamic Lighting notice: " + error);
         return false;
     }
+    // The occluder table is in the renderer independently of the selected shader keys.
+    if (!writeNotice(true, config.targetDir, cortaoLicensePath(), shaderlib / "LICENSE.CORTAO.txt", error)) {
+        setError("The CORTAO notice: " + error);
+        return false;
+    }
     return writeAudioCredits();
 }
 
 bool editor::Exporter::copyLicenses() {
-    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(), dynamicLightingLicensePath(), vfxLicensePath(), "licenses/THIRD-PARTY-AUDIO.txt",
-                                 "licenses/THIRD-PARTY-FONTS.txt"}) {
+    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(),
+                                 dynamicLightingLicensePath(), cortaoLicensePath(), vfxLicensePath(),
+                                 "licenses/THIRD-PARTY-AUDIO.txt", "licenses/THIRD-PARTY-FONTS.txt"}) {
         const fs::path source = config.targetDir / relative;
         const fs::path target = config.destinationDir / relative;
         std::error_code ec;

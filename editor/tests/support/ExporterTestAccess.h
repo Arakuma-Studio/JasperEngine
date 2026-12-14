@@ -91,6 +91,19 @@ namespace jasperengine::editor {
         }
         static const char* vfxLicensePath() { return Exporter::vfxLicensePath(); }
 
+        // A Desktop build without optional shaders, from its SDK copy through the final output.
+        static bool exportLicenses(Exporter& exporter, Project& project, const std::filesystem::path& targetDir,
+                                   const std::filesystem::path& destinationDir, std::string& error) {
+            exporter.project = &project;
+            exporter.settings = &project;
+            exporter.config.mode = ExportMode::Desktop;
+            exporter.config.targetDir = targetDir;
+            exporter.config.destinationDir = destinationDir;
+            const bool ok = exporter.writeEffectLicense() && exporter.copyLicenses();
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
         // the shared compile tree (S33 R8) of a Desktop build of `project` compiling `modules` (S102 D7)
         static std::filesystem::path sharedBuildCacheDir(Exporter& exporter, Project* project, const std::vector<std::string>& modules) {
             exporter.project = project;

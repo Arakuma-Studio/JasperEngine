@@ -11,6 +11,7 @@ toolchain. Standard library only:
 
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import os
@@ -373,6 +374,22 @@ class Packaging(unittest.TestCase):
         run_quiet(pe.main, args)
         return out
 
+    def test_player_without_runtime_shaders_ships_cortao_licence(self):
+        (self.bin / "jasperengine-player").write_bytes(b"player")
+        symbols = self.temp / "symbols"
+        symbols.mkdir()
+        (symbols / "unstripped").write_bytes(b"library")
+        args = argparse.Namespace(platform="linux", arch="x64", backend="glcore", flavour="release", variant="lite2d",
+                                  build=self.bin, out=self.temp / "players", symbols=symbols, zip=self.temp / "zips",
+                                  engine_version="v9.9.9")
+        runtime, _ = run_quiet(pe.package_player.package, args)
+        name = "licenses/CORTAO-LICENSE.txt"
+        licence = (pe.REPO / "engine/shaderlib/LICENSE.CORTAO.txt").read_bytes()
+        self.assertIn(name, (runtime / "THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8"))
+        for suffix in ("", "-symbols"):
+            with zipfile.ZipFile(args.zip / f"jasperengine-player-{runtime.name}-v9.9.9{suffix}.zip") as archive:
+                self.assertEqual(archive.read(name), licence)
+
     def test_windows_archive_without_per_game_units_or_debug_information(self):
         lib = install_tool(self.bin, "lib")
         tree = make_tree(self.temp, "windows", {"jasperengine": windows_engine(), "lua": write_ar([("lapi.c.obj", clean_object())], "msvc")})
@@ -431,6 +448,12 @@ class Packaging(unittest.TestCase):
         self.assertEqual(info["toolchain"]["glibcFloor"], "2.35")
         self.assertNotIn("symbols/lib/libjasperengine.a", info["files"])
         self.assertTrue((self.temp / "zips/jasperengine-enginelib-linux-x64-glcore-release-v9.9.9-symbols.zip").is_file())
+        name = "licenses/CORTAO-LICENSE.txt"
+        source = pe.REPO / "engine/shaderlib/LICENSE.CORTAO.txt"
+        self.assertEqual(info["files"][name]["sha256"], pe.sha256(source))
+        for suffix in ("", "-symbols"):
+            with zipfile.ZipFile(self.temp / f"zips/jasperengine-enginelib-linux-x64-glcore-release-v9.9.9{suffix}.zip") as archive:
+                self.assertEqual(archive.read(name), source.read_bytes())
 
     def test_a_missing_or_ambiguous_per_game_object_fails(self):
         ar = install_tool(self.bin, "ar")
