@@ -10,13 +10,42 @@
 #include "pixelart/PixelArtRules.h"
 #include "util/EntityPath.h"
 
+#include "Scene.h"
+#include "command/type/CreateEntityCmd.h"
+#include "component/FluidSimulationComponent.h"
 #include "component/MeshComponent.h"
+#include "component/SpriteComponent.h"
+#include "component/TitleArtRendererComponent.h"
 #include "component/UIComponent.h"
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
 
 namespace jasperengine::editor::pixelart {
+
+FirstSpriteImage firstSpriteImage(Scene* scene, Entity entity, const std::string& assignedPath){
+    FirstSpriteImage out;
+    if (!scene || assignedPath.empty() || !scene->isEntityCreated(entity))
+        return out;
+    const SpriteComponent* sprite = scene->findComponent<SpriteComponent>(entity);
+    const MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
+    if (!sprite || !mesh || mesh->numSubmeshes == 0 || !sprite->sheet.empty())
+        return out;
+    // a Title Art Renderer or a Fluid Simulation draws its own picture into it
+    if ((scene->isComponentRegistered<TitleArtRendererComponent>() && scene->findComponent<TitleArtRendererComponent>(entity)) ||
+        (scene->isComponentRegistered<FluidSimulationComponent>() && scene->findComponent<FluidSimulationComponent>(entity)))
+        return out;
+    const Texture& current = mesh->submeshes[0].material.baseColorTexture;
+    if (!current.getId().empty() || current.isFramebuffer())
+        return out;
+    const bool placeholder = (sprite->width == CreateEntityCmd::NEW_SPRITE_SIZE && sprite->height == CreateEntityCmd::NEW_SPRITE_SIZE) ||
+                             sprite->isNativeSize();
+    if (!placeholder || sprite->size.x != 0.0f || sprite->size.y != 0.0f)
+        return out;
+    out.native = true;
+    out.framePivot = sprite->pivotPreset == PivotPreset::BOTTOM_LEFT;
+    return out;
+}
 
 AssignmentDefaults assignmentDefaults(const Project& project, const std::string& texturePath){
     AssignmentDefaults out;

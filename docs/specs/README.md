@@ -210,5 +210,6 @@ Named by feature, without an ID, written while fixing the issue they name.
 | Spec | Stream | Wave |
 |---|---|---|
 | `depth-of-field.md` | Depth of field (#74): the blur chain weighted by each pixel's blur from the scene depth, mixed in by the uber pass; far and near blur; settings rows, Inspector, Lua, MCP keys | Rendering fixes |
+| `texture-pixel-writes.md` | Texture pixel writes (#1059): `Texture.create`, `setPixel`/`getPixel`, `setPixels`/`getPixels`, `fillRect` and `apply()` from Lua and C++, bottom-left origin, stored bytes, one whole-image stream upload a frame on every backend, Read/Write imported textures, context-loss survival | Lua fixes |
 | `decal-projector.md` | Decal Projector (#584): a mesh decal clipped on the CPU from the surfaces in its box into its GameObject's Mesh, with no depth pre-pass, for every tier; editor, Lua, MCP | Rendering fixes |
 | `content-bundles.md` | Content bundles: scene-based bundles exported as signed, compressed `.jbundle` files, mounted by an installed game to add or replace content; newest build wins, private Lua module copies on a detected break, startup protection, `Bundles` Lua API, `build --bundle`, `build_project {bundle}`; Protect Content (encryption, Lua bytecode, hidden key, no symbols, repackaged APK refused) | Content bundles (spec-first) |

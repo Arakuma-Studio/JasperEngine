@@ -2538,10 +2538,14 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("up",  &Camera::getUp, (void(Camera::*)(Vector3))&Camera::setUp)
         .addFunction("setUp", (void(Camera::*)(const float, const float, const float))&Camera::setUp)
         .addFunction("getUp", &Camera::getUp)
+        // the local +Z axis: it points BACK, out of the view
         .addFunction("getDirection", &Camera::getDirection)
         .addFunction("getRight", &Camera::getRight)
         .addFunction("getWorldTarget", &Camera::getWorldTarget)
+        // the view's +Z axis in the world: it points BACK, towards the eye; the view direction is getWorldForward()
         .addFunction("getWorldDirection", &Camera::getWorldDirection)
+        // the way the camera looks (Unity's transform.forward): -getWorldDirection()
+        .addFunction("getWorldForward", &Camera::getWorldForward)
         .addFunction("getWorldUp", &Camera::getWorldUp)
         .addFunction("getWorldRight", &Camera::getWorldRight)
         .addFunction("getViewMatrix", &Camera::getViewMatrix)
@@ -2900,7 +2904,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setTexture", 
             luabridge::overload<const std::string&>(&Mesh::setTexture),
             luabridge::overload<const std::string&,TextureData>(&Mesh::setTexture),
-            luabridge::overload<Framebuffer*>(&Mesh::setTexture))
+            luabridge::overload<Framebuffer*>(&Mesh::setTexture),
+            luabridge::overload<const Texture&>(&Mesh::setTexture))
+        .addFunction("getTexture", &Mesh::getTexture)
         // the normal map (tangent-space, OpenGL green up; answers Light 2Ds with height > 0) of
         // submesh 0 or of a submesh; "" removes it
         .addFunction("setNormalTexture",
@@ -3922,6 +3928,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setSize", &Sprite::setSize)
         .addProperty("width", &Sprite::getWidth, &Sprite::setWidth)
         .addProperty("height", &Sprite::getHeight, &Sprite::setHeight)
+        // #1006: width and height 0, following each texture and frame (Unity's Simple sprite)
+        .addProperty("nativeSize", &Sprite::isNativeSize, &Sprite::setNativeSize)
         // Unity's Flip Y (the image upside down, whatever the camera), Flip X and SpriteRenderer.size
         // (world units; an axis at 0 follows width/height)
         .addProperty("flipY", &Sprite::isFlipY, &Sprite::setFlipY)
@@ -4532,7 +4540,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setTexture", 
             luabridge::overload<const std::string&>(&Image::setTexture),
             luabridge::overload<const std::string&,TextureData>(&Image::setTexture),
-            luabridge::overload<Framebuffer*>(&Image::setTexture))
+            luabridge::overload<Framebuffer*>(&Image::setTexture),
+            luabridge::overload<const Texture&>(&Image::setTexture))
+        .addFunction("getTexture", &Image::getTexture)
         .addProperty("textureScaleFactor", &Image::getTextureScaleFactor, &Image::setTextureScaleFactor)
         .addProperty("color", &Image::getColor, (void(Image::*)(Vector4))&Image::setColor)
         .addFunction("setColor", 

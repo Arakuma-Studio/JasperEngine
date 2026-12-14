@@ -1099,6 +1099,20 @@ TEST(SpriteNormalsWindowDeathTest, WarningsAndFixes) {
         ASSERT_EQ(selected.size(), 1u) << "the new light is selected";
         EXPECT_FLOAT_EQ(w.sceneObject()->getComponent<Light2DComponent>(selected[0]).height, 64.0f);
         EXPECT_EQ(spriteNormalsWindowRow(window, "no_light"), nullptr);
+        // #1006: a native Hero (width and height 0) is measured from its 32 x 32 image, not taken as
+        // 64 x 64: the light lands where the explicit 32 x 32 one did
+        const Vector3 placed = w.sceneObject()->getComponent<Transform>(selected[0]).position;
+        w.sceneObject()->destroyEntity(selected[0]);
+        SpriteComponent& heroSprite = w.sceneObject()->getComponent<SpriteComponent>(w.hero);
+        heroSprite.width = heroSprite.height = 0;
+        WindowAccess::refreshWarningsNow(window);
+        ASSERT_NE(spriteNormalsWindowRow(window, "no_light"), nullptr);
+        ASSERT_TRUE(window.applyFix("no_light", "Create Light 2D", error)) << error;
+        const std::vector<Entity> again = w.p->getSelectedEntities(w.sceneId);
+        ASSERT_EQ(again.size(), 1u);
+        const Vector3 nativePlaced = w.sceneObject()->getComponent<Transform>(again[0]).position;
+        EXPECT_TRUE(nativePlaced == placed) << nativePlaced.toString() << " against " << placed.toString();
+        heroSprite.width = heroSprite.height = 32;
         // directx with a target
         sn::Settings s = window.getSettings();
         s.directx = true;

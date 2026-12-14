@@ -10585,16 +10585,36 @@ void RenderSystem::offerDrawBatch(ObjectRender& render, ObjectRender* variant, i
 }
 
 namespace {
-    // what a draw of the submesh binds and applies of its material, as a sort key (draws of one
-    // material sort together: a batch is drawn from consecutive draws). The textures are peeked:
-    // getRender here took a removed render target's new version before the draw, which then kept
-    // binding its freed image
+    // what a draw of the submesh binds and applies of its material, as a batch key (equal for
+    // the draws one batch may join: only compared for equality, so the addresses in it are
+    // fine; the draw order takes materialSortKey below). The textures are peeked: getRender here
+    // took a removed render target's new version before the draw, which then kept binding its
+    // freed image
     uint32_t materialKey(Submesh& submesh){
         Material& material = submesh.material;
         uint32_t key = VisibleList::mixKey(0, (uint64_t)(uintptr_t)submesh.shader.get());
         key = VisibleList::mixKey(key, (uint64_t)(uintptr_t)material.baseColorTexture.peekRender());
         key = VisibleList::mixKey(key, (uint64_t)(uintptr_t)material.normalTexture.peekRender());
         key = VisibleList::mixKey(key, (uint64_t)(uintptr_t)material.metallicRoughnessTexture.peekRender());
+        uint32_t factor[4];
+        std::memcpy(factor, &material.baseColorFactor, sizeof(factor));
+        key = VisibleList::mixKey(key, ((uint64_t)factor[0] << 32) | factor[1]);
+        key = VisibleList::mixKey(key, ((uint64_t)factor[2] << 32) | factor[3]);
+        return key;
+    }
+
+    // materialKey by content, for the draw order: identities, not addresses (by address the order
+    // changed from run to run, and so did which of two exactly coplanar surfaces showed: #1001)
+    uint32_t textureSortIdentity(const TextureRender* render){
+        return render ? render->identity : 0;
+    }
+
+    uint32_t materialSortKey(Submesh& submesh){
+        Material& material = submesh.material;
+        uint32_t key = VisibleList::mixKey(0, submesh.shader ? submesh.shader->identity : 0);
+        key = VisibleList::mixKey(key, textureSortIdentity(material.baseColorTexture.peekRender()));
+        key = VisibleList::mixKey(key, textureSortIdentity(material.normalTexture.peekRender()));
+        key = VisibleList::mixKey(key, textureSortIdentity(material.metallicRoughnessTexture.peekRender()));
         uint32_t factor[4];
         std::memcpy(factor, &material.baseColorFactor, sizeof(factor));
         key = VisibleList::mixKey(key, ((uint64_t)factor[0] << 32) | factor[1]);
@@ -10723,10 +10743,12 @@ void RenderSystem::buildVisibleQueue(std::vector<OpaqueRenderData>& queue, const
             if (!entry.mesh->loaded || entry.submeshMask == 0)
                 continue;
             Submesh& submesh = entry.mesh->submeshes[(unsigned int)std::countr_zero(entry.submeshMask)];
-            // (by content: a pipeline's handle is given as programs finish compiling, so sorting by
-            // it drew same-band objects in another order from run to run)
-            entry.stateKey = ((uint64_t)submesh.render.getPipelineSortKey(pipType) << 32) |
-                             VisibleList::mixKey(materialKey(submesh), meshKey(submesh.render));
+            // (by content: a pipeline's handle is given as programs finish compiling, and a
+            // material's textures and buffers live at other addresses in every run, so sorting by
+            // them drew same-band objects in another order from run to run, and exactly coplanar
+            // surfaces showed one or the other: #1001. The batch key above keeps the addresses:
+            // only its equality counts)
+            entry.stateKey = ((uint64_t)submesh.render.getPipelineSortKey(pipType) << 32) | materialSortKey(submesh);
         }
         std::sort(visibleEntries.begin(), visibleEntries.end(), OpaqueRenderComparison());
     }
@@ -20860,6 +20882,8 @@ void RenderSystem::update(double dt){
     spriteBatchStats = SpriteBatchStats();
     updateSpriteBatches();
 
+    // scripts' applied pixel writes go up first: a texture they made again in place is seen below
+    TexturePool::flushPixelUploads();
     // a GPU texture went stale or was made again since the last update: whoever bound one looks
     const uint32_t rebindEpoch = TexturePool::getRebindEpoch();
     const bool rendersMayBeOutdated = rebindEpoch != rebindEpochSeen;
@@ -21904,8 +21928,9 @@ void RenderSystem::drawFramePasses(){
         renderDocuments = sceneCamera && sceneCamera->type != CameraType::CAMERA_PERSPECTIVE;
     }
 #endif
+    // (a screen document showing a camera's target waits for drawCameras' render-to-texture round)
     if (renderDocuments)
-        scene->getSystem<UIDocumentSystem>()->renderOffscreen(targetViewRect());
+        scene->getSystem<UIDocumentSystem>()->renderOffscreen(targetViewRect(), true);
 }
 
 // 2D light shadow pass (1D polar rows): world space, so every view shares it
@@ -22002,6 +22027,8 @@ void RenderSystem::draw(){
         JE_PROFILE_SCOPE("Render Cameras");
         drawCameras(true);
     }
+    // (drawCameras drew what renderOffscreen put off; nothing waits here)
+    scene->getSystem<UIDocumentSystem>()->renderDeferred();
     endBatchFrame();
     // the main camera's pass made every MVP with its view
     mainViewMVPStale = false;
@@ -22027,15 +22054,17 @@ void RenderSystem::draw(){
         const std::string shaderBackend = ShaderPool::getSuggestedCliBackend();
         const std::string shaderCommand = "jasperengine-editor shaders --out \"" + shaderOutputDir + "\" --backend " + shaderBackend + " --shader \"" + shaderSpec + "\"";
 
-        // why it was not compiled here instead
+        // why it was not compiled here instead, and how a build ships it
         const char* runtimeCompilation = ShaderPool::isRuntimeCompilationSupported()
-            ? "Runtime shader compilation is turned off (ShaderPool::setRuntimeCompilationEnabled)"
-            : "This build has no runtime shader compiler (Project Settings > Graphics > Runtime Shader Compilation)";
+            ? "Runtime shader compilation is turned off (ShaderPool::setRuntimeCompilationEnabled). Export the project again so it "
+              "includes it, add it under Shaders in the Build Settings window"
+            : "This build has no runtime shader compiler (Project Settings > Graphics > Runtime Shader Compilation). To ship it: "
+              "play the scene that makes it in the editor and stop (Stop records it in the warm-up list, ShaderWarmup.json), "
+              "add it under Shaders in the Build Settings window, or turn Runtime Shader Compilation on; then build again";
 
         Log::error(
             "Missing shader: the build has no precompiled shader '%s' (%s) in %s; "
-            "objects drawn with it are not shown. %s. Export the project again so it includes it, "
-            "add it under Shaders in the Build Settings window, or generate it with "
+            "objects drawn with it are not shown. %s. Or generate it with "
             "JasperEngine Editor: %s",
             shaderStr.c_str(), ShaderPool::getShaderLangStr().c_str(), shaderOutputDir.c_str(),
             runtimeCompilation, shaderCommand.c_str());
@@ -22066,7 +22095,12 @@ void RenderSystem::drawCameras(bool includeMain){
     // not the previous one, and the first frame of a scene does not sample a texture
     // nothing has rendered into yet (fully transparent, so those objects vanished).
     // The render-to-texture cameras keep their component order among themselves.
-    for (int round = 0; round < 2; round++)
+    for (int round = 0; round < 2; round++){
+    // #1078: the screen documents that show a render target draw now, after the cameras rendering
+    // into targets and before the camera that composites them: this frame's image (a camera of a
+    // scene drawn after this one: its last frame's)
+    if (round == 1)
+        scene->getSystem<UIDocumentSystem>()->renderDeferred();
     for (int i = 0; i < cameras->size(); i++){
         Entity cameraEntity = cameras->getEntity(i);
         CameraComponent& camera = cameras->getComponentFromIndex(i);
@@ -22153,6 +22187,7 @@ void RenderSystem::drawCameras(bool includeMain){
         renderCameraPass(pass);
         foliagePassView = 0;
         passShadows = nullptr;
+    }
     }
 
     // what the view's atmosphere ran (get_atmosphere_info), its unused targets freed; a
@@ -25464,7 +25499,7 @@ void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
     // view's size; the editor commits a sokol frame per view, so a Scene view frame that
     // skipped them does not keep them from this one
     if (!desc.editorOverlays)
-        scene->getSystem<UIDocumentSystem>()->renderOffscreen(desc.viewRect);
+        scene->getSystem<UIDocumentSystem>()->renderOffscreen(desc.viewRect, true);
 
     beginBatchFrame();
 
@@ -25475,6 +25510,9 @@ void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
         drawCameras(false);
         frameDrawn = true;
     }
+    // a screen document showing a camera's target, put off above: the cameras of this frame have
+    // drawn (here or in an earlier view of the frame)
+    scene->getSystem<UIDocumentSystem>()->renderDeferred();
 
     const bool frameFlipped = isRenderingFlipped(*sceneCamera);
 

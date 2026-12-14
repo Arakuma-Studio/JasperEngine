@@ -286,6 +286,40 @@ namespace {
         return listenerCall(L, self ? UIElementAccess::get(*self) : nullptr, false);
     }
 
+    // #1078: the Framebuffer at index (nullptr for nil); false when the value is something else
+    bool framebufferArgument(lua_State* L, int index, Framebuffer*& framebuffer){
+        framebuffer = nullptr;
+        if (lua_isnoneornil(L, index))
+            return true;
+        if (!luabridge::isInstance<Framebuffer>(L, index))
+            return false;
+        auto value = luabridge::get<Framebuffer*>(L, index);
+        framebuffer = value ? *value : nullptr;
+        return framebuffer != nullptr;
+    }
+
+    bool elementSetTextureImpl(UIElement* self, Framebuffer* framebuffer, ErrorText error){
+        std::string reason;
+        if (self->setTexture(framebuffer, &reason))
+            return true;
+        setError(error, "UIElement.setTexture: " + reason);
+        return false;
+    }
+
+    // (self, framebuffer|nil): an <img> shows a render target live in place of its src (nil: the src)
+    int elementSetTexture(lua_State* L){
+        UIElement* self = luabridge::detail::Userdata::get<UIElement>(L, 1, false);
+        if (!self || !self->isValid())
+            return luaL_error(L, "%s", kHtmlUIDeadElementMessage);
+        Framebuffer* framebuffer = nullptr;
+        if (!framebufferArgument(L, 2, framebuffer))
+            return luaL_error(L, "UIElement.setTexture: argument 1 must be a Framebuffer (camera:getFramebuffer()) or nil");
+        ErrorText error;
+        if (!elementSetTextureImpl(self, framebuffer, error))
+            return luaL_error(L, "%s", error);
+        return 0;
+    }
+
     Rml::ElementDocument* luaDocumentOf(UIDocument* document){
         return document ? document->getScene()->getSystem<UIDocumentSystem>()->getDocument(document->getEntity()) : nullptr;
     }
@@ -1717,6 +1751,7 @@ void LuaBinding::registerHtmlUIClasses(lua_State *L){
         .addFunction("scrollTo", [](UIElement* self, float x, float y, std::optional<bool> smooth) { self->scrollTo(x, y, smooth.value_or(false)); })
         .addFunction("scrollBy", [](UIElement* self, float dx, float dy, std::optional<bool> smooth) { self->scrollBy(dx, dy, smooth.value_or(false)); })
         .addFunction("getBoundingClientRect", &UIElement::getBoundingClientRect)
+        .addFunction("setTexture", &elementSetTexture)
         .addFunction("addEventListener", &elementAddEventListener)
         .addFunction("removeEventListener", &elementRemoveEventListener)
         .addFunction("dispatchEvent", &elementDispatchEvent)

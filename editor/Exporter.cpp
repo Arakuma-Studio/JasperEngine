@@ -1548,6 +1548,7 @@ void editor::Exporter::runExport() {
         if (!prepared) return;
     }
     if (!loadAndCookAllScenes()) return;
+    warnScriptShaderVariants();
     if (!checkMissingAssets()) return;
     resolveShaderKeys();
     if (isCancelled()) { setError("Build cancelled"); return; }
@@ -3214,6 +3215,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
             // loaded (a source export keeps every module its settings allow: its user's code may
             // use any)
             moduleUsageKnown = false;
+            scriptShaderNeeds.clear();
             voxelKeptGenerators.clear();
             voxelTerrainBases.clear();
             tileRulesShipped.clear();
@@ -3282,6 +3284,17 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 if (config.mode != ExportMode::SourceCode) {
                     moduleUsage = ModuleUsageDetector::analyze(shipped);
                     moduleUsageKnown = true;
+                }
+                // Runtime Shader Compilation off: what the scripts can ask for besides what the build
+                // cooks (W-SCRIPT-SHADER-VARIANTS). Strip Engine Code off keeps every module without
+                // reading the scripts, so they are read for this alone
+                if (!settings->isRuntimeShadersEnabled()) {
+                    if (moduleUsageKnown && shipped.stripEngineCode) {
+                        scriptShaderNeeds = moduleUsage.evidenceOf("runtimeshaders");
+                    } else {
+                        shipped.stripEngineCode = true;
+                        scriptShaderNeeds = ModuleUsageDetector::analyze(shipped).evidenceOf("runtimeshaders");
+                    }
                 }
             }
 
@@ -5391,6 +5404,27 @@ bool editor::Exporter::cookDialogue(const fs::path& source, const fs::path& dest
         return false;
     }
     return true;
+}
+
+void editor::Exporter::warnScriptShaderVariants() {
+    // (a prebuilt player keeps the compiler when scripts can need it: it never comes here)
+    if (scriptShaderNeeds.empty()) return;
+    // once a build, whichever of its steps cooked the scenes again
+    {
+        std::lock_guard<std::mutex> lock(progressMutex);
+        for (const BuildWarning& warning : result.warnings)
+            if (warning.code == "W-SCRIPT-SHADER-VARIANTS") return;
+    }
+    std::string where;
+    for (size_t i = 0; i < scriptShaderNeeds.size() && i < 3; i++)
+        where += (where.empty() ? "" : "; ") + scriptShaderNeeds[i].where + ": " + scriptShaderNeeds[i].what;
+    if (scriptShaderNeeds.size() > 3) where += "; +" + std::to_string(scriptShaderNeeds.size() - 3) + " more";
+    warn("W-SCRIPT-SHADER-VARIANTS",
+         "Runtime Shader Compilation is off and scripts can make objects whose shader variants this build may not carry (" + where +
+         "): such an object is not drawn and the game logs \"Missing shader\". The build carries only the variants its scenes, "
+         "Build Settings > Shaders and the warm-up list (ShaderWarmup.json) name. Turn on Project Settings > Graphics > Runtime "
+         "Shader Compilation, add the variants under Shaders in Build Settings, or play the scenes that make them in the editor "
+         "and stop (Stop records them in the warm-up list).");
 }
 
 bool editor::Exporter::isShippedShaderSource(const fs::path& path, bool runtimeShaders) {
