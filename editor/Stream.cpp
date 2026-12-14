@@ -5876,6 +5876,20 @@ YAML::Node editor::Stream::encodeScene(Scene* scene) {
     sceneNode["ssaoRadius"] = scene->getSSAORadius();
     sceneNode["ssaoIntensity"] = scene->getSSAOIntensity();
     sceneNode["ssaoBias"] = scene->getSSAOBias();
+    // Older scenes keep exactly their four keys. Remember inactive choices on a method switch.
+    {
+        const SceneSettings defaults;
+        if (scene->getSSAOMethod() != defaults.ssaoMethod)
+            sceneNode["ssaoMethod"] = StreamSchema::ssaoMethod().toString(scene->getSSAOMethod());
+        if (scene->getSSAOQuality() != defaults.ssaoQuality)
+            sceneNode["ssaoQuality"] = StreamSchema::ssaoQuality().toString(scene->getSSAOQuality());
+        if (scene->getSSAOCombine() != defaults.ssaoCombine)
+            sceneNode["ssaoCombine"] = StreamSchema::ssaoCombine().toString(scene->getSSAOCombine());
+        if (scene->isSSAOBentNormals()) sceneNode["ssaoBentNormals"] = true;
+        if (scene->isSSAOTemporal()) sceneNode["ssaoTemporal"] = true;
+        if (scene->isSSAOHalfResolution()) sceneNode["ssaoHalfResolution"] = true;
+        if (scene->isSSAODepthPyramid()) sceneNode["ssaoDepthPyramid"] = true;
+    }
     sceneNode["ssrEnabled"] = scene->isSSREnabled();
     sceneNode["ssrMaxDistance"] = scene->getSSRMaxDistance();
     sceneNode["ssrThickness"] = scene->getSSRThickness();
@@ -6099,17 +6113,27 @@ Scene* editor::Stream::decodeScene(Scene* scene, const YAML::Node& node) {
         scene->setShadow2DQuality(decodeEnum(node, "shadow2DQuality", StreamSchema::shadowQuality()));
     }
 
-    if (node["ssaoEnabled"]) {
-        scene->setSSAOEnabled(YamlNumbers::as<bool>(node["ssaoEnabled"]));
-    }
-    if (node["ssaoRadius"]) {
-        scene->setSSAORadius(YamlNumbers::as<float>(node["ssaoRadius"]));
-    }
-    if (node["ssaoIntensity"]) {
-        scene->setSSAOIntensity(YamlNumbers::as<float>(node["ssaoIntensity"]));
-    }
-    if (node["ssaoBias"]) {
-        scene->setSSAOBias(YamlNumbers::as<float>(node["ssaoBias"]));
+    // Play restore decodes into the live scene. Omitted options must clear runtime overrides.
+    {
+        const SceneSettings defaults;
+        auto toggle = [](const YAML::Node& field) {
+            if (!field) return false;
+            bool enabled = false;
+            if (YAML::convert<bool>::decode(field, enabled)) return enabled;
+            StreamLoad::invalidValue(field, "a boolean");
+            return false;
+        };
+        scene->setSSAOEnabled(toggle(node["ssaoEnabled"]));
+        scene->setSSAORadius(decodeFinite(node["ssaoRadius"], defaults.ssaoRadius));
+        scene->setSSAOIntensity(decodeFinite(node["ssaoIntensity"], defaults.ssaoIntensity));
+        scene->setSSAOBias(decodeFinite(node["ssaoBias"], defaults.ssaoBias));
+        scene->setSSAOMethod(node["ssaoMethod"] ? decodeEnum(node, "ssaoMethod", StreamSchema::ssaoMethod()) : defaults.ssaoMethod);
+        scene->setSSAOQuality(node["ssaoQuality"] ? decodeEnum(node, "ssaoQuality", StreamSchema::ssaoQuality()) : defaults.ssaoQuality);
+        scene->setSSAOCombine(node["ssaoCombine"] ? decodeEnum(node, "ssaoCombine", StreamSchema::ssaoCombine()) : defaults.ssaoCombine);
+        scene->setSSAOBentNormals(toggle(node["ssaoBentNormals"]));
+        scene->setSSAOTemporal(toggle(node["ssaoTemporal"]));
+        scene->setSSAOHalfResolution(toggle(node["ssaoHalfResolution"]));
+        scene->setSSAODepthPyramid(toggle(node["ssaoDepthPyramid"]));
     }
     if (node["ssrEnabled"]) {
         scene->setSSREnabled(YamlNumbers::as<bool>(node["ssrEnabled"]));

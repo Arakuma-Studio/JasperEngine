@@ -196,11 +196,27 @@ void writeSceneSettings(Writer& w, const Scene& scene) {
     w.svarint(scene.getBakeBounceChannels());
     w.svarint(scene.getBakeBounceSamples());
     w.svarint(scene.getBakeDepthTileSize());
+    // Format 1.16. The original four AO fields stay before SSR for older readers.
+    w.u8(static_cast<uint8_t>(scene.getSSAOMethod()));
+    w.u8(static_cast<uint8_t>(scene.getSSAOQuality()));
+    w.u8(static_cast<uint8_t>(scene.getSSAOCombine()));
+    w.boolean(scene.isSSAOBentNormals());
+    w.boolean(scene.isSSAOTemporal());
+    w.boolean(scene.isSSAOHalfResolution());
+    w.boolean(scene.isSSAODepthPyramid());
 }
 
 void readSceneSettings(Reader& r, Scene& scene) {
     // a record before 1.8 was cooked from a scene whose 2D ambient never tinted without a Light 2D
     scene.setAmbientLight2DWithoutLights(false);
+    // Every older record can end before the new tail. Reset even on a reused scene.
+    scene.setSSAOMethod(SSAOMethod::CLASSIC);
+    scene.setSSAOQuality(SSAOQuality::MEDIUM);
+    scene.setSSAOCombine(SSAOCombine::MULTIPLY);
+    scene.setSSAOBentNormals(false);
+    scene.setSSAOTemporal(false);
+    scene.setSSAOHalfResolution(false);
+    scene.setSSAODepthPyramid(false);
     Vector4 backgroundColor;
     read(r, backgroundColor);
     scene.setBackgroundColor(backgroundColor);
@@ -383,6 +399,15 @@ void readSceneSettings(Reader& r, Scene& scene) {
     scene.setBakeBounceChannels(static_cast<int>(r.svarint()));
     scene.setBakeBounceSamples(static_cast<int>(r.svarint()));
     scene.setBakeDepthTileSize(static_cast<int>(r.svarint()));
+    // A 1.14 or 1.15 record ends here. The Scene setters ignore unknown enum values.
+    if (r.atEnd()) return;
+    scene.setSSAOMethod(static_cast<SSAOMethod>(r.u8()));
+    scene.setSSAOQuality(static_cast<SSAOQuality>(r.u8()));
+    scene.setSSAOCombine(static_cast<SSAOCombine>(r.u8()));
+    scene.setSSAOBentNormals(r.boolean());
+    scene.setSSAOTemporal(r.boolean());
+    scene.setSSAOHalfResolution(r.boolean());
+    scene.setSSAODepthPyramid(r.boolean());
 }
 
 }  // namespace jasperengine::cook

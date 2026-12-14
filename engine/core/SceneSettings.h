@@ -63,6 +63,24 @@ namespace jasperengine{
         ATLAS           // the shadow atlases and static caches drawn over the view
     };
 
+    // Screen space ambient occlusion. The cooked settings store these numbers, append only.
+    enum class SSAOMethod {
+        CLASSIC = 0,
+        CORTAO = 1
+    };
+
+    enum class SSAOQuality {
+        LOW = 0,
+        MEDIUM = 1,
+        HIGH = 2
+    };
+
+    // How Lit combines screen visibility with material and baked vertex occlusion.
+    enum class SSAOCombine {
+        MULTIPLY = 0,
+        MINIMUM = 1
+    };
+
     // Shading quality of the built-in Lit (docs/specs/S11-materials-lighting.md). STANDARD is the
     // shader as it always was; HIGH adds geometric specular anti-aliasing (roughness widened by
     // the normal's screen-space variance, against shimmering highlights) and multiscatter energy
@@ -599,8 +617,16 @@ namespace jasperengine{
         bool ssaoEnabled = false;
         float ssaoRadius = 0.5f;
         float ssaoIntensity = 1.0f;
-        float ssaoBias = 0.025f;
-        bool ssaoDebug = false;
+        float ssaoBias = 0.025f;   // Classic only
+        SSAOMethod ssaoMethod = SSAOMethod::CLASSIC;
+        SSAOCombine ssaoCombine = SSAOCombine::MULTIPLY;
+        // CORTAO options stay authored when switching to Classic or disabling AO.
+        SSAOQuality ssaoQuality = SSAOQuality::MEDIUM;
+        bool ssaoBentNormals = false;
+        bool ssaoTemporal = false;
+        bool ssaoHalfResolution = false;
+        bool ssaoDepthPyramid = false;
+        bool ssaoDebug = false;   // preview only, never saved
 
         bool ssrEnabled = false;
         float ssrMaxDistance = 8.0f;   // max ray length in view-space units
