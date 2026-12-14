@@ -20,6 +20,7 @@
 #include "terrain/TerrainOps.h"
 
 #include <span>
+#include <string_view>
 
 namespace TerrainHolesGpuTest_cpp {
 
@@ -61,6 +62,23 @@ namespace {
             terrain->setPosition(0.0f, height, 0.0f);
             terrain->setColor(0.1f, 0.8f, 0.2f);
             terrain->setReceiveLights(false);
+        }
+
+        ::testing::AssertionResult renderWithAO(std::string_view method){
+            if (!render())
+                return ::testing::AssertionFailure() << "terrain did not load";
+            // Switching from Classic can start the fullscreen programs one frame
+            // after the new terrain depth variant has finished loading.
+            const auto renderer = scene.getSystem<RenderSystem>();
+            const auto visible = [&](){
+                const SSAOFrameStats stats = renderer->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME);
+                return stats.active && stats.receivers && stats.requested == method && stats.effective == method;
+            };
+            if (visible() || (GpuEnvironment::runFrames(visible) && visible()))
+                return ::testing::AssertionSuccess();
+            const SSAOFrameStats stats = renderer->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME);
+            return ::testing::AssertionFailure() << stats.requested << " -> " << stats.effective << " (" << stats.reason
+                                                 << "), receivers " << stats.receivers;
         }
 
         // texels: f(x, y) says hole; a map of width x height
@@ -214,7 +232,7 @@ TEST_F(TerrainHolesGpu, AoDebugLeavesHolesOpen){
         const char* name = method == SSAOMethod::CLASSIC ? "classic" : "cortao";
         SCOPED_TRACE(name);
         scene.setSSAOMethod(method);
-        ASSERT_TRUE(render());
+        ASSERT_TRUE(renderWithAO(name));
         const SSAOFrameStats stats = scene.getSystem<RenderSystem>()->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME);
         ASSERT_TRUE(stats.active) << stats.reason;
         ASSERT_STREQ(stats.effective, name);
@@ -241,7 +259,7 @@ TEST_F(TerrainHolesGpu, CortaoDarkensOnlyTheFloorInsideTheRim){
     scene.setSSAORadius(6.0f);
     scene.setSSAOIntensity(1.0f);
     scene.setSSAODebug(true);
-    ASSERT_TRUE(render());
+    ASSERT_TRUE(renderWithAO("cortao"));
     const SSAOFrameStats stats = scene.getSystem<RenderSystem>()->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME);
     ASSERT_TRUE(stats.active) << stats.reason;
     ASSERT_STREQ(stats.effective, "cortao");
@@ -249,7 +267,7 @@ TEST_F(TerrainHolesGpu, CortaoDarkensOnlyTheFloorInsideTheRim){
     ASSERT_TRUE(readFrame(cut));
     component().holeMap = Texture();
     component().needUpdateTexture = true;
-    ASSERT_TRUE(render());
+    ASSERT_TRUE(renderWithAO("cortao"));
     ASSERT_TRUE(readFrame(uncut));
     int rim = 0, leaks = 0, stale = 0;
     for (int y = 0; y < FRAME_HEIGHT; ++y){
