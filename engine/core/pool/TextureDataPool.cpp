@@ -37,6 +37,7 @@ std::unordered_map<std::string, std::function<TextureData()>> TextureDataPool::g
 std::mutex TextureDataPool::cacheMutex;
 std::atomic<bool> TextureDataPool::shutdownRequested{false};
 uint64_t TextureDataPool::requestEpoch = 0;
+std::vector<std::pair<std::string, TextureDataPool::PendingTexture>> TextureDataPool::stoppedBuilds;
 std::atomic<uint32_t> TextureDataPool::replaceEpoch{0};
 
 // A resident texture's place in the budget: its size at every drop comes from its full size
@@ -704,6 +705,14 @@ TextureLoadResult TextureDataPool::loadGenerated(const std::string& id) {
 
     auto pending = pendingBuilds.find(id);
     if (pending == pendingBuilds.end()) {
+        // asked for again while a switch's stop lets it run out: it is wanted after all
+        auto stopped = std::find_if(stoppedBuilds.begin(), stoppedBuilds.end(), [&id](const auto& build){ return build.first == id; });
+        if (stopped != stoppedBuilds.end()) {
+            pending = pendingBuilds.emplace(id, std::move(stopped->second)).first;
+            stoppedBuilds.erase(stopped);
+        }
+    }
+    if (pending == pendingBuilds.end()) {
         PendingTexture build;
         std::function<TextureData()> make = generator->second;
         build.task = jobs::submit([make]() -> LoadResult {
@@ -712,6 +721,7 @@ TextureLoadResult TextureDataPool::loadGenerated(const std::string& id) {
             return made;
         }, {jobs::Lane::Background, jobs::GateClass::Heavy, "texture-generate", jobs::Tag::Asset});
         build.asked = requestEpoch;
+        build.generated = true;
         pendingBuilds[id] = std::move(build);
         result.state = ResourceLoadState::Loading;
         return result;
@@ -1347,6 +1357,15 @@ void TextureDataPool::update(){
     std::vector<std::string> finished;
     {
         std::lock_guard<std::mutex> lock(cacheMutex);
+        // the loads a switch stopped that have ended on their worker: what they made goes
+        for (auto it = stoppedBuilds.begin(); it != stoppedBuilds.end();){
+            if (!it->second.task.isReady()){
+                ++it;
+                continue;
+            }
+            discardPending(it->first, it->second, false);
+            it = stoppedBuilds.erase(it);
+        }
         // the rest of progressive loads, and reloads
         for (auto it = backgroundBuilds.begin(); it != backgroundBuilds.end();){
             if (!it->second.task.isReady()){
@@ -1613,6 +1632,9 @@ void TextureDataPool::quiescePending(bool cancel) {
             discardPending(id, pending, cancel);
         builds->clear();
     }
+    for (auto& [id, pending] : stoppedBuilds)
+        discardPending(id, pending, cancel);
+    stoppedBuilds.clear();
     basisJobs.clear();
 }
 
@@ -1623,30 +1645,43 @@ void TextureDataPool::markSceneSwitch() {
 
 size_t TextureDataPool::cancelUnaskedLoads() {
     std::lock_guard<std::mutex> lock(cacheMutex);
-    // as remove(), but every queued load is taken off the queue before the first running one is
-    // waited for (a worker freed meanwhile starts none of them): a queued load never runs, a running
-    // one is told to stop and waited for, what it made goes. A load of the id asked for later starts anew
-    std::vector<std::string> unasked;
-    for (auto& [id, pending] : pendingBuilds){
-        if (pending.asked >= requestEpoch) continue;
-        pending.cancel.cancel();
-        if (pending.task.cancel())
-            ResourceProgress::failBuild(std::hash<std::string>{}(id));
-        unasked.push_back(id);
+    // never waits: a queued load never runs; a running one ends on its worker and update() lets its
+    // pixels go. Either leaves the loading counts here
+    size_t stopped = 0;
+    for (auto it = pendingBuilds.begin(); it != pendingBuilds.end();){
+        PendingTexture& pending = it->second;
+        if (pending.asked >= requestEpoch){
+            ++it;
+            continue;
+        }
+        stopped++;
+        if (pending.generated){
+            // one job, nothing it depends on
+            if (pending.task.cancel()){
+                it = pendingBuilds.erase(it);
+                continue;
+            }
+        }else{
+            // the queued reads go (their decodes with them); a decode running ends, and the job
+            // joining the faces with it. Not the join itself: a decode it would drop keeps its pixels
+            pending.cancel.cancel();
+            ResourceProgress::failBuild(std::hash<std::string>{}(it->first));
+        }
+        stoppedBuilds.emplace_back(it->first, std::move(pending));
+        it = pendingBuilds.erase(it);
     }
-    for (const std::string& id : unasked){
-        auto it = pendingBuilds.find(id);
-        discardPending(id, it->second, false);
-        pendingBuilds.erase(it);
-    }
-    const size_t cancelled = unasked.size();
     // a first load's main-thread transcode nobody waits for any more (a replacing one belongs to the
     // shown texture of its pool entry)
     const size_t jobs = basisJobs.size();
     basisJobs.erase(std::remove_if(basisJobs.begin(), basisJobs.end(), [](const std::shared_ptr<BasisJob>& job){
         return !job->replacing && job->asked < requestEpoch;
     }), basisJobs.end());
-    return cancelled + (jobs - basisJobs.size());
+    return stopped + (jobs - basisJobs.size());
+}
+
+size_t TextureDataPool::getStoppingCount() {
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    return stoppedBuilds.size();
 }
 
 void TextureDataPool::requestShutdown() {

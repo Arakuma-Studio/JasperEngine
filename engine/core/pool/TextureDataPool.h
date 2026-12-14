@@ -22,6 +22,7 @@
 #include <atomic>
 #include <string>
 #include <vector>
+#include <utility>
 
 namespace jasperengine{
 
@@ -110,6 +111,8 @@ namespace jasperengine{
             jobs::CancelToken cancel;
             // the request epoch it was last asked for in (cancelUnaskedLoads)
             uint64_t asked = 0;
+            // a generator's job (loadGenerated): nothing it depends on
+            bool generated = false;
             // its age in a stalled wait's message
             std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
         };
@@ -135,6 +138,8 @@ namespace jasperengine{
         static std::atomic<bool> shutdownRequested;
         // bumped by markSceneSwitch; a first load asked for stamps it (under cacheMutex)
         static uint64_t requestEpoch;
+        // the first loads cancelUnaskedLoads stopped that still run on a worker (update() drops them)
+        static std::vector<std::pair<std::string, PendingTexture>> stoppedBuilds;
 
         static size_t getTextureFaces(std::array<TextureData,6>& data);
 
@@ -190,10 +195,13 @@ namespace jasperengine{
         // from now on are wanted.
         static void markSceneSwitch();
         // After the new scenes' first update: the first loads nobody asked for since markSceneSwitch
-        // (the textures only the left scenes were loading) stop. A queued one never runs, a running
-        // one is told to stop and waited for, what it made goes, and none counts as loading any
-        // more. A texture asked for again later loads again. Returns how many stopped.
+        // (the textures only the left scenes were loading) stop, without waiting. A queued one never
+        // runs; a running one ends on its worker and the next update() lets its pixels go. None
+        // counts as loading from here. A texture asked for again later loads again (a generated one
+        // still running is taken back). Returns how many stopped.
         static size_t cancelUnaskedLoads();
+        // the stopped loads still running on a worker
+        static size_t getStoppingCount();
 
         static void requestShutdown();
         // re-allows async loads after a recreated view
