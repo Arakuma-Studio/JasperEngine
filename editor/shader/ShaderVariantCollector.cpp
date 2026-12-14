@@ -1867,10 +1867,10 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
             environments.push_back(other);
         }
     }
-    // CORTAO shares Cavity's normals attachment. Keep ordinary depth for Classic fallback
-    // unless Cavity itself always needs normals. Neither case enables Cavity's effect.
+    // If the device rejects 'Cvn', Classic fallback needs ordinary depth even with
+    // Cavity always on. Resolve both environments since the vertex inputs can differ.
     const bool cortao = scene->getSSAOMethod() == SSAOMethod::CORTAO || scriptedSSAO.method;
-    if (scriptsSwitchCavity || (!cavity && cortao)){
+    if (scriptsSwitchCavity || cortao){
         const size_t own = environments.size();
         for (size_t e = 0; e < own; e++){
             if (!scriptsSwitchCavity && !environments[e].ssao)
