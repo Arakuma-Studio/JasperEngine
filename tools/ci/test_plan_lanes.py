@@ -101,6 +101,21 @@ class Rules(unittest.TestCase):
             self.assertTrue(decide("pull_request", plan([f]))["lanes"]["smoke"]["run"], f)
         self.assertFalse(decide("pull_request", plan(["editor/window/Inspector.cpp"]))["lanes"]["smoke"]["run"])
 
+    def test_linux_path_gating_always_runs_for_engine_and_editor(self):
+        # linux builds the editor and runs the fan-out check: any change under engine/ or editor/
+        # must always plan linux on PRs and in the merge queue, even when check-changed lists no builds.
+        for event in ("pull_request", "merge_group"):
+            adv = ADVISORY if event == "merge_group" else ()
+            for f in ("engine/core/Foo.cpp", "engine/platform/android/Bar.cpp", "editor/App.cpp", "editor/window/Inspector.cpp"):
+                r = decide(event, plan([f], builds=()), advisory=adv)
+                self.assertTrue(r["lanes"]["linux"]["run"], (event, f))
+                self.assertNotIn("linux", r["queue_off"], (event, f))
+            # pure tooling edits without downstream editor-install consumers skip linux
+            r_tool = decide(event, plan(["tools/ci/report.py"], builds=()), advisory=adv)
+            self.assertFalse(r_tool["lanes"]["linux"]["run"], event)
+            if event == "merge_group":
+                self.assertIn("linux", r_tool["queue_off"])
+
     def test_root_cmake_runs_html_ui_too(self):
         r = decide("pull_request", plan(["CMakeLists.txt"], unit="all", mcp="all"))
         self.assertTrue(r["lanes"]["htmlui"]["run"])
@@ -2146,7 +2161,7 @@ class Runs(unittest.TestCase):
         self.assertEqual(doc["advisory_off"], ["unit", "asan", "htmlui", "mcp", "smoke", "windows-editor-tests"])
         self.assertEqual((doc["mcp"]["mode"], doc["mcp"]["shards"], doc["asan_jobs"], doc["blocking"]), ("none", [], [], []))
         lines = gh.read_text().splitlines()
-        for line in ("run_unit=false", "run_asan=false", "run_mcp=false", "run_linux=true", "asan_jobs=[]", "mcp_shards=[]",
+        for line in ("run_unit=false", "run_asan=false", "run_mcp=false", "run_linux=false", "asan_jobs=[]", "mcp_shards=[]",
                      'build_only=["windows-editor-tests"]'):
             self.assertIn(line, lines)
         # the affected tests (the default): the planned MCP file runs, in its shard, and counts in Check
@@ -2158,7 +2173,7 @@ class Runs(unittest.TestCase):
         self.assertEqual((doc["advisory_off"], doc["blocking"]), (["asan", "smoke", "windows-editor-tests"], ["unit", "htmlui", "mcp"]))
         self.assertEqual((doc["mcp"]["mode"], doc["mcp"]["files"], doc["mcp"]["shards"]), ("planned", ["tools/mcp/tests/test_a.py"], ["1"]))
         lines = gh.read_text().splitlines()
-        for line in ("run_unit=false", "run_htmlui=false", "run_mcp=true", 'mcp_shards=["1"]', "run_asan=false"):
+        for line in ("run_unit=false", "run_htmlui=false", "run_mcp=true", "run_linux=true", 'mcp_shards=["1"]', "run_asan=false"):
             self.assertIn(line, lines)
         self.assertEqual([n for n in doc["queue_off"] if n in pl.AFFECTED_LANES], ["unit", "htmlui"])
 

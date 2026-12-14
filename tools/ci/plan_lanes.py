@@ -553,6 +553,12 @@ def leave_advisory_out(result: dict, advisory: set[str], who: str = "the merge q
             result["advisory_off"].append(name)
     if "mcp" in result["advisory_off"]:
         result["mcp"] = {"mode": "none", "files": [], "not_in_ci": []}
+    if (lanes["linux"]["run"]
+            and lanes["linux"]["why"] == "needed for editor-install (mcp/smoke/prebuilt-enginelib-linux)"
+            and not (lanes["mcp"]["run"] or lanes["smoke"]["run"] or lanes["prebuilt-enginelib-linux"]["run"])):
+        lanes["linux"] = {"run": False, "why": "no Linux build input changed and no downstream lane (mcp/smoke/prebuilt-enginelib-linux) runs"}
+        if who == "the merge queue" and "linux" not in result["queue_off"]:
+            result["queue_off"].append("linux")
     for test_run, job in report.TEST_REPORTS.items():
         if test_run in advisory and lanes[job]["run"]:
             result["advisory_off"].append(test_run)
