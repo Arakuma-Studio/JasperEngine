@@ -7,6 +7,7 @@
 #include "Scene.h"
 #include "lighting/LightingTransforms.h"
 #include "buffer/Buffer.h"
+#include "component/InstancedMeshComponent.h"
 #include "component/LightComponent.h"
 #include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
@@ -26,6 +27,7 @@
 #include "subsystem/RenderSystem.h"
 #include "subsystem/VertexColorSceneDetail.h"
 #include "texture/Material.h"
+#include "texture/MaterialPbr.h"
 #include "texture/Texture.h"
 #include "texture/TextureData.h"
 #include "tiny_gltf.h"
@@ -838,19 +840,85 @@ namespace jasperengine::editor {
         return input;
     }
 
-    std::shared_ptr<LightBakeInput> LightBakeCollector::collectOccluders(const Scene& scene, const TextureTarget* target){
+    std::shared_ptr<LightBakeInput> LightBakeCollector::collectOccluders(const Scene& scene, const TextureTarget* target, std::string* error){
         auto input = std::make_shared<LightBakeInput>();
         collectGeometry(scene, *input, nullptr, false, false, target);
+        // The worker expands each visible copy into a tree with 32-bit indices.
+        // Solid and alpha-tested submeshes have separate vertex ranges.
+        uint64_t vertices = 0, indices = 0;
+        for (const LightBakeContributor& caster : input->contributors){
+            const uint64_t copies = std::max<size_t>(1, caster.aoInstances.size());
+            bool solid = false, cutout = false;
+            for (const LightBakeSubmesh& part : caster.submeshes){
+                if (!part.occludes || part.indices.empty() || part.alphaMode == LightBakeAlphaMode::BLEND) continue;
+                if (part.alphaMode == LightBakeAlphaMode::MASK) cutout = true;
+                else solid = true;
+                indices += copies * part.indices.size();
+            }
+            vertices += copies * caster.positions.size() * (solid + cutout);
+            if (indices > UINT32_MAX || vertices > UINT32_MAX){
+                if (error) *error = "Too many triangles for AO. Reduce the caster geometry or number of instances.";
+                return nullptr;
+            }
+            for (const auto& copy : caster.aoInstances){
+                for (float value : copy.worldTransform){
+                    if (!std::isfinite(value)){
+                        if (error) *error = "Repair invalid instance transforms before baking AO.";
+                        return nullptr;
+                    }
+                }
+            }
+        }
         return input;
     }
 
     namespace {
+
+        const InstancedMeshComponent* lbcBatch(const Scene& scene, Entity entity){
+            const auto* batch = lbcFind<InstancedMeshComponent>(scene, entity);
+            return batch && batch->enabled ? batch : nullptr;
+        }
+
+        // Use the authored order, visibility and draw cap. renderInstances is a
+        // camera-dependent list and can still be empty before the first frame.
+        std::vector<LightBakeAOInstance> lbcAOInstances(const Scene& scene, Entity entity, const InstancedMeshComponent& batch){
+            Matrix4 root;
+            lightingtransform::modelMatrix(scene, entity, root);
+            const size_t count = std::min<size_t>(batch.instances.size(), batch.maxInstances);
+            std::vector<LightBakeAOInstance> copies;
+            for (size_t i = 0; i < count; ++i){
+                const InstanceData& instance = batch.instances[i];
+                if (!instance.visible) continue;
+                // Billboards use their camera-independent orientation, as in SceneBvh.
+                const Quaternion rotation = batch.instancedBillboard ? Quaternion() : instance.rotation;
+                const Matrix4 world = root.affineMultiply(Matrix4::composeTRS(instance.position, rotation, instance.scale));
+                LightBakeAOInstance& copy = copies.emplace_back();
+                std::memcpy(copy.worldTransform, (const float*)world, sizeof(copy.worldTransform));
+                const Rect& rect = instance.textureRect;
+                copy.uvScale = Vector2(rect.getWidth(), rect.getHeight());
+                copy.uvOffset = Vector2(rect.getX(), rect.getY());
+                copy.color = instance.color;
+            }
+            return copies;
+        }
+
+        uint8_t lbcInstanceOpacity(const Material& material){
+            const auto& channels = material.pbr->vertexColor;
+            if (channels.use == VertexColorUse::TINT) return channels.alphaOpacity ? 8 : 0;
+            if (channels.use != VertexColorUse::MASKS) return 0;
+            uint8_t mask = 0;
+            for (int c = 0; c < 4; ++c){
+                if (MaterialPbr::getVertexColorTarget(channels, c) == VertexColorTarget::OPACITY) mask |= (uint8_t)(1u << c);
+            }
+            return mask;
+        }
 
         struct LbcGeometryPart {
             Entity entity;
             const MeshComponent* mesh;
             const LightBakeCollector::TextureTarget* target;
             bool receiver;
+            std::vector<LightBakeAOInstance> instances;
 
             bool includes(unsigned int s) const {
                 return !target || ((entity == target->mesh && s == target->submesh) == receiver);
@@ -862,18 +930,28 @@ namespace jasperengine::editor {
             if (target){
                 const MeshComponent* mesh = lbcFind<MeshComponent>(scene, target->mesh);
                 if (!mesh || target->submesh >= mesh->numSubmeshes) return parts;
-                parts.push_back({target->mesh, mesh, target, true});
+                parts.push_back({target->mesh, mesh, target, true, {}});
                 if (!target->sceneScope) return parts;
             }
             for (Entity entity : LightBakeCollector::contributors(scene)){
                 const MeshComponent* mesh = lbcFind<MeshComponent>(scene, entity);
                 if (occludersOnly && !mesh->castShadows) continue;
                 if (target && entity == target->mesh && mesh->numSubmeshes == 1) continue;
-                parts.push_back({entity, mesh, target, false});
+                LbcGeometryPart part{entity, mesh, target, false, {}};
+                if (const auto* batch = occludersOnly ? lbcBatch(scene, entity) : nullptr){
+                    part.instances = lbcAOInstances(scene, entity, *batch);
+                    if (part.instances.empty()) continue; // a batch never draws the source as an extra copy
+                }
+                parts.push_back(std::move(part));
             }
             return parts;
         }
 
+    }
+
+    const char* LightBakeCollector::sceneAORefusal(const Scene& scene, Entity mesh){
+        return lbcBatch(scene, mesh) ? "An instanced mesh shares one AO mask. Use Object (scope self) for shared AO, "
+                                      "or separate the instances into meshes to bake different scene contacts." : nullptr;
     }
 
     uint64_t LightBakeCollector::occluderHash(const Scene& scene, const TextureTarget* target, const LightBakeInput* snapshot){
@@ -884,6 +962,8 @@ namespace jasperengine::editor {
             const LbcGeometryPart& part = parts[i];
             hash.put(part.entity);
             hash.put(transformHash(scene, part.entity));
+            hash.put((uint64_t)part.instances.size());
+            for (const auto& copy : part.instances) hash.bytes(copy.worldTransform, sizeof(copy.worldTransform));
             const MeshComponent& mesh = *part.mesh;
             size_t index = 0;
             for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
@@ -897,6 +977,19 @@ namespace jasperengine::editor {
                 const Material& material = submesh.material;
                 hash.put(material.alphaCutoff);
                 hash.put(material.baseColorFactor.w);
+                if (!part.instances.empty()){
+                    const uint8_t opacity = lbcInstanceOpacity(material);
+                    hash.put(opacity);
+                    for (const auto& copy : part.instances){
+                        for (int c = 0; c < 4; ++c){
+                            if (opacity & (1u << c)) hash.put(copy.color[c]);
+                        }
+                        hash.put(copy.uvScale.x);
+                        hash.put(copy.uvScale.y);
+                        hash.put(copy.uvOffset.x);
+                        hash.put(copy.uvOffset.y);
+                    }
+                }
                 const Texture& texture = material.baseColorTexture;
                 const std::string id = texture.getId().empty() ? texture.getPath(0) : texture.getId();
                 hash.bytes(id.data(), id.size());
@@ -940,13 +1033,14 @@ namespace jasperengine::editor {
             return found->second;
         };
 
-        for (const LbcGeometryPart& part : lbcGeometryParts(scene, !bake, target)){
+        for (LbcGeometryPart& part : lbcGeometryParts(scene, !bake, target)){
             const Entity entity = part.entity;
             const MeshComponent& mesh = *part.mesh;
             ModelCpuData::ensure(mesh, "light bake");
             LightBakeContributor contributor;
             contributor.entity = entity;
             lbcMatrix(scene, entity, contributor.worldTransform);
+            contributor.aoInstances = std::move(part.instances);
             if (bake){
                 contributor.lightmapScale = lightmapScaleOf(scene, entity, mesh);
                 contributor.lightmapUvLevels = uvLevels(scene, entity, bake->project);
@@ -973,6 +1067,7 @@ namespace jasperengine::editor {
                     if (submesh.alphaMode == LightBakeAlphaMode::MASK) submesh.alphaTexture = info.alpha;
                 }
                 if (!bake && submesh.alphaMode == LightBakeAlphaMode::MASK){
+                    if (!contributor.aoInstances.empty()) submesh.instanceOpacity = lbcInstanceOpacity(material);
                     // AO follows Lit's base-colour UV selection. Tiling, offset and
                     // the sprite frame only apply to the primary coordinates.
                     submesh.alphaUsesUV1 = material.baseColorTexCoord == 1 && lbcVc::findAttribute(mesh, source, AttributeType::TEXCOORD2);

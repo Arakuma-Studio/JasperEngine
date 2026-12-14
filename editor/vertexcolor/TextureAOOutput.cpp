@@ -138,7 +138,7 @@ std::shared_ptr<TextureAOOutput> prepareTextureAOOutput(Project* project, uint32
             error = "Stochastic Tiling moves the AO samples. Turn it off or export without assignment.";
         } else if (request.uvSet == 0 && (drawn != Rect(0, 0, 1, 1) || material->pbr->hex.enabled)) {
             error = "UV0 is transformed or tiled. Use UV1, reset the texture transform and Hex Tiling, or export without assignment.";
-        } else if (instances && std::any_of(instances->instances.begin(), instances->instances.end(), [](const InstanceData& instance) {
+        } else if (instances && instances->enabled && std::any_of(instances->instances.begin(), instances->instances.end(), [](const InstanceData& instance) {
             return Rect(0, 0, 1, 1) != instance.textureRect;
         })) {
             error = "An instance texture rectangle transforms both UV sets. Reset the instance rectangles or export without assignment.";
