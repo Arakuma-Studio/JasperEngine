@@ -8,6 +8,7 @@
 
 #include "support/TestTempDir.h"
 
+#include "Project.h"
 #include "platform/AndroidPackager.h"
 #include "platform/AndroidSdkTemplate.h"
 
@@ -151,6 +152,36 @@ TEST(AndroidDepsFingerprint, ChangedInputsNameWhatDiffers) {
     ASSERT_TRUE(depsDocument(b, db, error));
     EXPECT_EQ(changedInputs(da, db), (std::vector<std::string>{"android.gradle_dependencies", "build.min_sdk"}));
     EXPECT_TRUE(changedInputs(da, da).empty());
+}
+
+// #1133, #1032: the template's manifest declares what a Gradle project of the game does, so a change of what the code
+// or the settings need rebuilds it (red before: only the ticked permissions, so no INTERNET for Http, Internet Access
+// require or a Development Build, no VIBRATE for System.vibrate)
+TEST(AndroidTemplateInputs, PermissionsAreWhatTheCodeAndSettingsNeed) {
+    TestTempDir dir("android-template-permissions");
+    TestTempDir::write(dir / "project.yaml", "name: NetGame\nassetsDir: assets\nluaDir: lua\n");
+    TestTempDir::write(dir / "assets" / "readme.txt", "assets");
+    TestTempDir::write(dir / "lua" / "Shake.lua", "local Shake = {}\nfunction Shake.hit() System.vibrate(40) end\nreturn Shake\n");
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir.path(), false));
+    auto permissions = [&project](bool development) {
+        Inputs inputs;
+        std::string error;
+        // its result also needs the editor's Android player sources beside the binary, which a test has not: the
+        // permissions are read before them
+        (void)projectInputs(project, project, development, ToolVersions(), inputs, error);
+        return inputs.permissions;
+    };
+    const std::vector<std::string> vibrate = {"android.permission.VIBRATE"};
+    const std::vector<std::string> online = {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE", "android.permission.VIBRATE"};
+    EXPECT_EQ(permissions(false), vibrate);
+    EXPECT_EQ(permissions(true), online) << "a Development Build's remote console";
+    project.getAndroidProjectSettings().internetAccess = AndroidInternetAccess::Require;
+    EXPECT_EQ(permissions(false), online) << "Internet Access require";
+    project.getAndroidProjectSettings().internetAccess = AndroidInternetAccess::Auto;
+    TestTempDir::write(dir / "lua" / "Scores.lua", "local H = Http\nreturn { send = function(s) H.post(\"https://scores.example.com\", {score = s}) end }\n");
+    EXPECT_EQ(permissions(false), online) << "Http in a script";
 }
 
 TEST(AndroidTemplateCache, VerifyAcceptsAnIntactTemplateAndRefusesAChangedOne) {

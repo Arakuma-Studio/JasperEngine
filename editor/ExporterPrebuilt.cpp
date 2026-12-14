@@ -1525,6 +1525,11 @@ bool editor::Exporter::finalizeAndroid() {
     package.projectPath = project->getProjectPath();
     package.format = config.androidFormat;
     package.debug = config.buildType == "Debug" || config.developmentBuild;
+    // what a Gradle project of the game declares (#1133): the code the build ships is in the export
+    // folder (cookContent copied it there)
+    const fs::path exportRoot = getExportProjectRoot();
+    package.permissions = androidManifestPermissions(*project, android, package.debug, exportRoot,
+                                                     {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"});
     package.keystore = android.keystorePath.empty() || android.keystorePath.is_absolute() ? android.keystorePath
                                                                                          : project->getProjectPath() / android.keystorePath;
     package.keystoreAlias = android.keystoreAlias;
