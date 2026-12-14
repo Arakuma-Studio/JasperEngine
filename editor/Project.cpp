@@ -2045,8 +2045,19 @@ void editor::Project::applyEditCanvasScale(Scene* scene, SceneType type, SceneRe
     UISystem* ui = scene->getSystem<UISystem>().get();
     ui->setAnchorReferenceSize(frameWidth, frameHeight);
     // what a save, a copy or a read of the scene's values gets: the layout at the project canvas,
-    // whatever the Game view is (the view only shows it at its own)
-    ui->setStoredReferenceSize(uiScaled ? scale.uiWidth : (float)canvasWidth, uiScaled ? scale.uiHeight : (float)canvasHeight);
+    // whatever the Game view is (the view only shows it at its own). A scaled UI's is the Canvas
+    // Scaler's UI size for the project canvas, not for the view: a save under a portrait view wrote a
+    // landscape scene's stretched root 6187 high and its Safe Area anchors at 0.99995, and a Text sized
+    // to its content measured at the view's raster size (#1139)
+    float storedWidth = (float)canvasWidth, storedHeight = (float)canvasHeight, storedTextScale = 0.0f;
+    if (uiScaled) {
+        const CanvasScalerResult stored = CanvasScaler::compute(scene->getEffectiveCanvasScaler(), (float)canvasWidth, (float)canvasHeight,
+                                                                (float)canvasWidth, (float)canvasHeight, 0.0f, scale);
+        storedWidth = stored.uiWidth;
+        storedHeight = stored.uiHeight;
+        storedTextScale = stored.scaleFactor;
+    }
+    ui->setStoredReferenceSize(storedWidth, storedHeight, storedTextScale);
 
     UIDocumentSystem* documents = scene->getSystem<UIDocumentSystem>().get();
     if (scale.scaled){

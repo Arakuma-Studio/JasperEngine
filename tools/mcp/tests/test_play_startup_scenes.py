@@ -368,9 +368,10 @@ async def badge_offsets(ed: Editor, hud) -> list:
 
 async def test_prefab_instance_saved_landscape_stays_stretched_in_portrait(ed: Editor):
     # #997 as the reporter's probe showed it: a stretched prefab instance root of a child UI scene, its
-    # prefab saved under one Game view (UI 3480x1566), the scene under another (2784x1566). Play in
-    # portrait laid it out at its saved height for the whole session (the first layout turned the
-    # saved size into anchorOffsetBottom -4466), and a save under the other orientation wrote it
+    # prefab saved at another UI size (3480x1566: an editor before #1139 saved at the Game view's, here a
+    # project canvas 3480 wide) than the scene (2784x1566). Play in portrait laid it out at its saved height
+    # for the whole session (the first layout turned the saved size into anchorOffsetBottom -4466), and a
+    # save under the other orientation wrote it
     await ed.call("set_project_settings", values={
         "graphics.canvas_width": 2784, "graphics.canvas_height": 1566, "graphics.scaling_mode": "fit_width",
         "graphics.ui_scale": {"mode": "scale_with_screen_size", "reference": [2784, 1566], "match_mode": "expand"}})
@@ -382,6 +383,7 @@ async def test_prefab_instance_saved_landscape_stays_stretched_in_portrait(ed: E
         await ed.call("set_child_scene", scene=main, child=hud, start_active=True)
         await ed.call("save_scene", scene=main)
 
+        await ed.call("set_project_settings", values={"graphics.canvas_width": 3480})
         await ed.call("configure_game_view", resolution="2400x1080")
         await ed.call("screenshot", view="game", scene=hud, max_width=64)
         await ed.call("create_ui", scene=hud, root={
@@ -398,6 +400,7 @@ async def test_prefab_instance_saved_landscape_stays_stretched_in_portrait(ed: E
         await ed.call("instantiate_prefab", scene=hud, prefab="prefabs/PrefabMenu.prefab", name="MenuCopy")
         # a member moved in the instance: a position override, whose offsets follow from it
         await ed.call("set_transform", scene=hud, entity="MenuCopy/Badge", position=[300, 200, 0])
+        await ed.call("set_project_settings", values={"graphics.canvas_width": 2784})
         await ed.call("configure_game_view", resolution="1920x1080")
         await ed.call("screenshot", view="game", scene=hud, max_width=64)
         # a second one saved at its prefab's own size, its root carrying a script property override
@@ -501,8 +504,8 @@ return {ui = {c.x, c.y}, keeper = {r.width, r.height, r.anchorOffsetRight, r.anc
 async def test_persisted_instance_root_stays_stretched(ed: Editor):
     # #1100: a stretched prefab instance root (custom anchors) of a child UI scene that its script moves
     # into the persistent scene at init, in a real-time Play. Its saved size (another UI size than the
-    # Play's) was turned into anchor offsets at the persistent scene's first layout (#997's bake), and the
-    # root stayed at its saved width for the session
+    # Play's: here saved with the project canvas 3480 wide) was turned into anchor offsets at the persistent
+    # scene's first layout (#997's bake), and the root stayed at its saved width for the session
     await ed.call("set_project_settings", values={
         "graphics.canvas_width": 2784, "graphics.canvas_height": 1566, "graphics.scaling_mode": "fit_width",
         "graphics.ui_scale": {"mode": "scale_with_screen_size", "reference": [2784, 1566], "match_mode": "expand"}})
@@ -514,6 +517,7 @@ async def test_persisted_instance_root_stays_stretched(ed: Editor):
         await ed.call("set_child_scene", scene=main, child=hud, start_active=True)
         await ed.call("save_scene", scene=main)
 
+        await ed.call("set_project_settings", values={"graphics.canvas_width": 3480})
         await ed.call("configure_game_view", resolution="2400x1080")
         await ed.call("screenshot", view="game", scene=hud, max_width=64)
         await ed.call("create_ui", scene=hud, root={"type": "image", "name": "Keeper", "color": [0, 0, 0, 0.5]})
@@ -531,6 +535,7 @@ async def test_persisted_instance_root_stays_stretched(ed: Editor):
         await ed.call("close_scene", scene=hud)
 
         # real time: no fixed frame rate, no pause
+        await ed.call("set_project_settings", values={"graphics.canvas_width": 2784})
         await ed.call("configure_game_view", resolution="1920x1080")
         await ed.call("play", action="start", scene=main)
         try:
