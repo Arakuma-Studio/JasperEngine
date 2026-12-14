@@ -110,7 +110,7 @@ TEST(ShaderListCache, AnUnusableFileIsAnEmptyCache) {
 
     for (const std::string& text : {std::string("version: [not yaml\n"), std::string("version: 999\nscenes: {}\n"),
                                     std::string("scenes: {}\n"), std::string("version: 1\nscenes: {}\n"),
-                                    std::string("version: 2\nscenes:\n  a: {sha1: x}\n")}) {
+                                    std::string("version: 2\nscenes: {}\n"), std::string("version: 3\nscenes:\n  a: {sha1: x}\n")}) {
         write(text);
         ShaderListCache read;
         read.store("scenes/Earlier.scene", sampleEntry());

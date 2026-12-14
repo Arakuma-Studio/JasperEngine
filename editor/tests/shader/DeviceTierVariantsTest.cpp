@@ -19,6 +19,7 @@
 #include "render/PostProcessingResolve.h"
 #include "render/SSAOVariants.h"
 #include "subsystem/RenderSystem.h"
+#include "texture/Material.h"
 
 #include <gtest/gtest.h>
 
@@ -194,6 +195,46 @@ TEST_F(DeviceTierVariants, ScriptedCortaoShipsPrefabReceiversAndBothDepthFormsWi
     EXPECT_GT(withNormals, 0u);
     EXPECT_LT(withNormals, depth.size()) << "Classic fallback also needs ordinary depth";
     EXPECT_TRUE(tierVariantProperties(keys, ShaderType::CAVITY).empty());
+}
+
+TEST_F(DeviceTierVariants, AlwaysOnCavityKeepsOrdinaryDepthOnlyWhenCortaoCanRun){
+    QualityResolver::setSettings(noOverrides());
+    Scene scene;
+    Primitive cube(&scene);
+    cube.createBox(1.0f, 1.0f, 1.0f);
+    Material cutout;
+    cutout.alphaMode = MaterialAlphaMode::MASK;
+    cube.setMaterial(cutout);
+    scene.setSSAOEnabled(true);
+    const auto depth = [&](){ return tierVariantProperties(collectTierKeys(scene), ShaderType::DEPTH); };
+    const auto ordinary = depth();
+    ASSERT_FALSE(ordinary.empty());
+
+    PostProcessingSettings post = scene.getPostProcessing();
+    post.cavityEnabled = true;
+    scene.setPostProcessing(post);
+    const auto normals = depth();
+    ASSERT_FALSE(normals.empty());
+    for (uint64_t properties : normals)
+        EXPECT_NE(properties & ShaderPool::getDepthNormalsProperty(), 0u) << "Classic alone never needs the fallback";
+
+    auto both = normals;
+    both.insert(ordinary.begin(), ordinary.end());
+    ASSERT_GT(both.size(), normals.size());
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    EXPECT_EQ(depth(), both) << "the device can reject the normals variant of the cutout";
+    scene.setSSAOEnabled(false);
+    EXPECT_EQ(depth(), normals) << "a saved but inactive method must not enlarge the build";
+
+    scene.setSSAOMethod(SSAOMethod::CLASSIC);
+    ScriptedSSAO scripted;
+    scripted.enabled = true;
+    scripted.method = true;
+    std::set<ShaderKey> keys;
+    ShaderVariantCollector::collectScene(&scene, {&scene, scene.getEntityList()}, {}, keys,
+                                         {}, false, false, {}, false, false, PbrTier::FULL, terraincore::TERRAIN_ALL_TIERS,
+                                         false, false, scripted);
+    EXPECT_EQ(tierVariantProperties(keys, ShaderType::DEPTH), both) << "scripts alone can select CORTAO";
 }
 
 TEST_F(DeviceTierVariants, ThermalStepsOfTheFamiliesThatRespond){
