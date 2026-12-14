@@ -768,12 +768,12 @@ namespace {
         }
 
         // Preserve the attachment's native row order, including the bottom-up GL depth convention.
-        static CavityFrame rgbaOf(const PassRecord& record){
+        static CavityFrame rgbaOf(const PassRecord& record, int attachment = 0){
             CavityFrame frame;
             frame.width = record.width;
             frame.height = record.height;
             TextureRender source;
-            const PassAttachment& color = record.colors[0];
+            const PassAttachment& color = record.colors[attachment];
             if (source.backend.createImageAliasView(color.image, color.mip, "CORTAO readback") &&
                 !readTexture(source, frame.width, frame.height, frame.rgba))
                 frame.rgba.clear();
@@ -2582,6 +2582,47 @@ TEST_F(CortaoGpu, GBufferExcludesMeshesShowingTheCamerasOwnTexture){
     const CavityFrame own = cavityReadTarget(*target);
     ASSERT_TRUE(own.valid());
     EXPECT_GE(row(own, 160, 92), 254.0) << "the excluded screen still occludes the floor";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, GBufferBillboardsFaceTheMainCameraAfterATextureCameraMoves){
+    JASPER_REQUIRE_GPU();
+    orthoView(320, 180);
+    scene.setSSREnabled(true);
+    scene.setSSRMaxSteps(8);
+    scene.setSSRIntensity(0.0f);
+    Primitive floor(&scene), card(&scene);
+    floor.createPlane(4.0f, 4.0f);
+    floor.setMaterial(CavityShowcase::litMaterial(0.7f, 0.7f, 0.7f));
+    card.createWall(2.4f, 0.5f);
+    card.setPosition(0.0f, 0.25f, 0.0f);
+    card.setBillboard(true, false, true);
+    card.setMaterial(cavityUnlit(0.0f, 1.0f, 0.0f));
+    Camera other(&scene);
+    other.setOrtho(-1.6f, 1.6f, -0.9f, 0.9f, 0.1f, 50.0f);
+    other.setPosition(0.0f, 2.4f, 2.4f);
+    other.setTarget(0.0f, 0.0f, 0.0f);
+    other.setRenderToTexture(true);
+    other.setFramebufferSize(80, 45);
+    ASSERT_TRUE(ready());
+    ASSERT_STREQ(ao().normalSource, "gbuffer");
+    const CavityFrame normals = rgbaOf(pass(SystemRender::getPassList(VIEW, false), "gbuffer"), 1);
+    ASSERT_TRUE(normals.valid());
+    const CavityFrame front = cavityReadTarget();
+    ASSERT_TRUE(front.valid());
+    ASSERT_LT(row(front, 100, 92), 220.0);
+
+    // The earlier pass now turns the card edge-on to the main camera.
+    other.setPosition(2.4f, 2.4f, 0.0f);
+    ASSERT_TRUE(ready());
+    ASSERT_STREQ(ao().normalSource, "gbuffer");
+    const PassList list = SystemRender::getPassList(VIEW, false);
+    const PassRecord gbuffer = pass(list, "gbuffer");
+    ASSERT_LT(pass(list, "camera rtt").index, gbuffer.index);
+    const CavityFrame after = cavityReadTarget();
+    ASSERT_TRUE(after.valid());
+    EXPECT_NEAR(row(after, 100, 92), row(front, 100, 92), 1.0);
+    EXPECT_EQ(cavityDifferenceOf(normals, rgbaOf(gbuffer, 1)).maxDiff, 0);
     EXPECT_NO_ENGINE_ERRORS();
 }
 
