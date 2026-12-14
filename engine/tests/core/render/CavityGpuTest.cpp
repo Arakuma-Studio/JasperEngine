@@ -723,18 +723,22 @@ namespace {
             scene.setLitQuality(LitQuality::STANDARD);
         }
 
-        void stepView(Mesh& step, int w = 320, int h = 180){
+        void orthoView(int w, int h){
             setView(w, h);
             camera.setOrtho(-1.6f, 1.6f, -0.9f, 0.9f, 0.1f, 50.0f);
             camera.setPosition(0.0f, 2.4f, 2.4f);
             camera.setTarget(0.0f, 0.0f, 0.0f);
-            cavityFillPolygons(scene, step.getEntity(), cavityStep());
-            step.setMaterial(CavityShowcase::litMaterial(0.7f, 0.7f, 0.7f));
             scene.setSSAOMethod(SSAOMethod::CORTAO);
             scene.setSSAOEnabled(true);
             scene.setSSAORadius(0.3f);
             scene.setSSAOIntensity(1.0f);
             scene.setSSAODebug(true);
+        }
+
+        void stepView(Mesh& step, int w = 320, int h = 180){
+            orthoView(w, h);
+            cavityFillPolygons(scene, step.getEntity(), cavityStep());
+            step.setMaterial(CavityShowcase::litMaterial(0.7f, 0.7f, 0.7f));
         }
 
         SSAOFrameStats ao(){
@@ -2096,6 +2100,62 @@ TEST_F(CortaoGpu, SixteenRayVisibilityTracksTheAnalyticCornerDuringAPan){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// One thin foliage card with a gap wider than two radii. Read the floor two pixels in
+// front of it so no pixel of the card itself can be mistaken for contact darkening.
+TEST_F(CortaoGpu, CutoutLeavesOccludeTheFloorButTheirGapsAndBlendedCardsDoNot){
+    JASPER_REQUIRE_GPU();
+    orthoView(320, 180);
+    scene.setSSRMaxSteps(8);
+    scene.setSSRIntensity(0.0f);
+    Primitive floor(&scene), card(&scene);
+    floor.createPlane(4.0f, 4.0f);
+    floor.setMaterial(CavityShowcase::litMaterial(0.7f, 0.7f, 0.7f));
+    card.createWall(2.4f, 0.5f);
+    card.setPosition(0.0f, 0.25f, 0.0f);
+    Material opaque = cavityUnlit(0.0f, 1.0f, 0.0f);
+    opaque.alphaMode = MaterialAlphaMode::ALPHA_OPAQUE;
+    Material masked = opaque;
+    masked.alphaMode = MaterialAlphaMode::MASK;
+    masked.alphaCutoff = 0.5f;
+    static std::vector<uint8_t> leaves(8 * 8 * 4, 255);
+    for (int i = 0; i < 64; ++i)
+        leaves[i * 4 + 3] = i % 8 >= 2 && i % 8 < 6 ? 0 : 255;
+    masked.baseColorTexture = Texture("cortao-foliage", TextureData(8, 8, (unsigned int)leaves.size(), ColorFormat::RGBA, 4, leaves.data()));
+    Material blended = opaque;
+    blended.alphaMode = MaterialAlphaMode::BLEND;
+    blended.baseColorFactor.w = 0.5f;
+    for (bool ssr : {false, true}){
+        SCOPED_TRACE(ssr ? "G-buffer" : "prepass");
+        scene.setSSREnabled(ssr);
+        card.setTransparent(false);
+        card.setMaterial(opaque);
+        ASSERT_TRUE(ready());
+        const CavityFrame solid = cavityReadTarget();
+        ASSERT_TRUE(solid.valid());
+        EXPECT_LT(row(solid, 160, 92), 220.0);
+        card.setMaterial(masked);
+        ASSERT_TRUE(ready());
+        EXPECT_STREQ(ao().normalSource, ssr ? "gbuffer" : "prepass");
+        const CavityFrame cut = cavityReadTarget();
+        ASSERT_TRUE(cut.valid());
+        EXPECT_GE(row(cut, 160, 92), 254.0);
+        for (int x : {70, 250}){
+            EXPECT_LT(row(cut, x, 92), 220.0);
+        }
+        card.setMaterial(blended);
+        card.setTransparent(true);
+        ASSERT_TRUE(ready());
+        const CavityFrame glass = cavityReadTarget();
+        ASSERT_TRUE(glass.valid());
+        const uint8_t* leaf = glass.at(70, 72);
+        EXPECT_GT(leaf[1], leaf[0] + 30) << "the blended card must still be visible";
+        for (int x : {70, 160, 250}){
+            EXPECT_GE(row(glass, x, 92), 254.0);
+        }
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 TEST_F(CortaoGpu, SharesNormalsAndKeepsMeshProgramsAcrossQualityChanges){
     JASPER_REQUIRE_GPU();
     Mesh step(&scene);
@@ -2336,9 +2396,12 @@ TEST_F(CortaoGpu, LetterboxingAndCameraTexturesUseTheirOwnCoordinates){
     EXPECT_LE(cavityDifferenceOf(off, cavityReadTarget(*monitor.getFramebuffer())).maxDiff, 1)
         << "the secondary camera inherited the primary view's AO";
 
+    scene.setSSAOTemporal(true);
     monitor.activate();
     scene.setSSAODebug(true);
     ASSERT_TRUE(ready());
+    GpuEnvironment::drawFrames(2);
+    EXPECT_TRUE(ao().historyValid) << "the display pass reset the texture camera's history";
     EXPECT_EQ(ao().camera, monitor.getEntity());
     EXPECT_EQ(ao().outputWidth, 224u);
     EXPECT_EQ(ao().outputHeight, 126u);
