@@ -534,8 +534,9 @@ the pointer, else its first ancestor whose script defines the method (ExecuteHie
 
 `PointerEventData` (read-only unless noted): `pointerId` (-1 / -2 / -3 the mouse's left / right /
 middle button, a finger's `Touch.fingerId`), `button` (`Input.MOUSE_BUTTON_*`), `isTouch`,
-`position`, `delta`, `pressPosition` (canvas px, y down, as `Input.getMousePosition`),
-`localPosition` (the receiving element's own), `uiPosition`, `uiDelta`, `scrollDelta`,
+`position`, `delta`, `pressPosition` (canvas px, y down, as `Input.getMousePosition` and
+`Engine.canvasWidth`), `uiPosition`, `uiDelta` (the scene's UI units, as element positions; they
+differ from canvas px under a Canvas Scaler), `localPosition` (the receiving element's own), `scrollDelta`,
 `clickCount`, `clickTime`, `dragging`, `eligibleForClick`, `canceled`, `useDragThreshold` (rw),
 `used`, `use()` (a used down is not handled by the built-in Button, Panel, Scrollbar and
 InputField), and the GameObjects (or nil) `pointerEnter`, `pointerPress`, `rawPointerPress`,
@@ -545,7 +546,7 @@ InputField), and the GameObjects (or nil) `pointerEnter`, `pointerPress`, `rawPo
 ---@class Slot : ScriptInstance
 local Slot = {}
 function Slot:onBeginDrag(e) self.start = self.gameObject.position end
-function Slot:onDrag(e) local p = self.gameObject.position; self.gameObject.position = Vector3(p.x + e.delta.x, p.y + e.delta.y, p.z) end
+function Slot:onDrag(e) local p = self.gameObject.position; self.gameObject.position = Vector3(p.x + e.uiDelta.x, p.y + e.uiDelta.y, p.z) end
 function Slot:onDrop(e) Log.print(e.pointerDrag.name .. " dropped on " .. self.gameObject.name) end
 return Slot
 ```
