@@ -237,6 +237,7 @@
 #include "input/InputScheme.h"
 #include "io/UserSettings.h"
 #include "io/UserSettingsStore.h"
+#include "players/ModuleUsage.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderBuilder.h"
 #include "shader/ShaderVariantCollector.h"
@@ -5244,13 +5245,18 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
     } else {
         for (const std::string& code : readProjectScripts()) scanSSAO(code);
     }
+    // Inline scripts and UI event handlers have the same Scene API as a .lua file.
+    auto scanFile = [&](const fs::path& file) {
+        std::string code;
+        if (ProjectChecks::readFile(file, code)) scanSSAO(code);
+    };
+    for (const fs::path& path : findProjectFiles(ModuleUsageDetector::isScriptDocument))
+        scanFile(projectPath / path);
     // Lua can also ship from the external roots tracked by shaderListContext.
     for (const fs::path& root : {getAssetsPath(), getLuaPath()}) {
         if (projectPath.empty() || !spelledBelowRoot(root, projectPath).empty()) continue;
-        for (const fs::path& script : ProjectChecks::findProjectFiles(root, {".lua"})) {
-            std::string code;
-            if (ProjectChecks::readFile(script, code)) scanSSAO(code);
-        }
+        for (const fs::path& script : ProjectChecks::findProjectFiles(root, {".lua", ".html", ".htm", ".rml", ".xhtml"}))
+            scanFile(script);
     }
     // a file read before, unchanged with every .material file, is not read again (the file list's
     // serials say so: main thread, with the watcher's journal)

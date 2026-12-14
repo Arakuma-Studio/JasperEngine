@@ -201,7 +201,10 @@ TEST_F(ProjectShaderList, LuaAndCppCanSwitchEveryCortaoProgramWithRuntimeCompila
                      "scene.ssaoBentNormals = true\nscene.ssaoDepthPyramid = true\nscene.ssaoTemporal = true\n"},
         {"game.cpp", "void enable(Scene& scene) { scene.setSSAOEnabled(true); scene.setSSAOMethod(SSAOMethod::CORTAO); "
                      "scene.setSSAOQuality(SSAOQuality::HIGH); scene.setSSAOBentNormals(true); "
-                     "scene.setSSAODepthPyramid(true); scene.setSSAOTemporal(true); }\n"}
+                     "scene.setSSAODepthPyramid(true); scene.setSSAOTemporal(true); }\n"},
+        {"menu.xhtml", "<button onclick=\"scene['ssaoEnabled'] = true\">AO</button><script>\n"
+                       "scene.ssaoMethod = SSAOMethod.CORTAO\nscene.ssaoQuality = SSAOQuality.HIGH\n"
+                       "scene.ssaoBentNormals = true\nscene.ssaoDepthPyramid = true\nscene.ssaoTemporal = true\n</script>\n"}
     };
     for (const auto& script : scripts) {
         SCOPED_TRACE(script.file);
