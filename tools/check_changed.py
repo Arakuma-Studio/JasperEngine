@@ -100,7 +100,9 @@ CORE_TREE = ROOT / "build" / "linux" / "core-tests"
 EDITOR_TEST_TREE = ROOT / "build" / "linux" / "editor-tests"
 EDITOR_TREE = ROOT / "build" / "linux" / "editor"
 HTMLUI_TREE = ROOT / "build" / "linux" / "htmlui-tests-glcore"
-COMMON_SHARE = 0.8      # of the files with an editor: a function that many execute is any editor's
+# of the files with an editor: a function that many execute is any editor's (at 0.60, >= ~313 of 522
+# files, catching every scene/frame-opening helper without sampling feature-specific code below 0.50)
+COMMON_SHARE = 0.6
 COMMON_SAMPLE = 10      # the quickest of those that a change of such a function selects
 # a map is remade every night: these let one nightly fail. Merges on main, not commits: a merge brings
 # about ten, so a count of commits passed a limit after one missed nightly. The age catches what the
@@ -302,6 +304,83 @@ class Changes:
     hunks: dict[str, list[list[int]]] = field(default_factory=dict)
     map_commit: str = ""
     map_diff: dict[str, list[list[int]]] = field(default_factory=dict)
+    # CMakeLists.txt / *.cmake files whose diff only adds/removes source/header paths inside a source list
+    source_only_cmake: list[str] = field(default_factory=list)
+
+
+# A changed CMake line that only names a source or header file inside a source-list command
+CMAKE_SOURCE_LINE_RE = re.compile(
+    r'^\s*"?(?:\$\{[A-Za-z0-9_]+\}/)?[A-Za-z0-9_./-]+\.(?:cpp|cc|cxx|c|h|hh|hpp|hxx|inl|ipp|mm|m)"?\s*(?:#.*)?$'
+)
+CMAKE_SOURCE_CMD_RE = re.compile(
+    r"^\s*(?:set\s*\(\s*(?!CMAKE_|JASPERENGINE_)[A-Za-z_][A-Za-z0-9_]*\b|"
+    r"list\s*\(\s*APPEND\b|"
+    r"target_sources\s*\(|"
+    r"add_library\s*\(|"
+    r"add_executable\s*\()",
+    re.I,
+)
+
+
+def _cmake_enclosing_cmds(text: str) -> list[str]:
+    """Maps each 0-based line index of a CMake file to the opening line of its enclosing command."""
+    lines = text.splitlines()
+    out: list[str] = []
+    start, depth = 0, 0
+    for i, line in enumerate(lines):
+        if depth == 0:
+            start = i
+        code = line.split("#", 1)[0]
+        depth = max(0, depth + code.count("(") - code.count(")"))
+        if depth == 0:
+            out += [lines[start]] * (i + 1 - start)
+    if len(out) < len(lines):
+        out += [lines[start]] * (len(lines) - len(out))
+    return out
+
+
+def cmake_source_list_only(root: Path, base: str, path: str) -> bool:
+    """True when the diff of a CMake file against base only adds/removes source or header paths inside
+    set(<VAR> ...), list(APPEND ...), target_sources(...), add_library(...) or add_executable(...),
+    or edits comments/blank lines. Fails open (False) whenever the diff or either version cannot be read."""
+    if not (path.endswith("CMakeLists.txt") or path.endswith(".cmake")):
+        return False
+    r = subprocess.run(["git", "diff", "-U0", "--no-renames", base, "--", path], cwd=str(root),
+                       capture_output=True, text=True, errors="replace")
+    if r.returncode != 0:
+        return False
+    changed_lines = [line[1:] for line in r.stdout.splitlines()
+                     if line[:1] in "+-" and not line.startswith(("+++", "---"))]
+    non_comment = [line for line in changed_lines if line.strip() and not line.lstrip().startswith("#")]
+    if not non_comment:
+        return bool(changed_lines)
+    if not all(CMAKE_SOURCE_LINE_RE.match(line) for line in non_comment):
+        return False
+    hunks = parse_hunks(r.stdout).get(path)
+    if not hunks:
+        return False
+    old_r = subprocess.run(["git", "show", f"{base}:{path}"], cwd=str(root),
+                           capture_output=True, text=True, errors="replace")
+    if old_r.returncode != 0 or not (root / path).is_file():
+        return False
+    try:
+        new_text = (root / path).read_text(errors="replace")
+    except OSError:
+        return False
+    old_lines, new_lines = old_r.stdout.splitlines(), new_text.splitlines()
+    old_cmds, new_cmds = _cmake_enclosing_cmds(old_r.stdout), _cmake_enclosing_cmds(new_text)
+    for o_first, o_count, n_first, n_count in hunks:
+        for i in range(o_first, o_first + o_count):
+            if 0 < i <= len(old_lines):
+                s = old_lines[i - 1].strip()
+                if s and not s.startswith("#") and not CMAKE_SOURCE_CMD_RE.match(old_cmds[i - 1]):
+                    return False
+        for i in range(n_first, n_first + n_count):
+            if 0 < i <= len(new_lines):
+                s = new_lines[i - 1].strip()
+                if s and not s.startswith("#") and not CMAKE_SOURCE_CMD_RE.match(new_cmds[i - 1]):
+                    return False
+    return True
 
 
 def find_base(explicit: str | None, cwd: Path = ROOT) -> tuple[str, str]:
@@ -325,8 +404,12 @@ def git_changes(explicit_base: str | None, cwd: Path = ROOT) -> Changes:
         if kind.startswith("D"):
             deleted.append(path)
     untracked = [p for p in git("ls-files", "--others", "--exclude-standard", cwd=cwd).splitlines() if p]
-    return Changes(base, how, sorted(set(files + untracked)), sorted(deleted), sorted(untracked), "git",
-                   parse_hunks(git("diff", "-U0", "--no-renames", base, cwd=cwd)))
+    all_files = sorted(set(files + untracked))
+    source_only = [f for f in all_files if (f.endswith("CMakeLists.txt") or f.endswith(".cmake"))
+                   and f not in deleted and f not in untracked and cmake_source_list_only(cwd, base, f)]
+    return Changes(base, how, all_files, sorted(deleted), sorted(untracked), "git",
+                   parse_hunks(git("diff", "-U0", "--no-renames", base, cwd=cwd)),
+                   source_only_cmake=source_only)
 
 
 def parse_hunks(diff: str) -> dict[str, list[list[int]]]:
@@ -447,7 +530,8 @@ def owner_test(path: str) -> str | None:
     return rel if (ROOT / rel).is_file() and rel not in SELF_TESTS_ELSEWHERE else None
 
 
-def plan_builds(files: list[str], plan: Plan) -> None:
+def plan_builds(files: list[str], plan: Plan, source_only_cmake=()) -> None:
+    source_only = set(source_only_cmake)
     for f in files:
         test = SELF_TESTS.get(f) or owner_test(f)
         if test and test not in plan.self_tests:
@@ -465,7 +549,7 @@ def plan_builds(files: list[str], plan: Plan) -> None:
     if any(f.startswith("engine/") and f.endswith(CXX) for f in files) or "engine/workspaces/xcode/ios/PrivacyInfo.xcprivacy" in files:
         if APPLE_PRIVACY_CHECK not in plan.self_tests:
             plan.self_tests.append(APPLE_PRIVACY_CHECK)
-    everything = [f for f in files if match(f, ALL_TRIGGERS)]
+    everything = [f for f in files if match(f, ALL_TRIGGERS) and f not in source_only]
     plan.modules_off = next((f for f in files if f in ("engine/CMakeLists.txt", MODULES_OFF_CHECK)
                              or (f.startswith("engine/core/") and f.endswith(HEADER))), everything[0] if everything else "")
     if everything:
@@ -475,6 +559,9 @@ def plan_builds(files: list[str], plan: Plan) -> None:
         plan.mcp_all = True
         plan.widen(plan.mcp_notes, f"{everything[0]} changed: the whole MCP suite")
         return
+    if "CMakeLists.txt" in source_only:
+        plan.add_build("linux", "CMakeLists.txt changed (source list only)")
+        plan.add_build("unit-tests", "CMakeLists.txt changed (source list only)")
     cxx = [f for f in files if f.startswith(("engine/", "editor/", "libs/")) and (f.endswith(CXX) or "CMakeLists" in f
                                                                                  or f.endswith(".cmake"))]
     engine = [f for f in files if f.startswith("engine/")]
@@ -484,8 +571,9 @@ def plan_builds(files: list[str], plan: Plan) -> None:
     shaders = [f for f in engine if f.startswith(("engine/shaders/", "engine/shaderlib/"))]
     if [f for f in shaders if f.startswith("engine/shaderlib/")] and SHADER_LINT_TEST not in plan.self_tests:
         plan.self_tests.append(SHADER_LINT_TEST)
-    # (a test's data: a golden, a fixture; no dependency database sees it)
+    # (a test's data: a golden, a fixture; no dependency database sees it; CMake files are handled in plan_units)
     test_data = [f for f in files if f.startswith(("engine/tests/", "editor/tests/")) and not f.endswith(CXX)
+                 and not f.endswith(("CMakeLists.txt", ".cmake"))
                  and not f.startswith("engine/tests/htmlui/")]
     lua_api = [f for f in files if lua_api_input(f)]
     if cxx or shaders or test_data or lua_api:
@@ -718,9 +806,11 @@ def select_tree(changes: Changes, plan: Plan, name: str, text: str, tree: Path) 
 def plan_units(changes: Changes, plan: Plan, deps_core: str | None, deps_editor: str | None,
                deps_htmlui: str | None = None) -> None:
     cxx = _code(changes.files)
+    source_only = set(changes.source_only_cmake)
     if "htmlui-tests" in plan.builds:
         # (its tree builds the engine's CMake; a test's data no dependency database sees)
-        unseen = [f for f in cxx if f.startswith("engine/") and f.endswith(("CMakeLists.txt", ".cmake"))] + \
+        unseen = [f for f in cxx if f.startswith("engine/") and f.endswith(("CMakeLists.txt", ".cmake"))
+                  and f not in source_only] + \
             [f for f in changes.files if f.startswith("engine/tests/htmlui/") and not f.endswith(CXX)]
         if deps_htmlui is None or unseen:
             plan.htmlui_all = True
@@ -729,7 +819,7 @@ def plan_units(changes: Changes, plan: Plan, deps_core: str | None, deps_editor:
             select_tree(changes, plan, "htmlui", deps_htmlui, HTMLUI_TREE)
     if plan.unit_all or "unit-tests" not in plan.builds:
         return
-    unseen = [f for f in cxx if f.endswith(("CMakeLists.txt", ".cmake"))]
+    unseen = [f for f in cxx if f.endswith(("CMakeLists.txt", ".cmake")) and f not in source_only]
     if unseen:
         plan.unit_all = True
         plan.widen(plan.unit_notes, f"{unseen[0]} changed (CMake): every unit test")
@@ -1521,6 +1611,7 @@ def plan_document(changes: Changes, plan: Plan, cmap_info: str, deps_from: Path 
         # suite -> [kind, why] per test binary (REASON_KINDS)
         "unit_reasons": {b: {s: list(r) for s, r in sorted(plan.unit_reasons[b].items())} for b in ("core", "editor", "htmlui")},
         "self_tests": plan.self_tests, "lints": plan.lints, "modules_off": plan.modules_off, "navigation_off": "navigation-off" in plan.builds,
+        "source_only_cmake": sorted(changes.source_only_cmake),
         "fallbacks": plan.fallbacks, "notes": plan.unit_notes + plan.mcp_notes,
         "map": cmap_info, "deps_from": str(deps_from) if deps_from else None,
     }
@@ -1758,7 +1849,7 @@ def main(argv: list[str], root: Path | None = None) -> int:
         say("check-changed: --red-control needs the branch's history (this diff came through rb.sh)")
         return 1
     plan = Plan()
-    plan_builds(changes.files, plan)
+    plan_builds(changes.files, plan, changes.source_only_cmake)
     cpath = map_path()
     cmap = load_map(cpath)
     cmap_info = f"map {cpath} of {cmap.get('commit', '?')[:12]}" if cmap else f"no map at {cpath}"
