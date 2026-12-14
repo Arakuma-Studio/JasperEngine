@@ -396,6 +396,8 @@ async def test_play_during_first_import_logs_no_error():
     project = fresh_clone(await import_project_copy())
     async with Editor(project=str(project), label="import-play", env={DELAY_ENV: "3000"}) as ed:
         cursor = (await ed.call("read_console", limit=1)).get("next_cursor")
+        # the port's scenes are in its build (the copy's scene is not): what get_build_info reads
+        await ed.call("edit_build_scenes", action="add", scene=IMPORT_SCENE)
         started = time.monotonic()
         info = await ed.call("get_build_info")
         print(f"[import-play] get_build_info took {time.monotonic() - started:.2f} s, shader_list_ms "
@@ -422,6 +424,7 @@ async def test_shader_list_waits_for_the_first_imports():
     says it is not complete until the imports land, and both name what an imported copy names."""
     project = fresh_clone(await import_project_copy())
     async with Editor(project=str(project), label="import-list", env={DELAY_ENV: "3000"}) as ed:
+        await ed.call("edit_build_scenes", action="add", scene=IMPORT_SCENE)
         first = await ed.call("get_build_info", include_shaders=True)
         ed.check(not first["shaders_complete"], f"the list waits for the imports: complete {first['shaders_complete']}, "
                                                  f"pending {first.get('shaders_pending_scenes')}, read {first.get('shader_list_scenes_read')}, "
@@ -431,6 +434,7 @@ async def test_shader_list_waits_for_the_first_imports():
         ed.check_eq(sorted(waited), sorted(reference), "the list it completes is the imported copy's")
     project = fresh_clone(await import_project_copy())
     async with Editor(project=str(project), label="import-generate", env={DELAY_ENV: "3000"}) as ed:
+        await ed.call("edit_build_scenes", action="add", scene=IMPORT_SCENE)
         built, _ = await generated(ed, ed.scratch.root / "fresh-shaders")
         imported = listed(await build_info(ed))
         print(f"[import-list] waited {len(waited)}, imported copy {len(reference)}, generated from a fresh clone {len(built)}, "
