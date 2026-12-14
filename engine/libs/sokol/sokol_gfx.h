@@ -6920,6 +6920,7 @@ typedef struct {
     id<MTLComputeCommandEncoder> compute_cmd_encoder;
     id<CAMetalDrawable> cur_drawable;
     bool cmd_buffer_presents;   // JasperEngine: mid-frame flush (PATCHES.md): a swapchain pass presents in cmd_buffer
+    bool frame_holds_count;     // JasperEngine: a frame holds an in-flight count (PATCHES.md): a command buffer of this frame took one
     id<MTLBuffer> uniform_buffers[SG_NUM_INFLIGHT_FRAMES];
 } _sg_mtl_backend_t;
 
@@ -16541,6 +16542,7 @@ _SOKOL_PRIVATE void _sg_mtl_begin_pass(const sg_pass* pass, const _sg_attachment
             _SOKOL_UNUSED(cmd_buf);
             dispatch_semaphore_signal(_sg.mtl.sem);
         }];
+        _sg.mtl.frame_holds_count = true;  // JasperEngine: a frame holds an in-flight count (PATCHES.md)
     }
 
     // if this is first pass in frame, get uniform buffer base pointer
@@ -16588,6 +16590,21 @@ _SOKOL_PRIVATE void _sg_mtl_commit(void) {
     if (_sg.mtl.cmd_buffer) {
         [_sg.mtl.cmd_buffer commit];
     }
+    // JasperEngine: a frame holds an in-flight count (PATCHES.md): the uniform buffer slot rotates and the
+    // garbage collection frees by frame count, both assuming every frame took one count of the in-flight
+    // semaphore. A frame without a pass took none, so the frame two commits on could write this slot's
+    // uniforms, or free what it released, while a command buffer of the frame before still reads them.
+    // Such a frame takes its count through an empty command buffer, as its first pass would have
+    if (!_sg.mtl.frame_holds_count) {
+        dispatch_semaphore_wait(_sg.mtl.sem, DISPATCH_TIME_FOREVER);
+        id<MTLCommandBuffer> empty_cmd_buffer = [_sg.mtl.cmd_queue commandBufferWithUnretainedReferences];
+        [empty_cmd_buffer addCompletedHandler:^(id<MTLCommandBuffer> cmd_buf) {
+            _SOKOL_UNUSED(cmd_buf);
+            dispatch_semaphore_signal(_sg.mtl.sem);
+        }];
+        [empty_cmd_buffer commit];
+    }
+    _sg.mtl.frame_holds_count = false;
 
     // garbage-collect resources pending for release
     _sg_mtl_garbage_collect(_sg.frame_index);
