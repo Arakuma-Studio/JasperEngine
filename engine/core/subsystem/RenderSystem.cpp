@@ -14697,7 +14697,7 @@ void RenderSystem::drawMeshGBuffer(GBufferDraw& record, const float cameraFar, c
     }
 }
 
-void RenderSystem::renderGBufferPass(CameraComponent& camera){
+void RenderSystem::renderGBufferPass(CameraComponent& camera, Transform* perCameraTransform){
     // Same logical orientation as renderOpaqueDepth: PIP_GBUFFER (like PIP_DEPTH)
     // does not reverse winding on GL, so color[0] depth matches the depth pre-pass
     // and SSR's existing Y-flip logic applies unchanged. color[1] carries the
@@ -14726,6 +14726,11 @@ void RenderSystem::renderGBufferPass(CameraComponent& camera){
         // own texture must not occlude surfaces in the shared G-buffer.
         if (samplesCameraTarget(camera, mesh))
             continue;
+
+        // An earlier camera can leave a billboard facing it. Restore the model
+        // before deriving this view's normal matrix and recording its depth.
+        if (perCameraTransform && transform.billboard && !transform.fakeBillboard)
+            updateMVP(i, transform, camera, *perCameraTransform);
 
         GBufferDraw record;
         if (!collectGBufferDraw(entity, mesh, transform, camera, record))
@@ -22805,7 +22810,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         }
         if (ssrLoaded && ensureSSRFramebuffers(sw, sh) && ensureGBufferFramebuffer(sw, sh)){
             const uint64_t before = qualitySSAO ? skippedDepthDraws() : 0;
-            renderGBufferPass(camera);
+            renderGBufferPass(camera, perCameraMVP ? &cameraTransform : nullptr);
             gbufferComplete = !qualitySSAO || skippedDepthDraws() == before;
             useSSR = true;
         }

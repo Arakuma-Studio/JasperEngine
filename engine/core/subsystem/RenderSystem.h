@@ -4091,7 +4091,7 @@ namespace jasperengine{
 		void fillSceneInputs(const CameraComponent& camera, const Rect& viewport, unsigned int targetHeight, bool flipped, unsigned int copyWidth, unsigned int copyHeight);
 		// G-buffer geometry pass for SSR: MRT packed depth + view-space normal/roughness/metallic
 		bool ensureGBufferFramebuffer(unsigned int width, unsigned int height);
-		void renderGBufferPass(CameraComponent& camera);
+		void renderGBufferPass(CameraComponent& camera, Transform* perCameraTransform);
 		// the SSR G-buffer: a mesh's draw record, when it draws (visible, loaded, a submesh to draw)
 		bool collectGBufferDraw(Entity entity, MeshComponent& mesh, Transform& transform, CameraComponent& camera, GBufferDraw& record);
 		void drawMeshGBuffer(GBufferDraw& record, const float cameraFar, const Plane frustumPlanes[6], vs_gbuffer_t vsGBufferParams, const Vector3& eye);
