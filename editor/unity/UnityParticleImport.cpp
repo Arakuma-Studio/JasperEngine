@@ -24,6 +24,7 @@
 #include "component/Transform.h"
 #include "math/Curve.h"
 #include "particles/ParticleEffect.h"
+#include "particles/ParticleEffectCodec.h"
 #include "shader/ShaderUniforms.h"
 #include "stream/UpstreamParticles.h"
 #include "texture/Material.h"
@@ -1162,6 +1163,24 @@ namespace {
         return std::string();
     }
 
+    // What the importer writes reads (#1102): a value Unity takes and the format does not either
+    // becomes one that plays the same (a Start Lifetime under 0.001 s: such a particle dies in
+    // its first tick either way), or is said, with the GameObject, so a system that will not
+    // play is never written without a word
+    void unityParticleImportCheckReads(ParticleEffectDocument& d, const std::string& gameObject, Context& ctx){
+        const std::string raised = particles::ParticleEffectCodec::raiseStartLifetime(d.main.startLifetime);
+        if (!raised.empty())
+            note(ctx, "start-lifetime-raised", "startLifetime: " + raised + " (a particle that short dies in its first tick either way)");
+        ParticleEffectDocument check;
+        std::vector<particles::Diagnostic> diagnostics;
+        particles::ParticleEffectCodec::read(particles::ParticleEffectCodec::write(d), check, diagnostics);
+        for (const particles::Diagnostic& diagnostic : diagnostics){
+            if (diagnostic.severity != particles::Diagnostic::Severity::Error) continue;
+            note(ctx, "effect-unreadable", gameObject + ": " + diagnostic.path + ": " + diagnostic.message +
+                 ": the effect does not load, so this system will not play until the value is changed");
+        }
+    }
+
     // a Unity ParticleSystem as an S20 effect (and the component's own Play On Awake and seed);
     // `modules` the report
     void convertSystem(const YAML::Node& ps, ParticleEffectDocument& d, ParticleSystemComponent& c, Json& modules, Context& ctx){
@@ -1631,6 +1650,7 @@ namespace {
                 }
                 up = h.parentOf.count(up) ? h.parentOf.at(up) : 0;
             }
+            unityParticleImportCheckReads(effect, system["path"].get<std::string>(), ctx);
             scene.addComponent<ParticleSystemComponent>(entity, component);
             ctx.notes = nullptr;
             Json notesJson = Json::array();

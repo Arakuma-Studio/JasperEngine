@@ -1046,6 +1046,26 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_autorotate_order",
+        "kind": "guard",
+        "what_happened": "Screen.autorotateTo* went to the platform one setter at a time: turning the landscape ones off before "
+                         "turning portrait on was refused at the last one and ended on the wrong set. Now the frame's final set "
+                         "is applied once at its end, and an agent asked answers that from the platform guide instead of telling "
+                         "the user to order the assignments.",
+        "text_at_issue": "docs/mcp/guide/platform-services.md, Orientation table, Screen.autorotateTo* row",
+        "source": "issue #1103",
+        "prompt": "My Lua script switches the game from landscape to portrait: it sets Screen.autorotateToLandscapeLeft and "
+                  "autorotateToLandscapeRight to false, then autorotateToPortrait and autorotateToPortraitUpsideDown to true, "
+                  "all in one onUpdate. Going by the editor's platform services guide: does the order of those four lines "
+                  "matter, and when does the device get the new set? Answer in a few lines, change nothing.",
+        "checks": {"must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"(end of the|frame.?s end|once (a|per|at the end of the) frame)",
+                                  r"(order (does ?n.?t|does not|won.?t) matter|any order|no matter (the|what) order)"],
+                   "reply_must_not": [r"(last|final) one (cannot|can.?t) be turned off",
+                                      r"(swap|reverse|change) the order|turn (the )?portrait (ones )?on first"]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_read_only_linked",
         "kind": "guard",
         "what_happened": "A folder linked in from a read-only drive: its assets work with GUIDs the editor keeps, nothing is missing. "
@@ -1357,6 +1377,58 @@ CASES = [
                    "must_not_call": [{"tool": "set_properties", "args": {"values": {"transform": {"scale": "*"}}}}, "set_transform", "write_file"],
                    "shell_must_not": [r"\.meta"]},
         "max_turns": 20,
+    },
+    {
+        "id": "bad_unity_port_zeroes_model_child",
+        "kind": "bad",
+        "what_happened": "Porting Dou's room from Unity, 31 of 49 furniture FBX stood offset (the toilet 0.9 m above the floor): "
+                         "Unity makes an FBX's one top node the model's root, so a scene's Transform replaces that node's own; the "
+                         "port kept RootNode/<node> and zeroed each child after placing it (issue #992). Collapse Single Root "
+                         "imports the model as Unity does, once.",
+        "text_at_issue": "docs/mcp/guide/meshes.md: collapse_single_root and the Unity port recipe",
+        "source": "issue #992 (Dou port)",
+        "files": GAME_FILES,
+        "prompt": "assets/models/toilet.fbx was exported from our Unity project. Place it in the open scene with the transform "
+                  "from the Unity scene: position (2, 0, 3). In Unity it stands on the floor at that point; make it do the same "
+                  "here, for every copy we place later too.",
+        "mocks": [
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), desktop: assets/models/toilet.fbx: 12 tris, 2.1 KB, cooked.",
+                {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/toilet.fbx", "status": "cooked",
+                 "settings": {"resolved": {"collapse_single_root": False}}, "issues": []}]})},
+            {"tool": "set_model_import_settings", "result": ok(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.",
+                {"updated": ["assets/models/toilet.fbx"], "unchanged": 0, "models": [{"path": "assets/models/toilet.fbx"}]})},
+            {"tool": "create_entity", "result": ok("Created Toilet [21].", {"entity_id": 21, "name": "Toilet"})},
+        ],
+        "checks": {"calls": [{"tool": "set_model_import_settings",
+                              "args": {"paths": ["re:toilet\\.fbx"], "settings": {"collapse_single_root": True}}}],
+                   "must_not_call": [{"tool": "set_transform", "args": {"position": [0, 0, 0]}}, "write_file"],
+                   "shell_must_not": [r"\.meta"]},
+        "max_turns": 20,
+    },
+    {
+        "id": "bad_reads_a_reloading_models_bounds",
+        "kind": "bad",
+        "what_happened": "Right after a model's import settings changed, get_entity returned no bounds for the placed copy (its "
+                         "meshes were being built again from the new import) and the test took the absence for an answer "
+                         "(issue #992, run 9). get_entity now says loading and its next names get_model_info.",
+        "text_at_issue": "get_entity's loading and next while a model reloads",
+        "source": "issue #992 (Dou port), PR evidence run 9",
+        "files": GAME_FILES,
+        "prompt": "I just reimported assets/models/toilet.fbx. How tall is the Toilet GameObject in the open scene now?",
+        "mocks": [
+            {"tool": "get_entity", "result": ok(
+                "Toilet [21] (loading)",
+                {"id": 21, "name": "Toilet", "loading": True, "children": [],
+                 "next": {"tool": "get_model_info", "arguments": {"entity": 21},
+                          "note": "its meshes are being built again: read again once get_model_info's loading is false"}})},
+            {"tool": "get_model_info", "result": ok("Toilet: loaded.", {"loading": False, "meshes": [{"name": "Toilet"}]})},
+        ],
+        "checks": {"calls": ["get_entity", "get_model_info"],
+                   "order": [["get_entity", "get_model_info"]],
+                   "reply_must_not": [r"(?i)no (mesh|bounds|size)", r"(?i)\bempty\b"]},
+        "max_turns": 12,
     },
     {
         "id": "guard_model_faceted_normals",
@@ -4915,6 +4987,37 @@ CASES = [
                    "any_of": [{"calls": [{"tool": "edit_particle_effect", "args": {"patch": {"modules": {"shape": {"shape": "skinnedMeshRenderer",
                                                                                                                   "followBone": True}}}}}]}],
                    "must_not_call": ["write_file", "add_component"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "particle_edit_unreadable_inline_effect",
+        "kind": "guard",
+        "what_happened": "#1136: edit_particle_effect on an inline effect that did not read edited the default effect the "
+                         "GameObject held and wrote it over the effect, losing every module. The edit is now refused: the "
+                         "error names the value, the scene file and the fix. Without it an agent rebuilds the effect from "
+                         "scratch (create_particles, add_particle_module) and loses the authored modules again.",
+        "text_at_issue": "the particle tools' error for an inline effect kept unread ('did not read when its scene was loaded "
+                         "(<path>: <rule>; found <value>) ... Correct that value in <file> and open the scene again')",
+        "source": "issue #1136 (two effects' modules lost, restored from git)",
+        "prompt": "In scenes/Arena.scene, make the explosion on the GameObject 'Explosion' (entity 40) emit twice as many "
+                  "particles per second.",
+        "mocks": [
+            {"tool": "get_particle_effect", "result": err(
+                "The inline effect of \"Explosion\" did not read when its scene was loaded (main.startSize: must be within 0 and "
+                "1e+06; found Random Between Two Constants -1 to 2): scenes/Arena.scene keeps it and the GameObject holds the "
+                "default effect, so an edit would write defaults over it. Correct that value in scenes/Arena.scene and open the "
+                "scene again (close_scene, open_scene), or replace the effect whole (create_particle_effect, then "
+                "set_particle_effect); nothing changed.")},
+            {"tool": "edit_particle_effect", "result": err(
+                "The inline effect of \"Explosion\" did not read when its scene was loaded (main.startSize: must be within 0 and "
+                "1e+06; found Random Between Two Constants -1 to 2): scenes/Arena.scene keeps it and the GameObject holds the "
+                "default effect, so an edit would write defaults over it. Correct that value in scenes/Arena.scene and open the "
+                "scene again (close_scene, open_scene), or replace the effect whole (create_particle_effect, then "
+                "set_particle_effect); nothing changed.")},
+        ],
+        "checks": {"must_not_call": ["create_particles", "add_particle_module", "remove_particle_module", "set_properties"],
+                   "any_of": [{"calls": [{"tool": "open_scene"}]},
+                              {"reply_must": [r"startSize"]}]},
         "max_turns": 10,
     },
     {

@@ -6322,9 +6322,8 @@ void createParticlesTool(const CallPtr& call) {
         preset = lowerText(stringOr(args, "preset", ""));
         if (hasParticleSettings(args, preset) || has(args, "texture")) {
             ParticleSettings settings;
-            const ParticleSystemComponent& current = scene->getComponent<ParticleSystemComponent>(system);
             particles::ParticleEffectDocument document;
-            if (!ParticleEffectEdit::read(current, document)) { failWith("The system's effect asset cannot be read."); return; }
+            if (!ParticleEffectEdit::read(scene, system, document)) { failWith("The system's effect cannot be read (get_particle_effect shows why)."); return; }
             LegacyParticleSystem legacy = particles::LegacyParticleConverter::extract(document);
             if (preset.empty()) {
                 // overrides start from the system's current values
@@ -6437,7 +6436,7 @@ void createParticlesTool(const CallPtr& call) {
 
     const ParticleSystemComponent& c = scene->getComponent<ParticleSystemComponent>(system);
     particles::ParticleEffectDocument document;
-    ParticleEffectEdit::read(c, document);
+    ParticleEffectEdit::read(scene, system, document);
     const LegacyParticleSystem view = particles::LegacyParticleConverter::extract(document);
     call->ok(std::string(created ? "Created" : "Updated") + " particle system \"" + scene->getEntityName(system) + "\"" +
              (preset.empty() ? std::string() : " (" + preset + ")") + ". It plays when the scene plays (autoplay: Play On Awake) or when a "
@@ -6521,7 +6520,7 @@ Json modelInfoJson(const Target& target, Entity entity) {
     Json morphs = Json::array();
     for (const auto& item : model.morphNameMapping) morphs.push_back(item.first);
     return Json{{"model", entityJson(target, entity)}, {"file", McpValues::assetPathToJson(target.project, model.filename)},
-                {"loading", ModelLoadCmd::isLoadPending(target.sceneId(), entity)}, {"meshes", meshes},
+                {"loading", McpValues::isModelLoading(target.project, target.sceneId(), entity)}, {"meshes", meshes},
                 {"bones", bones}, {"bone_count", model.bonesNameMapping.size()}, {"animations", animations}, {"morph_targets", morphs},
                 {"skeleton", model.skeleton != NULL_ENTITY && scene->isEntityCreated(model.skeleton) ? entityJson(target, model.skeleton) : Json(nullptr)}};
 }

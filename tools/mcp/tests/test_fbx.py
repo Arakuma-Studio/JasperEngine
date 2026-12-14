@@ -328,7 +328,14 @@ async def test_tools_answer_during_import():
         await wait_until(ed, "the scene's models to appear once imported", lambda: import_models_loaded(ed, sid), timeout=120.0)
         created = await create
         ed.check("entity" in created, f"{created!r}")
-        info = await ed.call("get_model_info", scene=sid, entity="D")
+
+        # create_entity answers once D's own load is done; the reload its import queued runs on a later
+        # frame, and get_model_info says loading until then
+        async def created_loaded():
+            info = await ed.call("get_model_info", scene=sid, entity="D")
+            return info if not info["loading"] else None
+
+        info = await wait_until(ed, "the created model to finish loading", created_loaded)
         ed.check(not info["loading"] and info["morph_targets"] == ["Bulge"], f"the created model loaded: {info!r}")
         ed.check(over_budget("tool calls during a 20 s FBX import", took, 1.0) == {}, "over budget")
 
