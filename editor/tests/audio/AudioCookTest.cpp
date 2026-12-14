@@ -359,6 +359,16 @@ TEST(AudioCook, TheRuntimeDecodesEveryCookedFrameToTheEnd) {
             }
         }
     }
+    // and long, music-like stereo tracks (two and a half minutes, varied packets), at the low qualities
+    for (int quality : {0, 20, 30}) {
+        const unsigned int rate = 44100;
+        const size_t frames = (size_t)rate * 150 + 23;
+        const AudioCook::Result cooked = AudioCook::cook(wavOf(effect(2, rate, frames, 77), rate), vorbis(quality));
+        ASSERT_TRUE(cooked.cooked) << cooked.kept;
+        EXPECT_EQ(cooked.frames, (uint64_t)frames) << "q" << quality;
+        EXPECT_EQ(streamedFrames(cooked.bytes), (uint64_t)frames) << "q" << quality << ", 150 s stereo: frames stb_vorbis decodes";
+        combinations++;
+    }
     std::printf("AudioCook: tail check, %d combinations: every frame decoded by stb_vorbis; the weakest last-64-frame level %.3f of the tone's\n",
                 combinations, worstTail);
 }
