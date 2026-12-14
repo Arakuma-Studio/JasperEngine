@@ -36,9 +36,9 @@ void main(){
     ivec2 base = pixel;
     if (upsample){
         if (vertical)
-            base.y /= 2;
+            base.y >>= 1;
         else
-            base.x /= 2;
+            base.x >>= 1;
     }
     float width = max(2.0 * dot(cortaoHalfPixel(position), vec2(axis)), 1e-10);
     vec4 sum = vec4(0.0);

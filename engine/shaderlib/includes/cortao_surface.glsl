@@ -78,6 +78,7 @@ bool cortaoSide(ivec2 pixel, ivec2 axis, vec3 centre, out vec3 side){
 }
 
 bool cortaoNormal(ivec2 pixel, vec3 position, out vec3 n){
+    n = vec3(0.0);
     ivec2 texel = cortaoFlip(pixel, int(cortao.dimensions.y));
     vec4 coarse = texelFetch(sampler2D(u_normalTexture, u_normal_smp), texel, 0);
     // The G-buffer stores metallic in coarse.a. Its normal validity travels with
@@ -93,8 +94,9 @@ bool cortaoNormal(ivec2 pixel, vec3 position, out vec3 n){
             n = mat3(cortao.view) * depthNormalsDecode(coarse).xyz;
         }else{
             vec3 dx, dy;
-            if (!cortaoSide(pixel, ivec2(1, 0), position, dx) ||
-                !cortaoSide(pixel, ivec2(0, 1), position, dy))
+            if (!cortaoSide(pixel, ivec2(1, 0), position, dx))
+                return false;
+            if (!cortaoSide(pixel, ivec2(0, 1), position, dy))
                 return false;
             n = cross(dx, dy);
         }
@@ -109,6 +111,7 @@ bool cortaoNormal(ivec2 pixel, vec3 position, out vec3 n){
 }
 
 bool cortaoSurface(ivec2 pixel, out vec3 position, out vec3 n){
+    n = vec3(0.0);
     if (!cortaoPosition(pixel, cortaoDepth(pixel), position))
         return false;
     return cortaoNormal(pixel, position, n);

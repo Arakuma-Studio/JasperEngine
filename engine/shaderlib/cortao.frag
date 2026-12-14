@@ -81,11 +81,12 @@ float cortaoReducedDepth(inout ivec2 pixel, float reach){
     // and its original texel, so a thin occluder keeps its own normal too.
     if (reach < 22.627417)
         return cortaoDepth(pixel);
-    int stepSize = reach < 45.254834 ? 2 : (reach < 90.509668 ? 4 : 8);
-    ivec2 block = pixel / stepSize;
-    int rows = (int(cortao.dimensions.y) + stepSize - 1) / stepSize;
+    int level = reach < 45.254834 ? 1 : (reach < 90.509668 ? 2 : 3);
+    int stepSize = 1 << level;
+    ivec2 block = pixel >> level;
+    int rows = (int(cortao.dimensions.y) + stepSize - 1) >> level;
     ivec2 texel = cortaoFlip(block, rows);
-    vec4 data;
+    vec4 data = vec4(1.0);
     if (stepSize == 2)
         data = texelFetch(sampler2D(u_depth2Texture, u_depth2_smp), texel, 0);
     else if (stepSize == 4)
@@ -93,10 +94,8 @@ float cortaoReducedDepth(inout ivec2 pixel, float reach){
     else
         data = texelFetch(sampler2D(u_depth8Texture, u_depth8_smp), texel, 0);
     int code = int(data.a * 255.0 + 0.5);
-    if (code > 63)
-        return 1.0;
     pixel = block * stepSize + ivec2(code & 7, code >> 3);
-    if (any(greaterThanEqual(pixel, ivec2(cortao.dimensions.xy))))
+    if (code > 63 || any(greaterThanEqual(pixel, ivec2(cortao.dimensions.xy))))
         return 1.0;
     return decodeDepth(vec4(data.rgb, 0.0));
 }
@@ -202,7 +201,7 @@ void main(){
         mask |= cortaoMask(direction * rays, r);
     }
 
-    float visibility = pow(1.0 - float(cortaoCount(mask)) / 16.0, max(cortao.params.y, 1e-6));
+    float visibility = pow(max(1.0 - float(cortaoCount(mask)) / 16.0, 0.0), max(cortao.params.y, 1e-6));
     #ifdef CORTAO_BENT
         vec3 world = normalize(cortaoBent(mask, rays) * mat3(cortao.view));
         frag_color = vec4(visibility, world * 0.5 + 0.5);

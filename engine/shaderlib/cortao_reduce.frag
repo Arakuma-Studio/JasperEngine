@@ -22,7 +22,7 @@ void main(){
     // Both the partition of odd-sized images and tie breaking run bottom up
     // on every backend. Only the storage addresses change with the API.
     #ifndef IS_GLSL
-        pixel.y = (sourceSize.y + 1) / 2 - 1 - pixel.y;
+        pixel.y = ((sourceSize.y + 1) >> 1) - 1 - pixel.y;
     #endif
     int span = int(reduction.source.x);
     float nearestDepth = 1.0;
