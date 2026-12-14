@@ -145,8 +145,9 @@ namespace {
                 return scene.getSystem<RenderSystem>()->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME).receivers;
             };
             const uint32_t fullReceivers = receivers();
-            if (scene.isSSAOEnabled())
+            if (scene.isSSAOEnabled()){
                 EXPECT_GE(fullReceivers, minAppended);
+            }
 
             RenderSystem::setInstanceFastPathEnabled(true);
             ASSERT_TRUE(frames());
