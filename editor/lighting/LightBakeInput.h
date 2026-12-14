@@ -16,6 +16,7 @@
 #include "lighting/LightingTypes.h"
 #include "math/Vector2.h"
 #include "math/Vector3.h"
+#include "render/Render.h"
 
 #include <cstdint>
 #include <memory>
@@ -40,7 +41,7 @@ namespace jasperengine::editor {
     // ALPHA_OPAQUE to SOLID). (Not OPAQUE: wingdi.h defines that name.)
     enum class LightBakeAlphaMode : uint8_t {
         SOLID,  // occludes everywhere
-        MASK,   // alpha tested: occludes where baseAlpha * the texture's alpha at UV0 >= alphaCutoff
+        MASK,   // alpha tested: occludes where baseAlpha * the texture's alpha >= alphaCutoff
         BLEND   // blended: never occludes (R19)
     };
 
@@ -126,6 +127,9 @@ namespace jasperengine::editor {
         float alphaCutoff = 0.5f;
         float baseAlpha = 1.0f;         // the base colour factor's alpha
         std::shared_ptr<const LightBakeAlphaTexture> alphaTexture;   // null: baseAlpha alone
+        bool alphaUsesUV1 = false;     // Lit's base colour can sample the secondary UV set
+        TextureWrap alphaWrapU = TextureWrap::REPEAT;
+        TextureWrap alphaWrapV = TextureWrap::REPEAT;
         Vector2 uvScale = Vector2(1.0f, 1.0f);    // the base colour texture's transform of UV0
         Vector2 uvOffset = Vector2(0.0f, 0.0f);
 

@@ -106,6 +106,8 @@ namespace jasperengine::editor::lightbake {
             float cutoff = 0.5f;
             float baseAlpha = 1.0f;
             const LightBakeAlphaTexture* texture = nullptr;
+            TextureWrap wrapU = TextureWrap::REPEAT;
+            TextureWrap wrapV = TextureWrap::REPEAT;
             float uvScale[2] = {1.0f, 1.0f};
             float uvOffset[2] = {0.0f, 0.0f};
         };
