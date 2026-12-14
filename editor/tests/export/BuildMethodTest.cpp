@@ -430,29 +430,35 @@ TEST(AndroidPackage, DebuggableOnlyInDevelopmentBuilds) {
     EXPECT_FALSE(platform::androidRuntimeHasDebuggableMarker(dir.path()));
 }
 
-// The remote console's listener needs INTERNET on Android, even on loopback: a Development Build
-// declares it, once; a release package keeps exactly the project's permissions
-// (docs/specs/console-variables-and-remote-console.md R22, AC12)
-TEST(AndroidPackage, DevelopmentPackageDeclaresInternet) {
+// A package declares the permissions it is given (Exporter::androidManifestPermissions: the ticked ones and what
+// the code, the settings and a Development Build need, as a Gradle project of the game does: #1133), then the
+// native plugins' extra ones, each once. A Development Build's INTERNET (the remote console's listener,
+// docs/specs/console-variables-and-remote-console.md R22) is decided there now, for every route
+// (AndroidProject.DevelopmentManifestDeclaresInternet), not here
+TEST(AndroidPackage, DeclaresItsPermissionsOnce) {
     std::ifstream in(fs::path(JASPER_TEST_REPO_DIR) / "engine/platform/android/player/AndroidManifest.template.xml");
     ASSERT_TRUE(in);
     const std::string templateText((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     platform::AndroidPackage package;
     package.label = "Game";
     package.applicationId = "com.example.game";
-    std::string manifest, error;
-    const std::string internet = "<uses-permission android:name=\"android.permission.INTERNET\" />";
-    package.debug = false;
-    ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
-    EXPECT_EQ(manifest.find("android.permission.INTERNET"), std::string::npos) << manifest;
     package.debug = true;
+    std::string manifest, error;
+    ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
+    EXPECT_EQ(manifest.find("<uses-permission"), std::string::npos) << "only what it is given: " << manifest;
+
+    const std::string internet = "<uses-permission android:name=\"android.permission.INTERNET\" />";
+    const std::string networkState = "<uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\" />";
+    const std::string adId = "<uses-permission android:name=\"com.google.android.gms.permission.AD_ID\" />";
+    package.permissions = {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"};
+    package.settings.extraPermissions = {"android.permission.INTERNET", "com.google.android.gms.permission.AD_ID"};
     ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
     const size_t at = manifest.find(internet);
     ASSERT_NE(at, std::string::npos) << manifest;
-    EXPECT_LT(at, manifest.find("<application"));
-    package.settings.extraPermissions = {"android.permission.INTERNET"};
-    ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
-    EXPECT_EQ(manifest.find(internet, manifest.find(internet) + 1), std::string::npos) << "once: " << manifest;
+    EXPECT_EQ(manifest.find(internet, at + 1), std::string::npos) << "once: " << manifest;
+    EXPECT_LT(at, manifest.find(networkState));
+    EXPECT_LT(manifest.find(networkState), manifest.find(adId));
+    EXPECT_LT(manifest.find(adId), manifest.find("<application"));
 }
 
 // Android 16 (target API 36) ignores the orientation lock of apps on large screens unless they

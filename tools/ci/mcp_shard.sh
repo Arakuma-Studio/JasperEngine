@@ -91,8 +91,9 @@ status=0
 # the smoke lane, and mcp_gate.py lets their "set JASPER_SLOW_BUILD=1" skips pass outside the nightly
 SLOW_BUILD=0
 [[ "$LANE" == nightly ]] && SLOW_BUILD=1
+WORKERS="${MCP_WORKERS:-$(python3 -I -c 'import json, sys; print(max(1, int(json.load(open(sys.argv[1])).get("workers", 2))))' "$PLAN" 2>/dev/null || echo 2)}"
 JASPER_SLOW_BUILD="${JASPER_SLOW_BUILD:-$SLOW_BUILD}" JASPER_SLOW_TESTS=1 tools/build.sh exec linux env -u JASPER_FIXTURE JASPER_MCP_CRASH_DIR="$CRASH_DIR" JASPER_MCP_LOG_DIR="$LOG_DIR" \
-    JASPER_MCP_GRAPHICS_RECORD=build/test-results/mcp-build-ids.txt dbus-run-session -- tools/mcp/run-tests.sh --plan "$PLAN" -j 2 --json build/test-results/mcp.json || status=$?
+    JASPER_MCP_GRAPHICS_RECORD=build/test-results/mcp-build-ids.txt dbus-run-session -- tools/mcp/run-tests.sh --plan "$PLAN" -j "$WORKERS" --json build/test-results/mcp.json || status=$?
 echo "mcp_shard: run_tests.py exited $status"
 python3 tools/ci/mcp_gate.py --json build/test-results/mcp.json --allowed tools/ci/mcp-allowed-skips.txt \
     --plan "$PLAN" --lane "$LANE" || exit 1

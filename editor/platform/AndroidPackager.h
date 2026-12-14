@@ -37,6 +37,9 @@ namespace jasperengine::editor::platform {
         unsigned int versionCode = 1;
         std::string versionName = "1.0";
         bool astc = true;                      // supports-gl-texture ASTC (no ETC2 fallback)
+        // the <uses-permission> names (Exporter::androidManifestPermissions: the ticked ones and what the
+        // game's code and settings need); android.extra_permissions (settings) are declared beside them
+        std::vector<std::string> permissions;
         std::filesystem::path runtimeDir;      // the player runtime's android/
         std::filesystem::path contentDir;      // the game's content (assets/game of the package)
         std::filesystem::path projectPath;     // the project's icons are relative to it

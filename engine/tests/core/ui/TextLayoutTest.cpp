@@ -3,14 +3,22 @@
 
 // S93 R37 / AC43: native Text alignment and Auto Size. The line x offsets of Left, Center, Right
 // and Justified, the vertical offsets, and the auto-size fit against a brute-force one over the
-// built-in fonts' real layout (STBText::measure).
+// built-in fonts' real layout (STBText::measure); the measure against createText's layout in each
+// unit, raster scale and atlas kind (#1135).
 
+#include "buffer/InterleavedBuffer.h"
+#include "util/FontFace.h"
+#include "util/FontRegistry.h"
 #include "util/STBText.h"
 #include "util/StringUtils.h"
 #include "util/TextAlignment.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -148,6 +156,106 @@ TEST(TextLayout, AutoSizeFitsFixedBox){
     font.measure("HELLO", 40, 0, false, false, large, h);
     EXPECT_NEAR(large, 2.0f * small, 2.0f);
     EXPECT_GT(small, 0.0f);
+}
+
+// #1135: Auto Size fits by STBText::measure, so the measure is the layout createText makes at that
+// size: the widest line's advances and the lines' height, in the font size's unit (an em size is
+// the em square: the built-in Roboto's (ascender - descender) / unitsPerEm = 1.17 times a pixel
+// height's), at any raster scale and with a signed-distance atlas. It used to scale an em size as
+// a pixel height and found em texts that fit (1.17 x) wider than they draw.
+TEST(TextLayout, AutoSizeMeasureIsTheLayout){
+    const std::shared_ptr<FontFace> face = FontRegistry::getBuiltInLatin();
+    const float emOverPixel = (float)(face->getAscender() - face->getDescender()) / (float)face->getUnitsPerEm();
+    std::printf("[measure] built-in Latin face: (ascender - descender) / unitsPerEm = %.4f\n", emOverPixel);
+    ASSERT_GT(emOverPixel, 1.05f) << "the case needs a font whose em differs from its pixel height";
+
+    struct Case { std::string text; unsigned int width; bool fixedWidth, multiline; };
+    const std::vector<Case> cases = {
+        {"LAUTI BARBER", 648, true, false},                       // #1135's title: one line, no wrap
+        {"LAUTI BARBER", 0, false, false},                        // no fixed width
+        {"AFEITALE EL CABELLO A LAUTI ANTES DE QUE ACABE EL TIEMPO!", 400, true, true},   // wrapped lines
+        {"Supercalifragilistic", 90, true, true},                 // one word wider than the box
+        {"two\nlines", 300, true, true},                          // a newline
+        {"", 300, true, true},                                    // empty
+    };
+    const unsigned int size = 61;
+    for (bool em : {false, true}){
+        for (float rasterScale : {1.0f, 2.0f}){
+            for (int sdfPadding : {0, 8}){
+                STBTextOptions options;
+                options.emSize = em;
+                options.rasterScale = rasterScale;
+                options.sdfPadding = sdfPadding;
+                STBText font;
+                font.setOptions(options);
+                ASSERT_NE(font.load("", {}, size), nullptr);
+                for (const Case& c : cases){
+                    SCOPED_TRACE(c.text + (em ? " em" : " pixel height") + " raster x" + std::to_string(rasterScale) +
+                                 " sdf " + std::to_string(sdfPadding));
+                    InterleavedBuffer buffer;
+                    buffer.addAttribute(AttributeType::POSITION, 3);
+                    buffer.addAttribute(AttributeType::TEXCOORD1, 2);
+                    std::vector<uint16_t> indices;
+                    std::vector<Vector2> positions;
+                    std::vector<CharExtent> extents;
+                    std::vector<TextGlyphInfo> glyphs;
+                    unsigned int width = c.width, height = 0;
+                    font.createText(c.text, &buffer, indices, positions, extents, width, height, c.fixedWidth, false, c.multiline, false, &glyphs);
+                    float laidOut = 0.0f;
+                    for (const TextGlyphInfo& glyph : glyphs)
+                        laidOut = std::max(laidOut, glyph.penRight);
+
+                    float measuredWidth = 0.0f, measuredHeight = 0.0f;
+                    font.measure(c.text, size, c.width, c.fixedWidth, c.multiline, measuredWidth, measuredHeight);
+                    if (measuredWidth > 0.0f && rasterScale == 1.0f && sdfPadding == 0)
+                        std::printf("[measure] %s, %s: laid out %.2f, measured %.2f, ratio %.4f\n", c.text.c_str(),
+                                    em ? "em" : "pixel height", laidOut, measuredWidth, laidOut / measuredWidth);
+                    // (the layout runs in raster pixels: its line height rounds there, up to a pixel a line)
+                    const float lines = std::max(1.0f, std::round((float)height / (float)font.getLineHeight()));
+                    EXPECT_NEAR(measuredWidth, laidOut, 1.0f);
+                    EXPECT_NEAR(measuredHeight, (float)height, lines);
+                }
+            }
+        }
+    }
+}
+
+// #1135, TMP Auto Size: a word wider than the box is broken between its letters only when nothing
+// smaller fits, so the measure says when the wrap broke one; a break on a space or a newline is not one
+TEST(TextLayout, AutoSizeMeasureReportsABrokenWord){
+    STBText font;
+    ASSERT_NE(font.load("", {}, 40), nullptr);
+    struct Case { std::string text; unsigned int width; bool multiline; bool broken; };
+    const std::vector<Case> cases = {
+        {"Supercalifragilistic", 90, true, true},
+        {"Supercalifragilistic", 90, false, false},    // no wrap: one line, overflowing (its width says it)
+        {"Super califragi listic", 300, true, false},  // breaks on spaces
+        {"Hi there\nfriend", 400, true, false},
+        {"aa Supercalifragilistic bb", 90, true, true},
+        {"", 90, true, false},
+        {"W", 0, true, false},                         // a zero width: one glyph a line, nothing broken between letters
+        {"WW", 0, true, true},
+    };
+    for (const Case& c : cases){
+        float width = 0.0f, height = 0.0f;
+        bool broken = !c.broken;
+        font.measure(c.text, 40, c.width, true, c.multiline, width, height, &broken);
+        EXPECT_EQ(broken, c.broken) << c.text << " in " << c.width;
+    }
+}
+
+// the fit's cost: a binary search, at most floor(log2(max - min + 1)) + 1 measures whether the text
+// fits at the maximum, nothing or something between
+TEST(TextLayout, AutoSizeFitMeasuresLogarithmically){
+    for (unsigned int answer : {50u, 51u, 86u, 121u, 122u}){
+        unsigned int calls = 0;
+        const unsigned int fitted = TextAlignment::fitSize(50, 122, [&](unsigned int size){ calls++; return size <= answer; });
+        EXPECT_EQ(fitted, answer);
+        EXPECT_LE(calls, 7u) << answer;   // 73 sizes
+    }
+    unsigned int calls = 0;
+    EXPECT_EQ(TextAlignment::fitSize(50, 122, [&](unsigned int){ calls++; return false; }), 50u) << "nothing fits: Min";
+    EXPECT_LE(calls, 7u);
 }
 
 }  // namespace ui_TextLayoutTest_cpp

@@ -27,6 +27,7 @@
 #include "TestSystem.h"
 #include "support/AllocationCounter.h"
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -470,6 +471,48 @@ TEST_F(LocalizationTest, KeyedTextShowsItsMessageInEditModeAndKeepsTheAuthoredTe
     scene.getComponent<TextComponent>(entity).needUpdateText = true;
     ui.update(0.0);
     EXPECT_EQ(vertices(), authored);
+}
+
+// #1135: Auto Size in Edit mode fits the message a keyed Text draws, not the authored text a save
+// keeps ("X" fits the box at Max; the message does not)
+TEST_F(LocalizationTest, KeyedTextAutoSizesItsMessageInEditMode) {
+    install("en", "en", {{"en", {{"title", "LAUTI BARBER"}}}});
+    Scene scene;
+    Entity camera = scene.createEntity();
+    scene.addComponent<Transform>(camera, Transform());
+    CameraComponent cameraComponent;
+    cameraComponent.type = CameraType::CAMERA_UI;
+    scene.addComponent<CameraComponent>(camera, cameraComponent);
+    scene.setCamera(camera);
+    Entity entity = scene.createEntity();
+    scene.addComponent<Transform>(entity, Transform());
+    RectTransformComponent layout;
+    layout.width = 300;
+    layout.height = 190;
+    scene.addComponent<RectTransformComponent>(entity, layout);
+    scene.addComponent<UIComponent>(entity, UIComponent());
+    TextComponent component;
+    component.text = "X";
+    component.localizationKey = "ui.title";
+    component.fixedWidth = true;
+    component.fixedHeight = true;
+    component.multiline = false;
+    component.autoSize = true;
+    component.fontSizeMin = 10;
+    component.fontSizeMax = 122;
+    scene.addComponent<TextComponent>(entity, component);
+    ASSERT_FALSE(Engine::isSceneRunning(&scene));
+    scene.getSystem<UISystem>()->update(0.0);
+
+    const TextComponent& text = scene.getComponent<TextComponent>(entity);
+    ASSERT_EQ(text.localizedPreview, "LAUTI BARBER");
+    EXPECT_EQ(text.text, "X");
+    EXPECT_LT(effectiveFontSize(text), 122u) << "fitted to the message";
+    float right = 0.0f;
+    for (const TextGlyphInfo& glyph : text.glyphInfo)
+        right = std::max(right, glyph.penRight);
+    EXPECT_GT(right, 150.0f) << "the message's glyphs";
+    EXPECT_LE(right, 300.0f) << "inside the box";
 }
 
 }  // namespace LocalizationTest_cpp

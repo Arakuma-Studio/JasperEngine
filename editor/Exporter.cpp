@@ -6475,12 +6475,12 @@ std::string editor::Exporter::scriptVideoUrlFile(const std::filesystem::path& ro
 
 // The first scene or prefab file of the project with a Video Player whose url is an http(s) URL
 // (the scene files' text: unloaded scenes count too); "" when there is none
-std::string editor::Exporter::videoUrlScene() const {
+std::string editor::Exporter::videoUrlScene(const Project& project) {
     std::vector<fs::path> files;
-    for (const SceneProject& sceneProject : project->getScenes())
+    for (const SceneProject& sceneProject : project.getScenes())
         files.push_back(sceneProject.filepath);
     std::error_code ec;
-    for (watch::LinkedDirectoryIterator it(project->getAssetsPath(), fs::directory_options::none, ec), end; !ec && it != end; it.increment(ec)) {
+    for (watch::LinkedDirectoryIterator it(project.getAssetsPath(), fs::directory_options::none, ec), end; !ec && it != end; it.increment(ec)) {
         if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
         if (it->is_regular_file(ec) && Util::isPrefabFile(it->path().string()))
             files.push_back(it->path());
@@ -6494,6 +6494,73 @@ std::string editor::Exporter::videoUrlScene() const {
             return FileUtils::pathToUtf8(file.filename());
     }
     return "";
+}
+
+std::vector<std::string> editor::Exporter::androidManifestPermissions(const Project& project, const AndroidProjectSettings& android,
+                                                                      bool development, const fs::path& codeRoot,
+                                                                      const std::vector<fs::path>& codeDirs, bool report) {
+    // INTERNET: Internet Access "require", the permission ticked, or Http in the shipped code
+    // (Lua, HTML UI Lua, C++ scripts)
+    bool internet = android.permissions.count("internet") > 0 || android.internetAccess == AndroidInternetAccess::Require;
+    // a Development Build's player opens the remote console's loopback listener, which Android allows
+    // only with INTERNET (a normal permission: nothing is asked)
+    // (docs/specs/console-variables-and-remote-console.md R22)
+    if (!internet && development) {
+        internet = true;
+        if (report) Out::info("Android: added INTERNET (a Development Build's remote console listens on 127.0.0.1)");
+    }
+    if (!internet) {
+        std::vector<fs::path> shipped;
+        for (const fs::path& dir : codeDirs) ExportFeatureScan::collect(codeRoot, dir, shipped);
+        const std::vector<ExportFeatureScan::Use> uses = ExportFeatureScan::scanFiles(codeRoot, shipped, {ExportFeatureScan::http()});
+        if (!uses.empty()) {
+            internet = true;
+            if (report) {
+                Out::info("Android: added INTERNET (Http used in %s%s)", uses[0].file.c_str(),
+                          uses[0].files > 1 ? (" and " + std::to_string(uses[0].files - 1) + " more").c_str() : "");
+            }
+        } else if (const std::string video = videoUrlScene(project); !video.empty()) {
+            // a Video Player playing an http(s) URL (its media cache downloads it)
+            internet = true;
+            if (report) Out::info("Android: added INTERNET (a Video Player plays a URL in %s)", video.c_str());
+        } else if (const std::string script = scriptVideoUrlFile(codeRoot, shipped); !script.empty()) {
+            // a script setting a Video Player's url, or an HTML <video> of an http(s) URL
+            internet = true;
+            if (report) Out::info("Android: added INTERNET (a video URL may be played from %s)", script.c_str());
+        } else if (report) {
+            // a native plugin's own networking is invisible to the scan
+            std::error_code pluginError;
+            if (fs::is_directory(project.getProjectPath() / "plugins" / "native", pluginError)) {
+                Out::warning("project.yaml:1: warning: Android export without the INTERNET permission: no Lua or C++ uses Http, "
+                             "but the project has native plugins (plugins/native). If they use the network, set "
+                             "Project Settings > Android > Internet Access to Require (android.internet_access: require)");
+            }
+        }
+    }
+
+    // what the scripts' platform services need, on top of the chosen permissions
+    std::set<std::string> permissions = android.permissions;
+    const ScriptServiceUse serviceUse = scanScriptServiceUse(webSourceRoots(&project));
+    if (serviceUse.vibrate && permissions.insert("vibrate").second && report) {
+        Out::info("Android: added the VIBRATE permission (System.vibrate in %s)", serviceUse.vibrateFile.filename().string().c_str());
+    }
+    // with INTERNET, ACCESS_NETWORK_STATE is declared anyway (below)
+    if (serviceUse.reachability && !internet && permissions.insert("access_network_state").second && report) {
+        Out::info("Android: added the ACCESS_NETWORK_STATE permission (System.getInternetReachability in %s)",
+                  serviceUse.reachabilityFile.filename().string().c_str());
+    }
+    std::vector<std::string> names;
+    if (internet) {
+        names.push_back("android.permission.INTERNET");
+        // a normal permission (no prompt): lets Http tell "offline" from a DNS failure
+        names.push_back("android.permission.ACCESS_NETWORK_STATE");
+    }
+    for (const std::string& permission : permissions) {
+        // declared above, once
+        if (permission == "internet" || (internet && permission == "access_network_state")) continue;
+        if (const char* manifestName = androidPermissionManifestName(permission)) names.push_back(std::string("android.permission.") + manifestName);
+    }
+    return names;
 }
 
 bool editor::Exporter::writeAndroidProjectSettings() {
@@ -6628,81 +6695,18 @@ bool editor::Exporter::writeAndroidProjectSettings() {
         }
     }
 
-    // INTERNET: Internet Access "require", the permission ticked, or Http in the exported code
-    // (Lua, HTML UI Lua, C++ scripts)
-    const bool internetTicked = android.permissions.count("internet") > 0;
-    bool internet = internetTicked || android.internetAccess == AndroidInternetAccess::Require;
-    // a Development Build's player opens the remote console's loopback listener, which Android allows
-    // only with INTERNET (a normal permission: nothing is asked); as the prebuilt packager does
-    // (docs/specs/console-variables-and-remote-console.md R22)
-    if (!internet && (config.developmentBuild || config.buildType == "Debug")) {
-        internet = true;
-        Out::info("Android: added INTERNET (a Development Build's remote console listens on 127.0.0.1)");
-    }
-    if (!internet) {
-        // what the build packs and compiles: the Lua and asset trees (HTML UI documents) and the
-        // C++ scripts, as they are in the export folder (a file an earlier export left there
-        // ships too); not the generated sources, which call Http themselves
-        const fs::path exportRoot = getExportProjectRoot();
-        std::vector<fs::path> shipped;
-        ExportFeatureScan::collect(exportRoot, exportRoot / "lua", shipped);
-        ExportFeatureScan::collect(exportRoot, exportRoot / "assets", shipped);
-        ExportFeatureScan::collect(exportRoot, exportRoot / "scripts", shipped);
-        const std::vector<ExportFeatureScan::Use> uses = ExportFeatureScan::scanFiles(exportRoot, shipped, {ExportFeatureScan::http()});
-        if (!uses.empty()) {
-            internet = true;
-            Out::info("Android: added INTERNET (Http used in %s%s)", uses[0].file.c_str(),
-                      uses[0].files > 1 ? (" and " + std::to_string(uses[0].files - 1) + " more").c_str() : "");
-        } else if (const std::string video = videoUrlScene(); !video.empty()) {
-            // a Video Player playing an http(s) URL (its media cache downloads it)
-            internet = true;
-            Out::info("Android: added INTERNET (a Video Player plays a URL in %s)", video.c_str());
-        } else if (const std::string script = scriptVideoUrlFile(exportRoot, shipped); !script.empty()) {
-            // a script setting a Video Player's url, or an HTML <video> of an http(s) URL
-            internet = true;
-            Out::info("Android: added INTERNET (a video URL may be played from %s)", script.c_str());
-        } else {
-            // a native plugin's own networking is invisible to the scan
-            std::error_code pluginError;
-            if (fs::is_directory(project->getProjectPath() / "plugins" / "native", pluginError)) {
-                Out::warning("project.yaml:1: warning: Android export without the INTERNET permission: no Lua or C++ uses Http, "
-                             "but the project has native plugins (plugins/native). If they use the network, set "
-                             "Project Settings > Android > Internet Access to Require (android.internet_access: require)");
-            }
-        }
-    }
-
     std::string manifest;
     manifest += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
     manifest += nativeExport.needsToolsNamespace
         ? "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n    xmlns:tools=\"http://schemas.android.com/tools\">\n\n"
         : "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n\n";
     bool wrotePermission = false;
-    // what the scripts' platform services need, on top of the chosen permissions
-    std::set<std::string> permissions = android.permissions;
-    const ScriptServiceUse serviceUse = scanScriptServiceUse(webSourceRoots(project));
-    if (serviceUse.vibrate && permissions.insert("vibrate").second) {
-        Out::info("Android: added the VIBRATE permission (System.vibrate in %s)", serviceUse.vibrateFile.filename().string().c_str());
-    }
-    // with INTERNET, ACCESS_NETWORK_STATE is written anyway (below)
-    if (serviceUse.reachability && !internet && permissions.insert("access_network_state").second) {
-        Out::info("Android: added the ACCESS_NETWORK_STATE permission (System.getInternetReachability in %s)",
-                  serviceUse.reachabilityFile.filename().string().c_str());
-    }
-    if (internet) {
-        manifest += "    <uses-permission android:name=\"android.permission.INTERNET\" />\n";
-        // a normal permission (no prompt): lets Http tell "offline" from a DNS failure
-        manifest += "    <uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\" />\n";
-        wrotePermission = true;
-    }
-    for (const std::string& permission : permissions) {
-        // written above, once
-        if (permission == "internet" || (internet && permission == "access_network_state")) continue;
-        const char* manifestName = androidPermissionManifestName(permission);
-        if (!manifestName) continue;
-        manifest += "    <uses-permission android:name=\"android.permission.";
-        manifest += manifestName;
-        manifest += "\" />\n";
+    // what the build packs and compiles, as it is in the export folder (a file an earlier export
+    // left there ships too); not the generated sources, which call Http themselves
+    const fs::path exportRoot = getExportProjectRoot();
+    for (const std::string& permission : androidManifestPermissions(*project, android, config.developmentBuild || config.buildType == "Debug",
+                                                                    exportRoot, {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"})) {
+        manifest += "    <uses-permission android:name=\"" + permission + "\" />\n";
         wrotePermission = true;
     }
     // Project Settings > Native Plugins > Android: permissions by full name, then raw XML
@@ -9257,7 +9261,7 @@ std::string editor::Exporter::webTreeRefusal(const std::vector<fs::path>& roots)
 #endif
 }
 
-std::vector<fs::path> editor::Exporter::webSourceRoots(Project* project) {
+std::vector<fs::path> editor::Exporter::webSourceRoots(const Project* project) {
     std::vector<fs::path> roots = {project->getAssetsPath(), project->getLuaPath()};
     for (const fs::path& dir : project->getBuildScriptDirs()) {
         roots.push_back(dir.is_absolute() ? dir : (project->getProjectPath() / dir).lexically_normal());

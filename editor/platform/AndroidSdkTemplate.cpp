@@ -278,7 +278,7 @@ bool templateTools(const fs::path& engineDir, unsigned int targetSdk, ToolVersio
 }
 
 bool projectInputs(const Project& project, const Project& settings, bool development, const ToolVersions& tools, Inputs& inputs,
-                   std::string& error) {
+                   std::string& error, bool report) {
     const AndroidProjectSettings& own = settings.getAndroidProjectSettings();
     const NativePluginMerge::Effective effective = NativePluginMerge::compute(settings);
     error = effective.errorFor("android");
@@ -293,9 +293,9 @@ bool projectInputs(const Project& project, const Project& settings, bool develop
     const std::string appName = project.getName().empty() ? "jasperengine-project" : toIdentifier(project.getName());
     inputs.applicationId = Exporter::applicationIdOf(settings, BuildPlatform::Android, appName) +
                            (own.keystorePath.empty() ? own.debugPackageSuffix : std::string());
-    for (const std::string& permission : own.permissions) {
-        if (const char* name = Exporter::androidPermissionName(permission)) inputs.permissions.push_back(std::string("android.permission.") + name);
-    }
+    // the template is built before the content is cooked: the code it scans is the project's own (#1133)
+    inputs.permissions = Exporter::androidManifestPermissions(project, own, development, project.getProjectPath(),
+                                                              Exporter::webSourceRoots(&project), report);
     for (const std::string& permission : inputs.settings.extraPermissions) inputs.permissions.push_back(permission);
     inputs.astc = !settings.getTextureSettings().androidEtc2Fallback;
     inputs.development = development;
