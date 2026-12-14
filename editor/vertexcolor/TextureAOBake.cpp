@@ -379,6 +379,7 @@ namespace {
                 const uint64_t hash = hashContent64(pixels->data(), pixels->size(), (uint64_t)size);
                 for (int shift = 60; shift >= 0; shift -= 4) result.hash += "0123456789abcdef"[(hash >> shift) & 15];
                 if (!request.expectedHash.empty() && request.expectedHash != result.hash) {
+                    result.stale = true;
                     fail("Texture AO hash has changed. Preview again before applying.");
                     return;
                 }
@@ -406,11 +407,13 @@ namespace {
                 if (projectPath != project->getProjectPath() || scene != detail::sceneOf(project, sceneId) ||
                     !canPaint(project, sceneId, entity, nullptr) || !vc::detail::resolveTarget(scene, entity, request.key, part) ||
                     part.meshEntity != target.mesh || part.submesh != target.submesh) {
+                    result.stale = true;
                     fail("The texture AO target changed. Select the mesh again and retry.");
                     return;
                 }
                 lightingtransform::updateWorldValues(*scene);
                 if (revision != LightBakeCollector::occluderHash(*scene, &target)) {
+                    result.stale = true;
                     fail("The geometry, transforms or occluders changed during texture AO. Preview again.");
                     return;
                 }

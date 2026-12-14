@@ -1368,13 +1368,17 @@ void VertexPaintWindow::startTextureAO(bool dryRun) {
     request.done = [state](const TextureAOResult& result) {
         state->job.running = false;
         state->failed = !result.ok && !result.cancelled;
+        // Lighting skips the controls while tracing. The edit that invalidated this
+        // bake must not also dismiss its error on the first frame back.
+        const size_t startedAt = state->position;
+        if (const CommandHistory* history = CommandHandle::find(state->sceneId)) state->position = history->position();
         if (!result.ok) {
+            if (result.stale || state->position != startedAt) state->preview = {};
             state->note = result.cancelled ? "Cancelled. Nothing changed." : result.error;
         } else if (state->previewing) {
             state->preview = result;
         } else {
             state->preview = {};
-            if (const CommandHistory* history = CommandHandle::find(state->sceneId)) state->position = history->position();
             state->note = (result.assigned ? "Assigned " : "Exported ") + state->options.path + ".";
             if (result.assigned) state->note += " Undo restores the material and keeps the PNG.";
             state->options.path.clear();

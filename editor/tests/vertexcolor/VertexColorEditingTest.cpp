@@ -487,9 +487,10 @@ TEST_F(VertexColorEditing, TextureAoPadsUV1AndGuardsTheExactPreview) {
     request.assign = false;
     request.path = "Guard.png";
     request.expectedHash = raw.hash;
-    const auto stale = bake();
-    EXPECT_FALSE(stale.ok);
-    EXPECT_NE(stale.error.find("hash"), std::string::npos) << stale.error;
+    const auto refused = bake();
+    EXPECT_FALSE(refused.ok);
+    EXPECT_TRUE(refused.stale);
+    EXPECT_NE(refused.error.find("hash"), std::string::npos) << refused.error;
     EXPECT_FALSE(fs::exists(project->getAssetsPath() / request.path));
 }
 
@@ -596,6 +597,7 @@ TEST_F(VertexColorEditing, TextureAoCancelsDuringTracingAndRechecksBeforePublish
         EXPECT_EQ(calls, 1);
         EXPECT_FALSE(result.ok);
         EXPECT_EQ(result.cancelled, cancelling);
+        EXPECT_EQ(result.stale, !cancelling);
         EXPECT_NE(result.error.find(cancelling ? "cancelled" : "changed"), std::string::npos) << result.error;
         EXPECT_FALSE(fs::exists(project->getAssetsPath() / request.path));
         EXPECT_EQ(steps(), 0u);
