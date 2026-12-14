@@ -111,8 +111,10 @@ uint64_t StoragePool::systemAllocations() const{
 }
 
 StoragePool& StoragePool::shared(){
-    static StoragePool pool;
-    return pool;
+    // leaked (#1072): a game's static Scene gives its emitters' blocks back in the exit handlers, after
+    // a pool made by its first emit would have been destroyed (its mutex with it: libc++ throws on it)
+    static auto* pool = new StoragePool();
+    return *pool;
 }
 
 ParticleChannels::~ParticleChannels(){

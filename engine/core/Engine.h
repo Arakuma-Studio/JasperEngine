@@ -456,6 +456,10 @@ namespace jasperengine {
         static bool releasingScenesGpu;
         // pauseGameEvents: the editor's Pause (and edit mode), which stops the scheduler's game clocks
         static bool gameEventsPaused;
+        // the frame that runs has counted itself (gameFrames++): false from a frame's start to its count
+        static bool gameFrameCounted;
+        // update-only frames call onDraw too (a replay's Fast Forward: replay-transport-and-benchmark.md R10)
+        static bool drawEventsWithoutDraw;
         // setGameTimeHeld: the editor's paused Play
         static bool gameTimeHeld;
 
@@ -529,6 +533,12 @@ namespace jasperengine {
         static bool userCaptureFrame;
         // that frame: the composite, or the host's own target (the editor's Game view)
         static bool readUserReportFrame(std::vector<uint8_t>& rgba, int& width, int& height, std::string& error);
+        // the last capture frame's draws left out (their objects made for the window only): its
+        // readers fail with it, so no capture misses objects silently (#1091); empty when none
+        static std::string captureDropError;
+        // an update has run since the frames began drawing into the composite (a frame on the window
+        // ends the stretch): until then a capture frame lacks what loaded for the window
+        static bool compositeUpdated;
 
         static bool transformCoordPos(float& x, float& y);
         // ui-multitouch D6: a pointer ends without a click in the documents and the component
@@ -623,6 +633,14 @@ namespace jasperengine {
         // also ends a game time hold: edit mode and Play's start and stop hold no game time
         static void pauseGameEvents(bool pause);
         static bool areGameEventsPaused();
+        // Whether the running frame has counted itself yet (getTotalGameFrames includes it): a
+        // callback before the count (the input latch's actions and buttons, a scene load at the
+        // frame's start) belongs to the frame about to be counted. True between frames.
+        static bool isGameFrameCounted();
+        // Update-only frames (systemUpdate) still call onDraw while on: a replay's Fast Forward and
+        // its speeds above 1x skip the GPU work, never a callback a script can see (R10)
+        static void setDrawEventsWithoutDraw(bool on);
+        static bool getDrawEventsWithoutDraw();
         // The editor's paused Play, after pauseGameEvents(true): its frames still update the scenes
         // (an edit meanwhile shows) and draw, with a game delta of 0, and Time.time, Time.frameCount
         // and Time.fixedTime hold, so nothing that runs on game time advances and nothing jumps on
@@ -725,6 +743,12 @@ namespace jasperengine {
         // no texture is still loading (textures false: whatever the texture loads, as the texture
         // pool's own frame budget asks)
         static bool areScenesLoaded(bool textures = true);
+        // What a capture of loaded content waits for (a screenshot, a game test's capture, a
+        // recording's frame): no shader or pipeline being made, no texture loading, and no shown
+        // texture with a replacement pending (TextureDataPool::getPendingReplacementCount: the
+        // editor's texture cooks, #1001). Not the game's own readiness (areScenesLoaded), which
+        // starts on the images shown now.
+        static bool isSettledForCapture();
         // what keeps areScenesLoaded() false, for a person: the shaders still building, each
         // scene's objects not loaded yet (a few, then how many more), its HTML UI documents
         static std::string describeNotLoaded();

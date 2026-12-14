@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "FrameDebuggerWindow.h"
+#include "DrawSourceLookup.h"
 #include "util/TextFit.h"
 
 #include "App.h"
@@ -12,10 +13,12 @@
 #include "render/RenderUtil.h"
 #include "render/SystemRender.h"
 #include "render/DrawBatcher.h"
+#include "render/RenderCost.h"
 
 #include "imgui.h"
 
 #include <algorithm>
+#include <map>
 #include <cstdio>
 #include <cstring>
 
@@ -66,13 +69,8 @@ void FrameDebuggerWindow::setOpen(bool open){
 
 void FrameDebuggerWindow::setEnabled(bool on){
     enabled = on;
-    if (!on){
+    if (!on)
         SystemRender::cancelPassPreview();
-        if (drawList)
-            SystemRender::setDrawListEnabled(false);
-    }else if (drawList){
-        SystemRender::setDrawListEnabled(true);
-    }
 }
 
 std::string FrameDebuggerWindow::viewName(uint32_t tag) const{
@@ -132,10 +130,12 @@ void FrameDebuggerWindow::show(){
         ImGui::EndCombo();
     }
     ImGui::SameLine();
-    if (ImGui::Checkbox("Draw list", &drawList))
-        SystemRender::setDrawListEnabled(drawList && enabled);
+    ImGui::Checkbox("Draw list", &drawList);
 
     if (enabled){
+        // its draw records while shown (a lease each frame: another consumer's go on when it stops)
+        if (drawList)
+            SystemRender::leaseDrawList(3);
         if (app)
             app->requestContinuousFrames(0.5);
         // GPU times for the passes, a few frames late
@@ -180,6 +180,22 @@ void FrameDebuggerWindow::show(){
 
 void FrameDebuggerWindow::drawPassTree(){
     const std::vector<PassRecord>& list = passes.passes;
+    // the GameObject of each draw (docs/specs/profiler-attribution.md R20), looked up once a frame
+    Project* project = app ? app->getProject() : nullptr;
+    std::map<std::pair<const void*, Entity>, DrawSourceInfo> sources;
+    auto sourceOf = [&](const DrawRecord& draw) -> const DrawSourceInfo* {
+        if (draw.entity == NULL_ENTITY)
+            return nullptr;
+        const auto key = std::make_pair(draw.scene, (Entity)draw.entity);
+        auto found = sources.find(key);
+        if (found == sources.end()){
+            DrawSourceInfo info;
+            if (!resolveDrawSource(project, draw.scene, draw.entity, info))
+                info.scene = nullptr;
+            found = sources.emplace(key, info).first;
+        }
+        return found->second.scene ? &found->second : nullptr;
+    };
     for (size_t i = 0; i < list.size();){
         size_t count = 1;
         while (i + count < list.size() && sameGroup(list[i], list[i + count]))
@@ -190,6 +206,9 @@ void FrameDebuggerWindow::drawPassTree(){
             const bool hasDraws = pass.numDraws > 0;
             if (!hasDraws)
                 flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+            // the cameras' passes show their draws (and the GameObjects that made them) at once
+            else if (renderPassKind(pass.label) == RenderPassKind::Main)
+                flags |= ImGuiTreeNodeFlags_DefaultOpen;
             if ((int)index == selectedPass)
                 flags |= ImGuiTreeNodeFlags_Selected;
             const bool open = ImGui::TreeNodeEx((void*)(intptr_t)(index + 1), flags, "%s", text);
@@ -205,18 +224,37 @@ void FrameDebuggerWindow::drawPassTree(){
             if (hasDraws && open){
                 for (uint32_t d = 0; d < pass.numDraws && pass.firstDraw + d < passes.draws.size(); d++){
                     const DrawRecord& draw = passes.draws[pass.firstDraw + d];
-                    if (draw.batchItems > 0){
-                        // Dynamic Batching: the objects of the draw, and (Unity's Frame Debugger) why its
-                        // first one was not batched with the draw before it
-                        ImGui::BulletText("Dynamic Batch (%u objects)  %s  %u elements", (unsigned int)draw.batchItems,
-                                          draw.shader[0] ? draw.shader : draw.pipeline, draw.elements);
-                        if (draw.batchBreak != 0 && ImGui::IsItemHovered()){
+                    const DrawSourceInfo* source = sourceOf(draw);
+                    const char* shader = draw.shader[0] ? draw.shader : draw.pipeline;
+                    char line[256];
+                    if (draw.instanceItems > 1){
+                        // automatic GPU instancing: the objects one draw drew
+                        std::snprintf(line, sizeof(line), "GPU Instancing (%u objects)  %s  %s  %u elements", (unsigned int)draw.instanceItems,
+                                      source ? source->name.c_str() : "", shader, draw.elements);
+                    }else if (draw.batchItems > 0){
+                        std::snprintf(line, sizeof(line), "Dynamic Batch (%u objects)  %s  %s  %u elements", (unsigned int)draw.batchItems,
+                                      source ? source->name.c_str() : "", shader, draw.elements);
+                    }else{
+                        std::snprintf(line, sizeof(line), "%s  %s  %u elements x%u", source ? source->name.c_str() : "-", shader,
+                                      draw.elements, draw.instances);
+                    }
+                    // clicking a draw selects its GameObject; its ## id names it for find_ui_item
+                    ImGui::PushID((int)(pass.firstDraw + d));
+                    ImGui::Bullet();
+                    ImGui::SameLine();
+                    const std::string label = std::string(line) + "##fd-object-" + (source ? source->name : std::string());
+                    if (ImGui::Selectable(label.c_str(), false, source ? 0 : ImGuiSelectableFlags_Disabled) && source)
+                        selectDrawSource(project, draw.scene, draw.entity);
+                    if (ImGui::IsItemHovered()){
+                        if (draw.batchItems > 0 && draw.batchBreak != 0){
+                            // (Unity's Frame Debugger) why its first object was not batched with the draw before it
                             ImGui::SetTooltip("Why this draw call can't be batched with the previous one: %s",
                                               getBatchBreakName((BatchBreak)draw.batchBreak));
+                        }else if (source){
+                            ImGui::SetTooltip("Select %s (%s)", source->name.c_str(), source->sceneName.c_str());
                         }
-                    }else{
-                        ImGui::BulletText("%s  %u elements x%u", draw.shader[0] ? draw.shader : draw.pipeline, draw.elements, draw.instances);
                     }
+                    ImGui::PopID();
                 }
                 ImGui::TreePop();
             }

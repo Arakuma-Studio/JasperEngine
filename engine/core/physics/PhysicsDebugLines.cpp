@@ -242,9 +242,16 @@ void PhysicsDebugLines::buildConvexHullEdges(std::vector<Vector3> points, const 
 
 void PhysicsDebugLines::bodyEdges(Scene* scene, Entity entity, const Transform& transform, const RigidbodyComponent& body, const Pose& pose,
                                   std::vector<EdgeCache>& caches, const std::function<void(const Vector3&, const Vector3&, size_t)>& emit) {
+    bodyEdges(scene, entity, transform, body, pose, caches, [&emit](const Vector3& a, const Vector3& b, size_t collider, int) { emit(a, b, collider); });
+}
+
+void PhysicsDebugLines::bodyEdges(Scene* scene, Entity entity, const Transform& transform, const RigidbodyComponent& body, const Pose& pose,
+                                  std::vector<EdgeCache>& caches, const std::function<void(const Vector3&, const Vector3&, size_t, int)>& emit) {
     if (body.colliders.empty()) {
         return;
     }
+    // the part of the lines being emitted (a mesh edge's submesh slot)
+    int currentPart = -1;
 
     // must match how PhysicsSystem sizes the Jolt shape, parent scale included
     const Vector3 entityScale = pose.scale;
@@ -263,7 +270,7 @@ void PhysicsDebugLines::bodyEdges(Scene* scene, Entity entity, const Transform& 
     auto addTransformedLine = [&](const Matrix4& shapeMatrix, const Vector3& from, const Vector3& to) {
         Vector3 worldFrom = bodyMatrix * (shapeMatrix * from);
         Vector3 worldTo = bodyMatrix * (shapeMatrix * to);
-        emit(worldFrom, worldTo, colliderIndex);
+        emit(worldFrom, worldTo, colliderIndex, currentPart);
     };
 
     auto addBox = [&](const Matrix4& shapeMatrix, const Vector3& minPt, const Vector3& maxPt) {
@@ -690,9 +697,11 @@ void PhysicsDebugLines::bodyEdges(Scene* scene, Entity entity, const Transform& 
                     });
                 }
 
-                for (const auto& e : cache.edges) {
-                    addTransformedLine(shapeMatrix, e.first, e.second);
+                for (size_t edge = 0; edge < cache.edges.size(); edge++) {
+                    currentPart = edge < cache.slots.size() ? (int)cache.slots[edge] : -1;
+                    addTransformedLine(shapeMatrix, cache.edges[edge].first, cache.edges[edge].second);
                 }
+                currentPart = -1;
             } else if (shapeData.vertices.size() >= 2) {
                 // Raw vertices are reduced to their extremes past kMaxHullInputPoints, so build them inline.
                 std::vector<Vector3> hullPoints;
@@ -718,11 +727,15 @@ void PhysicsDebugLines::bodyEdges(Scene* scene, Entity entity, const Transform& 
                     cache.valid = true;
                     cache.signature = signature;
                     cache.edges.clear();
+                    cache.slots.clear();
 
                     // Interior edges belong to 2 triangles, so deduping by index pair
                     // halves the lines. Per submesh: indices are local to their own.
                     std::unordered_set<uint64_t> seenEdges;
+                    // submesh slots in the order the physics numbers them (JoltShapeBuilder::appendTriangles)
+                    uint32_t nextSlot = 0;
                     forEachSourceSubmesh(sources, [&](Buffer* vbuf, Attribute vattr, Buffer* ibuf, Attribute iattr, const Matrix4& toBody) {
+                        const uint32_t slot = nextSlot++;
                         seenEdges.clear();
                         if (!vbuf) return;
                         uint32_t vcount = uint32_t(vattr.getCount());
@@ -733,6 +746,7 @@ void PhysicsDebugLines::bodyEdges(Scene* scene, Entity entity, const Transform& 
                             uint64_t key = (uint64_t(lo) << 32) | hi;
                             if (!seenEdges.insert(key).second) return;
                             cache.edges.emplace_back(toBody * vbuf->getVector3(&vattr, lo), toBody * vbuf->getVector3(&vattr, hi));
+                            cache.slots.push_back(slot);
                         };
 
                         if (!ibuf) {

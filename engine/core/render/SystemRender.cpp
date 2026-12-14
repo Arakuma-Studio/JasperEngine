@@ -6,8 +6,10 @@
 #include "GpuWorkerContext.h"
 #include "sokol/SokolAsyncCreate.h"
 #include "sokol/SokolPassPreview.h"
+#include "sokol/SokolPassRecorder.h"
 #include "sokol/SokolPipelineCache.h"
 #include "sokol/SokolPipelineRecord.h"
+#include "RenderCost.h"
 #include "ShaderRender.h"
 #include "sokol/SokolSystem.h"
 #include "sokol/SokolObject.h"
@@ -390,6 +392,14 @@ void SystemRender::scheduleCleanup(void (*cleanupFunc)(void* cleanupData), void*
     }
 }
 
+void SystemRender::scheduleCleanupAfterQueue(void (*cleanupFunc)(void* cleanupData), void* cleanupData){
+    // nothing queued that has not run: nothing can read it any more
+    if (SokolCmdQueue::is_token_complete(SokolCmdQueue::get_upload_token()))
+        cleanupFunc(cleanupData);
+    else
+        SokolSystem::scheduleCleanup(cleanupFunc, cleanupData, 0);
+}
+
 void SystemRender::addQueueCommand(void (*custom_cb)(void* custom_data), void* custom_data){
     if (Engine::isAsyncThread()){
         SokolSystem::addQueueCommand(custom_cb, custom_data);
@@ -405,20 +415,6 @@ uint32_t SystemRender::getViewTag(){
     return SokolSystem::getViewTag();
 }
 
-namespace {
-    enum class PassKind { MAIN, SHADOW, DEPTH, OTHER };
-
-    PassKind passKind(const std::string& label){
-        if (label == "camera" || label == "camera layer")
-            return PassKind::MAIN;
-        if (label == "shadow" || label == "shadow static" || label == "point shadow" || label == "point shadow static")
-            return PassKind::SHADOW;
-        if (label == "depth pre-pass" || label == "gbuffer")
-            return PassKind::DEPTH;
-        return PassKind::OTHER;
-    }
-}
-
 RenderStats SystemRender::getRenderStats(uint32_t viewTag){
     RenderStats stats = SokolSystem::getRenderStats(viewTag);
     const PassList list = SokolSystem::getPassList(viewTag, false);
@@ -432,19 +428,19 @@ RenderStats SystemRender::getRenderStats(uint32_t viewTag){
         }
         if (!pass.executed)
             continue;
-        switch (passKind(pass.label)){
-        case PassKind::MAIN:
+        switch (renderPassKind(pass.label)){
+        case RenderPassKind::Main:
             stats.mainDraws += pass.draws;
             stats.mainTriangles += pass.triangles;
             break;
-        case PassKind::SHADOW:
+        case RenderPassKind::Shadow:
             stats.shadowDraws += pass.draws;
             stats.shadowTriangles += pass.triangles;
             break;
-        case PassKind::DEPTH:
+        case RenderPassKind::Depth:
             stats.depthDraws += pass.draws;
             break;
-        case PassKind::OTHER:
+        case RenderPassKind::Other:
             stats.otherDraws += pass.draws;
             break;
         }
@@ -512,6 +508,10 @@ std::vector<uint32_t> SystemRender::getRecordedViewTags(){
 
 void SystemRender::setDrawListEnabled(bool enabled){
     SokolSystem::setDrawListEnabled(enabled);
+}
+
+void SystemRender::leaseDrawList(uint32_t frames){
+    SokolPassRecorder::leaseDrawList(frames);
 }
 
 void SystemRender::acquireGpuTiming(){

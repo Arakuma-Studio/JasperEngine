@@ -36,7 +36,9 @@
 namespace jasperengine {
     // the frame counter Engine::systemDraw advances after the latch
     struct EngineTestAccess {
-        static void countGameFrame() { Engine::gameFrames++; Engine::totalGameFrames++; }
+        static void countGameFrame() { Engine::gameFrames++; Engine::totalGameFrames++; Engine::gameFrameCounted = true; }
+        // a frame's start, before its count (the input latch's callbacks run here)
+        static void beginFrame() { Engine::gameFrameCounted = false; }
     };
 }
 
@@ -432,6 +434,23 @@ TEST(InputRecorderBench, IdleSite){
     }
 }
 
+// replay-transport-and-benchmark.md R23: InputRecording.marker's recorder call, 1000 markers (the cap)
+TEST(InputRecorderBench, Marker){
+    RecordOptions o;
+    o.checkpointFrames = 0;
+    std::string error;
+    ASSERT_TRUE(InputRecorder::begin(o, error)) << error;
+    const std::string name = "boss_start";
+    const auto start = std::chrono::steady_clock::now();
+    for (size_t i = 0; i < SCRIPT_MAX_MARKERS; i++) ASSERT_TRUE(InputRecorder::marker(name, error)) << error;
+    const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / SCRIPT_MAX_MARKERS;
+    InputRecorder::end();
+    std::printf("[bench] InputRecorder marker: %.3f us a call (budget 2 us)\n", us);
+    if (testsupport::perfSlack() > 0.0) {
+        EXPECT_LE(us, 2.0 * testsupport::perfSlack());
+    }
+}
+
 TEST_F(InputRecorderTest, StopsAtTheBufferCap){
     RecordOptions o = options();
     o.maxBytes = 64 * 1024;
@@ -494,6 +513,88 @@ TEST_F(InputRecorderTest, CheckpointsCompareOnReplay){
         ScriptRunner::stopAll();
     }
     Engine::removeAllScenes();
+}
+
+// replay-transport-and-benchmark.md AC2: a marker set during a frame's update has the frames run once
+// that frame ends, and reaches the file; refused when nothing records and past the cap
+TEST_F(InputRecorderTest, MarkersCarryTheirFrame){
+    std::string error;
+    EXPECT_FALSE(InputRecorder::marker("idle", error));
+    EXPECT_NE(error.find("no recording runs"), std::string::npos) << error;
+    ASSERT_TRUE(InputRecorder::begin(options(), error)) << error;
+    for (int frame = 0; frame < 10; frame++) {
+        EngineTestAccess::beginFrame();
+        // the input latch's callbacks (an action's performed, onButtonDown) and a scene load at the
+        // frame's start run before the frame counts itself: frame 3's still belongs to frame 3
+        if (frame == 3) {
+            EXPECT_TRUE(InputRecorder::marker("jump", error)) << error;
+        }
+        if (ScriptRunner::isActive()) ScriptRunner::beforeFrame(true);
+        Input::beginFrame();
+        EngineTestAccess::countGameFrame();
+        // the scripts' update of frame 3 and of frame 7
+        if (frame == 3) {
+            EXPECT_TRUE(InputRecorder::marker("boss_start", error)) << error;
+        }
+        if (frame == 7) {
+            EXPECT_TRUE(InputRecorder::marker("boss_dead", error)) << error;
+        }
+        if (InputRecorder::isActive()) InputRecorder::afterUpdate();
+    }
+    // frames of the editor's Pause are not the recording's: a marker after them has the same count
+    Engine::pauseGameEvents(true);
+    for (int frame = 0; frame < 5; frame++) {
+        EngineTestAccess::beginFrame();
+        EngineTestAccess::countGameFrame();
+        if (InputRecorder::isActive()) InputRecorder::afterUpdate();
+    }
+    Engine::pauseGameEvents(false);
+    EXPECT_EQ(InputRecorder::frame(), 10u) << "paused frames do not count";
+    EXPECT_TRUE(InputRecorder::marker("after_pause", error)) << error;
+    EXPECT_FALSE(InputRecorder::marker("", error));
+    EXPECT_FALSE(InputRecorder::marker(std::string(65, 'x'), error));
+    EXPECT_FALSE(InputRecorder::marker("2024", error));
+    std::shared_ptr<ParsedScript> script = stop();
+    const std::vector<Marker> expected = {{4, "jump"}, {4, "boss_start"}, {8, "boss_dead"}, {10, "after_pause"}};
+    EXPECT_EQ(script->header.markers, expected);
+    EXPECT_EQ(script->header.frames, 10u);
+    std::string written;
+    ASSERT_TRUE(writeScript(*script, written, error)) << error;
+    EXPECT_NE(written.find("{\"frame\":4,\"name\":\"boss_start\"}"), std::string::npos) << written;
+
+    ASSERT_TRUE(InputRecorder::begin(options(), error)) << error;
+    for (size_t i = 0; i < SCRIPT_MAX_MARKERS; i++)
+        ASSERT_TRUE(InputRecorder::marker("m", error)) << error;
+    EXPECT_FALSE(InputRecorder::marker("one more", error));
+    EXPECT_NE(error.find("at most 1000 markers"), std::string::npos) << error;
+    EXPECT_EQ(stop()->header.markers.size(), SCRIPT_MAX_MARKERS);
+    // a new recording starts without the last one's markers
+    ASSERT_TRUE(InputRecorder::begin(options(), error)) << error;
+    EXPECT_TRUE(stop()->header.markers.empty());
+}
+
+// AC3: a replay's frameDone sees every frame it runs, once its checkpoint was compared (a divergence
+// is known when the frame that found it is reported)
+TEST_F(InputRecorderTest, FrameDoneSeesEveryFrameAndDivergence){
+    ParsedScript script;
+    std::string error;
+    ASSERT_TRUE(parseScript(R"({"format": "jasperengine-input", "version": 1, "kind": "recording", "start": "play", "frames": 5,
+        "platform": ")" + platformTag() + R"(", "events": [{"frame": 0, "type": "key", "key": "a", "action": "down"}],
+        "checkpoints": [{"frame": 3, "hash": "1", "values": {"lives": 3}}]})", script, error)) << error;
+    std::vector<uint64_t> frames;
+    std::vector<int64_t> divergedSeen;
+    std::shared_ptr<ScriptPlayer> player;
+    PlayerHost host;
+    host.frameDone = [&](uint64_t framesRun) {
+        frames.push_back(framesRun);
+        divergedSeen.push_back(player->report().divergedAtFrame);
+    };
+    player = std::make_shared<ScriptPlayer>(std::make_shared<ParsedScript>(script), host, PlayOptions());
+    ScriptRunner::start(player);
+    for (int i = 0; i < 8; i++) runFrame();
+    EXPECT_EQ(frames, std::vector<uint64_t>({1, 2, 3, 4, 5}));
+    EXPECT_EQ(divergedSeen, std::vector<int64_t>({-1, -1, 3, 3, 3})) << "frame 3's report already has its divergence";
+    EXPECT_TRUE(player->finished());
 }
 
 TEST(InputReplay, OtherPlatformIsNotComparable){

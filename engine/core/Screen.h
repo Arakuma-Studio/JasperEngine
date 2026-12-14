@@ -47,15 +47,23 @@ namespace jasperengine {
 
     // Unity's Screen: the display the game runs on. Orientation (Screen.orientation,
     // Screen.autorotateTo*), screen sleep (Screen.sleepTimeout), dpi, refresh rate and the
-    // safe area (Screen.safeArea, the notch and rounded corners). The pixel size stays
-    // System::getScreenWidth/Height and the canvas Engine::getCanvasWidth/Height.
+    // safe area (Screen.safeArea, the notch and rounded corners), the size in pixels
+    // (Screen.width / height); the canvas stays Engine::getCanvasWidth/Height.
     // Main thread. State is global and kept across scene loads; initialize() sets the project's
     // values (the generated main of an export, editor Play start).
     class JASPERENGINE_API Screen {
     private:
         static ScreenOrientation requestedOrientation;
         static uint8_t allowedMask;
+        // what the platform was last asked (applyPendingOrientation), and whether the two above
+        // were set since
+        static ScreenOrientation appliedOrientation;
+        static uint8_t appliedMask;
+        static bool orientationDirty;
         static int sleepTimeout;
+        // the recorded values become the applied ones (every orientation off: the last set is
+        // kept); true when the platform must be asked
+        static bool commitOrientation();
 
         // safe area (safe-area spec 6.1): what the platform and the app gave
         static EdgeInsets platformInsets;
@@ -90,7 +98,8 @@ namespace jasperengine {
         static bool isMobileSleepPolicy();
 
         // A fixed orientation, or AutoRotation within the autorotateTo* set. Values outside
-        // ScreenOrientation are ignored with a warning.
+        // ScreenOrientation are ignored with a warning. Recorded: applyPendingOrientation asks the
+        // platform once with the frame's final values.
         static void setOrientation(ScreenOrientation orientation);
         // The orientation the interface is shown in now, never AutoRotation
         static ScreenOrientation getOrientation();
@@ -98,12 +107,19 @@ namespace jasperengine {
         static ScreenOrientation getRequestedOrientation();
 
         // Screen.autorotateToPortrait / PortraitUpsideDown / LandscapeLeft / LandscapeRight:
-        // the orientations AutoRotation may turn to. Turning the last one off is refused (a
-        // warning). Applied right away while the request is AutoRotation; a device that shows
-        // an orientation turned off rotates to an allowed one.
+        // the orientations AutoRotation may turn to. Recorded, as setOrientation: the four are set
+        // one by one, and the sets in between (none, or one Android cannot express) never reach the
+        // platform. The getters read what was set.
         static void setAutorotate(ScreenOrientation orientation, bool allowed);
         static bool getAutorotate(ScreenOrientation orientation);
         static uint8_t getAllowedMask();
+        // Engine, at the start and the end of each frame: asks the platform once if the request or
+        // the set changed (the set only matters in AutoRotation, Unity's rule). A set with every
+        // orientation off keeps the last applied one, with a warning.
+        static void applyPendingOrientation();
+        // what the platform was last asked: what iOS answers UIKit with at any moment
+        static ScreenOrientation getAppliedOrientation();
+        static uint8_t getAppliedMask();
 
         // Unity's Screen.sleepTimeout: SleepTimeout::NeverSleep (-1) keeps the screen on,
         // SleepTimeout::SystemSetting (-2) lets it dim as the device is set to. A number of
@@ -115,9 +131,14 @@ namespace jasperengine {
         static float getDpi();
         // Hz
         static float getRefreshRate();
+        // Unity's Screen.width / height: the pixels of the view the engine draws into
+        // (System::getScreenWidth/Height, the space of safeAreaPixels), read now: they change with
+        // a resize or a rotation. 0 before the platform has a view (Android before its window)
+        static int getWidth();
+        static int getHeight();
 
-        // Sends the orientation policy and screen sleep to the platform again (the view was
-        // created; the editor's Play started)
+        // Sends the orientation policy (what is pending too) and screen sleep to the platform
+        // again (the view was created; the editor's Play started)
         static void applyToPlatform();
 
         // ---- safe area: the part of the screen no notch, punch hole, rounded corner or home

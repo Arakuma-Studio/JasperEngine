@@ -18,6 +18,7 @@
 #include "MeshColorTools.h"
 #include "AnimationKeys.h"
 
+#include "pixelart/PixelArtAssign.h"
 #include "pixelart/aseprite/AsepriteSpriteSetup.h"
 #include "sprite/SpriteMigration.h"
 #include "sprite/SpriteSheetBuilder.h"
@@ -1363,29 +1364,10 @@ const std::vector<std::pair<const char*, Collider3DType>>& collider3DTypes() {
 
 // Local 2D bounds of what the GameObject draws: sprite (with its pivot), mesh AABB, or rect size
 bool bounds2D(Scene* scene, Entity entity, Vector2& minOut, Vector2& maxOut, std::string& source) {
-    if (SpriteComponent* sprite = scene->findComponent<SpriteComponent>(entity)) {
-        if (sprite->width > 0 && sprite->height > 0) {
-            // world units: the pixel size over its Pixels Per Unit (S41)
-            const Vector2 worldSize = spriteWorldSize(*sprite);
-            const float w = worldSize.x, h = worldSize.y;
-            float px = 0.0f, py = 0.0f;
-            switch (sprite->pivotPreset) {
-                case PivotPreset::CENTER: px = w * 0.5f; py = h * 0.5f; break;
-                case PivotPreset::TOP_CENTER: px = w * 0.5f; py = h; break;
-                case PivotPreset::BOTTOM_CENTER: px = w * 0.5f; break;
-                case PivotPreset::LEFT_CENTER: py = h * 0.5f; break;
-                case PivotPreset::RIGHT_CENTER: px = w; py = h * 0.5f; break;
-                case PivotPreset::TOP_LEFT: py = h; break;
-                case PivotPreset::BOTTOM_LEFT: break;
-                case PivotPreset::TOP_RIGHT: px = w; py = h; break;
-                case PivotPreset::BOTTOM_RIGHT: px = w; break;
-                case PivotPreset::FRAME: px = w * 0.5f; py = h * 0.5f; break;   // a legacy sprite's From Frame is its centre
-            }
-            minOut = Vector2(-px, -py);
-            maxOut = Vector2(w - px, h - py);
-            source = "sprite";
-            return true;
-        }
+    // a Sprite: world units, around its pivot; a native size measured from its texture or frame (#1006)
+    if (MeshSystem::spriteLocalBounds(scene, entity, minOut, maxOut)) {
+        source = "sprite";
+        return true;
     }
     if (MeshComponent* mesh = scene->findComponent<MeshComponent>(entity)) {
         const Vector3 lo = mesh->aabb.getMinimum(), hi = mesh->aabb.getMaximum();
@@ -1750,6 +1732,37 @@ bool applyCollider3D(const Target& target, Entity entity, const Json& spec, Coll
             return false;
         }
     }
+    // docs/specs/physics-gameplay-volumes.md R19, R32: a .physicsmaterial per submesh slot (null: the collider's)
+    if (has(spec, "physics_materials")) {
+        const Json& list = spec["physics_materials"];
+        if (!list.is_array() && !list.is_null()) {
+            error = "physics_materials must be a list of .physicsmaterial paths (null: the collider's), one per submesh slot.";
+            return false;
+        }
+        std::vector<std::string> parts;
+        if (list.is_array()) {
+            for (size_t i = 0; i < list.size(); i++) {
+                if (list[i].is_null() || (list[i].is_string() && list[i].get<std::string>().empty())) {
+                    parts.push_back("");
+                    continue;
+                }
+                std::string stored;
+                if (!list[i].is_string() || !McpValues::assetPathFromJson(target.project, list[i].get<std::string>(), stored, error) ||
+                        !PhysicsMaterialAssets::isPhysicsMaterialFile(stored)) {
+                    error = "physics_materials[" + std::to_string(i) + "] must be a .physicsmaterial path or null (edit_physics_material creates one).";
+                    return false;
+                }
+                parts.push_back(stored);
+            }
+        }
+        // trailing empties mean nothing: an empty list is the collider's material everywhere
+        while (!parts.empty() && parts.back().empty()) parts.pop_back();
+        if (!parts.empty() && shape.type != Collider3DType::MESH) {
+            error = "physics_materials is for a mesh collider (one per submesh slot); a heightfield takes its terrain layers' physics_material.";
+            return false;
+        }
+        shape.physicsMaterials = parts;
+    }
     // a capsule's half_height may be 0: a sphere of its radius (S96 REQ-24)
     if (shape.halfHeight < 0.0f || (shape.halfHeight == 0.0f && shape.type == Collider3DType::CYLINDER)) {
         error = "half_height must be 0 or more (0: a capsule is a sphere of its radius); a cylinder's must be positive.";
@@ -1768,6 +1781,13 @@ Json collider3DJson(const Target& target, const Collider3D& shape) {
                 {"rotation", McpValues::toJson(shape.rotation)}, {"density", shape.density}};
     if (shape.isTrigger) out["is_trigger"] = true;
     if (!shape.material.empty()) out["material"] = McpValues::assetPathToJson(target.project, shape.material);
+    if (!shape.physicsMaterials.empty()) {
+        Json parts = Json::array();
+        for (const std::string& path : shape.physicsMaterials) {
+            parts.push_back(path.empty() ? Json(nullptr) : Json(McpValues::assetPathToJson(target.project, path)));
+        }
+        out["physics_materials"] = parts;
+    }
     if (shape.source == Collider3DSource::RAW_VERTICES || shape.source == Collider3DSource::RAW_MESH) {
         out["vertices"] = shape.vertices.size();
         if (shape.source == Collider3DSource::RAW_MESH) out["triangles"] = shape.indices.size() / 3;
@@ -1804,7 +1824,7 @@ bool checkColliderFields(const Json& args, bool is2D, std::string& error) {
         "category_bits", "mask_bits", "group_index", "receiver"};
     static const std::vector<std::string> fields3D = {
         "shape", "fit", "center", "rotation", "size", "radius", "half_height", "top_radius", "bottom_radius", "vertices", "indices",
-        "source", "samples_size", "density", "is_trigger", "material", "friction", "restitution", "receiver"};
+        "source", "samples_size", "density", "is_trigger", "material", "physics_materials", "friction", "restitution", "receiver"};
     const std::vector<std::string>& fields = is2D ? fields2D : fields3D;
     for (const char* list : {"update", "add"}) {
         if (!has(args, list) || !args[list].is_array()) continue;
@@ -3516,7 +3536,8 @@ void setSheetSpriteFrames(const CallPtr& call, Target& target, UndoStep& step, b
     Json data = {{"sprite", entityJson(target, target.entity)}, {"created", created},
                  {"sheet", McpValues::assetPathToJson(target.project, request.sheet)},
                  {"frame", result.frame}, {"frame_name", result.frameName},
-                 {"frame_count", result.sheet->frames.size()}, {"pivot", nameOf(pivotPresets(), after.pivotPreset)}};
+                 {"frame_count", result.sheet->frames.size()}, {"pivot", nameOf(pivotPresets(), after.pivotPreset)},
+                 {"native", after.isNativeSize()}};
     std::string summary = "Sprite \"" + scene->getEntityName(target.entity) + "\" shows frame " + std::to_string(result.frame) +
                           " (\"" + result.frameName + "\") of " + request.sheet + " (" + std::to_string(result.sheet->frames.size()) + " frames)";
     if (!applied.empty()) data["applied_properties"] = applied;
@@ -3564,7 +3585,7 @@ void convertSpriteFrames(const CallPtr& call, Target& target, bool allUsers) {
 
 // S45 R35: slice / frames into the texture's Sprite Mode, the sprite showing one of its frames
 void sliceIntoTextureSheet(const CallPtr& call, Target& target, UndoStep& step, bool created, const std::string& texture,
-                           const std::vector<SliceRect>& frames, bool merge) {
+                           const std::vector<SliceRect>& frames, bool merge, bool framePivot) {
     const Json& args = call->args();
     Scene* scene = target.engineScene();
     if (texture.empty()) {
@@ -3661,6 +3682,9 @@ void sliceIntoTextureSheet(const CallPtr& call, Target& target, UndoStep& step, 
             return;
         }
         addProp<PivotPreset>(*multi, target, target.entity, cp, "pivotPreset", pivot);
+    } else if (framePivot) {
+        // #1006: the sprite's first image (pixelart::firstSpriteImage): the frame's pivot
+        addProp<PivotPreset>(*multi, target, target.entity, cp, "pivotPreset", PivotPreset::FRAME);
     }
     if (!step.add(multi)) {
         fail("The editor rejected the sprite edit.");
@@ -3680,6 +3704,7 @@ void sliceIntoTextureSheet(const CallPtr& call, Target& target, UndoStep& step, 
                                         : "Wrote " + std::to_string(sheet.frames.size()) + " frame(s) to ";
     Json data = {{"sprite", entityJson(target, target.entity)}, {"created", created}, {"frames", list},
                  {"sheet", McpValues::assetPathToJson(target.project, texture)}, {"frame", shown},
+                 {"native", scene->getComponent<SpriteComponent>(target.entity).isNativeSize()},
                  {"next", merging ? "The texture's other frames kept their indices; a slice rewrites the whole Sprite Mode."
                                   : "The frames are the texture's now (every sprite of it can use them); inline: true keeps them in the sprite instead."}};
     if (merging) data["frame_indices"] = merged.indices;
@@ -3750,6 +3775,12 @@ void setSpriteFramesTool(const CallPtr& call) {
         return;
     }
 
+    // #1006: a Sprite's first image makes it native and From Frame (pixelart::firstSpriteImage),
+    // read before the step writes it; size, pivot or resize: false given here stand instead
+    pixelart::FirstSpriteImage first;
+    if (has(args, "texture") && args["texture"].is_string() && !has(args, "size") && !has(args, "pivot") && boolOr(args, "resize", true)) {
+        first = pixelart::firstSpriteImage(scene, target.entity, args["texture"].get<std::string>());
+    }
     auto* multi = new MultiPropertyCmd();
     // texture, slice or frames on a sheet sprite: it goes back to inline frames, in the same step
     const std::string clearedSheet = sprite->sheet.path;
@@ -3813,7 +3844,7 @@ void setSpriteFramesTool(const CallPtr& call) {
     // sprite show a frame of it; inline: true keeps the frames in the sprite
     if (framesGiven && !boolOr(args, "inline", false)) {
         delete multi;
-        sliceIntoTextureSheet(call, target, step, created, stored, frames, !has(args, "slice"));
+        sliceIntoTextureSheet(call, target, step, created, stored, frames, !has(args, "slice"), first.framePivot);
         return;
     }
     for (size_t i = 0; i < frames.size(); i++) {
@@ -3861,10 +3892,12 @@ void setSpriteFramesTool(const CallPtr& call) {
             addProp<Vector4>(*multi, target, target.entity, ComponentType::MeshComponent, "submeshes[0].textureRect",
                              Vector4(r.getX() / sheetW, r.getY() / sheetH, r.getWidth() / sheetW, r.getHeight() / sheetH));
         }
-        if (boolOr(args, "resize", true)) {
-            addProp<unsigned int>(*multi, target, target.entity, cp, "width", static_cast<unsigned int>(frames[shown].rect.getWidth()));
-            addProp<unsigned int>(*multi, target, target.entity, cp, "height", static_cast<unsigned int>(frames[shown].rect.getHeight()));
-        }
+    }
+    // resize (the frame's size): native, 0 x 0, so it follows each frame and texture (#1006)
+    const bool resizeToFrame = !frames.empty() && (framesGiven || has(args, "frame")) && boolOr(args, "resize", true);
+    if (resizeToFrame || first.native || (has(args, "resize") && boolOr(args, "resize", false))) {
+        addProp<unsigned int>(*multi, target, target.entity, cp, "width", 0u);
+        addProp<unsigned int>(*multi, target, target.entity, cp, "height", 0u);
     }
     if (has(args, "size")) {
         Vector2 size;
@@ -3884,6 +3917,8 @@ void setSpriteFramesTool(const CallPtr& call) {
             return;
         }
         addProp<PivotPreset>(*multi, target, target.entity, cp, "pivotPreset", pivot);
+    } else if (first.framePivot) {
+        addProp<PivotPreset>(*multi, target, target.entity, cp, "pivotPreset", PivotPreset::FRAME);
     }
     if (!step.add(multi)) {
         failWith("The editor rejected the sprite edit.");
@@ -3898,10 +3933,17 @@ void setSpriteFramesTool(const CallPtr& call) {
     }
     call->ok("Sprite \"" + scene->getEntityName(target.entity) + "\" has " + std::to_string(result.numFramesRect) + " frame(s).",
              [&]() {
+                 // the size it draws at (a native one measured from its frame) and whether it follows them
+                 const Vector2 drawn = MeshSystem::spriteDrawnPixels(result, scene->findComponent<MeshComponent>(target.entity));
                  Json data = {{"sprite", entityJson(target, target.entity)}, {"created", created}, {"frames", list},
                               {"texture", McpValues::assetPathToJson(target.project, stored)},
-                              {"size", {result.width, result.height}}, {"pivot", nameOf(pivotPresets(), result.pivotPreset)}};
+                              {"size", {static_cast<unsigned int>(drawn.x), static_cast<unsigned int>(drawn.y)}},
+                              {"native", result.isNativeSize()}, {"pivot", nameOf(pivotPresets(), result.pivotPreset)}};
                  if (!clearedSheet.empty()) data["cleared_sheet"] = McpValues::assetPathToJson(target.project, clearedSheet);
+                 if (has(args, "texture") && !result.isNativeSize()) {
+                     data["next"] = "It keeps its own size: an image makes a Sprite native only when it had none and no size or pivot "
+                                    "was set; resize: true makes it native (each texture and frame at its own size).";
+                 }
                  return data;
              }());
 }
@@ -6479,7 +6521,7 @@ Json modelInfoJson(const Target& target, Entity entity) {
     Json morphs = Json::array();
     for (const auto& item : model.morphNameMapping) morphs.push_back(item.first);
     return Json{{"model", entityJson(target, entity)}, {"file", McpValues::assetPathToJson(target.project, model.filename)},
-                {"loading", ModelLoadCmd::isLoadPending(target.sceneId(), entity)}, {"meshes", meshes},
+                {"loading", McpValues::isModelLoading(target.project, target.sceneId(), entity)}, {"meshes", meshes},
                 {"bones", bones}, {"bone_count", model.bonesNameMapping.size()}, {"animations", animations}, {"morph_targets", morphs},
                 {"skeleton", model.skeleton != NULL_ENTITY && scene->isEntityCreated(model.skeleton) ? entityJson(target, model.skeleton) : Json(nullptr)}};
 }

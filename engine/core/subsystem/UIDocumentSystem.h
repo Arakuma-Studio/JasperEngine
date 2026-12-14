@@ -95,7 +95,14 @@ namespace jasperengine{
         void onComponentRemoved(Entity entity, ComponentId componentId) override;  // unload that document
 
         // RenderSystem hooks; one-line delegations to the context
-        void renderOffscreen(const Rect& viewRect);                 // context->render(viewRect)
+        void renderOffscreen(const Rect& viewRect, bool deferScreen = false);   // context->render(viewRect)
+        // #1078: with deferScreen, a screen document whose <img> shows a render target
+        // (UIElement::setTexture) is drawn by renderDeferred instead, which RenderSystem calls after
+        // the cameras that render into targets and before any pass composites the documents; a
+        // frame without such an <img> draws as before. renderDeferred does nothing when nothing
+        // waits (or what waits was another frame's)
+        void renderDeferred();
+        bool isScreenRenderDeferred() const;
         // the screen documents filling the pass's viewport: the camera pass of a Screen Space -
         // Camera scene, or the pass that writes the main camera's output (S92 R13: the uber pass,
         // a blit) of a Screen Space - Overlay one; msaaSamples as below. viewCanvasWidth and
@@ -121,6 +128,10 @@ namespace jasperengine{
         // the scene of an RmlUi context a document system made (nullptr: none): the elements
         // that need their scene (<particle-system>) find it this way
         static Scene* sceneOfContext(const Rml::Context* context);
+        // Engine::systemShutdown: every scene still alive (a game's static Scene) lets go of its contexts
+        // and documents (destroy()) while the HTML UI layer exists, so the exit handlers that destroy
+        // it later find nothing of that layer to tear down
+        static void destroyAllContexts();
         // runtime entities a document made (a <particle-system>'s prefab): the editor does
         // not list them (nor their children) with what the game made
         void addRuntimeEntity(Entity entity);

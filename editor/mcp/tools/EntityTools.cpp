@@ -256,6 +256,18 @@ const std::vector<EntityKind>& entityKinds() {
     return kinds;
 }
 
+// the kinds that draw a 3D mesh (a flat quad is a 2D scene's own)
+bool isSolidMesh(EntityCreationType type) {
+    switch (type) {
+        case EntityCreationType::BOX: case EntityCreationType::PLANE: case EntityCreationType::WALL:
+        case EntityCreationType::SPHERE: case EntityCreationType::CYLINDER: case EntityCreationType::CONE:
+        case EntityCreationType::CAPSULE: case EntityCreationType::TORUS: case EntityCreationType::MODEL:
+            return true;
+        default:
+            return false;
+    }
+}
+
 const EntityKind* findKind(const std::string& given) {
     std::string key;
     for (char c : given) key.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
@@ -759,6 +771,21 @@ void createEntityRun(const CallPtr& call, bool waited) {
                 ++it;
             }
         }
+        // the Transform given goes before the load too and stays over the file's scene root (a
+        // collapsed root's own values, spec S94 F51): an async load ends after these steps
+        bool keepPosition = false, keepRotation = false, keepScale = false;
+        for (auto it = changes.begin(); it != changes.end();) {
+            if (it->component == ComponentType::Transform &&
+                    (it->property == "position" || it->property == "rotation" || it->property == "scale")) {
+                keepPosition = keepPosition || it->property == "position";
+                keepRotation = keepRotation || it->property == "rotation";
+                keepScale = keepScale || it->property == "scale";
+                loadOptions.push_back(*it);
+                it = changes.erase(it);
+            } else {
+                ++it;
+            }
+        }
         if (!loadOptions.empty()) {
             stepCount++;
             steps->addStep([project, sceneId, created, loadOptions](std::string& why) -> Command* {
@@ -771,8 +798,10 @@ void createEntityRun(const CallPtr& call, bool waited) {
             });
         }
         stepCount++;
-        steps->addStep([project, sceneId, created, modelStored](std::string&) -> Command* {
-            return new ModelLoadCmd(project, sceneId, *created, modelStored);
+        steps->addStep([project, sceneId, created, modelStored, keepPosition, keepRotation, keepScale](std::string&) -> Command* {
+            auto* load = new ModelLoadCmd(project, sceneId, *created, modelStored);
+            load->keepTransform(keepPosition, keepRotation, keepScale);
+            return load;
         });
     }
     if (!changes.empty()) {
@@ -839,6 +868,20 @@ void createEntityRun(const CallPtr& call, bool waited) {
             if (!notes.empty()) data["notes"] = notes;
             extra = " Bound to " + std::to_string(bound.size()) + " target(s); edit it with edit_lattice.";
             for (const Json& note : notes) extra += " " + note.get<std::string>();
+        }
+        // #1065: a Text is a UI element wherever it is made; world text is a World Space UI Document
+        if (kind->type == EntityCreationType::TEXT && current->sceneType == SceneType::SCENE_3D) {
+            data["next"] = "This Text is a UI element (a RectTransform in canvas pixels), not world text. For text placed and "
+                           "sized in the 3D world (Unity TextMesh, a World Space canvas): create_ui_document {html, properties: "
+                           "{render_mode: \"world\", billboard: true}} on a GameObject in the scene (jasper://docs/html-ui, World "
+                           "Space documents).";
+        }
+        if (isSolidMesh(kind->type)) {
+            Entity camera = current->mainCamera != NULL_ENTITY ? current->mainCamera : current->scene->getCamera();
+            if (current->scene->isDefaultCamera(camera)) camera = NULL_ENTITY;
+            // an orthographic 2D camera ordering meshes by Sorting Layer is what a 2D scene is for
+            const std::string next = depthTest2DNext(current, camera);
+            if (!next.empty()) data["next"] = next;
         }
         call->ok("Created " + std::string(kind->label) + " \"" + current->scene->getEntityName(entity) + "\" [" +
                  std::to_string(entity) + "] at " + data["entity"]["path"].get<std::string>() + " (one undo step)." + extra, data);
