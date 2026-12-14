@@ -1282,8 +1282,8 @@ class Namespace(unittest.TestCase):
             self.assertIn(label, (*pl.HOSTED.values(), *pl.OVERFLOW))
 
     def test_on_puts_every_job_of_its_oses_there(self):
-        # (hosted saturated, every overflow runner idle: Namespace takes build/test jobs; lint, website,
-        # and non-merge_group MCP shards stay on GitHub's idle ubuntu-latest pool)
+        # (hosted saturated, every overflow runner idle: Namespace takes build/test jobs and MCP shards 1..4
+        # on 8x16 with -j 4; lint, website, advisory MCP, and MCP overflow shards >4 stay on ubuntu-latest)
         expected_pr = {j: o for j, o in EVERY_JOB.items() if pl.namespace_eligible(j, "pull_request")}
         for st in (state(), state(saturated=()), None):
             runs_on, notes = route(st, namespace="on", jobs=EVERY_JOB)
@@ -1291,9 +1291,19 @@ class Namespace(unittest.TestCase):
             if st is None or not (st.get("os") or {}).get("linux", {}).get("saturated"):
                 self.assertEqual(runs_on["lint"], "ubuntu-latest")
             self.assertEqual(runs_on["website"], "ubuntu-latest")
-            self.assertEqual(runs_on["mcp-1"], "ubuntu-latest")
+            self.assertEqual(runs_on["mcp-1"][:2], ["nscloud-ubuntu-24.04-amd64-8x16-with-cache", "nscloud-cache-tag-jasperengine-mcp"])
             self.assertTrue(any("NAMESPACE_RUNNERS" in n for n in notes), notes)
-        # merge_group puts mcp shards on Namespace 8x16 (with -j 4) while lint/website stay off Namespace
+        # hybrid MCP pool: shards 1..4 on Namespace 8x16, overflow shards 5+ on ubuntu-latest; advisory MCP all on ubuntu-latest
+        hybrid_jobs = {f"mcp-{k}": "linux" for k in range(1, 7)}
+        hybrid_runs = route(state(saturated=()), trigger="pull_request", namespace="on", jobs=hybrid_jobs)[0]
+        for k in range(1, 5):
+            self.assertEqual(hybrid_runs[f"mcp-{k}"][:2], ["nscloud-ubuntu-24.04-amd64-8x16-with-cache", "nscloud-cache-tag-jasperengine-mcp"])
+        for k in (5, 6):
+            self.assertEqual(hybrid_runs[f"mcp-{k}"], "ubuntu-latest")
+        adv_runs = pl.route(hybrid_jobs, state(saturated=()), NOW, "workflow_dispatch", REPO, REPO, 1, namespace="on", event="advisory")[0]
+        for k in range(1, 7):
+            self.assertEqual(adv_runs[f"mcp-{k}"], "ubuntu-latest")
+        # merge_group puts mcp shards 1..4 on Namespace 8x16 (with -j 4) while lint/website stay off Namespace
         mq_runs = route(state(saturated=()), trigger="merge_group", namespace="on", jobs=EVERY_JOB)[0]
         self.assertEqual(mq_runs["mcp-2"][:2], ["nscloud-ubuntu-24.04-amd64-8x16-with-cache", "nscloud-cache-tag-jasperengine-mcp"])
         self.assertEqual(mq_runs["lint"], "ubuntu-latest")
@@ -1827,6 +1837,20 @@ class Shards(unittest.TestCase):
         # one file longer than all the rest: it alone sets the length, no more shards for it
         self.assertEqual(self.shard_count(tests[:3], {tests[0]: 7200.0}, 256), 1)
 
+    def test_hybrid_pool_uses_namespace_8x16_then_hosted_overflow(self):
+        tests = [f"test_f{i}.py::test_x" for i in range(60)]
+        times = {t: 300.0 for t in tests}
+        spec_fn = lambda k: pl.mcp_shard_spec(k, hybrid=True)
+        cost_fn = lambda k: pl.SHARD_SETUP_SECONDS if k <= pl.MCP_NAMESPACE_SHARDS else pl.HOSTED_SHARD_MIN_SAVE_SECONDS
+        n = pl.shard_count(self.shard, tests, times, self.tests, pl.MAX_PLANNED_SHARDS,
+                           shard_spec=spec_fn, setup_for=cost_fn)
+        # 60 x 300s = 18000s: overflows past the 4 Namespace 8x16 shards into free hosted shards
+        self.assertGreater(n, pl.MCP_NAMESPACE_SHARDS)
+        self.assertLessEqual(n, pl.MAX_PLANNED_SHARDS)
+        self.assertEqual(spec_fn(1), f"1:{pl.SHARD_WORKERS_MQ}")
+        self.assertEqual(spec_fn(4), f"4:{pl.SHARD_WORKERS_MQ}")
+        self.assertEqual(spec_fn(5), f"5:{pl.SHARD_WORKERS}:speed={pl.HOSTED_MCP_SPEED}")
+
     def shard_count(self, tests, times, cap):
         return pl.shard_count(self.shard, tests, times, self.tests, cap)
 
@@ -1937,13 +1961,13 @@ class Runs(unittest.TestCase):
         # off: the same runs-on, word for word
         code, doc, out = self.run_main(*common, "--namespace", "off")
         self.assertEqual(doc["runs_on"], hosted["runs_on"])
-        # on: build/test jobs go to Namespace while lint and PR MCP shards stay on ubuntu-latest
+        # on: build/test jobs and MCP shards 1..4 go to Namespace while lint stays on ubuntu-latest
         code, doc, out = self.run_main(*common, "--namespace", "on")
         self.assertEqual(code, 0, out)
         self.assertEqual(set(doc["runs_on"]), set(hosted["runs_on"]))
         self.assertEqual(pl.namespace_os(doc["runs_on"]["linux"]), "linux")
         self.assertEqual(doc["runs_on"]["lint"], "ubuntu-latest")
-        self.assertEqual(doc["runs_on"]["mcp-1"], "ubuntu-latest")
+        self.assertEqual(pl.namespace_os(doc["runs_on"]["mcp-1"]), "linux")
         line = [l for l in gh.read_text().splitlines() if l.startswith("runs_on=")][-1]
         self.assertEqual(json.loads(line[len("runs_on="):]), doc["runs_on"])
         self.assertIn("runner: namespace: the linux", out)

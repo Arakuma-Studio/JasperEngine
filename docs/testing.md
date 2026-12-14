@@ -1238,7 +1238,7 @@ Jobs of `ci.yml`; a lane's command is also its repro.
 | `unit` (two jobs per test binary: `core-1`, `core-2`; `editor-1`, `editor-2`) | `UNIT_SHARD=<k>/2 UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>' WERROR=1 tools/build.sh unit-tests`, plus in `core-1` the scalar picking rerun and, when planned, the crash ctests (`UNIT_CTEST=crash`: "Native crash diagnostics"); each part after compiling half the objects (`UNIT_BUILD_PART=<k>/2`) and taking the other half from the other part (below); in the advisory run with `--gtest_shuffle --gtest_random_seed=<seed>` added (below) |
 | `asan` (one job per test binary: `core`, `editor`) | `SANITIZE=address,undefined UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>-*GpuSlow*' tools/build.sh unit-tests`, the unit lane's filter (on a PR: below) without the `*GpuSlow*` suites (the nightly runs them under ASan); the editor job prints how much of x86-64's 2 GiB relocation reach its test binary uses (`tools/ci/reloc_reach.py`), with a warning annotation past 90 % |
 | `htmlui` | `HTMLUI_PARALLEL=4 JASPER_HTMLUI_PERF_SLACK=3 WERROR=1 tools/build.sh htmlui-tests`: runs 4 balanced shards in parallel on one VM (perf suites isolated sequentially afterwards) |
-| `mcp` (one job per shard) | `tools/ci/mcp_shard.sh <k> build/ci-plan`: the CI suite's planned files (`-j 2` on `ubuntu-latest` for PRs/advisory, `-j 4` on Namespace 8x16 for `merge_group`), without the fixture project |
+| `mcp` (one job per shard) | `tools/ci/mcp_shard.sh <k> build/ci-plan`: the CI suite's planned files (hybrid pool on PRs/`merge_group`/`full`: shards `1..4` with `-j 4` on Namespace 8x16 + up to 16 overflow shards with `-j 2` on free `ubuntu-latest`; `advisory` up to 16 shards on `ubuntu-latest`), without the fixture project |
 | `smoke` | `SMOKE_METHOD=compile tools/smoke-test.sh tools/fixtures/post-processing`, the prebuilt `tools/fixtures/unified-lighting` and a project from each template |
 | `web` | `tools/build.sh web && tools/build.sh web-gate`; the queue and full runs also the `core-utilities` and `texture-formats` gate projects, which a push builds without their gates; path-gated to `WEB_LANE_INPUTS` |
 | `android` | `tools/build.sh android` (`ANDROID_ABIS=arm64-v8a` on a PR; every ABI on a push, in the queue and full runs); path-gated to `ANDROID_LANE_INPUTS` |
@@ -2134,9 +2134,11 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   16 GB, the memory of GitHub's hosted runner where every lane passed, and no macOS job more than 14, since
   memory is what the plan's concurrency limit (Linux 160 vCPU and 320 GB, Windows 80 and 160, macOS 48 and
   112) runs out of first. So 8x16 for every build and test lane (`linux`, `unit`, `asan`, `htmlui`,
-  `smoke`, `web`, `android`, `merge_group` MCP shards with `-j 4`, every Windows leg), and 8x14
-  for `macos` and `ios`. `changes`, `lint`, `website`, and non-`merge_group` MCP shards stay on GitHub's
-  idle `ubuntu-latest` pool so Namespace Linux vCPU stays free for C++ builds, GPU tests, and the merge queue.
+  `smoke`, `web`, `android`, MCP shards `1..4` with `-j 4`, every Windows leg), and 8x14
+  for `macos` and `ios`. `changes`, `lint`, `website`, `advisory` MCP shards, and MCP overflow shards
+  `5..20` (`-j 2`, weighted for `ubuntu-latest` CPU speed in `shard.py`) run on GitHub's free
+  `ubuntu-latest` pool so PRs and `merge_group` combine both pools for maximum parallelism while keeping
+  Namespace Linux vCPU free.
   The disk comes with the shape (32 GB plus 8 GB per vCPU or per 2 GB of memory,
   whichever is more: 96 GB at 8x16), and `free-disk` does nothing there, so each Linux shape holds its
   job's measured use (Job setup). A build without `JOBS` runs as many compiles as the memory holds, 4 GB

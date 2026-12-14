@@ -116,11 +116,15 @@ PLATFORM_LANES = ("linux", "web", "android", "windows", "macos", "ios")
 # (checkout, disk, the image, the editor install), median 236 + 6 s over 46 shards of runs 44666496445,
 # 44735818671, 44745111854, 44753600317, 44764139781, 44799402546
 SHARD_SETUP_SECONDS = 240.0
+HOSTED_SHARD_MIN_SAVE_SECONDS = 25.0  # free ubuntu-latest shards run in parallel (~74s setup); worth adding while cutting >=25s wall time
+HOSTED_MCP_SPEED = 1.6      # ubuntu-latest per-worker time relative to Namespace 4x8/8x16 (ci-timings.json)
 SHARD_WORKERS = 2           # tools/ci/mcp_shard.sh runs -j 2 on a 4-vCPU ubuntu-latest runner
-SHARD_WORKERS_MQ = 4        # merge_group MCP shards run on Namespace 8x16 with -j 4
+SHARD_WORKERS_MQ = 4        # Namespace 8x16 MCP shards run -j 4
+MCP_NAMESPACE_SHARDS = 4    # shards 1..4 run on Namespace 8x16 (-j 4); shards 5..20 overflow to free ubuntu-latest (-j 2)
+MCP_HOSTED_SHARDS = 16      # up to 16 free GitHub-hosted ubuntu-latest shards alongside Namespace (or standalone in advisory)
 CHUNK_SECONDS = 600.0       # an independent file's chunks (shard.py plan --chunk-seconds)
 COMMITTED_TIMINGS = "tools/mcp/ci-timings.json"
-MAX_PLANNED_SHARDS = 8      # a pull request's or the merge queue's MCP lane (CI design §16.2)
+MAX_PLANNED_SHARDS = MCP_NAMESPACE_SHARDS + MCP_HOSTED_SHARDS  # 4 Namespace 8x16 + up to 16 free ubuntu-latest = 20
 MAX_SHARDS = 256            # a workflow's matrix limit: full and nightly take as many as they need
 FILTER_LIMIT = 60000        # a longer --gtest_filter runs everything instead (an argument's size)
 # Intra-runner parallel GTest execution (tools/ci/unit_split.py run, UNIT_PARALLEL=4 / HTMLUI_PARALLEL=4)
@@ -363,25 +367,56 @@ def list_tests(root: Path, files: list[str]) -> tuple[list[str] | None, str]:
     return names, ""
 
 
+def mcp_shard_spec(k: int, *, hybrid: bool = False, hosted_only: bool = False,
+                   workers: int = SHARD_WORKERS, ns_workers: int = SHARD_WORKERS_MQ,
+                   ns_speed: float = 1.0, hosted_speed: float = HOSTED_MCP_SPEED) -> str:
+    """shard.py --shard spec for 1-based shard k: hybrid mixes fast Namespace 8x16 (-j 4) shards 1..4
+    with free GitHub-hosted ubuntu-latest (-j 2, speed=1.6) overflow shards 5..20 so all shards finish
+    at the same wall-clock time."""
+    if hybrid:
+        if k <= MCP_NAMESPACE_SHARDS:
+            return f"{k}:{ns_workers}" + (f":speed={ns_speed}" if ns_speed != 1.0 else "")
+        return f"{k}:{workers}:speed={hosted_speed}"
+    if hosted_only:
+        return f"{k}:{workers}:speed={hosted_speed}"
+    return f"{k}:{workers}"
+
+
 def shard_count(shard, tests: list[str], times: dict[str, float], tests_dir: Path, cap: int,
-                workers: int = SHARD_WORKERS) -> int:
-    """The fewest shards of `workers` editors that no more shards (up to cap) beat by more than the
-    setup the added ones cost (SHARD_SETUP_SECONDS each): past that a shard costs a runner more than
-    it saves the lane, and once the longest chunk sets the length it saves nothing."""
+                workers: int = SHARD_WORKERS, *, shard_spec=None, setup_for=None) -> int:
+    """The fewest shards that no more shards (up to cap) beat by more than the setup the added ones
+    cost (SHARD_SETUP_SECONDS on Namespace, HOSTED_SHARD_SETUP_SECONDS on ubuntu-latest): past that a
+    shard costs a runner more than it saves the lane, and once the longest chunk sets the length it
+    saves nothing."""
     chunks = shard.make_chunks(tests, times, CHUNK_SECONDS, tests_dir)
     total = sum(c.seconds for c in chunks)
     longest = max((c.seconds for c in chunks), default=0.0)
-    # (past this many the longest chunk alone is the length)
-    upper = max(1, min(cap, math.ceil(total / (workers * max(longest, 1.0))) + 1))
+    spec_fn = shard_spec or (lambda k: f"{k}:{workers}")
+    cost_fn = setup_for or (lambda _k: SHARD_SETUP_SECONDS)
+    if shard_spec is None:
+        # (past this many the longest chunk alone is the length)
+        upper = max(1, min(cap, math.ceil(total / (workers * max(longest, 1.0))) + 1))
+    else:
+        # heterogeneous capacities: stop once cumulative effective workers can run total within longest
+        cap_sum = 0.0
+        upper = 1
+        for k in range(1, max(1, cap) + 1):
+            s = shard.parse_shard(spec_fn(k))
+            cap_sum += s.workers / max(s.speed, 0.01)
+            upper = k
+            if cap_sum * max(longest, 1.0) >= total:
+                upper = min(cap, k + 1)
+                break
 
     def estimate(n: int) -> float:
-        shards = [shard.parse_shard(f"{k}:{workers}") for k in range(1, n + 1)]
+        shards = [shard.parse_shard(spec_fn(k)) for k in range(1, n + 1)]
         shard.assign([dataclasses.replace(c) for c in chunks], shards)
         return max(max(s.finish) for s in shards)
 
     estimates = {n: estimate(n) for n in range(1, upper + 1)}
     for n in range(1, upper + 1):
-        if all(estimates[n] - estimates[m] <= (m - n) * SHARD_SETUP_SECONDS for m in range(n + 1, upper + 1)):
+        if all(estimates[n] - estimates[m] <= sum(cost_fn(k) for k in range(n + 1, m + 1))
+               for m in range(n + 1, upper + 1)):
             return n
     return upper
 
@@ -400,13 +435,24 @@ def readable(root: Path, paths: list[Path]) -> tuple[list[Path], list[str]]:
 
 
 def plan_shards(root: Path, tests: list[str], test_seconds: Path | None, cap: int, out: Path,
-                committed: bool = True, workers: int = SHARD_WORKERS) -> tuple[list[str], str, list[str]]:
+                committed: bool = True, workers: int = SHARD_WORKERS, *,
+                hybrid: bool = False, hosted_only: bool = False) -> tuple[list[str], str, list[str]]:
     """The shards, a note on them, and the fallbacks taken (a timings file left out)."""
     shard = load_module(root / "tools" / "mcp" / "shard.py", "plan_lanes_shard")
     paths, fallbacks = readable(root, [p for p in (test_seconds, root / COMMITTED_TIMINGS if committed else None)
                                        if p and p.is_file()])
     times = shard.load_timings(paths)
-    n = shard_count(shard, tests, times, root / "tools" / "mcp" / "tests", cap, workers=workers)
+    if hybrid:
+        spec_fn = lambda k: mcp_shard_spec(k, hybrid=True, workers=workers)
+        cost_fn = lambda k: SHARD_SETUP_SECONDS if k <= MCP_NAMESPACE_SHARDS else HOSTED_SHARD_MIN_SAVE_SECONDS
+    elif hosted_only:
+        spec_fn = lambda k: mcp_shard_spec(k, hosted_only=True, workers=workers)
+        cost_fn = lambda _k: HOSTED_SHARD_MIN_SAVE_SECONDS
+    else:
+        spec_fn = None
+        cost_fn = None
+    n = shard_count(shard, tests, times, root / "tools" / "mcp" / "tests", cap,
+                    workers=workers, shard_spec=spec_fn, setup_for=cost_fn)
     out.mkdir(parents=True, exist_ok=True)
     (out / "tests.txt").write_text("\n".join(tests) + "\n")
     command = [sys.executable, "-I", str(root / "tools/mcp/shard.py"), "plan", "--tests", str(out / "tests.txt"),
@@ -414,14 +460,21 @@ def plan_shards(root: Path, tests: list[str], test_seconds: Path | None, cap: in
     if paths:
         command += ["--timings", *map(str, paths)]
     for k in range(1, n + 1):
-        command += ["--shard", f"{k}:{workers}"]
+        command += ["--shard", spec_fn(k) if spec_fn else f"{k}:{workers}"]
     r = subprocess.run(command, cwd=str(root), capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         return [], f"tools/mcp/shard.py plan exited {r.returncode}: {r.stderr.strip()[-300:]}", fallbacks
     estimate = json.loads((out / "plan.json").read_text())["estimate_seconds"]
     sources = " and ".join(([COMMITTED_TIMINGS] if root / COMMITTED_TIMINGS in paths else []) +
                            (["the recorded test seconds"] if test_seconds in paths else []))
-    return [str(k) for k in range(1, n + 1)], (f"{len(tests)} MCP test(s) in {n} shard(s) of {workers} editors, "
+    if hybrid:
+        ns_n = min(n, MCP_NAMESPACE_SHARDS)
+        ho_n = max(0, n - ns_n)
+        pool_desc = (f"{ns_n} Namespace 8x16 ({SHARD_WORKERS_MQ}w) + {ho_n} hosted ({workers}w)"
+                     if ho_n else f"{ns_n} Namespace 8x16 ({SHARD_WORKERS_MQ}w)")
+    else:
+        pool_desc = f"{n} shard(s) of {workers} editors"
+    return [str(k) for k in range(1, n + 1)], (f"{len(tests)} MCP test(s) in {pool_desc}, "
                                                f"the longest estimated at {estimate / 60:.0f} min, by "
                                                f"{sources or f'no timings ({shard.DEFAULT_SECONDS:.0f} s a test)'}"), fallbacks
 
@@ -1672,14 +1725,18 @@ def restrict_to_forced(result: dict, force: dict[str, str]) -> None:
         result["asan_run"] = {"core": False, "editor": False}
 
 
-def namespace_eligible(job: str, trigger: str) -> bool:
-    """Jobs that stay on GitHub-hosted ubuntu-latest even when NAMESPACE_RUNNERS is on: lint and website
-    have no ccache benefit, and non-merge_group MCP shards run on GitHub's 60 idle runners so Namespace
-    Linux vCPU stays free for C++ builds, GPU tests and merge-queue MCP shards."""
+def namespace_eligible(job: str, trigger: str, event: str = "") -> bool:
+    """Jobs routed to Namespace when NAMESPACE_RUNNERS is on: lint and website stay on free
+    ubuntu-latest (no ccache benefit); advisory/schedule MCP shards stay on free ubuntu-latest;
+    PR/merge_group/full MCP shards use a hybrid pool: shards 1..MCP_NAMESPACE_SHARDS on Namespace
+    8x16 (-j 4) and overflow shards 5..20 on free GitHub-hosted ubuntu-latest (-j 2)."""
     if job in HOSTED_PREFERRED_JOBS:
         return False
-    if job.startswith("mcp-") and trigger != "merge_group":
-        return False
+    if job.startswith("mcp-"):
+        if event == "advisory" or trigger == "schedule":
+            return False
+        suffix = job.split("-", 1)[1]
+        return suffix.isdigit() and int(suffix) <= MCP_NAMESPACE_SHARDS
     return True
 
 
@@ -1720,12 +1777,12 @@ def route(jobs: dict[str, str], state, now: float, trigger: str, head_repo: str,
     # advisory on main commits asan-* and smoke volumes since push skips them when Namespace is active
     advisory_commit_jobs = {"asan-core", "asan-editor", "smoke"} if (event == "advisory" or trigger == "schedule") else set()
     for job, os_ in jobs.items():
-        if os_ in on and namespace_eligible(job, trigger):
+        if os_ in on and namespace_eligible(job, trigger, event):
             commit = ("main" if trigger == "push" or job in NIGHTLY_OWN_CACHE or job in advisory_commit_jobs
                       else "queue" if trigger == "merge_group" else "")
             runs_on[job] = namespace_labels(job, os_, commit=commit)
     if on:
-        notes.append(f"namespace: the {', '.join(o for o in NAMESPACE_OSES if o in on)} build/test jobs on Namespace ({NAMESPACE_VARIABLE}; lint, website, and non-merge-queue MCP stay on ubuntu-latest)")
+        notes.append(f"namespace: the {', '.join(o for o in NAMESPACE_OSES if o in on)} build/test jobs on Namespace ({NAMESPACE_VARIABLE}; lint, website, advisory MCP, and MCP overflow shards >{MCP_NAMESPACE_SHARDS} stay on ubuntu-latest)")
     if force:
         for job, label in sorted(force.items()):
             os_ = jobs.get(job)
@@ -2033,17 +2090,29 @@ def main(argv: list[str]) -> int:
         # (a rerun keeps the lanes, on GitHub's runners: route)
         if force and args.trigger == "workflow_dispatch":
             restrict_to_forced(result, force)
+        runner_state = load_state(args.runner_state)
+        now_ts = time.time()
+        held_runs = {str(r) for r in runner_state.get("hosted_only") or []} if isinstance(runner_state, dict) else set()
+        rerun_hosted = args.run_attempt > 1 and (not args.run_id or str(args.run_id) in held_runs or force)
+        state_t = runner_state.get("t") if isinstance(runner_state, dict) else None
+        state_fresh = isinstance(state_t, (int, float)) and -60 <= now_ts - state_t <= STATE_MAX_AGE
+        ns_linux_down = bool(state_fresh and isinstance(runner_state, dict)
+                             and ((runner_state.get("namespace") or {}).get("linux") or {}).get("down"))
+        ns_linux_active = ("linux" in ns_oses and not trusted(args.trigger, args.head_repo, args.repo)
+                           and not rerun_hosted and not ns_linux_down)
         shards: list[str] = []
         tests: list[str] | None = None
         if result["mcp"]["mode"] != "none":
             names = [f.rsplit("/", 1)[-1] for f in result["mcp"]["files"]]
             tests, why = list_tests(root, names)
-            cap = MAX_SHARDS if args.event in ("full", "nightly") else MAX_PLANNED_SHARDS
-            mcp_workers = SHARD_WORKERS_MQ if (args.event == "merge_group" and "linux" in ns_oses) else SHARD_WORKERS
+            hybrid_mcp = ns_linux_active and args.event not in ("advisory", "nightly") and args.trigger != "schedule"
+            hosted_only_mcp = (not hybrid_mcp) and args.event != "nightly"
+            cap = (MAX_SHARDS if args.event in ("full", "nightly")
+                   else (MAX_PLANNED_SHARDS if hybrid_mcp else MCP_HOSTED_SHARDS))
             if tests:
                 shards, why, timing_fallbacks = plan_shards(root, tests, args.test_seconds.resolve() if args.test_seconds
                                                             else None, cap, out / "mcp-plan", args.event != "nightly",
-                                                            workers=mcp_workers)
+                                                            hybrid=hybrid_mcp, hosted_only=hosted_only_mcp)
                 result["fallbacks"] += timing_fallbacks
             if shards:
                 notes.append(why)
@@ -2078,7 +2147,7 @@ def main(argv: list[str]) -> int:
                "files": plan["files"] if plan else None,
                "self_tests": plan["self_tests"] if plan else [],
                "checks": {"modules_off": plan["modules_off"] if plan else "", "navigation_off": bool(plan and plan["navigation_off"])}}
-        doc["runs_on"], doc["routing"] = route(planned_jobs(doc), load_state(args.runner_state), time.time(), args.trigger,
+        doc["runs_on"], doc["routing"] = route(planned_jobs(doc), runner_state, now_ts, args.trigger,
                                                args.head_repo, args.repo, args.run_attempt, args.runner_disabled, force,
                                                run_id=str(args.run_id or ""), namespace=args.namespace, event=args.event)
         write_selection(doc, args.event, plan, result, ci, tests, args.inputs_manifest, out)
