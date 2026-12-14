@@ -177,6 +177,17 @@ def elf_library() -> bytes:
     return header + load
 
 
+def release_elf_library() -> bytes:
+    """elf_library with the section headers a release build's symbol check reads (R60): only .shstrtab, no symbols."""
+    names = b"\0.shstrtab\0"
+    shoff = 64 + 56 + 16
+    header = b"\x7fELF" + bytes([2, 1, 1, 0]) + bytes(8)
+    header += struct.pack("<HHIQQQIHHHHHH", 3, 0x3E, 1, 0, 64, shoff, 0, 64, 56, 1, 64, 2, 1)
+    load = struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, shoff, shoff, 16384)
+    sections = bytes(64) + struct.pack("<IIQQQQIIQQ", 1, 3, 0, 0, 120, len(names), 0, 0, 1, 0)
+    return header + load + names.ljust(16, b"\0") + sections
+
+
 def write_tool(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
@@ -326,7 +337,7 @@ async def test_prebuilt_android_declares_what_the_gradle_project_does(ed: Editor
             "android/res-flat.zip": empty.getvalue(),
             "android/stable-ids.txt": b"",
             "android/classes.dex": b"dex\n035\0",
-            "android/lib/x86_64/libjasperengine-android.so": elf_library(),
+            "android/lib/x86_64/libjasperengine-android.so": release_elf_library(),
         })
         r = await ed.call("install_player_runtime", archive=str(archive), timeout_seconds=120)
         ed.check_eq(r["status"], "succeeded", f"{r}")
