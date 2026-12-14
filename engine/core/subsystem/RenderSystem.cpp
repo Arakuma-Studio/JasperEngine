@@ -1356,6 +1356,7 @@ void RenderSystem::destroy(){
     destroyDofComposite();
     cavityNormalPrograms = false;
     cavityNormalsPending = false;
+    cavityNormalsFailed = false;
     destroySSAO();
     destroySSR();
     destroyBlit();
@@ -8272,14 +8273,21 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
             mesh.submeshes[i].customDepthShaderId = ShaderPool::registerCustomShader(depthShaderSrc);
             mesh.submeshes[i].depthShader = ShaderPool::get(ShaderType::DEPTH, mesh.submeshes[i].depthShaderProperties, mesh.submeshes[i].customDepthShaderId);
             if (!mesh.submeshes[i].depthShader->isCreated()){
+                const bool failed = ShaderPool::isShaderBuildFailed(ShaderType::DEPTH, mesh.submeshes[i].depthShaderProperties,
+                                                                   mesh.submeshes[i].customDepthShaderId);
+                if (failed && fallBackFromDepthNormals(variant.depthProperties)){
+                    // Retry this first load with the ordinary program. A failed
+                    // handle would make the load tracker report a settled mesh.
+                    mesh.submeshes[i].depthShader.reset();
+                    return false;
+                }
                 // same fallback as the main shader below
-                if (mesh.submeshes[i].customDepthShaderId != 0 &&
-                    ShaderPool::isShaderBuildFailed(ShaderType::DEPTH, mesh.submeshes[i].depthShaderProperties, mesh.submeshes[i].customDepthShaderId)){
+                if (mesh.submeshes[i].customDepthShaderId != 0 && failed){
                     Log::error("Custom depth shader '%s' failed to compile; rendering '%s' with the built-in shader",
                                depthShaderSrc.c_str(), scene->getEntityName(entity).c_str());
                     mesh.submeshes[i].customDepthShaderId = 0;
                     mesh.submeshes[i].depthShader = ShaderPool::get(ShaderType::DEPTH, mesh.submeshes[i].depthShaderProperties, 0);
-                }else if (!ShaderPool::isShaderBuildFailed(ShaderType::DEPTH, mesh.submeshes[i].depthShaderProperties, mesh.submeshes[i].customDepthShaderId)){
+                }else if (!failed){
                     // the nearest ready depth variant while this one builds (spec S32 R8)
                     uint16_t standInId = mesh.submeshes[i].customDepthShaderId;
                     std::shared_ptr<ShaderRender> nearest = readyStandIn(ShaderType::DEPTH, mesh.submeshes[i].depthShaderProperties, standInId, false);
@@ -13651,9 +13659,12 @@ void RenderSystem::updateCavity(){
     // one global depth-variant change per toggle ('Cvn'); every mesh keeps drawing its old
     // depth programs until its new ones are built, and the pre-pass normals wait for them all
     const bool needsNormals = enabled || (qualitySSAO && scene->getSSAOMethod() == SSAOMethod::CORTAO);
-    if (needsNormals != cavityNormalPrograms){
-        cavityNormalPrograms = needsNormals;
-        cavityNormalsPending = needsNormals;
+    if (!needsNormals)
+        cavityNormalsFailed = false;
+    const bool requestNormals = needsNormals && !cavityNormalsFailed;
+    if (requestNormals != cavityNormalPrograms){
+        cavityNormalPrograms = requestNormals;
+        cavityNormalsPending = requestNormals;
         needReloadMeshVariants();
     }
     if (cavityNormalsPending && cavityNormalProgramsReady())
@@ -13730,6 +13741,21 @@ bool RenderSystem::cavityNormalProgramsReady(){
         // (one not loaded yet loads with them, one that cannot load draws nothing)
         if (mesh.loaded && !mesh.loadFailed && (mesh.needReload || mesh.needVariantReload))
             return false;
+    }
+    return true;
+}
+
+bool RenderSystem::fallBackFromDepthNormals(uint64_t properties){
+    if (!(properties & ShaderPool::getDepthNormalsProperty()) || !qualitySSAO || scene->getSSAOMethod() != SSAOMethod::CORTAO)
+        return false;
+    // Every caster in one prepass must agree on its attachments. Failure
+    // of an optional normals shader must never hide an otherwise valid mesh.
+    // Matching SSR views can still run both effects from their G-buffer.
+    if (!cavityNormalsFailed){
+        cavityNormalsFailed = true;
+        cavityNormalPrograms = false;
+        cavityNormalsPending = false;
+        needReloadMeshVariants();
     }
     return true;
 }
@@ -18927,13 +18953,18 @@ bool RenderSystem::meshVariantShadersReady(Entity entity, MeshComponent& mesh, c
         return false;
     // the variants once built, with the object that will draw each (spec S32: warmed first)
     std::vector<std::pair<ObjectRender*, std::shared_ptr<ShaderRender>>> targets;
-    auto ready = [&targets](ShaderType type, uint64_t properties, uint16_t customId, ObjectRender* render){
+    auto ready = [this, &targets](ShaderType type, uint64_t properties, uint16_t customId, ObjectRender* render){
         std::shared_ptr<ShaderRender> shader = ShaderPool::get(type, properties, customId);
         if (shader->isCreated()){
             targets.emplace_back(render, shader);
             return true;
         }
-        return ShaderPool::isShaderBuildFailed(type, properties, customId);
+        const bool failed = ShaderPool::isShaderBuildFailed(type, properties, customId);
+        // Keep the loaded mesh until ordinary depth is ready. Optional
+        // instancing programs (render == nullptr) can still draw unbatched.
+        if (failed && render && type == ShaderType::DEPTH && fallBackFromDepthNormals(properties))
+            return false;
+        return failed;
     };
     const MeshShaderEnvironment shaderEnvironment = getMeshShaderEnvironment();
     const bool hasMirror = (scene->findComponent<MirrorComponent>(entity) != NULL);
@@ -22800,9 +22831,10 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     useCavity = useCavity && rv().drawMode != ViewDrawMode::OVERDRAW;
 #endif
     const bool cavityGBuffer = useCavity && gbufferMatches;
-    if (useCavity && !cavityGBuffer && cavityNormalsPending)
+    const bool prepassNormalsReady = cavityNormalPrograms && !cavityNormalsPending;
+    if (useCavity && !cavityGBuffer && !prepassNormalsReady)
         useCavity = false;
-    passPrepassNormals = !gbufferMatches && (useCavity || (useCortao && !cavityNormalsPending));
+    passPrepassNormals = !gbufferMatches && (useCavity || (useCortao && prepassNormalsReady));
     passNormalsDepth = nullptr;
     passNormalsTexture = nullptr;
     if (cavityHeld && isMainCamera && !passPrepassNormals)
