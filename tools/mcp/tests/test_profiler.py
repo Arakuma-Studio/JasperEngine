@@ -176,6 +176,60 @@ async def test_capture_pass_output(ed: Editor):
     await ed.check_error("capture_pass_output", {}, contains="No such pass")
 
 
+async def test_ssao_view_passes(ed: Editor):
+    """The pass labels come from the same view as the AO buffer and its Lit draws."""
+    scene = await red_scene(ed)
+    camera = next(item["main_camera"]["id"] for item in (await ed.call("list_scenes"))["scenes"] if item["id"] == scene)
+    await ed.screenshot("scene", scene=scene, max_width=128)
+    off = (await ed.call("get_render_stats", view="scene"))["ssao"]
+    ed.check(off["valid"] and not off["enabled"] and not off["active"], f"a real frame with AO off: {off}")
+    ed.check_eq((off["reason"], off["draws"], off["receivers"]), ("disabled", 0, 0))
+    absent = (await ed.call("get_render_stats", view=123456))["ssao"]
+    ed.check_eq((absent["valid"], absent["reason"], absent["raw_pass"], absent["final_pass"]), (False, "unavailable", "", ""))
+
+    async def active(view, *, lit=True):
+        await ed.screenshot(view, scene=scene, max_width=128)
+        for _ in range(60):
+            ao = (await ed.call("get_render_stats", view=view))["ssao"]
+            if ao["valid"] and ao["active"] and ao["effective"] == "cortao" and (ao["receivers"] > 0) == lit:
+                break
+            await ed.call("wait", frames=3)
+        else:
+            ed.fail(f"{view} never drew CORTAO with lit={lit}: {ao}")
+        ed.check(ao["frame"] > 0 and not ao["bypassed"] and ao["normal_source"] in ("gbuffer", "prepass"), f"{view} AO source: {ao}")
+        ed.check_eq((ao["requested"], ao["requested_quality"], ao["quality"], ao["samples"]), ("cortao", "medium", "medium", 12))
+        ed.check(ao["width"] > 0 and ao["height"] > 0, f"{view} AO dimensions: {ao}")
+        ed.check_eq((ao["width"], ao["height"]), (ao["output_width"], ao["output_height"]))
+        ed.check_eq((ao["raw_pass"], ao["final_pass"]), ("ssao cortao", "ssao cortao resolve"))
+        return ao
+
+    trial = await ed.call("set_scene_settings", scene=scene,
+                          settings={"ssao_enabled": True, "ssao_method": "cortao", "ssao_quality": "medium"})
+    try:
+        editor_ao = await active("scene")
+        game_ao = await active("game")
+        ed.check_eq(game_ao["camera"], camera, "a stopped Game preview follows its game camera")
+        ed.check(editor_ao["camera"] != camera, "the Game view did not reuse the Scene camera's frame")
+        passes = (await ed.call("get_gpu_passes", view="game"))["passes"]
+        draws = {p["label"]: p["draws"] for p in passes if not p.get("skipped") and p["label"].startswith("ssao cortao")}
+        for label in (game_ao["raw_pass"], "ssao cortao horizontal", game_ao["final_pass"]):
+            ed.check(draws.get(label, 0) > 0, f"{label} drew in the Game view: {draws}")
+        ed.check_eq(game_ao["draws"], sum(draws.values()), "the AO count includes only submitted AO draws")
+        shot = await ed.call_raw("capture_pass_output", {"view": "game", "pass": game_ao["final_pass"], "mode": "r", "max_width": 128})
+        ed.check(not shot.is_error and shot.images, f"capture filtered visibility without a debug setting: {shot.text}")
+        # The red plane is already unlit. Removing the last receiver leaves a
+        # valid filter result, which does not mean any Lit draw used it.
+        unlit = await ed.call("set_properties", scene=scene, entity="Caster", values={"mesh": {"receiveLights": False}})
+        try:
+            ready = await active("game", lit=False)
+            ed.check(ready["draws"] > 0 and ready["reason"] == "no_lit_receiver", f"ready without receivers: {ready}")
+        finally:
+            await ed.call("undo", scene=scene, expect_top_id=unlit["undo"]["id"])
+    finally:
+        await ed.call("undo", scene=scene, expect_top_id=trial["undo"]["id"])
+        await ed.screenshot("scene", scene=scene, max_width=128)
+
+
 async def test_capture_profile(ed: Editor):
     await red_scene(ed)
     path = ed.project / "captures" / "run.jetrace.json"
