@@ -26,6 +26,7 @@
 #include "Out.h"
 #include "Project.h"
 #include "Stream.h"
+#include "StreamSchema.h"
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
 #include "command/type/ComponentValuesCmd.h"
@@ -690,6 +691,17 @@ const EnumOptions& ambientModeOptions() {
     return options;
 }
 
+// AO's scene-file names are already the MCP tokens. The schema tables own them for
+// the lifetime of the editor, and the Inspector labels differ only in case.
+template<typename T>
+EnumOptions ssaoEnumOptions(const EnumTable<T>& table) {
+    EnumOptions options;
+    for (const std::string& name : table.names()) {
+        options.push_back({(int)table.fromString(name), name.c_str(), name.c_str()});
+    }
+    return options;
+}
+
 const EnumOptions& planarReflectionResolutionOptions() {
     static const EnumOptions options = {
         {(int)PlanarReflectionResolution::OFF, "off", "Off"},
@@ -905,6 +917,9 @@ const McpValues::EnumOptions& McpValues::easeOptions() {
 }
 
 const McpValues::EnumOptions* McpValues::enumTable(const std::string& name) {
+    static const EnumOptions ssaoMethod = ssaoEnumOptions(StreamSchema::ssaoMethod());
+    static const EnumOptions ssaoQuality = ssaoEnumOptions(StreamSchema::ssaoQuality());
+    static const EnumOptions ssaoCombine = ssaoEnumOptions(StreamSchema::ssaoCombine());
     static const std::map<std::string, const EnumOptions*> tables = {
         {"light_state", &lightStateOptions()},
         {"shadow_quality", &shadowQualityOptions()},
@@ -916,6 +931,9 @@ const McpValues::EnumOptions* McpValues::enumTable(const std::string& name) {
         {"water_wake_resolution", &waterWakeResolutionOptions()},
         {"lit_quality", &litQualityOptions()},
         {"ambient_mode", &ambientModeOptions()},
+        {"ssao_method", &ssaoMethod},
+        {"ssao_quality", &ssaoQuality},
+        {"ssao_combine", &ssaoCombine},
         {"light_unit", &tableOptions(reflect::enums::kLightUnit)},
         {"texture_filter", &tableOptions(reflect::enums::kTextureFilter)},
         // framebuffers have no mipmaps

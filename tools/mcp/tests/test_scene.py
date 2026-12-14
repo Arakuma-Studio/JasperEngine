@@ -82,6 +82,59 @@ async def test_scene_settings(ed: Editor):
                 "an invalid field rolls back the complete settings edit")
 
 
+async def test_ssao_scene_settings(ed: Editor):
+    sid = await scene(ed, "ScreenAO")
+    flags = ("ssao_bent_normals", "ssao_temporal", "ssao_half_resolution", "ssao_depth_pyramid")
+    defaults = {"ssao_enabled": False, "ssao_method": "classic", "ssao_quality": "medium", "ssao_combine": "multiply",
+                "ssao_radius": 0.5, "ssao_intensity": 1, "ssao_bias": 0.025, "ssao_debug": False,
+                **dict.fromkeys(flags, False)}
+    info = await ed.call("get_scene_settings", scene=sid, detail=True)
+    schema = info["schema"]
+    ed.check_eq({key: info["settings"][key] for key in defaults}, defaults, "a new scene keeps Classic defaults")
+    ed.check_eq({key: schema[key]["default"] for key in defaults}, defaults)
+    ed.check_eq(schema["ssao_bias"]["applies_when"], {"ssao_method": "classic"})
+    for key in ("ssao_quality", *flags):
+        ed.check_eq(schema[key]["applies_when"], {"ssao_method": "cortao"})
+    for key, choices in (("ssao_method", ["classic", "cortao"]), ("ssao_quality", ["low", "medium", "high"]),
+                         ("ssao_combine", ["multiply", "minimum"])):
+        ed.check_eq(schema[key]["options"], choices)
+        error = await ed.check_error("set_scene_settings", scene=sid, settings={key: "invalid"}, contains=key)
+        ed.check(all(choice in error for choice in choices), f"{key} suggests the valid choices: {error}")
+
+    async def read():
+        return (await ed.call("get_scene_settings", scene=sid, names=list(defaults)))["settings"]
+
+    # A legacy value outside the slider must survive a rejected switch. Include a
+    # preview without an undo step and an unrelated field in the same failed edit.
+    legacy = {"ssao_radius": 0, "ssao_intensity": 7.5, "ssao_bias": 0.2}
+    await ed.call("set_scene_settings", scene=sid, settings=legacy)
+    invalid = {"ssao_method": "cortao", "ssao_enabled": True, "ssao_intensity": -1,
+               "shadows_debug_view": "cascades", "background_color": [0.2, 0.3, 0.4, 1]}
+    error = await ed.check_error("set_scene_settings", scene=sid, settings=invalid, contains="ssao_radius")
+    ed.check_in("ssao_intensity", error, "identify the invalid retained and newly supplied values in one response")
+    names = ["shadows_debug_view", "background_color"]
+    ed.check_eq((await ed.call("get_scene_settings", scene=sid, names=names))["settings"],
+                {key: info["settings"][key] for key in names}, "an invalid AO edit changes neither scene nor debug view")
+    for key in ("ssao_radius", "ssao_bias", "ssao_intensity"):
+        error = await ed.check_error("set_scene_settings", scene=sid, settings={key: 1e100}, contains=key)
+        ed.check("finite" in error, f"reject a number that overflows the engine float: {error}")
+    await ed.check_error("set_scene_settings", scene=sid, settings={"ssao_temporal": "yes"}, contains="ssao_temporal")
+    ed.check_eq(await read(), {**defaults, **legacy})
+
+    trial = {"ssao_enabled": True, "ssao_method": "cortao", "ssao_quality": "high", "ssao_combine": "minimum",
+             "ssao_radius": 0.8, "ssao_debug": True, **dict.fromkeys(flags, True)}
+    result = await ed.call("set_scene_settings", scene=sid, settings=trial)
+    ed.check_eq(result["settings"], trial, "fix the radius and switch in one edit")
+    await ed.check_error("set_scene_settings", scene=sid, settings={"ssao_intensity": -1}, contains="ssao_intensity")
+    ed.check_eq(await read(), {**defaults, **legacy, **trial})
+    await ed.call("undo", scene=sid, expect_top_id=result["undo"]["id"])
+    ed.check_eq(await read(), {**defaults, **legacy}, "one undo restores Classic and all hidden settings")
+    await ed.call("redo", scene=sid)
+    back = {"ssao_method": "classic", "ssao_intensity": 0, "ssao_enabled": False, "ssao_debug": False}
+    await ed.call("set_scene_settings", scene=sid, settings=back)
+    ed.check_eq(await read(), {**defaults, **legacy, **trial, **back}, "switching back retains CORTAO-only settings")
+
+
 async def test_entity_refs_and_errors(ed: Editor):
     sid = await scene(ed, "Addressing")
     first = await create(ed, sid, "Twin")

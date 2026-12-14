@@ -30,6 +30,8 @@
 #include "subsystem/UIDocumentSystem.h"
 #include "render/LightingTiers.h"
 #include "render/RenderCost.h"
+#include "render/SSAOFrameStats.h"
+#include "render/SSAOViews.h"
 #include "render/SystemRender.h"
 #include "window/profiler/DrawSourceLookup.h"
 #include "manager/SceneManager.h"
@@ -66,15 +68,26 @@ constexpr uint32_t FRAME_TAG = SystemRender::FRAME_STATS_FRAME;
 
 // ------------------------------------------------------------------ views
 
-// The view a tool reads: omitted, the frame the engine draws (the running game while playing,
-// else the Scene view); "game" and "scene" by name; an integer is a raw view tag
+const SceneProject* profilerViewHost(Project* project, uint32_t tag){
+    if (!project)
+        return nullptr;
+    if (tag == FRAME_TAG || tag == GAME_VIEW_ID){
+        const uint32_t playing = project->getPlaySessionSceneId();
+        if (playing != NULL_PROJECT_SCENE)
+            return project->getScene(playing);
+    }
+    return project->getSelectedScene();
+}
+
+// Omitted reads the engine frame. In Edit the Game preview owns that frame when
+// the Scene tab is hidden. Stats, pass lists and captures must agree on its tag.
 bool resolveView(const CallPtr& call, uint32_t& tag, std::string& name){
     const Json& args = call->args();
-    Project* project = call->ctx().project();
-    const bool playing = project && project->isPlaySessionActive();
+    const SceneProject* host = profilerViewHost(call->ctx().project(), FRAME_TAG);
+    const SSAOViews views = host ? SSAOViews::forScene(call->ctx().app(), *host) : SSAOViews{};
     if (!args.contains("view") || args["view"].is_null()){
         tag = FRAME_TAG;
-        name = playing ? "game" : "scene";
+        name = views.primaryGame ? "game" : "scene";
         return true;
     }
     const Json& view = args["view"];
@@ -85,12 +98,12 @@ bool resolveView(const CallPtr& call, uint32_t& tag, std::string& name){
         return true;
     }
     if (view == "game"){
-        tag = playing ? FRAME_TAG : GAME_VIEW_ID;
+        tag = views.tag(true);
         name = "game";
         return true;
     }
     if (view == "scene"){
-        tag = playing ? SCENE_VIEW_ID : FRAME_TAG;
+        tag = views.tag(false);
         name = "scene";
         return true;
     }
@@ -100,7 +113,7 @@ bool resolveView(const CallPtr& call, uint32_t& tag, std::string& name){
 
 Json viewSchema(){
     Json value = {{"type", Json::array({"string", "integer"})},
-                  {"description", "game|scene|tag. Omitted: the engine's frame (game while playing, else scene)."}};
+                  {"description", "game|scene|tag. Omit for the engine's frame."}};
     return value;
 }
 
@@ -349,6 +362,51 @@ Json topObjectsJson(Project* project, const RenderCostFrame& cost, RenderCostMet
                 {"totals", {{"draws", cost.draws}, {"triangles", cost.triangles}}}, {"frame", cost.frame}};
 }
 
+void addSSAOStats(const CallPtr& call, uint32_t tag, Json& data, std::string& text){
+    Project* project = call->ctx().project();
+    const SceneProject* host = profilerViewHost(project, tag);
+    SSAOFrameStats stats{};
+    if (host && host->scene){
+        const SSAOViews views = SSAOViews::forScene(call->ctx().app(), *host);
+        const SceneProject& source = SSAOViews::source(*project, *host);
+        if (tag == views.tag(true) || tag == views.tag(false)){
+            const bool game = tag == views.tag(true);
+            // A tab switch while top_objects waited for draw records can reassign the frame tag.
+            if (data["view"] != (game ? "scene" : "game"))
+                stats = views.snapshot(*project, source, game);
+        }else if (tag != SCENE_VIEW_ID && tag != GAME_VIEW_ID && source.scene){
+            // An explicit tag can also identify another pane.
+            if (std::shared_ptr<RenderSystem> render = source.scene->getSystem<RenderSystem>())
+                stats = render->getViewSSAOStats(tag);
+        }
+    }
+    if (!stats.valid){
+        const bool noCamera = stats.reason && std::strcmp(stats.reason, "no_camera") == 0;
+        data["ssao"] = {{"valid", false}, {"active", false}, {"bypassed", false}, {"raw_pass", ""}, {"final_pass", ""},
+                        {"reason", noCamera ? "no_camera" : "unavailable"}};
+        return;
+    }
+    Json ssao = {{"valid", true}, {"frame", stats.frame}, {"camera", stats.camera}, {"enabled", stats.enabled},
+                 {"requested", stats.requested}, {"effective", stats.effective}, {"active", stats.active}, {"bypassed", stats.bypassed},
+                 {"requested_quality", stats.requestedQuality}, {"quality", stats.quality}, {"samples", stats.samples},
+                 {"draws", stats.draws}, {"receivers", stats.receivers}, {"width", stats.width}, {"height", stats.height},
+                 {"output_width", stats.outputWidth}, {"output_height", stats.outputHeight}, {"normal_source", stats.normalSource},
+                 {"bent_normals", stats.bentNormals}, {"temporal", stats.temporal}, {"history_valid", stats.historyValid},
+                 {"half_resolution", stats.halfResolution}, {"depth_pyramid", stats.depthPyramid},
+                 {"raw_pass", stats.rawPass}, {"final_pass", stats.finalPass}, {"reason", stats.reason}};
+    if (ssao["reason"] == "tier_disabled")
+        ssao["next"] = "Check get_device_info for the active tier and simulation.";
+    if (stats.enabled){
+        text += std::string(", SSAO ") + stats.requested;
+        if (std::strcmp(stats.requested, stats.effective) != 0)
+            text += std::string(" -> ") + stats.effective;
+        text += " (" + std::to_string(stats.draws) + " draws, " + std::to_string(stats.receivers) + " Lit receivers)";
+        if (stats.reason && *stats.reason)
+            text += std::string(" ") + stats.reason;
+    }
+    data["ssao"] = std::move(ssao);
+}
+
 void getRenderStatsTool(const CallPtr& call){
     uint32_t tag = FRAME_TAG;
     std::string name;
@@ -535,11 +593,13 @@ void getRenderStatsTool(const CallPtr& call){
             data["draw_calls_by_pass"] = now["draw_calls_by_pass"];
             if (!next.empty())
                 data["next"] = next;
+            addSSAOStats(call, tag, data, text);
             text += "; " + std::to_string(cost.rows.size()) + " GameObjects drew in frame " + std::to_string(cost.frame);
             call->ok(text + ".", data);
         });
         return;
     }
+    addSSAOStats(call, tag, data, text);
     const int samples = std::clamp(call->args().value("samples", 1), 1, 120);
     if (samples <= 1){
         call->ok(text + ".", data);
