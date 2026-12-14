@@ -19,6 +19,7 @@
 #include <vector>
 
 namespace jasperengine {
+    class Scene;
     struct ParticleSystemComponent;
 }
 
@@ -32,9 +33,12 @@ namespace jasperengine::editor {
         // changes a document; false leaves it as it was
         using Edit = std::function<bool(particles::ParticleEffectDocument& document)>;
 
-        // The effect a Particle System plays: its asset's document, else its inline one. False
-        // (with the asset's diagnostics) when the asset cannot be read.
-        static bool read(const ParticleSystemComponent& particles, particles::ParticleEffectDocument& document,
+        // The effect the Particle System of `entity` plays: its asset's document, else its inline
+        // one. False (with the diagnostics) when the asset cannot be read, and when the inline
+        // effect did not read as its scene loaded: the component then holds the default effect
+        // while the file keeps the authored one (docs/data-safety.md), so an edit made from it
+        // would write defaults over the effect (#1136). Every read-modify-write goes through here.
+        static bool read(const Scene* scene, Entity entity, particles::ParticleEffectDocument& document,
                          std::vector<particles::Diagnostic>* diagnostics = nullptr);
         // The asset at an assets-relative path (as the effect library holds it)
         static bool readAsset(const std::string& assetPath, particles::ParticleEffectDocument& document,
@@ -45,7 +49,7 @@ namespace jasperengine::editor {
         static nlohmann::ordered_json diff(const nlohmann::ordered_json& before, const nlohmann::ordered_json& after);
 
         // One undoable step over the effects of `entities`: each asset once, each inline effect
-        // on its GameObject. Null when no document changed.
+        // on its GameObject; an effect read() refuses is left out. Null when no document changed.
         static Command* build(Project* project, uint32_t sceneId, const std::vector<Entity>& entities, const Edit& edit);
         // An asset on its own (the Project window preview, a tool given a path)
         static Command* buildAsset(Project* project, const std::string& assetPath, const Edit& edit);

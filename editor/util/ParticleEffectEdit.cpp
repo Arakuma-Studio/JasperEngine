@@ -4,6 +4,8 @@
 #include "ParticleEffectEdit.h"
 
 #include "Project.h"
+#include "Scene.h"
+#include "StreamPreserved.h"
 #include "command/type/MultiPropertyCmd.h"
 #include "command/type/ParticleEffectAssetCmd.h"
 #include "command/type/PropertyCmd.h"
@@ -37,10 +39,36 @@ bool ParticleEffectEdit::readAsset(const std::string& assetPath, particles::Part
     return true;
 }
 
-bool ParticleEffectEdit::read(const ParticleSystemComponent& particles, particles::ParticleEffectDocument& document,
+bool ParticleEffectEdit::read(const Scene* scene, Entity entity, particles::ParticleEffectDocument& document,
                               std::vector<particles::Diagnostic>* diagnostics) {
+    const ParticleSystemComponent* found = scene ? scene->findComponent<ParticleSystemComponent>(entity) : nullptr;
+    if (!found) {
+        if (diagnostics) *diagnostics = {{particles::Diagnostic::Severity::Error, "$", "no Particle System on this GameObject"}};
+        return false;
+    }
+    const ParticleSystemComponent& particles = *found;
     if (!particles.effect.empty()) {
         return readAsset(particles.effect.path, document, diagnostics);
+    }
+    const YAML::Node authored = StreamSave::standIn(scene, entity, ComponentType::ParticleSystemComponent, "inlineEffect");
+    if (authored && authored.IsScalar()) {
+        if (diagnostics) {
+            particles::Diagnostic kept{particles::Diagnostic::Severity::Error, "$",
+                "the inline effect did not read when its scene was loaded: the file keeps it, this GameObject holds the default effect, "
+                "and an edit from it would write defaults over the effect"};
+            kept.code = "inline_effect_kept";
+            kept.fix = "correct the value below in the scene file and open the scene again, or replace the effect whole "
+                       "(create_particle_effect, then set_particle_effect)";
+            diagnostics->clear();
+            diagnostics->push_back(std::move(kept));
+            particles::ParticleEffectDocument unread;
+            std::vector<particles::Diagnostic> why;
+            particles::ParticleEffectCodec::read(authored.Scalar(), unread, why);
+            for (particles::Diagnostic& d : why) {
+                if (d.severity == particles::Diagnostic::Severity::Error) diagnostics->push_back(std::move(d));
+            }
+        }
+        return false;
     }
     document = particles.inlineEffect;
     if (diagnostics) {
@@ -123,7 +151,8 @@ Command* ParticleEffectEdit::build(Project* project, uint32_t sceneId, const std
             if (after == before) continue;
             multi->addCommand(std::make_unique<ParticleEffectAssetCmd>(project, path, before, after));
         } else {
-            particles::ParticleEffectDocument document = particles->inlineEffect;
+            particles::ParticleEffectDocument document;
+            if (!read(scene, entity, document)) continue;
             const std::string before = particles::ParticleEffectCodec::write(document);
             if (!edit(document)) continue;
             if (particles::ParticleEffectCodec::write(document) == before) continue;
@@ -148,9 +177,8 @@ Command* ParticleEffectEdit::buildAsset(Project* project, const std::string& ass
 Command* ParticleEffectEdit::buildSaveAsAsset(Project* project, uint32_t sceneId, const std::vector<Entity>& entities, const std::string& assetPath) {
     SceneProject* sceneProject = project->getScene(sceneId);
     if (!sceneProject || !sceneProject->scene || entities.empty()) return nullptr;
-    ParticleSystemComponent* first = sceneProject->scene->findComponent<ParticleSystemComponent>(entities.front());
     particles::ParticleEffectDocument document;
-    if (!first || !read(*first, document)) return nullptr;
+    if (!read(sceneProject->scene, entities.front(), document)) return nullptr;
 
     const Guid guid = Guid::parse(AssetDatabase::generateGuid());
     auto multi = std::make_unique<MultiPropertyCmd>();

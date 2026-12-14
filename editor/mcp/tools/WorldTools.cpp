@@ -6320,7 +6320,7 @@ void createParticlesTool(const CallPtr& call) {
             ParticleSettings settings;
             const ParticleSystemComponent& current = scene->getComponent<ParticleSystemComponent>(system);
             particles::ParticleEffectDocument document;
-            if (!ParticleEffectEdit::read(current, document)) { failWith("The system's effect asset cannot be read."); return; }
+            if (!ParticleEffectEdit::read(scene, system, document)) { failWith("The system's effect cannot be read (get_particle_effect shows why)."); return; }
             LegacyParticleSystem legacy = particles::LegacyParticleConverter::extract(document);
             if (preset.empty()) {
                 // overrides start from the system's current values
@@ -6433,7 +6433,7 @@ void createParticlesTool(const CallPtr& call) {
 
     const ParticleSystemComponent& c = scene->getComponent<ParticleSystemComponent>(system);
     particles::ParticleEffectDocument document;
-    ParticleEffectEdit::read(c, document);
+    ParticleEffectEdit::read(scene, system, document);
     const LegacyParticleSystem view = particles::LegacyParticleConverter::extract(document);
     call->ok(std::string(created ? "Created" : "Updated") + " particle system \"" + scene->getEntityName(system) + "\"" +
              (preset.empty() ? std::string() : " (" + preset + ")") + ". It plays when the scene plays (autoplay: Play On Awake) or when a "
