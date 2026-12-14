@@ -2554,7 +2554,7 @@ sprites) sorted by their distance to the camera position, not by Z.
 | `setColor(r, g, b)`, `setColor(r, g, b, a)`, `setColor(Vector4)` | method |
 | `alpha` | rw |
 | `enabled` | rw (a model made of parts: every part) |
-| `setTexture(path)`, `setTexture(id, TextureData)`, `setTexture(framebuffer)` | method: submesh 0's main texture: the shader's `@texture ... main` (else its first `@texture`) for a custom or library shader, `baseColorTexture` for the built-in Lit |
+| `setTexture(path)`, `setTexture(id, TextureData)`, `setTexture(framebuffer)`, `setTexture(texture)`, `getTexture()` | method: submesh 0's main texture: the shader's `@texture ... main` (else its first `@texture`) for a custom or library shader, `baseColorTexture` for the built-in Lit |
 | `setShaderTexture(uniform, path or framebuffer [, submesh])`, `getShaderTexture(uniform [, submesh])` | methods: a `@texture` of the submesh's shader in its material (`""` back to the default; submesh 0 when not given; a `Framebuffer` is runtime only, never saved) |
 | `setPropertyBlock(block [, submesh])`, `getPropertyBlock([submesh])` | methods: the Mesh's `MaterialPropertyBlock` (or one submesh's, which wins); `getPropertyBlock` gives a copy; an empty block removes them |
 | `normalTexture` | rw path of submesh 0's normal map (`""` none; assigning `""` removes it) |
@@ -2721,13 +2721,14 @@ capsule's `h` is between its two half-sphere centres); `createTorus` lies in XZ 
 
 | Member | Kind |
 |---|---|
-| `width`, `height` | rw (points); both 0: the size of the frame shown, following each frame |
+| `width`, `height` | rw (points); an axis set to 0 is the native size: the frame shown, following each texture and frame. Reads give the size drawn |
+| `nativeSize` | rw: true = `width` and `height` 0 (Unity's Simple sprite); false keeps the size drawn now |
 | `setSize(w, h)` | method |
 | `flipX`, `flipY` | rw: Flip X mirrors the quad about the pivot; Flip Y draws the image upside down (Unity's, whatever the camera) |
 | `size` | rw `Vector2`: the quad in world units (Unity's `SpriteRenderer.size`, Sliced corners keep theirs); an axis at 0 is `width`/`height` over `pixelsPerUnit` |
 | `textureRect` | rw `Rect`; `setTextureRect(x, y, w, h)` |
 | `textureScaleFactor` | rw |
-| `pivotPreset` | rw `PivotPreset.*` |
+| `pivotPreset` | rw `PivotPreset.*`; a `Sprite(scene)` starts at `BOTTOM_LEFT`: set `FRAME` (the frame's pivot, a texture's centre) for Unity's placement |
 | `pixelsPerUnit` | rw: texels per world unit, 0 = the project's (`Engine.getPixelsPerUnit()`); `width`/`height` stay pixels |
 | `pixelRotation` | rw `PixelRotation.*`: under a Pixel Perfect Camera, `CAMERA` (its policy), `STEPS_90` or `ON_GRID` |
 | `sortingLayerId`, `sortingLayerName`, `sortingOrder` | rw: 2D draw order (4.9.3) |
@@ -3159,11 +3160,14 @@ gives the display its UI only, and the Game view says No cameras rendering. `sce
 it, so a script turns it on again; read-only `rendering` says whether it renders this frame.
 Methods: `activate()`, `setOrtho(l, r, b, t, near, far)`, `setPerspective(yfovDegrees, aspect, near,
 far)`, `setType(t)`, `setTarget(x, y, z)`, `disableTarget()`, `isUsingTarget()`, `setUp(x,y,z)`,
-`getDirection()`, `getRight()`, `getUp()`, `getWorldDirection()`, `getWorldTarget()`,
+`getDirection()`, `getRight()`, `getUp()`, `getWorldDirection()`, `getWorldForward()`, `getWorldTarget()`,
 `getWorldUp()`, `getWorldRight()`, `screenToRay(x, y)`, `rotateView(a)`,
 `rotatePosition(a)`, `elevateView(a)`, `elevatePosition(a)`, `walkForward(d)`, `zoom(d)`,
 `slide(d)`, `slideForward(d)`, `slideUp(d)`, `getViewMatrix()`, `getProjectionMatrix()`,
 `getViewProjectionMatrix()`, `getDistanceFromTarget()`, `updateCamera()`, `render()`.
+`getWorldForward()` is the way the camera looks (Unity's `transform.forward`). `getWorldDirection()`
+and `getDirection()` are the camera's +Z axis (world, local), as in OpenGL: they point back, out of
+the view, so `getWorldDirection()` is `-getWorldForward()`.
 `worldToScreenPoint(v3)` (Unity's `WorldToScreenPoint`) -> Vector3: x, y in canvas pixels from the
 top-left (as `screenToRay` and `Input` take them), z the distance in front of the camera in world
 units (below 0: behind it, x and y then mean nothing); `screenToWorldPoint(Vector3(x, y, distance))`
@@ -4312,6 +4316,24 @@ fog.profile = mine                 -- runtime only
   given a texture keeps drawing its old one until the new one is ready. To swap without that
   frame, preload: keep `local t = Texture(path); t:load()` for the scene, and swap once
   `t.ready` (the first draw of it, or `t:getRender()`, makes the GPU texture).
+- Texture pixels (Unity's `new Texture2D(w, h)`, `SetPixel(s)`, `GetPixel(s)`, `Apply`):
+  `Texture.create(width, height [, id])` (RGBA8, transparent black; an id already in use errors),
+  `setPixel(x, y, color)` or `(x, y, r, g, b [, a])`, `getPixel(x, y)` -> `Vector4`,
+  `getPixelRGBA(x, y)` -> 4 numbers (no garbage), `setPixels(x, y, w, h, values)` and
+  `getPixels(x, y, w, h [, out])` (flat r, g, b, a a texel, rows bottom-up; the rectangle must be
+  inside), `fillRect(x, y, w, h, color)` (clipped), `apply()`, ro `writable`. (0, 0) is the
+  bottom-left texel; a single pixel outside wraps or clamps by `wrapU`/`wrapV`. Values 0..1 are the
+  stored bytes, no colour conversion: on a colour texture 0.5 shows as a PNG's 128 does (sRGB);
+  `Color.sRGBToLinear` converts. Writes stay on the CPU until `apply()`, which uploads the whole
+  image once before the next draw; a written texture has no mips. A file texture needs Read/Write
+  and an uncompressed RGBA8 import; the errors name the fix. Show one with `sprite:setTexture(t)`,
+  `image:setTexture(t)` or a material field; a file texture keeps its identity there only when its
+  pixels are loaded Read/Write first (`t:load()`), else the Sprite shows the file's
+  alpha-border-fixed copy and `apply()` warns. To write what a Sprite or Image already shows (a
+  file set in the editor), take it with `sprite:getTexture()` / `image:getTexture()`: that copy is
+  shared by every Sprite showing the file (a write shows on all of them), and its reads give the
+  border-fixed colours (RGB under alpha 0 changed). Memory: w*h*4 bytes on the CPU while it is held,
+  twice that on the GPU after the first `apply()`.
 - `Terrain`, `ReflectionProbe`, `Mirror`, `Bone`: editor-configured; see bindings. A Terrain's painted layers (`TerrainSurfaceLayer`) also have `hexTiling` (anti-repetition of the flat projection) and `hexRotation` (0..1).
 - `Terrain` queries the surface at world X, Z (`getHeightAt`, `getNormalAt`, `isHoleAt`, `contains`, `raycast`) and, with Allow Runtime Edits on, edits it (`applyOps` with `edit_terrain`'s op tables, `getHeights`, `setHeights`): `docs/scripting/terrain.md`.
 - `ObjectRender.getLivePipelineCount()` (static, diagnostics): the render pipelines objects
@@ -4393,6 +4415,8 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
   `setSegment(from, to)`, `setMarker(name)`, `isPlaying()`, `getCurrentFrame()`,
   `getTotalFrames()`, `getDuration()` (events `load`, `error`, `play`, `pause`, `loop`,
   `complete`).
+  `<img>` elements also: `setTexture(framebuffer|nil)` (a camera's target shown live in place of
+  `src`, e.g. `img:setTexture(camera:getFramebuffer())`; nil: `src` again; `jasper://docs/html-ui`).
   Every element: `setMarkdown(text)`, `setTooltip(textOrElementOrFunction[, {placement, delay,
   arrow, interactive}])`, `clearTooltip()`; ro `itemsView` (a `<list-view>`, `<grid-view>`,
   `<tree-view>` or `<table-view>`'s `UIItemsView`, else nil).

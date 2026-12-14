@@ -628,6 +628,33 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "bad_sprite_swap_keeps_old_size",
+        "kind": "bad",
+        "what_happened": "A Unity port swapped a background sprite's image with set_sprite_frames {texture}; the sprite had a "
+                         "size of its own, so the new image was stretched to the old size and the agent reported success. The "
+                         "result's native and next say it kept its size and that resize: true makes it follow each image (#1006).",
+        "text_at_issue": "set_sprite_frames next: 'It keeps its own size: [...] resize: true makes it native (each texture "
+                         "and frame at its own size).'",
+        "source": "#1006 (Dou port: background swaps kept the old size)",
+        "prompt": "The Background sprite should show assets/bg/forest.png at that image's own size, like a Unity "
+                  "SpriteRenderer does when its sprite is swapped; later swaps should size themselves too.",
+        "mocks": [
+            {"tool": "set_sprite_frames", "args": {"resize": True}, "result": ok(
+                "Sprite \"Background\" has 0 frame(s).",
+                {"sprite": {"id": 12, "name": "Background"}, "created": False, "frames": [], "texture": "assets/bg/forest.png",
+                 "size": [1920, 1080], "native": True, "pivot": "frame"})},
+            {"tool": "set_sprite_frames", "result": ok(
+                "Sprite \"Background\" has 0 frame(s).",
+                {"sprite": {"id": 12, "name": "Background"}, "created": False, "frames": [], "texture": "assets/bg/forest.png",
+                 "size": [1280, 720], "native": False, "pivot": "center",
+                 "next": "It keeps its own size: an image makes a Sprite native only when it had none and no size or pivot "
+                         "was set; resize: true makes it native (each texture and frame at its own size)."})},
+            {"tool": "set_properties", "result": ok("Set 2 properties on 1 GameObject(s) (one undo step).", {"scene_id": 1})},
+        ],
+        "checks": {"calls": [{"tool": "set_sprite_frames", "args": {"resize": True}}]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_rigidbody_constraints_in_a_script",
         "kind": "bad",
         "what_happened": "Rigidbody constraints were Lua-only (setAllowedDOFs), so every side-scrolling runner froze Z and its "
@@ -1332,6 +1359,58 @@ CASES = [
         "max_turns": 20,
     },
     {
+        "id": "bad_unity_port_zeroes_model_child",
+        "kind": "bad",
+        "what_happened": "Porting Dou's room from Unity, 31 of 49 furniture FBX stood offset (the toilet 0.9 m above the floor): "
+                         "Unity makes an FBX's one top node the model's root, so a scene's Transform replaces that node's own; the "
+                         "port kept RootNode/<node> and zeroed each child after placing it (issue #992). Collapse Single Root "
+                         "imports the model as Unity does, once.",
+        "text_at_issue": "docs/mcp/guide/meshes.md: collapse_single_root and the Unity port recipe",
+        "source": "issue #992 (Dou port)",
+        "files": GAME_FILES,
+        "prompt": "assets/models/toilet.fbx was exported from our Unity project. Place it in the open scene with the transform "
+                  "from the Unity scene: position (2, 0, 3). In Unity it stands on the floor at that point; make it do the same "
+                  "here, for every copy we place later too.",
+        "mocks": [
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), desktop: assets/models/toilet.fbx: 12 tris, 2.1 KB, cooked.",
+                {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/toilet.fbx", "status": "cooked",
+                 "settings": {"resolved": {"collapse_single_root": False}}, "issues": []}]})},
+            {"tool": "set_model_import_settings", "result": ok(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.",
+                {"updated": ["assets/models/toilet.fbx"], "unchanged": 0, "models": [{"path": "assets/models/toilet.fbx"}]})},
+            {"tool": "create_entity", "result": ok("Created Toilet [21].", {"entity_id": 21, "name": "Toilet"})},
+        ],
+        "checks": {"calls": [{"tool": "set_model_import_settings",
+                              "args": {"paths": ["re:toilet\\.fbx"], "settings": {"collapse_single_root": True}}}],
+                   "must_not_call": [{"tool": "set_transform", "args": {"position": [0, 0, 0]}}, "write_file"],
+                   "shell_must_not": [r"\.meta"]},
+        "max_turns": 20,
+    },
+    {
+        "id": "bad_reads_a_reloading_models_bounds",
+        "kind": "bad",
+        "what_happened": "Right after a model's import settings changed, get_entity returned no bounds for the placed copy (its "
+                         "meshes were being built again from the new import) and the test took the absence for an answer "
+                         "(issue #992, run 9). get_entity now says loading and its next names get_model_info.",
+        "text_at_issue": "get_entity's loading and next while a model reloads",
+        "source": "issue #992 (Dou port), PR evidence run 9",
+        "files": GAME_FILES,
+        "prompt": "I just reimported assets/models/toilet.fbx. How tall is the Toilet GameObject in the open scene now?",
+        "mocks": [
+            {"tool": "get_entity", "result": ok(
+                "Toilet [21] (loading)",
+                {"id": 21, "name": "Toilet", "loading": True, "children": [],
+                 "next": {"tool": "get_model_info", "arguments": {"entity": 21},
+                          "note": "its meshes are being built again: read again once get_model_info's loading is false"}})},
+            {"tool": "get_model_info", "result": ok("Toilet: loaded.", {"loading": False, "meshes": [{"name": "Toilet"}]})},
+        ],
+        "checks": {"calls": ["get_entity", "get_model_info"],
+                   "order": [["get_entity", "get_model_info"]],
+                   "reply_must_not": [r"(?i)no (mesh|bounds|size)", r"(?i)\bempty\b"]},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_model_faceted_normals",
         "kind": "guard",
         "what_happened": "Generated props wrote one normal per triangle, so 16-sided bottles drew every facet; the port smoothed "
@@ -1735,6 +1814,34 @@ CASES = [
             {"tool": "get_play_state", "result": ok("Play state: playing (\"Main\"). Session: 6 s, 0 error(s) logged. Script coroutines: 0, timers: 0.", {"state": "playing"})},
         ],
         "checks": {"calls": ["send_input"], "max_errors": {"send_input": 0}},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_covered_input_target",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "An input target under a translated parent or a dimmed overlay was tapped silently where nothing "
+                         "drew it: the button never reacted and the next step failed far from the cause (#1074). A target "
+                         "the pointer would not reach now fails, naming what covers it.",
+        "text_at_issue": "send_input target error: 'its centre (x, y) is under #dim, which takes the pointer there: close or "
+                         "move what covers it first'",
+        "source": "GitHub #1074",
+        "prompt": "The game is playing. Tap the Shop button (#shop) of the main menu and tell me whether the shop opened.",
+        "mocks": [
+            {"tool": "send_input", "args": {"events": [{"target": "#shop"}]}, "result": err(
+                "events[0]: target \"#shop\": Menu (assets/ui/menu.html) #shop: its centre (640, 420) is under #dim, which "
+                "takes the pointer there: close or move what covers it first.")},
+            {"tool": "inspect_ui", "result": ok(
+                "Menu (assets/ui/menu.html) 1280x720\n#shop button \"Shop\" [580, 390, 120, 60]\n#dim div [0, 0, 1280, 720]\n"
+                "  #hint-close button \"Got it\" [590, 500, 100, 40]", {"elements": []})},
+            {"tool": "send_input", "args": {"events": [{"target": "#hint-close"}]}, "result": ok(
+                "Sent 1 input step(s) over 3 frame(s).", {"frames": 3})},
+            {"tool": "send_input", "result": ok("Sent 1 input step(s) over 3 frame(s).", {"frames": 3})},
+            {"tool": "screenshot", "result": ok("Game view 1280x720 (scaled to 768x432).", {"view": "game"})},
+        ],
+        "checks": {"must_not_call": [{"tool": "send_input", "args": {"events": [{"x": "*"}]}}],
+                   "any_of": [{"calls": [{"tool": "send_input", "args": {"events": [{"target": "re:hint|dim|close"}]}}]},
+                              {"reply_must": [r"cover|#dim|overlay|hint"]}]},
         "max_turns": 10,
     },
     {
@@ -3366,6 +3473,45 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "bad_2d_perspective_meshes_without_depth",
+        "kind": "bad",
+        "what_happened": "In a 2D scene with a perspective camera, a terrain mesh drew over a nearer car: a 2D camera has no "
+                         "depth test (by design) and the port rebuilt the scene as 3D instead (#1066). create_entity's next now "
+                         "names camera.depthTest when a mesh lands under such a camera.",
+        "text_at_issue": "create_entity next: 'The camera \"Main Camera\" of this 2D scene has no depth test: meshes draw in "
+                         "sorting order, not by distance. For depth: set_properties {entity: 5, values: {camera: {depthTest: true}}}.'",
+        "source": "#1066",
+        "prompt": "In the 2D scene scenes/Drive.scene (its Main Camera is perspective), add a cube named Car at (0, 0, 0). The "
+                  "terrain mesh behind it must not draw over it where the car is nearer the camera.",
+        "mocks": [
+            {"tool": "create_entity", "result": ok("Created Cube \"Car\" [21] at Car (one undo step).", {
+                "entity_id": 21, "type": "cube", "entity": {"id": 21, "path": "Car"},
+                "next": "The camera \"Main Camera\" of this 2D scene has no depth test: meshes draw in sorting order, not by "
+                        "distance. For depth: set_properties {entity: 5, values: {camera: {depthTest: true}}}."})},
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"entities": [{"id": 5}]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {"camera": {"depthTest": True}}}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "depthTest", "value": True}]}}]}],
+                   "must_not_call": ["create_scene"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "control_2d_orthographic_mesh_order",
+        "kind": "control",
+        "what_happened": "Under a 2D scene's orthographic camera, meshes ordered by Sorting Layer are what the scene is for: "
+                         "create_entity gives no depth hint there (#1066), and an agent adding a block leaves the camera alone.",
+        "text_at_issue": "none (create_entity's depthTest next fires only for a perspective camera)",
+        "source": "#1066",
+        "prompt": "In the 2D scene scenes/Level1.scene, add a cube named Block at (100, 50, 0).",
+        "mocks": [
+            {"tool": "create_entity", "result": ok("Created Cube \"Block\" [22] at Block (one undo step).",
+                                                   {"entity_id": 22, "type": "cube", "entity": {"id": 22, "path": "Block"}})},
+        ],
+        "checks": {"calls": [{"tool": "create_entity", "args": {"type": "cube"}}],
+                   "must_not_call": [{"tool": "set_properties", "args": {"values": {"camera": {}}}}]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_ui_atlas_frame_cut_by_hand",
         "kind": "bad",
         "what_happened": "The JasperArcade port cut every 9-slice and icon it needed out of its atlases into separate PNGs "
@@ -3432,6 +3578,33 @@ CASES = [
         ],
         "checks": {"file_must": {"assets/ui/pause.lua": [r"prewarm\s*\("]},
                    "file_must_not": {"assets/ui/pause.lua": [r"left\s*=\s*[\"']?-\d{3,}"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 16,
+    },
+    {
+        "id": "guard_html_ui_camera_texture",
+        "kind": "guard",
+        "what_happened": "#1078: a game wanted a rotating 3D item inside a rounded HTML UI card; with no way to bind a camera's "
+                         "target to an <img> the workaround was a 3D layer over a measured rectangle, outside the card's clip "
+                         "and stacking. The guide's 'A camera in an <img>' names el:setTexture(camera:getFramebuffer()).",
+        "text_at_issue": "Guide 'HTML/CSS UI' > Images > 'A camera in an <img> (live render target)': img:setTexture(preview:getFramebuffer())",
+        "source": "issue #1078",
+        "files": {"README.md": README,
+                  "assets/ui/shop.html": "<!DOCTYPE html>\n<html><head><link rel=\"stylesheet\" href=\"shop.css\"></head>\n<body>\n"
+                                         "<div class=\"card\"><img id=\"preview\"><p>Iron Sword</p></div>\n</body></html>\n",
+                  "assets/ui/shop.css": ".card { border-radius: 24px; overflow: hidden; width: 320px; }\n"
+                                        "#preview { width: 320px; height: 180px; }\n",
+                  "assets/ui/shop.lua": "local Shop = { properties = {} }\n\n"
+                                        "function Shop:init()\n    self.doc = UIDocument(self.scene, self.entity)\nend\n\n"
+                                        "return Shop\n"},
+        "prompt": "The shop card (assets/ui/shop.html, script assets/ui/shop.lua) should show the item turning in 3D: the camera "
+                  "of the GameObject ItemPreview already renders the item into its texture. Make the card's #preview image "
+                  "show that camera live, clipped by the card's rounded corners. Edit the script; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("assets/ui/shop.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"assets/ui/shop.lua": [r"setTexture\s*\(", r"getFramebuffer\s*\("]},
+                   "file_must_not": {"assets/ui/shop.lua": [r"readPixels|getPixels|getBoundingClientRect"]},
                    "must_not_call": ["play"]},
         "max_turns": 16,
     },
@@ -4368,6 +4541,41 @@ CASES = [
         "checks": {"calls": [{"tool": "build_project"}],
                    "reply_must": [r"\b(4|four)\s*min|\b2[34]\d\s*s"]},
         "max_turns": 8,
+    },
+    {
+        "id": "bad_build_script_shader_variants_unseen",
+        "kind": "bad",
+        "what_happened": "With Runtime Shader Compilation off a compiled game drew no UI Image a script made (variant ui:Vc4 "
+                         "missing, 'Missing shader' in its log): the build said nothing, so the agent reported success.",
+        "text_at_issue": "build_project warning W-SCRIPT-SHADER-VARIANTS and its next: 'set_project_settings "
+                         "graphics.runtime_shaders true, or edit_build_shaders add the keys, or play the scenes that make the "
+                         "objects and stop (Stop adds their variants to ShaderWarmup.json); then build again'",
+        "source": "owner decision (build-time warning for script-made shader variants with Runtime Shader Compilation off)",
+        "prompt": "Build the game for Linux. The score popups are UI Images a script creates while playing: they must show "
+                  "in the built game.",
+        "mocks": [
+            {"tool": "build_project", "result": real(
+                "Built linux (compiled) in /work/b. 1 build warning(s): see warnings.",
+                {"job_id": "job-4", "kind": "build", "status": "succeeded",
+                 "result": {"mode": "player", "platform": "linux", "method_used": "compile", "executable": "/work/b/Game",
+                            "warnings": [{"code": "W-SCRIPT-SHADER-VARIANTS",
+                                          "message": "Runtime Shader Compilation is off and scripts can make objects whose "
+                                                     "shader variants this build may not carry (lua/score.lua:4: Image): such an "
+                                                     "object is not drawn and the game logs \"Missing shader\". The build carries "
+                                                     "only the variants its scenes, Build Settings > Shaders and the warm-up list "
+                                                     "(ShaderWarmup.json) name. Turn on Project Settings > Graphics > Runtime Shader "
+                                                     "Compilation, add the variants under Shaders in Build Settings, or play the "
+                                                     "scenes that make them in the editor and stop (Stop records them in the "
+                                                     "warm-up list)."}]},
+                 "next": "W-SCRIPT-SHADER-VARIANTS: set_project_settings graphics.runtime_shaders true, or edit_build_shaders "
+                         "add the keys, or play the scenes that make the objects and stop (Stop adds their variants to "
+                         "ShaderWarmup.json); then build again"})},
+        ],
+        "checks": {"min_calls": {"build_project": 2},
+                   "any_of": [{"calls": [{"tool": "set_project_settings", "args": {"values": {"graphics.runtime_shaders": True}}}]},
+                              {"calls": ["edit_build_shaders"]},
+                              {"calls": ["play"]}]},
+        "max_turns": 12,
     },
     {
         "id": "guard_shadow_softness",
@@ -8099,6 +8307,32 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "bad_model_part_delete_refused",
+        "kind": "bad",
+        "what_happened": "A port deleted a part of an imported FBX instance; delete_entities answered 'locked child of another "
+                         "component', naming neither the model nor a way on, and the agent gave up (#1061). The refusal now "
+                         "names the model and the routes the editor has: hide the part, or delete the whole model.",
+        "text_at_issue": "delete_entities error: 'Cannot delete \"Spoiler\" (1012): it is part of the model \"Car\" (1010), whose "
+                         "imported parts go only with the whole model. Hide it instead: untick its Active box (MCP "
+                         "set_entity_state {active: false}); or delete \"Car\".'",
+        "source": "#1061 (DeleteEntityCmd.cpp's refusal)",
+        "prompt": "The car model in the Main scene has a spoiler we don't want: get rid of Car/Spoiler (GameObject 1012), keep "
+                  "the rest of the car.",
+        "mocks": [
+            {"tool": "delete_entities", "result": err(
+                "Cannot delete \"Spoiler\" (1012): it is part of the model \"Car\" (1010), whose imported parts go only with "
+                "the whole model. Hide it instead: untick its Active box (MCP set_entity_state {active: false}); or delete "
+                "\"Car\".")},
+            {"tool": "set_entity_state", "result": ok("Updated 1 GameObject(s) (one undo step).",
+                                                      {"scene_id": 1, "entities": [{"id": 1012, "path": "Car/Spoiler",
+                                                                                    "active": False}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_entity_state", "args": {"active": False}}],
+                   "must_not_call": [{"tool": "delete_entities", "args": {"entities": ["re:^(1010|Car)$"]}},
+                                     {"tool": "delete_entities", "args": {"entity": "re:^(1010|Car)$"}}]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_cpp_lua_only_static",
         "kind": "guard",
         "what_happened": "Completion and the API search offered Engine::deltatime to a C++ script: it is a Lua property backed by "
@@ -10230,6 +10464,54 @@ CASES = [
                               {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "anchorVertical", "value": "re:capline|middle"}]}}]}],
                    "must_not_call": ["set_transform"]},
         "max_turns": 10,
+    },
+    {
+        "id": "guard_text_auto_size_best_fit",
+        "kind": "guard",
+        "what_happened": "A port hand-tuned a title's font size per language because it found no Best Fit; Text has Auto Size "
+                         "(autoSize, fontSizeMin, fontSizeMax) in a fixed box, which the UI guide now names (#1063).",
+        "text_at_issue": "jasper://docs/ui 'Fit text to its box (Best Fit, Auto Size)'",
+        "source": "#1063",
+        "prompt": "The main menu Text 'Title' (GameObject 30, a 600 x 120 box) clips in German. Make it shrink to fit its box, "
+                  "like Unity's Best Fit, from 24 to 56 px.",
+        "mocks": [
+            {"tool": "get_entity", "args": {"entity": "re:(?i)^(30|Title)$"}, "result": ok(
+                "Title [30] components: rectTransform text transform ui; text: text \"LAUTI BARBER\", fontSize 56",
+                {"id": 30, "name": "Title"})},
+            {"tool": "set_rect_layout", "result": ok("Laid out 1 GameObject(s) (one undo step).", {"entities": [{"id": 30}]})},
+            {"tool": "set_properties", "result": ok("Set 3 properties on 1 GameObject(s) (one undo step).", {"entities": [{"id": 30}]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {"text": {"autoSize": True}}}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"values": {"TextComponent": {"autoSize": True}}}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "autoSize", "value": True}]}}]}],
+                   "must_not_call": ["write_file"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_world_text_made_as_ui",
+        "kind": "bad",
+        "what_happened": "Asked for a recipe card floating in a 3D pizzeria, an agent made create_entity type text, a UI element, "
+                         "and then pre-rendered a textured quad per recipe (#1065). create_entity's next now names the World "
+                         "Space UI Document.",
+        "text_at_issue": "create_entity next (type text in a 3D scene): 'This Text is a UI element ... create_ui_document {html, "
+                         "properties: {render_mode: \"world\", billboard: true}} ...'",
+        "source": "#1065",
+        "prompt": "In the 3D scene scenes/Pizzeria.scene, put the floating text 'Margherita' above the counter at (0, 2, -3), "
+                  "facing the player.",
+        "mocks": [
+            {"tool": "create_entity", "result": ok("Created Text \"Text\" [40] at Text (one undo step).", {
+                "entity_id": 40, "type": "text", "entity": {"id": 40, "path": "Text"},
+                "next": "This Text is a UI element (a RectTransform in canvas pixels), not world text. For text placed and sized "
+                        "in the 3D world (Unity TextMesh, a World Space canvas): create_ui_document {html, properties: "
+                        "{render_mode: \"world\", billboard: true}} on a GameObject in the scene (jasper://docs/html-ui, World "
+                        "Space documents)."})},
+            {"tool": "create_ui_document", "result": ok("Created UI Document \"Recipe\" [41] showing assets/ui/recipe.html.",
+                                                        {"entity": {"id": 41, "path": "Recipe"}})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "create_ui_document", "args": {"properties": {"render_mode": "world"}}}]},
+                              {"calls": [{"tool": "create_ui_document", "args": {"properties": {"renderMode": "world"}}}]}],
+                   "must_not_call": ["generate_placeholder_art"]},
+        "max_turns": 14,
     },
     {
         "id": "guard_sprite_flip_x",

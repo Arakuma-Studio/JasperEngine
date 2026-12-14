@@ -24,6 +24,7 @@
 #include "object/physics/Rigidbody2D.h"
 #include "physics/PhysicsMaterial.h"
 #include "physics/PolygonDecomposition2D.h"
+#include "subsystem/MeshSystem.h"
 #include "subsystem/PhysicsSystem.h"
 #include "physics/AttachedColliders.h"
 #include "util/Angle.h"
@@ -296,13 +297,14 @@ void editor::InspectorWindow::drawRigidbody2DComponent(ComponentType cpType, Sce
         float width = defaultSize;
         float height = defaultSize;
 
-        if (SpriteComponent* spriteComp = sceneProject->scene->findComponent<SpriteComponent>(entity)){
-            // world units: the pixel size over its Pixels Per Unit (S41)
-            const Vector2 worldSize = spriteWorldSize(*spriteComp);
-            if (spriteComp->width > 0){
+        if (sceneProject->scene->findComponent<SpriteComponent>(entity)){
+            // world units: the pixel size over its Pixels Per Unit (S41), a native size measured
+            // from its texture or frame (#1006)
+            const Vector2 worldSize = MeshSystem::spriteDrawnWorldSize(sceneProject->scene, entity);
+            if (worldSize.x > 0.0f){
                 width = worldSize.x;
             }
-            if (spriteComp->height > 0){
+            if (worldSize.y > 0.0f){
                 height = worldSize.y;
             }
         }else if (RectTransformComponent* layoutComp = sceneProject->scene->findComponent<RectTransformComponent>(entity)){

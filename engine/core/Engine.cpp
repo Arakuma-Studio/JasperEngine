@@ -31,6 +31,7 @@
 #include "debug/DebugOverlay.h"
 #include "debug/DebugDraw.h"
 #include "debug/RemoteConsole.h"
+#include "render/ObjectRender.h"
 #include "render/SystemRender.h"
 #include "shader/ShaderWarmup.h"
 #include "script/LuaBinding.h"
@@ -243,6 +244,8 @@ double Engine::totalGameTime = 0.0;
 std::atomic<uint64_t> Engine::totalGameFrames{0};
 bool Engine::captureFrame = false;
 bool Engine::userCaptureFrame = false;
+std::string Engine::captureDropError;
+bool Engine::compositeUpdated = false;
 double Engine::shaderTime = 0.0;
 bool Engine::shaderTimeFixed = false;
 double Engine::shaderTimeFixedBase = 0.0;
@@ -1861,10 +1864,11 @@ void Engine::beginCompositeFramebuffer(){
 #else
     const bool stacked = false;
 #endif
-    // a run that writes a screenshot draws offscreen from its first frame, so the capture frame
-    // needs no pipeline the frames before did not (formats of the window and the composite can
-    // differ: a pipeline made on the capture frame would leave it empty). The debug overlay's
-    // Scene is drawn as one more layer (while it draws anything).
+    // a run that captures (a screenshot, an input script's shot, a game test's capture) draws
+    // offscreen from its first frame, so the capture frame needs no pipeline the frames before did
+    // not: formats of the window and the composite can differ, and a held capture frame runs no
+    // update to make them (its objects would draw nothing). The debug overlay's Scene is drawn as
+    // one more layer (while it draws anything).
     const bool screenshotRun = player::RunControl::isActive() && player::RunControl::wantsScreenshot();
     if (framebuffer || !(stacked || DebugOverlay::isDrawn() || captureFrame || userCaptureFrame || screenshotRun))
         return;
@@ -1874,6 +1878,10 @@ void Engine::beginCompositeFramebuffer(){
 }
 
 bool Engine::readCompositeFrame(std::vector<uint8_t>& rgba, int& width, int& height, std::string& error){
+    if (!captureDropError.empty()){
+        error = captureDropError;
+        return false;
+    }
     if (!compositeFramebuffer.isCreated()){
         error = "the frame did not draw offscreen (no view yet)";
         return false;
@@ -1884,6 +1892,10 @@ bool Engine::readCompositeFrame(std::vector<uint8_t>& rgba, int& width, int& hei
 }
 
 bool Engine::readUserReportFrame(std::vector<uint8_t>& rgba, int& width, int& height, std::string& error){
+    if (!captureDropError.empty()){
+        error = captureDropError;
+        return false;
+    }
     // a host drawing the game into its own target (the editor's Game view) keeps it set
     if (framebuffer && framebuffer != &compositeFramebuffer){
         if (!framebuffer->isCreated()){
@@ -2989,9 +3001,15 @@ void Engine::runFrame(bool draw){
     // before the update, which bakes the PIP_RTT pipelines from the target in use
     if (draw)
         beginCompositeFramebuffer();
+    // a frame drawn on the window ends a stretch of offscreen frames
+    if (draw && framebuffer != &compositeFramebuffer)
+        compositeUpdated = false;
 
     // avoid increment updateTimeCount after resume; a held simulation only draws
     if (!paused && !simulationHeld) {
+        // this update loads for the composite: what it draws has its offscreen pipelines and matrices
+        if (framebuffer == &compositeFramebuffer)
+            compositeUpdated = true;
 #if JASPERENGINE_VFX_ENABLED
         // the screen requests are this update's: a frame that only draws (paused, held) keeps
         // the last update's, so it shows the picture it holds (R34, R53)
@@ -3237,6 +3255,8 @@ void Engine::runFrame(bool draw){
     if (!draw && drawEventsWithoutDraw)
         Engine::onDraw.call();
 
+    bool capturing = false;
+    bool captureReadsComposite = false;
     if (draw){
         Engine::onDraw.call();
 
@@ -3249,6 +3269,11 @@ void Engine::runFrame(bool draw){
 
         beginFrameStats();
         drawStart = stm_now();
+        // a capture frame counts the draws its objects cannot make into the composite (#1091)
+        capturing = captureFrame || userCaptureFrame;
+        captureReadsComposite = framebuffer == &compositeFramebuffer;
+        if (capturing)
+            ObjectRender::watchWindowOnlyDraws(true);
         {
             JE_PROFILE_SCOPE("Draw");
             // the screen transition (S48 R16): over every scene, or with Cover UI off right after
@@ -3282,6 +3307,23 @@ void Engine::runFrame(bool draw){
     {
         JE_PROFILE_SCOPE("Commit");
         SystemRender::commit();
+    }
+    // no update has run since the frames left the window (the game held or the app paused all along):
+    // an object that failed a draw waits for an update to load again, so draws nothing, uncounted
+    const bool composedHeld = capturing && captureReadsComposite && !compositeUpdated;
+    if (capturing){
+        ObjectRender::watchWindowOnlyDraws(false);
+        captureDropError.clear();
+        // (a user report alone waits for such a frame to pass, below: no error)
+        if (const uint32_t dropped = ObjectRender::getWindowOnlyDrawCount(); dropped > 0 && !(composedHeld && !captureFrame)){
+            captureDropError = std::to_string(dropped) + " draws left out of this capture: their pipelines were not made "
+                "for the offscreen target (" + ObjectRender::describeWindowOnlyDraws() + (dropped > 3 ? ", ..." : "") + ")";
+            Log::error("%s", captureDropError.c_str());
+        } else if (composedHeld && captureFrame){
+            captureDropError = "the capture frame is the first drawn offscreen and the game is held: no update made its "
+                "objects' offscreen pipelines, so what loaded for the window is left out (ask for the capture before holding the game)";
+            Log::error("%s", captureDropError.c_str());
+        }
     }
     frameCpuTime = stm_sec(stm_since(frameStart));
     frameDrawCpuTime = draw ? stm_sec(stm_since(drawStart)) : 0.0;
@@ -3356,7 +3398,10 @@ void Engine::runFrame(bool draw){
     diag::userreport::update();
     if (userCaptureFrame){
         userCaptureFrame = false;
-        diag::userreport::frameDrawn(&Engine::readUserReportFrame);
+        // a report asked for while the game is held or the app paused is read from the first frame
+        // that updated into the composite (the frames until then draw offscreen for it)
+        if (!composedHeld)
+            diag::userreport::frameDrawn(&Engine::readUserReportFrame);
     }
 
 #if JASPERENGINE_PROFILER
@@ -3571,6 +3616,9 @@ void Engine::systemShutdown(){
     SceneManager::destroyPersistentScene();
     // and the game's own scenes: a relaunch in the same process (Android) starts from nothing
     player::endGame();
+    // and the HTML UI of every scene still alive (a native game's static Scene, which the exit handlers
+    // destroy after statics the HTML UI layer made later): the last context releases RmlUi here (#1072)
+    UIDocumentSystem::destroyAllContexts();
     // what the game's parses released goes with them (a relaunch in the same process starts from nothing)
     ModelCpuData::clear();
     // the recipes of generated pixels (a view loss keeps them; a relaunch in the same process

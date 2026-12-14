@@ -52,6 +52,14 @@ namespace jasperengine { namespace particles {
         static nlohmann::ordered_json minMaxGradientToJson(const MinMaxGradient& value);
         static bool minMaxGradientFromJson(const nlohmann::ordered_json& json, MinMaxGradient& value, std::vector<Diagnostic>& diagnostics);
 
+        // A Start Lifetime below the shortest the format takes (main.startLifetime's minimum,
+        // 0.001 s) raised to it, as reading a file does: Unity stores 0 and 0.0001, and a
+        // particle that short dies in its first tick either way. A curve's low keys are raised
+        // (flat); when the curve still dips below between keys nothing changes. Returns what
+        // changed ("Random Between Two Constants 0.0001 to 2 is raised to 0.001 to 2"), empty
+        // when nothing did.
+        static std::string raiseStartLifetime(MinMaxCurve& lifetime);
+
         // A float as the double its shortest round-trip decimal names, so JSON shows 0.1, not
         // 0.10000000149011612, and reading it back gives the same float
         static double jsonFloat(float value);

@@ -1104,6 +1104,12 @@ void SceneManager::removeScenePtr(uint32_t id) {
     scenePtrs.erase(id);
 }
 
+void SceneManager::forgetScenePtr(const Scene* scene) {
+    for (auto it = scenePtrs.begin(); it != scenePtrs.end();) {
+        it = it->second == scene ? scenePtrs.erase(it) : std::next(it);
+    }
+}
+
 std::vector<Scene*> SceneManager::getScenePtrs() {
     std::vector<Scene*> scenes;
     scenes.reserve(scenePtrs.size());

@@ -15,12 +15,17 @@
 #include "support/ModelFixtures.h"
 #include "support/TextureCorpus.h"
 
+#include "Scene.h"
+#include "animation/ClipBinding.h"
+#include "component/Transform.h"
 #include "model/GltfDocument.h"
 #include "model/ModelCooker.h"
 #include "model/ModelSourceDecode.h"
 #include "util/FbxImporter.h"
+#include "object/Model.h"
 #include "pool/MeshLodPool.h"
 #include "subsystem/GltfNormalize.h"
+#include "subsystem/MeshSystem.h"
 #include "tiny_gltf.h"
 
 #include "meshoptimizer.h"
@@ -1003,6 +1008,50 @@ TEST(ModelCook, ScaleFactorScalesPositionsTranslationsBindsAndKeys){
     Cooked unscaled;
     ASSERT_TRUE(cookModel(source, plain, unscaled));
     EXPECT_EQ(unscaled.doc.json()["nodes"][2]["translation"], GJson({0.0, 2.0, 0.0}));
+}
+
+TEST(ModelCook, CookKeepsCollapsedRootMarker){
+    // Collapse Single Root (spec S94 F51): the scene extra that makes the FBX's one top node the
+    // Model's own GameObject ships in every cook, so a game places the model as the editor does
+    ScratchDir scratch("model-cook-collapsed-root");
+    GltfBuild build;
+    GJson primitive = {{"attributes", {{"POSITION", build.addFloats({0, 0, 0, 1, 0, 0, 0, 1, 0}, 3, gltf::ARRAY_BUFFER, true)}}},
+                       {"indices", build.addIndices({0, 1, 2}, gltf::UNSIGNED_SHORT)}};
+    build.json["meshes"].push_back({{"name", "Tri"}, {"primitives", {primitive}}});
+    build.json["nodes"] = GJson::array({{{"name", "Toilet"}, {"mesh", 0}, {"translation", {0.0, 0.9, 0.0}}, {"children", {1}}},
+                                        {{"name", "Lid"}, {"mesh", 0}, {"translation", {0.0, 0.5, 0.0}}}});
+    build.json["scenes"] = GJson::array({{{"nodes", {0}}, {"extras", {{"jasperengineModelRoot", true}}}}});
+    build.json["scene"] = 0;
+    const fs::path source = writeSource(scratch, build.glb(), "collapsed.glb");
+
+    struct Case { const char* name; ResolvedModelSettings settings; };
+    std::vector<Case> cases = {{"lossless", modelCookSettingsOf(OptimizeMesh::Everything, MeshCompression::Lossless)},
+                               {"medium", modelCookSettingsOf(OptimizeMesh::Everything, MeshCompression::Medium, GenerateLods::Automatic)},
+                               {"off", modelCookSettingsOf(OptimizeMesh::Nothing, MeshCompression::Off)}};
+    cases.push_back({"scaled", modelCookSettingsOf(OptimizeMesh::Nothing, MeshCompression::Off)});
+    cases.back().settings.scaleFactor = 0.5f;
+    for (const Case& c : cases){
+        SCOPED_TRACE(c.name);
+        Cooked cooked;
+        ASSERT_TRUE(cookModel(source, c.settings, cooked));
+        const GJson& scenes = cooked.doc.json()["scenes"];
+        ASSERT_EQ(scenes.size(), 1u);
+        ASSERT_TRUE(scenes[0].contains("extras")) << scenes.dump();
+        EXPECT_EQ(scenes[0]["extras"].value("jasperengineModelRoot", false), true) << scenes.dump();
+
+        // the cooked file loads as the editor loads the import: the Model is the Toilet
+        const fs::path file = writeSource(scratch, cooked.glb, std::string("cooked_") + std::to_string(&c - cases.data()) + ".glb");
+        Scene scene;
+        Model model(&scene);
+        model.setPreserveHierarchy(true);
+        ASSERT_TRUE(scene.getSystem<MeshSystem>()->loadGLTF(model.getEntity(), file.string()));
+        const float height = 0.9f * c.settings.scaleFactor;
+        EXPECT_NEAR(scene.getComponent<Transform>(model.getEntity()).position.y, height, 1e-4f) << "the Toilet's own position is the Model's";
+        bool lidUnderModel = false;
+        for (Entity child : anim::getChildren(&scene, model.getEntity()))
+            lidUnderModel = lidUnderModel || scene.getEntityName(child) == "Lid";
+        EXPECT_TRUE(lidUnderModel) << "the Toilet's child hangs from the Model";
+    }
 }
 
 TEST(ModelCook, TangentsCalculateMikkt){

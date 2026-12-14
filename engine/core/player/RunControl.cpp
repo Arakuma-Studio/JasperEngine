@@ -317,7 +317,15 @@ void RunControl::writePerfSummary() {
 
 bool RunControl::wantsScreenshot() {
     const State& s = state();
-    return s.active && ((!s.options.screenshot.empty() && !s.screenshotWritten) || timedShotPending());
+    if (!s.active) return false;
+    if ((!s.options.screenshot.empty() && !s.screenshotWritten) || timedShotPending()) return true;
+    // an input script's shot and a game test's capture hold the game for their frame, which runs no
+    // update: what it draws must have loaded for the composite already (#1091)
+    if (InputScriptRun::wantsShots()) return true;
+#if JASPERENGINE_TEST_RUNNER
+    if (s.options.runTests) return true;
+#endif
+    return false;
 }
 
 bool RunControl::wantsOffscreenFrame() {

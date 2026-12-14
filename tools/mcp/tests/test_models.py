@@ -12,6 +12,9 @@
   with a next naming rest_pose; set_model_import_settings rest_pose: first_frame imports that pose.
 - F39: a clip-only FBX (a skeleton and a take, Unity's Model@Clip.fbx) imports, and an Animation
   Player on the rigged model plays its take.
+- F51: Collapse Single Root (#992): a new project collapses an FBX's one top node into the Model, so a
+  Model created at a Unity scene's transform draws there; turning it on for a placed model reports what
+  moved and which paths no longer resolve, and one undo restores the full hierarchy where it was.
 - OBJ materials: set_model keeps a submesh's .material link (its values, reported truthfully) when
   the file changes, and needs a Mesh (#567); a value written into a linked material says it unlinked
   it and how to keep the link (#568); create_entity's material values survive the async OBJ load
@@ -88,15 +91,21 @@ async def wait_until(ed: Editor, what: str, probe, timeout: float = 60.0):
         await asyncio.sleep(0.5)
 
 
-async def model_info(ed: Editor, entity) -> dict:
+async def model_info(ed: Editor, entity, **where) -> dict:
     async def loaded():
-        info = await ed.call("get_model_info", entity=entity)
+        info = await ed.call("get_model_info", entity=entity, **where)
         return info if not info["loading"] else None
     return await wait_until(ed, "the model to load", loaded)
 
 
 async def test_setup(ed: Editor):
     ed.require_tools("import_files", "create_entity", "get_model_info", "set_properties", "set_model_import_settings")
+    # a new project collapses an FBX's single top node (F51): the cases below pin the full hierarchy,
+    # test_collapse_single_root the collapsed one
+    key = "mesh.collapse_single_root"
+    got = await ed.call("get_project_settings", keys=[key])
+    ed.check_eq(got["settings"][key], True, "a new project's Collapse Single Root")
+    await ed.call("set_project_settings", values={key: False})
     incoming = ed.scratch.root / "incoming"
     incoming.mkdir(parents=True, exist_ok=True)
     text = FIXTURE.read_text()
@@ -181,6 +190,29 @@ async def test_node_material_error_names_root(ed: Editor):
     drawn = harness.find_key(info["mesh_nodes"][0]["drawn_by"], "id", "entity_id")
     ed.check(drawn != shark, f"each node draws its own mesh: {info['mesh_nodes']!r}")
     await ed.call("set_properties", entity=drawn, values={"mesh": {"castShadows": False}})
+
+
+async def test_delete_model_part_names_the_model(ed: Editor):
+    """#1061: delete_entities on an imported part of a model fails naming the model and what works:
+    the part made inactive (kept when the scene is saved and reopened), or the whole model deleted."""
+    sid = (await ed.call("create_scene", name="Parts", type="3D", path="scenes/Parts"))["scene"]["id"]
+    crate = (await ed.call("create_entity", scene=sid, type="model", name="Crate", model="assets/models/box.gltf"))["entity_id"]
+    info = await model_info(ed, crate, scene=sid)
+    part = harness.find_key(info["mesh_nodes"][0]["drawn_by"], "id", "entity_id")
+    ed.check(part not in (None, crate), f"a child GameObject draws the mesh: {info['mesh_nodes']!r}")
+    msg = await ed.check_error("delete_entities", scene=sid, entities=[part], contains="\"Crate\"")
+    ed.check_in("set_entity_state", msg, "the error names the way to hide the part")
+    ed.check("locked child of another component" not in msg, f"not the generic refusal: {msg}")
+
+    await ed.call("set_entity_state", scene=sid, entity=part, active=False)
+    await ed.call("save_scene", scene=sid)
+    await ed.call("close_scene", scene=sid, unsaved="discard")
+    sid = (await ed.call("open_scene", scene="scenes/Parts.scene"))["scene"]["id"]
+    await model_info(ed, "Crate", scene=sid)
+    hidden = await ed.call("find_entities", scene=sid, under="Crate", active=False)
+    ed.check(hidden["count"] >= 1, f"the part stays inactive after a reopen: {hidden}")
+    await ed.call("delete_entities", scene=sid, entities=["Crate"])
+    await ed.call("close_scene", scene=sid, unsaved="discard")
 
 
 async def test_create_entity_animation_entities_false(ed: Editor):
@@ -341,4 +373,176 @@ async def test_obj_submeshes_name_their_materials(ed: Editor):
     for index, name in enumerate(names):
         material = await submesh_material(ed, model, index)
         ed.check(close(material["baseColorFactor"][:3], PARTS_MTL[name]), f"submesh {index} is {name}: {material!r}")
+
+
+def toilet_fbx(name: str = "Toilet", translation: str = "0,0.9,0", rotation: str = "0,90,0", scale: str = "1.5,1.5,1.5") -> str:
+    """The Dou toilet: one FBX node, 0.9 m up, a quarter turn about y and 1.5 times, drawing a 2 m cube
+    (the AK-47 of #992's last comment: its node -90 degrees about x and 100 times)"""
+    return (
+        "; FBX 7.4.0 project file\n"
+        "FBXHeaderExtension:  {\n\tFBXHeaderVersion: 1003\n\tFBXVersion: 7400\n}\n"
+        "GlobalSettings:  {\n\tVersion: 1000\n\tProperties70:  {\n"
+        '\t\tP: "UpAxis", "int", "Integer", "",1\n\t\tP: "UpAxisSign", "int", "Integer", "",1\n'
+        '\t\tP: "FrontAxis", "int", "Integer", "",2\n\t\tP: "FrontAxisSign", "int", "Integer", "",1\n'
+        '\t\tP: "CoordAxis", "int", "Integer", "",0\n\t\tP: "CoordAxisSign", "int", "Integer", "",1\n'
+        '\t\tP: "UnitScaleFactor", "double", "Number", "",100\n\t}\n}\n'
+        'Documents:  {\n\tCount: 1\n\tDocument: 1000, "", "Scene" {\n\t\tRootNode: 0\n\t}\n}\n'
+        "Objects:  {\n"
+        '\tGeometry: 100, "Geometry::Cube", "Mesh" {\n'
+        "\t\tVertices: *24 {\n\t\t\ta: -1,-1,-1,1,-1,-1,1,1,-1,-1,1,-1,-1,-1,1,1,-1,1,1,1,1,-1,1,1\n\t\t}\n"
+        "\t\tPolygonVertexIndex: *24 {\n\t\t\ta: 0,3,2,-2,4,5,6,-8,0,1,5,-5,3,7,6,-3,0,4,7,-4,1,2,6,-6\n\t\t}\n"
+        "\t\tGeometryVersion: 124\n\t}\n"
+        f'\tModel: 200, "Model::{name}", "Mesh" {{\n\t\tVersion: 232\n\t\tProperties70:  {{\n'
+        f'\t\t\tP: "Lcl Translation", "Lcl Translation", "", "A",{translation}\n'
+        f'\t\t\tP: "Lcl Rotation", "Lcl Rotation", "", "A",{rotation}\n'
+        f'\t\t\tP: "Lcl Scaling", "Lcl Scaling", "", "A",{scale}\n\t\t}}\n\t}}\n'
+        "}\nConnections:  {\n"
+        '\tC: "OO",200,0\n\tC: "OO",100,200\n'
+        "}\n")
+
+
+async def hierarchy(ed: Editor, entity) -> list:
+    """the GameObjects under a model: depth, name and world position, depth first"""
+    out = []
+
+    async def visit(node, depth):
+        got = await ed.call("get_entity", entity=node, detail="summary")
+        for child in got.get("children", []):
+            info = await ed.call("get_entity", entity=child["id"], detail="summary")
+            out.append((depth, info["name"], [round(v, 3) for v in info["world"]["position"]]))
+            await visit(child["id"], depth + 1)
+
+    await visit(entity, 0)
+    return out
+
+
+async def test_collapse_single_root(ed: Editor):
+    """#992: the reporter's flow. With Collapse Single Root off the toilet stands 0.9 m above its
+    Transform (RootNode/Toilet); a model placed at a Unity scene's transform must stand at it."""
+    models = ed.project / "assets" / "models"
+    (models / "toilet.fbx").write_text(toilet_fbx())
+    await ed.call("sync_files", paths=["assets/models/toilet.fbx"])
+    await ed.call("set_model_import_settings", paths=["assets/models/toilet.fbx"], settings={"collapse_single_root": False}, timeout=600)
+    report = (await ed.call("inspect_models", paths=["assets/models/toilet.fbx"]))["models"][0]
+    ed.check_eq(report["settings"]["resolved"]["collapse_single_root"], False, f"{report['settings']!r}")
+
+    def near(got, want, what):
+        ed.check(all(abs(g - w) < 0.01 for g, w in zip(got, want)), f"{what}: {got} (want {want})")
+
+    async def centre(entity):
+        await model_info(ed, entity)
+        return (await ed.call("get_entity", entity=entity, detail="summary"))["bounds"]["world"]["center"]
+
+    toilet = (await ed.call("create_entity", type="model", name="Toilet", model="assets/models/toilet.fbx",
+                            position=[2, 0, 3]))["entity_id"]
+    near(await centre(toilet), [2, 0.9, 3], "uncollapsed, the node's own 0.9 m adds to the Transform")
+    before = await hierarchy(ed, toilet)
+    ed.check(any(name == "RootNode" for _, name, _ in before), f"RootNode/Toilet: {before!r}")
+
+    # a clip extracted before the change addresses the old paths
+    clip = ed.project / "assets" / "toilet_lid.anim"
+    clip.write_text(json.dumps({"format": "jasperengine.anim", "version": 1, "frame_rate": 30,
+                                "tracks": [{"path": "RootNode/Toilet", "channel": "position", "keys": [[0, [0, 0.9, 0]], [1, [0, 1.2, 0]]]}]}))
+    await ed.call("sync_files", paths=["assets/toilet_lid.anim"])
+
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+    r = await ed.call("set_model_import_settings", paths=["assets/models/toilet.fbx"], settings={"collapse_single_root": True}, timeout=600)
+    relayout = (r.get("relayout") or [{}])[0]
+    ed.check_eq(relayout.get("collapsed"), True, f"the result says what moved: {r!r}")
+    ed.check_eq(relayout.get("root"), "Toilet", f"{relayout!r}")
+    ed.check({"old": "RootNode/Toilet", "new": ""} in relayout.get("paths", []), f"the old path and the new: {relayout!r}")
+    ed.check(any(i.get("entity") == "Toilet" for i in relayout.get("open_instances", [])), f"the placed model is listed: {relayout!r}")
+    ed.check(any(u.get("file", "").endswith("toilet_lid.anim") and u.get("new") == "" for u in relayout.get("unresolved", [])),
+             f"the clip's path is listed with its new one: {relayout!r}")
+    ed.check("relayout" in json.dumps(r.get("next", "")), f"next points at it: {r!r}")
+
+    async def said():
+        return (await ed.call("read_console", since=cursor, contains="Collapse Single Root is on", limit=50))["entries"]
+
+    await wait_until(ed, "the Console to say it too (once the scene's model reloads)", said)
+
+    async def collapsed():
+        info = await model_info(ed, toilet)
+        c = (await ed.call("get_entity", entity=toilet, detail="summary"))["bounds"]["world"]["center"]
+        return c if abs(c[1]) < 0.01 else None
+
+    near(await wait_until(ed, "the placed model to reload collapsed", collapsed), [2, 0, 3], "collapsed: it stands at its Transform")
+    # the one rule (F51): its position was the scene's and stays; its rotation and scale were at their
+    # defaults and take the node's quarter turn and 1.5 (Unity: an instance stores only its overrides)
+    fields = next((i.get("fields") for i in relayout.get("open_instances", []) if i.get("entity") == "Toilet"), None)
+    ed.check_eq(fields, {"position": "kept (the scene's)", "rotation": "taken from the node", "scale": "taken from the node"},
+                f"per instance: {relayout!r}")
+    placed = await ed.call("get_entity", entity=toilet, detail="summary")
+    near(placed["world"]["scale"], [1.5, 1.5, 1.5], "the node's scale is the model's now")
+    near((await ed.call("get_entity", entity=toilet, detail="summary"))["bounds"]["world"]["size"], [3, 3, 3], "with the node's 1.5")
+    after = await hierarchy(ed, toilet)
+    ed.check(not any(name == "RootNode" for _, name, _ in after), f"no RootNode: {after!r}")
+    created = (await ed.call("create_entity", type="model", name="Placed", model="assets/models/toilet.fbx", position=[-4, 0, 1]))["entity_id"]
+    near(await centre(created), [-4, 0, 1], "a model created at a Unity transform stands at it")
+    origin = (await ed.call("create_entity", type="model", name="AtOrigin", model="assets/models/toilet.fbx",
+                            position=[0, 0, 0]))["entity_id"]
+    near(await centre(origin), [0, 0, 0], "the origin given is kept too, not the node's 0.9 m")
+    await ed.call("delete_entities", entities=[created, origin])
+
+    # one undo: the full hierarchy, where it was
+    undone = await ed.call("undo", scope="project")
+    meta = (models / "toilet.fbx.meta").read_text()
+    ed.check("collapseSingleRoot: false" in meta, f"the undo writes the sidecar back: {undone!r}\n{meta}")
+    await ed.call("reimport_models", paths=["assets/models/toilet.fbx"], timeout=600)
+    async def reimported():
+        for glb in (ed.project / ".jasperengine" / "imported").rglob("toilet.fbx.glb"):
+            data = glb.read_bytes()
+            doc = json.loads(data[20:20 + int.from_bytes(data[12:16], "little")])
+            return any(n.get("name") == "RootNode" for n in doc.get("nodes", []))
+        return False
+
+    await wait_until(ed, "the import to have its RootNode again", reimported)
+
+    async def restored():
+        c = await centre(toilet)
+        return c if abs(c[1] - 0.9) < 0.01 else None
+
+    try:
+        back = await wait_until(ed, "the undo to reload the full hierarchy", restored)
+    except harness.TestFailure:
+        console = await ed.call("read_console", contains="toilet", limit=30)
+        ed.fail(f"not reloaded: {await hierarchy(ed, toilet)!r}\n{[e['message'] for e in console['entries']]!r}")
+    near(back, [2, 0.9, 3], "undo puts it back")
+    near((await ed.call("get_entity", entity=toilet, detail="summary"))["world"]["scale"], [1, 1, 1], "the taken scale is given back")
+    ed.check_eq(await hierarchy(ed, toilet), before, "the same GameObjects with the same values")
+
+    await ed.check_error("set_model_import_settings", paths=["assets/models/box.gltf"], settings={"collapse_single_root": True},
+                         contains="FBX")
+
+    # #992's AK-47: its one node is the unit conversion (-90 degrees about x, 100 times). A copy placed
+    # with nothing set takes it and keeps its size; one the scene scaled 2 times keeps its 2, and says so
+    (models / "ak47.fbx").write_text(toilet_fbx("AK47", "0,0,0", "-90,0,0", "100,100,100"))
+    await ed.call("sync_files", paths=["assets/models/ak47.fbx"])
+    await ed.call("set_model_import_settings", paths=["assets/models/ak47.fbx"], settings={"collapse_single_root": False}, timeout=600)
+    ak = (await ed.call("create_entity", type="model", name="AK", model="assets/models/ak47.fbx"))["entity_id"]
+    scaled = (await ed.call("create_entity", type="model", name="AK2", model="assets/models/ak47.fbx", position=[10, 0, 0],
+                            scale=[2, 2, 2]))["entity_id"]
+    await model_info(ed, ak)
+    await model_info(ed, scaled)
+    before_box = (await ed.call("get_entity", entity=ak, detail="summary"))["bounds"]["world"]
+    near(before_box["size"], [200, 200, 200], "the AK at its real size before")
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+    await ed.call("set_model_import_settings", paths=["assets/models/ak47.fbx"], settings={"collapse_single_root": True}, timeout=600)
+
+    async def ak_collapsed():
+        info = await ed.call("get_entity", entity=ak, detail="summary")
+        return info if not any(c["name"] == "RootNode" for c in info["children"]) and abs(info["world"]["scale"][0] - 100) < 0.01 else None
+
+    after = await wait_until(ed, "the AK to reload collapsed", ak_collapsed)
+    near(after["bounds"]["world"]["size"], before_box["size"], "the same size after: the node's x100 is the model's")
+    near(after["bounds"]["world"]["center"], before_box["center"], "and the same place")
+    two = await ed.call("get_entity", entity=scaled, detail="summary")
+    near(two["world"]["scale"], [2, 2, 2], "a scale the scene set stays")
+
+    async def said_not_taken():
+        entries = (await ed.call("read_console", since=cursor, contains="AK2", limit=50))["entries"]
+        return [e["message"] for e in entries if "not taken" in e["message"]]
+
+    lines = await wait_until(ed, "the Console to say the AK2 kept its scale", said_not_taken)
+    ed.check("scale (100, 100, 100) not taken" in lines[0], f"{lines!r}")
 
