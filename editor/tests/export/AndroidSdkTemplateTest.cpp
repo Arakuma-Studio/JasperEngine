@@ -11,6 +11,7 @@
 #include "Project.h"
 #include "platform/AndroidPackager.h"
 #include "platform/AndroidSdkTemplate.h"
+#include "util/CommandRunner.h"
 
 #include <gtest/gtest.h>
 
@@ -311,6 +312,72 @@ TEST(AndroidTemplateGradle, DiagnosticsNameTheFileAndLine) {
     EXPECT_EQ(gradleDiagnostic("> Task :app:compileReleaseKotlin"), "");
     EXPECT_EQ(gradleDiagnostic("w: file:///p/A.kt:1:1 deprecated"), "");
 }
+
+// A game port's Android build: the Gradle daemon ran out of the template's 1536 MiB heap after lint, and the export's
+// error did not say so. The lines that say a JVM of the build ran out of memory (the port's, and Gradle's own)
+TEST(AndroidTemplateGradle, MemoryLinesNameTheirCause) {
+    for (const char* heap : {"java.lang.OutOfMemoryError: Java heap space",
+                             "Exception in thread \"Daemon worker\" java.lang.OutOfMemoryError: GC overhead limit exceeded",
+                             "Expiring Daemon because JVM heap space is exhausted",
+                             "Gradle build daemon has been stopped: since the JVM garbage collector is thrashing",
+                             "The Daemon will expire immediately since the JVM garbage collector is thrashing.",
+                             "The Daemon will expire after the build after running out of JVM memory."}) {
+        EXPECT_EQ(gradleMemoryFailure(heap), "heap") << heap;
+    }
+    EXPECT_EQ(gradleMemoryFailure("java.lang.OutOfMemoryError: Metaspace"), "metaspace");
+    EXPECT_EQ(gradleMemoryFailure("e: Not enough memory to run compilation. Try to increase it via 'gradle.properties':"), "kotlin");
+    EXPECT_EQ(gradleMemoryFailure("Gradle build daemon disappeared unexpectedly (it may have been killed or may have crashed)"), "killed");
+    for (const char* other : {"Error verifying bytecode", "> Task :app:lintVitalAnalyzeRelease", "BUILD FAILED in 4m 2s", ""}) {
+        EXPECT_EQ(gradleMemoryFailure(other), "") << other;
+    }
+}
+
+// The advice names the setting (with an example line), the heap the build had and this machine's memory, which bounds
+// the next one; with no room left it names the workers instead
+TEST(AndroidTemplateGradle, MemoryAdviceNamesTheSettingAndTheMachine) {
+    const std::string setting = "Project Settings > Native Plugins > Android > Gradle Properties (android.gradle_properties)";
+    const std::string heap = gradleMemoryAdvice("heap", "-Xmx1536m", 16384);
+    EXPECT_NE(heap.find(setting), std::string::npos) << heap;
+    EXPECT_NE(heap.find("with org.gradle.jvmargs=-Xmx1536m"), std::string::npos) << heap;
+    EXPECT_NE(heap.find("e.g. org.gradle.jvmargs=-Xmx4096m"), std::string::npos) << heap;
+    EXPECT_NE(heap.find("16384 MiB"), std::string::npos) << heap;
+    EXPECT_NE(gradleMemoryAdvice("heap", "-Xmx4g -Dfile.encoding=UTF-8", 65536).find("org.gradle.jvmargs=-Xmx8192m"), std::string::npos);
+    const std::string full = gradleMemoryAdvice("heap", "-Xmx6144m", 12288);
+    EXPECT_NE(full.find("org.gradle.workers.max=2"), std::string::npos) << "half of 12 GiB is no larger heap than 6 GiB: " << full;
+    EXPECT_EQ(full.find("e.g. org.gradle.jvmargs"), std::string::npos) << full;
+    EXPECT_NE(gradleMemoryAdvice("heap", "", 0).find("org.gradle.jvmargs=-Xmx4096m"), std::string::npos);
+    EXPECT_NE(gradleMemoryAdvice("metaspace", "-Xmx2048m", 8192).find("org.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=1g"), std::string::npos);
+    EXPECT_NE(gradleMemoryAdvice("kotlin", "", 8192).find("kotlin.daemon.jvmargs=-Xmx2048m"), std::string::npos);
+    const std::string killed = gradleMemoryAdvice("killed", "-Xmx6144m", 8192);
+    EXPECT_NE(killed.find("8192 MiB"), std::string::npos) << killed;
+    EXPECT_NE(killed.find("org.gradle.workers.max=2"), std::string::npos) << killed;
+    EXPECT_NE(killed.find(setting), std::string::npos) << killed;
+}
+
+#ifndef _WIN32
+// A Gradle build that ran out of heap leads its error with the advice, naming the heap the project's gradle.properties
+// gave it (red before: the error was Gradle's last lines, the heap and its setting unnamed)
+TEST(AndroidTemplateGradle, AHeapFailureSaysWhatToChange) {
+    TestTempDir dir("android-gradle-heap");
+    GradleBuild build;
+    build.workDir = dir / "work";
+    build.tools.jdk = dir / "jdk";
+    build.tools.gradleUserHome = dir / "gradle-home";
+    TestTempDir::write(build.workDir / "gradle" / "workspaces" / "androidstudio" / "gradle.properties",
+                       "android.useAndroidX=true\norg.gradle.jvmargs=-Xmx1536m\n");
+    // a stand-in for the wrapper's JVM: the port's lines, then a failure
+    TestTempDir::write(build.tools.jdk / "bin" / "java",
+                       "#!/bin/sh\necho '> Task :app:lintVitalAnalyzeRelease'\necho 'Error verifying bytecode'\n"
+                       "echo 'java.lang.OutOfMemoryError: Java heap space'\necho 'BUILD FAILED in 6m 31s'\nexit 1\n");
+    fs::permissions(build.tools.jdk / "bin" / "java", fs::perms::owner_all);
+    CommandRunner runner;
+    std::string error;
+    ASSERT_FALSE(runGradle(build, runner, {}, error));
+    EXPECT_NE(error.find("ran out of heap memory with org.gradle.jvmargs=-Xmx1536m"), std::string::npos) << error;
+    EXPECT_NE(error.find("(android.gradle_properties), e.g. org.gradle.jvmargs=-Xmx"), std::string::npos) << error;
+    EXPECT_LT(error.find("android.gradle_properties"), error.find('\n')) << "the first line: " << error;
+}
+#endif
 
 TEST(AndroidTemplateGradle, WritesTheExportTemplateWithTheFourDifferences) {
     TestTempDir dir("android-gradle");

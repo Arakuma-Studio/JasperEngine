@@ -204,8 +204,21 @@ namespace jasperengine::editor::platform::androidtemplate {
     // merger's and aapt2's), or a dependency that could not be resolved, with the repositories searched; "" otherwise
     std::string gradleDiagnostic(const std::string& line);
 
+    // What a Gradle line says about a JVM of the build running out of memory: "heap" (Java heap space, GC overhead,
+    // the daemon stopped as its heap is exhausted or its collector thrashes), "metaspace", "kotlin" (the Kotlin
+    // compiler's own daemon), "killed" (the build daemon disappeared, as the system's out-of-memory killer leaves it);
+    // "" for any other line
+    std::string gradleMemoryFailure(const std::string& line);
+
+    // The line a build that ran out of memory leads its error with: the cause, the value the build used
+    // (jvmArgs: org.gradle.jvmargs, "" when unknown), the setting that changes it (Project Settings > Native Plugins >
+    // Android > Gradle Properties, android.gradle_properties) with an example line, and this machine's memory
+    // (systemMiB, 0 when unknown), which bounds it
+    std::string gradleMemoryAdvice(const std::string& cause, const std::string& jvmArgs, int systemMiB);
+
     // Runs Gradle headless (--no-daemon, GRADLE_USER_HOME, the build's cancel through runner), each line to onLine.
-    // False with an error holding Gradle's diagnostics (file and line) and its "What went wrong".
+    // False with an error holding Gradle's diagnostics (file and line) and its "What went wrong", led by the
+    // memory advice when a JVM of the build ran out of memory (gradleMemoryAdvice).
     bool runGradle(const GradleBuild& build, CommandRunner& runner, const std::function<void(const std::string&)>& onLine,
                    std::string& error);
 
