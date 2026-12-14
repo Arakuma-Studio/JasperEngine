@@ -6,7 +6,9 @@
 // shell rebakes the colour LUT at most 15 times a second and, once it stops, the frame is the exact
 // resolved look; a scene without a volume bakes nothing after its first bake; a cave on a new
 // scene's settings darkens inside only; a second view resolves at its own camera with its own LUT;
-// a bake the throttle holds back leaves the LUTs unsettled. The throttle reads a
+// a bake the throttle holds back leaves the LUTs unsettled; two bakes before one frame draw it with
+// the later, and a bake after its image went up waits for the next frame: no test updates an image
+// twice in one frame (sokol's rule, which only debug builds check). The throttle reads a
 // clock the test steps 1/60 s per frame, so the counts do not depend on the machine's speed. A white sky fills
 // the view (the sky's shader applies the post-processing colour as every scene shader).
 
@@ -18,6 +20,7 @@
 #include "object/environment/Skybox.h"
 #include "render/PostProcessingProfile.h"
 #include "render/PostProcessingResolve.h"
+#include "render/TextureRender.h"
 #include "subsystem/RenderSystem.h"
 
 #include "GpuEnvironment.h"
@@ -47,8 +50,11 @@ namespace {
         Camera camera{&scene};
         Skybox sky{&scene};
         double clock = 0.0;
+        uint64_t repeatedBefore = 0;
 
         void SetUp() override{
+            // (before the scene's load: its first update bakes)
+            repeatedBefore = TextureRender::getRepeatedUpdateCount();
             GpuEnvironment::resetView();
             PostProcessingProfileLibrary::clear();
             camera.setType(CameraType::CAMERA_PERSPECTIVE);
@@ -68,12 +74,15 @@ namespace {
         }
 
         void TearDown() override{
+            EXPECT_EQ(repeatedUpdates(), 0u) << "a texture updated twice in one frame (sokol takes one update per image and frame)";
             render().setPostLutClock(nullptr);
             Engine::removeScene(&scene);
             PostProcessingProfileLibrary::clear();
         }
 
         RenderSystem& render(){ return *scene.getSystem<RenderSystem>(); }
+
+        uint64_t repeatedUpdates() const{ return TextureRender::getRepeatedUpdateCount() - repeatedBefore; }
 
         void loaded(){
             Scene* current = &scene;
@@ -459,6 +468,79 @@ TEST_F(PostProcessingVolumeGpu, ThrottledBakeKeepsTheLutUnsettled){
     EXPECT_FALSE(render().isPostLutCurrent()) << "1/30 s after the last bake";
     EXPECT_FALSE(render().isPostLutSettled()) << "a held-back bake is not settled";
     ASSERT_TRUE(settle());
+    EXPECT_TRUE(render().isPostLutSettled());
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(PostProcessingVolumeGpu, TwoBakesBeforeAFrameDrawItWithTheLater){
+    // a scene's load bakes the LUT in its first update, and its first frame bakes it again when
+    // the settings changed between them (a volume or a script's settings): sokol takes one update
+    // per image and frame, so the frame draws with one upload, of the later values
+    JASPER_REQUIRE_GPU();
+    loaded();
+    auto exposed = [this](float exposure){
+        PostProcessingSettings settings = scene.getPostProcessing();
+        settings.exposure = exposure;
+        scene.setPostProcessing(settings);
+    };
+    exposed(-2.0f);
+    GpuEnvironment::drawFrames(2);
+    const int twoDown = centreRed();
+    exposed(-1.0f);
+    GpuEnvironment::drawFrames(2);
+    const int oneDown = centreRed();
+    ASSERT_GT(oneDown, twoDown + 10) << "one stop apart";
+
+    // the load's first update (RenderSystem::load) bakes two stops down, the frame one stop down
+    exposed(-2.0f);
+    const uint32_t bakes = render().getPostLutBakeCount();
+    render().update(0.0);
+    ASSERT_EQ(render().getPostLutBakeCount(), bakes + 1) << "the update baked";
+    exposed(-1.0f);
+    GpuEnvironment::drawFrames(1);
+    ASSERT_EQ(render().getPostLutBakeCount(), bakes + 2) << "and the frame baked again";
+    EXPECT_EQ(repeatedUpdates(), 0u) << "one upload of the LUT in the frame";
+    EXPECT_LE(std::abs(centreRed() - oneDown), 1) << "the frame draws with the later bake (two stops down: " << twoDown << ")";
+    EXPECT_TRUE(render().isPostLutCurrent());
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(PostProcessingVolumeGpu, ABakeAfterItsImageWentUpWaitsForTheNextFrame){
+    // a bake after the frame uploaded its LUT (a second draw before the frame's end): the frame
+    // keeps what it drew with, the LUT is neither current nor settled (a capture waits), and the
+    // bake goes up with the next frame
+    JASPER_REQUIRE_GPU();
+    loaded();
+    PostProcessingVolume volume(&scene);
+    volume.setProfile(kCave);
+    volume.setWeight(0.25f);
+    ASSERT_TRUE(settle());
+    const int quarter = centreRed();
+    volume.setWeight(0.5f);
+    ASSERT_TRUE(settle());
+    const int half = centreRed();
+    ASSERT_GT(quarter, half + 5) << "a quarter of the cave is brighter than half of it";
+
+    // the update bakes a quarter, a draw uploads it, then the frame's update bakes half
+    const uint32_t bakes = render().getPostLutBakeCount();
+    clock += 1.0;
+    volume.setWeight(0.25f);
+    render().update(0.0);
+    render().draw();
+    clock += 1.0;
+    volume.setWeight(0.5f);
+    GpuEnvironment::drawFrames(1);
+    ASSERT_EQ(render().getPostLutBakeCount(), bakes + 2) << "both baked";
+    EXPECT_EQ(repeatedUpdates(), 0u) << "one upload of the LUT in the frame";
+    EXPECT_LE(std::abs(centreRed() - quarter), 1) << "the frame keeps the LUT it drew with first (half: " << half << ")";
+    EXPECT_FALSE(render().isPostLutCurrent()) << "half is not on the GPU yet";
+    EXPECT_FALSE(render().isPostLutSettled());
+
+    // the next frame uploads it, without a bake
+    step();
+    EXPECT_EQ(render().getPostLutBakeCount(), bakes + 2);
+    EXPECT_LE(std::abs(centreRed() - half), 1) << "the held bake drawn";
+    EXPECT_TRUE(render().isPostLutCurrent());
     EXPECT_TRUE(render().isPostLutSettled());
     EXPECT_NO_ENGINE_ERRORS();
 }
