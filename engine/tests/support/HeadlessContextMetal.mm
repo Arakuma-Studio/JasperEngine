@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 // The test binary's Metal device on macOS: the system default device, no window, no layer.
-// Frames render into engine Framebuffers only; nothing is presented.
+// Frames render into engine Framebuffers only; nothing is presented. FrameReadback reads through
+// the reader every macOS and iOS player installs (platform/apple/Renderer.mm, mac/JasperEngineMac.mm),
+// so a test reads back what a player does.
 
 #include "HeadlessContext.h"
+#include "../../platform/apple/MetalReadback.h"
 
 #import <Metal/Metal.h>
 
@@ -30,6 +33,7 @@ bool HeadlessContext::create(int width, int height){
         return false;
     }
     rendererName = [[device name] UTF8String];
+    jasperengine::installMetalReadback();
     return true;
 }
 
