@@ -2246,6 +2246,11 @@ TEST_F(CortaoGpu, DisabledBypassedAndTierSuppressedViewsKeepTheAuthoredSettings)
     EXPECT_EQ(ao().draws, 0u);
     EXPECT_EQ(bypass.image, baseline.image);
     EXPECT_TRUE(scene.isSSAOEnabled());
+    scene.setSSAODebug(true);
+    ASSERT_TRUE(render());
+    EXPECT_EQ(recordCost().image, baseline.image) << "comparison displayed the neutral binding as a white mask";
+    EXPECT_TRUE(scene.isSSAODebug());
+    scene.setSSAODebug(false);
     renderSystem().setViewSSAOBypass(VIEW, false);
     ASSERT_TRUE(ready());
     EXPECT_FALSE(ao().bypassed);

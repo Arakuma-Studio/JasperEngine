@@ -34,7 +34,7 @@ namespace jasperengine {
         const char* normalSource = "";
         const char* rawPass = "";
         const char* finalPass = "";
-        const char* reason = "no_camera";
+        const char* reason = "unavailable";
     };
 
 }

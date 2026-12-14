@@ -2077,7 +2077,7 @@ Vector4 RenderSystem::lightingViewportInfo(const CameraComponent& camera) const{
     return Vector4(
         (vpW > 0.0f) ? 1.0f / vpW : 0.0f,
         (vpH > 0.0f) ? 1.0f / vpH : 0.0f,
-        scene->isSSAODebug() ? 1.0f : 0.0f,
+        0.0f, // debug only where this camera actually published visibility
         isRenderingFlipped(camera) ? 1.0f : 0.0f);
 }
 
@@ -22762,7 +22762,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     rv().currentSSAOTexture = nullptr;
     const bool useSSAO = isMainCamera && passWorld && !rv().ssaoBypass && QualityResolver::ssao(scene->isSSAOEnabled());
     const bool useCortao = useSSAO && scene->getSSAOMethod() == SSAOMethod::CORTAO;
-    const bool checkGBuffer = (sceneInputs & ShaderRequire_SceneDepth) || useSSAO || postSettings().cavityEnabled;
+    const bool checkGBuffer = (sceneInputs & ShaderRequire_SceneDepth) || useSSAO || postSettings().cavityEnabled ||
+        !scene->getPostProcessPasses().empty();
     const bool gbufferMatches = gbufferDepth && checkGBuffer &&
         (gbufferDepthMismatch.empty() || !hasVisibleGBufferDepthMismatch(camera, isMainCamera ? 0 : -1));
     TextureRender* sharedSceneDepth = gbufferMatches && ((sceneInputs & ShaderRequire_SceneDepth) || useSSAO) ? gbufferDepth : nullptr;
@@ -22915,7 +22916,10 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // image or a letterboxed view can all differ from the window and from one another.
     TextureRender* postDepth = nullptr;
     TextureRender* postVisibility = nullptr;
-    if (isMainCamera){
+    // A render-to-texture main camera can also have a UI-only display pass.
+    // Only the camera that owns this view may invalidate its history and stats.
+    const bool ownsSSAO = isMainCamera && (passWorld || !primaryPass || pass.entity == scene->getFrameCamera());
+    if (ownsSSAO){
         SSAOFrameStats& stats = rv().ssaoStats;
         stats = {};
         stats.valid = true;
@@ -22934,7 +22938,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         // A chain that asks only for depth needs neither AO output target. The
         // pre-pass is shared with Cavity and on a G-buffer mismatch with scene depth.
         if (useSSAO || postReadsDepth){
-            postDepth = (useSSAO && !gbufferMatches) ? nullptr : gbufferDepth;
+            postDepth = gbufferMatches ? gbufferDepth : nullptr;
             if (!postDepth && ensureSSAODepth(width, height)){
                 renderOpaqueDepth(camera, rv().ssaoDepthFramebuffer, width, height, 0, &rv().lodView,
                                   perCameraMVP ? &cameraTransform : nullptr);
@@ -22950,6 +22954,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             lit_frame_t& lit = passLitFrameBlocks[POST_BLEND_OWN].lit;
             lit.viewport_ssao_envRotation.x = ps().fs_lighting.viewportInfo.x = width ? 1.0f / (float)width : 0.0f;
             lit.viewport_ssao_envRotation.y = ps().fs_lighting.viewportInfo.y = height ? 1.0f / (float)height : 0.0f;
+            ps().fs_lighting.viewportInfo.z = stats.active && scene->isSSAODebug() ? 1.0f : 0.0f;
+            lit.viewport_ssao_envRotation.z += ps().fs_lighting.viewportInfo.z;
             const float row = Engine::isOpenGL() ? sceneInputViewport.getY() :
                 (float)sceneInputTargetHeight - sceneInputViewport.getY() - sceneInputViewport.getHeight();
             lit.ssaoViewport = Vector4(sceneInputViewport.getX(), row,
@@ -24258,8 +24264,10 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     if (usePostProcess){
         chainResult = renderPostProcess(postDestination, uberReadsChain, postDepth, postVisibility);
     }
-    if (isMainCamera && rv().ssaoStats.active && !rv().ssaoStats.receivers && !*rv().ssaoStats.reason)
+    if (ownsSSAO && rv().ssaoStats.active && !rv().ssaoStats.receivers && !*rv().ssaoStats.reason)
         rv().ssaoStats.reason = "no_lit_receiver";
+    if (useSSAO)
+        ps().fs_lighting.viewportInfo = lightingViewportInfo(camera);
     rv().currentSSAOTexture = nullptr;
 
     // The uber pass: the scene (and what SSR and the chain made of it) to the real destination,
