@@ -99,7 +99,7 @@ jobs:
             image: linux
             ccache: nightly-htmlui-asan
             cap: 2.7G
-            run: HTMLUI_PARALLEL=2 SANITIZE=address,undefined JASPER_HTMLUI_PERF_SLACK=10 HTMLUI_TEST_ARGS='--gtest_filter=-*Golden*' tools/build.sh htmlui-tests
+            run: SANITIZE=address,undefined JASPER_HTMLUI_PERF_SLACK=10 HTMLUI_TEST_ARGS='--gtest_filter=-*Golden*' tools/build.sh htmlui-tests
           - name: Slow GPU unit suites (ASan + UBSan)
             id: asan-gpu-slow
             image: linux

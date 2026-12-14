@@ -695,8 +695,8 @@ jobs:
           f="${!filter}"
           [[ -n "$f" ]] || f="*"
           if [[ "$f" == *-* ]]; then f="$f:*GpuSlow*"; else f="$f-*GpuSlow*"; fi
-          par=""; [[ -z "$BUILD_ONLY" ]] && par=$([[ "$SUITE" == core ]] && echo "UNIT_PARALLEL=4 " || echo "UNIT_PARALLEL=2 ")
-          tools/ci/logged.sh "asan-$SUITE" "${BUILD_ONLY}${par}SANITIZE=address,undefined UNIT_SUITE=$SUITE UNIT_TEST_ARGS=$(printf %q "--gtest_filter=$f") tools/build.sh unit-tests"
+          # ASan runs single-process on 16 GiB VMs (4 parallel ASan processes OOM'd asan-core in run 49240569770)
+          tools/ci/logged.sh "asan-$SUITE" "${BUILD_ONLY}SANITIZE=address,undefined UNIT_SUITE=$SUITE UNIT_TEST_ARGS=$(printf %q "--gtest_filter=$f") tools/build.sh unit-tests"
       # the editor tests' binary is the largest we link: past 2 GiB from its first loaded section to its
       # last, x86-64's 32-bit PC-relative relocations no longer reach and the link fails
       - name: Relocation reach of the test binary
