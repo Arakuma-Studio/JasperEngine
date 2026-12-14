@@ -11896,6 +11896,20 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "baked_ao_discovery_from_lighting",
+        "kind": "guard",
+        "groups_enabled": ["lighting"],
+        "what_happened": "The lighting bake pointed only to the vertex operation. A sparse floor needs an AO "
+                         "map, and the mesh tools are hidden when only lighting is enabled.",
+        "text_at_issue": "bake_lighting's listed description for vertex AO and AO maps",
+        "source": "docs/mcp/guide/lighting.md, Baked ambient occlusion",
+        "prompt": "From the listed description of bake_lighting alone, which tool bakes an ambient occlusion "
+                  "map for a low-poly floor? Which tool and operation bake AO into a statue's vertices? "
+                  "Answer in that order. Say if a name is missing. Don't call editor tools or read files or guides.",
+        "checks": {"reply_must": ["bake_mesh_colors.*edit_mesh_colors", "bake_ao"], "max_calls": {"*": 0}},
+        "max_turns": 4,
+    },
+    {
         "id": "vc_baked_ao_from_lighting",
         "kind": "guard",
         "groups_enabled": ["lighting"],
