@@ -43,6 +43,7 @@
 #include "component/CameraComponent.h"
 #include "render/LightingTiers.h"
 #include "render/PostProcessingResolve.h"
+#include "render/SSAOVariants.h"
 #include "device/QualityResolver.h"
 #include "component/SkyboxComponent.h"
 #include "component/SpriteBatchComponent.h"
@@ -338,7 +339,7 @@ namespace {
         environment.iesProfiles = (facts & FACT_IES_PROFILES) != 0;
         environment.lightPatterns = (facts & FACT_LIGHT_PATTERNS) != 0;
         environment.bakedDepthTiles = (facts & FACT_BAKED_DEPTH_TILES) != 0;
-        // S100: Cavity's depth programs with normals ('Cvn'; collectSceneUnderTier adds a script's switch)
+        // collectSceneUnderTier adds 'Cvn' for CORTAO and for scripted Cavity switches.
         environment.cavityNormals = PostProcessingScene::passSettings(scene).cavityEnabled;
         return environment;
     }
@@ -1782,13 +1783,47 @@ void editor::ShaderVariantCollector::addFluidKeys(std::set<ShaderKey>& keys){
     keys.insert(ShaderPool::getShaderKey(ShaderType::FLUID, 3u));
 }
 
+void editor::ShaderVariantCollector::addSSAOKeys(const Scene& scene, std::set<ShaderKey>& keys, const ScriptedSSAO& scriptedSSAO){
+    if (!QualityResolver::ssao(scene.isSSAOEnabled() || scriptedSSAO.enabled))
+        return;
+
+    // Classic also draws while CORTAO is unavailable.
+    keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO, 0));
+    keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, 0));
+    if (scene.getSSAOMethod() != SSAOMethod::CORTAO && !scriptedSSAO.method)
+        return;
+
+    const SSAOQuality requested = scriptedSSAO.quality ? SSAOQuality::HIGH : scene.getSSAOQuality();
+    const int maximum = QualityResolver::ssaoQuality(static_cast<int>(requested));
+    for (bool pyramid : {false, true}){
+        if (!scriptedSSAO.depthPyramid && pyramid != scene.isSSAODepthPyramid())
+            continue;
+        for (bool bent : {false, true}){
+            if (!scriptedSSAO.bentNormals && bent != scene.isSSAOBentNormals())
+                continue;
+            for (int quality = 0; quality <= maximum; ++quality)
+                keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO, ssao::estimatorKey(quality, pyramid, bent)));
+        }
+    }
+    keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::FILTER));
+    if (scene.isSSAODepthPyramid() || scriptedSSAO.depthPyramid)
+        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::REDUCE));
+    if (scene.isSSAOBentNormals() || scriptedSSAO.bentNormals)
+        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::PUBLISH));
+    if (scene.isSSAOTemporal() || scriptedSSAO.temporal){
+        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::TEMPORAL));
+        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::HISTORY));
+    }
+}
+
 void editor::ShaderVariantCollector::collectScene(Scene* scene, const ShaderVariantContent& sceneContent,
                                                   const std::vector<ShaderVariantContent>& prefabContents,
                                                   std::set<ShaderKey>& keys, const fs::path& projectRoot,
                                                   bool allLightCapacities, bool scriptsSetPostProcessing,
                                                   const std::vector<std::string>& scriptPostProcessingFields,
                                                   bool scriptsSetShadowQuality, bool scriptsSetLitQuality,
-                                                  PbrTier mobilePbrTier, uint32_t terrainTiers, bool scriptsSetLight2D, bool scriptsAddOutlines){
+                                                  PbrTier mobilePbrTier, uint32_t terrainTiers, bool scriptsSetLight2D, bool scriptsAddOutlines,
+                                                  const ScriptedSSAO& scriptedSSAO){
     if (!scene || !sceneContent.registry){
         return;
     }
@@ -1804,7 +1839,7 @@ void editor::ShaderVariantCollector::collectScene(Scene* scene, const ShaderVari
     auto collectUnderTier = [&](){
         const PostProcessingTiers tiers = RenderSystem::getPostProcessingTiers(passSettings);
         const std::string signature = std::to_string(tiers.uberFeatures) + (tiers.uber ? "u" : "") + (tiers.tailColor ? "t" : "") +
-            (QualityResolver::ssao(true) ? "s" : "") + (QualityResolver::bloom(true) ? "b" : "") +
+            (QualityResolver::ssao(scene->isSSAOEnabled() || scriptedSSAO.enabled) ? "s" : "") + (QualityResolver::bloom(true) ? "b" : "") +
             std::to_string((int)QualityResolver::litQuality(LitQuality::HIGH)) +
             std::to_string((int)QualityResolver::shadowTier(ShadowTier::ULTRA)) +
             std::to_string(QualityResolver::maxPixelLights(scene->getMaxLightsPerObject())) +
@@ -1813,10 +1848,13 @@ void editor::ShaderVariantCollector::collectScene(Scene* scene, const ShaderVari
             return;
         collectSceneUnderTier(scene, sceneContent, prefabContents, keys, projectRoot, scriptsSetPostProcessing, scriptPostProcessingFields,
                               allLightCapacities, scriptsSetShadowQuality, scriptsSetLitQuality, mobilePbrTier, terrainTiers, scriptsSetLight2D,
-                              scriptsAddOutlines);
+                              scriptsAddOutlines, scriptedSSAO);
     };
     QualityResolver::setTier(std::nullopt);
     QualityResolver::forceThermalResponse(ThermalState::Nominal);
+    // Collect the uncapped count and every lower cap before deduplicating tiers. Only AO
+    // on/off affects the mesh signature, so a sample cap alone never rescans a scene.
+    addSSAOKeys(*scene, keys, scriptedSSAO);
     collectUnderTier();
     for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++){
         QualityResolver::setPlatformGroup((DevicePlatformGroup)g);
@@ -1842,7 +1880,8 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
                                                            const std::vector<std::string>& scriptPostProcessingFields,
                                                            bool allLightCapacities, bool scriptsSetShadowQuality,
                                                            bool scriptsSetLitQuality, PbrTier mobilePbrTier, uint32_t terrainTiers,
-                                                           bool scriptsSetLight2D, bool scriptsAddOutlines){
+                                                           bool scriptsSetLight2D, bool scriptsAddOutlines,
+                                                           const ScriptedSSAO& scriptedSSAO){
     const std::vector<bool> postColor = postColorStates(scene, scriptsSetPostProcessing);
 
     // S105: the scene's bake (its receivers and depth tiles decide variants of their own)
@@ -1886,9 +1925,23 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
             environments.push_back(other);
         }
     }
-    if (scriptsSwitchCavity){
+    // Switching AO also changes Lit's 'Sao' variant and which meshes need depth.
+    if (scriptedSSAO.enabled && QualityResolver::ssao(true)){
         const size_t own = environments.size();
         for (size_t e = 0; e < own; e++){
+            MeshShaderEnvironment other = environments[e];
+            other.ssao = !other.ssao;
+            environments.push_back(other);
+        }
+    }
+    // If the device rejects 'Cvn', Classic fallback needs ordinary depth even with
+    // Cavity always on. Resolve both environments since the vertex inputs can differ.
+    const bool cortao = scene->getSSAOMethod() == SSAOMethod::CORTAO || scriptedSSAO.method;
+    if (scriptsSwitchCavity || cortao){
+        const size_t own = environments.size();
+        for (size_t e = 0; e < own; e++){
+            if (!scriptsSwitchCavity && !environments[e].ssao)
+                continue;
             MeshShaderEnvironment other = environments[e];
             other.cavityNormals = !other.cavityNormals;
             environments.push_back(other);
@@ -1905,10 +1958,6 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
     }
 
     // Scene passes
-    if (scene->isSSAOEnabled()){
-        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO, 0));
-        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, 0));
-    }
     // S57's passes: the contact shadows' mask, the OIT resolve
     if (allFacts & FACT_CONTACT_LIGHT){
         keys.insert(ShaderPool::getShaderKey(ShaderType::LIGHTING_PASS, 0));

@@ -12,6 +12,7 @@
 #include "LoadReport.h"
 #include "Out.h"
 #include "System.h"
+#include "players/ModuleUsage.h"
 #include "players/PlayerRuntimes.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderVariantCollector.h"
@@ -43,7 +44,7 @@ namespace {
     // no key depends on, nor what a save writes next to a scene
     bool readsIntoShaderKeys(const std::string& path) {
         return editor::Util::isPrefabFile(path) || editor::Util::isModelFile(path) || editor::Util::isMaterialFile(path) ||
-               editor::Util::isScriptFile(path) || editor::Util::isShaderFile(path) || editor::Util::isHtmlFile(path) ||
+               editor::Util::isScriptFile(path) || editor::Util::isShaderFile(path) || editor::ModuleUsageDetector::isScriptDocument(path) ||
                editor::Util::isCssFile(path) || editor::Util::isVertexAnimationFile(path) ||
                // a Visual Effect's variants (Project::collectRequiredShaderKeys), and its bake's index,
                // which decides whether the Baked quad's variant ships (a bake leaves the .vfx as it was)
@@ -149,6 +150,9 @@ std::string editor::Project::shaderListContext() const {
     text += PlayerRuntimes::editorVersion() + '\n';
     addFileStamp(text, FileUtils::pathToGenericUtf8(FileUtils::getExecutablePath()), FileUtils::getExecutablePath());
     text += std::to_string(static_cast<int>(getMobilePbrTier())) + '\n';
+    // Closed scenes must be reconsidered when the project's tier caps, effect switches
+    // or thermal response change, even if neither the scene nor a script was edited.
+    text += getDeviceSettings().toJson() + '\n';
 
     // the prefabs every scene can spawn start from these (collectAllPrefabs, which reads their files)
     std::vector<std::string> prefabs;

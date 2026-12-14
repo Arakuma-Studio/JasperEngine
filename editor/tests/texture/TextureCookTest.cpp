@@ -998,6 +998,8 @@ namespace {
 // the recorder) waits for it through every step: queued, cooking, its swap decoding, its swap
 // decoded but not taken yet. The game does not (getLoadingCount: Play starts on the raw image). A
 // cook of a texture nobody shows does not count, and a failed cook of a shown one leaves the count.
+// Each step asserts the pending count itself too: this binary draws no frames, so the frame stamp
+// of a load another test replaced may hold isSettledForCapture false on its own.
 // With no job worker the cooks and the swap run only from pump(): each step is held as long as the
 // test needs.
 TEST(TextureCookQueue, AShownRawTexturesCookCountsForACaptureUntilItSwapsIn){
@@ -1030,7 +1032,9 @@ TEST(TextureCookQueue, AShownRawTexturesCookCountsForACaptureUntilItSwapsIn){
     TextureCookQueue& queue = TextureCookQueue::get();
     queue.attach(project.get());
     queue.update();   // the project scan: unshown.png (and the others) queued in the background
-    EXPECT_TRUE(Engine::isSettledForCapture()) << "a cook of a texture nobody shows held a capture";
+    // (the pending count itself: the frame stamp of a load another test replaced stays in a binary
+    // that draws no frames)
+    EXPECT_EQ(TextureDataPool::getPendingReplacementCount(), 0u) << "a cook of a texture nobody shows held a capture";
 
     // the scene shows wall.png raw (by the path the queue swaps it in by)
     const fs::path shown = project->getAssetsPath() / "textures";
@@ -1053,14 +1057,17 @@ TEST(TextureCookQueue, AShownRawTexturesCookCountsForACaptureUntilItSwapsIn){
         queue.update();
         if (queue.getState("textures/wall.png", TextureFamily::Desktop, state) && state.status == TextureCookStatus::Cooked)
             break;
+        EXPECT_EQ(TextureDataPool::getPendingReplacementCount(), 1u) << "cooking: " << textureCookStatusName(state.status);
         EXPECT_FALSE(Engine::isSettledForCapture()) << "cooking: " << textureCookStatusName(state.status);
         jobs::pump(50.0);
     }
     ASSERT_EQ(state.status, TextureCookStatus::Cooked) << state.error;
     EXPECT_EQ(TextureDataPool::generation("p1001-wall"), generation) << "swapped in already: the case shows nothing";
+    EXPECT_EQ(TextureDataPool::getPendingReplacementCount(), 1u) << "the swap is decoding";
     EXPECT_FALSE(Engine::isSettledForCapture()) << "the swap is decoding";
     // its decode done, not taken yet
     jobs::pump(10000.0);
+    EXPECT_EQ(TextureDataPool::getPendingReplacementCount(), 1u) << "the swap is decoded, the next update takes it";
     EXPECT_FALSE(Engine::isSettledForCapture()) << "the swap is decoded, the next update takes it";
     queue.update();
     EXPECT_GT(TextureDataPool::generation("p1001-wall"), generation) << "the cook never swapped in";

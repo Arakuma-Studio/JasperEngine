@@ -771,6 +771,33 @@ TEST(AndroidSigning, TheDebugKeyByDefaultMadeWhenMissing) {
     EXPECT_TRUE(android.warnings.empty());
 }
 
+// plain http:// as the source export's Gradle project declares it (Exporter::androidNetworkSecurityConfig): the package
+// compiles a network security config of its own (localhost always; other hosts per Player > Allow Insecure HTTP, which
+// test_device_run.py's prebuilt test turns on) and its manifest names it, also from an older runtime's template (red
+// before: neither, so a target API 28+ game could send no plain http://, localhost included)
+TEST(AndroidPackage, DeclaresTheExportsCleartextPolicy) {
+    FakeAndroid android;
+    ScopedVariable store("FAKE_STORE", "android"), key("FAKE_KEY", "android"), alias("FAKE_ALIAS", "androiddebugkey");
+    ASSERT_TRUE(android.build()) << android.error;
+    const std::string manifest = TestTempDir::read(android.package.workDir / "AndroidManifest.xml");
+    const std::string attribute = "android:networkSecurityConfig=\"@xml/game_network_security_config\"";
+    const size_t application = manifest.find("<application");
+    const size_t at = manifest.find(attribute);
+    ASSERT_NE(at, std::string::npos) << manifest;
+    EXPECT_GT(at, application);
+    EXPECT_LT(at, manifest.find('>', application)) << "an attribute of <application>: " << manifest;
+    EXPECT_EQ(manifest.find("networkSecurityConfig", at + attribute.size()), std::string::npos) << "once: " << manifest;
+    const fs::path config = android.package.workDir / "res" / "xml" / "game_network_security_config.xml";
+    ASSERT_TRUE(fs::is_regular_file(config));
+    const std::string xml = TestTempDir::read(config);
+    EXPECT_NE(xml.find("<base-config cleartextTrafficPermitted=\"false\"/>"), std::string::npos) << xml;
+    for (const char* host : {"localhost", "127.0.0.1", "::1"}) {
+        EXPECT_NE(xml.find(std::string("<domain includeSubdomains=\"false\">") + host + "</domain>"), std::string::npos) << xml;
+    }
+    // compiled with the package's other resources, though the project has no icon of its own
+    EXPECT_NE(android.tools().find("compile --dir " + (android.package.workDir / "res").string()), std::string::npos) << android.tools();
+}
+
 // what Google Play refuses, said by a release build (red before: both built without a word): a target
 // API level below Play's minimum, a 32-bit ABI without its 64-bit one; a development build is quiet
 TEST(AndroidPackage, ReleaseWarnsWhatGooglePlayRefuses) {

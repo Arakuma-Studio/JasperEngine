@@ -7,6 +7,7 @@
 #include "Project.h"
 #include "ShippingTypes.h"
 #include "buildprofile/BuildProfile.h"
+#include "audio/AudioImport.h"
 #include "cook/BuildReport.h"
 #include "cook/LightBakeCook.h"
 #include "cook/SceneCooker.h"
@@ -391,6 +392,8 @@ namespace jasperengine::editor {
         // build-size-tools R19: the WAVs Force To Mono shipped mono, the same way (build path
         // "assets/<rel>" -> the asset and the original file's bytes)
         std::map<std::string, std::pair<std::string, uint64_t>> cookedAudioSizes;
+        // the audio cook's clips (Compression Format Vorbis), for the Build Report
+        std::vector<BuildReportAudioCook> audioCookRows;
         BuildReport buildReport;
         // build-size-tools R2: the sources copyAssets() did not ship as themselves, and why
         std::vector<BuildReportLeftOut> leftOutSources;
@@ -718,6 +721,11 @@ namespace jasperengine::editor {
         // S53: every model source cooked for the families of the export, into
         // assets/je-cooked/models; a cook error fails the export, naming the file
         bool cookModels();
+        // The audio cook: every shipped clip whose Compression Format resolves to Vorbis for the export's
+        // platform is re-encoded in place (never bigger), on the build's jobs, through the cook cache;
+        // `clips` (the import table) is resolved again at a cooked clip's new rate
+        bool cookAudio(std::map<std::string, ClipImportSettings>& clips);
+        static constexpr uint64_t AUDIO_COOK_CACHE_BYTES = 1ull << 30;
         // False, with the error set, when an asset sits where the engine loads an FBX's import
         // from (<relPath>.glb, relative to the assets)
         bool checkFbxImportPathFree(const fs::path& relPath);
@@ -869,6 +877,8 @@ namespace jasperengine::editor {
         static const char* openEngineLicensePath();
         // licenses/dynamiclighting-LICENSE.txt: every game links the light effects and presets (S105 R88)
         static const char* dynamicLightingLicensePath();
+        // Every player links the CORTAO lookup table, even when it ships no AO shaders.
+        static const char* cortaoLicensePath();
         // licenses/vfx-lab-LICENSE.txt when the export holds material ported from VFX.LAB (VFX
         // AC44): a Visual Effect program (a library:vfx_* custom shader or the vfx_screen pass) or
         // the library:halftone pass among the shaders, or a built-in pattern or sprite image
@@ -1010,6 +1020,11 @@ namespace jasperengine::editor {
         static std::vector<std::string> androidManifestPermissions(const Project& project, const AndroidProjectSettings& android,
                                                                     bool development, const fs::path& codeRoot,
                                                                     const std::vector<fs::path>& codeDirs, bool report = true);
+        // Project Settings > Player > Allow Insecure HTTP (plain http://) as every route of a build declares it to the
+        // platform: Android's network security config (localhost always; other hosts only when allowed) and Apple's
+        // App Transport Security in an Info.plist (local networking, or arbitrary loads when allowed)
+        static std::string androidNetworkSecurityConfig(bool allowInsecureHttp);
+        static void writeAppTransportSecurity(std::string& plist, bool allowInsecureHttp);
         static std::string escapeXml(const std::string& value);
         // a prebuilt web page: the markers filled, the head additions of the Compile shell, the loader tag
         static std::string composeWebPage(std::string page, const std::string& title, const std::string& headInclude, bool resize,

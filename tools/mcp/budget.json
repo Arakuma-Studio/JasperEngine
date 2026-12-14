@@ -48,9 +48,9 @@
             "spec": "S06 (3 tools), S07 (4), S09 (4) and S28 (5) share it; 6500 chars: 6003 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
         },
         "profiling": {
-            "chars": 5500,
+            "chars": 5300,
             "tools": 7,
-            "spec": "S15 (its 7 tools within 7,000 characters) and profiler-attribution.md: 5440 measured after its descriptions were cut to the parameters the eval cases call (guard_profiler_gc_alloc: get_cpu_profile sort and frame worst_alloc; guard_profiler_render_cost: get_render_stats top_objects and sort; guard_profiler_late_loads: get_frame_times asset_loads; guard_profiler_load_timing: capture_profile load), up to the next 500"
+            "spec": "S15, profiler-attribution.md and cortao.md share seven tools. The profiler guard cases and ssao_inspect_game_visibility use 5277 characters after trimming the pass capture descriptions."
         },
         "voxels": {
             "chars": 3500,
@@ -219,8 +219,8 @@
             "reason": "S106 §6.1's cap for check_level (860 measured on the S106 gate); scene-check-presets-build-content R18 moved it to core with its scopes and fixes (only, epsilon, fix, output) and the scene rules: 1112 measured"
         },
         "bake_lighting": {
-            "limit": 1621,
-            "reason": "baked-probes-and-indirect R54: Baked Indirect, light probes and Baked Reflection Probes as eight settings keys, mode reflection_probes and reflection_probes on the one bake tool rather than tools of their own (ranges left to the handler); 1621 measured"
+            "limit": 1613,
+            "reason": "Baked probes and indirect R54 keeps the eight settings and reflection probe controls on one tool. The listing uses 1613 characters including the two baked AO routes."
         }
     },
     "core_trades": [

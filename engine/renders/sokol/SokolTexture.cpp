@@ -646,6 +646,7 @@ bool SokolTexture::createTexture3D(
         image = sg_make_image(imageDesc);
         sampler = sg_make_sampler(samplerDesc);
     }
+    trackImage(image, imageDesc, false, false);
     createTextureView(label.c_str());
     return image.id != SG_INVALID_ID && sampler.id != SG_INVALID_ID && view.id != SG_INVALID_ID;
 }

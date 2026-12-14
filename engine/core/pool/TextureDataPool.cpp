@@ -434,6 +434,21 @@ void TextureDataPool::setProcessingProvider(ProcessingProvider provider){
     poolProcessingProvider = std::move(provider);
 }
 
+namespace {
+    // the frame of the last load that replaced a shown image, plus one (0: none yet)
+    std::atomic<uint64_t> poolLoadReplacedFramePlusOne{0};
+}
+
+void TextureDataPool::noteLoadReplacedImage(){
+    poolLoadReplacedFramePlusOne.store(SystemRender::getFrameCount() + 1, std::memory_order_release);
+}
+
+bool TextureDataPool::getLoadReplacedFrame(uint64_t& frame){
+    const uint64_t plusOne = poolLoadReplacedFramePlusOne.load(std::memory_order_acquire);
+    frame = plusOne > 0 ? plusOne - 1 : 0;
+    return plusOne > 0;
+}
+
 void TextureDataPool::setPendingReplacementCounter(PendingReplacementCounter counter){
     std::lock_guard<std::mutex> lock(poolProviderMutex);
     poolPendingReplacements = std::move(counter);
@@ -1343,6 +1358,7 @@ void TextureDataPool::adopt(const std::string& id, LoadResult& result, bool repl
     if (replacing || pooled){
         replace(id, shared);
         TexturePool::invalidate(id);
+        noteLoadReplacedImage();
     }else{
         setEntry(id, shared);
         TexturePool::noteReady();
