@@ -36,6 +36,7 @@ std::vector<std::shared_ptr<TextureDataPool::BasisJob>> TextureDataPool::basisJo
 std::unordered_map<std::string, std::function<TextureData()>> TextureDataPool::generators;
 std::mutex TextureDataPool::cacheMutex;
 std::atomic<bool> TextureDataPool::shutdownRequested{false};
+uint64_t TextureDataPool::requestEpoch = 0;
 std::atomic<uint32_t> TextureDataPool::replaceEpoch{0};
 
 // A resident texture's place in the budget: its size at every drop comes from its full size
@@ -65,6 +66,8 @@ struct TextureDataPool::BasisJob {
     std::string id;
     std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
     bool replacing = false;
+    // the request epoch it was last asked for in (a first load's; cancelUnaskedLoads)
+    uint64_t asked = 0;
     BasisTranscode::Session session;
     GpuTextureFormat target = GpuTextureFormat::RGBA8;
     TextureContent content = TextureContent::ColorOpaque;
@@ -584,6 +587,7 @@ TextureLoadResult TextureDataPool::loadFromFile(const std::string& id, const std
 
         auto it = pendingBuilds.find(id);
         if (it != pendingBuilds.end()) {
+            it->second.asked = requestEpoch;
             jobs::Task<LoadResult>& task = it->second.task;
             if (!task.isReady()) {
                 result.state = ResourceLoadState::Loading;
@@ -598,6 +602,7 @@ TextureLoadResult TextureDataPool::loadFromFile(const std::string& id, const std
                     std::array<TextureData,6> tail = loaded.data;
                     if (loaded.basis){
                         loaded.basis->replacing = hasTail;
+                        loaded.basis->asked = requestEpoch;
                         basisJobs.push_back(loaded.basis);
                     }else if (!loaded.rest.empty()){
                         backgroundBuilds[id] = startRestLoad(id, std::move(loaded));
@@ -632,12 +637,14 @@ TextureLoadResult TextureDataPool::loadFromFile(const std::string& id, const std
         // a basis job of this id already waits for the main thread
         for (const auto& job : basisJobs){
             if (job->id == id && !job->replacing){
+                job->asked = requestEpoch;
                 result.state = ResourceLoadState::Loading;
                 return result;
             }
         }
 
         pendingBuilds[id] = startAsyncLoad(id, paths, numFaces, fixAlphaBorder);
+        pendingBuilds[id].asked = requestEpoch;
 
     } else {
         try {
@@ -704,10 +711,12 @@ TextureLoadResult TextureDataPool::loadGenerated(const std::string& id) {
             made.data[0] = make();
             return made;
         }, {jobs::Lane::Background, jobs::GateClass::Heavy, "texture-generate", jobs::Tag::Asset});
+        build.asked = requestEpoch;
         pendingBuilds[id] = std::move(build);
         result.state = ResourceLoadState::Loading;
         return result;
     }
+    pending->second.asked = requestEpoch;
     if (!pending->second.task.isReady()) {
         result.state = ResourceLoadState::Loading;
         return result;
@@ -1605,6 +1614,39 @@ void TextureDataPool::quiescePending(bool cancel) {
         builds->clear();
     }
     basisJobs.clear();
+}
+
+void TextureDataPool::markSceneSwitch() {
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    requestEpoch++;
+}
+
+size_t TextureDataPool::cancelUnaskedLoads() {
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    // as remove(), but every queued load is taken off the queue before the first running one is
+    // waited for (a worker freed meanwhile starts none of them): a queued load never runs, a running
+    // one is told to stop and waited for, what it made goes. A load of the id asked for later starts anew
+    std::vector<std::string> unasked;
+    for (auto& [id, pending] : pendingBuilds){
+        if (pending.asked >= requestEpoch) continue;
+        pending.cancel.cancel();
+        if (pending.task.cancel())
+            ResourceProgress::failBuild(std::hash<std::string>{}(id));
+        unasked.push_back(id);
+    }
+    for (const std::string& id : unasked){
+        auto it = pendingBuilds.find(id);
+        discardPending(id, it->second, false);
+        pendingBuilds.erase(it);
+    }
+    const size_t cancelled = unasked.size();
+    // a first load's main-thread transcode nobody waits for any more (a replacing one belongs to the
+    // shown texture of its pool entry)
+    const size_t jobs = basisJobs.size();
+    basisJobs.erase(std::remove_if(basisJobs.begin(), basisJobs.end(), [](const std::shared_ptr<BasisJob>& job){
+        return !job->replacing && job->asked < requestEpoch;
+    }), basisJobs.end());
+    return cancelled + (jobs - basisJobs.size());
 }
 
 void TextureDataPool::requestShutdown() {

@@ -65,6 +65,7 @@ bool SceneManager::drawRangeEarlyListed = false;
 #endif
 size_t SceneManager::loadingCount = 0;
 uint64_t SceneManager::loadingShaderWork = 0;
+bool SceneManager::cancelLeftLoads = false;
 double SceneManager::loadingProgressTime = 0.0;
 float SceneManager::loadingProgress = 0.0f;
 int SceneManager::loadingHolds = 0;
@@ -367,6 +368,9 @@ void SceneManager::raiseLoadingScene() {
 
 void SceneManager::startLoading(uint32_t id) {
     pendingId.reset();
+    // what the new scenes ask for from here on is wanted; the rest stops after their first update
+    TextureDataPool::markSceneSwitch();
+    cancelLeftLoads = true;
     // before the factory, so the scripts it builds see isLoading()
     loadingState = LoadingState::Loading;
     runFactory(id);
@@ -880,6 +884,14 @@ void SceneManager::updateLoading() {
         updatePreloads();
     }
 
+    // after the first update of the new scenes (and of the persistent and loading scenes, and the
+    // preloads above), each asking for the textures it loads: the decodes only the left scenes
+    // were waiting for stop. Not on a paused or held frame, which updates no scene
+    if (cancelLeftLoads && !Engine::isPaused() && !Engine::isSimulationHeld()) {
+        cancelLeftLoads = false;
+        TextureDataPool::cancelUnaskedLoads();
+    }
+
     // the stacks added on top go on loading over frames: the game asked for those reads too
     if (!additiveLoading.empty()){
         const double additiveNow = Engine::getSystemTime();
@@ -1119,6 +1131,7 @@ void SceneManager::clearAll() {
     loadingState = LoadingState::None;
     loadingSceneShown = false;
     loadingHolds = 0;
+    cancelLeftLoads = false;
 
     // a model still parsing would keep its build open
     for (Preload& preload : preloads) {

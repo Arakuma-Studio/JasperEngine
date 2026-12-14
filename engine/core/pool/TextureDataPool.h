@@ -108,6 +108,8 @@ namespace jasperengine{
         struct PendingTexture {
             jobs::Task<LoadResult> task;
             jobs::CancelToken cancel;
+            // the request epoch it was last asked for in (cancelUnaskedLoads)
+            uint64_t asked = 0;
             // its age in a stalled wait's message
             std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
         };
@@ -131,6 +133,8 @@ namespace jasperengine{
         static std::unordered_map<std::string, std::function<TextureData()>> generators;
         static std::mutex cacheMutex;
         static std::atomic<bool> shutdownRequested;
+        // bumped by markSceneSwitch; a first load asked for stamps it (under cacheMutex)
+        static uint64_t requestEpoch;
 
         static size_t getTextureFaces(std::array<TextureData,6>& data);
 
@@ -181,6 +185,15 @@ namespace jasperengine{
         // them); an empty one fails the load.
         static void setGenerator(const std::string& id, std::function<TextureData()> generator);
         static TextureLoadResult loadGenerated(const std::string& id);
+
+        // A scene switch (SceneManager, before the new scenes are built): the first loads asked for
+        // from now on are wanted.
+        static void markSceneSwitch();
+        // After the new scenes' first update: the first loads nobody asked for since markSceneSwitch
+        // (the textures only the left scenes were loading) stop. A queued one never runs, a running
+        // one is told to stop and waited for, what it made goes, and none counts as loading any
+        // more. A texture asked for again later loads again. Returns how many stopped.
+        static size_t cancelUnaskedLoads();
 
         static void requestShutdown();
         // re-allows async loads after a recreated view
