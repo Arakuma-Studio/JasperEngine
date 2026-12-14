@@ -2518,9 +2518,9 @@ std::vector<editor::ProjectChecks::Finding> editor::ProjectChecks::particleFindi
             // the effect it plays: its asset, or the inline one
             particles::ParticleEffectDocument document;
             std::vector<particles::Diagnostic> readDiagnostics;
-            if (!ParticleEffectEdit::read(*ps, document, &readDiagnostics)) {
+            if (!ParticleEffectEdit::read(scene, entity, document, &readDiagnostics)) {
                 findings.push_back({"particles", path, 0, 0, "error",
-                    name + ": its Particle System's effect " + ps->effect.path + " cannot be read (" +
+                    name + ": its Particle System's " + (ps->effect.empty() ? std::string("inline effect") : "effect " + ps->effect.path) + " cannot be read (" +
                     particles::ParticleEffectCodec::format(readDiagnostics) + "): it draws nothing", "particles-effect-invalid",
                     "fix or reassign the effect (get_particle_effect lists its diagnostics)"});
                 continue;
