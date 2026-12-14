@@ -119,7 +119,7 @@ the **Cavity** post-processing effect off.
 
 - **In Use** reports what the selected view drew, including its quality, size and draw
   count, or explains why AO is inactive. Hover for the camera, frame, sample count and
-  number of Lit draws using AO. If Game differs from Scene, check the simulated
+  number of Lit submesh submissions using AO before batching. If Game differs from Scene, check the simulated
   [Device Tier](../device-tiers.md#game-view-device-simulation). Low disables both
   methods by default and Medium caps CORTAO at 12 samples.
 - **Inspect AO** opens the Frame Debugger at **Resolved AO**. Switch to **Raw AO** to

@@ -12807,7 +12807,8 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
                 // this view (blurred AO for the main camera, empty white otherwise)
                 if (mesh.submeshes[i].shaderProperties & (1u << 21)){
                     const auto slot = lightingShaderData.getTextureIndex(TextureShaderType::SSAOTEXTURE);
-                    if (rv().currentSSAOTexture && slot.first >= 0 && instanceCount)
+                    passRepeatSSAO = rv().currentSSAOTexture && slot.first >= 0 && instanceCount;
+                    if (passRepeatSSAO)
                         ++rv().ssaoStats.receivers;
                     render.addTexture(slot, ShaderStageType::FRAGMENT, rv().currentSSAOTexture ? rv().currentSSAOTexture : &emptyWhite);
                 }
@@ -22491,6 +22492,10 @@ bool RenderSystem::drawRepeatInstance(const OpaqueRenderData& cur, CameraCompone
     }
     if (!runRender.appendBatchInstance(block, uniformUploadSize(sizeof(float) * 48, submesh.sizeVSParams)))
         return false;
+    // The full path counts one Lit receiver per submesh submission, before
+    // merging draws. Only a successful append shares the run's AO binding.
+    if ((submesh.shaderProperties & (1u << 21)) && passRepeatSSAO)
+        ++rv().ssaoStats.receivers;
     // a view that fades: the mesh's fade variant is asked for, as for a draw of it that does not fade
     if (lodView && lodView->fades && lodView->enabled && lodView->crossFade && mesh.lodEnabled && mesh.numLods > 1 &&
             canLodFade(mesh) && !mesh.needVariantReload)
@@ -23628,6 +23633,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     if (distanceSort){
         // (GPU Instancing: consecutive draws of one mesh, material and pipeline drawn as one)
         JE_PROFILE_SCOPE("Render Opaque Draws");
+        passRepeatSSAO = false;
         SystemRender::beginDrawBatch();
         // the instance fast path: the last entry drawn the full way and the render its draw is held
         // in (a pass without editor per-object overrides, in the shaded Draw Mode)

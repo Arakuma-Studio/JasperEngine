@@ -16,6 +16,7 @@
 #include "object/Primitive.h"
 #include "pool/ShaderPool.h"
 #include "render/LightingTiers.h"
+#include "render/SSAOFrameStats.h"
 #include "render/SystemRender.h"
 #include "subsystem/RenderSystem.h"
 #include "render/shadow/ShadowTypes.h"
@@ -140,6 +141,12 @@ namespace {
             const DrawBatchStats fullStats = SystemRender::getDrawBatchStats();
             const RenderStats fullFrame = SystemRender::getRenderStats(SystemRender::FRAME_STATS_FRAME);
             const uint32_t fullDraws = frameDraws();
+            auto receivers = [this](){
+                return scene.getSystem<RenderSystem>()->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME).receivers;
+            };
+            const uint32_t fullReceivers = receivers();
+            if (scene.isSSAOEnabled())
+                EXPECT_GE(fullReceivers, minAppended);
 
             RenderSystem::setInstanceFastPathEnabled(true);
             ASSERT_TRUE(frames());
@@ -147,10 +154,12 @@ namespace {
             const DrawBatchStats fastStats = SystemRender::getDrawBatchStats();
             const RenderStats fastFrame = SystemRender::getRenderStats(SystemRender::FRAME_STATS_FRAME);
             const uint32_t fastDraws = frameDraws();
+            EXPECT_EQ(receivers(), fullReceivers) << when;
 
             RenderSystem::setInstanceFastPathVerifying(true);
             ASSERT_TRUE(frames());
             const DrawBatchStats verifyStats = SystemRender::getDrawBatchStats();
+            EXPECT_EQ(receivers(), fullReceivers) << when;
             RenderSystem::setInstanceFastPathVerifying(false);
             const PassCounts shadow = passCounts("shadow");
             std::printf("[instancing] %s, fast path: %u of %u batched instances appended; %u instanced draws (full path %u); "
@@ -405,6 +414,16 @@ TEST_F(InstancingGoldenGpu, FastPathFrameMatchesTheFullPath){
     for (size_t i = 0; i < balls.size(); i++)
         balls[i]->setPosition(balls[i]->getPosition() + Vector3(0.05f, 0.3f * (float)(i % 5) / 5.0f, -0.04f));
     compareFastPath("moved", 1500);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(InstancingGoldenGpu, CortaoReceiversDoNotDependOnInstanceBatching){
+    JASPER_REQUIRE_GPU();
+    sun.setShadows(false);
+    scene.setSSAOEnabled(true);
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    addSpheres(6, 8);
+    compareFastPath("CORTAO", 20);
     EXPECT_NO_ENGINE_ERRORS();
 }
 
