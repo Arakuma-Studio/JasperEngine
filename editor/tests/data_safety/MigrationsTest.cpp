@@ -331,6 +331,31 @@ TEST(Migrations, PrefabRotationTracksRead) {
     expectMigrationsTracks(prefab.registry->getComponent<RotateTracksComponent>(1001));
 }
 
+// E1211: a prefab the shipped 11 -> 12 step stamped 12 with its tracks as four numbers loads them in
+// that order, reported once as a migration (which marks it for save_scene migrated), nothing dropped
+TEST(Migrations, PrefabRotationTracksLeftByANightlyAreRepaired) {
+    LoadReport report;
+    Prefab prefab;
+    {
+        ScopedLoadReport scope(report);
+        const DocumentFile document = DocumentFiles::read(fixture("migrations/prefab-v12-rotation-tracks.prefab"), DocumentKind::Prefab);
+        EXPECT_TRUE(document.migration.migrated());
+        EXPECT_EQ(document.root["version"].as<int>(), 12);
+        prefab.loadRegistry(document.root, "Clip");
+    }
+    EXPECT_EQ(report.versionRead, 12);
+    EXPECT_EQ(report.dropped(), 0u) << report.issues.size();
+    EXPECT_EQ(report.preserved(), 0u);
+    ASSERT_EQ(report.infos(), 1u);
+    EXPECT_EQ(report.issues[0].kind, LoadIssueKind::Migrated);
+    EXPECT_NE(report.issues[0].message.find("Rotate Tracks: 6 key values"), std::string::npos) << report.issues[0].message;
+    EXPECT_TRUE(report.repaired);
+    ASSERT_TRUE(prefab.registry);
+    ASSERT_TRUE(prefab.registry->findComponent<RotateTracksComponent>(1001));
+    expectMigrationsTracks(prefab.registry->getComponent<RotateTracksComponent>(1001));
+    EXPECT_EQ(prefab.registry->getComponent<Transform>(1001).rotation, kMigrationsYaw);
+}
+
 // A prefab of version 2 (before the root-GameObject layout) loads its rotations as the [w, x, y, z]
 // it was written in, with nothing to report: they were refused as four numbers and kept as authored
 TEST(Migrations, LegacyPrefabRotationsRead) {
