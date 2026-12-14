@@ -29,9 +29,11 @@
 #include "json.hpp"
 #include "support/EditorTestSupport.h"
 #include "TestSystem.h"
+#include "LogCapture.h"
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -310,6 +312,40 @@ TEST_F(PlacedModel, ProbingAModelOfManyAnimationsTakesNoSystemEntities){
         if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH)
             meshKeys++;
     EXPECT_GT(meshKeys, 0u) << "the model's mesh ships its variants";
+}
+
+TEST_F(PlacedModel, AnFbxWhoseImportIsNotThereYetIsNotRead){
+    // A game port's report (no issue): a fresh clone (no import cache) played at once. Every read of
+    // the scenes' shaders before the first imports ended loaded each FBX's import, which did not exist
+    // yet: "Model file not found" and "Can't load GLTF model" at each read, 73 errors for 4 models. Its
+    // variants are read once the import is there (the probe keeps no stamp of a missing file).
+    const fs::path dir = fs::temp_directory_path() / "jasperengine-editor-tests-unimported";
+    fs::create_directories(dir);
+    const fs::path fbx = dir / "unimported.fbx";
+    std::ofstream(fbx, std::ios::binary | std::ios::trunc) << "; an FBX whose import has not run yet\n";
+    std::error_code ec;
+    fs::remove(MeshSystem::getImportedModelPath(fbx.string()), ec);
+
+    Scene scene;
+    const Entity entity = scene.createEntity();
+    scene.addComponent<Transform>(entity, {});
+    scene.addComponent<MeshComponent>(entity, {});
+    ModelComponent model;
+    model.filename = fbx.string();
+    model.needUpdateModel = false;
+    scene.addComponent<ModelComponent>(entity, model);
+    ShaderVariantContent content;
+    content.registry = &scene;
+    content.entities = scene.getEntityList();
+
+    jasperengine::test::LogCapture log;
+    for (int read = 0; read < 3; read++){
+        std::set<ShaderKey> keys;
+        ShaderVariantCollector::collectScene(&scene, content, {}, keys);
+    }
+    std::printf("[unimported] errors while reading the shaders 3 times: %zu\n", log.count(D_LOG_ERROR, ""));
+    EXPECT_EQ(log.count(D_LOG_ERROR, "Model file not found"), 0u) << log.describeErrors();
+    EXPECT_EQ(log.count(D_LOG_ERROR, "Can't load GLTF model"), 0u) << log.describeErrors();
 }
 
 }  // namespace PlacedModelVariantsTest_cpp

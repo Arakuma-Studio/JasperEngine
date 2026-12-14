@@ -378,6 +378,30 @@ async def test_pending_import_logs_no_error():
         ed.check(max((job["total"] for job in jobs), default=0) >= len(IMPORT_MODELS), f"the job counts the scene's imports: {jobs}")
 
 
+
+async def test_play_during_first_import_logs_no_error():
+    """A game port's report (no issue): a fresh clone (no .jasperengine/imported), the scene placing its
+    FBX models opened and played at once. Before any "Importing" line the Console had "Model file not
+    found: <project>/.jasperengine/imported/...fbx.glb" and "Can't load GLTF model ... File open error",
+    73 errors for 4 files, though the models appeared once imported."""
+    project = await import_project_copy()
+    async with Editor(project=str(project), label="import-play", env={DELAY_ENV: "3000"}) as ed:
+        cursor = (await ed.call("read_console", limit=1)).get("next_cursor")
+        await ed.call("get_build_info")
+        sid = (await ed.call("open_scene", scene=IMPORT_SCENE))["scene"]["id"]
+        await ed.call("play", action="start", scene=sid, timeout_seconds=300)
+        try:
+            await wait_until(ed, "the scene's models to appear while playing", lambda: import_models_loaded(ed, sid), timeout=120.0)
+        finally:
+            await ed.call("play", action="stop")
+        args = {"since": cursor} if cursor is not None else {}
+        errors = (await ed.call("read_console", levels=["error", "fatal"], limit=1000, **args))["entries"]
+        messages = [e["message"] for e in errors]
+        print(f"[import-play] {len(messages)} error(s) since the start: {messages[:12]!r}")
+        bad = [m for m in messages if "Model file not found" in m or "Can't load GLTF model" in m or ".fbx.glb" in m
+               or "not retrying" in m]
+        ed.check(not bad, f"a model whose first import is pending is no failure, however it is read: {len(bad)} error(s): {bad[:8]!r}")
+
 async def test_cli_prebuilt_build_imports_a_fresh_clone():
     """A prebuilt build from the command line of a fresh clone (no import cache) imports the FBX
     models its scenes use before it cooks them. Red before the change: only the source export
