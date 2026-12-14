@@ -10,6 +10,8 @@
 #include "Scene.h"
 #include "diag/UserReport.h"
 #include "object/Camera.h"
+#include "object/Primitive.h"
+#include "subsystem/RenderSystem.h"
 
 #include "GpuEnvironment.h"
 
@@ -18,6 +20,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <optional>
 #include <string>
 
 namespace CrashUserGpuTest_cpp {
@@ -116,6 +119,116 @@ TEST_F(CrashUserGpu, CaptureRetriesWhilePipelinesArePending) {
     EXPECT_FALSE(ok);
     EXPECT_EQ(error, "screenshot_unavailable: shaders still building");
     EXPECT_FALSE(diag::userreport::draftHasScreenshot());
+}
+
+
+namespace {
+
+    // a layer over the fixture's scene with a green unlit plane, drawn as a player draws (no engine
+    // target: the window); the engine's own creation check, not the fixture's probe
+    struct WindowLayer {
+        Scene layer;
+        Camera camera{&layer};
+        Primitive plane{&layer};
+        Framebuffer* target = Engine::getFramebuffer();
+
+        WindowLayer() {
+            diag::userreport::setCreationIdleProbeForTesting(nullptr);
+            camera.setType(CameraType::CAMERA_PERSPECTIVE);
+            camera.setPosition(0.0f, 3.0f, 5.0f);
+            camera.setTarget(0.0f, 0.0f, 0.0f);
+            camera.activate();
+            plane.createPlane(2.0f, 2.0f);
+            plane.setColor(0.0f, 1.0f, 0.0f);
+            plane.setReceiveLights(false);
+            Engine::setFramebuffer(nullptr);
+            Engine::addSceneLayer(&layer);
+        }
+        ~WindowLayer() {
+            Engine::setSimulationHeld(false);
+            Engine::removeScene(&layer);
+            Engine::setFramebuffer(target);
+        }
+        bool load() {
+            Scene* current = &layer;
+            return GpuEnvironment::runFrames([current]() { return current->getSystem<RenderSystem>()->isAllLoaded(); });
+        }
+    };
+
+    // the green pixels of the report's screenshot (the draft made into a report)
+    size_t reportGreenPixels() {
+        diag::userreport::Options options;
+        options.note = "x";
+        std::string createError;
+        const auto report = diag::userreport::create(options, createError);
+        EXPECT_TRUE(report) << createError;
+        if (!report) return 0;
+        const std::optional<std::string> jpeg = diag::crash::readReportFile(report->id, "screenshot.jpg");
+        diag::crash::markHandled(report->id);
+        EXPECT_TRUE(jpeg);
+        if (!jpeg) return 0;
+        int width = 0, height = 0, channels = 0;
+        unsigned char* pixels = stbi_load_from_memory(reinterpret_cast<const unsigned char*>(jpeg->data()), static_cast<int>(jpeg->size()),
+                                                      &width, &height, &channels, 3);
+        EXPECT_NE(pixels, nullptr);
+        if (!pixels) return 0;
+        size_t green = 0;
+        for (int i = 0; i < width * height; i++) {
+            const unsigned char* p = pixels + static_cast<size_t>(i) * 3;
+            green += (p[1] > 170 && p[0] < 90 && p[2] < 90) ? 1 : 0;
+        }
+        stbi_image_free(pixels);
+        return green;
+    }
+
+}
+
+// #1091: a user report asked for while the game draws on the window (a player: no engine target)
+// has the objects that loaded for it, a scene layer's among them: its capture frame is not held, so
+// its update loads them again for the offscreen target before the draw
+TEST_F(CrashUserGpu, AReportFromTheWindowHasTheLayersObjects) {
+    JASPER_REQUIRE_GPU();
+    WindowLayer window;
+    ASSERT_TRUE(window.load());
+
+    bool called = false, ok = false;
+    std::string error;
+    diag::userreport::begin([&](bool shot, const std::string& why) {
+        called = true;
+        ok = shot;
+        error = why;
+    });
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!called && std::chrono::steady_clock::now() < until) GpuEnvironment::drawFrames(1);
+    ASSERT_TRUE(called) << "the callback never ran";
+    ASSERT_TRUE(ok) << error;
+    EXPECT_GT(reportGreenPixels(), 500u) << "the layer's plane is in the report";
+}
+
+// #1091: a report asked for while the game is held (or the app paused) has no update to load its
+// objects for the offscreen target: it waits for the first frame that updated into it, and then
+// has them; before, it read the held frame without them
+TEST_F(CrashUserGpu, AReportAskedWhileTheGameIsHeldWaitsForItsObjects) {
+    JASPER_REQUIRE_GPU();
+    WindowLayer window;
+    ASSERT_TRUE(window.load());
+
+    bool called = false, ok = false;
+    std::string error;
+    Engine::setSimulationHeld(true);
+    diag::userreport::begin([&](bool shot, const std::string& why) {
+        called = true;
+        ok = shot;
+        error = why;
+    });
+    GpuEnvironment::drawFrames(5);
+    EXPECT_FALSE(called) << "read while held: " << error;
+    Engine::setSimulationHeld(false);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!called && std::chrono::steady_clock::now() < until) GpuEnvironment::drawFrames(1);
+    ASSERT_TRUE(called) << "the callback never ran";
+    ASSERT_TRUE(ok) << error;
+    EXPECT_GT(reportGreenPixels(), 500u) << "the layer's plane is in the report";
 }
 
 }  // namespace CrashUserGpuTest_cpp

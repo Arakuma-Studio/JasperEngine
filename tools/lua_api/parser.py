@@ -2242,6 +2242,29 @@ OVERRIDES[('NoiseGraph', 'sampleGrid')] = {'doc': ['A grid of at most 4,000,000 
 OVERRIDES[('NoiseGraph', 'sampleGridAsync')] = {'doc': ['The same bits as sampleGrid on small jobs, which keep the frame and work without worker threads.'],
                                                 'overloads': [([('args', 'NoiseGridArgs')], 'NoiseGridTask')]}
 OVERRIDES[('NoiseGridTask', 'result')] = {'doc': ['The grid once done; nil before, or after cancel.'], 'overloads': [([], 'NoiseGrid?')]}
+# docs/specs/texture-pixel-writes.md: Texture's pixel calls are lua_CFunctions (a colour is a Vector4 or r, g, b [, a])
+OVERRIDES[('Texture', 'create')] = {
+    'doc': ["Unity's new Texture2D(width, height): a writable RGBA8 texture of transparent black texels. Without an id",
+            'it gets a new one; an id that already names a texture is an error.'],
+    'overloads': [([('width', 'integer'), ('height', 'integer'), ('id?', 'string')], 'Texture')]}
+_TEXEL = [('x', 'integer'), ('y', 'integer')]
+_RECT = [('x', 'integer'), ('y', 'integer'), ('w', 'integer'), ('h', 'integer')]
+_RGBA = [('r', 'number'), ('g', 'number'), ('b', 'number'), ('a?', 'number')]
+OVERRIDES[('Texture', 'setPixel')] = {
+    'doc': ['Writes a texel: (0, 0) is the bottom-left one, channels 0..1 stored as bytes. Outside the texture x and y',
+            'wrap or clamp by wrapU and wrapV. Shown after apply().'],
+    'overloads': [(_TEXEL + [('color', 'Vector4')], ''), (_TEXEL + _RGBA, '')]}
+OVERRIDES[('Texture', 'getPixel')] = {'doc': ['A texel, as setPixel addresses it.'], 'overloads': [(_TEXEL, 'Vector4')]}
+OVERRIDES[('Texture', 'getPixelRGBA')] = {'doc': ['A texel as four numbers: no garbage.'], 'overloads': [(_TEXEL, 'number, number, number, number')]}
+OVERRIDES[('Texture', 'setPixels')] = {
+    'doc': ['Writes a rectangle inside the texture: w * h * 4 numbers, r, g, b, a a texel, rows from the bottom up.'],
+    'overloads': [(_RECT + [('values', 'number[]')], '')]}
+OVERRIDES[('Texture', 'getPixels')] = {
+    'doc': ["A rectangle's texels as setPixels takes them; into `out` (its first w * h * 4 entries) when given."],
+    'overloads': [(_RECT + [('out?', 'number[]')], 'number[]')]}
+OVERRIDES[('Texture', 'fillRect')] = {
+    'doc': ['Fills a rectangle, clipped to the texture.'],
+    'overloads': [(_RECT + [('color', 'Vector4')], ''), (_RECT + _RGBA, '')]}
 # dialogue-graphs.md R27: DialogueRunner's lua_CFunctions (DialogueClassesLua.cpp); DialogueLine in stubs/Dialogue.lua
 OVERRIDES[('DialogueRunner', 'start')] = {'doc': ['Starts at an entry ("" or nil: Start Entry, else `start`, else the lowest id) with message arguments that',
                                                   'win over variables ({player = "Ana"}). False when there is no dialogue or no such entry.'],

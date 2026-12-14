@@ -109,16 +109,30 @@ void Sprite::setHeight(unsigned int height){
     }
 }
 
+// the size drawn: an axis at 0 reads the native size it took (#549)
 unsigned int Sprite::getWidth() const{
-    SpriteComponent& spritecomp = getComponent<SpriteComponent>();
-
-    return spritecomp.width;
+    return (unsigned int)spritePixelSize(getComponent<SpriteComponent>()).x;
 }
 
 unsigned int Sprite::getHeight() const{
-    SpriteComponent& spritecomp = getComponent<SpriteComponent>();
+    return (unsigned int)spritePixelSize(getComponent<SpriteComponent>()).y;
+}
 
-    return spritecomp.height;
+void Sprite::setNativeSize(bool nativeSize){
+    if (nativeSize == isNativeSize())
+        return;
+    if (nativeSize){
+        setSize(0, 0);
+        return;
+    }
+    // the size it draws at now, kept from here on
+    const SpriteComponent& spritecomp = getComponent<SpriteComponent>();
+    const Vector2 drawn = MeshSystem::spriteDrawnPixels(spritecomp, scene->findComponent<MeshComponent>(entity));
+    setSize(std::max(1u, (unsigned int)drawn.x), std::max(1u, (unsigned int)drawn.y));
+}
+
+bool Sprite::isNativeSize() const{
+    return getComponent<SpriteComponent>().isNativeSize();
 }
 
 void Sprite::setFlipY(bool flipY){

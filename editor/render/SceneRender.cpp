@@ -1616,8 +1616,8 @@ void editor::SceneRender::mouseClickEvent(float x, float y, std::vector<Entity> 
                 objectMatrixOffset[entity] = gizmoMatrix.inverse() * transform.modelMatrix;
             }
             if (signature.test(target->getComponentId<SpriteComponent>())){
-                SpriteComponent& sprite = target->getComponent<SpriteComponent>(entity);
-                objectSizeOffset[entity] = Vector2(sprite.width, sprite.height);
+                // a native axis from its frame (#1006): resizing makes the size the sprite's own
+                objectSizeOffset[entity] = MeshSystem::spriteDrawnPixels(target, entity);
             }
             if (signature.test(target->getComponentId<TilemapComponent>())){
                 TilemapComponent& tilemap = target->getComponent<TilemapComponent>(entity);

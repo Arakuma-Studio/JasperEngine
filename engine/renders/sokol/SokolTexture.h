@@ -126,9 +126,13 @@ namespace jasperengine{
         bool createDynamicColorTexture(const std::string& label, int width, int height);
         // T1 DC9: a terrain map edited while it is drawn, rewritten whole by updateTexture at most
         // once a frame. RED16 heights are R16 where the device filters it, else R32F where that
-        // filters, else R16F; RED is R8, RGBA is RGBA8. Linear, clamped, no mipmaps. Each update
-        // takes width * height texels of getUploadFormat() (RED16, R32F, R16F, RED or RGBA)
-        bool createDynamicMapTexture(const std::string& label, int width, int height, ColorFormat colorFormat);
+        // filters, else R16F; RED is R8, RGBA is RGBA8. Linear and clamped unless told otherwise
+        // (a script's written texture keeps its own sampler), no mipmaps: a mipmap filter samples
+        // level 0 with its base filter. Each update takes width * height texels of
+        // getUploadFormat() (RED16, R32F, R16F, RED or RGBA)
+        bool createDynamicMapTexture(const std::string& label, int width, int height, ColorFormat colorFormat,
+                                     TextureFilter minFilter = TextureFilter::LINEAR, TextureFilter magFilter = TextureFilter::LINEAR,
+                                     TextureWrap wrapU = TextureWrap::CLAMP_TO_EDGE, TextureWrap wrapV = TextureWrap::CLAMP_TO_EDGE);
         bool isDynamicMap() const { return dynamicMap; }
         ColorFormat getUploadFormat() const { return uploadFormat; }
         bool updateTexture(const void* data, size_t size);
