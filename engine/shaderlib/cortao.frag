@@ -79,25 +79,28 @@ vec3 cortaoBent(uint bits, mat3 rays){
 float cortaoReducedDepth(inout ivec2 pixel, float reach){
     // Nearest mip of log2(reach) - 4. The reduction keeps the closest depth
     // and its original texel, so a thin occluder keeps its own normal too.
-    if (reach < 22.627417)
-        return cortaoDepth(pixel);
-    int level = reach < 45.254834 ? 1 : (reach < 90.509668 ? 2 : 3);
-    int stepSize = 1 << level;
-    ivec2 block = pixel >> level;
-    int rows = (int(cortao.dimensions.y) + stepSize - 1) >> level;
-    ivec2 texel = cortaoFlip(block, rows);
-    vec4 data = vec4(1.0);
-    if (stepSize == 2)
-        data = texelFetch(sampler2D(u_depth2Texture, u_depth2_smp), texel, 0);
-    else if (stepSize == 4)
-        data = texelFetch(sampler2D(u_depth4Texture, u_depth4_smp), texel, 0);
-    else
-        data = texelFetch(sampler2D(u_depth8Texture, u_depth8_smp), texel, 0);
-    int code = int(data.a * 255.0 + 0.5);
-    pixel = block * stepSize + ivec2(code & 7, code >> 3);
-    if (code > 63 || any(greaterThanEqual(pixel, ivec2(cortao.dimensions.xy))))
-        return 1.0;
-    return decodeDepth(vec4(data.rgb, 0.0));
+    float depth = 1.0;
+    if (reach < 22.627417){
+        depth = cortaoDepth(pixel);
+    }else{
+        int level = reach < 45.254834 ? 1 : (reach < 90.509668 ? 2 : 3);
+        int stepSize = 1 << level;
+        ivec2 block = pixel >> level;
+        int rows = (int(cortao.dimensions.y) + stepSize - 1) >> level;
+        ivec2 texel = cortaoFlip(block, rows);
+        vec4 data = vec4(1.0);
+        if (stepSize == 2)
+            data = texelFetch(sampler2D(u_depth2Texture, u_depth2_smp), texel, 0);
+        else if (stepSize == 4)
+            data = texelFetch(sampler2D(u_depth4Texture, u_depth4_smp), texel, 0);
+        else
+            data = texelFetch(sampler2D(u_depth8Texture, u_depth8_smp), texel, 0);
+        int code = int(data.a * 255.0 + 0.5);
+        pixel = block * stepSize + ivec2(code & 7, code >> 3);
+        if (code <= 63 && all(lessThan(pixel, ivec2(cortao.dimensions.xy))))
+            depth = decodeDepth(vec4(data.rgb, 0.0));
+    }
+    return depth;
 }
 #endif
 

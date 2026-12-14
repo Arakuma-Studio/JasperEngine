@@ -62,19 +62,19 @@ bool cortaoPosition(ivec2 pixel, float depth, out vec3 position){
 
 // As in Cavity, a depth program without normal output can still contribute wherever
 // a neighbour exists on each axis. Take the smaller depth step to avoid silhouettes.
-bool cortaoSide(ivec2 pixel, ivec2 axis, vec3 centre, out vec3 side){
+vec3 cortaoSide(ivec2 pixel, ivec2 axis, vec3 centre){
     vec3 a = centre, b = centre;
     bool minus = false, plus = false;
     if (all(greaterThanEqual(pixel - axis, ivec2(0))))
         minus = cortaoPosition(pixel - axis, cortaoDepth(pixel - axis), a);
     if (all(lessThan(pixel + axis, ivec2(cortao.dimensions.xy))))
         plus = cortaoPosition(pixel + axis, cortaoDepth(pixel + axis), b);
-    side = vec3(0.0);
+    vec3 side = vec3(0.0);
     if (plus && (!minus || abs(b.z - centre.z) < abs(a.z - centre.z)))
         side = b - centre;
     else if (minus)
         side = centre - a;
-    return minus || plus;
+    return side;
 }
 
 bool cortaoNormal(ivec2 pixel, vec3 position, out vec3 n){
@@ -84,6 +84,7 @@ bool cortaoNormal(ivec2 pixel, vec3 position, out vec3 n){
     // The G-buffer stores metallic in coarse.a. Its normal validity travels with
     // the fine bits so a missing normal shares the prepass depth fallback.
     bool gbuffer = cortao.params.z > 0.5;
+    bool valid = true;
     vec4 extra = vec4(0.0);
     if (gbuffer)
         extra = texelFetch(sampler2D(u_extraTexture, u_extra_smp), texel, 0);
@@ -93,21 +94,20 @@ bool cortaoNormal(ivec2 pixel, vec3 position, out vec3 n){
         if (!gbuffer && coarse.a > 0.5){
             n = mat3(cortao.view) * depthNormalsDecode(coarse).xyz;
         }else{
-            vec3 dx, dy;
-            if (!cortaoSide(pixel, ivec2(1, 0), position, dx))
-                return false;
-            if (!cortaoSide(pixel, ivec2(0, 1), position, dy))
-                return false;
+            // A missing axis returns zero, so the cross product also fails
+            // the length check below. Keep one return for HLSL's out parameter.
+            vec3 dx = cortaoSide(pixel, ivec2(1, 0), position);
+            vec3 dy = cortaoSide(pixel, ivec2(0, 1), position);
             n = cross(dx, dy);
         }
         float length2 = dot(n, n);
-        if (!(length2 > 1e-30 && length2 < 1e38))
-            return false;
-        n *= inversesqrt(length2);
+        valid = length2 > 1e-30 && length2 < 1e38;
+        if (valid)
+            n *= inversesqrt(length2);
     }
     if ((cortao.params.w > 0.5 ? n.z : dot(n, -position)) < 0.0)
         n = -n;
-    return true;
+    return valid;
 }
 
 bool cortaoSurface(ivec2 pixel, out vec3 position, out vec3 n){
