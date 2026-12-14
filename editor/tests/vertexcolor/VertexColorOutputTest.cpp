@@ -36,6 +36,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <string_view>
 
 namespace VertexColorOutputTest_cpp {
 
@@ -529,6 +530,60 @@ TEST_F(VertexColorOutput, TextureAOImportsLinearRedAndUndoesOnlyTheBinding) {
     EXPECT_TRUE(sceneProject->needUpdateRender);
     EXPECT_EQ(material.occlusionTexCoord, 1);
     EXPECT_EQ(material.occlusionTexture.getPathGuid(), guid);
+}
+
+TEST_F(VertexColorOutput, TextureAOUv1KeepsOnlyTheOcclusionOverrideAcrossModelReloadAndUndo) {
+    editor::test::GltfBuild build;
+    editor::test::GridOptions grid;
+    grid.quads = 1;
+    auto primitive = editor::test::addGridPrimitive(build, grid);
+    primitive["attributes"]["TEXCOORD_1"] = primitive["attributes"]["TEXCOORD_0"].get<size_t>();
+    primitive["material"] = 0;
+    build.json["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"] = 0.25f;
+    build.json["meshes"].push_back({{"primitives", {primitive}}});
+    build.json["nodes"].push_back({{"mesh", 0}});
+    build.json["scenes"].push_back({{"nodes", {0}}});
+    build.json["scene"] = 0;
+    const Entity floor = addModel("Floor.glb", build.glb());
+    auto part = [&]() -> Submesh& { return scene()->getComponent<MeshComponent>(floor).submeshes[0]; };
+    ASSERT_EQ(part().material.roughnessFactor, 0.25f);
+    part().material.metallicFactor = 0.375f;
+    part().overrideFields = SubmeshOverride_MetallicFactor;
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.path = "FloorAO.png";
+    request.uvSet = 1;
+    request.size = 16;
+    request.rays = 1;
+    const auto result = vce::bakeTextureAO(project.get(), sceneId, floor, request);
+    ASSERT_TRUE(result.assigned) << result.error;
+    const uint64_t expected = SubmeshOverride_MetallicFactor | SubmeshOverride_OcclusionTexture;
+    EXPECT_EQ(part().overrideFields, expected);
+
+    // A reimport updates unedited fields even when the new map changed the UV set.
+    build.json["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"] = 0.75f;
+    const auto bytes = build.glb();
+    const fs::path file = project->getAssetsPath() / "Floor.glb";
+    ASSERT_TRUE(io::writeFileAtomic(file, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size())).ok());
+    MeshSystem::adoptModelReload(MeshSystem::parseModelForReload(file.string()));
+    const auto meshes = scene()->getSystem<MeshSystem>();
+    ASSERT_TRUE(meshes->reloadModelFile(file.string()));
+    ASSERT_TRUE(meshes->createOrUpdateModel(floor, scene()->getComponent<ModelComponent>(floor),
+                                          scene()->getComponent<MeshComponent>(floor)));
+    EXPECT_EQ(part().material.roughnessFactor, 0.75f);
+    EXPECT_EQ(part().material.metallicFactor, 0.375f);
+    EXPECT_EQ(part().material.occlusionTexture.getPath(), request.path);
+    EXPECT_EQ(part().material.occlusionTexCoord, 1);
+    ASSERT_TRUE(history->undo());
+    EXPECT_EQ(part().overrideFields, (uint64_t)SubmeshOverride_MetallicFactor);
+    EXPECT_TRUE(part().material.occlusionTexture.empty());
+    EXPECT_EQ(part().material.occlusionTexCoord, 0);
+    EXPECT_EQ(part().material.roughnessFactor, 0.75f);
+    ASSERT_TRUE(history->redo());
+    EXPECT_EQ(part().overrideFields, expected);
+    EXPECT_EQ(part().material.occlusionTexture.getPath(), request.path);
+    EXPECT_EQ(part().material.occlusionTexCoord, 1);
+    EXPECT_EQ(part().material.roughnessFactor, 0.75f);
 }
 
 TEST_F(VertexColorOutput, TextureAOProtectsLinkedPackedAndTransformedMaterialsButAllowsExport) {
