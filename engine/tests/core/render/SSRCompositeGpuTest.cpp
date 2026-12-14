@@ -247,6 +247,20 @@ namespace {
             return pixels;
         }
 
+        // The pixels of a hit set (sorted) whose four neighbours are in it too. On the box's outline the
+        // reflection's bilinear sample takes in a part of the floor beside it, which the two frames of a
+        // swap comparison draw differently: those pixels measure the reflection, not the swap.
+        std::vector<size_t> inside(const std::vector<size_t>& pixels){
+            const size_t width = GpuEnvironment::target().getWidth();
+            auto in = [&](size_t p){ return std::binary_search(pixels.begin(), pixels.end(), p); };
+            std::vector<size_t> kept;
+            for (size_t p : pixels){
+                if (p >= width && p % width != 0 && p % width != width - 1 && in(p - 1) && in(p + 1) && in(p - width) && in(p + width))
+                    kept.push_back(p);
+            }
+            return kept;
+        }
+
         // a sky with IBL: six faces of one colour
         void addSky(std::unique_ptr<Skybox>& sky, uint32_t rgba){
             static std::vector<uint8_t> faces[6];
@@ -300,10 +314,13 @@ TEST_F(SSRCompositeGpu, LocalProbeIsReplacedNotAdded){
     // where SSR reflects the box at full confidence in both frames (the floor's variant changes with the
     // probe, so the two frames' SSR is compared only where both found the box)
     const std::vector<size_t> hitWithoutProbe = hit(true);
-    std::vector<size_t> pixels;
+    std::vector<size_t> both;
     std::set_intersection(hitWithProbe.begin(), hitWithProbe.end(), hitWithoutProbe.begin(), hitWithoutProbe.end(),
-                          std::back_inserter(pixels));
+                          std::back_inserter(both));
+    const std::vector<size_t> pixels = inside(both);
     ASSERT_GE(pixels.size(), MIN_HIT_PIXELS);
+    // the hit is a block, not an outline
+    EXPECT_GE(pixels.size() * 2, both.size());
     // where SSR is confident it is the reflection: the probe's term is swapped out, not kept
     size_t worst = pixels[0];
     for (size_t p : pixels){
@@ -430,8 +447,10 @@ TEST_F(SSRCompositeGpu, AmbientSpecularIsReplaced){
     JASPER_REQUIRE_GPU();
     build();
     ASSERT_TRUE(render());
-    const std::vector<size_t> pixels = hit();
+    const std::vector<size_t> found = hit();
+    const std::vector<size_t> pixels = inside(found);
     ASSERT_GE(pixels.size(), MIN_HIT_PIXELS);
+    EXPECT_GE(pixels.size() * 2, found.size());
 
     // no sky, no probe: Lit's environment is the scene ambient, which SSR replaces
     const std::vector<uint8_t> dark = shot(VIEW_OFF);
