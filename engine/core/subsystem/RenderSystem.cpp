@@ -4497,7 +4497,11 @@ bool RenderSystem::loadedVariantMatches(const Submesh& submesh, const SubmeshSha
         if ((k < (int)variant.pbr.maps.size() ? variant.pbr.maps[k] : PbrMap::COUNT) != submesh.pbrMaps[k])
             return false;
     }
-    // (a pass the variant no longer builds keeps its handle until the next load: not a mismatch)
+    // Drop the normals prepass when its last reader is disabled, including on
+    // unlit meshes whose colour variant stays unchanged.
+    if (!variant.depth && submesh.depthShader && (submesh.depthShaderProperties & ShaderPool::getDepthNormalsProperty()))
+        return false;
+    // Other unused passes keep their handle until the next load.
     if (variant.depth && (!submesh.depthShader || variant.depthProperties != submesh.depthShaderProperties))
         return false;
     if (variant.gbuffer && (!submesh.gbufferShader || variant.gbufferProperties != submesh.gbufferShaderProperties))
@@ -8297,6 +8301,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
             // a reload keeps the handle; release it with the key it was taken with
             mesh.submeshes[i].depthShader.reset();
             ShaderPool::remove(ShaderType::DEPTH, mesh.submeshes[i].depthShaderProperties, mesh.submeshes[i].customDepthShaderId);
+            mesh.submeshes[i].depthShaderProperties = 0;
             mesh.submeshes[i].customDepthShaderId = 0;
         }
         // the G-buffer shader feeds the SSR geometry pass (MRT: packed depth + view-space
@@ -15786,6 +15791,8 @@ void RenderSystem::destroyMesh(Entity entity, MeshComponent& mesh, bool clearAss
             if (submesh.depthShader){
                 submesh.depthShader.reset();
                 ShaderPool::remove(ShaderType::DEPTH, submesh.depthShaderProperties, submesh.customDepthShaderId);
+                submesh.depthShaderProperties = 0;
+                submesh.customDepthShaderId = 0;
             }
             // the batch variants' (GPU Instancing)
             releaseSubmeshBatchVariants(submesh, false);

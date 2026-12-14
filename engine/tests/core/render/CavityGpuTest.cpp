@@ -38,6 +38,7 @@
 #include "render/SystemRender.h"
 #include "render/TextureRender.h"
 #include "shader/RuntimeShaderCompiler.h"
+#include "shader/ShaderManifest.h"
 #include "shader/ShaderUniforms.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "sokol/SokolSystem.h"
@@ -2671,11 +2672,10 @@ TEST_F(CortaoGpu, CustomPostReceivesScalarVisibilityEvenWhenLitUsesBentNormals){
     ASSERT_TRUE(debug.valid());
     const std::string path = "tests/cortao_visibility.frag";
     const ShaderKey key = ShaderPool::getShaderKey(ShaderType::POSTPROCESS, 0, ShaderPool::registerCustomShader(path));
-    const auto sources = ShaderVariantCompiler::resolveCustomShaderSources(path,
-        [&](const std::string& file, std::string& content){
-            if (file != path)
-                return false;
-            content = R"(#version 450
+    const auto readShader = [path](const std::string& file, std::string& content){
+        if (file != path)
+            return false;
+        content = R"(#version 450
 in vec2 v_texcoord;
 out vec4 frag_color;
 uniform texture2D u_ssaoTexture;
@@ -2688,8 +2688,9 @@ void main(){
     frag_color = textureLod(sampler2D(u_ssaoTexture, u_ssao_smp), uv, 0.0);
 }
 )";
-            return true;
-        }, ShaderType::POSTPROCESS);
+        return true;
+    };
+    const auto sources = ShaderVariantCompiler::resolveCustomShaderSources(path, readShader, ShaderType::POSTPROCESS);
     ASSERT_TRUE(sources.valid) << sources.error;
     ShaderData data;
     std::string error, log;
@@ -2700,7 +2701,13 @@ void main(){
             return ShaderBuildResult(data, ResourceLoadState::Finished);
         return RuntimeShaderCompiler::request(request);
     });
-    struct BuilderReset{ ~BuilderReset(){ ShaderPool::setShaderBuilder(nullptr); } } reset;
+    ShaderManifests::setForkReader(readShader);
+    struct BuilderReset{
+        ~BuilderReset(){
+            ShaderPool::setShaderBuilder(nullptr);
+            ShaderManifests::setForkReader(nullptr);
+        }
+    } reset;
     PostProcessPass post;
     post.shader = path;
     scene.setSSAODebug(false);
