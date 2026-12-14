@@ -23,6 +23,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <memory>
 #include <string>
@@ -709,6 +710,76 @@ TEST_F(CharacterControllerTest, MoveOnADeltaShorterThanJoltsMinimum){
     EXPECT_NEAR(oneMoved.x, 0.2f, 2.0e-3f) << "the reference move";
     EXPECT_NEAR(shortMoved.x, oneMoved.x, 2.0e-3f) << "the short-delta moves were lost";
     EXPECT_NEAR(shortMoved.y, oneMoved.y, 2.0e-3f);
+}
+
+// The same short-delta moves on a dynamic body weigh on it as the true delta does: Jolt adds the
+// character's weight x the swept time to its ground, so 20 moves of 50 us give it what one of 1 ms
+// does, not 20 ms of weight
+TEST_F(CharacterControllerTest, ShortDeltaMovesWeighOnADynamicGroundByTheirDelta){
+    floor();
+    const Entity shortGround = body(Vector3(0.0f, 0.5f, 0.0f), Vector3(4.0f, 1.0f, 4.0f), BodyType::DYNAMIC, Quaternion::IDENTITY, 10.0f);
+    const Entity oneGround = body(Vector3(0.0f, 0.5f, 10.0f), Vector3(4.0f, 1.0f, 4.0f), BodyType::DYNAMIC, Quaternion::IDENTITY, 10.0f);
+    const Entity shortSteps = controller(Vector3(0.0f, 1.0f, 0.0f));
+    const Entity oneStep = controller(Vector3(0.0f, 1.0f, 10.0f));
+    CharacterController shortController(scene.get(), shortSteps);
+    CharacterController oneController(scene.get(), oneStep);
+    steps(60);
+    ASSERT_TRUE(shortController.isGrounded());
+    ASSERT_TRUE(oneController.isGrounded());
+    ASSERT_EQ(component(shortSteps).groundEntity, shortGround);
+    ASSERT_EQ(component(oneStep).groundEntity, oneGround);
+    Rigidbody shortBody(scene.get(), shortGround);
+    Rigidbody oneBody(scene.get(), oneGround);
+    const float shortBefore = shortBody.getLinearVelocity().y;
+    const float oneBefore = oneBody.getLinearVelocity().y;
+
+    constexpr int MOVES = 20;
+    constexpr float SHORT_DT = 5.0e-5f;
+    const Vector3 motion(0.001f, 0.0f, 0.0f);
+    resolveTransforms();
+    Input::beginFixedStep();
+    Engine::setUpdateTime(SHORT_DT);
+    for (int i = 0; i < MOVES; i++)
+        shortController.move(motion);
+    Engine::setUpdateTime(SHORT_DT * MOVES);
+    oneController.move(motion * (float)MOVES);
+    Engine::setUpdateTime(CHARACTER_CONTROLLER_DT);
+    Input::endFixedStep();
+
+    // 70 kg x 9.81 m/s2 x 1 ms on 160 kg: about -4.3 mm/s
+    const float oneChange = oneBody.getLinearVelocity().y - oneBefore;
+    const float shortChange = shortBody.getLinearVelocity().y - shortBefore;
+    EXPECT_NEAR(oneChange, -70.0f * 9.81f * 1.0e-3f / 160.0f, 5.0e-4f) << "the reference weight";
+    EXPECT_NEAR(shortChange, oneChange, 5.0e-4f) << "the short moves weighed for longer than their delta";
+}
+
+// A delta of a millisecond or more is swept over itself, as before the short-delta sweep: one move
+// of 1/60 s and one of 1 ms, their exact state printed for a comparison with the code before
+TEST_F(CharacterControllerTest, MoveOnAMillisecondOrMoreIsSweptOverItsDelta){
+    floor();
+    const Entity walker = controller(Vector3(0.0f, 0.0f, 0.0f));
+    CharacterController cc(scene.get(), walker);
+    steps(30);
+    ASSERT_TRUE(cc.isGrounded());
+    const auto print = [&](const char* label){
+        const CharacterControllerComponent& c = component(walker);
+        const Vector3 p = position(walker);
+        std::printf("[ccdt-state] %s position %a %a %a velocity %a %a %a flags %d grounded %d\n", label, (double)p.x, (double)p.y, (double)p.z,
+                    (double)c.velocity.x, (double)c.velocity.y, (double)c.velocity.z, c.collisionFlags, c.isGrounded ? 1 : 0);
+    };
+    const Vector3 start = position(walker);
+    resolveTransforms();
+    Input::beginFixedStep();
+    cc.move(Vector3(0.05f, -0.01f, 0.02f));
+    print("1/60");
+    Engine::setUpdateTime(1.0e-3f);
+    cc.move(Vector3(0.002f, -0.001f, 0.0f));
+    print("1ms");
+    Engine::setUpdateTime(CHARACTER_CONTROLLER_DT);
+    Input::endFixedStep();
+    EXPECT_NEAR(position(walker).x - start.x, 0.052f, 1.0e-3f);
+    EXPECT_NEAR(position(walker).z - start.z, 0.02f, 1.0e-3f);
+    EXPECT_TRUE(cc.isGrounded());
 }
 
 TEST_F(CharacterControllerTest, AMoveAfterMoveKinematicStartsFromItsEnd){
