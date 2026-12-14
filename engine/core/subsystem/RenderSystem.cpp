@@ -1207,6 +1207,7 @@ RenderSystem::RenderSystem(Scene* scene): SubSystem(scene), atmosphere(this){
     postProcessLoaded = false;
     postProcessNeedReload = false;
     postProcessNeedUpdateUniforms = false;
+    postProcessNeedsSSAO = false;
     postProcessNeedsDepth = false;
     postProcessNeedsGBuffer = false;
 
@@ -2136,6 +2137,7 @@ void RenderSystem::fillFrameLighting(frame_t& frame, lit_frame_t& litFrame, cons
     litFrame.cameraForward_pcf = Vector4(frame.cameraDirection.x, frame.cameraDirection.y, frame.cameraDirection.z, pcfRadius);
     litFrame.viewport_ssao_envRotation = Vector4(viewport.x, viewport.y, viewport.z + 2.0f * viewport.w, environment.w);
     litFrame.environmentColor = Vector4(environment.x, environment.y, environment.z, 0.0f);
+    litFrame.ssaoViewport = Vector4();
 }
 
 //-----Unified lighting: per-object light lists-----
@@ -11007,6 +11009,8 @@ void RenderSystem::drawSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsi
         }
         // USE_SSAO (a fork of Lit without a manifest)
         if (properties & (1u << 21)){
+            if (rv().currentSSAOTexture)
+                ++rv().ssaoStats.receivers;
             render.addTexture(shaderData.getTextureIndex(TextureShaderType::SSAOTEXTURE), ShaderStageType::FRAGMENT,
                               rv().currentSSAOTexture ? rv().currentSSAOTexture : &emptyWhite);
         }
@@ -11373,6 +11377,29 @@ void RenderSystem::updateMainLodView(CameraComponent& camera, Transform& cameraT
 
 LodFrameStats RenderSystem::getLodStats() const{
     return primaryView.lodStatsDone;
+}
+
+SSAOFrameStats RenderSystem::getViewSSAOStats(uint32_t viewId) const{
+    if (viewId == SystemRender::FRAME_STATS_FRAME)
+        return primaryView.ssaoStats;
+#ifdef JASPERENGINE_EDITOR
+    auto it = secondaryViews.find(viewId);
+    if (it != secondaryViews.end())
+        return it->second->ssaoStats;
+#endif
+    return {};
+}
+
+void RenderSystem::setViewSSAOBypass(uint32_t viewId, bool bypass){
+    if (viewId == SystemRender::FRAME_STATS_FRAME){
+        primaryView.ssaoBypass = bypass;
+        return;
+    }
+#ifdef JASPERENGINE_EDITOR
+    // Releasing the button after a view has closed must not re-create it.
+    if (bypass || secondaryViews.find(viewId) != secondaryViews.end())
+        getSecondaryView(viewId).ssaoBypass = bypass;
+#endif
 }
 
 unsigned int RenderSystem::selectMeshLod(const MeshComponent& mesh, const LodView* view, float distance, float worldScale) const{
@@ -12774,6 +12801,8 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
                 // USE_SSAO (property bit 21): bind the screen-space AO texture for
                 // this view (blurred AO for the main camera, empty white otherwise)
                 if (mesh.submeshes[i].shaderProperties & (1u << 21)){
+                    if (rv().currentSSAOTexture)
+                        ++rv().ssaoStats.receivers;
                     ShaderData& ssaoShaderData = mesh.submeshes[i].shader.get()->shaderData;
                     render.addTexture(ssaoShaderData.getTextureIndex(TextureShaderType::SSAOTEXTURE), ShaderStageType::FRAGMENT,
                                       rv().currentSSAOTexture ? rv().currentSSAOTexture : &emptyWhite);
@@ -13251,9 +13280,10 @@ void RenderSystem::loadSSAO(){
 
     void* ndata[6]; size_t nsize[6];
     ndata[0] = (void*)noisePixels; nsize[0] = noiseDim * noiseDim * 4;
-    ssaoNoiseTexture.createTexture(
+    if (!ssaoNoiseTexture.createTexture(
             "ssao|noise", noiseDim, noiseDim, ColorFormat::RGBA, TextureType::TEXTURE_2D, 1, ndata, nsize,
-            TextureFilter::NEAREST, TextureFilter::NEAREST, TextureWrap::REPEAT, TextureWrap::REPEAT);
+            TextureFilter::NEAREST, TextureFilter::NEAREST, TextureWrap::REPEAT, TextureWrap::REPEAT))
+        return;
 
     // fullscreen ssao pass (vertexless: no attributes added)
     ssaoRender.beginLoad(PrimitiveType::TRIANGLES);
@@ -13261,8 +13291,11 @@ void RenderSystem::loadSSAO(){
     ssaoSlotParams = ssaoShader.get()->shaderData.getUniformBlockIndex(UniformBlockType::SSAO_FS_PARAMS);
     // a pass of the frame: created at once, never skipped (spec S32 §6.4)
     ssaoRender.setImmediatePipelines(true);
-    if (!ssaoRender.endLoad(PIP_EFFECT, false, true, CullingMode::BACK, WindingOrder::CCW))
+    if (!ssaoRender.endLoad(PIP_EFFECT, false, true, CullingMode::BACK, WindingOrder::CCW)){
+        ssaoRender.destroy();
+        ssaoNoiseTexture.destroyTexture();
         return;
+    }
 
     // fullscreen blur pass
     ssaoBlurRender.beginLoad(PrimitiveType::TRIANGLES);
@@ -13270,13 +13303,17 @@ void RenderSystem::loadSSAO(){
     ssaoBlurSlotParams = ssaoBlurShader.get()->shaderData.getUniformBlockIndex(UniformBlockType::SSAO_BLUR_FS_PARAMS);
     // a pass of the frame: created at once, never skipped (spec S32 §6.4)
     ssaoBlurRender.setImmediatePipelines(true);
-    if (!ssaoBlurRender.endLoad(PIP_EFFECT, false, true, CullingMode::BACK, WindingOrder::CCW))
+    if (!ssaoBlurRender.endLoad(PIP_EFFECT, false, true, CullingMode::BACK, WindingOrder::CCW)){
+        ssaoBlurRender.destroy();
+        ssaoRender.destroy();
+        ssaoNoiseTexture.destroyTexture();
         return;
+    }
 
     ssaoLoaded = true;
 }
 
-void RenderSystem::destroySSAO(){
+void RenderSystem::destroyClassicSSAO(){
     if (ssaoLoaded){
         ssaoRender.destroy();
         ssaoBlurRender.destroy();
@@ -13291,19 +13328,52 @@ void RenderSystem::destroySSAO(){
         ShaderPool::remove(ShaderType::SSAO_BLUR, 0);
     }
 
-    rv().ssaoDepthFramebuffer.destroy();
-    rv().ssaoFramebuffer.destroy();
-    rv().ssaoBlurFramebuffer.destroy();
-
-    rv().ssaoWidth = 0;
-    rv().ssaoHeight = 0;
+    auto release = [](RenderView& view){
+        view.ssaoFramebuffer.destroy();
+        view.ssaoBlurFramebuffer.destroy();
+    };
+    release(primaryView);
+#ifdef JASPERENGINE_EDITOR
+    for (auto& entry : secondaryViews)
+        release(*entry.second);
+#endif
     ssaoSlotParams = -1;
     ssaoBlurSlotParams = -1;
     ssaoLoaded = false;
-    rv().currentSSAOTexture = NULL;
 }
 
-void RenderSystem::createSSAODepthFramebuffer(unsigned int width, unsigned int height){
+void RenderSystem::destroyCortao(){
+    primaryView.cortao.reset();
+#ifdef JASPERENGINE_EDITOR
+    for (auto& entry : secondaryViews)
+        entry.second->cortao.reset();
+#endif
+    cortaoRenderer.reset();
+}
+
+void RenderSystem::destroySSAO(){
+    destroyClassicSSAO();
+    destroyCortao();
+    auto release = [](RenderView& view){
+        view.ssaoDepthFramebuffer.destroy();
+        view.currentSSAOTexture = nullptr;
+        view.ssaoStats = {};
+    };
+    release(primaryView);
+#ifdef JASPERENGINE_EDITOR
+    for (auto& entry : secondaryViews)
+        release(*entry.second);
+#endif
+}
+
+bool RenderSystem::ensureSSAODepth(unsigned int width, unsigned int height){
+    if (!width || !height)
+        return false;
+    Framebuffer& target = rv().ssaoDepthFramebuffer;
+    if (target.isCreated() && target.getWidth() == width && target.getHeight() == height &&
+            target.getNumColorAttachments() == (passPrepassNormals ? 2 : 1))
+        return true;
+    target.destroy();
     // depth pre-pass target: packed depth in color, sampled point-exact; and Cavity's normals
     // beside it while the pass asks for them (S100 R2)
     ColorFormat formats[2] = { ColorFormat::RGBA, ColorFormat::RGBA };
@@ -13318,28 +13388,17 @@ void RenderSystem::createSSAODepthFramebuffer(unsigned int width, unsigned int h
     rv().ssaoDepthFramebuffer.setDepthStencil(false);
     JE_GPU_ALLOC_SCOPE(PostFX, "SSAO");
     rv().ssaoDepthFramebuffer.create();
+    return target.isCreated();
 }
 
 bool RenderSystem::ensureSSAOFramebuffers(unsigned int width, unsigned int height){
-    if (width == 0 || height == 0)
+    if (!width || !height)
         return false;
-
-    // the depth pre-pass target takes Cavity's normals attachment while the pass asks for it
-    // (S100 R2, renderOpaqueDepth): only it changes when that comes or goes
-    const int depthAttachments = passPrepassNormals ? 2 : 1;
-    if (rv().ssaoFramebuffer.isCreated() && rv().ssaoBlurFramebuffer.isCreated() && rv().ssaoWidth == width && rv().ssaoHeight == height){
-        if (rv().ssaoDepthFramebuffer.isCreated() && rv().ssaoDepthFramebuffer.getNumColorAttachments() == depthAttachments)
-            return true;
-        rv().ssaoDepthFramebuffer.destroy();
-        createSSAODepthFramebuffer(width, height);
-        return rv().ssaoDepthFramebuffer.isCreated();
-    }
-
-    rv().ssaoDepthFramebuffer.destroy();
+    if (rv().ssaoFramebuffer.isCreated() && rv().ssaoBlurFramebuffer.isCreated() &&
+            rv().ssaoFramebuffer.getWidth() == width && rv().ssaoFramebuffer.getHeight() == height)
+        return true;
     rv().ssaoFramebuffer.destroy();
     rv().ssaoBlurFramebuffer.destroy();
-
-    createSSAODepthFramebuffer(width, height);
 
     rv().ssaoFramebuffer.setWidth(width);
     rv().ssaoFramebuffer.setHeight(height);
@@ -13363,45 +13422,21 @@ bool RenderSystem::ensureSSAOFramebuffers(unsigned int width, unsigned int heigh
     JE_GPU_ALLOC_SCOPE(PostFX, "SSAO");
     rv().ssaoBlurFramebuffer.create();
 
-    rv().ssaoWidth = width;
-    rv().ssaoHeight = height;
-
-    return rv().ssaoDepthFramebuffer.isCreated() && rv().ssaoFramebuffer.isCreated() && rv().ssaoBlurFramebuffer.isCreated();
+    return rv().ssaoFramebuffer.isCreated() && rv().ssaoBlurFramebuffer.isCreated();
 }
 
-TextureRender* RenderSystem::renderSSAO(CameraComponent& camera, bool fixedResolution, TextureRender* sharedDepth, Transform* perCameraTransform){
+bool RenderSystem::renderClassicSSAO(CameraComponent& camera, TextureRender* depthTexture, bool useGBufferNormal){
     loadSSAO();
-    if (!ssaoLoaded)
-        return nullptr;
+    const unsigned int w = depthTexture->getWidth();
+    const unsigned int h = depthTexture->getHeight();
+    if (!ssaoLoaded || !ensureSSAOFramebuffers(w, h))
+        return false;
 
-    unsigned int w = (unsigned int)targetViewRect().getWidth();
-    unsigned int h = (unsigned int)targetViewRect().getHeight();
-    if (fixedResolution){
-        // the main color pass renders into the fixed-resolution target, so the
-        // AO buffer must match it (meshes convert gl_FragCoord with these sizes)
-        w = fixedResolutionWidth();
-        h = fixedResolutionHeight();
-    }
-    if (!ensureSSAOFramebuffers(w, h))
-        return nullptr;
+    const Matrix4& renderProj = camera.projectionMatrix;
+    TextureRender* normalTexture = useGBufferNormal ?
+        &rv().gbufferFramebuffer.getRender().getColorAttachmentTexture(1) : depthTexture;
 
-    Matrix4 renderProj = camera.projectionMatrix;
-
-    // --- 1. depth + normal source: reuse the SSR G-buffer (packed depth in color[0],
-    // view-space normal in color[1]) when available, otherwise run the SSAO depth
-    // pre-pass and reconstruct the normal from the depth gradient in the shader ---
-    bool useGBufferNormal = (sharedDepth != nullptr);
-    TextureRender* depthTexture = sharedDepth;
-    TextureRender* normalTexture; // G-buffer normal when shared, else an unused placeholder
-    if (!depthTexture){
-        renderDepthPrePass(camera, perCameraTransform);
-        depthTexture = &rv().ssaoDepthFramebuffer.getRender().getColorTexture();
-        normalTexture = depthTexture; // placeholder binding; not sampled (params.w = 0)
-    }else{
-        normalTexture = &rv().gbufferFramebuffer.getRender().getColorAttachmentTexture(1);
-    }
-
-    // --- 2. ssao pass (kernel was filled once in loadSSAO) ---
+    // The sample kernel was filled once in loadSSAO.
     fs_ssao.projection = renderProj;
     fs_ssao.invProjection = renderProj.inverse();
     fs_ssao.params = Vector4(scene->getSSAORadius(), scene->getSSAOBias(), scene->getSSAOIntensity(), useGBufferNormal ? 1.0f : 0.0f);
@@ -13411,7 +13446,8 @@ TextureRender* RenderSystem::renderSSAO(CameraComponent& camera, bool fixedResol
     ssaoPassRender.setClearColor(Vector4(1.0, 1.0, 1.0, 1.0));
     ssaoPassRender.setLabel("ssao");
     ssaoPassRender.startRenderPass(&rv().ssaoFramebuffer.getRender());
-    if (ssaoRender.beginDraw(PIP_EFFECT)){
+    const bool evaluated = ssaoRender.beginDraw(PIP_EFFECT);
+    if (evaluated){
         ShaderData& sd = ssaoShader.get()->shaderData;
         ssaoRender.addTexture(sd.getTextureIndex(TextureShaderType::DEPTHTEXTURE), ShaderStageType::FRAGMENT, depthTexture);
         ssaoRender.addTexture(sd.getTextureIndex(TextureShaderType::GBUFFERTEXTURE), ShaderStageType::FRAGMENT, normalTexture);
@@ -13421,13 +13457,17 @@ TextureRender* RenderSystem::renderSSAO(CameraComponent& camera, bool fixedResol
     }
     ssaoPassRender.endRenderPass();
 
-    // --- 3. blur pass ---
+    if (!evaluated)
+        return false;
+    ++rv().ssaoStats.draws;
+
     fs_ssao_blur.texelSize = Vector4(1.0f / (float)w, 1.0f / (float)h, 0.0, 0.0);
 
     ssaoPassRender.setClearColor(Vector4(1.0, 1.0, 1.0, 1.0));
     ssaoPassRender.setLabel("ssao blur");
     ssaoPassRender.startRenderPass(&rv().ssaoBlurFramebuffer.getRender());
-    if (ssaoBlurRender.beginDraw(PIP_EFFECT)){
+    const bool blurred = ssaoBlurRender.beginDraw(PIP_EFFECT);
+    if (blurred){
         ShaderData& bd = ssaoBlurShader.get()->shaderData;
         ssaoBlurRender.addTexture(bd.getTextureIndex(TextureShaderType::SSAOTEXTURE), ShaderStageType::FRAGMENT, &rv().ssaoFramebuffer.getRender().getColorTexture());
         ssaoBlurRender.applyUniformBlock(ssaoBlurSlotParams, sizeof(fs_ssao_blur_t), &fs_ssao_blur);
@@ -13435,12 +13475,61 @@ TextureRender* RenderSystem::renderSSAO(CameraComponent& camera, bool fixedResol
     }
     ssaoPassRender.endRenderPass();
 
+    if (!blurred)
+        return false;
+    ++rv().ssaoStats.draws;
     rv().currentSSAOTexture = &rv().ssaoBlurFramebuffer.getRender().getColorTexture();
-    return depthTexture;
+    return true;
 }
 
-void RenderSystem::renderDepthPrePass(CameraComponent& camera, Transform* perCameraTransform){
-    renderOpaqueDepth(camera, rv().ssaoDepthFramebuffer, rv().ssaoWidth, rv().ssaoHeight, 0, &rv().lodView, perCameraTransform);
+TextureRender* RenderSystem::renderSSAO(CameraComponent& camera, TextureRender* depth, bool useGBufferNormal, bool scalarPost){
+    SSAOFrameStats& stats = rv().ssaoStats;
+    if (!depth){
+        stats.reason = "unavailable";
+        return nullptr;
+    }
+    const bool cortao = scene->getSSAOMethod() == SSAOMethod::CORTAO;
+    if (cortao && (useGBufferNormal || (passNormalsDepth == depth && passNormalsTexture))){
+        TextureRender* normal = useGBufferNormal ? &rv().gbufferFramebuffer.getRender().getColorAttachmentTexture(1) : passNormalsTexture;
+        TextureRender* fine = useGBufferNormal ? &rv().gbufferFramebuffer.getRender().getColorAttachmentTexture(3) : normal;
+        if (!cortaoRenderer)
+            cortaoRenderer = std::make_unique<CortaoRenderer>();
+        if (!rv().cortao)
+            rv().cortao = std::make_unique<CortaoView>();
+        const int quality = QualityResolver::ssaoQuality((int)scene->getSSAOQuality());
+        const CortaoInputs inputs{
+            camera.projectionMatrix, camera.viewMatrix, depth, normal, fine, useGBufferNormal,
+            camera.type != CameraType::CAMERA_PERSPECTIVE, scene->getSSAORadius(), scene->getSSAOIntensity(),
+            quality, scene->isSSAOHalfResolution(), scene->isSSAODepthPyramid(), scene->isSSAOBentNormals(),
+            scene->isSSAOTemporal(), scalarPost, drawCount
+        };
+        TextureRender* scalar = nullptr;
+        rv().currentSSAOTexture = cortaoRenderer->draw(*rv().cortao, inputs, stats, scalar);
+        if (rv().currentSSAOTexture){
+            stats.quality = quality == 2 ? "high" : (quality == 1 ? "medium" : "low");
+            if (ssaoShader || ssaoBlurShader)
+                destroyClassicSSAO();
+            return scalar;
+        }
+    }
+
+    // A depth variant or the CORTAO shaders may still be compiling. Only a
+    // complete Classic evaluation of this camera can stand in for them.
+    if (!renderClassicSSAO(camera, depth, useGBufferNormal)){
+        stats.reason = ShaderPool::isShaderBuildFailed(ShaderType::SSAO, 0) ||
+            ShaderPool::isShaderBuildFailed(ShaderType::SSAO_BLUR, 0) || ssaoLoaded ? "unavailable" : "pending";
+        return nullptr;
+    }
+    stats.active = true;
+    stats.effective = "classic";
+    stats.samples = SSAO_KERNEL_SIZE;
+    stats.width = stats.outputWidth = depth->getWidth();
+    stats.height = stats.outputHeight = depth->getHeight();
+    stats.normalSource = useGBufferNormal ? "gbuffer" : "reconstructed";
+    stats.rawPass = "ssao";
+    stats.finalPass = "ssao blur";
+    stats.reason = cortao ? "fallback" : "";
+    return rv().currentSSAOTexture;
 }
 
 void RenderSystem::renderOpaqueDepth(CameraComponent& camera, Framebuffer& target, unsigned int width, unsigned int height,
@@ -13552,9 +13641,10 @@ void RenderSystem::updateCavity(){
     const bool enabled = settings.cavityEnabled;
     // one global depth-variant change per toggle ('Cvn'); every mesh keeps drawing its old
     // depth programs until its new ones are built, and the pre-pass normals wait for them all
-    if (enabled != cavityNormalPrograms){
-        cavityNormalPrograms = enabled;
-        cavityNormalsPending = enabled;
+    const bool needsNormals = enabled || (qualitySSAO && scene->getSSAOMethod() == SSAOMethod::CORTAO);
+    if (needsNormals != cavityNormalPrograms){
+        cavityNormalPrograms = needsNormals;
+        cavityNormalsPending = needsNormals;
         needReloadMeshVariants();
     }
     if (cavityNormalsPending && cavityNormalProgramsReady())
@@ -13638,8 +13728,8 @@ bool RenderSystem::cavityNormalProgramsReady(){
 void RenderSystem::releaseCavityTargets(RenderView& view){
     view.sceneInputTargets.erase(std::remove_if(view.sceneInputTargets.begin(), view.sceneInputTargets.end(),
         [](const std::unique_ptr<SceneInputTarget>& target){ return target->normals; }), view.sceneInputTargets.end());
-    // (SSAO's pre-pass target takes its single attachment again when it next draws)
-    if (view.ssaoDepthFramebuffer.isCreated() && view.ssaoDepthFramebuffer.getNumColorAttachments() > 1)
+    // CORTAO can keep using this attachment after Cavity is switched off.
+    if (!cavityNormalPrograms && view.ssaoDepthFramebuffer.isCreated() && view.ssaoDepthFramebuffer.getNumColorAttachments() > 1)
         view.ssaoDepthFramebuffer.destroy();
 }
 
@@ -14560,7 +14650,7 @@ void RenderSystem::drawMeshGBuffer(GBufferDraw& record, const float cameraFar, c
 }
 
 void RenderSystem::renderGBufferPass(CameraComponent& camera){
-    // Same logical orientation as renderDepthPrePass: PIP_GBUFFER (like PIP_DEPTH)
+    // Same logical orientation as renderOpaqueDepth: PIP_GBUFFER (like PIP_DEPTH)
     // does not reverse winding on GL, so color[0] depth matches the depth pre-pass
     // and SSR's existing Y-flip logic applies unchanged. color[1] carries the
     // view-space normal (octahedral) + roughness + metallic at the same texel layout.
@@ -15024,7 +15114,8 @@ void RenderSystem::fillSSRComposite(CameraComponent& camera, bool flipDestinatio
 
     // how the colour pass stored the scene: linear light under the post-processing colour, which
     // the composite then applies (its own block), else display-encoded and passed through
-    fs_composite.sceneEncoding = Vector4(ssrLinearStore ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+    fs_composite.sceneEncoding = Vector4(ssrLinearStore ? 1.0f : 0.0f,
+        scene->getSSAOCombine() == SSAOCombine::MINIMUM ? 1.0f : 0.0f, 0.0f, 0.0f);
 }
 
 void RenderSystem::drawSSRComposite(const RenderTargetFormat& target, TextureRender* reflection, TextureRender* prefiltered){
@@ -15328,6 +15419,7 @@ void RenderSystem::loadPostProcess(){
     postProcessPasses.clear();
     postProcessNeedReload = false;
     postProcessLoaded = false;
+    postProcessNeedsSSAO = false;
     postProcessNeedsDepth = false;
     postProcessNeedsGBuffer = false;
     postProcessKeepsOriginal = false;
@@ -15371,6 +15463,8 @@ void RenderSystem::loadPostProcess(){
         pass.slotSSAO = sd.getTextureIndexByName("u_ssaoTexture");
         pass.slotOriginal = sd.getTextureIndexByName("u_originalSceneTexture");
 
+        if (pass.slotSSAO.first != -1)
+            postProcessNeedsSSAO = true;
         if (pass.slotDepth.first != -1)
             postProcessNeedsDepth = true;
         if (pass.slotGBuffer.first != -1)
@@ -15446,6 +15540,7 @@ void RenderSystem::destroyPostProcess(){
 
     rv().postProcessWidth = 0;
     rv().postProcessHeight = 0;
+    postProcessNeedsSSAO = false;
     postProcessNeedsDepth = false;
     postProcessNeedsGBuffer = false;
     postProcessKeepsOriginal = false;
@@ -15560,22 +15655,14 @@ void RenderSystem::renderPostProcessCopy(TextureRender* source, FramebufferRende
     postProcessPassRender.endRenderPass();
 }
 
-TextureRender* RenderSystem::renderPostProcess(FramebufferRender* destination, bool keepResult){
-    // depth is the SSR G-buffer or the chain's own pre-pass; the G-buffer
-    // normal/roughness only exists while SSR is on
-    TextureRender* depthTexture = &emptyBlack;
+TextureRender* RenderSystem::renderPostProcess(FramebufferRender* destination, bool keepResult, TextureRender* depth, TextureRender* visibility){
+    // A framebuffer may hold an earlier camera's output. Only use inputs produced
+    // for this pass, including the independent depth pre-pass when AO was bypassed.
+    TextureRender* depthTexture = depth ? depth : &emptyBlack;
+    TextureRender* ssaoTexture = visibility ? visibility : &emptyWhite;
     TextureRender* gbufferTexture = &emptyBlack;
-    if (postProcessNeedsGBuffer && rv().gbufferFramebuffer.isCreated()){
+    if (postProcessNeedsGBuffer && rv().gbufferFramebuffer.isCreated())
         gbufferTexture = &rv().gbufferFramebuffer.getRender().getColorAttachmentTexture(1);
-    }
-    if (postProcessNeedsDepth){
-        if (rv().gbufferFramebuffer.isCreated()){
-            depthTexture = &rv().gbufferFramebuffer.getRender().getColorAttachmentTexture(0);
-        }else if (rv().ssaoDepthFramebuffer.isCreated()){
-            depthTexture = &rv().ssaoDepthFramebuffer.getRender().getColorTexture();
-        }
-    }
-    TextureRender* ssaoTexture = rv().currentSSAOTexture ? rv().currentSSAOTexture : &emptyWhite;
 
     // the color pass (or the SSR composite) was redirected into buffer 0
     TextureRender* original = &rv().postProcessFramebuffer[0].getRender().getColorTexture();
@@ -20936,6 +21023,10 @@ void RenderSystem::update(double dt){
         postProcessingDirty = true;
         instanceViewsDirty = true;
     }
+    if (qualitySSAO && !qualitySSAONow)
+        destroySSAO();
+    else if (cortaoRenderer && scene->getSSAOMethod() != SSAOMethod::CORTAO)
+        destroyCortao();
     qualitySSAO = qualitySSAONow;
 
     int numLights = checkLightsAndShadow();
@@ -22084,6 +22175,8 @@ void RenderSystem::draw(){
 // component order. includeMain false leaves out the scene camera (a secondary view
 // draws its own camera instead).
 void RenderSystem::drawCameras(bool includeMain){
+    if (includeMain)
+        primaryView.ssaoStats.valid = false;
     auto cameras = scene->getComponentArray<CameraComponent>();
 
     // the blurred scene a view's passes may read is its base layer's of this frame
@@ -22553,6 +22646,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
 
     Framebuffer* target = targetFramebuffer();
     const Rect viewRect = targetViewRect();
+    const unsigned int cameraWidth = pass.renderToTexture ? camera.framebuffer->getWidth() : (unsigned int)viewRect.getWidth();
+    const unsigned int cameraHeight = pass.renderToTexture ? camera.framebuffer->getHeight() : (unsigned int)viewRect.getHeight();
 
     // The uber pass (shader library phase 4): the post-processed camera (as the post-process
     // chain: the main camera of the base layer, or a main camera drawing into a texture; the
@@ -22627,8 +22722,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         rv().ssr.stats.valid = false;
     if (isMainCamera && passWorld && scene->isSSREnabled() && (target || pass.renderToTexture || useFixedRes || useUber || swapchainRedirect)){
         loadSSR();
-        unsigned int sw = (unsigned int)viewRect.getWidth();
-        unsigned int sh = (unsigned int)viewRect.getHeight();
+        unsigned int sw = cameraWidth;
+        unsigned int sh = cameraHeight;
         if (useUber){
             // SSR composites into the uber pass's source, at the render scale
             sw = uberSceneWidth;
@@ -22664,9 +22759,13 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // it draws a visible opaque mesh differently (built-in programs: no library displacement or
     // clipping; no split mesh's opaque submeshes): then the pass makes its own.
     TextureRender* gbufferDepth = useSSR ? &rv().gbufferFramebuffer.getRender().getColorAttachmentTexture(0) : nullptr;
-    const bool gbufferSceneDepth = gbufferDepth && (sceneInputs & ShaderRequire_SceneDepth) &&
+    rv().currentSSAOTexture = nullptr;
+    const bool useSSAO = isMainCamera && passWorld && !rv().ssaoBypass && QualityResolver::ssao(scene->isSSAOEnabled());
+    const bool useCortao = useSSAO && scene->getSSAOMethod() == SSAOMethod::CORTAO;
+    const bool checkGBuffer = (sceneInputs & ShaderRequire_SceneDepth) || useSSAO || postSettings().cavityEnabled;
+    const bool gbufferMatches = gbufferDepth && checkGBuffer &&
         (gbufferDepthMismatch.empty() || !hasVisibleGBufferDepthMismatch(camera, isMainCamera ? 0 : -1));
-    TextureRender* sharedSceneDepth = gbufferSceneDepth ? gbufferDepth : nullptr;
+    TextureRender* sharedSceneDepth = gbufferMatches && ((sceneInputs & ShaderRequire_SceneDepth) || useSSAO) ? gbufferDepth : nullptr;
 
     // Cavity (S100): the main camera's, as the other post settings, in a 3D pass with a depth
     // test. Its normals come from the pass whose depth it reads (R2): SSR's G-buffer where its
@@ -22678,10 +22777,10 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
 #ifdef JASPERENGINE_EDITOR
     useCavity = useCavity && rv().drawMode != ViewDrawMode::OVERDRAW;
 #endif
-    const bool cavityGBuffer = useCavity && useSSR && (gbufferDepthMismatch.empty() || !hasVisibleGBufferDepthMismatch(camera, 0));
+    const bool cavityGBuffer = useCavity && gbufferMatches;
     if (useCavity && !cavityGBuffer && cavityNormalsPending)
         useCavity = false;
-    passPrepassNormals = useCavity && !cavityGBuffer;
+    passPrepassNormals = !gbufferMatches && (useCavity || (useCortao && !cavityNormalsPending));
     passNormalsDepth = nullptr;
     passNormalsTexture = nullptr;
     if (cavityHeld && isMainCamera && !passPrepassNormals)
@@ -22703,8 +22802,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             loadBlit();
         }
 
-        unsigned int pw = useSSR ? rv().ssrWidth : (unsigned int)viewRect.getWidth();
-        unsigned int ph = useSSR ? rv().ssrHeight : (unsigned int)viewRect.getHeight();
+        unsigned int pw = useSSR ? rv().ssrWidth : cameraWidth;
+        unsigned int ph = useSSR ? rv().ssrHeight : cameraHeight;
         if (useUber){
             // the chain runs before the uber pass, at the render scale, into its source
             pw = uberSceneWidth;
@@ -22717,13 +22816,6 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         if (postProcessLoaded && !postProcessPasses.empty() && (!needsBlit || blitLoaded)
                 && ensurePostProcessFramebuffers(pw, ph)){
             usePostProcess = true;
-
-            // a pass sampling depth needs the pre-pass when neither SSR nor SSAO ran
-            if (postProcessNeedsDepth && !useSSR && !QualityResolver::ssao(scene->isSSAOEnabled())
-                    && ensureSSAOFramebuffers(pw, ph)){
-                renderDepthPrePass(camera, perCameraMVP ? &cameraTransform : nullptr);
-                sharedSceneDepth = &rv().ssaoDepthFramebuffer.getRender().getColorTexture();
-            }
         }
     }
 
@@ -22753,17 +22845,6 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         rv().postSceneFramebuffer.destroy();
         rv().postSceneWidth = 0;
         rv().postSceneHeight = 0;
-    }
-
-    // Screen-space AO is produced once for the main camera before its color pass.
-    // When SSR is active its G-buffer already holds the camera depth (color[0]), so
-    // SSAO reuses it instead of running a second geometry pre-pass. Other cameras
-    // sample empty white (AO = 1) so their USE_SSAO meshes are unaffected.
-    rv().currentSSAOTexture = &emptyWhite;
-    if (isMainCamera && passWorld && QualityResolver::ssao(scene->isSSAOEnabled())){
-        TextureRender* ssaoDepth = renderSSAO(camera, useFixedRes, gbufferDepth, perCameraMVP ? &cameraTransform : nullptr);
-        if (ssaoDepth && (ssaoDepth != gbufferDepth || gbufferSceneDepth))
-            sharedSceneDepth = ssaoDepth;
     }
 
     // Exported builds whose scene reads the scene colour draw the scene camera offscreen
@@ -22828,6 +22909,59 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         }
         if (sceneInputs)
             sceneInputStats.passes++;
+    }
+
+    // Work in the actual colour viewport. A render scale, a fixed resolution, a camera
+    // image or a letterboxed view can all differ from the window and from one another.
+    TextureRender* postDepth = nullptr;
+    TextureRender* postVisibility = nullptr;
+    if (isMainCamera){
+        SSAOFrameStats& stats = rv().ssaoStats;
+        stats = {};
+        stats.valid = true;
+        stats.frame = FrameTimes::currentFrame();
+        stats.camera = pass.entity;
+        stats.enabled = scene->isSSAOEnabled();
+        stats.bypassed = rv().ssaoBypass;
+        if (scene->getSSAOMethod() == SSAOMethod::CORTAO){
+            stats.requested = "cortao";
+            const SSAOQuality quality = scene->getSSAOQuality();
+            stats.requestedQuality = quality == SSAOQuality::HIGH ? "high" : (quality == SSAOQuality::MEDIUM ? "medium" : "low");
+        }
+        const unsigned int width = (unsigned int)sceneInputViewport.getWidth();
+        const unsigned int height = (unsigned int)sceneInputViewport.getHeight();
+        const bool postReadsDepth = usePostProcess && postProcessNeedsDepth;
+        // A chain that asks only for depth needs neither AO output target. The
+        // pre-pass is shared with Cavity and on a G-buffer mismatch with scene depth.
+        if (useSSAO || postReadsDepth){
+            postDepth = (useSSAO && !gbufferMatches) ? nullptr : gbufferDepth;
+            if (!postDepth && ensureSSAODepth(width, height)){
+                renderOpaqueDepth(camera, rv().ssaoDepthFramebuffer, width, height, 0, &rv().lodView,
+                                  perCameraMVP ? &cameraTransform : nullptr);
+                postDepth = &rv().ssaoDepthFramebuffer.getRender().getColorTexture();
+                sharedSceneDepth = postDepth;
+            }
+        }
+        if (rv().ssaoDepthFramebuffer.isCreated() && (!postDepth || postDepth == gbufferDepth))
+            rv().ssaoDepthFramebuffer.destroy();
+
+        if (useSSAO){
+            postVisibility = renderSSAO(camera, postDepth, gbufferMatches, usePostProcess && postProcessNeedsSSAO);
+            lit_frame_t& lit = passLitFrameBlocks[POST_BLEND_OWN].lit;
+            lit.viewport_ssao_envRotation.x = ps().fs_lighting.viewportInfo.x = width ? 1.0f / (float)width : 0.0f;
+            lit.viewport_ssao_envRotation.y = ps().fs_lighting.viewportInfo.y = height ? 1.0f / (float)height : 0.0f;
+            const float row = Engine::isOpenGL() ? sceneInputViewport.getY() :
+                (float)sceneInputTargetHeight - sceneInputViewport.getY() - sceneInputViewport.getHeight();
+            lit.ssaoViewport = Vector4(sceneInputViewport.getX(), row,
+                scene->getSSAOCombine() == SSAOCombine::MINIMUM ? 1.0f : 0.0f, stats.bentNormals ? 1.0f : 0.0f);
+            for (auto& block : passLitFrameBlocks)
+                block.lit = lit;
+        }else{
+            if (rv().cortao)
+                rv().cortao->valid = false;
+            stats.reason = !passWorld ? "no_camera" : !stats.enabled ? "disabled" :
+                stats.bypassed ? "bypassed" : "tier_disabled";
+        }
     }
 
     // S57: the pass's screen-tile lists, built by a job while the passes below are recorded
@@ -22901,9 +23035,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
 
     // Cavity's depth and normals: the G-buffer's (the colour pass's size, ssrWidth), or those of
     // a depth pre-pass above of the colour pass's size, else a pre-pass of its own (S100 D7), which
-    // the scene depth's readers then share. (SSAO's pre-pass is the view's size, which the
-    // colour pass is not at a render scale below 1 or with fixed resolution: its texels would not
-    // be the pixels Cavity writes)
+    // the scene depth's readers then share.
     TextureRender* cavityDepth = nullptr;
     TextureRender* cavityNormals = nullptr;
     TextureRender* cavityNormalsFine = nullptr;
@@ -24124,8 +24256,11 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // buffer 0 now holds the scene color (or the SSR composite)
     TextureRender* chainResult = nullptr;
     if (usePostProcess){
-        chainResult = renderPostProcess(postDestination, uberReadsChain);
+        chainResult = renderPostProcess(postDestination, uberReadsChain, postDepth, postVisibility);
     }
+    if (isMainCamera && rv().ssaoStats.active && !rv().ssaoStats.receivers && !*rv().ssaoStats.reason)
+        rv().ssaoStats.reason = "no_lit_receiver";
+    rv().currentSSAOTexture = nullptr;
 
     // The uber pass: the scene (and what SSR and the chain made of it) to the real destination,
     // upscaled; with fixed resolution it is that blit. Layer scenes draw after this (load
@@ -24854,8 +24989,8 @@ void RenderSystem::destroyRenderView(RenderView& view){
     view.ssaoDepthFramebuffer.destroy();
     view.ssaoFramebuffer.destroy();
     view.ssaoBlurFramebuffer.destroy();
-    view.ssaoWidth = 0;
-    view.ssaoHeight = 0;
+    view.cortao.reset();
+    view.ssaoStats = {};
     view.currentSSAOTexture = nullptr;
 
     view.gbufferFramebuffer.destroy();
