@@ -215,7 +215,8 @@ async def test_baked_texture_ao_from_lighting_window(ed: Editor):
     await ed.call("select_entities", scene=sid, entities=[floor])
     await ed.call("run_command", id="lighting.bakedAO")
     ui = ui_input.for_editor(ed)
-    path = ed.project / "assets/textures/AOReceiver_AO.png"
+    # This harness uses a flat project. Its assets root is the project itself.
+    path = ed.project / "textures/AOReceiver_AO.png"
 
     async def binding():
         key = "submeshes[0].material"
