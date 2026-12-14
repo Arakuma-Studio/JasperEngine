@@ -7,7 +7,8 @@ tile), its group hidden until tool_groups enables it, and the LOD numbers of get
 Vertex colors (docs/specs/V1-vertex-colors.md R120-R124, AC6, AC7): edit_mesh_colors' result and
 next, dry runs and failed batches that write nothing, undo and redo by hash, sample_mesh_colors'
 element cap and the editor selection, from_texture on a 4-colour checker with hard edges, the
-Vertex Color draw mode, get_model_info's facts, bake_mesh_colors' model and the CLI's schema.
+Vertex Color draw mode, get_model_info's facts, bake_mesh_colors' model and direct texture AO,
+and the CLI's schema.
 
 Material channel draw modes (docs/specs/scene-rendering-controls.md R25-R31, AC14): every key accepted and
 drawn unlike Shaded, kept in the workspace by name, a hook-less library shader named in next.
@@ -25,6 +26,7 @@ Runs in one new empty project; tests run in order and share the editor.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import math
@@ -855,3 +857,72 @@ async def test_baked_ao_reads_lit_mask_before_baking(ed: Editor):
     ed.check_eq([stats["min"][i] for i in (0, 2, 3)], [1, 1, 1], "the other channels are untouched")
     await ed.call("undo", scene=sid)
     ed.check_eq(await target(), info, "one undo restores the unpainted mesh and keeps the material")
+
+
+async def test_baked_ao_texture_preview_guard_and_assignment(ed: Editor):
+    """Direct UV-space AO sees a small blocker between the four vertices of an unpainted plane."""
+    ed.require_tools("bake_mesh_colors")
+    sid = (await ed.call("create_scene", name="TextureAO", type="3D"))["scene"]["id"]
+    await ed.call("select_scene", scene=sid)
+    floor = (await ed.call("create_entity", scene=sid, type="plane", name="Floor", scale=[0.1, 1, 0.1]))["entity_id"]
+    block = (await ed.call("create_entity", scene=sid, type="cube", name="Block",
+                           position=[0, 0.25, 0], scale=[0.36, 0.4, 0.36]))["entity_id"]
+    await ed.call("set_properties", scene=sid, entity=block, values={"mesh": {"contributeBakedLighting": True}})
+
+    async def occlusion_texture():
+        prop = "submeshes[0].material.occlusionTexture"
+        got = await ed.call("get_entity", scene=sid, entity=floor, components=["mesh"], properties=[prop], detail="values")
+        return got["components"]["mesh"][prop]
+
+    tool = "bake_mesh_colors"
+    args = {"scene": sid, "entity": floor, "output": "ambient_occlusion", "size": 32, "rays": 32, "seed": 7}
+    path = "textures/FloorAO.png"
+    file = ed.project / path
+    before = await occlusion_texture()
+    queued = await ed.call(tool, args, dry_run=True, size=257, rays=1, wait=False)
+    for _ in range(600):
+        job = await ed.call_raw("get_job", {"job_id": queued["job_id"]})
+        if job.value["status"] != "running":
+            break
+        await asyncio.sleep(0.1)
+    ed.check_eq(job.value["status"], "succeeded", job.text)
+    isolated = job.value["result"]
+    ed.check_eq(isolated["stats"]["min"], 1, "self scope ignores the block")
+    ed.check(job.images and pngdiff.decode(job.images[0][0])[:2] == (256, 256), "get_job returns a bounded preview")
+    args.update(scope="scene", distance=1, uv_set=0, padding=2, target=0)
+    preview = await ed.call_raw(tool, {**args, "dry_run": True, "path": path})
+    ed.check(not preview.is_error and preview.images, preview.text)
+    data = preview.value
+    ed.check(data["dry_run"] and not data["assigned"] and len(data["hash"]) == 16, f"{data}")
+    ed.check_eq((data["covered"], data["padded"]), (32 * 32, 0), "the plane fills UV0")
+    stats = data["stats"]
+    ed.check(0 <= stats["min"] < stats["mean"] < stats["max"] <= 1, f"scene visibility: {stats}")
+    width, height, rgba = pngdiff.decode(preview.images[0][0])
+    ed.check_eq((width, height), (32, 32), "a small preview is full resolution")
+    ed.check(rgba[4 * (16 * width + 16)] < rgba[0], "the block darkens the center")
+    await ed.check_error(tool, args, path=path, expected_hash=isolated["hash"], contains="hash")
+    await ed.check_error(tool, args, contains="path")
+    await ed.check_error(tool, args, path="../FloorAO.png", contains="path")
+    for field, invalid in (("seed", -1), ("distance", 0), ("size", 4097), ("rays", 0), ("uv_set", 2),
+                           ("target", {"index": 0, "submesh": 1}), ("dry_run", "false"), ("assign", "false"),
+                           ("scope", "world"), ("expected_hash", "")):
+        await ed.check_error(tool, args, path=path, contains=field, **{field: invalid})
+    await ed.check_error(tool, args, path=path, output="texture", dry_run=True, contains="dry_run")
+    ed.check(not file.exists() and await occlusion_texture() == before, "previews and rejected writes leave no changes")
+
+    result = await ed.call(tool, args, path=path, expected_hash=data["hash"])
+    ed.check(result["assigned"] and result["hash"] == data["hash"], f"the approved map: {result}")
+    ed.check(pngdiff.decode(file.read_bytes())[2] == rgba, "the preview matches every exported pixel")
+    ed.check(path in str(await occlusion_texture()), "the material uses the new texture")
+    ed.check(not (await ed.call("get_entity", scene=sid, entity=floor))["vertex_colors"][0]["painted"], "still unpainted")
+    await ed.call("undo", scene=sid)
+    ed.check_eq(await occlusion_texture(), before, "one undo restores the material")
+    ed.check(file.is_file(), "undo leaves the exported asset in place")
+    await ed.call("redo", scene=sid)
+    ed.check(path in str(await occlusion_texture()), "redo reassigns it")
+    await ed.check_error(tool, args, path=path, assign=False)
+    other = "textures/OtherAO.png"
+    await ed.check_error(tool, args, path=other)
+    exported = await ed.call(tool, args, path=other, assign=False)
+    ed.check(not exported["assigned"] and (ed.project / other).is_file(), "file-only export with an occupied map")
+    ed.check(path in str(await occlusion_texture()), "the existing assignment stays in place")
