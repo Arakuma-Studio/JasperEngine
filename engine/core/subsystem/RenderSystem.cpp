@@ -14712,6 +14712,10 @@ void RenderSystem::renderGBufferPass(CameraComponent& camera){
         MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
         if (!transform.visible || mesh.isTransparent() || !isRenderActive(entity, signature) || !isLayerVisible(entity, camera.cullingMask))
             continue;
+        // Match the colour and depth passes. A screen showing this camera's
+        // own texture must not occlude surfaces in the shared G-buffer.
+        if (samplesCameraTarget(camera, mesh))
+            continue;
 
         GBufferDraw record;
         if (!collectGBufferDraw(entity, mesh, transform, camera, record))
