@@ -1010,6 +1010,11 @@ namespace jasperengine::editor {
         static std::vector<std::string> androidManifestPermissions(const Project& project, const AndroidProjectSettings& android,
                                                                     bool development, const fs::path& codeRoot,
                                                                     const std::vector<fs::path>& codeDirs, bool report = true);
+        // Project Settings > Player > Allow Insecure HTTP (plain http://) as every route of a build declares it to the
+        // platform: Android's network security config (localhost always; other hosts only when allowed) and Apple's
+        // App Transport Security in an Info.plist (local networking, or arbitrary loads when allowed)
+        static std::string androidNetworkSecurityConfig(bool allowInsecureHttp);
+        static void writeAppTransportSecurity(std::string& plist, bool allowInsecureHttp);
         static std::string escapeXml(const std::string& value);
         // a prebuilt web page: the markers filled, the head additions of the Compile shell, the loader tag
         static std::string composeWebPage(std::string page, const std::string& title, const std::string& headInclude, bool resize,

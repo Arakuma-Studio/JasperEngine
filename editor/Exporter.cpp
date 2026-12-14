@@ -733,15 +733,6 @@ namespace {
         plist.insert(dictEnd, text);
     }
 
-    // App Transport Security from Project Settings > Player > Allow Insecure HTTP. Apple ignores
-    // NSAllowsArbitraryLoads when NSAllowsLocalNetworking is there too, so only one is written:
-    // arbitrary loads (any http://, localhost included) or local networking alone.
-    void writeAppTransportSecurity(std::string& plist, bool allowInsecureHttp) {
-        replacePlistDictValue(plist, "NSAppTransportSecurity", allowInsecureHttp
-            ? "\t\t<key>NSAllowsArbitraryLoads</key>\n\t\t<true/>\n"
-            : "\t\t<key>NSAllowsLocalNetworking</key>\n\t\t<true/>\n");
-    }
-
     std::array<int, 4> parseWindowsVersion(const std::string& value) {
         std::array<int, 4> parts{1, 0, 0, 0};
         size_t start = 0;
@@ -6764,18 +6755,7 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     // The cleartext policy Http enforces itself (player.allow_insecure_http), declared to Android
     // too: localhost / 127.0.0.1 always, other hosts only when insecure HTTP is allowed
     {
-        const bool cleartext = settings->getApplicationSettings().allowInsecureHttp;
-        std::string config;
-        config += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
-        config += "<!-- Written by the export from Project Settings > Player > Allow Insecure HTTP -->\n";
-        config += "<network-security-config>\n";
-        config += std::string("    <base-config cleartextTrafficPermitted=\"") + (cleartext ? "true" : "false") + "\"/>\n";
-        config += "    <domain-config cleartextTrafficPermitted=\"true\">\n";
-        config += "        <domain includeSubdomains=\"false\">localhost</domain>\n";
-        config += "        <domain includeSubdomains=\"false\">127.0.0.1</domain>\n";
-        config += "        <domain includeSubdomains=\"false\">::1</domain>\n";
-        config += "    </domain-config>\n";
-        config += "</network-security-config>\n";
+        const std::string config = androidNetworkSecurityConfig(settings->getApplicationSettings().allowInsecureHttp);
         const fs::path xmlDir = androidAppDir / "src" / "main" / "res" / "xml";
         std::error_code xmlError;
         fs::create_directories(xmlDir, xmlError);
@@ -8288,6 +8268,8 @@ bool editor::Exporter::addNativeToIosPlayer(const fs::path& projectDir) {
         return false;
     }
     if (!plist.empty()) {
+        // App Transport Security (Player > Allow Insecure HTTP), then the entries, as the source export writes them
+        writeAppTransportSecurity(plist, settings->getApplicationSettings().allowInsecureHttp);
         writeNativePlistEntries(plist, ios.plistEntries, ios.plistXml);
         if (FileUtils::writeFile(plistFile, plist) == FileUtils::WriteResult::Failed) {
             setError("Cannot write " + plistFile.string());
@@ -9001,6 +8983,29 @@ std::string editor::Exporter::getCMakeGraphicBackend(::jasperengine::ShaderBacke
 
 const char* editor::Exporter::androidPermissionName(const std::string& key) {
     return androidPermissionManifestName(key);
+}
+
+// Apple ignores NSAllowsArbitraryLoads when NSAllowsLocalNetworking is there too, so only one is
+// written: arbitrary loads (any http://, localhost included) or local networking alone
+void editor::Exporter::writeAppTransportSecurity(std::string& plist, bool allowInsecureHttp) {
+    replacePlistDictValue(plist, "NSAppTransportSecurity", allowInsecureHttp
+        ? "\t\t<key>NSAllowsArbitraryLoads</key>\n\t\t<true/>\n"
+        : "\t\t<key>NSAllowsLocalNetworking</key>\n\t\t<true/>\n");
+}
+
+std::string editor::Exporter::androidNetworkSecurityConfig(bool allowInsecureHttp) {
+    std::string config;
+    config += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
+    config += "<!-- Written by the export from Project Settings > Player > Allow Insecure HTTP -->\n";
+    config += "<network-security-config>\n";
+    config += std::string("    <base-config cleartextTrafficPermitted=\"") + (allowInsecureHttp ? "true" : "false") + "\"/>\n";
+    config += "    <domain-config cleartextTrafficPermitted=\"true\">\n";
+    config += "        <domain includeSubdomains=\"false\">localhost</domain>\n";
+    config += "        <domain includeSubdomains=\"false\">127.0.0.1</domain>\n";
+    config += "        <domain includeSubdomains=\"false\">::1</domain>\n";
+    config += "    </domain-config>\n";
+    config += "</network-security-config>\n";
+    return config;
 }
 
 std::string editor::Exporter::escapeXml(const std::string& value) {
