@@ -822,3 +822,36 @@ async def test_a_script_assigns_a_mesh_asset(ed: Editor):
     value = r["values"][0]
     ed.check_eq(value["asset"], "meshes/ring.mesh", f"{r}")
     ed.check(abs(value["width"] - 3.0) < 0.01, f"the torus (radius 1, ring 0.5) at once: {r}")
+
+
+async def test_baked_ao_reads_lit_mask_before_baking(ed: Editor):
+    """The channel the material reads is independent of whether the mesh has been painted."""
+    sid = (await ed.call("create_scene", name="VertexAO", type="3D"))["scene"]["id"]
+    await ed.call("select_scene", scene=sid)
+    floor = (await ed.call("create_entity", scene=sid, type="plane", name="Receiver", scale=[0.1, 1, 0.1]))["entity_id"]
+    roof = (await ed.call("create_entity", scene=sid, type="cube", name="Roof",
+                          position=[0, 0.75, 0], scale=[5, 1, 5]))["entity_id"]
+    await ed.call("set_properties", scene=sid, entity=roof, values={"mesh": {"contributeBakedLighting": True}})
+
+    async def target():
+        return (await ed.call("get_entity", scene=sid, entity=floor))["vertex_colors"][0]
+
+    fresh = await target()
+    ed.check(fresh.get("can_use_alpha_for_occlusion"), f"a fresh local Lit material offers alpha: {fresh}")
+    ed.check_eq(fresh["occlusion_channels"], "", "a fresh material has no mapped mask")
+    prefix = f"submeshes[{fresh['mesh_submesh']}].material.pbr.vertexColor."
+    await ed.call("set_properties", scene=sid, entity=fresh["mesh"], values={"mesh": {prefix + "use": "masks", prefix + "g": "occlusion"}})
+    info = await target()
+    ed.check_eq(info.get("occlusion_channels"), "g", f"the active Lit mask before baking: {info}")
+    ed.check(not info["can_use_alpha_for_occlusion"], "leave custom mask assignments alone")
+    ed.check(not info["painted"], "mapping a mask writes no colors")
+    op = {"op": "bake_ao", "scope": "scene", "channels": info["occlusion_channels"], "distance": 1, "rays": 64, "seed": 7}
+    preview = await ed.call("edit_mesh_colors", scene=sid, entity=floor, ops=[op], dry_run=True, hash=True)
+    ed.check(not (await target())["painted"], "the preview writes no colors")
+    result = await ed.call("edit_mesh_colors", scene=sid, entity=floor, ops=[op], hash=True)
+    ed.check_eq(result["targets"][0]["hash"], preview["targets"][0]["hash"], "preview and bake agree")
+    stats = (await ed.call("sample_mesh_colors", scene=sid, entity=floor))["targets"][0]["stats"]
+    ed.check(stats["max"][1] < 0.5, f"the roof covers the receiver: {stats}")
+    ed.check_eq([stats["min"][i] for i in (0, 2, 3)], [1, 1, 1], "the other channels are untouched")
+    await ed.call("undo", scene=sid)
+    ed.check_eq(await target(), info, "one undo restores the unpainted mesh and keeps the material")

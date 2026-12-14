@@ -17,6 +17,39 @@ is the Baked lighting section of `docs/mcp/guide/lighting.md` (`jasper://docs/li
 the effect set, the pattern shapes and the presets come from Dynamic Lighting by Henry de Jongh (MIT,
 credited in `NOTICE.md`).
 
+## Baked ambient occlusion
+
+In a stopped 3D scene, search for **baked AO** or open **Window > Rendering > Lighting >
+Baked Ambient Occlusion**. The **Baked Ambient Occlusion...** button under **Mesh Renderer >
+Lighting**, **Model** or the scene's **Ambient Occlusion (SSAO)** opens the same controls.
+
+AO darkens creases and contact areas in ambient light and reflections. Jasper traces rays
+from the mesh and stores the result in vertex colors. The result works from every camera
+and needs no lightmap UVs. Detail depends on the number and spacing of vertices.
+
+1. Select the meshes or models in the Hierarchy. For a fresh Lit mesh, **Use A for
+   Occlusion** maps vertex alpha to Occlusion and keeps RGB tint. This changes the
+   material in its own undo step. If alpha already controls opacity, if a material is
+   shared, or if you have existing paint or custom masks,
+   choose a free channel in **Material > Vertex Color > Use > Masks** and set it to
+   **Occlusion**. Check any other uses of that channel first.
+2. Set **Scope** to **Object** for self-shadowing or **Scene** to include nearby meshes
+   with **Contribute Baked Lighting** and **Cast Shadows** enabled. Set **Max Distance**
+   in world units. More **Rays** reduce noise. Keep the **Seed** to repeat the sampling.
+3. **Bake AO** replaces the mapped channel on each selected mesh in one undo step.
+   When the selected meshes use the same channel, **Show Mask** displays it in the Scene
+   view. White means fully exposed, black fully occluded. **Show Shaded** returns to the
+   lit scene. Bake again after changing the geometry or moving a scene caster.
+
+The scene's **Generate Lighting** and **Clear Baked Data** leave vertex colors alone.
+For partial selections, blending or custom shaders, open **Vertex Paint > Generate & Bake >
+Ambient Occlusion** and check **Output**. **Material Occlusion** follows each Lit material's
+mask. **Vertex Paint** writes the displayed brush channels. Opening the generator from
+Lighting with a mapped mask selects **Material Occlusion** and leaves the brush unchanged.
+
+Screen Space Ambient Occlusion updates each frame and can darken the same contacts
+again. Check the combined result in Shaded view.
+
 ## Mixed lights
 
 Inspector > Light > **Mode**: **Realtime** (the default) or **Mixed** (Unity's Mixed with
@@ -251,6 +284,8 @@ light shafts) takes its shadow in the fog from its depth tile, so it does not sc
 
 Window > Rendering > Lighting, for the selected 3D scene.
 
+- **[Baked Ambient Occlusion](#baked-ambient-occlusion)** writes contact shading into a
+  vertex channel on the selection. Its **Bake AO** action has its own progress and cancel button.
 - **Settings** (saved in the scene, undoable): **Texels Per Meter** (1 to 256, default 32),
   **Max Atlas Size** (512, 1024, 2048 or 4096), **Mask Channels** (4, 8, 12 or 16: how many Mixed
   lights may overlap at one point, default 8), **Bounce Channels** (0, 4 or 8, default 4), **Bounce

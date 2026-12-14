@@ -202,3 +202,88 @@ async def test_inspector_shadow_rows_undo(ed: Editor):
         got = await ed.call("get_entity", scene=sid, entity=cube, components=["mesh"])
         return harness.find_key(got, "staticShadowCaster")
     await edit_and_undo(ed, sid, "static_shadow_caster", static_flag, lambda: _click_label(ui, STATIC_SHADOW_CASTER), differs)
+
+
+async def test_baked_ao_from_lighting_window(ed: Editor):
+    """Set up a fresh mesh beside a mapped one and bake both masks together, then undo both steps."""
+    sid = (await ed.call("create_scene", name="LightingAO", type="3D", path="scenes/LightingAO"))["scene"]["id"]
+    await ed.call("select_scene", scene=sid)
+    await ed.call("select_entities", scene=sid, entities=[])
+    await ed.call("set_scene_settings", scene=sid, settings={"ssao_enabled": True, "ssao_radius": 1.27})
+    settings = await ed.call("get_scene_settings", scene=sid)
+    ui = ui_input.for_editor(ed)
+    await ui.click_revealed("Baked Ambient Occlusion...", "Inspector")
+    ed.check(await ui.find("Baked Ambient Occlusion", "Lighting"), "scene AO links to Lighting")
+    ed.check(not await ui.find("Bake AO", "Lighting", frames=2), "nothing to bake without a mesh")
+    cube = (await ed.call("create_entity", scene=sid, type="cube", name="Receiver"))["entity_id"]
+    other = (await ed.call("create_entity", scene=sid, type="cube", name="Mapped"))["entity_id"]
+    prefix = "submeshes[0].material.pbr.vertexColor."
+    await ed.call("set_properties", scene=sid, entity=other, values={"mesh": {prefix + "use": "masks", prefix + "b": "occlusion"}})
+    await ed.call("edit_mesh_colors", scene=sid, entity=other,
+                  ops=[{"op": "fill", "target": {"kind": "all"}, "channels": "rgba", "value": "#FF000000"}])
+    await ed.call("select_entities", scene=sid, entities=[cube, other])
+
+    async def target():
+        return (await ed.call("get_entity", scene=sid, entity=cube))["vertex_colors"][0]
+
+    before = await target()
+    await ui.click_item("Baked Ambient Occlusion", "Lighting")
+    ed.check(not await ui.find("Use A for Occlusion", "Lighting", frames=2), "collapsed")
+    await ed.call("run_command", id="lighting.bakedAO")
+    await ui.click_item("Use A for Occlusion", "Lighting")
+    mapped = await target()
+    ed.check_eq(mapped.get("occlusion_channels"), "a", "the setup button maps alpha to Lit occlusion")
+    ed.check(not mapped["painted"], "choosing a channel does not paint it")
+    await ui.click_item("Bake AO", "Lighting")
+    for _ in range(120):
+        if (await target())["painted"]:
+            break
+        await ui.frames(2)
+    ed.check((await target())["painted"], "the bake completed")
+    ed.check("Bake AO" in await undo_label(ed), "a named step for the bake")
+    stats = (await ed.call("sample_mesh_colors", scene=sid, entity=other))["targets"][0]["stats"]
+    ed.check_eq(stats["min"], [1, 0, 1, 0], "the second mesh gets AO in B and keeps its alpha")
+    # Check the two edit steps before changing selection, which has its own undo history.
+    await ed.call("undo", scene=sid)
+    ed.check_eq(await target(), mapped, "one undo restores the mesh")
+    stats = (await ed.call("sample_mesh_colors", scene=sid, entity=other))["targets"][0]["stats"]
+    ed.check_eq(stats["max"], [1, 0, 0, 0], "the same undo restores the other mesh")
+    await ed.call("undo", scene=sid)
+    ed.check_eq(await target(), before, "the second undo restores the material")
+    await ed.call("redo", scene=sid)
+    await ed.call("redo", scene=sid)
+    ed.check((await target())["painted"], "redo restores the bake")
+    await ed.call("select_entities", scene=sid, entities=[cube])
+    await ui.click_item("Show Mask", "Lighting")
+    display = (await ed.call("set_scene_camera", scene=sid))["display"]
+    ed.check_eq(display["draw_mode"], "vertex_color", "show the stored values")
+    ed.check_eq(display["vertex_color_channel"], "a", "preview the baked mask")
+    await ed.call("select_entities", scene=sid, entities=[])
+    await ui.click_item("Show Shaded", "Lighting")
+    display = (await ed.call("set_scene_camera", scene=sid))["display"]
+    ed.check_eq(display["draw_mode"], "shaded", "return to the lit scene")
+    ed.check_eq(await ed.call("get_scene_settings", scene=sid), settings, "baked AO leaves SSAO and scene settings alone")
+
+
+async def test_baked_ao_keeps_the_mask_in_vertex_paint(ed: Editor):
+    """Opening the advanced generator from Lighting must not silently switch to the RGB brush."""
+    sid = (await ed.call("create_scene", name="MaskAO", type="3D", path="scenes/MaskAO"))["scene"]["id"]
+    await ed.call("select_scene", scene=sid)
+    cube = (await ed.call("create_entity", scene=sid, type="cube", name="Receiver"))["entity_id"]
+    prefix = "submeshes[0].material.pbr.vertexColor."
+    await ed.call("set_properties", scene=sid, entity=cube, values={"mesh": {prefix + "use": "masks", prefix + "a": "occlusion"}})
+    await ed.call("edit_mesh_colors", scene=sid, entity=cube,
+                  ops=[{"op": "fill", "target": {"kind": "all"}, "channels": "rgba", "value": "#FF000000"}])
+    await ed.call("select_entities", scene=sid, entities=[cube])
+    ui = ui_input.for_editor(ed)
+    await ui.click_revealed("Baked Ambient Occlusion...", "Inspector")
+    await ui.click_item("Vertex Paint...", "Lighting")
+    await ui.click_item("Apply", "Vertex Paint: Ambient Occlusion")
+    for _ in range(120):
+        if "Bake AO" in await undo_label(ed):
+            break
+        await ui.frames(2)
+    ed.check("Bake AO" in await undo_label(ed), "the advanced bake completed")
+    stats = (await ed.call("sample_mesh_colors", scene=sid, entity=cube))["targets"][0]["stats"]
+    ed.check_eq(stats["max"][:3], [1, 0, 0], "the existing red tint is unchanged")
+    ed.check_eq(stats["min"][3], 1, "the convex box is fully exposed in A")

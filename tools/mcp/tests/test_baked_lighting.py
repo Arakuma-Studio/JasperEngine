@@ -52,6 +52,25 @@ async def test_group_hidden_until_enabled(ed: Editor):
         ed.check(name in listed, f"{name} is listed once lighting is enabled")
 
 
+async def test_baked_ao_in_command_search(ed: Editor):
+    for query in ("baked AO", "baked ambient occlusion"):
+        results = (await ed.call("search_editor", query=query, limit=5))["results"]
+        keys = [row["key"] for row in results]
+        ed.check("command:lighting.bakedAO" in keys, f"Search opens the AO section for {query}: {keys}")
+
+
+async def test_baked_ao_is_findable_from_lighting(ed: Editor):
+    groups = (await ed.call("tool_groups", enable=["lighting"]))["groups"]
+    meshes = [group for group in groups if group["name"] == "meshes"]
+    ed.check_eq(len(meshes), 1, "one place to discover the mesh tools")
+    ed.check("ambient occlusion" in meshes[0]["description"].lower(), meshes[0]["description"])
+    lighting = next(t for t in await ed.tools(groups=None) if t.name == "bake_lighting")
+    ed.check("edit_mesh_colors" in lighting.description and "bake_ao" in lighting.description, lighting.description)
+    guide = await ed.call_raw("read_file", {"path": "jasper://docs/lighting"})
+    for word in ("bake_ao", "occlusion_channels", "sample_mesh_colors"):
+        ed.check(word in guide.text, f"the lighting guide explains {word}")
+
+
 async def test_presets_list_create_apply(ed: Editor):
     STATE["main"] = (await ed.call("get_scene_tree"))["scene_id"]
     listing = await ed.call("apply_light_preset")

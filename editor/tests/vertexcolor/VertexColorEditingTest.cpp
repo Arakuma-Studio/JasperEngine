@@ -9,8 +9,10 @@
 
 #include "VertexColorTestScene.h"
 
+#include "EditorHost.h"
 #include "command/type/PropertyCmd.h"
 #include "texture/Material.h"
+#include "texture/MaterialPbr.h"
 #include "vertexcolor/VertexColorEditorInternal.h"
 #include "vertexcolor/VertexColorFile.h"
 #include "jobs/JobSystem.h"
@@ -18,6 +20,7 @@
 #include <atomic>
 #include <chrono>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <thread>
 
@@ -160,6 +163,99 @@ TEST_F(VertexColorEditing, DryRunWritesNothing) {
     ASSERT_TRUE(real.ok);
     EXPECT_EQ(real.targets[0].result.hash, result.targets[0].result.hash);
     EXPECT_EQ(hashOf(box), result.targets[0].result.hash);
+}
+
+TEST_F(VertexColorEditing, SceneAoUsesNearbyStaticCastersInWorldSpace) {
+    const Entity floor = addGrid("Floor", 4);
+    const Entity box = addBox();
+    scene()->getComponent<Transform>(floor).position = Vector3(5, 0, 0);
+    scene()->getComponent<Transform>(box).position = Vector3(5, 0.75f, 0);
+    MeshComponent& caster = scene()->getComponent<MeshComponent>(box);
+    vc::Op ao;
+    ao.type = vc::OpType::BakeAO;
+    ao.channels = vc::CHANNEL_A;
+    ao.sceneScope = true;
+    auto sample = [&]() {
+        const auto result = edit(floor, {ao}, "Bake AO", true);
+        EXPECT_TRUE(result.ok) << result.error;
+        EXPECT_EQ(result.targets.size(), 1u);
+        return result.targets.empty() ? vc::ChannelStats() : result.targets[0].result.after;
+    };
+    EXPECT_EQ(sample().min[3], 1.0f) << "an unmarked mesh does not cast";
+    caster.contributeBakedLighting = true;
+    ao.distance = 0.1f;
+    EXPECT_EQ(sample().min[3], 1.0f) << "the box is out of reach";
+    ao.distance = 1.0f;
+    const auto shaded = sample();
+    EXPECT_LT(shaded.min[3], 0.5f) << "the centre of the floor is under the box";
+    EXPECT_GT(shaded.max[3], 0.9f);
+    EXPECT_EQ(shaded.min[0], 1.0f) << "AO only writes the chosen channel";
+    ao.sceneScope = false;
+    EXPECT_EQ(sample().min[3], 1.0f) << "object scope stays independent of the scene";
+    caster.castShadows = false;
+    ao.sceneScope = true;
+    EXPECT_EQ(sample().min[3], 1.0f);
+    caster.castShadows = true;
+    Material& material = caster.submeshes[0].material;
+    material.alphaMode = MaterialAlphaMode::BLEND;
+    EXPECT_EQ(sample().min[3], 1.0f);
+    material.alphaMode = MaterialAlphaMode::MASK;
+    material.alphaCutoff = 0.5f;
+    material.baseColorFactor.w = 0.1f;
+    EXPECT_EQ(sample().min[3], 1.0f);
+    material.baseColorFactor.w = 0.9f;
+    EXPECT_EQ(sample().min[3], shaded.min[3]) << "a passing cutout occludes like the solid box";
+    Transform& transform = scene()->getComponent<Transform>(box);
+    transform.position.y = -0.75f;
+    transform.needUpdate = true;
+    EXPECT_EQ(sample().min[3], 1.0f) << "a new preview sees a moved caster before the next frame";
+    ao.type = vc::OpType::BakeThickness;
+    EXPECT_LT(sample().min[3], 0.5f) << "thickness shares scene scope and casts along the opposite normal";
+    EXPECT_EQ(colorsOf(floor), nullptr) << "the preview never commits";
+}
+
+TEST_F(VertexColorEditing, SceneAoChecksCancellationAndMaskBeforeCommitting) {
+    // Hold the worker's result until the next editor frame. Cancel and Undo can both
+    // arrive after sampling finished but before that frame.
+    struct Queue : EditorHost {
+        std::promise<std::function<void()>> next;
+        void enqueueMainThreadTask(std::function<void()> task) override { next.set_value(std::move(task)); }
+    };
+    const Entity mesh = addBox();
+    auto& masks = scene()->getComponent<MeshComponent>(mesh).submeshes[0].material.pbr.edit().vertexColor;
+    masks.use = VertexColorUse::MASKS;
+    masks.a = VertexColorTarget::OCCLUSION;
+    for (bool cancelling : {true, false}) {
+        Queue host;
+        auto commit = host.next.get_future();
+        std::atomic<bool> cancel{false};
+        vce::EditResult result;
+        vce::EditRequest request;
+        request.targets = {{mesh, firstKey(mesh)}};
+        vc::Op ao;
+        ao.type = vc::OpType::BakeAO;
+        ao.channels = vc::CHANNEL_A;
+        ao.sceneScope = true;
+        request.ops = {ao};
+        request.cancel = &cancel;
+        request.done = [&](const vce::EditResult& completed) { result = completed; };
+        EditorHost* previous = &getEditorHost();
+        setEditorHost(&host);
+        const auto started = vce::applyEdit(project.get(), sceneId, request);
+        if (started.async) {
+            jobs::pump(100.0);
+            commit.wait();
+        }
+        setEditorHost(previous);
+        ASSERT_TRUE(started.async) << started.error;
+        if (cancelling) cancel = true;
+        else masks.a = VertexColorTarget::OPACITY;
+        commit.get()();
+        EXPECT_FALSE(result.ok);
+        EXPECT_NE(result.error.find(cancelling ? "cancelled" : "Occlusion"), std::string::npos) << result.error;
+        EXPECT_EQ(colorsOf(mesh), nullptr);
+        EXPECT_EQ(steps(), 0u);
+    }
 }
 
 TEST_F(VertexColorEditing, FailingTargetLeavesEveryTargetAsItWas) {

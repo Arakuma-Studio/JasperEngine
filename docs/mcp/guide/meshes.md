@@ -246,7 +246,9 @@ its `.vcolors` file); the model file is never changed. Linear RGBA: `[r, g, b(, 
 | `bake_mesh_colors` | a job: `output: "model"` writes a `.glb` with COLOR_0, `output: "texture"` a PNG of one target in UV space |
 
 `get_model_info` and `get_entity` list `vertex_colors`: per submesh its target (`index`, `node` and
-`primitive`, or `submesh`), `vertex_count`, `has_vertex_colors`, and once painted `split_vertices`
+`primitive`, or `submesh`), `vertex_count`, `has_vertex_colors`, `occlusion_channels` and
+`can_use_alpha_for_occlusion` (for `bake_ao`, see **Baked ambient occlusion** in
+`jasper://docs/lighting`), and once painted `split_vertices`
 and `stale` (the model changed since: check with `sample_mesh_colors`, repaint).
 
 ### Targets and elements

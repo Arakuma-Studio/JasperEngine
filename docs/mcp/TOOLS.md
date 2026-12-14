@@ -4594,7 +4594,7 @@ A built-in light look (candle, fire, strobe, fluorescent, rotor, disco...): an a
 
 Group: `lighting` (listed once `tool_groups` enables it, callable either way). Hints: destructive
 
-Bake Mixed lights' shadows, Baked Indirect, light probes and Baked Reflection Probes as a job (edit mode): dirty redoes what is stale (else full), reflection_probes only the probes, clear removes the bake. settings are written first (one undo step). wait:false: a job_id for get_job. Colour, intensity and effects need no bake. Guide: jasper://docs/lighting.
+Bake Mixed shadows, Baked Indirect, light and reflection probes in edit mode. dirty updates stale data, full rebuilds, reflection_probes captures only, clear deletes. Settings apply in one undo. wait:false returns a job_id for get_job. Colour, intensity and effects need no bake. For vertex AO use edit_mesh_colors with bake_ao. jasper://docs/lighting.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

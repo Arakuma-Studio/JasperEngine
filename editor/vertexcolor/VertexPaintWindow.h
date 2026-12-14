@@ -33,6 +33,9 @@ namespace jasperengine::editor::vertexcolor {
         bool isOpen() const { return windowOpen; }
         // each frame, open or not: the cursor's fade and a running generator's job
         void show();
+        // Lighting shares the sampler, progress and cancellation with Generate & Bake. Its
+        // targets are whole meshes and the material's AO channel, independent of the brush.
+        void drawLightingAO(SceneProject& scene);
         // the VertexPaint context's commands (Table 3) run here
         void bindCommands(CommandCatalog& catalog);
         // R100: the facade's paintToolHook (what every Paint button runs after ensureComponent)
@@ -60,6 +63,7 @@ namespace jasperengine::editor::vertexcolor {
             int rays = 64;
             float distance = 1.0f;
             bool sceneScope = false;
+            bool useOcclusionMask = false;
             int seed = 0;
             // Curvature (R43)
             int curvatureBlur = 1;
@@ -135,12 +139,20 @@ namespace jasperengine::editor::vertexcolor {
         void drawView();
         void drawDialog(uint32_t sceneId);
         bool dialogFields(uint32_t sceneId);
+        void drawRayFields();
+        void setRayFields(vc::Op& op) const;
+        bool runEdit(uint32_t sceneId, EditRequest& request, bool lighting);
+        void drawJob();
 
         Project* projectPtr = nullptr;
         bool windowOpen = false;
         bool focusRequested = false;
         Dialog dialog = Dialog::None;
         std::string dialogNote;
+        std::string aoNote;
+        uint32_t aoScene = 0;
+        std::vector<Entity> aoSelection;
+        size_t aoPosition = 0;
         std::string paletteAsset;
         // the Colors on this mesh list, built again after each edit
         struct MeshColors {
@@ -152,6 +164,7 @@ namespace jasperengine::editor::vertexcolor {
         MeshColors meshColors;
         struct Job {
             bool running = false;
+            bool lighting = false;
             std::atomic<bool> cancel{false};
             std::atomic<float> progress{0.0f};
         };

@@ -819,7 +819,17 @@ namespace jasperengine::editor {
         // texture is decoded for a bake without them
         const bool needAlbedo = (anyBounce && options.quality == LightBakeQuality::FINAL && input->settings.bounceChannels > 0) ||
                                 indirectInputs || captures;
+        collectGeometry(scene, *input, &options, needAlbedo, indirectInputs || captures);
+        return input;
+    }
 
+    std::shared_ptr<LightBakeInput> LightBakeCollector::collectOccluders(const Scene& scene){
+        auto input = std::make_shared<LightBakeInput>();
+        collectGeometry(scene, *input, nullptr, false, false);
+        return input;
+    }
+
+    void LightBakeCollector::collectGeometry(const Scene& scene, LightBakeInput& input, const Options* bake, bool needAlbedo, bool needRadiance){
         std::map<std::string, LbcTextureInfo> textures;
         auto textureInfo = [&](const Texture& texture) -> const LbcTextureInfo& {
             const std::string key = texture.getId().empty() ? texture.getPath(0) : texture.getId();
@@ -830,12 +840,15 @@ namespace jasperengine::editor {
 
         for (Entity entity : contributors(scene)){
             const MeshComponent& mesh = *lbcFind<MeshComponent>(scene, entity);
+            if (!bake && !mesh.castShadows) continue;
             ModelCpuData::ensure(mesh, "light bake");
             LightBakeContributor contributor;
             contributor.entity = entity;
             lbcMatrix(scene, entity, contributor.worldTransform);
-            contributor.lightmapScale = lightmapScaleOf(scene, entity, mesh);
-            contributor.lightmapUvLevels = uvLevels(scene, entity, options.project);
+            if (bake){
+                contributor.lightmapScale = lightmapScaleOf(scene, entity, mesh);
+                contributor.lightmapUvLevels = uvLevels(scene, entity, bake->project);
+            }
 
             LbcVertexReader reader{contributor};
             for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
@@ -868,7 +881,7 @@ namespace jasperengine::editor {
                 submesh.metallic = std::clamp(material.metallicFactor, 0.0f, 1.0f);
                 submesh.roughness = std::clamp(material.roughnessFactor, 0.0f, 1.0f);
                 // the paths and the captures see the texture (R5, R24); the bounce of S105 alone its average
-                if ((captures || indirectInputs) && texture){
+                if (needRadiance && texture){
                     const LbcTextureInfo& info = textureInfo(material.baseColorTexture);
                     if (info.color){
                         // the factor in the copy, so a hit's colour is the copy's texel
@@ -877,7 +890,7 @@ namespace jasperengine::editor {
                         submesh.colorTexture = tinted;
                     }
                 }
-                if ((indirectInputs || captures) && material.emissionGI == MaterialEmissionGI::BAKED){
+                if (needRadiance && material.emissionGI == MaterialEmissionGI::BAKED){
                     Vector3 emissive = material.emissiveFactor * std::max(material.emissiveStrength, 0.0f);
                     emissive = Vector3(std::max(emissive.x, 0.0f), std::max(emissive.y, 0.0f), std::max(emissive.z, 0.0f));
                     if (!material.emissiveTexture.empty() && !material.emissiveTexture.isFramebuffer()){
@@ -898,11 +911,12 @@ namespace jasperengine::editor {
             reader.finish();
             contributor.renderInProbes = mesh.renderInReflectionProbes;
             contributor.layerBit = 1u << (scene.getEntityLayer(entity) & 31);
-            input->contributorHashes.push_back({entity, contributorHash(scene, entity, mesh)});
-            input->materialHashes.push_back({entity, materialHash(mesh)});
-            input->contributors.push_back(std::move(contributor));
+            if (bake){
+                input.contributorHashes.push_back({entity, contributorHash(scene, entity, mesh)});
+                input.materialHashes.push_back({entity, materialHash(mesh)});
+            }
+            input.contributors.push_back(std::move(contributor));
         }
-        return input;
     }
 
 }

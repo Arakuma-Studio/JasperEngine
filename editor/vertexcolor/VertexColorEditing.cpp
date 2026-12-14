@@ -8,6 +8,7 @@
 #include "VertexColorEditing.h"
 #include "VertexColorEditorInternal.h"
 #include "VertexColorProject.h"
+#include "VertexPaintImages.h"
 
 #include "EditorHost.h"
 #include "Project.h"
@@ -16,11 +17,16 @@
 #include "command/CommandNames.h"
 #include "command/type/AddComponentCmd.h"
 #include "command/type/PropertyCmd.h"
+#include "component/LatticeModifierComponent.h"
 #include "component/ModelComponent.h"
 #include "component/VertexColorsComponent.h"
 #include "jobs/JobSystem.h"
+#include "lighting/LightBakeCollector.h"
+#include "lighting/LightBaker.h"
+#include "lighting/LightingTransforms.h"
 #include "subsystem/VertexColorScene.h"
 #include "texture/Material.h"
+#include "texture/MaterialPbr.h"
 #include "util/Prefab.h"
 #include "vertexcolor/VertexColorSplit.h"
 
@@ -47,6 +53,26 @@ namespace {
                type == jasperengine::vertexcolor::OpType::BakeCurvature || type == jasperengine::vertexcolor::OpType::Transfer;
     }
 
+    jasperengine::vertexcolor::ChannelMask vcOcclusionMask(const Material* material) {
+        if (!material) return 0;
+        const auto& masks = material->pbr->vertexColor;
+        if (masks.use != VertexColorUse::MASKS) return 0;
+        jasperengine::vertexcolor::ChannelMask mask = 0;
+        for (int c = 0; c < 4; c++) {
+            if (MaterialPbr::getVertexColorTarget(masks, c) == VertexColorTarget::OCCLUSION)
+                mask |= (jasperengine::vertexcolor::ChannelMask)(1u << c);
+        }
+        return mask;
+    }
+
+    bool vcLatticeUsesAlpha(Scene* scene, Entity entity) {
+        const auto* lattice = scene->findComponent<LatticeModifierComponent>(entity);
+        if (!lattice) return false;
+        return std::any_of(lattice->bindings.begin(), lattice->bindings.end(), [](const LatticeBinding& binding) {
+            return binding.mask == LatticeMaskChannel::ALPHA || binding.mask == LatticeMaskChannel::INVERTED_ALPHA;
+        });
+    }
+
     jasperengine::vertexcolor::ChannelMask vcPaintedChannels(const std::vector<jasperengine::vertexcolor::Op>& ops) {
         jasperengine::vertexcolor::ChannelMask mask = 0;
         for (const jasperengine::vertexcolor::Op& op : ops) mask |= op.channels;
@@ -68,11 +94,13 @@ namespace {
         std::vector<jasperengine::editor::vertexcolor::vc::Op> ops;          // the request's ops, or this target's own (perTargetOps)
         bool painted = false;             // the live file had the target
         uint64_t startHash = 0;           // the live target's hash at the start (0: not painted)
+        jasperengine::vertexcolor::ChannelMask aoMask = 0;   // protect a material mask remapped during a bake
         jasperengine::vertexcolor::ApplyOptions options;
     };
 
     struct VcEditPlan {
         std::vector<VcWorkItem> items;
+        std::shared_ptr<const LightBakeInput> occluders;
         bool dryRun = false;
         std::string undoName;
     };
@@ -113,7 +141,8 @@ namespace {
                 return false;
             }
             const std::vector<jasperengine::editor::vertexcolor::vc::SceneTarget> targets = jasperengine::vertexcolor::sceneTargets(scene, ref.entity);
-            if (std::none_of(targets.begin(), targets.end(), [&](const jasperengine::vertexcolor::SceneTarget& t) { return t.key == ref.key; })) {
+            const auto target = std::find_if(targets.begin(), targets.end(), [&](const auto& t) { return t.key == ref.key; });
+            if (target == targets.end()) {
                 result.error = where + ".key: " + vcEntityName(project, sceneId, ref.entity) + " has no " + ref.key.describe() + " (" +
                                std::to_string(targets.size()) + " target" + (targets.size() == 1 ? "" : "s") + ": list them first).";
                 return false;
@@ -124,6 +153,17 @@ namespace {
             if (item.ops.empty()) {
                 result.error = "perTargetOps[" + std::to_string(i) + "]: no operation for this target.";
                 return false;
+            }
+            for (const auto& op : item.ops) {
+                if (op.type != jasperengine::vertexcolor::OpType::BakeAO) continue;
+                const Material* material = jasperengine::editor::vertexcolor::litPaintMaterial(scene, target->meshEntity, target->submesh);
+                item.aoMask |= op.channels & vcOcclusionMask(material);
+            }
+            // Only a scene bake takes a snapshot. All targets share it and the job never reads
+            // live transforms or the main thread's picking tree.
+            if (!plan.occluders && std::any_of(item.ops.begin(), item.ops.end(), [](const auto& op) { return op.sceneScope; })) {
+                lightingtransform::updateWorldValues(*scene);
+                plan.occluders = LightBakeCollector::collectOccluders(*scene);
             }
             item.mesh = jasperengine::vertexcolor::sceneMeshView(scene, ref.entity, ref.key);
             if (!item.mesh) {
@@ -155,18 +195,24 @@ namespace {
 
     // R26: every target or none; the copies hold the results
     void vcCompute(VcEditPlan& plan, jasperengine::editor::vertexcolor::EditResult& result, const std::atomic<bool>* cancel, const std::function<void(float)>& progress) {
+        // Release both the snapshot and the tree on this worker, before queuing the undo step.
+        const auto occluded = plan.occluders && !plan.occluders->contributors.empty() && !(cancel && cancel->load())
+            ? LightBaker::occlusionTest(*plan.occluders) : nullptr;
+        plan.occluders.reset();
         result.ok = true;
         for (size_t i = 0; i < plan.items.size(); i++) {
             VcWorkItem& item = plan.items[i];
-            item.options.cancel = cancel;
+            auto options = std::move(item.options);
+            options.sceneOccluded = occluded;
+            options.cancel = cancel;
             if (progress) {
                 const float base = (float)i / (float)plan.items.size();
                 const float span = 1.0f / (float)plan.items.size();
-                item.options.progress = [progress, base, span](float done) { progress(base + span * done); };
+                options.progress = [progress, base, span](float done) { progress(base + span * done); };
             }
             jasperengine::editor::vertexcolor::TargetResult target;
             target.target = item.ref;
-            target.result = jasperengine::vertexcolor::applyOps(item.data, *item.mesh, item.ops, item.options, false);
+            target.result = jasperengine::vertexcolor::applyOps(item.data, *item.mesh, item.ops, options, false);
             if (target.result.cancelled || (cancel && cancel->load())) {
                 result.ok = false;
                 result.error = "cancelled: nothing was written.";
@@ -189,6 +235,17 @@ namespace {
         if (!result.ok || plan.dryRun) return;
         // a job's result applies only to what it started from
         for (const VcWorkItem& item : plan.items) {
+            if (item.aoMask) {
+                const auto targets = jasperengine::editor::vertexcolor::listTargets(project, sceneId, item.ref.entity);
+                if (std::none_of(targets.begin(), targets.end(), [&](const auto& target) {
+                        return target.key == item.ref.key && (target.occlusionChannels & item.aoMask) == item.aoMask;
+                    })) {
+                    result.ok = false;
+                    result.error = "The Occlusion mask changed during the bake. Check the material and bake again.";
+                    result.targets.clear();
+                    return;
+                }
+            }
             const std::shared_ptr<jasperengine::editor::vertexcolor::vc::Data> data = vcd::resolve(project, sceneId, item.ref.entity);
             const jasperengine::vertexcolor::TargetData* live = data ? data->find(item.ref.key) : nullptr;
             if ((live != nullptr) != item.painted || (live && jasperengine::vertexcolor::hashTarget(*live) != item.startHash)) {
@@ -405,6 +462,14 @@ std::vector<jasperengine::editor::vertexcolor::TargetInfo> editor::vertexcolor::
         info.triangleCount = target.triangleCount;
         info.hasAssetColors = target.hasAssetColors;
         info.material = target.material;
+        info.meshEntity = target.meshEntity;
+        info.submesh = target.submesh;
+        const Material* material = litPaintMaterial(scene, target.meshEntity, target.submesh);
+        info.occlusionChannels = vcOcclusionMask(material);
+        info.alphaCandidate = material && material->pbr->vertexColor == MaterialPbrExtensions::VertexColor() &&
+            (!info.hasAssetColors || !scene->findComponent<ModelComponent>(entity)) &&
+            !vcd::componentOf(project, sceneId, entity) && !project->isMaterialFileLinked(sceneId, target.meshEntity, target.submesh) &&
+            !vcLatticeUsesAlpha(scene, entity) && (entity == target.meshEntity || !vcLatticeUsesAlpha(scene, target.meshEntity));
         const jasperengine::vertexcolor::TargetData* painted = data ? data->find(target.key) : nullptr;
         info.painted = painted != nullptr;
         info.stale = painted && !jasperengine::vertexcolor::targetMatchesMesh(scene, entity, target.key, false);
@@ -543,7 +608,12 @@ jasperengine::editor::vertexcolor::EditResult editor::vertexcolor::applyEdit(Pro
             computed->ok = false;
             computed->error = std::string("the edit failed: ") + e.what();
         }
-        getEditorHost().enqueueMainThreadTask([project, sceneId, plan, computed, done]() {
+        getEditorHost().enqueueMainThreadTask([project, sceneId, plan, computed, cancel, done]() {
+            if (cancel && cancel->load()) {
+                computed->ok = false;
+                computed->error = "cancelled: nothing was written.";
+                computed->targets.clear();
+            }
             vcCommit(project, sceneId, *plan, *computed);
             done(*computed);
         });

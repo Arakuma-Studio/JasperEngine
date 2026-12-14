@@ -22,6 +22,7 @@
 #include "subsystem/MeshSystem.h"
 #include "support/ModelFixtures.h"
 #include "support/TextureCorpus.h"
+#include "component/LatticeModifierComponent.h"
 #include "texture/MaterialPbr.h"
 #include "vertexcolor/VertexColorEditorInternal.h"
 #include "vertexcolor/VertexColorFile.h"
@@ -464,6 +465,71 @@ TEST_F(VertexColorOutput, BakeToTextureRasterizesInUvSpace) {
 }
 
 // ---- materials (R72, R73, Table 2)
+
+TEST_F(VertexColorOutput, LightingSetupProtectsExistingColorsAndMaterialBindings) {
+    const Entity clean = addBox("Clean");
+    const Entity painted = addBox("Painted");
+    ASSERT_TRUE(edit(painted, {fillAll(Vector4(1, 0, 0, 0.3f))}).ok);
+    const uint64_t before = hashOf(painted);
+    const size_t count = steps();
+    auto info = [&](Entity entity) {
+        const auto targets = vce::listTargets(project.get(), sceneId, entity);
+        EXPECT_EQ(targets.size(), 1u);
+        return targets.empty() ? vce::TargetInfo() : targets.front();
+    };
+    EXPECT_TRUE(info(clean).canUseAlphaForOcclusion(scene()));
+    EXPECT_FALSE(info(painted).canUseAlphaForOcclusion(scene()));
+    auto& buffer = scene()->getComponent<MeshComponent>(clean).buffer;
+    auto* color = buffer.getAttribute(AttributeType::COLOR);
+    ASSERT_NE(color, nullptr);
+    ASSERT_GT(buffer.getCount(), 0u);
+    buffer.setVector4(buffer.getCount() - 1, color, Vector4(1, 1, 1, 0.4f));
+    EXPECT_FALSE(info(clean).canUseAlphaForOcclusion(scene()));
+    EXPECT_FALSE(vce::useAlphaForOcclusion(project.get(), sceneId, {clean}));
+    buffer.setVector4(buffer.getCount() - 1, color, Vector4(1, 1, 1, 1));
+    EXPECT_FALSE(vce::useAlphaForOcclusion(project.get(), sceneId, {clean, painted}));
+    EXPECT_EQ(steps(), count);
+    EXPECT_EQ(hashOf(painted), before);
+    EXPECT_EQ(info(clean).occlusionChannels, 0);
+
+    Material& material = scene()->getComponent<MeshComponent>(painted).submeshes[0].material;
+    auto& channels = material.pbr.edit().vertexColor;
+    channels.use = VertexColorUse::MASKS;
+    channels.r = VertexColorTarget::ROUGHNESS_MULTIPLY;
+    channels.b = VertexColorTarget::OCCLUSION;
+    EXPECT_EQ(info(painted).occlusionChannels, vc::CHANNEL_B);
+    ASSERT_TRUE(vce::useAlphaForOcclusion(project.get(), sceneId, {clean, painted}));
+    EXPECT_EQ(steps(), count + 1);
+    EXPECT_EQ(info(clean).occlusionChannels, vc::CHANNEL_A);
+    EXPECT_EQ(info(painted).occlusionChannels, vc::CHANNEL_B);
+    EXPECT_EQ(channels.r, VertexColorTarget::ROUGHNESS_MULTIPLY);
+    EXPECT_EQ(hashOf(painted), before);
+    ASSERT_TRUE(history->undo());
+    EXPECT_TRUE(info(clean).canUseAlphaForOcclusion(scene()));
+    EXPECT_EQ(info(painted).occlusionChannels, vc::CHANNEL_B);
+
+    material.lighting = MaterialLighting::NONE;
+    EXPECT_EQ(info(painted).occlusionChannels, 0);
+    material.lighting = MaterialLighting::AUTO;
+    material.shader = "library:vertex_blend";
+    EXPECT_EQ(info(painted).occlusionChannels, 0);
+    auto& cleanMesh = scene()->getComponent<MeshComponent>(clean);
+    cleanMesh.customShader = "library:vertex_blend";
+    EXPECT_FALSE(info(clean).canUseAlphaForOcclusion(scene()));
+    cleanMesh.customShader = "";
+    scene()->setDefaultCustomShader(ShaderType::MESH, "library:vertex_blend");
+    EXPECT_FALSE(info(clean).canUseAlphaForOcclusion(scene()));
+    scene()->setDefaultCustomShader(ShaderType::MESH, "");
+    LatticeModifierComponent lattice;
+    lattice.bindings.emplace_back().mask = LatticeMaskChannel::INVERTED_ALPHA;
+    scene()->addComponent<LatticeModifierComponent>(clean, lattice);
+    EXPECT_FALSE(info(clean).canUseAlphaForOcclusion(scene()));
+    scene()->removeComponent<LatticeModifierComponent>(clean);
+    EXPECT_TRUE(info(clean).canUseAlphaForOcclusion(scene()));
+    project->linkMaterialFile(sceneId, clean, 0, "materials/shared.material");
+    EXPECT_FALSE(info(clean).canUseAlphaForOcclusion(scene()));
+    EXPECT_FALSE(vce::useAlphaForOcclusion(project.get(), sceneId, {clean}));
+}
 
 TEST_F(VertexColorOutput, MaterialWarningsNameTheIgnoredChannelsAndTheFix) {
     const Entity box = addBox();

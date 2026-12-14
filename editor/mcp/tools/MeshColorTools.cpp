@@ -21,7 +21,6 @@
 
 #include "Project.h"
 #include "Scene.h"
-#include "subsystem/VertexColorScene.h"
 #include "util/FileUtils.h"
 #include "vertexcolor/VertexColorEditing.h"
 #include "vertexcolor/VertexColorOpsJson.h"
@@ -918,16 +917,14 @@ Json vertexColorTargetsJson(Project* project, uint32_t sceneId, Entity entity) {
     if (!scene || !scene->scene) return nullptr;
     const std::vector<vce::TargetInfo> targets = vce::listTargets(project, sceneId, entity);
     if (targets.empty()) return nullptr;
-    const std::vector<vc::SceneTarget> placed = vc::sceneTargets(scene->scene, entity);
     Json out = Json::array();
     for (size_t i = 0; i < targets.size(); i++) {
         const vce::TargetInfo& info = targets[i];
         Json entry = mesh_color_tools::targetJson(i, info);
-        for (const vc::SceneTarget& target : placed) {
-            if (target.key != info.key) continue;
-            entry["mesh"] = target.meshEntity;
-            entry["mesh_submesh"] = target.submesh;
-        }
+        entry["mesh"] = info.meshEntity;
+        entry["mesh_submesh"] = info.submesh;
+        entry["occlusion_channels"] = vc::channelsName(info.occlusionChannels);
+        entry["can_use_alpha_for_occlusion"] = info.canUseAlphaForOcclusion(scene->scene);
         entry["vertex_count"] = info.vertexCount;
         entry["has_vertex_colors"] = info.hasAssetColors || info.painted;
         entry["painted"] = info.painted;

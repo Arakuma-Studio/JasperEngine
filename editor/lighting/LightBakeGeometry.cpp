@@ -12,7 +12,20 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <memory>
 #include <numeric>
+
+namespace jasperengine::editor {
+
+    std::function<bool(const Vector3&, const Vector3&, float)> LightBaker::occlusionTest(const LightBakeInput& input){
+        auto occluders = std::make_shared<lightbake::Occluders>();
+        occluders->build(input);
+        return [occluders](const Vector3& origin, const Vector3& direction, float distance){
+            return occluders->occluded(origin, direction * distance);
+        };
+    }
+
+}
 
 namespace jasperengine::editor::lightbake {
 

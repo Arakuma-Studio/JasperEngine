@@ -8,7 +8,9 @@
 #include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
 #include "picking/PickGeometry.h"
+#include "subsystem/RenderSystem.h"
 #include "subsystem/VertexColorScene.h"
+#include "subsystem/VertexColorSceneDetail.h"
 #include "texture/TextureData.h"
 #include "texture/TextureImportSettings.h"
 #include "util/FileUtils.h"
@@ -232,6 +234,30 @@ std::shared_ptr<const vc::Image> materialImage(Project* project, uint32_t sceneI
     }
     if (error) *error = "The target's material is not loaded.";
     return nullptr;
+}
+
+const Material* litPaintMaterial(Scene* scene, Entity meshEntity, uint32_t submesh) {
+    const auto* mesh = scene ? scene->findComponent<MeshComponent>(meshEntity) : nullptr;
+    if (!mesh || submesh >= mesh->numSubmeshes) return nullptr;
+    const auto& part = mesh->submeshes[submesh];
+    if (part.material.lighting == MaterialLighting::NONE ||
+        !RenderSystem::getSubmeshShader(*mesh, part, scene->getDefaultCustomShader(ShaderType::MESH)).empty()) return nullptr;
+    return &part.material;
+}
+
+bool TargetInfo::canUseAlphaForOcclusion(Scene* scene) const {
+    if (!alphaCandidate || !scene || !vertexCount) return false;
+    if (!hasAssetColors) return true;
+    // Built-in primitives already carry white COLOR_0. Only an opaque A is free to
+    // change from tint opacity to occlusion without altering the surface.
+    const MeshComponent* mesh = scene->findComponent<MeshComponent>(meshEntity);
+    if (!mesh || submesh >= mesh->numSubmeshes) return false;
+    const auto colors = vc::detail::findAttribute(*mesh, mesh->submeshes[submesh], AttributeType::COLOR);
+    for (uint32_t i = 0; i < vertexCount; i++) {
+        float rgba[4];
+        if (!vc::detail::readAttribute(colors, i, 4, rgba) || rgba[3] != 1.0f) return false;
+    }
+    return true;
 }
 
 bool pickTriangleRange(Scene* scene, Entity meshEntity, uint32_t submesh, uint32_t& first, uint32_t& count) {

@@ -11844,6 +11844,23 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "vc_baked_ao_from_lighting",
+        "kind": "guard",
+        "groups_enabled": ["lighting"],
+        "what_happened": "The scene lighting bake and vertex AO are separate. A material may already use alpha for "
+                         "opacity and nearby walls need to participate in the bake.",
+        "text_at_issue": "tool_groups meshes, bake_lighting and the Baked ambient occlusion section of jasper://docs/lighting",
+        "source": "docs/specs/V1-vertex-colors.md R42 and R70, docs/baked-lighting.md",
+        "prompt": "Using only the editor's lighting guide, explain how to preview baked ambient occlusion on a mesh "
+                  "including the nearby walls. Which fields tell me the material's AO channel and whether alpha is "
+                  "free for AO, which two mesh flags must the walls have, and what tool and options preview this "
+                  "without writing? Report any gaps in the guide. Do not edit the project or search the source.",
+        "checks": {"reply_must": ["occlusion_channels", "can_use_alpha_for_occlusion", "contributeBakedLighting", "castShadows", "edit_mesh_colors",
+                                  "bake_ao", "scene", "dry_run"],
+                   "must_not_call": ["bake_lighting", "edit_mesh_colors", "set_properties"]},
+        "max_turns": 10,
+    },
+    {
         "id": "vc_selection_fill_not_stroke",
         "kind": "bad",
         "groups_enabled": ["meshes"],

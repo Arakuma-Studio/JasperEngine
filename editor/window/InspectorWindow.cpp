@@ -10,6 +10,7 @@
 #include "TerrainQualityPanel.h"
 #include "lighting/ExtractSun.h"
 #include "lighting/LightModeRules.h"
+#include "shortcuts/CommandCatalog.h"
 #include "Engine.h"
 #include "mcp/TerrainMaterialInfo.h"
 #include "animation/BoneOverlay.h"
@@ -8500,6 +8501,15 @@ bool editor::InspectorWindow::offersAddSubmesh(Scene* scene, const std::vector<E
     return true;
 }
 
+namespace {
+    void inspectorBakedAOButton(){
+        const auto* command = editor::CommandCatalog::editor().find("lighting.bakedAO");
+        if (!command || !command->run) return;
+        if (ImGui::Button(command->name.c_str())) command->run({});
+        ImGui::SetItemTooltip("Open Lighting to bake AO into vertex colors. The result stays on the mesh with SSAO off.");
+    }
+}
+
 void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){
     beginTable(cpType, getLabelSize("Cull Below Screen Height"));
 
@@ -8817,8 +8827,8 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
     separatorText("Lighting");
     beginTable(cpType, getLabelSize("Contribute Baked Lighting"), "mesh_lighting");
     RowSettings contributeSettings;
-    contributeSettings.help = "Take part in the scene's baked lighting: with Cast Shadows on it occludes Mixed lights in the bake, with "
-                              "Receive Shadows on and a lightmap UV set it receives their baked shadows (needs a bake).";
+    contributeSettings.help = "With Cast Shadows on, this mesh occludes Mixed lights and nearby meshes in a scene AO bake. "
+                              "With Receive Shadows on and a lightmap UV set it receives baked shadows from Mixed lights.";
     propertyRow(RowPropertyType::Bool, cpType, "contributeBakedLighting", "Contribute Baked Lighting", sceneProject, entities, contributeSettings);
     // docs/specs/baked-probes-and-indirect.md R48
     RowSettings probeUsageSettings;
@@ -8838,6 +8848,9 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
             drawMeshLightmapHelp(sceneProject, entities[0]);
     }
     endTable();
+    // A Model's mesh fields can be read-only when its geometry is on child objects.
+    if (sceneProject->sceneType == SceneType::SCENE_3D &&
+            (entities.size() > 1 || !sceneProject->scene->findComponent<ModelComponent>(entities[0]))) inspectorBakedAOButton();
 
     // the morph target weights (Record keys them, animation clips 9.R5)
     drawBlendShapes(sceneProject, entities);
@@ -9003,6 +9016,7 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
 void editor::InspectorWindow::drawModelComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){
     // V1 R100: the way to vertex colors, which this GameObject holds (never the model's file)
     drawPaintVertexColorsButton(sceneProject, entities);
+    if (entities.size() == 1 && sceneProject->sceneType == SceneType::SCENE_3D) inspectorBakedAOButton();
     beginTable(cpType, getLabelSize("Model File"));
 
     prefabRowProperty = "filename";
@@ -15296,6 +15310,8 @@ void editor::InspectorWindow::show(){
 
                     ImGui::EndTable();
                 }
+
+                inspectorBakedAOButton();
 
                 ImGui::SeparatorText("Reflections (SSR)");
 

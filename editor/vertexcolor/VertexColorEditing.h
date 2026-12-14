@@ -27,6 +27,10 @@
 #include <string>
 #include <vector>
 
+namespace jasperengine {
+    class Scene;
+}
+
 namespace jasperengine::editor {
     class Project;
 }
@@ -48,9 +52,19 @@ namespace jasperengine::editor::vertexcolor {
         uint32_t splitVertices = 0;     // R12, R124
         bool stale = false;             // R10: fingerprint mismatch not yet transferred
         std::string material;           // the submesh's material name
+        Entity meshEntity = NULL_ENTITY;
+        uint32_t submesh = 0;
+        vc::ChannelMask occlusionChannels = 0;    // inputs of Lit's Occlusion mask, independent of the stored paint
+        bool alphaCandidate = false;    // pristine local Lit material and mesh
+        // Check the actual alpha values at setup, never per frame in the paint tools.
+        bool canUseAlphaForOcclusion(Scene* scene) const;
     };
     // the paintable primitives of the entity (empty when !canPaint)
     std::vector<TargetInfo> listTargets(Project* project, uint32_t sceneId, Entity entity);
+
+    // Lighting's explicit setup step. Non-default, linked and painted targets require a manual
+    // choice in the Inspector. Existing occlusion masks are kept.
+    bool useAlphaForOcclusion(Project* project, uint32_t sceneId, const std::vector<Entity>& entities);
 
     // the target's geometry in local bind pose, built (cached per mesh load; null when not loaded)
     std::shared_ptr<const vc::MeshView> meshView(Project* project, uint32_t sceneId, Entity entity, const vc::TargetKey& key);
@@ -82,7 +96,7 @@ namespace jasperengine::editor::vertexcolor {
         bool world = true;
         bool dryRun = false;
         std::string undoName;                    // "Apply Color to 412 Faces"
-        // R25 occluded filter and R42 sceneScope (null: none / the scene's static meshes for sceneScope)
+        // R25 occluded filter. Scene AO takes its own static shadow casters from the lighting bake.
         std::function<bool(const Vector3&)> visible;
         // R97: run on a job when large (ops over > 250k elements, any bake); done() is called on the
         // main thread with the result. Null: run now on the calling (main) thread.

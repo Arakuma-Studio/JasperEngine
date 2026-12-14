@@ -33,6 +33,20 @@ how much ambient light reaches the surface. This works without hardware ray trac
   fallback rules for fully blocked pixels and a material budget. Screen space still misses
   hidden and offscreen geometry.
 
+### Pairing with baked AO
+
+For static contacts, [Baked Ambient Occlusion](../baked-lighting.md#baked-ambient-occlusion)
+traces rays against geometry and stores visibility per vertex. A camera's depth buffer
+misses hidden surfaces, so saving a CORTAO frame would tie the result to that view.
+Keep the bake usable with screen AO disabled. Use real-time AO for moving contacts and
+compare the two effects together on a static crease, where multiplying both visibility
+terms can darken it twice.
+
+For finer detail on sparse geometry, a future texture baker could trace the same scene
+from each covered UV texel. Exporting interpolated vertex colors to a texture retains
+the original vertex spacing. A texture bake would need charts without overlaps, padding
+and a material assignment step. It can be evaluated independently of the CORTAO port.
+
 ## 3. Current state
 
 **Inferred from JasperEngine `fc5f9ab367`.** The current producer can be replaced without

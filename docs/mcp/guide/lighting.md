@@ -72,6 +72,35 @@ For agents: what to set and how to check it. The full reference is `docs/renderi
 - A capsule character's moves leave `get_shadow_stats` `passes` at 0 with `capsules_only`.
 - Look at it: `screenshot`.
 
+## Baked ambient occlusion
+
+For creases and contact shading stored on a mesh, enable `meshes` with `tool_groups`.
+Vertex AO works from any camera. `bake_lighting` and its clear mode leave it alone.
+
+1. Read `get_entity` in edit mode. Each `vertex_colors` target lists the Lit mask in
+   `occlusion_channels`. For one channel, use it. If several are mapped, check which to
+   replace. For an empty string, A is available for automatic setup only when
+   `can_use_alpha_for_occlusion` is true. Otherwise check the material and existing paint.
+   A preview needs no material changes. To set up A for display, use `set_properties`
+   on the target's `mesh` with these `values`, replacing 0 with `mesh_submesh`. RGB keeps its tint.
+
+   ```json
+   {"mesh":{"submeshes[0].material.pbr.vertexColor.use":"masks","submeshes[0].material.pbr.vertexColor.a":"occlusion"}}
+   ```
+
+2. Preview the mapped channel with `edit_mesh_colors` on the original entity. Use the
+   target's `index` and replace `a` with its channel. `scope: "self"` tests the target alone.
+   `"scene"` also tests static meshes with both `contributeBakedLighting` and `castShadows`
+   enabled. Inspect `targets[].stats.after` before applying the same call without `dry_run`.
+
+   ```json
+   {"entity":"Floor","targets":[0],"dry_run":true,"ops":[{"op":"bake_ao","channels":"a","scope":"scene","distance":1,"rays":64,"seed":0}]}
+   ```
+
+3. Check `sample_mesh_colors` stats. A value of 1 is open, 0 fully occluded. For a visual check,
+   set `set_scene_camera` display to `{"draw_mode":"vertex_color","vertex_color_channel":"a"}`
+   for channel A, take a Scene screenshot and restore the previous display.
+
 ## Baked lighting
 
 - A Mixed light (`light` `bakeMode: "mixed"`, point and spot lights only) takes its shadows from

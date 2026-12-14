@@ -59,6 +59,18 @@ namespace {
         return ImGui::CollapsingHeader(label, open ? ImGuiTreeNodeFlags_DefaultOpen : 0);
     }
 
+    bool vpAction(const char* label, float& lineWidth) {
+        const float width = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+        if (lineWidth > 0.0f && lineWidth + width < ImGui::GetContentRegionAvail().x) ImGui::SameLine();
+        else lineWidth = 0.0f;
+        lineWidth += width + ImGui::GetStyle().ItemSpacing.x;
+        return ImGui::Button(label);
+    }
+
+    bool vpSingleChannel(vc::ChannelMask mask) {
+        return mask && !(mask & (mask - 1));
+    }
+
     bool vpPercent(const char* id, float* value) {
         float percent = *value * 100.0f;
         if (!UIUtils::sliderFloatInput(id, &percent, 0.0f, 100.0f, "%.0f%%")) return false;
@@ -110,6 +122,7 @@ void VertexPaintWindow::setProject(Project* project) {
     cancelJob();
     projectPtr = project;
     dialog = Dialog::None;
+    aoNote.clear();
     meshColors = MeshColors();
     VertexPaintTools::get().setProject(project);
 }
@@ -141,6 +154,7 @@ const char* VertexPaintWindow::dialogTitle(Dialog d) {
 void VertexPaintWindow::openDialog(Dialog d) {
     dialog = d;
     dialogNote.clear();
+    fields.useOcclusionMask = false;
     if (!projectPtr) return;
     const uint32_t sceneId = projectPtr->getSelectedSceneId();
     const std::vector<TargetRef> targets = VertexPaintTools::get().actingTargets(sceneId);
@@ -155,6 +169,13 @@ void VertexPaintWindow::cancelJob() {
 }
 
 // ==================================================================== the dialogs' ops
+
+void VertexPaintWindow::setRayFields(vc::Op& op) const {
+    op.rays = std::clamp(fields.rays, 1, 4096);
+    op.distance = std::max(1e-4f, fields.distance);
+    op.sceneScope = fields.sceneScope;
+    op.seed = (uint32_t)std::max(0, fields.seed);
+}
 
 bool VertexPaintWindow::dialogOps(Dialog d, std::vector<std::vector<vc::Op>>& perTarget, std::vector<TargetRef>& targets, std::string& undoName,
                                   std::string& error) {
@@ -198,10 +219,7 @@ bool VertexPaintWindow::dialogOps(Dialog d, std::vector<std::vector<vc::Op>>& pe
         case Dialog::AmbientOcclusion:
         case Dialog::Thickness:
             op.type = d == Dialog::AmbientOcclusion ? vc::OpType::BakeAO : vc::OpType::BakeThickness;
-            op.rays = std::clamp(fields.rays, 1, 4096);
-            op.distance = std::max(1e-4f, fields.distance);
-            op.sceneScope = fields.sceneScope;
-            op.seed = (uint32_t)std::max(0, fields.seed);
+            setRayFields(op);
             undoName = d == Dialog::AmbientOcclusion ? "Bake AO" : "Bake Thickness";
             break;
         case Dialog::Curvature:
@@ -292,6 +310,15 @@ bool VertexPaintWindow::dialogOps(Dialog d, std::vector<std::vector<vc::Op>>& pe
     // the selection narrows every generator (R110: on all selected targets)
     for (const TargetRef& target : targets) {
         vc::Op mine = op;
+        if (d == Dialog::AmbientOcclusion && fields.useOcclusionMask) {
+            const auto infos = listTargets(projectPtr, sceneId, target.entity);
+            const auto info = std::find_if(infos.begin(), infos.end(), [&](const TargetInfo& t) { return t.key == target.key; });
+            if (info == infos.end() || !vpSingleChannel(info->occlusionChannels)) {
+                error = "Map one channel to Occlusion on each Lit material or choose the Vertex Paint channels.";
+                return false;
+            }
+            mine.channels = info->occlusionChannels;
+        }
         vc::Target selection;
         if (selectionTarget(sceneId, target.entity, target.key, selection)) {
             selection.element = mine.target.element;
@@ -347,30 +374,52 @@ bool VertexPaintWindow::runDialog() {
     request.targets = targets;
     request.perTargetOps = std::move(perTarget);
     request.undoName = undoName;
+    return runEdit(sceneId, request, false);
+}
+
+bool VertexPaintWindow::runEdit(uint32_t sceneId, EditRequest& request, bool lighting) {
+    job.lighting = lighting;
     job.cancel = false;
     job.progress = 0.0f;
+    std::vector<vc::ChannelMask> masks;
+    if (lighting) {
+        for (const auto& ops : request.perTargetOps) masks.push_back(ops.front().channels);
+    }
     request.cancel = &job.cancel;
     request.progress = [this](float progress) { job.progress = progress; };
     // R97: a bake (and a big op) goes to a job; its result comes back here on the main thread
-    request.done = [this, sceneId](const EditResult& result) {
+    request.done = [this, sceneId, lighting, masks = std::move(masks)](const EditResult& result) {
         job.running = false;
-        if (!result.ok) dialogNote = result.error.empty() ? "Cancelled: nothing was changed." : result.error;
-        else if (!result.warnings.empty()) dialogNote = result.warnings.front().message;
-        else dialogNote = "Done.";
+        std::string& note = lighting ? aoNote : dialogNote;
+        if (const CommandHistory* history = CommandHandle::find(sceneId); lighting && history) aoPosition = history->position();
+        if (!result.ok) note = result.error.empty() ? "Cancelled. Nothing changed." : result.error;
+        else if (lighting) {
+            float darkest = 1.0f;
+            for (size_t i = 0; i < result.targets.size(); i++) {
+                for (int c = 0; c < 4; c++) {
+                    if (masks[i] & (1 << c)) darkest = std::min(darkest, result.targets[i].result.after.min[c]);
+                }
+            }
+            note = "AO baked into vertex colors.";
+            if (darkest == 1.0f) {
+                note = fields.sceneScope ? "Mask is all white. Check nearby casters, distance and vertex density."
+                                         : "Mask is all white. Try Scene for contacts with nearby meshes.";
+            }
+            for (const vc::Warning& warning : result.warnings) {
+                if (warning.code != "created") {
+                    note += " " + warning.message;
+                    break;
+                }
+            }
+        } else if (!result.warnings.empty()) note = result.warnings.front().message;
+        else note = "Done.";
         if (SceneProject* scene = projectPtr ? projectPtr->getScene(sceneId) : nullptr) scene->needUpdateRender = true;
     };
     job.running = true;
     const EditResult result = applyEdit(projectPtr, sceneId, request);
-    if (result.async) return true;
-    // ran now: done() may or may not have been called; the result says it all
-    job.running = false;
-    if (!result.ok) {
-        dialogNote = result.error;
-        return false;
-    }
-    dialogNote = result.warnings.empty() ? "Done." : result.warnings.front().message;
-    if (SceneProject* scene = projectPtr->getScene(sceneId)) scene->needUpdateRender = true;
-    return true;
+    // Validation can fail before the job or its completion callback is started.
+    if (!result.async && job.running) request.done(result);
+    return result.async || result.ok;
 }
 
 // ==================================================================== commands (Table 3)
@@ -909,14 +958,9 @@ void VertexPaintWindow::drawGenerate(uint32_t sceneId) {
     static const Dialog generators[] = {Dialog::FromTexture, Dialog::AmbientOcclusion, Dialog::Curvature, Dialog::Thickness, Dialog::Gradient,
                                         Dialog::Noise, Dialog::Direction, Dialog::TransferFrom, Dialog::Adjust, Dialog::Channels};
     float lineWidth = 0.0f;
-    const float avail = ImGui::GetContentRegionAvail().x;
     auto button = [&](Dialog d) {
         const std::string label = std::string(dialogTitle(d)) + "...";
-        const float width = ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-        if (lineWidth > 0.0f && lineWidth + width < avail) ImGui::SameLine();
-        else lineWidth = 0.0f;
-        lineWidth += width + ImGui::GetStyle().ItemSpacing.x;
-        if (ImGui::Button(label.c_str())) openDialog(d);
+        if (vpAction(label.c_str(), lineWidth)) openDialog(d);
         UIProbe::item(std::string("vertexPaint.generate.") + dialogTitle(d));
     };
     for (Dialog d : generators) button(d);
@@ -950,7 +994,143 @@ void VertexPaintWindow::drawView() {
     ImGui::Checkbox("Show affected vertices", &s.showAffected);
 }
 
+// ==================================================================== Lighting
+
+void VertexPaintWindow::drawLightingAO(SceneProject& scene) {
+    if (job.running) {
+        ImGui::TextDisabled("%s", job.lighting ? "Baking vertex AO..." : "Vertex Paint is busy.");
+        if (job.lighting) drawJob();
+        return;
+    }
+    if (scene.playState != ScenePlayState::STOPPED) {
+        ImGui::TextWrapped("Stop Play to bake AO into vertex colors.");
+        return;
+    }
+    const uint32_t sceneId = scene.id;
+    const std::vector<Entity> entities = projectPtr->getSelectedEntities(sceneId);
+    if (!aoNote.empty() && (aoScene != sceneId || aoSelection != entities || aoPosition != CommandHandle::get(sceneId)->position())) aoNote.clear();
+    // Keep the way back available if the user deselects or undoes while looking at a mask.
+    float lineWidth = 0.0f;
+    auto action = [&](const char* label) { return vpAction(label, lineWidth); };
+    auto showShaded = [&]() {
+        if (scene.displaySettings.drawMode == ViewDrawMode::VERTEX_COLOR && action("Show Shaded")) {
+            scene.displaySettings.drawMode = ViewDrawMode::SHADED;
+            scene.needUpdateRender = true;
+        }
+    };
+    if (entities.empty()) {
+        ImGui::TextWrapped("Select a Mesh or Model to bake AO into its vertex colors.");
+        showShaded();
+        return;
+    }
+
+    // Lighting always uses the complete selection. Never silently leave out an unsupported
+    // object, inherit a face selection or multiply two AO masks on the same material.
+    std::vector<std::pair<TargetRef, vc::ChannelMask>> targets;
+    uint64_t vertices = 0;
+    vc::ChannelMask channels = 0;
+    bool setup = false, manual = false, painted = true;
+    for (Entity entity : entities) {
+        const auto infos = listTargets(projectPtr, sceneId, entity);
+        if (infos.empty()) {
+            std::string why;
+            if (canPaint(projectPtr, sceneId, entity, &why)) why = "Wait for the mesh to load.";
+            ImGui::TextWrapped("%s: %s", scene.scene->getEntityName(entity).c_str(), why.c_str());
+            showShaded();
+            return;
+        }
+        for (const TargetInfo& info : infos) {
+            const vc::ChannelMask mask = info.occlusionChannels;
+            if (!mask && info.alphaCandidate) setup = true;
+            else if (!vpSingleChannel(mask)) manual = true;
+            vertices += info.vertexCount;
+            channels |= mask;
+            painted = painted && (info.painted || info.hasAssetColors);
+            targets.push_back({{entity, info.key}, mask});
+        }
+    }
+    const std::string name = entities.size() == 1 ? scene.scene->getEntityName(entities.front()) : std::to_string(entities.size()) + " objects";
+    ImGui::TextWrapped("%s  /  %llu vertices", name.c_str(), (unsigned long long)vertices);
+    int channel = 0;
+    while (channel < 4 && channels != (1 << channel)) channel++;
+    if (manual) {
+        ImGui::TextWrapped("In each Lit material, set Vertex Color to Masks and map one free channel to Occlusion. "
+                           "Use Vertex Paint for custom shaders or partial selections.");
+    } else if (setup) {
+        ImGui::TextWrapped("Store AO in vertex alpha on new Lit meshes. RGB keeps its tint.");
+        if (action("Use A for Occlusion")) {
+            aoScene = sceneId;
+            aoSelection = entities;
+            aoPosition = CommandHandle::get(sceneId)->position();
+            aoNote.clear();
+            if (!useAlphaForOcclusion(projectPtr, sceneId, entities)) aoNote = "Alpha must be unused and opaque. Map a free channel to Occlusion in the material.";
+            else scene.needUpdateRender = true;
+        }
+    } else {
+        if (vpBeginProperties("##lighting_ao")) {
+            vpRow("Vertex Mask", "Bake AO replaces only the Occlusion channel on each material.");
+            ImGui::TextUnformatted(channel < 4 ? kChannelLetters[channel] : "Per material");
+            drawRayFields();
+            ImGui::EndTable();
+        }
+        if (fields.sceneScope)
+            ImGui::TextWrapped("Nearby meshes need Contribute Baked Lighting and Cast Shadows.");
+        if (action("Bake AO")) {
+            EditRequest request;
+            request.undoName = "Bake AO";
+            vc::Op op;
+            op.type = vc::OpType::BakeAO;
+            setRayFields(op);
+            for (const auto& [ref, mask] : targets) {
+                op.channels = mask;
+                request.targets.push_back(ref);
+                request.perTargetOps.push_back({op});
+            }
+            aoScene = sceneId;
+            aoSelection = entities;
+            aoNote.clear();
+            runEdit(sceneId, request, true);
+        }
+        ImGui::SetItemTooltip("Replace the Occlusion mask on all selected meshes in one undo step.");
+    }
+    const bool viewing = scene.displaySettings.drawMode == ViewDrawMode::VERTEX_COLOR;
+    if (!manual && !setup && channel < 4 && painted && (!viewing || (int)scene.displaySettings.vertexColorChannel != channel + 1)) {
+        if (action("Show Mask")) VertexPaintTools::get().setViewChannel((ViewVertexColorChannel)(channel + 1));
+        ImGui::SetItemTooltip("Inspect this vertex channel in the Scene view. White is fully exposed.");
+    } else {
+        showShaded();
+    }
+    if (action("Vertex Paint...")) {
+        setOpen(true);
+        openDialog(Dialog::AmbientOcclusion);
+        fields.useOcclusionMask = !manual && !setup;
+    }
+    ImGui::SetItemTooltip("Open the AO generator with Vertex Paint's blend and selection. Check Output before applying.");
+    if (!aoNote.empty()) ImGui::TextWrapped("%s", aoNote.c_str());
+}
+
 // ==================================================================== the dialog window
+
+void VertexPaintWindow::drawRayFields() {
+    vpRow("Scope", "Object tests each mesh part on its own. Scene also tests meshes with Contribute Baked Lighting and Cast Shadows enabled.");
+    int scope = fields.sceneScope ? 1 : 0;
+    bool changed = ImGui::Combo("##vp_ao_scope", &scope, "Object\0Scene\0");
+    fields.sceneScope = scope == 1;
+    vpRow("Max Distance", "How far each ray travels in world units.");
+    changed |= ImGui::DragFloat("##vp_ao_distance", &fields.distance, 0.01f, 0.0001f, 1e5f, "%.4g", ImGuiSliderFlags_AlwaysClamp);
+    vpRow("Rays", "More rays per vertex reduce noise and take longer.");
+    changed |= ImGui::DragInt("##vp_ao_rays", &fields.rays, 1.0f, 1, 4096, "%d", ImGuiSliderFlags_AlwaysClamp);
+    vpRow("Seed", "Keep this value to repeat the ray directions.");
+    changed |= ImGui::DragInt("##vp_ao_seed", &fields.seed, 1.0f, 0, 1 << 30, "%d", ImGuiSliderFlags_AlwaysClamp);
+    if (changed) aoNote.clear();
+}
+
+void VertexPaintWindow::drawJob() {
+    ImGui::ProgressBar(job.progress.load(), ImVec2(-ImGui::GetFrameHeight() * 4.0f, 0.0f));
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) cancelJob();
+    UIProbe::item("vertexPaint.dialog.cancel");
+}
 
 bool VertexPaintWindow::dialogFields(uint32_t sceneId) {
     Fields& f = fields;
@@ -980,19 +1160,22 @@ bool VertexPaintWindow::dialogFields(uint32_t sceneId) {
             vpRow("Keep texture seams", "Hard edges where a vertex's corners differ by more than dE 2");
             ImGui::Checkbox("##vp_ft_seams", &f.keepSeams);
             break;
-        case Dialog::AmbientOcclusion:
-        case Dialog::Thickness:
-            vpRow("Rays");
-            ImGui::DragInt("##vp_ao_rays", &f.rays, 1.0f, 1, 4096);
-            vpRow("Max Distance");
-            ImGui::DragFloat("##vp_ao_distance", &f.distance, 0.01f, 0.0001f, 1e5f, "%.3f");
-            vpRow("Scope", "This object alone, or every static mesh of the scene");
-            {
-                int scope = f.sceneScope ? 1 : 0;
-                if (ImGui::Combo("##vp_ao_scope", &scope, "Object\0Scene\0")) f.sceneScope = scope == 1;
+        case Dialog::AmbientOcclusion: {
+            const auto& paint = VertexPaintTools::get().settings();
+            std::string label = "Vertex Paint (";
+            for (int c = 0; c < 4; c++) {
+                if (paint.channels & (1 << c)) label += kChannelLetters[c];
             }
-            vpRow("Seed");
-            ImGui::DragInt("##vp_ao_seed", &f.seed, 1.0f, 0, 1 << 30);
+            label += ")";
+            const char* destinations[] = {"Material Occlusion", label.c_str()};
+            vpRow("Output", "Use each Lit material's Occlusion channel or the channels selected in Vertex Paint.");
+            int output = f.useOcclusionMask ? 0 : 1;
+            if (ImGui::Combo("##vp_ao_output", &output, destinations, 2)) f.useOcclusionMask = output == 0;
+            drawRayFields();
+            break;
+        }
+        case Dialog::Thickness:
+            drawRayFields();
             break;
         case Dialog::Curvature:
             vpRow("Blur", "Rings of edges");
@@ -1181,10 +1364,7 @@ void VertexPaintWindow::drawDialog(uint32_t sceneId) {
     dialogFields(sceneId);
     ImGui::EndDisabled();
     if (job.running) {
-        ImGui::ProgressBar(job.progress.load(), ImVec2(-ImGui::GetFrameHeight() * 4.0f, 0.0f));
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) cancelJob();
-        UIProbe::item("vertexPaint.dialog.cancel");
+        drawJob();
     } else {
         const char* action = dialog == Dialog::ExportModel ? "Export" : dialog == Dialog::BakeTexture ? "Bake" : "Apply";
         if (ImGui::Button(action)) runDialog();
