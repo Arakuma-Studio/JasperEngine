@@ -136,6 +136,11 @@ namespace jasperengine::editor::lightbake {
                             group.cutoff = submesh.alphaCutoff;
                             group.baseAlpha = submesh.baseAlpha;
                             group.texture = submesh.alphaTexture.get();
+                            if (submesh.opacity && submesh.opacity->channels > 0 && submesh.opacity->channels <= 4 &&
+                                    submesh.opacity->values.size() == submesh.indices.size() * submesh.opacity->channels){
+                                group.opacity = submesh.opacity;
+                                group.firstTriangle = geometry.getTriangleCount();
+                            }
                             group.wrapU = submesh.alphaWrapU;
                             group.wrapV = submesh.alphaWrapV;
                             if (submesh.alphaTexture) textures.push_back(submesh.alphaTexture);
@@ -151,7 +156,7 @@ namespace jasperengine::editor::lightbake {
                                     group.uvOffset[c] = group.uvOffset[c] * instance->uvScale[c] + instance->uvOffset[c];
                                 }
                                 for (int c = 0; c < 4; ++c){
-                                    if (submesh.instanceOpacity & (1u << c)) group.baseAlpha *= instance->color[c];
+                                    if (submesh.opacityChannels & (1u << c)) group.baseAlpha *= instance->color[c];
                                 }
                             }
                             alphaGroups.push_back(group);
@@ -198,9 +203,18 @@ namespace jasperengine::editor::lightbake {
         const AlphaTriangle& t = alphaTriangles[triangle - firstAlphaTriangle];
         const AlphaGroup& group = alphaGroups[t.group];
         float alpha = group.baseAlpha;
+        const float w = 1.0f - u - v;
+        if (group.opacity){
+            // Lit interpolates the channels before multiplying them. The
+            // difference form keeps a constant exactly on the cutoff.
+            const size_t stride = group.opacity->channels;
+            const float* values = group.opacity->values.data() + (size_t)(triangle - group.firstTriangle) * 3 * stride;
+            for (size_t c = 0; c < stride; ++c){
+                alpha *= values[c] + u * (values[stride + c] - values[c]) + v * (values[2 * stride + c] - values[c]);
+            }
+        }
         if (group.texture && group.texture->width > 0 && group.texture->height > 0 &&
                 group.texture->alpha.size() >= (size_t)group.texture->width * (size_t)group.texture->height){
-            const float w = 1.0f - u - v;
             float s = w * t.uv[0][0] + u * t.uv[1][0] + v * t.uv[2][0];
             float r = w * t.uv[0][1] + u * t.uv[1][1] + v * t.uv[2][1];
             s = s * group.uvScale[0] + group.uvOffset[0];
