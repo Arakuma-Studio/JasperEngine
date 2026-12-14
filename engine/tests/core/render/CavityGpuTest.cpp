@@ -3307,6 +3307,55 @@ TEST_F(CortaoGpu, MissingVisibleDepthPipelineSuppressesClassicFallback){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+TEST_F(CortaoGpu, DroppedLitSubmissionsDoNotCountAsReceivers){
+    JASPER_REQUIRE_GPU();
+    orthoView(320, 180);
+    scene.setSSAODebug(false);
+    Primitive left(&scene), right(&scene);
+    for (Primitive* ball : {&left, &right}){
+        ball->createSphere(0.2f, 12, 8);
+        ball->setMaterial(CavityShowcase::litMaterial(0.6f, 0.6f, 0.6f));
+    }
+    left.setPosition(-0.25f, 0.0f, 0.0f);
+    right.setPosition(0.25f, 0.0f, 0.0f);
+    const bool wasInstancing = Engine::isGpuInstancingEnabled();
+    auto rejectLastDraw = [&](bool instancing){
+        SCOPED_TRACE(instancing ? "instanced pair" : "immediate draw");
+        Engine::setGpuInstancingEnabled(instancing);
+        right.setVisible(instancing);
+        ASSERT_TRUE(ready());
+        const uint32_t receivers = instancing ? 2u : 1u;
+        ASSERT_EQ(ao().receivers, receivers);
+        if (instancing){
+            ASSERT_GT(SystemRender::getDrawBatchStats().instancedDraws, 0u);
+        }
+
+        // The last uniform belongs to the only colour draw. Leave all the
+        // prepass and AO draws intact, including on backends with no fixed limit.
+        const uint64_t bytes = SystemRender::getUniformBytesLastFrame();
+        ASSERT_GT(bytes, 0u);
+        const uint64_t before = SystemRender::getUniformSkippedDraws();
+        SokolSystem::overrideBudget(SokolSystem::UNIFORM_BUDGET, bytes - 1, true);
+        GpuEnvironment::drawFrames(1);
+        SokolSystem::restoreBudgets();
+        ASSERT_EQ(SystemRender::getUniformSkippedDraws(), before + 1);
+        ASSERT_TRUE(ao().active);
+        EXPECT_EQ(ao().draws, 3u);
+        EXPECT_EQ(ao().receivers, 0u);
+        EXPECT_STREQ(ao().reason, "no_lit_receiver");
+
+        GpuEnvironment::drawFrames(1);
+        EXPECT_EQ(ao().receivers, receivers);
+        EXPECT_STREQ(ao().reason, "");
+    };
+    rejectLastDraw(false);
+    rejectLastDraw(true);
+    Engine::setGpuInstancingEnabled(wasInstancing);
+    const LogCapture captured = LogCapture::sinceTestStart();
+    EXPECT_EQ(captured.errors().size(), 2u) << captured.describeErrors();
+    EXPECT_EQ(captured.count(D_LOG_ERROR, "GPU uniform buffer full"), 2u);
+}
+
 TEST_F(CortaoGpu, DroppedDrawsCannotPublishVisibilityOrSeedHistory){
     JASPER_REQUIRE_GPU();
     Mesh step(&scene);

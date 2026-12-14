@@ -3896,8 +3896,6 @@ namespace jasperengine{
 		                        int instanceView, const LodView* lodView);
 		// the level the last drawMesh drew (-1: none, or a fade), the fast path's run level
 		int passDrawnLod = -1;
-		// A repeated opaque instance inherits the run's actual Lit bindings.
-		bool passRepeatSSAO = false;
 		// the verify mode predicted the entry being drawn to join its run's batch
 		bool passRepeatPredicted = false;
 		// the same for the shadow passes' depth draws (drawMeshDepth)

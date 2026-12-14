@@ -98,6 +98,14 @@ uint32_t ObjectRender::getWaitingDrawCount(){
     return SokolObject::getWaitingDrawCount();
 }
 
+void ObjectRender::tagSubmission(){
+    backend.tagSubmission();
+}
+
+uint32_t ObjectRender::getTaggedSubmissionCount(){
+    return SokolObject::getTaggedSubmissionCount();
+}
+
 void ObjectRender::watchWindowOnlyDraws(bool watch){
     SokolObject::watchWindowOnlyDraws(watch);
 }

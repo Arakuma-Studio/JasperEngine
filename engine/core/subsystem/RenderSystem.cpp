@@ -11073,8 +11073,8 @@ void RenderSystem::drawSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsi
         const auto slot = shaderData.getTextureIndex(TextureShaderType::SSAOTEXTURE);
         RenderView& view = rv();
         TextureRender* visibility = view.cortao && !inCortaoDepth(mesh, submesh) ? nullptr : view.currentSSAOTexture;
-        if (visibility && slot.first >= 0)
-            ++view.ssaoStats.receivers;
+        if (visibility && slot.first >= 0 && instanceCount)
+            render.tagSubmission();
         render.addTexture(slot, ShaderStageType::FRAGMENT, visibility ? visibility : &emptyWhite);
     }
 
@@ -12841,9 +12841,8 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
                     const auto slot = lightingShaderData.getTextureIndex(TextureShaderType::SSAOTEXTURE);
                     RenderView& view = rv();
                     TextureRender* visibility = view.cortao && !inCortaoDepth(mesh, mesh.submeshes[i]) ? nullptr : view.currentSSAOTexture;
-                    passRepeatSSAO = visibility && slot.first >= 0 && instanceCount;
-                    if (passRepeatSSAO)
-                        ++view.ssaoStats.receivers;
+                    if (visibility && slot.first >= 0 && instanceCount)
+                        render.tagSubmission();
                     render.addTexture(slot, ShaderStageType::FRAGMENT, visibility ? visibility : &emptyWhite);
                 }
             }
@@ -22593,10 +22592,6 @@ bool RenderSystem::drawRepeatInstance(const OpaqueRenderData& cur, CameraCompone
     }
     if (!runRender.appendBatchInstance(block, uniformUploadSize(sizeof(float) * 48, submesh.sizeVSParams)))
         return false;
-    // The full path counts one Lit receiver per submesh submission, before
-    // merging draws. Only a successful append shares the run's AO binding.
-    if ((submesh.shaderProperties & (1u << 21)) && passRepeatSSAO)
-        ++rv().ssaoStats.receivers;
     // a view that fades: the mesh's fade variant is asked for, as for a draw of it that does not fade
     if (lodView && lodView->fades && lodView->enabled && lodView->crossFade && mesh.lodEnabled && mesh.numLods > 1 &&
             canLodFade(mesh) && !mesh.needVariantReload)
@@ -23105,6 +23100,10 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
                 stats.bypassed ? "bypassed" : invalidDisk ? "invalid_parameters" : allowSSAO ? "pending" : "tier_disabled";
         }
     }
+
+    // Lit tags draws that bind this camera's AO. A batch can still be rejected
+    // at flush, so take the difference after the colour queues have finished.
+    const uint32_t receiversBefore = rv().currentSSAOTexture ? ObjectRender::getTaggedSubmissionCount() : 0;
 
     // S57: the pass's screen-tile lists, built by a job while the passes below are recorded
     const bool passFlippedEarly = isRenderingFlipped(camera);
@@ -23748,7 +23747,6 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     if (distanceSort){
         // (GPU Instancing: consecutive draws of one mesh, material and pipeline drawn as one)
         JE_PROFILE_SCOPE("Render Opaque Draws");
-        passRepeatSSAO = false;
         SystemRender::beginDrawBatch();
         // the instance fast path: the last entry drawn the full way and the render its draw is held
         // in (a pass without editor per-object overrides, in the shaded Draw Mode)
@@ -24401,8 +24399,12 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     if (usePostProcess){
         chainResult = renderPostProcess(postDestination, uberReadsChain, postDepth, postVisibility);
     }
-    if (ownsSSAO && rv().ssaoStats.active && !rv().ssaoStats.receivers && !*rv().ssaoStats.reason)
-        rv().ssaoStats.reason = "no_lit_receiver";
+    if (ownsSSAO && rv().ssaoStats.active){
+        SSAOFrameStats& stats = rv().ssaoStats;
+        stats.receivers = ObjectRender::getTaggedSubmissionCount() - receiversBefore;
+        if (!stats.receivers && !*stats.reason)
+            stats.reason = "no_lit_receiver";
+    }
     // The Scene and Game cameras can use different post settings. Keep the
     // overlap hint with the frame that actually received both effects.
     if (ownsSSAO && useCavity && rv().ssaoStats.active && rv().ssaoStats.receivers){
