@@ -312,6 +312,57 @@ TEST(AudioCook, OggReencodedSmallerWithTheSameFramesOnBothDecoders) {
     EXPECT_EQ(streamedFrames(cooked.bytes), (uint64_t)before.frames) << "Streaming";
 }
 
+// The tail check: what the RUNTIME's decoder (stb_vorbis, through SoLoud) delivers for a cooked file, not the
+// length its last granule declares. A streaming voice counts the frames stb_vorbis really decodes (WavStream ends
+// where the decoder does); a decoded clip (Wav) is sized by the granule and leaves what does not decode silent, so
+// its last frames must carry the tone. Mono and stereo, low to high qualities, the file's rate and two lowered ones,
+// lengths that end mid-block.
+TEST(AudioCook, TheRuntimeDecodesEveryCookedFrameToTheEnd) {
+    struct Rate {
+        unsigned int in, out;
+    };
+    int combinations = 0;
+    double worstTail = 1e9;
+    for (unsigned int channels : {1u, 2u}) {
+        for (int quality : {0, 10, 20, 40, 70, 100}) {
+            for (const Rate rate : {Rate{44100, 44100}, Rate{48000, 22050}, Rate{44100, 22050}}) {
+                for (size_t frames : {(size_t)rate.in * 3 + 1237, (size_t)9973}) {
+                    Planar tone(channels, std::vector<float>(frames));
+                    for (unsigned int c = 0; c < channels; c++) {
+                        const Planar one = sine(440.0 + 110.0 * c, 0.5, rate.in, frames);
+                        tone[c] = one[0];
+                    }
+                    AudioCook::Options options = vorbis(quality);
+                    if (rate.out != rate.in) {
+                        options.settings.sampleRateSetting = SampleRateSetting::Override;
+                        options.settings.sampleRate = rate.out;
+                    }
+                    const AudioCook::Result cooked = AudioCook::cook(wavOf(tone, rate.in), options);
+                    const std::string where = std::to_string(channels) + " ch, q" + std::to_string(quality) + ", " + std::to_string(rate.in) + " -> " +
+                                              std::to_string(rate.out) + ", " + std::to_string(frames) + " frames";
+                    ASSERT_TRUE(cooked.cooked) << where << ": " << cooked.kept;
+                    const uint64_t expected = AudioResampler::outputFrames(frames, rate.in, rate.out);
+                    EXPECT_EQ(cooked.frames, expected) << where;
+                    EXPECT_EQ(streamedFrames(cooked.bytes), expected) << where << ": frames stb_vorbis decodes";
+                    const AudioAnalysis::Signal played = decoded(cooked.bytes);
+                    ASSERT_EQ(played.frames, (size_t)expected) << where;
+                    // the last 64 frames still carry the 0.5 sine (RMS 0.354), not a silent pad
+                    for (unsigned int c = 0; c < channels; c++) {
+                        double square = 0.0;
+                        for (size_t i = played.frames - 64; i < played.frames; i++) square += (double)played.channel(c)[i] * played.channel(c)[i];
+                        const double tail = std::sqrt(square / 64.0) / (0.5 / std::sqrt(2.0));
+                        worstTail = std::min(worstTail, tail);
+                        EXPECT_GT(tail, 0.5) << where << ", channel " << c << ": the last frames decode to the tone";
+                    }
+                    combinations++;
+                }
+            }
+        }
+    }
+    std::printf("AudioCook: tail check, %d combinations: every frame decoded by stb_vorbis; the weakest last-64-frame level %.3f of the tone's\n",
+                combinations, worstTail);
+}
+
 TEST(AudioCook, WavFlacAndOggSourcesShipAsOggAtTheirFrames) {
     const unsigned int rate = 48000;
     const size_t frames = 77777;
