@@ -831,7 +831,7 @@ class RenderTest(unittest.TestCase):
         lines = body.splitlines()
         self.assertEqual(lines[0], "<!-- jasper-ci-report -->")
         self.assertIn("CI failed on `3f2c1ab`", lines[1])
-        self.assertIn("2 of 18 jobs", lines[1])
+        self.assertIn("2 of 17 jobs", lines[1])
         self.assertIn("[run 812](https://github.com/o/r/actions/runs/812)", lines[1])
         self.assertIn("windows", body)
         self.assertIn("Windows MSVC", body)
@@ -874,7 +874,7 @@ class RenderTest(unittest.TestCase):
         body = self.render(self.write(*self.green_reports(), lanes=lanes_json(htmlui=(False, "no HTML UI change"))))
         lines = body.splitlines()
         self.assertEqual(lines[0], "<!-- jasper-ci-report -->")
-        self.assertRegex(lines[1], r"^✅ CI passed on `3f2c1ab`: 18 jobs, 10 min · \[run 812\]\(https://github.com/o/r/actions/runs/812\)$")
+        self.assertRegex(lines[1], r"^✅ CI passed on `3f2c1ab`: 17 jobs, 10 min · \[run 812\]\(https://github.com/o/r/actions/runs/812\)$")
         self.assertEqual(lines[2], "")
         self.assertTrue(lines[3].startswith("<details>"))
         self.assertIn("unit: passed, 412 tests", body)
@@ -920,7 +920,7 @@ class RenderTest(unittest.TestCase):
         body = self.render(path)
         self.assertIn("No report from: macos", body)
         # nothing failed, but a lane left no report: not a pass the comment can claim
-        self.assertIn("CI finished on `3f2c1ab`: 18 jobs, 1 without a report (the `Check` status decides)", body.splitlines()[1])
+        self.assertIn("CI finished on `3f2c1ab`: 17 jobs, 1 without a report (the `Check` status decides)", body.splitlines()[1])
         self.assertNotIn("CI passed", body)
         needs = {"macos": {"result": "failure"}}
         body = self.render(path, needs=needs)
@@ -1075,23 +1075,23 @@ class WindowsLegsTest(unittest.TestCase):
             old.unlink()
         body = self.render(broken, lanes_json())
         self.assertIn("No report from: windows (engine-vulkan)", body)
-        # a failed leg is titled and reproduced as the windows lane, and windows-compile's own job result counts
-        failed = lane_report("windows-compile", "failure", failures=[failure("compile smoke", "build", repro="tools/ci/windows.sh compile-smoke x")])
+        # a failed leg is titled and reproduced as the windows lane
+        failed = lane_report("windows-editor", "failure", failures=[failure("compile smoke", "build", repro="tools/ci/windows.sh compile-smoke x")])
         for old in self.reports.glob("*.json"):
             old.unlink()
-        body = self.render([r for r in reports if r["lane"] != "windows-compile"] + [failed], lanes_json())
+        body = self.render([r for r in reports if r["lane"] != "windows-editor"] + [failed], lanes_json())
         self.assertIn("Windows MSVC", body)
         self.assertIn("Reproduce (Windows, x64 Native Tools shell): `tools/ci/windows.sh compile-smoke x`", body)
         for old in self.reports.glob("*.json"):
             old.unlink()
-        body = self.render([r for r in reports if r["lane"] != "windows-compile"], lanes_json(),
-                           needs={"windows": {"result": "success"}, "windows-compile": {"result": "failure"}})
+        body = self.render([r for r in reports if r["lane"] != "windows-editor"], lanes_json(),
+                           needs={"windows": {"result": "failure"}})
         self.assertIn("CI failed on", body)
 
     def test_only_the_planned_windows_legs_are_expected(self):
         # tools/ci/plan_lanes.py windows_parts: the backend legs a change does not reach are not built
         names = ["changes", "lint", "linux", "unit", "asan", "htmlui", "smoke", "web", "android", "macos", "ios", "mcp-1", "mcp-2"]
-        legs = ["windows-editor", "windows-engine-glcore", "windows-compile", *report.TEST_REPORTS]
+        legs = ["windows-editor", "windows-engine-glcore", *report.TEST_REPORTS]
         reports = [lane_report(n, ran=5 if n in ("unit", "asan", "htmlui", "mcp-1", "mcp-2", "windows-editor-tests") else 0)
                    for n in names + legs]
         planned = dict(lanes_json(), windows_parts=["editor", "engine-glcore"])

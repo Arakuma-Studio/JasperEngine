@@ -93,7 +93,7 @@ jobs:
             image: linux
             ccache: nightly-htmlui-vulkan
             cap: 1.4G
-            run: HTMLUI_BACKEND=vulkan JASPER_HTMLUI_PERF_SLACK=3 tools/build.sh htmlui-tests
+            run: HTMLUI_PARALLEL=4 HTMLUI_BACKEND=vulkan JASPER_HTMLUI_PERF_SLACK=3 tools/build.sh htmlui-tests
           - name: HTML UI tests (ASan + UBSan)
             id: htmlui-asan
             image: linux
@@ -113,8 +113,8 @@ jobs:
             image: linux
             ccache: nightly-tsan
             cap: 4G
-            # shuffled: each of the 6 processes runs its share in the commit's order
-            run: SANITIZE=thread UNIT_PROCESSES=6 UNIT_TEST_ARGS='--gtest_filter=-*Gpu* ${{ needs.runners.outputs.gtest_order }}' tools/build.sh unit-tests
+            # shuffled: 6 processes (shadow memory cap), 2 at a time on 8x16
+            run: SANITIZE=thread UNIT_PROCESSES=6 UNIT_PARALLEL=2 UNIT_TEST_ARGS='--gtest_filter=-*Gpu* ${{ needs.runners.outputs.gtest_order }}' tools/build.sh unit-tests
           - name: Cooked texture formats (Vulkan, lavapipe)
             id: texture-formats-vulkan
             image: linux
@@ -254,15 +254,19 @@ jobs:
           lane: web-threads
           status: ${{ job.status }}
 
-  # S30 AC5: every Lua-only fixture looks the same built from source and with the prebuilt player
+  # S30 AC5: every Lua-only fixture looks the same built from source and with the prebuilt player (sharded in 2)
   parity:
-    name: Prebuilt player parity
+    name: Prebuilt player parity (${{ matrix.shard }}/2)
     needs: runners
     if: ${{ !inputs.dry_run }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-parity'] || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)[format('nightly-parity-{0}', matrix.shard)] || 'ubuntu-latest' }}
     timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     env:
-      JASPER_CI_REPRO: WERROR=1 SKIP_ENGINE=1 tools/build.sh linux && PLAYER_FLAVOURS=release PLAYER_BACKENDS="glcore vulkan" tools/build.sh players && tools/ci/parity.sh
+      JASPER_CI_REPRO: WERROR=1 SKIP_ENGINE=1 tools/build.sh linux && PLAYER_FLAVOURS=release PLAYER_BACKENDS="glcore vulkan" tools/build.sh players && tools/ci/parity.sh --shard ${{ matrix.shard }}/2
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -293,18 +297,22 @@ jobs:
         with:
           lane: linux
           status: ${{ job.status }}
-      - name: Compile and prebuilt frames of every Lua-only fixture
-        run: tools/ci/logged.sh parity tools/ci/parity.sh
+      - name: Compile and prebuilt frames of shard ${{ matrix.shard }}/2 Lua-only fixtures
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: tools/ci/logged.sh "parity-$SHARD" "tools/ci/parity.sh --shard $SHARD/2"
       # (the no-compiler image from here on)
       - uses: ./.github/actions/image
+        if: matrix.shard == 1
         with:
           target: runtime
       - name: The player CLI on Vulkan (lavapipe)
+        if: matrix.shard == 1
         run: tools/ci/logged.sh player-cli-vulkan 'tools/build.sh exec runtime python3 tools/ci/test_player_cli.py --only linux --backends vulkan'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: nightly-evidence-parity
+          name: nightly-evidence-parity-${{ matrix.shard }}
           path: |
             build/parity/**
             build/player-cli/**/*.png
@@ -314,7 +322,7 @@ jobs:
       - uses: ./.github/actions/report
         if: always()
         with:
-          lane: parity
+          lane: parity-${{ matrix.shard }}
           status: ${{ job.status }}
 
   # The engine and its core tests on D3D11 and Vulkan, whatever changed: a pull request and the merge queue
@@ -1807,7 +1815,7 @@ jobs:
           # reusable ones, whose suites, shards and release jobs report under their own names
           jq . <<< "$NEEDS" > build/nightly-needs.json
           jq --arg sha "$GITHUB_SHA" '{event: "nightly", full: true, base: $sha, head: $sha,
-              lanes: (del(.slow, .mcp, .release, ."windows-engine", .smoke) | with_entries(select(.value.result != "skipped"))
+              lanes: (del(.slow, .mcp, .release, ."windows-engine", .smoke, .parity) | with_entries(select(.value.result != "skipped"))
                       | map_values({run: true, why: "nightly"}))}' \
             build/nightly-needs.json > build/nightly-lanes.json
           if ! python3 tools/ci/report.py render --reports build/ci-reports --lanes build/nightly-lanes.json \
