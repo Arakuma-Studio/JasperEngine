@@ -76,6 +76,10 @@ waits; `load={startup: true}` reads the Play session's start. The reply: `total_
 mode=color|depth|alpha|r|g|b`. Depth is normalised to the range it holds. Swapchain passes and
 MSAA depth without a resolve image reply `preview_unavailable` with the reason.
 
+**Which AO ran?** Read `get_render_stats` for that view. In `ssao`, check `effective`,
+`samples` and `receivers`. Capture `final_pass` in the same view with `mode:"r"` for
+screen visibility (`jasper://docs/lighting`).
+
 **Where does the VRAM go?** `get_vram_report` (by category), `group_by=owner` (by asset or
 subsystem), `filter=shadow`. Bytes are estimates from sizes, formats, mips, slices and samples
 (drivers pad, tile and compress); `driver` is what the driver reports (Vulkan

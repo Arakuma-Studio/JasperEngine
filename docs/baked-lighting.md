@@ -1,4 +1,4 @@
-# Baked lighting: Mixed lights, light effects, patterns, bounce light, Baked Indirect, light probes and reflection probes
+# Baked lighting, ambient occlusion, Mixed lights, light effects, patterns, bounce light, Baked Indirect, light probes and reflection probes
 
 A level with thirty torches cannot have thirty shadowed lights: four point lights can cast shadows at
 once, and the rest shine through walls. Baked lighting lets every static point and spot light keep its
@@ -21,11 +21,27 @@ credited in `NOTICE.md`).
 
 In a stopped 3D scene, search for **baked AO** or open **Window > Rendering > Lighting >
 Baked Ambient Occlusion**. The **Baked Ambient Occlusion...** button under **Mesh Renderer >
-Lighting**, **Model** or the scene's **Ambient Occlusion (SSAO)** opens the same controls.
+Lighting**, **Model** or the scene's **Screen Space Ambient Occlusion (SSAO)** opens the same controls.
 
-AO darkens creases and contact areas in ambient light and reflections. Jasper traces rays
-from the mesh and stores the result in vertex colors. The result works from every camera
-and needs no lightmap UVs. Detail depends on the number and spacing of vertices.
+Ambient occlusion (AO) darkens creases and contacts in ambient light and reflections.
+A bake traces rays against geometry, so a wall can still shade a floor when the wall is
+out of view. White means fully exposed, black fully occluded.
+
+- Use **Vertex Colors** (default) for a detailed mesh or a mesh without usable UVs.
+  Detail depends on vertex spacing.
+- Use **AO Texture** for detail between vertices, like a post touching the middle of a
+  two-triangle floor. Each covered texel gets its own rays.
+- For moving contacts, use [Screen Space Ambient Occlusion](rendering/lighting.md#screen-space-ambient-occlusion).
+  Classic and CORTAO both run per frame. If they darken a baked crease twice, try
+  **Combine > Minimum**.
+
+Both bakes use **Scope > Object** for each mesh part alone. Choose **Scene** to include nearby
+static meshes with **Contribute Baked Lighting** and **Cast Shadows** enabled. Set **Max
+Distance** in world units. More **Rays** reduce noise. Keep the **Seed** to repeat the
+sampling. Bake again after changing geometry or moving a scene caster. **Generate Lighting**
+and **Clear Baked Data** leave both AO outputs alone.
+
+### Vertex Colors
 
 1. Select the meshes or models in the Hierarchy. For a fresh Lit mesh, **Use A for
    Occlusion** maps vertex alpha to Occlusion and keeps RGB tint. This changes the
@@ -33,22 +49,41 @@ and needs no lightmap UVs. Detail depends on the number and spacing of vertices.
    shared, or if you have existing paint or custom masks,
    choose a free channel in **Material > Vertex Color > Use > Masks** and set it to
    **Occlusion**. Check any other uses of that channel first.
-2. Set **Scope** to **Object** for self-shadowing or **Scene** to include nearby meshes
-   with **Contribute Baked Lighting** and **Cast Shadows** enabled. Set **Max Distance**
-   in world units. More **Rays** reduce noise. Keep the **Seed** to repeat the sampling.
-3. **Bake AO** replaces the mapped channel on each selected mesh in one undo step.
-   When the selected meshes use the same channel, **Show Mask** displays it in the Scene
-   view. White means fully exposed, black fully occluded. **Show Shaded** returns to the
-   lit scene. Bake again after changing the geometry or moving a scene caster.
+2. **Bake AO** replaces the mapped channel on each selected mesh in one undo step.
+3. When the selected meshes use the same channel, **Show Mask** displays it in the
+   Scene view. **Show Shaded** returns to the lit scene.
 
-The scene's **Generate Lighting** and **Clear Baked Data** leave vertex colors alone.
 For partial selections, blending or custom shaders, open **Vertex Paint > Generate & Bake >
 Ambient Occlusion** and check **Output**. **Material Occlusion** follows each Lit material's
 mask. **Vertex Paint** writes the displayed brush channels. Opening the generator from
 Lighting with a mapped mask selects **Material Occlusion** and leaves the brush unchanged.
 
-Screen Space Ambient Occlusion updates each frame and can darken the same contacts
-again. Check the combined result in Shaded view.
+### AO Texture
+
+1. Select one Mesh or Model. Choose **AO Texture** and, for a model with several parts,
+   pick the **Target** that should receive the map. The bake uses the mesh in its bind pose.
+2. Choose **UV Set** (UV0 or UV1). Keep the charts inside 0..1, with no overlapping or
+   collapsed faces. Leave space between islands for **Padding** (4 pixels by default).
+3. To capture a post on a floor, bake the floor with **Scope > Scene** and check the
+   post's **Contribute Baked Lighting** and **Cast Shadows** flags. Start at
+   **Resolution** 512 and 64 **Rays**. **Preview AO** shows the map, UV coverage and
+   visibility without writing a file. Hover over the map to enlarge it. If a thin island
+   misses all the texel centres, raise the resolution or repack the UVs. Preview again
+   after changes. While a map is visible, **Refresh Preview** traces it again.
+4. After preview, enter a new **Path** relative to the assets folder, such as
+   `textures/FloorAO.png`. Existing files stay untouched.
+   With **Assign to Material** on, click **Apply Texture**. To write only the file, turn
+   off **Assign to Material** and click **Export PNG**. Both trace again and save only
+   if the result matches the preview. Undoing assignment restores the previous material
+   binding and keeps the linear grayscale PNG.
+5. In the Scene view choose **Material > Ambient Occlusion** to check the map together
+   with any vertex mask. Switch back to **Shaded** to judge the lighting.
+
+Automatic assignment requires a local built-in Lit material with an empty **Occlusion
+Texture** and **Stochastic Tiling** off. For UV0, also use the default tiling, offset and
+texture rectangle with **Hex Tiling** off. If the material is linked, uses a custom shader
+or already has an occlusion map, export the PNG to keep the current binding. Lit multiplies
+the texture and any existing vertex AO. Avoid baking the same contacts into both.
 
 ## Mixed lights
 
@@ -285,7 +320,7 @@ light shafts) takes its shadow in the fog from its depth tile, so it does not sc
 Window > Rendering > Lighting, for the selected 3D scene.
 
 - **[Baked Ambient Occlusion](#baked-ambient-occlusion)** writes contact shading into a
-  vertex channel on the selection. Its **Bake AO** action has its own progress and cancel button.
+  vertex channel on the selection or a texture for one mesh part.
 - **Settings** (saved in the scene, undoable): **Texels Per Meter** (1 to 256, default 32),
   **Max Atlas Size** (512, 1024, 2048 or 4096), **Mask Channels** (4, 8, 12 or 16: how many Mixed
   lights may overlap at one point, default 8), **Bounce Channels** (0, 4 or 8, default 4), **Bounce
@@ -387,6 +422,10 @@ lamp.effect = LightEffect.FLUORESCENT_STARTER
 lamp.color = Vector3(0.8, 0.9, 1.0)          -- free: no bake
 if lamp.bakeState ~= LightBakeState.BAKED then print("the lamp draws as a realtime light") end
 ```
+
+For baked AO, the `meshes` MCP group offers `edit_mesh_colors` with `op:"bake_ao"` for
+vertex colors and `bake_mesh_colors` with `output:"ambient_occlusion"` for a texture.
+See the [preview and apply examples](mcp/guide/lighting.md#baked-ambient-occlusion).
 
 MCP (the `lighting` tool group, `tool_groups enable: ["lighting"]`):
 
