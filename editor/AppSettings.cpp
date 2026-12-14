@@ -574,8 +574,9 @@ bool AppSettings::applySettings(const YAML::Node& node) {
                 if (profilerNode["rendering"]) p.showRendering = profilerNode["rendering"].as<bool>();
                 if (profilerNode["memory"]) p.showMemory = profilerNode["memory"].as<bool>();
                 if (profilerNode["monitors_module"]) p.showMonitors = profilerNode["monitors_module"].as<bool>();
-                if (profilerNode["cpu_view"]) p.cpuView = std::clamp(profilerNode["cpu_view"].as<int>(), 0, 1);
-                if (profilerNode["sort_column"]) p.sortColumn = std::clamp(profilerNode["sort_column"].as<int>(), 0, 4);
+                if (profilerNode["asset_loading_module"]) p.showAssetLoading = profilerNode["asset_loading_module"].as<bool>();
+                if (profilerNode["cpu_view"]) p.cpuView = std::clamp(profilerNode["cpu_view"].as<int>(), 0, 2);
+                if (profilerNode["sort_column"]) p.sortColumn = std::clamp(profilerNode["sort_column"].as<int>(), 0, 5);
                 if (profilerNode["sort_ascending"]) p.sortAscending = profilerNode["sort_ascending"].as<bool>();
                 if (profilerNode["pause_on_spike"]) p.pauseOnSpike = profilerNode["pause_on_spike"].as<bool>();
                 if (profilerNode["pause_over_ms"]) p.pauseOverMs = std::clamp(profilerNode["pause_over_ms"].as<float>(), 1.0f, 10000.0f);
@@ -920,6 +921,7 @@ bool AppSettings::saveSettings() {
         profilerNode["rendering"] = profilerSettings.showRendering;
         profilerNode["memory"] = profilerSettings.showMemory;
         profilerNode["monitors_module"] = profilerSettings.showMonitors;
+        profilerNode["asset_loading_module"] = profilerSettings.showAssetLoading;
         profilerNode["cpu_view"] = profilerSettings.cpuView;
         profilerNode["sort_column"] = profilerSettings.sortColumn;
         profilerNode["sort_ascending"] = profilerSettings.sortAscending;

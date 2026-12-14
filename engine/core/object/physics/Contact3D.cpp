@@ -5,6 +5,9 @@
 
 #include "Scene.h"
 #include "subsystem/PhysicsSystem.h"
+#include "physics/ContactTracker.h"
+#include "physics/JoltSurfaceMaterial.h"
+#include "physics/PhysicsSurfaces.h"
 
 #include "Jolt/Jolt.h"
 #include "Jolt/Physics/Body/Body.h"
@@ -84,6 +87,10 @@ Contact3DSnapshot Contact3D::takeSnapshot() const{
     copy.combinedRestitution = getCombinedRestitution();
     copy.sensor = isSensor();
     copy.approachSpeed = getApproachSpeed();
+    copy.entity1 = PhysicsCallbacks::bodyEntity(body1->GetUserData());
+    copy.entity2 = PhysicsCallbacks::bodyEntity(body2->GetUserData());
+    copy.part1 = getPart1();
+    copy.part2 = getPart2();
     return copy;
 }
 
@@ -129,6 +136,28 @@ size_t Contact3D::getColliderIndex1() const{
 size_t Contact3D::getColliderIndex2() const{
     if (snapshot) return snapshot->colliderIndex2;
     return body2->GetShape()->GetSubShapeUserData(contactManifold->mSubShapeID2);
+}
+
+int Contact3D::getPart1() const{
+    if (snapshot) return snapshot->part1;
+    if (!body1 || !contactManifold) return -1;
+    return JoltSurfaceMaterial::partOf(body1->GetShape()->GetMaterial(contactManifold->mSubShapeID1));
+}
+
+int Contact3D::getPart2() const{
+    if (snapshot) return snapshot->part2;
+    if (!body2 || !contactManifold) return -1;
+    return JoltSurfaceMaterial::partOf(body2->GetShape()->GetMaterial(contactManifold->mSubShapeID2));
+}
+
+PhysicsMaterial Contact3D::getMaterial1() const{
+    const Entity entity = snapshot ? snapshot->entity1 : (body1 ? PhysicsCallbacks::bodyEntity(body1->GetUserData()) : NULL_ENTITY);
+    return PhysicsSurfaces::materialOf3D(scene, entity, (int)getColliderIndex1(), getPart1());
+}
+
+PhysicsMaterial Contact3D::getMaterial2() const{
+    const Entity entity = snapshot ? snapshot->entity2 : (body2 ? PhysicsCallbacks::bodyEntity(body2->GetUserData()) : NULL_ENTITY);
+    return PhysicsSurfaces::materialOf3D(scene, entity, (int)getColliderIndex2(), getPart2());
 }
 
 size_t Contact3D::getContactPointCount() const{

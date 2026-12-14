@@ -2242,6 +2242,29 @@ OVERRIDES[('NoiseGraph', 'sampleGrid')] = {'doc': ['A grid of at most 4,000,000 
 OVERRIDES[('NoiseGraph', 'sampleGridAsync')] = {'doc': ['The same bits as sampleGrid on small jobs, which keep the frame and work without worker threads.'],
                                                 'overloads': [([('args', 'NoiseGridArgs')], 'NoiseGridTask')]}
 OVERRIDES[('NoiseGridTask', 'result')] = {'doc': ['The grid once done; nil before, or after cancel.'], 'overloads': [([], 'NoiseGrid?')]}
+# docs/specs/texture-pixel-writes.md: Texture's pixel calls are lua_CFunctions (a colour is a Vector4 or r, g, b [, a])
+OVERRIDES[('Texture', 'create')] = {
+    'doc': ["Unity's new Texture2D(width, height): a writable RGBA8 texture of transparent black texels. Without an id",
+            'it gets a new one; an id that already names a texture is an error.'],
+    'overloads': [([('width', 'integer'), ('height', 'integer'), ('id?', 'string')], 'Texture')]}
+_TEXEL = [('x', 'integer'), ('y', 'integer')]
+_RECT = [('x', 'integer'), ('y', 'integer'), ('w', 'integer'), ('h', 'integer')]
+_RGBA = [('r', 'number'), ('g', 'number'), ('b', 'number'), ('a?', 'number')]
+OVERRIDES[('Texture', 'setPixel')] = {
+    'doc': ['Writes a texel: (0, 0) is the bottom-left one, channels 0..1 stored as bytes. Outside the texture x and y',
+            'wrap or clamp by wrapU and wrapV. Shown after apply().'],
+    'overloads': [(_TEXEL + [('color', 'Vector4')], ''), (_TEXEL + _RGBA, '')]}
+OVERRIDES[('Texture', 'getPixel')] = {'doc': ['A texel, as setPixel addresses it.'], 'overloads': [(_TEXEL, 'Vector4')]}
+OVERRIDES[('Texture', 'getPixelRGBA')] = {'doc': ['A texel as four numbers: no garbage.'], 'overloads': [(_TEXEL, 'number, number, number, number')]}
+OVERRIDES[('Texture', 'setPixels')] = {
+    'doc': ['Writes a rectangle inside the texture: w * h * 4 numbers, r, g, b, a a texel, rows from the bottom up.'],
+    'overloads': [(_RECT + [('values', 'number[]')], '')]}
+OVERRIDES[('Texture', 'getPixels')] = {
+    'doc': ["A rectangle's texels as setPixels takes them; into `out` (its first w * h * 4 entries) when given."],
+    'overloads': [(_RECT + [('out?', 'number[]')], 'number[]')]}
+OVERRIDES[('Texture', 'fillRect')] = {
+    'doc': ['Fills a rectangle, clipped to the texture.'],
+    'overloads': [(_RECT + [('color', 'Vector4')], ''), (_RECT + _RGBA, '')]}
 # dialogue-graphs.md R27: DialogueRunner's lua_CFunctions (DialogueClassesLua.cpp); DialogueLine in stubs/Dialogue.lua
 OVERRIDES[('DialogueRunner', 'start')] = {'doc': ['Starts at an entry ("" or nil: Start Entry, else `start`, else the lowest id) with message arguments that',
                                                   'win over variables ({player = "Ana"}). False when there is no dialogue or no such entry.'],
@@ -3099,6 +3122,8 @@ PROPERTY_OVERRIDES = {
     ('RayReturn', 'gameObject'): ('GameObject|nil', False),
     ('RayReturn', 'rigidbody'): ('Rigidbody|Rigidbody2D|nil', False),
     ('RayReturn', 'transform'): ('GameObject|nil', False),
+    # docs/specs/physics-gameplay-volumes.md R23: the material of the part hit, nil without one
+    ('RayReturn', 'physicsMaterial'): ('PhysicsMaterial|nil', False),
     ('NativeCall', 'errorMessage'): ('string|nil', False),
     ('HttpResponse', 'headers'): ('table<string, string>', True),
     ('HttpResponse', 'body'): ('string', False),
@@ -3309,6 +3334,21 @@ for _name, _shape, _args in (
     OVERRIDES[('Physics', 'check' + _name)] = {
         'doc': [f'Whether any collider touches the {_shape}, stopping at the first (Unity Physics.Check{_name}).'],
         'overloads': [([('scene', 'Scene')] + _args + _Q3, 'boolean')]}
+# docs/specs/physics-gameplay-volumes.md R4: the launch solver and the arc's sweep (PhysicsLaunchLua.cpp,
+# lua_CFunctions); options: stubs/Physics.lua
+for _cls, _vec, _units in (('Physics', 'Vector3', ''), ('Physics2D', 'Vector2', ' (points)')):
+    OVERRIDES[(_cls, 'solveLaunch')] = {
+        'doc': [f'The velocity that takes a point from `from` to `to`{_units} under gravity: given options.flightTime (always',
+                'reaches) or options.speed with arc "low" or "high". Returns velocity, flightTime; nil, minSpeed when the speed',
+                'cannot reach. options.rigidbody takes its gravity, damping and the fixed step so the body lands on `to`.',
+                'An optional Scene first gives the gravity (else the current scene\'s).'],
+        'overloads': [([('scene?', 'Scene'), ('from', _vec), ('to', _vec), ('options', 'LaunchSolveOptions')], f'{_vec}|nil, number')]}
+    OVERRIDES[(_cls, 'predictTrajectory')] = {
+        'doc': [f'The arc of a point launched at `velocity`{_units}, one point per fixed step, and the first collider a sphere',
+                'of options.radius (0: a ray) swept along it hits (triggers ignored unless options.triggers says).',
+                'Returns points, hit (nil for none), time (the hit\'s, else the last point\'s).'],
+        'overloads': [([('scene?', 'Scene'), ('position', _vec), ('velocity', _vec), ('options?', 'TrajectoryQueryOptions')],
+                       f'{_vec}[], RayReturn|nil, number')]}
 OVERRIDES[('Physics', 'closestPoint')] = {
     'doc': ['The point of a convex collider nearest to `point`, `point` itself inside (Unity Physics.ClosestPoint);',
             'an error for a mesh or heightfield collider.'],
@@ -3688,6 +3728,12 @@ OVERRIDES[('UIElement', 'setTooltip')] = {
             'function called on each show that returns a text or an element (nil: none); nil removes it.',
             '`options`: placement ("top" default, "bottom", "left", "right", "auto"), delay (s), arrow, interactive.'],
     'overloads': [([('content', 'string|UIElement|fun(): string|UIElement|nil|nil'), ('options?', 'UITooltipOptions')], '')]}
+OVERRIDES[('UIElement', 'setTexture')] = {
+    'doc': ['An <img> shows a render target live in place of its src (`el:setTexture(camera:getFramebuffer())`),',
+            'inside the document\'s clips, transforms and stacking; nil shows the src again. This frame\'s image when the',
+            'camera draws first (a lower scene layer, or the own scene for a screen document), else the last frame\'s.',
+            'Raises on an element that is not an <img> or a target with no colour image.'],
+    'overloads': [([('framebuffer', 'Framebuffer|nil')], '')]}
 OVERRIDES[('UIDataTransfer', 'setData')] = {
     'doc': ['Puts a value of a type ("item", "text/plain") in the drag: any Lua value, kept by reference until',
             'the drag ends (a table arrives by identity).'],

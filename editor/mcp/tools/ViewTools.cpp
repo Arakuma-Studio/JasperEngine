@@ -202,8 +202,9 @@ bool sceneContentLoaded(SceneProject* sp) {
     if (UIDocument::getPendingEffectReplays() > 0) return false;
     auto ms = sp->scene->getSystem<MeshSystem>();
     if (ms && ms->hasPendingAsyncModelLoads()) return false;
-    // a frame drawn while a texture loads shows a stand-in for it (the texture before, or none)
-    if (TextureDataPool::getLoadingCount() > 0) return false;
+    // a frame drawn while a texture loads shows a stand-in for it (the texture before, or none),
+    // and one the editor still cooks shows raw until its cook swaps in (#1001)
+    if (TextureDataPool::getLoadingCount() > 0 || TextureDataPool::getPendingReplacementCount() > 0) return false;
     // and while a queued upload waits for the upload budget (spec S56 R8), its object is not drawn
     if (SystemRender::getDeferredUploadCount() > 0) return false;
     return true;
@@ -212,7 +213,7 @@ bool sceneContentLoaded(SceneProject* sp) {
 // The asset loads a screenshot always waits for (a texture, a model): it never shows a stand-in
 // for one, and past the call's timeout it fails naming them
 bool assetsLoading(SceneProject* sp) {
-    if (TextureDataPool::getLoadingCount() > 0) return true;
+    if (TextureDataPool::getLoadingCount() > 0 || TextureDataPool::getPendingReplacementCount() > 0) return true;
     if (SystemRender::getDeferredUploadCount() > 0) return true;
     auto ms = sp && sp->scene ? sp->scene->getSystem<MeshSystem>() : nullptr;
     return ms && ms->hasPendingAsyncModelLoads();
@@ -227,6 +228,7 @@ std::string describeLoading(SceneProject* sp) {
         add(std::to_string(uploads) + " queued upload(s) waiting for the upload budget");
     // (only built when a wait gives up: each load's state goes to the log too)
     if (const std::string textures = TextureDataPool::describeLoading(8, true); !textures.empty()) add(textures);
+    if (std::string cooks; TextureDataPool::getPendingReplacementCount(&cooks) > 0) add(cooks);
     if (sp && sp->scene) {
         if (auto rs = sp->scene->getSystem<RenderSystem>()) {
             const std::vector<std::string> waiting = rs->describeNotLoaded();
@@ -760,7 +762,7 @@ void captureGame(const CaptureJobPtr& job) {
             if (!s || c.project()->getPlaySessionSceneId() != playId) return true;
             if (s->playState == ScenePlayState::PAUSED) s->needUpdateRender = true;
             // (two frames after its textures and shaders are in: drawn with them)
-            const bool loading = TextureDataPool::getLoadingCount() > 0 || !ShaderPool::isCreationIdle();
+            const bool loading = !Engine::isSettledForCapture();
             *frames = loading ? 0 : *frames + 1;
             return *frames >= 2 && c.gameWindow()->getFramebuffer()->isCreated();
         }, job->remainingMs(), [job, playId](bool timedOut) {
@@ -771,7 +773,7 @@ void captureGame(const CaptureJobPtr& job) {
                 return;
             }
             if (timedOut) {
-                if (TextureDataPool::getLoadingCount() > 0 || !ShaderPool::isCreationIdle())
+                if (!Engine::isSettledForCapture())
                     job->fail("The running game was not shot: still loading after the call's timeout_seconds (a screenshot "
                               "never shows a stand-in for it): " + describeLoading(nullptr) + ". Retry, or raise timeout_seconds.");
                 else
@@ -1144,7 +1146,7 @@ void captureView(const CallPtr& call, const CaptureRequest& request, std::functi
     // shaders still building, shaders and pipelines still being created off the render thread
     // (spec S32) and textures still loading are not drawn yet (stand-ins are): the image waits
     // for them, up to the call's timeout_seconds, then fails naming them
-    auto idle = []() { return ShaderPool::isCreationIdle() && TextureDataPool::getLoadingCount() == 0; };
+    auto idle = []() { return Engine::isSettledForCapture(); };
     if (idle()) {
         capture();
         return;
@@ -1374,6 +1376,7 @@ void finishSceneCamera(const CallPtr& call, uint32_t sceneId, std::vector<std::s
             else if (it.key() == "grid_spacing_3d" && it.value().is_number()) s->displaySettings.gridSpacing3D = it.value().get<float>();
             else if (it.key() == "draw_mode") drawModeFromKey(it.value().get<std::string>(), s->displaySettings.drawMode);
             else if (it.key() == "vertex_color_channel") vertexColorChannelFromKey(it.value().get<std::string>(), s->displaySettings.vertexColorChannel);
+            else if (it.key() == "render_cost_metric") renderCostMetricFromKey(it.value().get<std::string>().c_str(), s->displaySettings.renderCostMetric);
             else if (displayFlags().count(it.key())) s->displaySettings.*(displayFlags().at(it.key())) = it.value().get<bool>();
         }
         changed.push_back("display");
@@ -1387,6 +1390,8 @@ void finishSceneCamera(const CallPtr& call, uint32_t sceneId, std::vector<std::s
     displayJson["draw_mode"] = drawModeKey(s->displaySettings.drawMode);
     if (s->displaySettings.drawMode == ViewDrawMode::VERTEX_COLOR)
         displayJson["vertex_color_channel"] = vertexColorChannelKey(s->displaySettings.vertexColorChannel);
+    if (s->displaySettings.drawMode == ViewDrawMode::RENDER_COST)
+        displayJson["render_cost_metric"] = renderCostMetricKey(s->displaySettings.renderCostMetric);
     data["display"] = displayJson;
     // R31: a material channel mode names the shaders it draws in the stand-in slate; else, while
     // its variants are still being built, says the meshes draw shaded until then
@@ -1597,11 +1602,19 @@ void setSceneCameraTool(const CallPtr& call) {
                 }
                 continue;
             }
+            if (it.key() == "render_cost_metric") {
+                RenderCostMetric metric;
+                if (!it.value().is_string() || !renderCostMetricFromKey(it.value().get<std::string>().c_str(), metric)) {
+                    call->fail("display.render_cost_metric must be draws, triangles or shadow_draws (what draw_mode render_cost tints by).");
+                    return;
+                }
+                continue;
+            }
             if (!displayFlags().count(it.key()) || !it.value().is_boolean()) {
                 std::string valid;
                 for (const auto& [name, member] : displayFlags()) valid += " " + name;
                 call->fail("display." + it.key() + " is not a boolean display flag. Valid:" + valid +
-                           ", grid_spacing_2d, grid_spacing_3d (numbers), draw_mode, vertex_color_channel.");
+                           ", grid_spacing_2d, grid_spacing_3d (numbers), draw_mode, vertex_color_channel, render_cost_metric.");
                 return;
             }
         }
@@ -2661,6 +2674,16 @@ void configureGameViewTool(const CallPtr& call) {
         Physics::setDebugDrawContacts(args.value("physics_debug_contacts", false));
         changed.push_back("physics_debug_contacts");
     }
+    // docs/specs/physics-gameplay-volumes.md R26
+    if (args.contains("physics_debug_color")) {
+        const std::string color = args["physics_debug_color"].is_string() ? args["physics_debug_color"].get<std::string>() : std::string();
+        if (color != "body_type" && color != "physics_material") {
+            call->fail("physics_debug_color must be body_type or physics_material.");
+            return;
+        }
+        Physics::setDebugDrawColor(color == "physics_material" ? PhysicsDebugColor::PHYSICS_MATERIAL : PhysicsDebugColor::BODY_TYPE);
+        changed.push_back("physics_debug_color");
+    }
     if (args.contains("physics_debug_queries")) {
         Physics::setDebugDrawQueries(args.value("physics_debug_queries", false));
         changed.push_back("physics_debug_queries");
@@ -2845,6 +2868,7 @@ void replyGameViewSettings(const CallPtr& call, const std::vector<std::string>& 
         {"physics_debug", Physics::isDebugDraw()},
         {"physics_debug_contacts", Physics::isDebugDrawContacts()},
         {"physics_debug_queries", Physics::isDebugDrawQueries()},
+        {"physics_debug_color", Physics::getDebugDrawColor() == PhysicsDebugColor::PHYSICS_MATERIAL ? "physics_material" : "body_type"},
         {"physics_debug_lines", physicsDebugLines},
         {"culling_debug", CullingSystem::isDebugDraw()},
         {"debug_draw", DebugDraw::isVisible()},
@@ -3069,6 +3093,7 @@ void registerViewTools(McpRegistry& registry) {
             {"physics_debug", boolean("")},
             {"physics_debug_contacts", boolean("")},
             {"physics_debug_queries", boolean("")},
+            {"physics_debug_color", stringEnum("", {"body_type", "physics_material"})},
             {"culling_debug", boolean("")},
             {"debug_draw", boolean("")},
             {"event_lines", boolean("")},

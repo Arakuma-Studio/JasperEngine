@@ -11,6 +11,7 @@
 #include "Export.h"
 #include "Entity.h"
 #include "math/Vector2.h"
+#include "physics/PhysicsMaterial.h"
 
 #include <string>
 #include <vector>
@@ -79,6 +80,9 @@ namespace jasperengine {
         Vector2 getRelativeVelocity() const { return relativeVelocity; }
         ColliderRef2D getThisCollider() const { return thisCollider; }
         ColliderRef2D getOtherCollider() const { return otherCollider; }
+        // each side's physics material (its collider's, else its body's; docs/specs/physics-gameplay-volumes.md R24)
+        PhysicsMaterial getThisMaterial() const;
+        PhysicsMaterial getOtherMaterial() const;
     };
 
     // Unity Collision2D, seen from "this" side. Unity names the *other* side collider /
@@ -99,6 +103,7 @@ namespace jasperengine {
         GameObject getGameObject() const;
         ColliderRef2D getCollider() const { return otherCollider; }
         ColliderRef2D getThisCollider() const { return thisCollider; }
+        PhysicsMaterial getOtherMaterial() const;
 #ifdef JASPERENGINE_PHYSICS_2D
         Rigidbody2D getRigidbody() const;
         Rigidbody2D getThisRigidbody() const;

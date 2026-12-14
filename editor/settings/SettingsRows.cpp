@@ -1001,8 +1001,8 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
                 std::string("The ") + DeviceNames::tierLabel(tier) + " tier's overrides on " + DeviceNames::groupLabel(group) +
                 " (docs/device-tiers.md): an object of cells merged in, null inherits the project's value; caps lower, never raise "
                 "(render_scale, msaa_samples, shadow_quality, shadow_distance, lit_quality, target_frame_rate, max_pixel_lights, "
-                "particle_budget, cavity_samples 4/8/16, max_decals), texture_quality drops at least, bloom/ssao/volumetrics false turns them off, lod_bias and "
-                "shadow_lod_bias multiply.",
+                "particle_budget, cavity_samples 4/8/16, max_decals, ssao_quality low/medium/high for CORTAO), texture_quality drops at least, "
+                "bloom/ssao/volumetrics false turns them off, lod_bias and shadow_lod_bias multiply.",
                 [group, tier](const DeviceSettings& d) { return deviceTierJson(d.tier(group, tier)); },
                 [group, tier](DeviceSettings& d, const Json& v, std::string& e) { return mergeDeviceTier(d.tier(group, tier), v, e); }));
         }
@@ -2455,6 +2455,16 @@ std::vector<Setting> mcpSettingsTable() {
                             bool flag = false;
                             if (!readBool(v, flag, e)) return false;
                             m.preserveHierarchyForNewModels = flag;
+                            return true;
+                        });
+            meshSetting("mesh.collapse_single_root", "bool",
+                        "Collapse Single Root of FBX models that do not set their own: a file of one top node imports it as the "
+                        "model's own GameObject, as Unity does (on in new projects; a change reimports those FBX).",
+                        [](const ModelProjectSettings& m) { return Json(m.collapseSingleRoot); },
+                        [](ModelProjectSettings& m, const Json& v, std::string& e) {
+                            bool flag = false;
+                            if (!readBool(v, flag, e)) return false;
+                            m.collapseSingleRoot = flag;
                             return true;
                         });
             meshSetting("mesh.generate_lightmap_uvs", "bool",
@@ -4177,6 +4187,54 @@ std::vector<Setting> mcpSettingsTable() {
             add(s);
         }
 
+        // Import Defaults: how exports for a platform cook the clips that do not say (null: the built-in)
+        for (size_t p = 0; p < kAudioPlatformCount; p++) {
+            const std::string platform = audioPlatformName((AudioPlatform)p);
+            for (const std::string& cookKey : audioCookKeys()) {
+                Setting s;
+                s.key = "audio.defaults." + platform + "." + cookKey;
+                s.type = cookKey == "quality" || cookKey == "sample_rate" ? "int" : "enum";
+                if (cookKey == "compression_format") {
+                    s.values = {"", "original", "vorbis"};
+                    s.description = "How " + platform + " exports ship clips that do not say: original (as they are) or vorbis (re-encoded, never bigger).";
+                } else if (cookKey == "quality") {
+                    s.description = "Vorbis quality of " + platform + " exports, 0-100 (libvorbis's quality x 100; built-in 40).";
+                } else if (cookKey == "sample_rate_setting") {
+                    s.values = {"", "preserve", "optimize", "override"};
+                    s.description = "Sample Rate Setting of " + platform + " Vorbis cooks; optimize keeps the content, override takes sample_rate. Never raises a rate.";
+                } else {
+                    s.description = "Override Sample Rate of " + platform + " Vorbis cooks, Hz: 8000, 11025, 22050, 44100, 48000, 96000 or 192000.";
+                }
+                s.get = [p, cookKey](SettingsContext& ctx) {
+                    for (const auto& [key, text] : audioCookEntries(ctx.project()->getAudioSettings().importDefaults[p])) {
+                        if (key != cookKey) continue;
+                        if (key == "quality" || key == "sample_rate") return Json(std::atoi(text.c_str()));
+                        return Json(text);
+                    }
+                    return Json(nullptr);
+                };
+                s.set = [p, cookKey](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                    AudioSettings settings = ctx.project()->getAudioSettings();
+                    AudioCookValues& values = settings.importDefaults[p];
+                    if (value.is_null() || (value.is_string() && value.get<std::string>().empty())) {
+                        resetAudioCookValue(values, cookKey);
+                    } else {
+                        std::string text;
+                        if (value.is_string()) text = value.get<std::string>();
+                        else if (value.is_number_integer()) text = std::to_string(value.get<long long>());
+                        else if (value.is_number()) text = std::to_string(value.get<double>());
+                        if (text.empty() || !setAudioCookValue(values, cookKey, text, error)) {
+                            if (error.empty()) error = cookKey + " must be a string or a number (null: the built-in)";
+                            return false;
+                        }
+                    }
+                    if (apply) ctx.project()->setAudioSettings(settings);
+                    return true;
+                };
+                add(s);
+            }
+        }
+
         auto audioNumber = [&add](const char* key, const char* description, float minimum, float maximum, float AudioSettings::*field) {
             Setting s;
             s.key = key;
@@ -5598,7 +5656,7 @@ bool deviceRowPlacement(const std::string& key, SettingRow& row) {
         row.page = "Quality";
         row.section = "Device Tiers";
         row.label = std::string(DeviceNames::tierLabel(tier)) + " (" + groupLabel(rest.substr(0, dot)) + ")";
-        row.keywords = "device tier gpu low medium high ultra render scale msaa shadows lod bias texture bloom ssao volumetrics frame rate lights particles";
+        row.keywords = "device tier gpu low medium high ultra render scale msaa shadows lod bias texture bloom ssao cortao ambient occlusion volumetrics frame rate lights particles";
         return true;
     }
     if (key.rfind(thermal, 0) == 0) {
@@ -5659,7 +5717,8 @@ void meshRowPlacement(const std::string& key, SettingRow& row) {
         {"generate_lods", "Generate LODs"}, {"lod_count", "LOD Count"}, {"lod_reduction", "Reduction"}, {"ship_source", "Ship Source Files"},
         {"cache_size_mb", "Cache Size (MB)"}, {"keep_cpu_data_for_scripts", "Keep CPU Data for Scripts"},
         {"triangles", "Triangle Budget"}, {"draw_calls", "Draw Call Budget"}, {"mesh_memory_mb", "Mesh Memory Budget (MB)"},
-        {"download_mb", "Download Budget (MB)"}, {"material_creation_mode", "Material Creation Mode"}};
+        {"download_mb", "Download Budget (MB)"}, {"material_creation_mode", "Material Creation Mode"},
+        {"collapse_single_root", "Collapse Single Root"}};
     static const std::map<std::string, const char*> platforms = {{"desktop", "Desktop"}, {"mobile", "Mobile"}, {"web", "Web"}};
     const std::string leaf = key.substr(key.rfind('.') + 1);
     auto label = labels.find(leaf);
@@ -5674,9 +5733,27 @@ void meshRowPlacement(const std::string& key, SettingRow& row) {
         row.keywords = "render budget triangles draw calls memory download check_render_budgets";
     } else {
         row.page = "Mesh";
-        row.section = key.rfind("mesh.defaults.", 0) == 0 || key == "mesh.material_creation_mode" ? "Defaults" : "Cache";
-        row.keywords = key == "mesh.material_creation_mode" ? "mesh model import fbx materials textures creation none" : "mesh model import cook";
+        const bool fbxDefault = key == "mesh.material_creation_mode" || key == "mesh.collapse_single_root";
+        row.section = key.rfind("mesh.defaults.", 0) == 0 || fbxDefault ? "Defaults" : "Cache";
+        row.keywords = key == "mesh.material_creation_mode" ? "mesh model import fbx materials textures creation none"
+                     : key == "mesh.collapse_single_root" ? "mesh model import fbx root hierarchy preserve unity collapse"
+                     : "mesh model import cook";
     }
+}
+
+// audio.defaults.<platform>.<setting>: Project Settings > Audio > Import Defaults
+void audioDefaultsRowPlacement(const std::string& key, SettingRow& row) {
+    static const std::map<std::string, const char*> labels = {{"compression_format", "Compression Format"}, {"quality", "Quality"},
+                                                              {"sample_rate_setting", "Sample Rate Setting"}, {"sample_rate", "Sample Rate"}};
+    const std::string leaf = key.substr(key.rfind('.') + 1);
+    const std::string platform = key.substr(std::string("audio.defaults.").size(), key.rfind('.') - std::string("audio.defaults.").size());
+    AudioPlatform which = AudioPlatform::Desktop;
+    audioPlatformFromName(platform, which);
+    const auto label = labels.find(leaf);
+    row.label = std::string(label != labels.end() ? label->second : leaf.c_str()) + " (" + audioPlatformLabel(which) + ")";
+    row.page = "Audio";
+    row.section = "Import Defaults";
+    row.keywords = "audio import compression vorbis ogg quality sample rate export cook mobile web desktop platform";
 }
 
 const Placement* placementOf(const std::string& key) {
@@ -5806,6 +5883,8 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
             shaderCreationRowPlacement(setting.key, row);
         } else if (setting.key.rfind("debug.", 0) == 0) {
             debugRowPlacement(setting.key, row);
+        } else if (setting.key.rfind("audio.defaults.", 0) == 0) {
+            audioDefaultsRowPlacement(setting.key, row);
         } else if (!deviceRowPlacement(setting.key, row)) {
             row.page = setting.preference ? "General" : "Editor";
             row.label = titleCase(setting.key);

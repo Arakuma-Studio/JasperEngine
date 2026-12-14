@@ -10,6 +10,7 @@
 #include "resources/icons/jasperengine-logo_png.h"
 
 #include <algorithm>
+#include <string>
 
 namespace jasperengine::editor {
 
@@ -71,10 +72,10 @@ void AboutWindow::drawAbout() {
         ImGui::Spacing();
     }
 
-    centeredText("Version: " JASPERENGINE_EDITOR_VERSION);
+    centeredText((std::string("Version: ") + JASPERENGINE_EDITOR_VERSION).c_str());
     centeredText("Developed by JasperDev");
     centeredText("Based on Doriax by Eduardo Doria and contributors");
-    EditorModal::message("JasperEngine editor " JASPERENGINE_EDITOR_VERSION);
+    EditorModal::message(std::string("JasperEngine editor ") + JASPERENGINE_EDITOR_VERSION);
 
     ImGui::Separator();
 

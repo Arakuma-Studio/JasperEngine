@@ -13,6 +13,7 @@
 #include "Project.h"
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
+#include "command/type/MultiPropertyCmd.h"
 #include "command/type/PropertyCmd.h"
 #include "component/LatticeModifierComponent.h"
 #include "component/ModelComponent.h"
@@ -162,6 +163,26 @@ namespace {
         return out;
     }
 
+}
+
+bool useAlphaForOcclusion(Project* project, uint32_t sceneId, const std::vector<Entity>& entities) {
+    auto edit = std::make_unique<MultiPropertyCmd>();
+    std::set<std::pair<Entity, uint32_t>> seen;
+    for (Entity entity : entities) {
+        const auto targets = listTargets(project, sceneId, entity);
+        if (targets.empty()) return false;
+        for (const TargetInfo& target : targets) {
+            if (target.occlusionChannels || !seen.insert({target.meshEntity, target.submesh}).second) continue;
+            if (!target.canUseAlphaForOcclusion(vcd::sceneOf(project, sceneId))) return false;
+            const std::string prefix = "submeshes[" + std::to_string(target.submesh) + "].material.pbr.vertexColor.";
+            edit->addPropertyCmd<int>(project, sceneId, target.meshEntity, ComponentType::MeshComponent, prefix + "use", (int)VertexColorUse::MASKS);
+            edit->addPropertyCmd<int>(project, sceneId, target.meshEntity, ComponentType::MeshComponent, prefix + "a", (int)VertexColorTarget::OCCLUSION);
+        }
+    }
+    CommandHistory* history = CommandHandle::get(sceneId);
+    if (edit->empty() || !history->addCommandNoMerge(edit.release())) return false;
+    history->renameTop("Use A for Occlusion");
+    return true;
 }
 
 std::vector<vc::Warning> materialWarnings(Project* project, uint32_t sceneId, Entity entity, vc::ChannelMask painted) {

@@ -156,7 +156,7 @@ Json gamepadsJson() {
 }
 
 
-std::string shortNumber(float value) {
+std::string hintNumber(float value) {
     char text[32];
     std::snprintf(text, sizeof(text), "%g", value);
     return text;
@@ -349,8 +349,8 @@ void editInputActionsTool(const CallPtr& call) {
                 if (!binding.deadzoneMax) return;
                 const float inner = binding.deadzone ? *binding.deadzone : action.deadzone ? *action.deadzone : InputActions::getDefaultDeadzone();
                 if (*binding.deadzoneMax <= inner)
-                    outer += (outer.empty() ? "" : ", ") + binding.id + " (deadzone_max " + shortNumber(*binding.deadzoneMax) +
-                             " <= inner " + shortNumber(inner) + ")";
+                    outer += (outer.empty() ? "" : ", ") + binding.id + " (deadzone_max " + hintNumber(*binding.deadzoneMax) +
+                             " <= inner " + hintNumber(inner) + ")";
             };
             for (const InputBindingDesc& binding : action.bindings) {
                 visit(binding);

@@ -54,9 +54,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -530,8 +532,9 @@ void saveSceneTool(const CallPtr& call) {
             for (const SceneProject& scene : project->getScenes()) {
                 if (scene.scene || scene.filepath.empty()) continue;
                 try {
-                    const YAML::Node root = YAML::LoadFile(FileUtils::pathToUtf8(project->getProjectPath() / scene.filepath));
-                    if (StreamMigrations::readVersion(DocumentKind::Scene, root) < StreamMigrations::currentVersion(DocumentKind::Scene)) {
+                    // older, or repaired at the current version
+                    YAML::Node root = YAML::LoadFile(FileUtils::pathToUtf8(project->getProjectPath() / scene.filepath));
+                    if (StreamMigrations::migrate(DocumentKind::Scene, root).migrated()) {
                         closedOlder.push_back(scene.filepath);
                     }
                 } catch (const std::exception&) {
@@ -578,7 +581,7 @@ void saveSceneTool(const CallPtr& call) {
                 continue;
             }
             const bool readOlder = migrated && !project->isPrefabStage(scene->id) &&
-                                   scene->loadReport.versionRead < scene->loadReport.versionCurrent;
+                                   (scene->loadReport.versionRead < scene->loadReport.versionCurrent || scene->loadReport.repaired);
             if (!project->hasSceneUnsavedChanges(scene->id) && !readOlder) continue;
             const uint32_t id = scene->id;
             const std::string name = scene->name;
@@ -1029,7 +1032,7 @@ void setMainCameraTool(const CallPtr& call) {
 
 enum class SettingKind { Bool, Int, Float, Vector2, Vector3, Vector4, String, ShadowQuality, SceneColorScale, LightState, LitQuality, AmbientMode, Filter, PostProcess,
                          PostProcessing, PostProcessingField, ShadowDebugView, CanvasScaler, PlanarReflectionResolution, LayerMask, ShaderUniforms,
-                         WaterWakeResolution, UIRenderMode, StringTables };
+                         WaterWakeResolution, UIRenderMode, StringTables, SSAOMethod, SSAOQuality, SSAOCombine };
 
 struct SceneSetting {
     std::string name;
@@ -1105,11 +1108,18 @@ const std::vector<SceneSetting>& sceneSettings() {
          "texels a side of the Water Wakes' map around the main camera: auto (256; 128 on mobile and web), low 128, medium 256, high 512"},
         {"water_wake_area", SettingKind::Float, "metres the Water Wakes' map spans, 8-1024 (64)"},
         {"water_wake_fade", SettingKind::Float, "seconds a Water Wake takes to fade, 0.1-120 (8)"},
-        {"ssao_enabled", SettingKind::Bool, "screen-space ambient occlusion"},
-        {"ssao_radius", SettingKind::Float, "SSAO radius"},
-        {"ssao_intensity", SettingKind::Float, "SSAO intensity"},
-        {"ssao_bias", SettingKind::Float, "SSAO bias"},
-        {"ssao_debug", SettingKind::Bool, "show the SSAO buffer"},
+        {"ssao_enabled", SettingKind::Bool, "screen-space ambient occlusion on indirect light"},
+        {"ssao_method", SettingKind::SSAOMethod, "screen AO method (get_render_stats ssao shows what drew in each view)"},
+        {"ssao_quality", SettingKind::SSAOQuality, "CORTAO samples before the Device Tier cap (8, 12, 16)"},
+        {"ssao_combine", SettingKind::SSAOCombine, "combine screen and baked visibility (minimum avoids multiplying the same crease twice)"},
+        {"ssao_radius", SettingKind::Float, "reach in world units (positive for CORTAO)"},
+        {"ssao_intensity", SettingKind::Float, "visibility exponent (positive for CORTAO)"},
+        {"ssao_bias", SettingKind::Float, "Classic depth bias"},
+        {"ssao_bent_normals", SettingKind::Bool, "use the open direction for indirect lighting"},
+        {"ssao_temporal", SettingKind::Bool, "filter visibility across frames"},
+        {"ssao_half_resolution", SettingKind::Bool, "evaluate at half width and height"},
+        {"ssao_depth_pyramid", SettingKind::Bool, "sample reduced depth levels for distant taps"},
+        {"ssao_debug", SettingKind::Bool, "show filtered visibility on Lit receivers (unsaved)"},
         {"ssr_enabled", SettingKind::Bool, "screen-space reflections"},
         {"ssr_max_distance", SettingKind::Float, "SSR max ray distance"},
         {"ssr_thickness", SettingKind::Float, "SSR thickness"},
@@ -1331,6 +1341,9 @@ const char* kindName(SettingKind kind) {
         case SettingKind::LightState:
         case SettingKind::LitQuality:
         case SettingKind::AmbientMode:
+        case SettingKind::SSAOMethod:
+        case SettingKind::SSAOQuality:
+        case SettingKind::SSAOCombine:
         case SettingKind::ShadowDebugView:
         case SettingKind::PlanarReflectionResolution:
         case SettingKind::WaterWakeResolution:
@@ -1358,6 +1371,9 @@ const McpValues::EnumOptions* settingOptions(SettingKind kind) {
         case SettingKind::LightState: return McpValues::enumTable("light_state");
         case SettingKind::LitQuality: return McpValues::enumTable("lit_quality");
         case SettingKind::AmbientMode: return McpValues::enumTable("ambient_mode");
+        case SettingKind::SSAOMethod: return McpValues::enumTable("ssao_method");
+        case SettingKind::SSAOQuality: return McpValues::enumTable("ssao_quality");
+        case SettingKind::SSAOCombine: return McpValues::enumTable("ssao_combine");
         case SettingKind::Filter: return McpValues::enumTable("framebuffer_filter");
         default: return nullptr;
     }
@@ -1502,6 +1518,18 @@ Json settingValue(Scene* scene, const SceneSetting& setting, bool defaults = fal
             return McpValues::enumToJson((int)(defaults ? Catalog::getScenePropertyDefault<AmbientMode>(setting.name)
                                                         : Catalog::getSceneProperty<AmbientMode>(scene, setting.name)),
                                          *settingOptions(setting.kind));
+        case SettingKind::SSAOMethod:
+            return McpValues::enumToJson((int)(defaults ? Catalog::getScenePropertyDefault<SSAOMethod>(setting.name)
+                                                        : Catalog::getSceneProperty<SSAOMethod>(scene, setting.name)),
+                                         *settingOptions(setting.kind));
+        case SettingKind::SSAOQuality:
+            return McpValues::enumToJson((int)(defaults ? Catalog::getScenePropertyDefault<SSAOQuality>(setting.name)
+                                                        : Catalog::getSceneProperty<SSAOQuality>(scene, setting.name)),
+                                         *settingOptions(setting.kind));
+        case SettingKind::SSAOCombine:
+            return McpValues::enumToJson((int)(defaults ? Catalog::getScenePropertyDefault<SSAOCombine>(setting.name)
+                                                        : Catalog::getSceneProperty<SSAOCombine>(scene, setting.name)),
+                                         *settingOptions(setting.kind));
         case SettingKind::Filter:
             return McpValues::enumToJson((int)(defaults ? Catalog::getScenePropertyDefault<TextureFilter>(setting.name)
                                                         : Catalog::getSceneProperty<TextureFilter>(scene, setting.name)),
@@ -1614,6 +1642,10 @@ Command* buildSettingCommand(Project* project, SceneProject* scene, const SceneS
             return new ScenePropertyCmd<int>(project, id, name, value.get<int>());
         case SettingKind::Float:
             if (!value.is_number()) return expect("a number");
+            if (name.rfind("ssao_", 0) == 0) {
+                const double number = value.get<double>();
+                if (!std::isfinite(number) || std::abs(number) > std::numeric_limits<float>::max()) return expect("a finite float");
+            }
             if (const PhysicsWorldSettingField* field = findPhysicsWorldSettingField(name);
                 field && (value.get<double>() < field->minValue || value.get<double>() > field->maxValue)) {
                 return expect("a number from " + Json(McpValues::number(field->minValue)).dump() + " to " +
@@ -1679,6 +1711,8 @@ Command* buildSettingCommand(Project* project, SceneProject* scene, const SceneS
         case SettingKind::LightState:
         case SettingKind::LitQuality:
         case SettingKind::AmbientMode:
+        case SettingKind::SSAOQuality:
+        case SettingKind::SSAOCombine:
         case SettingKind::Filter: {
             int parsed = 0;
             std::string why;
@@ -1696,6 +1730,8 @@ Command* buildSettingCommand(Project* project, SceneProject* scene, const SceneS
             if (setting.kind == SettingKind::LightState) return new ScenePropertyCmd<LightState>(project, id, name, (LightState)parsed);
             if (setting.kind == SettingKind::LitQuality) return new ScenePropertyCmd<LitQuality>(project, id, name, (LitQuality)parsed);
             if (setting.kind == SettingKind::AmbientMode) return new ScenePropertyCmd<AmbientMode>(project, id, name, (AmbientMode)parsed);
+            if (setting.kind == SettingKind::SSAOQuality) return new ScenePropertyCmd<SSAOQuality>(project, id, name, (SSAOQuality)parsed);
+            if (setting.kind == SettingKind::SSAOCombine) return new ScenePropertyCmd<SSAOCombine>(project, id, name, (SSAOCombine)parsed);
             return new ScenePropertyCmd<TextureFilter>(project, id, name, (TextureFilter)parsed);
         }
         case SettingKind::PostProcessing:
@@ -1703,6 +1739,8 @@ Command* buildSettingCommand(Project* project, SceneProject* scene, const SceneS
             break; // setSceneSettingsTool gathers them (applyPostProcessingSetting)
         case SettingKind::ShadowDebugView:
             break; // editor state, applied by setSceneSettingsTool without an undo step
+        case SettingKind::SSAOMethod:
+            break; // setSceneSettingsTool checks the radius and intensity against the resulting method
         case SettingKind::ShaderUniforms: {
             if (value.is_null()) return new ScenePropertyCmd<ShaderUniformValues>(project, id, name, ShaderUniformValues());
             if (!value.is_object()) return expect("an object {member: number | [x,y,z,w] | \"#RRGGBB\" | null}, or null to clear");
@@ -1877,6 +1915,11 @@ void getSceneSettingsTool(const CallPtr& call) {
         if (detail) {
             Json entry = {{"type", kindName(setting->kind)}, {"default", settingValue(nullptr, *setting, true)}, {"help", setting->help}};
             if (const McpValues::EnumOptions* options = settingOptions(setting->kind)) entry["options"] = McpValues::enumNames(*options);
+            if (setting->name == "ssao_bias")
+                entry["applies_when"] = {{"ssao_method", "classic"}};
+            if (setting->kind == SettingKind::SSAOQuality || setting->name == "ssao_bent_normals" || setting->name == "ssao_temporal" ||
+                setting->name == "ssao_half_resolution" || setting->name == "ssao_depth_pyramid")
+                entry["applies_when"] = {{"ssao_method", "cortao"}};
             if (setting->field) {
                 using FT = PostProcessingSettings::FieldType;
                 entry["field_type"] = setting->field->type == FT::Bool ? "bool" : setting->field->type == FT::Int ? "int"
@@ -1944,6 +1987,9 @@ void setSceneSettingsTool(const CallPtr& call) {
     auto* multi = new MultiPropertyCmd();
     PostProcessingSettings postProcessing = scene->scene->getPostProcessing();
     bool postProcessingSet = false;
+    std::optional<ShadowDebugView> shadowDebugView;
+    bool ssaoSet = false;
+    SSAOMethod ssaoMethod = scene->scene->getSSAOMethod();
     for (auto it = settings.begin(); it != settings.end(); ++it) {
         const SceneSetting* setting = findSetting(it.key());
         if (!setting) {
@@ -1970,15 +2016,21 @@ void setSceneSettingsTool(const CallPtr& call) {
             postProcessingSet = true;
             continue;
         }
-        if (setting->kind == SettingKind::ShadowDebugView) {
-            // editor state, not a setting: applied at once, no undo step, never saved
+        if (setting->name.rfind("ssao_", 0) == 0) ssaoSet = true;
+        if (setting->kind == SettingKind::ShadowDebugView || setting->kind == SettingKind::SSAOMethod) {
             int parsed = 0;
             if (!McpValues::enumFromJson(it.value(), *settingOptions(setting->kind), parsed, error)) {
                 delete multi;
                 call->fail(it.key() + ": " + error);
                 return;
             }
-            scene->scene->setShadowDebugView((ShadowDebugView)parsed);
+            if (setting->kind == SettingKind::ShadowDebugView) {
+                // This preview has no undo step. Defer it until the whole edit succeeds.
+                shadowDebugView = (ShadowDebugView)parsed;
+            } else {
+                ssaoMethod = (SSAOMethod)parsed;
+                multi->addCommand(std::make_unique<ScenePropertyCmd<SSAOMethod>>(project, scene->id, setting->name, ssaoMethod));
+            }
             continue;
         }
         Command* cmd = buildSettingCommand(project, scene, *setting, it.value(), error);
@@ -1988,6 +2040,21 @@ void setSceneSettingsTool(const CallPtr& call) {
             return;
         }
         multi->addCommand(std::unique_ptr<Command>(cmd));
+    }
+    // Classic scenes may have values outside the sliders. Validate the final combination
+    // so callers can switch methods and correct either retained value in one undo step.
+    if (ssaoSet && ssaoMethod == SSAOMethod::CORTAO) {
+        const float radius = settings.value("ssao_radius", scene->scene->getSSAORadius());
+        const float intensity = settings.value("ssao_intensity", scene->scene->getSSAOIntensity());
+        const bool invalidRadius = !std::isfinite(radius) || radius <= 0.0f;
+        const bool invalidIntensity = !std::isfinite(intensity) || intensity <= 0.0f;
+        if (invalidRadius || invalidIntensity) {
+            delete multi;
+            const char* fields = invalidRadius && invalidIntensity ? "ssao_radius and ssao_intensity"
+                                : invalidRadius ? "ssao_radius" : "ssao_intensity";
+            call->fail(std::string(fields) + " must be positive for CORTAO. You can correct both values while switching ssao_method.");
+            return;
+        }
     }
     if (postProcessingSet) {
         multi->addCommand(std::unique_ptr<Command>(new ScenePropertyCmd<PostProcessingSettings>(project, scene->id, "post_processing", postProcessing)));
@@ -2009,6 +2076,7 @@ void setSceneSettingsTool(const CallPtr& call) {
         return;
     }
     SceneProject* updated = project->getScene(id);
+    if (shadowDebugView) updated->scene->setShadowDebugView(*shadowDebugView);
     Json values = Json::object();
     for (auto it = settings.begin(); it != settings.end(); ++it) {
         values[it.key()] = settingValue(updated->scene, *findSetting(it.key()), false, project);
@@ -2761,6 +2829,16 @@ void setPostProcessingDebugTool(const CallPtr& call) {
 
 } // namespace
 
+std::string depthTest2DNext(SceneProject* scene, Entity camera) {
+    if (!scene || !scene->scene || scene->sceneType != SceneType::SCENE_2D || camera == NULL_ENTITY) return {};
+    const CameraComponent* component = scene->scene->findComponent<CameraComponent>(camera);
+    if (!component || component->depthTest) return {};
+    if (component->type != CameraType::CAMERA_PERSPECTIVE) return {};
+    return "The camera \"" + McpRefs::entityPath(scene, camera) + "\" of this 2D scene has no depth test: meshes draw in "
+           "sorting order, not by distance. For depth: set_properties {entity: " + std::to_string(camera) +
+           ", values: {camera: {depthTest: true}}}.";
+}
+
 void registerSceneTools(McpRegistry& registry) {
 
     {
@@ -2955,9 +3033,8 @@ void registerSceneTools(McpRegistry& registry) {
         tool.name = "get_scene_settings";
         tool.title = "Get Scene Settings";
         tool.description =
-            "Scene settings (Inspector > Scene: lighting, shadows, gravity, LOD, SSAO, SSR, default shaders, "
-            "post_process, post_processing...): the fields away from their defaults; detail adds type, default, "
-            "options, help.";
+            "Inspector > Scene settings include lighting, shadows, gravity, LOD, SSAO (Classic/CORTAO), SSR, shaders, "
+            "post_process and post_processing overrides. detail adds types, defaults and applicable options.";
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"names", array(string(""), "")},

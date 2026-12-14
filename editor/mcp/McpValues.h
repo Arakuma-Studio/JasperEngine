@@ -245,6 +245,9 @@ namespace jasperengine::editor::mcp {
         // when none has a mesh with bounds yet (a model still loading). World transforms as of the
         // last refreshTransforms.
         static Json meshBoundsJson(Scene* scene, Entity entity);
+        // A Model GameObject whose meshes are being built: its load is in flight, or its file's
+        // import is queued, converting or waiting for the scenes' reload (Project::isModelReloadPending)
+        static bool isModelLoading(Project* project, uint32_t sceneId, Entity entity);
 
         // A Canvas Scaler as {mode, scale_factor, reference, match_mode, match, physical_unit,
         // fallback_dpi} (enums by snake name). FromJson changes the fields the object names on

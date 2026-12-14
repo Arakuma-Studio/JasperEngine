@@ -499,6 +499,95 @@ TEST_F(InputRoutingTest, ScreenDocumentsThenComponentUIThenWorldThenGame){
     removeListeners();
 }
 
+// #1009: across scenes a press follows the order the scenes draw in, whichever UI system drew
+// what is on top. A layer's component button over the main scene's document button is drawn
+// over it and gets the press; a layer's document over a component button of the main scene is
+// drawn over it and gets the press
+TEST_F(InputRoutingTest, ALayersUIIsInFrontWhicheverSystem){
+    createRoutingScene();
+    const Vector2 point(180, 124);   // the main document's #button
+
+    // a UI scene drawn over the main one, with a green component button over that #button
+    std::unique_ptr<Scene> layer(new Scene());
+    std::unique_ptr<Camera> layerCamera(new Camera(layer.get()));
+    layerCamera->setType(CameraType::CAMERA_UI);
+    layerCamera->activate();
+    std::unique_ptr<Button> cover(new Button(layer.get()));
+    cover->setPosition(150, 110);
+    cover->setSize(60, 28);
+    cover->setColorNormal(0.0f, 1.0f, 0.0f, 1.0f);
+    cover->setColorHovered(0.0f, 1.0f, 0.0f, 1.0f);
+    cover->setColorPressed(0.0f, 1.0f, 0.0f, 1.0f);
+    int coverPresses = 0;
+    cover->getComponent<ButtonComponent>().onPress.add(callbackTag, std::function<void()>([&coverPresses](){ coverPresses++; }));
+    Engine::addSceneLayer(layer.get());
+    GpuEnvironment::drawFrames(3);
+
+    Screen covered;
+    ASSERT_TRUE(capture(covered));
+    EXPECT_TRUE(covered.is((int)point.x, (int)point.y, 0, 255, 0)) << "the layer's component button is drawn on top";
+    click(point);
+    EXPECT_EQ(coverPresses, 1) << "and gets the click";
+    EXPECT_EQ(screenClicks.count, 0) << "the main scene's document button under it";
+    tap(1, point);
+    EXPECT_EQ(coverPresses, 2) << "and the finger";
+    EXPECT_EQ(screenClicks.count, 0);
+    EXPECT_EQ(gameDowns, 0);
+    EXPECT_EQ(gameTouches, 0);
+    cover->getComponent<ButtonComponent>().onPress.remove(callbackTag);
+    Engine::removeScene(layer.get());
+    cover.reset();
+    layerCamera.reset();
+    layer.reset();
+
+    // the reverse: a green component button of the main scene under a layer's document button
+    Button& underDocument = fixture->add<Button>();
+    underDocument.setPosition(150, 110);
+    underDocument.setSize(60, 28);
+    underDocument.setColorNormal(0.0f, 1.0f, 0.0f, 1.0f);
+    underDocument.setColorHovered(0.0f, 1.0f, 0.0f, 1.0f);
+    underDocument.setColorPressed(0.0f, 1.0f, 0.0f, 1.0f);
+    int underPresses = 0;
+    underDocument.getComponent<ButtonComponent>().onPress.add(callbackTag, std::function<void()>([&underPresses](){ underPresses++; }));
+    std::unique_ptr<Scene> documentLayer(new Scene());
+    std::unique_ptr<Camera> documentCamera(new Camera(documentLayer.get()));
+    documentCamera->setType(CameraType::CAMERA_UI);
+    documentCamera->activate();
+    std::unique_ptr<UIDocument> layerDocument(new UIDocument(documentLayer.get()));
+    layerDocument->setFilename("ecs/input.rml");
+    Engine::addSceneLayer(documentLayer.get());
+    Scene* mainScene = &fixture->getScene();
+    Scene* layerScene = documentLayer.get();
+    const bool loaded = GpuEnvironment::runFrames([mainScene, layerScene](){
+        for (Scene* scene : {mainScene, layerScene}){
+            if (!scene->getSystem<RenderSystem>()->isAllLoaded() || !scene->getSystem<UIDocumentSystem>()->isAllLoaded())
+                return false;
+        }
+        return true;
+    });
+    Rml::ElementDocument* layerRml = loaded ? layerScene->getSystem<UIDocumentSystem>()->getDocument(layerDocument->getEntity()) : nullptr;
+    Rml::Element* layerButton = layerRml ? layerRml->GetElementById("button") : nullptr;
+    CountingListener layerClicks;
+    if (layerButton){
+        layerButton->AddEventListener(Rml::EventId::Click, &layerClicks);
+        Screen documentOnTop;
+        ASSERT_TRUE(capture(documentOnTop));
+        EXPECT_FALSE(documentOnTop.is((int)point.x, (int)point.y, 0, 255, 0)) << "the layer's document is drawn over the component button";
+        click(point);
+        EXPECT_EQ(layerClicks.count, 1) << "and gets the click";
+        EXPECT_EQ(underPresses, 0) << "the main scene's component button under it";
+        EXPECT_EQ(screenClicks.count, 0) << "the main scene's document button under it";
+        layerButton->RemoveEventListener(Rml::EventId::Click, &layerClicks);
+    }
+    underDocument.getComponent<ButtonComponent>().onPress.remove(callbackTag);
+    Engine::removeScene(documentLayer.get());
+    layerDocument.reset();
+    documentCamera.reset();
+    documentLayer.reset();
+    removeListeners();
+    ASSERT_NE(layerButton, nullptr) << "the layer's document loaded";
+}
+
 namespace {
 
     // a playing document in a scratch directory (absolute paths), so the test can change it

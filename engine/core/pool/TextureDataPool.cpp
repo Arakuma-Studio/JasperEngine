@@ -94,6 +94,7 @@ namespace {
     std::set<std::string> poolPlannedReloads;
     TextureDataPool::ProcessingProvider poolProcessingProvider;
     std::mutex poolProviderMutex;
+    TextureDataPool::PendingReplacementCounter poolPendingReplacements;
 
     // the progressive tail is every level up to this size
     constexpr int kTextureTailSize = 64;
@@ -433,6 +434,36 @@ void TextureDataPool::setProcessingProvider(ProcessingProvider provider){
     poolProcessingProvider = std::move(provider);
 }
 
+namespace {
+    // the frame of the last load that replaced a shown image, plus one (0: none yet)
+    std::atomic<uint64_t> poolLoadReplacedFramePlusOne{0};
+}
+
+void TextureDataPool::noteLoadReplacedImage(){
+    poolLoadReplacedFramePlusOne.store(SystemRender::getFrameCount() + 1, std::memory_order_release);
+}
+
+bool TextureDataPool::getLoadReplacedFrame(uint64_t& frame){
+    const uint64_t plusOne = poolLoadReplacedFramePlusOne.load(std::memory_order_acquire);
+    frame = plusOne > 0 ? plusOne - 1 : 0;
+    return plusOne > 0;
+}
+
+void TextureDataPool::setPendingReplacementCounter(PendingReplacementCounter counter){
+    std::lock_guard<std::mutex> lock(poolProviderMutex);
+    poolPendingReplacements = std::move(counter);
+}
+
+size_t TextureDataPool::getPendingReplacementCount(std::string* describe){
+    // (a copy, called outside the pool's locks: the counter takes its owner's own)
+    PendingReplacementCounter counter;
+    {
+        std::lock_guard<std::mutex> lock(poolProviderMutex);
+        counter = poolPendingReplacements;
+    }
+    return counter ? counter(describe) : 0;
+}
+
 bool TextureDataPool::findCooked(const std::array<std::string, 6>& paths, size_t numFaces, std::vector<CookedTextureEntry>& entries){
     entries.clear();
     bool singleFile = !paths[0].empty();
@@ -465,6 +496,9 @@ int TextureDataPool::levelDropFor(const std::string& id, const CookedTextureEntr
 
 void TextureDataPool::prepareLevels(std::array<TextureData,6>& data, size_t numFaces, const std::string& path, bool fixAlphaBorder){
     TextureProcessing processing = TextureProcessing::defaultFor(data[0], fixAlphaBorder, numFaces == 6);
+    // import settings that keep the pixels readable (Read/Write, a CPU slot): flagged as a cook of
+    // them is (TextureCooker), so the editor's Play and a game agree on what Lua may read and write
+    bool cpuReadable = false;
     {
         std::lock_guard<std::mutex> lock(poolProviderMutex);
         TextureProcessing configured;
@@ -472,6 +506,7 @@ void TextureDataPool::prepareLevels(std::array<TextureData,6>& data, size_t numF
             configured.alphaIsTransparency = configured.alphaIsTransparency || fixAlphaBorder;
             configured.cube = numFaces == 6;
             processing = configured;
+            cpuReadable = configured.keepSourceChannels;
         }
     }
     if (Engine::getTextureStrategy() == TextureStrategy::FIT)
@@ -537,7 +572,8 @@ void TextureDataPool::prepareLevels(std::array<TextureData,6>& data, size_t numF
     out.setLogicalSize(prepared.logicalWidth, prepared.logicalHeight);
     uint32_t flags = (prepared.hasAlpha ? TEXTURE_FLAG_ALPHA : 0) | (numFaces == 6 ? TEXTURE_FLAG_CUBE : 0) |
                      (prepared.layout == PreparedTexture::Layout::RG8 ? TEXTURE_FLAG_NORMAL_RG : 0) |
-                     (prepared.layout == PreparedTexture::Layout::RGBAF ? TEXTURE_FLAG_DISPLAY_ENCODED : 0);
+                     (prepared.layout == PreparedTexture::Layout::RGBAF ? TEXTURE_FLAG_DISPLAY_ENCODED : 0) |
+                     (cpuReadable ? TEXTURE_FLAG_CPU_READABLE : 0);
     out.setFlags(flags);
     out.setDroppedLevels(0, out.getLevels().empty() ? 1 : (int)out.getLevels().size());
     if (cpuCopy)
@@ -1322,6 +1358,7 @@ void TextureDataPool::adopt(const std::string& id, LoadResult& result, bool repl
     if (replacing || pooled){
         replace(id, shared);
         TexturePool::invalidate(id);
+        noteLoadReplacedImage();
     }else{
         setEntry(id, shared);
         TexturePool::noteReady();
@@ -1504,11 +1541,18 @@ size_t TextureDataPool::pendingWorkCount(){
 
 size_t TextureDataPool::getLoadingCount(){
     std::lock_guard<std::mutex> lock(cacheMutex);
-    size_t count = basisJobs.size();
-    for (const auto* builds : {&pendingBuilds, &backgroundBuilds}){
-        for (const auto& [id, pending] : *builds){
-            if (!pending.task.isReady()) count++;
-        }
+    size_t count = basisJobs.size() + backgroundBuilds.size();
+    for (const auto& [id, pending] : pendingBuilds){
+        if (!pending.task.isReady()) count++;
+    }
+    return count;
+}
+
+size_t TextureDataPool::getAdoptableCount(){
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    size_t count = 0;
+    for (const auto& [id, pending] : backgroundBuilds){
+        if (pending.task.isReady()) count++;
     }
     return count;
 }
@@ -1518,11 +1562,9 @@ bool TextureDataPool::isLoading(const std::string& id){
     for (const auto& job : basisJobs){
         if (job->id == id) return true;
     }
-    for (const auto* builds : {&pendingBuilds, &backgroundBuilds}){
-        auto it = builds->find(id);
-        if (it != builds->end() && !it->second.task.isReady()) return true;
-    }
-    return false;
+    auto pending = pendingBuilds.find(id);
+    if (pending != pendingBuilds.end() && !pending->second.task.isReady()) return true;
+    return backgroundBuilds.count(id) > 0;
 }
 
 std::string TextureDataPool::describeLoading(size_t max, bool log){
@@ -1540,8 +1582,13 @@ std::string TextureDataPool::describeLoading(size_t max, bool log){
         std::lock_guard<std::mutex> lock(cacheMutex);
         for (const auto* builds : {&pendingBuilds, &backgroundBuilds}){
             for (const auto& [id, pending] : *builds){
-                if (pending.task.isReady()) continue;
+                // (a finished first load is the draw's to take; the rest of one counts until adopted)
+                if (pending.task.isReady() && builds == &pendingBuilds) continue;
                 if (++count > max) continue;
+                if (pending.task.isReady()){
+                    lines.push_back(id + " (read, adopted at the next frame, " + age(pending.started) + ")");
+                    continue;
+                }
                 bool queued = false, running = false;
                 for (const AssetIOService::ReadInfo& read : io.inFlight){
                     if (read.cancel != pending.cancel.getState()) continue;

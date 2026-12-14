@@ -14,6 +14,7 @@
 #include "pixelart/PixelColor.h"
 #include "util/NearestName.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -586,13 +587,58 @@ namespace {
 
     // ---------------------------------------------------------------- validation
 
+    // A range rule with the value that broke it: the message is what the value must be, so the
+    // value found has to be said too ("within 0.001 and 100000" alone read as the finding)
+    std::string mustBeWithin(double lo, double hi, const std::string& found){
+        char text[96];
+        std::snprintf(text, sizeof(text), "must be within %g and %g; found ", lo, hi);
+        return text + found;
+    }
+
+    std::string numberText(double value){
+        char text[48];
+        std::snprintf(text, sizeof(text), "%g", value);
+        return text;
+    }
+
+    const char* curveModeLabel(CurveMode mode){
+        for (const EnumOption& o : ParticleModules::curveModes()){
+            if (o.value == (uint8_t)mode) return o.label;
+        }
+        return "Constant";
+    }
+
+    // "Random Between Two Constants 0.0001 to 2", "Curve 0 to 1.5": the mode and the values it gives
+    std::string curveValueText(const MinMaxCurve& c){
+        float lo, hi;
+        c.range(lo, hi);
+        const std::string mode = curveModeLabel(c.mode);
+        if (c.mode == CurveMode::Constant) return mode + " " + numberText(c.constant);
+        return mode + " " + numberText(lo) + " to " + numberText(hi);
+    }
+
+    // The first key of a curve mode whose value (times the multiplier) is outside [lo, hi]:
+    // "curve[2] gives 0"; empty when only the curve between keys leaves it
+    std::string curveKeyOutside(const MinMaxCurve& c, float lo, float hi){
+        auto scan = [&](const Curve& curve, const char* name) -> std::string {
+            for (size_t i = 0; i < curve.keys.size(); i++){
+                const float v = curve.keys[i].value * c.multiplier;
+                if (v < lo || v > hi) return std::string(name) + "[" + std::to_string(i) + "] gives " + numberText(v);
+            }
+            return std::string();
+        };
+        std::string key = scan(c.curve, "curve");
+        if (key.empty() && c.mode == CurveMode::TwoCurves) key = scan(c.curveMax, "curveMax");
+        return key.empty() ? std::string("its curve between keys") : key;
+    }
+
     void validateCurve(const Curve& curve, const std::string& path, bool unitTime, std::vector<Diagnostic>& out){
         for (size_t i = 0; i < curve.keys.size(); i++){
             const CurveKey& k = curve.keys[i];
             if (i > 0 && k.time < curve.keys[i - 1].time)
                 error(out, indexed(path, i), "keys are sorted by time");
             if (unitTime && (k.time < 0.0f || k.time > 1.0f))
-                error(out, indexed(path, i), "key times are within 0 and 1");
+                error(out, indexed(path, i), "a key time " + mustBeWithin(0.0, 1.0, numberText(k.time)));
         }
     }
 
@@ -603,13 +649,13 @@ namespace {
             error(out, join(path, "alphaKeys"), "at most 8 alpha keys");
         for (size_t i = 0; i < g.colorKeys.size(); i++){
             if (g.colorKeys[i].time < 0.0f || g.colorKeys[i].time > 1.0f)
-                error(out, indexed(join(path, "colorKeys"), i), "key times are within 0 and 1");
+                error(out, indexed(join(path, "colorKeys"), i), "a key time " + mustBeWithin(0.0, 1.0, numberText(g.colorKeys[i].time)));
             else if (i > 0 && g.colorKeys[i].time < g.colorKeys[i - 1].time)
                 error(out, indexed(join(path, "colorKeys"), i), "keys are sorted by time");
         }
         for (size_t i = 0; i < g.alphaKeys.size(); i++){
             if (g.alphaKeys[i].time < 0.0f || g.alphaKeys[i].time > 1.0f)
-                error(out, indexed(join(path, "alphaKeys"), i), "key times are within 0 and 1");
+                error(out, indexed(join(path, "alphaKeys"), i), "a key time " + mustBeWithin(0.0, 1.0, numberText(g.alphaKeys[i].time)));
             else if (i > 0 && g.alphaKeys[i].time < g.alphaKeys[i - 1].time)
                 error(out, indexed(join(path, "alphaKeys"), i), "keys are sorted by time");
         }
@@ -622,20 +668,16 @@ namespace {
             return;
         const void* v = f.field(owner);
         auto outOfRange = [&](float value){ return value < f.minValue || value > f.maxValue; };
-        auto rangeText = [&](){
-            char text[96];
-            std::snprintf(text, sizeof(text), "within %g and %g", (double)f.minValue, (double)f.maxValue);
-            return std::string(text);
-        };
+        auto rangeText = [&](const std::string& found){ return mustBeWithin(f.minValue, f.maxValue, found); };
         switch (f.type){
             case FieldType::Int:
-                if (outOfRange((float)*(const int*)v)) error(out, path, rangeText());
+                if (outOfRange((float)*(const int*)v)) error(out, path, rangeText(std::to_string(*(const int*)v)));
                 break;
             case FieldType::UInt:
-                if (outOfRange((float)*(const uint32_t*)v)) error(out, path, rangeText());
+                if (outOfRange((float)*(const uint32_t*)v)) error(out, path, rangeText(std::to_string(*(const uint32_t*)v)));
                 break;
             case FieldType::Float:
-                if (outOfRange(*(const float*)v)) error(out, path, rangeText());
+                if (outOfRange(*(const float*)v)) error(out, path, rangeText(numberText(*(const float*)v)));
                 break;
             case FieldType::Enum:
                 if (!f.findOption(*(const uint8_t*)v)) error(out, path, "one of " + optionList(f));
@@ -654,8 +696,11 @@ namespace {
                 }
                 float lo, hi;
                 c.range(lo, hi);
-                if (lo < f.minValue || hi > f.maxValue)
-                    error(out, path, "its values are " + rangeText());
+                if (lo < f.minValue || hi > f.maxValue){
+                    std::string found = curveValueText(c);
+                    if (c.usesCurve()) found += " (" + curveKeyOutside(c, f.minValue, f.maxValue) + ")";
+                    error(out, path, rangeText(found));
+                }
                 if (c.driverMin == c.driverMax && (c.driver == CurveDriver::Speed || c.driver == CurveDriver::Age || c.driver == CurveDriver::DistanceToPathEnd))
                     error(out, join(path, "driverMax"), "the driver range is empty (driverMin equals driverMax)");
                 break;
@@ -678,7 +723,7 @@ namespace {
                     if (g.rampSteps != 0 && (g.rampSteps < 2 || g.rampSteps > kMaxRampColors))
                         error(out, join(path, "rampSteps"), "0 (the ramp as it is) or 2 to 32");
                     if (!(g.rampBias >= 0.1f && g.rampBias <= 10.0f))
-                        error(out, join(path, "rampBias"), "within 0.1 and 10");
+                        error(out, join(path, "rampBias"), mustBeWithin(0.1, 10.0, numberText(g.rampBias)));
                 }
                 break;
             }
@@ -734,6 +779,71 @@ namespace {
             error(out, join(path, "model"), "a Model mesh names a model asset (.gltf, .glb or .obj)");
     }
 
+    const FieldDesc& startLifetimeField(){
+        static const FieldDesc* field = ParticleModules::get(ModuleId::Main).fields.find("startLifetime");
+        return *field;
+    }
+
+    // ParticleEffectCodec::raiseStartLifetime with the value before and after, as text
+    bool raiseLifetime(MinMaxCurve& v, std::string& before, std::string& after){
+        const float least = startLifetimeField().minValue;
+        float lo, hi;
+        v.range(lo, hi);
+        if (!(lo < least))
+            return false;
+        const MinMaxCurve original = v;
+        switch (v.mode){
+            case CurveMode::Constant:
+                v.constant = v.constantMax = least;
+                break;
+            case CurveMode::TwoConstants:
+                v.constant = std::max(v.constant, least);
+                v.constantMax = std::max(v.constantMax, least);
+                break;
+            case CurveMode::Curve:
+            case CurveMode::TwoCurves:
+            case CurveMode::Ease: {
+                if (!(v.multiplier > 0.0f))
+                    return false;
+                float key = least / v.multiplier;
+                if (key * v.multiplier < least) key = std::nextafter(key, 2.0f * key);
+                auto raise = [&](Curve& curve){
+                    for (CurveKey& k : curve.keys){
+                        if (k.value * v.multiplier < least){
+                            k.value = key;
+                            k.inTangent = k.outTangent = 0.0f;
+                        }
+                    }
+                };
+                raise(v.curve);
+                if (v.mode == CurveMode::TwoCurves) raise(v.curveMax);
+                // the curve evaluates as it is now, not as its ease preset made it
+                if (v.mode == CurveMode::Ease) v.mode = CurveMode::Curve;
+                v.range(lo, hi);
+                if (lo < least){
+                    v = original;
+                    return false;
+                }
+                break;
+            }
+        }
+        before = curveValueText(original);
+        if (original.usesCurve()) before += " (" + curveKeyOutside(original, least, startLifetimeField().maxValue) + ")";
+        after = curveValueText(v);
+        return true;
+    }
+
+    // a file's value that a patch must not get: "; read as ..." ends the message of a raised one
+    constexpr const char* kStartLifetimeRaised = "start_lifetime_raised";
+    constexpr const char* kReadAs = "; read as ";
+
+}
+
+std::string ParticleEffectCodec::raiseStartLifetime(MinMaxCurve& lifetime){
+    std::string before, after;
+    if (!raiseLifetime(lifetime, before, after))
+        return std::string();
+    return before + " is raised to " + after;
 }
 
 Json ParticleEffectCodec::minMaxCurveToJson(const MinMaxCurve& value){
@@ -923,6 +1033,17 @@ bool ParticleEffectCodec::fromJson(const Json& json, ParticleEffectDocument& doc
     readList("subEmitters", ParticleModules::subEmitterFields(), document.subEmitters);
     readList("exposed", ParticleModules::exposedFields(), document.exposed);
     readList("triggers", ParticleModules::triggerFields(), document.triggers);
+
+    // a stored effect with a lifetime too short to see (Unity's 0 or 0.0001) reads with the
+    // shortest one instead of not at all; applyMergePatch refuses it
+    std::string before, after;
+    if (raiseLifetime(document.main.startLifetime, before, after)){
+        const FieldDesc& field = startLifetimeField();
+        Diagnostic raised{Diagnostic::Severity::Warning, "main.startLifetime", mustBeWithin(field.minValue, field.maxValue, before) + kReadAs + after};
+        raised.code = kStartLifetimeRaised;
+        raised.fix = "set startLifetime to " + numberText(field.minValue) + " s or more";
+        diagnostics.push_back(std::move(raised));
+    }
 
     ok = validate(document, diagnostics) && ok;
     for (size_t i = firstDiagnostic; i < diagnostics.size(); i++){
@@ -1215,9 +1336,15 @@ bool ParticleEffectCodec::applyMergePatch(ParticleEffectDocument& document, cons
     const size_t firstDiagnostic = diagnostics.size();
     bool ok = fromJson(keyed, patched, diagnostics);
     for (size_t i = firstDiagnostic; i < diagnostics.size(); i++){
-        if (!diagnostics[i].unknownKey)
+        Diagnostic& d = diagnostics[i];
+        if (d.code == kStartLifetimeRaised){
+            // an edit gets the rule, not the value a file would be read with
+            const size_t readAs = d.message.find(kReadAs);
+            if (readAs != std::string::npos) d.message.erase(readAs);
+        }else if (!d.unknownKey){
             continue;
-        diagnostics[i].severity = Diagnostic::Severity::Error;
+        }
+        d.severity = Diagnostic::Severity::Error;
         ok = false;
     }
     if (!ok)

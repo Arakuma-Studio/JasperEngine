@@ -38,6 +38,20 @@ async def scale_becomes(ed: Editor, sid: int, scale: float) -> dict:
     return status
 
 
+async def check_cortao_quality(ed: Editor, quality: str, samples: int):
+    """Wait for the new CORTAO variant after a tier switch, keeping the scene request unchanged."""
+    for _ in range(60):
+        ao = (await ed.call("get_render_stats", view="game"))["ssao"]
+        if ao["valid"] and ao["active"] and ao["effective"] == "cortao" and ao["quality"] == quality:
+            break
+        await ed.call("wait", frames=5)
+    ed.check(ao["valid"] and ao["active"], f"CORTAO active in the Game view: {ao}")
+    ed.check_eq(ao["effective"], "cortao")
+    ed.check_eq(ao["requested_quality"], "high")
+    ed.check_eq(ao["quality"], quality)
+    ed.check_eq(ao["samples"], samples)
+
+
 async def test_device_info_in_edit_mode(ed: Editor):
     ed.require_tools("get_device_info")
     info = await ed.call("get_device_info")
@@ -65,6 +79,8 @@ async def test_device_tier_settings_with_undo(ed: Editor):
     ed.check_eq(low["shadow_quality"], "low")
     ed.check_eq(low["lod_bias"], 0.5)
     ed.check_eq(low["ssao"], False)
+    ed.check_eq(low["ssao_quality"], "low")
+    ed.check_eq(got["quality.device_tiers.mobile.medium"]["ssao_quality"], "medium")
     ed.check_eq(low["volumetrics"], False)
     ed.check_eq(low["msaa_samples"], None, "an empty cell inherits")
     ed.check(abs(got["quality.device_tiers.mobile.medium"]["render_scale"] - 0.85) < 1e-6, "Medium renders at 0.85")
@@ -81,14 +97,17 @@ async def test_device_tier_settings_with_undo(ed: Editor):
     ed.check("device:" not in yaml.read_text(), "a default project saves no device block")
 
     # a merge: the listed cells change, null inherits, the rest stays
-    await ed.call("set_project_settings", values={low_key: {"render_scale": 0.6, "msaa_samples": 2, "ssao": None},
+    await ed.call("set_project_settings", values={low_key: {"render_scale": 0.6, "msaa_samples": 2, "ssao": None,
+                                                            "ssao_quality": "medium"},
                                                   "quality.lod_bias": 0.8})
     low = (await settings_of(ed, low_key))[low_key]
     ed.check(abs(low["render_scale"] - 0.6) < 1e-6, f"render scale set: {low}")
     ed.check_eq(low["msaa_samples"], 2)
     ed.check_eq(low["ssao"], None, "null inherits again")
+    ed.check_eq(low["ssao_quality"], "medium")
     ed.check_eq(low["volumetrics"], False, "untouched cells stay")
     ed.check("device:" in yaml.read_text(), "saved to project.yaml")
+    ed.check("ssao_quality" in yaml.read_text(), "the CORTAO cap is saved")
 
     # one call is one step of the project history
     await ed.call("undo", scope="project")
@@ -96,15 +115,18 @@ async def test_device_tier_settings_with_undo(ed: Editor):
     low = (await settings_of(ed, low_key))[low_key]
     ed.check_eq(low["render_scale"], 0.5, "undo restores the cell")
     ed.check_eq(low["ssao"], False)
+    ed.check_eq(low["ssao_quality"], "low")
     ed.check_eq(low["msaa_samples"], None)
     ed.check("device:" not in yaml.read_text(), "back to the defaults on disk")
     await ed.call("redo", scope="project")
     got = await settings_of(ed, low_key, "quality.lod_bias")
+    ed.check_eq(got[low_key]["ssao_quality"], "medium")
     ed.check(abs(got[low_key]["render_scale"] - 0.6) < 1e-6 and abs(got["quality.lod_bias"] - 0.8) < 1e-6, f"redo: {got}")
     await ed.call("undo", scope="project")
 
     await ed.check_error("set_project_settings", values={low_key: {"render_scale": 2}}, contains="render_scale")
     await ed.check_error("set_project_settings", values={low_key: {"ssao": True}}, contains="off")
+    await ed.check_error("set_project_settings", values={low_key: {"ssao_quality": "ultra"}}, contains="Low, Medium, High")
     await ed.check_error("set_project_settings", values={low_key: {"cavity_samples": 6}}, contains="4, 8 or 16")
     await ed.check_error("set_project_settings", values={low_key: {"sparkle": 1}}, contains="not a cell")
     await ed.check_error("set_project_settings", values={"graphics.upload_budget_mb.mobile": 0})
@@ -112,11 +134,13 @@ async def test_device_tier_settings_with_undo(ed: Editor):
 
 async def test_device_simulation_in_play(ed: Editor):
     ed.require_tools("set_device_simulation", "get_device_info", "play", "wait", "create_entity", "get_post_processing_status",
-                     "configure_game_view", "focus_window", "list_scenes")
+                     "configure_game_view", "focus_window", "list_scenes", "set_scene_settings", "get_render_stats")
     listed = await ed.call("list_scenes")
     sid = listed["selected_scene_id"]
     await ed.call("create_entity", scene=sid, name="Ball", type="sphere")
     await ed.call("create_entity", scene=sid, name="Floor", type="plane")
+    await ed.call("create_entity", scene=sid, name="Sun", type="directional_light", rotation={"euler": [-50, 30, 0]})
+    await ed.call("set_scene_settings", scene=sid, settings={"ssao_enabled": True, "ssao_method": "cortao", "ssao_quality": "high"})
     # a camera of its own, at the Scene view's start pose (no-camera spec)
     await ed.call("create_entity", scene=sid, type="camera", name="Main Camera", position=[10, 4, 10], select=False,
                   values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 4000}})
@@ -141,8 +165,16 @@ async def test_device_simulation_in_play(ed: Editor):
         applied = {o["setting"]: o for o in info["applied_overrides"]}
         ed.check(applied.get("render_scale", {}).get("value") == 0.5, f"Low's render scale: {applied}")
         ed.check(applied.get("ssao", {}).get("value") is False, f"Low's SSAO: {applied}")
+        ed.check_eq(applied["ssao_quality"]["value"], 0)
         status = await scale_becomes(ed, sid, 0.5)
         ed.check_eq(status["render_scale_applied"], 0.5, "the renderer draws at Low's scale")
+        ao = (await ed.call("get_render_stats", view="game"))["ssao"]
+        ed.check(ao["valid"] and ao["enabled"] and not ao["active"], f"Low suppresses enabled SSAO: {ao}")
+        ed.check_eq(ao["requested"], "cortao")
+        ed.check_eq(ao["effective"], "off")
+        ed.check_eq(ao["draws"], 0)
+        ed.check_eq(ao["reason"], "tier_disabled")
+        ed.check("get_device_info" in ao.get("next", ""), "inspect the tier that suppressed AO")
         low_shot = await ed.screenshot("game", Path(shots) / "device-low.png" if shots else None)
 
         out = await ed.call("set_device_simulation", tier="high")
@@ -150,6 +182,7 @@ async def test_device_simulation_in_play(ed: Editor):
         ed.check_eq(out["applied_overrides"], [], "High is the project's values")
         status = await scale_becomes(ed, sid, 1.0)
         ed.check_eq(status["render_scale_applied"], 1.0)
+        await check_cortao_quality(ed, "high", 16)
         high_shot = await ed.screenshot("game", Path(shots) / "device-high.png" if shots else None)
         difference = image_difference(low_shot, high_shot)
         print(f"Game view Low vs High: mean RGB difference {difference:.3f}")
@@ -161,6 +194,7 @@ async def test_device_simulation_in_play(ed: Editor):
         ed.check_eq(out["thermal_response"], "serious")
         status = await scale_becomes(ed, sid, 0.85 * 0.8)
         ed.check(abs(status["render_scale_applied"] - 0.85 * 0.8) < 1e-3, f"Medium's 0.85 times 0.8: {status['render_scale_applied']}")
+        await check_cortao_quality(ed, "medium", 12)
         sources = {(o["setting"], o["source"]) for o in out["applied_overrides"]}
         ed.check(("target_frame_rate", "thermal") in sources, f"the frame cap: {out['applied_overrides']}")
         # cooling down waits 30 s (hysteresis)

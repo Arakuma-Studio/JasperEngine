@@ -3062,6 +3062,24 @@ inline ArgumentAlwaysUsable luabridgeRefuseArgument(const void*)
     return {};
 }
 
+// JasperEngine (change 13): a class may bring its object up to date before an argument decode or an
+// application's explicit get reads it (a GameObject handle whose GameObject moved to another
+// scene): the application declares `void luabridgeFollowObject(C*)` beside the class, found by
+// argument-dependent lookup for C and every class derived from it. It runs before a by-value
+// argument is copied. Every other class keeps this overload: nothing is called
+struct NoObjectFollow
+{
+};
+
+inline NoObjectFollow luabridgeFollowObject(const void*)
+{
+    return {};
+}
+
+template <class T>
+inline constexpr bool has_object_follow_v =
+    ! std::is_same_v<decltype(luabridgeFollowObject(std::declval<T*>())), NoObjectFollow>;
+
 // JasperEngine (change 12): a pointer Lua keeps may outlive its object, or the object may stop being
 // usable (a Scene kept by a script after its scene was unloaded). A class opts in by declaring
 // `void luabridgePointerToken(const C*, luabridge::detail::PointerToken&)` beside it (it fills the
@@ -3379,6 +3397,10 @@ public:
             if (state != PointerState::Live)
                 return staleArgument(L, index, clazz->pointerToken(), state);
         }
+
+        // JasperEngine (change 13): the object as it is now, before anything reads or copies it
+        if constexpr (has_object_follow_v<T>)
+            luabridgeFollowObject(static_cast<T*>(clazz->getPointer()));
 
         return static_cast<T*>(clazz->getPointer());
     }

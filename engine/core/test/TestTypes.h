@@ -65,6 +65,9 @@ namespace jasperengine::gametest {
         std::string scene;       // empty: the project's start scene
         std::string data = "clean";
         std::string replay;
+        // a replay case's fixed frame-time budgets, Test.case's `perf` table (null: none;
+        // replay-transport-and-benchmark.md R15)
+        Json perf;
         int fixedFps = 60;
         int width = 1280;
         int height = 720;
@@ -80,7 +83,7 @@ namespace jasperengine::gametest {
     };
 
     struct Failure {
-        std::string kind;        // check, assert, equal, timeout, error, console, expected_error_missing, capture, divergence, hung
+        std::string kind;        // check, assert, equal, timeout, error, console, expected_error_missing, capture, divergence, perf_budget, hung
         std::string message;
         std::string file;
         int line = 0;
@@ -103,6 +106,8 @@ namespace jasperengine::gametest {
         std::string skipReason;
         std::vector<Failure> failures;
         Json captures = Json::array();   // §6.4 capture objects
+        // a perf case's numbers: {frames, warmup_frames, frame_ms, budget, worst_frames} (null: none)
+        Json perf;
         std::vector<ConsoleLine> console;
         std::vector<std::string> log;
     };

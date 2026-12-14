@@ -153,6 +153,23 @@ void Image::setTexture(Framebuffer* framebuffer){
     markChanged<UIComponent>();
 }
 
+void Image::setTexture(const Texture& texture){
+    UIComponent& ui = getComponent<UIComponent>();
+
+    ui.texture = texture;
+    // as Mesh::setTexture: a written texture keeps its identity; the UI fixes the alpha border of
+    // any other file it shows (another pool entry)
+    if (ui.texture.getAlphaBorder() == TextureAlphaBorder::AUTO && texture.hasWritablePixels())
+        ui.texture.setAlphaBorder(texture.isAlphaBorderFixed() ? TextureAlphaBorder::FIX : TextureAlphaBorder::KEEP);
+
+    ui.needUpdateTexture = true;
+    markChanged<UIComponent>();
+}
+
+Texture Image::getTexture() const{
+    return getComponent<UIComponent>().texture;
+}
+
 void Image::setTextureScaleFactor(float textureScaleFactor){
     ImageComponent& img = getComponent<ImageComponent>();
     

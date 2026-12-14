@@ -59,8 +59,8 @@ also comes in variants of fewer modules, `-ui`, `-core`, `-lite3d-bundles`, `-li
 smallest installed one that has its modules, `W-PLAYER-VARIANT` names a smaller one to install):
 `get_build_info players[]` lists them with `installed`; `install_player_runtime {id}` downloads
 one (a release editor), `{archive}` installs a local `.zip`. A development editor uses local
-runtimes (`tools/build.sh players`, then `JASPER_PLAYERS_DIR`). Without the runtime, `auto`
-compiles when this computer can.
+runtimes (`tools/build.sh players`, then `JASPER_PLAYERS_DIR`, which holds `<id>/`; `W-PLAYERS-DIR`: the
+build took the runtime from elsewhere). Without the runtime, `auto` compiles when this computer can.
 
 `get_build_info platforms.<name>.tools_missing[]` names what a platform's build lacks (Android:
 build-tools, platform, JDK; the bundletool jar is downloaded by the first `aab` build, its SHA-256
@@ -100,7 +100,8 @@ Every mode's result carries `warnings[{code, message}]` and `notes[]`: `W-EXPORT
 (an earlier export inside the project, left out: move it out), `W-SCENE-UNSAVED` (a scene or
 prefab with unsaved changes, or an untitled scene, shipped as the editor shows it; its file is not
 written: save_scene to keep it), `W-SHADER-FORK-MISSING` (variants of a deleted
-fork left out), `W-UNREADABLE-FOLDER`; a note when D3D11 shaders ship as HLSL source (built off
+fork left out), `W-UNREADABLE-FOLDER`, `W-SCRIPT-SHADER-VARIANTS` (`graphics.runtime_shaders` off and
+a script can make objects whose shader variants the build may lack: `next` names the three fixes); a note when D3D11 shaders ship as HLSL source (built off
 Windows). A failed build's message names what failed: the file a copy or write could not make, or
 the first compiler error (`errors[]` lists them with file and line). `output_dir` inside the
 project (or its assets or Lua folder) is refused, except below a hidden folder or `build/`. A web

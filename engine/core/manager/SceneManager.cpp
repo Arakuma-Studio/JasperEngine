@@ -7,6 +7,7 @@
 #include "Log.h"
 #include "System.h"
 #include "diag/Journal.h"
+#include "profiler/LoadTiming.h"
 #include "profiler/PerfSampler.h"
 #include "memory/HeapTrim.h"
 #include "subsystem/RenderSystem.h"
@@ -16,6 +17,9 @@
 #include "pool/TexturePool.h"
 #include "pool/TextureDataPool.h"
 #include "pool/SoundPool.h"
+#include "pool/ShaderPool.h"
+#include "render/SystemRender.h"
+#include "render/GpuCreation.h"
 #include "pool/AnimationClipPool.h"
 #include "pool/AnimatorAssetPool.h"
 #include "animation/CompiledController.h"
@@ -60,11 +64,13 @@ double SceneManager::journalLoadStart = 0.0;
 bool SceneManager::drawRangeEarlyListed = false;
 #endif
 size_t SceneManager::loadingCount = 0;
+uint64_t SceneManager::loadingShaderWork = 0;
 double SceneManager::loadingProgressTime = 0.0;
 float SceneManager::loadingProgress = 0.0f;
 int SceneManager::loadingHolds = 0;
 
 std::vector<SceneManager::Preload> SceneManager::preloads;
+std::vector<std::pair<uint32_t, double>> SceneManager::additiveLoading;
 
 Scene* SceneManager::persistentScene = nullptr;
 std::function<Scene*()> SceneManager::persistentCreate;
@@ -227,6 +233,9 @@ void SceneManager::runFactory(uint32_t id) {
     }
 
     std::vector<Scene*> unloading;
+    // the Load Profiler's phases (docs/specs/profiler-attribution.md R14): the old scenes' teardown,
+    // the new stack's build (read, deserialize, scripts' init), then its assets loading over frames
+    loadtiming::phase("Unload");
     for (Scene* scene : previous) {
         if (scene != persistentScene && std::find(loadingScenes.begin(), loadingScenes.end(), scene) == loadingScenes.end()) {
             unloading.push_back(scene);
@@ -243,15 +252,14 @@ void SceneManager::runFactory(uint32_t id) {
     // Unity: the old scenes' onDisable and onDestroy, before the new scenes' init (a singleton
     // clearing itself in onDestroy does not clobber the new one)
     ScriptRuntime::unloadScenes(unloading);
+    loadtiming::phase("Build Scenes");
     loadFactory();
+    loadtiming::phase("Load Assets", false);
     unloadingScenes = std::move(nestedUnloading);
     factoryRunning = nested;
 
     // above the new stack, below the loading scene
-    raisePersistentScene();
-    if (loadingSceneShown) {
-        raiseLoadingScene();
-    }
+    restackPersistentScene();
 }
 
 bool SceneManager::isFactoryRunning() {
@@ -268,6 +276,9 @@ bool SceneManager::loadScene(uint32_t id) {
         return false;
     }
     warnOutsideBuildProfile(id);
+    // timed from the request (the Load Profiler); its reads are not late
+    loadtiming::beginLoad(loadtiming::Kind::Scene, getSceneName(id));
+    loadtiming::setSceneLoadActive(true);
 
     // input callbacks run between frames, but still inside the scenes being replaced; a
     // script's init asking from inside a load factory (the first scene's, before any frame and
@@ -296,6 +307,7 @@ void SceneManager::applyPendingLoad() {
     uint32_t id = *pendingId;
 
     if (loadingState != LoadingState::Covering && canShowLoadingScene(id) && addChildScene(loadingSceneId)) {
+        loadtiming::phase("Cover", false);
         raiseLoadingScene();
         loadingSceneShown = true;
         loadingSceneReady = false;
@@ -363,13 +375,35 @@ void SceneManager::startLoading(uint32_t id) {
 
 void SceneManager::resetLoadProgress() {
     loadingCount = 0;
+    loadingShaderWork = getShaderWorkStamp();
     loadingProgressTime = Engine::getSystemTime();
     loadingProgress = 0.0f;
 }
 
+void SceneManager::restartLoadTimeout() {
+    loadingProgressTime = Engine::getSystemTime();
+}
+
+uint64_t SceneManager::getShaderWorkStamp() {
+    // what was made (a failed build settles its objects instead) and what waits: a phone's cold start
+    // creates shaders and pipelines for seconds before an object finishes. Not "anything pending": a
+    // creation that never ends must not hold the load for good
+    const GpuCreationStats stats = SystemRender::getGpuCreationStats();
+    const uint64_t values[] = {stats.createdShaders, stats.createdPipelines, stats.warmDraws, ShaderPool::getPendingShaderCount(),
+                               stats.pendingPipelines, ShaderPool::getBuilderPendingCount()};
+    uint64_t stamp = 1469598103934665603ull;
+    for (uint64_t value : values) stamp = (stamp ^ value) * 1099511628211ull;
+    return stamp;
+}
+
 bool SceneManager::isLoadProgressing(size_t loaded, double now) {
-    if (loaded != loadingCount || ResourceProgress::hasActiveBuilds()) {
+    const uint64_t shaderWork = getShaderWorkStamp();
+    // a paused app (Android's onPause under a permission dialog, still drawing) does not update its
+    // scenes, where their objects load: the timer waits for the resume. (A held simulation keeps the
+    // timer: a tool holding the game while a load starts, a player's replay case, waits on its end)
+    if (loaded != loadingCount || shaderWork != loadingShaderWork || Engine::isPaused() || ResourceProgress::hasActiveBuilds()) {
         loadingCount = loaded;
+        loadingShaderWork = shaderWork;
         loadingProgressTime = now;
     }
 
@@ -391,6 +425,21 @@ void SceneManager::logNotLoaded(const char* when, size_t loaded, size_t total) {
     }
 }
 #endif
+
+std::string SceneManager::describeStillLoading(size_t notLoaded) {
+    constexpr size_t LISTED = 8;
+    std::string out;
+    size_t listed = 0;
+    for (Scene* scene : getRunningScenes(currentId)) {
+        for (const std::string& name : scene->getSystem<RenderSystem>()->describeNotLoaded()) {
+            if (listed == LISTED) break;
+            out += (listed++ ? ", " : "") + name;
+        }
+    }
+    // (Audio Sources are counted, not named)
+    if (notLoaded > listed) out += (listed ? " and " : "") + std::to_string(notLoaded - listed) + (listed ? " more" : " audio sources");
+    return out;
+}
 
 void SceneManager::getLoadCount(uint32_t id, size_t& loaded, size_t& total) {
     loaded = 0;
@@ -492,6 +541,7 @@ bool SceneManager::isCoveredByLoading(Scene* scene) {
 }
 
 void SceneManager::setCurrentScene(uint32_t id) {
+    loadtiming::setSceneLoadActive(true);
     pendingId.reset();
     currentId = id;
     Engine::markLevelLoad();
@@ -824,7 +874,23 @@ void SceneManager::updatePreloads() {
 }
 
 void SceneManager::updateLoading() {
-    updatePreloads();
+    {
+        // a preload the game asked for: its reads are not late
+        const loadtiming::ContextScope requested;
+        updatePreloads();
+    }
+
+    // the stacks added on top go on loading over frames: the game asked for those reads too
+    if (!additiveLoading.empty()){
+        const double additiveNow = Engine::getSystemTime();
+        additiveLoading.erase(std::remove_if(additiveLoading.begin(), additiveLoading.end(), [additiveNow](const std::pair<uint32_t, double>& added){
+            size_t loaded = 0;
+            size_t total = 0;
+            getLoadCount(added.first, loaded, total);
+            return loaded >= total || additiveNow - added.second > loadingTimeout;
+        }), additiveLoading.end());
+        loadtiming::setSceneLoadActive(loadingState != LoadingState::None || pendingId.has_value() || !additiveLoading.empty());
+    }
 
     if (loadingState == LoadingState::None) return;
 
@@ -859,8 +925,10 @@ void SceneManager::updateLoading() {
 #endif
         if (loaded < total) {
             if (isLoadProgressing(loaded, now)) return;
-            Log::warn("SceneManager: %zu of %zu resources of '%s' did not load",
-                total - loaded, total, getSceneName(currentId).c_str());
+            // not a failure: a load that failed counts as settled; these go on loading, shown
+            Log::warn("SceneManager: '%s' shown with %zu of %zu objects still loading (no progress for %.1f s); they finish in the "
+                      "background (raise Project Settings > Player > Loading Timeout to wait longer): %s",
+                      getSceneName(currentId).c_str(), total - loaded, total, loadingTimeout, describeStillLoading(total - loaded).c_str());
 #if JASPERENGINE_DRAW_RANGE_CHECK
             logNotLoaded("when the load stalled", loaded, total);
 #endif
@@ -870,6 +938,7 @@ void SceneManager::updateLoading() {
 #endif
 
         loadingState = LoadingState::Loaded;
+        loadtiming::markLoaded();
         {
             const std::string loaded = getSceneName(currentId);
             const diag::journal::Field fields[] = {{"ms", static_cast<int64_t>((now - journalLoadStart) * 1000.0)},
@@ -889,6 +958,7 @@ void SceneManager::updateLoading() {
         loadingSceneShown = false;
     }
     loadingState = LoadingState::None;
+    loadtiming::setSceneLoadActive(!additiveLoading.empty());
 
     // the new scenes hold their own files now
     cancelPreload(currentId);
@@ -907,6 +977,8 @@ bool SceneManager::addChildScene(uint32_t id) {
 #if JASPERENGINE_AUDIO_CAPTURE
     if (AudioMarkers::isEnabled()) AudioMarkers::sceneLoad(entry->name, "add");
 #endif
+    // an additive load the game asked for: its reads are not late
+    const loadtiming::ContextScope requested;
 
     // The factory runs scripts, which can register scenes and reallocate entries
     std::vector<uint32_t> sceneIds = entry->sceneIds;
@@ -930,12 +1002,11 @@ bool SceneManager::addChildScene(uint32_t id) {
     for (uint32_t sceneId : sceneIds) {
         Engine::addSceneLayer(getScenePtr(sceneId));
     }
+    additiveLoading.emplace_back(id, Engine::getSystemTime());
+    loadtiming::setSceneLoadActive(true);
 
     // the persistent scene stays above the game's scenes, the loading scene above it
-    raisePersistentScene();
-    if (loadingSceneShown) {
-        raiseLoadingScene();
-    }
+    restackPersistentScene();
 
     return true;
 }
@@ -1035,6 +1106,7 @@ std::string SceneManager::getCurrentSceneName() {
 
 void SceneManager::clearAll() {
     destroyPersistentScene();
+    additiveLoading.clear();
 
     entries.clear();
     currentId = 0;
@@ -1073,6 +1145,12 @@ Scene* SceneManager::getScenePtr(uint32_t id) {
 
 void SceneManager::removeScenePtr(uint32_t id) {
     scenePtrs.erase(id);
+}
+
+void SceneManager::forgetScenePtr(const Scene* scene) {
+    for (auto it = scenePtrs.begin(); it != scenePtrs.end();) {
+        it = it->second == scene ? scenePtrs.erase(it) : std::next(it);
+    }
 }
 
 std::vector<Scene*> SceneManager::getScenePtrs() {
@@ -1120,11 +1198,15 @@ Scene* SceneManager::ensurePersistentScene() {
     if (scene->getCamera() == NULL_ENTITY) {
         scene->load();
     }
+    restackPersistentScene();
+    return scene;
+}
+
+void SceneManager::restackPersistentScene() {
     raisePersistentScene();
     if (loadingSceneShown) {
         raiseLoadingScene();
     }
-    return scene;
 }
 
 void SceneManager::raisePersistentScene() {

@@ -50,9 +50,10 @@ namespace {
     HtmlUIContext* debuggerContext = nullptr;
     bool debuggerVisible = false;
 
+    // leaked (#1072): a context destroyed by the exit handlers, after this would have been, still finds it
     std::vector<HtmlUIContext*>& registeredContexts(){
-        static std::vector<HtmlUIContext*> contexts;
-        return contexts;
+        static auto* contexts = new std::vector<HtmlUIContext*>();
+        return *contexts;
     }
 
     // The view (and every GPU object with it) goes away before the scenes are destroyed:

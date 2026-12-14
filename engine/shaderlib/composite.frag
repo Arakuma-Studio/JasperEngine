@@ -8,7 +8,7 @@
 // (the G-buffer's reflection source, includes/ssr_source.glsl: the sky, the local probe in a
 // slot blended over the sky, or the scene ambient) and swaps it for the reflection by the SSR
 // confidence. The swap is weighed as the colour pass weighs that term: by its occlusion (the
-// material's map and a painted terrain's, G-buffer color[3], times SSAO) and by the fog in
+// surface visibility in G-buffer color[3] combined with SSAO) and by the fog in
 // front of the surface. Where SSR reflects nothing the scene colour is returned as it is.
 //
 //   out = scene + T * ao * (w * ssr - min(w, 1) * env)      w = SSR mask * intensity
@@ -66,7 +66,7 @@ uniform u_fs_compositeParams {
     vec4 probePosition[SSR_PROBE_SLOTS]; // xyz = capture position
     vec4 probeBoxMin[SSR_PROBE_SLOTS];   // xyz = influence AABB min, w = intensity
     vec4 probeBoxMax[SSR_PROBE_SLOTS];   // xyz = influence AABB max, w = max mip LOD (0 = unfiltered)
-    vec4 sceneEncoding; // x 1 = the colour pass stored linear light
+    vec4 sceneEncoding; // x 1 = the colour pass stored linear light, y 1 = Minimum occlusion blend
 } comp;
 
 #include "includes/depth_util.glsl"
@@ -311,7 +311,8 @@ void main(){
         }
     }
     if (code == SSR_SOURCE_AMBIENT || code == SSR_SOURCE_SKY || ssrSourceIsProbe(code)){
-        ao = extra.r * texture(sampler2D(u_ssaoTexture, u_ssao_smp), d).r;
+        float screenAO = textureLod(sampler2D(u_ssaoTexture, u_ssao_smp), d, 0.0).r;
+        ao = comp.sceneEncoding.y > 0.5 ? min(extra.r, screenAO) : extra.r * screenAO;
     }
     vec3 envSpec = envLight * FssEss;
 

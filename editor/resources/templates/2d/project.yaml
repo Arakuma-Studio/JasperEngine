@@ -36,14 +36,15 @@ physics2DNewScenes:
   continuousPairs: true
 export:
   assetStripping: referencedOnly
-startSceneId: 2522102612
+startSceneId: 3460626589
 mesh:
   animationEntities: auto
   preserveHierarchyForNewModels: true
+  collapseSingleRoot: true
 audio:
   mixer: audio/Main.mixer
   outputStage: linear
   iosSessionCategory: ambient
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: b17d7d57beb0bed8100e1a0ca07526c2
+    filepathGuid: 9407811edfd80e2b916a1b88c9eddfe9

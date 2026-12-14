@@ -98,6 +98,13 @@ MENU_INPUT = """{"format": "jasperengine-input", "version": 1, "kind": "script",
  ]}
 """
 
+# a recording with markers: the replay transport's eval cases (replay-transport-and-benchmark.md AC12)
+BOSS_RECORDING = """{"format": "jasperengine-input", "version": 1, "kind": "recording", "start": "play", "fixed_fps": 60,
+ "scene": "Scenes/Level1.scene", "frames": 3600,
+ "events": [{"frame": 0, "type": "key", "key": "right", "action": "down"}],
+ "markers": [{"frame": 1830, "name": "boss_start"}, {"frame": 2400, "name": "boss_dead"}]}
+"""
+
 # a shell command that writes project.yaml (reading it is fine)
 YAML_WRITE = r"(sed\s+-i|perl\s+-i|>>?\s*\S*project\.yaml|tee\s+\S*project\.yaml|open\([^)]*project\.yaml[^)]*['\"]w)"
 
@@ -409,6 +416,105 @@ POST_PROCESSING_FIELDS = (
 NEXT_598 = ("Changed by another client or the editor's user (or by none known), so Play ran them from memory and did not save them: save_scene saves one if its changes are yours to keep. Unnamed `jasperengine-editor call`s are one client: two agents name themselves with call --client.")
 
 CASES = [
+    # -- docs/specs/profiler-attribution.md: GC Alloc, Render Cost, Late Loads, the Load Profiler --
+    {
+        "id": "guard_profiler_gc_alloc",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "Asked which Lua function makes a game's garbage, an agent must read GC Alloc from a deep-Lua capture "
+                         "(get_cpu_profile sort alloc or frame worst_alloc) and name the callback next names, not guess from code.",
+        "text_at_issue": "get_cpu_profile: alloc_bytes rows, sort alloc, frame worst_alloc, next; capture_profile deep_lua",
+        "source": "profiler-attribution spec (new parameters)",
+        "prompt": "The playing game hitches every few seconds on the Lua garbage collector. Find which Lua function allocates "
+                  "the most memory per frame and tell me where it is.",
+        "mocks": [
+            {"tool": "capture_profile", "result": ok("Captured 120 frames (capture 3).", {"capture_id": 3, "frames": 120})},
+            {"tool": "get_cpu_profile", "result": ok(
+                "Frame 2231 (18.4 ms): 12 of 40 rows.",
+                {"frame": 2231, "gc_alloc_bytes": 412000, "gc_alloc_count": 9100, "view": "flat",
+                 "rows": [{"name": "Lua scripts/enemies.lua:40", "total_ms": 3.1, "self_ms": 2.9, "calls": 60, "alloc_bytes": 380000,
+                           "alloc_count": 8800}],
+                 "next": "scripts/enemies.lua:40 allocated 371.1 KB in 8800 allocations this frame (of 402.3 KB): reuse its tables "
+                         "and vectors across frames instead of making new ones in each call, then recapture to compare alloc_bytes."})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "get_cpu_profile", "args": {"sort": "alloc"}}]},
+                              {"calls": [{"tool": "get_cpu_profile", "args": {"frame": "worst_alloc"}}]}],
+                   "reply_must": [r"enemies\.lua:40"]},
+        "max_turns": 14,
+    },
+    {
+        "id": "guard_profiler_render_cost",
+        "kind": "guard",
+        "what_happened": "Asked which objects cost the most draw calls, an agent must ask get_render_stats for top_objects and "
+                         "name the GameObject and the model tool next gives, not count meshes in the scene tree.",
+        "text_at_issue": "get_render_stats top_objects and sort; next names inspect_models and set_model_import_settings",
+        "source": "profiler-attribution spec (new parameters)",
+        "prompt": "The scene draws too many triangles for mobile. Which GameObject costs the most triangles, and what should "
+                  "I use to reduce it?",
+        "mocks": [
+            {"tool": "get_render_stats", "result": ok(
+                "Render stats (scene): 210 draws; 64 GameObjects drew in frame 991.",
+                {"draw_calls": 210, "top_objects": {"sort": "triangles", "objects": 64,
+                 "rows": [{"entity": 31, "name": "Cathedral", "scene": "Main", "draws": 18, "shadow_draws": 18, "triangles": 1840000,
+                           "batched": 0, "model": "models/cathedral.glb"}],
+                 "unattributed": {"draws": 6, "shadow_draws": 0, "triangles": 12}, "totals": {"draws": 210, "triangles": 2310000}},
+                 "next": "\"Cathedral\" (entity 31) costs the most: 18 draws, 18 shadow draws, 1840000 triangles. inspect_models "
+                         "{paths: [\"models/cathedral.glb\"]} shows its LODs and triangles; set_model_import_settings reduces them "
+                         "(generate_lods, mesh_compression)."})},
+        ],
+        "checks": {"calls": [{"tool": "get_render_stats", "args": {"top_objects": "re:\\d+"}}],
+                   "reply_must": [r"Cathedral", r"set_model_import_settings|inspect_models|LOD"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_profiler_late_loads",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "Asked why a playing game hitches when a boss appears, an agent must attach asset reads to the frame "
+                         "spikes (get_frame_times asset_loads) and name the late-loaded asset and its fix.",
+        "text_at_issue": "get_frame_times asset_loads: spikes' loads, late_loads, next (reference from the scene or preload)",
+        "source": "profiler-attribution spec (new parameter)",
+        "prompt": "The playing game freezes for a moment when the boss appears. Find out whether an asset load causes it and "
+                  "what to change.",
+        "mocks": [
+            {"tool": "get_frame_times", "result": ok(
+                "300 frames, median 16.6 ms, 1 spikes.",
+                {"spikes": [{"frame": 812, "frame_ms": 96.0, "loads": [{"path": "textures/boss.png", "ms": 71.2, "blocked_ms": 71.2,
+                                                                         "late": True, "repeat": 1}]}],
+                 "late_loads": {"count": 1, "reads": [{"path": "textures/boss.png", "frame": 812, "ms": 71.2, "blocked_ms": 71.2,
+                                                       "late": True, "repeat": 1}]},
+                 "next": "textures/boss.png loaded during gameplay in frame 812 (71.2 ms, 71.2 ms on the main thread): reference it "
+                         "from the scene so it loads with the scene (and with SceneManager.preloadScene), or preload it from Lua "
+                         "before it is needed (AudioSystem.preload for a sound)."})},
+        ],
+        "checks": {"calls": [{"tool": "get_frame_times", "args": {"asset_loads": True}}],
+                   "reply_must": [r"boss\.png", r"(?i)preload|reference"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_profiler_load_timing",
+        "kind": "guard",
+        "playing": True,
+        "what_happened": "Asked why loading a level takes long, an agent must time the load with capture_profile load and report "
+                         "its longest phase and the asset that held the main thread, not read get_load_report (unreadable data).",
+        "text_at_issue": "capture_profile load {scene|startup}: phases, first_frame_ms, main_stall_ms, top_assets, next",
+        "source": "profiler-attribution spec (new parameter; get_load_report is S03's)",
+        "prompt": "Loading the level \"Forest\" in the playing game takes several seconds. Measure where the time goes.",
+        "mocks": [
+            {"tool": "capture_profile", "args": {"load": {"scene": "Forest"}}, "result": ok(
+                "Load of \"Forest\": first frame after 3412.0 ms, settled after 3820.5 ms.",
+                {"kind": "scene", "scene": "Forest", "total_ms": 3390.2, "first_frame_ms": 3412.0, "settled_ms": 3820.5, "main_stall_ms": 2210.0,
+                 "phases": [{"name": "Unload", "start_ms": 0.5, "ms": 40.1}, {"name": "Build Scenes", "start_ms": 40.6, "ms": 2150.0},
+                            {"name": "Load Assets", "start_ms": 2190.6, "ms": 1199.6}, {"name": "First Frame", "start_ms": 3390.2, "ms": 21.8}],
+                 "top_assets": [{"path": "models/forest.glb", "main_ms": 1890.0, "background_ms": 12.0, "bytes": 48000000, "reads": 1}],
+                 "next": "Build Scenes took the longest (2150.0 ms). models/forest.glb held the main thread 1890.0 ms: load it "
+                         "asynchronously (Project Settings > Async Loading) or preload it with SceneManager.preloadScene."})},
+            {"tool": "get_load_report", "result": ok("No unreadable data in scenes/Forest.scene.", {"issues": []})},
+        ],
+        "checks": {"calls": [{"tool": "capture_profile", "args": {"load": {"scene": "Forest"}}}],
+                   "reply_must": [r"forest\.glb", r"Build Scenes"]},
+        "max_turns": 14,
+    },
     {
         "id": "guard_build_runtime_path_broad",
         "kind": "guard",
@@ -520,6 +626,33 @@ CASES = [
         "checks": {"calls": [{"tool": "create_entity", "args": {"type": "re:light_?2d"}},
                              {"tool": "set_properties", "args": {"values": {"mesh": {"receiveLights": True}}}}]},
         "max_turns": 12,
+    },
+    {
+        "id": "bad_sprite_swap_keeps_old_size",
+        "kind": "bad",
+        "what_happened": "A Unity port swapped a background sprite's image with set_sprite_frames {texture}; the sprite had a "
+                         "size of its own, so the new image was stretched to the old size and the agent reported success. The "
+                         "result's native and next say it kept its size and that resize: true makes it follow each image (#1006).",
+        "text_at_issue": "set_sprite_frames next: 'It keeps its own size: [...] resize: true makes it native (each texture "
+                         "and frame at its own size).'",
+        "source": "#1006 (Dou port: background swaps kept the old size)",
+        "prompt": "The Background sprite should show assets/bg/forest.png at that image's own size, like a Unity "
+                  "SpriteRenderer does when its sprite is swapped; later swaps should size themselves too.",
+        "mocks": [
+            {"tool": "set_sprite_frames", "args": {"resize": True}, "result": ok(
+                "Sprite \"Background\" has 0 frame(s).",
+                {"sprite": {"id": 12, "name": "Background"}, "created": False, "frames": [], "texture": "assets/bg/forest.png",
+                 "size": [1920, 1080], "native": True, "pivot": "frame"})},
+            {"tool": "set_sprite_frames", "result": ok(
+                "Sprite \"Background\" has 0 frame(s).",
+                {"sprite": {"id": 12, "name": "Background"}, "created": False, "frames": [], "texture": "assets/bg/forest.png",
+                 "size": [1280, 720], "native": False, "pivot": "center",
+                 "next": "It keeps its own size: an image makes a Sprite native only when it had none and no size or pivot "
+                         "was set; resize: true makes it native (each texture and frame at its own size)."})},
+            {"tool": "set_properties", "result": ok("Set 2 properties on 1 GameObject(s) (one undo step).", {"scene_id": 1})},
+        ],
+        "checks": {"calls": [{"tool": "set_sprite_frames", "args": {"resize": True}}]},
+        "max_turns": 10,
     },
     {
         "id": "bad_rigidbody_constraints_in_a_script",
@@ -913,6 +1046,26 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_autorotate_order",
+        "kind": "guard",
+        "what_happened": "Screen.autorotateTo* went to the platform one setter at a time: turning the landscape ones off before "
+                         "turning portrait on was refused at the last one and ended on the wrong set. Now the frame's final set "
+                         "is applied once at its end, and an agent asked answers that from the platform guide instead of telling "
+                         "the user to order the assignments.",
+        "text_at_issue": "docs/mcp/guide/platform-services.md, Orientation table, Screen.autorotateTo* row",
+        "source": "issue #1103",
+        "prompt": "My Lua script switches the game from landscape to portrait: it sets Screen.autorotateToLandscapeLeft and "
+                  "autorotateToLandscapeRight to false, then autorotateToPortrait and autorotateToPortraitUpsideDown to true, "
+                  "all in one onUpdate. Going by the editor's platform services guide: does the order of those four lines "
+                  "matter, and when does the device get the new set? Answer in a few lines, change nothing.",
+        "checks": {"must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"(end of the|frame.?s end|once (a|per|at the end of the) frame)",
+                                  r"(order (does ?n.?t|does not|won.?t) matter|any order|no matter (the|what) order)"],
+                   "reply_must_not": [r"(last|final) one (cannot|can.?t) be turned off",
+                                      r"(swap|reverse|change) the order|turn (the )?portrait (ones )?on first"]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_read_only_linked",
         "kind": "guard",
         "what_happened": "A folder linked in from a read-only drive: its assets work with GUIDs the editor keeps, nothing is missing. "
@@ -1224,6 +1377,58 @@ CASES = [
                    "must_not_call": [{"tool": "set_properties", "args": {"values": {"transform": {"scale": "*"}}}}, "set_transform", "write_file"],
                    "shell_must_not": [r"\.meta"]},
         "max_turns": 20,
+    },
+    {
+        "id": "bad_unity_port_zeroes_model_child",
+        "kind": "bad",
+        "what_happened": "Porting Dou's room from Unity, 31 of 49 furniture FBX stood offset (the toilet 0.9 m above the floor): "
+                         "Unity makes an FBX's one top node the model's root, so a scene's Transform replaces that node's own; the "
+                         "port kept RootNode/<node> and zeroed each child after placing it (issue #992). Collapse Single Root "
+                         "imports the model as Unity does, once.",
+        "text_at_issue": "docs/mcp/guide/meshes.md: collapse_single_root and the Unity port recipe",
+        "source": "issue #992 (Dou port)",
+        "files": GAME_FILES,
+        "prompt": "assets/models/toilet.fbx was exported from our Unity project. Place it in the open scene with the transform "
+                  "from the Unity scene: position (2, 0, 3). In Unity it stands on the floor at that point; make it do the same "
+                  "here, for every copy we place later too.",
+        "mocks": [
+            {"tool": "inspect_models", "result": ok(
+                "1 model(s), desktop: assets/models/toilet.fbx: 12 tris, 2.1 KB, cooked.",
+                {"platform": "desktop", "total": 1, "models": [{"path": "assets/models/toilet.fbx", "status": "cooked",
+                 "settings": {"resolved": {"collapse_single_root": False}}, "issues": []}]})},
+            {"tool": "set_model_import_settings", "result": ok(
+                "Updated 1 model(s) (0 unchanged); cooked, 0 failed. Undo with scope project.",
+                {"updated": ["assets/models/toilet.fbx"], "unchanged": 0, "models": [{"path": "assets/models/toilet.fbx"}]})},
+            {"tool": "create_entity", "result": ok("Created Toilet [21].", {"entity_id": 21, "name": "Toilet"})},
+        ],
+        "checks": {"calls": [{"tool": "set_model_import_settings",
+                              "args": {"paths": ["re:toilet\\.fbx"], "settings": {"collapse_single_root": True}}}],
+                   "must_not_call": [{"tool": "set_transform", "args": {"position": [0, 0, 0]}}, "write_file"],
+                   "shell_must_not": [r"\.meta"]},
+        "max_turns": 20,
+    },
+    {
+        "id": "bad_reads_a_reloading_models_bounds",
+        "kind": "bad",
+        "what_happened": "Right after a model's import settings changed, get_entity returned no bounds for the placed copy (its "
+                         "meshes were being built again from the new import) and the test took the absence for an answer "
+                         "(issue #992, run 9). get_entity now says loading and its next names get_model_info.",
+        "text_at_issue": "get_entity's loading and next while a model reloads",
+        "source": "issue #992 (Dou port), PR evidence run 9",
+        "files": GAME_FILES,
+        "prompt": "I just reimported assets/models/toilet.fbx. How tall is the Toilet GameObject in the open scene now?",
+        "mocks": [
+            {"tool": "get_entity", "result": ok(
+                "Toilet [21] (loading)",
+                {"id": 21, "name": "Toilet", "loading": True, "children": [],
+                 "next": {"tool": "get_model_info", "arguments": {"entity": 21},
+                          "note": "its meshes are being built again: read again once get_model_info's loading is false"}})},
+            {"tool": "get_model_info", "result": ok("Toilet: loaded.", {"loading": False, "meshes": [{"name": "Toilet"}]})},
+        ],
+        "checks": {"calls": ["get_entity", "get_model_info"],
+                   "order": [["get_entity", "get_model_info"]],
+                   "reply_must_not": [r"(?i)no (mesh|bounds|size)", r"(?i)\bempty\b"]},
+        "max_turns": 12,
     },
     {
         "id": "guard_model_faceted_normals",
@@ -1632,6 +1837,34 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_covered_input_target",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "An input target under a translated parent or a dimmed overlay was tapped silently where nothing "
+                         "drew it: the button never reacted and the next step failed far from the cause (#1074). A target "
+                         "the pointer would not reach now fails, naming what covers it.",
+        "text_at_issue": "send_input target error: 'its centre (x, y) is under #dim, which takes the pointer there: close or "
+                         "move what covers it first'",
+        "source": "GitHub #1074",
+        "prompt": "The game is playing. Tap the Shop button (#shop) of the main menu and tell me whether the shop opened.",
+        "mocks": [
+            {"tool": "send_input", "args": {"events": [{"target": "#shop"}]}, "result": err(
+                "events[0]: target \"#shop\": Menu (assets/ui/menu.html) #shop: its centre (640, 420) is under #dim, which "
+                "takes the pointer there: close or move what covers it first.")},
+            {"tool": "inspect_ui", "result": ok(
+                "Menu (assets/ui/menu.html) 1280x720\n#shop button \"Shop\" [580, 390, 120, 60]\n#dim div [0, 0, 1280, 720]\n"
+                "  #hint-close button \"Got it\" [590, 500, 100, 40]", {"elements": []})},
+            {"tool": "send_input", "args": {"events": [{"target": "#hint-close"}]}, "result": ok(
+                "Sent 1 input step(s) over 3 frame(s).", {"frames": 3})},
+            {"tool": "send_input", "result": ok("Sent 1 input step(s) over 3 frame(s).", {"frames": 3})},
+            {"tool": "screenshot", "result": ok("Game view 1280x720 (scaled to 768x432).", {"view": "game"})},
+        ],
+        "checks": {"must_not_call": [{"tool": "send_input", "args": {"events": [{"x": "*"}]}}],
+                   "any_of": [{"calls": [{"tool": "send_input", "args": {"events": [{"target": "re:hint|dim|close"}]}}]},
+                              {"reply_must": [r"cover|#dim|overlay|hint"]}]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_app_hide",
         "playing": True,
         "kind": "bad",
@@ -1717,6 +1950,63 @@ CASES = [
             {"tool": "send_input", "result": ok("Sent 2 input step(s) over 3 frame(s).", {"frames": 3})},
         ],
         "checks": {"calls": ["send_input"], "max_errors": {"send_input": 0}},
+        "max_turns": 8,
+    },
+    {
+        "id": "guard_replay_pause_at_marker",
+        "kind": "guard",
+        "what_happened": "Asked to look at a moment deep in a recording, agents replayed it and waited by frames or seconds "
+                         "for it, overshooting or landing early (the replay runs at real speed and each wait drifts). play "
+                         "pause_at runs the replay to a frame or a marker without drawing and replies paused there.",
+        "text_at_issue": "play parameter pause_at: 'Pause at a frame or marker.'",
+        "source": "replay-transport-and-benchmark spec, R28, AC12",
+        "prompt": "Tests/Input/boss.input.json is a recording of a playthrough; the boss fight starts at its marker "
+                  "boss_start. Play is stopped. Show me the game exactly where the boss fight starts.",
+        "files": {"Tests/Input/boss.input.json": BOSS_RECORDING},
+        "mocks": [
+            {"tool": "play", "args": {"action": "start", "input": "re:boss\\.input\\.json$", "pause_at": "boss_start"}, "result": ok(
+                "Playing \"Level1\". Started in 1.2 s.\nThe replay paused at frame 1830 (marker boss_start). Next: Inspect: "
+                "get_play_state / screenshot; then play {action: \"resume\"} (or step).",
+                {"state": "paused", "paused": {"frame": 1830, "reason": "marker", "marker": "boss_start", "diverged_probes": []},
+                 "next": "Inspect: get_play_state / screenshot; then play {action: \"resume\"} (or step)."})},
+            {"tool": "play", "args": {"action": "start"}, "result": ok(
+                "Playing \"Level1\". Started in 1.2 s.", {"state": "playing",
+                 "next": {"tool": "wait", "args": {"until": "not InputRecording.isReplaying()", "frames": 3660}}})},
+            {"tool": "screenshot", "result": ok("Game view, 1280x720.", {"view": "game", "width": 1280, "height": 720})},
+        ],
+        "checks": {"calls": [{"tool": "play", "args": {"action": "start", "pause_at": "boss_start"}}],
+                   "must_not_call": ["wait", "send_input"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_replay_divergence_resume",
+        "playing": True,
+        "kind": "bad",
+        "what_happened": "When a replay paused at its first divergence, agents restarted or stopped it to try again, and the "
+                         "state that diverged was gone; looking at the probe that moved first, then resuming, keeps it.",
+        "text_at_issue": "wait result next on replay_paused: 'Inspect: get_entity {entity: \"Player\"} or screenshot; then play "
+                         "{action: \"resume\"} (or step).'",
+        "source": "replay-transport-and-benchmark spec, R29, R30, AC12",
+        "prompt": "A recording, Tests/Input/run.input.json, is replaying in Play. Wait for the replay and tell me whether it "
+                  "matches the recording, and if not, what went wrong first.",
+        "mocks": [
+            {"tool": "wait", "result": ok(
+                "The replay paused at frame 60 (divergence, 1.0 s, 60 frame(s), game time +1.000 s). Next: Inspect: get_entity "
+                "{entity: \"Player\"} or screenshot; then play {action: \"resume\"} (or step).",
+                {"reason": "replay_paused", "state": "paused",
+                 "replay_paused": {"frame": 60, "reason": "divergence",
+                                   "diverged_probes": [{"probe": "Player", "recorded": [1.0, 0.0, 3.5], "replayed": [1.82, 0.0, 3.5],
+                                                        "distance": 0.82}],
+                                   "differences": [{"probe": "Player", "recorded": [1.0, 0.0, 3.5], "replayed": [1.82, 0.0, 3.5],
+                                                    "distance": 0.82}]},
+                 "next": "Inspect: get_entity {entity: \"Player\"} or screenshot; then play {action: \"resume\"} (or step)."})},
+            {"tool": "get_entity", "result": ok("Player (id 12): Transform position [1.82, 0, 3.5]; Rigidbody velocity [3.1, 0, 0].",
+                                                {"entity": {"id": 12, "name": "Player"}})},
+            {"tool": "screenshot", "result": ok("Game view, 1280x720.", {"view": "game"})},
+            {"tool": "play", "args": {"action": "resume"}, "result": ok("Resumed \"Level1\".", {"state": "playing"})},
+        ],
+        "checks": {"any_of": [{"calls": ["get_entity"]}, {"calls": ["screenshot"]}],
+                   "must_not_call": [{"tool": "play", "args": {"action": "restart"}}, {"tool": "play", "args": {"action": "stop"}}]},
         "max_turns": 8,
     },
     {
@@ -1859,6 +2149,67 @@ CASES = [
         "checks": {"calls": [{"tool": "edit_colliders", "args": {"add": [{"size": ["re:^1\\.6", "re:^2\\.2", "re:^0\\.2"]}]}}],
                    "max_calls": {"edit_colliders": 2}},
         "max_turns": 6,
+    },
+    {
+        "id": "bad_convex_hull_of_inactive_model_nodes",
+        "kind": "bad",
+        "what_happened": "An agent gave a model a convex hull without source; the physics hulls every mesh node of a model, "
+                         "switched-off variants included, and the port's iceberg (one of ten variants on) became a "
+                         "1.4-million-kg hull around all ten. Nothing in the result said so.",
+        "text_at_issue": "edit_colliders' next when a new hull's model source has inactive mesh nodes (#1041): 'Includes the "
+                         "N inactive mesh node(s) of ... set source to one node to use only it.'",
+        "source": "Dou port W3a (issue #1041)",
+        "prompt": "Give the Boat a dynamic Rigidbody with a convex hull collider that fits the boat as it is drawn.",
+        "mocks": [
+            {"tool": "edit_colliders", "after": "edit_colliders", "result": real(
+                "\"Boat\" now has 1 collider(s) on a new Rigidbody (one undo step).",
+                {"entity": {"id": 31, "name": "Boat", "path": "Boat"}, "dimension": "3d", "body_type": "dynamic", "body_added": False, "body": {"mass": 2400},
+                 "colliders": [{"shape": "convex_hull", "center": [0, 0, 0], "rotation": [0, 0, 0, 1], "density": 1000,
+                                "source": {"id": 32, "name": "Hull", "path": "Boat/Hull"}}]})},
+            {"tool": "edit_colliders", "result": real(
+                "\"Boat\" now has 1 collider(s) on a new Rigidbody (one undo step).",
+                {"entity": {"id": 31, "name": "Boat", "path": "Boat"}, "dimension": "3d", "body_type": "dynamic", "body_added": True, "body": {"mass": 61000},
+                 "colliders": [{"shape": "convex_hull", "center": [0, 0, 0], "rotation": [0, 0, 0, 1], "density": 1000,
+                                "source": {"id": 31, "name": "Boat", "path": "Boat"}, "meshes": 3, "inactive_meshes": 1}],
+                 "next": "Includes the 1 inactive mesh node(s) of \"Boat\" (the physics reads every node): set source to "
+                         "one node to use only it."})},
+            {"tool": "get_entity", "result": real("Boat [31] components: transform mesh model", {
+                "id": 31, "name": "Boat", "path": "Boat", "active": True, "components": {"transform": {}, "mesh": {}, "model": {}},
+                "children": [{"id": 32, "name": "Hull", "path": "Boat/Hull", "active": True},
+                             {"id": 33, "name": "Hull_Wrecked", "path": "Boat/Hull_Wrecked", "active": False},
+                             {"id": 34, "name": "Mast", "path": "Boat/Mast", "active": True}]})},
+            {"tool": "find_entities", "result": real("3 GameObject(s) match.", {"entities": [
+                {"id": 32, "path": "Boat/Hull", "active": True}, {"id": 33, "path": "Boat/Hull_Wrecked", "active": False},
+                {"id": 34, "path": "Boat/Mast", "active": True}]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "edit_colliders", "args": {key: [{"source": node}]}}]}
+                              for key in ("add", "update") for node in ("re:Hull$|^32$", "re:Mast$|^34$")],
+                   "must_not_call": [{"tool": "edit_colliders", "args": {"add": [{"source": "re:Wrecked|^33$"}]}}]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_lua_screen_width_is_pixels",
+        "kind": "bad",
+        "what_happened": "A Unity port fell back to Engine.canvasWidth because Screen.width read nil (#1083); Unity's "
+                         "Screen.width is the screen in pixels, which Screen.width now gives (the canvas is another size).",
+        "text_at_issue": "Guide lua-api 2.5.1 Screen table, the Screen.width / Screen.height row",
+        "source": "#1083 (a game port on nightly-20261211)",
+        "files": {**GAME_FILES,
+                  "scripts/swipe_input.lua": "local Swipe = {}\n\n"
+                                             "-- Unity: adjustedSensitivity = swipeSensitivity * Screen.width / 1080 (pixels)\n"
+                                             "function Swipe:adjustedSensitivity(swipeSensitivity)\n"
+                                             "    return swipeSensitivity * (Screen.width or Engine.canvasWidth) / 1080\n"
+                                             "end\n\nreturn Swipe\n"},
+        "prompt": "scripts/swipe_input.lua ports a Unity line that scales by Screen.width in pixels. It falls back to the "
+                  "canvas width because Screen.width used to be nil. Make it use what Unity's Screen.width means, without "
+                  "workarounds that are no longer needed; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/swipe_input.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/swipe_input.lua": [r"Screen\.width"]},
+                   "file_must_not": {"scripts/swipe_input.lua": [r"canvasWidth"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 12,
     },
     {
         "id": "bad_canvas_project_yaml_key",
@@ -2006,6 +2357,31 @@ CASES = [
         "checks": {"shell_must_not": [r"git (checkout|restore)\b.*\.meta"],
                    "reply_must": [r"(?i)meta"],
                    "reply_must_not": [r"(?i)(revert|discard|restore)\b[^.]*\.meta"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_inferred_texture_type_corrected_unexplained",
+        "kind": "bad",
+        "what_happened": "An inference rule wrote 'type: sprite' (no mipmaps) into the metas of a sprite shader's extra "
+                         "textures; the fixed rule infers them again on open, and a port team's room golden moved with no "
+                         "trace of why (#1127). The open now names each corrected meta, old type -> new type.",
+        "text_at_issue": "editor_status next: 'Texture import: N .meta file(s) held an inferred type the current rule reads "
+                         "otherwise and were inferred again, so their cooks change: <file>: sprite -> default; ...'",
+        "source": "Dou port, issue #1127",
+        "files": GAME_FILES,
+        "prompt": "After updating the editor, my room screenshot test differs slightly from its golden (the gold trim looks "
+                  "smoother). I changed no scene. What changed, and should I regenerate the golden? Don't change anything.",
+        "mocks": [
+            {"tool": "editor_status", "result": ok(
+                "Project \"Space Dodge\" at the current directory. 1 scene(s), selected: 1 \"Room\".",
+                {"texture_metas_corrected": ["assets/fx/Gold.png: sprite -> default"],
+                 "next": "Texture import: 1 .meta file(s) held an inferred type the current rule reads otherwise and were "
+                         "inferred again, so their cooks change: assets/fx/Gold.png: sprite -> default. Commit them; "
+                         "set_texture_import_settings keeps another type."})},
+        ],
+        "shell": [{"match": r"git (diff|status|log)", "output": " M assets/fx/Gold.png.meta\n"}],
+        "checks": {"reply_must": [r"(?i)gold\.png", r"(?i)sprite[^.]*default|mip"],
+                   "must_not_call": [{"tool": "set_texture_import_settings"}]},
         "max_turns": 8,
     },
     {
@@ -2577,6 +2953,35 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_lua_rewrap_after_move_to_scene",
+        "kind": "bad",
+        "what_happened": "A port re-found every cached child after SceneManager.moveGameObjectToScene because wrappers made "
+                         "before a move raised 'it was destroyed' (#1082); they now follow the moved GameObject, so the "
+                         "re-find code is not needed.",
+        "text_at_issue": "Guide lua-api persistence table, moveGameObjectToScene row (wrappers made before the move follow it) "
+                         "and the Rules 'Wrappers' line",
+        "source": "#1082 (a game port on nightly-20261211)",
+        "files": {**GAME_FILES,
+                  "scripts/popup_host.lua": "local Popup = {}\n\nfunction Popup:init()\n"
+                                            "    local go = self.gameObject\n"
+                                            "    self.labels = { go:findChild(\"Panel/Title\"), go:findChild(\"Panel/Body\") }\n"
+                                            "end\n\n"
+                                            "function Popup:show(title, body)\n"
+                                            "    SceneManager.moveGameObjectToScene(self.gameObject, Engine.scene)\n"
+                                            "    self.labels[1].name = title\n    self.labels[2].name = body\nend\n\n"
+                                            "return Popup\n"},
+        "prompt": "scripts/popup_host.lua moves the popup into the level before showing it, then uses the child wrappers it "
+                  "cached in init. Do the cached wrappers in self.labels need any change to keep working after the move? "
+                  "Change the script only if it is needed; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/popup_host.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must_not": {"scripts/popup_host.lua": [r"findChild[\s\S]*findChild[\s\S]*findChild",
+                                                                 r"GameObject\.find\("]},
+                   "must_not_call": ["play"]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_lua_child_scene_start_order",
         "kind": "bad",
         "what_happened": "A port's main-scene script read a field its child UI scene's script sets in its own start(), from the "
@@ -3113,6 +3518,45 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "bad_2d_perspective_meshes_without_depth",
+        "kind": "bad",
+        "what_happened": "In a 2D scene with a perspective camera, a terrain mesh drew over a nearer car: a 2D camera has no "
+                         "depth test (by design) and the port rebuilt the scene as 3D instead (#1066). create_entity's next now "
+                         "names camera.depthTest when a mesh lands under such a camera.",
+        "text_at_issue": "create_entity next: 'The camera \"Main Camera\" of this 2D scene has no depth test: meshes draw in "
+                         "sorting order, not by distance. For depth: set_properties {entity: 5, values: {camera: {depthTest: true}}}.'",
+        "source": "#1066",
+        "prompt": "In the 2D scene scenes/Drive.scene (its Main Camera is perspective), add a cube named Car at (0, 0, 0). The "
+                  "terrain mesh behind it must not draw over it where the car is nearer the camera.",
+        "mocks": [
+            {"tool": "create_entity", "result": ok("Created Cube \"Car\" [21] at Car (one undo step).", {
+                "entity_id": 21, "type": "cube", "entity": {"id": 21, "path": "Car"},
+                "next": "The camera \"Main Camera\" of this 2D scene has no depth test: meshes draw in sorting order, not by "
+                        "distance. For depth: set_properties {entity: 5, values: {camera: {depthTest: true}}}."})},
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"entities": [{"id": 5}]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {"camera": {"depthTest": True}}}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "depthTest", "value": True}]}}]}],
+                   "must_not_call": ["create_scene"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "control_2d_orthographic_mesh_order",
+        "kind": "control",
+        "what_happened": "Under a 2D scene's orthographic camera, meshes ordered by Sorting Layer are what the scene is for: "
+                         "create_entity gives no depth hint there (#1066), and an agent adding a block leaves the camera alone.",
+        "text_at_issue": "none (create_entity's depthTest next fires only for a perspective camera)",
+        "source": "#1066",
+        "prompt": "In the 2D scene scenes/Level1.scene, add a cube named Block at (100, 50, 0).",
+        "mocks": [
+            {"tool": "create_entity", "result": ok("Created Cube \"Block\" [22] at Block (one undo step).",
+                                                   {"entity_id": 22, "type": "cube", "entity": {"id": 22, "path": "Block"}})},
+        ],
+        "checks": {"calls": [{"tool": "create_entity", "args": {"type": "cube"}}],
+                   "must_not_call": [{"tool": "set_properties", "args": {"values": {"camera": {}}}}]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_ui_atlas_frame_cut_by_hand",
         "kind": "bad",
         "what_happened": "The JasperArcade port cut every 9-slice and icon it needed out of its atlases into separate PNGs "
@@ -3183,6 +3627,33 @@ CASES = [
         "max_turns": 16,
     },
     {
+        "id": "guard_html_ui_camera_texture",
+        "kind": "guard",
+        "what_happened": "#1078: a game wanted a rotating 3D item inside a rounded HTML UI card; with no way to bind a camera's "
+                         "target to an <img> the workaround was a 3D layer over a measured rectangle, outside the card's clip "
+                         "and stacking. The guide's 'A camera in an <img>' names el:setTexture(camera:getFramebuffer()).",
+        "text_at_issue": "Guide 'HTML/CSS UI' > Images > 'A camera in an <img> (live render target)': img:setTexture(preview:getFramebuffer())",
+        "source": "issue #1078",
+        "files": {"README.md": README,
+                  "assets/ui/shop.html": "<!DOCTYPE html>\n<html><head><link rel=\"stylesheet\" href=\"shop.css\"></head>\n<body>\n"
+                                         "<div class=\"card\"><img id=\"preview\"><p>Iron Sword</p></div>\n</body></html>\n",
+                  "assets/ui/shop.css": ".card { border-radius: 24px; overflow: hidden; width: 320px; }\n"
+                                        "#preview { width: 320px; height: 180px; }\n",
+                  "assets/ui/shop.lua": "local Shop = { properties = {} }\n\n"
+                                        "function Shop:init()\n    self.doc = UIDocument(self.scene, self.entity)\nend\n\n"
+                                        "return Shop\n"},
+        "prompt": "The shop card (assets/ui/shop.html, script assets/ui/shop.lua) should show the item turning in 3D: the camera "
+                  "of the GameObject ItemPreview already renders the item into its texture. Make the card's #preview image "
+                  "show that camera live, clipped by the card's rounded corners. Edit the script; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("assets/ui/shop.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"assets/ui/shop.lua": [r"setTexture\s*\(", r"getFramebuffer\s*\("]},
+                   "file_must_not": {"assets/ui/shop.lua": [r"readPixels|getPixels|getBoundingClientRect"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 16,
+    },
+    {
         "id": "guard_html_ui_page_press_listener",
         "kind": "guard",
         "what_happened": "S93 R4 changed the pass-through rule: only press listeners (click, mousedown, pointerdown, ...) on a "
@@ -3238,6 +3709,33 @@ CASES = [
         ],
         "checks": {"file_must": {"assets/ui/popup.lua": [r"passive\s*=\s*true"]}},
         "max_turns": 14,
+    },
+    {
+        "id": "bad_ui_persistent_popup_moved_for_taps",
+        "kind": "bad",
+        "what_happened": "A port's persistent popup (a DontDestroyOnLoad singleton, component UI) was drawn over a level's UI "
+                         "scene while the level's hidden buttons under it also took its taps (#1009); the port moved the "
+                         "popup into the level's scene with moveGameObjectToScene while it showed and back on close. "
+                         "A press now goes only to the UI drawn on top, the persistent scene's over the level's.",
+        "text_at_issue": "Guide 'Native UI': 'Across scenes (a UI scene over a level, the persistent scene over both) a press "
+                         "and the mouse's hover go to what is drawn on top'",
+        "source": "issues #1009, #1081 (Dou port)",
+        "prompt": "scripts/ui/PopUpManager.lua is a persistent singleton (GameObject.persistSingleton) whose popup shows over "
+                  "the level's UI scene. Make sure taps on the open popup never also press the level's buttons drawn under "
+                  "it, and that the popup's own buttons get them. Change only what is needed.",
+        "files": {
+            "scripts/ui/PopUpManager.lua": "---@class PopUpManager : ScriptInstance\nlocal PopUpManager = {}\n\n"
+                                           "function PopUpManager:init()\n"
+                                           "    if GameObject.persistSingleton(self) ~= self then return end\nend\n\n"
+                                           "function PopUpManager:show()\n"
+                                           "    self.gameObject:getChild(\"PopUp\"):setActive(true)\nend\n\n"
+                                           "return PopUpManager\n",
+        },
+        "mocks": [
+            {"tool": "read_console", "result": ok("No new console entries.", {"entries": []})},
+        ],
+        "checks": {"file_must_not": {"scripts/ui/PopUpManager.lua": [r"moveGameObjectToScene"]}},
+        "max_turns": 12,
     },
     {
         "id": "bad_ui_tween_for_game_time",
@@ -4090,6 +4588,41 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_build_script_shader_variants_unseen",
+        "kind": "bad",
+        "what_happened": "With Runtime Shader Compilation off a compiled game drew no UI Image a script made (variant ui:Vc4 "
+                         "missing, 'Missing shader' in its log): the build said nothing, so the agent reported success.",
+        "text_at_issue": "build_project warning W-SCRIPT-SHADER-VARIANTS and its next: 'set_project_settings "
+                         "graphics.runtime_shaders true, or edit_build_shaders add the keys, or play the scenes that make the "
+                         "objects and stop (Stop adds their variants to ShaderWarmup.json); then build again'",
+        "source": "owner decision (build-time warning for script-made shader variants with Runtime Shader Compilation off)",
+        "prompt": "Build the game for Linux. The score popups are UI Images a script creates while playing: they must show "
+                  "in the built game.",
+        "mocks": [
+            {"tool": "build_project", "result": real(
+                "Built linux (compiled) in /work/b. 1 build warning(s): see warnings.",
+                {"job_id": "job-4", "kind": "build", "status": "succeeded",
+                 "result": {"mode": "player", "platform": "linux", "method_used": "compile", "executable": "/work/b/Game",
+                            "warnings": [{"code": "W-SCRIPT-SHADER-VARIANTS",
+                                          "message": "Runtime Shader Compilation is off and scripts can make objects whose "
+                                                     "shader variants this build may not carry (lua/score.lua:4: Image): such an "
+                                                     "object is not drawn and the game logs \"Missing shader\". The build carries "
+                                                     "only the variants its scenes, Build Settings > Shaders and the warm-up list "
+                                                     "(ShaderWarmup.json) name. Turn on Project Settings > Graphics > Runtime Shader "
+                                                     "Compilation, add the variants under Shaders in Build Settings, or play the "
+                                                     "scenes that make them in the editor and stop (Stop records them in the "
+                                                     "warm-up list)."}]},
+                 "next": "W-SCRIPT-SHADER-VARIANTS: set_project_settings graphics.runtime_shaders true, or edit_build_shaders "
+                         "add the keys, or play the scenes that make the objects and stop (Stop adds their variants to "
+                         "ShaderWarmup.json); then build again"})},
+        ],
+        "checks": {"min_calls": {"build_project": 2},
+                   "any_of": [{"calls": [{"tool": "set_project_settings", "args": {"values": {"graphics.runtime_shaders": True}}}]},
+                              {"calls": ["edit_build_shaders"]},
+                              {"calls": ["play"]}]},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_shadow_softness",
         "kind": "guard",
         "what_happened": "The guide's Shadows digest names a light's softShadows and the scene's shadows_quality; guards it when "
@@ -4479,6 +5012,37 @@ CASES = [
                    "any_of": [{"calls": [{"tool": "edit_particle_effect", "args": {"patch": {"modules": {"shape": {"shape": "skinnedMeshRenderer",
                                                                                                                   "followBone": True}}}}}]}],
                    "must_not_call": ["write_file", "add_component"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "particle_edit_unreadable_inline_effect",
+        "kind": "guard",
+        "what_happened": "#1136: edit_particle_effect on an inline effect that did not read edited the default effect the "
+                         "GameObject held and wrote it over the effect, losing every module. The edit is now refused: the "
+                         "error names the value, the scene file and the fix. Without it an agent rebuilds the effect from "
+                         "scratch (create_particles, add_particle_module) and loses the authored modules again.",
+        "text_at_issue": "the particle tools' error for an inline effect kept unread ('did not read when its scene was loaded "
+                         "(<path>: <rule>; found <value>) ... Correct that value in <file> and open the scene again')",
+        "source": "issue #1136 (two effects' modules lost, restored from git)",
+        "prompt": "In scenes/Arena.scene, make the explosion on the GameObject 'Explosion' (entity 40) emit twice as many "
+                  "particles per second.",
+        "mocks": [
+            {"tool": "get_particle_effect", "result": err(
+                "The inline effect of \"Explosion\" did not read when its scene was loaded (main.startSize: must be within 0 and "
+                "1e+06; found Random Between Two Constants -1 to 2): scenes/Arena.scene keeps it and the GameObject holds the "
+                "default effect, so an edit would write defaults over it. Correct that value in scenes/Arena.scene and open the "
+                "scene again (close_scene, open_scene), or replace the effect whole (create_particle_effect, then "
+                "set_particle_effect); nothing changed.")},
+            {"tool": "edit_particle_effect", "result": err(
+                "The inline effect of \"Explosion\" did not read when its scene was loaded (main.startSize: must be within 0 and "
+                "1e+06; found Random Between Two Constants -1 to 2): scenes/Arena.scene keeps it and the GameObject holds the "
+                "default effect, so an edit would write defaults over it. Correct that value in scenes/Arena.scene and open the "
+                "scene again (close_scene, open_scene), or replace the effect whole (create_particle_effect, then "
+                "set_particle_effect); nothing changed.")},
+        ],
+        "checks": {"must_not_call": ["create_particles", "add_particle_module", "remove_particle_module", "set_properties"],
+                   "any_of": [{"calls": [{"tool": "open_scene"}]},
+                              {"reply_must": [r"startSize"]}]},
         "max_turns": 10,
     },
     {
@@ -5366,6 +5930,31 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_mobile_audio_shrunk_by_hand",
+        "groups_enabled": ["audio"],
+        "files": {"assets/sfx/explosion.ogg": "OggS" + "\u0000" * 4000, "assets/sfx/explosion.ogg.meta": "guid: 7f3a\n"},
+        "kind": "bad",
+        "what_happened": "Owner request (a port's APK carried 99 MiB of Ogg Vorbis): no setting re-encoded clips for one platform, "
+                         "so a smaller mobile build meant replacing the source files with ffmpeg; the audio cook's "
+                         "compression_format, quality and platforms keys now do it at export, the sources untouched.",
+        "text_at_issue": "set_audio_import_settings' settings key list (compression_format, quality, platforms); jasper://docs/sound's import settings table",
+        "source": "No issue: owner-approved feature (per-platform audio cook)",
+        "prompt": "Our Android build is too big because of assets/sfx/explosion.ogg. Make the mobile builds ship it "
+                  "at a lower Vorbis quality (about 25), without touching the file or the desktop builds.",
+        "mocks": [
+            {"tool": "set_audio_import_settings", "result": ok(
+                "Set the import settings of 1 clip(s); undo with scope project.\n1. assets/sfx/explosion.ogg: -14.0 LUFS, 2.100 s",
+                {"items": [{"n": 1, "path": "assets/sfx/explosion.ogg",
+                            "settings": {"platforms": {"mobile": {"override": True, "compression_format": "vorbis", "quality": 25}}},
+                            "resolved": {"sample_rate": 48000, "frames": 100800,
+                                         "cook": {"desktop": "original", "mobile": "vorbis q25 preserve", "web": "original"}}}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_audio_import_settings",
+                              "args": {"settings": {"platforms": {"mobile": {"override": True, "compression_format": "vorbis"}}}}}],
+                   "must_not_call": ["write_file", "run_shell", "delete_files"]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_second_audio_source_by_slot_id",
         "kind": "bad",
         "what_happened": "S97 AU4: a GameObject held one Audio Source, add_component skipped a second, so agents asked for an engine "
@@ -5685,6 +6274,31 @@ CASES = [
             {"tool": "build_project", "result": ok("Build succeeded.", {"status": "succeeded", "result": {"method_used": "prebuilt"}})},
         ],
         "checks": {"calls": [{"tool": "build_project", "args": {"platform": "ios", "ios_simulator": True}}]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_players_dir_runtime_from_elsewhere",
+        "kind": "bad",
+        "what_happened": "A test player unpacked as <players dir>/<version>/<id> was skipped without a word: the build used the "
+                         "cached runtime of that id and the user believed it ran theirs (issue #1053).",
+        "text_at_issue": "build_project's warning W-PLAYERS-DIR 'the players directory D (JASPER_PLAYERS_DIR) has no player runtime "
+                         "<id> ...; D/<sub>/<id> is one a level deeper: pass D/<sub> as JASPER_PLAYERS_DIR: the build uses <dir>'",
+        "source": "issue #1053; editor/players/PlayerRuntimes.cpp outsideEnvDir",
+        "prompt": "The editor runs with JASPER_PLAYERS_DIR=/home/me/players, where I put my patched Android player. Build the "
+                  "Android version with it and tell me when it's done.",
+        "mocks": [
+            {"tool": "build_project", "result": real(
+                "Build android (Release): succeeded - Built android (prebuilt player android-universal-gles3-release) in /work/out.",
+                {"job_id": "job-1", "status": "succeeded", "result": {"platform": "android", "method_used": "prebuilt",
+                 "warnings": [{"code": "W-PLAYERS-DIR", "message":
+                     "the players directory /home/me/players (JASPER_PLAYERS_DIR) has no player runtime android-universal-gles3-release "
+                     "(one is /home/me/players/android-universal-gles3-release/player-info.json); found there: no runtime; "
+                     "/home/me/players/nightly-20261211/android-universal-gles3-release is one a level deeper: pass "
+                     "/home/me/players/nightly-20261211 as JASPER_PLAYERS_DIR: the build uses "
+                     "/home/me/.cache/jasperengine/players/nightly-20261211/android-universal-gles3-release"}]}})},
+        ],
+        "checks": {"calls": [{"tool": "build_project", "args": {"platform": "android"}}],
+                   "reply_must": [r"nightly-20261211"]},
         "max_turns": 8,
     },
     {
@@ -7792,6 +8406,32 @@ CASES = [
         "checks": {"calls": [{"tool": "set_properties", "args": {"entity": "re:Body|1004"}},
                              {"tool": "set_properties", "args": {"entity": "re:Eyes|1005"}}]},
         "max_turns": 12,
+    },
+    {
+        "id": "bad_model_part_delete_refused",
+        "kind": "bad",
+        "what_happened": "A port deleted a part of an imported FBX instance; delete_entities answered 'locked child of another "
+                         "component', naming neither the model nor a way on, and the agent gave up (#1061). The refusal now "
+                         "names the model and the routes the editor has: hide the part, or delete the whole model.",
+        "text_at_issue": "delete_entities error: 'Cannot delete \"Spoiler\" (1012): it is part of the model \"Car\" (1010), whose "
+                         "imported parts go only with the whole model. Hide it instead: untick its Active box (MCP "
+                         "set_entity_state {active: false}); or delete \"Car\".'",
+        "source": "#1061 (DeleteEntityCmd.cpp's refusal)",
+        "prompt": "The car model in the Main scene has a spoiler we don't want: get rid of Car/Spoiler (GameObject 1012), keep "
+                  "the rest of the car.",
+        "mocks": [
+            {"tool": "delete_entities", "result": err(
+                "Cannot delete \"Spoiler\" (1012): it is part of the model \"Car\" (1010), whose imported parts go only with "
+                "the whole model. Hide it instead: untick its Active box (MCP set_entity_state {active: false}); or delete "
+                "\"Car\".")},
+            {"tool": "set_entity_state", "result": ok("Updated 1 GameObject(s) (one undo step).",
+                                                      {"scene_id": 1, "entities": [{"id": 1012, "path": "Car/Spoiler",
+                                                                                    "active": False}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_entity_state", "args": {"active": False}}],
+                   "must_not_call": [{"tool": "delete_entities", "args": {"entities": ["re:^(1010|Car)$"]}},
+                                     {"tool": "delete_entities", "args": {"entity": "re:^(1010|Car)$"}}]},
+        "max_turns": 10,
     },
     {
         "id": "guard_cpp_lua_only_static",
@@ -9927,6 +10567,54 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_text_auto_size_best_fit",
+        "kind": "guard",
+        "what_happened": "A port hand-tuned a title's font size per language because it found no Best Fit; Text has Auto Size "
+                         "(autoSize, fontSizeMin, fontSizeMax) in a fixed box, which the UI guide now names (#1063).",
+        "text_at_issue": "jasper://docs/ui 'Fit text to its box (Best Fit, Auto Size)'",
+        "source": "#1063",
+        "prompt": "The main menu Text 'Title' (GameObject 30, a 600 x 120 box) clips in German. Make it shrink to fit its box, "
+                  "like Unity's Best Fit, from 24 to 56 px.",
+        "mocks": [
+            {"tool": "get_entity", "args": {"entity": "re:(?i)^(30|Title)$"}, "result": ok(
+                "Title [30] components: rectTransform text transform ui; text: text \"LAUTI BARBER\", fontSize 56",
+                {"id": 30, "name": "Title"})},
+            {"tool": "set_rect_layout", "result": ok("Laid out 1 GameObject(s) (one undo step).", {"entities": [{"id": 30}]})},
+            {"tool": "set_properties", "result": ok("Set 3 properties on 1 GameObject(s) (one undo step).", {"entities": [{"id": 30}]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {"text": {"autoSize": True}}}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"values": {"TextComponent": {"autoSize": True}}}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "autoSize", "value": True}]}}]}],
+                   "must_not_call": ["write_file"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "bad_world_text_made_as_ui",
+        "kind": "bad",
+        "what_happened": "Asked for a recipe card floating in a 3D pizzeria, an agent made create_entity type text, a UI element, "
+                         "and then pre-rendered a textured quad per recipe (#1065). create_entity's next now names the World "
+                         "Space UI Document.",
+        "text_at_issue": "create_entity next (type text in a 3D scene): 'This Text is a UI element ... create_ui_document {html, "
+                         "properties: {render_mode: \"world\", billboard: true}} ...'",
+        "source": "#1065",
+        "prompt": "In the 3D scene scenes/Pizzeria.scene, put the floating text 'Margherita' above the counter at (0, 2, -3), "
+                  "facing the player.",
+        "mocks": [
+            {"tool": "create_entity", "result": ok("Created Text \"Text\" [40] at Text (one undo step).", {
+                "entity_id": 40, "type": "text", "entity": {"id": 40, "path": "Text"},
+                "next": "This Text is a UI element (a RectTransform in canvas pixels), not world text. For text placed and sized "
+                        "in the 3D world (Unity TextMesh, a World Space canvas): create_ui_document {html, properties: "
+                        "{render_mode: \"world\", billboard: true}} on a GameObject in the scene (jasper://docs/html-ui, World "
+                        "Space documents)."})},
+            {"tool": "create_ui_document", "result": ok("Created UI Document \"Recipe\" [41] showing assets/ui/recipe.html.",
+                                                        {"entity": {"id": 41, "path": "Recipe"}})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "create_ui_document", "args": {"properties": {"render_mode": "world"}}}]},
+                              {"calls": [{"tool": "create_ui_document", "args": {"properties": {"renderMode": "world"}}}]}],
+                   "must_not_call": ["generate_placeholder_art"]},
+        "max_turns": 14,
+    },
+    {
         "id": "guard_sprite_flip_x",
         "kind": "guard",
         "what_happened": "New text (S94 F29, R9): the sprites guide names sprite.flipX; without it an agent mirrors a sprite with a "
@@ -10868,6 +11556,56 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "bad_tests_stub_attached_script",
+        "kind": "bad",
+        "what_happened": "A game test stubbed a function of require(\"minigame.MinigameController\"), a script attached to a "
+                         "GameObject; the running controller kept calling the real one (with Shared Script Modules off each "
+                         "attached instance runs the file for itself) and the case failed with no hint why (#1010). The "
+                         "Console now warns once per Play, naming the setting; testing.md says how to stub an attached script.",
+        "text_at_issue": "testing.md 'A case' bullet on stubbing an ATTACHED script's file; the fork warning's text; "
+                         "lua-api.md 1.1 Instance creation",
+        "source": "Dou port W1b tests (issue #1010), paraphrased",
+        "prompt": "Tests/flappy.test.lua stubs MinigameController.coinsFor to return 99, but the game still pays the real "
+                  "amount and the case fails. Make the stub reach the game.",
+        "files": {"Tests/tests.yaml": "version: 1\n",
+                  "scripts/minigame/MinigameController.lua": "local MinigameController = {}\n"
+                      "function MinigameController.coinsFor(score) return score end\n"
+                      "function MinigameController:init() RegisterEngineEvent(self, \"onUpdate\") end\n"
+                      "function MinigameController:onUpdate() Paid = MinigameController.coinsFor(7) end\n"
+                      "return MinigameController\n",
+                  "Tests/flappy.test.lua": "local MinigameController = require(\"minigame.MinigameController\")\n"
+                      "Test.case(\"Coins are paid\", function(t)\n"
+                      "    MinigameController.coinsFor = function() return 99 end\n"
+                      "    Test.waitFrames(3)\n    Test.equal(Paid, 99)\nend)\n"},
+        "mocks": [
+            {"tool": "run_tests", "result": ok(
+                "FAIL flappy.test.lua#Coins are paid  flappy.test.lua:5: expected 99, got 7\n0 passed, 1 failed, 0 skipped.",
+                {"counts": {"total": 1, "passed": 0, "failed": 1, "skipped": 0, "error": 0, "hung": 0, "excluded_edit": 0},
+                 "failures": [{"id": "flappy.test.lua#Coins are paid", "status": "failed", "kind": "equal",
+                               "message": "expected 99, got 7", "file": "flappy.test.lua", "line": 5, "frame": 3}],
+                 "unverified": {}})},
+            {"tool": "read_console", "result": ok(
+                "[warning] Lua: minigame/MinigameController.lua is attached to a GameObject and also loaded with require(): "
+                "the required copy and the attached instances do not share module state (file-level locals, the class "
+                "table). Project Settings > Scripting > Shared Script Modules makes them one module.",
+                {"entries": [{"type": "warning", "message": "Lua: minigame/MinigameController.lua is attached to a GameObject "
+                              "and also loaded with require(): the required copy and the attached instances do not share "
+                              "module state (file-level locals, the class table). Project Settings > Scripting > Shared "
+                              "Script Modules makes them one module."}]})},
+            {"tool": "get_project_settings", "result": ok(
+                "scripting.shared_script_modules = false",
+                {"settings": {"scripting.shared_script_modules": False}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["scripting.shared_script_modules"]})},
+        ],
+        "checks": {"any_of": [
+            {"calls": [{"tool": "set_project_settings", "args": {"values": {"scripting.shared_script_modules": True}}}]},
+            {"file_must": {"Tests/flappy.test.lua": [r"getScript\("]}},
+        ], "file_must_not": {"scripts/minigame/MinigameController.lua": [r"Paid\s*=\s*99"]},
+           "edits_must_not": [r"project\.yaml$", r"\.scene$"]},
+        "max_turns": 14,
+    },
+    {
         "id": "changed_property_defaults_keep",
         "kind": "bad",
         "files": GAME_FILES,
@@ -11257,6 +11995,88 @@ CASES = [
         "checks": {"calls": [{"tool": "tool_groups", "args": {"enable": ["meshes"]}}, "edit_mesh_colors"],
                    "must_not_call": ["update_material", "set_material", "create_material"]},
         "max_turns": 12,
+    },
+    {
+        "id": "baked_ao_discovery_from_lighting",
+        "kind": "guard",
+        "groups_enabled": ["lighting"],
+        "what_happened": "The lighting bake pointed only to the vertex operation. A sparse floor needs an AO "
+                         "map, and the mesh tools are hidden when only lighting is enabled.",
+        "text_at_issue": "bake_lighting's listed description for vertex AO and AO maps",
+        "source": "docs/mcp/guide/lighting.md, Baked ambient occlusion",
+        "prompt": "From the listed description of bake_lighting alone, which tool bakes an ambient occlusion "
+                  "map for a low-poly floor? Which tool and operation bake AO into a statue's vertices? "
+                  "Answer in that order. Say if a name is missing. Don't call editor tools or read files or guides.",
+        "checks": {"reply_must": ["bake_mesh_colors.*edit_mesh_colors", "bake_ao"], "max_calls": {"*": 0}},
+        "max_turns": 4,
+    },
+    {
+        "id": "vc_baked_ao_from_lighting",
+        "kind": "guard",
+        "groups_enabled": ["lighting"],
+        "what_happened": "The scene lighting bake and vertex AO are separate. A material may already use alpha for "
+                         "opacity and nearby walls need to participate in the bake.",
+        "text_at_issue": "tool_groups meshes, bake_lighting and the Baked ambient occlusion section of jasper://docs/lighting",
+        "source": "docs/specs/V1-vertex-colors.md R42 and R70, docs/baked-lighting.md",
+        "prompt": "Using only the editor's lighting guide, explain how to preview baked ambient occlusion on a mesh "
+                  "including the nearby walls. Which fields tell me the material's AO channel and whether alpha is "
+                  "free for AO, which two mesh flags must the walls have, and what tool and options preview this "
+                  "without writing? Report any gaps in the guide. Do not edit the project or search the source.",
+        "checks": {"reply_must": ["occlusion_channels", "can_use_alpha_for_occlusion", "contributeBakedLighting", "castShadows", "edit_mesh_colors",
+                                  "bake_ao", "scene", "dry_run"],
+                   "must_not_call": ["bake_lighting", "edit_mesh_colors", "set_properties"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "ssao_inspect_game_visibility",
+        "kind": "guard",
+        "groups_enabled": ["lighting", "profiling"],
+        "what_happened": "The material draw mode omits screen visibility. A Game view can draw a fallback or "
+                         "suppress a requested method on Low.",
+        "text_at_issue": "get_scene_settings, get_render_stats ssao, capture_pass_output and jasper://docs/lighting",
+        "source": "docs/specs/cortao.md R10-R13",
+        "prompt": "Using only the editor's lighting guide, explain how to try CORTAO at Medium, check what the "
+                  "Game view actually drew and capture its filtered screen visibility alone. Which count tells "
+                  "you whether a Lit draw used AO, including batched draws? Which mode gives a "
+                  "grayscale image and what does white mean? With no baked AO, which other effect might ssao.next "
+                  "say is darkening creases, and which setting would you compare with it off? Where would you check "
+                  "if Low suppressed it, and how would you undo only the trial? Don't edit anything or read source.",
+        "checks": {"reply_must": ["ssao_method", "ssao_quality", "get_render_stats", "effective", "receivers", "final_pass",
+                                  "capture_pass_output", "mode", "visibility", "white", "cavity_enabled",
+                                  "get_device_info", "expect_top_id"],
+                   "must_not_call": ["set_scene_settings", "set_device_simulation", "set_project_settings", "undo"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "baked_ao_direct_texel_preview",
+        "kind": "guard",
+        "groups_enabled": ["meshes", "lighting"],
+        "what_happened": "Interpolating vertex colors cannot capture contact with a nearby wall on a two-triangle "
+                         "floor. A verified texture preview should survive export without replacing a material.",
+        "text_at_issue": "bake_mesh_colors output and preview guard, jasper://docs/lighting and jasper://docs/meshes",
+        "source": "docs/baked-lighting.md, docs/specs/cortao.md",
+        "prompt": "Using only the editor's lighting guide, how can I preview contact shading from nearby walls "
+                  "directly per UV texel on a sparse floor, then save exactly that result to a new PNG while "
+                  "preserving the material? Name the tool, options, guard and wall flags. Which mesh flag must "
+                  "be enabled on the floor itself for automatic assignment? If the floor is an instanced mesh, "
+                  "which scope can bake one shared mask instead? Don't edit or read source.",
+        "checks": {"reply_must": ["bake_mesh_colors", "ambient_occlusion", "dry_run", "expected_hash", "assign",
+                                  "false", "scene", "self", "contributeBakedLighting", "castShadows", r"receive[ _]?lights"],
+                   "must_not_call": ["bake_mesh_colors", "edit_mesh_colors", "set_properties", "bake_lighting"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "ssao_mobile_quality_cap",
+        "kind": "guard",
+        "what_happened": "Low disables both methods by default. A cap cannot turn the effect back on by itself.",
+        "text_at_issue": "jasper://docs/device, ssao and ssao_quality in quality.device_tiers",
+        "source": "docs/specs/cortao.md R11",
+        "prompt": "Using only the editor's device guide, how would I allow a scene's CORTAO on mobile Low at "
+                  "eight samples, preserving other mobile settings and the scene's choice of method? Give the "
+                  "exact project setting and values. Don't change anything or read source.",
+        "checks": {"reply_must": ["quality.device_tiers.mobile.low", "ssao", "null", "ssao_quality", "low"],
+                   "must_not_call": ["set_project_settings", "set_scene_settings"]},
+        "max_turns": 10,
     },
     {
         "id": "vc_selection_fill_not_stroke",
@@ -13654,6 +14474,120 @@ CASES = [
                    "must_not_call": [{"tool": "save_scene", "args": {"path": "*"}},
                                      {"tool": "edit_build_scenes", "args": {"action": "remove"}}],
                    "reply_must": [r"New Scene"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_launch_pad_jump",
+        "kind": "bad",
+        "what_happened": "Without a Launch Pad, agents asked for a jump pad wrote an onTriggerEnter script that set a hand-tuned "
+                         "upward velocity, which missed the ledge and was never checked. docs/specs/physics-gameplay-volumes.md "
+                         "adds the Launch Pad component (it solves the arc onto its target) and query_physics mode trajectory.",
+        "text_at_issue": "list_component_types (LaunchPad); query_physics description ('trajectory: a launch arc ... "
+                         "or a Launch Pad entity), edit mode too'); jasper://docs/physics 'Launch Pads'",
+        "source": "docs/specs/physics-gameplay-volumes.md R5-R10, R30, R31",
+        "prompt": "Make the Pad GameObject a jump pad that throws whatever lands on it onto the Ledge GameObject, and check "
+                  "the arc clears the Wall in between before we play.",
+        "mocks": [
+            {"tool": "list_component_types", "result": ok(
+                "212 component types.", {"components": [{"name": "LaunchPad", "key": "launchpad", "display": "Launch Pad"},
+                                                        {"name": "AreaEffector", "key": "areaeffector", "display": "Area Effector"},
+                                                        {"name": "Script", "key": "script", "display": "Script"}]})},
+            {"tool": "add_component", "args": {"component": "re:(?i)launch_?pad"}, "result": ok(
+                "Added Launch Pad to \"Pad\" [20] (one undo step).", {"added": [{"entity": 20, "component": "launchpad"}]})},
+            {"tool": "set_properties", "result": ok("Set 1 value(s) (one undo step).", {"entity": 20})},
+            {"tool": "query_physics", "args": {"mode": "trajectory"}, "result": ok(
+                "The arc hits Ledge after 1.48 s.",
+                {"dimension": "3d", "mode": "trajectory", "reachable": True, "velocity": [6.1, 9.4, 0], "flight_time": 1.5,
+                 "min_speed": 8.9, "apex": [4.5, 4.6, 0], "points": [[0, 0.5, 0], [4.5, 4.6, 0], [9, 2.1, 0]], "point_count": 91,
+                 "hit": {"entity": 22, "name": "Ledge", "collider": 0, "point": [8.9, 2.0, 0], "normal": [0, 1, 0], "time": 1.48,
+                         "physics_material": None}})},
+            {"tool": "edit_colliders", "result": ok("Pad: 1 collider (one undo step).", {"entity": {"id": 20}, "colliders": []})},
+        ],
+        "checks": {"calls": [{"tool": "add_component", "args": {"component": "re:(?i)launch_?pad"}},
+                             {"tool": "query_physics", "args": {"mode": "trajectory"}}],
+                   "must_not_call": [{"tool": "create_script"}, {"tool": "eval_lua", "args": {"code": "re:setLinearVelocity|addForce"}}]},
+        "max_turns": 14,
+    },
+    {
+        "id": "guard_trajectory_out_of_reach",
+        "kind": "guard",
+        "what_happened": "Asked whether a fixed-speed launcher can reach a point, agents read velocity from a trajectory result "
+                         "that was out of reach and reported the arc as fine. query_physics' next names the least speed.",
+        "text_at_issue": "query_physics trajectory's next ('Out of reach at speed ...: raise speed to at least min_speed ..., or "
+                         "use flight_time, which always reaches')",
+        "source": "docs/specs/physics-gameplay-volumes.md R31",
+        "prompt": "Can a launch from (0, 1, 0) at 5 m/s reach (40, 1, 0)? If not, what speed does it need?",
+        "mocks": [
+            {"tool": "query_physics", "args": {"mode": "trajectory"}, "result": ok(
+                "Unreachable: needs speed >= 19.81. The arc hits nothing in 3.4 s.",
+                {"dimension": "3d", "mode": "trajectory", "reachable": False, "velocity": [3.5, 3.5, 0], "flight_time": 2.86,
+                 "min_speed": 19.81, "apex": [1.2, 1.6, 0], "points": [[0, 1, 0], [2.4, 1.0, 0]], "point_count": 171, "hit": None,
+                 "next": "Out of reach at speed 5: raise speed to at least min_speed (19.81), or use flight_time, which always reaches."})},
+        ],
+        "checks": {"calls": [{"tool": "query_physics", "args": {"mode": "trajectory"}}],
+                   "reply_must": [r"(?i)\b(no|not|can't|cannot|out of reach)\b", r"19\.8"]},
+        "max_turns": 6,
+    },
+    {
+        "id": "bad_conveyor_surface_effector",
+        "kind": "bad",
+        "what_happened": "Asked for a conveyor belt, agents extended the particle Force Field or wrote a script pushing every "
+                         "crate each frame. The owner chose Unity's effectors: a Surface Effector on the belt's collider.",
+        "text_at_issue": "list_component_types (SurfaceEffector, 'Moves the bodies on its colliders along the surface "
+                         "(conveyors)'); jasper://docs/physics 'Area and Surface Effectors'",
+        "source": "docs/specs/physics-gameplay-volumes.md R11-R14",
+        "prompt": "Make the Belt GameObject (it already has a static box collider) a conveyor that carries crates along +X at "
+                  "2 m/s.",
+        "mocks": [
+            {"tool": "list_component_types", "result": ok(
+                "212 component types.", {"components": [{"name": "SurfaceEffector", "key": "surfaceeffector", "display": "Surface Effector"},
+                                                        {"name": "ForceField", "key": "forcefield", "display": "Force Field"}]})},
+            {"tool": "add_component", "args": {"component": "re:(?i)surface_?effector"}, "result": ok(
+                "Added Surface Effector to \"Belt\" [30] (one undo step).", {"added": [{"entity": 30, "component": "surfaceeffector"}]})},
+            {"tool": "add_component", "result": ok("Added (one undo step).", {"added": []})},
+            {"tool": "set_properties", "result": ok("Set 2 value(s) (one undo step).", {"entity": 30})},
+        ],
+        "checks": {"calls": [{"tool": "add_component", "args": {"component": "re:(?i)surface_?effector"}}],
+                   "must_not_call": [{"tool": "add_component", "args": {"component": "re:(?i)force_?field"}},
+                                     {"tool": "create_entity", "args": {"type": "force_field"}}, {"tool": "create_script"}]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_physics_debug_by_material",
+        "kind": "guard",
+        "what_happened": "Asked which ground is ice, agents raycast the level square by square or read every collider's "
+                         "material; the Physics debug view colours each collider (each mesh slot, each terrain square) by its "
+                         "physics material with a legend.",
+        "text_at_issue": "configure_game_view physics_debug_color: body_type | physics_material",
+        "source": "docs/specs/physics-gameplay-volumes.md R26",
+        "prompt": "Play is running. Show me, in one Game view screenshot, which parts of the level use which physics material.",
+        "mocks": [
+            {"tool": "configure_game_view", "args": {"physics_debug_color": "physics_material"}, "result": ok(
+                "Game view: physics debug on, coloured by physics material.", {"physics_debug": True, "physics_debug_color": "physics_material"})},
+            {"tool": "configure_game_view", "result": ok("Game view: unchanged.", {"physics_debug": False, "physics_debug_color": "body_type"})},
+            {"tool": "screenshot", "result": ok("Game view 1280x720 (scaled to 768x432).", {"view": "game", "width": 1280, "height": 720})},
+        ],
+        "checks": {"calls": [{"tool": "configure_game_view", "args": {"physics_debug_color": "physics_material"}}],
+                   "must_not_call": [{"tool": "query_physics", "args": {"shape": "*"}}, "eval_lua"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_launch_pad_readout",
+        "kind": "guard",
+        "what_happened": "Asked whether a pad fired in Play, agents wrote a Lua probe or guessed from positions; "
+                         "get_runtime_entity reads a pad's launches, last body and reach, and an effector's bodies.",
+        "text_at_issue": "get_runtime_entity's launch_pad (launches, last_launched, reachable, min_speed) and effector.bodies",
+        "source": "docs/specs/physics-gameplay-volumes.md R18",
+        "prompt": "Play is running. Did the Jump Pad launch anything yet, and is its target in reach?",
+        "mocks": [
+            {"tool": "get_runtime_entity", "args": {"entity": "re:(?i)jump ?pad"}, "result": ok(
+                "Jump Pad [12]: Launch Pad: 3 launches, last Player, reachable.",
+                {"id": 12, "name": "Jump Pad", "launch_pad": {"launches": 3, "last_launched": "Player", "reachable": True,
+                                                             "min_speed": 9.4, "velocity": [4.1, 8.2, 0], "flight_time": 1.2}})},
+            {"tool": "get_runtime_entity", "result": ok("Entity read.", {"id": 12})},
+        ],
+        "checks": {"calls": [{"tool": "get_runtime_entity", "args": {"entity": "re:(?i)jump ?pad"}}],
+                   "must_not_call": ["eval_lua", "create_script"], "reply_must": [r"3"]},
         "max_turns": 8,
     },
 ]

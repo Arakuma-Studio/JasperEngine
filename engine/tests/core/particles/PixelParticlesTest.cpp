@@ -6,6 +6,7 @@
 // velocity; an Analytic or unreadable effect refused without leaving an emitter behind; a scene's
 // emitters forgotten when it goes.
 
+#include "Engine.h"
 #include "Scene.h"
 #include "component/ParticleSystemComponent.h"
 #include "object/ParticleSystem.h"
@@ -15,6 +16,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <string>
 #include <utility>
 #include <vector>
@@ -81,6 +83,26 @@ TEST(PixelParticles, ForgetDropsTheScenesEmitters){
     ASSERT_NE(PixelParticles::emitterOf(&scene, kEmbers), NULL_ENTITY);
     PixelParticles::forget(&scene);
     EXPECT_EQ(PixelParticles::emitterOf(&scene, kEmbers), NULL_ENTITY);
+}
+
+// #1072: a native game's static Scene outlives Engine::systemShutdown and goes in the exit handlers, after
+// the engine-wide caches its systems' destroy() reaches (the emitters of its embers, the pose rigs and
+// builds) when they were made after it: by its own emitter, and by another scene's teardown (the engine's
+// scenes go in its shutdown). In a child process: the engine shuts down, then the process exits through
+// the exit handlers.
+TEST(PixelParticles, StaticSceneOutlivesTheEngineShutdown){
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT({
+        static Scene scene;
+        if (!PixelParticles::emitAt(&scene, kEmbers, {Vector3(0.0f, 0.0f, 0.0f), Vector3(1.0f, 0.0f, 0.0f)}))
+            std::exit(2);
+        ParticleSystem system(&scene, PixelParticles::emitterOf(&scene, kEmbers));
+        system.step(1);
+        system.step(1);
+        delete new Scene();
+        Engine::systemShutdown();
+        std::exit(0);
+    }, ::testing::ExitedWithCode(0), "");
 }
 
 }  // namespace PixelParticlesTest_cpp
