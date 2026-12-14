@@ -159,8 +159,9 @@ bool copyFile(const fs::path& from, const fs::path& to, std::string& error) {
         error = "Failed to copy " + text(from) + " to " + text(to) + ": " + ec.message();
         // listed, then gone before its copy: still a failure (the build would ship without it),
         // said as what happened rather than as a missing destination
-        std::error_code gone;
-        if (ec == std::errc::no_such_file_or_directory && !fs::exists(fs::symlink_status(longPath(from), gone)) && !gone) {
+        std::error_code statusError;
+        const fs::file_status source = fs::symlink_status(longPath(from), statusError);
+        if (ec == std::errc::no_such_file_or_directory && source.type() == fs::file_type::not_found) {
             error += " (" + text(from.filename()) + " was removed or renamed while the export ran: export again)";
         }
         return false;
