@@ -49,6 +49,7 @@
 #include "render/FogResolve.h"
 #include "render/PostProcessingResolve.h"
 #include "lighting/LightEffects.h"
+#include <cassert>
 #include <cfloat>
 #include <optional>
 #include "htmlui/HtmlUIClock.h"
@@ -1148,6 +1149,8 @@ struct RenderSystem::PostVolumeRender{
         std::array<float, 20> bakedInputs{};
         double lastBake = 0.0;
         bool bakedResolved = false;
+        RenderSystem::PostLutUpload tailUpload;
+        RenderSystem::PostLutUpload gradeUpload;
         // the postApplyRevision its LUTs were baked for (0: never)
         uint32_t bakedRevision = 0;
     };
@@ -1395,6 +1398,8 @@ void RenderSystem::destroy(){
     // the post-processing LUTs, rebaked by the next applyPostProcessing
     postTailLut.destroyTexture();
     postTailLutSize = 0;
+    postTailUpload = PostLutUpload();
+    postGradeUpload = PostLutUpload();
     ssrIdentityLut.destroyTexture();
     ssrIdentityLutFailed = false;
     passPostColorLut = nullptr;
@@ -5876,17 +5881,53 @@ void RenderSystem::bakePostColorLut(TextureRender& texture, int& textureSize, Po
             return;
         textureSize = n;
     }
-    // (the colour the linear store clears to follows the tail: ssrStoredClearColor)
-    if (stage != PostColorLut::Stage::GRADE)
-        postTailLutVersion++;
     // the shaper domain's k (the display domain has none)
     float shaper = 1.0f;
-    if (stage != PostColorLut::Stage::GRADE){
+    if (stage != PostColorLut::Stage::GRADE)
         shaper = getPostColorShaper(settings, n, postLut.get());
-        postTailShaper = shaper;
+    // uploaded before the next pass (a later bake replaces it), with its shaper
+    PostLutUpload& upload = stage == PostColorLut::Stage::GRADE ? postGradeUpload : postTailUpload;
+    PostColorLut::bake(settings, postLut.get(), stage, n, upload.pixels, shaper);
+    upload.shaper = shaper;
+    upload.pending = true;
+}
+
+void RenderSystem::uploadPostColorLuts(){
+    if (uploadPostColorLut(postTailLut, postTailUpload)){
+        postTailShaper = postTailUpload.shaper;
+        // (the colour the linear store clears to follows the tail: ssrStoredClearColor)
+        postTailLutVersion++;
     }
-    PostColorLut::bake(settings, postLut.get(), stage, n, postLutPixels, shaper);
-    texture.updateTexture(postLutPixels.data(), postLutPixels.size());
+    uploadPostColorLut(postGradeLut, postGradeUpload);
+}
+
+bool RenderSystem::uploadPostColorLut(TextureRender& texture, PostLutUpload& upload){
+    if (!upload.pending)
+        return false;
+    if (!texture.isCreated()){
+        upload.pending = false;
+        upload.held = false;
+        return false;
+    }
+    // a pass of this frame drew with the image's content already: it keeps it to the end of the
+    // frame, and the bake goes up with the next one
+    if (texture.isUpdatedThisFrame()){
+        upload.held = true;
+        return false;
+    }
+    // (one the frame's stream budget refuses goes up with the next frame too)
+    if (!texture.updateTexture(upload.pixels.data(), upload.pixels.size())){
+        upload.held = true;
+        return false;
+    }
+    upload.pending = false;
+    upload.held = false;
+    return true;
+}
+
+void RenderSystem::checkPostColorLutUploaded(const PostLutUpload& upload) const{
+    (void)upload;
+    assert(!upload.pending || upload.held);
 }
 
 void RenderSystem::applyPostProcessing(){
@@ -5937,6 +5978,7 @@ void RenderSystem::applyPostProcessing(){
         bakePostColorLut(postTailLut, postTailLutSize, tiers.tailGrade ? PostColorLut::Stage::ALL : PostColorLut::Stage::CURVE);
     }else if (postTailLut.isCreated()){
         postTailLut.destroyTexture();
+        postTailUpload = PostLutUpload();
         postTailLutSize = 0;
     }
     // the uber pass's grade (kept while a loaded variant samples it: loadUber frees it)
@@ -5944,6 +5986,7 @@ void RenderSystem::applyPostProcessing(){
         bakePostColorLut(postGradeLut, postGradeLutSize, PostColorLut::Stage::GRADE);
     }else if (postGradeLut.isCreated() && !(uberLoaded && (uberFeatures & UBER_LUT))){
         postGradeLut.destroyTexture();
+        postGradeUpload = PostLutUpload();
         postGradeLutSize = 0;
     }
     if (tiers.tailColor || (tiers.uberFeatures & UBER_LUT))
@@ -6036,10 +6079,13 @@ std::array<float, 20> RenderSystem::postLutInputs(const PostProcessingSettings& 
 }
 
 bool RenderSystem::isPostLutCurrent() const{
-    return postLutInputs(postSettings()) == postLutBakedInputs;
+    // (a held bake is not on the GPU yet)
+    return !postTailUpload.held && !postGradeUpload.held && postLutInputs(postSettings()) == postLutBakedInputs;
 }
 
 bool RenderSystem::isPostLutSettled(){
+    if (postTailUpload.held || postGradeUpload.held)
+        return false;
     if (!postResolveActive && !postLutBakedResolved)
         return true;
     const bool tail = postTiers.tailColor && postTailLut.isCreated();
@@ -6051,7 +6097,7 @@ bool RenderSystem::isPostLutSettled(){
     for (auto& [viewId, view] : postVolumeRender->views){
         if (!view.recent || view.frameShared || !view.resolve || (!view.tailLut.isCreated() && !view.gradeLut.isCreated()))
             continue;
-        if (postLutInputs(view.resolve->resolved) != view.bakedInputs)
+        if (view.tailUpload.held || view.gradeUpload.held || postLutInputs(view.resolve->resolved) != view.bakedInputs)
             return false;
     }
     return true;
@@ -6144,6 +6190,8 @@ void RenderSystem::swapViewPostProcessing(uint32_t viewId){
     std::swap(postLutBakedInputs, view.bakedInputs);
     std::swap(postLutLastBake, view.lastBake);
     std::swap(postLutBakedResolved, view.bakedResolved);
+    std::swap(postTailUpload, view.tailUpload);
+    std::swap(postGradeUpload, view.gradeUpload);
     // the clear colour the linear store finds for the tail LUT (ssrStoredClearColor) is the other LUT's
     postTailLutVersion++;
 }
@@ -6169,6 +6217,8 @@ bool RenderSystem::beginViewPostProcessing(uint32_t viewId, Entity camera, const
         return true;
     const bool tail = postTiers.tailColor;
     const bool grade = (postTiers.uberFeatures & UBER_LUT) != 0;
+    // (a bake held back last time goes up now)
+    uploadPostColorLuts();
     const bool stale = view.bakedRevision != postApplyRevision || (tail && !postTailLut.isCreated()) ||
                        (grade && !postGradeLut.isCreated());
     if (!stale && ((!tail && !grade) || isPostLutCurrent()))
@@ -6181,6 +6231,7 @@ bool RenderSystem::beginViewPostProcessing(uint32_t viewId, Entity camera, const
         bakePostColorLut(postTailLut, postTailLutSize, postTiers.tailGrade ? PostColorLut::Stage::ALL : PostColorLut::Stage::CURVE);
     if (grade)
         bakePostColorLut(postGradeLut, postGradeLutSize, PostColorLut::Stage::GRADE);
+    uploadPostColorLuts();
     markPostLutBaked();
     view.bakedRevision = postApplyRevision;
     return true;
@@ -6399,6 +6450,7 @@ bool RenderSystem::loadUber(uint32_t features){
     // the grade LUT an old variant kept (applyPostProcessing) goes with it
     if (lut && !(features & UBER_LUT) && !(postTiers.uberFeatures & UBER_LUT) && postGradeLut.isCreated()){
         postGradeLut.destroyTexture();
+        postGradeUpload = PostLutUpload();
         postGradeLutSize = 0;
     }
     uberShader = shader;
@@ -6587,8 +6639,10 @@ void RenderSystem::renderUber(TextureRender* source, unsigned int sourceWidth, u
             uberRender.addTexture(uberSlotSource, ShaderStageType::FRAGMENT, source, linearSampler());
         else
             uberRender.addTexture(uberSlotSource, ShaderStageType::FRAGMENT, source);
-        if (uberSlotLut.first != -1)
+        if (uberSlotLut.first != -1){
+            checkPostColorLutUploaded(postGradeUpload);
             uberRender.addTexture(uberSlotLut, ShaderStageType::FRAGMENT, postGradeLut.isCreated() ? &postGradeLut : &emptyWhite);
+        }
         if (uberSlotBloom.first != -1)
             uberRender.addTexture(uberSlotBloom, ShaderStageType::FRAGMENT, uberBloomTexture ? uberBloomTexture : &emptyBlack);
         if (uberSlotBlur.first != -1)
@@ -7105,6 +7159,7 @@ void RenderSystem::applyPostColor(ObjectRender& render, const ShaderLibraryBindi
 TextureRender* RenderSystem::currentPostColorLut(){
     if (passPostColorLut)
         return passPostColorLut;
+    checkPostColorLutUploaded(postTailUpload);
     return postTailLut.isCreated() ? &postTailLut : &emptyWhite;
 }
 
@@ -15252,6 +15307,7 @@ void RenderSystem::drawSSRComposite(const RenderTargetFormat& target, TextureRen
                                        ssrView.slotTextures[slot] ? ssrView.slotTextures[slot] : &emptyCubeBlack);
         }
         // the post-processing colour's LUT (not sampled with neutral parameters)
+        checkPostColorLutUploaded(postTailUpload);
         compositeRender.addTexture(compositePostLutSlot, ShaderStageType::FRAGMENT,
                                    (ssrLinearStore && postTailLut.isCreated()) ? &postTailLut : &emptyBlack);
         compositeRender.applyUniformBlock(compositeSlotParams, sizeof(fs_composite_t), &fs_composite);
@@ -22229,6 +22285,8 @@ void RenderSystem::draw(){
     syncWaterInteraction();
     // the scene lights' records, before any pass draws a mesh reading them (once a frame)
     syncLightRecords();
+    // the colour LUTs' last bakes of the update, before any pass samples them (once a frame)
+    uploadPostColorLuts();
     beginBatchFrame();
     {
         JE_PROFILE_SCOPE("Render Frame Passes");
@@ -25793,6 +25851,8 @@ void RenderSystem::drawView(uint32_t viewId, const ViewDesc& desc){
     // pipelines are baked at load: a camera needing a new one reloads the objects on
     // the next update, and until then they skip its pass
     viewPipelines |= colorPipeline(*sceneCamera, true);
+    // the frame's colour LUTs, as draw() uploads them, for a scene drawn only through views
+    uploadPostColorLuts();
 
     // documents of a view without editor overlays (the editor's Game view) render at the
     // view's size; the editor commits a sokol frame per view, so a Scene view frame that
