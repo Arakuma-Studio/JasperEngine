@@ -82,10 +82,12 @@ Lighting with a mapped mask selects **Material Occlusion** and leaves the brush 
    with any vertex mask. Switch back to **Shaded** to judge the lighting.
 
 Automatic assignment requires a local built-in Lit material with an empty **Occlusion
-Texture** and **Stochastic Tiling** off. For UV0, also use the default tiling, offset and
-texture rectangle with **Hex Tiling** off. If the material is linked, uses a custom shader
-or already has an occlusion map, export the PNG to keep the current binding. Lit multiplies
-the texture and any existing vertex AO. Avoid baking the same contacts into both.
+Texture** and **Stochastic Tiling** off. Keep the default full texture rectangle on every
+instance, since those rectangles remap both UV sets. For UV0, also use the default tiling,
+offset and submesh texture rectangle with **Hex Tiling** off. If the material is linked,
+uses a custom shader or already has an occlusion map, export the PNG to keep the current
+binding. Lit multiplies the texture and any existing vertex AO. Avoid baking the same
+contacts into both.
 
 ## Mixed lights
 

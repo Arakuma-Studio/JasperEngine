@@ -12,13 +12,16 @@
 #include "support/PosixCompat.h"
 
 #include "AppSettings.h"
+#include "EditorHost.h"
 #include "Engine.h"
 #include "Project.h"
 #include "Scene.h"
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
 #include "command/type/CreateEntityCmd.h"
+#include "command/type/PropertyCmd.h"
 #include "component/VertexColorsComponent.h"
+#include "jobs/JobSystem.h"
 #include "scenetool/SceneTool.h"
 #include "shortcuts/ShortcutTestSupport.h"
 #include "vertexcolor/VertexPaintBrush.h"
@@ -26,12 +29,15 @@
 #include "vertexcolor/VertexPaintWindow.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <gtest/gtest.h>
 
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -532,19 +538,78 @@ TEST(VertexPaintShortcuts, ContextOutranksPanelsWhileArmed) {
     EXPECT_EQ(dispatcher.resolve(chordOf("K"), armed)->id, "vertexPaint.swapColors") << "rebindable";
 }
 
+struct PaintFrameContext {
+    ImGuiContext* previous = ImGui::GetCurrentContext();
+    ImGuiContext* context = ImGui::CreateContext();
+
+    PaintFrameContext() {
+        ImGui::SetCurrentContext(context);
+        ImGuiIO& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.DisplaySize = ImVec2(1200, 1400);
+        io.DeltaTime = 1.0f / 60.0f;
+        unsigned char* pixels;
+        int width, height;
+        io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    }
+
+    ~PaintFrameContext() {
+        ImGui::DestroyContext(context);
+        ImGui::SetCurrentContext(previous);
+    }
+};
+
+TEST_F(VertexPaint, TextureAoShowsWhyAnEditInvalidatedThePreview) {
+    const Entity floor = create("Floor", EntityCreationType::PLANE);
+    PaintFrameContext imgui;
+    VertexPaintWindow window;
+    window.setProject(project);
+    window.fields.rays = 1;
+    auto frame = [&](const char* activateNext = nullptr) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize(ImVec2(800, 900));
+        ImGui::Begin("Lighting");
+        ImGui::LogToBuffer();
+        window.drawLightingAO(*sceneProject());
+        const std::string text = imgui.context->LogBuffer.c_str();
+        ImGui::LogFinish();
+        if (activateNext) ImGui::ActivateItemByID(ImGui::GetID(activateNext));
+        ImGui::End();
+        ImGui::EndFrame();
+        return text;
+    };
+    frame("AO Texture");
+    frame("Preview AO");
+    // Hold publication until an undoable transform edit makes the traced geometry stale.
+    struct Queue : EditorHost {
+        std::promise<std::function<void()>> next;
+        void enqueueMainThreadTask(std::function<void()> task) override { next.set_value(std::move(task)); }
+    } host;
+    auto publish = host.next.get_future();
+    EditorHost* previous = &getEditorHost();
+    setEditorHost(&host);
+    const std::string started = frame();
+    if (window.isJobRunning()) {
+        jobs::pump(100.0);
+        publish.wait();
+    }
+    setEditorHost(previous);
+    ASSERT_TRUE(window.isJobRunning()) << started;
+    ASSERT_TRUE(history()->addCommandNoMerge(
+        new PropertyCmd<Vector3>(project, sceneId, floor, ComponentType::Transform, "position", Vector3(3, 0, 0))));
+    publish.get()();
+    ASSERT_FALSE(window.isJobRunning());
+    const std::string warning = frame();
+    EXPECT_NE(warning.find("changed during texture AO"), std::string::npos) << warning;
+    EXPECT_NE(frame().find("Preview again"), std::string::npos);
+    EXPECT_TRUE(history()->undo());
+    EXPECT_EQ(frame().find("Preview again"), std::string::npos);
+}
+
 // R101: the window, each section and each Generate & Bake dialog, drawn in a headless ImGui frame
 TEST_F(VertexPaint, WindowAndDialogsDrawInAFrame) {
     const Entity box = create("Box", EntityCreationType::BOX);
-    ImGuiContext* previous = ImGui::GetCurrentContext();
-    ImGuiContext* context = ImGui::CreateContext();
-    ImGui::SetCurrentContext(context);
-    ImGuiIO& io = ImGui::GetIO();
-    io.IniFilename = nullptr;
-    io.DisplaySize = ImVec2(1200, 1400);
-    io.DeltaTime = 1.0f / 60.0f;
-    unsigned char* pixels;
-    int width, height;
-    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    PaintFrameContext imgui;
     VertexPaintWindow& window = VertexPaintWindow::get();
     auto frame = [&]() {
         ImGui::NewFrame();
@@ -577,8 +642,6 @@ TEST_F(VertexPaint, WindowAndDialogsDrawInAFrame) {
     EXPECT_EQ(perTarget[0][0].target.kind, vc::TargetKind::Faces) << "the selection narrows it";
     window.setOpen(false);
     frame();
-    ImGui::DestroyContext(context);
-    ImGui::SetCurrentContext(previous);
 }
 
 } // namespace vertex_paint_tool_test

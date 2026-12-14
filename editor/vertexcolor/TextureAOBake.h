@@ -11,6 +11,7 @@ namespace jasperengine::editor::vertexcolor {
         bool ok = false;
         bool async = false;
         bool cancelled = false;
+        bool stale = false;  // the target or its bake changed, so discard the preview
         bool assigned = false;
         std::string error;
         // Statistics include only texels covered by the receiver, in linear visibility.
