@@ -232,8 +232,8 @@ scaler.screenMatchMode = ScreenMatchMode.Expand
 -- next frame: scaler.canvasSize is the UI size (1920 x 1440 on a 4:3 screen), scaler.appliedScaleFactor the scale
 ```
 
-Rules: RectTransform sizes, positions and anchors are UI units; pointer events reach the UI in UI
-units (`UI.canvasToUI(scene, point)` / `UI.uiToCanvas(scene, point)` convert game canvas pixels,
+Rules: RectTransform sizes, positions and anchors are UI units; the hit tests and the legacy `(x, y)` callbacks are in UI units, `PointerEventData`'s
+`position`/`delta` in canvas px and its `uiPosition`/`uiDelta` in UI units (`UI.canvasToUI(scene, point)` / `UI.uiToCanvas(scene, point)` convert game canvas pixels,
 e.g. `Input.getMousePosition()`, to and from a scene's UI units); `Engine.onViewChanged` fires
 after the new scale is computed (rotation, resize); safe-area insets do not change the scale
 (Unity); the scale comes from the game's view rect (letterbox bars excluded). Text is rasterized
