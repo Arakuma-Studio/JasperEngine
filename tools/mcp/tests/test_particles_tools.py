@@ -12,10 +12,14 @@ budget, reported through harness.over_budget).
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
 import statistics
 import time
+
+import yaml
 
 import harness
 import pngdiff
@@ -320,6 +324,66 @@ async def test_playing_scene_refuses_edits(ed: Editor):
         ed.check_in("playing", err)
     finally:
         await ed.call("play", action="stop")
+
+
+KEPT_TINY = ('{"version": 1, "modules": [{"type": "main", "startLifetime": {"mode": "twoConstants", "constant": 0.0001, '
+             '"constantMax": 2}}, {"type": "emission", "rateOverTime": 7}, {"type": "noise", "strength": 3}]}')
+KEPT_BROKEN = ('{"version": 1, "modules": [{"type": "main", "startSize": -1}, {"type": "emission", "rateOverTime": 7}, '
+               '{"type": "noise", "strength": 3}]}')
+
+
+async def test_unreadable_inline_effect_is_not_edited(ed: Editor):
+    """#1136: an inline effect whose scene file holds a value it does not read. Unity's sub-millisecond
+    Start Lifetime reads raised (#1102), so its edit keeps every module; one that still does not read
+    (Start Size -1) is refused by every edit, which names the value and the file, rather than edited from
+    the default effect the GameObject holds (that wrote over the effect and lost its modules), and a
+    save keeps the authored effect."""
+    await ed.call("tool_groups", enable=["particles"])
+    made = await ed.call("create_scene", name="Kept", type="3D", path="scenes/Kept")
+    scene = made["scene"]["id"]
+    for name in ("Tiny", "Broken"):
+        await ed.call("create_particles", scene=scene, name=name, preset="fire", position=[0, 0, 0])
+    saved = await ed.call("save_scene", scene=scene)
+    path = saved["scene"]["path"]
+    file = ed.project / path
+    text = file.read_text()
+    for name, effect in (("Tiny", KEPT_TINY), ("Broken", KEPT_BROKEN)):
+        at = text.index(f"name: {name}\n")
+        found = re.compile(r'inlineEffect: "(?:[^"\\]|\\.)*"').search(text, at)
+        ed.check(found is not None, f"{name}'s inline effect in the saved scene")
+        text = text[:found.start()] + "inlineEffect: '" + effect + "'" + text[found.end():]
+    file.write_text(text)
+    await ed.call("close_scene", scene=scene)
+    await ed.call("open_scene", scene=path)
+    tiny = (await ed.call("find_entities", scene=scene, name="Tiny"))["entities"][0]["id"]
+    broken = (await ed.call("find_entities", scene=scene, name="Broken"))["entities"][0]["id"]
+
+    # the reporter's effect: read raised, edited with its modules
+    await ed.call("edit_particle_effect", scene=scene, entity=tiny, patch={"duration": 3})
+    effect = (await ed.call("get_particle_effect", scene=scene, entity=tiny))["effect"]
+    ed.check_eq(effect["duration"], 3)
+    ed.check_eq(effect["modules"]["emission"]["rateOverTime"], 7, "the edit kept the emission module")
+    ed.check_eq(effect["modules"]["noise"]["strength"], 3, "the edit kept the noise module")
+
+    # one that does not read: refused, the value and the file named, nothing changed
+    for tool, args in (("edit_particle_effect", {"patch": {"duration": 3}}),
+                       ("edit_particle_effect", {"patch": {"duration": 3}, "dry_run": True}),
+                       ("add_particle_module", {"module": "orbit"}),
+                       ("remove_particle_module", {"module": "noise"}),
+                       ("get_particle_effect", {})):
+        err = await ed.call(tool, scene=scene, entity=broken, expect_error=True, **args)
+        ed.check_in("main.startSize: must be within 0 and", err)
+        ed.check_in("Kept.scene", err)
+        ed.check_in("open_scene", err)
+    await ed.call("save_scene", scene=scene)
+    stored = {}
+    for node in yaml.safe_load(file.read_text())["entities"]:
+        if node.get("name") in ("Tiny", "Broken"):
+            stored[node["name"]] = json.loads(node["components"]["particlesystem"]["inlineEffect"])
+    ed.check_eq(stored["Broken"], json.loads(KEPT_BROKEN), "the save kept the authored effect")
+    ed.check_eq(stored["Tiny"]["duration"], 3)
+    kinds = {m["type"] for m in stored["Tiny"]["modules"]}
+    ed.check({"emission", "noise"} <= kinds and "shape" not in kinds, f"the edited effect's modules: {sorted(kinds)}")
 
 
 async def test_migration_report(ed: Editor):
