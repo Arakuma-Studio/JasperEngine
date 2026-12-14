@@ -7,6 +7,7 @@
 #include "texture/Material.h"
 #include "texture/MaterialPbr.h"
 #include "component/TerrainComponent.h"
+#include "shader/ShaderBuildTypes.h"
 #include "subsystem/RenderSystem.h"
 
 #include <gtest/gtest.h>
@@ -591,6 +592,46 @@ TEST(VertexColorUse, VariantNeedsVertexColours){
     inputs.terrain = true;
     for (const std::string& define : RenderSystem::getSubmeshShaderVariant(lit, inputs).litDefines)
         EXPECT_FALSE(MaterialPbr::isVertexColorDefine(define)) << define;
+}
+
+TEST(VertexColorUse, SsrGBufferCarriesOcclusionChannelsAlongsideTheMap){
+    MeshShaderEnvironment lit;
+    lit.lights = true;
+    lit.ssr = true;
+    Material material;
+    MaterialPbrExtensions::VertexColor& colours = material.pbr.edit().vertexColor;
+    colours.use = VertexColorUse::MASKS;
+    colours.r = VertexColorTarget::OCCLUSION;
+    colours.a = VertexColorTarget::OCCLUSION;
+    SubmeshShaderInputs inputs;
+    inputs.material = &material;
+    inputs.normal = true;
+    inputs.texCoord1 = inputs.texCoord2 = true;
+    inputs.occlusionTexture = true;
+    inputs.occlusionTexCoord = 1;
+    inputs.stochasticTiling = true;
+    const auto key = [&](){ return RenderSystem::getSubmeshShaderVariant(lit, inputs).gbufferProperties; };
+    const uint64_t vc3 = shaderPropertyBit(12), vc4 = shaderPropertyBit(13), vertexAO = shaderPropertyBit(29);
+    const uint64_t map = shaderPropertyBit(10) | shaderPropertyBit(16) | shaderPropertyBit(17); // Sto, Occ, Uv2
+    const uint64_t mapOnly = key();
+    EXPECT_EQ(mapOnly & map, map);
+    EXPECT_EQ(mapOnly & (vc3 | vc4 | vertexAO), 0u);
+    inputs.vertexColor3 = true;
+    EXPECT_EQ(key(), mapOnly | vc3 | vertexAO);
+    inputs.vertexColor3 = false;
+    inputs.vertexColor4 = true;
+    EXPECT_EQ(key(), mapOnly | vc4 | vertexAO);
+    colours.use = VertexColorUse::TINT;
+    EXPECT_EQ(key(), mapOnly);
+    colours.use = VertexColorUse::MASKS;
+    inputs.occlusionTexture = false;
+    lit.ibl = true;
+    EXPECT_EQ(key() & (map | vc3 | vc4 | vertexAO), vc4 | vertexAO);
+    inputs.receiveLights = false;
+    EXPECT_EQ(key() & (vc3 | vc4 | vertexAO), 0u);
+    lit.ssr = false;
+    inputs.receiveLights = true;
+    EXPECT_EQ(key(), 0u);
 }
 
 }  // namespace MaterialPbrTest_cpp

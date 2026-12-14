@@ -501,23 +501,23 @@ void main() {
         // convert to material roughness by squaring the perceptual roughness.
         materialInfo.alphaRoughness = materialInfo.perceptualRoughness * materialInfo.perceptualRoughness;
 
+        // The material view and the SSR G-buffer both show this visibility before SSAO.
+        float surfaceAO = 1.0;
+        #if defined(HAS_UV_SET1) || defined(HAS_UV_SET2)
+            surfaceAO = mix(1.0, getOcclusionTexture().r, occlusionStrength);
+        #endif
+        #ifdef LIT_VC_OCCLUSION
+            surfaceAO *= vertexColorMask(1.0);
+        #endif
+        #ifdef HAS_TERRAIN_PBR
+            surfaceAO *= terrainSurface.occlusion;
+        #endif
+        #ifdef HAS_VOXEL
+            surfaceAO *= voxelSurface.occlusion;
+        #endif
+
         #ifdef MATERIAL_CHANNEL_VIEW
-            // the material channel Draw Modes: the material's values, before any light. Its maps
-            // are read here, in uniform control flow; the test keeps the lighting below in the
-            // program (the view binds what the shaded variant binds)
-            float viewOcclusion = 1.0;
-            #if defined(HAS_UV_SET1) || defined(HAS_UV_SET2)
-                viewOcclusion = getOcclusionTexture().r;
-            #endif
-            #ifdef LIT_VC_OCCLUSION
-                viewOcclusion *= vertexColorMask(1.0);
-            #endif
-            #ifdef HAS_TERRAIN_PBR
-                viewOcclusion *= terrainSurface.occlusion;
-            #endif
-            #ifdef HAS_VOXEL
-                viewOcclusion *= voxelSurface.occlusion;
-            #endif
+            // Read maps in uniform control flow before the draw-mode branch.
             vec3 viewEmission = pbrParams.emissiveFactor;
             #if (defined(HAS_UV_SET1) || defined(HAS_UV_SET2)) && !defined(NO_EMISSIVE_TEXTURE)
                 viewEmission *= sRGBToLinear(getEmissiveTexture().rgb);
@@ -526,7 +526,7 @@ void main() {
                 viewEmission *= vertexColorMask(5.0);
             #endif
             if (gl_FragCoord.x >= -1.0){
-                g_finalColor = materialChannelViewColor(baseColor, n, materialInfo.perceptualRoughness, materialInfo.metallic, viewOcclusion,
+                g_finalColor = materialChannelViewColor(baseColor, n, materialInfo.perceptualRoughness, materialInfo.metallic, surfaceAO,
                                                         viewEmission, materialChannelMip, materialChannelUnpack(pbrParams.foliageTransmission), true);
                 #ifdef TERRAIN_HOLES
                     terrainFinishHole();
@@ -571,6 +571,30 @@ void main() {
             pbrExtView(materialInfo, v);
         #endif
 
+        vec3 diffuseNormal = n;
+        #ifdef USE_SSAO
+            // The depth and colour targets can differ in origin and Y orientation.
+            vec2 ssaoUV = (gl_FragCoord.xy - litFrame.ssaoViewport.xy) * litFrame.viewport_ssao_envRotation.xy;
+            float ssaoFlags = litFrame.viewport_ssao_envRotation.z;
+            if (ssaoFlags > 1.5) ssaoUV.y = 1.0 - ssaoUV.y;
+            vec4 screenMask = textureLod(sampler2D(u_ssaoTexture, u_ssao_smp), ssaoUV, 0.0);
+            float screenAO = screenMask.r;
+            if (fract(ssaoFlags * 0.5) > 0.25){
+                LOD_FADE_CLIP()
+                g_finalColor = vec4(vec3(screenAO), 1.0);
+                return;
+            }
+            // Preserve authored normals on open surfaces. Reject sky (zero direction),
+            // white fallback textures and samples from the opposite hemisphere.
+            if (litFrame.ssaoViewport.w > 0.5 && screenAO < 1.0){
+                vec3 bent = screenMask.gba * 2.0 - 1.0;
+                float len2 = dot(bent, bent);
+                if (len2 > 0.25 && len2 < 1.05 && dot(n, bent) > 0.0)
+                    diffuseNormal = bent * inversesqrt(len2);
+            }
+            surfaceAO = litFrame.ssaoViewport.z > 0.5 ? min(surfaceAO, screenAO) : surfaceAO * screenAO;
+        #endif
+
         // docs/specs/baked-probes-and-indirect.md R8, R18, R20: an object whose SH is its whole
         // environment (the baked light probes, or a receiver of baked indirect light, whose SH holds only
         // the lights over its cap and which adds that light) takes its diffuse from it instead of the
@@ -590,6 +614,14 @@ void main() {
                 bakedEnvLight = indirectLight.rgb;
                 envSpecular = indirectLight.a;
             #endif
+            vec3 ambient = ambientLight(n);
+            vec3 diffuseAmbient = ambient;
+            #ifdef USE_SSAO
+                // Only bend probe irradiance. Coefficients shared with direct lights
+                // folded over the object's cap cannot isolate the probe's contribution.
+                if (litFrame.ssaoViewport.w > 0.5 && envFromSh && foldedLights == 0.0)
+                    diffuseAmbient = ambientLight(diffuseNormal);
+            #endif
         #endif
 
         #if defined(USE_IBL) && defined(PBR_EXT_LOBES)
@@ -603,7 +635,7 @@ void main() {
                 #ifdef PBR_CLEARCOAT
                     vec3 coatBefore = pbrExtClearcoatLight;
                 #endif
-                pbrExtEnvironment(materialInfo, n, v, vec3(0.0), iblDiffuse, iblSpecular);
+                pbrExtEnvironment(materialInfo, n, v, vec3(0.0), getDiffuseLight(diffuseNormal), iblDiffuse, iblSpecular);
                 f_specular += iblSpecular * envSpecular;
                 #ifdef PBR_SHEEN
                     pbrExtSheenLight = sheenBefore + (pbrExtSheenLight - sheenBefore) * envSpecular;
@@ -616,54 +648,50 @@ void main() {
                 }
             }
             #else
-                pbrExtEnvironment(materialInfo, n, v, vec3(0.0), f_diffuse, f_specular);
-            #endif
-            #ifdef USE_PUNCTUAL
-                // with envFromSh, foldedLights is the share of the SH that is the lights over the cap:
-                // their highlight, as without probes
-                vec3 overflowLight = envFromSh ? ambientLight(n) + bakedEnvLight : max(ambientLight(n) - litFrame.ambient_fogType.rgb, vec3(0.0));
-                vec3 overflowSpecular = envFromSh ? ambientLight(n) * foldedLights : overflowLight;
-                float overflowNdotV = clampedDot(n, v);
-                f_specular += envRadianceGGX(overflowSpecular, overflowNdotV, materialInfo.perceptualRoughness, materialInfo.f0);
-                f_diffuse += envRadianceLambertian(overflowLight, overflowNdotV, materialInfo.perceptualRoughness, materialInfo.albedoColor, materialInfo.f0);
+                pbrExtEnvironment(materialInfo, n, v, vec3(0.0), getDiffuseLight(diffuseNormal), f_diffuse, f_specular);
             #endif
         #elif defined(USE_IBL)
             // image based lighting from the environment (sky) cubemaps
             #ifdef USE_PUNCTUAL
                 f_specular += getIBLRadianceGGX(n, v, v_position, materialInfo.perceptualRoughness, materialInfo.f0) * envSpecular;
                 if (!envFromSh){
-                    f_diffuse += getIBLRadianceLambertian(n, v, materialInfo.perceptualRoughness, materialInfo.albedoColor, materialInfo.f0);
+                    f_diffuse += envRadianceLambertian(getDiffuseLight(diffuseNormal), clampedDot(n, v),
+                                                       materialInfo.perceptualRoughness, materialInfo.albedoColor, materialInfo.f0);
                 }
             #else
                 f_specular += getIBLRadianceGGX(n, v, v_position, materialInfo.perceptualRoughness, materialInfo.f0);
-                f_diffuse += getIBLRadianceLambertian(n, v, materialInfo.perceptualRoughness, materialInfo.albedoColor, materialInfo.f0);
+                f_diffuse += envRadianceLambertian(getDiffuseLight(diffuseNormal), clampedDot(n, v),
+                                                   materialInfo.perceptualRoughness, materialInfo.albedoColor, materialInfo.f0);
             #endif
-            #ifdef USE_PUNCTUAL
-                // the lights over the object's cap, folded into its SH ambient (zero without any;
-                // already divided by PI, see includes/lights.glsl); with envFromSh, all of its SH
-                vec3 overflowLight = envFromSh ? ambientLight(n) + bakedEnvLight : max(ambientLight(n) - litFrame.ambient_fogType.rgb, vec3(0.0));
-                vec3 overflowSpecular = envFromSh ? ambientLight(n) * foldedLights : overflowLight;
-                float overflowNdotV = clampedDot(n, v);
-                f_specular += envRadianceGGX(overflowSpecular, overflowNdotV, materialInfo.perceptualRoughness, materialInfo.f0);
-                f_diffuse += envRadianceLambertian(overflowLight, overflowNdotV, materialInfo.perceptualRoughness, materialInfo.albedoColor, materialInfo.f0);
-            #endif
-        #else
+        #endif
+
+        #if defined(USE_IBL) && defined(USE_PUNCTUAL)
+            // With envFromSh the probe replaces diffuse IBL. Only the lights over the
+            // object's cap contribute an additional specular highlight.
+            vec3 overflowLight = envFromSh ? diffuseAmbient + bakedEnvLight : max(ambient - litFrame.ambient_fogType.rgb, vec3(0.0));
+            vec3 overflowSpecular = envFromSh ? ambient * foldedLights : overflowLight;
+            float overflowNdotV = clampedDot(n, v);
+            f_specular += envRadianceGGX(overflowSpecular, overflowNdotV, materialInfo.perceptualRoughness, materialInfo.f0);
+            f_diffuse += envRadianceLambertian(overflowLight, overflowNdotV, materialInfo.perceptualRoughness, materialInfo.albedoColor, materialInfo.f0);
+        #elif !defined(USE_IBL)
             // environment light from the scene ambient (global illumination); with pixel
             // lights, plus the lights over the object's cap from its SH ambient, which is the
             // scene ambient alone when none is over the cap; with envFromSh its SH alone (and the
             // baked indirect light), never clamped at the scene ambient
             #ifdef USE_PUNCTUAL
-                vec3 envLight = envFromSh ? ambientLight(n) + bakedEnvLight
-                                          : litFrame.ambient_fogType.rgb + max(ambientLight(n) - litFrame.ambient_fogType.rgb, vec3(0.0));
+                vec3 envLight = envFromSh ? ambient + bakedEnvLight
+                                          : litFrame.ambient_fogType.rgb + max(ambient - litFrame.ambient_fogType.rgb, vec3(0.0));
+                vec3 diffuseLight = envFromSh ? diffuseAmbient + bakedEnvLight : envLight;
             #else
                 vec3 envLight = litFrame.ambient_fogType.rgb;
+                vec3 diffuseLight = envLight;
             #endif
             #ifdef PBR_EXT_LOBES
-                pbrExtEnvironment(materialInfo, n, v, envLight, f_diffuse, f_specular);
+                pbrExtEnvironment(materialInfo, n, v, envLight, diffuseLight, f_diffuse, f_specular);
             #else
                 float ambNdotV = clampedDot(n, v);
                 f_specular += envRadianceGGX(envLight, ambNdotV, materialInfo.perceptualRoughness, materialInfo.f0);
-                f_diffuse += envRadianceLambertian(envLight, ambNdotV, materialInfo.perceptualRoughness, materialInfo.albedoColor, materialInfo.f0);
+                f_diffuse += envRadianceLambertian(diffuseLight, ambNdotV, materialInfo.perceptualRoughness, materialInfo.albedoColor, materialInfo.f0);
             #endif
         #endif
 
@@ -673,46 +701,9 @@ void main() {
             f_diffuse += bakedBounceLight() * materialInfo.albedoColor;
         #endif
 
-        #if defined(HAS_UV_SET1) || defined(HAS_UV_SET2)
-            float ao = getOcclusionTexture().r;
-            f_diffuse = mix(f_diffuse, f_diffuse * ao, occlusionStrength);
-            // apply ambient occlusion too all lighting that is not punctual
-            f_specular = mix(f_specular, f_specular * ao, occlusionStrength);
-        #endif
-        #ifdef LIT_VC_OCCLUSION
-            // the vertex colour's occlusion (V1 R70), as the map's: the light that is not punctual
-            float vertexColorOcclusion = vertexColorMask(1.0);
-            f_diffuse *= vertexColorOcclusion;
-            f_specular *= vertexColorOcclusion;
-        #endif
-
-        #ifdef HAS_TERRAIN_PBR
-            f_diffuse *= terrainSurface.occlusion;
-            f_specular *= terrainSurface.occlusion;
-        #endif
-        #ifdef HAS_VOXEL
-            f_diffuse *= voxelSurface.occlusion;
-            f_specular *= voxelSurface.occlusion;
-        #endif
-
-        #ifdef USE_SSAO
-            // Screen-space AO modulates only the ambient/indirect term (computed
-            // above); the direct punctual lighting added below is unaffected.
-            // The AO buffer is in depth orientation, so flip Y when that differs
-            // from the color target (SSAO flags 2 set).
-            vec2 ssaoUV = gl_FragCoord.xy * litFrame.viewport_ssao_envRotation.xy;
-            float ssaoFlags = litFrame.viewport_ssao_envRotation.z;
-            if (ssaoFlags > 1.5) ssaoUV.y = 1.0 - ssaoUV.y;
-            float screenAO = texture(sampler2D(u_ssaoTexture, u_ssao_smp), ssaoUV).r;
-            // debug: visualize the raw AO buffer (SSAO flags 1 set)
-            if (fract(ssaoFlags * 0.5) > 0.25){
-                LOD_FADE_CLIP()
-                g_finalColor = vec4(vec3(screenAO), 1.0);
-                return;
-            }
-            f_diffuse *= screenAO;
-            f_specular *= screenAO;
-        #endif
+        // Darken the environment before adding direct light and emission.
+        f_diffuse *= surfaceAO;
+        f_specular *= surfaceAO;
 
         // Apply light sources: the object's pixel lights
         #ifdef USE_PUNCTUAL
