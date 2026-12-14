@@ -349,3 +349,123 @@ async def test_baked_ao_keeps_the_mask_in_vertex_paint(ed: Editor):
     stats = (await ed.call("sample_mesh_colors", scene=sid, entity=cube))["targets"][0]["stats"]
     ed.check_eq(stats["max"][:3], [1, 0, 0], "the existing red tint is unchanged")
     ed.check_eq(stats["min"][3], 1, "the convex box is fully exposed in A")
+
+
+async def test_screen_ao_inspector_compare_and_inspect(ed: Editor):
+    """Screen AO stays editable with lights off. Comparing and inspecting change only the preview."""
+    sid = (await ed.call("create_scene", name="ScreenAO", type="3D", path="scenes/ScreenAO"))["scene"]["id"]
+    await ed.call("select_scene", scene=sid)
+    await ed.call("create_entity", scene=sid, type="plane", name="Floor", scale=[8, 1, 8], select=False)
+    await ed.call("create_entity", scene=sid, type="cube", name="Contact", position=[0, 0.5, 0], select=False)
+    await ed.call("create_entity", scene=sid, type="camera", name="Eye", position=[-2, 1.4, 3], select=False,
+                  values={"camera": {"target": [0, 0.4, 0]}})
+    await ed.call("set_main_camera", scene=sid, entity="Eye")
+    await ed.call("set_scene_camera", scene=sid, position=[2, 1.8, 3], target=[0, 0.4, 0], display={"show_grid_3d": False})
+    await ed.call("select_entities", scene=sid, entities=[])
+    await ed.call("set_scene_settings", scene=sid, settings={"light_state": "off", "ssao_bias": 0.063})
+    ui = ui_input.for_editor(ed)
+    await ui.focus_window("scene", scene=sid)
+    await ui.focus_window("inspector")
+
+    async def setting(name):
+        return (await ed.call("get_scene_settings", scene=sid, names=[name]))["settings"][name]
+
+    async def choose(name, option):
+        await ui.click_revealed("##ssao_" + name, "Inspector")
+        await ui.click_item(option, "##Combo")
+
+    await ui.click_revealed("##ssao_enabled", "Inspector")
+    ed.check(await setting("ssao_enabled"), "SSAO is accessible with Lights Off")
+    await choose("method", "CORTAO")
+    ed.check_eq(await setting("ssao_method"), "cortao")
+    ed.check_eq(await setting("light_state"), "off")
+    ed.check(not (await ed.call("find_ui_item", label="##ssao_bias", window="Inspector"))["items"], "Classic-only Bias")
+    await choose("quality", "Low")
+    await choose("quality", "High")
+    ed.check_eq(await setting("ssao_quality"), "high")
+    await ed.call("undo", scene=sid)
+    ed.check_eq(await setting("ssao_quality"), "low", "each quality choice is one step")
+    await ui.click_revealed("##reset_ssao_quality", "Inspector")
+    ed.check_eq(await setting("ssao_quality"), "medium", "reset uses the factory preset")
+    await ed.call("undo", scene=sid)
+    ed.check_eq(await setting("ssao_quality"), "low")
+
+    radius = await setting("ssao_radius")
+    box = (await ui.reveal("##ssao_radius", "Inspector"))["rect"]
+    x, y = ui.centre(box)
+    await ui.drag((x, y), (x + int(box["width"] / 4), y), steps=6)
+    ed.check(await setting("ssao_radius") > radius, "dragging Radius extends its reach")
+    await ed.call("undo", scene=sid)
+    ed.check_eq(await setting("ssao_radius"), radius, "the whole drag undoes at once")
+    await choose("combine", "Minimum")
+    await ui.click_revealed("Advanced##ssao_advanced", "Inspector")
+    flags = ["ssao_bent_normals", "ssao_temporal", "ssao_half_resolution", "ssao_depth_pyramid"]
+    for key in flags:
+        await ui.click_revealed("##" + key, "Inspector")
+    await choose("method", "Classic")
+    ed.check_eq(await setting("ssao_method"), "classic")
+    ed.check(abs(await setting("ssao_bias") - 0.063) < 1e-5, "switching back restores Bias")
+    ed.check(not (await ed.call("find_ui_item", label="##ssao_quality", window="Inspector"))["items"], "CORTAO-only Quality")
+    await ed.call("undo", scene=sid)
+    ed.check_eq(await setting("ssao_method"), "cortao")
+    ed.check_eq(await setting("ssao_combine"), "minimum")
+    values = (await ed.call("get_scene_settings", scene=sid, names=flags))["settings"]
+    ed.check_eq(values, dict.fromkeys(flags, True), "switching methods preserves the advanced choices")
+
+    async def frame(bypassed=False, view="scene"):
+        for _ in range(120):
+            stats = (await ed.call("get_render_stats", view=view))["ssao"]
+            if stats["valid"] and stats["bypassed"] == bypassed and (bypassed or (stats["active"] and stats["effective"] == "cortao")):
+                return stats
+            await ui.frames(2)
+        ed.fail(f"{view} AO did not reach bypassed={bypassed}: {stats}")
+
+    await ed.call("set_scene_settings", scene=sid, settings={"light_state": "on"})
+    await frame()
+    await ed.call("save_scene", scene=sid)
+    settings = await ed.call("get_scene_settings", scene=sid)
+    history = await ed.call("get_undo_history", scene=sid, limit=1)
+    rect = (await ui.reveal("Hold to Compare", "Inspector", room=96))["rect"]
+    await editor_shot(ed, "screen_ao_settings")
+    for cancel in ("release", "leave", "focus"):
+        try:
+            await ui.press(ui.centre(rect))
+            await frame(True)
+            if cancel == "leave":
+                await ui.move(ui.at(rect, (0, -8)))
+                await frame()
+                await ui.move(ui.centre(rect))
+                await frame()  # returning with the same press must not reactivate it
+            if cancel == "focus":
+                await ui.focus_window("hierarchy")
+                await frame()
+        finally:
+            await ui.release()
+        await frame()
+    await ui.focus_window("game")
+    await ui.focus_window("inspector")
+    both = (await ed.call("find_ui_item", label="##ssao_view", window="Inspector"))["items"]
+    if both:
+        await choose("view", "Game")
+    await frame(view="game")
+    rect = (await ui.reveal("Hold to Compare", "Inspector", room=96))["rect"]
+    try:
+        await ui.press(ui.centre(rect))
+        await frame(True, "game")
+        if both:
+            await frame(False, "scene")
+        await editor_shot(ed, "screen_ao_game_compare")
+    finally:
+        await ui.release()
+    stats = await frame(view="game")
+    await ui.click_revealed("Inspect AO", "Inspector")
+    await ui.wait_probe("frame_debugger.preview." + stats["final_pass"])
+    await editor_shot(ed, "screen_ao_resolved")
+    await ui.click_item("Raw AO", "Frame Debugger")
+    await ui.wait_probe("frame_debugger.preview." + stats["raw_pass"])
+    await editor_shot(ed, "screen_ao_raw")
+    ed.check_eq(await ed.call("get_scene_settings", scene=sid), settings, "comparison and inspection preserve scene settings")
+    after = await ed.call("get_undo_history", scene=sid, limit=1)
+    ed.check_eq(after["entries"][0]["id"], history["entries"][0]["id"], "neither preview added undo")
+    scenes = (await ed.call("list_scenes"))["scenes"]
+    ed.check(not next(scene for scene in scenes if scene["id"] == sid)["modified"], "neither preview dirtied the scene")

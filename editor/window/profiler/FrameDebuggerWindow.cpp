@@ -4,6 +4,7 @@
 #include "FrameDebuggerWindow.h"
 #include "DrawSourceLookup.h"
 #include "util/TextFit.h"
+#include "util/UIProbe.h"
 
 #include "App.h"
 #include "AppSettings.h"
@@ -11,6 +12,7 @@
 #include "Project.h"
 #include "Theme.h"
 #include "render/RenderUtil.h"
+#include "render/SSAOViews.h"
 #include "render/SystemRender.h"
 #include "render/DrawBatcher.h"
 #include "render/RenderCost.h"
@@ -69,19 +71,99 @@ void FrameDebuggerWindow::setOpen(bool open){
 
 void FrameDebuggerWindow::setEnabled(bool on){
     enabled = on;
-    if (!on)
+    if (!on){
+        ao = {};
         SystemRender::cancelPassPreview();
+    }
 }
 
 std::string FrameDebuggerWindow::viewName(uint32_t tag) const{
-    const bool playing = app && app->getProject() && app->getProject()->isPlaySessionActive();
-    if (tag == SystemRender::FRAME_STATS_FRAME)
-        return playing ? "Game" : "Scene";
+    const Project* project = app ? app->getProject() : nullptr;
+    const bool playing = project && project->isPlaySessionActive();
+    if (tag == SystemRender::FRAME_STATS_FRAME){
+        const SceneProject* selected = project ? project->getSelectedScene() : nullptr;
+        const bool game = playing || (selected && SSAOViews::forScene(*app, *selected).primaryGame);
+        return game ? "Game" : "Scene";
+    }
     if (tag == GAME_VIEW_ID)
         return "Game";
     if (tag == SCENE_VIEW_ID)
         return playing ? "Scene" : "Scene overlays";
     return "View " + std::to_string(tag);
+}
+
+void FrameDebuggerWindow::inspectAO(uint32_t sceneId, bool game){
+    Project* project = app ? app->getProject() : nullptr;
+    const SceneProject* host = project ? project->getScene(sceneId) : nullptr;
+    if (!host) return;
+    setOpen(true);
+    focusRequested = true;
+    setEnabled(true);
+    setFrozen(false);
+    setViewTag(SSAOViews::forScene(*app, *host).tag(game));
+    ao.active = true;
+    ao.game = game;
+    ao.sceneId = sceneId;
+    ao.reveal = true;
+    // Both scalar and packed AO store visibility in red. Keep the saved channel untouched.
+    attachment = 0;
+    mode = 3;
+}
+
+void FrameDebuggerWindow::drawAOControls(){
+    ImGui::BeginDisabled(frozen);
+    if (ImGui::RadioButton("Resolved AO", !ao.raw) && ao.raw){
+        ao.raw = false;
+        ao.reveal = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Raw AO", ao.raw) && !ao.raw){
+        ao.raw = true;
+        ao.reveal = true;
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    textfit::text("R shows visibility. White means fully open.");
+    if (frozen) return;
+
+    Project* project = app->getProject();
+    const SceneProject* host = project ? project->getScene(ao.sceneId) : nullptr;
+    if (!host || (ao.sceneId != project->getSelectedSceneId() && !(ao.game && ao.sceneId == project->getPlaySessionSceneId()))){
+        selectPass(-1);
+        return;
+    }
+    const SSAOViews views = SSAOViews::forScene(*app, *host);
+    if (!(ao.game ? views.gameVisible : views.sceneVisible)){
+        selectPass(-1);
+        return;
+    }
+
+    // A pass index can move when the camera or effects change. Follow the actual pass the
+    // renderer published for this view, including the temporal output or a Classic fallback.
+    viewTag = views.tag(ao.game);
+    const auto& rendered = SSAOViews::source(*project, *host);
+    const SSAOFrameStats stats = views.snapshot(*project, rendered, ao.game);
+    const char* label = ao.raw ? stats.rawPass : stats.finalPass;
+    const int width = (int)(ao.raw ? stats.width : stats.outputWidth);
+    const int height = (int)(ao.raw ? stats.height : stats.outputHeight);
+    const int previous = selectedPass;
+    selectedPass = -1;
+    if (stats.valid && stats.draws && label[0] && passes.viewTag == viewTag){
+        for (size_t i = 0; i < passes.passes.size(); ++i){
+            const auto& pass = passes.passes[i];
+            if (pass.executed && pass.draws && pass.width == width && pass.height == height && std::strcmp(pass.label, label) == 0){
+                selectedPass = (int)i;
+                break;
+            }
+        }
+    }
+    if (selectedPass >= 0 && (ao.reveal || previous < 0 || ao.camera != stats.camera || ao.sourceId != rendered.id)){
+        ao.reveal = true;
+        ao.camera = stats.camera;
+        ao.sourceId = rendered.id;
+        ao.previousSerial = SystemRender::getPassPreview().serial;
+        lastPreview = {};
+    }
 }
 
 void FrameDebuggerWindow::show(){
@@ -93,6 +175,7 @@ void FrameDebuggerWindow::show(){
     }
     if (focusRequested){
         ImGui::SetNextWindowFocus();
+        if (ao.active) ImGui::SetNextWindowCollapsed(false);
         focusRequested = false;
     }
     ImGui::SetNextWindowSize(Theme::dpi(ImVec2(900.0f, 560.0f)), ImGuiCond_FirstUseEver);
@@ -101,7 +184,7 @@ void FrameDebuggerWindow::show(){
         return;
     }
     windowFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-    mode = std::clamp(AppSettings::getProfilerSettings().debuggerMode, 0, 5);
+    if (!ao.active) mode = std::clamp(AppSettings::getProfilerSettings().debuggerMode, 0, 5);
 
     // the toolbar
     bool live = enabled;
@@ -123,8 +206,7 @@ void FrameDebuggerWindow::show(){
             tags.insert(tags.begin(), SystemRender::FRAME_STATS_FRAME);
         for (uint32_t tag : tags){
             if (ImGui::Selectable(viewName(tag).c_str(), tag == viewTag)){
-                viewTag = tag;
-                selectedPass = -1;
+                setViewTag(tag);
             }
         }
         ImGui::EndCombo();
@@ -140,11 +222,13 @@ void FrameDebuggerWindow::show(){
             app->requestContinuousFrames(0.5);
         // GPU times for the passes, a few frames late
         SystemRender::leaseGpuTiming(1.0);
+        // Inspect AO needs the latest completed pass list even while its GPU times are pending.
         if (!frozen)
-            passes = SystemRender::getPassList(viewTag, SystemRender::getGpuTimingState().available);
+            passes = SystemRender::getPassList(viewTag, !ao.active && SystemRender::getGpuTimingState().available);
     }
 
     ImGui::Separator();
+    if (ao.active) drawAOControls();
     if (!enabled && passes.passes.empty()){
         ImGui::TextDisabled("Enable to list the passes of the %s view's frame.", viewName(viewTag).c_str());
         ImGui::End();
@@ -170,6 +254,8 @@ void FrameDebuggerWindow::show(){
         ImGui::BeginChild("##PassDetail", ImVec2(0.0f, 0.0f));
         if (selectedPass >= 0 && selectedPass < (int)passes.passes.size())
             drawPassDetail(passes.passes[(size_t)selectedPass]);
+        else if (ao.active)
+            textfit::wrappedDisabled("No matching AO pass in this frame. Check In Use in the Scene Inspector.");
         else
             ImGui::TextDisabled("Select a pass.");
         ImGui::EndChild();
@@ -212,8 +298,12 @@ void FrameDebuggerWindow::drawPassTree(){
             if ((int)index == selectedPass)
                 flags |= ImGuiTreeNodeFlags_Selected;
             const bool open = ImGui::TreeNodeEx((void*)(intptr_t)(index + 1), flags, "%s", text);
+            if (ao.reveal && (int)index == selectedPass){
+                ImGui::SetScrollHereY(0.5f);
+                ao.reveal = false;
+            }
             if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
-                selectedPass = (int)index;
+                selectPass((int)index);
             if (!pass.executed){
                 ImGui::SameLine();
                 ImGui::TextDisabled("(skipped)");
@@ -265,6 +355,8 @@ void FrameDebuggerWindow::drawPassTree(){
             passRow(i, text);
         }else{
             std::snprintf(text, sizeof(text), "%s %dx%d x%zu", list[i].label, list[i].width, list[i].height, count);
+            if (ao.reveal && selectedPass >= (int)i && selectedPass < (int)(i + count))
+                ImGui::SetNextItemOpen(true);
             if (ImGui::TreeNodeEx((void*)(intptr_t)(100000 + i), ImGuiTreeNodeFlags_SpanAvailWidth, "%s", text)){
                 for (size_t k = 0; k < count; k++){
                     std::snprintf(text, sizeof(text), "%u  %s #%zu", list[i + k].index, list[i + k].label, k + 1);
@@ -352,6 +444,7 @@ void FrameDebuggerWindow::drawPreview(const PassRecord& pass){
     if (ImGui::BeginCombo("##Attachment", current.c_str())){
         for (const auto& choice : choices){
             if (ImGui::Selectable(choice.second.c_str(), choice.first == attachment)){
+                ao = {};
                 attachment = choice.first;
                 mode = attachment == 4 ? 2 : (mode == 2 ? 0 : mode);
             }
@@ -361,6 +454,7 @@ void FrameDebuggerWindow::drawPreview(const PassRecord& pass){
     for (int m = 0; m < 6; m++){
         ImGui::SameLine();
         if (ImGui::RadioButton(MODES[m], mode == m)){
+            ao = {};
             mode = m;
             ProfilerSettings settings = AppSettings::getProfilerSettings();
             settings.debuggerMode = m;
@@ -403,7 +497,8 @@ void FrameDebuggerWindow::drawPreview(const PassRecord& pass){
     }
     const PassPreviewResult result = SystemRender::getPassPreview();
     const bool matches = result.request.label == pass.label && result.request.occurrence == occurrence &&
-                         result.request.viewTag == passes.viewTag && result.request.attachment == attachment;
+                         result.request.viewTag == passes.viewTag && result.request.attachment == attachment &&
+                         result.request.mode == mode && (!ao.active || result.serial > ao.previousSerial);
     if (!matches){
         ImGui::TextDisabled(enabled ? "Preparing the preview..." : "Enable to preview the pass's output.");
         return;
@@ -423,4 +518,5 @@ void FrameDebuggerWindow::drawPreview(const PassRecord& pass){
     const float scale = std::min(available.x / (float)result.width, std::max(available.y, Theme::dpi(64.0f)) / (float)result.height);
     const ImVec2 size((float)result.width * std::min(scale, 1.0f), (float)result.height * std::min(scale, 1.0f));
     ImGui::Image(Backend::getImGuiTexture(texture), size);
+    if (UIProbe::enabled()) UIProbe::item(std::string("frame_debugger.preview.") + pass.label);
 }
