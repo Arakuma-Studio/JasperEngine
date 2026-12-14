@@ -562,6 +562,7 @@ namespace jasperengine::editor{
         // the scene's Water Wakes map: resolution, area, fade
         void drawSceneWaterWakes(SceneProject* sceneProject, ImGuiTableFlags tableFlags);
         void drawSceneSSAO(SceneProject* sceneProject, ImGuiTableFlags tableFlags);
+        void drawSceneSSAOPreview(SceneProject& host, const SceneProject& rendered);
         void stopSSAOCompare();
         bool ssaoSecondary = false;
         struct SSAOCompare {

@@ -8611,7 +8611,15 @@ void editor::InspectorWindow::stopSSAOCompare() {
 }
 
 void editor::InspectorWindow::drawSceneSSAO(SceneProject* sceneProject, ImGuiTableFlags tableFlags) {
-    Scene* scene = sceneProject->scene;
+    // The tab still belongs to the scene that started Play. The Inspector can
+    // point at either that scene or the replacement selected in the Hierarchy.
+    const uint32_t playing = project->getPlaySessionSceneId();
+    if (playing != NULL_PROJECT_SCENE && sceneProject->id != playing && project->getReplacingMainScene(playing) == sceneProject) {
+        sceneProject = project->getScene(playing);
+        if (!sceneProject) return;
+    }
+    const auto& rendered = SSAOViews::source(*project, *sceneProject);
+    if (!rendered.scene || (rendered.sceneType != SceneType::SCENE_3D && rendered.scene->getLightState() == LightState::OFF)) return;
     const char* heading = "Screen Space Ambient Occlusion (SSAO)";
     if (ImGui::CalcTextSize(heading).x + ImGui::GetStyle().SeparatorTextPadding.x * 2.0f > ImGui::GetContentRegionAvail().x) {
         ImGui::Separator();
@@ -8619,6 +8627,12 @@ void editor::InspectorWindow::drawSceneSSAO(SceneProject* sceneProject, ImGuiTab
     } else {
         ImGui::SeparatorText(heading);
     }
+    if (&rendered != sceneProject) {
+        ImGui::TextWrapped("Playing %s (read-only). Stop Play and open that scene to edit AO.", rendered.name.c_str());
+        drawSceneSSAOPreview(*sceneProject, rendered);
+        return;
+    }
+    Scene* scene = sceneProject->scene;
     if (!ImGui::BeginTable("scene_ssao_settings_table", 2, tableFlags)) return;
     ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Debug View") + ImGui::GetStyle().FramePadding.x * 2.0f);
     ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
@@ -8673,8 +8687,13 @@ void editor::InspectorWindow::drawSceneSSAO(SceneProject* sceneProject, ImGuiTab
         ImGui::EndTable();
     }
 
+    drawSceneSSAOPreview(*sceneProject, rendered);
+    inspectorBakedAOButton();
+}
+
+void editor::InspectorWindow::drawSceneSSAOPreview(SceneProject& host, const SceneProject& rendered) {
     App& app = Backend::getApp();
-    const SSAOViews views = SSAOViews::forScene(app, *sceneProject);
+    const SSAOViews views = SSAOViews::forScene(app, host);
     bool game = views.gameVisible && (!views.sceneVisible || views.primaryGame != ssaoSecondary);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("In Use");
@@ -8691,12 +8710,10 @@ void editor::InspectorWindow::drawSceneSSAO(SceneProject* sceneProject, ImGuiTab
         ImGui::TextUnformatted(game ? "Game" : "Scene");
     } else {
         textfit::wrappedDisabled("Show the Scene or Game view to compare AO.");
-        inspectorBakedAOButton();
         return;
     }
 
     const uint32_t tag = views.tag(game);
-    const auto& rendered = SSAOViews::source(*project, *sceneProject);
     const SSAOFrameStats stats = views.snapshot(*project, rendered, game);
     const auto renderer = rendered.scene ? rendered.scene->findSystem<RenderSystem>() : nullptr;
     const char* actions[] = {"Hold to Compare", "Inspect AO"};
@@ -8709,13 +8726,13 @@ void editor::InspectorWindow::drawSceneSSAO(SceneProject* sceneProject, ImGuiTab
         ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().AppFocusLost) {
         if (ImGui::IsItemActivated() && renderer) {
             stopSSAOCompare();
-            ssaoCompare = {renderer, sceneProject->id, tag, stats.camera, game, ImGui::GetFrameCount()};
+            ssaoCompare = {renderer, host.id, tag, stats.camera, game, ImGui::GetFrameCount()};
             renderer->setViewSSAOBypass(tag, true);
         }
-        if (ssaoCompare.frame >= 0 && ssaoCompare.sceneId == sceneProject->id && ssaoCompare.tag == tag &&
+        if (ssaoCompare.frame >= 0 && ssaoCompare.sceneId == host.id && ssaoCompare.tag == tag &&
             ssaoCompare.game == game && ssaoCompare.camera == stats.camera && ssaoCompare.renderer.lock() == renderer) {
             ssaoCompare.frame = ImGui::GetFrameCount();
-            sceneProject->needUpdateRender = true;
+            host.needUpdateRender = true;
             app.requestContinuousFrames(0.1);
         }
     }
@@ -8724,8 +8741,8 @@ void editor::InspectorWindow::drawSceneSSAO(SceneProject* sceneProject, ImGuiTab
     if (width > 0) ImGui::SameLine();
     ImGui::BeginDisabled(!stats.valid || !stats.draws || !stats.rawPass[0] || !stats.finalPass[0]);
     if (textfit::button(actions[1], size)) {
-        app.getFrameDebuggerWindow()->inspectAO(sceneProject->id, game);
-        sceneProject->needUpdateRender = true;
+        app.getFrameDebuggerWindow()->inspectAO(host.id, game);
+        host.needUpdateRender = true;
     }
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Open the resolved screen AO in Frame Debugger. Compare it with the raw samples there.");
@@ -8739,7 +8756,6 @@ void editor::InspectorWindow::drawSceneSSAO(SceneProject* sceneProject, ImGuiTab
                 textfit::wrappedDisabled("Cavity also darkens creases. Try comparing with Cavity off.");
         }
     }
-    inspectorBakedAOButton();
 }
 
 void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){
@@ -15535,8 +15551,7 @@ void editor::InspectorWindow::show(){
                 drawSceneWaterWakes(sceneProject, tableFlags);
             }
 
-            if (sceneProject->sceneType == SceneType::SCENE_3D || currentLightState != LightState::OFF)
-                drawSceneSSAO(sceneProject, tableFlags);
+            drawSceneSSAO(sceneProject, tableFlags);
 
             if (currentLightState != LightState::OFF) {
                 ImGui::SeparatorText("Reflections (SSR)");

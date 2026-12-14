@@ -551,3 +551,61 @@ async def test_screen_ao_inspector_compare_and_inspect(ed: Editor):
     ed.check_eq(after["entries"][0]["id"], history["entries"][0]["id"], "neither preview added undo")
     scenes = (await ed.call("list_scenes"))["scenes"]
     ed.check(not next(scene for scene in scenes if scene["id"] == sid)["modified"], "neither preview dirtied the scene")
+
+
+async def test_screen_ao_inspector_follows_loaded_scene(ed: Editor):
+    """A running level replaces a menu with AO off. Inspect and compare the level without editing the menu."""
+    level = (await ed.call("create_scene", name="LoadedAO", type="3D", path="scenes/LoadedAO", in_build=True))["scene"]["id"]
+    await ed.call("create_entity", scene=level, type="cube", name="Contact", select=False)
+    await ed.call("create_entity", scene=level, type="camera", name="Eye", position=[2, 1, 3], select=False,
+                  values={"camera": {"target": [0, 0, 0]}})
+    await ed.call("set_main_camera", scene=level, entity="Eye")
+    await ed.call("set_scene_settings", scene=level, settings={"ssao_enabled": True, "ssao_method": "cortao"})
+    await ed.call("save_scene", scene=level)
+    menu = (await ed.call("create_scene", name="MenuAO", type="3D", path="scenes/MenuAO", in_build=True))["scene"]["id"]
+    await ed.call("create_entity", scene=menu, type="camera", name="Main", position=[0, 0, 5], select=False)
+    await ed.call("set_main_camera", scene=menu, entity="Main")
+    await ed.call("select_entities", scene=menu, entities=[])
+    await ed.call("save_scene", scene=menu)
+    await ed.call("configure_game_view", maximize_on_play=False)
+    ui = ui_input.for_editor(ed)
+
+    async def loaded_frame(view, bypassed=False):
+        for _ in range(120):
+            ao = (await ed.call("get_render_stats", view=view))["ssao"]
+            if ao["valid"] and ao["requested"] == "cortao" and ao["bypassed"] == bypassed:
+                if bypassed or (ao["active"] and ao["effective"] == "cortao"):
+                    return ao
+            await ui.frames(2)
+        ed.fail(f"{view} never showed the loaded level's AO with bypassed={bypassed}: {ao}")
+
+    await ed.call("play", action="start", scene=menu)
+    try:
+        await ed.call("eval_lua", code='SceneManager.loadScene("LoadedAO")')
+        game = await loaded_frame("game")
+        ed.check((await ed.call("get_play_state"))["scene_view_scene_id"] != menu, "the menu was replaced")
+        await ui.focus_window("scene", scene=menu)
+        await ui.focus_window("inspector")
+        scene = await loaded_frame("scene")
+        ed.check(scene["camera"] != game["camera"], "the Scene view uses the mirrored editor camera")
+        await ui.reveal("Hold to Compare", "Inspector", room=96)
+        ed.check(not (await ed.call("find_ui_item", label="##ssao_enabled", window="Inspector"))["items"],
+                 "the menu's editable switch is absent while the level is shown")
+        if (await ed.call("find_ui_item", label="##ssao_view", window="Inspector"))["items"]:
+            await ui.click_revealed("##ssao_view", "Inspector")
+            await ui.click_item("Scene", "##Combo")
+        rect = (await ui.reveal("Hold to Compare", "Inspector", room=96))["rect"]
+        await editor_shot(ed, "screen_ao_loaded")
+        try:
+            await ui.press(ui.centre(rect))
+            ed.check_eq((await loaded_frame("scene", True))["camera"], scene["camera"])
+            ed.check_eq((await loaded_frame("game"))["camera"], game["camera"], "the game still receives AO")
+        finally:
+            await ui.release()
+        restored = await loaded_frame("scene")
+        await ui.click_revealed("Inspect AO", "Inspector")
+        await ui.wait_probe("frame_debugger.preview." + restored["final_pass"])
+    finally:
+        await ed.call("play", action="stop")
+    settings = (await ed.call("get_scene_settings", scene=menu, names=["ssao_enabled", "ssao_method"]))["settings"]
+    ed.check_eq(settings, {"ssao_enabled": False, "ssao_method": "classic"}, "the menu's settings were untouched")
