@@ -131,10 +131,15 @@ namespace jasperengine::editor {
             uint32_t submesh = 0;
             bool sceneScope = false;
         };
+        // A batch shares its vertex colors and UVs. A Scene bake on a receiver needs
+        // independent storage per copy. Null for a supported receiver.
+        static const char* sceneAORefusal(const Scene& scene, Entity mesh);
         // The same static shadow casters for vertex AO. For texture AO, collect the target
         // part first and on its own (siblings can lack its UV set), then optionally the rest
         // of the casters. No lights, probes, lightmap checks or radiance textures.
-        static std::shared_ptr<LightBakeInput> collectOccluders(const Scene& scene, const TextureTarget* target = nullptr);
+        // Null on invalid instance transforms or if expansion exceeds the tree's index range.
+        static std::shared_ptr<LightBakeInput> collectOccluders(const Scene& scene, const TextureTarget* target = nullptr,
+                                                               std::string* error = nullptr);
         // Use the same target as collectOccluders to recheck geometry, transforms and cutouts
         // before a background bake lands. Vertex AO shares one scene snapshot across its targets.
         static uint64_t occluderHash(const Scene& scene, const TextureTarget* target = nullptr, const LightBakeInput* snapshot = nullptr);

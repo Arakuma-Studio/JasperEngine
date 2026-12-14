@@ -99,6 +99,7 @@ namespace {
         uint64_t startHash = 0;           // the live target's hash at the start (0: not painted)
         jasperengine::vertexcolor::ChannelMask aoMask = 0;   // protect a material mask remapped during a bake
         Entity bakeMesh = NULL_ENTITY;    // mesh node whose transform the rays use
+        bool sceneAO = false;
         uint32_t transformHash = 0;
         jasperengine::vertexcolor::ApplyOptions options;
     };
@@ -165,6 +166,13 @@ namespace {
             }
             for (const auto& op : item.ops) {
                 if (op.type == jasperengine::vertexcolor::OpType::BakeAO) {
+                    if (op.sceneScope) {
+                        if (const char* refusal = LightBakeCollector::sceneAORefusal(*scene, target->meshEntity)) {
+                            result.error = where + ": " + refusal;
+                            return false;
+                        }
+                        item.sceneAO = true;
+                    }
                     const Material* material = jasperengine::editor::vertexcolor::litPaintMaterial(scene, target->meshEntity, target->submesh);
                     item.aoMask |= op.channels & vcOcclusionMask(material);
                 } else if (op.type != jasperengine::vertexcolor::OpType::BakeThickness) {
@@ -180,7 +188,8 @@ namespace {
                     item.transformHash = LightBakeCollector::transformHash(*scene, item.bakeMesh);
                 }
                 if (op.sceneScope && !plan.occluders) {
-                    plan.occluders = LightBakeCollector::collectOccluders(*scene);
+                    plan.occluders = LightBakeCollector::collectOccluders(*scene, nullptr, &result.error);
+                    if (!plan.occluders) return false;
                     if (request.done) plan.occluderRevision = LightBakeCollector::occluderHash(*scene, nullptr, plan.occluders.get());
                 }
             }
@@ -261,6 +270,7 @@ namespace {
             // its geometry changes, including a rebuild before the first paint.
             if (!jasperengine::editor::vertexcolor::canPaint(project, sceneId, item.ref.entity, nullptr) ||
                 jasperengine::vertexcolor::sceneMeshView(scene, item.ref.entity, item.ref.key) != item.mesh ||
+                (item.sceneAO && LightBakeCollector::sceneAORefusal(*scene, item.bakeMesh)) ||
                 (item.bakeMesh != NULL_ENTITY && LightBakeCollector::transformHash(*scene, item.bakeMesh) != item.transformHash)) return true;
         }
         return plan.occluderRevision && LightBakeCollector::occluderHash(*scene) != *plan.occluderRevision;

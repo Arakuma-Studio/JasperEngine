@@ -16,6 +16,7 @@
 #include "lighting/LightingTypes.h"
 #include "math/Vector2.h"
 #include "math/Vector3.h"
+#include "math/Vector4.h"
 #include "render/Render.h"
 
 #include <cstdint>
@@ -128,6 +129,7 @@ namespace jasperengine::editor {
         float baseAlpha = 1.0f;         // the base colour factor's alpha
         std::shared_ptr<const LightBakeAlphaTexture> alphaTexture;   // null: baseAlpha alone
         bool alphaUsesUV1 = false;     // Lit's base colour can sample the secondary UV set
+        uint8_t instanceOpacity = 0;   // instance colour channels feeding a cutout's opacity
         TextureWrap alphaWrapU = TextureWrap::REPEAT;
         TextureWrap alphaWrapV = TextureWrap::REPEAT;
         Vector2 uvScale = Vector2(1.0f, 1.0f);    // the base colour texture's transform of UV0
@@ -148,6 +150,15 @@ namespace jasperengine::editor {
         std::shared_ptr<const LightBakeColorTexture> emissionTexture;
         // the side it emits from, as the GPU draws it (Culling Mode Front shows the back faces)
         bool emitsFromBack = false;
+    };
+
+    // Scene AO expands a batch in the worker's occluder tree. Its copies share a
+    // single snapshot of the source vertices, indices and cutout images.
+    struct LightBakeAOInstance {
+        float worldTransform[16];      // entity world matrix times the instance's local TRS
+        Vector2 uvScale;
+        Vector2 uvOffset;
+        Vector4 color;
     };
 
     // One mesh with Contribute Baked Lighting on. Each submesh that receives becomes one
@@ -173,6 +184,7 @@ namespace jasperengine::editor {
         uint32_t layerBit = 1u;             // 1 << its layer
 
         std::vector<LightBakeSubmesh> submeshes;
+        std::vector<LightBakeAOInstance> aoInstances;   // empty for an ordinary draw or a lighting bake
     };
 
     struct LightBakeInput {

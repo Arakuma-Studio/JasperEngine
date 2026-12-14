@@ -177,6 +177,9 @@ namespace {
             vc::SceneTarget part;
             if (!vc::detail::resolveTarget(scene, entity, request.key, part)) return fail("Choose one loaded mesh part to bake texture AO.");
             target = {part.meshEntity, part.submesh, request.sceneScope};
+            if (target.sceneScope) {
+                if (const char* refusal = LightBakeCollector::sceneAORefusal(*scene, target.mesh)) return fail(refusal);
+            }
             if (!request.dryRun) {
                 output = prepareTextureAOOutput(project, sceneId, entity, request, result.error);
                 if (!output) return false;
@@ -184,7 +187,8 @@ namespace {
             projectPath = project->getProjectPath();
             origin = UndoOriginScope::current();
             lightingtransform::updateWorldValues(*scene);
-            input = LightBakeCollector::collectOccluders(*scene, &target);
+            input = LightBakeCollector::collectOccluders(*scene, &target, &result.error);
+            if (!input) return false;
             if (input->contributors.empty() || input->contributors.front().submeshes.empty() ||
                 input->contributors.front().submeshes.front().indices.empty()) {
                 return fail("Choose a loaded triangle mesh with readable positions and indices.");
@@ -229,11 +233,8 @@ namespace {
         }
 
         bool validateCasters() {
-            uint64_t vertices = 0, indices = 0;
             for (const LightBakeContributor& caster : input->contributors) {
                 if (cancelled()) return false;
-                // Occluders may include both a solid and an alpha-tested copy.
-                vertices += 2ull * caster.positions.size();
                 for (const Vector3& p : caster.positions) {
                     const Vector3 world = lightbake::transformPoint(caster.worldTransform, p);
                     if (!std::isfinite(world.x) || !std::isfinite(world.y) || !std::isfinite(world.z)) {
@@ -241,7 +242,6 @@ namespace {
                     }
                 }
                 for (const LightBakeSubmesh& part : caster.submeshes) {
-                    indices += part.indices.size();
                     if (!part.alphaTexture) continue;
                     const auto& alphaUVs = part.alphaUsesUV1 ? caster.lightmapUVs : caster.uvs;
                     if (alphaUVs.empty()) continue;
@@ -255,7 +255,6 @@ namespace {
                     }
                 }
             }
-            if (indices > UINT32_MAX || vertices > UINT32_MAX) return fail("Too many triangles for texture AO. Reduce the caster geometry.");
             return true;
         }
 
@@ -408,7 +407,8 @@ namespace {
                 vc::SceneTarget part;
                 if (projectPath != project->getProjectPath() || scene != detail::sceneOf(project, sceneId) ||
                     !canPaint(project, sceneId, entity, nullptr) || !vc::detail::resolveTarget(scene, entity, request.key, part) ||
-                    part.meshEntity != target.mesh || part.submesh != target.submesh) {
+                    part.meshEntity != target.mesh || part.submesh != target.submesh ||
+                    (target.sceneScope && LightBakeCollector::sceneAORefusal(*scene, target.mesh))) {
                     result.stale = true;
                     fail("The texture AO target changed. Select the mesh again and retry.");
                     return;

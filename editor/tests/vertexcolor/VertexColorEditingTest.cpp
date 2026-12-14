@@ -12,6 +12,7 @@
 #include "EditorHost.h"
 #include "command/UndoOrigin.h"
 #include "command/type/PropertyCmd.h"
+#include "component/InstancedMeshComponent.h"
 #include "texture/Material.h"
 #include "texture/MaterialPbr.h"
 #include "texture/TextureData.h"
@@ -252,6 +253,112 @@ TEST_F(VertexColorEditing, SceneAoUsesNearbyStaticCastersInWorldSpace) {
     EXPECT_EQ(colorsOf(floor), nullptr) << "the preview never commits";
 }
 
+TEST_F(VertexColorEditing, SceneAoUsesVisibleInstancesInMeshSpaceForVerticesAndTextures) {
+    const Entity floor = addGrid("Floor", 4);
+    const Entity box = addBox();
+    auto& caster = scene()->getComponent<MeshComponent>(box);
+    caster.contributeBakedLighting = true;
+    auto& root = scene()->getComponent<Transform>(box);
+    root.position = Vector3(0, 0.75f, 0);
+    vc::Op ao;
+    ao.type = vc::OpType::BakeAO;
+    ao.channels = vc::CHANNEL_A;
+    ao.sceneScope = true;
+    ao.distance = 1.0f;
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.sceneScope = true;
+    request.dryRun = true;
+    request.size = 16;
+    request.rays = 8;
+    auto sample = [&]() {
+        const auto texels = vce::bakeTextureAO(project.get(), sceneId, floor, request);
+        EXPECT_TRUE(texels.ok) << texels.error;
+        const auto vertices = edit(floor, {ao}, "Bake AO", true);
+        EXPECT_TRUE(vertices.ok) << vertices.error;
+        const float minimum = vertices.targets.empty() ? -1.0f : vertices.targets[0].result.after.min[3];
+        return std::make_pair(texels.hash, minimum);
+    };
+    const auto solid = sample();
+    EXPECT_LT(solid.second, 0.5f);
+    InstancedMeshComponent instances;
+    instances.instances.resize(2);
+    instances.instances[0].visible = false;
+    instances.maxInstances = 1;
+    scene()->addComponent<InstancedMeshComponent>(box, instances);
+    auto& batch = scene()->getComponent<InstancedMeshComponent>(box);
+    const auto empty = sample();
+    EXPECT_EQ(empty.second, 1.0f) << "no phantom source or copy beyond the draw cap";
+    EXPECT_NE(empty.first, solid.first);
+
+    // The root flips X and turns 180 degrees about Y. Local (-3,0,0) lands
+    // above the floor. The copy cycles X/Y/Z and cancels the root's stretches.
+    root.position.x = 6;
+    root.scale = Vector3(-2, 1, 0.5f);
+    root.rotation = Quaternion(0, 0, 1, 0);
+    root.needUpdate = true;
+    auto& contactCopy = batch.instances[1];
+    contactCopy.position = Vector3(-3, 0, 0);
+    contactCopy.rotation = Quaternion(0.5f, 0.5f, 0.5f, 0.5f);
+    contactCopy.scale = Vector3(1, -2, 0.5f);
+    batch.instances[0].visible = true;
+    EXPECT_EQ(sample(), empty);
+    batch.maxInstances = 2;
+    EXPECT_EQ(sample(), solid);
+    contactCopy.visible = false;
+    EXPECT_EQ(sample(), empty);
+    contactCopy.visible = true;
+    caster.castShadows = false;
+    EXPECT_EQ(sample(), empty);
+    caster.castShadows = true;
+
+    // The cutout follows both the copy's frame and its tint.
+    auto& material = caster.submeshes[0].material;
+    material.alphaMode = MaterialAlphaMode::MASK;
+    material.alphaCutoff = 0.5f;
+    static uint8_t atlas[8] = {255, 255, 255, 0, 255, 255, 255, 255};
+    material.baseColorTexture.setData("instance-ao-atlas", TextureData(2, 1, 8, ColorFormat::RGBA, 4, atlas));
+    contactCopy.textureRect = Rect(0.25f, 0.5f, 0, 0);
+    EXPECT_EQ(sample(), empty);
+    contactCopy.textureRect = Rect(0.75f, 0.5f, 0, 0);
+    EXPECT_EQ(sample(), solid);
+    contactCopy.color.w = 0;
+    EXPECT_EQ(sample(), empty);
+    EXPECT_EQ(steps(), 0u);
+}
+
+TEST_F(VertexColorEditing, SceneAoRequiresIndependentReceiversButObjectCanBakeASharedMask) {
+    const Entity floor = addGrid("Floor", 1);
+    InstancedMeshComponent batch;
+    batch.instances.resize(2);
+    batch.instances[1].position.x = 4;
+    scene()->addComponent<InstancedMeshComponent>(floor, batch);
+    vc::Op ao;
+    ao.type = vc::OpType::BakeAO;
+    ao.channels = vc::CHANNEL_A;
+    ao.sceneScope = true;
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.sceneScope = true;
+    request.path = "Batch.png";
+    request.size = 16;
+    request.rays = 1;
+    const auto vertices = edit(floor, {ao}, "Bake AO", false);
+    const auto texels = vce::bakeTextureAO(project.get(), sceneId, floor, request);
+    EXPECT_FALSE(vertices.ok);
+    EXPECT_FALSE(texels.ok);
+    EXPECT_NE(vertices.error.find("scope self"), std::string::npos) << vertices.error;
+    EXPECT_NE(texels.error.find("scope self"), std::string::npos) << texels.error;
+    EXPECT_EQ(steps(), 0u);
+    EXPECT_FALSE(fs::exists(project->getAssetsPath() / request.path));
+    EXPECT_EQ(colorsOf(floor), nullptr);
+    ao.sceneScope = false;
+    request.sceneScope = false;
+    EXPECT_TRUE(edit(floor, {ao}, "Bake AO", true).ok);
+    const auto shared = vce::bakeTextureAO(project.get(), sceneId, floor, request);
+    EXPECT_TRUE(shared.assigned) << shared.error;
+}
+
 TEST_F(VertexColorEditing, SceneAoChecksCancellationAndMaskBeforeCommitting) {
     const Entity mesh = addBox();
     auto& masks = scene()->getComponent<MeshComponent>(mesh).submeshes[0].material.pbr.edit().vertexColor;
@@ -310,6 +417,13 @@ TEST_F(VertexColorEditing, SceneAoRejectsChangedCastersAndReceiversBeforeAnyWrit
     });
     caster.submeshes[0].material.alphaMode = MaterialAlphaMode::MASK;
     reject([&]() { caster.submeshes[0].material.baseColorFactor.w = 0.0f; });
+    InstancedMeshComponent batch;
+    batch.instances.resize(2);
+    scene()->addComponent<InstancedMeshComponent>(box, batch);
+    auto& copy = scene()->getComponent<InstancedMeshComponent>(box).instances[1];
+    reject([&]() { copy.position.x += 1.0f; });
+    reject([&]() { copy.textureRect = Rect(0, 0, 0.5f, 1); });
+    reject([&]() { copy.visible = false; });
     caster.castShadows = false;
     request.dryRun = true;
     reject([&]() { caster.castShadows = true; });
@@ -629,7 +743,12 @@ TEST_F(VertexColorEditing, TextureAoCancelsDuringTracingAndRechecksBeforePublish
     EXPECT_FALSE(stopped.ok);
     EXPECT_FALSE(fs::exists(project->getAssetsPath() / request.path));
     request.progress = {};
-    for (bool cancelling : {true, false}) {
+    enum class Change { Cancel, Move, HideCopy, InstanceReceiver };
+    for (Change change : {Change::Cancel, Change::Move, Change::HideCopy, Change::InstanceReceiver}) {
+        const bool cancelling = change == Change::Cancel;
+        InstancedMeshComponent batch;
+        batch.instances.resize(2);
+        if (change == Change::HideCopy) scene()->addComponent<InstancedMeshComponent>(box, batch);
         struct Queue : EditorHost {
             std::promise<std::function<void()>> next;
             void enqueueMainThreadTask(std::function<void()> task) override { next.set_value(std::move(task)); }
@@ -653,6 +772,8 @@ TEST_F(VertexColorEditing, TextureAoCancelsDuringTracingAndRechecksBeforePublish
         ASSERT_TRUE(started.async) << started.error;
         EXPECT_EQ(calls, 0);
         if (cancelling) cancel = true;
+        else if (change == Change::HideCopy) scene()->getComponent<InstancedMeshComponent>(box).instances[1].visible = false;
+        else if (change == Change::InstanceReceiver) scene()->addComponent<InstancedMeshComponent>(floor, batch);
         else {
             auto& moved = scene()->getComponent<Transform>(box);
             moved.position.y += 1;
