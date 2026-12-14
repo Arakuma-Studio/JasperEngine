@@ -594,6 +594,15 @@ namespace {
         const std::filesystem::file_time_type writeTime = std::filesystem::last_write_time(path, timeError);
         const uintmax_t size = std::filesystem::file_size(path, sizeError);
 
+        // An FBX not imported yet (a fresh clone's first open, Play prepared before the import queue
+        // ran) has nothing to read: a load would only log that its import is missing, at every read.
+        // The import queue says what fails; a read once the import is there probes it.
+        if (timeError && editor::FbxImporter::isFbxFile(filename)){
+            static ModelProbe notImported;
+            notImported = ModelProbe();
+            return notImported;
+        }
+
         const std::string key = MeshSystem::getModelFilenameKey(filename) + (mergeStaticMeshes ? "|merged" : "") + (placed ? "|placed" : "");
         auto cached = modelProbes().find(key);
         if (cached != modelProbes().end() && !timeError && !sizeError &&
