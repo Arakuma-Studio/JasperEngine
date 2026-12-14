@@ -2034,6 +2034,7 @@ set(JASPERENGINE_SRCS
     core/render/AtmosphereQuality.cpp
     core/render/BufferRender.cpp
     core/render/CameraRender.cpp
+    core/render/CortaoRenderer.cpp
     core/render/DynamicResolutionController.cpp
     core/render/CpuSkin.cpp
     core/render/FramebufferRender.cpp

@@ -79,6 +79,7 @@ Run the generator and commit its output:
 | `docs/mcp/guide/html-ui-effects.md`, `docs/mcp/guide/img/effects/`, `engine/shaderlib/effects/LICENSE.shaders-com.txt` | `tools/htmlui/gen_effects_docs.py` |
 | `engine/core/htmlui/effects/BuiltinEffectManifests.gen.cpp` | `tools/htmlui/gen_effect_manifests.py` |
 | `engine/core/render/BlueNoise64.h` | `tools/gen_blue_noise.py` |
+| `engine/core/render/CortaoLut.h` | `python3 -I tools/gen_cortao_lut.py --source <CORTAO checkout at the pinned commit>` |
 | `tools/ci/unit-timings.json` | `python3 -I tools/ci/unit_split.py timings --out tools/ci/unit-timings.json --key core\|htmlui <whole runs' XML>` |
 | `editor/resources/vfx/patterns/`, `editor/resources/vfx/sprites/` | `python3 -I tools/vfx/gen_patterns.py` |
 | `editor/resources/vfx/thumbnails/*.png` | `tools/with-xvfb.sh jasperengine-editor vfx-library bake-thumbnails` |
