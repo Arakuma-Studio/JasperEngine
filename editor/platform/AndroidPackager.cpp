@@ -271,14 +271,14 @@ bool writeAndroidManifest(const AndroidPackage& package, const std::string& temp
         }
     }
     std::string permissions;
-    for (const std::string& permission : package.settings.permissions) {
-        const char* name = Exporter::androidPermissionName(permission);
-        if (name) permissions += std::string("    <uses-permission android:name=\"android.permission.") + name + "\" />\n";
-    }
-    // Project Settings > Native Plugins > Android: the permissions by full name, and the raw XML
-    // (code-free: a fragment with tools: merge rules makes the build compile, Exporter NativeNeeds)
-    for (const std::string& permission : package.settings.extraPermissions) {
-        if (permission.find_first_not_of(" \t") == std::string::npos) continue;
+    std::set<std::string> declared;
+    // Project Settings > Native Plugins > Android: the permissions by full name after the package's,
+    // each once, and the raw XML (code-free: a fragment with tools: merge rules makes the build
+    // compile, Exporter NativeNeeds)
+    std::vector<std::string> names = package.permissions;
+    names.insert(names.end(), package.settings.extraPermissions.begin(), package.settings.extraPermissions.end());
+    for (const std::string& permission : names) {
+        if (permission.find_first_not_of(" \t") == std::string::npos || !declared.insert(permission).second) continue;
         permissions += "    <uses-permission android:name=\"" + Exporter::escapeXml(permission) + "\" />\n";
     }
     const std::pair<const char*, const std::string*> fragments[] = {{"android.manifest_xml", &package.settings.manifestXml},
@@ -320,11 +320,6 @@ bool writeAndroidManifest(const AndroidPackage& package, const std::string& temp
     replaceAll(manifest, "{{MIN_SDK}}", std::to_string(package.settings.minSdk));
     replaceAll(manifest, "{{TARGET_SDK}}", std::to_string(package.settings.targetSdk));
     replaceAll(manifest, "{{LABEL}}", Exporter::escapeXml(package.label));
-    // a Development Build's player opens the remote console's loopback listener, which Android
-    // allows only with INTERNET (a normal permission: nothing is asked); a release package keeps
-    // exactly the project's (docs/specs/console-variables-and-remote-console.md R22)
-    if (package.debug && permissions.find("android.permission.INTERNET\"") == std::string::npos)
-        permissions += "    <uses-permission android:name=\"android.permission.INTERNET\" />\n";
     replaceAll(manifest, "{{PERMISSIONS}}", permissions);
     replaceAll(manifest, "{{ALLOW_BACKUP}}", package.settings.allowBackup ? "true" : "false");
     // (a runtime of an older editor has no marker, and no rule files)

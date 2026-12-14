@@ -247,6 +247,94 @@ class Builds(unittest.TestCase):
         for not_asks in ("engine/core/Foo.cpp", "editor/App.h", "engine/tests/core/Foo.h", "engine/renders/Foo.h", "docs/testing.md"):
             self.assertEqual(self.plan(not_asks).modules_off, "", not_asks)
 
+    def test_cmake_source_list_only_does_not_widen_everything(self):
+        with tempfile.TemporaryDirectory(prefix="cc-cmake-") as tmp:
+            repo = Path(tmp)
+            cc.git("init", "-q", "-b", "main", cwd=repo)
+            cc.git("config", "user.email", "t@t", cwd=repo)
+            cc.git("config", "user.name", "t", cwd=repo)
+            (repo / "CMakeLists.txt").write_text(
+                "set(EDITOR_SOURCES\n    ${EDITOR_DIR}/App.cpp\n)\n"
+                "option(JASPER_FOO \"foo\" ON)\n"
+            )
+            (repo / "editor" / "tests").mkdir(parents=True)
+            (repo / "editor" / "tests" / "EditorTests.cmake").write_text(
+                "target_sources(jasperengine-editor-tests PRIVATE\n    AppTest.cpp\n)\n"
+            )
+            cc.git("add", ".", cwd=repo)
+            cc.git("commit", "-q", "-m", "base", cwd=repo)
+            base = cc.git("rev-parse", "HEAD", cwd=repo).strip()
+
+            # Pure source-list additions do NOT trigger ALL_TRIGGERS or unit_all
+            (repo / "CMakeLists.txt").write_text(
+                "set(EDITOR_SOURCES\n    ${EDITOR_DIR}/App.cpp\n    ${EDITOR_DIR}/NewFeature.cpp\n)\n"
+                "option(JASPER_FOO \"foo\" ON)\n"
+            )
+            (repo / "editor" / "tests" / "EditorTests.cmake").write_text(
+                "target_sources(jasperengine-editor-tests PRIVATE\n    AppTest.cpp\n    NewFeatureTest.cpp\n)\n"
+            )
+            self.assertTrue(cc.cmake_source_list_only(repo, base, "CMakeLists.txt"))
+            self.assertTrue(cc.cmake_source_list_only(repo, base, "editor/tests/EditorTests.cmake"))
+            p = cc.Plan()
+            cc.plan_builds(["CMakeLists.txt", "editor/NewFeature.cpp", "editor/tests/EditorTests.cmake"],
+                           p, source_only_cmake=("CMakeLists.txt", "editor/tests/EditorTests.cmake"))
+            self.assertFalse(p.unit_all)
+            self.assertFalse(p.mcp_all)
+            self.assertIn("linux", p.builds)
+            self.assertIn("unit-tests", p.builds)
+            self.assertNotIn("web", p.builds)
+            self.assertNotIn("android", p.builds)
+
+            # Changing an option() or adding compile flags fails open (False)
+            (repo / "CMakeLists.txt").write_text(
+                "set(EDITOR_SOURCES\n    ${EDITOR_DIR}/App.cpp\n    ${EDITOR_DIR}/NewFeature.cpp\n)\n"
+                "option(JASPER_FOO \"foo\" OFF)\n"
+            )
+            self.assertFalse(cc.cmake_source_list_only(repo, base, "CMakeLists.txt"))
+            p2 = cc.Plan()
+            cc.plan_builds(["CMakeLists.txt", "editor/NewFeature.cpp"], p2)
+            self.assertTrue(p2.unit_all)
+            self.assertTrue(p2.mcp_all)
+
+    def test_the_engines_own_source_lists_are_source_only_and_its_settings_are_not(self):
+        # a PR adding one renderer to set(JASPERENGINE_SRCS ...) ran every HTML UI and unit test: the rule
+        # that keeps JASPERENGINE_* settings out also kept the engine's source lists out; and a "#" or "("
+        # in a string ("#pragma once\n") left every later line of the root CMakeLists.txt inside that string
+        engine = ("set(JASPERENGINE_SRCS\n    core/Engine.cpp\n)\n"
+                  "option(JASPERENGINE_FOO \"foo\" ON)\n"
+                  "set(JASPERENGINE_WERROR_FLAGS -Werror)\n"
+                  "set(JASPERENGINE_PCH_HEADER\n    core/Pch.h\n)\n"
+                  "list(APPEND JASPERENGINE_ASAN_RUNTIME_DLLS\n    asan.h\n)\n")
+        root = ("string(APPEND header \"#pragma once\\n\\n\")\n"
+                "string(FIND \"${text}\" \"vec3 waves(\" at)\n"
+                "set(JASPERENGINE_EDITOR_SOURCES\n    ${EDITOR_DIR}/App.cpp\n)\n")
+        with tempfile.TemporaryDirectory(prefix="cc-cmake-") as tmp:
+            repo = Path(tmp)
+            cc.git("init", "-q", "-b", "main", cwd=repo)
+            cc.git("config", "user.email", "t@t", cwd=repo)
+            cc.git("config", "user.name", "t", cwd=repo)
+            (repo / "engine").mkdir()
+            (repo / "engine" / "CMakeLists.txt").write_text(engine)
+            (repo / "CMakeLists.txt").write_text(root)
+            cc.git("add", ".", cwd=repo)
+            cc.git("commit", "-q", "-m", "base", cwd=repo)
+            base = cc.git("rev-parse", "HEAD", cwd=repo).strip()
+            for path, text, old, new, source_only in (
+                    ("engine/CMakeLists.txt", engine, "    core/Engine.cpp\n",
+                     "    core/Engine.cpp\n    core/render/CortaoRenderer.cpp\n", True),
+                    ("engine/CMakeLists.txt", engine, "    core/Engine.cpp\n", "", True),
+                    ("CMakeLists.txt", root, "    ${EDITOR_DIR}/App.cpp\n",
+                     "    ${EDITOR_DIR}/App.cpp\n    ${EDITOR_DIR}/NewFeature.cpp\n", True),
+                    ("engine/CMakeLists.txt", engine, "\"foo\" ON", "\"foo\" OFF", False),
+                    ("engine/CMakeLists.txt", engine, "-Werror)", "-Werror -Wshadow)", False),
+                    ("engine/CMakeLists.txt", engine, "    core/Pch.h\n", "    core/OtherPch.h\n", False),
+                    ("engine/CMakeLists.txt", engine, "    asan.h\n", "    asan.h\n    ubsan.h\n", False)):
+                (repo / path).write_text(text.replace(old, new))
+                self.assertEqual(cc.cmake_source_list_only(repo, base, path), source_only, (path, old, new))
+                self.assertEqual(cc.git_changes(base, repo).source_only_cmake, [path] if source_only else [],
+                                 (path, old, new))
+                (repo / path).write_text(text)
+
 
 DEPS = """\
 tests/core/CMakeFiles/jasperengine-core-tests.dir/FooTest.cpp.o: #deps 3, deps mtime 1 (VALID)
