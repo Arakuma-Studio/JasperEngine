@@ -211,12 +211,18 @@ bool CortaoRenderer::prepareTargets(CortaoView& view, const CortaoInputs& inputs
     return true;
 }
 
-TextureRender* CortaoRenderer::draw(CortaoView& view, const CortaoInputs& inputs, SSAOFrameStats& stats, TextureRender*& scalar){
+TextureRender* CortaoRenderer::draw(std::unique_ptr<CortaoView>& state, const CortaoInputs& inputs, SSAOFrameStats& stats, TextureRender*& scalar){
     const int width = inputs.depth->getWidth();
     const int height = inputs.depth->getHeight();
     const int rawWidth = inputs.halfResolution ? (width + 1) / 2 : width;
     const int rawHeight = inputs.halfResolution ? (height + 1) / 2 : height;
     const uint64_t key = ssao::estimatorKey(inputs.quality, inputs.depthPyramid, inputs.bentNormals);
+    // A missing program may keep a view on Classic for many frames.
+    if (width <= 0 || height <= 0 || !prepare(inputs, key))
+        return nullptr;
+    if (!state)
+        state = std::make_unique<CortaoView>();
+    CortaoView& view = *state;
 
     bool reuse = inputs.temporal && view.valid && view.frame + 1 == inputs.draw && view.camera == stats.camera &&
         view.estimator == key && view.halfResolution == inputs.halfResolution && view.gbuffer == inputs.gbuffer &&
@@ -224,8 +230,7 @@ TextureRender* CortaoRenderer::draw(CortaoView& view, const CortaoInputs& inputs
         view.history[view.read].framebuffer.isCreated() && view.history[view.read].texture()->getWidth() == width &&
         view.history[view.read].texture()->getHeight() == height && view.historyDepth.framebuffer.isCreated();
     view.valid = false;
-    if (width <= 0 || height <= 0 || !prepare(inputs, key) ||
-        !prepareTargets(view, inputs, width, height, rawWidth, rawHeight))
+    if (!prepareTargets(view, inputs, width, height, rawWidth, rawHeight))
         return nullptr;
 
     Matrix4 previousFromCurrent;

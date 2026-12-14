@@ -99,7 +99,7 @@ namespace jasperengine {
         CortaoRenderer& operator=(const CortaoRenderer&) = delete;
 
         // A failed pass leaves both consumers neutral. Never publish a partial chain.
-        TextureRender* draw(CortaoView& view, const CortaoInputs& inputs, SSAOFrameStats& stats, TextureRender*& scalar);
+        TextureRender* draw(std::unique_ptr<CortaoView>& state, const CortaoInputs& inputs, SSAOFrameStats& stats, TextureRender*& scalar);
     };
 
 }

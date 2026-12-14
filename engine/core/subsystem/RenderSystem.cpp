@@ -13491,6 +13491,7 @@ bool RenderSystem::renderClassicSSAO(CameraComponent& camera, TextureRender* dep
 TextureRender* RenderSystem::renderSSAO(CameraComponent& camera, TextureRender* depth, bool useGBufferNormal, bool scalarPost){
     SSAOFrameStats& stats = rv().ssaoStats;
     if (!depth){
+        rv().cortao.reset();
         stats.reason = "unavailable";
         return nullptr;
     }
@@ -13500,8 +13501,6 @@ TextureRender* RenderSystem::renderSSAO(CameraComponent& camera, TextureRender* 
         TextureRender* fine = useGBufferNormal ? &rv().gbufferFramebuffer.getRender().getColorAttachmentTexture(3) : normal;
         if (!cortaoRenderer)
             cortaoRenderer = std::make_unique<CortaoRenderer>();
-        if (!rv().cortao)
-            rv().cortao = std::make_unique<CortaoView>();
         const int quality = QualityResolver::ssaoQuality((int)scene->getSSAOQuality());
         const CortaoInputs inputs{
             camera.projectionMatrix, camera.viewMatrix, depth, normal, fine, useGBufferNormal,
@@ -13510,7 +13509,7 @@ TextureRender* RenderSystem::renderSSAO(CameraComponent& camera, TextureRender* 
             scene->isSSAOTemporal(), scalarPost, drawCount
         };
         TextureRender* scalar = nullptr;
-        rv().currentSSAOTexture = cortaoRenderer->draw(*rv().cortao, inputs, stats, scalar);
+        rv().currentSSAOTexture = cortaoRenderer->draw(rv().cortao, inputs, stats, scalar);
         if (rv().currentSSAOTexture){
             stats.quality = quality == 2 ? "high" : (quality == 1 ? "medium" : "low");
             if (ssaoShader || ssaoBlurShader)
@@ -13521,8 +13520,7 @@ TextureRender* RenderSystem::renderSSAO(CameraComponent& camera, TextureRender* 
 
     // Drop the previous view targets before allocating the fallback. Under
     // memory pressure, retaining even a partial history can prevent recovery.
-    if (rv().cortao && rv().cortao->raw.framebuffer.isCreated())
-        rv().cortao.reset();
+    rv().cortao.reset();
     // A depth variant or the CORTAO shaders may still be compiling. Only a
     // complete Classic evaluation of this camera can stand in for them.
     if (!renderClassicSSAO(camera, depth, useGBufferNormal)){
