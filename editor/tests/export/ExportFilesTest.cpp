@@ -5,8 +5,11 @@
 // one walker whose errors fail the export, copies that report failure, the folders an earlier
 // export left, and the engine workspaces' IDE output, never copied and never removed.
 
+#include "Exporter.h"
+#include "Project.h"
 #include "export/ExportFiles.h"
 
+#include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
 
 #include <gtest/gtest.h>
@@ -18,6 +21,32 @@ namespace ExportFilesTest_cpp {
 using namespace jasperengine::editor;
 using jasperengine::test::TestTempDir;
 namespace fs = std::filesystem;
+
+TEST(ExportFiles, CortaoNoticeShipsEvenWithoutAoShaders) {
+    TestTempDir dir("export-cortao");
+    const fs::path sdk = dir / "sdk";
+    const fs::path out = dir / "game";
+    const fs::path source = "shaderlib/LICENSE.CORTAO.txt";
+    const fs::path notice = "licenses/CORTAO-LICENSE.txt";
+    const std::string licence = TestTempDir::read(fs::path(JASPER_TEST_REPO_DIR) / "engine" / source);
+    ASSERT_NE(licence.find("Copyright (c) 2026 Daniel Isheden"), std::string::npos);
+    TestTempDir::write(sdk / source, licence);
+    TestTempDir::write(sdk / "core/spline/LICENSE.OpenEngine.txt", "spline");
+    TestTempDir::write(sdk / "core/lighting/LICENSE.dynamiclighting.txt", "lighting");
+    TestTempDir::write(out / notice, "stale");
+    Project project;
+    Exporter exporter;
+    std::string error;
+    ASSERT_TRUE(ExporterTestAccess::exportLicenses(exporter, project, sdk, out, error)) << error;
+    EXPECT_EQ(TestTempDir::read(sdk / notice), licence);
+    EXPECT_EQ(TestTempDir::read(out / notice), licence);
+
+    // A cached copy from the previous build must not hide a missing SDK notice.
+    fs::remove(sdk / source);
+    Exporter incomplete;
+    EXPECT_FALSE(ExporterTestAccess::exportLicenses(incomplete, project, sdk, out, error));
+    EXPECT_NE(error.find("LICENSE.CORTAO.txt"), std::string::npos) << error;
+}
 
 TEST(ExportFiles, OpenErrorsClassify) {
     // a folder that can't be read is left out with a warning; anything else stops the export
