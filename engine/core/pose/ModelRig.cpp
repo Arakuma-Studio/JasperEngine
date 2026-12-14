@@ -514,8 +514,9 @@ bool humanoidSidecarStamp(const std::string& modelPath, std::string& stamp, std:
 }
 
 PoseRigCache& PoseRigCache::shared(){
-    static PoseRigCache cache;
-    return cache;
+    // leaked (#1072): every Scene's destroy() prunes it, a game's static one's in the exit handlers too
+    static auto* cache = new PoseRigCache();
+    return *cache;
 }
 
 bool PoseRigCache::find(const std::string& modelPath, const std::string& sidecarStamp, const std::shared_ptr<const void>& source,

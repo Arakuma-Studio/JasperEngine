@@ -128,6 +128,10 @@ namespace jasperengine{
         // the scene of an RmlUi context a document system made (nullptr: none): the elements
         // that need their scene (<particle-system>) find it this way
         static Scene* sceneOfContext(const Rml::Context* context);
+        // Engine::systemShutdown: every scene still alive (a game's static Scene) lets go of its contexts
+        // and documents (destroy()) while the HTML UI layer exists, so the exit handlers that destroy
+        // it later find nothing of that layer to tear down
+        static void destroyAllContexts();
         // runtime entities a document made (a <particle-system>'s prefab): the editor does
         // not list them (nor their children) with what the game made
         void addRuntimeEntity(Entity entity);

@@ -592,12 +592,13 @@ MeshSystem::MeshSystem(Scene* scene): SubSystem(scene){
 }
 
 // the scenes that loaded a model in the background, for JASPER_MESH_LOAD_HOLD_FILE
+// (leaked, #1072: ~MeshSystem of a game's static Scene reads it in the exit handlers)
 static const std::string& meshLoadHoldFile(){
-    static const std::string file = [](){
+    static const std::string* file = [](){
         const char* value = std::getenv("JASPER_MESH_LOAD_HOLD_FILE");
-        return std::string(value ? value : "");
+        return new std::string(value ? value : "");
     }();
-    return file;
+    return *file;
 }
 
 static std::mutex& getMeshLoadHoldMutex(){
