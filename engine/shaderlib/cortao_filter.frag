@@ -26,19 +26,32 @@ void main(){
     bool upsample = any(notEqual(sourceSize, targetSize));
 
     ivec2 pixel = cortaoPixel(v_texcoord, targetSize);
-    ivec2 centre = cortaoFullPixel(pixel, targetSize);
-    vec3 position, normal;
-    if (!cortaoSurface(centre, position, normal)){
-        frag_color = cortaoOpen();
-        return;
-    }
-
     ivec2 base = pixel;
     if (upsample){
         if (vertical)
             base.y >>= 1;
         else
             base.x >>= 1;
+    }
+    // Five open scalar taps resolve to white even if the surface guide
+    // rejects them all. Directions still need that guide on open surfaces.
+    if (cortao.options.y < 0.5){
+        float visibility = 1.0;
+        for (int i = -2; i <= 2; ++i){
+            ivec2 tap = clamp(base + axis * i, ivec2(0), sourceSize - 1);
+            ivec2 texel = cortaoFlip(tap, sourceSize.y);
+            visibility = min(visibility, texelFetch(sampler2D(u_aoTexture, u_ao_smp), texel, 0).r);
+        }
+        if (visibility == 1.0){
+            frag_color = vec4(1.0);
+            return;
+        }
+    }
+    ivec2 centre = cortaoFullPixel(pixel, targetSize);
+    vec3 position, normal;
+    if (!cortaoSurface(centre, position, normal)){
+        frag_color = cortaoOpen();
+        return;
     }
     float width = max(2.0 * dot(cortaoHalfPixel(position), vec2(axis)), 1e-10);
     vec4 sum = vec4(0.0);
