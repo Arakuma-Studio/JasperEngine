@@ -197,16 +197,23 @@ namespace {
         return a.getX() == b.getX() && a.getY() == b.getY() && a.getWidth() == b.getWidth() && a.getHeight() == b.getHeight();
     }
 
-    bool sameResult(const SafeAreaResult& a, const SafeAreaResult& b){
-        if (!sameRect(a.safeArea, b.safeArea) || !sameRect(a.deviceSafeArea, b.deviceSafeArea) ||
-            !sameRect(a.safeAreaPixels, b.safeAreaPixels) || a.extraInsets != b.extraInsets ||
-            a.cutouts.size() != b.cutouts.size()){
-            return false;
-        }
-        for (size_t i = 0; i < a.cutouts.size(); i++){
-            if (!sameRect(a.cutouts[i], b.cutouts[i])) return false;
+    bool sameCutoutRects(const std::vector<Rect>& a, const std::vector<Rect>& b){
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); i++){
+            if (!sameRect(a[i], b[i])) return false;
         }
         return true;
+    }
+
+    // every member: the bindings name all of SafeAreaResult's, so a member added to it does not
+    // compile here until it is compared (#1150: the insets were left out, and a resize that kept the
+    // rectangle kept the old insets)
+    bool sameResult(const SafeAreaResult& a, const SafeAreaResult& b){
+        const auto& [safeA, deviceA, insetsA, deviceInsetsA, extraA, pixelsA, cutoutsA, emptyA, largeA, wideA, tallA] = a;
+        const auto& [safeB, deviceB, insetsB, deviceInsetsB, extraB, pixelsB, cutoutsB, emptyB, largeB, wideB, tallB] = b;
+        return sameRect(safeA, safeB) && sameRect(deviceA, deviceB) && insetsA == insetsB && deviceInsetsA == deviceInsetsB &&
+               extraA == extraB && sameRect(pixelsA, pixelsB) && sameCutoutRects(cutoutsA, cutoutsB) && emptyA == emptyB &&
+               largeA == largeB && wideA == wideB && tallA == tallB;
     }
 
     // [left, top, right, bottom] edges of a rectangle
