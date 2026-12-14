@@ -8,7 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <unordered_map>
+#include <numeric>
 
 using namespace jasperengine;
 
@@ -77,22 +77,48 @@ void VisibleList::cull(const VisibleFrustum& frustum, const VisibleCandidate* ca
 
 void VisibleList::groupBatches(const int* priorities, const uint64_t* keys, size_t count, std::vector<uint32_t>& order){
     order.resize(count);
-    // each draw's group: the position of the first draw of its key in its priority run, then its own
-    std::vector<std::pair<uint32_t, uint32_t>> groups(count);
-    std::unordered_map<uint64_t, uint32_t> firstOf;
-    for (size_t i = 0; i < count; i++){
-        if (i > 0 && priorities[i] != priorities[i - 1])
-            firstOf.clear();
-        uint32_t first = (uint32_t)i;
-        if (keys[i] != 0)
-            first = firstOf.emplace(keys[i], (uint32_t)i).first->second;
-        groups[i] = {first, (uint32_t)i};
-        order[i] = (uint32_t)i;
+    size_t begin = 0;
+    while (begin < count){
+        // The caller retains order across passes. Use its tail for this run's keyed draws
+        // so a queue with instancing off needs only the identity permutation.
+        size_t end = begin;
+        do {
+            order[end] = (uint32_t)end;
+            if (keys[end] != 0)
+                order.push_back((uint32_t)end);
+            end++;
+        } while (end < count && priorities[end] == priorities[begin]);
+
+        if (order.size() > count + 1){
+            std::sort(order.data() + count, order.data() + order.size(), [keys](uint32_t a, uint32_t b){
+                return keys[a] == keys[b] ? a < b : keys[a] < keys[b];
+            });
+            // Equal keys now follow their first draw in queue order. Each unbatched draw
+            // stays its own first, including every zero key.
+            bool repeated = false;
+            for (size_t i = count + 1; i < order.size(); i++){
+                const uint32_t previous = order[i - 1];
+                const uint32_t current = order[i];
+                if (keys[current] == keys[previous]){
+                    order[current] = order[previous];
+                    repeated = true;
+                }
+            }
+            if (repeated){
+                // Sort the entire run by (first draw, original index) to keep both orders stable.
+                order.resize(count + (end - begin));
+                uint32_t* grouped = order.data() + count;
+                uint32_t* groupedEnd = order.data() + order.size();
+                std::iota(grouped, groupedEnd, (uint32_t)begin);
+                std::sort(grouped, groupedEnd, [&order](uint32_t a, uint32_t b){
+                    return order[a] == order[b] ? a < b : order[a] < order[b];
+                });
+                std::copy(grouped, groupedEnd, order.data() + begin);
+            }
+        }
+        order.resize(count);
+        begin = end;
     }
-    // (unique pairs: deterministic)
-    std::sort(order.begin(), order.end(), [&groups](uint32_t a, uint32_t b){
-        return groups[a] < groups[b];
-    });
 }
 
 uint32_t VisibleList::mixKey(uint32_t key, uint64_t value){

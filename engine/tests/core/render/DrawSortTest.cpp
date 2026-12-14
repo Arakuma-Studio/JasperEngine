@@ -9,6 +9,7 @@
 // transparent planes with GPU Instancing on and off: the same image).
 
 #include "render/VisibleList.h"
+#include "support/AllocationCounter.h"
 
 #include <gtest/gtest.h>
 
@@ -30,6 +31,40 @@ TEST(DrawSort, PriorityRunsKeepTheirPlace){
     // equal keys in two priorities stay in their own (stencil writers before their readers)
     const std::vector<uint32_t> order = drawSortGroup({-1, -1, 0, 0, 0, 1}, {5, 6, 5, 6, 5, 5});
     EXPECT_EQ(order, (std::vector<uint32_t>{0, 1, 2, 4, 3, 5}));
+}
+
+TEST(DrawSort, ReturningToAPriorityStartsANewRun){
+    // Same low bits, different pipelines. The second run of priority 2 sees key 7 first.
+    constexpr uint64_t other = (1ull << 32) | 7;
+    const auto order = drawSortGroup({2, 2, 2, 2, 2, 2, 2, -1, 2, 2, 2, 2, 2},
+                                     {other, 0, 7, other, 0, 7, other, 7, 7, other, 0, other, 7});
+    EXPECT_EQ(order, (std::vector<uint32_t>{0, 3, 6, 1, 2, 5, 4, 7, 8, 12, 9, 11, 10}));
+}
+
+TEST(DrawSort, GroupsBatchesWithoutAllocatingAfterWarmup){
+    const std::vector<int> priorities(256, 0);
+    std::vector<uint64_t> keys(priorities.size(), 0);
+    std::vector<uint32_t> order;
+    auto checkWarmPass = [&]{
+        VisibleList::groupBatches(priorities.data(), keys.data(), keys.size(), order);
+        testsupport::ThreadAllocationCount allocations;
+        VisibleList::groupBatches(priorities.data(), keys.data(), keys.size(), order);
+        if (testsupport::countsAllocations()){
+            EXPECT_EQ(allocations.count(), 0u);
+        }
+    };
+    checkWarmPass();
+    ASSERT_EQ(order.size(), keys.size());
+    for (size_t i = 0; i < order.size(); i++)
+        EXPECT_EQ(order[i], i);
+
+    for (size_t i = 0; i < keys.size(); i++)
+        keys[i] = i % 17;
+    checkWarmPass();
+    ASSERT_EQ(order.size(), keys.size());
+    EXPECT_EQ(order[0], 0u);
+    EXPECT_EQ(order[1], 1u);
+    EXPECT_EQ(order[2], 18u);
 }
 
 TEST(DrawSort, UnbatchedDrawsStayInPlace){
