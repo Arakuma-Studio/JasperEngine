@@ -283,8 +283,8 @@ namespace {
     }
 
     void vcCommit(Project* project, uint32_t sceneId, VcEditPlan& plan, jasperengine::editor::vertexcolor::EditResult& result) {
-        if (!result.ok || plan.dryRun) return;
-        // a job's result applies only to what it started from
+        if (!result.ok || (plan.dryRun && !plan.bakeScene)) return;
+        // A bake preview also depends on the channel mapping and paint it started from.
         for (const VcWorkItem& item : plan.items) {
             if (item.aoMask) {
                 const auto targets = jasperengine::editor::vertexcolor::listTargets(project, sceneId, item.ref.entity);
@@ -307,6 +307,7 @@ namespace {
                 return;
             }
         }
+        if (plan.dryRun) return;
         CommandHistory* history = CommandHandle::get(sceneId);
         const size_t mark = history->mark();
         auto rollback = [&](const std::string& error) {
