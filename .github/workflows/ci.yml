@@ -91,9 +91,6 @@ env:
   # (MSVC has no such level: Windows keeps /Z7). build-release.yml's editors and players, local builds and
   # users' exported games keep full debug information
   JASPERENGINE_DEBUG_INFO: lines
-  # lld for Linux CI Release links (tools/build.sh applies it to the linux image only; build-release.yml
-  # keeps the toolchain default)
-  JASPERENGINE_LINKER: LLD
 
 defaults:
   run:

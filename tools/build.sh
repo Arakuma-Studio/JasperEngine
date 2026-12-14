@@ -490,11 +490,12 @@ fi
 DEBUG_INFO="${JASPERENGINE_DEBUG_INFO:-full}"
 [[ "$DEBUG_INFO" =~ ^(full|lines)$ ]] || { echo "build.sh: JASPERENGINE_DEBUG_INFO is full or lines, got '$DEBUG_INFO'" >&2; exit 2; }
 OPTION_FLAGS="$OPTION_FLAGS -DJASPERENGINE_DEBUG_INFO=$DEBUG_INFO"
-# JASPERENGINE_LINKER=LLD (CI Linux Release builds, engine/cmake/JasperLinker.cmake): only for
-# the linux image (Emscripten and Android toolchains reject non-AUTO/DEFAULT linker overrides).
+# Optional linker override (engine/cmake/JasperLinker.cmake): only for non-shipped linux targets
+# (Emscripten/Android reject it, and shipped Linux GCC Release builds use -flto=auto which ld.lld cannot link).
+LINKER_FLAGS=""
 if [[ "$IMAGE_TARGET" == linux && -n "${JASPERENGINE_LINKER:-}" ]]; then
     [[ "$JASPERENGINE_LINKER" =~ ^(AUTO|DEFAULT|LLD|MOLD|GOLD)$ ]] || { echo "build.sh: JASPERENGINE_LINKER is AUTO|DEFAULT|LLD|MOLD|GOLD, got '$JASPERENGINE_LINKER'" >&2; exit 2; }
-    OPTION_FLAGS="$OPTION_FLAGS -DJASPERENGINE_LINKER=$JASPERENGINE_LINKER"
+    LINKER_FLAGS="-DJASPERENGINE_LINKER=$JASPERENGINE_LINKER"
 fi
 VARIANT="$CXX_SUFFIX$VARIANT"
 
@@ -518,7 +519,7 @@ linux)
         python3 tools/check-cxx-subset.py
         python3 tools/check-pollers.py
         python3 tools/check_event_clears.py
-        cmake --preset $PRESET -B $OUT/$EDITOR_DIR -DCMAKE_BUILD_TYPE=$BT $OPTION_FLAGS \
+        cmake --preset $PRESET -B $OUT/$EDITOR_DIR -DCMAKE_BUILD_TYPE=$BT $OPTION_FLAGS $LINKER_FLAGS \
             -DJASPERENGINE_WERROR=$WERROR_VALUE \
             -DCMAKE_INSTALL_PREFIX=$OUT/$EDITOR_DIR-install $CCACHE_FLAGS
         cmake --build $OUT/$EDITOR_DIR --target $EDITOR_TARGET $JOBS_FLAG
@@ -798,11 +799,11 @@ unit-tests)
         }
         if [[ $CORE == 1 ]]; then
             cmake --preset $CORE_PRESET -S engine -B $CORE_DIR -DCMAKE_BUILD_TYPE=$BT -DGRAPHIC_BACKEND=$LINUX_BACKEND \
-                $OPTION_FLAGS -DJASPERENGINE_WARNINGS=ON -DJASPERENGINE_WERROR=$WERROR_VALUE $DEV_ENGINE_FLAGS $CCACHE_FLAGS
+                $OPTION_FLAGS $LINKER_FLAGS -DJASPERENGINE_WARNINGS=ON -DJASPERENGINE_WERROR=$WERROR_VALUE $DEV_ENGINE_FLAGS $CCACHE_FLAGS
             build_tests $CORE_DIR jasperengine-core-tests
         fi
         if [[ $EDITOR == 1 ]]; then
-            cmake --preset $EDITOR_PRESET -B $EDITOR_DIR -DCMAKE_BUILD_TYPE=$BT $OPTION_FLAGS \
+            cmake --preset $EDITOR_PRESET -B $EDITOR_DIR -DCMAKE_BUILD_TYPE=$BT $OPTION_FLAGS $LINKER_FLAGS \
                 -DJASPERENGINE_WERROR=$WERROR_VALUE $CCACHE_FLAGS
             build_tests $EDITOR_DIR jasperengine-editor-tests
         fi
@@ -864,7 +865,7 @@ htmlui-tests)
     HTMLUI_PERF_FILTER='*Perf*.*:CompatFocusTest.PerFrameCost'
     run bash -euo pipefail -c "
         cmake --preset engine-linux-release -S engine -B $TESTS_DIR -DCMAKE_BUILD_TYPE=$BT \
-            -DJASPERENGINE_HTMLUI_TESTS=ON -DGRAPHIC_BACKEND=$HTMLUI_BACKEND $OPTION_FLAGS $ENGINE_WARNING_FLAGS $DEV_ENGINE_FLAGS $CCACHE_FLAGS
+            -DJASPERENGINE_HTMLUI_TESTS=ON -DGRAPHIC_BACKEND=$HTMLUI_BACKEND $OPTION_FLAGS $LINKER_FLAGS $ENGINE_WARNING_FLAGS $DEV_ENGINE_FLAGS $CCACHE_FLAGS
         cmake --build $TESTS_DIR --target jasperengine-htmlui-tests $JOBS_FLAG
         [[ '${RUN:-1}' == 0 ]] && exit 0
         set -f  # a --gtest_filter pattern is not a glob
@@ -897,7 +898,7 @@ htmlui-editor-tests)
     BT="${BUILD_TYPE:-Release}"
     run bash -euo pipefail -c "
         cmake --preset linux-release -B $OUT/editor -DCMAKE_BUILD_TYPE=$BT -DJASPERENGINE_HTMLUI_EDITOR_TESTS=ON \
-            $OPTION_FLAGS -DJASPERENGINE_WERROR=$WERROR_VALUE -DCMAKE_INSTALL_PREFIX=$OUT/editor-install $CCACHE_FLAGS
+            $OPTION_FLAGS $LINKER_FLAGS -DJASPERENGINE_WERROR=$WERROR_VALUE -DCMAKE_INSTALL_PREFIX=$OUT/editor-install $CCACHE_FLAGS
         cmake --build $OUT/editor --target jasperengine-editor jasperengine-htmlui-editor-tests $JOBS_FLAG
         [[ '${RUN:-1}' == 0 ]] && exit 0
         set -f  # a --gtest_filter pattern is not a glob

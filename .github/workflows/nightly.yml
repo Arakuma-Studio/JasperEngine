@@ -44,7 +44,6 @@ env:
   KEEP_GOING: 1
   JASPERENGINE_PCH: "OFF"
   JASPERENGINE_DEBUG_INFO: lines
-  JASPERENGINE_LINKER: LLD
 
 concurrency:
   group: nightly-${{ github.ref }}
