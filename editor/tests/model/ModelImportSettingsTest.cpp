@@ -8,6 +8,10 @@
 
 #include "model/ModelImportSettings.h"
 
+#include <algorithm>
+#include <optional>
+#include <string>
+
 namespace ModelImportSettingsTest_cpp {
 
 using namespace jasperengine;
@@ -233,6 +237,45 @@ TEST(ModelImportSettings, PreserveHierarchyForNewModelsMissingKeyIsOff){
     ModelProjectSettings decoded;
     decodeModelProjectSettings(encoded, decoded);
     EXPECT_TRUE(decoded.preserveHierarchyForNewModels);
+}
+
+// Collapse Single Root (spec S94 F51): the model's, one value for every platform; a missing key
+// is the project's, and a project without the key keeps it off (its imports stay as they were)
+TEST(ModelImportSettings, CollapseSingleRootIsTheModelsAndOffWhenMissing){
+    ModelImportSettings missing;
+    ASSERT_TRUE(ModelImportSettings::parse(YAML::Load("version: 1\n"), missing));
+    EXPECT_FALSE(missing.collapseSingleRoot.has_value());
+    EXPECT_TRUE(missing.isDefault());
+
+    ModelImportSettings set;
+    ASSERT_TRUE(ModelImportSettings::parse(YAML::Load("version: 1\ncollapseSingleRoot: true\n"), set));
+    ASSERT_TRUE(set.collapseSingleRoot.has_value());
+    EXPECT_TRUE(*set.collapseSingleRoot);
+    EXPECT_FALSE(set.isDefault());
+    const YAML::Node unknown = set.unknown;
+    EXPECT_FALSE(unknown && unknown.IsMap() && unknown["collapseSingleRoot"]) << "a known key, not kept as unknown";
+    ModelImportSettings back;
+    ASSERT_TRUE(ModelImportSettings::parse(set.serialize(), back));
+    EXPECT_EQ(back.collapseSingleRoot, std::optional<bool>(true));
+
+    ModelImportSettings perPlatform;
+    std::string error;
+    EXPECT_FALSE(ModelImportSettings::parse(YAML::Load("version: 1\nplatforms:\n  mobile: {override: true, collapseSingleRoot: true}\n"),
+                                            perPlatform, &error));
+    EXPECT_NE(error.find("collapseSingleRoot"), std::string::npos) << error;
+    EXPECT_TRUE(validateModelSettingsField("collapseSingleRoot", YAML::Node(true), error)) << error;
+    EXPECT_NE(std::find(modelImporterKeys().begin(), modelImporterKeys().end(), "collapseSingleRoot"), modelImporterKeys().end());
+
+    ModelProjectSettings project;
+    decodeModelProjectSettings(YAML::Load("cacheSizeMB: 512\n"), project);
+    EXPECT_FALSE(project.collapseSingleRoot) << "an older project imports its FBX models as it did";
+    EXPECT_FALSE(encodeModelProjectSettings(project)["collapseSingleRoot"]);
+    project.collapseSingleRoot = true;
+    const YAML::Node encoded = encodeModelProjectSettings(project);
+    ASSERT_TRUE(encoded["collapseSingleRoot"]);
+    ModelProjectSettings decoded;
+    decodeModelProjectSettings(encoded, decoded);
+    EXPECT_TRUE(decoded.collapseSingleRoot);
 }
 
 // #95: Scale Factor, a setting of the model (one size for every platform), above 0; 1 (or none)

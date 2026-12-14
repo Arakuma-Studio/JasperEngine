@@ -4246,7 +4246,7 @@ void editor::App::setupRecorder() {
         height = static_cast<int>(framebuffer->getHeight());
         return true;
     };
-    input.assetsIdle = []() { return ShaderPool::isCreationIdle() && TextureDataPool::getLoadingCount() == 0; };
+    input.assetsIdle = []() { return Engine::isSettledForCapture(); };
     // one undo step (Edit > Undo removes the recording)
     input.writer = [this](const std::filesystem::path& path, const std::string& text, std::string& error) {
         return ProjectFileWrites::writeUndoable(&project, {{path, text}}, error, nullptr, nullptr, {}, false,
@@ -4409,6 +4409,8 @@ void editor::App::updateHubCreation() {
             models.animationEntities = AnimationEntitiesMode::Auto;
             // S94 F44: and keeps every model's node hierarchy, as Unity's Preserve Hierarchy
             models.preserveHierarchyForNewModels = true;
+            // S94 F51: and imports an FBX of one top node as Unity does (Preserve Hierarchy off)
+            models.collapseSingleRoot = true;
             project.setModelSettings(models);
             project.saveProject();
             project.writeVersionControlMetadata();
