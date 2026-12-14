@@ -6,6 +6,7 @@
 #include "util/FileUtils.h"
 #include "util/SafeWrite.h"
 #include "asset/ExcludedFolders.h"
+#include "io/AtomicFile.h"
 
 #include <algorithm>
 #include <cstring>
@@ -121,6 +122,9 @@ WalkResult walk(const fs::path& root, const DirFilter& filter, const Visitor& vi
             if (rel.empty()) continue;
             // Excluded Folders never ship; asked with the plain path (the long form is not under the project root)
             if (ExcludedFolders::isExcluded(root / rel)) continue;
+            // an atomic write in flight (io/AtomicFile.h) is no file of the tree: it is renamed
+            // over its target a moment later
+            if (io::isTemporarySiblingName(FileUtils::pathToUtf8(entry.path().filename()))) continue;
             std::error_code statusError;
             const fs::file_status linkStatus = entry.symlink_status(statusError);
             if (statusError) {
@@ -153,6 +157,12 @@ bool copyFile(const fs::path& from, const fs::path& to, std::string& error) {
     if (!ec) fs::copy_file(longPath(from), longPath(to), fs::copy_options::overwrite_existing, ec);
     if (ec) {
         error = "Failed to copy " + text(from) + " to " + text(to) + ": " + ec.message();
+        // listed, then gone before its copy: still a failure (the build would ship without it),
+        // said as what happened rather than as a missing destination
+        std::error_code gone;
+        if (ec == std::errc::no_such_file_or_directory && !fs::exists(fs::symlink_status(longPath(from), gone)) && !gone) {
+            error += " (" + text(from.filename()) + " was removed or renamed while the export ran: export again)";
+        }
         return false;
     }
     return true;

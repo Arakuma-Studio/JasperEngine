@@ -4618,6 +4618,9 @@ void editor::Exporter::walkTree(const fs::path& root, const TreeVisitor& visit, 
             const fs::path relPath = relDir / name;
             // Excluded Folders never ship (docs/specs/excluded-folders.md); false out of the project
             if (ExcludedFolders::isExcluded(dir / name)) continue;
+            // the editor's own save in flight (io/AtomicFile.h): renamed over its file a moment
+            // later, so never shipped, and copying it would fail once it is gone
+            if (io::isTemporarySiblingName(FileUtils::pathToUtf8(name))) continue;
             const bool link = watch::isLink(entry);
             const fs::path real = link ? safewrite::resolvedPath(dir / name) : branch.back() / name;
             std::error_code typeError;
