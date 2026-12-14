@@ -236,3 +236,51 @@ The patch:
 
 Status: local; upstream may want it (any sokol user reading back before `sg_commit` on Metal
 deadlocks). Every sokol update re-applies it.
+
+## A frame holds an in-flight count on Metal
+
+The hazard:
+
+- On Metal, a frame takes one count of the in-flight semaphore when its first pass opens a command buffer.
+- `sg_commit` rotates the frame's uniform buffer slot and garbage-collects by frame count, whether or not the frame
+  took a count.
+- So after a frame without a pass, the next frame's first pass waits only for the frame two back. It writes the
+  uniform buffer slot, and frees what the frame before it released, while that frame's command buffer may still be
+  reading them on the GPU. Its passes then draw with another frame's uniforms.
+
+On a paravirtual macOS device, a Title Art job blocked for one frame on a shader being created left exactly such a
+frame. Whole renders came out blank or as another render, about a hundred times a run.
+
+The patch:
+
+- Every `sg_commit` holds one count. A frame that opened no command buffer commits an empty one, taking the count
+  through the semaphore and giving it back from its completion handler, as its first pass would have.
+- So the uniform buffer slot and the deferred releases of frame F are never reused while a command buffer of F is in
+  flight.
+- `_sg_mtl_backend_t` gains `frame_holds_count`: set where `_sg_mtl_begin_pass` opens a command buffer, and cleared at
+  the commit.
+
+How it composes with the mid-frame flush (above):
+
+- A frame that flushed already holds a count from each command buffer it opened, so it commits no empty one, even
+  when `sg_flush` left `cmd_buffer` nil and no pass came after.
+- The rotation and the collection still run once per `sg_commit`.
+
+Cost:
+
+- Nothing for a frame with a pass.
+- A frame without a pass pays one empty command buffer. It waits only while two command buffers are in flight,
+  which is the wait the frame needs.
+
+Upstream:
+
+- Upstream asserted that a frame has a command buffer (`_sg_mtl_commit`) until the version vendored on 2026-06-11
+  (376a32706f). That version commits a frame without one, but still rotates and collects. The hazard is upstream's
+  too.
+- The engine guarded only the release half, and only for a hidden window: `Engine::systemUpdate` waits for the GPU
+  (`jasperengine_sg_wait_gpu_idle`, `sokol.cpp`). That wait is now redundant and is left for a follow-up.
+
+Marked `JasperEngine: a frame holds an in-flight count (PATCHES.md)`.
+
+Status: local; upstream may want it (any sokol user that commits a frame without a pass on Metal).
+Every sokol update re-applies it.
