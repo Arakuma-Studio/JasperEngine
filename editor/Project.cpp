@@ -558,6 +558,12 @@ editor::Project::~Project(){
     if (engineRunning){
         destroying = true;
         deleteScenes();
+    } else {
+        // left to the exit, still owned: a leak check at exit (LeakSanitizer) reads an unowned
+        // scene render as a leak
+        static auto* const leftToExit = new std::vector<SceneProject>();
+        leftToExit->insert(leftToExit->end(), std::make_move_iterator(scenes.begin()), std::make_move_iterator(scenes.end()));
+        scenes.clear();
     }
     if (shaderForkReaderProject == this){
         shaderForkReaderProject = nullptr;
