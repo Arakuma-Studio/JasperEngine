@@ -110,6 +110,8 @@ namespace jasperengine {
         static void logNotLoaded(const char* when, size_t loaded, size_t total);
 #endif
         static size_t loadingCount;
+        // getShaderWorkStamp at the last progress
+        static uint64_t loadingShaderWork;
         static double loadingProgressTime;
         static float loadingProgress;
         static int loadingHolds;
@@ -150,7 +152,11 @@ namespace jasperengine {
         static void raiseLoadingScene();
         static void startLoading(uint32_t id);
         static void resetLoadProgress();
+        // moves when a shader, pipeline or warm draw is made or the number waiting changes
+        static uint64_t getShaderWorkStamp();
         static bool isLoadProgressing(size_t loaded, double now);
+        // the first objects of the current stack still loading, by name
+        static std::string describeStillLoading(size_t notLoaded);
         static void getLoadCount(uint32_t id, size_t& loaded, size_t& total);
 
         static Preload* findPreload(uint32_t id);
@@ -208,7 +214,8 @@ namespace jasperengine {
         static void setLoadingDelay(float seconds);
         static float getLoadingDelay();
 
-        // Seconds without load progress before a load stops waiting.
+        // Seconds without load progress (no object finishing, no shader or pipeline made, no texture
+        // decoding) before a load stops waiting: the scenes are shown, what is left goes on loading.
         static void setLoadingTimeout(float seconds);
         static float getLoadingTimeout();
 

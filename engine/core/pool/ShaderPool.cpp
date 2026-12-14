@@ -1765,7 +1765,11 @@ bool ShaderPool::isShaderCreationRunning(){
 }
 
 bool ShaderPool::isCreationIdle(){
-    return getPendingShaderCount() == 0 && (!shaderBuildsPendingFn || shaderBuildsPendingFn() == 0) && SystemRender::isGpuCreationIdle();
+    return getPendingShaderCount() == 0 && getBuilderPendingCount() == 0 && SystemRender::isGpuCreationIdle();
+}
+
+size_t ShaderPool::getBuilderPendingCount(){
+    return shaderBuildsPendingFn ? shaderBuildsPendingFn() : 0;
 }
 
 bool ShaderPool::isRuntimeCompilationSupported(){
