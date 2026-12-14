@@ -149,6 +149,9 @@ std::string editor::Project::shaderListContext() const {
     text += PlayerRuntimes::editorVersion() + '\n';
     addFileStamp(text, FileUtils::pathToGenericUtf8(FileUtils::getExecutablePath()), FileUtils::getExecutablePath());
     text += std::to_string(static_cast<int>(getMobilePbrTier())) + '\n';
+    // Closed scenes must be reconsidered when the project's tier caps, effect switches
+    // or thermal response change, even if neither the scene nor a script was edited.
+    text += getDeviceSettings().toJson() + '\n';
 
     // the prefabs every scene can spawn start from these (collectAllPrefabs, which reads their files)
     std::vector<std::string> prefabs;

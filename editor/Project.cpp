@@ -5092,10 +5092,7 @@ void editor::Project::collectSceneShaderKeys(const SceneProject* sceneProject, s
         }
     }
 
-    if (scene->isSSAOEnabled()) {
-        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO, 0));
-        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, 0));
-    }
+    ShaderVariantCollector::addSSAOKeys(*scene, keys);
 
     if (scene->isSSREnabled()) {
         keys.insert(ShaderPool::getShaderKey(ShaderType::SSR, 0));
@@ -5188,6 +5185,7 @@ void editor::Project::collectSavedShaderKeys(const SceneProject* sceneProject, s
 struct editor::Project::ShaderKeyPrefabs {
     const Project* project = nullptr;
     std::vector<ShaderVariantContent> prefabContents;
+    ScriptedSSAO scriptedSSAO;
     std::vector<std::unique_ptr<EntityRegistry>> fileRegistries;
     std::vector<std::unique_ptr<Scene>> previewScenes;
     std::set<fs::path> loadedBefore;
@@ -5225,9 +5223,37 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
     for (const auto& [path, asset] : prefabAssets) {
         loadedBefore.insert(path);
     }
+    const bool cacheFiles = usesProjectFileList();
+    // Like prefabs, a script can affect every scene. Check its Lua properties and C++
+    // setters together once per pass over the project, even when no scene starts with AO.
+    auto scanSSAO = [&](const std::string& code) {
+        if (code.find("ssao") == std::string::npos && code.find("setSSAO") == std::string::npos) return;
+        auto names = [&](const char* property, const char* setter) {
+            return code.find(property) != std::string::npos || code.find(setter) != std::string::npos;
+        };
+        ScriptedSSAO& switches = gathered->scriptedSSAO;
+        switches.enabled = switches.enabled || names("ssaoEnabled", "setSSAOEnabled");
+        switches.method = switches.method || names("ssaoMethod", "setSSAOMethod");
+        switches.quality = switches.quality || names("ssaoQuality", "setSSAOQuality");
+        switches.bentNormals = switches.bentNormals || names("ssaoBentNormals", "setSSAOBentNormals");
+        switches.depthPyramid = switches.depthPyramid || names("ssaoDepthPyramid", "setSSAODepthPyramid");
+        switches.temporal = switches.temporal || names("ssaoTemporal", "setSSAOTemporal");
+    };
+    if (cacheFiles) {
+        for (const auto& entry : projectScriptTexts()) scanSSAO(entry.second.second);
+    } else {
+        for (const std::string& code : readProjectScripts()) scanSSAO(code);
+    }
+    // Lua can also ship from the external roots tracked by shaderListContext.
+    for (const fs::path& root : {getAssetsPath(), getLuaPath()}) {
+        if (projectPath.empty() || !spelledBelowRoot(root, projectPath).empty()) continue;
+        for (const fs::path& script : ProjectChecks::findProjectFiles(root, {".lua"})) {
+            std::string code;
+            if (ProjectChecks::readFile(script, code)) scanSSAO(code);
+        }
+    }
     // a file read before, unchanged with every .material file, is not read again (the file list's
     // serials say so: main thread, with the watcher's journal)
-    const bool cacheFiles = usesProjectFileList();
     const uint64_t materials = cacheFiles ? materialFilesKey() : 0;
     for (const PrefabSceneInfo& info : collectAllPrefabs()) {
         ShaderVariantContent content;
@@ -5315,7 +5341,7 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
     ShaderVariantCollector::collectScene(sceneProject->scene, sceneContent, prefabContents, keys, getProjectPath(), scriptsSetLightCapacity(),
                                          scriptsPost, scriptsPost ? scriptsPostProcessingFields() : std::vector<std::string>(),
                                          scriptsSetShadowQuality(), scriptsMention("litQuality"), getMobilePbrTier(), getShippedTerrainTiers(),
-                                         scriptsSetLight2D(), scriptsMention("Outline"));
+                                         scriptsSetLight2D(), scriptsMention("Outline"), prefabs.scriptedSSAO);
     // a fluid a script makes (FluidSimulation in Lua or C++) needs its programs too
     if (scriptsMention("FluidSimulation"))
         ShaderVariantCollector::addFluidKeys(keys);
