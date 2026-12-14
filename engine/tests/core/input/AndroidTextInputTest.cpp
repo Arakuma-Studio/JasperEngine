@@ -8,6 +8,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -179,6 +181,155 @@ TEST(AndroidTextInput, EditorInfoCacheIsPerActivity) {
     }
     ImeEditorInfoCache recreated;
     EXPECT_TRUE(recreated.changes(text)) << "a recreated activity never got the field's EditorInfo";
+}
+
+namespace {
+
+    constexpr int32_t KEYCODE_DPAD_LEFT = 21;
+    constexpr int32_t KEYCODE_A = 29;
+    constexpr int32_t KEYCODE_ENTER = 66;
+    constexpr int32_t KEYCODE_BUTTON_A = 96;
+
+    // GameTextInput's InputConnection.processKeyEvent (games-activity 3.0.5): every up is taken; a
+    // down of a key it does not type (Back, arrows, gamepad buttons) is left, any other down typed
+    // (Enter runs the editor action)
+    bool inputConnectionTakes(int32_t keyCode, int32_t action) {
+        if (action != KEYEVENT_ACTION_DOWN)
+            return true;
+        return keyCode != KEYCODE_BACK && keyCode != KEYCODE_DPAD_LEFT && keyCode != KEYCODE_BUTTON_A;
+    }
+
+    // the game view's keys: true, the field consumed the event; false, the activity's key path
+    // (the game's keys, Back to Engine.onBack) got it
+    struct ViewKeys {
+        FieldKeyRoute route;
+        int offered = 0;
+
+        bool send(int32_t keyCode, int32_t action, int32_t repeatCount = 0) {
+            return route.route(keyCode, action, repeatCount, [&] {
+                offered++;
+                return inputConnectionTakes(keyCode, action);
+            });
+        }
+    };
+
+}
+
+// #1132: after a text field the view keeps focus and the InputConnection took Back's up for the
+// rest of the session, so Engine.onBack never fired again
+TEST(AndroidTextInput, BackReachesTheGameAfterATextField) {
+    ViewKeys keys;
+    keys.route.setFieldActive(true);
+    keys.route.setImeVisible(true);
+    EXPECT_TRUE(keys.send(KEYCODE_A, KEYEVENT_ACTION_DOWN)) << "the open field types the letter";
+    EXPECT_TRUE(keys.send(KEYCODE_A, KEYEVENT_ACTION_UP));
+    keys.route.setFieldActive(false);
+    keys.route.setImeVisible(false);
+
+    keys.offered = 0;
+    EXPECT_FALSE(keys.send(KEYCODE_BACK, KEYEVENT_ACTION_DOWN));
+    EXPECT_FALSE(keys.send(KEYCODE_BACK, KEYEVENT_ACTION_UP)) << "Back's up never reached the activity's back callback";
+    EXPECT_FALSE(keys.send(KEYCODE_A, KEYEVENT_ACTION_DOWN)) << "a hardware letter went to the closed field";
+    EXPECT_FALSE(keys.send(KEYCODE_A, KEYEVENT_ACTION_UP));
+    EXPECT_FALSE(keys.send(KEYCODE_ENTER, KEYEVENT_ACTION_DOWN)) << "Enter ran the closed field's editor action";
+    EXPECT_FALSE(keys.send(KEYCODE_ENTER, KEYEVENT_ACTION_UP));
+    EXPECT_EQ(keys.offered, 0) << "a closed field's InputConnection still saw the keys";
+}
+
+// with the keyboard shown the IME takes the first Back itself (and hides); a Back the view gets
+// is the game's even while the field is open
+TEST(AndroidTextInput, BackIsTheGamesWhileAFieldIsOpen) {
+    ViewKeys keys;
+    keys.route.setFieldActive(true);
+    keys.route.setImeVisible(true);
+    EXPECT_FALSE(keys.send(KEYCODE_BACK, KEYEVENT_ACTION_DOWN));
+    EXPECT_FALSE(keys.send(KEYCODE_BACK, KEYEVENT_ACTION_UP));
+    EXPECT_EQ(keys.offered, 0);
+}
+
+// the system hid the keyboard (Back, its hide key) while the engine's field is still focused:
+// the keys are the game's until a tap on the field shows the keyboard again
+TEST(AndroidTextInput, KeyboardTheSystemHidGivesTheKeysBack) {
+    ViewKeys keys;
+    keys.route.setFieldActive(true);
+    keys.route.setImeVisible(true);
+    keys.route.setImeVisible(false);
+
+    for (int32_t keyCode : {KEYCODE_BUTTON_A, KEYCODE_A, KEYCODE_ENTER, KEYCODE_BACK}) {
+        EXPECT_FALSE(keys.send(keyCode, KEYEVENT_ACTION_DOWN)) << keyCode;
+        EXPECT_FALSE(keys.send(keyCode, KEYEVENT_ACTION_UP)) << keyCode;
+    }
+    EXPECT_EQ(keys.offered, 0);
+
+    // the tap: showSoftInput again
+    keys.route.setFieldActive(true);
+    EXPECT_TRUE(keys.send(KEYCODE_A, KEYEVENT_ACTION_DOWN)) << "the field shown again does not type";
+    EXPECT_TRUE(keys.send(KEYCODE_A, KEYEVENT_ACTION_UP));
+
+    // a hide reported after the field was shown again, then its show
+    keys.route.setImeVisible(false);
+    keys.route.setImeVisible(true);
+    EXPECT_TRUE(keys.send(KEYCODE_A, KEYEVENT_ACTION_DOWN));
+    EXPECT_TRUE(keys.send(KEYCODE_A, KEYEVENT_ACTION_UP));
+}
+
+// a hardware keyboard: the soft keyboard never shows, the field still types and Enter acts
+TEST(AndroidTextInput, FieldWithoutSoftKeyboardKeepsItsKeys) {
+    ViewKeys keys;
+    keys.route.setFieldActive(true);
+    EXPECT_TRUE(keys.send(KEYCODE_A, KEYEVENT_ACTION_DOWN));
+    EXPECT_TRUE(keys.send(KEYCODE_A, KEYEVENT_ACTION_DOWN, 1)) << "a held letter repeats in the field";
+    EXPECT_TRUE(keys.send(KEYCODE_A, KEYEVENT_ACTION_UP));
+    EXPECT_TRUE(keys.send(KEYCODE_ENTER, KEYEVENT_ACTION_DOWN));
+    EXPECT_TRUE(keys.send(KEYCODE_ENTER, KEYEVENT_ACTION_UP));
+}
+
+// a key's up goes where its down went, so no key stays held in Input or in the field
+TEST(AndroidTextInput, KeyUpFollowsItsDown) {
+    // keys the field does not type: the game gets the down, so it gets the up
+    {
+        ViewKeys keys;
+        keys.route.setFieldActive(true);
+        for (int32_t keyCode : {KEYCODE_BUTTON_A, KEYCODE_DPAD_LEFT}) {
+            EXPECT_FALSE(keys.send(keyCode, KEYEVENT_ACTION_DOWN)) << keyCode;
+            EXPECT_FALSE(keys.send(keyCode, KEYEVENT_ACTION_DOWN, 1)) << keyCode;
+            EXPECT_FALSE(keys.send(keyCode, KEYEVENT_ACTION_UP)) << keyCode << " stays held in Input";
+        }
+    }
+    // a field opens while a game key is held
+    {
+        ViewKeys keys;
+        EXPECT_FALSE(keys.send(KEYCODE_A, KEYEVENT_ACTION_DOWN));
+        keys.route.setFieldActive(true);
+        EXPECT_FALSE(keys.send(KEYCODE_A, KEYEVENT_ACTION_DOWN, 1)) << "the game's held key repeats in the field";
+        EXPECT_FALSE(keys.send(KEYCODE_A, KEYEVENT_ACTION_UP)) << "the game's key stays held in Input";
+    }
+    // the field closes while its key is held: the game never saw the down
+    {
+        ViewKeys keys;
+        keys.route.setFieldActive(true);
+        EXPECT_TRUE(keys.send(KEYCODE_A, KEYEVENT_ACTION_DOWN));
+        keys.route.setFieldActive(false);
+        EXPECT_TRUE(keys.send(KEYCODE_A, KEYEVENT_ACTION_UP)) << "the game got an up without its down";
+        EXPECT_FALSE(keys.send(KEYCODE_A, KEYEVENT_ACTION_DOWN)) << "the next press is the game's";
+        EXPECT_FALSE(keys.send(KEYCODE_A, KEYEVENT_ACTION_UP));
+    }
+    // the activity loses focus mid-press: the system's cancelling up follows the down, and a press
+    // whose up never came does not keep the key the field's
+    {
+        ViewKeys keys;
+        keys.route.setFieldActive(true);
+        keys.route.setImeVisible(true);
+        EXPECT_TRUE(keys.send(KEYCODE_A, KEYEVENT_ACTION_DOWN));
+        keys.route.setImeVisible(false);
+        EXPECT_TRUE(keys.send(KEYCODE_A, KEYEVENT_ACTION_UP)) << "the cancelling up left the field's key held";
+        EXPECT_FALSE(keys.send(KEYCODE_ENTER, KEYEVENT_ACTION_DOWN)) << "the hidden keyboard's field took Enter";
+        keys.route.setFieldActive(true);
+        EXPECT_TRUE(keys.send(KEYCODE_ENTER, KEYEVENT_ACTION_DOWN));
+        keys.route.setFieldActive(false);
+        EXPECT_FALSE(keys.send(KEYCODE_ENTER, KEYEVENT_ACTION_DOWN)) << "a lost up kept Enter the field's";
+        EXPECT_FALSE(keys.send(KEYCODE_ENTER, KEYEVENT_ACTION_UP));
+    }
 }
 
 }  // namespace AndroidTextInputTest_cpp

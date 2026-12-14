@@ -20,9 +20,10 @@ namespace jasperengine::particles {
 namespace {
 
     // (scene, effect) -> its emitter; the main thread's (the Lua state's, the players')
+    // leaked (#1072): every Scene's destroy() forgets its emitters, a game's static one's in the exit handlers too
     std::map<std::pair<Scene*, std::string>, Entity>& emitters(){
-        static std::map<std::pair<Scene*, std::string>, Entity> table;
-        return table;
+        static auto* table = new std::map<std::pair<Scene*, std::string>, Entity>();
+        return *table;
     }
 
     bool alive(Scene* scene, Entity entity){

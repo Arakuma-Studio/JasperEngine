@@ -2479,8 +2479,9 @@ FoliageSystem::~FoliageSystem() {
 // to them.
 void FoliageSystem::reportMemory(uint64_t cpuBytes, uint64_t gpuBytes) {
     if (cpuBytes == reportedCpuBytes && gpuBytes == reportedGpuBytes) return;
-    static memory::TrackedBytes cpuRecord("foliage-cpu", memory::Residency::Cpu);
-    static memory::TrackedBytes gpuRecord("foliage-gpu", memory::Residency::Gpu);
+    // leaked (#1072): ~FoliageSystem of a game's static Scene reports in the exit handlers
+    static memory::TrackedBytes& cpuRecord = *new memory::TrackedBytes("foliage-cpu", memory::Residency::Cpu);
+    static memory::TrackedBytes& gpuRecord = *new memory::TrackedBytes("foliage-gpu", memory::Residency::Gpu);
     cpuRecord.add(cpuBytes, 0);
     cpuRecord.subtract(reportedCpuBytes, 0);
     gpuRecord.add(gpuBytes, 0);
