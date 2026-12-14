@@ -8,6 +8,7 @@
 #include "util/NearestName.h"
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <memory>
 
@@ -55,10 +56,9 @@ void PreservedStore::componentRemoved(Entity entity, ComponentId componentId) {
         return group.hasComponentId && group.componentId == componentId;
     }), groups.end());
     // a stand-in Transform goes with the live one
-    auto& components = it->second.components;
-    components.erase(std::remove_if(components.begin(), components.end(), [componentId](const auto& entry) {
+    it->second.components.remove_if([componentId](const auto& entry) {
         return entry.second.shadow && entry.second.componentId == componentId;
-    }), components.end());
+    });
     prune(entity);
 }
 
@@ -92,10 +92,9 @@ void PreservedStore::resetComponent(Entity entity, const std::string& component)
     groups.erase(std::remove_if(groups.begin(), groups.end(), [&component](const PreservedFieldGroup& group) {
         return group.component == component;
     }), groups.end());
-    auto& components = it->second.components;
-    components.erase(std::remove_if(components.begin(), components.end(), [&component](const auto& entry) {
+    it->second.components.remove_if([&component](const auto& entry) {
         return entry.first == component;
-    }), components.end());
+    });
     prune(entity);
 }
 
@@ -191,14 +190,16 @@ void PreservedStore::restorePreservedComponent(Entity entity, const std::string&
     auto& components = entry(entity).components;
     PreservedComponent preserved;
     preserved.authored = YAML::Clone(authored);
-    components.emplace(components.begin() + (ptrdiff_t)std::min(index, components.size()), component, std::move(preserved));
+    components.emplace(std::next(components.begin(), (ptrdiff_t)std::min(index, components.size())), component, std::move(preserved));
 }
 
 size_t PreservedStore::preservedComponentIndex(Entity entity, const std::string& component) const {
     if (const PreservedEntity* preserved = find(entity)) {
-        for (size_t i = 0; i < preserved->components.size(); i++) {
-            if (preserved->components[i].first == component)
+        size_t i = 0;
+        for (const auto& entry : preserved->components) {
+            if (entry.first == component)
                 return i;
+            ++i;
         }
     }
     return 0;
@@ -488,7 +489,8 @@ void StreamLoad::decodeComponent(ComponentType type, Entity entity, EntityRegist
         return;
     }
 
-    std::vector<std::pair<std::string, PreservedField>> fields;
+    PreservedFieldGroup group;
+    auto& fields = group.fields;
     // the component as the editor encodes it now (only when a stand-in needs it)
     YAML::Node live;
     bool liveEncoded = false;
@@ -530,11 +532,9 @@ void StreamLoad::decodeComponent(ComponentType type, Entity entity, EntityRegist
     }
 
     if (!fields.empty()) {
-        PreservedFieldGroup group;
         group.component = name;
         group.hasComponentId = true;
         group.componentId = Catalog::getComponentId(registry, type);
-        group.fields = std::move(fields);
         store.entry(entity).fieldGroups.push_back(std::move(group));
     }
 }

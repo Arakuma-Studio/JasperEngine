@@ -25,6 +25,17 @@ namespace jasperengine::editor {
         std::vector<Entity> entities;
     };
 
+    // Each named setting can change independently of the scene's saved value. Resolution
+    // and how occlusion combines with the material use the same programs in either state.
+    struct ScriptedSSAO {
+        bool enabled = false;
+        bool method = false;
+        bool quality = false;
+        bool bentNormals = false;
+        bool depthPyramid = false;
+        bool temporal = false;
+    };
+
     // The UI effects (phase 5) an HTML/CSS UI file or a Lua script names, by form
     struct UiEffectUses {
         std::set<std::string> paint;    // effect names used in the paint form (background, mask)
@@ -111,8 +122,11 @@ namespace jasperengine::editor {
                                  const std::vector<std::string>& scriptPostProcessingFields = {},
                                  bool scriptsSetShadowQuality = false, bool scriptsSetLitQuality = false,
                                  PbrTier mobilePbrTier = PbrTier::FULL, uint32_t terrainTiers = terraincore::TERRAIN_ALL_TIERS,
-                                 bool scriptsSetLight2D = false, bool scriptsAddOutlines = false);
+                                 bool scriptsSetLight2D = false, bool scriptsAddOutlines = false,
+                                 const ScriptedSSAO& scriptedSSAO = {});
 
+        // The current tier's AO passes, including Classic fallback and lower quality caps.
+        static void addSSAOKeys(const Scene& scene, std::set<ShaderKey>& keys, const ScriptedSSAO& scriptedSSAO = {});
         // the UI effect variants of documents (asset-relative .html/.htm/.rml paths) of a project
         static void collectUiEffects(const std::vector<std::string>& documents, const std::filesystem::path& projectRoot,
                                      std::set<ShaderKey>& keys);
@@ -153,7 +167,8 @@ namespace jasperengine::editor {
                                           const std::filesystem::path& projectRoot, bool scriptsSetPostProcessing,
                                           const std::vector<std::string>& scriptPostProcessingFields, bool allLightCapacities,
                                           bool scriptsSetShadowQuality, bool scriptsSetLitQuality, PbrTier mobilePbrTier,
-                                          uint32_t terrainTiers, bool scriptsSetLight2D, bool scriptsAddOutlines);
+                                          uint32_t terrainTiers, bool scriptsSetLight2D, bool scriptsAddOutlines,
+                                          const ScriptedSSAO& scriptedSSAO);
     };
 
 }

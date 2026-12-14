@@ -116,6 +116,26 @@ class LuaApiJson(unittest.TestCase):
     def test_nothing_unresolved(self):
         self.assertEqual(api()['unresolved'], [])
 
+    def test_scene_ambient_occlusion(self):
+        scene = next(c for c in api()['classes'] if c['name'] == 'Scene')
+        properties = {p['name']: p for p in scene['properties']}
+        enums = {e['name']: e for e in api()['enums']}
+        for name, choices in (('SSAOMethod', ['CLASSIC', 'CORTAO']),
+                              ('SSAOQuality', ['LOW', 'MEDIUM', 'HIGH']),
+                              ('SSAOCombine', ['MULTIPLY', 'MINIMUM'])):
+            self.assertTrue(enums[name]['doc'], name)
+            values = [(v['value'], v['name']) for v in enums[name]['values']]
+            self.assertEqual(values, list(enumerate(choices)), name)
+        expected = {'ssaoMethod': 'SSAOMethod', 'ssaoQuality': 'SSAOQuality', 'ssaoCombine': 'SSAOCombine',
+                    'ssaoEnabled': 'boolean', 'ssaoBentNormals': 'boolean', 'ssaoTemporal': 'boolean',
+                    'ssaoHalfResolution': 'boolean', 'ssaoDepthPyramid': 'boolean', 'ssaoDebug': 'boolean',
+                    'ssaoRadius': 'number', 'ssaoIntensity': 'number', 'ssaoBias': 'number'}
+        for name, kind in expected.items():
+            prop = properties[name]
+            self.assertEqual(prop['type'], kind, name)
+            self.assertFalse(prop['readonly'], name)
+            self.assertTrue(prop['doc'], name)
+
     def test_anime_split_text_shapes(self):
         classes = {c['name']: c for c in api()['classes']}
         anime = classes['anime']

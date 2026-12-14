@@ -7,10 +7,12 @@
 
 #include "render/AmbientGradient.h"
 #include "render/ContactShadows.h"
+#include "render/CortaoLut.h"
 #include "device/Device.h"
 #include "render/LightingTiers.h"
 #include "texture/Material.h"
 #include "texture/MaterialPbr.h"
+#include "util/Sha256.h"
 
 #include <gtest/gtest.h>
 
@@ -20,6 +22,18 @@
 namespace LightingFeaturesTest_cpp {
 
 using namespace jasperengine;
+
+TEST(CortaoLut, MatchesPublishedSixteenRayMasks){
+    // The pinned file is little endian even when the host isn't. Recover the exact two
+    // bytes per texel, including the forced nearest-cell bits for the smallest disks.
+    ASSERT_EQ(cortao::OCCLUDER_MASKS.size(), 24u * 24u * 16u);
+    Sha256 hash;
+    for (const uint16_t mask : cortao::OCCLUDER_MASKS){
+        const uint8_t bytes[] = {static_cast<uint8_t>(mask), static_cast<uint8_t>(mask >> 8)};
+        hash.update(bytes, sizeof(bytes));
+    }
+    EXPECT_EQ(hash.finishHex(), "d1796d1b1596f3681745d109940ad5f3d1b74d12ec2c8e81e0b3a077747e23b5");
+}
 
 TEST(LightingTiers, AutomaticIsTiledFromMediumAndPerObjectOnLow){
     EXPECT_FALSE(LightingTiers::usesTiledLights(LightMode::AUTOMATIC, LightingTier::LOW));

@@ -222,6 +222,9 @@ float pbrApplyIorToRoughness(float roughness, float ior){
 // ---------------------------------------------------------------- per-fragment inputs
 
 struct PbrExtInfo{
+    #ifdef LIT_SSAO_IRRADIANCE
+        vec3 diffuseIrradiance; // supplied by Lit, separate from the environment specular
+    #endif
     float specularWeight;        // KHR_materials_specular's factor (dielectric share)
     float ior;
     vec3 f0Dielectric;
@@ -570,15 +573,20 @@ vec3 pbrExtReflection(MaterialInfo info, vec3 n, vec3 v){
     #endif
 }
 
-// The environment (the IBL cubes with USE_IBL, else the uniform scene ambient envLight) into
-// the base's sums and the lobes' own
+// Diffuse irradiance may come from a bent direction. The view term, reflections and
+// additional lobes still use the material's shading normals.
 void pbrExtEnvironment(MaterialInfo info, vec3 n, vec3 v, vec3 envLight, inout vec3 diffuse, inout vec3 specular){
     float NdotV = clampedDot(n, v);
     #ifdef USE_IBL
         vec3 radiance = getSpecularLight(pbrExtReflection(info, n, v), v_position, info.perceptualRoughness * ENV_GGX_LODS);
-        vec3 irradiance = getDiffuseLight(n);
     #else
         vec3 radiance = envLight;
+    #endif
+    #ifdef LIT_SSAO_IRRADIANCE
+        vec3 irradiance = pbrExtInfo.diffuseIrradiance;
+    #elif defined(USE_IBL)
+        vec3 irradiance = getDiffuseLight(n);
+    #else
         vec3 irradiance = envLight;
     #endif
     specular += pbrExtEnvSpecular(info, radiance, NdotV);
