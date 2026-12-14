@@ -162,6 +162,12 @@ namespace jasperengine::editor {
         };
         Progress getProgress() const;
         bool isBusy() const;
+        // #1001: the textures shown raw whose cook is queued, cooking, about to cook again or
+        // swapping in (decoded or not yet taken by update()): a capture of loaded content waits for
+        // them (TextureDataPool::getPendingReplacementCount, Engine::isSettledForCapture). A cook of
+        // a texture nobody shows is left out: a project's cook never holds a capture. A failed,
+        // cancelled or vanished cook leaves it; detach() clears it. `describe`: what (8 at most)
+        size_t pendingShownReplacements(std::string* describe = nullptr) const;
 
         // Blocks (pumping update()) until every cook of these paths × families is terminal, or
         // the timeout passes. Main thread. False on timeout.
@@ -215,6 +221,9 @@ namespace jasperengine::editor {
             // a cook that failed on a file that changed while it was read was cooked again once by
             // itself; the next try waits for the watcher (sourceChanged)
             bool reread = false;
+            // loaded through the raw path and shown so: its cook swaps in where it shows (until the
+            // cook ends: pendingShownReplacements)
+            bool shownRaw = false;
             uint64_t order = 0;
             std::shared_ptr<Job> job;
         };

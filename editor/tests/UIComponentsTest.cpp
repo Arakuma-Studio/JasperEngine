@@ -19,7 +19,10 @@
 #include "component/InputFieldComponent.h"
 #include "component/LayoutGroupComponent.h"
 #include "component/TextComponent.h"
+#include "component/ScrollbarComponent.h"
 #include "object/Camera.h"
+#include "object/ui/PointerEventData.h"
+#include "util/CanvasScaler.h"
 #include "htmlui/HtmlUIClock.h"
 #include "texture/TextureData.h"
 #include "Screen.h"
@@ -894,6 +897,100 @@ TEST_F(UIComponentsTest, HoverOnlyOnTheUIDrawnOnTop) {
     EngineTestAccess::cursorMove(300, 150);
     EXPECT_EQ(lowerEnters, 2) << "the gamepad cursor the same";
     Engine::removeScene(above);
+}
+
+namespace {
+    // the scene's UI at half the canvas (Constant Pixel Size, scale 2): canvas px = 2 x UI units
+    void scaleUIByTwo(Scene* scene) {
+        CanvasScalerSettings scaler;
+        scaler.mode = UIScaleMode::ConstantPixelSize;
+        scaler.scaleFactor = 2.0f;
+        scene->setCanvasScaler(scaler);
+        scene->setCanvasScalerUseProjectDefault(false);
+        scene->updateCameraSize();
+    }
+}
+
+// #1134: PointerEventData.position, delta and pressPosition are canvas px (Input's, Engine.canvasWidth's,
+// Unity's screen position) and uiPosition / uiDelta the scene's UI units, for a finger, the mouse and
+// the gamepad cursor; the legacy (x, y) and getPointerEventData the same. Before: position = uiPosition
+TEST_F(UIComponentsTest, PointerEventPositionIsCanvasPixelsOnAScaledCanvas) {
+    const ScreenIsCanvas screenIsCanvas;
+    ASSERT_EQ(Engine::getViewRect().getWidth(), 1000.0f);
+    writeScript("Probe",
+        "local M = {}\n"
+        "local function v(p) return string.format('%g,%g', p.x, p.y) end\n"
+        "function M:onPointerDown(e) log[#log + 1] = 'down p' .. v(e.position) .. ' ui' .. v(e.uiPosition) .. ' press' .. v(e.pressPosition) .. ' local' .. v(e.localPosition) end\n"
+        "function M:onInitializePotentialDrag(e) e.useDragThreshold = false end\n"
+        "function M:onBeginDrag(e) end\n"
+        "function M:onDrag(e) log[#log + 1] = 'drag p' .. v(e.position) .. ' d' .. v(e.delta) .. ' ui' .. v(e.uiPosition) .. ' uid' .. v(e.uiDelta) .. ' press' .. v(e.pressPosition) end\n"
+        "return M\n");
+    const Entity target = element("Target", 100, 100, 400, 400);
+    addScript(scene, target, "Probe");
+    start();
+    Vector2 legacyArgs, legacyPosition, legacyUIPosition;
+    uic(target).onPointerDown.add("probe", std::function<void(float, float)>([&](float x, float y) {
+        legacyArgs = Vector2(x, y);
+        const PointerEventData* event = UISystem::getCurrentLegacyEvent();
+        legacyPosition = event ? event->position : Vector2(-1, -1);
+        legacyUIPosition = event ? event->uiPosition : Vector2(-1, -1);
+    }));
+
+    // no Canvas Scaler: the two spaces are one, as before
+    Engine::systemTouchStart(1, 300, 300);
+    Engine::systemTouchEnd(1, 300, 300);
+    EXPECT_EQ(takeLog(), "down p300,300 ui300,300 press300,300 local200,200") << "unscaled: unchanged";
+
+    scaleUIByTwo(scene);
+    ASSERT_TRUE(scene->isUIScaled());
+    const std::string expected = "down p300,300 ui150,150 press300,300 local50,50 "
+                                 "drag p340,320 d40,20 ui170,160 uid20,10 press300,300";
+
+    Engine::systemTouchStart(1, 300, 300);
+    Engine::systemTouchMove(1, 340, 320);
+    Engine::systemTouchEnd(1, 340, 320);
+    EXPECT_EQ(takeLog(), expected) << "a finger";
+    EXPECT_FLOAT_EQ(legacyArgs.x, 50.0f) << "the legacy (x, y): the element's local UI units";
+    EXPECT_FLOAT_EQ(legacyArgs.y, 50.0f);
+    EXPECT_FLOAT_EQ(legacyPosition.x, 300.0f) << "getPointerEventData: canvas px";
+    EXPECT_FLOAT_EQ(legacyPosition.y, 300.0f);
+    EXPECT_FLOAT_EQ(legacyUIPosition.x, 150.0f);
+    EXPECT_FLOAT_EQ(legacyUIPosition.y, 150.0f);
+
+    Engine::systemMouseMove(300, 300, 0);
+    Engine::systemMouseDown(D_MOUSE_BUTTON_LEFT, 300, 300, 0);
+    Engine::systemMouseMove(340, 320, 0);
+    Engine::systemMouseUp(D_MOUSE_BUTTON_LEFT, 340, 320, 0);
+    EXPECT_EQ(takeLog(), expected) << "the mouse";
+
+    EngineTestAccess::cursorMove(300, 300);
+    EngineTestAccess::cursorDown(300, 300);
+    EngineTestAccess::cursorMove(340, 320);
+    EngineTestAccess::cursorUp(340, 320);
+    EXPECT_EQ(takeLog(), expected) << "the gamepad cursor";
+}
+
+// #1134: the built-in widgets drag in UI units on a scaled canvas: 40 canvas px down a 200-unit
+// Scrollbar track (bar size 0.5) are 20 UI units, a step of 0.2 (0.4 if they took canvas px)
+TEST_F(UIComponentsTest, ScrollbarTravelIsInUIUnitsOnAScaledCanvas) {
+    const ScreenIsCanvas screenIsCanvas;
+    const Entity bar = element("Bar", 0, 0, 20, 200);
+    const Entity handle = element("Handle", 0, 0, 20, 100, bar);
+    scene->getComponent<RectTransformComponent>(handle).ignoreEvents = true;
+    ScrollbarComponent scrollbar;
+    scrollbar.barSize = 0.5f;
+    scrollbar.bar = handle;
+    scene->addComponent<ScrollbarComponent>(bar, scrollbar);
+    start();
+    scaleUIByTwo(scene);
+    ASSERT_TRUE(scene->isUIScaled());
+
+    Engine::systemTouchStart(1, 10, 200);
+    ASSERT_TRUE(scene->getComponent<ScrollbarComponent>(bar).barPointerDown);
+    const float pressed = scene->getComponent<ScrollbarComponent>(bar).step;
+    Engine::systemTouchMove(1, 10, 240);
+    EXPECT_NEAR(scene->getComponent<ScrollbarComponent>(bar).step - pressed, 0.2f, 1e-4f);
+    Engine::systemTouchEnd(1, 10, 240);
 }
 
 TEST_F(UIComponentsTest, InputActionsSuppressedWhileSelected) {
