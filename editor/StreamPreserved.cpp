@@ -652,7 +652,9 @@ namespace {
 
     // A value the decoder replaced by its default: kept as a stand-in when it is a key of a
     // component's (or block's) top level, reported dropped otherwise
-    void valueNotRead(const YAML::Node& value, LoadIssueKind kind, const std::string& message, const std::string& suggestion) {
+    // withValue false: the issue leaves the authored text out (a whole document in one scalar)
+    void valueNotRead(const YAML::Node& value, LoadIssueKind kind, const std::string& message, const std::string& suggestion,
+            bool withValue = true) {
         Frame* frame = currentFrame;
         if (!frame) {
             // outside any component or block (workspace state, an editor camera): nothing keeps it
@@ -660,6 +662,7 @@ namespace {
                 return;
             LoadIssue issue = makeIssue(kind, LoadIssueFate::Dropped, currentRegistry, currentEntity, "", "", message, value);
             issue.suggestion = suggestion;
+            if (!withValue) issue.value.clear();
             recordLoadIssue(std::move(issue));
             return;
         }
@@ -668,6 +671,7 @@ namespace {
         LoadIssue issue = makeIssue(kind, topLevel ? LoadIssueFate::Preserved : LoadIssueFate::Dropped, frame->registry, frame->entity,
                 frame->component, path, message, value);
         issue.suggestion = suggestion;
+        if (!withValue) issue.value.clear();
         if (topLevel) {
             // recorded when the component (or block) has decoded, with its live value
             for (const auto& pending : frame->substitutions) {
@@ -693,6 +697,12 @@ void StreamLoad::unreadableValue(const YAML::Node& value, const std::string& rea
     if (!value)
         return;
     valueNotRead(value, LoadIssueKind::InvalidValue, invalidMessage(reason), std::string());
+}
+
+void StreamLoad::unreadableDocument(const YAML::Node& value, const std::string& reason) {
+    if (!value)
+        return;
+    valueNotRead(value, LoadIssueKind::InvalidValue, invalidMessage(reason), std::string(), false);
 }
 
 void StreamLoad::fallbackValue(const YAML::Node& value, const std::string& message) {
@@ -774,7 +784,30 @@ std::string StreamLoad::entityPath(const EntityRegistry* registry, Entity entity
     return path;
 }
 
+std::string StreamLoad::currentEntityPath() {
+    return currentRegistry && currentEntity != NULL_ENTITY ? entityPath(currentRegistry, currentEntity) : std::string();
+}
+
 // ---- encoding ----
+
+YAML::Node StreamSave::standIn(const EntityRegistry* registry, Entity entity, ComponentType type, const std::string& field) {
+    const PreservedStore* store = findPreservedStore(registry);
+    const PreservedEntity* preserved = store ? store->find(entity) : nullptr;
+    const std::string name = Catalog::getComponentName(type, true);
+    const PreservedFieldGroup* group = preserved ? preserved->group(name) : nullptr;
+    if (!group)
+        return YAML::Node();
+    for (const auto& [key, held] : group->fields) {
+        if (key != field || !held.substitution)
+            continue;
+        // the test applyToComponents makes: a changed live value retires the stand-in
+        const YAML::Node live = Stream::encodeComponentsLive(entity, registry, Catalog::componentTypeToSignature(registry, type));
+        if (dumpOrEmpty(live[name][field]) != held.liveAtLoad)
+            return YAML::Node();
+        return held.authored;
+    }
+    return YAML::Node();
+}
 
 void StreamSave::applyToComponents(const EntityRegistry* registry, Entity entity, YAML::Node& compNode, bool wholeEntity) {
     PreservedStore* store = findPreservedStore(registry);
