@@ -273,14 +273,15 @@ namespace {
 
     // fills the Mesh's single submesh with the polygons, wound counter-clockwise seen from their
     // normal (the engine's front faces), with the attributes a Primitive has
-    void cavityFillPolygons(Scene& scene, Entity entity, const std::vector<CavityPolygon>& polygons){
+    void cavityFillPolygons(Scene& scene, Entity entity, const std::vector<CavityPolygon>& polygons, bool normals = true){
         MeshComponent& mesh = scene.getComponent<MeshComponent>(entity);
         mesh.submeshes[0].primitiveType = PrimitiveType::TRIANGLES;
         mesh.numSubmeshes = 1;
         mesh.buffer.clear();
         mesh.buffer.addAttribute(AttributeType::POSITION, 3);
         mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
-        mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
+        if (normals)
+            mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
         mesh.buffer.addAttribute(AttributeType::COLOR, 4);
         std::vector<uint16_t> indices;
         size_t base = 0;
@@ -292,7 +293,8 @@ namespace {
             for (const Vector3& point : points){
                 mesh.buffer.addVector3(AttributeType::POSITION, point);
                 mesh.buffer.addVector2(AttributeType::TEXCOORD1, Vector2(0.0f, 0.0f));
-                mesh.buffer.addVector3(AttributeType::NORMAL, polygon.normal);
+                if (normals)
+                    mesh.buffer.addVector3(AttributeType::NORMAL, polygon.normal);
                 mesh.buffer.addVector4(AttributeType::COLOR, Vector4(1.0f, 1.0f, 1.0f, 1.0f));
             }
             for (size_t k = 1; k + 1 < points.size(); k++){
@@ -2230,6 +2232,37 @@ TEST_F(CortaoGpu, SixteenRayVisibilityTracksTheAnalyticCornerDuringAPan){
             delta += std::abs(moved.luma(159 + i, 90 + j) - still.luma(160 + i, 90 + j));
     }
     EXPECT_LT(delta / (32 * 60), 1.0) << "the pattern swam over the crease during a one-pixel pan";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(CortaoGpu, GBufferReconstructsMissingNormalsLikeThePrepass){
+    JASPER_REQUIRE_GPU();
+    orthoView(320, 180);
+    Mesh step(&scene);
+    cavityFillPolygons(scene, step.getEntity(), cavityStep(), false);
+    Material receiver = CavityShowcase::litMaterial(0.7f, 0.7f, 0.7f);
+    receiver.metallicFactor = 1.0f; // G-buffer normal attachment alpha is metallic, not validity.
+    step.setMaterial(receiver);
+    scene.setSSAOBentNormals(true);
+    scene.setSSRIntensity(0.0f);
+    for (bool ssr : {false, true}){
+        SCOPED_TRACE(ssr ? "G-buffer" : "prepass");
+        scene.setSSREnabled(ssr);
+        ASSERT_TRUE(ready());
+        ASSERT_STREQ(ao().normalSource, ssr ? "gbuffer" : "prepass");
+        ASSERT_FALSE(step.getComponent<MeshComponent>().submeshes[0].hasNormal);
+        const CavityFrame packed = rgbaOf(pass(SystemRender::getPassList(VIEW, false), "ssao cortao resolve"));
+        ASSERT_TRUE(packed.valid());
+        // On the open floor the bent direction is its normal, world +Y. The
+        // G-buffer's +Z placeholder would turn the floor into an occluder.
+        const uint8_t* floor = packed.at(160, Engine::isOpenGL() ? packed.height - 1 - 130 : 130);
+        EXPECT_GE(floor[0], 254);
+        EXPECT_GE(floor[2], 254);
+        EXPECT_NEAR(floor[3], 127.5, 3.0);
+        const CavityFrame debug = cavityReadTarget();
+        ASSERT_TRUE(debug.valid());
+        EXPECT_LT(row(debug, 160, 92), 220.0) << "the wall should still shade the crease";
+    }
     EXPECT_NO_ENGINE_ERRORS();
 }
 

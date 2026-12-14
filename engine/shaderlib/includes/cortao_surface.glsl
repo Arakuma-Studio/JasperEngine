@@ -80,11 +80,16 @@ bool cortaoSide(ivec2 pixel, ivec2 axis, vec3 centre, out vec3 side){
 bool cortaoNormal(ivec2 pixel, vec3 position, out vec3 n){
     ivec2 texel = cortaoFlip(pixel, int(cortao.dimensions.y));
     vec4 coarse = texelFetch(sampler2D(u_normalTexture, u_normal_smp), texel, 0);
-    if (cortao.params.z > 0.5){
-        vec2 fine = texelFetch(sampler2D(u_extraTexture, u_extra_smp), texel, 0).gb;
-        n = octDecode16(coarse.rg, fine);
+    // The G-buffer stores metallic in coarse.a. Its normal validity travels with
+    // the fine bits so a missing normal shares the prepass depth fallback.
+    bool gbuffer = cortao.params.z > 0.5;
+    vec4 extra = vec4(0.0);
+    if (gbuffer)
+        extra = texelFetch(sampler2D(u_extraTexture, u_extra_smp), texel, 0);
+    if (extra.a > 0.5){
+        n = octDecode16(coarse.rg, extra.gb);
     }else{
-        if (coarse.a > 0.5){
+        if (!gbuffer && coarse.a > 0.5){
             n = mat3(cortao.view) * depthNormalsDecode(coarse).xyz;
         }else{
             vec3 dx, dy;

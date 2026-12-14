@@ -8,7 +8,7 @@
 //              (includes/ssr_source.glsl)
 //   color[3] = the occlusion the colour pass weighs that specular by (.r): the material's
 //              map and vertex, terrain or voxel occlusion, and the normal's next 8 bits
-//              (.gb, includes/octahedral.glsl octEncode16), so SSR reads it in 16 bits
+//              (.gb, includes/octahedral.glsl octEncode16). Alpha marks a supplied normal.
 //
 // HAS_TERRAIN_PBR evaluates the painted layers here too, so what this writes matches
 // what the color pass shades. The maps are read on the UV set the material names, through
@@ -229,4 +229,8 @@ void main() {
     frag_albedo = vec4(baseColor.rgb, gbufferMaterial.params.z);
 
     frag_occlusion = vec4(clamp(occlusion, 0.0, 1.0), normalFine, 1.0);
+    #ifndef HAS_NORMALS
+        // Keep SSR's fallback direction but let CORTAO reconstruct the actual surface.
+        frag_occlusion.a = 0.0;
+    #endif
 }
