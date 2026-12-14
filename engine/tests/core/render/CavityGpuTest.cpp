@@ -787,6 +787,77 @@ namespace {
                 sum += frame.luma(x + i, y);
             return sum / 41.0;
         }
+
+        void expectFailedDepthNormals(bool startWithClassic){
+            Mesh step(&scene);
+            stepView(step);
+            auto active = [this](){ return renderSystem().isAllLoaded() && ao().active; };
+            auto classicFrame = [&](){
+                scene.setSSAOMethod(SSAOMethod::CLASSIC);
+                EXPECT_TRUE(GpuEnvironment::runFrames(active));
+                EXPECT_STREQ(ao().effective, "classic");
+                return cavityReadTarget();
+            };
+            CavityFrame classic;
+            if (startWithClassic){
+                classic = classicFrame();
+                ASSERT_TRUE(classic.valid());
+                ASSERT_EQ(ao().receivers, 1u);
+            }
+
+            // Reject only the step's built-in depth program with the normals output.
+            MeshShaderEnvironment environment;
+            environment.cavityNormals = true;
+            SubmeshShaderInputs inputs;
+            inputs.normal = true;
+            const uint64_t properties = RenderSystem::getSubmeshShaderVariant(environment, inputs).depthProperties;
+            ShaderPool::remove(ShaderType::DEPTH, properties);
+            const ShaderKey broken = ShaderPool::getShaderKey(ShaderType::DEPTH, properties);
+            std::atomic<int> attempts{0};
+            ShaderPool::setShaderBuilder([&](ShaderKey request){
+                if (request == broken){
+                    ++attempts;
+                    return ShaderBuildResult({}, ResourceLoadState::Failed);
+                }
+                return RuntimeShaderCompiler::request(request);
+            });
+            struct BuilderReset{
+                uint64_t properties;
+                ~BuilderReset(){
+                    ShaderPool::setShaderBuilder(nullptr);
+                    ShaderPool::remove(ShaderType::DEPTH, properties);
+                }
+            } reset{properties};
+            scene.setSSAOMethod(SSAOMethod::CORTAO);
+            scene.setSSAOTemporal(true);
+            if (startWithClassic){
+                GpuEnvironment::drawFrames(1);
+                EXPECT_EQ(cavityDifferenceOf(classic, cavityReadTarget()).maxDiff, 0) << "lost the loaded step on the switch";
+            }
+            ASSERT_TRUE(GpuEnvironment::runFrames(active));
+            EXPECT_EQ(prepassColors(), 1);
+            EXPECT_EQ(attempts.load(), 1);
+            EXPECT_TRUE(scene.getComponent<MeshComponent>(step.getEntity()).loaded);
+            EXPECT_EQ(ao().receivers, 1u);
+            EXPECT_STREQ(ao().requested, "cortao");
+            EXPECT_STREQ(ao().effective, "classic");
+            EXPECT_STREQ(ao().reason, "fallback");
+            EXPECT_STREQ(ao().normalSource, "reconstructed");
+            EXPECT_FALSE(ao().historyValid);
+            EXPECT_EQ(scene.getSSAOMethod(), SSAOMethod::CORTAO);
+            EXPECT_TRUE(scene.isSSAOTemporal());
+            const CavityFrame fallback = cavityReadTarget();
+            ASSERT_TRUE(fallback.valid());
+            int x = 0, y = 0;
+            ASSERT_TRUE(project(Vector3(0.0f, 0.0f, 0.65f), x, y));
+            EXPECT_GT(fallback.luma(x, y), fallback.luma(0, y) + CAVITY_VISIBLE) << "floor disappeared into the background";
+            if (!startWithClassic)
+                classic = classicFrame();
+            EXPECT_EQ(cavityDifferenceOf(classic, fallback).maxDiff, 0);
+            const LogCapture captured = LogCapture::sinceTestStart();
+            EXPECT_EQ(captured.errors().size(), 1u) << captured.describeErrors();
+            EXPECT_TRUE(captured.contains("Shader build failed: " + ShaderPool::getShaderStr(ShaderType::DEPTH, properties)));
+        }
     };
 
 }
@@ -2775,6 +2846,16 @@ TEST_F(CortaoGpu, DroppedDrawsCannotPublishVisibilityOrSeedHistory){
     const LogCapture captured = LogCapture::sinceTestStart();
     EXPECT_EQ(captured.errors().size(), 1u) << captured.describeErrors();
     EXPECT_TRUE(captured.contains("GPU uniform buffer full"));
+}
+
+TEST_F(CortaoGpu, FailedDepthNormalsKeepTheLoadedMeshWhenSwitchingFromClassic){
+    JASPER_REQUIRE_GPU();
+    expectFailedDepthNormals(true);
+}
+
+TEST_F(CortaoGpu, FailedDepthNormalsKeepTheMeshOnFirstLoad){
+    JASPER_REQUIRE_GPU();
+    expectFailedDepthNormals(false);
 }
 
 TEST_F(CortaoGpu, FailedEstimatorFallsBackToReadyClassicWithoutEditingTheScene){
