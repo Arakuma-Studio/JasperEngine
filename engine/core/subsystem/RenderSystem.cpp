@@ -11007,13 +11007,6 @@ void RenderSystem::drawSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsi
             buildLegacyLighting(mesh, properties, legacyLightingBlock);
             render.applyUniformBlock(extra.slotFSLighting, sizeof(fs_lighting_t), &legacyLightingBlock);
         }
-        // USE_SSAO (a fork of Lit without a manifest)
-        if (properties & (1u << 21)){
-            if (rv().currentSSAOTexture)
-                ++rv().ssaoStats.receivers;
-            render.addTexture(shaderData.getTextureIndex(TextureShaderType::SSAOTEXTURE), ShaderStageType::FRAGMENT,
-                              rv().currentSSAOTexture ? rv().currentSSAOTexture : &emptyWhite);
-        }
     }
 
     if (extra.slotFSLighting2D != -1){
@@ -11038,6 +11031,13 @@ void RenderSystem::drawSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsi
     }
     if (!applyVat(render, extra.slotVSVat, extra.slotVSVatTexture, mesh, submesh)){
         return;
+    }
+    // A fork can keep the requested property while omitting its sampler.
+    if (lit && (properties & (1u << 21))){
+        const auto slot = shaderData.getTextureIndex(TextureShaderType::SSAOTEXTURE);
+        if (rv().currentSSAOTexture && slot.first >= 0)
+            ++rv().ssaoStats.receivers;
+        render.addTexture(slot, ShaderStageType::FRAGMENT, rv().currentSSAOTexture ? rv().currentSSAOTexture : &emptyWhite);
     }
 
     // the material's prefix, the size its variant declares (a fork of Lit reads it)
@@ -12801,11 +12801,10 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
                 // USE_SSAO (property bit 21): bind the screen-space AO texture for
                 // this view (blurred AO for the main camera, empty white otherwise)
                 if (mesh.submeshes[i].shaderProperties & (1u << 21)){
-                    if (rv().currentSSAOTexture)
+                    const auto slot = lightingShaderData.getTextureIndex(TextureShaderType::SSAOTEXTURE);
+                    if (rv().currentSSAOTexture && slot.first >= 0 && instanceCount)
                         ++rv().ssaoStats.receivers;
-                    ShaderData& ssaoShaderData = mesh.submeshes[i].shader.get()->shaderData;
-                    render.addTexture(ssaoShaderData.getTextureIndex(TextureShaderType::SSAOTEXTURE), ShaderStageType::FRAGMENT,
-                                      rv().currentSSAOTexture ? rv().currentSSAOTexture : &emptyWhite);
+                    render.addTexture(slot, ShaderStageType::FRAGMENT, rv().currentSSAOTexture ? rv().currentSSAOTexture : &emptyWhite);
                 }
             }
             // S57: the screen-tile lists, the capsule and contact shadows, the OIT weight
@@ -22766,7 +22765,13 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // clipping; no split mesh's opaque submeshes): then the pass makes its own.
     TextureRender* gbufferDepth = useSSR ? &rv().gbufferFramebuffer.getRender().getColorAttachmentTexture(0) : nullptr;
     rv().currentSSAOTexture = nullptr;
-    const bool useSSAO = isMainCamera && passWorld && !rv().ssaoBypass && QualityResolver::ssao(scene->isSSAOEnabled());
+    const bool allowSSAO = isMainCamera && passWorld && !rv().ssaoBypass && QualityResolver::ssao(scene->isSSAOEnabled());
+    // A script can switch methods while old Classic values are still present.
+    // Ignore an invalid disk until it is repaired, preserving the stored values.
+    const bool invalidDisk = allowSSAO && scene->getSSAOMethod() == SSAOMethod::CORTAO &&
+        (!(scene->getSSAORadius() > 0) || !(scene->getSSAOIntensity() > 0) ||
+         !std::isfinite(scene->getSSAORadius()) || !std::isfinite(scene->getSSAOIntensity()));
+    const bool useSSAO = allowSSAO && !invalidDisk;
     const bool useCortao = useSSAO && scene->getSSAOMethod() == SSAOMethod::CORTAO;
     const bool checkGBuffer = (sceneInputs & ShaderRequire_SceneDepth) || useSSAO || postSettings().cavityEnabled ||
         !scene->getPostProcessPasses().empty();
@@ -22972,7 +22977,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             if (rv().cortao)
                 rv().cortao->valid = false;
             stats.reason = !passWorld ? "no_camera" : !stats.enabled ? "disabled" :
-                stats.bypassed ? "bypassed" : "tier_disabled";
+                stats.bypassed ? "bypassed" : invalidDisk ? "invalid_parameters" : "tier_disabled";
         }
     }
 

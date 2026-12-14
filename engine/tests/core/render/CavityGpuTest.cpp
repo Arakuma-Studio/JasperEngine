@@ -2725,6 +2725,27 @@ void main(){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+TEST_F(CortaoGpu, OldRadiusIsPreservedUntilAScriptRepairsIt){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    scene.setSSAOMethod(SSAOMethod::CLASSIC);
+    scene.setSSAORadius(-10.0f);
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    ASSERT_TRUE(render());
+    EXPECT_STREQ(ao().reason, "invalid_parameters");
+    EXPECT_EQ(ao().draws, 0u);
+    EXPECT_EQ(scene.getSSAORadius(), -10.0f);
+    scene.setSSAORadius(0.3f);
+    scene.setSSAOIntensity(0.0f);
+    ASSERT_TRUE(render());
+    EXPECT_STREQ(ao().reason, "invalid_parameters");
+    EXPECT_FALSE(ao().active);
+    scene.setSSAOIntensity(1.0f);
+    ASSERT_TRUE(ready());
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 TEST_F(CortaoGpu, DroppedDrawsCannotPublishVisibilityOrSeedHistory){
     JASPER_REQUIRE_GPU();
     Mesh step(&scene);

@@ -8558,6 +8558,8 @@ namespace {
             status = "No camera rendering this view.";
         } else if (reason == "pending") {
             status = "Waiting for a matching AO frame.";
+        } else if (reason == "invalid_parameters") {
+            status = "Set Radius and Intensity above zero to use CORTAO.";
         } else if (!stats.valid || reason == "unavailable") {
             status = "No AO frame available for this view.";
         } else if (stats.bypassed) {
@@ -8580,7 +8582,7 @@ namespace {
         } else {
             status = "No AO output in this frame.";
         }
-        if (reason == "tier_disabled" || reason == "fallback" || reason == "no_camera" || reason == "unavailable")
+        if (reason == "tier_disabled" || reason == "fallback" || reason == "no_camera" || reason == "unavailable" || reason == "invalid_parameters")
             editor::textfit::wrappedColored(editor::Theme::Colors::WarningText, status.c_str());
         else
             editor::textfit::wrappedDisabled(status.c_str());
@@ -8589,7 +8591,7 @@ namespace {
             if (stats.draws > 0) {
                 ImGui::Text("Requested %s · In use %s", stats.requested, stats.effective);
                 ImGui::Text("%u samples · %s normals", stats.samples, stats.normalSource);
-                ImGui::Text("Output %u x %u · %u Lit draws", stats.outputWidth, stats.outputHeight, stats.receivers);
+                ImGui::Text("Output %u x %u · %u Lit receivers", stats.outputWidth, stats.outputHeight, stats.receivers);
                 ImGui::Text("%s > %s", stats.rawPass, stats.finalPass);
                 if (stats.temporal) ImGui::TextUnformatted(stats.historyValid ? "Using history" : "Starting fresh history");
             }
