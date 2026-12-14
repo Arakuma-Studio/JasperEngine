@@ -16,6 +16,7 @@
 #include "mcp/McpRefs.h"
 #include "mcp/McpRegistry.h"
 #include "mcp/McpSchema.h"
+#include "mcp/McpValues.h"
 
 #include "EditorHost.h"
 #include "Project.h"
@@ -26,6 +27,7 @@
 #include "model/ModelAudit.h"
 #include "model/ModelSettingsEdit.h"
 #include "pose/PoseRigProvider.h"
+#include "reload/HotReloadService.h"
 #include "util/FileUtils.h"
 #include "util/FbxImporter.h"
 #include "window/ProjectWindow.h"
@@ -34,6 +36,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <map>
 #include <set>
 #include <thread>
@@ -206,6 +209,26 @@ void finishWhenCooked(const JobPtr& job, const std::vector<std::string>& paths, 
             finish(job);
         });
     }).detach();
+}
+
+// whether a Model of the open scenes using one of `paths` (asset-relative) still loads, as
+// get_model_info.loading says (McpValues::isModelLoading). Main thread
+bool anyPlacedCopyLoading(Project* project, const std::vector<std::string>& paths) {
+    std::set<fs::path> files;
+    for (const std::string& path : paths) files.insert(project->resolveAssetPath(FileUtils::pathFromUtf8(path)).lexically_normal());
+    // a reload of the file the call's pick-up of external changes started (the copies load again)
+    if (!HotReloadService::get().idleFor(std::vector<fs::path>(files.begin(), files.end()))) return true;
+    for (SceneProject* sceneProject : project->getScenesAndPrefabStages()) {
+        Scene* scene = sceneProject->scene;
+        if (!scene || !scene->isComponentRegistered<ModelComponent>()) continue;
+        auto models = scene->getComponentArray<ModelComponent>();
+        for (size_t i = 0; i < models->size(); i++) {
+            const ModelComponent& model = models->getComponentFromIndex(i);
+            if (model.filename.empty() || !files.count(project->resolveAssetPath(FileUtils::pathFromUtf8(model.filename.str())).lexically_normal())) continue;
+            if (McpValues::isModelLoading(project, sceneProject->id, models->getEntity(i))) return true;
+        }
+    }
+    return false;
 }
 
 // inspect_models' records of `paths` for one platform, and the text's worst line
@@ -545,6 +568,17 @@ void reimportModelsTool(const CallPtr& call) {
                                      (failed ? ", " + std::to_string(failed) + " failed (each record names its error)." : ".");
             if (failed) job->fail(text, {{"models", models}});
             else job->succeed(text, {{"models", models}});
+        }, [project, paths]() {
+            // and the placed copies reloaded (a model whose cook its Scale Factor needs reloads once
+            // that cook lands, #1138): what get_model_info.loading reports, read on the main thread
+            for (const std::string& path : paths)
+                if (project->isModelReloadPending(path)) return true;
+            auto loading = std::make_shared<std::promise<bool>>();
+            std::future<bool> answer = loading->get_future();
+            editor::getEditorHost().enqueueMainThreadTask([project, paths, loading]() {
+                loading->set_value(anyPlacedCopyLoading(project, paths));
+            });
+            return answer.wait_for(std::chrono::seconds(10)) != std::future_status::ready || answer.get();
         });
         replyWhenJobDone(call, job, args.value("wait", true), 300.0, [](const McpJob& finished) {
             Json data = finished.result();

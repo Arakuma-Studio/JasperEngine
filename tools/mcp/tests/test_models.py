@@ -15,6 +15,8 @@
 - F51: Collapse Single Root (#992): a new project collapses an FBX's one top node into the Model, so a
   Model created at a Unity scene's transform draws there; turning it on for a placed model reports what
   moved and which paths no longer resolve, and one undo restores the full hierarchy where it was.
+- #1138: a model whose import Scale Factor its cook applies waits for that cook, so opening and saving
+  its scene leaves the file as it was.
 - OBJ materials: set_model keeps a submesh's .material link (its values, reported truthfully) when
   the file changes, and needs a Mesh (#567); a value written into a linked material says it unlinked
   it and how to keep the link (#568); create_entity's material values survive the async OBJ load
@@ -171,6 +173,105 @@ async def test_model_bounds_in_edit_mode(ed: Editor):
     entity = await ed.call("get_entity", entity=box, detail="summary")
     near(entity["bounds"]["world"]["size"], [2, 3, 4], "get_entity's world size")
     await ed.call("delete_entities", entities=[box])
+
+
+async def test_scale_factor_model_waits_for_its_cook(ed: Editor):
+    """#1138: a model's import Scale Factor is its cook's, and the editor loaded the uncooked file until
+    that cook landed: drawn and measured 1/Scale Factor its size, and a save meanwhile rewrote its meshes'
+    bounds. It waits for its cook now. In a fresh editor (its cook queue empty, as when a project opens)
+    the model reads loading or its cooked size, never the source's; opening the scene marks nothing
+    unsaved; an edit undone and two saves leave the file as it was."""
+    def near(got, want, what):
+        ed.check(all(abs(g - w) < 0.01 * abs(w) for g, w in zip(got, want)), f"{what}: {got} (want {want})")
+
+    incoming = ed.scratch.root / "incoming-scaled"
+    incoming.mkdir(parents=True, exist_ok=True)
+    (incoming / "scaled.gltf").write_bytes(BOX.read_bytes())
+    await ed.call("import_files", sources=[str(incoming / "scaled.gltf")], to_dir="assets/models")
+    await ed.call("set_model_import_settings", paths=["assets/models/scaled.gltf"], settings={"scale_factor": 100}, timeout=600)
+    sid = (await ed.call("create_scene", name="Scaled", type="3D", path="scenes/Scaled"))["scene"]["id"]
+    model = (await ed.call("create_entity", scene=sid, type="model", name="Scaled", model="assets/models/scaled.gltf"))["entity_id"]
+    near((await model_info(ed, model, scene=sid))["bounds"]["local"]["size"], [100, 100, 100], "the cooked size")
+    await ed.call("save_scene", scene=sid)
+    await ed.call("close_scene", scene=sid, unsaved="discard")
+    rel = next(p.relative_to(ed.project) for p in ed.project.rglob("Scaled.scene") if ".jasperengine" not in p.parts)
+    saved = (ed.project / rel).read_text(encoding="utf-8")
+
+    async with Editor(project=ed.project) as fresh:
+        fid = (await fresh.call("open_scene", scene=rel.as_posix()))["scene"]["id"]
+        deadline = time.monotonic() + 120
+        while True:
+            info = await fresh.call("get_model_info", scene=fid, entity="Scaled")
+            if not info["loading"]:
+                near(info["bounds"]["local"]["size"], [100, 100, 100], "the first size it reports once not loading")
+                break
+            ed.check(time.monotonic() < deadline, "the model loads once its cook lands")
+            await asyncio.sleep(0.05)
+        status = await fresh.call("editor_status")
+        ed.check(fid not in status["unsaved"]["scene_ids"], f"opening the scene changes nothing: {status['unsaved']}")
+        made = (await fresh.call("create_entity", scene=fid, type="empty", name="Scratch"))["entity_id"]
+        await fresh.call("delete_entities", scene=fid, entities=[made])
+        await fresh.call("save_scene", scene=fid, allow_data_loss=True)
+        path = fresh.project / rel
+        ed.check_eq(path.read_text(encoding="utf-8"), saved, "an edit undone and a save leave the scene as it was")
+        await fresh.call("save_scene", scene=fid, allow_data_loss=True)
+        ed.check_eq(path.read_text(encoding="utf-8"), saved, "and a second save")
+
+
+def bounds_lines(text: str) -> list[str]:
+    """The scene's bounds values (aabb / verticesAABB min and max), in order"""
+    return [line.strip() for line in text.splitlines() if line.strip().startswith(("min: [", "max: ["))]
+
+
+async def test_reimport_of_a_scale_factor_model_keeps_its_cooked_size(ed: Editor):
+    """#1138 by the reimport door: after a reimport of a model whose Scale Factor its cook applies, its
+    placed copy keeps the previous cook until the new one lands (loading meanwhile), so a save right
+    after the reimport and one after the cook landed write the bounds the scene had, and the size the
+    model reports is the cooked one throughout; reimport_models(wait=true) returns once the copy reloaded."""
+    def near(got, want, what):
+        ed.check(all(abs(g - w) < 0.01 * max(abs(w), 1e-3) for g, w in zip(got, want)), f"{what}: {got} (want {want})")
+
+    incoming = ed.scratch.root / "incoming-scaled-fbx"
+    incoming.mkdir(parents=True, exist_ok=True)
+    text = FIXTURE.read_text()
+    (incoming / "scaled.fbx").write_text(text)
+    await ed.call("import_files", sources=[str(incoming / "scaled.fbx")], to_dir="assets/models")
+    await ed.call("set_model_import_settings", paths=["assets/models/scaled.fbx"], settings={"scale_factor": 100}, timeout=600)
+    sid = (await ed.call("create_scene", name="ScaledFbx", type="3D", path="scenes/ScaledFbx"))["scene"]["id"]
+    model = (await ed.call("create_entity", scene=sid, type="model", name="ScaledFbx", model="assets/models/scaled.fbx"))["entity_id"]
+    size = (await model_info(ed, model, scene=sid))["bounds"]["local"]["size"]
+    await ed.call("save_scene", scene=sid)
+    path = next(p for p in ed.project.rglob("ScaledFbx.scene") if ".jasperengine" not in p.parts)
+    before = bounds_lines(path.read_text(encoding="utf-8"))
+    ed.check(before, "the saved scene has its model's bounds")
+
+    fbx = next(p for p in ed.project.rglob("scaled.fbx") if ".jasperengine" not in p.parts)
+    # (sync_files: the editor takes the write now, not when its watcher delivers it, which may be after
+    # the reimport ended and would reload the copies again)
+    fbx.write_text(text + "\n; touched\n")
+    await ed.call("sync_files", paths=[fbx.relative_to(ed.project).as_posix()])
+    await ed.call("reimport_models", paths=[fbx.relative_to(ed.project).as_posix()], wait=False)
+    info = await ed.call("get_model_info", scene=sid, entity=model)
+    if info.get("bounds"):
+        near(info["bounds"]["local"]["size"], size, "the size right after the reimport")
+    await ed.call("save_scene", scene=sid, allow_data_loss=True)
+    ed.check_eq(sorted(bounds_lines(path.read_text(encoding="utf-8"))), sorted(before), "a save right after the reimport")
+
+    near((await model_info(ed, model, scene=sid))["bounds"]["local"]["size"], size, "the size once the new cook landed")
+    await ed.call("wait", frames=10)
+    await ed.call("save_scene", scene=sid, allow_data_loss=True)
+    ed.check_eq(sorted(bounds_lines(path.read_text(encoding="utf-8"))), sorted(before), "a save once the new cook landed")
+
+    # wait=true returns once the new cook landed and the copy reloaded from it
+    # (no sync_files: the call's own pick-up of the write, and the reload it starts, are waited for too)
+    fbx.write_text(text + "\n; touched again\n")
+    await ed.call("reimport_models", paths=[fbx.relative_to(ed.project).as_posix()], wait=True, timeout=600)
+    info = await ed.call("get_model_info", scene=sid, entity=model)
+    ed.check(not info["loading"], f"reimport_models(wait=true) returns with the model loaded: {info!r}")
+    near(info["bounds"]["local"]["size"], size, "the size when reimport_models(wait=true) returns")
+    await ed.call("save_scene", scene=sid, allow_data_loss=True)
+    ed.check_eq(sorted(bounds_lines(path.read_text(encoding="utf-8"))), sorted(before), "a save right after reimport_models(wait=true)")
+    await ed.call("close_scene", scene=sid, unsaved="discard")
 
 
 async def test_node_material_error_names_root(ed: Editor):

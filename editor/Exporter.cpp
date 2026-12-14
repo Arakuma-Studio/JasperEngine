@@ -2943,9 +2943,20 @@ void editor::Exporter::holdForTest() {
     }
 }
 
+// A reimported model whose reload waits for its model cook (#1138): the build waits for those cooks,
+// which end on their own (landed, failed or cancelled), before it reloads them (flushFbxReloads)
+void editor::Exporter::waitForModelCooks(const std::function<int()>& waiting) {
+    for (int count = waiting(); count > 0 && !isCancelled(); count = waiting()) {
+        setProgress("Waiting for " + std::to_string(count) + " model cook(s)...", 0.1f);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+}
+
 bool editor::Exporter::loadAndCookAllScenes() {
     setProgress("Cooking scenes...", 0.1f);
     holdForTest();
+
+    waitForModelCooks([this]() { return project->countModelReloadsWaitingForCook(); });
 
     std::promise<bool> savePromise;
     auto saveFuture = savePromise.get_future();

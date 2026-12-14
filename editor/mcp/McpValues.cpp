@@ -5249,7 +5249,9 @@ bool McpValues::isModelLoading(Project* project, uint32_t sceneId, Entity entity
     SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
     const ModelComponent* model = sceneProject && sceneProject->scene && sceneProject->scene->isEntityCreated(entity)
         ? sceneProject->scene->findComponent<ModelComponent>(entity) : nullptr;
-    return model && !model->filename.empty() && project->isModelReloadPending(model->filename);
+    if (!model || model->filename.empty()) return false;
+    // or waiting for the cook that gives it its size (#1138): it loads when that lands
+    return project->isModelReloadPending(model->filename) || (model->needUpdateModel && MeshSystem::isModelCookPending(model->filename));
 }
 
 void McpStepsCmd::refresh() {

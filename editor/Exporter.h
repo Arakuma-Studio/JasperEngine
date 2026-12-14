@@ -700,6 +700,8 @@ namespace jasperengine::editor {
         // Test hook (JASPER_TEST_EXPORT_HOLD=<path>): waits before the scenes are read while <path> exists
         void holdForTest();
         bool loadAndCookAllScenes();
+        // its first step: returns once `waiting` (reloads waiting for their model cook) is 0, or on cancel
+        void waitForModelCooks(const std::function<int()>& waiting);
         // runs checkHtmlUIReferences(...) on htmlUIDocuments; setError on a broken reference
         bool checkHtmlUIReferences();
         // S37 R24: an event whose clip is missing is a build warning naming both
