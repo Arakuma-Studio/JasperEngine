@@ -635,6 +635,13 @@ namespace {
         return Quaternion(Angle::radToDefault(lastYaw), Vector3(0.0f, 1.0f, 0.0f));
     }
 
+    // Match renderOpaqueDepth and drawMeshDepth for both Lit passes. A blended surface
+    // otherwise inherits the visibility and bent normal of the surface behind it.
+    bool inCortaoDepth(const MeshComponent& mesh, const Submesh& submesh){
+        return (!mesh.isTransparent() || (mesh.splitQueues && !submesh.alphaBlend)) &&
+               !submesh.skipsScreenEffects && !submesh.stencilTested;
+    }
+
     // The (priority, submeshes) groups of a mesh whose submeshes differ in sort priority
     // (MeshComponent::splitPriorities) in one queue: the opaque queue draws its opaque submeshes
     // (all of them unless it is transparent, then split), the transparent queue its blended ones
@@ -11049,9 +11056,11 @@ void RenderSystem::drawSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsi
     // A fork can keep the requested property while omitting its sampler.
     if (lit && (properties & (1u << 21))){
         const auto slot = shaderData.getTextureIndex(TextureShaderType::SSAOTEXTURE);
-        if (rv().currentSSAOTexture && slot.first >= 0)
-            ++rv().ssaoStats.receivers;
-        render.addTexture(slot, ShaderStageType::FRAGMENT, rv().currentSSAOTexture ? rv().currentSSAOTexture : &emptyWhite);
+        RenderView& view = rv();
+        TextureRender* visibility = view.cortao && !inCortaoDepth(mesh, submesh) ? nullptr : view.currentSSAOTexture;
+        if (visibility && slot.first >= 0)
+            ++view.ssaoStats.receivers;
+        render.addTexture(slot, ShaderStageType::FRAGMENT, visibility ? visibility : &emptyWhite);
     }
 
     // the material's prefix, the size its variant declares (a fork of Lit reads it)
@@ -12812,14 +12821,15 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
                     render.applyUniformBlock(mesh.submeshes[i].slotFSPointShadowData, sizeof(fs_point_shadow_data_t), &passLighting.fs_point_shadow_data);
                     viewShadowMapsBound = bindViewShadowMaps(lightingShaderData, render, mesh.receiveLights, false);
                 }
-                // USE_SSAO (property bit 21): bind the screen-space AO texture for
-                // this view (blurred AO for the main camera, empty white otherwise)
+                // Classic keeps its original receivers, including a Classic fallback.
                 if (mesh.submeshes[i].shaderProperties & (1u << 21)){
                     const auto slot = lightingShaderData.getTextureIndex(TextureShaderType::SSAOTEXTURE);
-                    passRepeatSSAO = rv().currentSSAOTexture && slot.first >= 0 && instanceCount;
+                    RenderView& view = rv();
+                    TextureRender* visibility = view.cortao && !inCortaoDepth(mesh, mesh.submeshes[i]) ? nullptr : view.currentSSAOTexture;
+                    passRepeatSSAO = visibility && slot.first >= 0 && instanceCount;
                     if (passRepeatSSAO)
-                        ++rv().ssaoStats.receivers;
-                    render.addTexture(slot, ShaderStageType::FRAGMENT, rv().currentSSAOTexture ? rv().currentSSAOTexture : &emptyWhite);
+                        ++view.ssaoStats.receivers;
+                    render.addTexture(slot, ShaderStageType::FRAGMENT, visibility ? visibility : &emptyWhite);
                 }
             }
             // S57: the screen-tile lists, the capsule and contact shadows, the OIT weight
