@@ -112,6 +112,15 @@ Use `scope:"self"` for the target alone or `"scene"` to include static meshes wi
 `contributeBakedLighting` and `castShadows` enabled. Set `distance` in world units.
 Repeat after moving a wall. `bake_lighting` and its clear mode leave both AO outputs alone.
 
+For a receiver with Instanced Mesh enabled, use `scope:"self"` for a shared vertex mask
+or AO texture. Use separate meshes for distinct world contacts. In `"scene"` scope,
+visible instances with both flags enabled can cast AO on other receivers.
+
+To check for duplicate AO, read `vertex_colors[].occlusion_channels` in `get_entity`.
+On that target's `mesh`, read `submeshes[0].material` with `get_entity` (replace 0 with
+`mesh_submesh`) and check `occlusionTexture`. Lit multiplies the map and vertex mask
+before applying `ssao_combine`. Avoid baking the same contact into both.
+
 ### Vertex colors
 
 1. Read `get_entity` in edit mode. Each `vertex_colors` target lists the Lit mask in

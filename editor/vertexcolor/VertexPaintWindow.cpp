@@ -1128,10 +1128,11 @@ void VertexPaintWindow::drawLightingAO(SceneProject& scene) {
         return;
     }
 
-    // Lighting always uses the complete selection. Never silently leave out an unsupported
-    // object, inherit a face selection or multiply two AO masks on the same material.
+    // Lighting uses the complete selection and one vertex channel per material. Warn
+    // before combining that channel with an existing map on any of the selected parts.
     std::vector<std::pair<TargetRef, vc::ChannelMask>> targets;
     uint64_t vertices = 0;
+    size_t texturedParts = 0;
     vc::ChannelMask channels = 0;
     bool setup = false, manual = false, painted = true;
     for (Entity entity : entities) {
@@ -1147,6 +1148,7 @@ void VertexPaintWindow::drawLightingAO(SceneProject& scene) {
             const vc::ChannelMask mask = info.occlusionChannels;
             if (!mask && info.alphaCandidate) setup = true;
             else if (!vpSingleChannel(mask)) manual = true;
+            if (info.hasOcclusionTexture) ++texturedParts;
             vertices += info.vertexCount;
             channels |= mask;
             painted = painted && (info.painted || info.hasAssetColors);
@@ -1155,6 +1157,12 @@ void VertexPaintWindow::drawLightingAO(SceneProject& scene) {
     }
     const std::string name = entities.size() == 1 ? scene.scene->getEntityName(entities.front()) : std::to_string(entities.size()) + " objects";
     ImGui::TextWrapped("%s  /  %llu vertices", name.c_str(), (unsigned long long)vertices);
+    if (texturedParts) {
+        ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::WarningText);
+        ImGui::TextWrapped("Lit multiplies vertex AO by the existing Occlusion Texture on %zu mesh part%s. "
+                           "Check the material to avoid darkening the same contact twice.", texturedParts, texturedParts == 1 ? "" : "s");
+        ImGui::PopStyleColor();
+    }
     int channel = 0;
     while (channel < 4 && channels != (1 << channel)) channel++;
     if (manual) {
@@ -1391,7 +1399,9 @@ void VertexPaintWindow::startTextureAO(bool dryRun) {
 // ==================================================================== the dialog window
 
 void VertexPaintWindow::drawRayFields(bool texels) {
-    vpRow("Scope", "Object tests each mesh part on its own. Scene also tests meshes with Contribute Baked Lighting and Cast Shadows enabled.");
+    vpRow("Scope", "Object tests each mesh part on its own. Scene includes meshes with\n"
+                   "Contribute Baked Lighting and Cast Shadows enabled.\n"
+                   "For AO on an Instanced Mesh, choose Object to share a mask across copies.");
     int scope = fields.sceneScope ? 1 : 0;
     bool changed = ImGui::Combo("##vp_ao_scope", &scope, "Object\0Scene\0");
     fields.sceneScope = scope == 1;

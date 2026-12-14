@@ -501,6 +501,7 @@ std::vector<jasperengine::editor::vertexcolor::TargetInfo> editor::vertexcolor::
         info.submesh = target.submesh;
         const Material* material = litPaintMaterial(scene, target.meshEntity, target.submesh);
         info.occlusionChannels = vcOcclusionMask(material);
+        info.hasOcclusionTexture = material && !material->occlusionTexture.empty();
         info.alphaCandidate = material && material->pbr->vertexColor == MaterialPbrExtensions::VertexColor() &&
             (!info.hasAssetColors || !scene->findComponent<ModelComponent>(entity)) &&
             !vcd::componentOf(project, sceneId, entity) && !project->isMaterialFileLinked(sceneId, target.meshEntity, target.submesh) &&

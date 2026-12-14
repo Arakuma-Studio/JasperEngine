@@ -56,6 +56,7 @@ namespace jasperengine::editor::vertexcolor {
         uint32_t submesh = 0;
         vc::ChannelMask occlusionChannels = 0;    // inputs of Lit's Occlusion mask, independent of the stored paint
         bool alphaCandidate = false;    // pristine local Lit material and mesh
+        bool hasOcclusionTexture = false;    // Lit multiplies this map by the vertex mask
         // Check the actual alpha values at setup, never per frame in the paint tools.
         bool canUseAlphaForOcclusion(Scene* scene) const;
     };
