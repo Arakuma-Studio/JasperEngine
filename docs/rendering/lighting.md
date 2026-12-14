@@ -248,6 +248,10 @@ A disc across two face files of a six-file sky is removed where each face finds 
 | Light > Type Area, Shape, Width, Height, Radius | `light.type` (`LightType.AREA`), `areaShape` (`AreaLightShape.RECTANGLE`, `DISC`), `areaWidth`, `areaHeight`, `areaRadius` | `light`: `type: "area"`, `areaShape`, `areaWidth`, `areaHeight`, `areaRadius` |
 | Light > IES Profile | `light.iesProfile` | `light`: `iesProfile` (an `.ies` path) |
 
+For stripped exports, use literal Lua properties such as
+`scene.ssaoMethod = SSAOMethod.CORTAO`. The exporter discovers switches by name.
+Constructing the property name at runtime can leave its shaders out of the player.
+
 For AO, read `get_render_stats` under `ssao` for the same view. The
 [agent guide](../mcp/guide/lighting.md#screen-space-ambient-occlusion-ssao) shows how to
 check the method in use and capture its visibility.

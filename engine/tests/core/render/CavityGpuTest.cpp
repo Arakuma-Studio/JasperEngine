@@ -2803,6 +2803,31 @@ void main(){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+TEST_F(CortaoGpu, LateEnableWaitsForPreparedMeshesAndLeavesNoOrphanedTargets){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    scene.setSSAOEnabled(false);
+    ASSERT_TRUE(render());
+    const char* tag = "cortao-late-enable";
+    Engine::onPostUpdate.add(tag, std::function<void()>([this](){ scene.setSSAOEnabled(true); }));
+    GpuEnvironment::drawFrames(1);
+    Engine::onPostUpdate.remove(tag);
+    ASSERT_TRUE(scene.isSSAOEnabled());
+    EXPECT_STREQ(ao().reason, "pending");
+    EXPECT_EQ(ao().draws, 0u);
+    EXPECT_FALSE(ao().active);
+    scene.setSSAOEnabled(false);
+    ASSERT_TRUE(render());
+    for (const gpumem::Allocation& allocation : gpumem::report(true, false).allocations){
+        EXPECT_NE(allocation.owner, "SSAO") << allocation.label;
+        EXPECT_NE(allocation.owner, "CORTAO") << allocation.label;
+    }
+    scene.setSSAOEnabled(true);
+    ASSERT_TRUE(ready());
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 TEST_F(CortaoGpu, OldRadiusIsPreservedUntilAScriptRepairsIt){
     JASPER_REQUIRE_GPU();
     Mesh step(&scene);

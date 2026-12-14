@@ -382,9 +382,8 @@ void addSSAOStats(const CallPtr& call, uint32_t tag, Json& data, std::string& te
         }
     }
     if (!stats.valid){
-        const bool noCamera = stats.reason && std::strcmp(stats.reason, "no_camera") == 0;
         data["ssao"] = {{"valid", false}, {"active", false}, {"bypassed", false}, {"raw_pass", ""}, {"final_pass", ""},
-                        {"reason", noCamera ? "no_camera" : "unavailable"}};
+                        {"reason", stats.reason}};
         return;
     }
     Json ssao = {{"valid", true}, {"frame", stats.frame}, {"camera", stats.camera}, {"enabled", stats.enabled},

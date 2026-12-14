@@ -22218,7 +22218,7 @@ void RenderSystem::draw(){
 // draws its own camera instead).
 void RenderSystem::drawCameras(bool includeMain){
     if (includeMain)
-        primaryView.ssaoStats.valid = false;
+        primaryView.ssaoStats = {};
     auto cameras = scene->getComponentArray<CameraComponent>();
 
     // the blurred scene a view's passes may read is its base layer's of this frame
@@ -22812,7 +22812,9 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     const bool invalidDisk = allowSSAO && scene->getSSAOMethod() == SSAOMethod::CORTAO &&
         (!(scene->getSSAORadius() > 0) || !(scene->getSSAOIntensity() > 0) ||
          !std::isfinite(scene->getSSAORadius()) || !std::isfinite(scene->getSSAOIntensity()));
-    const bool useSSAO = allowSSAO && !invalidDisk;
+    // A coroutine or onPostUpdate can enable AO after this frame's meshes
+    // were prepared. Wait for the update that takes ownership of its resources.
+    const bool useSSAO = allowSSAO && qualitySSAO && !invalidDisk;
     const bool useCortao = useSSAO && scene->getSSAOMethod() == SSAOMethod::CORTAO;
     const bool checkGBuffer = (sceneInputs & ShaderRequire_SceneDepth) || useSSAO || postSettings().cavityEnabled ||
         !scene->getPostProcessPasses().empty();
@@ -23019,7 +23021,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             if (rv().cortao)
                 rv().cortao->valid = false;
             stats.reason = !passWorld ? "no_camera" : !stats.enabled ? "disabled" :
-                stats.bypassed ? "bypassed" : invalidDisk ? "invalid_parameters" : "tier_disabled";
+                stats.bypassed ? "bypassed" : invalidDisk ? "invalid_parameters" : allowSSAO ? "pending" : "tier_disabled";
         }
     }
 
