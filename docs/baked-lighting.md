@@ -41,6 +41,15 @@ Distance** in world units. More **Rays** reduce noise. Keep the **Seed** to repe
 sampling. Bake again after changing geometry or moving a scene caster. **Generate Lighting**
 and **Clear Baked Data** leave both AO outputs alone.
 
+For a receiver with **Instanced Mesh** enabled, choose **Object**. Every copy shares the
+same vertex mask or AO texture. Use separate meshes for **Scene** contacts that differ
+by placement. Visible instances can still cast AO on other meshes in **Scene** scope
+when both contributor flags are on.
+
+If a contact looks too dark, check the selected parts' **Material > Occlusion Texture**
+and **Material > Vertex Color** channels mapped to **Occlusion**. Lit multiplies these
+two inputs before combining them with screen AO. Bake each contact into one input.
+
 ### Vertex Colors
 
 1. Select the meshes or models in the Hierarchy. For a fresh Lit mesh, **Use A for
@@ -86,8 +95,7 @@ Texture** and **Stochastic Tiling** off. Keep the default full texture rectangle
 instance, since those rectangles remap both UV sets. For UV0, also use the default tiling,
 offset and submesh texture rectangle with **Hex Tiling** off. If the material is linked,
 uses a custom shader or already has an occlusion map, export the PNG to keep the current
-binding. Lit multiplies the texture and any existing vertex AO. Avoid baking the same
-contacts into both.
+binding.
 
 ## Mixed lights
 

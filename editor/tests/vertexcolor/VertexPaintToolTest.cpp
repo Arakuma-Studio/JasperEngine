@@ -24,6 +24,7 @@
 #include "jobs/JobSystem.h"
 #include "scenetool/SceneTool.h"
 #include "shortcuts/ShortcutTestSupport.h"
+#include "texture/Texture.h"
 #include "vertexcolor/VertexPaintBrush.h"
 #include "vertexcolor/VertexPaintTool.h"
 #include "vertexcolor/VertexPaintWindow.h"
@@ -557,7 +558,44 @@ struct PaintFrameContext {
         ImGui::DestroyContext(context);
         ImGui::SetCurrentContext(previous);
     }
+
+    std::string lightingAO(VertexPaintWindow& window, SceneProject& scene, const char* activateNext = nullptr) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize(ImVec2(800, 900));
+        ImGui::Begin("Lighting");
+        ImGui::LogToBuffer();
+        window.drawLightingAO(scene);
+        const std::string text = context->LogBuffer.c_str();
+        ImGui::LogFinish();
+        if (activateNext) ImGui::ActivateItemByID(ImGui::GetID(activateNext));
+        ImGui::End();
+        ImGui::EndFrame();
+        return text;
+    }
 };
+
+TEST_F(VertexPaint, VertexAoWarnsWhenAMaterialAlreadyHasAnOcclusionTexture) {
+    const Entity bare = create("Bare", EntityCreationType::PLANE);
+    const Entity mapped = create("Mapped", EntityCreationType::PLANE);
+    project->replaceSelectedEntities(sceneId, {bare, mapped});
+    PaintFrameContext imgui;
+    VertexPaintWindow window;
+    window.setProject(project);
+    const char* warning = "Lit multiplies vertex AO";
+    EXPECT_EQ(imgui.lightingAO(window, *sceneProject()).find(warning), std::string::npos);
+    ASSERT_TRUE(history()->addCommandNoMerge(new PropertyCmd<Texture>(project, sceneId, mapped, ComponentType::MeshComponent,
+        "submeshes[0].material.occlusionTexture", Texture("textures/FloorAO.png"))));
+    const std::string setup = imgui.lightingAO(window, *sceneProject());
+    EXPECT_NE(setup.find(warning), std::string::npos) << setup;
+    EXPECT_NE(setup.find("Use A for Occlusion"), std::string::npos);
+    ASSERT_TRUE(useAlphaForOcclusion(project, sceneId, {bare, mapped}));
+    const std::string ready = imgui.lightingAO(window, *sceneProject());
+    EXPECT_NE(ready.find(warning), std::string::npos) << ready;
+    EXPECT_NE(ready.find("Bake AO"), std::string::npos);
+    ASSERT_TRUE(history()->undo());
+    ASSERT_TRUE(history()->undo());
+    EXPECT_EQ(imgui.lightingAO(window, *sceneProject()).find(warning), std::string::npos);
+}
 
 TEST_F(VertexPaint, TextureAoShowsWhyAnEditInvalidatedThePreview) {
     const Entity floor = create("Floor", EntityCreationType::PLANE);
@@ -566,17 +604,7 @@ TEST_F(VertexPaint, TextureAoShowsWhyAnEditInvalidatedThePreview) {
     window.setProject(project);
     window.fields.rays = 1;
     auto frame = [&](const char* activateNext = nullptr) {
-        ImGui::NewFrame();
-        ImGui::SetNextWindowSize(ImVec2(800, 900));
-        ImGui::Begin("Lighting");
-        ImGui::LogToBuffer();
-        window.drawLightingAO(*sceneProject());
-        const std::string text = imgui.context->LogBuffer.c_str();
-        ImGui::LogFinish();
-        if (activateNext) ImGui::ActivateItemByID(ImGui::GetID(activateNext));
-        ImGui::End();
-        ImGui::EndFrame();
-        return text;
+        return imgui.lightingAO(window, *sceneProject(), activateNext);
     };
     frame("AO Texture");
     frame("Preview AO");
