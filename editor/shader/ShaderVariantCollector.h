@@ -146,6 +146,15 @@ namespace jasperengine::editor {
         static std::set<uint32_t> plausibleUberFeatures(const PostProcessingSettings& settings, bool scriptsSetPostProcessing,
                                                         const std::vector<std::string>& namedFields);
 
+        // The FBX models whose import is not there yet, met by the reads since the last call: each
+        // the editor's import gate has queued is pending (its variants are known once it lands: read
+        // again then); one whose source is there but whose import is not and will not come (it failed)
+        // is named in `notImported` and left out. A model whose FBX source is gone is neither (its load
+        // reports it). Without the editor's gate (a game) none is pending.
+        static size_t takeModelsAwaitingImport(std::vector<std::string>* notImported = nullptr);
+        // Whether a loaded scene places an FBX model whose import is still to land (the gate queues it)
+        static bool waitsForModelImports(Scene* scene);
+
     private:
         // collectScene's work under the Device Tier QualityResolver holds now
         static void collectSceneUnderTier(Scene* scene, const ShaderVariantContent& sceneContent,

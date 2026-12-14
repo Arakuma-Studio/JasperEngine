@@ -32,6 +32,7 @@ from harness import Editor, find_key, over_budget
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_build_method import RUNTIME, runtime_archive  # noqa: E402
+from shader_lists import build_info, generated, listed  # noqa: E402
 
 EDITOR = {"create": True, "name": "FBX Test"}
 CI = True
@@ -379,15 +380,20 @@ async def test_pending_import_logs_no_error():
 
 
 
+
 async def test_play_during_first_import_logs_no_error():
-    """A game port's report (no issue): a fresh clone (no .jasperengine/imported), the scene placing its
-    FBX models opened and played at once. Before any "Importing" line the Console had "Model file not
-    found: <project>/.jasperengine/imported/...fbx.glb" and "Can't load GLTF model ... File open error",
-    73 errors for 4 files, though the models appeared once imported."""
+    """A game port's report (no issue): a fresh clone (no .jasperengine/imported): get_build_info, the scene
+    placing its FBX models opened and played at once. Before any "Importing" line the Console had "Model
+    file not found: <project>/.jasperengine/imported/...fbx.glb" and "Can't load GLTF model ... File open
+    error", 73 errors for 4 files: get_build_info's shader list loaded each unimported model on the main
+    thread, at every read."""
     project = await import_project_copy()
     async with Editor(project=str(project), label="import-play", env={DELAY_ENV: "3000"}) as ed:
         cursor = (await ed.call("read_console", limit=1)).get("next_cursor")
-        await ed.call("get_build_info")
+        started = time.monotonic()
+        info = await ed.call("get_build_info")
+        print(f"[import-play] get_build_info took {time.monotonic() - started:.2f} s, shader_list_ms "
+              f"{info.get('shader_list_ms')}, shaders_complete {info.get('shaders_complete')}")
         sid = (await ed.call("open_scene", scene=IMPORT_SCENE))["scene"]["id"]
         await ed.call("play", action="start", scene=sid, timeout_seconds=300)
         try:
@@ -401,6 +407,28 @@ async def test_play_during_first_import_logs_no_error():
         bad = [m for m in messages if "Model file not found" in m or "Can't load GLTF model" in m or ".fbx.glb" in m
                or "not retrying" in m]
         ed.check(not bad, f"a model whose first import is pending is no failure, however it is read: {len(bad)} error(s): {bad[:8]!r}")
+
+
+async def test_shader_list_waits_for_the_first_imports():
+    """The same fresh clone: get_build_info answered its shader list complete without the variants of the
+    models whose first import had not landed, and generate_shaders built that short list. Now the list
+    says it is not complete until the imports land, and both name what an imported copy names."""
+    project = await import_project_copy()
+    async with Editor(project=str(project), label="import-list", env={DELAY_ENV: "3000"}) as ed:
+        first = await ed.call("get_build_info", include_shaders=True)
+        ed.check(not first["shaders_complete"], f"the list waits for the imports: complete {first['shaders_complete']}, "
+                                                 f"pending {first.get('shaders_pending_scenes')}, {len(first['shaders'])} shaders")
+        waited = listed(await build_info(ed))
+        reference = listed(await build_info(ed))
+        ed.check_eq(sorted(waited), sorted(reference), "the list it completes is the imported copy's")
+    project = await import_project_copy()
+    async with Editor(project=str(project), label="import-generate", env={DELAY_ENV: "3000"}) as ed:
+        built, _ = await generated(ed, ed.scratch.root / "fresh-shaders")
+        imported = listed(await build_info(ed))
+        print(f"[import-list] waited {len(waited)}, imported copy {len(reference)}, generated from a fresh clone {len(built)}, "
+              f"listed after {len(imported)}")
+        ed.check_eq(sorted(imported - built), [], "generate_shaders from a fresh clone builds what the imported copy lists")
+        ed.check_eq(sorted(reference - imported), [], "the two copies list the same")
 
 async def test_cli_prebuilt_build_imports_a_fresh_clone():
     """A prebuilt build from the command line of a fresh clone (no import cache) imports the FBX
