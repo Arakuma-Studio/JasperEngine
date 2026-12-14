@@ -269,7 +269,7 @@ bool TestRunHost::beginCapture(const gametest::CaseSpec&, const std::string& nam
 bool TestRunHost::pollCapture(gametest::Json& capture) {
     GameWindow* game = app.getGameWindow();
     Framebuffer* fb = game ? game->getFramebuffer() : nullptr;
-    const bool idle = ShaderPool::isCreationIdle() && TextureDataPool::getLoadingCount() == 0;
+    const bool idle = Engine::isSettledForCapture();
     settledFrames = idle ? settledFrames + 1 : 0;
     captureFrames++;
     const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - captureStarted).count();
@@ -283,7 +283,9 @@ bool TestRunHost::pollCapture(gametest::Json& capture) {
     capture = gametest::Json{{"name", captureName}};
     if (!idle && waited > CAPTURE_WAIT_SECONDS) {
         capture["status"] = "failed";
-        capture["error"] = "still loading after " + std::to_string(static_cast<int>(CAPTURE_WAIT_SECONDS)) + " s (shaders or textures): no capture";
+        std::string what = "shaders or textures";
+        if (std::string cooks; TextureDataPool::getPendingReplacementCount(&cooks) > 0) what += "; " + cooks;
+        capture["error"] = "still loading after " + std::to_string(static_cast<int>(CAPTURE_WAIT_SECONDS)) + " s (" + what + "): no capture";
         finish();
         return true;
     }
