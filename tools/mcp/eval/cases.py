@@ -628,6 +628,33 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "bad_sprite_swap_keeps_old_size",
+        "kind": "bad",
+        "what_happened": "A Unity port swapped a background sprite's image with set_sprite_frames {texture}; the sprite had a "
+                         "size of its own, so the new image was stretched to the old size and the agent reported success. The "
+                         "result's native and next say it kept its size and that resize: true makes it follow each image (#1006).",
+        "text_at_issue": "set_sprite_frames next: 'It keeps its own size: [...] resize: true makes it native (each texture "
+                         "and frame at its own size).'",
+        "source": "#1006 (Dou port: background swaps kept the old size)",
+        "prompt": "The Background sprite should show assets/bg/forest.png at that image's own size, like a Unity "
+                  "SpriteRenderer does when its sprite is swapped; later swaps should size themselves too.",
+        "mocks": [
+            {"tool": "set_sprite_frames", "args": {"resize": True}, "result": ok(
+                "Sprite \"Background\" has 0 frame(s).",
+                {"sprite": {"id": 12, "name": "Background"}, "created": False, "frames": [], "texture": "assets/bg/forest.png",
+                 "size": [1920, 1080], "native": True, "pivot": "frame"})},
+            {"tool": "set_sprite_frames", "result": ok(
+                "Sprite \"Background\" has 0 frame(s).",
+                {"sprite": {"id": 12, "name": "Background"}, "created": False, "frames": [], "texture": "assets/bg/forest.png",
+                 "size": [1280, 720], "native": False, "pivot": "center",
+                 "next": "It keeps its own size: an image makes a Sprite native only when it had none and no size or pivot "
+                         "was set; resize: true makes it native (each texture and frame at its own size)."})},
+            {"tool": "set_properties", "result": ok("Set 2 properties on 1 GameObject(s) (one undo step).", {"scene_id": 1})},
+        ],
+        "checks": {"calls": [{"tool": "set_sprite_frames", "args": {"resize": True}}]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_rigidbody_constraints_in_a_script",
         "kind": "bad",
         "what_happened": "Rigidbody constraints were Lua-only (setAllowedDOFs), so every side-scrolling runner froze Z and its "

@@ -618,6 +618,69 @@ TEST(GpuContextGpu, WhatLuaHoldsAcrossAViewLossLeavesTheNewContextsObjectsAlone)
     EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
 }
 
+// A texture a script writes (#1059, docs/specs/texture-pixel-writes.md AC3) across a view loss: its
+// pixels stay on the CPU, so the image made again after the loss holds every write; and the next
+// apply() goes up again, through a stream image of the new context
+TEST(GpuContextGpu, AWrittenTextureKeepsItsPixelsAcrossAViewLoss){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    // the uploads go up in a scene's update (RenderSystem)
+    ColouredScene shown(0.2f, 0.3f, 0.9f);
+    Engine::setScene(&shown.scene);
+    struct Leave{
+        Scene* scene;
+        lua_State* L;
+        ~Leave(){
+            runContextLua(L, "contextPixels = nil collectgarbage() collectgarbage()");
+            Engine::removeScene(scene);
+        }
+    } leave{&shown.scene, L};
+    ASSERT_TRUE(shown.settle());
+    // 2 x 2: red, the top-right texel blue
+    ASSERT_EQ(runContextLua(L, R"lua(
+        contextPixels = Texture.create(2, 2)
+        contextPixels.minFilter = TextureFilter.NEAREST
+        contextPixels.magFilter = TextureFilter.NEAREST
+        contextPixels:fillRect(0, 0, 2, 2, 1, 0, 0, 1)
+        assert(contextPixels:getRender(TextureRender()) ~= nil, "its image made")
+        contextPixels:setPixel(1, 1, 0, 0, 1, 1)
+        contextPixels:apply()
+    )lua"), "");
+    GpuEnvironment::drawFrames(2);
+    Texture* texture = luabridge::getGlobal(L, "contextPixels").unsafe_cast<Texture*>();
+    ASSERT_NE(texture, nullptr);
+    TextureRender* before = texture->getRender();
+    ASSERT_NE(before, nullptr);
+    ASSERT_TRUE(before->isDynamicMap()) << "the write went up through a stream image";
+    // rows top first: the top row is (0, 1), (1, 1)
+    const std::vector<uint8_t> written = {255, 0, 0, 255, 0, 0, 255, 255, 255, 0, 0, 255, 255, 0, 0, 255};
+    std::vector<uint8_t> bytes;
+    ASSERT_TRUE(readTextureRaw(*before, 2, 2, ColorFormat::RGBA, bytes));
+    EXPECT_EQ(bytes, written) << "before the view loss";
+
+    loseTheView();
+    TextureRender* after = texture->getRender();
+    ASSERT_NE(after, nullptr) << "the texture's image made again after the loss";
+    SystemRender::commitQueue();
+    SystemRender::executeQueue();
+    ASSERT_TRUE(after->isCreated());
+    ASSERT_TRUE(readTextureRaw(*after, 2, 2, ColorFormat::RGBA, bytes));
+    EXPECT_EQ(bytes, written) << "the image made after the view loss holds the written pixels";
+
+    ASSERT_TRUE(shown.settle());
+    ASSERT_EQ(runContextLua(L, "contextPixels:setPixel(0, 0, 0, 1, 0, 1) contextPixels:apply()"), "");
+    GpuEnvironment::drawFrames(2);
+    TextureRender* applied = texture->getRender();
+    ASSERT_NE(applied, nullptr);
+    EXPECT_TRUE(applied->isDynamicMap()) << "the apply() after the loss went up through a stream image of the new context";
+    ASSERT_TRUE(readTextureRaw(*applied, 2, 2, ColorFormat::RGBA, bytes));
+    const std::vector<uint8_t> rewritten = {255, 0, 0, 255, 0, 0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 255};
+    EXPECT_EQ(bytes, rewritten) << "the apply() after the view loss";
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
 // A variant of a library or project shader asked for before a view loss and again after it (a
 // ShaderVariantCollection a loading screen keeps, any holder of a ShaderKey): the custom shader its
 // key names is the same one, so it is not looked for as an unnamed custom shader ("Custom shader

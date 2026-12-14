@@ -44,6 +44,7 @@ namespace jasperengine::player::InputScriptRun {
     }
     void ready() {}
     bool wantsOffscreenFrame() { return false; }
+    bool wantsShots() { return false; }
     void frameDrawn(const FrameReader&) {}
     void reset() {}
     // nothing to fetch: engineStarted refuses the flag
