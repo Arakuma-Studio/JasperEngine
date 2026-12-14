@@ -81,6 +81,7 @@ Settings window focused, MCP `undo` scope `project`).
 | Lit Quality | Standard, High | at most |
 | Texture Quality | mips dropped 0..3 | at least |
 | Bloom, SSAO, Volumetrics | Off | turns the effect off |
+| CORTAO Quality | Low, Medium, High | caps [CORTAO](rendering/lighting.md#screen-space-ambient-occlusion) at 8, 12 or 16 samples. Classic keeps its own sampling. |
 | Target Frame Rate | fps | at most (the platform's default rate counts as above it) |
 | Max Pixel Lights | lights | at most |
 | Particle Budget | particles | at most |
@@ -93,9 +94,13 @@ The defaults:
 
 | Tier | Overrides |
 |---|---|
-| Low | Render Scale 0.5, Shadow Quality Low, LOD Bias 0.5, no Volumetrics, no SSAO, Cavity Samples 4, Simulation Distance 0.6, Max Decals 64 |
-| Medium | Render Scale 0.85, Cavity Samples 8, Simulation Distance 0.8 |
+| Low | Render Scale 0.5, Shadow Quality Low, LOD Bias 0.5, no Volumetrics, no SSAO, CORTAO Quality Low, Cavity Samples 4, Simulation Distance 0.6, Max Decals 64 |
+| Medium | Render Scale 0.85, CORTAO Quality Medium, Cavity Samples 8, Simulation Distance 0.8 |
 | High, Ultra | none: the project's values |
+
+**SSAO Off** disables both methods. To allow screen AO on Low, right-click Low's **SSAO**
+cell to inherit the scene setting. Leave **CORTAO Quality** at Low for an 8-sample cap.
+The tier leaves baked AO visible even with SSAO off.
 
 A project saved before device tiers existed has these defaults, and they never change a High or
 Ultra device's look: a desktop with a known GPU renders exactly as before. The table, the LOD
@@ -151,7 +156,7 @@ With the family's Thermal Response on:
 - **Serious**: the render scale (dynamic resolution's maximum) drops by 20%, and the frame rate is
   capped at 30 when the target is above 30 (or the platform's default).
 - **Critical**: also the shadow and post-processing cells of the tier below (Shadow Quality, Shadow
-  Distance, Shadow LOD Bias, Bloom, SSAO, Volumetrics). On the project's values (no tier), High's.
+  Distance, Shadow LOD Bias, Bloom, SSAO, CORTAO Quality, Volumetrics). On the project's values (no tier), High's.
 - **Recovery**: a state steps down one level after 30 s spent below it; heating up again restarts
   the wait. Stepping up is immediate.
 
@@ -245,6 +250,8 @@ The `device` group (`tool_groups enable: ["device"]`; callable either way):
 
 The table goes through `get_project_settings` / `set_project_settings`: one key per family and tier
 (`quality.device_tiers.mobile.low`), whose value is an object of cells merged in (`null` inherits).
+For screen AO, `ssao:false` turns both methods off. `ssao_quality` accepts `low`, `medium`
+or `high` for the CORTAO cap (0, 1 or 2 in `get_device_info` under `applied_overrides`).
 
 ## GPU quirks
 
@@ -322,7 +329,7 @@ naming a GPU vendor or renderer in `engine/renders`, `engine/core/render` or `en
 
 `QualityResolver` (`engine/core/device/QualityResolver.h`) is the one place the resolved values come
 from: `renderScale(sceneScale)`, `msaaSamples`, `shadowTier`, `shadowDistance`, `lodBias()`,
-`shadowLodBias()`, `litQuality`, `textureQuality`, `bloom`, `ssao`, `volumetrics`,
+`shadowLodBias()`, `litQuality`, `textureQuality`, `bloom`, `ssao`, `ssaoQuality`, `volumetrics`,
 `targetFrameRate`, `maxPixelLights`, `particleBudget`, `uploadBudgetBytes()`. Each takes the
 project's or the scene's value and returns it unchanged when no tier, thermal step or memory warning
 applies. `getRevision()` goes up with every change. `Device` (`engine/core/device/Device.h`) holds

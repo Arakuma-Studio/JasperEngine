@@ -170,6 +170,7 @@ bool depsDocument(const Inputs& inputs, nlohmann::json& document, std::string& e
     build["permissions"] = permissions;
     build["features"] = inputs.astc ? json::array({"GL_KHR_texture_compression_astc_ldr"}) : json::array();
     build["allow_backup"] = s.allowBackup;
+    build["cleartext"] = inputs.allowInsecureHttp ? "any" : "localhost";
     build["build_type"] = inputs.development ? "development" : "release";
     json moved = json::object();
     for (const auto& [setting, value] : inputs.moved) moved[setting] = value;
@@ -298,6 +299,7 @@ bool projectInputs(const Project& project, const Project& settings, bool develop
                                                               Exporter::webSourceRoots(&project), report);
     for (const std::string& permission : inputs.settings.extraPermissions) inputs.permissions.push_back(permission);
     inputs.astc = !settings.getTextureSettings().androidEtc2Fallback;
+    inputs.allowInsecureHttp = settings.getApplicationSettings().allowInsecureHttp;
     inputs.development = development;
     inputs.tools = tools;
     inputs.playerVersion = PlayerRuntimes::editorVersion();
@@ -685,6 +687,11 @@ namespace {
         templateReplaceAll(manifest, "{{NATIVE_APPLICATION_XML}}", templateFragment(s.manifestApplicationXml, "        "));
         // AGP makes a debug variant debuggable itself
         templateReplaceAll(manifest, "{{DEBUGGABLE}}", "");
+        // plain http:// as the export's Gradle project declares it (writeGradleProject writes the file)
+        const size_t application = manifest.find("<application");
+        if (application != std::string::npos)
+            manifest.insert(application + std::string("<application").size(),
+                            std::string("\n        android:networkSecurityConfig=\"@xml/") + kAndroidNetworkSecurityConfig + "\"");
         return true;
     }
 
@@ -784,6 +791,9 @@ bool writeGradleProject(const GradleBuild& build, std::string& error) {
                        "<!-- the theme sentinel of an Android template (S103 R10): the repack writes the build's theme there -->\n"
                        "<resources>\n    <style name=\"JasperSentinelTheme\" parent=\"Theme.AppCompat.Light.NoActionBar\" />\n</resources>\n",
                        error))
+        return false;
+    if (!templateWrite(res / "xml" / (std::string(kAndroidNetworkSecurityConfig) + ".xml"),
+                       Exporter::androidNetworkSecurityConfig(inputs.allowInsecureHttp), error))
         return false;
     std::set<std::string> provided;
     if (build.full) {

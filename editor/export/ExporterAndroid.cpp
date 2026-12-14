@@ -484,6 +484,8 @@ bool editor::Exporter::stageAndroidCompileContent() {
         setError("Notices: " + error);
         return false;
     }
+    // Android stages its own assets root instead of using the desktop/web copyLicenses step.
+    if (!copyOrFail(config.targetDir / cortaoLicensePath(), contentDir / cortaoLicensePath())) return false;
     compileNotices.clear();
     for (const std::string& name : staged) {
         const size_t suffix = name.rfind("-LICENSE");

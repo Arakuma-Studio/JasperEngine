@@ -260,6 +260,8 @@ std::string androidBackupRulesAttributes(bool allowBackup, unsigned int targetSd
     return attributes;
 }
 
+const char* const kAndroidNetworkSecurityConfig = "game_network_security_config";
+
 bool writeAndroidManifest(const AndroidPackage& package, const std::string& templateText, std::string& manifest, std::string& error) {
     manifest = templateText;
     for (const char* marker : {"{{VERSION_CODE}}", "{{VERSION_NAME}}", "{{MIN_SDK}}", "{{TARGET_SDK}}", "{{LABEL}}", "{{PERMISSIONS}}",
@@ -346,6 +348,12 @@ bool writeAndroidManifest(const AndroidPackage& package, const std::string& temp
     const size_t application = manifest.find("<application");
     if (application != std::string::npos && manifest.find("android:appCategory") == std::string::npos)
         manifest.insert(application + std::string("<application").size(), "\n        android:appCategory=\"game\"");
+    // plain http:// as the Gradle project declares it (localhost always): without a config a target
+    // API 28+ app may send none, localhost included. Written here, not in the template, so a runtime
+    // of an older editor gets it too
+    if (application != std::string::npos && manifest.find("android:networkSecurityConfig") == std::string::npos)
+        manifest.insert(application + std::string("<application").size(),
+                        std::string("\n        android:networkSecurityConfig=\"@xml/") + kAndroidNetworkSecurityConfig + "\"");
     return true;
 }
 
@@ -456,19 +464,24 @@ bool buildAndroidPackage(const AndroidPackage& package, CommandRunner& runner, c
         return false;
     }
 
-    // 2. the icons: every density, round and adaptive, compiled into flat files of their own
+    // 2. the icons (every density, round and adaptive) and the network security config the manifest
+    // names, compiled into flat files of their own
     const AndroidProjectSettings& settings = package.settings;
     std::vector<std::string> flats;
     {
         AndroidIcons icons;
         if (!writeAndroidLauncherIcons(settings, package.projectPath, package.workDir / "res", "ic_launcher_game", icons, error)) return false;
-        if (!icons.files.empty()) {
-            const fs::path flatZip = package.workDir / "icons-flat.zip";
-            if (!run(runner, {tools.aapt2.path.string(), "compile", "--dir", (package.workDir / "res").string(), "-o", flatZip.string()},
-                     package.workDir, error))
-                return false;
-            flats.push_back(flatZip.string());
+        const fs::path securityConfig = package.workDir / "res" / "xml" / (std::string(kAndroidNetworkSecurityConfig) + ".xml");
+        fs::create_directories(securityConfig.parent_path(), ec);
+        if (!io::writeFileAtomic(securityConfig, Exporter::androidNetworkSecurityConfig(package.allowInsecureHttp)).ok()) {
+            error = "cannot write " + securityConfig.string();
+            return false;
         }
+        const fs::path flatZip = package.workDir / "res-flat-game.zip";
+        if (!run(runner, {tools.aapt2.path.string(), "compile", "--dir", (package.workDir / "res").string(), "-o", flatZip.string()},
+                 package.workDir, error))
+            return false;
+        flats.push_back(flatZip.string());
     }
     if (cancelled()) {
         error = "Build cancelled";

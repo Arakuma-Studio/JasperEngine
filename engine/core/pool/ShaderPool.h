@@ -191,6 +191,8 @@ namespace jasperengine{
         // GBUFFER 'Trt': its UVs through the submesh's texture rect (a sprite frame, the material's
         // Tiling and Offset), as the colour pass reads its maps
         static uint64_t getGBufferTextureRectProperty();
+        // GBUFFER 'Vao': SSR uses the same vertex colour occlusion as Lit
+        static uint64_t getGBufferVertexOcclusionProperty();
         // S52's pixel-art batching inputs (after 'Pxs'): MESH 'Sfx' (the FX slots, a_spriteFx /
         // i_spriteFx), 'Sfr' (the frame rect, a_frameRect), 'Spv' (the snap pivot, a_snapPivot;
         // DEPTH too); 0 for a type without it
@@ -363,7 +365,7 @@ namespace jasperengine{
                                                bool normals = false, bool vertexColorVec3 = false, bool vertexColorVec4 = false, bool uv1 = false,
                                                bool textureRect = false, bool stochasticTiling = false, bool lattice = false,
                                                bool vat = false, bool vatBones = false);
-        // vertexColorVec3/4: the vertex colour a lattice's mask reads (set only with lattice)
+        // vertexColorVec3/4: the colour read by vertex occlusion, a lattice or foliage wind
         static uint64_t getGBufferMeshProperties(bool baseColorTexture, bool normals, bool skinning, bool morphTarget, bool morphNormal, bool morphTangent, bool terrain, bool instanced, bool metallicRoughnessTexture, bool terrainPBR = false,
                                                  bool stochasticTiling = false, bool lattice = false,
                                                  bool vertexColorVec3 = false, bool vertexColorVec4 = false,

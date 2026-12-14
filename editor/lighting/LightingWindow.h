@@ -39,6 +39,7 @@ namespace jasperengine::editor {
 
         void show();
         void setOpen(bool open);
+        void openBakedAO();
         bool isOpen() const { return windowOpen; }
 
         // R70: the badge of each Mixed light's state (stale, overflow, not baked) and the marks of an
@@ -53,6 +54,7 @@ namespace jasperengine::editor {
     private:
         Project* project;
         bool windowOpen = false;
+        bool focusBakedAO = false;
         // a setting being dragged or typed: its value until the edit ends (then one undo step)
         std::string editingSetting;
         double editingValue = 0.0;

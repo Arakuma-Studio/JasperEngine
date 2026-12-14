@@ -733,15 +733,6 @@ namespace {
         plist.insert(dictEnd, text);
     }
 
-    // App Transport Security from Project Settings > Player > Allow Insecure HTTP. Apple ignores
-    // NSAllowsArbitraryLoads when NSAllowsLocalNetworking is there too, so only one is written:
-    // arbitrary loads (any http://, localhost included) or local networking alone.
-    void writeAppTransportSecurity(std::string& plist, bool allowInsecureHttp) {
-        replacePlistDictValue(plist, "NSAppTransportSecurity", allowInsecureHttp
-            ? "\t\t<key>NSAllowsArbitraryLoads</key>\n\t\t<true/>\n"
-            : "\t\t<key>NSAllowsLocalNetworking</key>\n\t\t<true/>\n");
-    }
-
     std::array<int, 4> parseWindowsVersion(const std::string& value) {
         std::array<int, 4> parts{1, 0, 0, 0};
         size_t start = 0;
@@ -1610,6 +1601,8 @@ void editor::Exporter::runExport() {
     if (!writeEffectLicense()) return;
     if (config.mode == ExportMode::SourceCode) {
         if (isCancelled()) { setError("Build cancelled"); return; }
+        // Xcode enumerates the cooked resource folders, including the staged notices.
+        if (!writeAppleProjectSettings()) return;
         if (!collectSourceResourcePack()) return;
     }
 
@@ -5927,7 +5920,6 @@ bool editor::Exporter::copyEngine() {
             return false;
         }
         if (!writeAndroidProjectSettings()) return false;
-        if (!writeAppleProjectSettings()) return false;
     }
 
     // The SDK "shaders" dir holds only stub headers (getBase64Shader returning
@@ -6767,18 +6759,7 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     // The cleartext policy Http enforces itself (player.allow_insecure_http), declared to Android
     // too: localhost / 127.0.0.1 always, other hosts only when insecure HTTP is allowed
     {
-        const bool cleartext = settings->getApplicationSettings().allowInsecureHttp;
-        std::string config;
-        config += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
-        config += "<!-- Written by the export from Project Settings > Player > Allow Insecure HTTP -->\n";
-        config += "<network-security-config>\n";
-        config += std::string("    <base-config cleartextTrafficPermitted=\"") + (cleartext ? "true" : "false") + "\"/>\n";
-        config += "    <domain-config cleartextTrafficPermitted=\"true\">\n";
-        config += "        <domain includeSubdomains=\"false\">localhost</domain>\n";
-        config += "        <domain includeSubdomains=\"false\">127.0.0.1</domain>\n";
-        config += "        <domain includeSubdomains=\"false\">::1</domain>\n";
-        config += "    </domain-config>\n";
-        config += "</network-security-config>\n";
+        const std::string config = androidNetworkSecurityConfig(settings->getApplicationSettings().allowInsecureHttp);
         const fs::path xmlDir = androidAppDir / "src" / "main" / "res" / "xml";
         std::error_code xmlError;
         fs::create_directories(xmlDir, xmlError);
@@ -7458,7 +7439,7 @@ bool editor::Exporter::addXcodeProjectContent(std::string& xcodeProject) {
         const char* type;
     };
     const std::vector<Item> items = {{"content/scenes", "scenes", "folder"}, {"content/prefabs", "prefabs", "folder"},
-                                     {"content/game.json", "game.json", "text.json"}};
+                                     {"content/licenses", "licenses", "folder"}, {"content/game.json", "game.json", "text.json"}};
     std::string fileReferences, buildFiles;
     std::vector<std::string> groupEntries;
     std::map<std::string, std::vector<std::string>> resources;
@@ -8291,6 +8272,8 @@ bool editor::Exporter::addNativeToIosPlayer(const fs::path& projectDir) {
         return false;
     }
     if (!plist.empty()) {
+        // App Transport Security (Player > Allow Insecure HTTP), then the entries, as the source export writes them
+        writeAppTransportSecurity(plist, settings->getApplicationSettings().allowInsecureHttp);
         writeNativePlistEntries(plist, ios.plistEntries, ios.plistXml);
         if (FileUtils::writeFile(plistFile, plist) == FileUtils::WriteResult::Failed) {
             setError("Cannot write " + plistFile.string());
@@ -8826,6 +8809,10 @@ const char* editor::Exporter::dynamicLightingLicensePath() {
     return "licenses/dynamiclighting-LICENSE.txt";
 }
 
+const char* editor::Exporter::cortaoLicensePath() {
+    return "licenses/CORTAO-LICENSE.txt";
+}
+
 const char* editor::Exporter::vfxLicensePath() {
     return "licenses/vfx-lab-LICENSE.txt";
 }
@@ -8939,12 +8926,44 @@ bool editor::Exporter::writeEffectLicense() {
         setError("The Dynamic Lighting notice: " + error);
         return false;
     }
+    // The occluder table is in the renderer independently of the selected shader keys.
+    if (!writeNotice(true, config.targetDir, cortaoLicensePath(), shaderlib / "LICENSE.CORTAO.txt", error)) {
+        setError("The CORTAO notice: " + error);
+        return false;
+    }
+    // Standalone builds package project/content. Gradle and Web merge it with assets and
+    // lua, as does an unprotected Android Compile build. A single bundle has no notices.
+    const bool sourceExport = config.mode == ExportMode::SourceCode;
+    if ((sourceExport || (androidCompile && !protection)) && (!bundleCook || !bundleCook->bundleOnly)) {
+        const fs::path root = getExportProjectRoot();
+        for (const char* tree : {"assets", "lua"}) {
+            const fs::path path = root / tree / cortaoLicensePath();
+            std::error_code ec;
+            const bool conflict = fs::exists(path.parent_path(), ec) &&
+                                  (!fs::is_directory(path.parent_path(), ec) || fs::exists(path, ec));
+            if (ec) {
+                setError("Failed to inspect " + path.string() + ": " + ec.message());
+                return false;
+            }
+            if (conflict) {
+                setError(std::string("The build reserves ") + cortaoLicensePath() +
+                         " for the CORTAO notice. Rename the conflicting file or folder in " + tree + ".");
+                return false;
+            }
+        }
+        // Android Compile stages the root notice itself in stageAndroidCompileContent.
+        if (sourceExport && !writeNotice(true, root / "content", cortaoLicensePath(), config.targetDir / cortaoLicensePath(), error)) {
+            setError("The CORTAO notice: " + error);
+            return false;
+        }
+    }
     return writeAudioCredits();
 }
 
 bool editor::Exporter::copyLicenses() {
-    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(), dynamicLightingLicensePath(), vfxLicensePath(), "licenses/THIRD-PARTY-AUDIO.txt",
-                                 "licenses/THIRD-PARTY-FONTS.txt"}) {
+    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(),
+                                 dynamicLightingLicensePath(), cortaoLicensePath(), vfxLicensePath(),
+                                 "licenses/THIRD-PARTY-AUDIO.txt", "licenses/THIRD-PARTY-FONTS.txt"}) {
         const fs::path source = config.targetDir / relative;
         const fs::path target = config.destinationDir / relative;
         std::error_code ec;
@@ -9004,6 +9023,29 @@ std::string editor::Exporter::getCMakeGraphicBackend(::jasperengine::ShaderBacke
 
 const char* editor::Exporter::androidPermissionName(const std::string& key) {
     return androidPermissionManifestName(key);
+}
+
+// Apple ignores NSAllowsArbitraryLoads when NSAllowsLocalNetworking is there too, so only one is
+// written: arbitrary loads (any http://, localhost included) or local networking alone
+void editor::Exporter::writeAppTransportSecurity(std::string& plist, bool allowInsecureHttp) {
+    replacePlistDictValue(plist, "NSAppTransportSecurity", allowInsecureHttp
+        ? "\t\t<key>NSAllowsArbitraryLoads</key>\n\t\t<true/>\n"
+        : "\t\t<key>NSAllowsLocalNetworking</key>\n\t\t<true/>\n");
+}
+
+std::string editor::Exporter::androidNetworkSecurityConfig(bool allowInsecureHttp) {
+    std::string config;
+    config += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
+    config += "<!-- Written by the export from Project Settings > Player > Allow Insecure HTTP -->\n";
+    config += "<network-security-config>\n";
+    config += std::string("    <base-config cleartextTrafficPermitted=\"") + (allowInsecureHttp ? "true" : "false") + "\"/>\n";
+    config += "    <domain-config cleartextTrafficPermitted=\"true\">\n";
+    config += "        <domain includeSubdomains=\"false\">localhost</domain>\n";
+    config += "        <domain includeSubdomains=\"false\">127.0.0.1</domain>\n";
+    config += "        <domain includeSubdomains=\"false\">::1</domain>\n";
+    config += "    </domain-config>\n";
+    config += "</network-security-config>\n";
+    return config;
 }
 
 std::string editor::Exporter::escapeXml(const std::string& value) {
