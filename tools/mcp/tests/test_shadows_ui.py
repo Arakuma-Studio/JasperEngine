@@ -352,6 +352,45 @@ async def test_baked_ao_keeps_the_mask_in_vertex_paint(ed: Editor):
     ed.check_eq(stats["min"][3], 1, "the convex box is fully exposed in A")
 
 
+async def test_screen_ao_preview_camera_beside_play(ed: Editor):
+    """A stopped scene can look through its own camera while the engine frame belongs to another scene."""
+    sid = (await ed.call("create_scene", name="PreviewAO", type="3D", path="scenes/PreviewAO"))["scene"]["id"]
+    await ed.call("create_entity", scene=sid, type="cube", name="Contact")
+    eye = (await ed.call("create_entity", scene=sid, type="camera", name="Preview", position=[2, 1, 3],
+                         values={"camera": {"target": [0, 0, 0]}}))["entity_id"]
+    await ed.call("set_scene_settings", scene=sid, settings={"ssao_enabled": True, "ssao_method": "cortao"})
+    await ed.call("save_scene", scene=sid)
+    game = (await ed.call("create_scene", name="GameAO", type="3D", path="scenes/GameAO"))["scene"]["id"]
+    await ed.call("create_entity", scene=game, type="camera", name="Main", position=[0, 0, 5])
+    await ed.call("set_main_camera", scene=game, entity="Main")
+    await ed.call("save_scene", scene=game)
+    await ed.call("configure_game_view", maximize_on_play=False)
+    ui = ui_input.for_editor(ed)
+
+    async def active_camera(expected=None):
+        for _ in range(60):
+            ao = (await ed.call("get_render_stats", view="scene"))["ssao"]
+            if ao["valid"] and ao["active"] and ao["effective"] == "cortao" and (expected is None or ao["camera"] == expected):
+                return ao["camera"]
+            await ui.frames(3)
+        ed.fail(f"the stopped scene never reported AO for camera {expected}: {ao}")
+
+    await ed.call("play", action="start", scene=game)
+    try:
+        await ed.call("select_scene", scene=sid)
+        await ui.focus_window("scene", scene=sid)
+        await ed.call("select_entities", scene=sid, entities=[eye])
+        await ui.focus_window("inspector")
+        editor_camera = await active_camera()
+        ed.check(editor_camera != eye, "the Scene view starts on its editor camera")
+        await ui.click_revealed("\uf03d View", "Inspector")
+        await active_camera(eye)
+        await ed.call("set_scene_camera", scene=sid, position=[3, 2, 4], target=[0, 0, 0])
+        await active_camera(editor_camera)
+    finally:
+        await ed.call("play", action="stop")
+
+
 async def test_screen_ao_inspector_compare_and_inspect(ed: Editor):
     """Screen AO stays editable with lights off. Comparing and inspecting change only the preview."""
     sid = (await ed.call("create_scene", name="ScreenAO", type="3D", path="scenes/ScreenAO"))["scene"]["id"]
