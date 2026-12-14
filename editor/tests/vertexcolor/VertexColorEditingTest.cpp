@@ -13,6 +13,8 @@
 #include "command/type/PropertyCmd.h"
 #include "texture/Material.h"
 #include "texture/MaterialPbr.h"
+#include "texture/TextureData.h"
+#include "vertexcolor/TextureAOBake.h"
 #include "vertexcolor/VertexColorEditorInternal.h"
 #include "vertexcolor/VertexColorFile.h"
 #include "jobs/JobSystem.h"
@@ -22,6 +24,7 @@
 #include <fstream>
 #include <future>
 #include <iterator>
+#include <limits>
 #include <thread>
 
 namespace VertexColorEditingTest_cpp {
@@ -254,6 +257,227 @@ TEST_F(VertexColorEditing, SceneAoChecksCancellationAndMaskBeforeCommitting) {
         EXPECT_FALSE(result.ok);
         EXPECT_NE(result.error.find(cancelling ? "cancelled" : "Occlusion"), std::string::npos) << result.error;
         EXPECT_EQ(colorsOf(mesh), nullptr);
+        EXPECT_EQ(steps(), 0u);
+    }
+}
+
+TEST_F(VertexColorEditing, TextureAoTracesAtTexelCentresInWorldSpaceWithoutPainting) {
+    // Four vertices, all outside the box's reach. An interpolated vertex bake would be white.
+    const Entity floor = addGrid("Floor", 1);
+    const Entity box = addBox();
+    scene()->getComponent<Transform>(floor).position = Vector3(5, 0, 0);
+    scene()->getComponent<Transform>(floor).scale = Vector3(-1, 2, 1);
+    scene()->getComponent<Transform>(box).position = Vector3(5, 0.75f, -0.375f);
+    auto& caster = scene()->getComponent<MeshComponent>(box);
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.size = 32;
+    request.rays = 16;
+    request.distance = 0.5f;
+    request.sceneScope = true;
+    request.dryRun = true;
+    request.path = "Floor.png";
+    auto bake = [&]() { return vce::bakeTextureAO(project.get(), sceneId, floor, request); };
+    const auto sky = bake();
+    ASSERT_TRUE(sky.ok) << sky.error;
+    EXPECT_EQ(sky.mean, 1.0f);
+    caster.contributeBakedLighting = true;
+    const auto shaded = bake();
+    ASSERT_TRUE(shaded.ok) << shaded.error;
+    ASSERT_TRUE(shaded.pixels);
+    ASSERT_EQ(shaded.pixels->size(), 32u * 32u);
+    EXPECT_EQ(shaded.covered, 32u * 32u);
+    EXPECT_EQ(shaded.padded, 0u);
+    EXPECT_LT((*shaded.pixels)[8 * 32 + 16], 128) << "glTF v=0 is the first row";
+    EXPECT_EQ((*shaded.pixels)[27 * 32 + 16], 255);
+    EXPECT_LT(shaded.minimum, shaded.mean);
+    EXPECT_LT(shaded.mean, shaded.maximum);
+    EXPECT_EQ(shaded.hash.size(), 16u);
+    EXPECT_EQ(bake().hash, shaded.hash);
+    request.seed = 7;
+    EXPECT_NE(bake().hash, shaded.hash);
+    request.seed = 0;
+    request.distance = 0.1f;
+    EXPECT_EQ(bake().hash, sky.hash);
+    request.distance = 0.5f;
+    request.sceneScope = false;
+    EXPECT_EQ(bake().hash, sky.hash);
+    request.sceneScope = true;
+    caster.castShadows = false;
+    EXPECT_EQ(bake().hash, sky.hash);
+    caster.castShadows = true;
+    auto& material = caster.submeshes[0].material;
+    material.alphaMode = MaterialAlphaMode::BLEND;
+    EXPECT_EQ(bake().hash, sky.hash);
+    material.alphaMode = MaterialAlphaMode::MASK;
+    material.alphaCutoff = 0.5f;
+    static uint8_t clear[4] = {255, 255, 255, 0};
+    material.baseColorTexture.setData("texture-ao-clear", TextureData(1, 1, 4, ColorFormat::RGBA, 4, clear));
+    EXPECT_EQ(bake().hash, sky.hash);
+    static uint8_t opaque[4] = {0, 0, 0, 255};
+    material.baseColorTexture.setData("texture-ao-opaque", TextureData(1, 1, 4, ColorFormat::RGBA, 4, opaque));
+    EXPECT_EQ(bake().hash, shaded.hash);
+    EXPECT_FALSE(shaded.assigned);
+    EXPECT_EQ(steps(), 0u);
+    EXPECT_EQ(colorsOf(floor), nullptr);
+    EXPECT_FALSE(fs::exists(project->getAssetsPath() / request.path));
+}
+
+TEST_F(VertexColorEditing, TextureAoSelfOccludesASelectedPartWithoutSceneFlags) {
+    const Entity folded = addGrid("Folded", 2);
+    auto& mesh = scene()->getComponent<MeshComponent>(folded);
+    mesh.castShadows = false;
+    mesh.contributeBakedLighting = false;
+    // Turn the right half of the same mesh into an upright wall at x = 0.
+    for (unsigned int row = 0; row < 3; ++row) {
+        mesh.buffer.setVector3(row * 3 + 2, mesh.buffer.getAttribute(AttributeType::POSITION), Vector3(0, 1, (float)row - 1));
+        mesh.buffer.setVector3(row * 3 + 2, mesh.buffer.getAttribute(AttributeType::NORMAL), Vector3(-1, 0, 0));
+    }
+    vce::TextureAORequest request;
+    request.key = firstKey(folded);
+    request.size = 16;
+    request.distance = 0.75f;
+    request.dryRun = true;
+    const auto result = vce::bakeTextureAO(project.get(), sceneId, folded, request);
+    ASSERT_TRUE(result.ok) << result.error;
+    ASSERT_TRUE(result.pixels);
+    EXPECT_EQ((*result.pixels)[8 * 16], 255);
+    EXPECT_LT((*result.pixels)[8 * 16 + 7], 200);
+}
+
+TEST_F(VertexColorEditing, TextureAoPadsUV1AndGuardsTheExactPreview) {
+    auto grid = std::make_unique<Primitive>(scene());
+    grid->getComponent<MeshComponent>().contributeBakedLighting = true;
+    grid->createGrid(2.0f, 2.0f, 1);
+    const Entity floor = track(std::move(grid), "UV1");
+    const Entity box = addBox();
+    auto& roof = scene()->getComponent<Transform>(box);
+    roof.scale = Vector3(10, 1, 10);
+    roof.position = Vector3(0, 0.75f, 0);
+    scene()->getComponent<MeshComponent>(box).contributeBakedLighting = true;
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.size = 64;
+    request.uvSet = 1;
+    request.rays = 1;
+    request.padding = 0;
+    request.sceneScope = true;
+    request.dryRun = true;
+    auto bake = [&]() { return vce::bakeTextureAO(project.get(), sceneId, floor, request); };
+    const auto raw = bake();
+    ASSERT_TRUE(raw.ok) << raw.error;
+    ASSERT_TRUE(raw.pixels);
+    EXPECT_EQ(raw.covered, 62u * 62u);
+    EXPECT_EQ(raw.padded, 0u);
+    EXPECT_EQ(raw.pixels->front(), 255);
+    EXPECT_EQ(raw.maximum, 0) << "uncovered texels are outside the statistics";
+    request.padding = 1;
+    const auto padded = bake();
+    ASSERT_TRUE(padded.ok) << padded.error;
+    ASSERT_TRUE(padded.pixels);
+    EXPECT_EQ(padded.padded + padded.covered, 64u * 64u);
+    EXPECT_EQ(padded.pixels->front(), 0);
+    EXPECT_EQ(padded.pixels->back(), 0);
+    EXPECT_NE(padded.hash, raw.hash);
+    request.dryRun = false;
+    request.assign = false;
+    request.path = "Guard.png";
+    request.expectedHash = raw.hash;
+    const auto stale = bake();
+    EXPECT_FALSE(stale.ok);
+    EXPECT_NE(stale.error.find("hash"), std::string::npos) << stale.error;
+    EXPECT_FALSE(fs::exists(project->getAssetsPath() / request.path));
+}
+
+TEST_F(VertexColorEditing, TextureAoRejectsOverlapsTilingAndInvalidParameters) {
+    const Entity box = addBox();
+    auto grid = std::make_unique<Primitive>(scene());
+    grid->createGrid(2.0f, 2.0f, 1, 2);
+    const Entity tiled = track(std::move(grid), "Tiled");
+    vce::TextureAORequest request;
+    request.size = 16;
+    request.dryRun = true;
+    auto reject = [&](Entity entity, const std::string& reason) {
+        request.key = firstKey(entity);
+        const auto result = vce::bakeTextureAO(project.get(), sceneId, entity, request);
+        EXPECT_FALSE(result.ok);
+        EXPECT_NE(result.error.find(reason), std::string::npos) << result.error;
+        EXPECT_FALSE(result.pixels);
+    };
+    reject(box, "overlap");
+    reject(tiled, "outside");
+    request.uvSet = 1;
+    reject(tiled, "UV1");
+    request.uvSet = 2;
+    reject(tiled, "UV0");
+    request.uvSet = 0;
+    request.size = 4097;
+    reject(box, "size");
+    request.size = 16;
+    request.rays = 0;
+    reject(box, "rays");
+    request.rays = 1;
+    request.padding = -1;
+    reject(box, "padding");
+    request.padding = 0;
+    request.distance = std::numeric_limits<float>::quiet_NaN();
+    reject(box, "distance");
+}
+
+TEST_F(VertexColorEditing, TextureAoCancelsDuringTracingAndRechecksBeforePublishing) {
+    const Entity floor = addGrid("Floor", 1);
+    const Entity box = addBox();
+    scene()->getComponent<MeshComponent>(box).contributeBakedLighting = true;
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.assign = false;
+    request.sceneScope = true;
+    request.path = "Cancelled.png";
+    request.size = 16;
+    request.rays = 4;
+    std::atomic<bool> cancel{false};
+    request.cancelled = [&]() { return cancel.load(); };
+    request.progress = [&](float p) { if (p > 0) cancel = true; };
+    const auto stopped = vce::bakeTextureAO(project.get(), sceneId, floor, request);
+    EXPECT_TRUE(stopped.cancelled);
+    EXPECT_FALSE(stopped.ok);
+    EXPECT_FALSE(fs::exists(project->getAssetsPath() / request.path));
+    request.progress = {};
+    for (bool cancelling : {true, false}) {
+        struct Queue : EditorHost {
+            std::promise<std::function<void()>> next;
+            void enqueueMainThreadTask(std::function<void()> task) override { next.set_value(std::move(task)); }
+        } host;
+        auto commit = host.next.get_future();
+        cancel = false;
+        int calls = 0;
+        vce::TextureAOResult result;
+        request.done = [&](const vce::TextureAOResult& r) {
+            result = r;
+            ++calls;
+        };
+        EditorHost* previous = &getEditorHost();
+        setEditorHost(&host);
+        const auto started = vce::bakeTextureAO(project.get(), sceneId, floor, request);
+        if (started.async) {
+            jobs::pump(100.0);
+            commit.wait();
+        }
+        setEditorHost(previous);
+        ASSERT_TRUE(started.async) << started.error;
+        EXPECT_EQ(calls, 0);
+        if (cancelling) cancel = true;
+        else {
+            auto& moved = scene()->getComponent<Transform>(box);
+            moved.position.y += 1;
+            moved.needUpdate = true;
+        }
+        commit.get()();
+        EXPECT_EQ(calls, 1);
+        EXPECT_FALSE(result.ok);
+        EXPECT_EQ(result.cancelled, cancelling);
+        EXPECT_NE(result.error.find(cancelling ? "cancelled" : "changed"), std::string::npos) << result.error;
+        EXPECT_FALSE(fs::exists(project->getAssetsPath() / request.path));
         EXPECT_EQ(steps(), 0u);
     }
 }

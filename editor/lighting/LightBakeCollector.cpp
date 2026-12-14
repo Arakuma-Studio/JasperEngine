@@ -823,13 +823,99 @@ namespace jasperengine::editor {
         return input;
     }
 
-    std::shared_ptr<LightBakeInput> LightBakeCollector::collectOccluders(const Scene& scene){
+    std::shared_ptr<LightBakeInput> LightBakeCollector::collectOccluders(const Scene& scene, const TextureTarget* target){
         auto input = std::make_shared<LightBakeInput>();
-        collectGeometry(scene, *input, nullptr, false, false);
+        collectGeometry(scene, *input, nullptr, false, false, target);
         return input;
     }
 
-    void LightBakeCollector::collectGeometry(const Scene& scene, LightBakeInput& input, const Options* bake, bool needAlbedo, bool needRadiance){
+    namespace {
+
+        struct LbcGeometryPart {
+            Entity entity;
+            const MeshComponent* mesh;
+            const LightBakeCollector::TextureTarget* target;
+            bool receiver;
+
+            bool includes(unsigned int s) const {
+                return !target || ((entity == target->mesh && s == target->submesh) == receiver);
+            }
+        };
+
+        std::vector<LbcGeometryPart> lbcGeometryParts(const Scene& scene, bool occludersOnly, const LightBakeCollector::TextureTarget* target){
+            std::vector<LbcGeometryPart> parts;
+            if (target){
+                const MeshComponent* mesh = lbcFind<MeshComponent>(scene, target->mesh);
+                if (!mesh || target->submesh >= mesh->numSubmeshes) return parts;
+                parts.push_back({target->mesh, mesh, target, true});
+                if (!target->sceneScope) return parts;
+            }
+            for (Entity entity : LightBakeCollector::contributors(scene)){
+                const MeshComponent* mesh = lbcFind<MeshComponent>(scene, entity);
+                if (occludersOnly && !mesh->castShadows) continue;
+                if (target && entity == target->mesh && mesh->numSubmeshes == 1) continue;
+                parts.push_back({entity, mesh, target, false});
+            }
+            return parts;
+        }
+
+    }
+
+    uint64_t LightBakeCollector::occluderHash(const Scene& scene, const TextureTarget& target, const LightBakeInput* snapshot){
+        LbcHash hash(0x414F5445u);
+        std::map<std::string, uint64_t> masks;
+        const auto parts = lbcGeometryParts(scene, true, &target);
+        for (size_t i = 0; i < parts.size(); i++){
+            const LbcGeometryPart& part = parts[i];
+            hash.put(part.entity);
+            hash.put(transformHash(scene, part.entity));
+            const MeshComponent& mesh = *part.mesh;
+            size_t index = 0;
+            for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
+                if (!part.includes(s)) continue;
+                const size_t submeshIndex = index++;
+                hash.put(lbcVc::geometryStamp(mesh, s));
+                const Submesh& submesh = mesh.submeshes[s];
+                const LightBakeAlphaMode mode = lbcAlphaMode(submesh);
+                hash.put(mode);
+                if (mode != LightBakeAlphaMode::MASK) continue;
+                const Material& material = submesh.material;
+                hash.put(material.alphaCutoff);
+                hash.put(material.baseColorFactor.w);
+                const Texture& texture = material.baseColorTexture;
+                const std::string id = texture.getId().empty() ? texture.getPath(0) : texture.getId();
+                hash.bytes(id.data(), id.size());
+                // A reimport can replace the alpha pixels without changing their asset ID.
+                // At dispatch the snapshot already owns them. Recheck each image once at commit.
+                if (!texture.empty() && !texture.isFramebuffer()){
+                    auto [it, inserted] = masks.emplace(id, 0);
+                    if (inserted){
+                        const auto alpha = snapshot ? snapshot->contributors.at(i).submeshes.at(submeshIndex).alphaTexture :
+                                                      lbcReadTexture(texture).alpha;
+                        if (alpha){
+                            LbcHash image(0x414C5048u);
+                            image.put(alpha->width);
+                            image.put(alpha->height);
+                            image.bytes(alpha->alpha.data(), alpha->alpha.size());
+                            it->second = image.h;
+                        }
+                    }
+                    hash.put(it->second);
+                }
+                hash.put(submesh.hasTextureRect);
+                if (submesh.hasTextureRect){
+                    hash.put(submesh.textureRect.getX());
+                    hash.put(submesh.textureRect.getY());
+                    hash.put(submesh.textureRect.getWidth());
+                    hash.put(submesh.textureRect.getHeight());
+                }
+            }
+        }
+        return hash.h;
+    }
+
+    void LightBakeCollector::collectGeometry(const Scene& scene, LightBakeInput& input, const Options* bake, bool needAlbedo, bool needRadiance,
+                                            const TextureTarget* target){
         std::map<std::string, LbcTextureInfo> textures;
         auto textureInfo = [&](const Texture& texture) -> const LbcTextureInfo& {
             const std::string key = texture.getId().empty() ? texture.getPath(0) : texture.getId();
@@ -838,9 +924,9 @@ namespace jasperengine::editor {
             return found->second;
         };
 
-        for (Entity entity : contributors(scene)){
-            const MeshComponent& mesh = *lbcFind<MeshComponent>(scene, entity);
-            if (!bake && !mesh.castShadows) continue;
+        for (const LbcGeometryPart& part : lbcGeometryParts(scene, !bake, target)){
+            const Entity entity = part.entity;
+            const MeshComponent& mesh = *part.mesh;
             ModelCpuData::ensure(mesh, "light bake");
             LightBakeContributor contributor;
             contributor.entity = entity;
@@ -852,9 +938,10 @@ namespace jasperengine::editor {
 
             LbcVertexReader reader{contributor};
             for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
+                if (!part.includes(s)) continue;
                 const Submesh& source = mesh.submeshes[s];
                 LightBakeSubmesh submesh;
-                submesh.occludes = mesh.castShadows;
+                submesh.occludes = part.receiver || mesh.castShadows;
                 submesh.receives = mesh.receiveShadows;
                 if (!reader.read(mesh, source, submesh.indices)) submesh.indices.clear();
 
