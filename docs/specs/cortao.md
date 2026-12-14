@@ -1,13 +1,13 @@
 # Screen Space Ambient Occlusion with CORTAO
 
-**Proposal.** Keep Classic as the default. Prototype CORTAO as a second method in the existing
-Scene Inspector. In six synthetic views the split-filter prototype cut still-image error by
-27–52%. On a one-pixel camera pan, it showed 2.4 times the variation of Classic on stairs
-and 3 times on rails.
-No runtime, project format or tool has changed in this study.
+**Classic remains the default.** Choose **Scene Inspector → Screen Space Ambient Occlusion
+(SSAO) → Method → CORTAO** to try disk-based occlusion. Both methods run per camera.
+A separate geometry baker stores view-independent occlusion in vertex colors or an AO map.
 
-[Evidence](#measured-outside-the-engine) · [Artist workflow](#artist-workflow) ·
-[Agent trial](#how-an-agent-tries-it) · [Shipping checks](#7-acceptance-criteria-for-a-port)
+[Artist workflow](../rendering/lighting.md#screen-space-ambient-occlusion) ·
+[Baking](../baked-lighting.md#baked-ambient-occlusion) ·
+[Agent workflow](../mcp/guide/lighting.md#screen-space-ambient-occlusion-ssao) ·
+[Original study](#measured-outside-the-engine) · [Acceptance criteria](#7-acceptance-criteria)
 
 ## 1. Goal
 
@@ -22,43 +22,38 @@ how much ambient light reaches the surface. This works without hardware ray trac
 
 ## 2. Scope
 
-- Keep the existing screen-space visibility texture and the rules for lighting, cameras and
-  Device Tiers. Deliver scalar visibility first. White means fully open.
-- Start with a fixed 16-ray table and 12 geometry samples. Measure 8 and 16 samples before
-  exposing more presets. A sample tests one disk against all 16 directions.
-- Leave Cavity, contact shadows, material AO, baked lighting, vertex painting, Title Art AO
-  and Post-processing Volumes independent. An AO change must leave a user's post stack intact.
-- Defer bent normals, temporal accumulation, a depth pyramid, half resolution and any
-  backend-specific optimization. Bent normals need an indirect-light consumer, filtering,
-  fallback rules for fully blocked pixels and a material budget. Screen space still misses
-  hidden and offscreen geometry.
+- Keep the existing screen-space visibility texture. White means fully open.
+- Low, Medium and High test 8, 12 and 16 nearby disks against the same 16 directions.
+  Classic uses a 32-point rotated hemisphere and a box filter.
+- Bent normals, temporal filtering, half resolution and a depth pyramid can each be
+  switched on separately. Their targets are private to the view.
+- Cavity, contact shadows, material AO, baked lighting, vertex painting, Title Art AO
+  and Post-processing Volumes remain independent. Switching AO preserves the post stack.
 
 ### Pairing with baked AO
 
-For static contacts, [Baked Ambient Occlusion](../baked-lighting.md#baked-ambient-occlusion)
-traces rays against geometry and stores visibility per vertex. A camera's depth buffer
-misses hidden surfaces, so saving a CORTAO frame would tie the result to that view.
-Keep the bake usable with screen AO disabled. Use real-time AO for moving contacts and
-compare the two effects together on a static crease, where multiplying both visibility
-terms can darken it twice.
+[Baked Ambient Occlusion](../baked-lighting.md#baked-ambient-occlusion) traces geometry.
+It works with screen AO disabled, including when a caster is behind the camera. Use
+vertex colors on a dense mesh. For a sparse mesh, **AO Texture** casts from each
+covered texel of one UV set. The baker checks charts for overlap, pads their edges
+and can assign the linear PNG in an undoable material edit. Preview before applying.
+An export of existing vertex colors still interpolates between vertices.
 
-For finer detail on sparse geometry, a future texture baker could trace the same scene
-from each covered UV texel. Exporting interpolated vertex colors to a texture retains
-the original vertex spacing. A texture bake would need charts without overlaps, padding
-and a material assignment step. It can be evaluated independently of the CORTAO port.
+For a fixed crease shaded by both effects, compare **Multiply** (the existing default)
+with **Minimum**. For example, two visibility values of 0.6 give 0.36 with Multiply
+and 0.6 with Minimum. This controls how the combined material visibility and screen
+visibility interact. It cannot separate individual casters within a texture.
 
-## 3. Current state
+## 3. Runtime path
 
-**Inferred from JasperEngine `fc5f9ab367`.** The current producer can be replaced without
-changing how the lighting model interprets occlusion.
-
-| Where | Consequence |
+| Stage | Contract |
 | --- | --- |
-| [SceneSettings.h](../../engine/core/SceneSettings.h#L599), [Scene.cpp](../../engine/core/Scene.cpp#L724), [InspectorWindow.cpp](../../editor/window/InspectorWindow.cpp#L15282) | Off by default. Radius 0.5, Intensity 1, Bias 0.025. Enabling AO reloads mesh variants. The Inspector currently nests AO under Lights. |
-| [RenderSystem.cpp](../../engine/core/subsystem/RenderSystem.cpp#L22749), [QualityResolver.cpp](../../engine/core/device/QualityResolver.cpp#L286) | Each camera starts with a white AO binding. The view's main world camera can render AO before colour. Low disables it by default. AO runs independently of the view's Post-processing toggle. |
-| [renderSSAO](../../engine/core/subsystem/RenderSystem.cpp#L13372), [ssao.frag](../../engine/shaderlib/ssao.frag), [ssao_blur.frag](../../engine/shaderlib/ssao_blur.frag) | A 32-point rotated hemisphere kernel uses SSR depth and normals when available. Otherwise it reconstructs the normal from four neighbouring depths. A 4×4 box over offsets −2 through +1 can mix across silhouettes. This baseline differs from GTAO. |
-| [Mesh variant selection](../../engine/core/subsystem/RenderSystem.cpp#L5163), [mesh.frag](../../engine/shaderlib/mesh.frag#L670) | Eligible Lit surfaces multiply indirect diffuse and specular by visibility after material, vertex and terrain AO. Baked bounce participates. Direct lights are added later. Unlit, manifest and transmission paths can have no receiver even when an AO pass ran. |
-| [composite.frag](../../engine/shaderlib/composite.frag#L313), [user pass binding](../../engine/core/subsystem/RenderSystem.cpp#L15554) | SSR uses the same visibility for the reflection replacement. Custom post shaders can read `u_ssaoTexture` including RGB. A late full-screen darkening pass would also darken direct light and break this agreement. |
+| [Scene settings](../../engine/core/SceneSettings.h) | Off by default. Classic, Radius 0.5, Intensity 1, Bias 0.025. Method changes preserve hidden controls. |
+| [Device policy](../../engine/core/device/DeviceSettings.cpp) | Low disables both methods by default. The separate quality cap limits CORTAO to Low on the Low tier or Medium on the Medium tier. A cap cannot raise an authored setting. |
+| [Camera pass](../../engine/core/subsystem/RenderSystem.cpp) | Start with white. Match SSR depth and normals to the camera, viewport and visible geometry, or share an opaque prepass with Cavity. Only the main world camera owns the view's AO history. |
+| [CORTAO](../../engine/core/render/CortaoRenderer.cpp) | Prepare all required programs before drawing. Use the complete result or a fresh Classic fallback. Counters describe the last camera pass including incomplete attempts. |
+| [Lit](../../engine/shaderlib/mesh.frag) | Apply visibility to indirect diffuse, reflections and baked bounce before adding direct lights and emission. Bent directions affect diffuse sky and pure probe irradiance. Mixed probe and folded-light coefficients keep their shading normal. |
+| [SSR](../../engine/shaderlib/composite.frag) | Apply the same rule to the reflection replacement. The G-buffer includes vertex occlusion alongside the material map. Custom post shaders still receive grayscale RGB and alpha 1 through `u_ssaoTexture`. |
 
 ## 4. Reference and evidence
 
@@ -77,12 +72,12 @@ No equivalent scene TAA path was found in Jasper. Those timings cannot price thi
 | [Parameters](https://github.com/theagentd/CORTAO/blob/420b168d88dd6f9276077ba62f3711cac9d7b46c/src/CORTAOParameters.h#L130-L179), [prepass](https://github.com/theagentd/CORTAO/blob/420b168d88dd6f9276077ba62f3711cac9d7b46c/src/shaders/CORTAOPrepass.h#L73-L116) | Take the projected pixel bias and screen cap. Use Jasper's projection and explicit sky check. Start at LOD 0. The reference packs normal bits into linear depth and selects a child when reducing mips. Averaging those words destroys them. |
 | [Filter](https://github.com/theagentd/CORTAO/blob/420b168d88dd6f9276077ba62f3711cac9d7b46c/src/shaders/CORTAOFilterPass.h#L130-L235) | Reuse the idea of rejecting taps at surface breaks. Its sparse gathers, four outputs per invocation and assumed later temporal filtering do not fit the first port. |
 
-For a port, keep the full upstream copyright and permission notice beside the adaptations and
-table, record the pin, paths and transformations in `NOTICE.md`, and cover both notice writing
-and `copyLicenses` in [Exporter.cpp](../../editor/Exporter.cpp#L8912). If every prebuilt player
-links table bytes, every such distribution needs the notice even when the project omits AO
-shaders. Follow `tools/gen_ltc_lut.py` for a pinned, reproducible conversion with a hash check.
-This proposal adds no upstream code or data to the repository.
+[NOTICE.md](../../NOTICE.md) records the source files and transformations.
+The [upstream MIT notice](../../engine/shaderlib/LICENSE.CORTAO.txt) accompanies the
+shaders and every player or engine archive that links the table. To regenerate
+[CortaoLut.h](../../engine/core/render/CortaoLut.h), use
+`python3 -I tools/gen_cortao_lut.py --source <CORTAO checkout at 420b168>`.
+The generator verifies the binary hash and license before converting the masks.
 
 ### Measured outside the engine
 
@@ -151,7 +146,7 @@ guarantee that every target driver accepts the output.
 
 ## 5. Requirements
 
-These are proposed contracts for implementation.
+The reference measurements above describe the initial prototype. The contracts below apply to the engine implementation.
 
 ### Rendering and platform
 
@@ -237,7 +232,12 @@ Classic if its steadier result suits the shot better.
 | Radius | Reach in world units. Larger values include more distant geometry. | `ssao_radius = 0.5` |
 | Intensity | Strength of the contact shading | `ssao_intensity = 1` |
 | Bias, Classic only | Move the rejection threshold to reduce self-shadowing | `ssao_bias = 0.025` |
-| Quality, CORTAO only | Low / Medium / High trial presets use 8 / 12 / 16 geometry samples with 16 mask rays. Expose only presets that pass the motion and device checks. | `ssao_quality = medium` |
+| Quality, CORTAO only | Low / Medium / High use 8 / 12 / 16 geometry samples with 16 mask rays. | `ssao_quality = medium` |
+| Combine | Multiply or take the darker of material and screen visibility | `ssao_combine = multiply` |
+| Bent Normals | Use the mean direction of unblocked rays for diffuse environment light | `ssao_bent_normals = false` |
+| Temporal Filtering | Reuse the previous frame where geometry agrees | `ssao_temporal = false` |
+| Half Resolution | Reduce the estimator cost and resolve to full size | `ssao_half_resolution = false` |
+| Depth Pyramid | Pick a coarser depth sample for distant taps | `ssao_depth_pyramid = false` |
 | In Use | Show view, method, resolution and measured activity, or a specific reason | Read-only, from the last matching frame |
 
 - **R10.** Give the artist a momentary **Hold to compare** that bypasses screen AO in
@@ -286,7 +286,7 @@ Classic if its steadier result suits the shot better.
 
 ## 6. Design decisions
 
-### The candidate to take into Jasper
+### Disk estimator and filter
 
 1. Reconstruct view position using the logical inverse projection, `2 × depth − 1` and
    [depth_util.glsl](../../engine/shaderlib/includes/depth_util.glsl). Reject UV outside
@@ -321,13 +321,12 @@ Classic if its steadier result suits the shot better.
 
 ### How an agent tries it
 
-**Available now.** Read `get_scene_settings` with explicit names to include defaults.
+Read `get_scene_settings` with explicit names to include defaults.
 
 ~~~json
-{"names":["ssao_enabled","ssao_radius","ssao_intensity","ssao_bias","ssao_debug"],"detail":true}
+{"names":["ssao_enabled","ssao_method","ssao_quality","ssao_radius","ssao_intensity","ssao_combine"],"detail":true}
 ~~~
 
-**Proposed.** Add `ssao_method` and `ssao_quality` to that query once supported.
 Keep radius and intensity when switching an existing scene. One `set_scene_settings` call
 for a trial would take the following arguments.
 
@@ -335,13 +334,13 @@ for a trial would take the following arguments.
 {"settings":{"ssao_enabled":true,"ssao_method":"cortao","ssao_quality":"medium"}}
 ~~~
 
-**Proposed readback.** After a new frame, `get_render_stats {"view":"game"}` could return
-this fragment when the selected device tier suppresses AO.
+After drawing the Game view, inspect `get_render_stats {"view":"game"}`. For example,
+the following fields describe a view where the selected tier suppresses AO.
 
 ~~~json
 {
   "ssao": {
-    "frame": 217, "camera": 42, "requested": "cortao", "quality": "medium",
+    "frame": 217, "camera": 42, "requested": "cortao", "requested_quality": "medium",
     "effective": "off", "reason": "tier_disabled", "draws": 0,
     "next": "Check get_device_info for the active tier and simulation."
   }
@@ -351,7 +350,8 @@ this fragment when the selected device tier suppresses AO.
 **Verification with existing tools.** Bring the intended view forward with `screenshot`.
 Check `get_gpu_passes` for that view. Capture the matching pass, for example
 `capture_pass_output {"view":"game","pass":"ssao blur","mode":"r"}` for Classic.
-Use distinct labels such as `ssao cortao` and `ssao cortao resolve` for the new path.
+Use the reported `ssao.raw_pass` and `ssao.final_pass` for CORTAO. Temporal filtering
+changes the final pass.
 A preview samples a subsequent draw and can be downscaled. Use full-resolution readback
 for pixel scoring. Compare the shaded view too. If the goal was a trial, use the returned
 `undo.id` as `expect_top_id` on `undo` with the same scene. If the next step changed,
@@ -359,7 +359,7 @@ stop and inspect history. Device simulation applies in Play. Capture and restore
 previous `get_device_info.simulation` when testing multiple tiers. Never silently change
 a project's tier policy to force a successful screenshot.
 
-## 7. Acceptance criteria for a port
+## 7. Acceptance criteria
 
 | ID | Requirements | Check before shipping |
 | --- | --- | --- |
@@ -371,31 +371,42 @@ a project's tier policy to force a successful screenshot.
 | AC6 | R9–R14 | In a scratch editor, compare Scene and Game and capture both. Test drag undo, reset, bypass cancellation, Low and a visible fallback. Extend `tools/mcp/tests/test_scene.py`, `test_profiler.py` and `test_device.py` for atomic rejection, active view, pass inspection, tier explanation and guarded undo. Test Lua in Play and a stripped export. |
 | AC7 | R14–R15 | Extend `CookedSceneTest.cpp`, `DeviceTierVariantsTest.cpp` and closed-scene shader key tests. Load pre-change and new records, restore Play, round-trip both methods, switch via Lua and C++ with runtime compilation disabled, check credits and unchanged old scenes. |
 
-## 8. Dependencies and implementation order
+## 8. Dependencies and compatibility
 
-1. **Renderer experiment.** Reuse the Cavity and SSR inputs above and instrument the
-   existing frame passes. Resolve the motion and device gates before committing to presets.
-2. **Shader reachability and persistence.** The [mesh key](../../engine/core/pool/ShaderPool.cpp#L898)
-   already uses 64 bits. Put method and compile-time sample choices on `SSAO` and filter
-   choices on `SSAO_BLUR`. Give each property a short name and count or normalization
-   strips it. Route through [ShaderVariantCompiler.cpp](../../engine/core/shader/ShaderVariantCompiler.cpp#L707)
-   and invalidate affected caches. Collect fallback and reachable variants in both
-   [Project.cpp](../../editor/Project.cpp#L5069) and
-   [ShaderVariantCollector.cpp](../../editor/shader/ShaderVariantCollector.cpp#L1801).
-   Extend script discovery to AO enable, method and quality in Lua and C++. Account for
-   both depth states and all reachable quality settings in closed scenes and prefabs.
-   Keep the existing `ssao` tier override off/inherit. New tier caps would need collector
-   signatures and closed-scene cache invalidation.
-3. **Authoring and verification.** Land the tested choices with Inspector, Lua, MCP,
-   screenshots and export evidence. Add an MCP eval that catches a material AO capture
-   or an agent overriding Low to hide suppression. Update the agent guide and regenerate
-   tool docs if definitions change. Check the existing tool budget.
+[Variant keys](../../engine/core/render/SSAOVariants.h) keep zero for both Classic
+programs. The estimator has three qualities with independent depth pyramid and bent
+normal bits. The auxiliary family selects the filter, depth reduction, temporal
+resolve, publication or depth history. The Lit receiver retains the existing Sao bit.
+[Collection](../../editor/shader/ShaderVariantCollector.cpp) accounts for closed scenes,
+prefabs, script switches, lower tiers, the fallback and both prepass forms. Rebuild
+cached shader lists and players with the updated format.
 
-## 9. Risks and default decision
+The scene YAML keys are optional. Older scenes keep Classic and Multiply, with all four
+advanced switches off. The cooked settings tail is new in 1.16. Older data ends before
+the tail and loads the defaults. The prefab GUID compatibility floor stays at 1.15.
 
-**Proceed with the port experiment. Keep Classic as the compatibility path.** A wider
-radius alone can improve some scenes today. The strongest reason to add CORTAO is how it
-handled thin and angled geometry across views. The strongest reason to wait on making
-it standard is motion. If the measured advantage disappears at mobile cost, keep the
-current default and defer the public selector. If movement remains distracting, evaluate
-the sampling and spatial filter before taking on a new temporal renderer.
+## 9. Deviations and default decision
+
+The original study recommended postponing advanced options until after a scalar
+prototype. The engine includes them as independent opt-ins. The motion and hardware
+thresholds in R8 and AC4 govern promotion to a default. Keep Classic as the compatibility
+path. Screen-space methods still miss occluders outside the image or behind nearer
+surfaces.
+
+- **Sampling and history.** An orthographic pan translates the four-pixel sampling tile
+  with the world in whole texels. Temporal mode cycles 16 phases. The
+  [resolver](../../engine/shaderlib/cortao_temporal.frag) reprojects the current surface,
+  checks each of four history taps against saved depth and clamps accepted values
+  to a 3×3 neighborhood. Camera cuts, changes of projection, resolution, settings
+  that affect estimation, or a gap in history reset the accumulation. There are no
+  per-object motion vectors. Similar-depth moving surfaces can leave trails.
+- **Directions.** Bent directions use GBA of the internal RGBA8 output. Fully blocked
+  and fully open pixels use their surface normal. Sampling from custom post processing
+  requests a separate scalar publication when directions occupy those channels.
+- **Resolution.** Half resolution rounds each dimension up. The horizontal and vertical
+  surface filters restore one axis each. Thin features can miss every receiver at half
+  resolution. The optional pyramid keeps the nearest valid depth and its full-resolution
+  texel address at 2×, 4× and 8×, so normals stay paired with the winning depth.
+- **Backend.** Native bit counting on desktop GL, Metal, D3D11 and Vulkan replaces
+  the equivalent low-16-bit arithmetic on GLES3 and WebGL2. The table and estimator
+  are shared. Extra passes and bandwidth can cost more than they save on a given device.
