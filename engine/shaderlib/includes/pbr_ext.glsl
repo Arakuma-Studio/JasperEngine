@@ -570,16 +570,14 @@ vec3 pbrExtReflection(MaterialInfo info, vec3 n, vec3 v){
     #endif
 }
 
-// The environment (the IBL cubes with USE_IBL, else the uniform scene ambient envLight) into
-// the base's sums and the lobes' own
-void pbrExtEnvironment(MaterialInfo info, vec3 n, vec3 v, vec3 envLight, inout vec3 diffuse, inout vec3 specular){
+// Diffuse irradiance may come from a bent direction. The view term, reflections and
+// additional lobes still use the material's shading normals.
+void pbrExtEnvironment(MaterialInfo info, vec3 n, vec3 v, vec3 envLight, vec3 irradiance, inout vec3 diffuse, inout vec3 specular){
     float NdotV = clampedDot(n, v);
     #ifdef USE_IBL
         vec3 radiance = getSpecularLight(pbrExtReflection(info, n, v), v_position, info.perceptualRoughness * ENV_GGX_LODS);
-        vec3 irradiance = getDiffuseLight(n);
     #else
         vec3 radiance = envLight;
-        vec3 irradiance = envLight;
     #endif
     specular += pbrExtEnvSpecular(info, radiance, NdotV);
     diffuse += pbrExtEnvDiffuse(info, irradiance, NdotV);
@@ -603,6 +601,16 @@ void pbrExtEnvironment(MaterialInfo info, vec3 n, vec3 v, vec3 envLight, inout v
         #endif
         pbrExtClearcoatLight += envRadianceGGX(coatRadiance, coatNdotV, pbrExtInfo.clearcoatRoughness, vec3(0.04));
     #endif
+}
+
+// Keep the original entry point for Lit forks.
+void pbrExtEnvironment(MaterialInfo info, vec3 n, vec3 v, vec3 envLight, inout vec3 diffuse, inout vec3 specular){
+    #ifdef USE_IBL
+        vec3 irradiance = getDiffuseLight(n);
+    #else
+        vec3 irradiance = envLight;
+    #endif
+    pbrExtEnvironment(info, n, v, envLight, irradiance, diffuse, specular);
 }
 
 #ifdef PBR_TRANSMISSION
