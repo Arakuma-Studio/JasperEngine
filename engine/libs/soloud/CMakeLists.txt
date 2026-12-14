@@ -76,6 +76,15 @@
 # This departs from upstream on purpose: nothings/stb PR #1990 (the same change, by OptiVorbis's author) was
 # closed unmerged, and stb's dev branch treats a book with no entries as a malformed file. Whoever updates
 # stb_vorbis re-applies these two lines or drops them knowingly (SoloudOggCodebooks tests fail without them).
+# stb_vorbis takes its position from the first page that gives one after the start or a seek, then follows the
+# decode (src/audiosource/wav/stb_vorbis.c vorbis_decode_packet_rest, current_loc_from_page, reset wherever
+# current_loc_valid is): it re-took every page's granule position, and FFmpeg's Ogg muxer writes a page that ends
+# on a long block followed by a short one 448 frames past the Vorbis count, so such a page just before the last
+# made the end trim cut 448 of the clip's last frames (every FFmpeg-encoded Ogg whose paging lands that way).
+# Upstream stb has no fix: nothings/stb issue #1891 describes the same offset and was closed without a change.
+# libvorbis would end such a file short as well (by reading lib/block.c vorbis_synthesis_blockin: it adopts each
+# page's granule and strips the excess at end of stream), so this is a lenient reading of what FFmpeg's muxer
+# writes, chosen because the frames are in the file; a seek still takes its position from the first page it reads.
 
 include_directories ("${CMAKE_CURRENT_SOURCE_DIR}/include")
 

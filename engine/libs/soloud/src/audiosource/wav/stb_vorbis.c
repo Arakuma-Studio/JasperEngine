@@ -864,6 +864,8 @@ struct stb_vorbis
 
    uint32 current_loc; // sample location of next frame to decode
    int    current_loc_valid;
+   // JasperEngine patch: current_loc was set from a page's granule position since the start or the last seek
+   int    current_loc_from_page;
 
   // per-blocksize precomputed data
 
@@ -3391,6 +3393,7 @@ static int vorbis_decode_packet_rest(vorb *f, int *len, Mode *m, int left_start,
       // if we're lapping a large block then a small at the start?
       f->discard_samples_deferred = n - right_end;
       f->current_loc_valid = TRUE;
+      f->current_loc_from_page = FALSE;
       f->first_decode = FALSE;
    } else if (f->discard_samples_deferred) {
       if (f->discard_samples_deferred >= right_start - left_start) {
@@ -3434,8 +3437,16 @@ static int vorbis_decode_packet_rest(vorb *f, int *len, Mode *m, int left_start,
       // guess that the ogg granule pos refers to the _middle_ of the
       // last frame?
       // set f->current_loc to the position of left_start
-      f->current_loc = f->known_loc_for_packet - (n2-left_start);
-      f->current_loc_valid = TRUE;
+      // JasperEngine patch: only from the first page that gives a position (after the start or a seek); then
+      // the position follows the decode up to the last page, whose granule trims the end above. FFmpeg's Ogg
+      // muxer writes a page that ends on a long block followed by a short one (blocksize_1 - blocksize_0) / 4
+      // frames past the Vorbis count (448 with 2048 and 256); taken as the position, such a page just before
+      // the last made the end trim cut that many of the clip's last frames, which the file holds.
+      if (!f->current_loc_from_page) {
+         f->current_loc = f->known_loc_for_packet - (n2-left_start);
+         f->current_loc_valid = TRUE;
+         f->current_loc_from_page = TRUE;
+      }
    }
    if (f->current_loc_valid)
       f->current_loc += (right_start - left_start);
@@ -4351,6 +4362,7 @@ void stb_vorbis_flush_pushdata(stb_vorbis *f)
    f->page_crc_tests  = 0;
    f->discard_samples_deferred = 0;
    f->current_loc_valid = FALSE;
+   f->current_loc_from_page = FALSE;
    f->first_decode = FALSE;
    f->samples_output = 0;
    f->channel_buffer_start = 0;
@@ -4435,6 +4447,7 @@ static int vorbis_search_for_page_pushdata(vorb *f, uint8 *data, int data_len)
             f->current_loc = f->scan[i].sample_loc; // set the current sample location
                                     // to the amount we'd have decoded had we decoded this page
             f->current_loc_valid = f->current_loc != ~0U;
+            f->current_loc_from_page = f->current_loc_valid;
             return data_len;
          }
          // delete entry
@@ -4835,6 +4848,7 @@ static int seek_to_sample_coarse(stb_vorbis *f, uint32 sample_number)
 
    // prepare to start decoding
    f->current_loc_valid = FALSE;
+   f->current_loc_from_page = FALSE;
    f->last_seg = FALSE;
    f->valid_bits = 0;
    f->packet_bytes = 0;
