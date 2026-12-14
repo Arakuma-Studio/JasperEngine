@@ -427,7 +427,9 @@ surfaces.
   camera is still, including with temporal filtering enabled. The
   [resolver](../../engine/shaderlib/cortao_temporal.frag) reprojects the current surface,
   checks each of four history taps against saved depth and clamps accepted values
-  to a 3×3 neighborhood. Camera cuts, changes of projection, resolution, settings
+  to a 3×3 neighborhood. A stationary camera uses the current image directly and
+  refreshes history for the next move. Surfaces jumping more than one eighth of
+  the screen width or height ignore their history. Camera cuts, changes of projection, resolution, settings
   that affect estimation, or a gap in history reset the accumulation. There are no
   per-object motion vectors. Similar-depth moving surfaces can leave trails.
 - **Directions.** Bent directions use GBA of the internal RGBA8 output. Fully blocked

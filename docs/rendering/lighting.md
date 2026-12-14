@@ -104,7 +104,7 @@ Start with all four off. Change one at a time and check the result in motion.
 | Advanced | When to try it | What to check |
 |---|---|---|
 | Bent Normals | Light comes mainly from one side, such as the sky above a ledge. | Diffuse sky and probe lighting favour open directions. Reflections and probes mixed with direct lights keep the surface normal. |
-| Temporal Filtering | Fine detail shimmers during camera movement. | It reuses previous frames. Look for trails behind moving objects. |
+| Temporal Filtering | Fine detail shimmers during camera movement. | A stationary camera uses the current image. Check moving edges for trails during a pan. |
 | Half Resolution | The screen AO pass costs too much. | Sampling at half width and height can lose thin contacts even after reconstruction to full size. |
 | Depth Pyramid | A large radius reaches across many pixels. | Coarser depth levels add passes. Check narrow gaps and measure the cost in the Profiler. |
 

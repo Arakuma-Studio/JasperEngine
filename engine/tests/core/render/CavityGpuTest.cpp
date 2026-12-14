@@ -2872,6 +2872,41 @@ TEST_F(CortaoGpu, TemporalFilteringKeepsAStillViewStill){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+TEST_F(CortaoGpu, TemporalDoesNotLagAMovingObjectOrALargeScreenJump){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    Primitive post(&scene);
+    post.createBox(0.1f, 0.4f, 0.1f);
+    post.setPosition(0.0f, 0.2f, 0.18f);
+    post.setMaterial(CavityShowcase::litMaterial(0.5f, 0.5f, 0.5f));
+    scene.setSSAOTemporal(true);
+    ASSERT_TRUE(ready());
+    ASSERT_TRUE(ao().historyValid);
+    CavityFrame previous = rgbaOf(pass(SystemRender::getPassList(VIEW, false), "ssao cortao resolve"));
+    ASSERT_TRUE(previous.valid());
+    auto expectCurrent = [&](){
+        GpuEnvironment::drawFrames(1);
+        const PassList list = SystemRender::getPassList(VIEW, false);
+        const CavityFrame spatial = rgbaOf(pass(list, "ssao cortao resolve"));
+        const CavityFrame temporal = rgbaOf(pass(list, "ssao cortao temporal"));
+        ASSERT_TRUE(spatial.valid());
+        ASSERT_TRUE(temporal.valid());
+        EXPECT_GT(cavityDifferenceOf(previous, spatial).maxDiff, 16);
+        EXPECT_EQ(cavityDifferenceOf(spatial, temporal).maxDiff, 0);
+        previous = spatial;
+    };
+    // The camera is still. The depth at the foot of the wall stays unchanged
+    // while the post casts a different contact shadow on it.
+    post.setPosition(0.25f, 0.2f, 0.18f);
+    expectCurrent();
+    // A cut of 51.5 pixels is short in world units for this lens.
+    camera.setPosition(0.515f, 2.4f, 2.4f);
+    camera.setTarget(0.515f, 0.0f, 0.0f);
+    expectCurrent();
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 TEST_F(CortaoGpu, TemporalHistoryAccumulatesButDoesNotFollowTheOldCameraOrOccluder){
     JASPER_REQUIRE_GPU();
     Mesh step(&scene);

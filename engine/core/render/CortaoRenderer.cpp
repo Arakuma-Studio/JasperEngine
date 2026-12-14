@@ -235,7 +235,10 @@ TextureRender* CortaoRenderer::draw(std::unique_ptr<CortaoView>& state, const Co
 
     Matrix4 previousFromCurrent;
     const Matrix4 invProjection = inputs.projection.inverse();
-    if (reuse && view.view != inputs.view){
+    // The sample pattern is stable. With a fixed camera a different result
+    // is object motion, for which the depth history has no motion vectors.
+    const bool cameraMoved = reuse && view.view != inputs.view;
+    if (cameraMoved){
         // A 45-degree cut or a jump of several radii makes little of the previous
         // footprint useful. Smaller motions still have to pass the per-tap depth test.
         const Matrix4 motion = view.view * inputs.view.inverse();
@@ -285,7 +288,7 @@ TextureRender* CortaoRenderer::draw(std::unique_ptr<CortaoView>& state, const Co
             Vector4 history, projection;
         } reprojection{
             previousFromCurrent,
-            Vector4(reuse ? 1.0f : 0.0f, surface.options.y, 2.0f * std::abs(invProjection[0][0]) / (float)width,
+            Vector4(reuse && cameraMoved ? 1.0f : 0.0f, surface.options.y, 2.0f * std::abs(invProjection[0][0]) / (float)width,
                     2.0f * std::abs(invProjection[1][1]) / (float)height),
             Vector4(invProjection[2][2], invProjection[3][2], invProjection[2][3], invProjection[3][3])
         };

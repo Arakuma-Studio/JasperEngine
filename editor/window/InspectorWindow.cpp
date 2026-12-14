@@ -8596,7 +8596,7 @@ namespace {
                     normals == "prepass" ? "Normals from the depth prepass" : "Normals reconstructed from depth");
                 ImGui::Text("Output %u x %u · %u Lit receivers", stats.outputWidth, stats.outputHeight, stats.receivers);
                 ImGui::Text("%s > %s", stats.rawPass, stats.finalPass);
-                if (stats.temporal) ImGui::TextUnformatted(stats.historyValid ? "Using history" : "Starting fresh history");
+                if (stats.temporal) ImGui::TextUnformatted(stats.historyValid ? "History ready" : "Starting fresh history");
             }
             ImGui::EndTooltip();
         }
@@ -8682,7 +8682,7 @@ void editor::InspectorWindow::drawSceneSSAO(SceneProject* sceneProject, ImGuiTab
         drawScenePropertyRow<bool>(sceneProject, "ssao_bent_normals", "Bent Normals", Input::Checkbox, -1, 0, 1,
             "Steer diffuse environment lighting toward open directions. Storing those directions uses more memory.");
         drawScenePropertyRow<bool>(sceneProject, "ssao_temporal", "Temporal Filtering", Input::Checkbox, -1, 0, 1,
-            "Reduce noise by reusing results from previous frames. Check moving edges for trails.");
+            "Reuse earlier frames during camera motion to reduce shimmer. Check moving edges for trails.");
         drawScenePropertyRow<bool>(sceneProject, "ssao_half_resolution", "Half Resolution", Input::Checkbox, -1, 0, 1,
             "Estimate AO at half width and height, then resolve at full size. Fine contacts may soften.");
         drawScenePropertyRow<bool>(sceneProject, "ssao_depth_pyramid", "Depth Pyramid", Input::Checkbox, -1, 0, 1,

@@ -18,7 +18,7 @@ uniform sampler u_previous_smp;
 
 uniform u_fs_cortaoTemporal {
     mat4 previousFromCurrent; // previous view-projection times inverse current view-projection
-    vec4 history;            // x valid, y bent normals, zw previous pixel size at clip w = 1
+    vec4 history;            // x reproject, y bent normals, zw previous pixel size at clip w = 1
     vec4 projection;         // previous inverse projection's z and w rows, last two columns
 } temporal;
 
@@ -51,6 +51,10 @@ void main(){
         return;
     vec3 previousNdc = previous.xyz / previous.w;
     vec2 previousUV = vec2(previousNdc.x * 0.5 + 0.5, ndcYToDepthUV(previousNdc.y));
+    // A small camera translation can still move a nearby surface a large
+    // fraction of the image. Treat it as a cut for that surface alone.
+    if (any(greaterThan(abs(previousUV - uv), vec2(0.125))))
+        return;
     vec2 expected = previousViewZW(previousNdc.z);
     if (!(abs(expected.y) > 1e-8))
         return;
