@@ -1283,6 +1283,7 @@ void TextureCookQueue::collectSwaps(){
             for (const auto& [id, data] : swap->task.get()){
                 TextureDataPool::replace(id, data);
                 TexturePool::invalidate(id);
+                TextureDataPool::noteLoadReplacedImage();
                 changed = true;
             }
         }catch (const std::exception& e){
