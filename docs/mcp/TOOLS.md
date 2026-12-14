@@ -2103,14 +2103,14 @@ Finds sounds by words, type, character or similarity in the project and the buil
 
 Group: `audio` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Sets how clips play and where they came from, in their .meta: gain, trims, click-safe fades, loop region, load type (streaming...), type, licence and labels (jasper://docs/sound lists the keys). A null key resets it. All paths or none, one undo step. Replies with the settings resolved to frames and a fresh analysis, as the clip now plays.
+Sets how clips play, ship and where they came from, in their .meta: gain, trims, click-safe fades, loop region, load type, export compression, type, licence and labels (jasper://docs/sound). A null key resets it. All paths or none, one undo step.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `labels` | array of string |  | S25 labels to set: replaces the clips' labels. |
 | `paths` | array of string | yes | Sound files inside the assets folder. |
 | `provenance` | object |  | Provenance keys: licence, licence_url, author, attribution, source, url. |
-| `settings` | object |  | Import settings keys: type, gain_db, trim_head_ms, trim_tail_ms, fade_in_ms, fade_out_ms, loop_start_ms, loop_end_ms, force_to_mono, music, load_type. |
+| `settings` | object |  | Keys: type, gain_db, trim_head_ms, trim_tail_ms, fade_in_ms, fade_out_ms, loop_start_ms, loop_end_ms, force_to_mono, music, load_type, compression_format, quality, sample_rate_setting, sample_rate, platforms. |
 
 
 ## Audio captures
