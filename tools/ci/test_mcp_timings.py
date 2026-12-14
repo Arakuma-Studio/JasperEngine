@@ -156,11 +156,12 @@ class CommandLine(Base):
         finally:
             mt.TESTS = real
 
-    def test_fetch_takes_this_repositorys_pr_queue_and_dispatch_runs(self):
+    def test_fetch_takes_this_repositorys_pr_and_dispatch_runs(self):
         repo = "owner/name"
         ok = {"event": "pull_request", "head_repository": {"full_name": repo}}
         self.assertTrue(mt.wanted(ok, repo))
-        self.assertTrue(mt.wanted(dict(ok, event="merge_group"), repo))
+        # (the queue's editors rasterize single-threaded: its times would inflate a PR's plan)
+        self.assertFalse(mt.wanted(dict(ok, event="merge_group"), repo))
         self.assertTrue(mt.wanted(dict(ok, event="workflow_dispatch"), repo))
         self.assertFalse(mt.wanted(dict(ok, head_repository={"full_name": "fork/name"}), repo))
         self.assertFalse(mt.wanted(dict(ok, event="schedule"), repo))

@@ -1960,6 +1960,26 @@ class Runs(unittest.TestCase):
         doc, seconds = self.plan_with_timings("nightly", self.COMMITTED, {"test_a.py::test_one": 500.0})
         self.assertEqual(seconds["test_a.py"], 500.0 + 3 * self.shard.DEFAULT_SECONDS + self.shard.CHUNK_OVERHEAD)
 
+    def test_the_merge_queue_counts_its_shards_by_its_slower_seconds(self):
+        # four files of 195 s (+5 s a chunk): a second shard saves 200 s, under its 240 s setup, so a pull
+        # request runs one; times QUEUE_MCP_SLOWDOWN it saves 286 s, so the queue runs two
+        names = ("c", "d", "e", "f")
+        timings = {"format": 1, "default_test_seconds": 20.0, "runs": [], "tests": {},
+                   "files": {f"test_{n}.py": {"seconds": 195.0, "tests": 4} for n in names}}
+        self.commit("tools/mcp/ci-timings.json", json.dumps(timings))
+        for n in names:
+            (self.root / f"tools/mcp/tests/test_{n}.py").write_text(TEST_FILE.format(extra=""))
+        head = self.commit("tools/mcp/tests/test_c.py", TEST_FILE.format(extra="# changed"))
+        planned = {}
+        for event in ("pull_request", "merge_group"):
+            code, doc, out = self.run_main("--event", event, "--base", self.base, "--head", head,
+                                           "--out-dir", str(self.tmp / "out"))
+            self.assertEqual(code, 0, out)
+            planned[event] = (doc["mcp"]["files"], doc["mcp"]["shards"])
+        files = [f"tools/mcp/tests/test_{n}.py" for n in names]
+        self.assertEqual(planned, {"pull_request": (files, ["1"]), "merge_group": (files, ["1", "2"])})
+        self.assertTrue(any(f"times {pl.QUEUE_MCP_SLOWDOWN:g}" in n for n in doc["notes"]), doc["notes"])
+
     def test_an_unreadable_committed_file_is_said_and_left_out(self):
         doc, seconds = self.plan_with_timings("full", "{", {"test_a.py::test_one": 5.0})
         self.assertEqual(seconds["test_a.py"], 5.0 + 3 * self.shard.DEFAULT_SECONDS + self.shard.CHUNK_OVERHEAD)

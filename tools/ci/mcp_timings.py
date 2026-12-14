@@ -6,8 +6,10 @@ and their refit from CI's own runs (.github/workflows/mcp-timings-refit.yml, dai
     python3 tools/ci/mcp_timings.py check [--timings tools/mcp/ci-timings.json]
 
 fetch: the `mcp.json` of every `test-results-mcp-<k>` artifact of the newest ci.yml runs of this
-repository's own branches (pull_request, merge_group, workflow_dispatch; not a fork's, not the
-nightly's, whose shards build real games), until DIR holds RUNS runs: DIR/<run>/<artifact>.json.
+repository's own branches (pull_request, workflow_dispatch; not a fork's, not the nightly's, whose
+shards build real games, not the merge queue's, whose editors rasterize single-threaded and slower:
+tools/ci/plan_lanes.py QUEUE_MCP_SLOWDOWN scales these times for it), until DIR holds RUNS runs:
+DIR/<run>/<artifact>.json.
 
 refit: one sample per run of each file (its tests' seconds summed, when that run reported as many
 tests of it as the newest run did: a crashed chunk's are not all there) and of each test of a
@@ -55,10 +57,10 @@ OUTLIER_RATIO = 3.0
 OUTLIER_FLOOR = 30.0
 BAND = 0.25
 BAND_SECONDS = 15.0
-EVENTS = ("pull_request", "merge_group", "workflow_dispatch")
+EVENTS = ("pull_request", "workflow_dispatch")
 ARTIFACT = re.compile(r"^test-results-mcp-\d+$")
 ABOUT = ("Seconds of the MCP CI suite's files (their tests summed) and of each test of a TESTS_INDEPENDENT file, "
-         "medians of CI's pull_request and merge-queue shards. tools/mcp/shard.py plans the shards by them. "
+         "medians of CI's pull_request and dispatch shards. tools/mcp/shard.py plans the shards by them. "
          "Written by tools/ci/mcp_timings.py refit (the daily mcp-timings-refit workflow): do not edit by hand.")
 
 
@@ -72,7 +74,7 @@ def gh(*args: str) -> str:
 
 
 def wanted(run: dict, repo: str) -> bool:
-    """A ci.yml run whose MCP shards time what a PR's do: a PR, the queue or a dispatch, of a branch
+    """A ci.yml run whose MCP shards time what a PR's do: a PR or a dispatch, of a branch
     of this repository (a fork's run could upload anything)."""
     return run.get("event") in EVENTS and (run.get("head_repository") or {}).get("full_name") == repo
 
