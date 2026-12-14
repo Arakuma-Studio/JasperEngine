@@ -296,6 +296,67 @@ TEST_F(SafeAreaTest, OversizeWarningNamesTheAxisAndTheSize) {
     Screen::clearExtraInsets();
 }
 
+// #1150: Android (and iOS) push the insets of a new surface size before Engine::systemViewChanged,
+// so Screen computes once against the old canvas, then against the new one. A width-only shrink at
+// FITHEIGHT keeps the safe rectangle and changes the insets: the second result must be kept, the
+// event must come once and read it, through shrink and expand cycles; a left cutout stays put; a
+// height-only shrink at FITWIDTH is the same on the other axis
+TEST_F(SafeAreaTest, ResizeThatKeepsTheRectangleTakesTheNewInsets) {
+    struct Case {
+        const char* name;
+        Scaling scaling;
+        int canvasWidth, canvasHeight;   // the project's
+        int bigWidth, bigHeight, smallWidth, smallHeight;
+        EdgeInsets insets;               // the platform's, view pixels (left, top, right, bottom)
+        EdgeInsets expected;             // Screen.safeAreaInsets at the small size
+        float rectX, rectY, rectW, rectH;
+    };
+    const Case cases[] = {
+        {"FITHEIGHT width-only shrink (the issue's table)", Scaling::FITHEIGHT, 1280, 720, 1920, 1200, 1600, 1200,
+         EdgeInsets(), EdgeInsets(0, 0, 0, 0), 0, 0, 960, 720},
+        {"FITHEIGHT with a left cutout", Scaling::FITHEIGHT, 1280, 720, 1920, 1200, 1600, 1200,
+         EdgeInsets(113, 0, 0, 0), EdgeInsets(67.8f, 0, 0, 0), 67.8f, 0, 892.2f, 720},
+        {"FITWIDTH height-only shrink", Scaling::FITWIDTH, 720, 1280, 1200, 1920, 1200, 1600,
+         EdgeInsets(), EdgeInsets(0, 0, 0, 0), 0, 0, 720, 960},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        system.orientation = c.bigWidth > c.bigHeight ? ScreenOrientation::LandscapeLeft : ScreenOrientation::Portrait;
+        view(c.bigWidth, c.bigHeight, c.canvasWidth, c.canvasHeight, c.scaling);
+        Screen::setPlatformSafeArea(c.insets);
+        Screen::dispatchSafeAreaEvent();
+        std::vector<EdgeInsets> seen;
+        Engine::onSafeAreaChanged.add("test_resize", [&seen]() { seen.push_back(Screen::getSafeAreaInsets()); });
+        for (int cycle = 0; cycle < 3; cycle++) {
+            SCOPED_TRACE("cycle " + std::to_string(cycle));
+            // shrink, in the platforms' order: the insets with the new surface size, then the view
+            seen.clear();
+            system.width = c.smallWidth;
+            system.height = c.smallHeight;
+            Screen::setPlatformSafeArea(c.insets);
+            Engine::systemViewChanged();
+            Screen::dispatchSafeAreaEvent();
+            safeAreaExpectRect(Screen::getSafeArea(), c.rectX, c.rectY, c.rectW, c.rectH);
+            expectInsets(Screen::getSafeAreaInsets(), c.expected.left, c.expected.top, c.expected.right, c.expected.bottom);
+            expectInsets(Screen::getDeviceSafeAreaInsets(), c.expected.left, c.expected.top, c.expected.right, c.expected.bottom);
+            EXPECT_EQ(seen.size(), 1u) << "one event";
+            if (!seen.empty()) {
+                expectInsets(seen.back(), c.expected.left, c.expected.top, c.expected.right, c.expected.bottom);
+            }
+            // and back: the big size's whole canvas
+            system.width = c.bigWidth;
+            system.height = c.bigHeight;
+            Screen::setPlatformSafeArea(c.insets);
+            Engine::systemViewChanged();
+            Screen::dispatchSafeAreaEvent();
+            const EdgeInsets big = Screen::getSafeAreaInsets();
+            EXPECT_NEAR(big.right, 0.0f, 1e-3f);
+            EXPECT_NEAR(big.bottom, 0.0f, 1e-3f);
+        }
+        Engine::onSafeAreaChanged.remove("test_resize");
+    }
+}
+
 TEST_F(SafeAreaTest, PixelExtrasFollowTheCanvasScale) {
     view(1000, 2000, 500, 1000, Scaling::FITWIDTH);
     Screen::setExtraInsets(EdgeInsets(0, 0, 0, 100), true);
