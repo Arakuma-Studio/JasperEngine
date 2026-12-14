@@ -80,6 +80,9 @@ namespace jasperengine::editor {
         static std::string legacySourceId(const std::string& sourceId);
         // Whether a loaded model is a parse of the .glb as it is now
         static bool isCurrentImport(const tinygltf::Model& model, const std::filesystem::path& glbPath);
+        // Whether the .glb's nodes are a loaded model's: the same names, children, meshes, skins and
+        // collapsed root, so the GameObjects made from one stand for the other's nodes
+        static bool sameNodes(const tinygltf::Model& model, const std::filesystem::path& glbPath);
 
         // The warnings of the import that made the .glb (its import report), in the order they came
         static std::vector<std::string> getImportWarnings(const std::filesystem::path& glbPath);

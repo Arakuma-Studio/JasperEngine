@@ -1613,8 +1613,13 @@ bool editor::Project::reloadModelFile(const fs::path& fbxPath, bool synchronous)
         for (Entity entity : users) {
             const ModelComponent& model = sceneProject->scene->getComponent<ModelComponent>(entity);
             // Not a user edit: the redo steps stay (undoing it puts the parts of the old import back)
-            CommandHandle::get(sceneProject->id)->insertCommand(
-                new ModelLoadCmd(this, sceneProject->id, entity, model.filename, model.mergeStaticMeshes));
+            ModelLoadCmd* load = new ModelLoadCmd(this, sceneProject->id, entity, model.filename, model.mergeStaticMeshes);
+            // nodes that are the loaded ones keep their GameObjects and what the scene set on them,
+            // as reopening the scene does; other nodes (Collapse Single Root changed) are rebuilt
+            if (FbxImporter::sameNodes(*model.gltfModel, glbPath)) {
+                load->keepParts();
+            }
+            CommandHandle::get(sceneProject->id)->insertCommand(load);
         }
     }
     Engine::setAsyncLoading(wasAsync);

@@ -114,6 +114,25 @@ namespace jasperengine::editor{
         };
         std::vector<ParkedEntity> parkedEntities;
         std::vector<MovedPart> movedParts;
+        // A reimport whose nodes are the loaded ones (keepParts): the model's GameObjects reload in
+        // place in every layout, as reopening the scene does, so everything the scene set on them
+        // stays. A part's position, rotation or scale still at the old file's value (oldRest) takes
+        // the new file's once the load ends (MeshSystem::takePartTransform); a redo puts `after`
+        // back, an undo `before`.
+        struct KeptPart {
+            Entity part = NULL_ENTITY;
+            bool hierarchy = false;
+            Matrix4 oldRest;
+            LocalPose before;
+            LocalPose after;
+        };
+        bool keepingParts = false;
+        bool keptPartsTaken = false;
+        std::vector<KeptPart> keptParts;
+        void recordKeptParts(Scene* scene, const ModelComponent& model);
+        // whether the load changed what the scene stores of the parts
+        bool takeKeptParts(Scene* scene, const ModelComponent& model);
+        void restoreKeptParts(Scene* scene);
         // An action of the user's (a track of an entity Animation, a tween) whose target is a model
         // node: kept out of the rebuild's delete (an action is a virtual child of its target) and
         // pointed at the rebuilt node of the same glTF node; undo gives it its old target back
@@ -226,6 +245,10 @@ namespace jasperengine::editor{
         // A new model keeps these Transform values of its GameObject: the file's scene root (a
         // collapsed root's own values, spec S94 F51) fills only the others
         void keepTransform(bool position, bool rotation, bool scale);
+        // A reimport of the loaded file whose nodes are the loaded ones (FbxImporter::sameNodes):
+        // the model's GameObjects are kept (KeptPart), and the scene stays saved when nothing it
+        // stores changed
+        void keepParts();
         // Terrain object placement: created quiet, under `parent`, with a local transform
         ModelLoadCmd(Project* project, uint32_t sceneId, const std::string& entityName, Entity parent, const Vector3& position, const Quaternion& rotation, const Vector3& scale, const std::string& modelPath);
         ~ModelLoadCmd() override;

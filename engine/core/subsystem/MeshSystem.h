@@ -382,6 +382,14 @@ namespace jasperengine{
         // fields it takes (collapsing) or gives back, counting a field that already holds the root's
         // value as moved. False without a Transform.
         static bool previewRootTransform(Scene* scene, Entity entity, const Matrix4& root, bool collapsing, uint8_t& moved);
+        // The local Transform a load gives the GameObject of node `nodeIdx` of `gltf`: in the node
+        // hierarchy its node's own values, as a flat part its node's whole matrix under the model
+        // (a skinned node and a collapsed root stay at identity: the skeleton or the model places them)
+        Matrix4 getModelPartRest(const std::shared_ptr<tinygltf::Model>& gltf, int nodeIdx, bool nodeHierarchy);
+        // The same rule for a part a reimport keeps (the editor's ModelLoadCmd): each of its
+        // position, rotation and scale still at the old file's value takes the new file's; one the
+        // scene set keeps its own. Returns the fields taken (ROOT_POSITION...).
+        static uint8_t takePartTransform(Transform& part, const Matrix4& oldRest, const Matrix4& newRest);
         // What a model's submesh was built from (Submesh::sourcePrimitive): the primitive of its
         // node's mesh, or an OBJ's .mtl material, its material's name, and an FBX import's material
         // slot (-1 without). The loads list them last first (submesh i of n is primitive n-1-i; an
