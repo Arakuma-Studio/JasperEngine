@@ -44,7 +44,8 @@ namespace jasperengine::editor::vertexcolor {
 
     // The submesh's Lit material, null when unlit or a shader override controls its vertex colors.
     // drawnRect includes both the submesh's frame and the material's UV0 tiling and offset.
-    const Material* litPaintMaterial(Scene* scene, Entity meshEntity, uint32_t submesh, Rect* drawnRect = nullptr);
+    const Material* litPaintMaterial(Scene* scene, Entity meshEntity, uint32_t submesh, Rect* drawnRect = nullptr,
+                                     bool* receiveLights = nullptr);
 
     // where the picking BVH numbers a submesh's triangles (PickGeometry::submeshFirstTriangle's rule: a
     // source without float positions counts none, a strip n - 2); false unless it is a triangle list

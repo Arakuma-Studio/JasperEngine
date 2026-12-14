@@ -90,10 +90,11 @@ Lighting with a mapped mask selects **Material Occlusion** and leaves the brush 
 5. In the Scene view choose **Material > Ambient Occlusion** to check the map together
    with any vertex mask. Switch back to **Shaded** to judge the lighting.
 
-Automatic assignment requires a local built-in Lit material with an empty **Occlusion
-Texture** and **Stochastic Tiling** off. Keep the default full texture rectangle on every
-instance, since those rectangles remap both UV sets. For UV0, also use the default tiling,
-offset and submesh texture rectangle with **Hex Tiling** off. If the material is linked,
+For automatic assignment, enable **Receive Lights** on the target mesh. Use a local
+built-in Lit material with an empty **Occlusion Texture** and **Stochastic Tiling** off.
+Keep the default full texture rectangle on every instance, since those rectangles remap
+both UV sets. For UV0, also use the default tiling, offset and submesh texture rectangle
+with **Hex Tiling** off. If the material is linked,
 uses a custom shader or already has an occlusion map, export the PNG to keep the current
 binding.
 

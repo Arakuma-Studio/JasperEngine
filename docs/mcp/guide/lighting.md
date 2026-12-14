@@ -165,9 +165,10 @@ or changing the material.
    preview's `hash` and a new project-relative `.png` `path` inside the assets folder (e.g.
    `"assets/textures/FloorAO.png"` if the folder is `assets/`). Set `assign:false` to keep
    the material unchanged. A hash mismatch needs a fresh preview.
-3. Default assignment needs local built-in Lit, an empty occlusion slot, Stochastic
-   Tiling off and full texture rectangles on all instances. With UV0, also use untransformed
-   UVs and disable Hex Tiling. Check `assigned` in the result. Undoing assignment leaves the PNG.
+3. Default assignment needs `receiveLights: true` on the target mesh, local built-in Lit, an empty
+   occlusion slot, Stochastic Tiling off and full texture rectangles on all instances.
+   With UV0, also use untransformed UVs and disable Hex Tiling. Check `assigned` in the result.
+   Undoing assignment leaves the PNG.
 
 ## Baked lighting
 

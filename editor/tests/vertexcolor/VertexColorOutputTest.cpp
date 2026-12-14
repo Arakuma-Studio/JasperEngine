@@ -636,6 +636,46 @@ TEST_F(VertexColorOutput, TextureAOProtectsLinkedPackedAndTransformedMaterialsBu
     EXPECT_FALSE(project->getAssetDatabase().getAssetGuid(file).isNull());
 }
 
+TEST_F(VertexColorOutput, TextureAORequiresReceiveLightsAtAssignmentButStillExports) {
+    const Entity floor = addGrid("Floor", 1);
+    auto& mesh = scene()->getComponent<MeshComponent>(floor);
+    const size_t count = steps();
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.path = "FloorAO.png";
+    request.size = 16;
+    request.rays = 1;
+    const fs::path file = project->getAssetsPath() / request.path;
+    std::string error;
+    const auto pending = vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error);
+    ASSERT_TRUE(pending) << error;
+
+    // The mesh flag can change during tracing without changing the material.
+    mesh.receiveLights = false;
+    ASSERT_FALSE(vce::commitTextureAOOutput(project.get(), sceneId, floor, request, *pending, "ao", error));
+    EXPECT_NE(error.find("Receive Lights"), std::string::npos) << error;
+    const auto refused = vce::bakeTextureAO(project.get(), sceneId, floor, request);
+    EXPECT_FALSE(refused.ok);
+    EXPECT_NE(refused.error.find("Receive Lights"), std::string::npos) << refused.error;
+    EXPECT_FALSE(fs::exists(file));
+    EXPECT_FALSE(fs::exists(AssetTypes::metaPathFor(file)));
+
+    request.dryRun = true;
+    const auto preview = vce::bakeTextureAO(project.get(), sceneId, floor, request);
+    ASSERT_TRUE(preview.ok) << preview.error;
+    request.dryRun = false;
+    request.assign = false;
+    request.expectedHash = preview.hash;
+    const auto exported = vce::bakeTextureAO(project.get(), sceneId, floor, request);
+    ASSERT_TRUE(exported.ok) << exported.error;
+    EXPECT_FALSE(exported.assigned);
+    EXPECT_TRUE(fs::exists(file));
+    const auto& after = scene()->getComponent<MeshComponent>(floor);
+    EXPECT_TRUE(after.submeshes[0].material.occlusionTexture.empty());
+    EXPECT_FALSE(after.receiveLights);
+    EXPECT_EQ(steps(), count);
+}
+
 TEST_F(VertexColorOutput, TextureAORejectsInstanceFramesOnBothUvSets) {
     auto grid = std::make_unique<Primitive>(scene());
     scene()->getComponent<MeshComponent>(grid->getEntity()).contributeBakedLighting = true;

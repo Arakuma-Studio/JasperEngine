@@ -125,10 +125,13 @@ std::shared_ptr<TextureAOOutput> prepareTextureAOOutput(Project* project, uint32
     for (const vc::SceneTarget& target : vc::sceneTargets(scene, entity)) {
         if (target.key != request.key) continue;
         Rect drawn;
-        const Material* material = litPaintMaterial(scene, target.meshEntity, target.submesh, &drawn);
+        bool receiveLights = false;
+        const Material* material = litPaintMaterial(scene, target.meshEntity, target.submesh, &drawn, &receiveLights);
         const auto* instances = scene->findComponent<InstancedMeshComponent>(target.meshEntity);
         if (!material) {
             error = "AO assignment requires built-in Lit. Use Lit or export without assignment.";
+        } else if (!receiveLights) {
+            error = "Enable Receive Lights on the target mesh to use the AO texture, or export without assignment.";
         } else if (material->name.isSet() || project->isMaterialFileLinked(sceneId, target.meshEntity, target.submesh)) {
             error = "The material is linked. Unlink it or export without assignment.";
         } else if (!material->occlusionTexture.empty() || !material->occlusionTexture.getPath().empty() ||

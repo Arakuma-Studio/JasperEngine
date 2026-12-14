@@ -236,13 +236,14 @@ std::shared_ptr<const vc::Image> materialImage(Project* project, uint32_t sceneI
     return nullptr;
 }
 
-const Material* litPaintMaterial(Scene* scene, Entity meshEntity, uint32_t submesh, Rect* drawnRect) {
+const Material* litPaintMaterial(Scene* scene, Entity meshEntity, uint32_t submesh, Rect* drawnRect, bool* receiveLights) {
     const auto* mesh = scene ? scene->findComponent<MeshComponent>(meshEntity) : nullptr;
     if (!mesh || submesh >= mesh->numSubmeshes) return nullptr;
     const auto& part = mesh->submeshes[submesh];
     if (part.material.lighting == MaterialLighting::NONE ||
         !RenderSystem::getSubmeshShader(*mesh, part, scene->getDefaultCustomShader(ShaderType::MESH)).empty()) return nullptr;
     if (drawnRect) *drawnRect = RenderSystem::getDrawnTextureRect(part);
+    if (receiveLights) *receiveLights = mesh->receiveLights;
     return &part.material;
 }
 

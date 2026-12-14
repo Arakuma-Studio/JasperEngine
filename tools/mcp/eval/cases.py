@@ -11939,10 +11939,11 @@ CASES = [
         "source": "docs/baked-lighting.md, docs/specs/cortao.md",
         "prompt": "Using only the editor's lighting guide, how can I preview contact shading from nearby walls "
                   "directly per UV texel on a sparse floor, then save exactly that result to a new PNG while "
-                  "preserving the material? Name the tool, options, guard and wall flags. If the floor is an "
-                  "instanced mesh, which scope can bake one shared mask instead? Don't edit or read source.",
+                  "preserving the material? Name the tool, options, guard and wall flags. Which mesh flag must "
+                  "be enabled on the floor itself for automatic assignment? If the floor is an instanced mesh, "
+                  "which scope can bake one shared mask instead? Don't edit or read source.",
         "checks": {"reply_must": ["bake_mesh_colors", "ambient_occlusion", "dry_run", "expected_hash", "assign",
-                                  "false", "scene", "self", "contributeBakedLighting", "castShadows"],
+                                  "false", "scene", "self", "contributeBakedLighting", "castShadows", r"receive[ _]?lights"],
                    "must_not_call": ["bake_mesh_colors", "edit_mesh_colors", "set_properties", "bake_lighting"]},
         "max_turns": 10,
     },
