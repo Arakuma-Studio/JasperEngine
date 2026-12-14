@@ -586,6 +586,9 @@ void main() {
             if (fract(ssaoFlags * 0.5) > 0.25){
                 LOD_FADE_CLIP()
                 g_finalColor = vec4(vec3(screenAO), 1.0);
+                #ifdef TERRAIN_HOLES
+                    terrainFinishHole();
+                #endif
                 return;
             }
             // Preserve authored normals on open surfaces. Reject sky (zero direction),

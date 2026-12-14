@@ -5381,7 +5381,8 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
     if (variant.gbuffer){
         // Only a specular swap needs the colour pass's occlusion map and painted AO channels.
         const bool g_swap = variant.ssrSource == SSRSource::AMBIENT || variant.ssrSource == SSRSource::ENVIRONMENT;
-        const bool g_occlusion = g_swap && inputs.occlusionTexture && (p_hasTexture1 || p_hasTexture2);
+        // Terrain holes take the base occlusion slot in the Lit pass.
+        const bool g_occlusion = g_swap && !inputs.terrainHoles && inputs.occlusionTexture && (p_hasTexture1 || p_hasTexture2);
         const bool g_vertexOcclusion = g_swap && (inputs.vertexColor3 || inputs.vertexColor4) &&
             std::find(variant.litDefines.begin(), variant.litDefines.end(), "LIT_VC_OCCLUSION") != variant.litDefines.end();
         const bool g_vertexColor = p_lattice || inputs.foliageWind || g_vertexOcclusion;

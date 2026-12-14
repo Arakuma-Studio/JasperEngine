@@ -201,6 +201,31 @@ TEST_F(TerrainHolesGpu, EveryPassCuts){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// With another Lit surface behind a hole both fragments would show the same screen texel.
+// The black background makes a terrain fragment that survives inside a hole visible.
+TEST_F(TerrainHolesGpu, AoDebugLeavesHolesOpen){
+    JASPER_REQUIRE_GPU();
+    flatTerrain(0.0f);
+    terrain->setReceiveLights(true);
+    asymmetricHoles();
+    scene.setSSAOEnabled(true);
+    scene.setSSAODebug(true);
+    for (SSAOMethod method : {SSAOMethod::CLASSIC, SSAOMethod::CORTAO}){
+        const char* name = method == SSAOMethod::CLASSIC ? "classic" : "cortao";
+        SCOPED_TRACE(name);
+        scene.setSSAOMethod(method);
+        ASSERT_TRUE(render());
+        const SSAOFrameStats stats = scene.getSystem<RenderSystem>()->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME);
+        ASSERT_TRUE(stats.active) << stats.reason;
+        ASSERT_STREQ(stats.effective, name);
+        ASSERT_GT(stats.receivers, 0u);
+        std::vector<uint8_t> frame;
+        ASSERT_TRUE(readFrame(frame));
+        expectMask(frame, TerrainHolesPixelColor{255, 255, 255}, TerrainHolesPixelColor{0, 0, 0}, name);
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // Both surfaces are Lit and horizontal. The rim above the exposed floor is the only occluder
 // within six metres. Removing the hole must remove its shadow in the very same view.
 TEST_F(TerrainHolesGpu, CortaoDarkensOnlyTheFloorInsideTheRim){
@@ -387,6 +412,8 @@ TEST_F(TerrainHolesGpu, NoHoleNoCost){
 // reads 1 in that variant; without a hole map the occlusion texture draws as it always did
 TEST_F(TerrainHolesGpu, BaseOcclusionGivesItsSlot){
     JASPER_REQUIRE_GPU();
+    scene.setSSREnabled(true);
+    scene.setSSRDebugMode(8); // the visibility used for the reflection swap
     makeTerrain(1.0f, [](float, float){ return 0.0f; });
     terrain->setTextureLayer(0, writeColorMap("grass", 90, 150, 60));
     setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
@@ -400,6 +427,8 @@ TEST_F(TerrainHolesGpu, BaseOcclusionGivesItsSlot){
         ShaderData& data = mesh.submeshes[0].shader.get()->shaderData;
         EXPECT_NE(data.getTextureIndexByName("u_occlusionTexture").first, -1);
         EXPECT_EQ(data.getTextureIndex(TextureShaderType::TERRAINHOLES).first, -1);
+        ASSERT_TRUE(mesh.submeshes[0].gbufferShader);
+        EXPECT_NE(mesh.submeshes[0].gbufferShader->shaderData.getTextureIndexByName("u_occlusionTexture").first, -1);
     }
     setHoles(4, 4, [](int x, int y){ return x == 1 && y == 1; });
     ASSERT_TRUE(render());
@@ -408,7 +437,12 @@ TEST_F(TerrainHolesGpu, BaseOcclusionGivesItsSlot){
         ShaderData& data = mesh.submeshes[0].shader.get()->shaderData;
         EXPECT_EQ(data.getTextureIndexByName("u_occlusionTexture").first, -1) << "the hole map took its slot";
         EXPECT_NE(data.getTextureIndex(TextureShaderType::TERRAINHOLES).first, -1);
+        ASSERT_TRUE(mesh.submeshes[0].gbufferShader);
+        EXPECT_EQ(mesh.submeshes[0].gbufferShader->shaderData.getTextureIndexByName("u_occlusionTexture").first, -1);
     }
+    std::vector<uint8_t> frame;
+    ASSERT_TRUE(readFrame(frame));
+    expectMask(frame, TerrainHolesPixelColor{255, 255, 255}, TerrainHolesPixelColor{0, 0, 0}, "SSR occlusion");
     EXPECT_NO_ENGINE_ERRORS();
 }
 
