@@ -12,8 +12,10 @@ The Android player runtime is a fake development runtime (the real manifest temp
 
 import asyncio
 import hashlib
+import io
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -303,6 +305,69 @@ async def test_build_and_run_android_installs_and_launches(ed: Editor):
             break
         await asyncio.sleep(0.2)
     ed.check(any(e["message"].startswith(f"[{MODEL}] ") for e in entries.get("entries", [])), f"{entries}")
+
+
+def uses_permissions(manifest: str) -> set[str]:
+    return set(re.findall(r'<uses-permission android:name="([^"]+)"', manifest))
+
+
+async def test_prebuilt_android_declares_what_the_gradle_project_does(ed: Editor):
+    """#1133, #1032: a prebuilt release APK declares the permissions a source export (Gradle project) of
+    the same project does: INTERNET and ACCESS_NETWORK_STATE for Http in a script or Internet Access
+    require, VIBRATE for System.vibrate (red before: only the ticked android.permissions)."""
+    await setup_android(ed)
+    info = await ed.call("get_build_info")
+    release = "android-universal-gles3-release"
+    if not any(p["id"] == release and p["installed"] for p in info["players"]):
+        empty = io.BytesIO()
+        zipfile.ZipFile(empty, "w").close()
+        archive = runtime_archive(ROOT / "android-release.zip", info["editor_version"], release, "android", "universal", "gles3", "release", {
+            "android/AndroidManifest.template.xml": (REPO / "engine/platform/android/player/AndroidManifest.template.xml").read_bytes(),
+            "android/res-flat.zip": empty.getvalue(),
+            "android/stable-ids.txt": b"",
+            "android/classes.dex": b"dex\n035\0",
+            "android/lib/x86_64/libjasperengine-android.so": elf_library(),
+        })
+        r = await ed.call("install_player_runtime", archive=str(archive), timeout_seconds=120)
+        ed.check_eq(r["status"], "succeeded", f"{r}")
+    builds = iter(range(100))
+
+    async def prebuilt() -> tuple[set[str], str]:
+        out = ed.scratch.root / f"prebuilt-android-{next(builds)}"
+        r = await ed.call("build_project", mode="player", platform="android", method="prebuilt", android_format="apk",
+                          output_dir=str(out), timeout_seconds=600)
+        ed.check_eq(r["status"], "succeeded", f"{r}")
+        apks = sorted(out.glob("*.apk"))
+        ed.check_eq(len(apks), 1, f"one universal APK: {apks}")
+        with zipfile.ZipFile(apks[0]) as apk:
+            return uses_permissions(apk.read("AndroidManifest.xml").decode()), Path(r["result"]["log_file"]).read_text()
+
+    script = ed.project / "lua" / "net" / "Scores.lua"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text('local H = Http\nlocal Scores = {}\nfunction Scores.send(score)\n'
+                      '    H.post("https://scores.example.com/add", {score = score})\n    System.vibrate(40)\nend\nreturn Scores\n')
+    await ed.call("set_project_settings", values={"android.abis": ["x86_64"]})
+    try:
+        declared, log = await prebuilt()
+        ed.check_eq(declared, {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE", "android.permission.VIBRATE"},
+                    "Http and System.vibrate in a script")
+        ed.check_in("Android: added INTERNET (Http used in ", log)
+        ed.check_in("added the VIBRATE permission", log)
+        # the same set as the Gradle project of a source export
+        out = ed.scratch.root / "source-android"
+        r = await ed.call("build_project", mode="source", output_dir=str(out), timeout_seconds=600)
+        ed.check_eq(r["status"], "succeeded", f"{r}")
+        gradle = (out / "workspaces" / "androidstudio" / "app" / "src" / "main" / "AndroidManifest.xml").read_text()
+        ed.check_eq(declared, uses_permissions(gradle), "both methods declare the same permissions")
+
+        # no Http in the code, Internet Access require
+        script.unlink()
+        await ed.call("set_project_settings", values={"android.internet_access": "require"})
+        declared, _ = await prebuilt()
+        ed.check_eq(declared, {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"}, "Internet Access require")
+    finally:
+        script.unlink(missing_ok=True)
+        await ed.call("set_project_settings", values={"android.internet_access": "auto", "android.abis": ["armeabi-v7a", "arm64-v8a", "x86_64"]})
 
 
 async def test_patch_and_run_pushes_only_changed_files(ed: Editor):
