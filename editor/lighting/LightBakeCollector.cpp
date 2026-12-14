@@ -231,6 +231,7 @@ namespace jasperengine::editor {
         // (submeshes commonly share one vertex buffer and differ in their indices)
         struct LbcVertexReader {
             LightBakeContributor& contributor;
+            bool preserveNonFinite = false;
             bool normals = true;
             bool lightmapUvs = true;
             bool uvs = true;
@@ -253,7 +254,7 @@ namespace jasperengine::editor {
                     const uint32_t base = (uint32_t)contributor.positions.size();
                     float v[4];
                     for (uint32_t i = 0; i < count; i++){
-                        if (!lbcVc::readAttribute(position, i, 3, v)){
+                        if (!lbcVc::readAttribute(position, i, 3, v, preserveNonFinite)){
                             contributor.positions.resize(base);
                             contributor.normals.resize(base);
                             contributor.lightmapUVs.resize(base);
@@ -264,10 +265,10 @@ namespace jasperengine::editor {
                         const bool hasNormal = normal && lbcVc::readAttribute(normal, i, 3, v);
                         normals = normals && hasNormal;
                         contributor.normals.push_back(hasNormal ? Vector3(v[0], v[1], v[2]) : Vector3());
-                        const bool hasUv0 = uv0 && lbcVc::readAttribute(uv0, i, 2, v);
+                        const bool hasUv0 = uv0 && lbcVc::readAttribute(uv0, i, 2, v, preserveNonFinite);
                         uvs = uvs && hasUv0;
                         contributor.uvs.push_back(hasUv0 ? Vector2(v[0], v[1]) : Vector2());
-                        const bool hasUv1 = uv1 && lbcVc::readAttribute(uv1, i, 2, v);
+                        const bool hasUv1 = uv1 && lbcVc::readAttribute(uv1, i, 2, v, preserveNonFinite);
                         lightmapUvs = lightmapUvs && hasUv1;
                         contributor.lightmapUVs.push_back(hasUv1 ? Vector2(v[0], v[1]) : Vector2());
                     }
@@ -936,7 +937,7 @@ namespace jasperengine::editor {
                 contributor.lightmapUvLevels = uvLevels(scene, entity, bake->project);
             }
 
-            LbcVertexReader reader{contributor};
+            LbcVertexReader reader{contributor, target != nullptr};
             for (unsigned int s = 0; s < mesh.numSubmeshes; s++){
                 if (!part.includes(s)) continue;
                 const Submesh& source = mesh.submeshes[s];

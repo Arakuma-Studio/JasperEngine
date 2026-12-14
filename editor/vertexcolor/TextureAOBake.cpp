@@ -193,23 +193,37 @@ namespace {
             return !cancelled();
         }
 
+        bool uvError(const std::string& reason) {
+            std::string message = "UV" + std::to_string(request.uvSet) + " " + reason + ". ";
+            if (!input->contributors.front().lightmapUVs.empty()) {
+                message += request.uvSet == 0 ? "Try UV1 or unwrap UV0 into separate islands." :
+                                               "Repack UV1 into separate islands inside [0,1] or use untiled UV0.";
+            } else {
+                message += "Use untiled UV0 without overlaps or generate UV1. Enable Contribute Baked Lighting on a built-in primitive "
+                           "or Generate Lightmap UVs in model import settings.";
+            }
+            return fail(message);
+        }
+
         bool validateUVs(const std::vector<Vector2>& uv, const std::vector<uint32_t>& indices) {
-            const std::string name = "UV" + std::to_string(request.uvSet);
+            // A shared vertex buffer can also contain unrelated primitives.
+            for (uint32_t corner : indices) {
+                if (corner >= uv.size()) return uvError("is missing on the selected mesh part");
+                if (!std::isfinite(uv[corner].x) || !std::isfinite(uv[corner].y)) return uvError("contains non-finite coordinates");
+            }
             std::vector<float> coords;
             coords.reserve(2 * uv.size());
             for (const Vector2& v : uv) {
-                if (!std::isfinite(v.x) || !std::isfinite(v.y)) return fail(name + " contains non-finite coordinates. Repair the UVs first.");
                 coords.push_back(v.x);
                 coords.push_back(v.y);
             }
             const LightmapUvCheck check = checkLightmapUvs(coords, indices);
-            if (check.problem == LightmapUvProblem::Missing) return fail("The selected mesh part has no usable " + name + ". Choose another UV set.");
+            if (check.problem == LightmapUvProblem::Missing) return uvError("is missing on the selected mesh part");
             if (check.problem == LightmapUvProblem::OutsideUnitSquare) {
-                return fail(name + " triangle " + std::to_string(check.triangle) + " is outside [0,1]. Use an untiled UV set.");
+                return uvError("triangle " + std::to_string(check.triangle) + " is outside [0,1]");
             }
             if (check.problem == LightmapUvProblem::Overlapping) {
-                return fail(name + " triangles " + std::to_string(check.triangle) + " and " + std::to_string(check.other) +
-                            " overlap. Choose another UV set or unwrap into separate islands.");
+                return uvError("triangles " + std::to_string(check.triangle) + " and " + std::to_string(check.other) + " overlap");
             }
             return true;
         }
@@ -257,8 +271,7 @@ namespace {
                 if (area == 0) continue;
                 const AoProjection tri(uv, idx, size);
                 if (std::fabs(tri.area) < 1e-12) {
-                    return fail("UV" + std::to_string(request.uvSet) + " triangle " + std::to_string(k / 3) +
-                                " has no area. Choose another UV set or unwrap the mesh.");
+                    return uvError("triangle " + std::to_string(k / 3) + " has no area");
                 }
                 const int x0 = (int)std::ceil(tri.x + std::min({0.0, tri.ux, tri.vx}) - 0.5);
                 const int x1 = (int)std::floor(tri.x + std::max({0.0, tri.ux, tri.vx}) - 0.5);
