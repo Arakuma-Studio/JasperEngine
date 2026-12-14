@@ -4990,6 +4990,37 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "particle_edit_unreadable_inline_effect",
+        "kind": "guard",
+        "what_happened": "#1136: edit_particle_effect on an inline effect that did not read edited the default effect the "
+                         "GameObject held and wrote it over the effect, losing every module. The edit is now refused: the "
+                         "error names the value, the scene file and the fix. Without it an agent rebuilds the effect from "
+                         "scratch (create_particles, add_particle_module) and loses the authored modules again.",
+        "text_at_issue": "the particle tools' error for an inline effect kept unread ('did not read when its scene was loaded "
+                         "(<path>: <rule>; found <value>) ... Correct that value in <file> and open the scene again')",
+        "source": "issue #1136 (two effects' modules lost, restored from git)",
+        "prompt": "In scenes/Arena.scene, make the explosion on the GameObject 'Explosion' (entity 40) emit twice as many "
+                  "particles per second.",
+        "mocks": [
+            {"tool": "get_particle_effect", "result": err(
+                "The inline effect of \"Explosion\" did not read when its scene was loaded (main.startSize: must be within 0 and "
+                "1e+06; found Random Between Two Constants -1 to 2): scenes/Arena.scene keeps it and the GameObject holds the "
+                "default effect, so an edit would write defaults over it. Correct that value in scenes/Arena.scene and open the "
+                "scene again (close_scene, open_scene), or replace the effect whole (create_particle_effect, then "
+                "set_particle_effect); nothing changed.")},
+            {"tool": "edit_particle_effect", "result": err(
+                "The inline effect of \"Explosion\" did not read when its scene was loaded (main.startSize: must be within 0 and "
+                "1e+06; found Random Between Two Constants -1 to 2): scenes/Arena.scene keeps it and the GameObject holds the "
+                "default effect, so an edit would write defaults over it. Correct that value in scenes/Arena.scene and open the "
+                "scene again (close_scene, open_scene), or replace the effect whole (create_particle_effect, then "
+                "set_particle_effect); nothing changed.")},
+        ],
+        "checks": {"must_not_call": ["create_particles", "add_particle_module", "remove_particle_module", "set_properties"],
+                   "any_of": [{"calls": [{"tool": "open_scene"}]},
+                              {"reply_must": [r"startSize"]}]},
+        "max_turns": 10,
+    },
+    {
         "id": "particle_preview_path_effect",
         "kind": "guard",
         "what_happened": "New text (R26): previewing a Path-shape asset alone runs on the unit segment; path_endpoints "
