@@ -7,6 +7,7 @@
 #include "jobs/JobSystem.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <numeric>
 
@@ -79,42 +80,50 @@ void VisibleList::groupBatches(const int* priorities, const uint64_t* keys, size
     order.resize(count);
     size_t begin = 0;
     while (begin < count){
-        // The caller retains order across passes. Use its tail for this run's keyed draws
-        // so a queue with instancing off needs only the identity permutation.
         size_t end = begin;
+        size_t keyed = 0;
         do {
-            order[end] = (uint32_t)end;
-            if (keys[end] != 0)
-                order.push_back((uint32_t)end);
+            keyed += keys[end] != 0;
             end++;
         } while (end < count && priorities[end] == priorities[begin]);
+        if (keyed < 2){
+            std::iota(order.data() + begin, order.data() + end, (uint32_t)begin);
+            begin = end;
+            continue;
+        }
 
-        if (order.size() > count + 1){
-            std::sort(order.data() + count, order.data() + order.size(), [keys](uint32_t a, uint32_t b){
-                return keys[a] == keys[b] ? a < b : keys[a] < keys[b];
-            });
-            // Equal keys now follow their first draw in queue order. Each unbatched draw
-            // stays its own first, including every zero key.
-            bool repeated = false;
-            for (size_t i = count + 1; i < order.size(); i++){
-                const uint32_t previous = order[i - 1];
-                const uint32_t current = order[i];
-                if (keys[current] == keys[previous]){
-                    order[current] = order[previous];
-                    repeated = true;
+        // Reuse the tail of the caller's vector for the previous draw in each batch and
+        // a half-full table mapping the already mixed keys to groups in first-seen order.
+        const size_t slots = std::bit_ceil(2 * keyed);
+        order.resize(count + (end - begin) + slots, UINT32_MAX);
+        uint32_t* previous = order.data() + count;
+        uint32_t* table = previous + (end - begin);
+        size_t groupsEnd = begin;
+        for (size_t i = begin; i < end; i++){
+            const uint64_t key = keys[i];
+            if (key != 0){
+                size_t slot = (key ^ (key >> 32)) & (slots - 1);
+                while (table[slot] != UINT32_MAX && keys[order[table[slot]]] != key)
+                    slot = (slot + 1) & (slots - 1);
+                if (table[slot] != UINT32_MAX){
+                    uint32_t& last = order[table[slot]];
+                    previous[i - begin] = last;
+                    last = (uint32_t)i;
+                    continue;
                 }
+                table[slot] = (uint32_t)groupsEnd;
             }
-            if (repeated){
-                // Sort the entire run by (first draw, original index) to keep both orders stable.
-                order.resize(count + (end - begin));
-                uint32_t* grouped = order.data() + count;
-                uint32_t* groupedEnd = order.data() + order.size();
-                std::iota(grouped, groupedEnd, (uint32_t)begin);
-                std::sort(grouped, groupedEnd, [&order](uint32_t a, uint32_t b){
-                    return order[a] == order[b] ? a < b : order[a] < order[b];
-                });
-                std::copy(grouped, groupedEnd, order.data() + begin);
-            }
+            order[groupsEnd++] = (uint32_t)i;
+        }
+
+        // Expand from the back so the output never overwrites an unread group.
+        size_t out = end;
+        while (groupsEnd > begin){
+            uint32_t draw = order[--groupsEnd];
+            do {
+                order[--out] = draw;
+                draw = previous[draw - begin];
+            } while (draw != UINT32_MAX);
         }
         order.resize(count);
         begin = end;

@@ -41,6 +41,14 @@ TEST(DrawSort, ReturningToAPriorityStartsANewRun){
     EXPECT_EQ(order, (std::vector<uint32_t>{0, 3, 6, 1, 2, 5, 4, 7, 8, 12, 9, 11, 10}));
 }
 
+TEST(DrawSort, KeepsCollidingBatchKeysSeparate){
+    // Eight keyed draws, four keys sharing the last bucket. Probing wraps past
+    // the end of the table while the unbatched draw retains its own group.
+    const auto order = drawSortGroup({1, 1, 1, 1, 1, 1, 1, 1, 1},
+                                     {15, 31, 47, 63, 0, 31, 47, 15, 63});
+    EXPECT_EQ(order, (std::vector<uint32_t>{0, 7, 1, 5, 2, 6, 3, 8, 4}));
+}
+
 TEST(DrawSort, GroupsBatchesWithoutAllocatingAfterWarmup){
     const std::vector<int> priorities(256, 0);
     std::vector<uint64_t> keys(priorities.size(), 0);
