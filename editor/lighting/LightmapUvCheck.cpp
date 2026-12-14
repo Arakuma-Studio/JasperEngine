@@ -168,7 +168,19 @@ LightmapUvCheck editor::checkLightmapUvs(const std::vector<float>& uvs, const st
             return out;
         }
     }
-    const int cells = std::clamp((int)std::sqrt((double)triangles.size()), 1, 256);
+    int cells = std::clamp((int)std::sqrt((double)triangles.size()), 1, 256);
+    // UV0 may stack thousands of copies of the unit square. Keep the grid linear in
+    // triangle count even for those inputs, before the first overlap can be reported.
+    while (cells > 1){
+        uint64_t entries = 0;
+        for (const LmcTriangle& tri : triangles){
+            const int width = 1 + (int)(tri.hi[0] * cells) - (int)(tri.lo[0] * cells);
+            const int height = 1 + (int)(tri.hi[1] * cells) - (int)(tri.lo[1] * cells);
+            entries += (uint64_t)width * (uint64_t)height;
+        }
+        if (entries <= 16ull * triangles.size()) break;
+        cells /= 2;
+    }
     lmcPairs(triangles, 0.0f, cells, [&](uint32_t a, uint32_t b){
         if (triangles[a].degenerate || triangles[b].degenerate || !lmcOverlap(triangles[a], triangles[b]))
             return true;

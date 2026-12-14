@@ -126,12 +126,21 @@ namespace jasperengine::editor {
         // contributor carries one LightBakeSubmesh per submesh of its mesh (a submesh that is not
         // a triangle list has no indices), so the bake's submesh numbers are the mesh's
         static std::shared_ptr<LightBakeInput> collect(const Scene& scene, const Options& options);
-        // The same static shadow casters for vertex AO. No lights, probes, lightmap checks or
-        // radiance textures. An alpha-tested caster still needs its alpha texture.
-        static std::shared_ptr<LightBakeInput> collectOccluders(const Scene& scene);
+        struct TextureTarget {
+            Entity mesh = NULL_ENTITY;
+            uint32_t submesh = 0;
+            bool sceneScope = false;
+        };
+        // The same static shadow casters for vertex AO. For texture AO, collect the target
+        // part first and on its own (siblings can lack its UV set), then optionally the rest
+        // of the casters. No lights, probes, lightmap checks or radiance textures.
+        static std::shared_ptr<LightBakeInput> collectOccluders(const Scene& scene, const TextureTarget* target = nullptr);
+        // Recheck the geometry, transforms and cutouts before a background texture bake lands.
+        static uint64_t occluderHash(const Scene& scene, const TextureTarget& target, const LightBakeInput* snapshot = nullptr);
 
     private:
-        static void collectGeometry(const Scene& scene, LightBakeInput& input, const Options* bake, bool needAlbedo, bool needRadiance);
+        static void collectGeometry(const Scene& scene, LightBakeInput& input, const Options* bake, bool needAlbedo, bool needRadiance,
+                                    const TextureTarget* target = nullptr);
     };
 
 }

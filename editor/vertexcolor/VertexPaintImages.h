@@ -15,6 +15,7 @@
 #include <string>
 
 namespace jasperengine {
+    class Rect;
     class Scene;
     struct Material;
 }
@@ -42,7 +43,8 @@ namespace jasperengine::editor::vertexcolor {
                                                    int* texCoord = nullptr);
 
     // The submesh's Lit material, null when unlit or a shader override controls its vertex colors.
-    const Material* litPaintMaterial(Scene* scene, Entity meshEntity, uint32_t submesh);
+    // drawnRect includes both the submesh's frame and the material's UV0 tiling and offset.
+    const Material* litPaintMaterial(Scene* scene, Entity meshEntity, uint32_t submesh, Rect* drawnRect = nullptr);
 
     // where the picking BVH numbers a submesh's triangles (PickGeometry::submeshFirstTriangle's rule: a
     // source without float positions counts none, a strip n - 2); false unless it is a triangle list
