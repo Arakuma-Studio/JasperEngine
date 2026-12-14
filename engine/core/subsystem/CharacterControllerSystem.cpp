@@ -41,6 +41,9 @@ using namespace jasperengine;
 namespace{
 
     constexpr float DEGREES_TO_RADIANS = 0.017453292519943295f;
+    // the shortest time a move is swept over: Jolt's CharacterVirtual simulates nothing under its
+    // minimum (mMinTimeRemaining, 1e-4 s), and after a contact less than that left is dropped
+    constexpr float CHARACTER_MIN_SWEEP_DT = 1.0e-3f;
 
     JPH::Vec3 toJolt(const Vector3& v){
         return JPH::Vec3(v.x, v.y, v.z);
@@ -361,8 +364,12 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
     // it is no higher than stepOffset, and it ends above it, so a riser taller than stepOffset is
     // neither climbed by sliding the round bottom up its edge nor by perching on it. Stick-to-
     // floor also slides down a nosing too steep to stand on (Jolt's sweeps straight down onto it).
+    // A move is a displacement (Unity's Move). One on a delta under CHARACTER_MIN_SWEEP_DT (a
+    // slow-motion time scale, a Hit-Stop frame) went nowhere in Jolt: it is swept over that time, the
+    // same displacement at a lower speed. A longer delta is swept over itself, as before
+    const float sweepDt = dt >= CHARACTER_MIN_SWEEP_DT ? dt : CHARACTER_MIN_SWEEP_DT;
     const JPH::Vec3 up = JPH::Vec3::sAxisY();
-    const JPH::Vec3 desiredVelocity = toJolt(motion * (1.0f / dt));
+    const JPH::Vec3 desiredVelocity = toJolt(motion * (1.0f / sweepDt));
     character.SetLinearVelocity(kinematic ? desiredVelocity : character.CancelVelocityTowardsSteepSlopes(desiredVelocity));
     InnerBodiesFilter bodyFilter(*this);
     JPH::DefaultBroadPhaseLayerFilter broadPhaseFilter(*physics->object_vs_broadphase_layer_filter, runtime.objectLayer);
@@ -374,19 +381,19 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
     // edge already is, and stick-to-floor would never run there
     bool groundToAir = character.IsSupported() || runtime.supportedByMove;
     listener->mainMove = &character;
-    character.Update(dt, gravity, broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator);
+    character.Update(sweepDt, gravity, broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator);
     listener->mainMove = nullptr;
     if (character.IsSupported())
         groundToAir = false;
 
-    if (groundToAir && stepOffset > 0.0f && Vec3Up(character.GetPosition() - before) / dt <= 1.0e-6f){
+    if (groundToAir && stepOffset > 0.0f && Vec3Up(character.GetPosition() - before) / sweepDt <= 1.0e-6f){
         character.StickToFloor(JPH::Vec3(0.0f, -stepOffset, 0.0f), broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator);
         if (character.GetGroundState() != JPH::CharacterBase::EGroundState::OnGround){
             // off a nosing: down along it, kept only on walkable ground
             const JPH::RVec3 edge = character.GetPosition();
             const JPH::Vec3 velocity = character.GetLinearVelocity();
-            character.SetLinearVelocity(JPH::Vec3(0.0f, -stepOffset / dt, 0.0f));
-            character.Update(dt, JPH::Vec3::sZero(), broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator);
+            character.SetLinearVelocity(JPH::Vec3(0.0f, -stepOffset / sweepDt, 0.0f));
+            character.Update(sweepDt, JPH::Vec3::sZero(), broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator);
             if (character.GetGroundState() != JPH::CharacterBase::EGroundState::OnGround){
                 character.SetPosition(edge);
                 character.RefreshContacts(broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator);
@@ -396,7 +403,7 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
     }
 
     if (stepOffset > 0.0f){
-        JPH::Vec3 desiredStep = desiredVelocity * dt;
+        JPH::Vec3 desiredStep = desiredVelocity * sweepDt;
         desiredStep -= desiredStep.Dot(up) * up;
         const float desiredLength = desiredStep.Length();
         if (desiredLength > 0.0f){
@@ -422,7 +429,7 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
                 stepForwardTest *= std::max(0.15f, radius + 0.05f);
 
                 const JPH::RVec3 blocked = character.GetPosition();
-                if (character.WalkStairs(dt, JPH::Vec3(0.0f, stepOffset, 0.0f), stepForward, stepForwardTest, JPH::Vec3::sZero(),
+                if (character.WalkStairs(sweepDt, JPH::Vec3(0.0f, stepOffset, 0.0f), stepForward, stepForwardTest, JPH::Vec3::sZero(),
                                          broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator)){
                     const float foot = (float)character.GetPosition().GetY();
                     const float tolerance = character.GetCharacterPadding() + 0.01f;
@@ -440,7 +447,8 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
 
     runtime.supportedByMove = character.IsSupported();
     const JPH::RVec3 after = character.GetPosition();
-    controller.velocity = fromJolt(JPH::Vec3(after - before)) * (1.0f / dt);
+    // over the caller's delta (a delta that never reaches here, 0 or less: over the sweep's)
+    controller.velocity = fromJolt(JPH::Vec3(after - before)) * (1.0f / (dt > 0.0f ? dt : sweepDt));
     readGroundState(runtime, controller);
 
     // the parts of the capsule that touched: below the bottom sphere's centre, above the top one's, else the sides
