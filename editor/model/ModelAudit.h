@@ -11,6 +11,7 @@
 #include "model/ModelCookQueue.h"
 #include "model/ModelHeader.h"
 #include "model/ModelUsage.h"
+#include "util/FbxImporter.h"
 
 #include "mcp/McpJson.h"
 
@@ -48,6 +49,8 @@ namespace jasperengine::editor {
         ResolvedModelSettings resolved;
         // the model's own Material Creation Mode, else the project's (S98 REQ-35, REQ-44)
         MaterialCreationMode materialCreationMode = MaterialCreationMode::Import;
+        // the model's own Collapse Single Root, else the project's (spec S94 F51; FBX only)
+        bool collapseSingleRoot = false;
         ModelImportSettings stored;
         bool storedRead = true;     // false: the section is malformed (its error in headerError)
         ModelUsage usage;
@@ -102,6 +105,13 @@ namespace jasperengine::editor {
         // and each platform's cooked sizes and status
         static Json cookSummaryJson(Project& project, const std::string& assetPath);
         static std::string formatBytes(uint64_t bytes);
+        // What an FBX reimport that moved its nodes (Collapse Single Root turned on or off, spec S94
+        // F51) means for the project: the node paths that moved, the scenes and prefabs whose
+        // GameObjects of it now stand elsewhere, and the clips and masks with a path that no longer
+        // resolves, each with the path to write. `text` is the Console's and the MCP result's.
+        // Main thread.
+        static Json relayoutJson(Project& project, const std::string& assetPath, const FbxImporter::Result::Relayout& relayout,
+                                 std::string& text);
     };
 
 }

@@ -5244,6 +5244,14 @@ Json McpValues::meshBoundsJson(Scene* scene, Entity entity) {
     return Json{{"local", box(local)}, {"world", box(world)}};
 }
 
+bool McpValues::isModelLoading(Project* project, uint32_t sceneId, Entity entity) {
+    if (ModelLoadCmd::isLoadPending(sceneId, entity)) return true;
+    SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
+    const ModelComponent* model = sceneProject && sceneProject->scene && sceneProject->scene->isEntityCreated(entity)
+        ? sceneProject->scene->findComponent<ModelComponent>(entity) : nullptr;
+    return model && !model->filename.empty() && project->isModelReloadPending(model->filename);
+}
+
 void McpStepsCmd::refresh() {
     if (!transformProject) return;
     McpValues::refreshTransforms(transformProject->getScene(transformSceneId));
