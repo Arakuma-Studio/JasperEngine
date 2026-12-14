@@ -42,6 +42,9 @@
 #include "audio/AudioImport.h"
 #include "audio/AudioImportRegistry.h"
 #include "audio/MonoWavCook.h"
+#include "audio/AudioCook.h"
+#include "model/ModelCookCache.h"
+#include "audio/AudioImportSettings.h"
 #include "shader/ShaderWarmup.h"
 #include "shader/ShaderVariantCollector.h"
 #include "player/PlayerModules.h"
@@ -4248,10 +4251,9 @@ bool editor::Exporter::writeAudioImports() {
         for (auto it = clips.begin(); it != clips.end();)
             it = strippingPlan.outsideRestriction(assetsRoot.empty() ? it->first : assetsRoot + "/" + it->first) ? clips.erase(it) : std::next(it);
     }
-    const std::string text = AudioImportRegistry::exportText(clips);
     for (const std::string& problem : problems) warn("W-AUDIO-IMPORT", "import settings not exported: " + problem);
     // Force To Mono: a shipped PCM or float WAV is rewritten mono from its source (the same bytes every
-    // export); other formats ship as they are and fold at run time
+    // export); other formats fold at run time unless the audio cook re-encodes them below
     cookedAudioSizes.clear();
     for (const auto& [clip, clipSettings] : clips) {
         if (!clipSettings.forceMono) continue;
@@ -4270,6 +4272,8 @@ bool editor::Exporter::writeAudioImports() {
         }
         cookedAudioSizes["assets/" + clip] = {clip, (uint64_t)original.size()};
     }
+    if (!cookAudio(clips)) return false;
+    const std::string text = AudioImportRegistry::exportText(clips);
     // a project without settings writes no file: its build is byte-identical to one without this
     if (text.empty()) return true;
     const fs::path target = getExportProjectRoot() / "assets" / AudioImportTable::FILE_NAME;
@@ -4278,6 +4282,154 @@ bool editor::Exporter::writeAudioImports() {
         setError("Can't write " + target.string() + ": " + written.message);
         return false;
     }
+    return true;
+}
+
+bool editor::Exporter::cookAudio(std::map<std::string, ClipImportSettings>& clips) {
+    audioCookRows.clear();
+    // the platforms whose settings this export ships: a source export serves all three with one tree
+    std::vector<AudioPlatform> platforms;
+    if (config.mode == ExportMode::Desktop) platforms = {AudioPlatform::Desktop};
+    else if (config.mode == ExportMode::Web) platforms = {AudioPlatform::Web};
+    else if (config.mode == ExportMode::Player) {
+        platforms = {config.platform == BuildPlatform::Android || config.platform == BuildPlatform::IOS ? AudioPlatform::Mobile
+                     : config.platform == BuildPlatform::Web ? AudioPlatform::Web : AudioPlatform::Desktop};
+    } else {
+        platforms = {AudioPlatform::Desktop, AudioPlatform::Mobile, AudioPlatform::Web};
+    }
+    const AudioSettings& audio = settings->getAudioSettings();
+    const fs::path assetsOut = getExportProjectRoot() / "assets";
+    const fs::path assetsSource = project->getAssetsPath();
+    std::vector<AudioCookItem> items;
+    std::vector<std::string> mixed;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(assetsOut, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code entryEc;
+        if (it->is_directory(entryEc)) {
+            // the texture and model cooks' outputs hold no clips
+            if (it->path().filename() == CookedTextures::kCookedDir) it.disable_recursion_pending();
+            continue;
+        }
+        std::string extension = it->path().extension().string();
+        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        if (extension != ".wav" && extension != ".ogg" && extension != ".mp3" && extension != ".flac") continue;
+        const std::string clip = FileUtils::pathToGenericUtf8(it->path().lexically_relative(assetsOut));
+        const fs::path source = assetsSource / FileUtils::pathFromUtf8(clip);
+        if (!fs::is_regular_file(source, entryEc)) continue;
+        AudioImportSettings clipSettings;
+        std::string error;
+        // a section that does not read was reported above (W-AUDIO-IMPORT): the clip ships as it is
+        if (!AudioImportSettings::load(source, clipSettings, error)) continue;
+        const ResolvedAudioCook cook = clipSettings.resolveCook(platforms[0], audio.importDefaults[(size_t)platforms[0]]);
+        bool same = true;
+        for (AudioPlatform platform : platforms) same = same && clipSettings.resolveCook(platform, audio.importDefaults[(size_t)platform]) == cook;
+        if (!same) {
+            std::string which;
+            for (AudioPlatform platform : platforms) {
+                const ResolvedAudioCook other = clipSettings.resolveCook(platform, audio.importDefaults[(size_t)platform]);
+                which += std::string(which.empty() ? "" : ", ") + audioPlatformName(platform) + " " +
+                         (other.compression == AudioCompression::Original ? std::string("original") : other.canonical());
+            }
+            mixed.push_back(clip + " (" + which + ")");
+            continue;
+        }
+        if (cook.compression != AudioCompression::Vorbis) continue;
+        AudioCookItem item;
+        item.clip = clip;
+        item.source = source;
+        std::ifstream in(it->path(), std::ios::binary);
+        item.baseline.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        item.options.settings = cook;
+        const auto resolved = clips.find(clip);
+        item.options.forceMono = resolved != clips.end() && resolved->second.forceMono;
+        item.options.music = clipSettings.type == "music";
+        item.options.baselineBytes = (uint64_t)item.baseline.size();
+        Project* owner = project;
+        item.options.fitsRate = [owner, source](unsigned int rate, uint64_t frames) {
+            ClipImportSettings atRate;
+            std::string why;
+            return AudioImportRegistry::resolveAt(*owner, source, frames, rate, atRate, why);
+        };
+        item.timingKey = clipSettings.toJson().dump();
+        items.push_back(std::move(item));
+    }
+    if (!mixed.empty()) {
+        std::sort(mixed.begin(), mixed.end());
+        std::string joinedMixed;
+        for (const std::string& line : mixed) joinedMixed += (joinedMixed.empty() ? "" : "; ") + line;
+        warn("W-AUDIO-COOK-SOURCE", "a source export serves every platform with one file, so these clips ship as they are: their platforms cook "
+                                    "them differently: " + joinedMixed + ". Export for one platform, or give them one setting");
+    }
+    if (items.empty()) return true;
+
+    setProgress("Cooking audio...", 0.4f);
+    ModelCookCache cache;
+    cache.open(project->getProjectInternalPath() / "cache" / "audio" / "v1", AUDIO_COOK_CACHE_BYTES);
+    const auto started = std::chrono::steady_clock::now();
+    AudioCookBatch::run(cache, items, (int)config.buildJobs, [this](int done, int total, const std::string& clip) {
+        setDetail("Cooking audio " + std::to_string(done) + "/" + std::to_string(total) + ": " + clip);
+    }, [this]() { return isCancelled(); });
+    if (isCancelled()) {
+        setError("Build cancelled");
+        return false;
+    }
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+
+    const std::string platformName = platforms.size() == 1 ? audioPlatformName(platforms[0]) : "all";
+    uint64_t before = 0, after = 0;
+    int cooked = 0, kept = 0, hits = 0;
+    for (AudioCookItem& item : items) {
+        const AudioCook::Result& r = item.result;
+        if (!item.error.empty()) warn("W-AUDIO-COOK-CACHE", item.clip + ": the cook cache was not written: " + item.error);
+        if (!r.note.empty()) warn("W-AUDIO-COOK-RATE", item.clip + ": " + r.note);
+        BuildReportAudioCook row;
+        row.path = "assets/" + item.clip;
+        row.platform = platformName;
+        row.beforeBytes = item.baseline.size();
+        row.sourceRate = r.sourceRate;
+        row.sourceChannels = r.sourceChannels;
+        row.cached = item.cacheHit;
+        row.note = r.note;
+        const ClipImportSettings played = clips.count(item.clip) ? clips[item.clip] : ClipImportSettings();
+        auto loadOf = [&played](uint64_t bytes) { return AudioImportSettings::shippedLoadType(played, bytes); };
+        row.loadBefore = loadOf(row.beforeBytes);
+        if (r.cooked) {
+            const fs::path shipped = getExportProjectRoot() / "assets" / FileUtils::pathFromUtf8(item.clip);
+            const io::WriteResult written = io::writeFileAtomic(shipped, r.bytes);
+            if (!written.ok()) {
+                setError("Can't write " + FileUtils::pathToGenericUtf8(shipped) + ": " + written.message);
+                return false;
+            }
+            std::error_code sizeEc;
+            cookedAudioSizes["assets/" + item.clip] = {item.clip, (uint64_t)fs::file_size(item.source, sizeEc)};
+            // the table's frames at the cooked rate: the milliseconds resolve again against the cooked file
+            const auto entry = clips.find(item.clip);
+            if (entry != clips.end() && r.rate != r.sourceRate) {
+                ClipImportSettings atRate;
+                std::string why;
+                if (AudioImportRegistry::resolveAt(*project, item.source, r.frames, r.rate, atRate, why)) entry->second = atRate;
+                else warn("W-AUDIO-COOK-RATE", item.clip + ": its import settings do not fit the cooked file: " + why);
+            }
+            row.afterBytes = r.bytes.size();
+            row.rate = r.rate;
+            row.channels = r.channels;
+            cooked++;
+        } else {
+            row.afterBytes = row.beforeBytes;
+            row.rate = r.sourceRate;
+            row.channels = r.sourceChannels;
+            row.kept = r.kept;
+            kept++;
+        }
+        row.loadAfter = loadOf(row.afterBytes);
+        if (item.cacheHit) hits++;
+        before += row.beforeBytes;
+        after += row.afterBytes;
+        audioCookRows.push_back(std::move(row));
+    }
+    std::sort(audioCookRows.begin(), audioCookRows.end(), [](const BuildReportAudioCook& a, const BuildReportAudioCook& b) { return a.path < b.path; });
+    Out::info("Audio: %d re-encoded as Vorbis, %d kept as they were (not smaller, or not cooked), %d from the cache; %llu -> %llu bytes in %.1f s",
+              cooked, kept, hits, (unsigned long long)before, (unsigned long long)after, seconds);
     return true;
 }
 
@@ -4403,6 +4555,7 @@ void editor::Exporter::measureBuildContent(const fs::path& contentRoot) {
     for (const auto& [file, source] : cookedAudioSizes) cooked[file] = source;
     for (const auto& [file, source] : cookedLightBakeSizes) cooked[file] = source;
     buildReport.lightsWithoutBakedData = lightsWithoutBakedData;
+    buildReport.audioCook = audioCookRows;
     for (const char* tree : {"assets", "lua", "scenes", "prefabs"}) {
         std::error_code ec;
         if (fs::is_directory(contentRoot / tree, ec)) buildReport.addTree(contentRoot / tree, cooked, {}, std::string(tree) + "/");

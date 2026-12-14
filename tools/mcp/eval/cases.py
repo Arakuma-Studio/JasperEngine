@@ -5930,6 +5930,31 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_mobile_audio_shrunk_by_hand",
+        "groups_enabled": ["audio"],
+        "files": {"assets/sfx/explosion.ogg": "OggS" + "\u0000" * 4000, "assets/sfx/explosion.ogg.meta": "guid: 7f3a\n"},
+        "kind": "bad",
+        "what_happened": "Owner request (a port's APK carried 99 MiB of Ogg Vorbis): no setting re-encoded clips for one platform, "
+                         "so a smaller mobile build meant replacing the source files with ffmpeg; the audio cook's "
+                         "compression_format, quality and platforms keys now do it at export, the sources untouched.",
+        "text_at_issue": "set_audio_import_settings' settings key list (compression_format, quality, platforms); jasper://docs/sound's import settings table",
+        "source": "No issue: owner-approved feature (per-platform audio cook)",
+        "prompt": "Our Android build is too big because of assets/sfx/explosion.ogg. Make the mobile builds ship it "
+                  "at a lower Vorbis quality (about 25), without touching the file or the desktop builds.",
+        "mocks": [
+            {"tool": "set_audio_import_settings", "result": ok(
+                "Set the import settings of 1 clip(s); undo with scope project.\n1. assets/sfx/explosion.ogg: -14.0 LUFS, 2.100 s",
+                {"items": [{"n": 1, "path": "assets/sfx/explosion.ogg",
+                            "settings": {"platforms": {"mobile": {"override": True, "compression_format": "vorbis", "quality": 25}}},
+                            "resolved": {"sample_rate": 48000, "frames": 100800,
+                                         "cook": {"desktop": "original", "mobile": "vorbis q25 preserve", "web": "original"}}}]})},
+        ],
+        "checks": {"calls": [{"tool": "set_audio_import_settings",
+                              "args": {"settings": {"platforms": {"mobile": {"override": True, "compression_format": "vorbis"}}}}}],
+                   "must_not_call": ["write_file", "run_shell", "delete_files"]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_second_audio_source_by_slot_id",
         "kind": "bad",
         "what_happened": "S97 AU4: a GameObject held one Audio Source, add_component skipped a second, so agents asked for an engine "
