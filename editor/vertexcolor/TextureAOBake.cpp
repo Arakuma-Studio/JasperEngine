@@ -176,7 +176,7 @@ namespace {
             scene = detail::sceneOf(project, sceneId);
             vc::SceneTarget part;
             if (!vc::detail::resolveTarget(scene, entity, request.key, part)) return fail("Choose one loaded mesh part to bake texture AO.");
-            target = {part.meshEntity, part.submesh, request.sceneScope};
+            target = {part.meshEntity, part.submesh, request.sceneScope, request.distance};
             if (target.sceneScope) {
                 if (const char* refusal = LightBakeCollector::sceneAORefusal(*scene, target.mesh)) return fail(refusal);
             }
@@ -303,7 +303,7 @@ namespace {
             if (cancelled()) return false;
 
             lightbake::Occluders tree;
-            tree.build(*input);
+            tree.build(*input, true);
             if (cancelled()) return false;
             const std::vector<Vector3> directions = aoDirections(request.rays);
             const float* m = receiver.worldTransform;

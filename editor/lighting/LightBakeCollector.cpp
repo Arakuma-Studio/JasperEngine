@@ -37,7 +37,9 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <map>
+#include <set>
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
@@ -840,26 +842,86 @@ namespace jasperengine::editor {
         return input;
     }
 
-    std::shared_ptr<LightBakeInput> LightBakeCollector::collectOccluders(const Scene& scene, const TextureTarget* target, std::string* error){
+    namespace {
+
+        AABB lbcAOBounds(const std::vector<Vector3>& positions){
+            // Render bounds may still describe a previous frame or depend on the
+            // camera. Use the same bind-pose positions the worker will expand.
+            AABB bounds;
+            for (const Vector3& p : positions){
+                if (!p.isValid()) return AABB(AABB::BOXTYPE_INFINITE);
+                bounds.merge(p);
+            }
+            return bounds;
+        }
+
+        Matrix4 lbcAOMatrix(const float* world){
+            Matrix4 matrix;
+            std::memcpy((float*)matrix, world, 16 * sizeof(float));
+            return matrix;
+        }
+
+        void lbcCullAOCopies(LightBakeContributor& caster, const AABB& reach){
+            const AABB local = lbcAOBounds(caster.positions);
+            if (!local.isFinite()) return;
+            auto outside = [&](const float* world){
+                const Matrix4 matrix = lbcAOMatrix(world);
+                if (!matrix.isValid() || !matrix.isAffine()) return false;
+                AABB box = local;
+                box.transform(matrix);
+                return box.getMinimum().isValid() && box.getMaximum().isValid() && !box.intersects(reach);
+            };
+            auto& copies = caster.aoInstances;
+            if (copies.empty()){
+                if (!outside(caster.worldTransform)) return;
+            }else{
+                copies.erase(std::remove_if(copies.begin(), copies.end(), [&](const LightBakeAOInstance& copy){
+                    return outside(copy.worldTransform);
+                }), copies.end());
+                if (!copies.empty()) return;
+            }
+            // An empty batch must not fall through to a draw at its root. Keep
+            // submesh order and masks so a copy moved into range stales the job.
+            for (auto& part : caster.submeshes) part.occludes = false;
+        }
+
+    }
+
+    AABB LightBakeCollector::sceneAOReach(const std::vector<Vector3>& positions, const Matrix4& model, float distance, bool world){
+        AABB box = lbcAOBounds(positions);
+        if (!box.isFinite() || !model.isValid() || !model.isAffine() || !std::isfinite(distance)) return AABB(AABB::BOXTYPE_INFINITE);
+        // Vertex rays start slightly off the surface in mesh space. A local
+        // distance scales with the model too, including a nonuniform scale.
+        const Vector3 localMargin(std::max(box.getSize().length() * 1e-4f, 1e-7f) + (world ? 0.0f : distance));
+        if (!localMargin.isValid()) return AABB(AABB::BOXTYPE_INFINITE);
+        box.getMinimum() -= localMargin;
+        box.getMaximum() += localMargin;
+        box.transform(model);
+        // Include the texture baker's world-space bias and rounding at large coordinates.
+        const float extent = std::max(box.getMinimum().length(), box.getMaximum().length());
+        const Vector3 worldMargin((world ? distance : 0.0f) + 1e-5f + 16 * std::numeric_limits<float>::epsilon() * extent);
+        if (!worldMargin.isValid()) return AABB(AABB::BOXTYPE_INFINITE);
+        box.getMinimum() -= worldMargin;
+        box.getMaximum() += worldMargin;
+        return box;
+    }
+
+    std::shared_ptr<LightBakeInput> LightBakeCollector::collectOccluders(const Scene& scene, const TextureTarget* target, std::string* error,
+                                                                      const AABB* vertexReach){
         auto input = std::make_shared<LightBakeInput>();
         collectGeometry(scene, *input, nullptr, false, false, target);
-        // The worker expands each visible copy into a tree with 32-bit indices.
-        // Solid and alpha-tested submeshes have separate vertex ranges.
-        uint64_t vertices = 0, indices = 0;
-        for (const LightBakeContributor& caster : input->contributors){
-            const uint64_t copies = std::max<size_t>(1, caster.aoInstances.size());
-            bool solid = false, cutout = false;
-            for (const LightBakeSubmesh& part : caster.submeshes){
-                if (!part.occludes || part.indices.empty() || part.alphaMode == LightBakeAlphaMode::BLEND) continue;
-                if (part.alphaMode == LightBakeAlphaMode::MASK) cutout = true;
-                else solid = true;
-                indices += copies * part.indices.size();
-            }
-            vertices += copies * caster.positions.size() * (solid + cutout);
-            if (indices > UINT32_MAX || vertices > UINT32_MAX){
-                if (error) *error = "Too many triangles for AO. Reduce the caster geometry or number of instances.";
-                return nullptr;
-            }
+        AABB reach;
+        if (vertexReach) reach = *vertexReach;
+        if (target && target->sceneScope && target->distance > 0.0f && !input->contributors.empty()){
+            const auto& receiver = input->contributors.front();
+            reach = sceneAOReach(receiver.positions, lbcAOMatrix(receiver.worldTransform), target->distance, true);
+        }
+        // S105 R63: 2 GB at peak. Leave room for a 4096-square raster, UV
+        // validation and PNG encoding. This also keeps tree indices below 32 bits.
+        constexpr uint64_t budget = 2000000000ull - 256ull * 1024 * 1024;
+        uint64_t bytes = 0;
+        std::set<const LightBakeAlphaTexture*> images;
+        for (LightBakeContributor& caster : input->contributors){
             for (const auto& copy : caster.aoInstances){
                 for (float value : copy.worldTransform){
                     if (!std::isfinite(value)){
@@ -868,6 +930,31 @@ namespace jasperengine::editor {
                     }
                 }
             }
+            if (reach.isFinite() && (!target || &caster != &input->contributors.front())) lbcCullAOCopies(caster, reach);
+            bytes += (caster.positions.capacity() + caster.normals.capacity()) * sizeof(Vector3) +
+                     (caster.uvs.capacity() + caster.lightmapUVs.capacity()) * sizeof(Vector2) +
+                     caster.aoInstances.capacity() * sizeof(LightBakeAOInstance);
+            uint64_t perCopy = 0;
+            bool solid = false, cutout = false;
+            for (const LightBakeSubmesh& part : caster.submeshes){
+                bytes += part.indices.capacity() * sizeof(uint32_t);
+                if (part.alphaTexture && images.insert(part.alphaTexture.get()).second) bytes += part.alphaTexture->alpha.capacity();
+                if (!part.occludes || part.indices.empty() || part.alphaMode == LightBakeAlphaMode::BLEND) continue;
+                const bool mask = part.alphaMode == LightBakeAlphaMode::MASK;
+                if (mask) cutout = true;
+                else solid = true;
+                // MeshBvh's triangle copies, order, boxes and build nodes, plus
+                // index and cutout arrays with headroom for vector growth.
+                perCopy += 192 + (part.indices.size() / 3) * (mask ? 224ull : 160ull);
+            }
+            // Solid and alpha-tested submeshes have separate vertex ranges.
+            perCopy += 2ull * sizeof(Vector3) * caster.positions.size() * (solid + cutout);
+            const uint64_t copies = std::max<size_t>(1, caster.aoInstances.size());
+            if (bytes > budget || perCopy > (budget - bytes) / copies){
+                if (error) *error = "AO geometry exceeds the 2 GB bake budget. Reduce Max Distance, caster detail or the number of nearby instances.";
+                return nullptr;
+            }
+            bytes += copies * perCopy;
         }
         return input;
     }

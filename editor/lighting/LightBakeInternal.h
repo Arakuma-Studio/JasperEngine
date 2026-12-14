@@ -72,7 +72,8 @@ namespace jasperengine::editor::lightbake {
             uint32_t layerBit = 1u;
         };
 
-        void build(const LightBakeInput& input);
+        // An AO tree answers occluded() only. It needs no per-vertex shading data or surfaces.
+        void build(const LightBakeInput& input, bool occlusionOnly = false);
 
         // anything accepted in (0, 1] along origin + t * delta (a shadow ray)
         bool occluded(const Vector3& origin, const Vector3& delta) const;

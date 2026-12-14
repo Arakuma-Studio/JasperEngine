@@ -13,6 +13,7 @@
 #include "command/UndoOrigin.h"
 #include "command/type/PropertyCmd.h"
 #include "component/InstancedMeshComponent.h"
+#include "lighting/LightBakeCollector.h"
 #include "texture/Material.h"
 #include "texture/MaterialPbr.h"
 #include "texture/TextureData.h"
@@ -325,6 +326,76 @@ TEST_F(VertexColorEditing, SceneAoUsesVisibleInstancesInMeshSpaceForVerticesAndT
     contactCopy.color.w = 0;
     EXPECT_EQ(sample(), empty);
     EXPECT_EQ(steps(), 0u);
+}
+
+TEST_F(VertexColorEditing, SceneAoBudgetsOnlyCopiesThatRaysCanReach) {
+    const Entity floor = addGrid("Floor", 2);
+    const Entity roof = addGrid("Roof", 64);
+    scene()->getComponent<MeshComponent>(roof).contributeBakedLighting = true;
+    scene()->getComponent<Transform>(roof).position.y = 0.25f;
+    InstancedMeshComponent batch;
+    batch.maxInstances = 4096;
+    batch.instances.resize(batch.maxInstances);
+    scene()->addComponent<InstancedMeshComponent>(roof, batch);
+    auto& copies = scene()->getComponent<InstancedMeshComponent>(roof).instances;
+
+    // About 33 million triangles if expanded. Check the snapshot first, never
+    // launch the worker on an unbounded input (including in a red control).
+    std::string error;
+    ASSERT_FALSE(LightBakeCollector::collectOccluders(*scene(), nullptr, &error));
+    EXPECT_NE(error.find("budget"), std::string::npos) << error;
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.size = 16;
+    request.rays = 2;
+    request.sceneScope = true;
+    request.dryRun = true;
+    auto bake = [&]() { return vce::bakeTextureAO(project.get(), sceneId, floor, request); };
+    EXPECT_FALSE(bake().ok);
+    vc::Op ao;
+    ao.type = vc::OpType::BakeAO;
+    ao.channels = vc::CHANNEL_A;
+    ao.sceneScope = true;
+    ao.distance = 1.0f;
+    EXPECT_FALSE(edit(floor, {ao}, "Bake AO", true).ok);
+    for (auto& copy : copies) copy.position.x = 50;
+    const auto empty = bake();
+    ASSERT_TRUE(empty.ok) << empty.error;
+    EXPECT_EQ(empty.minimum, 1.0f) << "culling the entire batch leaves no copy at its root";
+    copies.back().position.x = 0;
+    const auto shaded = bake();
+    ASSERT_TRUE(shaded.ok) << shaded.error;
+    EXPECT_LT(shaded.minimum, 1.0f);
+    const auto vertices = edit(floor, {ao}, "Bake AO", true);
+    ASSERT_TRUE(vertices.ok) << vertices.error;
+    ASSERT_EQ(vertices.targets.size(), 1u);
+    EXPECT_LT(vertices.targets.front().result.after.min[3], 1.0f);
+    EXPECT_EQ(steps(), 0u);
+}
+
+TEST_F(VertexColorEditing, SceneAoKeepsTheLocalReachOfEverySelectedReceiver) {
+    const Entity first = addGrid("First", 2);
+    const Entity second = addGrid("Second", 2);
+    const Entity roof = addGrid("Roof", 1);
+    scene()->getComponent<MeshComponent>(roof).contributeBakedLighting = true;
+    scene()->getComponent<Transform>(second).position.x = 20;
+    scene()->getComponent<Transform>(second).scale.y = 4;
+    scene()->getComponent<Transform>(roof).position = Vector3(20, 1.5f, 0);
+    vc::Op ao;
+    ao.type = vc::OpType::BakeAO;
+    ao.channels = vc::CHANNEL_A;
+    ao.sceneScope = true;
+    ao.distance = 1.0f;
+    vce::EditRequest request;
+    request.world = false;
+    request.dryRun = true;
+    request.targets = {{first, firstKey(first)}, {second, firstKey(second)}};
+    request.ops = {ao};
+    const auto result = vce::applyEdit(project.get(), sceneId, request);
+    ASSERT_TRUE(result.ok) << result.error;
+    ASSERT_EQ(result.targets.size(), 2u);
+    EXPECT_EQ(result.targets[0].result.after.min[3], 1.0f);
+    EXPECT_LT(result.targets[1].result.after.min[3], 1.0f);
 }
 
 TEST_F(VertexColorEditing, SceneAoRequiresIndependentReceiversButObjectCanBakeASharedMask) {
