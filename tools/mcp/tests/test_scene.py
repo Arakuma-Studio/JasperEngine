@@ -395,6 +395,9 @@ entities:
         values: [{TURN_STORED}, [1, 0, 0, 0]]
 """
 IDENTITY_NAMED = {"x": 0, "y": 0, "z": 0, "w": 1}
+IDENTITY = [0, 0, 0, 1]
+YAW = [0, 0.3826834, 0, 0.9238795]   # [x, y, z, w]
+TANGENT = [-1.25, 0.5, 3, 2.5]       # a derivative: not of unit length
 
 
 def as_named(rotation):
@@ -453,22 +456,33 @@ async def test_rotation_one_convention(ed: Editor):
     ed.check("            rotation: {x: 0.1215465, y: -0.8648481, z: -0.0677909, w: 0.4823573}\n" in text,
              f"the untouched collider's exact text, by name:\n{text}")
 
-    # E1211: a Rotate Tracks' values read in the file's order too; one key alone takes the tools'
-    # [x, y, z, w], the whole list rotations by name (four numbers there would read as identities), and
-    # what the tool wrote comes back the same after a save in format 13 and a load
+    # E1211: a Rotate Tracks' values read in the file's order too. A whole list in the tools' [x, y, z, w]
+    # stores what the keys set one by one store (red before: identities); its tangents (derivatives)
+    # keep each component, a zero or non-unit one too; what the tools wrote comes back the same after
+    # a save in format 13 and a load
     keys = [as_named(v) for v in await value(ed, sid, "Track", "rotatetracks", "values")]
     ed.check(near(keys[0], TURN_NAMED) and near(keys[1], IDENTITY_NAMED), f"the track's [w, x, y, z] read in that order: {keys}")
-    await ed.call("set_properties", scene=sid, entity="Track", values={"rotatetracks": {"values[1]": TURN}})
+    await ed.call("set_properties", scene=sid, entity="Track", values={"rotatetracks": {"values[0]": YAW, "values[1]": TURN}})
+    one_by_one = [as_named(v) for v in await value(ed, sid, "Track", "rotatetracks", "values")]
+    await ed.call("set_properties", scene=sid, entity="Track", values={"rotatetracks": {"values": [IDENTITY, IDENTITY]}})
+    await ed.call("set_properties", scene=sid, entity="Track",
+                  values={"rotatetracks": {"values": [YAW, TURN], "inTangents": [TANGENT, [0, 0, 0, 0]]}})
+    whole = [as_named(v) for v in await value(ed, sid, "Track", "rotatetracks", "values")]
+    ed.check(len(whole) == 2 and all(near(a, b, 1e-7) for a, b in zip(whole, one_by_one)) and near(whole[1], TURN_NAMED),
+             f"a whole list stores what one key at a time stores: {whole} / {one_by_one}")
     await ed.check_error("set_properties", scene=sid, entity="Track",
-                         values={"rotatetracks": {"values": [TURN, TURN]}}, contains="by name")
+                         values={"rotatetracks": {"values": [TURN, [0, 0, 0, 2]]}}, contains="unit")
     await ed.call("save_scene", scene=sid)
     text = (ed.project / "scenes/OldTurn.scene").read_text(encoding="utf-8")
     track = next(e for e in yaml.safe_load(text)["entities"] if e["name"] == "Track")["components"]["rotatetracks"]
-    ed.check(all(near(v, TURN_NAMED) for v in track["values"]) and len(track["values"]) == 2, f"saved by name: {track}")
+    ed.check(len(track["values"]) == 2 and all(near(v, w) for v, w in zip(track["values"], whole)), f"saved by name: {track}")
+    ed.check(track["inTangents"] == [dict(zip("xyzw", TANGENT)), {"x": 0, "y": 0, "z": 0, "w": 0}], f"tangents exactly: {track}")
     (ed.project / "scenes/TrackCopy.scene").write_text(text.replace("id: 57901", "id: 57902", 1).replace("name: OldTurn", "name: TrackCopy", 1),
                                                      encoding="utf-8")
     copy = (await ed.call("open_scene", scene="scenes/TrackCopy.scene"))["scene"]["id"]
     keys = [as_named(v) for v in await value(ed, copy, "Track", "rotatetracks", "values")]
-    ed.check(len(keys) == 2 and all(near(k, TURN_NAMED) for k in keys), f"read back as written: {keys}")
+    ed.check(len(keys) == 2 and all(near(k, w) for k, w in zip(keys, whole)), f"read back as written: {keys}")
+    tangents = await value(ed, copy, "Track", "rotatetracks", "inTangents")
+    ed.check(tangents == track["inTangents"], f"tangents read back exactly: {tangents}")
     report = await ed.call("get_load_report", scene=copy)
     ed.check(not report.get("issues"), f"loaded with nothing to report: {report}")
