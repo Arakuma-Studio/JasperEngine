@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tinygltf {
@@ -28,6 +29,18 @@ namespace jasperengine::editor {
             std::vector<std::string> warnings;
             // what the Console tells without a warning: the submeshes a reimport moved (spec S94 F42)
             std::vector<std::string> notes;
+            // A reimport that changed where the nodes stand (Collapse Single Root turned on or off,
+            // spec S94 F51): the node GameObject paths under the model that moved, the old and the
+            // new ("" is the model's own GameObject), and the node that is the model now (or was),
+            // whose own transform the model's Transform stands for (or no longer does)
+            struct Relayout {
+                bool changed = false;
+                bool collapsed = false;         // the new import collapses a root
+                std::string rootName;           // the collapsed root (the new import's, or the old one's)
+                std::vector<double> rootTranslation, rootRotation, rootScale;   // its own values (glTF)
+                std::vector<std::pair<std::string, std::string>> paths;
+            };
+            Relayout relayout;
         };
 
         // The model import settings the conversion reads from the FBX's meta sidecar (spec S94 F40,
@@ -40,6 +53,8 @@ namespace jasperengine::editor {
             // Used Materials (projects made before S94): the submeshes are the used material slots
             // in order, so an empty slot shifts the ones after it; else submesh i is slot i
             bool usedMaterialsOrder = false;
+            // Collapse Single Root (spec S94 F51): the model's sidecar's, else the project's
+            bool collapseSingleRoot = false;
 
             // stable text of what differs from the defaults, empty for the defaults
             std::string canonical() const;
@@ -84,6 +99,14 @@ namespace jasperengine::editor {
         // The Material Creation Mode of the FBX models whose sidecar sets none (Project Settings >
         // Mesh, S98 REQ-44): false is None. The open project sets it; a change makes their imports stale.
         static void setDefaultCreatesMaterials(bool materials);
+        // The Collapse Single Root of the FBX models whose sidecar sets none (Project Settings >
+        // Mesh, spec S94 F51). The open project sets it; a change makes their imports stale.
+        static void setDefaultCollapsesSingleRoot(bool collapse);
+        // The Relayout of the FBX's last reimport, when that one moved its nodes (a later import that
+        // moves nothing drops it). firstReport says whether this is the first ask with it (the
+        // Console tells it once); take removes it (an MCP call reports what its own change did).
+        static bool getRelayout(const std::filesystem::path& fbxPath, Result::Relayout& out, bool* firstReport = nullptr);
+        static bool takeRelayout(const std::filesystem::path& fbxPath, Result::Relayout& out);
 
         // Textures inside assetsRoot are linked, others embedded. An up-to-date .glb is kept unless forced.
         // The FBX's Material Creation Mode (its sidecar's import.modelImporter) decides whether
