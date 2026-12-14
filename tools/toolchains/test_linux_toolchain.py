@@ -393,14 +393,15 @@ class NinjaRebuildTest(TempCase):
 
         # (-d explain names the dependency that made an edge dirty)
         second = self.ninja(ninja, "-d", "explain")
-        self.assertIn("no work to do", second, f"a second build with nothing changed did work:\n{second}")
+        self.assertTrue("no work to do" in second, f"a second build with nothing changed did work:\n{second}")
 
         os.utime(project / "vector.cpp")
         touched = self.ninja(ninja, "-d", "explain")
         built = re.findall(r"Building (?:C|CXX) object \S+", touched)
         self.assertEqual(len(built), 1, touched)
         self.assertIn("vector.cpp", built[0])
-        self.assertIn("no work to do", self.ninja(ninja, "-d", "explain"))
+        third = self.ninja(ninja, "-d", "explain")
+        self.assertTrue("no work to do" in third, f"the build after the touched one did work:\n{third}")
 
 
 if __name__ == "__main__":
