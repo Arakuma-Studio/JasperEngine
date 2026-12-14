@@ -64,6 +64,7 @@ shows upright; a custom shader that takes `v_uv1.y` as "up" uses `1.0 - v_uv1.y`
 | `lod_count`, `lod_reduction` | 1-3; preserve_detail, balanced, smallest (used when `generate_lods` is on) | 3, balanced |
 | `ship_source` | true, false | false |
 | `material_creation_mode` | import, none (FBX only, every platform: no `platform`) | the project's `mesh.material_creation_mode`, import |
+| `collapse_single_root` | true, false (FBX only, no `platform`; Unity's Preserve Hierarchy off) | the project's `mesh.collapse_single_root`: true in new projects |
 | `generate_lightmap_uvs` | true, false (unwraps each mesh into its second UV set for baked lighting; every platform: no `platform`; refused when a material samples the second UV set) | the project's `mesh.generate_lightmap_uvs`, false |
 
 With `platform` (desktop, mobile, web) the settings are that platform's override. `reset: [...]`
@@ -94,6 +95,13 @@ models.
   submesh's `submesh_materials` (name) and `submesh_slots` (FBX slot, OBJ material or glTF primitive).
 - `scale_factor` (Unity's Scale Factor) resizes a model once, for every copy and export: `0.01` turns
   centimetres into metres. A copy placed before keeps its parts' saved positions: place it again.
+- With `collapse_single_root` an FBX's root is no GameObject, and a file of one top node makes that node
+  the Model itself. Each Model position, rotation or scale still at its default takes the node's value,
+  and one the scene set keeps its own, as a Unity instance stores only its overrides. Unity port: set it
+  on the model, then `create_entity` with only the values the Unity scene overrides (no `scale` when it
+  keeps the prefab's). A top node that is a bone stays a GameObject of its own (Unity would collapse it).
+- Turning it on or off applies that rule to placed copies (`relayout.open_instances[].fields`) and moves
+  node paths: `relayout` lists clip or mask paths to rewrite. Scripts' `findChild` paths are not checked.
 
 ### What changes the image
 
