@@ -87,7 +87,8 @@ use visible depth and shade indirect light on Lit surfaces. For offscreen walls,
    ```
 
 2. Take a `screenshot` of `view:"game"`, then read `get_render_stats {view:"game"}` in
-   `profiling`. Check `ssao.valid`, `active` and `receivers` (Lit submesh submissions using AO before batching).
+   `profiling`. Check `ssao.valid`, `active` and `receivers`. Each Lit submesh submitted with
+   AO counts, even within a batch. Rejected draws do not count.
    Compare `requested` with `effective` and `requested_quality` with `quality` and
    `samples`. If inactive, read `reason`. For `tier_disabled`, check `get_device_info`
    (Low turns off both methods by default). Simulation applies in Play. Restore the

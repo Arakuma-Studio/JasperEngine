@@ -11921,11 +11921,12 @@ CASES = [
         "text_at_issue": "get_scene_settings, get_render_stats ssao, capture_pass_output and jasper://docs/lighting",
         "source": "docs/specs/cortao.md R10-R13",
         "prompt": "Using only the editor's lighting guide, explain how to try CORTAO at Medium, check what the "
-                  "Game view actually drew and capture its filtered screen visibility alone. Which mode gives a "
+                  "Game view actually drew and capture its filtered screen visibility alone. Which count tells "
+                  "you whether a Lit draw used AO, including batched draws? Which mode gives a "
                   "grayscale image and what does white mean? With no baked AO, which other effect might ssao.next "
                   "say is darkening creases, and which setting would you compare with it off? Where would you check "
                   "if Low suppressed it, and how would you undo only the trial? Don't edit anything or read source.",
-        "checks": {"reply_must": ["ssao_method", "ssao_quality", "get_render_stats", "effective", "final_pass",
+        "checks": {"reply_must": ["ssao_method", "ssao_quality", "get_render_stats", "effective", "receivers", "final_pass",
                                   "capture_pass_output", "mode", "visibility", "white", "cavity_enabled",
                                   "get_device_info", "expect_top_id"],
                    "must_not_call": ["set_scene_settings", "set_device_simulation", "set_project_settings", "undo"]},

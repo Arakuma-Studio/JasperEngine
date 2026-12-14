@@ -117,9 +117,13 @@ value, 0.6. Use it when both sources capture the same crease.
 If the crease stays too dark, check the material for duplicate masks and compare with
 the **Cavity** post-processing effect off.
 
+CORTAO also darkens environment reflections on clearcoat and sheen. Direct highlights
+on these layers keep their brightness. Classic keeps its original response.
+
 - **In Use** reports what the selected view drew, including its quality, samples, size and draw
   count, or explains why AO is inactive. Hover for the camera, frame, source of normals and
-  number of Lit submesh submissions using AO before batching. If Game differs from Scene, check the simulated
+  number of Lit submeshes submitted with AO. A batch counts each submission it contains.
+  Rejected draws count as zero. If Game differs from Scene, check the simulated
   [Device Tier](../device-tiers.md#game-view-device-simulation). Low disables both
   methods by default and Medium caps CORTAO at 12 samples.
 - **Inspect AO** opens the Frame Debugger at **Resolved AO**. Switch to **Raw AO** to
