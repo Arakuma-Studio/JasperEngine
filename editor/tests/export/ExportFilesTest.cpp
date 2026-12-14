@@ -137,6 +137,39 @@ TEST(ExportFiles, CopyFileFailsOverADirectory) {
     EXPECT_FALSE(exportfiles::writeFile(dir / "dst/ui/logo.png", "text", error));
 }
 
+// The editor's atomic writes (io/AtomicFile.h) leave ".<name>.<pid>-<n>.je-tmp" beside their file
+// for a moment: no file of the tree, and gone before a copy would read it (a game port's export
+// failed "Failed to copy .../.p09.png.meta.7850-1782.je-tmp").
+TEST(ExportFiles, WalkPassesAnAtomicWriteInFlight) {
+    TestTempDir dir("export-walk-temp");
+    TestTempDir::write(dir / "src/notes/p09.png", "png");
+    TestTempDir::write(dir / "src/notes/p09.png.meta", "meta");
+    TestTempDir::write(dir / "src/notes/.p09.png.meta.7850-1782.je-tmp", "half a meta");
+    TestTempDir::write(dir / "src/notes/mine.je-tmp", "not the writer's name");
+    std::vector<std::string> seen;
+    const exportfiles::WalkResult walked = exportfiles::walk(dir / "src", nullptr, [&seen](const fs::directory_entry&, const fs::path& rel) {
+        seen.push_back(rel.generic_string());
+        return true;
+    });
+    ASSERT_TRUE(walked.ok) << walked.error;
+    EXPECT_EQ(seen, (std::vector<std::string>{"notes/mine.je-tmp", "notes/p09.png", "notes/p09.png.meta"}));
+
+    std::string error;
+    ASSERT_TRUE(exportfiles::mirrorTree(dir / "src", dir / "dst", false, error)) << error;
+    EXPECT_FALSE(fs::exists(dir / "dst/notes/.p09.png.meta.7850-1782.je-tmp"));
+    EXPECT_TRUE(fs::exists(dir / "dst/notes/p09.png.meta"));
+}
+
+// A real file removed between the listing and its copy still fails the export (the build would
+// lack it), saying so instead of a bare "No such file or directory"
+TEST(ExportFiles, CopyOfAFileRemovedMidExportFailsSayingSo) {
+    TestTempDir dir("export-copy-gone");
+    std::string error;
+    EXPECT_FALSE(exportfiles::copyFile(dir / "src/p09.png", dir / "dst/p09.png", error));
+    EXPECT_NE(error.find("p09.png was removed or renamed while the export ran"), std::string::npos) << error;
+    EXPECT_FALSE(fs::exists(dir / "dst/p09.png"));
+}
+
 TEST(ExportFiles, MirrorNeverCopiesIdeOutput) {
     TestTempDir dir("export-mirror");
     TestTempDir::write(dir / "sdk/workspaces/android/build.gradle", "gradle");
