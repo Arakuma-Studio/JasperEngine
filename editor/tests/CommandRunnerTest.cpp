@@ -302,14 +302,20 @@ TEST(CommandRunner, LaunchDetachedReportsExecFailureLeavesNoChildAndInheritsNoDe
     ASSERT_GE(held, 0);
 
     const fs::path out = base / "fds.txt";
+    // the list goes to another name and is renamed to fds.txt once whole: a redirect creates its
+    // file before the loop writes, so fds.txt existing means it is complete (and pwd.txt, written
+    // before it, too)
+    const fs::path partial = base / "fds.partial";
     const fs::path player = dir / "player";
 #if defined(__APPLE__)
     // no /proc, and /dev/fd's entries name no file: the descriptors looked for by their numbers
     std::ofstream(player, std::ios::binary) << "#!/bin/sh\npwd > '" << (base / "pwd.txt").string() << "'\n"
-                                            << "for n in 0 1 2 " << held << "; do [ -e /dev/fd/$n ] && echo \"fd $n\"; done > '" << out.string() << "'\n";
+                                            << "for n in 0 1 2 " << held << "; do [ -e /dev/fd/$n ] && echo \"fd $n\"; done > '" << partial.string() << "'\n"
+                                            << "mv '" << partial.string() << "' '" << out.string() << "'\n";
 #else
     std::ofstream(player, std::ios::binary) << "#!/bin/sh\npwd > '" << (base / "pwd.txt").string() << "'\n"
-                                            << "for f in /proc/$$/fd/*; do readlink \"$f\"; done > '" << out.string() << "'\n";
+                                            << "for f in /proc/$$/fd/*; do readlink \"$f\"; done > '" << partial.string() << "'\n"
+                                            << "mv '" << partial.string() << "' '" << out.string() << "'\n";
 #endif
     fs::permissions(player, fs::perms::owner_all, fs::perm_options::replace);
 
@@ -318,8 +324,11 @@ TEST(CommandRunner, LaunchDetachedReportsExecFailureLeavesNoChildAndInheritsNoDe
     // the intermediate child is reaped already: nothing to collect
     int status = 0;
     EXPECT_LE(::waitpid(-1, &status, WNOHANG), 0);
-    for (int i = 0; i < 100 && !fs::exists(out); i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    // the detached script's whole list, however loaded the machine (no fixed wait)
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!fs::exists(out) && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if (!fs::exists(out)) ::close(held);
+    ASSERT_TRUE(fs::exists(out)) << "the detached script did not finish its descriptor list in 30 s: " << out.string();
     std::ifstream fds(out);
     const std::string listed((std::istreambuf_iterator<char>(fds)), std::istreambuf_iterator<char>());
     EXPECT_FALSE(listed.empty());
