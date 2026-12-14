@@ -12,9 +12,12 @@
 #include "support/EditorTestSupport.h"
 #include "support/TextureCorpus.h"
 
+#include "Engine.h"
 #include "Project.h"
 #include "io/AssetIOService.h"
 #include "jobs/JobSystem.h"
+#include "pool/TextureDataPool.h"
+#include "support/SystemTestAccess.h"
 #include "texture/Ktx2.h"
 #include "texture/TextureCookQueue.h"
 #include "texture/TextureCooker.h"
@@ -23,6 +26,7 @@
 #include "texture/TexturePrepare.h"
 #include "util/PngWriter.h"
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -975,6 +979,121 @@ TEST(TextureCookQueue, ACookThatReadAFileStillBeingWrittenCooksItAgain){
     closeProject(*project);
     ASSERT_TRUE(found);
     EXPECT_EQ(state.status, TextureCookStatus::Cooked) << textureCookStatusName(state.status) << ": " << state.error;
+}
+
+namespace {
+    // the editor's Platform answers the project's assets folder: the same here, so the raw load's
+    // path is the cook queue's asset path (restored at the end of the test)
+    class CookShownAssetsSystem : public System {
+    public:
+        std::string assets;
+        std::string getAssetPath() override { return assets; }
+        int getScreenWidth() override { return 1280; }
+        int getScreenHeight() override { return 720; }
+    };
+}
+
+// #1001: a texture loaded raw (its cook not there yet) shows raw until its cook swaps in. A
+// capture of loaded content (Engine::isSettledForCapture: the screenshot, a game test's capture,
+// the recorder) waits for it through every step: queued, cooking, its swap decoding, its swap
+// decoded but not taken yet. The game does not (getLoadingCount: Play starts on the raw image). A
+// cook of a texture nobody shows does not count, and a failed cook of a shown one leaves the count.
+// With no job worker the cooks and the swap run only from pump(): each step is held as long as the
+// test needs.
+TEST(TextureCookQueue, AShownRawTexturesCookCountsForACaptureUntilItSwapsIn){
+    ensureEngine();
+    ScratchDir scratch("cook-shown-raw");
+    const fs::path root = scratch.path / "project";
+    const fs::path textures = root / "assets" / "textures";
+    fs::create_directories(textures);
+    std::ofstream(root / "project.yaml") << "name: cookshownraw\nassetsDir: assets\n";
+    const fs::path wall = writeCorpusImage(corpusImage("photo", 64, 64), scratch.path / "src");
+    fs::copy_file(wall, textures / "wall.png");
+    fs::copy_file(wall, textures / "unshown.png");
+
+    auto project = std::make_unique<Project>();
+    project->setSkipProjectLock(true);
+    ASSERT_TRUE(project->loadProject(root, false));
+    project->getAssetIndex().waitUntilReady();
+    AssetIOService::instance().stop();
+    jobs::shutdown();
+    jobs::Config single;
+    single.workers = 0;
+    jobs::initialize(single);
+    AssetIOService::instance().start();
+    CookShownAssetsSystem assets;
+    assets.assets = project->getAssetsPath().string();
+    System* previousSystem = SystemTestAccess::swap(&assets);
+    const bool asyncLoading = Engine::isAsyncLoading();
+    Engine::setAsyncLoading(false);
+
+    TextureCookQueue& queue = TextureCookQueue::get();
+    queue.attach(project.get());
+    queue.update();   // the project scan: unshown.png (and the others) queued in the background
+    EXPECT_TRUE(Engine::isSettledForCapture()) << "a cook of a texture nobody shows held a capture";
+
+    // the scene shows wall.png raw (by the path the queue swaps it in by)
+    const fs::path shown = project->getAssetsPath() / "textures";
+    std::array<std::string, 6> paths;
+    paths[0] = (shown / "wall.png").lexically_normal().string();
+    const TextureLoadResult raw = TextureDataPool::loadFromFile("p1001-wall", paths, 1);
+    ASSERT_EQ(raw.state, ResourceLoadState::Finished) << raw.errorMessage;
+    queue.update();
+    EXPECT_EQ(TextureDataPool::getLoadingCount(), 0u) << "the game waits for the cook";
+    std::string pending;
+    EXPECT_EQ(TextureDataPool::getPendingReplacementCount(&pending), 1u) << pending;
+    EXPECT_NE(pending.find("textures/wall.png"), std::string::npos) << pending;
+    EXPECT_FALSE(Engine::isSettledForCapture()) << "queued: the capture would take the raw image";
+
+    // cook it: the update that takes the cook starts the swap (its decode not run yet)
+    const uint32_t generation = TextureDataPool::generation("p1001-wall");
+    TextureCookState state;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (std::chrono::steady_clock::now() < deadline){
+        queue.update();
+        if (queue.getState("textures/wall.png", TextureFamily::Desktop, state) && state.status == TextureCookStatus::Cooked)
+            break;
+        EXPECT_FALSE(Engine::isSettledForCapture()) << "cooking: " << textureCookStatusName(state.status);
+        jobs::pump(50.0);
+    }
+    ASSERT_EQ(state.status, TextureCookStatus::Cooked) << state.error;
+    EXPECT_EQ(TextureDataPool::generation("p1001-wall"), generation) << "swapped in already: the case shows nothing";
+    EXPECT_FALSE(Engine::isSettledForCapture()) << "the swap is decoding";
+    // its decode done, not taken yet
+    jobs::pump(10000.0);
+    EXPECT_FALSE(Engine::isSettledForCapture()) << "the swap is decoded, the next update takes it";
+    queue.update();
+    EXPECT_GT(TextureDataPool::generation("p1001-wall"), generation) << "the cook never swapped in";
+    EXPECT_EQ(TextureDataPool::getPendingReplacementCount(), 0u);
+
+    // a shown texture whose cook fails leaves the count (the capture shows what it can); a file
+    // the scan never saw, so no background cook failed it first
+    std::ofstream(shown / "broken.png", std::ios::binary) << "not a png at all";
+    paths[0] = (shown / "broken.png").lexically_normal().string();
+    (void)TextureDataPool::loadFromFile("p1001-broken", paths, 1);
+    queue.update();
+    EXPECT_EQ(TextureDataPool::getPendingReplacementCount(), 1u);
+    const auto failDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (std::chrono::steady_clock::now() < failDeadline){
+        queue.update();
+        if (queue.getState("textures/broken.png", TextureFamily::Desktop, state) && state.status == TextureCookStatus::Failed)
+            break;
+        jobs::pump(50.0);
+    }
+    EXPECT_EQ(state.status, TextureCookStatus::Failed);
+    EXPECT_EQ(TextureDataPool::getPendingReplacementCount(), 0u) << "a failed cook held the capture";
+
+    queue.attach(nullptr);
+    EXPECT_EQ(TextureDataPool::getPendingReplacementCount(), 0u);
+    TextureDataPool::remove("p1001-wall");
+    TextureDataPool::remove("p1001-broken");
+    Engine::setAsyncLoading(asyncLoading);
+    SystemTestAccess::swap(previousSystem);
+    AssetIOService::instance().stop();
+    jobs::shutdown();
+    jobs::initialize(jobs::Config{});
+    AssetIOService::instance().start();
+    closeProject(*project);
 }
 
 }  // namespace TextureCookTest_cpp
