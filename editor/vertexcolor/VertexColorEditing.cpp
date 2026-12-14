@@ -136,6 +136,7 @@ namespace {
             result.error = "scene " + std::to_string(sceneId) + " is not open.";
             return false;
         }
+        AABB sceneReach;
         for (size_t i = 0; i < request.targets.size(); i++) {
             const jasperengine::editor::vertexcolor::TargetRef& ref = request.targets[i];
             const std::string where = "targets[" + std::to_string(i) + "]";
@@ -164,6 +165,7 @@ namespace {
                 result.error = "perTargetOps[" + std::to_string(i) + "]: no operation for this target.";
                 return false;
             }
+            float sceneDistance = 0.0f;
             for (const auto& op : item.ops) {
                 if (op.type == jasperengine::vertexcolor::OpType::BakeAO) {
                     if (op.sceneScope) {
@@ -187,11 +189,7 @@ namespace {
                     item.bakeMesh = target->meshEntity;
                     item.transformHash = LightBakeCollector::transformHash(*scene, item.bakeMesh);
                 }
-                if (op.sceneScope && !plan.occluders) {
-                    plan.occluders = LightBakeCollector::collectOccluders(*scene, nullptr, &result.error);
-                    if (!plan.occluders) return false;
-                    if (request.done) plan.occluderRevision = LightBakeCollector::occluderHash(*scene, nullptr, plan.occluders.get());
-                }
+                if (op.sceneScope) sceneDistance = std::max(sceneDistance, op.distance);
             }
             item.mesh = jasperengine::vertexcolor::sceneMeshView(scene, ref.entity, ref.key);
             if (!item.mesh) {
@@ -216,7 +214,15 @@ namespace {
             item.data = jasperengine::editor::vertexcolor::targetDataOrInitial(project, sceneId, ref.entity, ref.key);
             item.options = jasperengine::editor::vertexcolor::applyOptions(project, sceneId, ref.entity, ref.key, request.world);
             item.options.visible = request.visible;
+            if (sceneDistance > 0.0f) {
+                sceneReach.merge(LightBakeCollector::sceneAOReach(item.mesh->logicalPositions, item.options.model, sceneDistance, request.world));
+            }
             plan.items.push_back(std::move(item));
+        }
+        if (!sceneReach.isNull()) {
+            plan.occluders = LightBakeCollector::collectOccluders(*scene, nullptr, &result.error, &sceneReach);
+            if (!plan.occluders) return false;
+            if (request.done) plan.occluderRevision = LightBakeCollector::occluderHash(*scene, nullptr, plan.occluders.get());
         }
         return true;
     }

@@ -19,7 +19,7 @@ namespace jasperengine::editor {
 
     std::function<bool(const Vector3&, const Vector3&, float)> LightBaker::occlusionTest(const LightBakeInput& input){
         auto occluders = std::make_shared<lightbake::Occluders>();
-        occluders->build(input);
+        occluders->build(input, true);
         return [occluders](const Vector3& origin, const Vector3& direction, float distance){
             return occluders->occluded(origin, direction * distance);
         };
@@ -61,7 +61,7 @@ namespace jasperengine::editor::lightbake {
 
     }
 
-    void Occluders::build(const LightBakeInput& input){
+    void Occluders::build(const LightBakeInput& input, bool occlusionOnly){
         PickGeometry geometry;
         groupAlbedo.clear();
         surfaces.clear();
@@ -92,10 +92,11 @@ namespace jasperengine::editor::lightbake {
                 auto append = [&](const LightBakeAOInstance* instance){
                     const float* world = instance ? instance->worldTransform : contributor.worldTransform;
                     const uint32_t base = (uint32_t)geometry.positions.size();
-                    float normals[9];
-                    normalMatrix(world, normals);
+                    float normals[9] = {};
+                    if (!occlusionOnly) normalMatrix(world, normals);
                     for (size_t k = 0; k < contributor.positions.size(); k++){
                         geometry.positions.push_back(transformPoint(world, contributor.positions[k]));
+                        if (occlusionOnly) continue;
                         vertexNormals.push_back(k < contributor.normals.size() ? normalizeOr(applyNormalMatrix(normals, contributor.normals[k]), Vector3(0.0f, 0.0f, 0.0f))
                                                                                : Vector3(0.0f, 0.0f, 0.0f));
                         vertexUvs.push_back(k < contributor.uvs.size() ? contributor.uvs[k] : Vector2(0.0f, 0.0f));
@@ -106,28 +107,30 @@ namespace jasperengine::editor::lightbake {
                         const LightBakeSubmesh& submesh = contributor.submeshes[si];
                         if (!submesh.occludes || submesh.alphaMode != wanted || submesh.indices.empty()) continue;
                         geometry.submeshFirstTriangle.push_back(geometry.getTriangleCount());
-                        groupAlbedo.push_back(submesh.albedoLuminance);
-                        Surface surface;
-                        surface.contributor = ci;
-                        surface.submesh = si;
-                        surface.firstTriangle = geometry.getTriangleCount();
-                        surface.albedo = submesh.albedo;
-                        surface.emission = submesh.emission;
-                        surface.metallic = submesh.metallic;
-                        surface.roughness = submesh.roughness;
-                        surface.colorTexture = submesh.colorTexture.get();
-                        if (submesh.colorTexture) colorTextures.push_back(submesh.colorTexture);
-                        surface.emissionTexture = submesh.emissionTexture.get();
-                        if (submesh.emissionTexture) colorTextures.push_back(submesh.emissionTexture);
-                        surface.emitsFromBack = submesh.emitsFromBack;
-                        surface.uvScale[0] = submesh.uvScale.x;
-                        surface.uvScale[1] = submesh.uvScale.y;
-                        surface.uvOffset[0] = submesh.uvOffset.x;
-                        surface.uvOffset[1] = submesh.uvOffset.y;
-                        surface.renderInProbes = contributor.renderInProbes;
-                        surface.layerBit = contributor.layerBit;
-                        anyEmission = anyEmission || submesh.emission.x > 0.0f || submesh.emission.y > 0.0f || submesh.emission.z > 0.0f;
-                        surfaces.push_back(surface);
+                        if (!occlusionOnly){
+                            groupAlbedo.push_back(submesh.albedoLuminance);
+                            Surface surface;
+                            surface.contributor = ci;
+                            surface.submesh = si;
+                            surface.firstTriangle = geometry.getTriangleCount();
+                            surface.albedo = submesh.albedo;
+                            surface.emission = submesh.emission;
+                            surface.metallic = submesh.metallic;
+                            surface.roughness = submesh.roughness;
+                            surface.colorTexture = submesh.colorTexture.get();
+                            if (submesh.colorTexture) colorTextures.push_back(submesh.colorTexture);
+                            surface.emissionTexture = submesh.emissionTexture.get();
+                            if (submesh.emissionTexture) colorTextures.push_back(submesh.emissionTexture);
+                            surface.emitsFromBack = submesh.emitsFromBack;
+                            surface.uvScale[0] = submesh.uvScale.x;
+                            surface.uvScale[1] = submesh.uvScale.y;
+                            surface.uvOffset[0] = submesh.uvOffset.x;
+                            surface.uvOffset[1] = submesh.uvOffset.y;
+                            surface.renderInProbes = contributor.renderInProbes;
+                            surface.layerBit = contributor.layerBit;
+                            anyEmission = anyEmission || submesh.emission.x > 0.0f || submesh.emission.y > 0.0f || submesh.emission.z > 0.0f;
+                            surfaces.push_back(surface);
+                        }
                         if (pass == 1){
                             AlphaGroup group;
                             group.cutoff = submesh.alphaCutoff;
@@ -157,7 +160,7 @@ namespace jasperengine::editor::lightbake {
                         for (size_t k = 0; k + 2 < submesh.indices.size(); k += 3){
                             for (int c = 0; c < 3; c++){
                                 geometry.indices.push_back(base + submesh.indices[k + c]);
-                                triangleCorners.push_back(base + submesh.indices[k + c]);
+                                if (!occlusionOnly) triangleCorners.push_back(base + submesh.indices[k + c]);
                             }
                             if (pass == 1){
                                 AlphaTriangle triangle;
