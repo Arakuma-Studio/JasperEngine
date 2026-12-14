@@ -65,6 +65,9 @@ namespace jasperengine{
     public:
         // The raw path's import processing of a file (the editor's import settings; spec S14 R4)
         using ProcessingProvider = std::function<bool(const std::string& path, TextureProcessing& out)>;
+        // The replacements of shown textures pending outside the pool (the editor's texture cooks: a
+        // texture shown raw until its cook swaps in): how many, and when `describe` is given, what
+        using PendingReplacementCounter = std::function<size_t(std::string* describe)>;
 
     private:
         struct Resident;
@@ -217,6 +220,13 @@ namespace jasperengine{
         // ---- cooked textures (spec S14)
 
         static void setProcessingProvider(ProcessingProvider provider);
+        // The replacements of shown textures pending outside the pool (#1001): the editor sets the
+        // counter (TextureCookQueue), a game has none. They are not loading for the game: Play, a
+        // scene's load and the ready line start on the images shown now, and getLoadingCount leaves
+        // them out. A capture of loaded content waits for them (Engine::isSettledForCapture).
+        static void setPendingReplacementCounter(PendingReplacementCounter counter);
+        // 0 without a counter; `describe` (if given) names what is pending
+        static size_t getPendingReplacementCount(std::string* describe = nullptr);
         // Once a frame, main thread (Engine::systemDraw): swaps finished progressive loads in,
         // runs the main thread's Basis transcodes (a 4 ms slice of each frame once the scenes are
         // loaded, web builds without threads) and reloads the textures the budget re-planned
