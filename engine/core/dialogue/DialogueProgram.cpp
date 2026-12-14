@@ -120,9 +120,11 @@ namespace {
         int nextListener = 1;
     };
 
+    // leaked: a runner made after a game's global Scene removes its listener when that scene's
+    // components go in the exit handlers
     Cache& cache() {
-        static Cache instance;
-        return instance;
+        static auto* instance = new Cache();
+        return *instance;
     }
 
     std::string normalized(const std::string& path) {
