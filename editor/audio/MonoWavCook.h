@@ -6,7 +6,8 @@
 // Force To Mono at export (spec build-size-tools R19): a clip that plays in mono and whose file is a
 // RIFF/WAVE of PCM (8, 16, 24 bit) or float32 samples ships as a mono WAV at the same path, at half its
 // data bytes (a held clip decodes to half the memory too). Other formats ship as they are and fold at
-// run time (AudioClipSource): the engine vendors no encoder.
+// run time (AudioClipSource), unless their Compression Format is Vorbis: the audio cook (AudioCook)
+// then re-encodes them, folded, with this file's output as the size to beat.
 
 #include <string>
 

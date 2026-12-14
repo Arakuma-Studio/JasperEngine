@@ -28,8 +28,11 @@
 #include "window/DeviceProfiles.h"
 
 #include "TestSystem.h"
+#include "log/Logger.h"
 
 #include <algorithm>
+#include <cstdarg>
+#include <cstdio>
 #include <chrono>
 #include <cmath>
 #include <mutex>
@@ -66,6 +69,20 @@ namespace {
         int getScreenWidth() override { return width; }
         int getScreenHeight() override { return height; }
         ScreenOrientation getScreenOrientation() override { return orientation; }
+        std::vector<std::string> warnings;
+        void platformLog(const int type, const char* fmt, va_list args) override {
+            if (type != D_LOG_WARN) return;
+            char text[1024];
+            std::vsnprintf(text, sizeof(text), fmt, args);
+            warnings.push_back(text);
+        }
+        // the warnings containing `needle` (the engine's logger delivers on its own thread)
+        std::vector<std::string> warningsWith(const std::string& needle) {
+            ::jasperengine::Logger::flush();
+            std::vector<std::string> found;
+            for (const std::string& w : warnings) if (w.find(needle) != std::string::npos) found.push_back(w);
+            return found;
+        }
     };
 
     // a System of a given screen, the Engine's canvas and Screen's safe area reset around each test
@@ -219,6 +236,64 @@ TEST(SafeAreaMapping, OversizeExtrasKeepOneByOne) {
     SafeAreaResult r = Screen::computeSafeArea(input);
     EXPECT_TRUE(r.extrasTooLarge);
     safeAreaExpectRect(r.safeArea, 249.5f, 0, 1, 1000);
+}
+
+// #1113: the issue's four inputs. Only an extra that takes a device safe area of 1 or more below 1
+// is the extras' doing; no view yet and a view off the canvas keep the 1 fallback without blaming them
+TEST(SafeAreaMapping, OnlyRealOversizeExtrasAreTooLarge) {
+    SafeAreaInput landscape;
+    landscape.canvasWidth = 1560;
+    landscape.canvasHeight = 720;
+    landscape.screenWidth = 2340;
+    landscape.screenHeight = 1080;
+    landscape.viewRect = Rect(0, 0, 2340, 1080);
+    landscape.insetsPixels = EdgeInsets(131, 0, 0, 0);
+    SafeAreaInput offCanvas = landscape;
+    offCanvas.viewRect = Rect(0, 1080, 2340, 1080);
+    SafeAreaInput oversize = landscape;
+    oversize.extraInsets = EdgeInsets(1550, 0, 20, 0);
+    struct Row { const char* name; SafeAreaInput input; float deviceW, deviceH, safeW, safeH; bool tooLarge; };
+    const Row rows[] = {
+        {"no view yet", SafeAreaInput{}, 0, 0, 1, 1, false},
+        {"landscape with a cutout", landscape, 1472.667f, 720, 1472.667f, 720, false},
+        {"view off the canvas", offCanvas, 1472.667f, 0, 1472.667f, 1, false},
+        {"extras wider than the safe area", oversize, 1472.667f, 720, 1, 720, true},
+    };
+    for (const Row& row : rows) {
+        SCOPED_TRACE(row.name);
+        const SafeAreaResult r = Screen::computeSafeArea(row.input);
+        EXPECT_NEAR(r.deviceSafeArea.getWidth(), row.deviceW, 1e-2f);
+        EXPECT_NEAR(r.deviceSafeArea.getHeight(), row.deviceH, 1e-2f);
+        // the minimum-size fallback stays: 1 on a clamped axis
+        EXPECT_NEAR(r.safeArea.getWidth(), row.safeW, 1e-2f);
+        EXPECT_NEAR(r.safeArea.getHeight(), row.safeH, 1e-2f);
+        EXPECT_EQ(r.extrasTooLarge, row.tooLarge);
+    }
+}
+
+// #1113: the warning names the clamped axis and the size Screen.safeArea really has; a state
+// without a real oversize does not use up the once-per-setExtraInsets warning
+TEST_F(SafeAreaTest, OversizeWarningNamesTheAxisAndTheSize) {
+    view(2340, 1080, 1560, 720, Scaling::FITHEIGHT);
+    Screen::setPlatformSafeArea(EdgeInsets(131, 0, 0, 0));
+    Screen::setExtraInsets(EdgeInsets(0, 0, 0, 0));
+    EXPECT_TRUE(system.warningsWith("Screen.setExtraInsets").empty());
+
+    Screen::setExtraInsets(EdgeInsets(1550, 0, 20, 0));
+    safeAreaExpectRect(Screen::getSafeArea(), Screen::getSafeArea().getX(), 0, 1, 720);
+    const std::vector<std::string> warned = system.warningsWith("Screen.setExtraInsets");
+    ASSERT_EQ(warned.size(), 1u);
+    EXPECT_EQ(warned[0], "Screen.setExtraInsets: the extra insets are larger than the safe area's width; Screen.safeArea is 1x720");
+    // once: the next computation of the same extras says nothing again
+    Screen::updateSafeArea();
+    EXPECT_EQ(system.warningsWith("Screen.setExtraInsets").size(), 1u);
+
+    // both axes
+    Screen::setExtraInsets(EdgeInsets(1550, 400, 20, 400));
+    const std::vector<std::string> both = system.warningsWith("Screen.setExtraInsets");
+    ASSERT_EQ(both.size(), 2u);
+    EXPECT_EQ(both[1], "Screen.setExtraInsets: the extra insets are larger than the safe area's width and height; Screen.safeArea is 1x1");
+    Screen::clearExtraInsets();
 }
 
 TEST_F(SafeAreaTest, PixelExtrasFollowTheCanvasScale) {

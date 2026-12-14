@@ -85,7 +85,9 @@ namespace jasperengine::editor {
 
         // Runs every migration from the root's version up to the current one and stamps the
         // current version. A newer file is left untouched. Prefabs older than the first entry
-        // of their table are upgraded by the prefab loader itself (Prefab::loadRegistry).
+        // of their table are upgraded by the prefab loader itself (Prefab::loadRegistry). A scene
+        // read at 13 / a prefab at 12 has the rotation tracks a shipped step left [w, x, y, z]
+        // named: a repair at that version, listed in applied like a step.
         static MigrationResult migrate(DocumentKind kind, YAML::Node& root);
 
         // Sets the version key to `version` as the first key of the root map

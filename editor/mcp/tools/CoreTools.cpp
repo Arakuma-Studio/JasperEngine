@@ -886,6 +886,10 @@ void reportEditorStatus(const CallPtr& call) {
             data["texture_metas_written"] = inferred.count;
             next = TextureCookQueue::inferredWritesMessage(inferred.count, inferred.folders);
         }
+        if (!inferred.corrections.empty()) {
+            data["texture_metas_corrected"] = inferred.corrections;
+            next += std::string(next.empty() ? "" : " ") + TextureCookQueue::inferredCorrectionsMessage(inferred.corrections);
+        }
     }
     // a newer published nightly than this one (util/UpdateCheck.h): until the user dismisses it
     if (const std::optional<updates::Notice> update = updates::Checker::get().notice()) {

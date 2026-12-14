@@ -34,11 +34,8 @@ Humans get it in the Build Report window, the Inspector and Project Settings; ag
 
 **Out of scope (decisions)**
 - **Per-platform audio Compression Format, Quality and Sample Rate** (Unity's
-  `AudioImporterSampleSettings`). The engine vendors no lossy encoder: libopus is decoder-only
-  (`engine/libs/opus/README.jasper.md`: "Not vendored: the encoder") and SoLoud carries decoders only
-  (`engine/libs/soloud/src/audiosource/wav/`: dr_wav, dr_mp3, dr_flac, stb_vorbis). Adding an encoder is
-  a heavy new dependency on every editor platform; a later spec may. A sample-rate override (a WAV-only
-  saving that needs an offline resampler) is a follow-up, not decided here.
+  `AudioImporterSampleSettings`). Not in this spec: the editor's audio cook added them later with
+  libvorbis's encoder, editor-only (`libs/vorbis/README.jasper.md`, `editor/audio/AudioCook.h`).
 - **Leaving unreferenced files out automatically.** The report lists them; nothing is excluded, because
   the index cannot see a path a script builds at run time (D4). `build-profiles.md` may add exclusion
   rules.
@@ -231,7 +228,7 @@ documentation only.
 - **R19 Export cook.** A clip resolved to mono whose file is RIFF/WAVE PCM (8, 16, 24 bit) or float32
   ships as a mono WAV at the same path: same rate and frame count, the same sample format (8-bit
   becomes PCM16), the mean of the channels, deterministic bytes. Other formats (Ogg Vorbis, MP3, FLAC)
-  ship unchanged and downmix at run time (no encoder, §2). The report gives the file `source` (the
+  ship unchanged and downmix at run time, unless their Compression Format is Vorbis (the audio cook, §2). The report gives the file `source` (the
   asset) and `source_bytes` (the original's size).
 - **R20 Everywhere a clip plays.** Play in the editor (the registry), every export, Sound Event layers
   that play the clip by path (the same pool entry; inferred from S37 sharing the pool), and
@@ -371,7 +368,7 @@ unasked.
 
 **D7 Force To Mono semantics.**
 - *Runtime downmix plus a WAV cook.* The downmix fixes the panning for every format; only PCM WAV can be
-  rewritten smaller without an encoder. A mono WAV from FLAC would be about as large as the FLAC, so
+  rewritten smaller without an encoder (the later audio cook encodes Vorbis when a clip asks for it). A mono WAV from FLAC would be about as large as the FLAC, so
   FLAC stays as it is.
 - *Default Off.* Today's behaviour; Auto is opt-in (old projects sound the same).
 - *Auto at −18 dB.* Side energy at most 1.6 % of mid energy: the downmix loses under 0.07 dB of energy

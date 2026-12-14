@@ -4246,7 +4246,7 @@ void editor::App::setupRecorder() {
         height = static_cast<int>(framebuffer->getHeight());
         return true;
     };
-    input.assetsIdle = []() { return ShaderPool::isCreationIdle() && TextureDataPool::getLoadingCount() == 0; };
+    input.assetsIdle = []() { return Engine::isSettledForCapture(); };
     // one undo step (Edit > Undo removes the recording)
     input.writer = [this](const std::filesystem::path& path, const std::string& text, std::string& error) {
         return ProjectFileWrites::writeUndoable(&project, {{path, text}}, error, nullptr, nullptr, {}, false,
@@ -6949,7 +6949,9 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      effect on its bound path, PARTICLES 'Pth' 15 (PARTICLE_PATH: u_vs_particlesPath, the Path shape and Follow
     //      Path in includes/particles_analytic_vs.glsl); the VFX_SCREEN type (vfx_screen.frag); and the lines
     //      manifests that may @require scenedepth (a library:vfx_ribbon variant's SURFACE_SCENE_DEPTH).
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v81";
+    // v82: the mesh, G-buffer and SSR composite programs read the new AO settings under
+    //      their existing keys. CORTAO's fullscreen passes use new SSAO and SSAO_BLUR properties.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v82";
 }
 
 void editor::App::pushTabNotificationStyle(){

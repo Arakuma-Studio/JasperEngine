@@ -12,8 +12,10 @@ The Android player runtime is a fake development runtime (the real manifest temp
 
 import asyncio
 import hashlib
+import io
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -175,6 +177,17 @@ def elf_library() -> bytes:
     return header + load
 
 
+def release_elf_library() -> bytes:
+    """elf_library with the section headers a release build's symbol check reads (R60): only .shstrtab, no symbols."""
+    names = b"\0.shstrtab\0"
+    shoff = 64 + 56 + 16
+    header = b"\x7fELF" + bytes([2, 1, 1, 0]) + bytes(8)
+    header += struct.pack("<HHIQQQIHHHHHH", 3, 0x3E, 1, 0, 64, shoff, 0, 64, 56, 1, 64, 2, 1)
+    load = struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, shoff, shoff, 16384)
+    sections = bytes(64) + struct.pack("<IIQQQQIIQQ", 1, 3, 0, 0, 120, len(names), 0, 0, 1, 0)
+    return header + load + names.ljust(16, b"\0") + sections
+
+
 def write_tool(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
@@ -303,6 +316,84 @@ async def test_build_and_run_android_installs_and_launches(ed: Editor):
             break
         await asyncio.sleep(0.2)
     ed.check(any(e["message"].startswith(f"[{MODEL}] ") for e in entries.get("entries", [])), f"{entries}")
+
+
+def uses_permissions(manifest: str) -> set[str]:
+    return set(re.findall(r'<uses-permission android:name="([^"]+)"', manifest))
+
+
+async def test_prebuilt_android_declares_what_the_gradle_project_does(ed: Editor):
+    """#1133, #1032: a prebuilt release APK declares the permissions a source export (Gradle project) of
+    the same project does: INTERNET and ACCESS_NETWORK_STATE for Http in a script or Internet Access
+    require, VIBRATE for System.vibrate (red before: only the ticked android.permissions). Its manifest
+    names the network security config the source export writes too: plain http:// to localhost always,
+    to other hosts with player.allow_insecure_http (red before: none, so none at all at target API 28+)."""
+    await setup_android(ed)
+    info = await ed.call("get_build_info")
+    release = "android-universal-gles3-release"
+    if not any(p["id"] == release and p["installed"] for p in info["players"]):
+        empty = io.BytesIO()
+        zipfile.ZipFile(empty, "w").close()
+        archive = runtime_archive(ROOT / "android-release.zip", info["editor_version"], release, "android", "universal", "gles3", "release", {
+            "android/AndroidManifest.template.xml": (REPO / "engine/platform/android/player/AndroidManifest.template.xml").read_bytes(),
+            "android/res-flat.zip": empty.getvalue(),
+            "android/stable-ids.txt": b"",
+            "android/classes.dex": b"dex\n035\0",
+            "android/lib/x86_64/libjasperengine-android.so": release_elf_library(),
+        })
+        r = await ed.call("install_player_runtime", archive=str(archive), timeout_seconds=120)
+        ed.check_eq(r["status"], "succeeded", f"{r}")
+    builds = iter(range(100))
+
+    async def prebuilt() -> tuple[set[str], str, str]:
+        out = ed.scratch.root / f"prebuilt-android-{next(builds)}"
+        r = await ed.call("build_project", mode="player", platform="android", method="prebuilt", android_format="apk",
+                          output_dir=str(out), timeout_seconds=600)
+        ed.check_eq(r["status"], "succeeded", f"{r}")
+        apks = sorted(out.glob("*.apk"))
+        ed.check_eq(len(apks), 1, f"one universal APK: {apks}")
+        with zipfile.ZipFile(apks[0]) as apk:
+            manifest = apk.read("AndroidManifest.xml").decode()
+        return uses_permissions(manifest), Path(r["result"]["log_file"]).read_text(), manifest
+
+    security = ed.project / ".jasperengine" / "export" / "player-android" / "android" / "res" / "xml" / "game_network_security_config.xml"
+    names_security = 'android:networkSecurityConfig="@xml/game_network_security_config"'
+
+
+    script = ed.project / "lua" / "net" / "Scores.lua"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text('local H = Http\nlocal Scores = {}\nfunction Scores.send(score)\n'
+                      '    H.post("https://scores.example.com/add", {score = score})\n    System.vibrate(40)\nend\nreturn Scores\n')
+    await ed.call("set_project_settings", values={"android.abis": ["x86_64"]})
+    try:
+        declared, log, manifest = await prebuilt()
+        ed.check_eq(declared, {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE", "android.permission.VIBRATE"},
+                    "Http and System.vibrate in a script")
+        ed.check_in("Android: added INTERNET (Http used in ", log)
+        ed.check_in("added the VIBRATE permission", log)
+        # the same set as the Gradle project of a source export
+        out = ed.scratch.root / "source-android"
+        r = await ed.call("build_project", mode="source", output_dir=str(out), timeout_seconds=600)
+        ed.check_eq(r["status"], "succeeded", f"{r}")
+        gradle = (out / "workspaces" / "androidstudio" / "app" / "src" / "main" / "AndroidManifest.xml").read_text()
+        ed.check_eq(declared, uses_permissions(gradle), "both methods declare the same permissions")
+        ed.check_in(names_security, manifest)
+        ed.check(security.is_file(), f"the package compiles {security}")
+        exported = out / "workspaces" / "androidstudio" / "app" / "src" / "main" / "res" / "xml" / "network_security_config.xml"
+        ed.check_eq(security.read_text(), exported.read_text(), "the source export's cleartext policy: localhost only")
+
+        # no Http in the code, Internet Access require
+        script.unlink()
+        await ed.call("set_project_settings", values={"android.internet_access": "require", "player.allow_insecure_http": True})
+        declared, _, manifest = await prebuilt()
+        ed.check_eq(declared, {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"}, "Internet Access require")
+        ed.check_in(names_security, manifest)
+        ed.check_in('<base-config cleartextTrafficPermitted="true"/>', security.read_text(), "Allow Insecure HTTP: every host")
+        ed.check_in('<domain includeSubdomains="false">localhost</domain>', security.read_text())
+    finally:
+        script.unlink(missing_ok=True)
+        await ed.call("set_project_settings", values={"android.internet_access": "auto", "player.allow_insecure_http": False,
+                                                      "android.abis": ["armeabi-v7a", "arm64-v8a", "x86_64"]})
 
 
 async def test_patch_and_run_pushes_only_changed_files(ed: Editor):

@@ -2645,6 +2645,13 @@ namespace{
     }
 }
 
+bool Engine::isSettledForCapture(){
+    uint64_t rebound = 0;
+    if (TextureDataPool::getLoadReplacedFrame(rebound) && rebound + 1 >= SystemRender::getFrameCount())
+        return false;
+    return ShaderPool::isCreationIdle() && TextureDataPool::getLoadingCount() == 0 && TextureDataPool::getPendingReplacementCount() == 0;
+}
+
 bool Engine::areScenesLoaded(bool textures){
     // and no shader, pipeline or GL warm draw still being created (spec S32 R9), and no texture
     // still loading: a frame drawn meanwhile shows a stand-in for it
@@ -2822,6 +2829,9 @@ void Engine::runFrame(bool draw){
     }
     JE_PROFILE_SCOPE("Frame");
     SystemRender::setViewTag(SystemRender::FRAME_STATS_FRAME);
+    // Screen.orientation / autorotateTo* set between frames (an input callback, the console):
+    // applied before this frame's input sees the platform's state
+    Screen::applyPendingOrientation();
 
     Logger::setFrame(++drawnFrames);
     gameFrameCounted = false;
@@ -3375,6 +3385,10 @@ void Engine::runFrame(bool draw){
     // after the draw, so the new scenes are drawn loaded before the loading scene goes
     SceneManager::updateLoading();
 
+    // Screen.orientation / autorotateTo*: the platform is asked once, with what the frame's scripts
+    // set last (#1103: one request per setter passed through sets it cannot express, or none)
+    Screen::applyPendingOrientation();
+
     // it counts drawn frames
     if (draw)
         signalReadyOnce();
@@ -3711,6 +3725,8 @@ void Engine::applyPause(){
     if (!want){
         // the first frame back measured the time in the background: no game clock jumps by it
         clampNextDelta = true;
+        // nor does a scene load's Loading Timeout
+        SceneManager::restartLoadTimeout();
         AudioSystem::setPlatformPaused(false);
         ScriptRuntime::broadcast(ScriptMessage::ApplicationPause, [](lua_State* L) { lua_pushboolean(L, 0); return 1; },
             [](ScriptBase& script) { script.onApplicationPause(false); });

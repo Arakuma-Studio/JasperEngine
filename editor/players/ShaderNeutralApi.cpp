@@ -210,8 +210,7 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "onKeyDown", "onKeyUp", "onCharInput", "onGamepadConnect", "onGamepadDisconnect",
             "onGamepadButtonDown", "onGamepadButtonUp", "onGamepadAxisMove"}},
         // loading, the camera, background colour, gravity, systems without drawing, ECS queries,
-        // and the switches the collector cooks every state of (light capacity, shadow and lit
-        // quality)
+        // and the switches the collector cooks every state of
         {"Scene", {
             "load", "destroy", "draw", "update", "updateCameraSize", "setCamera", "setBackgroundColor",
             "getGlobalIlluminationColorLinear", "getAmbientLight2DColorLinear", "setGravity2D",
@@ -221,6 +220,10 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "setPositions", "setRotations", "setScales", "getPositions", "camera", "backgroundColor",
             "gravity2D", "gravity3D", "physicsInterpolation", "rebuildPhysics", "fixedTimestep", "enableUIEvents", "maxLightsPerObject",
             "shadowQuality", "litQuality", "effectiveShadowTier",
+            // ShaderVariantCollector includes AO's passes, depth variants and Lit receivers.
+            // The remaining controls change uniforms or render targets only.
+            "ssaoEnabled", "ssaoMethod", "ssaoQuality", "ssaoCombine", "ssaoBentNormals", "ssaoDepthPyramid",
+            "ssaoTemporal", "ssaoHalfResolution", "ssaoRadius", "ssaoIntensity", "ssaoBias", "ssaoDebug",
             // (Environment Lighting's source and gradient bind other textures and SH, never another variant)
             "ambientMode", "ambientSkyColor", "ambientEquatorColor", "ambientGroundColor",
             // the game-time clock shaders read (a value, never a variant) and a component lookup

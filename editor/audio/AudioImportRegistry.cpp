@@ -47,10 +47,19 @@ bool readWhole(const fs::path& file, std::string& bytes) {
 } // namespace
 
 bool AudioImportRegistry::resolve(const Project& project, const fs::path& asset, ClipImportSettings& out, std::string& error) {
+    return resolveAt(project, asset, 0, 0, out, error);
+}
+
+bool AudioImportRegistry::resolveAt(const Project& project, const fs::path& asset, uint64_t frames, unsigned int rate, ClipImportSettings& out,
+                                    std::string& error) {
     out = ClipImportSettings();
     AudioImportSettings settings;
     if (!AudioImportSettings::load(asset, settings, error)) return false;
-    if (settings.isDefault()) return true;
+    // the cook keys change nothing a game reads from its table
+    AudioImportSettings played = settings;
+    played.cook = AudioCookValues();
+    played.platforms = {};
+    if (played.isDefault()) return true;
     std::string bytes;
     if (!readWhole(asset, bytes)) {
         error = "can't read the file";
@@ -65,7 +74,8 @@ bool AudioImportRegistry::resolve(const Project& project, const fs::path& asset,
         headMs = silence.value("head_ms", 0.0);
         tailMs = silence.value("tail_ms", 0.0);
     }
-    if (!settings.resolve(format.frames, format.sampleRate, headMs, tailMs, out, error)) return false;
+    // a cooked file's frames at its new rate: the milliseconds resolve against those
+    if (!settings.resolve(rate ? frames : format.frames, rate ? rate : format.sampleRate, headMs, tailMs, out, error)) return false;
     AudioImportSettings::Channels file;
     file.channels = format.channels;
     // Auto reads the width through the analysis cache, as `auto` trims read the silence
