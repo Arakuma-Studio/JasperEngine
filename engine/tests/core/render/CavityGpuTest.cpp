@@ -2289,6 +2289,72 @@ TEST_F(CortaoGpu, CutoutLeavesOccludeTheFloorButTheirGapsAndBlendedCardsDoNot){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+TEST_F(CortaoGpu, TransparentLitUsesNeutralCortaoOverOpaqueContacts){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    scene.setSSAOBentNormals(true);
+    scene.setSSRIntensity(0.0f);
+    ASSERT_TRUE(ready());
+    const CavityFrame contact = cavityReadTarget();
+    ASSERT_TRUE(contact.valid());
+    ASSERT_LT(row(contact, 160, 92), 220.0);
+    ASSERT_EQ(ao().receivers, 1u);
+
+    // The blended pane covers the crease. Its opaque sibling is off to the right,
+    // initially drawn with the pane and then split into the opaque queue.
+    Mesh panes(&scene);
+    std::vector<CavityPolygon> quads;
+    for (float x : {0.0f, 1.0f}){
+        quads.push_back({{Vector3(x - 0.3f, 0.3f, 0.6f), Vector3(x + 0.3f, 0.3f, 0.6f),
+                          Vector3(x + 0.3f, 0.9f, 0.6f), Vector3(x - 0.3f, 0.9f, 0.6f)}, Vector3(0.0f, 0.0f, 1.0f)});
+    }
+    cavityFillPolygons(scene, panes.getEntity(), quads);
+    MeshComponent& mesh = panes.getComponent<MeshComponent>();
+    mesh.indices.setRenderAttributes(false);
+    mesh.numSubmeshes = 2;
+    for (unsigned int i = 0; i < 2; ++i){
+        Attribute indices = *mesh.indices.getAttribute(AttributeType::INDEX);
+        indices.setBufferName("indices");
+        indices.setCount(6);
+        indices.setOffset(i * 6 * sizeof(uint16_t));
+        mesh.submeshes[i].attributes[AttributeType::INDEX] = indices;
+    }
+    Material opaque = CavityShowcase::litMaterial(0.6f, 0.6f, 0.6f);
+    Material blended = opaque;
+    blended.alphaMode = MaterialAlphaMode::BLEND;
+    blended.baseColorFactor.w = 0.5f;
+    blended.extraPass.edit().shader = ShaderReference::BUILTIN_LIT;
+    panes.setMaterial(0, blended);
+    panes.setMaterial(1, opaque);
+    auto expectNeutral = [&](){
+        ASSERT_TRUE(ready());
+        ASSERT_TRUE(ao().bentNormals);
+        const CavityFrame debug = cavityReadTarget();
+        ASSERT_TRUE(debug.valid());
+        EXPECT_GE(row(debug, 160, 92), 254.0) << "the pane sampled the hidden crease";
+    };
+    for (bool ssr : {false, true}){
+        scene.setSSREnabled(ssr);
+        expectNeutral();
+        EXPECT_STREQ(ao().normalSource, ssr ? "gbuffer" : "prepass");
+        EXPECT_FALSE(mesh.splitQueues);
+        EXPECT_EQ(ao().receivers, 1u);
+    }
+    opaque.sortPriority = 1;
+    panes.setMaterial(1, opaque);
+    expectNeutral();
+    EXPECT_TRUE(mesh.splitQueues);
+    EXPECT_EQ(ao().receivers, 2u);
+
+    // Classic retains its legacy receivers, including both draws of the blended pane.
+    scene.setSSAOMethod(SSAOMethod::CLASSIC);
+    ASSERT_TRUE(render());
+    EXPECT_STREQ(ao().effective, "classic");
+    EXPECT_EQ(ao().receivers, 4u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 TEST_F(CortaoGpu, SharesNormalsAndKeepsMeshProgramsAcrossQualityChanges){
     JASPER_REQUIRE_GPU();
     Mesh step(&scene);
