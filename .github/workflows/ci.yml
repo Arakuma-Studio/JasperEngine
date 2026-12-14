@@ -818,7 +818,12 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.changes.outputs.mcp_shards) }}
     env:
-      JASPER_CI_REPRO: tools/ci/mcp_shard.sh ${{ matrix.shard }} build/ci-plan
+      JASPER_CI_REPRO: ${{ github.event_name == 'merge_group' && 'LP_NUM_THREADS=0 ' || '' }}tools/ci/mcp_shard.sh ${{ matrix.shard }} build/ci-plan
+      # the merge queue only, on Namespace and ubuntu-latest shards alike: llvmpipe rasterizes on the editors' own
+      # threads, against a heap-damaging race of its rasterizer threads that drops a queued PR (docs/testing.md
+      # "MCP's llvmpipe threads in the merge queue"); empty elsewhere, which tools/build.sh does not forward, so the
+      # harness's own count holds
+      LP_NUM_THREADS: ${{ github.event_name == 'merge_group' && '0' || '' }}
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"

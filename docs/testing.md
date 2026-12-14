@@ -1304,7 +1304,8 @@ chunks of about 10 min, and the chunks go longest first to whichever of a shard'
 first. The lane ends with its slowest shard, so the times have to be right:
 
 - **Committed timings first**: `tools/mcp/ci-timings.json` holds each CI-suite file's seconds (its
-  tests summed) and each test of a `TESTS_INDEPENDENT` file, medians of PR and merge-queue shards. A
+  tests summed) and each test of a `TESTS_INDEPENDENT` file, medians of PR and dispatch shards (not the
+  merge queue's: its editors rasterize single-threaded, "MCP's llvmpipe threads in the merge queue"). A
   file's tests without a time of their own share what its seconds leave (a test split since the
   refit keeps the file's total), at least the file's default when some are timed. Then the nightly's
   per-test seconds (the `mcp-timings` cache) for the files it lacks, then its default a test (the
@@ -1322,7 +1323,10 @@ first. The lane ends with its slowest shard, so the times have to be right:
   App's push runs CI as any PR's, and the merge queue lands the PR once `Check` is green.
 - **The shard count**: the fewest shards that no larger count (up to 8 on a PR and in the queue) beats
   by more than the 4 min of setup each added shard costs (checkout, image, editor install: median
-  236 s over 46 shards). Once the longest chunk sets the length, more shards save nothing.
+  236 s over 46 shards). Once the longest chunk sets the length, more shards save nothing. The merge
+  queue counts its shards by the timings times 1.43 (`tools/ci/plan_lanes.py` `QUEUE_MCP_SLOWDOWN`), the
+  cost of its single-threaded rasterizer, on every runner: a Namespace shard's speed becomes 1.43 and an
+  `ubuntu-latest` one's 1.6 x 1.43, so it takes more shards instead of ending later.
 - **A long test** is a piece no plan splits: the Title Art library's gate (52 to 103 min as one test)
   runs as `test_gate_<k>_of_8`.
 
@@ -1484,6 +1488,18 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
 - **MCP in the merge queue** is planned from the coverage map, not the whole suite: a regression the
   map misses is the nightly's to find. A planned file outside the CI suite (it needs the fixture
   project, or is `CI_EXCLUDED`) is listed under "not run in CI"; `MCP_SUITE=all` locally covers it.
+- **MCP's llvmpipe threads in the merge queue**: the queue's `mcp` shards, Namespace and `ubuntu-latest`
+  alike, run with `LP_NUM_THREADS=0` (`ci.yml`'s `mcp` job, for `merge_group` only; `tools/build.sh`
+  forwards it into the image, where it wins over the harness's own count), so Mesa's llvmpipe rasterizes
+  on each editor's own thread. Why: a suspected race of llvmpipe's rasterizer threads (Mesa 23.2.1)
+  damages an editor's heap about once in 70 to 100 runs, and in the queue that crash drops the PR and
+  costs about 1.5 h. It costs time: the six shards of draft PR #1084's trial (run 49024458554) summed
+  162 min with the default threads and 228 with 0 (+43 %), no new failures; the planner scales the
+  queue's timings by that (above) to keep the lane's end. A shard's `mcp-build-ids.txt` and its log's
+  graphics lines say `LP_NUM_THREADS: 0`. Pull requests, pushes, the HTML UI lane and the nightly keep
+  the harness's count (`LP_NUM_THREADS`, above), and the timings refit leaves the queue's runs out. To
+  turn it off, drop the job's `LP_NUM_THREADS` line and set `QUEUE_MCP_SLOWDOWN` to 1.0; a lane repro
+  (`JASPER_CI_REPRO`) of a queue shard carries `LP_NUM_THREADS=0`.
 - **The Windows D3D11 and Vulkan legs** (56-97 min each in merge-queue runs 45115998605 to 45216542055,
   and `windows-compile` waits for every leg, so they set the queue's floor) build on a PR, a dispatch,
   in the merge queue and the advisory run only when one of their inputs changed (`tools/ci/plan_lanes.py`

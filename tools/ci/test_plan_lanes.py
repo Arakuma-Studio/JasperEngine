@@ -1851,6 +1851,21 @@ class Shards(unittest.TestCase):
         self.assertEqual(spec_fn(4), f"4:{pl.SHARD_WORKERS_MQ}")
         self.assertEqual(spec_fn(5), f"5:{pl.SHARD_WORKERS}:speed={pl.HOSTED_MCP_SPEED}")
 
+    def test_the_queue_slowdown_multiplies_every_runners_speed(self):
+        # (LP_NUM_THREADS 0 costs every shard of the queue the same, on top of what ubuntu-latest already costs)
+        self.assertEqual(pl.mcp_shard_spec(4, hybrid=True, slowdown=1.43), f"4:{pl.SHARD_WORKERS_MQ}:speed=1.43")
+        self.assertEqual(pl.mcp_shard_spec(5, hybrid=True, slowdown=1.43), f"5:{pl.SHARD_WORKERS}:speed=2.288")
+        self.assertEqual(pl.mcp_shard_spec(1, hosted_only=True, slowdown=1.43), f"1:{pl.SHARD_WORKERS}:speed=2.288")
+        self.assertEqual(self.shard.parse_shard(pl.mcp_shard_spec(5, hybrid=True, slowdown=1.43)).speed, 2.288)
+
+    def test_the_queue_runs_its_mcp_editors_with_llvmpipe_single_threaded(self):
+        root = HERE.parent.parent
+        text = (root / pl.WORKFLOW).read_text()
+        job = text[text.index("\n  mcp:"):text.index("\n    steps:", text.index("\n  mcp:"))]
+        # (the job's env: every shard, on Namespace or ubuntu-latest; empty elsewhere, which build.sh does not forward)
+        self.assertIn("LP_NUM_THREADS: ${{ github.event_name == 'merge_group' && '0' || '' }}", job)
+        self.assertRegex((root / "tools/build.sh").read_text(), r"\nfor name in [^;]*\bLP_NUM_THREADS; do")
+
     def shard_count(self, tests, times, cap):
         return pl.shard_count(self.shard, tests, times, self.tests, cap)
 
@@ -2017,6 +2032,32 @@ class Runs(unittest.TestCase):
         # its shards build the games a PR's skip: the committed PR timings would misjudge them
         doc, seconds = self.plan_with_timings("nightly", self.COMMITTED, {"test_a.py::test_one": 500.0})
         self.assertEqual(seconds["test_a.py"], 500.0 + 3 * self.shard.DEFAULT_SECONDS + self.shard.CHUNK_OVERHEAD)
+
+    def test_the_merge_queue_plans_its_mcp_shards_by_its_slower_seconds(self):
+        # eight files of 195 s (+5 s a chunk). On ubuntu-latest (speed 1.6, 2 editors) both plan 4 shards, the queue's
+        # 1.43 times as long. On the hybrid pool (Namespace -j 4 first) a second shard saves a pull request 200 s,
+        # under its 240 s setup, so it runs one; times 1.43 it saves 286 s, so the queue runs two
+        names = "cdefghij"
+        timings = {"format": 1, "default_test_seconds": 20.0, "runs": [], "tests": {},
+                   "files": {f"test_{n}.py": {"seconds": 195.0, "tests": 4} for n in names}}
+        self.commit("tools/mcp/ci-timings.json", json.dumps(timings))
+        for n in names:
+            (self.root / f"tools/mcp/tests/test_{n}.py").write_text(TEST_FILE.format(extra=""))
+        head = self.commit("tools/mcp/tests/test_c.py", TEST_FILE.format(extra="# changed"))
+        planned, notes = {}, {}
+        for pool, extra in (("hosted", ()), ("hybrid", ("--namespace", "on"))):
+            for event in ("pull_request", "merge_group"):
+                code, doc, out = self.run_main("--event", event, "--trigger", event, "--repo", REPO, "--head-repo", REPO,
+                                               "--base", self.base, "--head", head, "--out-dir", str(self.tmp / "out"), *extra)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(doc["mcp"]["files"], [f"tools/mcp/tests/test_{n}.py" for n in names])
+                plan = json.loads((self.tmp / "out/mcp-plan/plan.json").read_text())
+                planned[pool, event] = (len(doc["mcp"]["shards"]), plan["estimate_seconds"])
+                notes[pool, event] = [n for n in doc["notes"] if "MCP test(s)" in n]
+        self.assertEqual(planned, {("hosted", "pull_request"): (4, 320.0), ("hosted", "merge_group"): (4, 457.6),
+                                   ("hybrid", "pull_request"): (1, 400.0), ("hybrid", "merge_group"): (2, 286.0)})
+        for key, said in notes.items():
+            self.assertEqual(any("times 1.43 (LP_NUM_THREADS 0)" in n for n in said), key[1] == "merge_group", (key, said))
 
     def test_an_unreadable_committed_file_is_said_and_left_out(self):
         doc, seconds = self.plan_with_timings("full", "{", {"test_a.py::test_one": 5.0})

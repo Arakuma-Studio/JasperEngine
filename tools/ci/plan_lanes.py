@@ -69,11 +69,12 @@ applies CI's stricter rules:
   --merge-only off (MERGE_ONLY_VARIABLE), is the full plan.
 
 MCP shards: `tools/mcp/shard.py plan` over `run_tests.py --list` of the files, by the committed
-timings of CI's PR and merge-queue shards (tools/mcp/ci-timings.json, refitted daily), then for the
+timings of CI's PR and dispatch shards (tools/mcp/ci-timings.json, refitted daily), then for the
 files they lack the per-test seconds of earlier runs (--test-seconds, the nightly's
 `mcp-test-seconds.json`; the nightly plans by those alone: its shards build the games a PR's skip),
 SHARD_WORKERS editors per shard; as many shards as each shorten the lane by more than the setup they
-cost (SHARD_SETUP_SECONDS); at most MAX_PLANNED_SHARDS, except for full and nightly.
+cost (SHARD_SETUP_SECONDS); at most MAX_PLANNED_SHARDS, except for full and nightly. The merge queue's
+shards count their seconds times QUEUE_MCP_SLOWDOWN on every runner (its editors rasterize single-threaded).
 
 Writes <out-dir>/lanes.json, <out-dir>/check-changed.json (the plan) and <out-dir>/mcp-plan/
 (plan-<shard>.json, tests.txt). Exit 0 whenever lanes.json was written, widened or not; 2 on
@@ -125,6 +126,13 @@ MCP_HOSTED_SHARDS = 16      # up to 16 free GitHub-hosted ubuntu-latest shards a
 CHUNK_SECONDS = 600.0       # an independent file's chunks (shard.py plan --chunk-seconds)
 COMMITTED_TIMINGS = "tools/mcp/ci-timings.json"
 MAX_PLANNED_SHARDS = MCP_NAMESPACE_SHARDS + MCP_HOSTED_SHARDS  # 4 Namespace 8x16 + up to 16 free ubuntu-latest = 20
+# the merge queue's MCP shards run llvmpipe on the editors' own threads (ci.yml's mcp job, LP_NUM_THREADS 0:
+# docs/testing.md "MCP's llvmpipe threads in the merge queue"), slower than the default threads
+# tools/mcp/ci-timings.json measures: 6 shards summed 162 min with them and 228 with 0 (+43 %, draft PR
+# #1084, run 49024458554, 2 editors per 4 vCPU, as both the Namespace 8x16 and the ubuntu-latest shards
+# run). It multiplies each shard's speed (HOSTED_MCP_SPEED on ubuntu-latest), so the queue takes more
+# shards (up to the cap) instead of ending later
+QUEUE_MCP_SLOWDOWN = 1.43
 MAX_SHARDS = 256            # a workflow's matrix limit: full and nightly take as many as they need
 FILTER_LIMIT = 60000        # a longer --gtest_filter runs everything instead (an argument's size)
 # Intra-runner parallel GTest execution (tools/ci/unit_split.py run, UNIT_PARALLEL=4 / HTMLUI_PARALLEL=4)
@@ -369,17 +377,18 @@ def list_tests(root: Path, files: list[str]) -> tuple[list[str] | None, str]:
 
 def mcp_shard_spec(k: int, *, hybrid: bool = False, hosted_only: bool = False,
                    workers: int = SHARD_WORKERS, ns_workers: int = SHARD_WORKERS_MQ,
-                   ns_speed: float = 1.0, hosted_speed: float = HOSTED_MCP_SPEED) -> str:
+                   ns_speed: float = 1.0, hosted_speed: float = HOSTED_MCP_SPEED, slowdown: float = 1.0) -> str:
     """shard.py --shard spec for 1-based shard k: hybrid mixes fast Namespace 8x16 (-j 4) shards 1..4
     with free GitHub-hosted ubuntu-latest (-j 2, speed=1.6) overflow shards 5..20 so all shards finish
-    at the same wall-clock time."""
-    if hybrid:
-        if k <= MCP_NAMESPACE_SHARDS:
-            return f"{k}:{ns_workers}" + (f":speed={ns_speed}" if ns_speed != 1.0 else "")
-        return f"{k}:{workers}:speed={hosted_speed}"
-    if hosted_only:
-        return f"{k}:{workers}:speed={hosted_speed}"
-    return f"{k}:{workers}"
+    at the same wall-clock time. slowdown (QUEUE_MCP_SLOWDOWN) multiplies every shard's speed."""
+    def spec(w: int, speed: float) -> str:
+        speed *= slowdown
+        return f"{k}:{w}" + (f":speed={speed:g}" if speed != 1.0 else "")
+    if hybrid and k <= MCP_NAMESPACE_SHARDS:
+        return spec(ns_workers, ns_speed)
+    if hybrid or hosted_only:
+        return spec(workers, hosted_speed)
+    return spec(workers, 1.0)
 
 
 def shard_count(shard, tests: list[str], times: dict[str, float], tests_dir: Path, cap: int,
@@ -436,17 +445,18 @@ def readable(root: Path, paths: list[Path]) -> tuple[list[Path], list[str]]:
 
 def plan_shards(root: Path, tests: list[str], test_seconds: Path | None, cap: int, out: Path,
                 committed: bool = True, workers: int = SHARD_WORKERS, *,
-                hybrid: bool = False, hosted_only: bool = False) -> tuple[list[str], str, list[str]]:
-    """The shards, a note on them, and the fallbacks taken (a timings file left out)."""
+                hybrid: bool = False, hosted_only: bool = False,
+                slowdown: float = 1.0) -> tuple[list[str], str, list[str]]:
+    """The shards, a note on them, and the fallbacks taken (a timings file left out); slowdown: mcp_shard_spec."""
     shard = load_module(root / "tools" / "mcp" / "shard.py", "plan_lanes_shard")
     paths, fallbacks = readable(root, [p for p in (test_seconds, root / COMMITTED_TIMINGS if committed else None)
                                        if p and p.is_file()])
     times = shard.load_timings(paths)
     if hybrid:
-        spec_fn = lambda k: mcp_shard_spec(k, hybrid=True, workers=workers)
+        spec_fn = lambda k: mcp_shard_spec(k, hybrid=True, workers=workers, slowdown=slowdown)
         cost_fn = lambda k: SHARD_SETUP_SECONDS if k <= MCP_NAMESPACE_SHARDS else HOSTED_SHARD_MIN_SAVE_SECONDS
     elif hosted_only:
-        spec_fn = lambda k: mcp_shard_spec(k, hosted_only=True, workers=workers)
+        spec_fn = lambda k: mcp_shard_spec(k, hosted_only=True, workers=workers, slowdown=slowdown)
         cost_fn = lambda _k: HOSTED_SHARD_MIN_SAVE_SECONDS
     else:
         spec_fn = None
@@ -476,7 +486,8 @@ def plan_shards(root: Path, tests: list[str], test_seconds: Path | None, cap: in
         pool_desc = f"{n} shard(s) of {workers} editors"
     return [str(k) for k in range(1, n + 1)], (f"{len(tests)} MCP test(s) in {pool_desc}, "
                                                f"the longest estimated at {estimate / 60:.0f} min, by "
-                                               f"{sources or f'no timings ({shard.DEFAULT_SECONDS:.0f} s a test)'}"), fallbacks
+                                               f"{sources or f'no timings ({shard.DEFAULT_SECONDS:.0f} s a test)'}"
+                                               f"{f' times {slowdown:g} (LP_NUM_THREADS 0)' if slowdown != 1.0 else ''}"), fallbacks
 
 
 # ---------------------------------------------------------------------------------------- the rules
@@ -2112,7 +2123,8 @@ def main(argv: list[str]) -> int:
             if tests:
                 shards, why, timing_fallbacks = plan_shards(root, tests, args.test_seconds.resolve() if args.test_seconds
                                                             else None, cap, out / "mcp-plan", args.event != "nightly",
-                                                            hybrid=hybrid_mcp, hosted_only=hosted_only_mcp)
+                                                            hybrid=hybrid_mcp, hosted_only=hosted_only_mcp,
+                                                            slowdown=QUEUE_MCP_SLOWDOWN if args.event == "merge_group" else 1.0)
                 result["fallbacks"] += timing_fallbacks
             if shards:
                 notes.append(why)
