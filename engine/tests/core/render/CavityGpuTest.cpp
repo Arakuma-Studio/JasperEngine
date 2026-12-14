@@ -2517,6 +2517,19 @@ TEST_F(CortaoGpu, DisabledBypassedAndTierSuppressedViewsKeepTheAuthoredSettings)
     ASSERT_TRUE(ready());
     EXPECT_FALSE(ao().bypassed);
 
+    // Low still casts shadows. Its depth program replaces the one writing normals, so
+    // check the pool as well as the framebuffers after the step lets go of that key.
+    sun.setNumCascades(1);
+    sun.setShadowMapSize(128);
+    sun.setShadows(true);
+    ASSERT_TRUE(ready());
+    auto stepSurface = [&]() -> const Submesh& {
+        return scene.getComponent<MeshComponent>(step.getEntity()).submeshes[0];
+    };
+    const uint64_t normals = stepSurface().depthShaderProperties;
+    const uint16_t shaderId = stepSurface().customDepthShaderId;
+    ASSERT_NE(normals & ShaderPool::getDepthNormalsProperty(), 0u);
+    ASSERT_TRUE(ShaderPool::isShaderReady(ShaderType::DEPTH, normals, shaderId));
     QualityResolver::pushState();
     QualityResolver::setSettings(DeviceSettings());
     QualityResolver::setTier(DeviceTier::Low);
@@ -2526,12 +2539,29 @@ TEST_F(CortaoGpu, DisabledBypassedAndTierSuppressedViewsKeepTheAuthoredSettings)
     EXPECT_EQ(ao().draws, 0u);
     expectReleased();
     QualityResolver::popState();
+    ASSERT_TRUE(stepSurface().depthShader);
+    EXPECT_TRUE(stepSurface().depthShader->isCreated());
+    EXPECT_EQ(stepSurface().depthShaderProperties & ShaderPool::getDepthNormalsProperty(), 0u);
+    EXPECT_FALSE(ShaderPool::isShaderReady(ShaderType::DEPTH, normals, shaderId));
+
     ASSERT_TRUE(ready());
     EXPECT_EQ(ao().samples, 16u);
     EXPECT_TRUE(scene.isSSAOEnabled());
     EXPECT_EQ(scene.getSSAOQuality(), SSAOQuality::HIGH);
     EXPECT_EQ(scene.getSSAOMethod(), SSAOMethod::CORTAO);
+    // A second owner must keep the same program alive across the same replacement.
+    auto otherOwner = stepSurface().depthShader;
+    ASSERT_TRUE(otherOwner);
+    ASSERT_EQ(stepSurface().depthShaderProperties, normals);
+    ASSERT_EQ(stepSurface().customDepthShaderId, shaderId);
     scene.setSSAOEnabled(false);
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(ShaderPool::isShaderReady(ShaderType::DEPTH, normals, shaderId));
+    EXPECT_TRUE(otherOwner->isCreated());
+    otherOwner.reset();
+    ShaderPool::remove(ShaderType::DEPTH, normals, shaderId);
+    EXPECT_FALSE(ShaderPool::isShaderReady(ShaderType::DEPTH, normals, shaderId));
+    sun.setShadows(false);
     expectOff();
     EXPECT_NO_ENGINE_ERRORS();
 }
