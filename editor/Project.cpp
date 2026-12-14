@@ -9277,6 +9277,7 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
         // the file is in the current format now: nothing left for save_scene migrated to upgrade
         sceneProject->loadReport.versionRead = StreamMigrations::currentVersion(DocumentKind::Scene);
         sceneProject->loadReport.versionCurrent = sceneProject->loadReport.versionRead;
+        sceneProject->loadReport.repaired = false;
         // the file has these changes now: the backup protects nothing more (R16)
         deleteSceneBackup(*sceneProject, previousPath);
 
