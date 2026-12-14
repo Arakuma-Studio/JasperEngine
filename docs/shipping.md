@@ -983,6 +983,14 @@ Every build has `licenses/<library>-LICENSE` for each library its player links a
 link each library (always, or with a player feature such as physics3d); `tools/ci/check-notices.py`
 keeps it complete.
 
+Every player links the CORTAO lookup table, even when the game uses only Classic or
+turns screen space ambient occlusion off. Keep `licenses/CORTAO-LICENSE.txt` with the game.
+Source exports include a copy under `project/content/licenses/` so builds from the
+exported workspace package it too. Reserve that file name when flattening assets,
+Lua and cooked content into one directory. If you package the SDK yourself, copy
+[`engine/shaderlib/LICENSE.CORTAO.txt`](../engine/shaderlib/LICENSE.CORTAO.txt)
+to the same location in the game.
+
 ## What is tested where
 
 The Linux and web prebuilt paths are built and run by `tools/build.sh players`, the player CLI test
