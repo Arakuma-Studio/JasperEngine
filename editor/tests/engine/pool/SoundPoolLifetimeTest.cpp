@@ -462,7 +462,7 @@ TEST_F(SoundPoolLifetime, ALoadedPreloadIsNotHeldByItsLoad) {
     SoundPool::holdLoads(false);
     ASSERT_EQ(settled("a.wav"), AudioLoadState::Loaded);
     EXPECT_EQ(holders("a.wav"), 1) << "the preload's pin alone";
-    EXPECT_EQ(AudioSystem::unload("a.wav"), 1) << "freed at once";
+    EXPECT_EQ(eval("return AudioSystem.unload('a.wav')"), "1") << "a script's unload frees it at once";
     EXPECT_EQ(AudioSystem::getLoadState("a.wav"), AudioLoadState::Unloaded);
 }
 
