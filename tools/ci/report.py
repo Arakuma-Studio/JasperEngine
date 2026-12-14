@@ -98,9 +98,9 @@ LANE_TITLES = {
 }
 
 
-# the windows lane's parallel jobs, a report each (windows-<part>): ci.yml's windows matrix and
-# windows-compile, which compiles a fixture with the editor leg's install
-WINDOWS_PARTS = ("editor", "engine-glcore", "engine-d3d11", "engine-vulkan", "compile")
+# the windows lane's parallel jobs, a report each (windows-<part>): ci.yml's windows matrix
+# (compile-smoke now runs at the end of windows-editor)
+WINDOWS_PARTS = ("editor", "engine-glcore", "engine-d3d11", "engine-vulkan")
 # a job's test run reported apart from the job (its report lane: the job), so ADVISORY_LANES can hold
 # it while the job's build gates: the editor leg's editor tests
 TEST_REPORTS = {"windows-editor-tests": "windows"}
@@ -1395,7 +1395,7 @@ def lane_jobs(name: str, shards: list[str], unit_jobs: list[str] = (), asan_jobs
     if name == "htmlui" and htmlui_jobs:
         return list(htmlui_jobs)
     if name == "windows":
-        parts = [p for p in WINDOWS_PARTS if windows_parts is None or p in windows_parts or p == "compile"]
+        parts = [p for p in WINDOWS_PARTS if windows_parts is None or p in windows_parts]
         return [f"windows-{p}" for p in parts] + [t for t in TEST_REPORTS if t not in build_only]
     return [name]
 
