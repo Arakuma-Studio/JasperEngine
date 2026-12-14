@@ -7,6 +7,7 @@ A separate geometry baker stores view-independent occlusion in vertex colors or 
 [Artist workflow](../rendering/lighting.md#screen-space-ambient-occlusion) ·
 [Baking](../baked-lighting.md#baked-ambient-occlusion) ·
 [Agent workflow](../mcp/guide/lighting.md#screen-space-ambient-occlusion-ssao) ·
+[Engine measurements](#measured-in-the-engine) ·
 [Original study](#measured-outside-the-engine) · [Acceptance criteria](#7-acceptance-criteria)
 
 ## 1. Goal
@@ -79,6 +80,38 @@ shaders and every player or engine archive that links the table. To regenerate
 `python3 -I tools/gen_cortao_lut.py --source <CORTAO checkout at 420b168>`.
 The generator verifies the binary hash and license before converting the masks.
 
+### Measured in the engine
+
+**Verified on an RTX 3080 Ti with OpenGL on Linux.** In a scratch editor, capture the
+Game view at native resolution in Play. Read linear visibility from Debug View before
+lighting. Each row pools 2,048 matching pixel centres per view over two projections
+(perspective and orthographic) and two sizes (1280×720 and 1920×1080). Use radius 0.5,
+intensity 1, Classic bias 0.025 and SSR off. The corner uses the analytic solution in
+AC4. For the other three scenes, trace 1,024 cosine-weighted rays per point against
+the boxes, excluding the convex box the point lies on.
+
+| Visibility RMSE, lower is better | Classic | Low | Medium | High | Medium at half resolution |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Floor and wall | .0826 | .0109 | .0129 | .0143 | .0132 |
+| Thin rails | .0857 | .0296 | .0304 | .0307 | .0308 |
+| Stairs | .1439 | .0597 | .0560 | .0554 | .0559 |
+| Angled walls | .1240 | .0314 | .0318 | .0308 | .0318 |
+| All four | .1121 | .0372 | .0362 | .0359 | .0363 |
+
+Medium reduced the error in each of the 16 views. The open-plane control stayed white.
+All 100 conditions repeated byte-for-byte in both Debug View and Lit. The quality
+setting controls the number of disk samples. More samples can still increase the
+error in a particular scene.
+
+**Brightness matters.** In a second run at 640×360, adjust Medium's intensity separately
+for each view until its mean Lit luma is within 0.00031 of Classic on a 0–1 scale.
+Medium reduced visibility error in five of six views. On the perspective staircase
+it increased from .1586 to .1603. For a half-pixel camera shift, Medium reduced the
+change in reprojected Lit luma in five of six views. Perspective rails were the
+exception (.00126 with Classic, .00182 with Medium). These comparisons use settled
+images with temporal filtering off. Check consecutive frames when choosing a setting
+for a moving shot.
+
 ### Measured outside the engine
 
 **Verified in isolated software tests.** A scratch C++ ray caster supplied matched depth, normals
@@ -146,7 +179,7 @@ guarantee that every target driver accepts the output.
 
 ## 5. Requirements
 
-The reference measurements above describe the initial prototype. The contracts below apply to the engine implementation.
+The contracts below apply to the engine implementation.
 
 ### Rendering and platform
 
