@@ -8278,6 +8278,12 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         submeshLoads[i].depthShaderSrc = getSubmeshDepthShaderReference(mesh, mesh.submeshes[i], sceneMeshShader);
         const std::string& depthShaderSrc = submeshLoads[i].depthShaderSrc;
         if (variant.depth){
+            // A reload keeps the old handle even when shadows still need depth but the
+            // normals reader goes away. Keep its key until the replacement (or fallback)
+            // is chosen, so a ready stand-in remains available during the lookup.
+            const bool hadDepth = mesh.submeshes[i].depthShader != nullptr;
+            const uint64_t oldProperties = mesh.submeshes[i].depthShaderProperties;
+            const uint16_t oldId = mesh.submeshes[i].customDepthShaderId;
             mesh.submeshes[i].depthShaderProperties = variant.depthProperties;
             mesh.submeshes[i].customDepthShaderId = ShaderPool::registerCustomShader(depthShaderSrc);
             mesh.submeshes[i].depthShader = ShaderPool::get(ShaderType::DEPTH, mesh.submeshes[i].depthShaderProperties, mesh.submeshes[i].customDepthShaderId);
@@ -8306,6 +8312,8 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
                     }
                 }
             }
+            if (hadDepth && (oldProperties != mesh.submeshes[i].depthShaderProperties || oldId != mesh.submeshes[i].customDepthShaderId))
+                ShaderPool::remove(ShaderType::DEPTH, oldProperties, oldId);
             if (mesh.submeshes[i].depthShader->isCreated()){
                 // custom blocks of a forked depth shader, sharing the mesh values
                 ShaderData& depthShaderData = mesh.submeshes[i].depthShader.get()->shaderData;
