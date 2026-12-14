@@ -6,9 +6,18 @@
 #include <atomic>
 
 #include "Engine.h"
+#include "Log.h"
 
 #include "pixelart/PaletteRampTexture.h"
 #include "render/SystemRender.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <set>
 
 using namespace jasperengine;
 
@@ -24,6 +33,18 @@ namespace {
         TextureFaceCleanup* cleanup = static_cast<TextureFaceCleanup*>(cleanupData);
         TextureDataPool::releasePixels(cleanup->data, cleanup->face);
         delete cleanup;
+    }
+
+    constexpr const char* ALPHA_BORDER_SUFFIX = "|alphaborder";
+
+    // once per written texture, whichever comes first: its apply() with the fixed copy shown, or the
+    // fixed copy's load after its apply()
+    void warnWritesNotShown(const std::string& writtenId, const std::string& path){
+        static std::set<std::string> warned;
+        if (warned.insert(writtenId).second)
+            Log::warn("Texture: '%s' is shown by a Sprite or UI Image as its alpha-border-fixed copy, which the pixels a script "
+                      "wrote into it do not change: write the texture it shows (sprite:getTexture()), or call load() before "
+                      "sprite:setTexture(texture)", path.c_str());
     }
 
     void clearPathGuids(Guid (&guids)[6]){
@@ -125,6 +146,7 @@ Texture::Texture(const Texture& rhs){
     numFaces = rhs.numFaces;
     loadFromPath = rhs.loadFromPath;
     releaseDataAfterLoad = rhs.releaseDataAfterLoad;
+    keepCpuData = rhs.keepCpuData;
     needLoad = rhs.needLoad;
     minFilter = rhs.minFilter;
     magFilter = rhs.magFilter;
@@ -154,6 +176,7 @@ Texture& Texture::operator=(const Texture& rhs){
         numFaces = rhs.numFaces;
         loadFromPath = rhs.loadFromPath;
         releaseDataAfterLoad = rhs.releaseDataAfterLoad;
+        keepCpuData = rhs.keepCpuData;
         needLoad = rhs.needLoad;
         minFilter = rhs.minFilter;
         magFilter = rhs.magFilter;
@@ -456,7 +479,7 @@ std::string Texture::buildPathTextureId() const {
     std::string pathId = TextureData::hasSvgExtension(paths[0].c_str()) ? TextureData::buildSvgScalePath(paths[0], svgScale) : paths[0];
     // a file loaded with and without the fix is two pool entries; no path is no file
     if (isAlphaBorderFixed() && !pathId.empty()) {
-        pathId += "|alphaborder";
+        pathId += ALPHA_BORDER_SUFFIX;
     }
     return pathId;
 }
@@ -548,6 +571,14 @@ TextureLoadResult Texture::load() {
         if (result && result.data) {
             adoptPoolData(result.data);
             needLoad = false;
+            // the fixed copy a Sprite or UI Image shows, of a file a script wrote and applied:
+            // those writes do not show here (one lookup, an atomic load while no script wrote)
+            if (isAlphaBorderFixed()){
+                const size_t suffix = id.size() - std::strlen(ALPHA_BORDER_SUFFIX);
+                if (id.size() > std::strlen(ALPHA_BORDER_SUFFIX) && id.compare(suffix, std::string::npos, ALPHA_BORDER_SUFFIX) == 0 &&
+                    TexturePool::hasAppliedPixels(id.substr(0, suffix)))
+                    warnWritesNotShown(id.substr(0, suffix), paths[0]);
+            }
         } else if (result.state == ResourceLoadState::Failed) {
             needLoad = false;
         }
@@ -709,7 +740,9 @@ TextureRender* Texture::findRender(TextureRender* fallBackTexture){
         render = TexturePool::get(getRenderId(), type, data, minFilter, magFilter, wrapU, wrapV);
     }
 
-    if (render && releaseDataAfterLoad && data){
+    // a runtime reader keeps the pixels (keepCpuData), and Read/Write does (Lua getData, the pixel
+    // calls), as Unity's does
+    if (render && releaseDataAfterLoad && !keepCpuData && data && !(data->at(0).getFlags() & TEXTURE_FLAG_CPU_READABLE)){
         for (int f = 0; f < numFaces; f++){
             SystemRender::scheduleCleanup(cleanupTextureFace, new TextureFaceCleanup{data, (size_t)f});
         }
@@ -871,6 +904,14 @@ bool Texture::isReleaseDataAfterLoad() const{
     return this->releaseDataAfterLoad;
 }
 
+void Texture::setKeepCpuData(bool keep){
+    this->keepCpuData = keep;
+}
+
+bool Texture::isKeepCpuData() const{
+    return this->keepCpuData;
+}
+
 void Texture::releaseData(){
     for (int f = 0; f < numFaces; f++){
         data->at(f).releaseImageData();
@@ -1029,3 +1070,286 @@ TextureWrap Texture::getWrapV() const{
     }
     return wrapV;
 }
+
+namespace {
+    std::atomic<uint32_t> createdPixelTextures{0};
+
+    void setPixelReason(std::string* reason, const std::string& text){
+        if (reason)
+            *reason = text;
+    }
+
+    uint8_t pixelByte(float value){
+        // (NaN too)
+        if (!(value > 0.0f))
+            return 0;
+        if (value >= 1.0f)
+            return 255;
+        return (uint8_t)std::lround(value * 255.0f);
+    }
+
+    int wrapTexel(int value, int size, TextureWrap wrap){
+        if (value >= 0 && value < size)
+            return value;
+        if (wrap == TextureWrap::REPEAT){
+            const int m = value % size;
+            return m < 0 ? m + size : m;
+        }
+        if (wrap == TextureWrap::MIRRORED_REPEAT){
+            const int period = size * 2;
+            int m = value % period;
+            if (m < 0)
+                m += period;
+            return m < size ? m : period - 1 - m;
+        }
+        return value < 0 ? 0 : size - 1;
+    }
+
+    // rows are top first in TextureData; (x, y) counts from the bottom-left texel
+    size_t texelOffset(int x, int y, int width, int height){
+        return ((size_t)(height - 1 - y) * (size_t)width + (size_t)x) * 4;
+    }
+
+    bool rectInside(int x, int y, int width, int height, int textureWidth, int textureHeight){
+        return width > 0 && height > 0 && x >= 0 && y >= 0 && x <= textureWidth - width && y <= textureHeight - height;
+    }
+
+    std::string rectOutside(int x, int y, int width, int height, int textureWidth, int textureHeight){
+        return "the rectangle (" + std::to_string(x) + ", " + std::to_string(y) + ", " + std::to_string(width) + ", " +
+               std::to_string(height) + ") is not inside the texture, which is " + std::to_string(textureWidth) + " x " +
+               std::to_string(textureHeight) + " texels";
+    }
+
+    // the mip chain a write lets go of, kept for a GPU texture the loading thread queued from it
+    void releaseWrittenLevels(void* kept){
+        delete static_cast<TextureData*>(kept);
+    }
+}
+
+bool Texture::createPixels(int width, int height, const std::string& requestedId, std::string* error){
+    if (width <= 0 || height <= 0 || width > 16384 || height > 16384){
+        setPixelReason(error, std::to_string(width) + " x " + std::to_string(height) + " is not a texture size: 1 to 16384 texels a side");
+        return false;
+    }
+    std::string newId = requestedId;
+    if (newId.empty()){
+        do {
+            newId = "runtime://texture/" + std::to_string(createdPixelTextures.fetch_add(1) + 1);
+        } while (TextureDataPool::get(newId) || TexturePool::getKept(newId));
+    }else if (TextureDataPool::get(newId) || TexturePool::getKept(newId)){
+        setPixelReason(error, "the id '" + newId + "' already names a texture: give another id, or none for a new one");
+        return false;
+    }
+    const size_t bytes = (size_t)width * (size_t)height * 4;
+    void* pixels = std::calloc(bytes, 1);
+    if (!pixels){
+        setPixelReason(error, "out of memory for " + std::to_string(width) + " x " + std::to_string(height) + " texels");
+        return false;
+    }
+    setData(newId, TextureData(width, height, (unsigned int)bytes, ColorFormat::RGBA, 4, pixels));
+    // the pool's copy owns the pixels
+    this->data->at(0).setDataOwned(true);
+    return true;
+}
+
+void Texture::adoptPoolPixels() const{
+    refreshFromPool();
+    if (id.empty() || framebuffer)
+        return;
+    std::shared_ptr<std::array<TextureData,6>> pooled = TextureDataPool::get(id);
+    if (pooled && pooled != data && hasTexturePixels(pooled, numFaces))
+        adoptPoolData(std::move(pooled));
+}
+
+TextureData* Texture::findWritablePixels(std::string* reason){
+    // (the texts are made only for a refusal: a pixel call makes no string)
+    auto refuse = [this, reason](const std::string& why){
+        if (reason)
+            *reason = "'" + (loadFromPath ? paths[0] : id) + "' " + why;
+        return nullptr;
+    };
+    const char* orCreate = ", or make a texture of pixels with Texture.create(width, height)";
+    if (framebuffer){
+        setPixelReason(reason, std::string("the texture is a Render Texture, which the GPU draws: draw into it with a camera") + orCreate);
+        return nullptr;
+    }
+    if (id.empty()){
+        setPixelReason(reason, "the texture names no image: make one with Texture.create(width, height)");
+        return nullptr;
+    }
+    if (type != TextureType::TEXTURE_2D || numFaces != 1)
+        return refuse(std::string("is a cube map: pixel writes take a 2D texture") + orCreate);
+    adoptPoolPixels();
+    if (!hasTexturePixels(data, 1)){
+        const TextureLoadResult loaded = load();
+        if (loaded.state == ResourceLoadState::Loading)
+            return refuse("is still loading: call load() first and use the pixels once ready is true");
+        if (!hasTexturePixels(data, 1))
+            return refuse("has no pixels: its file did not load");
+    }
+    TextureData& pixels = data->at(0);
+    if (pixels.isCompressed())
+        return refuse("is GPU-compressed (" + getGpuFormat() + "): turn on Read/Write in its import settings" + orCreate);
+    if (loadFromPath && !(pixels.getFlags() & TEXTURE_FLAG_CPU_READABLE))
+        return refuse(std::string("was imported without Read/Write: turn on Read/Write in its import settings") + orCreate);
+    const bool rgba8 = pixels.hasLevels() ? pixels.getGpuFormat() == GpuTextureFormat::RGBA8
+                                          : pixels.getColorFormat() == ColorFormat::RGBA && pixels.getChannels() == 4;
+    if (!rgba8 || !pixels.getData() || pixels.getWidth() <= 0 || pixels.getHeight() <= 0){
+        const std::string format = pixels.hasLevels() ? getGpuFormat() : TextureData::getColorFormatName(pixels.getColorFormat());
+        return refuse("is " + format + ", not RGBA8: pixel writes take 8-bit RGBA (import it as Default or Sprite)");
+    }
+    return &pixels;
+}
+
+uint8_t* Texture::pixelsForWrite(std::string* reason){
+    TextureData* pixels = findWritablePixels(reason);
+    if (!pixels)
+        return nullptr;
+    if (pixels->hasLevels()){
+        // a file's mip chain: written, its smaller levels would be stale, so level 0 becomes the
+        // texture's own pixels. A GPU texture the loading thread queued may still read the chain.
+        TextureData* kept = new TextureData(*pixels);
+        kept->setDataOwned(false);
+        SystemRender::scheduleCleanupAfterQueue(releaseWrittenLevels, kept);
+        pixels->detachLevels();
+        if (!pixels->getData()){
+            setPixelReason(reason, "out of memory for the pixels of '" + (loadFromPath ? paths[0] : id) + "'");
+            return nullptr;
+        }
+        pixels->setDataOwned(true);
+    }
+    return static_cast<uint8_t*>(pixels->getData());
+}
+
+bool Texture::isWritable(std::string* reason){
+    return findWritablePixels(reason) != nullptr;
+}
+
+bool Texture::hasWritablePixels() const{
+    adoptPoolPixels();
+    return !id.empty() && !framebuffer && type == TextureType::TEXTURE_2D && hasTexturePixels(data, 1) &&
+           (!loadFromPath || (data->at(0).getFlags() & TEXTURE_FLAG_CPU_READABLE));
+}
+
+bool Texture::setPixel(int x, int y, const Vector4& color, std::string* error){
+    uint8_t* pixels = pixelsForWrite(error);
+    if (!pixels)
+        return false;
+    TextureData& texture = data->at(0);
+    const int width = texture.getWidth();
+    const int height = texture.getHeight();
+    uint8_t* texel = pixels + texelOffset(wrapTexel(x, width, wrapU), wrapTexel(y, height, wrapV), width, height);
+    texel[0] = pixelByte(color.x);
+    texel[1] = pixelByte(color.y);
+    texel[2] = pixelByte(color.z);
+    texel[3] = pixelByte(color.w);
+    texture.notePixelsWritten();
+    return true;
+}
+
+bool Texture::getPixel(int x, int y, Vector4& color, std::string* error){
+    TextureData* texture = findWritablePixels(error);
+    if (!texture)
+        return false;
+    const int width = texture->getWidth();
+    const int height = texture->getHeight();
+    const uint8_t* texel = static_cast<const uint8_t*>(texture->getData()) +
+                           texelOffset(wrapTexel(x, width, wrapU), wrapTexel(y, height, wrapV), width, height);
+    color = Vector4(texel[0] / 255.0f, texel[1] / 255.0f, texel[2] / 255.0f, texel[3] / 255.0f);
+    return true;
+}
+
+bool Texture::setPixels(int x, int y, int width, int height, std::span<const float> rgba, std::string* error){
+    TextureData* texture = findWritablePixels(error);
+    if (!texture)
+        return false;
+    const int textureWidth = texture->getWidth();
+    const int textureHeight = texture->getHeight();
+    if (!rectInside(x, y, width, height, textureWidth, textureHeight)){
+        setPixelReason(error, rectOutside(x, y, width, height, textureWidth, textureHeight));
+        return false;
+    }
+    const size_t count = (size_t)width * (size_t)height * 4;
+    if (rgba.size() != count){
+        setPixelReason(error, "values has " + std::to_string(rgba.size()) + " numbers, the " + std::to_string(width) + " x " +
+                              std::to_string(height) + " rectangle needs " + std::to_string(count) + " (r, g, b, a a texel)");
+        return false;
+    }
+    uint8_t* pixels = pixelsForWrite(error);
+    if (!pixels)
+        return false;
+    const float* value = rgba.data();
+    for (int row = 0; row < height; row++){
+        uint8_t* texel = pixels + texelOffset(x, y + row, textureWidth, textureHeight);
+        for (int i = 0; i < width * 4; i++)
+            texel[i] = pixelByte(*value++);
+    }
+    data->at(0).notePixelsWritten();
+    return true;
+}
+
+bool Texture::getPixels(int x, int y, int width, int height, std::vector<float>& rgba, std::string* error){
+    TextureData* texture = findWritablePixels(error);
+    if (!texture)
+        return false;
+    const int textureWidth = texture->getWidth();
+    const int textureHeight = texture->getHeight();
+    if (!rectInside(x, y, width, height, textureWidth, textureHeight)){
+        setPixelReason(error, rectOutside(x, y, width, height, textureWidth, textureHeight));
+        return false;
+    }
+    rgba.resize((size_t)width * (size_t)height * 4);
+    const uint8_t* pixels = static_cast<const uint8_t*>(texture->getData());
+    float* value = rgba.data();
+    for (int row = 0; row < height; row++){
+        const uint8_t* texel = pixels + texelOffset(x, y + row, textureWidth, textureHeight);
+        for (int i = 0; i < width * 4; i++)
+            *value++ = texel[i] / 255.0f;
+    }
+    return true;
+}
+
+bool Texture::fillRect(int x, int y, int width, int height, const Vector4& color, std::string* error){
+    uint8_t* pixels = pixelsForWrite(error);
+    if (!pixels)
+        return false;
+    TextureData& texture = data->at(0);
+    const int textureWidth = texture.getWidth();
+    const int textureHeight = texture.getHeight();
+    const int left = std::max(x, 0);
+    const int bottom = std::max(y, 0);
+    // (64-bit: a huge size must not wrap round)
+    const int right = (int)std::min<int64_t>((int64_t)x + width, textureWidth);
+    const int top = (int)std::min<int64_t>((int64_t)y + height, textureHeight);
+    if (left >= right || bottom >= top)
+        return true;
+    const uint8_t value[4] = {pixelByte(color.x), pixelByte(color.y), pixelByte(color.z), pixelByte(color.w)};
+    for (int row = bottom; row < top; row++){
+        uint8_t* texel = pixels + texelOffset(left, row, textureWidth, textureHeight);
+        for (int column = left; column < right; column++, texel += 4){
+            texel[0] = value[0];
+            texel[1] = value[1];
+            texel[2] = value[2];
+            texel[3] = value[3];
+        }
+    }
+    texture.notePixelsWritten();
+    return true;
+}
+
+void Texture::apply(){
+    if (id.empty() || framebuffer)
+        return;
+    // the id's one buffer (pixels a hot reload replaced are not this id's any more: never
+    // uploaded over the new ones)
+    adoptPoolPixels();
+    if (!hasTexturePixels(data, 1))
+        return;
+    TexturePool::queuePixelUpload(id, data);
+    // A Sprite or UI Image shows a file through its alpha-border-fixed entry unless it was given
+    // this texture with its pixels loaded (Mesh::setTexture): these writes would not show there.
+    // (The other order, the Sprite loading that entry after these writes: load)
+    if (loadFromPath && !isAlphaBorderFixed() && TextureDataPool::get(id + ALPHA_BORDER_SUFFIX))
+        warnWritesNotShown(id, paths[0]);
+}
+

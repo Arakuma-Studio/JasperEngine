@@ -58,6 +58,8 @@ namespace jasperengine{
         // ids to other objects
         uint64_t context = 0;
         bool isCurrent() const;
+        // an engine pass (SokolCamera) into its colour ended since its images were made
+        bool drawn = false;
 
         void initializeAttachments(size_t faces);
 
@@ -105,6 +107,11 @@ namespace jasperengine{
         const void* getD3D11HandlerDSV() const;
 
         sg_attachments get(size_t face);
+
+        // a pass of SokolCamera drawing or resolving into it ended since its images were made:
+        // its texels are a pass's, not what creation left there (uninitialised on GL)
+        void markDrawn() { drawn = true; }
+        bool isDrawn() const { return drawn; }
     };
 }
 

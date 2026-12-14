@@ -28,7 +28,8 @@ namespace jasperengine{
     // is, through one view variant of its shader (ShaderPool::getMaterialChannelViewProperties):
     // Unlit its base colour and emission, Albedo .. Emission one input of it, Mipmaps the base
     // colour texture's mip level, Validate Albedo its albedo against the project's luminance range.
-    // Saved by name: append only
+    // Render Cost (docs/specs/profiler-attribution.md R21) tints each mesh by what it cost the
+    // view's previous frame (RenderCostMetric). Saved by name: append only
     enum class ViewDrawMode : uint8_t{
         SHADED,
         WIREFRAME,
@@ -48,7 +49,8 @@ namespace jasperengine{
         AMBIENT_OCCLUSION,
         EMISSION,
         MIPMAPS,
-        VALIDATE_ALBEDO
+        VALIDATE_ALBEDO,
+        RENDER_COST
     };
 
     // What the renderer draws for a Scene view's Draw Mode: the modes that only add editor overlays

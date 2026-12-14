@@ -536,6 +536,9 @@ namespace jasperengine::editor{
         // the view stops: an edit still held goes to the file, nothing is held for later
         void leaveMaterialAsset();
         // a .physicsmaterial path field (drop from the Project window, pick, clear) with undo
+        // the material field of physicsMaterialRow over any value: drop, pick, clear call `set` (one undo step each)
+        bool physicsMaterialField(const std::string& id, const std::string& label, const std::string& help, const std::string& current, bool mixed,
+                                  const std::function<void(const std::string&)>& set);
         bool physicsMaterialRow(ComponentType cpType, const std::string& property, const std::string& label,
                                 SceneProject* sceneProject, const std::vector<Entity>& entities, const std::string& help = "");
         void drawCreateCrowdDialog();
@@ -1001,6 +1004,8 @@ namespace jasperengine::editor{
                               const reflect::FieldDesc& field, const std::string& path, const RowSettings& base);
         // what a component drawn by default shows after its rows (a warning)
         void drawDefaultComponentNotes(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities);
+        // Launch Pads and effectors (InspectorPhysicsVolumes.cpp, docs/specs/physics-gameplay-volumes.md R27)
+        void drawPhysicsVolumeNotes(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities);
 
         void drawTransform(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
         void drawMeshComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities);
@@ -1055,7 +1060,7 @@ namespace jasperengine::editor{
         // S45 (InspectorSpriteSheet.cpp): the frame picker, Native Size, the Slicer writing a
         // texture's Sprite Mode, the legacy frames' Convert to Sprite Sheet
         void drawSheetFramePicker(ComponentType cpType, SceneProject* sceneProject, Entity entity, const SpriteSheetData& sheet);
-        void drawSpriteNativeSize(ComponentType cpType, SceneProject* sceneProject, Entity entity);
+        void drawSpriteNativeSize(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities);
         void openSpriteSlicer(ComponentType cpType, SceneProject* sceneProject, Entity entity, const std::string& texture);
         void drawLegacyFramesHeader(ComponentType cpType, SceneProject* sceneProject, Entity entity);
         SheetPreviewTextures sheetThumbnails;

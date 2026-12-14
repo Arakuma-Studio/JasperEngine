@@ -66,6 +66,7 @@
 #include "util/CrashHook.h"
 #include "util/Scheduler.h"
 #include "io/AtomicFile.h"
+#include "profiler/LoadTiming.h"
 #include "profiler/Profile.h"
 #include "subsystem/PhysicsSystem.h"
 #include "animation/AnimationClipDocument.h"
@@ -106,6 +107,7 @@
 #include "serialization/CookedScene.h"
 #include "util/VersionControlFiles.h"
 #include "util/FbxImporter.h"
+#include "model/ModelAudit.h"
 #include "export/AssetStripping.h"
 #include "window/CodeEditor.h"
 #include "window/ImageViewerWindow.h"
@@ -523,6 +525,8 @@ editor::Project::~Project(){
     if (settingsSnapshot) return;
     // the importer's process-wide FBX Submesh Order is the open project's: a closed one leaves the default
     FbxImporter::setDefaultUsedMaterialsOrder(false);
+    // and its Collapse Single Root
+    FbxImporter::setDefaultCollapsesSingleRoot(false);
     // and its New Scenes physics: a scene made with no project open starts off
     Physics2D::setNewSceneSweeps(false, false);
     // closing the project: a map waiting for its debounce reaches its file (T1 R30), while the engine
@@ -553,6 +557,12 @@ editor::Project::~Project(){
     if (engineRunning){
         destroying = true;
         deleteScenes();
+    } else {
+        // left to the exit, still owned: a leak check at exit (LeakSanitizer) reads an unowned
+        // scene render as a leak
+        static auto* const leftToExit = new std::vector<SceneProject>();
+        leftToExit->insert(leftToExit->end(), std::make_move_iterator(scenes.begin()), std::make_move_iterator(scenes.end()));
+        scenes.clear();
     }
     if (shaderForkReaderProject == this){
         shaderForkReaderProject = nullptr;
@@ -1497,6 +1507,18 @@ bool editor::Project::isModelImportPending(const fs::path& fbxPath) const {
     return fbxImports->isPending(fbxPath);
 }
 
+bool editor::Project::isModelReloadPending(const std::string& filename) {
+    if (!FbxImporter::isFbxFile(filename)) {
+        return false;
+    }
+    const fs::path fbxPath = resolveAssetPath(FileUtils::pathFromUtf8(filename)).lexically_normal();
+    if (fbxImports->isPending(fbxPath)) {
+        return true;
+    }
+    std::lock_guard<std::mutex> lock(fbxImportMutex);
+    return modelReloads.count(fbxPath) > 0;
+}
+
 bool editor::Project::importFbxModel(const fs::path& fbxPath, bool force) {
     // REQ-32: the main thread never converts a model (nor waits for one)
     if (getEditorHost().isMainThread()) {
@@ -1602,6 +1624,15 @@ bool editor::Project::reloadModelFile(const fs::path& fbxPath, bool synchronous)
         }
     }
     Engine::setAsyncLoading(wasAsync);
+    // a reimport that moved the nodes (Collapse Single Root, spec S94 F51) says once what that
+    // means for the project: what stands elsewhere now and which paths no longer resolve
+    FbxImporter::Result::Relayout relayout;
+    bool firstReport = false;
+    if (FbxImporter::getRelayout(fbxPath, relayout, &firstReport) && firstReport && isInsideAssetsPath(fbxPath)) {
+        std::string text;
+        ModelAudit::relayoutJson(*this, normalizeToAssetsRelative(fbxPath.lexically_normal()).generic_string(), relayout, text);
+        Out::warning("%s", text.c_str());
+    }
     return true;
 }
 
@@ -4526,14 +4557,16 @@ void editor::Project::setModelSettings(const ModelProjectSettings& settings){
     if (!settingsSnapshot){
         FbxImporter::setDefaultCreatesMaterials(settings.materialCreationMode == MaterialCreationMode::Import);
         FbxImporter::setDefaultUsedMaterialsOrder(settings.fbxSubmeshOrder == FbxSubmeshOrder::UsedMaterials);
+        FbxImporter::setDefaultCollapsesSingleRoot(settings.collapseSingleRoot);
     }
     if (settings == modelSettings){
         return;
     }
-    // (a Material Creation Mode change makes the FBX imports without a mode of their own stale:
-    // their cooks import again)
+    // (a Material Creation Mode or Collapse Single Root change makes the FBX imports without a
+    // value of their own stale: their cooks import again)
     const bool cookInputs = settings.defaults != modelSettings.defaults || settings.cacheSizeMB != modelSettings.cacheSizeMB ||
-                            settings.materialCreationMode != modelSettings.materialCreationMode;
+                            settings.materialCreationMode != modelSettings.materialCreationMode ||
+                            settings.collapseSingleRoot != modelSettings.collapseSingleRoot;
     modelSettings = settings;
     if (cookInputs && ModelCookQueue::get().getProject() == this){
         ModelCookQueue::get().projectSettingsChanged();
@@ -8356,6 +8389,10 @@ bool editor::Project::createProjectInDirectory(const std::filesystem::path& path
             modelSettings.animationEntities = AnimationEntitiesMode::Auto;
             // ... and keeps the node hierarchy of the models placed in it (S94 F44)
             modelSettings.preserveHierarchyForNewModels = true;
+            // ... and imports an FBX of one top node as Unity does, that node the model's own
+            // GameObject (S94 F51)
+            modelSettings.collapseSingleRoot = true;
+            FbxImporter::setDefaultCollapsesSingleRoot(true);
             // ... and ships at a sane level (S38 R8): a Master true-peak limiter, the linear output
             // stage that lets its ceiling hold at the device, the ambient iOS session
             {
@@ -12271,6 +12308,7 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                 }
                 // so Engine::onSceneLoaded fires, as for the exported start scene
                 SceneManager::setCurrentScene(sceneId);
+                loadtiming::phase("Start Scripts");
 
                 // By index, and guarded: a script here can call addChildScene(), which
                 // initializes another entry and appends to runtimeScenes. Initializing from
@@ -12305,6 +12343,7 @@ void editor::Project::runPlayStartup(const std::shared_ptr<PlaySession>& session
                     session->runtimeScenes[i].initializing = false;
                 }
                 SceneManager::endStartingScenes();
+                loadtiming::phase("Load Assets", false);
 
                 finalizeStart(sceneProject, session->runtimeScenes);
                 // the game's first frames: its scripts' start, its documents and pipelines
@@ -12622,6 +12661,10 @@ SceneResources editor::Project::collectPlaySceneResources(uint32_t sceneId) {
     return resources;
 }
 
+editor::SceneProject* editor::Project::findSceneProjectOfAddress(const void* scene) {
+    return scene ? findSceneProjectByScene(static_cast<Scene*>(const_cast<void*>(scene))) : nullptr;
+}
+
 editor::SceneProject* editor::Project::findSceneProjectByScene(Scene* scene) {
     for (auto& sp : scenes) {
         if (sp.scene == scene) return &sp;
@@ -12672,6 +12715,14 @@ void editor::Project::start(uint32_t sceneId, const std::string& saveFor) {
         editor::getEditorHost().registerAlert("Cannot Play", busyReason);
         return;
     }
+
+    // the editor's startup (the Load Profiler, docs/specs/profiler-attribution.md R13): from here to
+    // the first frame after the played scene loaded; from now on loads can be late
+    loadtiming::setGameplay(true);
+    // (a load an earlier Play left open is closed first: this start is timed from now)
+    loadtiming::abandonLoad();
+    loadtiming::beginLoad(loadtiming::Kind::Startup, sceneProject->name);
+    loadtiming::phase("Play Start");
 
     // Play's Lua may now be interrupted when it runs away (Preferences > Diagnostics)
     EditorDiagnostics::setPlaying(true, sceneProject->name);
@@ -12878,6 +12929,9 @@ void editor::Project::stop(uint32_t sceneId) {
         return;
     }
     const diag::BusyScope busy("Stopping Play", 120'000);
+    loadtiming::setGameplay(false);
+    // a load Stop cut short ends here, and recording with it (the Edit mode records nothing)
+    loadtiming::abandonLoad();
     EditorDiagnostics::setPlaying(false, sceneProject->name);
     if (sceneProject->playState != ScenePlayState::STOPPED) journalPlay("stop");
     finishShaderWarmupRecording();

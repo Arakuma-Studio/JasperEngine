@@ -271,6 +271,104 @@ async def test_render_budget_counts_instanced_draws(ed: Editor):
     ed.check("No render budget for desktop" in message, f"desktop has no default: {message}")
 
 
+# ---------------------------------------------------------------------------- Render Cost per GameObject
+# docs/specs/profiler-attribution.md AC8, AC9
+
+async def test_top_objects(ed: Editor):
+    """get_render_stats top_objects on an instanced crowd: the balls' instanced draws are one batch row
+    that counts the balls and names the first, never one ball charged with all of them; the floor is its
+    own row; rows and unattributed add up to the totals and to the frame's draws by pass; every sort
+    orders by the field it names; next names the model tools."""
+    scene = await spheres(ed)
+    await ed.call("open_scene", scene=scene)
+    r = await ed.call("get_render_stats", top_objects=100, sort="triangles")
+    top = r["top_objects"]
+    rows = top["rows"]
+    ed.check(rows and len(rows) == top["objects"], f"every row (fewer than 100): {top}")
+    batches = [row for row in rows if row["kind"] == "batch"]
+    ed.check(batches and max(row["objects"] for row in batches) >= 2, f"the instanced balls are a batch row: {rows}")
+    crowd = max(batches, key=lambda row: row["objects"])
+    ed.check(crowd["name"].startswith("Batch of ") and "Ball" in crowd["name"], f"named by its first ball: {crowd}")
+    ed.check_eq(crowd.get("model"), "assets/models/sphere.gltf", f"the batch's model: {crowd}")
+    floor = [row for row in rows if row["name"] == "Floor"]
+    ed.check(floor and floor[0]["kind"] == "object" and floor[0]["objects"] == 1, f"the floor is an object row: {floor}")
+    for row in rows:
+        ed.check(row["draws"] + row["shadow_draws"] >= 1, f"a row draws: {row}")
+    draws = sum(row["draws"] + row["shadow_draws"] for row in rows) + top["unattributed"]["draws"] + top["unattributed"]["shadow_draws"]
+    tris = sum(row["triangles"] for row in rows) + top["unattributed"]["triangles"]
+    ed.check_eq(draws, top["totals"]["draws"], "rows and unattributed add up to the draws")
+    ed.check_eq(tris, top["totals"]["triangles"], "and to the triangles")
+    if r["frame"] == top["frame"]:
+        ed.check_eq(top["totals"]["draws"], sum(r["draw_calls_by_pass"].values()), "the frame's draws by pass")
+    for sort, field in (("triangles", "triangles"), ("draws", "draws"), ("shadow_draws", "shadow_draws")):
+        got = rows if sort == "triangles" else (await ed.call("get_render_stats", top_objects=100, sort=sort))["top_objects"]["rows"]
+        values = [row[field] for row in got]
+        ed.check(values == sorted(values, reverse=True), f"sort={sort} orders by {field}: {values}")
+    ed.check("inspect_models" in r.get("next", ""), f"next: {r.get('next')}")
+    await ed.check_error("get_render_stats", {"top_objects": 5, "sort": "size"}, contains="shadow_draws")
+
+
+async def test_top_objects_sprite_batch(ed: Editor):
+    """A Dynamic Batching run of ten sprites is one batch row of ten objects, not one sprite that costs
+    what ten do; next says it is a batch."""
+    red = "assets/batching/red.png"
+    await ed.call("generate_placeholder_art", path=red, width=16, height=16, shape="rect", color="#ff2020")
+    made = await ed.call("create_scene", name="SpriteCrowd", type="2D")
+    scene = made["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", select=False)
+    await ed.call("select_scene", scene=scene)
+    shot = await ed.call_raw("screenshot", {"view": "game", "max_width": 320})
+    canvas = shot.value.get("canvas") if isinstance(shot.value, dict) else None
+    ed.check(canvas and canvas.get("width"), f"the canvas: {shot.text[:200]}")
+    for i in range(10):
+        await ed.call("create_entity", scene=scene, type="sprite", name=f"Red {i}", select=False,
+                      position=[canvas["width"] / 2 - 300 + i * 60, canvas["height"] / 2, 0],
+                      values={"sprite": {"width": 40, "height": 40}, "mesh": {"submeshes[0].material.baseColorTexture": red}})
+    await ed.call("play", action="start", scene=scene)
+    try:
+        await ed.call("wait", frames=10)
+        r = await ed.call("get_render_stats", view="game", top_objects=20)
+    finally:
+        await ed.call("play", action="stop")
+    rows = r["top_objects"]["rows"]
+    batch = [row for row in rows if row["kind"] == "batch"]
+    ed.check(batch and batch[0]["objects"] == 10 and batch[0]["name"].startswith("Batch of 10"), f"one batch of ten: {rows}")
+    ed.check(not [row for row in rows if row["kind"] == "object" and row["name"] and row["name"].startswith("Red")],
+             f"no sprite charged alone: {rows}")
+    top = r["top_objects"]
+    draws = sum(row["draws"] + row["shadow_draws"] for row in rows) + top["unattributed"]["draws"] + top["unattributed"]["shadow_draws"]
+    ed.check_eq(draws, top["totals"]["draws"], "rows add up")
+    ed.check("A batch of 10 objects" in r.get("next", ""), f"next names the batch: {r.get('next')}")
+
+
+async def test_render_cost_draw_mode(ed: Editor):
+    """The Scene view's Render Cost Draw Mode: set and read back with each metric, and its picture is not
+    the Shaded one; an unknown metric names the valid ones."""
+    scene = await spheres(ed)
+    await ed.call("open_scene", scene=scene)
+    try:
+        await ed.call("set_scene_camera", scene=scene, display={"draw_mode": "shaded"})
+        await ed.call("wait", frames=5)
+        shaded = await ed.call_raw("screenshot", {"view": "scene", "scene": scene, "max_width": 640})
+        ed.check(not shaded.is_error and shaded.images, shaded.text)
+        for metric in ("draws", "triangles", "shadow_draws"):
+            r = await ed.call("set_scene_camera", scene=scene, display={"draw_mode": "render_cost", "render_cost_metric": metric})
+            ed.check_eq(r["display"]["draw_mode"], "render_cost")
+            ed.check_eq(r["display"]["render_cost_metric"], metric)
+        await ed.call("set_scene_camera", scene=scene, display={"render_cost_metric": "triangles"})
+        await ed.call("wait", frames=10)
+        cost = await ed.call_raw("screenshot", {"view": "scene", "scene": scene, "max_width": 640})
+        ed.check(not cost.is_error and cost.images, cost.text)
+        w, h, a = pngdiff.decode(shaded.images[0][0])
+        w2, h2, b = pngdiff.decode(cost.images[0][0])
+        ed.check_eq((w, h), (w2, h2), "same size")
+        changed = sum(1 for i in range(0, len(a), 4) if max(abs(a[i + c] - b[i + c]) for c in range(3)) > 24)
+        ed.check(changed > 200, f"the objects are tinted: {changed} pixels changed")
+        await ed.check_error("set_scene_camera", {"scene": scene, "display": {"render_cost_metric": "size"}}, contains="shadow_draws")
+    finally:
+        await ed.call("set_scene_camera", scene=scene, display={"draw_mode": "shaded"})
+
+
 async def rtt_row(ed: Editor, name: str, frames: int = 3) -> tuple:
     """(the render_texture_cameras row of the camera named `name`, the stats) after `frames` frames"""
     await ed.call("wait", frames=frames)

@@ -482,6 +482,7 @@ void editor::InspectorWindow::drawDefaultComponentNotes(ComponentType cpType, Sc
             ImGui::TextDisabled("No Target: the marker follows Target Point (a script may set a GameObject of the gameplay scene).");
         }
     }
+    drawPhysicsVolumeNotes(cpType, sceneProject, entities);
     if (cpType == ComponentType::OutlineComponent) {
         // an Outline draws the Mesh of its GameObject and, with Include Children, the ones below
         Scene* scene = sceneProject->scene;

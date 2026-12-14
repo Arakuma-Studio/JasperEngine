@@ -67,6 +67,7 @@ std::vector<MeshTriangles::MeshSourceView> MeshTriangles::collectMeshSourceViews
             }
         }
 
+        view.submesh = (unsigned int)i;
         if (view.vertexBuffer) views.push_back(view);
     }
 
@@ -101,7 +102,8 @@ float MeshTriangles::linearDeterminant(const Matrix4& m){
 }
 
 void MeshTriangles::appendMeshTriangles(MeshComponent* mesh, const Matrix4& toTarget,
-                                           std::vector<Vector3>& vertices, std::vector<uint32_t>& indices){
+                                           std::vector<Vector3>& vertices, std::vector<uint32_t>& indices,
+                                           std::vector<uint32_t>* triangleSlots, uint32_t slotBase){
     std::map<VertexRange, uint32_t> vertexBases;
     // a mirroring map turns the triangles inside out: wound back so they face out again
     const bool mirrored = linearDeterminant(toTarget) < 0.0f;
@@ -128,6 +130,7 @@ void MeshTriangles::appendMeshTriangles(MeshComponent* mesh, const Matrix4& toTa
                 indices.push_back(vertexBase + i);
                 indices.push_back(vertexBase + i + 1);
                 indices.push_back(vertexBase + i + 2);
+                if (triangleSlots) triangleSlots->push_back(slotBase + view.submesh);
             }
             continue;
         }
@@ -143,6 +146,7 @@ void MeshTriangles::appendMeshTriangles(MeshComponent* mesh, const Matrix4& toTa
                 }
                 indices.push_back(vertexBase + indice);
             }
+            if (triangleSlots) triangleSlots->push_back(slotBase + view.submesh);
         }
     }
 

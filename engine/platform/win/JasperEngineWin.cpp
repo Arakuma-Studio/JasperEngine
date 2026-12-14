@@ -344,6 +344,9 @@ void drawFrame() {
     beginFrame();
     Engine::systemDraw();
     endFrame();
+    // (a headless run presents nothing: its loads have no first frame)
+    if (!platformConfig().headless)
+        Engine::systemFramePresented();
 
     // not while the modal resize loop draws from its timer
     if (!inSizeMove)
@@ -432,6 +435,13 @@ int JasperEngineWin::init(int argc, char **argv) {
     if (platform.windowMode == 0)
         Engine::setStartScreenSize(config.width, config.height);
     Engine::systemInit(argc, argv, new SystemWin(&inputRouter));
+
+    // a quit asked during the start (an --input-script that cannot run, Engine.quit or
+    // System.quit in init()) found no window to close: the run ends here with its code
+    if (player::RunControl::quitRequested() || WindowWin::quitPending()) {
+        Engine::systemShutdown();
+        return player::RunControl::finish();
+    }
 
     config.resizable = platform.resizable;
     config.maximized = (platform.windowMode == 1);

@@ -827,3 +827,9 @@ case tagged `red`, a skipped case, an Edit Mode case, goldens for `level1_start`
   `data://` override and the link's layout make it, so `.text` is not equal to the base tree's. The input scripts are now a module
   (input-recorder-and-input-scripts.md Deviations): a release player whose project uses none of them
   leaves them out (lite3d `.text` -253,536 bytes); the full player keeps them.
+- **Frame-time budgets on replay cases (`replay-transport-and-benchmark.md`).** §2 put "Benchmarks
+  and frame-time budgets" out of scope; the owner asked for fixed budgets on replay cases, so a
+  Play Mode case with `replay` may declare `perf = {p50Ms, p95Ms, p99Ms, maxMs, meanMs,
+  warmupFrames}`, measured over the replay's frames and failed as kind `perf_budget` (that spec's
+  R15-R19). Budgets stay fixed numbers in the test file: nothing stores measurements or adjusts a
+  limit, and benchmarks of scenes stay the `benchmark` command's.

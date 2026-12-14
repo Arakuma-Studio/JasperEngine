@@ -115,6 +115,9 @@ namespace jasperengine {
         static int loadingHolds;
 
         static std::vector<Preload> preloads;
+        // stacks addChildScene added whose resources still load: their reads are a load the game
+        // asked for, not late ones (docs/specs/profiler-attribution.md R10)
+        static std::vector<std::pair<uint32_t, double>> additiveLoading;   // id, when added
 
         // A GameObject waiting for its move to another scene (dontDestroyOnLoad,
         // moveGameObjectToScene): the move runs at the next safe point (flushPersistentMoves)
@@ -310,6 +313,8 @@ namespace jasperengine {
 
         // Remove a stored scene pointer.
         static void removeScenePtr(uint32_t id);
+        // A scene being deleted (Scene::~Scene): every id stored with it goes
+        static void forgetScenePtr(const Scene* scene);
 
         // Every stored scene pointer (the game's created scenes, also while their scripts
         // start, before they run), by scene ID.
