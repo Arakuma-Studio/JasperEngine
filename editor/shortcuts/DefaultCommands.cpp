@@ -320,7 +320,7 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.menu("window.lighting", "Lighting", AppMenuCommand::ToggleLighting).description =
         "The scene's baked lighting: Generate Lighting, its settings, status and findings, Preview Effects";
     b.add("lighting.bakedAO", "Baked Ambient Occlusion...", C::Editor).description =
-        "Open Lighting to set up and inspect baked AO in vertex colors on selected meshes";
+        "Open Lighting to preview a baked AO texture or bake AO into vertex colors on selected meshes";
     b.menu("lighting.generate", "Generate Lighting", AppMenuCommand::GenerateLighting).description =
         "Bake the selected scene's stale and new Mixed lights (the Lighting window's Generate Lighting)";
     b.menu("window.textureSynthesis", "Texture Synthesis", AppMenuCommand::ToggleTextureSynthesis);

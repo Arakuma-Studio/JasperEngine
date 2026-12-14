@@ -53,7 +53,7 @@ async def test_group_hidden_until_enabled(ed: Editor):
 
 
 async def test_baked_ao_in_command_search(ed: Editor):
-    for query in ("baked AO", "baked ambient occlusion"):
+    for query in ("baked AO", "baked ambient occlusion", "AO texture"):
         results = (await ed.call("search_editor", query=query, limit=5))["results"]
         keys = [row["key"] for row in results]
         ed.check("command:lighting.bakedAO" in keys, f"Search opens the AO section for {query}: {keys}")
