@@ -712,9 +712,10 @@ TEST_F(CharacterControllerTest, MoveOnADeltaShorterThanJoltsMinimum){
     EXPECT_NEAR(shortMoved.y, oneMoved.y, 2.0e-3f);
 }
 
-// The same short-delta moves on a dynamic body weigh on it as the true delta does: Jolt adds the
+// Short-delta moves on a dynamic body weigh on it as the true delta does: Jolt adds the
 // character's weight x the swept time to its ground, so 20 moves of 50 us give it what one of 1 ms
-// does, not 20 ms of weight
+// does, not 20 ms of weight. The moves press down (as simpleMove's fall does): a character that
+// walks off its contact point in the move leaves no weight in Jolt
 TEST_F(CharacterControllerTest, ShortDeltaMovesWeighOnADynamicGroundByTheirDelta){
     floor();
     const Entity shortGround = body(Vector3(0.0f, 0.5f, 0.0f), Vector3(4.0f, 1.0f, 4.0f), BodyType::DYNAMIC, Quaternion::IDENTITY, 10.0f);
@@ -735,7 +736,7 @@ TEST_F(CharacterControllerTest, ShortDeltaMovesWeighOnADynamicGroundByTheirDelta
 
     constexpr int MOVES = 20;
     constexpr float SHORT_DT = 5.0e-5f;
-    const Vector3 motion(0.001f, 0.0f, 0.0f);
+    const Vector3 motion(0.0f, -0.001f, 0.0f);
     resolveTransforms();
     Input::beginFixedStep();
     Engine::setUpdateTime(SHORT_DT);
