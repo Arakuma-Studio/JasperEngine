@@ -112,6 +112,33 @@ exception (.00126 with Classic, .00182 with Medium). These comparisons use settl
 images with temporal filtering off. Check consecutive frames when choosing a setting
 for a moving shot.
 
+**Consecutive frames.** Record the rails, angled walls and stairs with each projection
+at 512×288, 60 fixed game ticks per second and intensity 1. Each of the 18 takes has
+184 frames. Reproject visible points as the camera moves. The table gives the RMS
+change in Lit luma on a 0–1 scale, weighting the six views equally.
+
+| Camera movement | Classic | Medium | Medium with Temporal Filtering |
+| --- | ---: | ---: | ---: |
+| Stationary | 0 | 0 | 0 |
+| Half a pixel per frame | .002234 | .002478 | .001571 |
+| One pixel per frame | .001535 | .002159 | .000690 |
+| Reverse at one pixel per frame | .001535 | .002159 | .000660 |
+
+Temporal filtering reduced the pooled change by 30% and 55% relative to Classic on
+the two forward moves. All three settings matched the settled frame at a camera
+cut and in the regions exposed by removing an occluder with the camera still.
+These results measure stability at the same intensity. They do not predict the
+error against a ray reference or cover simultaneous camera and object motion.
+
+**Open surfaces.** For scalar visibility, five fully open taps always resolve to white.
+The [filter](../../engine/shaderlib/cortao_filter.frag) skips the surface checks in
+that case. Bent normals still need the guide. On the perspective rails at 1280×720
+with Medium, the sum of the two filter medians fell from 1.15 to 0.55 ms. In two
+runs per implementation, the full-frame median fell from 2.85–2.86 to 2.25–2.26 ms.
+This comparison used 120 valid frames after 90 warm-up frames per condition, reversing
+the order on the second run. The GPU reported 210 MHz core and 405 MHz memory in
+these captures. Measure again on the target device and scene.
+
 ### Measured outside the engine
 
 **Verified in isolated software tests.** A scratch C++ ray caster supplied matched depth, normals
