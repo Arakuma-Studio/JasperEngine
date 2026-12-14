@@ -9010,6 +9010,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
                 if (pipelines & (PIP_MSAA | PIP_MSAA_NODEPTH)) depthPipelines |= PIP_ZPREPASS_MSAA;
             }
             if (!depthRender.endLoad(depthPipelines, depthState, msaaPipelineSamples)){
+                fallBackFromDepthNormals(variant.depthProperties);
                 return false;
             }
         }
@@ -13113,6 +13114,8 @@ bool RenderSystem::drawMeshDepth(Entity entity, MeshComponent& mesh, Transform& 
             }
 
             if (!depthRender.beginDraw(pipelineType, passNoFaceCulling(), mirroredDraw)){
+                if (pipelineType == PIP_DEPTH_NORMALS && !mesh.needVariantReload && !depthRender.isDrawWaiting())
+                    fallBackFromDepthNormals(mesh.submeshes[i].depthShaderProperties);
                 // a submesh without this depth program is left out of a pre-pass (its scene
                 // gives every mesh one when a pass needs them all: updateSceneInputPrograms);
                 // reloading would not give it one and would leave the mesh out of its colour
@@ -22761,6 +22764,14 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
                 && fixedResolutionFilter() == TextureFilter::NEAREST))
             postLinearSampler.destroyTexture();
     }
+    // Building a depth variant can change the vertex inputs. Its new pipeline
+    // may still be warming after the shaders are ready. Do not feed partial
+    // geometry to the estimator or retain it in a later frame's history.
+    auto skippedDepthDraws = [](){
+        return SystemRender::getUniformSkippedDraws() + SystemRender::getDescriptorSkippedDraws() +
+               ObjectRender::getWaitingDrawCount();
+    };
+    bool gbufferComplete = true;
     bool useSSR = false;
     FramebufferRender* ssrDestination = nullptr;
     // the view's SSR stats are this frame's: none until its G-buffer pass runs (get_render_stats)
@@ -22781,7 +22792,9 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             sh = rv().fixedResHeight;
         }
         if (ssrLoaded && ensureSSRFramebuffers(sw, sh) && ensureGBufferFramebuffer(sw, sh)){
+            const uint64_t before = qualitySSAO ? skippedDepthDraws() : 0;
             renderGBufferPass(camera);
+            gbufferComplete = !qualitySSAO || skippedDepthDraws() == before;
             useSSR = true;
         }
     }
@@ -22818,7 +22831,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     const bool useCortao = useSSAO && scene->getSSAOMethod() == SSAOMethod::CORTAO;
     const bool checkGBuffer = (sceneInputs & ShaderRequire_SceneDepth) || useSSAO || postSettings().cavityEnabled ||
         !scene->getPostProcessPasses().empty();
-    const bool gbufferMatches = gbufferDepth && checkGBuffer &&
+    const bool gbufferMatches = gbufferDepth && gbufferComplete && checkGBuffer &&
         (gbufferDepthMismatch.empty() || !hasVisibleGBufferDepthMismatch(camera, isMainCamera ? 0 : -1));
     TextureRender* sharedSceneDepth = gbufferMatches && ((sceneInputs & ShaderRequire_SceneDepth) || useSSAO) ? gbufferDepth : nullptr;
 
@@ -22990,13 +23003,18 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         const unsigned int width = (unsigned int)sceneInputViewport.getWidth();
         const unsigned int height = (unsigned int)sceneInputViewport.getHeight();
         const bool postReadsDepth = usePostProcess && postProcessNeedsDepth;
+        bool depthComplete = true;
         // A chain that asks only for depth needs neither AO output target. The
         // pre-pass is shared with Cavity and on a G-buffer mismatch with scene depth.
         if (useSSAO || postReadsDepth){
             postDepth = gbufferMatches ? gbufferDepth : nullptr;
             if (!postDepth && ensureSSAODepth(width, height)){
+                const uint64_t before = useSSAO ? skippedDepthDraws() : 0;
                 renderOpaqueDepth(camera, rv().ssaoDepthFramebuffer, width, height, 0, &rv().lodView,
                                   perCameraMVP ? &cameraTransform : nullptr);
+                depthComplete = !useSSAO || (skippedDepthDraws() == before && (!passPrepassNormals || cavityNormalPrograms));
+                if (!depthComplete)
+                    useCavity = false;
                 postDepth = &rv().ssaoDepthFramebuffer.getRender().getColorTexture();
                 sharedSceneDepth = postDepth;
             }
@@ -23004,7 +23022,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         if (rv().ssaoDepthFramebuffer.isCreated() && (!postDepth || postDepth == gbufferDepth))
             rv().ssaoDepthFramebuffer.destroy();
 
-        if (useSSAO){
+        if (useSSAO && depthComplete){
             postVisibility = renderSSAO(camera, postDepth, gbufferMatches, usePostProcess && postProcessNeedsSSAO);
             lit_frame_t& lit = passLitFrameBlocks[POST_BLEND_OWN].lit;
             lit.viewport_ssao_envRotation.x = ps().fs_lighting.viewportInfo.x = width ? 1.0f / (float)width : 0.0f;
