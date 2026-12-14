@@ -826,6 +826,37 @@ async def test_a_script_assigns_a_mesh_asset(ed: Editor):
     ed.check(abs(value["width"] - 3.0) < 0.01, f"the torus (radius 1, ring 0.5) at once: {r}")
 
 
+async def finished_mesh_job(ed: Editor, job_id: str):
+    for _ in range(600):
+        job = await ed.call_raw("get_job", {"job_id": job_id})
+        if job.value["status"] != "running":
+            break
+        await asyncio.sleep(0.1)
+    ed.check_eq(job.value["status"], "succeeded", job.text)
+    return job
+
+
+async def test_baked_ao_jobs_snapshot_the_target_before_a_rename(ed: Editor):
+    """The batch renames the receiver before the main thread handles either job's completion."""
+    sid = (await ed.call("create_scene", name="AOJobSnapshot", type="3D"))["scene"]["id"]
+    await ed.call("select_scene", scene=sid)
+    floor = (await ed.call("create_entity", scene=sid, type="plane", name="Before"))["entity_id"]
+    target = {"scene": sid, "entity": floor, "dry_run": True, "wait": False}
+    batch = await ed.batch([
+        ("edit_mesh_colors", {**target, "ops": [{"op": "bake_ao", "channels": "a", "rays": 4}]}),
+        ("bake_mesh_colors", {**target, "output": "ambient_occlusion", "size": 16, "rays": 4}),
+        ("rename_entity", {"scene": sid, "entity": floor, "name": "After"}),
+    ])
+    ed.check_eq(batch["succeeded"], 3, f"{batch}")
+    for started in batch["results"][:2]:
+        job = await finished_mesh_job(ed, started["structured"]["job_id"])
+        entity = job.value["result"]["entity"]
+        ed.check_eq(entity["name"], "Before", f"{started['tool']} identifies its original input")
+        ed.check_eq(entity["id"], floor, "the submitted receiver")
+    current = await ed.call("get_entity", scene=sid, entity=floor, detail="summary")
+    ed.check_eq(current["name"], "After", "the rename took effect")
+
+
 async def test_baked_ao_reads_lit_mask_before_baking(ed: Editor):
     """The channel the material reads is independent of whether the mesh has been painted."""
     sid = (await ed.call("create_scene", name="VertexAO", type="3D"))["scene"]["id"]
@@ -855,7 +886,7 @@ async def test_baked_ao_reads_lit_mask_before_baking(ed: Editor):
     stats = (await ed.call("sample_mesh_colors", scene=sid, entity=floor))["targets"][0]["stats"]
     ed.check(stats["max"][1] < 0.5, f"the roof covers the receiver: {stats}")
     ed.check_eq([stats["min"][i] for i in (0, 2, 3)], [1, 1, 1], "the other channels are untouched")
-    await ed.call("undo", scene=sid)
+    await ed.call("undo", scene=sid, expect_top_id=result["undo"]["id"])
     ed.check_eq(await target(), info, "one undo restores the unpainted mesh and keeps the material")
 
 
@@ -880,12 +911,7 @@ async def test_baked_ao_texture_preview_guard_and_assignment(ed: Editor):
     file = ed.project / path
     before = await occlusion_texture()
     queued = await ed.call(tool, args, dry_run=True, size=257, rays=1, wait=False)
-    for _ in range(600):
-        job = await ed.call_raw("get_job", {"job_id": queued["job_id"]})
-        if job.value["status"] != "running":
-            break
-        await asyncio.sleep(0.1)
-    ed.check_eq(job.value["status"], "succeeded", job.text)
+    job = await finished_mesh_job(ed, queued["job_id"])
     isolated = job.value["result"]
     ed.check_eq(isolated["stats"]["min"], 1, "self scope ignores the block")
     ed.check(job.images and pngdiff.decode(job.images[0][0])[:2] == (256, 256), "get_job returns a bounded preview")
@@ -915,7 +941,7 @@ async def test_baked_ao_texture_preview_guard_and_assignment(ed: Editor):
     ed.check(pngdiff.decode(file.read_bytes())[2] == rgba, "the preview matches every exported pixel")
     ed.check(path in str(await occlusion_texture()), "the material uses the new texture")
     ed.check(not (await ed.call("get_entity", scene=sid, entity=floor))["vertex_colors"][0]["painted"], "still unpainted")
-    await ed.call("undo", scene=sid)
+    await ed.call("undo", scene=sid, expect_top_id=result["undo"]["id"])
     ed.check_eq(await occlusion_texture(), before, "one undo restores the material")
     ed.check(file.is_file(), "undo leaves the exported asset in place")
     await ed.call("redo", scene=sid)
