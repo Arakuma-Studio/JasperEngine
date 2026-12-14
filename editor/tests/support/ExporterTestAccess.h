@@ -91,15 +91,16 @@ namespace jasperengine::editor {
         }
         static const char* vfxLicensePath() { return Exporter::vfxLicensePath(); }
 
-        // A Desktop build without optional shaders, from its SDK copy through the final output.
+        // The notice step without optional shaders. Only Desktop also copies to a loose game folder.
         static bool exportLicenses(Exporter& exporter, Project& project, const std::filesystem::path& targetDir,
-                                   const std::filesystem::path& destinationDir, std::string& error) {
+                                   const std::filesystem::path& destinationDir, std::string& error, ExportMode mode, bool androidCompile = false) {
             exporter.project = &project;
             exporter.settings = &project;
-            exporter.config.mode = ExportMode::Desktop;
+            exporter.config.mode = mode;
+            exporter.androidCompile = androidCompile;
             exporter.config.targetDir = targetDir;
             exporter.config.destinationDir = destinationDir;
-            const bool ok = exporter.writeEffectLicense() && exporter.copyLicenses();
+            const bool ok = exporter.writeEffectLicense() && (mode != ExportMode::Desktop || exporter.copyLicenses());
             error = exporter.getProgress().errorMessage;
             return ok;
         }
