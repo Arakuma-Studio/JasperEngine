@@ -96,15 +96,26 @@ TEST_F(GpuTimerGpu, EveryPassIsTimed){
     EXPECT_FALSE(list.gpuPending) << "resolved " << timer.resolvedCommits << ", dropped (overflow " << timer.droppedOverflow
                                   << ", disjoint " << timer.droppedDisjoint << "), " << list.passes.size() << " passes";
     ASSERT_TRUE(list.gpuFrameValid);
+    // a device without per-pass timers (Metal without stage-boundary counter sampling) times the frame
+    // and says why its passes have none; every other device times each pass
+    const bool passesTimed = timer.passReason.empty();
+    if (!passesTimed){
+        EXPECT_EQ(timer.passReason, "device_unsupported");
+    }
     double sum = 0.0;
     for (const PassRecord& pass : list.passes){
         if (!pass.executed)
             continue;
-        EXPECT_TRUE(pass.gpuValid) << pass.label;
+        EXPECT_EQ(pass.gpuValid, passesTimed) << pass.label << " (" << timer.passReason << ")";
         EXPECT_GE(pass.gpuMs, 0.0) << pass.label;
         sum += pass.gpuMs;
     }
-    EXPECT_GT(sum, 0.0);
+    if (passesTimed){
+        EXPECT_GT(sum, 0.0);
+    }else{
+        EXPECT_EQ(sum, 0.0);
+        EXPECT_GT(list.gpuFrameMs, 0.0);
+    }
     // pass times fit in the frame (the GL family's frame is their sum)
     EXPECT_LE(sum, list.gpuFrameMs * 1.05 + 1e-6);
     const GpuTimingState state = SystemRender::getGpuTimingState();

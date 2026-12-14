@@ -116,9 +116,26 @@ step_tests() {
     mkdir -p "$RESULTS"
     # the GPU suites need a device (Linux runs them on llvmpipe/lavapipe, docs/testing.md); the
     # minimum counts are tools/build.sh's (AC7 of S02), the skip limit its 0
+    local parallel="${TEST_PARALLEL:-1}"
+    [[ "$parallel" =~ ^[1-9][0-9]*$ ]] || ci_usage "TEST_PARALLEL must be a positive number (got '$parallel')"
     for suite in $suites; do
         local binary="$core" minimum=CORE_MIN_TESTS
         [[ "$suite" == editor ]] && binary="$editor" minimum=EDITOR_MIN_TESTS
+        if [[ "$parallel" -gt 1 ]]; then
+            local timeout_args=()
+            [[ -n "${TEST_TIMEOUT:-}" ]] && timeout_args=(--timeout "$TEST_TIMEOUT")
+            "$PY" -I tools/ci/unit_split.py run \
+                --binary "$binary" \
+                --result-prefix "$RESULTS/$suite-windows" \
+                --parallel "$parallel" \
+                --timings tools/ci/unit-timings.json \
+                --min-tests "$(ci_min_tests "$minimum")" \
+                --max-skipped 0 \
+                --allow-skip-reason 'count(s)? allocations|allocation counter' \
+                ${timeout_args[@]+"${timeout_args[@]}"} \
+                -- --gtest_filter="$(ci_gtest_filter)" || status=1
+            continue
+        fi
         rm -f "$RESULTS/$suite-windows.xml"
         local run=("$binary" --gtest_filter="$(ci_gtest_filter)" --gtest_output=xml:"$RESULTS/$suite-windows.xml")
         if [[ -n "${TEST_TIMEOUT:-}" ]]; then

@@ -2646,6 +2646,9 @@ namespace{
 }
 
 bool Engine::isSettledForCapture(){
+    uint64_t rebound = 0;
+    if (TextureDataPool::getLoadReplacedFrame(rebound) && rebound + 1 >= SystemRender::getFrameCount())
+        return false;
     return ShaderPool::isCreationIdle() && TextureDataPool::getLoadingCount() == 0 && TextureDataPool::getPendingReplacementCount() == 0;
 }
 

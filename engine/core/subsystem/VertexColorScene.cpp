@@ -206,7 +206,7 @@ namespace jasperengine::vertexcolor::detail {
         return true;
     }
 
-    bool readAttribute(const AttributeSource& source, uint32_t vertex, unsigned int elements, float* out) {
+    bool readAttribute(const AttributeSource& source, uint32_t vertex, unsigned int elements, float* out, bool preserveNonFinite) {
         if (!source) return false;
         const Attribute& attribute = source.attribute;
         const AttributeDataType type = attribute.getDataType();
@@ -232,7 +232,7 @@ namespace jasperengine::vertexcolor::detail {
                 case AttributeDataType::UNSIGNED_BYTE: out[e] = normalized ? *v / 255.0f : (float)*v; break;
                 default: return false;
             }
-            if (!std::isfinite(out[e])) out[e] = 0.0f;
+            if (!preserveNonFinite && !std::isfinite(out[e])) out[e] = 0.0f;
         }
         return true;
     }
