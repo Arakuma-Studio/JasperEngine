@@ -385,12 +385,6 @@ set(YAML_CPP_BUILD_TOOLS OFF CACHE BOOL "Enable parse tools" FORCE) # For yaml-c
 
 set(GENERATED_DIR "${CMAKE_BINARY_DIR}/generated")
 
-configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/${EDITOR_DIR}/EditorVersion.h.in"
-    "${GENERATED_DIR}/EditorVersion.h"
-    @ONLY
-)
-
 # MCP agent reference docs (docs/mcp/guide/*.md, docs/unity-glossary.md) embedded in the editor
 # and served as jasper://docs/<name> (editor/mcp/tools/DocsTools.cpp)
 file(GLOB MCP_GUIDE_DOCS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/docs/mcp/guide/*.md")
@@ -1273,6 +1267,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/ParticleEffectTiming.cpp
     ${EDITOR_DIR}/util/ParticleMigrationReport.cpp
     ${EDITOR_DIR}/util/LatticeTrackKeys.cpp
+    ${EDITOR_DIR}/EditorVersion.cpp
     ${EDITOR_DIR}/util/EditorFingerprint.cpp
     ${EDITOR_DIR}/util/EditorScripts.cpp
     ${EDITOR_DIR}/util/ExternalCodeEditor.cpp
@@ -1936,6 +1931,11 @@ include(${EDITOR_DIR}/tilemap/ValueEditorSources.cmake)
 include(${EDITOR_DIR}/tilemap/LevelCheckSources.cmake)
 # component Presets and the Preset Manager (scene-check-presets-build-content R6-R11)
 include(${EDITOR_DIR}/preset/PresetSources.cmake)
+
+# The editor version string on this one file only so a new commit SHA does not recompile its 33 callers
+set_source_files_properties(${EDITOR_DIR}/EditorVersion.cpp PROPERTIES
+    COMPILE_DEFINITIONS "JASPERENGINE_EDITOR_VERSION_LITERAL=\"${JASPERENGINE_EDITOR_VERSION}\""
+    SKIP_UNITY_BUILD_INCLUSION ON)
 
 # The engine build C++ script libraries must be made for (S23 toolchain fingerprint): the
 # editor version, on this one file (as on the engine's ToolchainFingerprint.cpp)
