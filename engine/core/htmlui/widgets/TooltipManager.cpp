@@ -50,9 +50,10 @@ namespace {
         return value;
     }
 
+    // leaked (#1072), as sessions(): a document unloaded by the exit handlers still finds it
     std::unordered_map<const Rml::ElementDocument*, TooltipConfig>& configs(){
-        static std::unordered_map<const Rml::ElementDocument*, TooltipConfig> value;
-        return value;
+        static auto* value = new std::unordered_map<const Rml::ElementDocument*, TooltipConfig>();
+        return *value;
     }
 
     Rml::Property px(float value){
@@ -556,9 +557,10 @@ namespace {
         double hiddenAt = -std::numeric_limits<double>::infinity();
     };
 
+    // leaked (#1072): a document unloaded by the exit handlers (a static UIDocument's) still finds it
     std::unordered_map<Rml::Context*, std::unique_ptr<TooltipSession>>& sessions(){
-        static std::unordered_map<Rml::Context*, std::unique_ptr<TooltipSession>> value;
-        return value;
+        static auto* value = new std::unordered_map<Rml::Context*, std::unique_ptr<TooltipSession>>();
+        return *value;
     }
 
     TooltipSession* sessionOf(Rml::Context* context, bool create){
