@@ -1364,6 +1364,8 @@ void RenderSystem::destroy(){
     cavityNormalPrograms = false;
     cavityNormalsPending = false;
     cavityNormalsFailed = false;
+    cortaoNormalsRequested = false;
+    failedNormalsShader = {};
     destroySSAO();
     destroySSR();
     destroyBlit();
@@ -8282,7 +8284,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
             if (!mesh.submeshes[i].depthShader->isCreated()){
                 const bool failed = ShaderPool::isShaderBuildFailed(ShaderType::DEPTH, mesh.submeshes[i].depthShaderProperties,
                                                                    mesh.submeshes[i].customDepthShaderId);
-                if (failed && fallBackFromDepthNormals(variant.depthProperties)){
+                if (failed && fallBackFromDepthNormals(variant.depthProperties, mesh.submeshes[i].customDepthShaderId)){
                     // Retry this first load with the ordinary program. A failed
                     // handle would make the load tracker report a settled mesh.
                     mesh.submeshes[i].depthShader.reset();
@@ -13675,9 +13677,20 @@ void RenderSystem::updateCavity(){
     const bool enabled = settings.cavityEnabled;
     // one global depth-variant change per toggle ('Cvn'); every mesh keeps drawing its old
     // depth programs until its new ones are built, and the pre-pass normals wait for them all
-    const bool needsNormals = enabled || (qualitySSAO && scene->getSSAOMethod() == SSAOMethod::CORTAO);
-    if (!needsNormals)
-        cavityNormalsFailed = false;
+    const bool cortao = qualitySSAO && scene->getSSAOMethod() == SSAOMethod::CORTAO;
+    const bool needsNormals = enabled || cortao;
+    // Cavity may keep asking for normals across an AO toggle. A broken variant
+    // stays latched until the pool invalidates that exact key or the artist
+    // explicitly requests CORTAO again. A failed pipeline has no shader key.
+    if (cavityNormalsFailed){
+        if (!needsNormals || (cortao && !cortaoNormalsRequested) ||
+                (failedNormalsShader.properties && !ShaderPool::isShaderBuildFailed(
+                     ShaderType::DEPTH, failedNormalsShader.properties, failedNormalsShader.customId))){
+            cavityNormalsFailed = false;
+            failedNormalsShader = {};
+        }
+    }
+    cortaoNormalsRequested = cortao;
     const bool requestNormals = needsNormals && !cavityNormalsFailed;
     if (requestNormals != cavityNormalPrograms){
         cavityNormalPrograms = requestNormals;
@@ -13762,7 +13775,7 @@ bool RenderSystem::cavityNormalProgramsReady(){
     return true;
 }
 
-bool RenderSystem::fallBackFromDepthNormals(uint64_t properties){
+bool RenderSystem::fallBackFromDepthNormals(uint64_t properties, std::optional<uint16_t> failedShaderId){
     if (!(properties & ShaderPool::getDepthNormalsProperty()) || !qualitySSAO || scene->getSSAOMethod() != SSAOMethod::CORTAO)
         return false;
     // Every caster in one prepass must agree on its attachments. Failure
@@ -13770,6 +13783,8 @@ bool RenderSystem::fallBackFromDepthNormals(uint64_t properties){
     // Matching SSR views can still run both effects from their G-buffer.
     if (!cavityNormalsFailed){
         cavityNormalsFailed = true;
+        if (failedShaderId)
+            failedNormalsShader = ShaderPool::getShaderKey(ShaderType::DEPTH, properties, *failedShaderId);
         cavityNormalPrograms = false;
         cavityNormalsPending = false;
         needReloadMeshVariants();
@@ -18988,7 +19003,7 @@ bool RenderSystem::meshVariantShadersReady(Entity entity, MeshComponent& mesh, c
         const bool failed = ShaderPool::isShaderBuildFailed(type, properties, customId);
         // Keep the loaded mesh until ordinary depth is ready. Optional
         // instancing programs (render == nullptr) can still draw unbatched.
-        if (failed && render && type == ShaderType::DEPTH && fallBackFromDepthNormals(properties))
+        if (failed && render && type == ShaderType::DEPTH && fallBackFromDepthNormals(properties, customId))
             return false;
         return failed;
     };

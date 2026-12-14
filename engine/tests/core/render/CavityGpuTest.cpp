@@ -856,6 +856,22 @@ namespace {
             if (!startWithClassic)
                 classic = classicFrame();
             EXPECT_EQ(cavityDifferenceOf(classic, fallback).maxDiff, 0);
+            if (startWithClassic){
+                // A repaired shader must reach both consumers without toggling
+                // a scene setting or recompiling a broken program each frame.
+                scene.setPostProcessing(cavityOn(CavityType::BOTH));
+                GpuEnvironment::drawFrames(3);
+                EXPECT_EQ(attempts.load(), 1);
+                EXPECT_STREQ(ao().effective, "classic");
+                ShaderPool::setShaderBuilder(nullptr);
+                ShaderPool::remove(ShaderType::DEPTH, properties);
+                ASSERT_TRUE(GpuEnvironment::runFrames([this](){
+                    return ao().active && std::string_view(ao().effective) == "cortao" && status().active;
+                }, 120));
+                EXPECT_EQ(prepassColors(), 2);
+                EXPECT_STREQ(ao().normalSource, "prepass");
+                EXPECT_STREQ(status().normals, "prepass");
+            }
             const LogCapture captured = LogCapture::sinceTestStart();
             EXPECT_EQ(captured.errors().size(), 1u) << captured.describeErrors();
             EXPECT_TRUE(captured.contains("Shader build failed: " + ShaderPool::getShaderStr(ShaderType::DEPTH, properties)));

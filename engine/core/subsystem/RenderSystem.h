@@ -2286,7 +2286,9 @@ namespace jasperengine{
 		// pre-pass with the 'Cvn' programs' normals attachment)
 		bool cavityNormalPrograms = false;   // the meshes load 'Cvn' depth programs (MeshShaderEnvironment::cavityNormals)
 		bool cavityNormalsPending = false;   // since that switched on, until every loaded mesh has them
-		bool cavityNormalsFailed = false;    // use ordinary depth until normals are requested again
+		bool cavityNormalsFailed = false;    // ordinary depth until a new request or shader invalidation
+		bool cortaoNormalsRequested = false;
+		ShaderKey failedNormalsShader;
 		std::shared_ptr<ShaderRender> cavityShader;
 		uint64_t cavityProperties = 0;       // of cavityShader ('Scr', 'Wld')
 		ObjectRender cavityRender;
@@ -3977,7 +3979,7 @@ namespace jasperengine{
 		void destroyCavity();
 		// every loaded mesh draws with the depth programs cavityNormalPrograms asks for
 		bool cavityNormalProgramsReady();
-		bool fallBackFromDepthNormals(uint64_t properties);
+		bool fallBackFromDepthNormals(uint64_t properties, std::optional<uint16_t> failedShaderId = {});
 		// the multiply over the opaque scene, inside the colour pass (depth: the packed depth
 		// normals came with; normalsFine: the G-buffer's second half, else unused); false when
 		// it drew nothing (its variant still waits)
