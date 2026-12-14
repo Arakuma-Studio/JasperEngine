@@ -20,6 +20,7 @@
 #include "subsystem/RenderSystem.h"
 #include "texture/Texture.h"
 #include "texture/TextureData.h"
+#include "thread/ResourceProgress.h"
 
 #include "LogCapture.h"
 
@@ -31,6 +32,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -634,6 +636,93 @@ TEST_F(SceneLoad, APreloadOfTheNextSceneSurvivesTheSwitch){
         SceneManager::updateLoading();
         return !images.anyLoading();
     });
+    TextureDataPool::remove(id);
+}
+
+// A file's decode a switch stopped, still running when the same image is asked for again: the new
+// build has a progress entry of its own, which the stopped build's end (its join completing, a
+// cancelled read failing) does not take away. Else Engine's "a resource is still building" reads
+// false while the new one runs, and a scene load waiting on it can be given up on early (#1137)
+TEST_F(SceneLoad, ABuildStoppedByASwitchEndsOnlyItsOwnProgress){
+    const std::string path = JASPER_TEST_REPO_DIR "/engine/tests/core/fixtures/particles/textures/spark.png";
+    // the decodes of the file: the first waits for `first`, the next for `second`
+    struct Gates {
+        std::mutex mutex;
+        std::condition_variable changed;
+        int entered = 0;
+        bool first = false;
+        bool second = false;
+    };
+    auto gates = std::make_shared<Gates>();
+    auto open = [gates](bool Gates::*gate){
+        {
+            std::lock_guard<std::mutex> lock(gates->mutex);
+            gates->*gate = true;
+        }
+        gates->changed.notify_all();
+    };
+    auto entered = [gates](){
+        std::lock_guard<std::mutex> lock(gates->mutex);
+        return gates->entered;
+    };
+    struct Restore {
+        std::function<void()> openAll;
+        const bool async = Engine::isAsyncLoading();
+        ~Restore(){
+            openAll();
+            TextureDataPool::setDecodeHookForTesting(nullptr);
+            Engine::setAsyncLoading(async);
+        }
+    } restore{[open](){ open(&Gates::first); open(&Gates::second); }};
+    Engine::setAsyncLoading(true);
+    TextureDataPool::setDecodeHookForTesting([gates](const std::string& decoded){
+        if (decoded.find("spark.png") == std::string::npos)
+            return;
+        std::unique_lock<std::mutex> lock(gates->mutex);
+        const int n = ++gates->entered;
+        gates->changed.notify_all();
+        gates->changed.wait(lock, [&gates, n](){ return n == 1 ? gates->first : gates->second; });
+    });
+    auto sparkBuilding = [](){
+        for (const ResourceBuildInfo& build : ResourceProgress::getAllActiveBuilds())
+            if (build.name == "spark.png")
+                return true;
+        return false;
+    };
+
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadLeft"));
+    loadFrame();
+    Texture left;
+    left.setPath(path);
+    const std::string id = left.getId();
+    // (another test may have loaded the file)
+    TextureDataPool::remove(id);
+    ASSERT_EQ(left.load().state, ResourceLoadState::Loading);
+    ASSERT_TRUE(poolFramesUntil([&entered](){ return entered() >= 1; }, 30.0)) << "the decode never started";
+    left.destroy();
+
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadNext"));
+    SceneManager::applyPendingLoad();
+    SceneManager::updateLoading();
+    ASSERT_EQ(TextureDataPool::getStoppingCount(), 1u) << "the running decode was not set aside";
+
+    Texture again;
+    again.setPath(path);
+    ASSERT_EQ(again.load().state, ResourceLoadState::Loading);
+    EXPECT_TRUE(sparkBuilding());
+
+    // the stopped decode ends first
+    open(&Gates::first);
+    ASSERT_TRUE(poolFramesUntil([](){ return TextureDataPool::getStoppingCount() == 0; }));
+    EXPECT_TRUE(sparkBuilding()) << "the stopped build's end took the new build's progress entry";
+    EXPECT_TRUE(TextureDataPool::isLoading(id));
+    EXPECT_GT(TextureDataPool::getLoadingCount(), 0u);
+
+    open(&Gates::second);
+    EXPECT_EQ(loadUntilSettled(again), ResourceLoadState::Finished);
+    EXPECT_FALSE(sparkBuilding()) << "the new build's entry outlived it";
+
+    again.destroy();
     TextureDataPool::remove(id);
 }
 

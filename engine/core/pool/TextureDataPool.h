@@ -113,6 +113,8 @@ namespace jasperengine{
             uint64_t asked = 0;
             // a generator's job (loadGenerated): nothing it depends on
             bool generated = false;
+            // its ResourceProgress entry (a file's load; 0: none)
+            uint64_t buildId = 0;
             // its age in a stalled wait's message
             std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
         };
@@ -202,6 +204,9 @@ namespace jasperengine{
         static size_t cancelUnaskedLoads();
         // the stopped loads still running on a worker
         static size_t getStoppingCount();
+        // tests: called on the worker at the start of every async file decode, with its path (a test
+        // holds one there); nullptr removes it
+        static void setDecodeHookForTesting(std::function<void(const std::string& path)> hook);
 
         static void requestShutdown();
         // re-allows async loads after a recreated view
