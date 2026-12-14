@@ -9190,7 +9190,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     // what its shaders read of the scene (phase 3): the camera passes drawing it make them
     uint32_t sceneInputs = 0;
     uint32_t blendedSceneInputs = 0;
-    bool customDepthOpaque = false;
+    bool opaqueDepthMismatch = false;
     for (int i = 0; i < mesh.numSubmeshes; i++){
         const SubmeshShaderInputs& inputs = submeshLoads[i].shaderInputs;
         uint32_t submeshInputs = 0;
@@ -9215,7 +9215,11 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
                 (submesh.customVSDepthParams.slot != -1 || submesh.customFSDepthParams.slot != -1 ||
                  submesh.depthLibraryBindings.slotVSFrame != -1 || submesh.depthLibraryBindings.slotFSFrame != -1 ||
                  !submesh.depthLibraryBindings.textures.empty()))
-            customDepthOpaque = true;
+            opaqueDepthMismatch = true;
+        // The stencil-less G-buffer draws a masked reader everywhere. The
+        // depth prepass omits it so hidden pixels cannot become occluders.
+        if (submesh.stencilTested && !submesh.skipsScreenEffects && submesh.gbufferShader)
+            opaqueDepthMismatch = true;
     }
     mesh.sceneInputs = sceneInputs & ShaderRequire_SceneInputs;
     // a water (layering, render/WaterLayering.h) and a planar reflection reader (the reflection
@@ -9275,7 +9279,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     mesh.sceneInputsPredicted = false;
     // what the G-buffer's depth would leave out or draw elsewhere, so a pass reading the
     // scene depth does not take it from there
-    setGBufferDepthMismatch(entity, (customDepthOpaque && !mesh.isTransparent()) || mesh.splitQueues);
+    setGBufferDepthMismatch(entity, (opaqueDepthMismatch && !mesh.isTransparent()) || mesh.splitQueues);
 
     trimSmoothNormals(mesh);
 
@@ -22820,10 +22824,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     if (isMainCamera && !useSSR)
         releaseSSRTargets();
 
-    // the packed opaque depth of this pass another effect draws (the G-buffer, the SSAO or
-    // post-process depth pre-pass), which the scene inputs then reuse. Not the G-buffer's when
-    // it draws a visible opaque mesh differently (built-in programs: no library displacement or
-    // clipping; no split mesh's opaque submeshes): then the pass makes its own.
+    // Reuse packed opaque depth from the G-buffer only when the visible geometry
+    // matches the depth prepass, including displacement, clipping and stencil.
     TextureRender* gbufferDepth = useSSR ? &rv().gbufferFramebuffer.getRender().getColorAttachmentTexture(0) : nullptr;
     rv().currentSSAOTexture = nullptr;
     const bool allowSSAO = isMainCamera && passWorld && !rv().ssaoBypass && QualityResolver::ssao(scene->isSSAOEnabled());

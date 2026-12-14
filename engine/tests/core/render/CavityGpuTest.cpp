@@ -2550,6 +2550,43 @@ TEST_F(CortaoGpu, LetterboxingAndCameraTexturesUseTheirOwnCoordinates){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+TEST_F(CortaoGpu, GBufferStencilReadersUseTheMatchingPrepass){
+    JASPER_REQUIRE_GPU();
+    orthoView(320, 180);
+    scene.setSSREnabled(true);
+    scene.setSSRMaxSteps(8);
+    scene.setSSRIntensity(0.0f);
+    Primitive floor(&scene), card(&scene);
+    floor.createPlane(4.0f, 4.0f);
+    floor.setMaterial(CavityShowcase::litMaterial(0.7f, 0.7f, 0.7f));
+    card.createWall(2.4f, 0.5f);
+    card.setPosition(0.0f, 0.25f, 0.0f);
+    const Material solid = cavityUnlit(0.0f, 1.0f, 0.0f);
+    Material masked = solid;
+    // No writer marks these pixels. Only the stencil-less G-buffer sees the card.
+    masked.stencil.compare = MaterialStencilCompare::EQUAL;
+    masked.stencil.ref = 16;
+    masked.stencil.readMask = 0xF0;
+    masked.stencil.writeMask = 0;
+    card.setMaterial(masked);
+    ASSERT_TRUE(ready());
+    ASSERT_TRUE(scene.getComponent<MeshComponent>(card.getEntity()).submeshes[0].stencilTested);
+    EXPECT_STREQ(ao().normalSource, "prepass");
+    EXPECT_EQ(prepassColors(), 2);
+    const CavityFrame hidden = cavityReadTarget();
+    ASSERT_TRUE(hidden.valid());
+    EXPECT_GE(row(hidden, 160, 92), 254.0) << "a stencil-hidden card darkened the floor";
+
+    card.setMaterial(solid);
+    ASSERT_TRUE(ready());
+    EXPECT_STREQ(ao().normalSource, "gbuffer");
+    EXPECT_EQ(prepassColors(), 0);
+    const CavityFrame visible = cavityReadTarget();
+    ASSERT_TRUE(visible.valid());
+    EXPECT_LT(row(visible, 160, 92), 220.0);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 TEST_F(CortaoGpu, GBufferExcludesMeshesShowingTheCamerasOwnTexture){
     JASPER_REQUIRE_GPU();
     orthoView(320, 180);
