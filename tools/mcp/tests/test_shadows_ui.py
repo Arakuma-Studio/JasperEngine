@@ -464,6 +464,36 @@ async def test_screen_ao_inspector_compare_and_inspect(ed: Editor):
     await ui.click_item("Raw AO", "Frame Debugger")
     await ui.wait_probe("frame_debugger.preview." + stats["raw_pass"])
     await editor_shot(ed, "screen_ao_raw")
+
+    # Keep the live debugger on Raw. Concurrent readers contend for its single
+    # preview target. Half resolution distinguishes the passes even in a white mask.
+    stats = await frame(view="game")
+    raw_size = (stats["width"], stats["height"])
+    final_size = (stats["output_width"], stats["output_height"])
+    ed.check(raw_size != final_size, f"separate raw and resolved sizes: {stats}")
+
+    async def capture(view, label, mode, attachment="color0"):
+        return await ed.call_raw("capture_pass_output", {"view": view, "pass": label, "mode": mode,
+                                                         "attachment": attachment, "max_width": 128})
+
+    cases = [("game", stats["final_pass"], "r", final_size), ("game", stats["final_pass"], "g", final_size),
+             ("game", stats["raw_pass"], "r", raw_size)]
+    if both:
+        scene_stats = await frame(view="scene")
+        cases.append(("scene", scene_stats["final_pass"], "r", (scene_stats["output_width"], scene_stats["output_height"])))
+    replies = await asyncio.gather(*(capture(view, label, mode) for view, label, mode, _ in cases),
+                                   capture("game", stats["final_pass"], "r", attachment="color1"))
+    for (view, _, mode, size), reply in zip(cases, replies[:-1]):
+        ed.check(not reply.is_error and reply.images, f"each concurrent preview returns its own image: {reply.text}")
+        ed.check_eq(reply.value["view"], view)
+        ed.check_eq((reply.value["source_width"], reply.value["source_height"]), size, "the pass that actually drew")
+        rgba = pngdiff.decode(reply.images[0][0])[2]
+        channel = 0 if mode == "r" else 1
+        ed.check(max(rgba[channel::4]) > 0 and max(rgba[1 - channel::4]) == 0, f"requested channel {channel}: {reply.text}")
+    refused = replies[-1]
+    ed.check(not refused.is_error and not refused.images and refused.value.get("preview_unavailable") and
+             "color1" in refused.value["reason"], f"only the missing attachment was refused: {refused.text}")
+    await ui.wait_probe("frame_debugger.preview." + stats["raw_pass"])
     ed.check_eq(await ed.call("get_scene_settings", scene=sid), settings, "comparison and inspection preserve scene settings")
     after = await ed.call("get_undo_history", scene=sid, limit=1)
     ed.check_eq(after["entries"][0]["id"], history["entries"][0]["id"], "neither preview added undo")
