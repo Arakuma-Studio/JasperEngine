@@ -34,6 +34,8 @@ namespace jasperengine{
 
 namespace jasperengine::editor{
 
+    struct ModelImportNodes;
+
     class ModelLoadCmd: public Command{
 
     private:
@@ -114,11 +116,13 @@ namespace jasperengine::editor{
         };
         std::vector<ParkedEntity> parkedEntities;
         std::vector<MovedPart> movedParts;
-        // A reimport whose nodes are the loaded ones (keepParts): the model's GameObjects reload in
-        // place in every layout, as reopening the scene does, so everything the scene set on them
-        // stays. A part's position, rotation or scale still at the old file's value (oldRest) takes
-        // the new file's once the load ends (MeshSystem::takePartTransform); a redo puts `after`
-        // back, an undo `before`.
+        // A reimport (keepParts): the model's GameObjects stand for the new import's nodes of the
+        // same name and reload in place, as reopening the scene does, so everything the scene set
+        // on them stays. A part's position, rotation or scale still at the old file's value
+        // (oldRest, read from the parse the part was loaded from) takes the new file's once the
+        // load ends (MeshSystem::takePartTransform); a redo puts `after` back, an undo `before`.
+        // A node the new file adds gets a GameObject; a part whose node is gone is removed (what
+        // the user hung on it moves to the model), and the Console says which.
         struct KeptPart {
             Entity part = NULL_ENTITY;
             bool hierarchy = false;
@@ -126,13 +130,36 @@ namespace jasperengine::editor{
             LocalPose before;
             LocalPose after;
         };
-        bool keepingParts = false;
+        std::shared_ptr<const ModelImportNodes> keptNodes;
+        // the parse the parts were loaded from, taken on the first run (an undo leaves the model without one)
+        std::shared_ptr<tinygltf::Model> pairedFrom;
+        // decided by each run: the reload pairs the parts (else it rebuilds them)
+        bool pairingParts = false;
         bool keptPartsTaken = false;
         std::vector<KeptPart> keptParts;
+        // the parent changes the pairing made, undone in reverse
+        struct PartMove {
+            Entity entity = NULL_ENTITY;
+            Entity oldParent = NULL_ENTITY;
+            LocalPose pose;
+        };
+        std::vector<PartMove> partMoves;
+        std::vector<Entity> pairedParts;
+        std::vector<Entity> createdParts;
+        std::vector<std::string> removedPartNames;
+        std::vector<std::string> movedChildNames;
+        // a reimport that rebuilds the parts (nodes changed on a model with skins or clips): how
+        // many held a value the scene set, which the rebuild drops (said once, and in an export's report)
+        int droppedPartValues = 0;
+        bool canPairParts(const ModelComponent& model) const;
+        bool pairParts(SceneProject* sceneProject, ModelComponent& model);
         void recordKeptParts(Scene* scene, const ModelComponent& model);
         // whether the load changed what the scene stores of the parts
         bool takeKeptParts(Scene* scene, const ModelComponent& model);
         void restoreKeptParts(Scene* scene);
+        // a run that fails before its load ends: the pairing taken back
+        void unpairParts(Scene* scene);
+        void reportReimport(Scene* scene, const ModelComponent& model);
         // An action of the user's (a track of an entity Animation, a tween) whose target is a model
         // node: kept out of the rebuild's delete (an action is a virtual child of its target) and
         // pointed at the rebuilt node of the same glTF node; undo gives it its old target back
@@ -245,10 +272,10 @@ namespace jasperengine::editor{
         // A new model keeps these Transform values of its GameObject: the file's scene root (a
         // collapsed root's own values, spec S94 F51) fills only the others
         void keepTransform(bool position, bool rotation, bool scale);
-        // A reimport of the loaded file whose nodes are the loaded ones (FbxImporter::sameNodes):
-        // the model's GameObjects are kept (KeptPart), and the scene stays saved when nothing it
-        // stores changed
-        void keepParts();
+        // A reimport of the loaded file (Project::reloadModelFile), `nodes` the new import's: the
+        // model's GameObjects are kept by node name (KeptPart), and the scene stays saved when
+        // nothing it stores changed
+        void keepParts(std::shared_ptr<const ModelImportNodes> nodes);
         // Terrain object placement: created quiet, under `parent`, with a local transform
         ModelLoadCmd(Project* project, uint32_t sceneId, const std::string& entityName, Entity parent, const Vector3& position, const Quaternion& rotation, const Vector3& scale, const std::string& modelPath);
         ~ModelLoadCmd() override;

@@ -390,6 +390,8 @@ namespace jasperengine{
         // position, rotation and scale still at the old file's value takes the new file's; one the
         // scene set keeps its own. Returns the fields taken (ROOT_POSITION...).
         static uint8_t takePartTransform(Transform& part, const Matrix4& oldRest, const Matrix4& newRest);
+        // The fields of a part's Transform that hold `rest`'s values (ROOT_POSITION...)
+        static uint8_t restFields(const Transform& part, const Matrix4& rest);
         // What a model's submesh was built from (Submesh::sourcePrimitive): the primitive of its
         // node's mesh, or an OBJ's .mtl material, its material's name, and an FBX import's material
         // slot (-1 without). The loads list them last first (submesh i of n is primitive n-1-i; an

@@ -3793,6 +3793,17 @@ Matrix4 MeshSystem::getModelPartRest(const std::shared_ptr<tinygltf::Model>& glt
     return getGLTFMeshGlobalMatrix(nodeIdx, file, nodesParent);
 }
 
+uint8_t MeshSystem::restFields(const Transform& part, const Matrix4& rest){
+    Vector3 position, scale;
+    Quaternion rotation;
+    rest.decompose(position, scale, rotation);
+    uint8_t fields = 0;
+    if (collapsedRootValueEqual(part.position, position)) fields |= ROOT_POSITION;
+    if (collapsedRootValueEqual(part.rotation, rotation)) fields |= ROOT_ROTATION;
+    if (collapsedRootValueEqual(part.scale, scale)) fields |= ROOT_SCALE;
+    return fields;
+}
+
 uint8_t MeshSystem::takePartTransform(Transform& part, const Matrix4& oldRest, const Matrix4& newRest){
     Vector3 oldPosition, oldScale, newPosition, newScale;
     Quaternion oldRotation, newRotation;
