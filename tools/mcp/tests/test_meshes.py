@@ -580,8 +580,13 @@ async def test_material_draw_modes(ed: Editor):
 
 
 async def test_bake_mesh_colors_model_has_color0(ed: Editor):
-    ed.require_tools("bake_mesh_colors", "get_model_info")
+    ed.require_tools("edit_mesh_colors", "bake_mesh_colors", "get_model_info")
     s = await colors_setup(ed)
+    # A filtered bake run starts with an unpainted quad. Give the model export
+    # its own seam-split colors even when the import tests did not run first.
+    painted = await ed.call("edit_mesh_colors", scene=s["scene"], entity=s["quad"],
+                            ops=[{"op": "from_texture", "texture": "textures/checker.png", "keep_seams": True}])
+    ed.check(painted["targets"][0]["split_vertices"] > 0, "the exported mesh has color seams")
     r = await ed.call("bake_mesh_colors", scene=s["scene"], entity=s["quad"], output="model", path="models/checker_painted.glb")
     ed.check(r["status"] == "succeeded" and "set_model" in r["next"], f"{r}")
     glb = (ed.project / "models" / "checker_painted.glb").read_bytes()
