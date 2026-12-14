@@ -35,16 +35,43 @@ TEST(ExportFiles, CortaoNoticeShipsEvenWithoutAoShaders) {
     TestTempDir::write(sdk / "core/lighting/LICENSE.dynamiclighting.txt", "lighting");
     TestTempDir::write(out / notice, "stale");
     Project project;
-    Exporter exporter;
     std::string error;
-    ASSERT_TRUE(ExporterTestAccess::exportLicenses(exporter, project, sdk, out, error)) << error;
+    auto publish = [&](ExportMode mode, bool androidCompile = false) {
+        Exporter exporter;
+        return ExporterTestAccess::exportLicenses(exporter, project, sdk, out, error, mode, androidCompile);
+    };
+    const fs::path content = sdk / "project/content" / notice;
+    ASSERT_TRUE(publish(ExportMode::Desktop)) << error;
     EXPECT_EQ(TestTempDir::read(sdk / notice), licence);
     EXPECT_EQ(TestTempDir::read(out / notice), licence);
+    EXPECT_FALSE(fs::exists(content));
+
+    // Builders consume project/content. A re-export refreshes its copy and keeps other licences.
+    TestTempDir::write(content, "stale");
+    const fs::path sibling = sdk / "project/assets/licenses/game.txt";
+    TestTempDir::write(sibling, "game");
+    ASSERT_TRUE(publish(ExportMode::SourceCode)) << error;
+    EXPECT_EQ(TestTempDir::read(content), licence);
+    EXPECT_EQ(TestTempDir::read(sibling), "game");
+
+    // These package layouts flatten the trees. Never replace a game file with the renderer notice.
+    const fs::path conflict = sdk / "project/assets" / notice;
+    TestTempDir::write(conflict, "user");
+    EXPECT_FALSE(publish(ExportMode::SourceCode));
+    EXPECT_NE(error.find(notice.generic_string()), std::string::npos) << error;
+    EXPECT_FALSE(publish(ExportMode::Player, true));
+    EXPECT_NE(error.find(notice.generic_string()), std::string::npos) << error;
+    EXPECT_EQ(TestTempDir::read(conflict), "user");
+    fs::remove(conflict);
+    const fs::path blocked = sdk / "project/lua/licenses";
+    TestTempDir::write(blocked, "user");
+    EXPECT_FALSE(publish(ExportMode::SourceCode));
+    EXPECT_NE(error.find("lua"), std::string::npos) << error;
+    EXPECT_EQ(TestTempDir::read(blocked), "user");
 
     // A cached copy from the previous build must not hide a missing SDK notice.
     fs::remove(sdk / source);
-    Exporter incomplete;
-    EXPECT_FALSE(ExporterTestAccess::exportLicenses(incomplete, project, sdk, out, error));
+    EXPECT_FALSE(publish(ExportMode::Desktop));
     EXPECT_NE(error.find("LICENSE.CORTAO.txt"), std::string::npos) << error;
 }
 
