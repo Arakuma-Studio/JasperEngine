@@ -17,6 +17,9 @@
 #include "pool/TexturePool.h"
 #include "pool/TextureDataPool.h"
 #include "pool/SoundPool.h"
+#include "pool/ShaderPool.h"
+#include "render/SystemRender.h"
+#include "render/GpuCreation.h"
 #include "pool/AnimationClipPool.h"
 #include "pool/AnimatorAssetPool.h"
 #include "animation/CompiledController.h"
@@ -61,6 +64,7 @@ double SceneManager::journalLoadStart = 0.0;
 bool SceneManager::drawRangeEarlyListed = false;
 #endif
 size_t SceneManager::loadingCount = 0;
+uint64_t SceneManager::loadingShaderWork = 0;
 double SceneManager::loadingProgressTime = 0.0;
 float SceneManager::loadingProgress = 0.0f;
 int SceneManager::loadingHolds = 0;
@@ -371,13 +375,35 @@ void SceneManager::startLoading(uint32_t id) {
 
 void SceneManager::resetLoadProgress() {
     loadingCount = 0;
+    loadingShaderWork = getShaderWorkStamp();
     loadingProgressTime = Engine::getSystemTime();
     loadingProgress = 0.0f;
 }
 
+void SceneManager::restartLoadTimeout() {
+    loadingProgressTime = Engine::getSystemTime();
+}
+
+uint64_t SceneManager::getShaderWorkStamp() {
+    // what was made (a failed build settles its objects instead) and what waits: a phone's cold start
+    // creates shaders and pipelines for seconds before an object finishes. Not "anything pending": a
+    // creation that never ends must not hold the load for good
+    const GpuCreationStats stats = SystemRender::getGpuCreationStats();
+    const uint64_t values[] = {stats.createdShaders, stats.createdPipelines, stats.warmDraws, ShaderPool::getPendingShaderCount(),
+                               stats.pendingPipelines, ShaderPool::getBuilderPendingCount()};
+    uint64_t stamp = 1469598103934665603ull;
+    for (uint64_t value : values) stamp = (stamp ^ value) * 1099511628211ull;
+    return stamp;
+}
+
 bool SceneManager::isLoadProgressing(size_t loaded, double now) {
-    if (loaded != loadingCount || ResourceProgress::hasActiveBuilds()) {
+    const uint64_t shaderWork = getShaderWorkStamp();
+    // a paused app (Android's onPause under a permission dialog, still drawing) does not update its
+    // scenes, where their objects load: the timer waits for the resume. (A held simulation keeps the
+    // timer: a tool holding the game while a load starts, a player's replay case, waits on its end)
+    if (loaded != loadingCount || shaderWork != loadingShaderWork || Engine::isPaused() || ResourceProgress::hasActiveBuilds()) {
         loadingCount = loaded;
+        loadingShaderWork = shaderWork;
         loadingProgressTime = now;
     }
 
@@ -399,6 +425,21 @@ void SceneManager::logNotLoaded(const char* when, size_t loaded, size_t total) {
     }
 }
 #endif
+
+std::string SceneManager::describeStillLoading(size_t notLoaded) {
+    constexpr size_t LISTED = 8;
+    std::string out;
+    size_t listed = 0;
+    for (Scene* scene : getRunningScenes(currentId)) {
+        for (const std::string& name : scene->getSystem<RenderSystem>()->describeNotLoaded()) {
+            if (listed == LISTED) break;
+            out += (listed++ ? ", " : "") + name;
+        }
+    }
+    // (Audio Sources are counted, not named)
+    if (notLoaded > listed) out += (listed ? " and " : "") + std::to_string(notLoaded - listed) + (listed ? " more" : " audio sources");
+    return out;
+}
 
 void SceneManager::getLoadCount(uint32_t id, size_t& loaded, size_t& total) {
     loaded = 0;
@@ -884,8 +925,10 @@ void SceneManager::updateLoading() {
 #endif
         if (loaded < total) {
             if (isLoadProgressing(loaded, now)) return;
-            Log::warn("SceneManager: %zu of %zu resources of '%s' did not load",
-                total - loaded, total, getSceneName(currentId).c_str());
+            // not a failure: a load that failed counts as settled; these go on loading, shown
+            Log::warn("SceneManager: '%s' shown with %zu of %zu objects still loading (no progress for %.1f s); they finish in the "
+                      "background (raise Project Settings > Player > Loading Timeout to wait longer): %s",
+                      getSceneName(currentId).c_str(), total - loaded, total, loadingTimeout, describeStillLoading(total - loaded).c_str());
 #if JASPERENGINE_DRAW_RANGE_CHECK
             logNotLoaded("when the load stalled", loaded, total);
 #endif
@@ -1102,6 +1145,12 @@ Scene* SceneManager::getScenePtr(uint32_t id) {
 
 void SceneManager::removeScenePtr(uint32_t id) {
     scenePtrs.erase(id);
+}
+
+void SceneManager::forgetScenePtr(const Scene* scene) {
+    for (auto it = scenePtrs.begin(); it != scenePtrs.end();) {
+        it = it->second == scene ? scenePtrs.erase(it) : std::next(it);
+    }
 }
 
 std::vector<Scene*> SceneManager::getScenePtrs() {

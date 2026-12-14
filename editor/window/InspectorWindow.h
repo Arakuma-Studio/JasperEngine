@@ -51,6 +51,7 @@ namespace jasperengine{
     struct ImageComponent;
     struct MeshComponent;
     class MeshSystem;
+    class RenderSystem;
     enum class FogField : uint8_t;
 }
 
@@ -560,6 +561,18 @@ namespace jasperengine::editor{
         void drawScenePlanarReflections(SceneProject* sceneProject, ImGuiTableFlags tableFlags);
         // the scene's Water Wakes map: resolution, area, fade
         void drawSceneWaterWakes(SceneProject* sceneProject, ImGuiTableFlags tableFlags);
+        void drawSceneSSAO(SceneProject* sceneProject, ImGuiTableFlags tableFlags);
+        void drawSceneSSAOPreview(SceneProject& host, const SceneProject& rendered);
+        void stopSSAOCompare();
+        bool ssaoSecondary = false;
+        struct SSAOCompare {
+            std::weak_ptr<RenderSystem> renderer;
+            uint32_t sceneId = NULL_PROJECT_SCENE;
+            uint32_t tag = 0;
+            Entity camera = NULL_ENTITY;
+            bool game = false;
+            int frame = -1;
+        } ssaoCompare;
         // S92: Render Mode and Anti-aliasing (MSAA) of the scene's screen HTML UI documents
         void drawSceneHtmlUi(SceneProject* sceneProject, ImGuiTableFlags tableFlags);
     public:
@@ -1060,7 +1073,7 @@ namespace jasperengine::editor{
         // S45 (InspectorSpriteSheet.cpp): the frame picker, Native Size, the Slicer writing a
         // texture's Sprite Mode, the legacy frames' Convert to Sprite Sheet
         void drawSheetFramePicker(ComponentType cpType, SceneProject* sceneProject, Entity entity, const SpriteSheetData& sheet);
-        void drawSpriteNativeSize(ComponentType cpType, SceneProject* sceneProject, Entity entity);
+        void drawSpriteNativeSize(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities);
         void openSpriteSlicer(ComponentType cpType, SceneProject* sceneProject, Entity entity, const std::string& texture);
         void drawLegacyFramesHeader(ComponentType cpType, SceneProject* sceneProject, Entity entity);
         SheetPreviewTextures sheetThumbnails;

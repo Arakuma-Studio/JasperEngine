@@ -4,9 +4,11 @@
 // The prebuilt macOS bundle (mobile-shipping spec 6.6): the privacy manifest in
 // Contents/Resources and the project's Info.plist entries, before the signature.
 
+#include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
 
 #include "Exporter.h"
+#include "Project.h"
 #include "platform/MacBundle.h"
 
 #include <gtest/gtest.h>
@@ -58,6 +60,30 @@ TEST(MacBundle, PrivacyManifestAndPlistEntries) {
     const std::string plist = readBundleFile(bundle / "Contents/Info.plist");
     EXPECT_NE(plist.find("<key>NSGKFriendListUsageDescription</key>\n\t<string>Game Center friends</string>"), std::string::npos) << plist;
     EXPECT_NE(plist.find("<key>CFBundleIdentifier</key>"), std::string::npos);
+}
+
+// Project Settings > Player > Allow Insecure HTTP reaches a prebuilt bundle's App Transport Security as the source
+// export's Info.plist has it: local networking only, or arbitrary loads (red before: the bundle had none, so the
+// setting did nothing)
+TEST(MacBundle, PrebuiltTransportSecurityFollowsAllowInsecureHttp) {
+    TestTempDir dir("mac-bundle-ats");
+    TestTempDir::write(dir / "project" / "project.yaml", "name: MacGame\nassetsDir: assets\nluaDir: lua\n");
+    TestTempDir::write(dir / "project" / "assets" / "readme.txt", "assets");
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "project", false));
+    for (const bool insecure : {false, true}) {
+        project.getApplicationSettings().allowInsecureHttp = insecure;
+        Exporter exporter;
+        fs::path bundle;
+        std::string error;
+        ASSERT_TRUE(ExporterTestAccess::finalizeMacOS(exporter, &project, dir / (insecure ? "staging-insecure" : "staging"), bundle, error)) << error;
+        const std::string plist = readBundleFile(bundle / "Contents/Info.plist");
+        const std::string key = insecure ? "NSAllowsArbitraryLoads" : "NSAllowsLocalNetworking";
+        EXPECT_NE(plist.find("<key>NSAppTransportSecurity</key>\n\t<dict>\n\t\t<key>" + key + "</key>\n\t\t<true/>\n\t</dict>"),
+                  std::string::npos) << plist;
+        EXPECT_EQ(plist.find("NSAllows"), plist.rfind("NSAllows")) << "one ATS key: " << plist;
+    }
 }
 
 }  // namespace MacBundleTest_cpp

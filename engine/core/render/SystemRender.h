@@ -214,7 +214,10 @@ namespace jasperengine{
         // the Frame Debugger's preview of one attachment of a pass (one-shot: the next frame's
         // matching pass is copied into the preview texture, or refused with a reason)
         static void requestPassPreview(const PassPreviewRequest& request);
+        static bool isPassPreviewRequested();
         static void cancelPassPreview();
+        // A shared preview consumer only cancels its own pending selection.
+        static void cancelPassPreview(const PassPreviewRequest& expected);
         static PassPreviewResult getPassPreview();
         static TextureRender* getPassPreviewTexture();
         static FramebufferRender* getPassPreviewTarget();
@@ -258,6 +261,9 @@ namespace jasperengine{
         static uint32_t getShaderHandleId(ShaderRender* shader);
 
         static void scheduleCleanup(void (*cleanupFunc)(void* cleanupData), void* cleanupData, int32_t numFramesToDefer = 0);
+        // cleanupFunc runs once every command queued so far, from any thread, has run (at once when
+        // none waits): the bytes a creation queued on the loading thread reads stay until then
+        static void scheduleCleanupAfterQueue(void (*cleanupFunc)(void* cleanupData), void* cleanupData);
         static void addQueueCommand(void (*custom_cb)(void* custom_data), void* custom_data);
     };
 }

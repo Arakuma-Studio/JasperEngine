@@ -3,8 +3,8 @@
 The component UI (Image, Text, Button, Panel, Scrollbar, Progressbar, InputField, Layout Group:
 Unity's uGUI) built with `create_ui` or GameObject > UI. Layout rules: the `create_ui` and
 `set_rect_layout` tool descriptions. Here: Canvas Group, Buttons (states, transitions, keyboard,
-gamepad and TV navigation), UI scaling (Canvas Scaler), text outline and shadow, text effects,
-particles in the UI. The HTML/CSS UI is a separate system (`jasper://docs/html-ui`)
+gamepad and TV navigation), UI scaling (Canvas Scaler), fitting text to its box, text in the 3D
+world, text outline and shadow, text effects, particles in the UI. The HTML/CSS UI is a separate system (`jasper://docs/html-ui`)
 that shares the Canvas Scaler and has `text-effect` and `<particle-system>`.
 
 Across scenes (a UI scene over a level, the persistent scene over both) a press and the mouse's
@@ -232,8 +232,8 @@ scaler.screenMatchMode = ScreenMatchMode.Expand
 -- next frame: scaler.canvasSize is the UI size (1920 x 1440 on a 4:3 screen), scaler.appliedScaleFactor the scale
 ```
 
-Rules: RectTransform sizes, positions and anchors are UI units; pointer events reach the UI in UI
-units (`UI.canvasToUI(scene, point)` / `UI.uiToCanvas(scene, point)` convert game canvas pixels,
+Rules: RectTransform sizes, positions and anchors are UI units; the hit tests and the legacy `(x, y)` callbacks are in UI units, `PointerEventData`'s
+`position`/`delta` in canvas px and its `uiPosition`/`uiDelta` in UI units (`UI.canvasToUI(scene, point)` / `UI.uiToCanvas(scene, point)` convert game canvas pixels,
 e.g. `Input.getMousePosition()`, to and from a scene's UI units); `Engine.onViewChanged` fires
 after the new scale is computed (rotation, resize); safe-area insets do not change the scale
 (Unity); the scale comes from the game's view rect (letterbox bars excluded). Text is rasterized
@@ -296,6 +296,20 @@ of its lowercase letters (the font's cap and x heights). To centre a number on a
 camera draws y down, so there Top and Bottom swap on screen. `fontSizeUnit: em` measures
 `fontSize` as the em square (CSS, TMP: about 10% larger glyphs than the default `pixel_height`).
 In Lua, `text.width` and `text.height` are final right after `text.text = ...`.
+
+## Fit text to its box (Best Fit, Auto Size)
+
+When a title or label is cut off, or changes with the language: Auto Size, Unity's Best Fit and
+TMP's Auto Size. The Text draws at the largest whole font size from `fontSizeMin` to `fontSizeMax`
+that fits its fixed box. Give it the box with `set_rect_layout {size}` (it fixes the Text's Width
+and Height), then `set_properties {text: {autoSize: true, fontSizeMin: 18, fontSizeMax: 72}}`.
+Inspector: Text > Auto Size; Lua `text.autoSize`, `text.effectiveFontSize` the size it fitted.
+
+## Text in the 3D world
+
+A Text is a UI element laid out in canvas pixels, in a 3D scene too. For text placed and sized in
+the world (Unity's TextMesh, a World Space canvas): a UI Document with `render_mode: "world"`
+(`jasper://docs/html-ui`, World Space documents).
 
 ## Text outline and shadow
 

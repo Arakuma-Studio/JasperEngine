@@ -293,6 +293,9 @@ namespace luabridge
     template<> struct Stack<jasperengine::UIRenderMode> : EnumWrapper<jasperengine::UIRenderMode>{};
     template<> struct Stack<jasperengine::PlanarReflectionResolution> : EnumWrapper<jasperengine::PlanarReflectionResolution>{};
     template<> struct Stack<jasperengine::LitQuality> : EnumWrapper<jasperengine::LitQuality>{};
+    template<> struct Stack<jasperengine::SSAOMethod> : EnumWrapper<jasperengine::SSAOMethod>{};
+    template<> struct Stack<jasperengine::SSAOQuality> : EnumWrapper<jasperengine::SSAOQuality>{};
+    template<> struct Stack<jasperengine::SSAOCombine> : EnumWrapper<jasperengine::SSAOCombine>{};
     template<> struct Stack<jasperengine::AmbientMode> : EnumWrapper<jasperengine::AmbientMode>{};
     template<> struct Stack<jasperengine::LightUnit> : EnumWrapper<jasperengine::LightUnit>{};
     template<> struct Stack<jasperengine::AreaLightShape> : EnumWrapper<jasperengine::AreaLightShape>{};

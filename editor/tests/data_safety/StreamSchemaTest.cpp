@@ -153,6 +153,9 @@ TEST(StreamSchema, EnumNamesReadBack) {
         EXPECT_EQ(table.fromString("certainly-not-a-name"), table.fallback()) << table.typeName();
     };
     check(StreamSchema::lightType());
+    check(StreamSchema::ssaoMethod());
+    check(StreamSchema::ssaoQuality());
+    check(StreamSchema::ssaoCombine());
     check(StreamSchema::easeType());
     check(StreamSchema::materialBlendMode());
     check(StreamSchema::textureFilter());
@@ -168,6 +171,37 @@ TEST(StreamSchema, EnumNamesReadBack) {
     EXPECT_EQ(StreamSchema::scriptType().fromString("script_lua"), ScriptType::LUA);
     EXPECT_EQ(StreamSchema::easeType().fromString("quad-in"), EaseType::QUAD_IN);
     EXPECT_EQ(Stream::stringToEaseType("quad-in"), EaseType::QUAD_IN);
+}
+
+TEST(StreamSchema, PreservesFutureSSAONamesUntilEachSettingIsEdited) {
+    DecodedScene decoded = decodeSceneText(
+        "formatVersion: 1\nid: 9107\nname: Lighting\nscene:\n  ssaoMethod: future\n  ssaoQuality: cinematic\n"
+        "  ssaoCombine: weighted\n  ssaoTemporal: true\n  ssaoDepthPyramid: auto\nsceneType: scene_3d\nmainCamera: 0\nentities: []\n");
+    EXPECT_EQ(decoded.report.dropped(), 0u) << reportedIssues(decoded.report);
+    EXPECT_EQ(decoded.report.preserved(), 4u) << reportedIssues(decoded.report);
+    for (const LoadIssue& issue : decoded.report.issues) {
+        if (issue.fate != LoadIssueFate::Preserved) continue;
+        EXPECT_EQ(issue.kind, issue.field == "ssaoDepthPyramid" ? LoadIssueKind::InvalidValue : LoadIssueKind::UnknownEnumValue)
+            << issue.consoleLine();
+    }
+    Scene& scene = *decoded.scene->scene;
+    EXPECT_EQ(scene.getSSAOMethod(), SSAOMethod::CLASSIC);
+    EXPECT_EQ(scene.getSSAOQuality(), SSAOQuality::MEDIUM);
+    EXPECT_EQ(scene.getSSAOCombine(), SSAOCombine::MULTIPLY);
+    EXPECT_TRUE(scene.isSSAOTemporal());
+    EXPECT_FALSE(scene.isSSAODepthPyramid());
+    const YAML::Node saved = encodeScene(decoded)["scene"];
+    EXPECT_EQ(saved["ssaoMethod"].as<std::string>(), "future");
+    EXPECT_EQ(saved["ssaoQuality"].as<std::string>(), "cinematic");
+    EXPECT_EQ(saved["ssaoCombine"].as<std::string>(), "weighted");
+    EXPECT_EQ(saved["ssaoDepthPyramid"].as<std::string>(), "auto");
+
+    scene.setSSAOQuality(SSAOQuality::LOW);
+    const YAML::Node edited = encodeScene(decoded)["scene"];
+    EXPECT_EQ(edited["ssaoMethod"].as<std::string>(), "future");
+    EXPECT_EQ(edited["ssaoQuality"].as<std::string>(), "low");
+    EXPECT_EQ(edited["ssaoCombine"].as<std::string>(), "weighted");
+    EXPECT_EQ(edited["ssaoDepthPyramid"].as<std::string>(), "auto");
 }
 
 TEST(StreamSchema, UnknownEnumOutsideAComponentIsDropped) {

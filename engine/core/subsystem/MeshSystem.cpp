@@ -592,12 +592,13 @@ MeshSystem::MeshSystem(Scene* scene): SubSystem(scene){
 }
 
 // the scenes that loaded a model in the background, for JASPER_MESH_LOAD_HOLD_FILE
+// (leaked, #1072: ~MeshSystem of a game's static Scene reads it in the exit handlers)
 static const std::string& meshLoadHoldFile(){
-    static const std::string file = [](){
+    static const std::string* file = [](){
         const char* value = std::getenv("JASPER_MESH_LOAD_HOLD_FILE");
-        return std::string(value ? value : "");
+        return new std::string(value ? value : "");
     }();
-    return file;
+    return *file;
 }
 
 static std::mutex& getMeshLoadHoldMutex(){
@@ -991,6 +992,11 @@ bool MeshSystem::usesTextureRect(const Submesh& submesh){
 }
 
 namespace{
+    // SpriteComponent::autoTexture of a texture id (32 bits: it sits in the component's padding)
+    uint32_t spriteTextureHash(const std::string& id){
+        return static_cast<uint32_t>(std::hash<std::string>{}(id));
+    }
+
     // a normalized frame rect's size in texels of a texture (no rect: the whole of it)
     void spriteFramePixels(const Rect& rect, unsigned int texWidth, unsigned int texHeight, unsigned int& width, unsigned int& height){
         const float w = std::fabs(rect.getWidth()) > 0.0f ? std::fabs(rect.getWidth()) : 1.0f;
@@ -1038,50 +1044,50 @@ bool MeshSystem::createSprite(SpriteComponent& sprite, MeshComponent& mesh, Came
     Attribute* attVertex = mesh.buffer.getAttribute(AttributeType::POSITION);
 
     const bool textureSized = texWidth != 0 && texHeight != 0;
-    if (!textureSized){
-        texWidth = sprite.width;
-        texHeight = sprite.height;
+    if (sprite.width == 0 || sprite.height == 0){
+        // #549, #1006: an axis at 0 is the size of the frame it shows, as a sheet sprite's
+        // (setSpriteFrameRect rebuilds it for a frame of another size, createOrUpdateSprite for
+        // another texture); width and height keep the 0 they save. A texture that did not load
+        // is measured once, not on every frame
+        if (textureSized)
+            spriteFramePixels(mesh.submeshes[0].textureRect, texWidth, texHeight, sprite.autoWidth, sprite.autoHeight);
+        sprite.autoTexture = spriteTextureHash(mainTexture.getId());
     }
-
-    if (textureSized && ((sprite.width == 0 && sprite.height == 0) || sprite.isAutoSized())){
-        // #549: a sprite at 0 x 0 is the size of the frame it shows, as a sheet sprite is
-        // (setSpriteFrameRect rebuilds it for a frame of another size)
-        unsigned int frameWidth = 0, frameHeight = 0;
-        spriteFramePixels(mesh.submeshes[0].textureRect, texWidth, texHeight, frameWidth, frameHeight);
-        sprite.width = sprite.autoWidth = frameWidth;
-        sprite.height = sprite.autoHeight = frameHeight;
-    }else if (sprite.width == 0 && sprite.height == 0){
-        sprite.width = texWidth;
-        sprite.height = texHeight;
+    const Vector2 pixels = spritePixelSize(sprite);
+    const unsigned int width = (unsigned int)pixels.x;
+    const unsigned int height = (unsigned int)pixels.y;
+    if (!textureSized){
+        texWidth = width;
+        texHeight = height;
     }
 
     Vector2 pivotPos = Vector2(0, 0);
 
     if (sprite.pivotPreset == PivotPreset::BOTTOM_RIGHT){
-        pivotPos.x = sprite.width;
+        pivotPos.x = width;
     }else if (sprite.pivotPreset == PivotPreset::TOP_RIGHT){
-        pivotPos.x = sprite.width;
-        pivotPos.y = sprite.height;
+        pivotPos.x = width;
+        pivotPos.y = height;
     }else if (sprite.pivotPreset == PivotPreset::TOP_LEFT){
-        pivotPos.y = sprite.height;
+        pivotPos.y = height;
     }else if (sprite.pivotPreset == PivotPreset::TOP_CENTER){
-        pivotPos.x = sprite.width / 2.0;
-        pivotPos.y = sprite.height;
+        pivotPos.x = width / 2.0;
+        pivotPos.y = height;
     }else if (sprite.pivotPreset == PivotPreset::BOTTOM_CENTER){
-        pivotPos.x = sprite.width / 2.0;
+        pivotPos.x = width / 2.0;
     }else if (sprite.pivotPreset == PivotPreset::RIGHT_CENTER){
-        pivotPos.x = sprite.width;
-        pivotPos.y = sprite.height / 2.0;
+        pivotPos.x = width;
+        pivotPos.y = height / 2.0;
     }else if (sprite.pivotPreset == PivotPreset::LEFT_CENTER){
-        pivotPos.y = sprite.height / 2.0;
+        pivotPos.y = height / 2.0;
     }else if (sprite.pivotPreset == PivotPreset::CENTER || sprite.pivotPreset == PivotPreset::FRAME){
         // inline frames carry no pivot: From Frame is the centre on a legacy sprite
-        pivotPos.x = sprite.width / 2.0;
-        pivotPos.y = sprite.height / 2.0;
+        pivotPos.x = width / 2.0;
+        pivotPos.y = height / 2.0;
     }
 
     if (camera.type == CameraType::CAMERA_UI){
-        pivotPos.y = sprite.height - pivotPos.y;
+        pivotPos.y = height - pivotPos.y;
     }
 
     // the quad in world units: the pixel size over the Pixels Per Unit (S41 R6; 1 by default,
@@ -1091,8 +1097,8 @@ bool MeshSystem::createSprite(SpriteComponent& sprite, MeshComponent& mesh, Came
     const Vector2 quadSize = spriteWorldSize(sprite);
     const float quadWidth = quadSize.x;
     const float quadHeight = quadSize.y;
-    pivotPos = Vector2(sprite.size.x > 0.0f ? (sprite.width > 0 ? pivotPos.x / (float)sprite.width * quadWidth : 0.0f) : pivotPos.x / ppu,
-                       sprite.size.y > 0.0f ? (sprite.height > 0 ? pivotPos.y / (float)sprite.height * quadHeight : 0.0f) : pivotPos.y / ppu);
+    pivotPos = Vector2(sprite.size.x > 0.0f ? (width > 0 ? pivotPos.x / (float)width * quadWidth : 0.0f) : pivotPos.x / ppu,
+                       sprite.size.y > 0.0f ? (height > 0 ? pivotPos.y / (float)height * quadHeight : 0.0f) : pivotPos.y / ppu);
 
     if (grid > 1){
         createSpriteGrid(sprite, mesh, texWidth, texHeight, pivotPos, grid);
@@ -1807,7 +1813,7 @@ void MeshSystem::setSpriteFrameRect(MeshComponent& mesh, SpriteComponent& sprite
 }
 
 bool MeshSystem::changesSpriteAutoSize(const SpriteComponent& sprite, const MeshComponent& mesh, const Rect& newRect){
-    if (!sprite.isAutoSized() || !newRect.isNormalized())
+    if (!sprite.sheet.empty() || (sprite.width != 0 && sprite.height != 0) || !newRect.isNormalized())
         return false;
     const Texture& texture = mesh.submeshes[0].material.baseColorTexture;
     float textureW = (float)texture.getWidth(), textureH = (float)texture.getHeight();
@@ -1816,7 +1822,7 @@ bool MeshSystem::changesSpriteAutoSize(const SpriteComponent& sprite, const Mesh
         return false;
     unsigned int width = 0, height = 0;
     spriteFramePixels(newRect, (unsigned int)textureW, (unsigned int)textureH, width, height);
-    return width != sprite.width || height != sprite.height;
+    return width != sprite.autoWidth || height != sprite.autoHeight;
 }
 
 namespace{
@@ -1867,6 +1873,126 @@ int MeshSystem::shownInlineFrame(const SpriteComponent& sprite, const MeshCompon
         }
     }
     return -1;
+}
+
+namespace{
+    // the sheet a sheet sprite shows, loaded or not
+    std::shared_ptr<const SpriteSheetData> spriteDrawnSheet(const SpriteComponent& sprite){
+        if (sprite.sheet.empty()) return nullptr;
+        return sprite.sheetData ? sprite.sheetData : SpriteSheetPool::get(sprite.sheet.path);
+    }
+}
+
+Vector2 MeshSystem::spriteDrawnPixels(const SpriteComponent& sprite, const MeshComponent* mesh){
+    Vector2 out = spritePixelSize(sprite);
+    if (sprite.width > 0 && sprite.height > 0)
+        return out;
+    Vector2 native(0.0f, 0.0f);
+    if (!sprite.sheet.empty()){
+        std::shared_ptr<const SpriteSheetData> sheet = spriteDrawnSheet(sprite);
+        if (sheet && !sheet->frames.empty()){
+            int index = sprite.frame;
+            if (sprite.resolveFrameName && !sprite.frameName.empty()){
+                const int named = sheet->findFrame(sprite.frameName);
+                if (named >= 0) index = named;
+            }
+            const SpriteFrame& frame = sheet->frames[(size_t)std::clamp(index, 0, (int)sheet->frames.size() - 1)];
+            const float ratio = sheet->pixelRatio.y > 0.0f ? sheet->pixelRatio.x / sheet->pixelRatio.y : 1.0f;
+            native = Vector2(std::round(frame.sourceSize.x * ratio), std::round(frame.sourceSize.y));
+        }
+    }else if (mesh && mesh->numSubmeshes > 0){
+        const Texture& texture = mesh->submeshes[0].material.baseColorTexture;
+        const std::string& textureId = texture.getId();
+        if (sprite.autoWidth > 0 && sprite.autoHeight > 0 && !sprite.needUpdateSprite && !sprite.needUpdateFrameRect &&
+                !textureId.empty() && spriteTextureHash(textureId) == sprite.autoTexture){
+            native = Vector2((float)sprite.autoWidth, (float)sprite.autoHeight);
+        }else{
+            // what createSprite will measure: the frame shown, in texels of its texture
+            float textureW = (float)texture.getWidth(), textureH = (float)texture.getHeight();
+            spriteSourceSize(sprite, *mesh, textureW, textureH);
+            const std::string source = spriteSourceTexture(sprite, *mesh);
+            if ((textureW <= 0.0f || textureH <= 0.0f) && !source.empty()){
+                if (std::shared_ptr<const SpriteSheetData> image = SpriteSheetPool::loadTexture(source, nullptr); image && !image->pages.empty()){
+                    textureW = (float)image->pages[0].width;
+                    textureH = (float)image->pages[0].height;
+                }
+            }
+            const Rect rect = sprite.needUpdateFrameRect ? sprite.pendingFrameRect : spriteSourceRect(sprite, *mesh);
+            if (!rect.isNormalized()){
+                native = Vector2(std::fabs(rect.getWidth()), std::fabs(rect.getHeight()));
+            }else if (textureW > 0.0f && textureH > 0.0f){
+                unsigned int w = 0, h = 0;
+                spriteFramePixels(rect, (unsigned int)textureW, (unsigned int)textureH, w, h);
+                native = Vector2((float)w, (float)h);
+            }
+        }
+    }
+    if (sprite.width == 0) out.x = native.x;
+    if (sprite.height == 0) out.y = native.y;
+    return out;
+}
+
+Vector2 MeshSystem::spriteDrawnWorldSize(const SpriteComponent& sprite, const MeshComponent* mesh){
+    const Vector2 pixels = spriteDrawnPixels(sprite, mesh);
+    const float ppu = resolvePixelsPerUnit(sprite.pixelsPerUnit);
+    // a native axis of a sheet sprite over the sheet's Pixels Per Unit (spriteWorldSize's)
+    float nativePpu = ppu;
+    if (sprite.pixelsPerUnit <= 0.0f){
+        if (std::shared_ptr<const SpriteSheetData> sheet = spriteDrawnSheet(sprite); sheet && sheet->pixelsPerUnit > 0.0f) nativePpu = sheet->pixelsPerUnit;
+    }
+    return Vector2(sprite.size.x > 0.0f ? sprite.size.x : pixels.x / (sprite.width > 0 ? ppu : nativePpu),
+                   sprite.size.y > 0.0f ? sprite.size.y : pixels.y / (sprite.height > 0 ? ppu : nativePpu));
+}
+
+bool MeshSystem::spriteLocalBounds(const SpriteComponent& sprite, const MeshComponent* mesh, Vector2& minOut, Vector2& maxOut){
+    const Vector2 size = spriteDrawnWorldSize(sprite, mesh);
+    if (!(size.x > 0.0f) || !(size.y > 0.0f))
+        return false;
+    const float w = size.x, h = size.y;
+    float px = 0.0f, py = 0.0f;
+    switch (sprite.pivotPreset){
+        case PivotPreset::CENTER: px = w * 0.5f; py = h * 0.5f; break;
+        case PivotPreset::TOP_CENTER: px = w * 0.5f; py = h; break;
+        case PivotPreset::BOTTOM_CENTER: px = w * 0.5f; break;
+        case PivotPreset::LEFT_CENTER: py = h * 0.5f; break;
+        case PivotPreset::RIGHT_CENTER: px = w; py = h * 0.5f; break;
+        case PivotPreset::TOP_LEFT: py = h; break;
+        case PivotPreset::BOTTOM_LEFT: break;
+        case PivotPreset::TOP_RIGHT: px = w; py = h; break;
+        case PivotPreset::BOTTOM_RIGHT: px = w; break;
+        case PivotPreset::FRAME:{
+            // a sheet frame's own pivot (source pixels from its top-left); a legacy sprite's centre
+            px = w * 0.5f;
+            py = h * 0.5f;
+            std::shared_ptr<const SpriteSheetData> sheet = spriteDrawnSheet(sprite);
+            if (sheet && !sheet->frames.empty()){
+                const SpriteFrame& frame = sheet->frames[(size_t)std::clamp(sprite.frame, 0, (int)sheet->frames.size() - 1)];
+                if (frame.sourceSize.x > 0.0f && frame.sourceSize.y > 0.0f){
+                    px = frame.pivot.x / frame.sourceSize.x * w;
+                    py = (frame.sourceSize.y - frame.pivot.y) / frame.sourceSize.y * h;
+                }
+            }
+            break;
+        }
+    }
+    minOut = Vector2(-px, -py);
+    maxOut = Vector2(w - px, h - py);
+    return true;
+}
+
+Vector2 MeshSystem::spriteDrawnPixels(EntityRegistry* registry, Entity entity){
+    const SpriteComponent* sprite = registry ? registry->findComponent<SpriteComponent>(entity) : nullptr;
+    return sprite ? spriteDrawnPixels(*sprite, registry->findComponent<MeshComponent>(entity)) : Vector2(0.0f, 0.0f);
+}
+
+Vector2 MeshSystem::spriteDrawnWorldSize(EntityRegistry* registry, Entity entity){
+    const SpriteComponent* sprite = registry ? registry->findComponent<SpriteComponent>(entity) : nullptr;
+    return sprite ? spriteDrawnWorldSize(*sprite, registry->findComponent<MeshComponent>(entity)) : Vector2(0.0f, 0.0f);
+}
+
+bool MeshSystem::spriteLocalBounds(EntityRegistry* registry, Entity entity, Vector2& minOut, Vector2& maxOut){
+    const SpriteComponent* sprite = registry ? registry->findComponent<SpriteComponent>(entity) : nullptr;
+    return sprite && spriteLocalBounds(*sprite, registry->findComponent<MeshComponent>(entity), minOut, maxOut);
 }
 
 // createSprite sizes the inset by the frame, mirrored frames only flip the sign
@@ -2597,6 +2723,10 @@ bool MeshSystem::modelHierarchyMatches(const ModelReload& reload, std::string& w
     }
     const auto& before = loaded->nodes;
     const auto& after = reload.result->gltfModel->nodes;
+    if (getCollapsedRootNode(*loaded) != getCollapsedRootNode(*reload.result->gltfModel)){
+        why = "Collapse Single Root moved its nodes";
+        return false;
+    }
     if (before.size() != after.size()){
         why = "it has " + std::to_string(after.size()) + " nodes instead of " + std::to_string(before.size());
         return false;
@@ -2623,6 +2753,7 @@ void MeshSystem::adoptModelReload(const std::shared_ptr<ModelReload>& reload){
             if (prebuilt.second){
                 TextureDataPool::replace(prebuilt.first, prebuilt.second);
                 TexturePool::invalidate(prebuilt.first);
+                TextureDataPool::noteLoadReplacedImage();
             }
         }
     }
@@ -2660,11 +2791,21 @@ bool MeshSystem::rebuildModelFile(const std::string& filename){
 
 bool MeshSystem::reloadModelFile(const std::string& filename){
     const std::string key = getModelFilenameKey(filename);
+    // Collapse Single Root turned on or off (spec S94 F51) moves every node under the model: a
+    // GameObject loaded with the other collapse state is left to the editor's reload of the
+    // import, which rebuilds it and puts back what the user hung on its nodes (ModelLoadCmd). A
+    // name pairing would keep the old layout's GameObjects with the new file. The loaded parse
+    // decides, as the pooled one may be gone when the reload compared them.
+    const std::shared_ptr<tinygltf::Model> pooled = ModelPool::getGLTF(key);
+    const int pooledRoot = pooled ? getCollapsedRootNode(*pooled) : -1;
     bool any = false;
     auto models = scene->getComponentArray<ModelComponent>();
     for (int i = 0; i < models->size(); i++){
         ModelComponent& model = models->getComponentFromIndex(i);
         if (model.filename.empty() || getModelFilenameKey(model.filename) != key){
+            continue;
+        }
+        if (pooled && model.gltfModel && (getCollapsedRootNode(*model.gltfModel) >= 0) != (pooledRoot >= 0)){
             continue;
         }
         // the cached parse is the new one: createOrUpdateModel loads it on the GameObjects it has
@@ -3561,6 +3702,97 @@ std::string MeshSystem::getModelNodeName(const ModelComponent& model, int nodeId
     return model.gltfModel->nodes[nodeIdx].name;
 }
 
+namespace{
+    bool collapsedRootValueEqual(const Vector3& a, const Vector3& b){
+        const float tolerance = 1e-4f * std::max(1.0f, std::max(std::fabs(b.x), std::max(std::fabs(b.y), std::fabs(b.z))));
+        return std::fabs(a.x - b.x) <= tolerance && std::fabs(a.y - b.y) <= tolerance && std::fabs(a.z - b.z) <= tolerance;
+    }
+
+    bool collapsedRootValueEqual(const Quaternion& a, const Quaternion& b){
+        // q and -q are one rotation
+        const float dot = a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z;
+        return std::fabs(std::fabs(dot) - 1.0f) <= 1e-5f;
+    }
+}
+
+uint8_t MeshSystem::takeRootTransform(Transform& transform, const Matrix4& root){
+    Vector3 position, scale;
+    Quaternion rotation;
+    root.decompose(position, scale, rotation);
+    uint8_t taken = 0;
+    if (transform.position == Vector3::ZERO){
+        transform.position = position;
+        taken |= ROOT_POSITION;
+    }
+    if (transform.rotation == Quaternion::IDENTITY){
+        transform.rotation = rotation;
+        taken |= ROOT_ROTATION;
+    }
+    if (transform.scale == Vector3::UNIT_SCALE){
+        transform.scale = scale;
+        taken |= ROOT_SCALE;
+    }
+    transform.needUpdate = true;
+    return taken;
+}
+
+bool MeshSystem::previewRootTransform(Scene* scene, Entity entity, const Matrix4& root, bool collapsing, uint8_t& moved){
+    const Transform* transform = scene ? scene->findComponent<Transform>(entity) : nullptr;
+    if (!transform){
+        return false;
+    }
+    Transform asItIs = *transform;
+    Transform defaults = *transform;
+    const uint8_t holding = releaseRootTransform(asItIs, root);
+    moved = collapsing ? static_cast<uint8_t>(holding | takeRootTransform(defaults, root)) : holding;
+    return true;
+}
+
+uint8_t MeshSystem::releaseRootTransform(Transform& transform, const Matrix4& root){
+    Vector3 position, scale;
+    Quaternion rotation;
+    root.decompose(position, scale, rotation);
+    uint8_t released = 0;
+    if (collapsedRootValueEqual(transform.position, position)){
+        transform.position = Vector3::ZERO;
+        released |= ROOT_POSITION;
+    }
+    if (collapsedRootValueEqual(transform.rotation, rotation)){
+        transform.rotation = Quaternion::IDENTITY;
+        released |= ROOT_ROTATION;
+    }
+    if (collapsedRootValueEqual(transform.scale, scale)){
+        transform.scale = Vector3::UNIT_SCALE;
+        released |= ROOT_SCALE;
+    }
+    transform.needUpdate = true;
+    return released;
+}
+
+int MeshSystem::getCollapsedRootNode(const tinygltf::Model& gltf) {
+    // a file without the marker pays one lookup in an empty object
+    const int sceneIdx = gltf.defaultScene >= 0 ? gltf.defaultScene : 0;
+    if (sceneIdx >= (int)gltf.scenes.size()) {
+        return -1;
+    }
+    const tinygltf::Scene& root = gltf.scenes[sceneIdx];
+    if (!root.extras.IsObject() || !root.extras.Has(GLTF_COLLAPSED_ROOT_KEY) || root.nodes.size() != 1) {
+        return -1;
+    }
+    const tinygltf::Value& marker = root.extras.Get(GLTF_COLLAPSED_ROOT_KEY);
+    if (!marker.IsBool() || !marker.Get<bool>() || !isValidGLTFIndex(root.nodes[0], gltf.nodes)) {
+        return -1;
+    }
+    const int node = root.nodes[0];
+    // a joint keeps its own GameObject: a BoneComponent is never the model's
+    for (const tinygltf::Skin& skin : gltf.skins) {
+        if (std::find(skin.joints.begin(), skin.joints.end(), node) != skin.joints.end()) {
+            return -1;
+        }
+    }
+    return node;
+}
+
 bool MeshSystem::getSubmeshSource(Entity meshEntity, unsigned int submesh, SubmeshSource& out) const {
     out = SubmeshSource();
     const MeshComponent* mesh = scene->findComponent<MeshComponent>(meshEntity);
@@ -3635,8 +3867,10 @@ std::map<int, Entity> MeshSystem::getModelNodeDefaultParents(Entity modelEntity,
         parents[node.first] = modelEntity;
     }
     if (model.gltfModel) {
+        // a collapsed root's children hang from the model (its own GameObject only holds its mesh)
+        const int collapsedRoot = getCollapsedRootNode(*model.gltfModel);
         for (const auto& node : model.nodesIdMapping) {
-            if (isValidGLTFIndex(node.first, model.gltfModel->nodes)) {
+            if (isValidGLTFIndex(node.first, model.gltfModel->nodes) && node.first != collapsedRoot) {
                 for (int child : model.gltfModel->nodes[node.first].children) {
                     parents[child] = node.second;
                 }
@@ -3977,7 +4211,7 @@ Matrix4 MeshSystem::getGLTFInverseBindMatrix(const ModelComponent& model, int sk
 }
 
 bool MeshSystem::buildGLTFNodeHierarchy(Entity entity, ModelComponent& model,
-                                        const std::map<int, int>& nodesParent){
+                                        const std::map<int, int>& nodesParent, int collapsedRoot){
     if (!model.gltfModel)
         return false;
 
@@ -3996,6 +4230,12 @@ bool MeshSystem::buildGLTFNodeHierarchy(Entity entity, ModelComponent& model,
 
     for (size_t i = 0; i < model.gltfModel->nodes.size(); i++) {
         const tinygltf::Node& node = model.gltfModel->nodes[i];
+        // a collapsed root is the model entity: a GameObject of its own only holds its mesh, at
+        // identity (nodesParent already hangs its children from the model)
+        const bool collapsed = static_cast<int>(i) == collapsedRoot;
+        if (collapsed && node.mesh < 0) {
+            continue;
+        }
         // a model's entities are the file's content: user ids whatever the scene's default pool (S98 D9);
         // an editor preview's scene of the system pool would run out of its 1000 ids on a large file
         Entity nodeEntity = scene->createUserEntity();
@@ -4006,8 +4246,10 @@ bool MeshSystem::buildGLTFNodeHierarchy(Entity entity, ModelComponent& model,
 
         scene->addComponent<Transform>(nodeEntity);
         Transform& transform = scene->getComponent<Transform>(nodeEntity);
-        getGLTFNodeMatrix(static_cast<int>(i), model).decompose(
-            transform.position, transform.scale, transform.rotation);
+        if (!collapsed) {
+            getGLTFNodeMatrix(static_cast<int>(i), model).decompose(
+                transform.position, transform.scale, transform.rotation);
+        }
         transform.needUpdate = true;
 
         scene->setEntityName(nodeEntity,
@@ -6442,6 +6684,15 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
     for (int nodeIdx : meshNodes) {
         if (model.gltfModel->nodes[nodeIdx].skin >= 0) { meshNode = nodeIdx; break; }
     }
+    // Collapse Single Root (spec S94 F51): the marked root's transform is the entity's and its
+    // children hang from the entity, so every node's global below leaves it out. A thumbnail and
+    // a copy a system places keep the whole file in their vertices, as without the marker.
+    const int collapsedRoot = (preview || bakeSceneRoot) ? -1 : getCollapsedRootNode(*model.gltfModel);
+    if (collapsedRoot >= 0) {
+        for (int child : model.gltfModel->nodes[collapsedRoot].children) {
+            if (nodesParent[child] == collapsedRoot) nodesParent[child] = -1;
+        }
+    }
 
     // GPU buffers are a real limit: over it, what finds the pool full does not draw (SokolSystem)
     const size_t gpuBuffers = static_cast<size_t>(std::count_if(model.gltfModel->bufferViews.begin(), model.gltfModel->bufferViews.end(),
@@ -6529,7 +6780,7 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
                 meshOffset = getGLTFNodeMatrix(node, model) * meshOffset;
                 node = nodesParent[node];
             }
-            if (node < 0) {
+            if (node < 0 && collapsedRoot < 0) {
                 meshOffset = matrix.inverse() * meshOffset; // the mesh is under another scene root
             }
         }
@@ -6537,22 +6788,11 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
     const bool bakeMeshOffset = (meshOffset != Matrix4());
 
     // Child hierarchies carry glTF transforms themselves. The legacy multi-node skin path keeps
-    // skinned children at identity, so it still needs the scene-root transform on the model.
-    if (changeRootTransform && (!useChildEntities || (anyNodeSkinned && !useNodeHierarchy)) &&
-            !bakingFlatten) {
-        bool hasDefaultPosition = (transform.position == Vector3::ZERO);
-        bool hasDefaultRotation = (transform.rotation == Quaternion::IDENTITY);
-        bool hasDefaultScale    = (transform.scale    == Vector3::UNIT_SCALE);
-
-        Vector3    newPosition;
-        Vector3    newScale;
-        Quaternion newRotation;
-        matrix.decompose(newPosition, newScale, newRotation);
-
-        if (hasDefaultPosition) transform.position = newPosition;
-        if (hasDefaultRotation) transform.rotation = newRotation;
-        if (hasDefaultScale)    transform.scale    = newScale;
-        transform.needUpdate = true;
+    // skinned children at identity, so it still needs the scene-root transform on the model. A
+    // collapsed root is the model's in every layout.
+    if (changeRootTransform && (collapsedRoot >= 0 ||
+            ((!useChildEntities || (anyNodeSkinned && !useNodeHierarchy)) && !bakingFlatten))) {
+        takeRootTransform(transform, matrix);
     }
 
     // cullingMode is the user's (a glTF has none to give): a load keeps it
@@ -6563,7 +6803,7 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
     // the part of that compensation that is the entity's (the scene root on the transform: the
     // baked offset and a flattened or baked root are in the vertices), which the draw then must
     // not compensate again (RenderSystem::isMirroredDraw)
-    mesh.mirroredWinding = !bakeSceneRoot && !bakingFlatten && matrix.determinant() < 0.0;
+    mesh.mirroredWinding = !bakeSceneRoot && (!bakingFlatten || collapsedRoot >= 0) && matrix.determinant() < 0.0;
 
     if (asyncLoad) {
         ResourceProgress::updateProgress(buildId, 0.4f); // Transform processing done
@@ -6644,7 +6884,7 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
     // Creating node meshes may reallocate the MeshComponent array. Do it only after the root mesh
     // setup above; the child path does not dereference that root reference again.
     if (useNodeHierarchy && !skipEntities &&
-            !buildGLTFNodeHierarchy(entity, model, nodesParent)) {
+            !buildGLTFNodeHierarchy(entity, model, nodesParent, collapsedRoot)) {
         Log::error("Cannot create GLTF node hierarchy: %s", filename.c_str());
         if (asyncLoad)
             ResourceProgress::failBuild(buildId);
@@ -6715,10 +6955,11 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
                 if (Transform* rootTransform = scene->findComponent<Transform>(entity)) {
                     childTransform.visible = rootTransform->visible;
                 }
-                if (model.gltfModel->nodes[nodeIdx].skin >= 0) {
+                if (model.gltfModel->nodes[nodeIdx].skin >= 0 || nodeIdx == collapsedRoot) {
                     // Skinned nodes ignore their own transform (glTF spec): the skeleton drives the
                     // vertices in the model's space, so the child stays at identity under the root.
-                    // Its bonesMatrix is filled from the shared skeleton at render time.
+                    // Its bonesMatrix is filled from the shared skeleton at render time. A collapsed
+                    // root's transform is the model entity's.
                     childTransform.position = Vector3::ZERO;
                     childTransform.rotation = Quaternion::IDENTITY;
                     childTransform.scale    = Vector3::UNIT_SCALE;
@@ -6763,6 +7004,10 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
             double windingDet = nodeSkin && !useNodeHierarchy
                 ? matrix.determinant()
                 : getGLTFMeshGlobalMatrix(nodeIdx, model, nodesParent).determinant();
+            // a collapsed root's own global is the entity's matrix, which the others leave out
+            if (collapsedRoot >= 0 && nodeIdx != collapsedRoot && !(nodeSkin && !useNodeHierarchy)) {
+                windingDet *= matrix.determinant();
+            }
             mesh.windingOrder = (windingDet < 0.0) ? WindingOrder::CW : WindingOrder::CCW;
             // all of it on the entity transforms (the node's global, or the root's above a skinned child)
             mesh.mirroredWinding = windingDet < 0.0;
@@ -7655,7 +7900,10 @@ bool MeshSystem::loadGLTFModel(Entity entity, const std::string& filename, bool 
 
                     if (foundTrack) {
                         auto targetNode = model.nodesIdMapping.find(channel.target_node);
-                        if (targetNode != model.nodesIdMapping.end())
+                        // a collapsed root moves the model entity; its weights stay its mesh's
+                        if (channel.target_node == collapsedRoot && channel.target_path != "weights")
+                            actiontrack.target = entity;
+                        else if (targetNode != model.nodesIdMapping.end())
                             actiontrack.target = targetNode->second;
                         else if (model.bonesIdMapping.count(channel.target_node))
                             actiontrack.target = model.bonesIdMapping[channel.target_node];
@@ -8185,6 +8433,10 @@ bool MeshSystem::getLegacyRootTransform(Entity entity, Matrix4& sceneRoot){
         return false;
     }
     const tinygltf::Model& gltf = *model->gltfModel;
+    // a collapsed root stays on the entity in both layouts: there is nothing to move
+    if (getCollapsedRootNode(gltf) >= 0){
+        return false;
+    }
     std::map<int, int> nodesParent;
     std::vector<int> meshNodes;
     collectGLTFNodes(gltf, nodesParent, meshNodes);
@@ -8454,6 +8706,10 @@ bool MeshSystem::updateSheetSprite(SpriteComponent& sprite, MeshComponent& mesh,
     }
 
     const SpriteFrame& frame = sheet.frames[(size_t)shown];
+    // the native size the frame draws at (pixel ratio applied), for spritePixelSize's readers
+    const float pixelRatio = sheet.pixelRatio.y > 0.0f ? sheet.pixelRatio.x / sheet.pixelRatio.y : 1.0f;
+    sprite.autoWidth = (unsigned int)std::max(0L, std::lround(frame.sourceSize.x * pixelRatio));
+    sprite.autoHeight = (unsigned int)std::max(0L, std::lround(frame.sourceSize.y));
     // Sliced (S45 R6): a bordered frame as its 9-slice; the lattice's grid does not apply to it
     const bool sliced = sprite.drawMode == SpriteDrawMode::SLICED && spriteFrameHasBorder(frame);
     // S94 F49: a Sprite Skin draws a skinned frame through its bones (never instanced: a Sprite
@@ -8717,10 +8973,11 @@ bool MeshSystem::updateInlineAtlas(SpriteComponent& sprite, MeshComponent& mesh)
         return false;
     }
     const SpritePage& page = sheet->pages[frame.page];
-    if ((sprite.width == 0 && sprite.height == 0) || sprite.isAutoSized()){
-        // #549: the frame's size, as createSprite gives it
-        sprite.width = sprite.autoWidth = (unsigned int)std::max(1L, std::lround(std::fabs(pixels.getWidth())));
-        sprite.height = sprite.autoHeight = (unsigned int)std::max(1L, std::lround(std::fabs(pixels.getHeight())));
+    if (sprite.width == 0 || sprite.height == 0){
+        // #549: the frame's size, as createSprite gives it (the source's: the page is not measured)
+        sprite.autoWidth = (unsigned int)std::max(1L, std::lround(std::fabs(pixels.getWidth())));
+        sprite.autoHeight = (unsigned int)std::max(1L, std::lround(std::fabs(pixels.getHeight())));
+        sprite.autoTexture = spriteTextureHash(source);
     }
     if (texture.getPath() != page.texture){
         texture.setAlphaBorderAuto(true);
@@ -8732,8 +8989,9 @@ bool MeshSystem::updateInlineAtlas(SpriteComponent& sprite, MeshComponent& mesh)
         sprite.flipY = sprite.flipY != sprite.mirrorY;
     }
     SpriteFrameGeometryInput input;
-    input.width = sprite.width;
-    input.height = sprite.height;
+    const Vector2 drawn = spritePixelSize(sprite);
+    input.width = (unsigned int)drawn.x;
+    input.height = (unsigned int)drawn.y;
     // the quad in world units, as createSprite makes it (S41: its Pixels Per Unit, else the project's)
     input.pixelsPerUnit = resolvePixelsPerUnit(sprite.pixelsPerUnit);
     // inline frames carry no pivot: From Frame is the centre (createSprite's)
@@ -8793,6 +9051,15 @@ bool MeshSystem::createOrUpdateSprite(SpriteComponent& sprite, MeshComponent& me
     }
     if (updateInlineAtlas(sprite, mesh)){
         return true;
+    }
+
+    // #1006: a native axis follows the texture, as Unity's sprite swap: another one is measured
+    // again (an explicit size skips the compare)
+    if (!sprite.needUpdateSprite && (sprite.width == 0 || sprite.height == 0)){
+        const std::string& textureId = mesh.submeshes[0].material.baseColorTexture.getId();
+        if (!textureId.empty() && spriteTextureHash(textureId) != sprite.autoTexture){
+            sprite.needUpdateSprite = true;
+        }
     }
 
     // a lattice started or stopped deforming it, or asks for another grid

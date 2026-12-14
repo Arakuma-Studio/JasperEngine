@@ -121,8 +121,7 @@ namespace {
             ADD_FAILURE() << "the front image has no target";
             return out;
         }
-        EXPECT_TRUE(jasperengine::test::readTexture(target->texture(), front.width, front.height, out.bytes));
-        for (uint8_t b : out.bytes) out.rgba.push_back(b / 255.0f);
+        readTargetPixels(target->texture(), out);
         return out;
     }
 

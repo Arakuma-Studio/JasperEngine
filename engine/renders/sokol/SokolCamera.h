@@ -24,6 +24,8 @@ namespace jasperengine{
         sg_attachments attachmentsOf(FramebufferRender* framebuffer, size_t face);
         // the colour attachment view of a pass into a texture, released when the pass ends
         sg_view textureView;
+        // the framebuffer the open pass draws (or resolves) into: drawn once the pass ends
+        SokolFramebuffer* drawnTarget = nullptr;
 
     public:
         SokolCamera();

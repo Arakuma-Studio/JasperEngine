@@ -392,6 +392,14 @@ void SystemRender::scheduleCleanup(void (*cleanupFunc)(void* cleanupData), void*
     }
 }
 
+void SystemRender::scheduleCleanupAfterQueue(void (*cleanupFunc)(void* cleanupData), void* cleanupData){
+    // nothing queued that has not run: nothing can read it any more
+    if (SokolCmdQueue::is_token_complete(SokolCmdQueue::get_upload_token()))
+        cleanupFunc(cleanupData);
+    else
+        SokolSystem::scheduleCleanup(cleanupFunc, cleanupData, 0);
+}
+
 void SystemRender::addQueueCommand(void (*custom_cb)(void* custom_data), void* custom_data){
     if (Engine::isAsyncThread()){
         SokolSystem::addQueueCommand(custom_cb, custom_data);
@@ -550,8 +558,16 @@ void SystemRender::requestPassPreview(const PassPreviewRequest& request){
     SokolPassPreview::request(request);
 }
 
+bool SystemRender::isPassPreviewRequested(){
+    return SokolPassPreview::isRequested();
+}
+
 void SystemRender::cancelPassPreview(){
     SokolPassPreview::cancel();
+}
+
+void SystemRender::cancelPassPreview(const PassPreviewRequest& expected){
+    SokolPassPreview::cancel(&expected);
 }
 
 PassPreviewResult SystemRender::getPassPreview(){

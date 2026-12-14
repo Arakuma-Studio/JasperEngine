@@ -80,25 +80,32 @@ void LuaBinding::registerNavigationComponentClasses(lua_State *L){
             const lua_Integer area = luaL_checkinteger(L, 4);
             Quaternion rotation;
             int agentType = -1;
+            // the refusal is raised once the LuaRefs are gone: luaL_argerror longjmps over C++
+            // destructors (Lua is built as C), and a LuaRef alive at the raise kept its registry slot
+            const char* refusal = nullptr;
             if (lua_istable(L, 5)) {
                 const luabridge::LuaRef options = luabridge::LuaRef::fromStack(L, 5);
                 const luabridge::LuaRef turn = options["rotation"];
                 if (!turn.isNil()) {
                     auto value = turn.cast<Quaternion>();
                     if (!value)
-                        luaL_argerror(L, 5, "rotation: a Quaternion");
-                    rotation = *value;
+                        refusal = "rotation: a Quaternion";
+                    else
+                        rotation = *value;
                 }
                 const luabridge::LuaRef type = options["agentType"];
-                if (type.isString()) {
+                if (!refusal && type.isString()) {
                     const nav::AgentTypeSettings* found = nav::getSettings().findAgentType(type.unsafe_cast<std::string>());
                     if (!found)
-                        luaL_argerror(L, 5, "agentType: no agent type of that name");
-                    agentType = found->id;
-                } else if (type.isNumber()) {
+                        refusal = "agentType: no agent type of that name";
+                    else
+                        agentType = found->id;
+                } else if (!refusal && type.isNumber()) {
                     agentType = type.unsafe_cast<int>();
                 }
             }
+            if (refusal)
+                luaL_argerror(L, 5, refusal);
             // outside 0-15 the system refuses it (and says so)
             const uint8_t index = area >= 0 && area < nav::AREA_COUNT ? (uint8_t)area : (uint8_t)nav::AREA_COUNT;
             const uint32_t handle = self->setAreaInVolume(center, size, rotation, index, agentType);

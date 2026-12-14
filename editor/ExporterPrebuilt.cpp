@@ -1313,9 +1313,11 @@ bool editor::Exporter::finalizeMacOS() {
     const ApplePrivacy::Composed privacy = ApplePrivacy::compose(project->getProjectPath(), settings->getApplePrivacy(), "macos");
     warnPrivacy("macOS", privacy.warnings);
     macBundle.privacyManifest = ApplePrivacy::toXml(privacy.manifest);
-    if (!mac.plistEntries.empty()) {
-        macBundle.customizePlist = [entries = mac.plistEntries](std::string& plist) { applyNativePlistEntries(plist, entries, ""); };
-    }
+    // then App Transport Security, as the source export writes them (Player > Allow Insecure HTTP)
+    macBundle.customizePlist = [entries = mac.plistEntries, insecure = settings->getApplicationSettings().allowInsecureHttp](std::string& plist) {
+        applyNativePlistEntries(plist, entries, "");
+        writeAppTransportSecurity(plist, insecure);
+    };
     std::string error;
     std::vector<BuildWarning> warnings;
     if (!platform::finishMacBundle(bundle, macBundle, warnings, error)) {
@@ -1497,11 +1499,17 @@ bool editor::Exporter::finalizeAndroid() {
     package.versionName = settings->getApplicationVersion(android.versionName);
     if (package.versionName.empty()) package.versionName = "1.0";
     package.astc = !settings->getTextureSettings().androidEtc2Fallback;
+    package.allowInsecureHttp = settings->getApplicationSettings().allowInsecureHttp;
     package.runtimeDir = player->dir / "android";
     package.contentDir = contentDir;
     package.projectPath = project->getProjectPath();
     package.format = config.androidFormat;
     package.debug = config.buildType == "Debug" || config.developmentBuild;
+    // what a Gradle project of the game declares (#1133): the code the build ships is in the export
+    // folder (cookContent copied it there)
+    const fs::path exportRoot = getExportProjectRoot();
+    package.permissions = androidManifestPermissions(*project, android, package.debug, exportRoot,
+                                                     {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"});
     package.keystore = android.keystorePath.empty() || android.keystorePath.is_absolute() ? android.keystorePath
                                                                                          : project->getProjectPath() / android.keystorePath;
     package.keystoreAlias = android.keystoreAlias;

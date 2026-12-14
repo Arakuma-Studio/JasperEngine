@@ -533,6 +533,12 @@ namespace jasperengine {
         static bool userCaptureFrame;
         // that frame: the composite, or the host's own target (the editor's Game view)
         static bool readUserReportFrame(std::vector<uint8_t>& rgba, int& width, int& height, std::string& error);
+        // the last capture frame's draws left out (their objects made for the window only): its
+        // readers fail with it, so no capture misses objects silently (#1091); empty when none
+        static std::string captureDropError;
+        // an update has run since the frames began drawing into the composite (a frame on the window
+        // ends the stretch): until then a capture frame lacks what loaded for the window
+        static bool compositeUpdated;
 
         static bool transformCoordPos(float& x, float& y);
         // ui-multitouch D6: a pointer ends without a click in the documents and the component
@@ -737,6 +743,14 @@ namespace jasperengine {
         // no texture is still loading (textures false: whatever the texture loads, as the texture
         // pool's own frame budget asks)
         static bool areScenesLoaded(bool textures = true);
+        // What a capture of loaded content waits for (a screenshot, a game test's capture, a
+        // recording's frame): no shader or pipeline being made, no texture loading, and no shown
+        // texture with a replacement pending (TextureDataPool::getPendingReplacementCount: the
+        // editor's texture cooks, #1001), and no shown image replaced by a load in this frame or
+        // the one before (TextureDataPool::getLoadReplacedFrame: the frame may still draw its old
+        // pixels). Not the
+        // game's own readiness (areScenesLoaded), which starts on the images shown now.
+        static bool isSettledForCapture();
         // what keeps areScenesLoaded() false, for a person: the shaders still building, each
         // scene's objects not loaded yet (a few, then how many more), its HTML UI documents
         static std::string describeNotLoaded();

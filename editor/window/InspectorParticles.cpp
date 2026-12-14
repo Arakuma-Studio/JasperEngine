@@ -1230,7 +1230,7 @@ void editor::InspectorWindow::drawParticleSystemComponent(ComponentType cpType, 
 
     particles::ParticleEffectDocument document;
     std::vector<particles::Diagnostic> diagnostics;
-    if (!ParticleEffectEdit::read(*first, document, &diagnostics)) {
+    if (!ParticleEffectEdit::read(scene, entities[0], document, &diagnostics)) {
         drawDiagnostics(diagnostics);
         return;
     }

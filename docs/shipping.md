@@ -86,7 +86,13 @@ something missing.
   save; one that only Build Settings or the warm-up list still names is
   left out with `W-SHADER-FORK-MISSING`. Stop adds the variants of what scripts made during Play
   (also in scenes a load replaced) to the warm-up list (`ShaderWarmup.json`), so the build ships
-  them; it writes no scene file. In the editor a build first waits, up to 60 s, for the scenes it
+  them; it writes no scene file. With **Runtime Shader Compilation** off, a Compile build or a source
+  export whose scripts can make or change what an object draws with (the Strip Engine Code reasons
+  below) warns `W-SCRIPT-SHADER-VARIANTS`, naming up to three places: such an object's variant ships
+  only when its scenes, Build Settings > Shaders or the warm-up list name it, else the game logs
+  "Missing shader" and does not draw it. Turn the setting on, add the variant under Shaders, or play
+  the scene that makes it and stop. The build cannot tell which variant a script makes, so the warning
+  stays while such scripts ship with the setting off. A prebuilt build keeps the compiler for them. In the editor a build first waits, up to 60 s, for the scenes it
   draws to load (their objects name the variants they load with), then warns naming what is still
   loading. The command line's `build` and `export` draw nothing and do not wait: an open scene's
   variants come from its content, as a closed scene's do, which names the same set.
@@ -976,6 +982,14 @@ Every build has `licenses/<library>-LICENSE` for each library its player links a
 `THIRD-PARTY-NOTICES.txt` with their NOTICE.md entries. `engine/notices.json` says which games
 link each library (always, or with a player feature such as physics3d); `tools/ci/check-notices.py`
 keeps it complete.
+
+Every player links the CORTAO lookup table, even when the game uses only Classic or
+turns screen space ambient occlusion off. Keep `licenses/CORTAO-LICENSE.txt` with the game.
+Source exports include a copy under `project/content/licenses/` so builds from the
+exported workspace package it too. Reserve that file name when flattening assets,
+Lua and cooked content into one directory. If you package the SDK yourself, copy
+[`engine/shaderlib/LICENSE.CORTAO.txt`](../engine/shaderlib/LICENSE.CORTAO.txt)
+to the same location in the game.
 
 ## What is tested where
 

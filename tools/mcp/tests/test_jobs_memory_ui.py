@@ -147,6 +147,22 @@ async def frame_ms(ed: Editor) -> float:
     return 1000.0 / rate if rate and rate > 0 else 0.0
 
 
+async def cooks_done(ed: Editor, paths: list[str]) -> None:
+    """the editor's desktop cooks of `paths` ended (cooked, failed or read as they are): what a
+    screenshot of the textures waits for. The storm's cooks run after its decodes; on a 4-vCPU
+    runner they outlast a screenshot's default wait"""
+    deadline = time.monotonic() + 600
+    pending: list[str] = []
+    while time.monotonic() < deadline:
+        report = await ed.call("get_texture_cook_report", paths=paths, platforms=["desktop"])
+        pending = [row["path"] for row in report["textures"]
+                   if row["platforms"]["desktop"]["status"] in ("none", "queued", "cooking")]
+        if not pending:
+            return
+        await ed.call("wait", frames=10)
+    raise TestFailure(f"the storm's texture cooks did not end in 600 s: {len(pending)} still pending, e.g. {pending[:5]}")
+
+
 async def test_texture_storm_saturates_the_gate_and_keeps_frames(ed: Editor):
     out = evidence(ed)
     slack = float(os.environ.get("JASPER_TEST_PERF_SLACK") or 0)
@@ -192,6 +208,9 @@ async def test_texture_storm_saturates_the_gate_and_keeps_frames(ed: Editor):
             break
     # the gate's own high-water mark over the storm (sampled each frame), also in the panel
     peaks = (await ed.call("get_job_system_stats", window_frames=120))["gate"]
+    # the storm's images shown raw until the editor's cooks of them swap in (#1144): a screenshot
+    # waits for those, so it is taken once they are done, not raced against them
+    await cooks_done(ed, paths)
     await ed.screenshot("editor", path=str(out / "ac23-6-after-storm.png"))
     idle_p95 = sorted(idle)[int(len(idle) * 0.95) - 1]
     storm_p95 = sorted(storm)[int(len(storm) * 0.95) - 1]

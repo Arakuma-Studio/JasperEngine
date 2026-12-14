@@ -387,7 +387,9 @@ async def test_scene_click_shows_the_selection(ed: Editor):
     await ed.call("wait", frames=10)
     view = await ed.ui_rect("scene.view")
     ed.check(view, f"the Scene view is drawn: {sorted(ed.ui_items())}")
-    await ui.click(*center(view))
+    # Hero's chest, above the view's centre: framed from the front, the selected Hero's Move gizmo
+    # stands on its feet and its Y handle runs through the centre, where a click grabs the handle
+    await ui.click((view[0] + view[2]) / 2.0, view[1] + (view[3] - view[1]) * 0.35)
     await ed.call("wait", frames=10)
     ed.check("asset.header" not in ed.ui_items(), f"a Scene view click shows the selection (was {selected})")
     await shot(ed, "07b-scene-click")

@@ -26,10 +26,16 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <utility>
 
 using namespace jasperengine;
 
 namespace {
+    // Render-thread state as for uniformsDropped. A held batch keeps the tag
+    // alone, never a pointer back into a camera or a scene.
+    bool submissionTagged = false;
+    uint32_t taggedSubmissions = 0;
+
     // binds and draws the draw set up (its pipeline and uniforms applied): its bindings only when
     // they are not the ones applied last (SokolSystem); false when the frame's descriptor buffer
     // has no room for it (Vulkan: skipped and counted)
@@ -47,13 +53,15 @@ namespace {
         return true;
     }
 
-    bool bindAndDraw(const sg_bindings& bind, int baseElement, int numElements, int numInstances){
+    bool bindAndDraw(const sg_bindings& bind, int baseElement, int numElements, int numInstances, uint32_t tagged){
         const bool rebind = !sokolObjectBindingsEmpty(bind) && !SokolSystem::isBindingsApplied(bind);
         if (!SokolSystem::reserveDescriptorBytes(rebind))
             return false;
         if (rebind)
             SokolSystem::applyBindings(bind);
         SokolSystem::draw(baseElement, numElements, numInstances);
+        if (tagged)
+            taggedSubmissions += tagged;
         return true;
     }
 
@@ -88,6 +96,12 @@ namespace {
     // draws that waited for a pipeline being created or warmed (spec S32), ever: a pass whose
     // result is kept (a cached shadow slot, a probe capture) draws again when it grew meanwhile
     uint32_t waitingDraws = 0;
+
+    // a capture frame's draws left out because the object was made for the window only: it has its
+    // swapchain pipeline and none for the offscreen target (SokolObject::watchWindowOnlyDraws)
+    bool watchingWindowOnly = false;
+    uint32_t windowOnlyDraws = 0;
+    std::string windowOnlyFirst;
 
     void destroyPipeline(sg_pipeline pipeline){
         if (pipeline.id == SG_INVALID_ID)
@@ -880,6 +894,48 @@ uint32_t SokolObject::getWaitingDrawCount(){
     return waitingDraws;
 }
 
+void SokolObject::tagSubmission(){
+    submissionTagged = true;
+}
+
+uint32_t SokolObject::getTaggedSubmissionCount(){
+    return taggedSubmissions;
+}
+
+void SokolObject::noteWindowOnlyDraw(PipelineType pipType) const{
+    PipelineType window;
+    if (pipType == PIP_RTT)
+        window = PIP_DEFAULT;
+    else if (pipType == PIP_RTT_NODEPTH)
+        window = PIP_DEFAULT_NODEPTH;
+    else
+        return;
+    if (pipelines[pipelineIndex(window)].id == SG_INVALID_ID)
+        return;
+    windowOnlyDraws++;
+    if (windowOnlyDraws <= 3){
+        if (!windowOnlyFirst.empty())
+            windowOnlyFirst += ", ";
+        windowOnlyFirst += std::string(pipType == PIP_RTT ? "PIP_RTT" : "PIP_RTT_NODEPTH") + " of shader " + std::to_string(shader.id);
+    }
+}
+
+void SokolObject::watchWindowOnlyDraws(bool watch){
+    watchingWindowOnly = watch;
+    if (watch){
+        windowOnlyDraws = 0;
+        windowOnlyFirst.clear();
+    }
+}
+
+uint32_t SokolObject::getWindowOnlyDrawCount(){
+    return windowOnlyDraws;
+}
+
+const std::string& SokolObject::describeWindowOnlyDraws(){
+    return windowOnlyFirst;
+}
+
 uint32_t SokolObject::getPipelineId(PipelineType pipType) const{
     const int index = pipelineIndex(pipType);
     return index < PIPELINE_TYPES ? pipelines[index].id : (uint32_t)SG_INVALID_ID;
@@ -1254,7 +1310,7 @@ bool SokolObject::beginAccumulationDraw(PipelineType colorType, bool mirrored){
         return false;
     // a batcher's held draws first (SokolSystem::setDeferredFlush)
     SokolSystem::beforeForeignDraw();
-    uniformsDropped = false; // a new draw: its uniforms come next
+    uniformsDropped = submissionTagged = false; // a new draw: its uniforms come next
     RenderBackendTime::Scope backendTime;   // (tests: the backend's share of a frame)
     drawWaiting = false;
     if (!base || shader.id == SG_INVALID_ID || sg_query_shader_state(shader) != SG_RESOURCESTATE_VALID){
@@ -1317,7 +1373,7 @@ bool SokolObject::beginDraw(const PipelineState& state){
         return false;
     // a batcher's held draws first (SokolSystem::setDeferredFlush)
     SokolSystem::beforeForeignDraw();
-    uniformsDropped = false; // a new draw: its uniforms come next
+    uniformsDropped = submissionTagged = false; // a new draw: its uniforms come next
     RenderBackendTime::Scope backendTime;   // (tests: the backend's share of a frame)
     drawWaiting = false;
     if (!dynamicLoaded || sg_query_shader_state(shader) != SG_RESOURCESTATE_VALID){
@@ -1492,7 +1548,7 @@ bool SokolObject::beginDraw(PipelineType pipType, bool disableFaceCulling, bool 
         return false;
     // a batcher's held draws first (SokolSystem::setDeferredFlush)
     SokolSystem::beforeForeignDraw();
-    uniformsDropped = false; // a new draw: its uniforms come next
+    uniformsDropped = submissionTagged = false; // a new draw: its uniforms come next
     RenderBackendTime::Scope backendTime;   // (tests: the backend's share of a frame)
     sg_pipeline selectedPipeline = pipelineOf(pipType);
     drawWaiting = false;
@@ -1506,6 +1562,8 @@ bool SokolObject::beginDraw(PipelineType pipType, bool disableFaceCulling, bool 
         sg_query_pipeline_state(selectedPipeline) != SG_RESOURCESTATE_VALID){
         drawWaiting = selectedPipeline.id != SG_INVALID_ID && sg_query_pipeline_state(selectedPipeline) == SG_RESOURCESTATE_ALLOC;
         waitingDraws += drawWaiting ? 1 : 0;
+        if (watchingWindowOnly && selectedPipeline.id == SG_INVALID_ID)
+            noteWindowOnlyDraw(pipType);
         return false;
     }
     // A pipeline outlives the shader it was built on when the shader goes before the objects
@@ -1606,8 +1664,9 @@ void SokolObject::applyUniformBlock(int slot, unsigned int count, void* data){
 
 bool SokolObject::draw(unsigned int baseElement, unsigned int vertexCount, unsigned int instanceCount){
     RenderBackendTime::Scope backendTime;   // (tests: the backend's share of a frame)
+    const bool tagged = std::exchange(submissionTagged, false);
     // held (SokolDrawBatch): drawn and counted when its batch is
-    if (SokolDrawBatch::holdDraw(this, baseElement, vertexCount, instanceCount))
+    if (SokolDrawBatch::holdDraw(this, baseElement, vertexCount, instanceCount, tagged))
         return false;
     nextBatchVariant = nullptr;
     if (uniformsDropped){
@@ -1618,7 +1677,7 @@ bool SokolObject::draw(unsigned int baseElement, unsigned int vertexCount, unsig
     SokolDrawBatch::flush();
     // past the frame's descriptor buffer (Vulkan): skipped (SokolSystem counts and logs it),
     // where sokol would drop it and every draw after it in the frame
-    return bindAndDraw(bind, (int)baseElement, (int)vertexCount, (int)instanceCount);
+    return bindAndDraw(bind, (int)baseElement, (int)vertexCount, (int)instanceCount, tagged);
 }
 
 void SokolObject::destroy(){
@@ -1689,6 +1748,7 @@ namespace {
         sg_pipeline pipeline = {};
         int pipelineIndex = -1;
         bool plain = false;
+        bool tagged = false;
         sg_primitive_type primitive = SG_PRIMITIVETYPE_TRIANGLES;
         sg_bindings bind = {};
         std::vector<HeldUniform> uniforms;
@@ -1883,7 +1943,7 @@ namespace {
 
     // b can be an instance of a's batch; else the reason is counted
     bool batchesWith(const HeldDraw& a, const HeldDraw& b, SokolDrawBatch::FrameStats& stats){
-        if (a.pipeline.id != b.pipeline.id || a.pipelineIndex != b.pipelineIndex || a.objectSlot != b.objectSlot ||
+        if (a.pipeline.id != b.pipeline.id || a.pipelineIndex != b.pipelineIndex || a.objectSlot != b.objectSlot || a.tagged != b.tagged ||
                 a.variantPipeline != b.variantPipeline){
             stats.splitPipeline++;
             return false;
@@ -1920,7 +1980,7 @@ namespace {
             SokolSystem::countSkippedDraw();
             return;
         }
-        if (!bindAndDraw(draw.bind, (int)draw.base, (int)draw.count, (int)draw.instances))
+        if (!bindAndDraw(draw.bind, (int)draw.base, (int)draw.count, (int)draw.instances, draw.tagged))
             return;
         Engine::addDrawStats(draw.instances, trianglesOf(draw.primitive, draw.count) * (draw.instances > 0 ? draw.instances : 1),
                             (uint64_t)draw.count * (draw.instances > 0 ? draw.instances : 1));
@@ -2010,7 +2070,7 @@ bool SokolDrawBatch::holdUniforms(SokolObject* object, int slot, unsigned int si
     return true;
 }
 
-bool SokolDrawBatch::holdDraw(SokolObject* object, unsigned int base, unsigned int count, unsigned int instances){
+bool SokolDrawBatch::holdDraw(SokolObject* object, unsigned int base, unsigned int count, unsigned int instances, bool tagged){
     BatchState& state = batchState();
     if (!state.recording || !state.currentOpen || state.current.object != object)
         return false;
@@ -2020,6 +2080,7 @@ bool SokolDrawBatch::holdDraw(SokolObject* object, unsigned int base, unsigned i
     draw.base = base;
     draw.count = count;
     draw.instances = instances;
+    draw.tagged = tagged;
     draw.variant = object->nextBatchVariant;
     draw.objectSlot = object->nextBatchObjectSlot;
     draw.lodFade = object->nextBatchLodFade;
@@ -2140,7 +2201,7 @@ void SokolDrawBatch::flush(){
     }
     if (drawsource::recording)
         SokolPassRecorder::annotateNextInstances((uint16_t)std::min<uint32_t>(count, UINT16_MAX));
-    if (!bindAndDraw(bindings, (int)head.base, (int)head.count, (int)count)){
+    if (!bindAndDraw(bindings, (int)head.base, (int)head.count, (int)count, head.tagged ? count : 0)){
         if (drawsource::recording)
             SokolPassRecorder::annotateNextInstances(0);
         return;

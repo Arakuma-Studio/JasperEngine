@@ -65,6 +65,9 @@ namespace jasperengine{
     public:
         // The raw path's import processing of a file (the editor's import settings; spec S14 R4)
         using ProcessingProvider = std::function<bool(const std::string& path, TextureProcessing& out)>;
+        // The replacements of shown textures pending outside the pool (the editor's texture cooks: a
+        // texture shown raw until its cook swaps in): how many, and when `describe` is given, what
+        using PendingReplacementCounter = std::function<size_t(std::string* describe)>;
 
     private:
         struct Resident;
@@ -217,6 +220,22 @@ namespace jasperengine{
         // ---- cooked textures (spec S14)
 
         static void setProcessingProvider(ProcessingProvider provider);
+        // The replacements of shown textures pending outside the pool (#1001): the editor sets the
+        // counter (TextureCookQueue), a game has none. They are not loading for the game: Play, a
+        // scene's load and the ready line start on the images shown now, and getLoadingCount leaves
+        // them out. A capture of loaded content waits for them (Engine::isSettledForCapture).
+        static void setPendingReplacementCounter(PendingReplacementCounter counter);
+        // 0 without a counter; `describe` (if given) names what is pending
+        static size_t getPendingReplacementCount(std::string* describe = nullptr);
+        // A load replaced a shown image this frame (#1001): the rest of a progressive load adopted,
+        // an editor cook swapped in, a changed file or model reloaded. A frame drawn then may still
+        // show the old pixels (the holders bind the new image at their next update), so a capture
+        // of loaded content takes neither that frame nor the next (Engine::isSettledForCapture).
+        // Only loads stamp, never content a game writes (a terrain painted, a palette ramp, a
+        // texture a script rewrites each frame): those would hold a capture for good. One store.
+        static void noteLoadReplacedImage();
+        // The frame (SystemRender::getFrameCount) of the last noteLoadReplacedImage; false: none
+        static bool getLoadReplacedFrame(uint64_t& frame);
         // Once a frame, main thread (Engine::systemDraw): swaps finished progressive loads in,
         // runs the main thread's Basis transcodes (a 4 ms slice of each frame once the scenes are
         // loaded, web builds without threads) and reloads the textures the budget re-planned
@@ -235,13 +254,21 @@ namespace jasperengine{
         static std::vector<TextureResidentInfo> getResidentTextures();
         // loads waiting on a progressive swap, a transcode or a budget reload
         static size_t pendingWorkCount();
-        // The texture loads still running: a frame drawn now shows a stand-in for each (an empty
+        // The texture loads not shown yet: a frame drawn now shows a stand-in for each (an empty
         // texture while it reads and decodes, a progressive load's small tail while the rest
         // reads, a transcode waiting for the main thread). Readiness and screenshots wait for
-        // none to be left; a finished load the next draw adopts is not counted.
+        // none to be left. A first load that finished counts no more (the draw that asks for it
+        // adopts it, and nobody else would); the rest of a progressive load, or a reload, counts
+        // until update() adopts it, finished or not: that is what replaces the image the draws
+        // bind, and they bind the new one only at the next scene update (#1001: a capture took
+        // the frame between). update() runs every frame, paused and held too, so such a load
+        // counts at most one frame after it finished.
         static size_t getLoadingCount();
         // Whether a load getLoadingCount counts is the texture `id`'s (any thread)
         static bool isLoading(const std::string& id);
+        // The loads that finished and wait for the next update() to adopt them (counted by
+        // getLoadingCount too)
+        static size_t getAdoptableCount();
         // "N texture load(s): <id> (<state>, <age> s), ..." naming at most `max`, what a wait that gives
         // up says so one occurrence tells a stuck load from a slow one; `log` also writes a line per
         // load to the log. Empty with none.

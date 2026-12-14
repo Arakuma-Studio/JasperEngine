@@ -534,8 +534,9 @@ the pointer, else its first ancestor whose script defines the method (ExecuteHie
 
 `PointerEventData` (read-only unless noted): `pointerId` (-1 / -2 / -3 the mouse's left / right /
 middle button, a finger's `Touch.fingerId`), `button` (`Input.MOUSE_BUTTON_*`), `isTouch`,
-`position`, `delta`, `pressPosition` (canvas px, y down, as `Input.getMousePosition`),
-`localPosition` (the receiving element's own), `uiPosition`, `uiDelta`, `scrollDelta`,
+`position`, `delta`, `pressPosition` (canvas px, y down, as `Input.getMousePosition` and
+`Engine.canvasWidth`), `uiPosition`, `uiDelta` (the scene's UI units, as element positions; they
+differ from canvas px under a Canvas Scaler), `localPosition` (the receiving element's own), `scrollDelta`,
 `clickCount`, `clickTime`, `dragging`, `eligibleForClick`, `canceled`, `useDragThreshold` (rw),
 `used`, `use()` (a used down is not handled by the built-in Button, Panel, Scrollbar and
 InputField), and the GameObjects (or nil) `pointerEnter`, `pointerPress`, `rawPointerPress`,
@@ -545,7 +546,7 @@ InputField), and the GameObjects (or nil) `pointerEnter`, `pointerPress`, `rawPo
 ---@class Slot : ScriptInstance
 local Slot = {}
 function Slot:onBeginDrag(e) self.start = self.gameObject.position end
-function Slot:onDrag(e) local p = self.gameObject.position; self.gameObject.position = Vector3(p.x + e.delta.x, p.y + e.delta.y, p.z) end
+function Slot:onDrag(e) local p = self.gameObject.position; self.gameObject.position = Vector3(p.x + e.uiDelta.x, p.y + e.uiDelta.y, p.z) end
 function Slot:onDrop(e) Log.print(e.pointerDrag.name .. " dropped on " .. self.gameObject.name) end
 return Slot
 ```
@@ -1122,7 +1123,7 @@ Platform services ([platform-services.md](platform-services.md) has the per-plat
 | Name | Kind | Notes |
 |---|---|---|
 | `Screen.orientation` | rw | `ScreenOrientation.*`: get = how the interface is shown now (never `AutoRotation`); set = a fixed orientation or `AutoRotation` |
-| `Screen.autorotateToPortrait`, `autorotateToPortraitUpsideDown`, `autorotateToLandscapeLeft`, `autorotateToLandscapeRight` | rw | bools: where `AutoRotation` may turn (the last one cannot be turned off) |
+| `Screen.autorotateToPortrait`, `autorotateToPortraitUpsideDown`, `autorotateToLandscapeLeft`, `autorotateToLandscapeRight` | rw | bools: where `AutoRotation` may turn; applied once at the frame's end (any order); all four off keeps the last set |
 | `Screen.sleepTimeout` | rw | `SleepTimeout.NeverSleep` (-1, keeps the screen on) or `SleepTimeout.SystemSetting` (-2) |
 | `Screen.width`, `Screen.height` | ro | the view's size in pixels (Unity's), read now: they change after a resize or a rotation; 0 before the view exists. Canvas units: `Engine.canvasWidth` / `canvasHeight` |
 | `Screen.dpi`, `Screen.refreshRate` | ro | dots per inch (0 unknown), Hz |
@@ -1434,6 +1435,7 @@ Entities are plain integers (`0` = none).
 | `physics2DContactHertz`, `physics2DContactDampingRatio`, `physics2DContactPushSpeed`, `physics2DContactOffset`, `physics2DJointHertz`, `physics2DJointDampingRatio`, `physics2DBounceThreshold`, `physics2DMaxLinearSpeed` (number, rw); `physics2DWarmStarting`, `physics2DContinuous`, `physics2DSleep`, `physics2DContinuousChains`, `physics2DContinuousPairs` (bool, rw) | the 2D solver's tuning (Box2D's defaults) |
 | `physics3DVelocityIterations`, `physics3DPositionIterations`, `physics3DCollisionSteps` (integer, rw); `physics3DBounceThreshold`, `physics3DSleepThreshold`, `physics3DSpeculativeDistance` (number, rw) | the 3D solver's settings (Jolt's defaults); out of range values are clamped |
 | `ambientLight2DColor`, `ambientLight2DIntensity`, `ambientLight2DWithoutLights` (bool: the 2D ambient tints unlit 2D objects with no Light 2D in the scene too; on in new scenes, off in scenes saved before it), `light2DSteps` (0-16: each Light 2D's light in this many hard bands, 0 off), `globalIlluminationColor`, `globalIlluminationIntensity`, `ambientMode` (`AmbientMode.COLOR` / `GRADIENT`: Environment Lighting's source), `ambientSkyColor`, `ambientEquatorColor`, `ambientGroundColor` (the Gradient's colours, sRGB), `maxLightsPerObject` (1-16; the other lights reaching an object go into its ambient), `litQuality` (`LitQuality.STANDARD` / `HIGH`: the built-in Lit's specular anti-aliasing and direct-light energy compensation; new scenes are High, scenes saved before it Standard), `physicalLightEV100` (the exposure, -6..24, lights in lux, candela or lumen are drawn at: Sunny 15, Overcast 12, Interior 7, Night 2), `shadowQuality` (`ShadowQuality` AUTO/NONE (hard only)/LOW/MEDIUM/HIGH/ULTRA, the shadow quality tier), `shadowDistance` (metres, 0: the tier's), `shadowFadeFraction`, `shadowCascadeBlend`, `capsuleShadowsEnabled`, `capsuleShadowIntensity` (0..1), `capsuleShadowSoftness` (0..2; `jasper://docs/lighting`), `effectiveShadowTier` (read-only `ShadowTier` LOW/MEDIUM/HIGH/ULTRA; `jasper://docs/shadows`), `lightState`, `shadow2DQuality`, `sceneColorScale` (`SceneColorScale`: resolution of the scene-colour copy that shaders requiring scenecolor sample; `HALF` default), `htmlUiRenderMode` (`UIRenderMode.OVERLAY`, the default: the screen HTML UI documents composite after post-processing at the output resolution; `CAMERA`: in the camera pass, render scale and post apply; `OVERLAY_ABOVE_LAYERS`: as OVERLAY, once every scene has drawn, over the scene layers added after it), `htmlUiMsaaSamples` (their MSAA samples: 0 = the project's, 1, 2, 4, 8; the next frame makes the target again), `postProcessing` (a `PostProcessingSettings` copy: edit its fields, then assign it back, `local p = scene.postProcessing; p.tonemap = TonemapMode.ACES; p.fxaaEnabled = true; scene.postProcessing = p`; enums `TonemapMode` NONE/ACES/NEUTRAL/REINHARD/AGX, `MonochromeMode` GRAYSCALE/SEPIA, `CavityType` SCREEN/WORLD/BOTH (`cavityEnabled`, `cavityType`, ...: Blender-style edge highlights on 3D meshes), `depthOfFieldEnabled`, `depthOfFieldFocusDistance`, `depthOfFieldFocusRange`, `depthOfFieldFalloff`, `depthOfFieldRadius`, `depthOfFieldNearBlur` (depth of field), `VignetteFalloff` SMOOTHNESS/RADII (`vignetteStart`, `vignetteEnd`); fields as `get_scene_settings` `post_processing.<field>` in camelCase; `scene.postProcessing = PostProcessingSettings()` turns everything off; costs and presets: `jasper://docs/post-processing`), `resolvedPostProcessing` (read-only `PostProcessingSettings` copy: what the renderer's last frame used, the Post-processing Volumes resolved at the main camera, with the effects their ticked switches and strengths turn on switched on, at their neutral where none weighs anything; the scene's own without a volume with a profile), `postProcessPasses` (a list of `PostProcessPass`: `shader`, `enabled`, `scale` 0.1-1, `setUniform`/`getUniform`, `setTexture(uniform, path)`/`getTexture`; assign the list back; `jasper://docs/post-processing`), `enableUIEvents` | rw properties (partial list; also ssao*/ssr*/fixedResolution*/postProcess* rendering options) |
+| `ssaoEnabled`, `ssaoMethod` (`SSAOMethod.CLASSIC`, `CORTAO`), `ssaoRadius`, `ssaoIntensity`, `ssaoCombine` (`SSAOCombine.MULTIPLY`, `MINIMUM`), `ssaoDebug` | rw screen AO settings (`jasper://docs/lighting`). Classic uses `ssaoBias`. CORTAO uses `ssaoQuality` (`SSAOQuality.LOW`, `MEDIUM`, `HIGH`), `ssaoBentNormals`, `ssaoTemporal`, `ssaoHalfResolution`, `ssaoDepthPyramid` |
 | `defaultMeshShader`, `defaultUIShader`, `defaultSkyShader`, `defaultPointsShader`, `defaultLinesShader` (string, rw) | the scene's default shader of each type ("" built-in) |
 | `setDefaultShaderUniform(ShaderType.MESH, name, float/Vector2/3/4)`, `getDefaultShaderUniform(type, name)` (-> Vector4), `hasDefaultShaderUniform(type, name)`, `removeDefaultShaderUniform(type, name)` (-> bool) | a property value of that default shader, inherited by every object without a shader of its own (an object's own value wins; `ShaderType.MESH`/`UI`/`SKYBOX`/`POINTS`/`LINES`; other types log an error). A value changed every frame belongs in `Shader.setGlobal*` |
 | `getPhysicsSystem()`, `getAudioSystem()`, `getActionSystem()`, `getMeshSystem()`, `getRenderSystem()`, `getUISystem()` | subsystem objects (below) |
@@ -2554,7 +2556,7 @@ sprites) sorted by their distance to the camera position, not by Z.
 | `setColor(r, g, b)`, `setColor(r, g, b, a)`, `setColor(Vector4)` | method |
 | `alpha` | rw |
 | `enabled` | rw (a model made of parts: every part) |
-| `setTexture(path)`, `setTexture(id, TextureData)`, `setTexture(framebuffer)` | method: submesh 0's main texture: the shader's `@texture ... main` (else its first `@texture`) for a custom or library shader, `baseColorTexture` for the built-in Lit |
+| `setTexture(path)`, `setTexture(id, TextureData)`, `setTexture(framebuffer)`, `setTexture(texture)`, `getTexture()` | method: submesh 0's main texture: the shader's `@texture ... main` (else its first `@texture`) for a custom or library shader, `baseColorTexture` for the built-in Lit |
 | `setShaderTexture(uniform, path or framebuffer [, submesh])`, `getShaderTexture(uniform [, submesh])` | methods: a `@texture` of the submesh's shader in its material (`""` back to the default; submesh 0 when not given; a `Framebuffer` is runtime only, never saved) |
 | `setPropertyBlock(block [, submesh])`, `getPropertyBlock([submesh])` | methods: the Mesh's `MaterialPropertyBlock` (or one submesh's, which wins); `getPropertyBlock` gives a copy; an empty block removes them |
 | `normalTexture` | rw path of submesh 0's normal map (`""` none; assigning `""` removes it) |
@@ -2721,13 +2723,14 @@ capsule's `h` is between its two half-sphere centres); `createTorus` lies in XZ 
 
 | Member | Kind |
 |---|---|
-| `width`, `height` | rw (points); both 0: the size of the frame shown, following each frame |
+| `width`, `height` | rw (points); an axis set to 0 is the native size: the frame shown, following each texture and frame. Reads give the size drawn |
+| `nativeSize` | rw: true = `width` and `height` 0 (Unity's Simple sprite); false keeps the size drawn now |
 | `setSize(w, h)` | method |
 | `flipX`, `flipY` | rw: Flip X mirrors the quad about the pivot; Flip Y draws the image upside down (Unity's, whatever the camera) |
 | `size` | rw `Vector2`: the quad in world units (Unity's `SpriteRenderer.size`, Sliced corners keep theirs); an axis at 0 is `width`/`height` over `pixelsPerUnit` |
 | `textureRect` | rw `Rect`; `setTextureRect(x, y, w, h)` |
 | `textureScaleFactor` | rw |
-| `pivotPreset` | rw `PivotPreset.*` |
+| `pivotPreset` | rw `PivotPreset.*`; a `Sprite(scene)` starts at `BOTTOM_LEFT`: set `FRAME` (the frame's pivot, a texture's centre) for Unity's placement |
 | `pixelsPerUnit` | rw: texels per world unit, 0 = the project's (`Engine.getPixelsPerUnit()`); `width`/`height` stay pixels |
 | `pixelRotation` | rw `PixelRotation.*`: under a Pixel Perfect Camera, `CAMERA` (its policy), `STEPS_90` or `ON_GRID` |
 | `sortingLayerId`, `sortingLayerName`, `sortingOrder` | rw: 2D draw order (4.9.3) |
@@ -3159,11 +3162,14 @@ gives the display its UI only, and the Game view says No cameras rendering. `sce
 it, so a script turns it on again; read-only `rendering` says whether it renders this frame.
 Methods: `activate()`, `setOrtho(l, r, b, t, near, far)`, `setPerspective(yfovDegrees, aspect, near,
 far)`, `setType(t)`, `setTarget(x, y, z)`, `disableTarget()`, `isUsingTarget()`, `setUp(x,y,z)`,
-`getDirection()`, `getRight()`, `getUp()`, `getWorldDirection()`, `getWorldTarget()`,
+`getDirection()`, `getRight()`, `getUp()`, `getWorldDirection()`, `getWorldForward()`, `getWorldTarget()`,
 `getWorldUp()`, `getWorldRight()`, `screenToRay(x, y)`, `rotateView(a)`,
 `rotatePosition(a)`, `elevateView(a)`, `elevatePosition(a)`, `walkForward(d)`, `zoom(d)`,
 `slide(d)`, `slideForward(d)`, `slideUp(d)`, `getViewMatrix()`, `getProjectionMatrix()`,
 `getViewProjectionMatrix()`, `getDistanceFromTarget()`, `updateCamera()`, `render()`.
+`getWorldForward()` is the way the camera looks (Unity's `transform.forward`). `getWorldDirection()`
+and `getDirection()` are the camera's +Z axis (world, local), as in OpenGL: they point back, out of
+the view, so `getWorldDirection()` is `-getWorldForward()`.
 `worldToScreenPoint(v3)` (Unity's `WorldToScreenPoint`) -> Vector3: x, y in canvas pixels from the
 top-left (as `screenToRay` and `Input` take them), z the distance in front of the camera in world
 units (below 0: behind it, x and y then mean nothing); `screenToWorldPoint(Vector3(x, y, distance))`
@@ -4312,6 +4318,24 @@ fog.profile = mine                 -- runtime only
   given a texture keeps drawing its old one until the new one is ready. To swap without that
   frame, preload: keep `local t = Texture(path); t:load()` for the scene, and swap once
   `t.ready` (the first draw of it, or `t:getRender()`, makes the GPU texture).
+- Texture pixels (Unity's `new Texture2D(w, h)`, `SetPixel(s)`, `GetPixel(s)`, `Apply`):
+  `Texture.create(width, height [, id])` (RGBA8, transparent black; an id already in use errors),
+  `setPixel(x, y, color)` or `(x, y, r, g, b [, a])`, `getPixel(x, y)` -> `Vector4`,
+  `getPixelRGBA(x, y)` -> 4 numbers (no garbage), `setPixels(x, y, w, h, values)` and
+  `getPixels(x, y, w, h [, out])` (flat r, g, b, a a texel, rows bottom-up; the rectangle must be
+  inside), `fillRect(x, y, w, h, color)` (clipped), `apply()`, ro `writable`. (0, 0) is the
+  bottom-left texel; a single pixel outside wraps or clamps by `wrapU`/`wrapV`. Values 0..1 are the
+  stored bytes, no colour conversion: on a colour texture 0.5 shows as a PNG's 128 does (sRGB);
+  `Color.sRGBToLinear` converts. Writes stay on the CPU until `apply()`, which uploads the whole
+  image once before the next draw; a written texture has no mips. A file texture needs Read/Write
+  and an uncompressed RGBA8 import; the errors name the fix. Show one with `sprite:setTexture(t)`,
+  `image:setTexture(t)` or a material field; a file texture keeps its identity there only when its
+  pixels are loaded Read/Write first (`t:load()`), else the Sprite shows the file's
+  alpha-border-fixed copy and `apply()` warns. To write what a Sprite or Image already shows (a
+  file set in the editor), take it with `sprite:getTexture()` / `image:getTexture()`: that copy is
+  shared by every Sprite showing the file (a write shows on all of them), and its reads give the
+  border-fixed colours (RGB under alpha 0 changed). Memory: w*h*4 bytes on the CPU while it is held,
+  twice that on the GPU after the first `apply()`.
 - `Terrain`, `ReflectionProbe`, `Mirror`, `Bone`: editor-configured; see bindings. A Terrain's painted layers (`TerrainSurfaceLayer`) also have `hexTiling` (anti-repetition of the flat projection) and `hexRotation` (0..1).
 - `Terrain` queries the surface at world X, Z (`getHeightAt`, `getNormalAt`, `isHoleAt`, `contains`, `raycast`) and, with Allow Runtime Edits on, edits it (`applyOps` with `edit_terrain`'s op tables, `getHeights`, `setHeights`): `docs/scripting/terrain.md`.
 - `ObjectRender.getLivePipelineCount()` (static, diagnostics): the render pipelines objects
@@ -4393,6 +4417,8 @@ Full guide: `jasper://docs/html-ui` ("Scripting"). Browser names and semantics.
   `setSegment(from, to)`, `setMarker(name)`, `isPlaying()`, `getCurrentFrame()`,
   `getTotalFrames()`, `getDuration()` (events `load`, `error`, `play`, `pause`, `loop`,
   `complete`).
+  `<img>` elements also: `setTexture(framebuffer|nil)` (a camera's target shown live in place of
+  `src`, e.g. `img:setTexture(camera:getFramebuffer())`; nil: `src` again; `jasper://docs/html-ui`).
   Every element: `setMarkdown(text)`, `setTooltip(textOrElementOrFunction[, {placement, delay,
   arrow, interactive}])`, `clearTooltip()`; ro `itemsView` (a `<list-view>`, `<grid-view>`,
   `<tree-view>` or `<table-view>`'s `UIItemsView`, else nil).

@@ -465,10 +465,10 @@ void editor::Stream::decodeSortingFields(const YAML::Node& node, int32_t& sortin
 YAML::Node editor::Stream::encodeSpriteComponent(const SpriteComponent& sprite) {
     YAML::Node node;
     node["enabled"] = YamlNumbers::text(sprite.enabled);
-    // #549: a size taken from the frame shown stays 0, so the sprite follows its frames once loaded
-    const bool sizedByFrame = sprite.isAutoSized();
-    node["width"] = YamlNumbers::integerText(sizedByFrame ? 0u : sprite.width);
-    node["height"] = YamlNumbers::integerText(sizedByFrame ? 0u : sprite.height);
+    // #549, #1006: an axis at 0 saves 0 (the native size, taken again from the frame once loaded);
+    // a size set by hand saves as it is, even when it equals the native one
+    node["width"] = YamlNumbers::integerText(sprite.width);
+    node["height"] = YamlNumbers::integerText(sprite.height);
     node["automaticFlipY"] = YamlNumbers::text(sprite.automaticFlipY);
     node["flipY"] = YamlNumbers::text(sprite.flipY);
     // S94: written only when set (a scene of before is unchanged)
@@ -2186,10 +2186,31 @@ ParticleSystemComponent editor::Stream::decodeParticleSystemComponent(const YAML
         particles.effect.clear();
         particles::ParticleEffectDocument document;
         std::vector<particles::Diagnostic> diagnostics;
-        if (particles::ParticleEffectCodec::read(node["inlineEffect"].as<std::string>(), document, diagnostics)){
+        const bool effectRead = particles::ParticleEffectCodec::read(node["inlineEffect"].as<std::string>(), document, diagnostics);
+        // the GameObject and the file: the effect's own paths ("main.startLifetime") do not say which
+        const std::string entityPath = StreamLoad::currentEntityPath();
+        std::string place = entityPath.empty() ? std::string("a GameObject") : "\"" + entityPath + "\"";
+        if (const LoadReport* report = ScopedLoadReport::current(); report && !report->documentPath.empty()){
+            const size_t slash = report->documentPath.find_last_of("/\\");
+            place += " (" + (slash == std::string::npos ? report->documentPath : report->documentPath.substr(slash + 1));
+            const YAML::Mark mark = node["inlineEffect"].Mark();
+            if (mark.line >= 0) place += ":" + std::to_string(mark.line + 1);
+            place += ")";
+        }
+        if (effectRead){
             particles.inlineEffect = document;
+            for (const particles::Diagnostic& d : diagnostics){
+                if (d.code == "start_lifetime_raised")
+                    Out::warning("The inline particle effect of %s: %s: %s", place.c_str(), d.path.c_str(), d.message.c_str());
+            }
         }else{
-            Out::error("The inline particle effect does not read: %s", particles::ParticleEffectCodec::format(diagnostics).c_str());
+            // the authored effect is kept and written back while the effect is not changed
+            // (docs/data-safety.md): a save must not replace it with the default it reads as;
+            // the load report names the GameObject, file and line
+            const std::string reason = "the inline particle effect does not read: " + particles::ParticleEffectCodec::format(diagnostics);
+            StreamLoad::unreadableDocument(node["inlineEffect"], reason);
+            if (!ScopedLoadReport::current())
+                Out::error("The inline particle effect of %s does not read: %s", place.c_str(), particles::ParticleEffectCodec::format(diagnostics).c_str());
         }
     }
     if (node["playOnAwake"]) particles.playOnAwake = YamlNumbers::as<bool>(node["playOnAwake"]);

@@ -593,6 +593,23 @@ async def test_prebuilt_ios_old_runtime_privacy(ed: Editor):
         await install_ios_runtime(ed, "ios-runtime.zip")
 
 
+async def test_prebuilt_ios_transport_security(ed: Editor):
+    """Player > Allow Insecure HTTP reaches the prebuilt iOS project's Info.plist as the source export
+    writes it: local networking only, or arbitrary loads (red before: the runtime template's plist had
+    no App Transport Security, so the setting did nothing)."""
+    await ed.call("save_project", untitled_scene_dir="scenes")
+    await install_ios_runtime(ed, "ios-runtime.zip")
+    try:
+        for insecure, key in ((False, "NSAllowsLocalNetworking"), (True, "NSAllowsArbitraryLoads")):
+            await ed.call("set_project_settings", values={"player.allow_insecure_http": insecure})
+            _, staged = await build_ios(ed, f"game-ios-ats-{int(insecure)}")
+            text = (staged / "Info.plist").read_text()
+            ed.check_in(f"<key>NSAppTransportSecurity</key>\n\t<dict>\n\t\t<key>{key}</key>\n\t\t<true/>\n\t</dict>", text)
+            ed.check_eq(text.count("NSAllows"), 1, f"one ATS key: {text}")
+    finally:
+        await ed.call("set_project_settings", values={"player.allow_insecure_http": False})
+
+
 async def test_prebuilt_mock_warning(ed: Editor):
     """mobile-shipping: a Lua mock that would stand in for an Android-only plugin in a Linux game is
     a build warning, and game.json tells the player the plugin is Android's."""

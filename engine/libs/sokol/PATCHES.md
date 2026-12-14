@@ -190,3 +190,49 @@ Screenshot) by the EWMH `_NET_WM_PID` property; upstream sets none, so the edito
 - Marked `JasperEngine: ... (PATCHES.md)`.
 
 Status: to be offered upstream (GLFW and SDL set it too).
+
+## A mid-frame flush (sg_flush) for readbacks
+
+A synchronous readback in the middle of a frame (the Title Art generators' analysis grids,
+`engine/core/titleart/analysis/ReadGrid.cpp`) must see what the frame drew so far. Upstream records a
+frame into one command buffer that `sg_commit` submits, so such a read could not:
+
+- On Metal, `_sg_mtl_begin_pass` enqueues the frame's command buffer at its first pass. The reader's
+  blit command buffer, committed and waited for before `sg_commit`, sits behind it in the queue, and the
+  wait never returns. A Realtime title with an analysing generator froze a macOS/iOS game.
+- On Vulkan, the read copied the target as it was before the frame.
+
+The patch:
+
+- `bool sg_flush(void)` submits what the frame recorded so far, outside a pass, without ending the
+  frame. It returns false inside a pass, and after a swapchain pass of the frame, whose submission
+  presents (Metal's `presentDrawable`, Vulkan's present semaphores). It never presents.
+- Metal: `_sg_mtl_flush` commits `cmd_buffer` and clears it.
+  - The next pass opens another one exactly as the frame's first did: it takes one count of the
+    in-flight semaphore and gives it back from its own completion handler. Every command buffer
+    holds one count, so at most `SG_NUM_INFLIGHT_FRAMES` command buffers are in flight, never more
+    than before.
+  - The queue runs them in order. So when a frame's first command buffer gets its count, every
+    command buffer of the frame two back has completed, its last included. Its uniform buffer
+    (`uniform_buffers[cur_frame_rotate_index]`) and the resources `_sg_mtl_garbage_collect`
+    releases are then free, as without a flush.
+  - The frame's uniform buffer, `cur_ub_offset` and `cur_ub_base_ptr` are not reset: the draws
+    after the flush write past the ones before it. Rotation, garbage collection and `frame_index`
+    still change only in `sg_commit`.
+  - No encoder is open (outside a pass) and the drawable is untouched.
+  - `_sg_mtl_backend_t` gains `cmd_buffer_presents`, set where `_sg_mtl_end_pass` presents and
+    cleared at commit.
+- Vulkan: `_sg_vk_flush` calls `_sg_vk_submit_frame_command_buffers` with the current slot's fence
+  and no present semaphores. The next pass acquires the next frame slot as at a frame start: it
+  waits for that slot's fence, then resets its command buffers, uniform, bind (descriptor) and
+  staging-stream buffers and collects its delete queue. Each submission owns its slot's buffers and
+  fence, so one or N flushes in a frame use slots exactly as one or N frames would; `frame_index`
+  changes only in `sg_commit`.
+- GL, D3D11 and WebGPU submit in order already: `sg_flush` returns true without doing anything there
+  (and false inside a pass, as everywhere).
+- `sg_commit` and frames without a flush are unchanged. With a flush, the GPU timer's Metal frame
+  time covers the frame's last command buffer only (its completion handler is added at the commit).
+- Marked `JasperEngine: mid-frame flush (PATCHES.md)`.
+
+Status: local; upstream may want it (any sokol user reading back before `sg_commit` on Metal
+deadlocks). Every sokol update re-applies it.

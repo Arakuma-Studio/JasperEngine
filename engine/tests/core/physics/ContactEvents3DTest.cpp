@@ -10,6 +10,7 @@
 // contact from the next step.
 
 #include "Engine.h"
+#include "Input.h"
 #include "Scene.h"
 #include "component/CharacterControllerComponent.h"
 #include "component/Joint3DComponent.h"
@@ -107,12 +108,22 @@ namespace {
             }
         }
 
-        void steps(int count){
-            for (int i = 0; i < count; i++){
-                resolveTransforms();
-                scene->fixedUpdate(CONTACT_DT);
-                resolveTransforms();
-            }
+        // one engine fixed step, in the fixed phase: outside it a CharacterController moves by
+        // Engine::getDeltatime() from whatever frame an earlier test of the process last ran
+        // (and Jolt's CharacterVirtual skips MoveShape entirely when dt < mMinTimeRemaining = 1e-4)
+        void step(const std::function<void()>& scripts = nullptr){
+            resolveTransforms();
+            Input::beginFixedStep();
+            if (scripts)
+                scripts();
+            scene->fixedUpdate(CONTACT_DT);
+            Input::endFixedStep();
+            resolveTransforms();
+        }
+
+        void steps(int count, const std::function<void()>& scripts = nullptr){
+            for (int i = 0; i < count; i++)
+                step(scripts);
         }
     };
 
@@ -730,8 +741,7 @@ TEST_F(ContactEvents3DTest, ScriptCallsOnBodiesOutOfTheSimulationAreIgnored){
                 bodies.AddImpulse(idOf(pooled), JPH::Vec3(0.0f, 100.0f, 0.0f));
                 bodies.ActivateBody(idOf(kinematic));
             }
-            CharacterController(scene.get(), walker).move(Vector3(0.2f, 0.0f, 0.0f));
-            steps(1);
+            steps(1, [&]{ CharacterController(scene.get(), walker).move(Vector3(0.2f, 0.0f, 0.0f)); });
             for (size_t b = 0; b < bodiesOut.size(); b++){
                 ASSERT_FALSE(bodies.IsAdded(idOf(bodiesOut[b]))) << "cycle " << cycle << ": body " << b;
                 ASSERT_FALSE(bodies.IsActive(idOf(bodiesOut[b]))) << "cycle " << cycle << ": body " << b << " was woken";
@@ -757,7 +767,9 @@ TEST_F(ContactEvents3DTest, ScriptCallsOnBodiesOutOfTheSimulationAreIgnored){
         Rigidbody(scene.get(), pooled).setLinearVelocity(Vector3(0.0f, 0.0f, 2.0f));
         steps(1);
         EXPECT_GT(Rigidbody(scene.get(), pooled).getLinearVelocity().z, 1.5f) << "cycle " << cycle;
+        Input::beginFixedStep();
         CharacterController(scene.get(), walker).move(Vector3(0.2f, 0.0f, 0.0f));
+        Input::endFixedStep();
         EXPECT_GT(scene->getComponent<Transform>(walker).position.x, 6.1f) << "cycle " << cycle << ": the controller moves again";
         Transform& transform = scene->getComponent<Transform>(walker);
         transform.position = Vector3(6.0f, 1.1f, 0.0f);
