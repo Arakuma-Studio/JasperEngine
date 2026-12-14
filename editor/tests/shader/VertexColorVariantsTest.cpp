@@ -9,6 +9,7 @@
 #include "shader/ShaderVariantCollector.h"
 
 #include "Scene.h"
+#include "component/InstancedMeshComponent.h"
 #include "component/MeshComponent.h"
 #include "component/VertexColorsComponent.h"
 #include "object/Mesh.h"
@@ -16,6 +17,8 @@
 #include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "subsystem/MeshSystem.h"
+#include "subsystem/RenderSystem.h"
+#include "texture/MaterialPbr.h"
 
 #include <gtest/gtest.h>
 
@@ -122,7 +125,7 @@ TEST_F(VertexColorVariants, VertexOcclusionReachesTheGBufferOnEveryBackend) {
         SCOPED_TRACE(ShaderPool::getShaderLangStr(backend));
         for (const char* spec : {"gbuffer:Nor,Vc3,Vao", "gbuffer:Nor,Vc4,Vao",
                                 "gbuffer:Nor,Vc3,Vao,Bct,Mrt,Occ,Uv2,Sto", "gbuffer:Nor,Vc4,Vao,Bct,Mrt,Occ,Uv2,Sto,Ist",
-                                "gbuffer:Nor,Vc4,Ltc", "gbuffer:Nor,Vc3,Ist,Wnd"}) {
+                                "gbuffer:Nor,Vc4,Ltc", "gbuffer:Nor,Vc3,Ist,Cin,Wnd", "gbuffer:Nor,Vc3,Ist,Cin,Wnd,Vao"}) {
             SCOPED_TRACE(spec);
             ShaderKey key;
             ShaderData data;
@@ -132,12 +135,76 @@ TEST_F(VertexColorVariants, VertexOcclusionReachesTheGBufferOnEveryBackend) {
             EXPECT_EQ(ShaderVariantCompiler::checkResourceBudget(data), "");
             EXPECT_GE(data.getAttrIndexByName("a_color"), 0);
             const bool vertexOcclusion = (key.properties & ShaderPool::getGBufferVertexOcclusionProperty()) != 0;
-            EXPECT_EQ(data.getAttrIndexByName("i_color") >= 0, vertexOcclusion && (key.properties & shaderPropertyBit(7)));
+            const bool compact = (key.properties & ShaderPool::getFoliageProperties(ShaderType::GBUFFER, true, false, false)) != 0;
+            EXPECT_EQ(data.getAttrIndexByName("i_color") >= 0, vertexOcclusion && !compact && (key.properties & shaderPropertyBit(7)));
+            EXPECT_EQ(data.getAttrIndexByName("i_packed3") >= 0, compact);
+            if (compact && vertexOcclusion)
+                EXPECT_GE(data.getAttrIndexByName("i_packed2"), 0);
             EXPECT_EQ(data.getTextureIndexByName("u_occlusionTexture").first >= 0, (key.properties & shaderPropertyBit(16)) != 0);
             if (vertexOcclusion)
                 expectOcclusionBlock(data, "u_fs_gbufferMaterial", "texCoordSets", 48);
             else
                 expectOcclusionBlock(data, "u_fs_gbufferMaterial", "baseColorFactor", 16);
+        }
+    }
+}
+
+// Wind reads phase and bend from the compact stream. Vertex AO also needs the tint
+// in i_packed2, whereas expanded instances supply a separate i_color attribute.
+TEST_F(VertexColorVariants, CompactWindAndVertexOcclusionShareTheInstanceStream) {
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable());
+    MeshComponent mesh;
+    Submesh& submesh = mesh.submeshes[0];
+    submesh.hasNormal = true;
+    submesh.hasVertexColor4 = true;
+    auto& channels = submesh.material.pbr.edit().vertexColor;
+    channels.use = VertexColorUse::MASKS;
+    channels.a = VertexColorTarget::OCCLUSION;
+    InstancedMeshComponent instances;
+    instances.foliage = true;
+    instances.foliageWind = true;
+    instances.foliageExpanded = true;
+    EXPECT_FALSE(RenderSystem::getSubmeshShaderInputs(mesh, submesh, nullptr, &instances, false).foliageWind);
+    instances.foliageExpanded = false;
+    const auto inputs = RenderSystem::getSubmeshShaderInputs(mesh, submesh, nullptr, &instances, false);
+    ASSERT_TRUE(inputs.instanced && inputs.compactInstance && inputs.foliageWind);
+    MeshShaderEnvironment environment;
+    environment.lights = environment.ssao = environment.ssr = environment.cavityNormals = true;
+    const auto variant = RenderSystem::getSubmeshShaderVariant(environment, inputs);
+    ASSERT_NE(variant.gbufferProperties & ShaderPool::getGBufferVertexOcclusionProperty(), 0u);
+    const auto reference = ShaderReference::withFeatures(ShaderReference::BUILTIN_LIT, variant.litDefines);
+    const auto sources = ShaderVariantCompiler::resolveCustomShaderSources(reference, nullptr);
+    ASSERT_TRUE(sources.valid) << sources.error;
+    const ShaderKey keys[] = {
+        ShaderPool::getShaderKey(ShaderType::MESH, variant.properties, ShaderPool::registerCustomShader(reference)),
+        ShaderPool::getShaderKey(ShaderType::DEPTH, variant.depthProperties),
+        ShaderPool::getShaderKey(ShaderType::GBUFFER, variant.gbufferProperties),
+    };
+    for (ShaderBackend backend : ShaderPool::getShaderBackends()) {
+        SCOPED_TRACE(ShaderPool::getShaderLangStr(backend));
+        for (const ShaderKey& key : keys) {
+            const ShaderType type = ShaderPool::getShaderTypeFromKey(key);
+            SCOPED_TRACE(ShaderPool::getShaderStr(type, key.properties, key.customId));
+            ShaderData data;
+            std::string error, log;
+            ASSERT_TRUE(ShaderVariantCompiler::compile(key, backend, type == ShaderType::MESH ? &sources : nullptr, data, &error, &log))
+                << error << "\n" << log;
+            EXPECT_EQ(ShaderVariantCompiler::checkResourceBudget(data), "");
+            EXPECT_GE(data.getUniformBlockIndexByName("u_vs_foliage"), 0);
+            EXPECT_EQ(data.getAttrIndex(AttributeType::INSTANCECOLOR), -1);
+            EXPECT_EQ(data.getAttrIndex(AttributeType::INSTANCEMATRIXCOL1), -1);
+            std::set<int> locations;
+            for (AttributeType attr : {AttributeType::POSITION, AttributeType::NORMAL, AttributeType::COLOR,
+                                       AttributeType::INSTANCEPACKED0, AttributeType::INSTANCEPACKED1,
+                                       AttributeType::INSTANCEPACKED2, AttributeType::INSTANCEPACKED3}) {
+                if (attr == AttributeType::INSTANCEPACKED2 && type == ShaderType::DEPTH)
+                    continue; // the depth pass reads wind, not tint
+                const int location = data.getAttrIndex(attr);
+                EXPECT_GE(location, 0) << static_cast<int>(attr);
+                EXPECT_TRUE(locations.insert(location).second) << "aliased input at " << location;
+            }
+            if (type == ShaderType::GBUFFER)
+                expectOcclusionBlock(data, "u_fs_gbufferMaterial", "texCoordSets", 48);
         }
     }
 }
