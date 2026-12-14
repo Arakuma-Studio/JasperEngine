@@ -131,6 +131,8 @@ namespace jasperengine::editor::lightbake {
                         group.cutoff = submesh.alphaCutoff;
                         group.baseAlpha = submesh.baseAlpha;
                         group.texture = submesh.alphaTexture.get();
+                        group.wrapU = submesh.alphaWrapU;
+                        group.wrapV = submesh.alphaWrapV;
                         if (submesh.alphaTexture) textures.push_back(submesh.alphaTexture);
                         group.uvScale[0] = submesh.uvScale.x;
                         group.uvScale[1] = submesh.uvScale.y;
@@ -138,6 +140,7 @@ namespace jasperengine::editor::lightbake {
                         group.uvOffset[1] = submesh.uvOffset.y;
                         alphaGroups.push_back(group);
                     }
+                    const auto& alphaUVs = submesh.alphaUsesUV1 ? contributor.lightmapUVs : contributor.uvs;
                     for (size_t k = 0; k + 2 < submesh.indices.size(); k += 3){
                         for (int c = 0; c < 3; c++){
                             geometry.indices.push_back(base + submesh.indices[k + c]);
@@ -148,9 +151,9 @@ namespace jasperengine::editor::lightbake {
                             triangle.group = (uint32_t)alphaGroups.size() - 1;
                             for (int c = 0; c < 3; c++){
                                 const uint32_t index = submesh.indices[k + c];
-                                if (index < contributor.uvs.size()){
-                                    triangle.uv[c][0] = contributor.uvs[index].x;
-                                    triangle.uv[c][1] = contributor.uvs[index].y;
+                                if (index < alphaUVs.size()){
+                                    triangle.uv[c][0] = alphaUVs[index].x;
+                                    triangle.uv[c][1] = alphaUVs[index].y;
                                 }
                             }
                             alphaTriangles.push_back(triangle);
@@ -180,8 +183,14 @@ namespace jasperengine::editor::lightbake {
             float r = w * t.uv[0][1] + u * t.uv[1][1] + v * t.uv[2][1];
             s = s * group.uvScale[0] + group.uvOffset[0];
             r = r * group.uvScale[1] + group.uvOffset[1];
-            s -= std::floor(s);
-            r -= std::floor(r);
+            auto wrap = [](float uv, TextureWrap mode){
+                if (!std::isfinite(uv)) return 0.0f;
+                if (mode == TextureWrap::REPEAT) return uv - std::floor(uv);
+                if (mode == TextureWrap::MIRRORED_REPEAT) return 1.0f - std::fabs(1.0f - std::fmod(std::fabs(uv), 2.0f));
+                return std::clamp(uv, 0.0f, 1.0f);
+            };
+            s = wrap(s, group.wrapU);
+            r = wrap(r, group.wrapV);
             const int x = std::min((int)(s * (float)group.texture->width), group.texture->width - 1);
             const int y = std::min((int)(r * (float)group.texture->height), group.texture->height - 1);
             alpha *= (float)group.texture->alpha[(size_t)y * (size_t)group.texture->width + (size_t)x] / 255.0f;

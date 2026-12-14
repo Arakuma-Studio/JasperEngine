@@ -242,13 +242,15 @@ namespace {
                 }
                 for (const LightBakeSubmesh& part : caster.submeshes) {
                     indices += part.indices.size();
-                    if (!part.alphaTexture || caster.uvs.empty()) continue;
+                    if (!part.alphaTexture) continue;
+                    const auto& alphaUVs = part.alphaUsesUV1 ? caster.lightmapUVs : caster.uvs;
+                    if (alphaUVs.empty()) continue;
                     // The cutout lookup turns these coordinates into integer pixel indices.
                     for (uint32_t corner : part.indices) {
-                        const Vector2& uv = caster.uvs[corner];
+                        const Vector2& uv = alphaUVs[corner];
                         if (!std::isfinite(uv.x * part.uvScale.x + part.uvOffset.x) ||
                             !std::isfinite(uv.y * part.uvScale.y + part.uvOffset.y)) {
-                            return fail("Repair invalid UV0 coordinates on the alpha-tested mesh before baking texture AO.");
+                            return fail("Repair invalid base colour UVs on the alpha-tested mesh before baking texture AO.");
                         }
                     }
                 }

@@ -323,6 +323,71 @@ TEST_F(VertexColorEditing, TextureAoTracesAtTexelCentresInWorldSpaceWithoutPaint
     EXPECT_FALSE(fs::exists(project->getAssetsPath() / request.path));
 }
 
+TEST_F(VertexColorEditing, TextureAoCastsThroughTheDrawnCutoutUVs) {
+    const Entity floor = addGrid("Floor", 1);
+    auto panel = std::make_unique<Primitive>(scene());
+    panel->getComponent<MeshComponent>().contributeBakedLighting = true;
+    panel->createGrid(2.0f, 2.0f, 1);
+    const Entity mask = track(std::move(panel), "Cutout");
+    scene()->getComponent<Transform>(mask).position = Vector3(0, 0.25f, 0);
+    auto& material = scene()->getComponent<MeshComponent>(mask).submeshes[0].material;
+    material.alphaMode = MaterialAlphaMode::MASK;
+    material.alphaCutoff = 0.5f;
+    static uint8_t split[] = {255, 255, 255, 0, 255, 255, 255, 255};
+    material.baseColorTexture.setData("texture-ao-split", TextureData(2, 1, 8, ColorFormat::RGBA, 4, split));
+    material.uvTransform.edit().scale = Vector2(0.25f, 1.0f);
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.size = 16;
+    request.rays = 16;
+    request.distance = 0.5f;
+    request.sceneScope = true;
+    request.dryRun = true;
+    auto bake = [&]() { return vce::bakeTextureAO(project.get(), sceneId, floor, request); };
+    const auto clear = bake();
+    ASSERT_TRUE(clear.ok) << clear.error;
+    EXPECT_EQ(clear.minimum, 1.0f);
+    material.uvTransform.edit().offset = Vector2(0.5f, 0);
+    const auto solid = bake();
+    ASSERT_TRUE(solid.ok) << solid.error;
+    ASSERT_TRUE(solid.pixels);
+    EXPECT_LT((*solid.pixels)[8 * 16 + 3], 128);
+    material.baseColorTexCoord = 1;
+    const auto cutout = bake();
+    ASSERT_TRUE(cutout.ok) << cutout.error;
+    ASSERT_TRUE(cutout.pixels);
+    EXPECT_EQ((*cutout.pixels)[8 * 16 + 3], 255) << "UV1 bypasses primary tiling and offset";
+    EXPECT_LT((*cutout.pixels)[8 * 16 + 12], 128);
+
+    // A solid sibling occupies only the x <= z triangle and has no UVs. On the
+    // opposite corner the rays can only hit the alpha-tested part.
+    auto& mesh = scene()->getComponent<MeshComponent>(mask);
+    mesh.numSubmeshes = 2;
+    auto& sibling = mesh.submeshes[1];
+    sibling.primitiveType = PrimitiveType::TRIANGLES;
+    sibling.attributes[AttributeType::INDEX] = Attribute(AttributeDataType::UNSIGNED_SHORT, "indices", 1, 0, 3, false, false);
+    for (AttributeType set : {AttributeType::TEXCOORD1, AttributeType::TEXCOORD2}) {
+        sibling.attributes[set] = Attribute(AttributeDataType::FLOAT, "no-uv-buffer", 2, 0, 4, false, false);
+    }
+    auto corner = [&]() {
+        const auto result = bake();
+        EXPECT_TRUE(result.ok) << result.error;
+        return result.pixels ? (int)(*result.pixels)[3 * 16 + 12] : -1;
+    };
+    EXPECT_LT(corner(), 128);
+    material.baseColorTexCoord = 0;
+    material.uvTransform.reset();
+    EXPECT_LT(corner(), 128);
+    material.uvTransform.edit().scale = Vector2(0.25f, 1.0f);
+    material.uvTransform.edit().offset = Vector2(1.0f, 0);
+    material.baseColorTexture.setWrapU(TextureWrap::REPEAT);
+    EXPECT_EQ(corner(), 255);
+    material.baseColorTexture.setWrapU(TextureWrap::MIRRORED_REPEAT);
+    EXPECT_LT(corner(), 128);
+    material.baseColorTexture.setWrapU(TextureWrap::CLAMP_TO_EDGE);
+    EXPECT_LT(corner(), 128);
+}
+
 TEST_F(VertexColorEditing, TextureAoSelfOccludesASelectedPartWithoutSceneFlags) {
     const Entity folded = addGrid("Folded", 2);
     auto& mesh = scene()->getComponent<MeshComponent>(folded);

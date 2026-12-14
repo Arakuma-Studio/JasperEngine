@@ -23,6 +23,7 @@
 #include "model/ModelCookQueue.h"
 #include "model/ModelCooker.h"
 #include "model/ModelCpuData.h"
+#include "subsystem/RenderSystem.h"
 #include "subsystem/VertexColorSceneDetail.h"
 #include "texture/Material.h"
 #include "texture/Texture.h"
@@ -235,7 +236,8 @@ namespace jasperengine::editor {
             bool normals = true;
             bool lightmapUvs = true;
             bool uvs = true;
-            std::map<std::tuple<const void*, size_t, uint32_t, const void*, const void*, const void*>, uint32_t> bases;
+            using Range = std::pair<const void*, size_t>;
+            std::map<std::tuple<Range, uint32_t, Range, Range, Range>, uint32_t> bases;
 
             // false when the submesh's positions or indices cannot be read
             bool read(const MeshComponent& mesh, const Submesh& submesh, std::vector<uint32_t>& indices){
@@ -247,8 +249,11 @@ namespace jasperengine::editor {
                 const lbcVc::AttributeSource normal = lbcVc::findAttribute(mesh, submesh, AttributeType::NORMAL);
                 const lbcVc::AttributeSource uv0 = lbcVc::findAttribute(mesh, submesh, AttributeType::TEXCOORD1);
                 const lbcVc::AttributeSource uv1 = lbcVc::findAttribute(mesh, submesh, AttributeType::TEXCOORD2);
-                const auto key = std::make_tuple((const void*)position.buffer, position.attribute.getOffset(), count,
-                                                 (const void*)normal.buffer, (const void*)uv0.buffer, (const void*)uv1.buffer);
+                // Two primitives can share positions and one buffer of UV data at different offsets.
+                auto range = [](const lbcVc::AttributeSource& a) -> Range {
+                    return {a.buffer, a ? a.attribute.getOffset() : 0};
+                };
+                const auto key = std::make_tuple(range(position), count, range(normal), range(uv0), range(uv1));
                 auto found = bases.find(key);
                 if (found == bases.end()){
                     const uint32_t base = (uint32_t)contributor.positions.size();
@@ -280,7 +285,16 @@ namespace jasperengine::editor {
 
             // an array some range lacks is left out whole: the baker reads empty as none (face
             // normals; no lightmap UV set: MISSING; no UV0: alpha from the factor)
-            void finish(){
+            void finish(bool keepMaskUVs = false){
+                // A UV-less sibling cannot discard another submesh's cutout coordinates.
+                // Missing ranges already have zero coordinates, as in the tree's fallback.
+                if (keepMaskUVs){
+                    for (const auto& submesh : contributor.submeshes){
+                        if (!submesh.alphaTexture) continue;
+                        if (submesh.alphaUsesUV1) lightmapUvs = true;
+                        else uvs = true;
+                    }
+                }
                 if (!normals) contributor.normals.clear();
                 if (!lightmapUvs) contributor.lightmapUVs.clear();
                 if (!uvs) contributor.uvs.clear();
@@ -903,13 +917,14 @@ namespace jasperengine::editor {
                     }
                     hash.put(it->second);
                 }
-                hash.put(submesh.hasTextureRect);
-                if (submesh.hasTextureRect){
-                    hash.put(submesh.textureRect.getX());
-                    hash.put(submesh.textureRect.getY());
-                    hash.put(submesh.textureRect.getWidth());
-                    hash.put(submesh.textureRect.getHeight());
-                }
+                hash.put(material.baseColorTexCoord);
+                hash.put(texture.getWrapU());
+                hash.put(texture.getWrapV());
+                const Rect drawn = RenderSystem::getDrawnTextureRect(submesh);
+                hash.put(drawn.getX());
+                hash.put(drawn.getY());
+                hash.put(drawn.getWidth());
+                hash.put(drawn.getHeight());
             }
         }
         return hash.h;
@@ -957,7 +972,18 @@ namespace jasperengine::editor {
                     average = info.average;
                     if (submesh.alphaMode == LightBakeAlphaMode::MASK) submesh.alphaTexture = info.alpha;
                 }
-                if (source.hasTextureRect){
+                if (!bake && submesh.alphaMode == LightBakeAlphaMode::MASK){
+                    // AO follows Lit's base-colour UV selection. Tiling, offset and
+                    // the sprite frame only apply to the primary coordinates.
+                    submesh.alphaUsesUV1 = material.baseColorTexCoord == 1 && lbcVc::findAttribute(mesh, source, AttributeType::TEXCOORD2);
+                    submesh.alphaWrapU = material.baseColorTexture.getWrapU();
+                    submesh.alphaWrapV = material.baseColorTexture.getWrapV();
+                    if (!submesh.alphaUsesUV1){
+                        const Rect drawn = RenderSystem::getDrawnTextureRect(source);
+                        submesh.uvScale = Vector2(drawn.getWidth(), drawn.getHeight());
+                        submesh.uvOffset = Vector2(drawn.getX(), drawn.getY());
+                    }
+                }else if (source.hasTextureRect){
                     submesh.uvScale = Vector2(source.textureRect.getWidth(), source.textureRect.getHeight());
                     submesh.uvOffset = Vector2(source.textureRect.getX(), source.textureRect.getY());
                 }
@@ -996,7 +1022,7 @@ namespace jasperengine::editor {
                 }
                 contributor.submeshes.push_back(std::move(submesh));
             }
-            reader.finish();
+            reader.finish(!bake && !part.receiver);
             contributor.renderInProbes = mesh.renderInReflectionProbes;
             contributor.layerBit = 1u << (scene.getEntityLayer(entity) & 31);
             if (bake){
