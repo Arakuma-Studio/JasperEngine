@@ -141,7 +141,9 @@ Repeat after moving a wall. `bake_lighting` and its clear mode leave both AO out
 
 For a sparse floor, trace per UV texel with `bake_mesh_colors`. Pick one
 `vertex_colors` target by `index` from `get_entity`. Use UV0 or UV1 with non-overlapping
-charts inside 0..1. Preview without writing a file or changing the material.
+charts inside 0..1. If a built-in primitive uses generated UV1, keep its
+`contributeBakedLighting` on to retain that UV set. Preview without writing a file
+or changing the material.
 
 ```json
 {"entity":"Floor","target":0,"output":"ambient_occlusion","uv_set":0,"size":512,"padding":4,"scope":"scene","distance":1,"rays":64,"seed":0,"dry_run":true,"wait":true}

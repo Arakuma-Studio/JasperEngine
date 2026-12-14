@@ -64,6 +64,8 @@ Lighting with a mapped mask selects **Material Occlusion** and leaves the brush 
    pick the **Target** that should receive the map. The bake uses the mesh in its bind pose.
 2. Choose **UV Set** (UV0 or UV1). Keep the charts inside 0..1, with no overlapping or
    collapsed faces. Leave space between islands for **Padding** (4 pixels by default).
+   On a built-in primitive, keep **Contribute Baked Lighting** on while using generated
+   UV1. Turning it off rebuilds the primitive without that UV set.
 3. To capture a post on a floor, bake the floor with **Scope > Scene** and check the
    post's **Contribute Baked Lighting** and **Cast Shadows** flags. Start at
    **Resolution** 512 and 64 **Rays**. **Preview AO** shows the map, UV coverage and

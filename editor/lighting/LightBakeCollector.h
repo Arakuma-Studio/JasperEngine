@@ -135,8 +135,9 @@ namespace jasperengine::editor {
         // part first and on its own (siblings can lack its UV set), then optionally the rest
         // of the casters. No lights, probes, lightmap checks or radiance textures.
         static std::shared_ptr<LightBakeInput> collectOccluders(const Scene& scene, const TextureTarget* target = nullptr);
-        // Recheck the geometry, transforms and cutouts before a background texture bake lands.
-        static uint64_t occluderHash(const Scene& scene, const TextureTarget& target, const LightBakeInput* snapshot = nullptr);
+        // Use the same target as collectOccluders to recheck geometry, transforms and cutouts
+        // before a background bake lands. Vertex AO shares one scene snapshot across its targets.
+        static uint64_t occluderHash(const Scene& scene, const TextureTarget* target = nullptr, const LightBakeInput* snapshot = nullptr);
 
     private:
         static void collectGeometry(const Scene& scene, LightBakeInput& input, const Options* bake, bool needAlbedo, bool needRadiance,

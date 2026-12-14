@@ -15,6 +15,7 @@
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
 #include "command/CommandNames.h"
+#include "command/UndoOrigin.h"
 #include "command/type/AddComponentCmd.h"
 #include "command/type/PropertyCmd.h"
 #include "component/LatticeModifierComponent.h"
@@ -31,7 +32,9 @@
 #include "vertexcolor/VertexColorSplit.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <map>
+#include <optional>
 #include <set>
 
 using namespace jasperengine;
@@ -95,6 +98,8 @@ namespace {
         bool painted = false;             // the live file had the target
         uint64_t startHash = 0;           // the live target's hash at the start (0: not painted)
         jasperengine::vertexcolor::ChannelMask aoMask = 0;   // protect a material mask remapped during a bake
+        Entity bakeMesh = NULL_ENTITY;    // mesh node whose transform the rays use
+        uint32_t transformHash = 0;
         jasperengine::vertexcolor::ApplyOptions options;
     };
 
@@ -103,6 +108,10 @@ namespace {
         std::shared_ptr<const LightBakeInput> occluders;
         bool dryRun = false;
         std::string undoName;
+        UndoOrigin origin;
+        Scene* bakeScene = nullptr;
+        std::filesystem::path projectPath;
+        std::optional<uint64_t> occluderRevision;
     };
 
     bool vcPlan(Project* project, uint32_t sceneId, const jasperengine::editor::vertexcolor::EditRequest& request, VcEditPlan& plan, jasperengine::editor::vertexcolor::EditResult& result) {
@@ -155,15 +164,25 @@ namespace {
                 return false;
             }
             for (const auto& op : item.ops) {
-                if (op.type != jasperengine::vertexcolor::OpType::BakeAO) continue;
-                const Material* material = jasperengine::editor::vertexcolor::litPaintMaterial(scene, target->meshEntity, target->submesh);
-                item.aoMask |= op.channels & vcOcclusionMask(material);
-            }
-            // Only a scene bake takes a snapshot. All targets share it and the job never reads
-            // live transforms or the main thread's picking tree.
-            if (!plan.occluders && std::any_of(item.ops.begin(), item.ops.end(), [](const auto& op) { return op.sceneScope; })) {
-                lightingtransform::updateWorldValues(*scene);
-                plan.occluders = LightBakeCollector::collectOccluders(*scene);
+                if (op.type == jasperengine::vertexcolor::OpType::BakeAO) {
+                    const Material* material = jasperengine::editor::vertexcolor::litPaintMaterial(scene, target->meshEntity, target->submesh);
+                    item.aoMask |= op.channels & vcOcclusionMask(material);
+                } else if (op.type != jasperengine::vertexcolor::OpType::BakeThickness) {
+                    continue;
+                }
+                // A scale edit changes even self AO when distance is in world units.
+                if (!plan.bakeScene) {
+                    plan.bakeScene = scene;
+                    lightingtransform::updateWorldValues(*scene);
+                }
+                if (request.done && (request.world || op.sceneScope) && item.bakeMesh == NULL_ENTITY) {
+                    item.bakeMesh = target->meshEntity;
+                    item.transformHash = LightBakeCollector::transformHash(*scene, item.bakeMesh);
+                }
+                if (op.sceneScope && !plan.occluders) {
+                    plan.occluders = LightBakeCollector::collectOccluders(*scene);
+                    if (request.done) plan.occluderRevision = LightBakeCollector::occluderHash(*scene, nullptr, plan.occluders.get());
+                }
             }
             item.mesh = jasperengine::vertexcolor::sceneMeshView(scene, ref.entity, ref.key);
             if (!item.mesh) {
@@ -229,6 +248,22 @@ namespace {
             for (const jasperengine::vertexcolor::Warning& warning : target.result.warnings) result.warnings.push_back(warning);
             result.targets.push_back(std::move(target));
         }
+    }
+
+    bool vcBakeChanged(Project* project, uint32_t sceneId, const VcEditPlan& plan) {
+        const SceneProject* current = vcd::sceneProjectOf(project, sceneId);
+        if (!current || current->scene != plan.bakeScene || current->playState != ScenePlayState::STOPPED ||
+            project->getProjectPath() != plan.projectPath) return true;
+        Scene* scene = current->scene;
+        lightingtransform::updateWorldValues(*scene);
+        for (const VcWorkItem& item : plan.items) {
+            // A target need not be a scene caster. Its cached MeshView is stable until
+            // its geometry changes, including a rebuild before the first paint.
+            if (!jasperengine::editor::vertexcolor::canPaint(project, sceneId, item.ref.entity, nullptr) ||
+                jasperengine::vertexcolor::sceneMeshView(scene, item.ref.entity, item.ref.key) != item.mesh ||
+                (item.bakeMesh != NULL_ENTITY && LightBakeCollector::transformHash(*scene, item.bakeMesh) != item.transformHash)) return true;
+        }
+        return plan.occluderRevision && LightBakeCollector::occluderHash(*scene) != *plan.occluderRevision;
     }
 
     void vcCommit(Project* project, uint32_t sceneId, VcEditPlan& plan, jasperengine::editor::vertexcolor::EditResult& result) {
@@ -594,6 +629,8 @@ jasperengine::editor::vertexcolor::EditResult editor::vertexcolor::applyEdit(Pro
     // draws no frame), and is refused there if the values changed meanwhile
     result.ok = true;
     result.async = true;
+    plan->origin = UndoOriginScope::current();
+    if (plan->bakeScene) plan->projectPath = project->getProjectPath();
     jobs::SubmitOptions options;
     options.lane = jobs::Lane::Background;
     options.name = "vertex-colors-edit";
@@ -613,8 +650,14 @@ jasperengine::editor::vertexcolor::EditResult editor::vertexcolor::applyEdit(Pro
                 computed->ok = false;
                 computed->error = "cancelled: nothing was written.";
                 computed->targets.clear();
+            } else if (computed->ok && plan->bakeScene && vcBakeChanged(project, sceneId, *plan)) {
+                computed->ok = false;
+                computed->error = "The scene, mesh, transform or occluders changed during the bake. Check the target and bake again.";
+                computed->targets.clear();
+            } else {
+                UndoOriginScope attribution(plan->origin);
+                vcCommit(project, sceneId, *plan, *computed);
             }
-            vcCommit(project, sceneId, *plan, *computed);
             done(*computed);
         });
     }, options);

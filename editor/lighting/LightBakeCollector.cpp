@@ -876,10 +876,10 @@ namespace jasperengine::editor {
 
     }
 
-    uint64_t LightBakeCollector::occluderHash(const Scene& scene, const TextureTarget& target, const LightBakeInput* snapshot){
+    uint64_t LightBakeCollector::occluderHash(const Scene& scene, const TextureTarget* target, const LightBakeInput* snapshot){
         LbcHash hash(0x414F5445u);
         std::map<std::string, uint64_t> masks;
-        const auto parts = lbcGeometryParts(scene, true, &target);
+        const auto parts = lbcGeometryParts(scene, true, target);
         for (size_t i = 0; i < parts.size(); i++){
             const LbcGeometryPart& part = parts[i];
             hash.put(part.entity);
