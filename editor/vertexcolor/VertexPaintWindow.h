@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -33,8 +34,8 @@ namespace jasperengine::editor::vertexcolor {
         bool isOpen() const { return windowOpen; }
         // each frame, open or not: the cursor's fade and a running generator's job
         void show();
-        // Lighting shares the sampler, progress and cancellation with Generate & Bake. Its
-        // targets are whole meshes and the material's AO channel, independent of the brush.
+        // Lighting shares the ray settings with Generate & Bake. Bake the material's vertex
+        // mask across the selection or preview one mesh part's AO texture before writing it.
         void drawLightingAO(SceneProject& scene);
         // the VertexPaint context's commands (Table 3) run here
         void bindCommands(CommandCatalog& catalog);
@@ -118,8 +119,8 @@ namespace jasperengine::editor::vertexcolor {
                        std::string& error);
         // the dialog's Apply / Export / Bake
         bool runDialog();
-        bool isJobRunning() const { return job.running; }
-        float jobProgress() const { return job.progress.load(); }
+        bool isJobRunning() const;
+        float jobProgress() const;
         void cancelJob();
         const std::string& dialogMessage() const { return dialogNote; }
 
@@ -139,7 +140,9 @@ namespace jasperengine::editor::vertexcolor {
         void drawView();
         void drawDialog(uint32_t sceneId);
         bool dialogFields(uint32_t sceneId);
-        void drawRayFields();
+        void drawTextureAO(SceneProject& scene, const std::vector<Entity>& entities);
+        void startTextureAO(bool dryRun);
+        void drawRayFields(bool texels = false);
         void setRayFields(vc::Op& op) const;
         bool runEdit(uint32_t sceneId, EditRequest& request, bool lighting);
         void drawJob();
@@ -153,6 +156,8 @@ namespace jasperengine::editor::vertexcolor {
         uint32_t aoScene = 0;
         std::vector<Entity> aoSelection;
         size_t aoPosition = 0;
+        struct TextureAOState;
+        std::shared_ptr<TextureAOState> textureAO;
         std::string paletteAsset;
         // the Colors on this mesh list, built again after each edit
         struct MeshColors {

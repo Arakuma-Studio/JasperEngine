@@ -167,7 +167,9 @@ void LightingWindow::show() {
     if (ImGui::CollapsingHeader("Baked Ambient Occlusion", ImGuiTreeNodeFlags_DefaultOpen)) {
         auto& paint = jasperengine::editor::vertexcolor::VertexPaintWindow::get();
         paint.setProject(project);
+        ImGui::PushID("baked_ao");  // the lightmap job above may also have a Cancel button
         paint.drawLightingAO(*sceneProject);
+        ImGui::PopID();
     }
     if (ImGui::CollapsingHeader("Settings", ImGuiTreeNodeFlags_DefaultOpen)) drawSettings(*sceneProject);
     if (ImGui::CollapsingHeader("Status", ImGuiTreeNodeFlags_DefaultOpen)) drawStatus(*sceneProject);

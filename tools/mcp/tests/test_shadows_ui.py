@@ -204,6 +204,68 @@ async def test_inspector_shadow_rows_undo(ed: Editor):
     await edit_and_undo(ed, sid, "static_shadow_caster", static_flag, lambda: _click_label(ui, STATIC_SHADOW_CASTER), differs)
 
 
+async def test_baked_texture_ao_from_lighting_window(ed: Editor):
+    """Preview the contacts of a four-vertex plane and assign the map in one undoable step."""
+    sid = (await ed.call("create_scene", name="TextureAO", type="3D", path="scenes/TextureAO"))["scene"]["id"]
+    await ed.call("select_scene", scene=sid)
+    floor = (await ed.call("create_entity", scene=sid, type="plane", name="AOReceiver"))["entity_id"]
+    block = (await ed.call("create_entity", scene=sid, type="cube", name="AOBlocker",
+                           position=[0, 0.3, 0], scale=[3, 0.4, 3]))["entity_id"]
+    await ed.call("set_properties", scene=sid, entity=block, values={"mesh": {"contributeBakedLighting": True, "castShadows": True}})
+    await ed.call("select_entities", scene=sid, entities=[floor])
+    await ed.call("run_command", id="lighting.bakedAO")
+    ui = ui_input.for_editor(ed)
+    path = ed.project / "assets/textures/AOReceiver_AO.png"
+
+    async def binding():
+        key = "submeshes[0].material"
+        got = await ed.call("get_entity", scene=sid, entity=floor, components=["mesh"], properties=[key], detail="values")
+        texture = got["components"]["mesh"][key].get("occlusionTexture")
+        return texture["path"] if isinstance(texture, dict) else texture
+
+    async def choose(label, item):
+        await ui.click_revealed(label, "Lighting")
+        await ui.click_item(item, "##Combo")
+
+    await ui.click_item("AO Texture", "Lighting")
+    await choose("##vp_ao_size", "64")
+    await ui.click_item("Preview AO", "Lighting")
+    await ui.wait_probe("lighting.ao.preview")
+    await choose("##vp_ao_scope", "Scene")
+    ed.check(not await ui.find("Apply Texture", "Lighting", frames=2), "a scope change invalidates the first preview")
+    await ui.click_item("Preview AO", "Lighting")
+    await ui.wait_probe("lighting.ao.preview")
+    ed.check(not path.exists() and not await binding(), "preview neither exports nor assigns a map")
+    await editor_shot(ed, "texture_ao_preview")
+    await ui.click_revealed("Apply Texture", "Lighting")
+    for _ in range(120):
+        if await binding():
+            break
+        await ui.frames(2)
+    ed.check_eq(await binding(), path.relative_to(ed.project).as_posix(), "the local Lit material uses the new texture")
+    image = pngdiff.decode(path.read_bytes())
+    ed.check_eq(image[:2], (64, 64), "the chosen resolution")
+    ed.check(not pngdiff.flat(image), "per-texel AO finds contacts between the exposed corner vertices")
+    await ed.call("undo", scene=sid)
+    ed.check(not await binding() and path.is_file(), "undo restores the material and keeps the exported PNG")
+    await ed.call("redo", scene=sid)
+    ed.check_eq(await binding(), path.relative_to(ed.project).as_posix(), "redo restores the assignment")
+    # Export another copy with the slot occupied. Keep the assigned asset intact.
+    await ui.click_revealed("Preview AO", "Lighting")
+    await ui.wait_probe("lighting.ao.preview")
+    await ui.click_revealed("Assign to Material", "Lighting")
+    await ui.click_revealed("Export PNG", "Lighting")
+    copy = path.with_name("AOReceiver_AO_2.png")
+    for _ in range(120):
+        if copy.is_file():
+            break
+        await ui.frames(2)
+    ed.check(copy.is_file() and copy.read_bytes() == path.read_bytes(), "export uses a free name for the same deterministic bake")
+    ed.check_eq(await binding(), path.relative_to(ed.project).as_posix(), "export leaves the original material binding alone")
+    await choose("##vp_ao_scope", "Object")
+    await ui.click_revealed("Vertex Colors", "Lighting")
+
+
 async def test_baked_ao_from_lighting_window(ed: Editor):
     """Set up a fresh mesh beside a mapped one and bake both masks together, then undo both steps."""
     sid = (await ed.call("create_scene", name="LightingAO", type="3D", path="scenes/LightingAO"))["scene"]["id"]
