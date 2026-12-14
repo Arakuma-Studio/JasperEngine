@@ -16,8 +16,8 @@ using namespace jasperengine;
 using namespace jasperengine::editor;
 
 namespace {
-    // A new format of this file reads as no file
-    constexpr int CACHE_VERSION = 1;
+    // Recollect closed scenes whose lists predate the CORTAO variants.
+    constexpr int CACHE_VERSION = 2;
 }
 
 const ShaderListCache::Entry* ShaderListCache::find(const std::string& scene) const {
