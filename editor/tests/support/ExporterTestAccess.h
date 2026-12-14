@@ -9,6 +9,7 @@
 #include "Exporter.h"
 
 #include <filesystem>
+#include <fstream>
 #include <set>
 #include <string>
 #include <system_error>
@@ -33,6 +34,21 @@ namespace jasperengine::editor {
             exporter.config.targetDir = targetDir;
             exporter.config.developmentBuild = development;
             const bool ok = exporter.writeAndroidProjectSettings();
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
+        // a prebuilt macOS build's bundle finished in stagingDir (a placeholder player staged there first, as the
+        // runtime's is): bundle is the .app; the export's error on failure
+        static bool finalizeMacOS(Exporter& exporter, Project* project, const std::filesystem::path& stagingDir, std::filesystem::path& bundle,
+                                  std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.stagingDir = stagingDir;
+            bundle = stagingDir / (exporter.getAppName() + ".app");
+            std::filesystem::create_directories(bundle / "Contents" / "MacOS");
+            std::ofstream(bundle / "Contents" / "MacOS" / "jasperengine-player") << "player";
+            const bool ok = exporter.finalizeMacOS();
             error = exporter.getProgress().errorMessage;
             return ok;
         }
