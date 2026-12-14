@@ -368,6 +368,15 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
     // slow-motion time scale, a Hit-Stop frame) went nowhere in Jolt: it is swept over that time, the
     // same displacement at a lower speed. A longer delta is swept over itself, as before
     const float sweepDt = dt >= CHARACTER_MIN_SWEEP_DT ? dt : CHARACTER_MIN_SWEEP_DT;
+    // what Jolt gives other bodies in proportion to the time (the character's weight on a dynamic
+    // ground, mass x g x time; the most a push gives, strength x time) stays that of the real delta
+    const float mass = character.GetMass();
+    const float strength = character.GetMaxStrength();
+    if (sweepDt != dt){
+        const float share = dt > 0.0f ? dt / sweepDt : 0.0f;
+        character.SetMass(mass * share);
+        character.SetMaxStrength(strength * share);
+    }
     const JPH::Vec3 up = JPH::Vec3::sAxisY();
     const JPH::Vec3 desiredVelocity = toJolt(motion * (1.0f / sweepDt));
     character.SetLinearVelocity(kinematic ? desiredVelocity : character.CancelVelocityTowardsSteepSlopes(desiredVelocity));
@@ -445,6 +454,10 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
         }
     }
 
+    if (sweepDt != dt){
+        character.SetMass(mass);
+        character.SetMaxStrength(strength);
+    }
     runtime.supportedByMove = character.IsSupported();
     const JPH::RVec3 after = character.GetPosition();
     // over the caller's delta (a delta that never reaches here, 0 or less: over the sweep's)
