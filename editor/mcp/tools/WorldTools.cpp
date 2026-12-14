@@ -6318,7 +6318,6 @@ void createParticlesTool(const CallPtr& call) {
         preset = lowerText(stringOr(args, "preset", ""));
         if (hasParticleSettings(args, preset) || has(args, "texture")) {
             ParticleSettings settings;
-            const ParticleSystemComponent& current = scene->getComponent<ParticleSystemComponent>(system);
             particles::ParticleEffectDocument document;
             if (!ParticleEffectEdit::read(scene, system, document)) { failWith("The system's effect cannot be read (get_particle_effect shows why)."); return; }
             LegacyParticleSystem legacy = particles::LegacyParticleConverter::extract(document);
