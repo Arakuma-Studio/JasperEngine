@@ -2269,6 +2269,9 @@ namespace jasperengine{
 		// renders camera-space packed depth, then the ssao + blur fullscreen passes
 		// produce an AO texture sampled by lit meshes (USE_SSAO).
 		std::unique_ptr<CortaoRenderer> cortaoRenderer;
+#ifdef JASPERENGINE_EDITOR
+		uint64_t lastClassicSSAODraw = 0;
+#endif
 		bool ssaoLoaded;
 		CameraRender ssaoPassRender;      // drives the offscreen SSAO passes
 		ObjectRender ssaoRender;          // fullscreen ssao.frag draw

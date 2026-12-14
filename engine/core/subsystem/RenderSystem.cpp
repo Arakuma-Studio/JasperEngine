@@ -13460,6 +13460,10 @@ bool RenderSystem::ensureSSAOFramebuffers(unsigned int width, unsigned int heigh
 }
 
 bool RenderSystem::renderClassicSSAO(CameraComponent& camera, TextureRender* depthTexture, bool useGBufferNormal){
+#ifdef JASPERENGINE_EDITOR
+    // Include pending shaders. Another view can succeed with CORTAO in this frame.
+    lastClassicSSAODraw = drawCount;
+#endif
     loadSSAO();
     const unsigned int w = depthTexture->getWidth();
     const unsigned int h = depthTexture->getHeight();
@@ -13540,8 +13544,20 @@ TextureRender* RenderSystem::renderSSAO(CameraComponent& camera, TextureRender* 
         rv().currentSSAOTexture = cortaoRenderer->draw(rv().cortao, inputs, stats, scalar);
         if (rv().currentSSAOTexture){
             stats.quality = quality == 2 ? "high" : (quality == 1 ? "medium" : "low");
-            if (ssaoShader || ssaoBlurShader)
+            if (ssaoShader || ssaoBlurShader){
+#ifdef JASPERENGINE_EDITOR
+                // Scene and Game may use different depth sources. Retire shared
+                // Classic resources only after a frame without a fallback request.
+                if (!secondaryViews.empty() && drawCount <= lastClassicSSAODraw + 1){
+                    if (rv().ssaoFramebuffer.isCreated())
+                        rv().ssaoFramebuffer.destroy();
+                    if (rv().ssaoBlurFramebuffer.isCreated())
+                        rv().ssaoBlurFramebuffer.destroy();
+                    return scalar;
+                }
+#endif
                 destroyClassicSSAO();
+            }
             return scalar;
         }
     }
