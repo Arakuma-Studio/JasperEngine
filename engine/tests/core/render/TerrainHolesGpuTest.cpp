@@ -7,11 +7,14 @@
 #include "TerrainGpuFixture.h"
 
 #include "LogCapture.h"
+#include "SceneSettings.h"
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "object/Primitive.h"
 #include "object/TerrainEdit.h"
 #include "pool/ShaderPool.h"
+#include "render/SSAOFrameStats.h"
+#include "render/SystemRender.h"
 #include "subsystem/MeshSystem.h"
 #include "terrain/TerrainHoles.h"
 #include "terrain/TerrainOps.h"
@@ -195,6 +198,52 @@ TEST_F(TerrainHolesGpu, EveryPassCuts){
         differ += std::abs(cut[i] - uncut[i]) > 8 ? 1 : 0;
     }
     EXPECT_GT(differ, 100) << "SSAO drew the same with and without the hole";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// Both surfaces are Lit and horizontal. The rim above the exposed floor is the only occluder
+// within six metres. Removing the hole must remove its shadow in the very same view.
+TEST_F(TerrainHolesGpu, CortaoDarkensOnlyTheFloorInsideTheRim){
+    JASPER_REQUIRE_GPU();
+    flatTerrain(0.0f);
+    terrain->setReceiveLights(true);
+    setHoles(8, 8, [](int x, int y){ return x >= 3 && x < 5 && y >= 3 && y < 5; });
+    Primitive floor(&scene);
+    floor.createPlane(320.0f, 320.0f);
+    floor.setPosition(0.0f, -1.5f, 0.0f);
+    scene.setSSAOEnabled(true);
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    scene.setSSAORadius(6.0f);
+    scene.setSSAOIntensity(1.0f);
+    scene.setSSAODebug(true);
+    ASSERT_TRUE(render());
+    const SSAOFrameStats stats = scene.getSystem<RenderSystem>()->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME);
+    ASSERT_TRUE(stats.active) << stats.reason;
+    ASSERT_STREQ(stats.effective, "cortao");
+    std::vector<uint8_t> cut, uncut;
+    ASSERT_TRUE(readFrame(cut));
+    component().holeMap = Texture();
+    component().needUpdateTexture = true;
+    ASSERT_TRUE(render());
+    ASSERT_TRUE(readFrame(uncut));
+    int rim = 0, leaks = 0, stale = 0;
+    for (int y = 0; y < FRAME_HEIGHT; ++y){
+        for (int x = 0; x < FRAME_WIDTH; ++x){
+            const Vector2 world = worldOfPixel(x, y);
+            const float distance = std::max(std::abs(world.x), std::abs(world.y));
+            if (distance > 32.0f)
+                continue;
+            const size_t i = ((size_t)y * FRAME_WIDTH + x) * 4;
+            if (distance >= 10.0f && distance < 16.0f)
+                rim += cut[i] < 235;
+            else if (distance < 9.0f || distance > 16.5f)
+                leaks += cut[i] < 250;
+            stale += uncut[i] < 250;
+        }
+    }
+    EXPECT_GT(rim, 200);
+    EXPECT_EQ(leaks, 0);
+    EXPECT_EQ(stale, 0);
     EXPECT_NO_ENGINE_ERRORS();
 }
 
