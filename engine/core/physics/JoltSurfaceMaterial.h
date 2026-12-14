@@ -77,7 +77,8 @@ namespace jasperengine{
         // the surface of a sub-shape of a body, null when the leaf has none of ours
         static const JoltSurfaceMaterial* of(const JPH::PhysicsMaterial* material){
             const char* name = material ? material->GetDebugName() : nullptr;
-            return (name && std::strcmp(name, typeName) == 0) ? static_cast<const JoltSurfaceMaterial*>(material) : nullptr;
+            // our own name object (always, inside one module) needs no compare of the text
+            return (name && (name == typeName || std::strcmp(name, typeName) == 0)) ? static_cast<const JoltSurfaceMaterial*>(material) : nullptr;
         }
 
         // the part of a hit or contact's sub-shape, -1 for a collider's own surface
