@@ -599,7 +599,8 @@ with measurements.
     from the toolchain release and are checked against `tools/toolchains/linux-clang.json`'s sha256 values, as the image
     already checks clangd's.
   - GCC 11 stays in the image as the default compiler. The toolchain is selected by a CMake toolchain file,
-    `engine/cmake/JasperLinuxClang.cmake`, which sets the compiler, `--sysroot`, lld and llvm-ar.
+    `engine/cmake/JasperLinuxClang.cmake`, which sets the compiler, `--sysroot`, GCC's installation in the sysroot's `usr`
+    (`--gcc-toolchain`), lld and llvm-ar.
   - One image keeps one GHCR pull. A separate `linux-clang` image is the alternative if the layer, estimated at 0.5-1 GB
     unpacked, slows the other lanes' pulls.
   - The image's tag changes once, and again with every toolchain revision.

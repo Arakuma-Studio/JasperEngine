@@ -104,7 +104,7 @@ namespace {
 
     // nothing drawn as a stand-in: no shader or pipeline being made, no texture loading
     bool gpuCreationIdle() {
-        return gpuCreationIdleProbe ? gpuCreationIdleProbe() : ShaderPool::isCreationIdle() && TextureDataPool::getLoadingCount() == 0;
+        return gpuCreationIdleProbe ? gpuCreationIdleProbe() : Engine::isSettledForCapture();
     }
 
     std::string describeCreation() {
