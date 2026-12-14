@@ -10,9 +10,12 @@
 #include "VertexColorTestScene.h"
 
 #include "Catalog.h"
+#include "asset/AssetFileWrite.h"
+#include "asset/AssetTypes.h"
 #include "command/type/ModelLoadCmd.h"
 #include "command/type/PropertyCmd.h"
 #include "component/ModelComponent.h"
+#include "io/AtomicFile.h"
 #include "model/GltfDocument.h"
 #include "model/ModelCookCache.h"
 #include "model/ModelCooker.h"
@@ -24,6 +27,8 @@
 #include "support/TextureCorpus.h"
 #include "component/LatticeModifierComponent.h"
 #include "texture/MaterialPbr.h"
+#include "texture/TextureImportSettings.h"
+#include "vertexcolor/TextureAOOutput.h"
 #include "vertexcolor/VertexColorEditorInternal.h"
 #include "vertexcolor/VertexColorFile.h"
 #include "vertexcolor/VertexColorInspector.h"
@@ -462,6 +467,186 @@ TEST_F(VertexColorOutput, BakeToTextureRasterizesInUvSpace) {
         EXPECT_NEAR((int)grey[(32 * 64 + 32) * 4], srgb ? 188 : 128, 3);
         stbi_image_free(grey);
     }
+}
+
+TEST_F(VertexColorOutput, TextureAOImportsLinearRedAndUndoesOnlyTheBinding) {
+    auto grid = std::make_unique<Primitive>(scene());
+    scene()->getComponent<MeshComponent>(grid->getEntity()).contributeBakedLighting = true;
+    grid->createGrid(2.0f, 2.0f, 1);
+    const Entity floor = track(std::move(grid), "Floor");
+    Material& material = scene()->getComponent<MeshComponent>(floor).submeshes[0].material;
+    material.uvTransform.edit().scale = Vector2(2, 2);  // UV1 is independent of the primary tiling
+    material.roughnessFactor = 0.25f;
+    const Material before = material;
+    const size_t count = steps();
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.path = "textures/Floor AO.png";
+    request.uvSet = 1;
+    request.size = 32;
+    request.rays = 1;
+    const fs::path file = project->getAssetsPath() / request.path;
+    sceneProject->needUpdateRender = false;
+    const auto result = vce::bakeTextureAO(project.get(), sceneId, floor, request);
+    ASSERT_TRUE(result.ok) << result.error;
+    ASSERT_TRUE(result.assigned);
+    EXPECT_TRUE(sceneProject->needUpdateRender);
+    EXPECT_EQ(steps(), count + 1);
+    EXPECT_EQ(material.occlusionTexCoord, 1);
+    EXPECT_EQ(material.occlusionTexture.getPath(), request.path);
+    EXPECT_EQ(material.occlusionTexture.getWrapU(), TextureWrap::CLAMP_TO_EDGE);
+    EXPECT_EQ(material.occlusionTexture.getWrapV(), TextureWrap::CLAMP_TO_EDGE);
+    EXPECT_EQ(material.uvTransform.get(), before.uvTransform.get());
+    EXPECT_EQ(material.roughnessFactor, before.roughnessFactor);
+    const Guid guid = project->getAssetDatabase().getAssetGuid(file);
+    EXPECT_FALSE(guid.isNull());
+    EXPECT_EQ(material.occlusionTexture.getPathGuid(), guid);
+    TextureImportSettings settings;
+    ASSERT_TRUE(TextureImportSettings::load(file.string(), settings));
+    const auto resolved = settings.resolve(TextureFamily::Desktop, TextureProjectSettings());
+    EXPECT_EQ(resolved.type, TextureImportType::SingleChannel);
+    EXPECT_EQ(resolved.channel, TextureChannel::R);
+    EXPECT_FALSE(resolved.srgb);
+    EXPECT_EQ(resolved.quality, TextureCookQuality::None);
+    ASSERT_NE(result.pixels, nullptr);
+    int width = 0, height = 0, channels = 0;
+    unsigned char* pixels = stbi_load(file.string().c_str(), &width, &height, &channels, 1);
+    ASSERT_NE(pixels, nullptr);
+    EXPECT_EQ(channels, 1);
+    EXPECT_EQ(width, request.size);
+    EXPECT_EQ(height, request.size);
+    EXPECT_EQ(std::vector<uint8_t>(pixels, pixels + width * height), *result.pixels);
+    stbi_image_free(pixels);
+
+    sceneProject->needUpdateRender = false;
+    ASSERT_TRUE(history->undo());
+    EXPECT_TRUE(sceneProject->needUpdateRender);
+    EXPECT_EQ(material, before);
+    EXPECT_TRUE(fs::exists(file));
+    EXPECT_TRUE(fs::exists(AssetTypes::metaPathFor(file)));
+    sceneProject->needUpdateRender = false;
+    ASSERT_TRUE(history->redo());
+    EXPECT_TRUE(sceneProject->needUpdateRender);
+    EXPECT_EQ(material.occlusionTexCoord, 1);
+    EXPECT_EQ(material.occlusionTexture.getPathGuid(), guid);
+}
+
+TEST_F(VertexColorOutput, TextureAOProtectsLinkedPackedAndTransformedMaterialsButAllowsExport) {
+    const Entity floor = addGrid("Floor", 1);
+    auto& part = scene()->getComponent<MeshComponent>(floor).submeshes[0];
+    Material& material = part.material;
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.path = "textures/Export.png";
+    request.size = 16;
+    request.rays = 1;
+    const fs::path file = project->getAssetsPath() / request.path;
+    const size_t count = steps();
+    auto refused = [&]() {
+        std::string error;
+        EXPECT_FALSE(vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error));
+        EXPECT_FALSE(error.empty());
+        EXPECT_FALSE(fs::exists(file));
+        EXPECT_FALSE(fs::exists(AssetTypes::metaPathFor(file)));
+    };
+    project->linkMaterialFile(sceneId, floor, 0, "assets/Floor.material");
+    refused();
+    project->unlinkMaterialFile(sceneId, floor, 0);
+    material.name = "assets/Floor.material";
+    refused();
+    material.name.clear();
+    material.lighting = MaterialLighting::NONE;
+    refused();
+    material.lighting = MaterialLighting::AUTO;
+    material.stochasticTiling = true;
+    refused();
+    material.stochasticTiling = false;
+    material.pbr.edit().hex.enabled = true;
+    refused();
+    material.pbr.edit().hex.enabled = false;
+    part.textureRect = Rect(0, 0, 0.5f, 1);
+    refused();
+    part.textureRect = Rect(0, 0, 1, 1);
+    material.occlusionTexture = material.metallicRoughnessTexture = Texture("packed.png");
+    refused();
+    const Material before = material;
+    request.assign = false;
+    const auto result = vce::bakeTextureAO(project.get(), sceneId, floor, request);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_FALSE(result.assigned);
+    EXPECT_EQ(material, before);
+    EXPECT_EQ(steps(), count);
+    EXPECT_TRUE(fs::exists(file));
+    EXPECT_FALSE(project->getAssetDatabase().getAssetGuid(file).isNull());
+}
+
+TEST_F(VertexColorOutput, TextureAORechecksMaterialAndRejectsUnsafeOrOccupiedPaths) {
+    const Entity floor = addGrid("Floor", 1);
+    Material& material = scene()->getComponent<MeshComponent>(floor).submeshes[0].material;
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    std::string error;
+    for (const char* path : {"../escape.png", "/escape.png", ".hidden/ao.png", "a/../ao.png", "ao.bin", "C:/ao.png"}) {
+        request.path = path;
+        EXPECT_FALSE(vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error)) << path;
+    }
+#ifndef _WIN32
+    fs::create_directory(dir.path() / "sibling");
+    fs::create_directory_symlink(dir.path() / "sibling", project->getAssetsPath() / "outside");
+    request.path = "outside/ao.png";
+    EXPECT_FALSE(vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error));
+#endif
+    request.path = "textures/Floor.png";
+    const fs::path file = project->getAssetsPath() / request.path;
+    const fs::path meta = AssetTypes::metaPathFor(file);
+    const auto output = vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error);
+    ASSERT_NE(output, nullptr) << error;
+    EXPECT_FALSE(fs::exists(file));
+    material.roughnessFactor = 0.375f;
+    EXPECT_FALSE(vce::commitTextureAOOutput(project.get(), sceneId, floor, request, *output, "ao", error));
+    EXPECT_FALSE(fs::exists(file));
+    EXPECT_FALSE(fs::exists(meta));
+    ASSERT_TRUE(io::writeFileAtomic(meta, "reserved").ok());
+    EXPECT_FALSE(vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error));
+    EXPECT_TRUE(fs::remove(meta));
+    ASSERT_TRUE(io::writeFileAtomic(file, "existing").ok());
+    EXPECT_FALSE(vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error));
+    std::string actual;
+    ASSERT_TRUE(assetio::readFile(file, actual));
+    EXPECT_EQ(actual, "existing");
+    EXPECT_TRUE(material.occlusionTexture.empty());
+}
+
+TEST_F(VertexColorOutput, TextureAOCancellationAndCompetingCreatorLeaveNoPartialOutput) {
+    const Entity floor = addGrid("Floor", 1);
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.path = "new-folder/Floor.png";
+    const fs::path file = project->getAssetsPath() / request.path;
+    const fs::path meta = AssetTypes::metaPathFor(file);
+    const size_t count = steps();
+    std::string error;
+    const auto output = vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error);
+    ASSERT_NE(output, nullptr) << error;
+    EXPECT_FALSE(fs::exists(file.parent_path()));
+    request.cancelled = [] { return true; };
+    EXPECT_FALSE(vce::commitTextureAOOutput(project.get(), sceneId, floor, request, *output, "ao", error));
+    EXPECT_FALSE(fs::exists(file.parent_path()));
+
+    // Introduce another creator after validation but before the atomic publish.
+    bool created = false;
+    request.cancelled = [&] {
+        if (!created) created = io::writeFileAtomic(file, "someone else").ok();
+        return false;
+    };
+    EXPECT_FALSE(vce::commitTextureAOOutput(project.get(), sceneId, floor, request, *output, "ao", error));
+    ASSERT_TRUE(created);
+    EXPECT_FALSE(fs::exists(meta));
+    std::string actual;
+    ASSERT_TRUE(assetio::readFile(file, actual));
+    EXPECT_EQ(actual, "someone else");
+    EXPECT_EQ(steps(), count);
+    EXPECT_TRUE(scene()->getComponent<MeshComponent>(floor).submeshes[0].material.occlusionTexture.empty());
 }
 
 // ---- materials (R72, R73, Table 2)
