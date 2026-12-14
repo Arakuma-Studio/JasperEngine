@@ -127,6 +127,8 @@ namespace {
                     EXPECT_TRUE(esPrograms.insert(fragment->source).second);
                     EXPECT_EQ(fragment->source.find("textureGather"), std::string::npos);
                     EXPECT_EQ(fragment->source.find("bitCount("), std::string::npos);
+                } else if (backend == ShaderBackend::GLCore && program.type == ShaderType::SSAO && program.properties) {
+                    EXPECT_NE(fragment->source.find("bitCount("), std::string::npos);
                 }
 #ifdef _WIN32
                 if (backend == ShaderBackend::D3D11) {

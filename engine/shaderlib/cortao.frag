@@ -45,12 +45,16 @@ uint cortaoMask(vec3 axis, float radius){
     return bytes.x | (bytes.y << 8u);
 }
 
-// GLSL ES 300 has shifts and masks but no bitCount.
 uint cortaoCount(uint bits){
+    #ifdef CORTAO_NATIVE_BIT_COUNT
+    return uint(bitCount(bits));
+    #else
+    // Same population count over the low 16 bits for GLES3 and WebGL2.
     bits -= (bits >> 1u) & 0x5555u;
     bits = (bits & 0x3333u) + ((bits >> 2u) & 0x3333u);
     bits = (bits + (bits >> 4u)) & 0x0f0fu;
     return (bits + (bits >> 8u)) & 31u;
+    #endif
 }
 
 #ifdef CORTAO_BENT

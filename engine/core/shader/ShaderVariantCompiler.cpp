@@ -719,6 +719,8 @@ bool setupShaderArgs(shadercompiler::args_t& args, ShaderType shaderType, uint64
             }
             args.frag_file = "cortao.frag";
             args.defines.push_back({"CORTAO_SAMPLES", std::to_string(samples)});
+            // ES 3.0 and WebGL 2 have shifts but lack the population-count intrinsic.
+            if (!args.es) args.defines.push_back({"CORTAO_NATIVE_BIT_COUNT", "1"});
             if (properties & ssao::PYRAMID) args.defines.push_back({"CORTAO_PYRAMID", "1"});
             if (properties & ssao::BENT) args.defines.push_back({"CORTAO_BENT", "1"});
         }
