@@ -158,6 +158,7 @@ void LoadReport::clear() {
     issues.clear();
     versionRead = 0;
     versionCurrent = 0;
+    repaired = false;
 }
 
 bool LoadReport::empty() const {

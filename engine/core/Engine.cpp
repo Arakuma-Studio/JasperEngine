@@ -3725,6 +3725,8 @@ void Engine::applyPause(){
     if (!want){
         // the first frame back measured the time in the background: no game clock jumps by it
         clampNextDelta = true;
+        // nor does a scene load's Loading Timeout
+        SceneManager::restartLoadTimeout();
         AudioSystem::setPlatformPaused(false);
         ScriptRuntime::broadcast(ScriptMessage::ApplicationPause, [](lua_State* L) { lua_pushboolean(L, 0); return 1; },
             [](ScriptBase& script) { script.onApplicationPause(false); });

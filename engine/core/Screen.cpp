@@ -273,19 +273,21 @@ SafeAreaResult Screen::computeSafeArea(const SafeAreaInput& input){
         extras = EdgeInsets(extras.left * kx, extras.top * ky, extras.right * kx, extras.bottom * ky);
     }
     Edges safe{device.left + extras.left, device.top + extras.top, device.right - extras.right, device.bottom - extras.bottom};
-    // less than 1x1 left: 1x1, centred on what remains
+    // less than 1x1 left: 1x1, centred on what remains. It is the extras' doing only where the device
+    // safe area alone had 1 or more (no view yet, or a view off the canvas, has nothing to blame them for)
     if (safe.width() < 1.0f){
-        result.extrasTooLarge = true;
+        result.extrasTooWide = device.width() >= 1.0f;
         const float centre = (safe.left + safe.right) * 0.5f;
         safe.left = centre - 0.5f;
         safe.right = centre + 0.5f;
     }
     if (safe.height() < 1.0f){
-        result.extrasTooLarge = true;
+        result.extrasTooTall = device.height() >= 1.0f;
         const float centre = (safe.top + safe.bottom) * 0.5f;
         safe.top = centre - 0.5f;
         safe.bottom = centre + 0.5f;
     }
+    result.extrasTooLarge = result.extrasTooWide || result.extrasTooTall;
 
     result.deviceSafeArea = roundedRect(device.rect());
     result.safeArea = roundedRect(safe.rect());
@@ -374,7 +376,9 @@ void Screen::updateSafeArea(){
     }
     if (result.extrasTooLarge && !warnedExtraInsets){
         warnedExtraInsets = true;
-        Log::warn("Screen.setExtraInsets: the extra insets are larger than the safe area; Screen.safeArea is 1x1");
+        Log::warn("Screen.setExtraInsets: the extra insets are larger than the safe area's %s; Screen.safeArea is %gx%g",
+                  result.extrasTooWide && result.extrasTooTall ? "width and height" : result.extrasTooWide ? "width" : "height",
+                  result.safeArea.getWidth(), result.safeArea.getHeight());
     }
     const bool baseline = !safeAreaComputed;
     if (!baseline && sameResult(result, safeArea)) return;

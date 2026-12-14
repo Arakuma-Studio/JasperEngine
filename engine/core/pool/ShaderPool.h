@@ -147,6 +147,8 @@ namespace jasperengine{
         // the shader builder, and the GPU creation idle. What a screenshot waits for (spec S32: a
         // captured frame never shows a stand-in)
         static bool isCreationIdle();
+        // variants the shader builder (the editor's) is still building
+        static size_t getBuilderPendingCount();
 
         // ---- Runtime compilation of variants the build lacks (RuntimeShaderCompiler) ----
         // The build carries the compiler (export setting "Runtime shader compilation")
