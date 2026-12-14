@@ -1336,9 +1336,11 @@ bool editor::Exporter::finalizeMacOS() {
     const ApplePrivacy::Composed privacy = ApplePrivacy::compose(project->getProjectPath(), settings->getApplePrivacy(), "macos");
     warnPrivacy("macOS", privacy.warnings);
     macBundle.privacyManifest = ApplePrivacy::toXml(privacy.manifest);
-    if (!mac.plistEntries.empty()) {
-        macBundle.customizePlist = [entries = mac.plistEntries](std::string& plist) { applyNativePlistEntries(plist, entries, ""); };
-    }
+    // then App Transport Security, as the source export writes them (Player > Allow Insecure HTTP)
+    macBundle.customizePlist = [entries = mac.plistEntries, insecure = settings->getApplicationSettings().allowInsecureHttp](std::string& plist) {
+        applyNativePlistEntries(plist, entries, "");
+        writeAppTransportSecurity(plist, insecure);
+    };
     std::string error;
     std::vector<BuildWarning> warnings;
     if (!platform::finishMacBundle(bundle, macBundle, warnings, error)) {
@@ -1520,6 +1522,7 @@ bool editor::Exporter::finalizeAndroid() {
     package.versionName = settings->getApplicationVersion(android.versionName);
     if (package.versionName.empty()) package.versionName = "1.0";
     package.astc = !settings->getTextureSettings().androidEtc2Fallback;
+    package.allowInsecureHttp = settings->getApplicationSettings().allowInsecureHttp;
     package.runtimeDir = player->dir / "android";
     package.contentDir = contentDir;
     package.projectPath = project->getProjectPath();

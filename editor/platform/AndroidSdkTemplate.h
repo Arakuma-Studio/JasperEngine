@@ -96,6 +96,7 @@ namespace jasperengine::editor::platform::androidtemplate {
         // need, and the extra ones)
         std::vector<std::string> permissions;
         bool astc = true;                              // <supports-gl-texture> ASTC (no ETC2 fallback)
+        bool allowInsecureHttp = false;                // Player > Allow Insecure HTTP: the network security config
         bool development = false;                      // the build type: D8 and debuggable, or R8
         ToolVersions tools;
         std::string playerVersion;                     // the editor's version

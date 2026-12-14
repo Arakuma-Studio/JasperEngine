@@ -362,6 +362,43 @@ TEST(AndroidTemplateGradle, WritesTheExportTemplateWithTheFourDifferences) {
     EXPECT_NE(TestTempDir::read(workspace / "local.properties").find("sdk.dir="), std::string::npos);
 }
 
+// player.allow_insecure_http reaches the template as the source export's Gradle project declares it: the manifest names a
+// network security config allowing plain http:// to localhost always, to other hosts only when the setting is on (red
+// before: none, so a target API 28+ game could send no plain http://, localhost included)
+TEST(AndroidTemplateGradle, DeclaresTheExportsCleartextPolicy) {
+    TestTempDir dir("android-gradle-cleartext");
+    TestTempDir::write(dir / "project" / "project.yaml", "name: NetGame\nassetsDir: assets\nluaDir: lua\n");
+    TestTempDir::write(dir / "project" / "assets" / "readme.txt", "assets");
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "project", false));
+    for (const bool insecure : {false, true}) {
+        project.getApplicationSettings().allowInsecureHttp = insecure;
+        GradleBuild build;
+        std::string error;
+        // its result also needs the editor's Android player sources beside the binary, which a test has not: the
+        // inputs writeGradleProject reads are filled before them
+        (void)projectInputs(project, project, false, ToolVersions(), build.inputs, error);
+        build.engineDir = fs::path(JASPER_TEST_REPO_DIR) / "engine";
+        build.workDir = dir / (insecure ? "work-insecure" : "work");
+        build.tools.sdk = dir / "sdk";
+        ASSERT_TRUE(writeGradleProject(build, error)) << error;
+        const fs::path app = build.workDir / "gradle" / "workspaces" / "androidstudio" / "app";
+        const std::string manifest = TestTempDir::read(app / "src" / "main" / "AndroidManifest.xml");
+        const size_t application = manifest.find("<application");
+        const size_t at = manifest.find("android:networkSecurityConfig=\"@xml/game_network_security_config\"");
+        ASSERT_NE(at, std::string::npos) << manifest;
+        EXPECT_GT(at, application);
+        EXPECT_LT(at, manifest.find('>', application)) << "an attribute of <application>: " << manifest;
+        const fs::path config = app / "jasper-template-res" / "xml" / "game_network_security_config.xml";
+        ASSERT_TRUE(fs::is_regular_file(config)) << config;
+        const std::string xml = TestTempDir::read(config);
+        EXPECT_NE(xml.find(std::string("<base-config cleartextTrafficPermitted=\"") + (insecure ? "true" : "false") + "\"/>"),
+                  std::string::npos) << xml;
+        EXPECT_NE(xml.find("<domain includeSubdomains=\"false\">localhost</domain>"), std::string::npos) << xml;
+    }
+}
+
 TEST(AndroidTemplateGradle, AFullBuildWritesTheBuildsValues) {
     TestTempDir dir("android-gradle");
     GradleBuild build;
