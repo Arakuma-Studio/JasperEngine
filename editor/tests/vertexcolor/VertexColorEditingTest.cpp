@@ -328,13 +328,16 @@ TEST_F(VertexColorEditing, TextureAoSelfOccludesASelectedPartWithoutSceneFlags) 
     auto& mesh = scene()->getComponent<MeshComponent>(folded);
     mesh.castShadows = false;
     mesh.contributeBakedLighting = false;
+    mesh.numSubmeshes = 2;
+    mesh.submeshes[0].primitiveType = PrimitiveType::LINES;
+    mesh.submeshes[1].primitiveType = PrimitiveType::TRIANGLES;
     // Turn the right half of the same mesh into an upright wall at x = 0.
     for (unsigned int row = 0; row < 3; ++row) {
         mesh.buffer.setVector3(row * 3 + 2, mesh.buffer.getAttribute(AttributeType::POSITION), Vector3(0, 1, (float)row - 1));
         mesh.buffer.setVector3(row * 3 + 2, mesh.buffer.getAttribute(AttributeType::NORMAL), Vector3(-1, 0, 0));
     }
     vce::TextureAORequest request;
-    request.key = firstKey(folded);
+    request.key.submesh = 1;
     request.size = 16;
     request.distance = 0.75f;
     request.dryRun = true;
@@ -343,12 +346,16 @@ TEST_F(VertexColorEditing, TextureAoSelfOccludesASelectedPartWithoutSceneFlags) 
     ASSERT_TRUE(result.pixels);
     EXPECT_EQ((*result.pixels)[8 * 16], 255);
     EXPECT_LT((*result.pixels)[8 * 16 + 7], 200);
+    request.key.submesh = 0;
+    EXPECT_FALSE(vce::bakeTextureAO(project.get(), sceneId, folded, request).ok);
+    request.key.submesh = 2;
+    EXPECT_FALSE(vce::bakeTextureAO(project.get(), sceneId, folded, request).ok);
 }
 
 TEST_F(VertexColorEditing, TextureAoPadsUV1AndGuardsTheExactPreview) {
     auto grid = std::make_unique<Primitive>(scene());
     grid->getComponent<MeshComponent>().contributeBakedLighting = true;
-    grid->createGrid(2.0f, 2.0f, 1);
+    grid->createGrid(2.0f, 2.0f, 1, 2);
     const Entity floor = track(std::move(grid), "UV1");
     const Entity box = addBox();
     auto& roof = scene()->getComponent<Transform>(box);
@@ -379,6 +386,9 @@ TEST_F(VertexColorEditing, TextureAoPadsUV1AndGuardsTheExactPreview) {
     EXPECT_EQ(padded.pixels->front(), 0);
     EXPECT_EQ(padded.pixels->back(), 0);
     EXPECT_NE(padded.hash, raw.hash);
+    request.uvSet = 0;
+    EXPECT_NE(bake().error.find("Try UV1"), std::string::npos);
+    request.uvSet = 1;
     request.dryRun = false;
     request.assign = false;
     request.path = "Guard.png";
@@ -405,9 +415,25 @@ TEST_F(VertexColorEditing, TextureAoRejectsOverlapsTilingAndInvalidParameters) {
         EXPECT_FALSE(result.pixels);
     };
     reject(box, "overlap");
+    reject(box, "Contribute Baked Lighting");
     reject(tiled, "outside");
+    const Entity flat = addGrid("Collapsed UV", 1);
+    auto& buffer = scene()->getComponent<MeshComponent>(flat).buffer;
+    for (unsigned int i = 0; i < 4; ++i) buffer.setVector2(i, buffer.getAttribute(AttributeType::TEXCOORD1), Vector2(0, 0));
+    reject(flat, "no area");
+    for (float invalid : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        buffer.setVector2(1, buffer.getAttribute(AttributeType::TEXCOORD1), Vector2(invalid, 1));
+        reject(flat, "non-finite");
+        const auto paint = vce::meshView(project.get(), sceneId, flat, request.key);
+        ASSERT_TRUE(paint);
+        ASSERT_EQ(paint->uv0.size(), 4u);
+        EXPECT_EQ(paint->uv0[1].x, 0) << "vertex painting still replaces non-finite attributes with zero";
+    }
+    buffer.setVector3(1, buffer.getAttribute(AttributeType::POSITION), Vector3(0, std::numeric_limits<float>::infinity(), 0));
+    reject(flat, "positions");
     request.uvSet = 1;
     reject(tiled, "UV1");
+    reject(tiled, "Generate Lightmap UVs");
     request.uvSet = 2;
     reject(tiled, "UV0");
     request.uvSet = 0;

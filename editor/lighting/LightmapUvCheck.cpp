@@ -99,6 +99,9 @@ namespace {
         std::vector<std::vector<uint32_t>> grid((size_t)cells * (size_t)cells);
         for (uint32_t t = 0; t < triangles.size(); t++){
             const LmcTriangle& tri = triangles[t];
+            // A whole UV set can collapse to one point. Those faces can matter
+            // to chart distance, but cannot overlap in the zero-growth check.
+            if (grow == 0.0f && tri.degenerate) continue;
             for (int y = cellOf(tri.lo[1] - grow); y <= cellOf(tri.hi[1] + grow); y++)
                 for (int x = cellOf(tri.lo[0] - grow); x <= cellOf(tri.hi[0] + grow); x++)
                     grid[(size_t)y * (size_t)cells + (size_t)x].push_back(t);
@@ -182,7 +185,7 @@ LightmapUvCheck editor::checkLightmapUvs(const std::vector<float>& uvs, const st
         cells /= 2;
     }
     lmcPairs(triangles, 0.0f, cells, [&](uint32_t a, uint32_t b){
-        if (triangles[a].degenerate || triangles[b].degenerate || !lmcOverlap(triangles[a], triangles[b]))
+        if (!lmcOverlap(triangles[a], triangles[b]))
             return true;
         out.problem = LightmapUvProblem::Overlapping;
         out.triangle = std::min(a, b);
