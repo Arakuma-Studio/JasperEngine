@@ -16,6 +16,8 @@
 #include "manager/SceneManager.h"
 #include "pool/ShaderPool.h"
 #include "pool/TextureDataPool.h"
+#include "subsystem/AudioSystem.h"
+#include "subsystem/RenderSystem.h"
 #include "texture/Texture.h"
 #include "texture/TextureData.h"
 
@@ -52,6 +54,16 @@ namespace {
         auto points = scene.getComponentArray<PointsComponent>();
         for (int i = 0; i < points->size(); i++)
             points->getComponentFromIndex(i).loaded = true;
+    }
+
+    // what SceneManager counts of a scene: its renderers' loads and its Audio Sources
+    size_t loadTotal(Scene& scene){
+        size_t loaded = 0;
+        size_t total = 0;
+        size_t audioTotal = 0;
+        scene.getSystem<RenderSystem>()->getLoadCount(loaded, total);
+        scene.getSystem<AudioSystem>()->getLoadCount(loaded, audioTotal);
+        return total + audioTotal;
     }
 
     std::vector<std::string> stillLoadingLines(const LogCapture& log){
@@ -174,9 +186,47 @@ TEST_F(SceneLoad, ShaderWorkKeepsTheLoadWaitingUntilItStopsMoving){
     ASSERT_TRUE(framesUntilLoaded(10.0)) << "a builder that never finishes held the load";
     const std::vector<std::string> lines = stillLoadingLines(log);
     ASSERT_EQ(lines.size(), 1u);
-    EXPECT_EQ(lines[0], "SceneManager: 'SceneLoadLeft' shown with 2 of 2 objects still loading (no progress for 0.1 s); they finish in "
-                        "the background (raise Project Settings > Player > Loading Timeout to wait longer): Rock (points), Tree (points)");
+    // (a scene counts loads of its own besides its objects': all of them loaded here)
+    EXPECT_EQ(lines[0], "SceneManager: 'SceneLoadLeft' shown with 2 of " + std::to_string(loadTotal(left)) +
+                        " objects still loading (no progress for 0.1 s); they finish in the background (raise Project Settings > "
+                        "Player > Loading Timeout to wait longer): Rock (points), Tree (points)");
     EXPECT_TRUE(SceneManager::isLoadComplete());
+}
+
+// #1137 (the reporter's capture): a permission dialog over an Android app pauses it (onPause) while
+// it still draws; a paused app, or a held simulation, does not update its scenes, where their
+// objects load, so the load waits for the updates instead of being declared done 5 s later. Back,
+// its objects finish and it completes without a line
+TEST_F(SceneLoad, ALoadWaitsWhileTheAppIsPausedOrTheSimulationHeld){
+    addPoints(left, "Rock");
+    SceneManager::setLoadingTimeout(0.1f);
+    struct Resume {
+        ~Resume(){
+            Engine::setSimulationHeld(false);
+            Engine::systemResume();
+            // as a platform gives the focus back on return (EngineFrameGpu.ResumeClampsDelta)
+            Engine::systemFocusChanged(true);
+            Engine::systemFocus(true);
+        }
+    } resume;
+
+    LogCapture log;
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadLeft"));
+    loadFrame();
+    ASSERT_TRUE(SceneManager::isLoading());
+
+    // ten times the timeout each
+    Engine::systemPause();
+    EXPECT_FALSE(framesUntilLoaded(1.0)) << "declared loaded while the app was paused";
+    Engine::systemResume();
+    Engine::setSimulationHeld(true);
+    EXPECT_FALSE(framesUntilLoaded(1.0)) << "declared loaded while the simulation was held";
+    Engine::setSimulationHeld(false);
+    EXPECT_TRUE(stillLoadingLines(log).empty()) << stillLoadingLines(log).front();
+
+    setAllLoaded(left);
+    ASSERT_TRUE(framesUntilLoaded(10.0));
+    EXPECT_TRUE(stillLoadingLines(log).empty());
 }
 
 // #1137: a scene the game leaves while it loads is not reported (the count is the current stack's),

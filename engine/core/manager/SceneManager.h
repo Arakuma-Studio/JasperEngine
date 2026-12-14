@@ -215,7 +215,8 @@ namespace jasperengine {
         static float getLoadingDelay();
 
         // Seconds without load progress (no object finishing, no shader or pipeline made, no texture
-        // decoding) before a load stops waiting: the scenes are shown, what is left goes on loading.
+        // decoding; paused or held frames do not count) before a load stops waiting: the scenes are
+        // shown, what is left goes on loading.
         static void setLoadingTimeout(float seconds);
         static float getLoadingTimeout();
 
