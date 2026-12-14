@@ -5363,10 +5363,12 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
     // normal/roughness/metallic). Built only when SSR is enabled (it needs normals).
     variant.gbuffer = environment.ssr;
     if (variant.gbuffer){
-        // the occlusion the colour pass weighs its environment specular by (its map, read as
-        // Lit reads it: includes/pbr.glsl getOcclusionTexture), for the swap that replaces it
-        const bool g_occlusion = inputs.occlusionTexture && (p_hasTexture1 || p_hasTexture2) &&
-            (variant.ssrSource == SSRSource::AMBIENT || variant.ssrSource == SSRSource::ENVIRONMENT);
+        // Only a specular swap needs the colour pass's occlusion map and painted AO channels.
+        const bool g_swap = variant.ssrSource == SSRSource::AMBIENT || variant.ssrSource == SSRSource::ENVIRONMENT;
+        const bool g_occlusion = g_swap && inputs.occlusionTexture && (p_hasTexture1 || p_hasTexture2);
+        const bool g_vertexOcclusion = g_swap && (inputs.vertexColor3 || inputs.vertexColor4) &&
+            std::find(variant.litDefines.begin(), variant.litDefines.end(), "LIT_VC_OCCLUSION") != variant.litDefines.end();
+        const bool g_vertexColor = p_lattice || inputs.foliageWind || g_vertexOcclusion;
         // the second UV set, when a map the G-buffer reads is on it as the colour pass reads it
         const bool g_uv2 = !inputs.terrain && p_hasTexture2 &&
             ((inputs.baseColorTexture && inputs.baseColorTexCoord == 1) ||
@@ -5380,13 +5382,11 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
             inputs.baseColorTexture, inputs.normal, inputs.skinning,
             inputs.morphTarget, inputs.morphNormal, inputs.morphTangent,
             inputs.terrain, inputs.instanced, inputs.metallicRoughnessTexture, p_terrainSurface && inputs.normal,
-            g_stochastic, p_lattice, p_lattice && inputs.vertexColor3, p_lattice && inputs.vertexColor4,
+            g_stochastic, p_lattice, g_vertexColor && inputs.vertexColor3, g_vertexColor && inputs.vertexColor4,
             inputs.vat != VatVariant::NONE, inputs.vat == VatVariant::BONES, g_occlusion, g_uv2, p_instanceFade);
         variant.gbufferProperties |= ShaderPool::getFoliageProperties(ShaderType::GBUFFER, inputs.compactInstance, inputs.foliageWind, inputs.foliageDither);
-        if (inputs.foliageWind){
-            // the wind mask may read the vertex colour (T5 R19)
-            variant.gbufferProperties |= ShaderPool::getGBufferMeshProperties(false, false, false, false, false, false, false, false, false, false, false, false, inputs.vertexColor3, inputs.vertexColor4);
-        }
+        if (g_vertexOcclusion)
+            variant.gbufferProperties |= ShaderPool::getGBufferVertexOcclusionProperty();
         if (inputs.voxelTier != 0)
             variant.gbufferProperties |= ShaderPool::getGBufferVoxelProperty();
         // its maps on the first UV set through the texture rect, as the colour pass reads them
@@ -14493,8 +14493,17 @@ void RenderSystem::drawMeshGBuffer(GBufferDraw& record, const float cameraFar, c
         mat.stochastic = Vector4(material.stochasticCellSize, material.stochasticBlendSharpness, material.stochasticContrast, material.stochasticRotation);
         mat.texCoordSets = Vector4(material.baseColorTexCoord == 1 ? 1.0f : 0.0f, material.metallicRoughnessTexCoord == 1 ? 1.0f : 0.0f,
                                    material.occlusionTexCoord == 1 ? 1.0f : 0.0f, 0.0f);
-        // the stochastic vec4 (or its padding) and the UV sets only to the variants declaring them
-        // ('Sto', 'Uv2'): the block's reflected size
+        if (mesh.submeshes[i].gbufferShaderProperties & ShaderPool::getGBufferVertexOcclusionProperty()){
+            // The maps keep their UV selectors in xyz. One bit per channel in w lets the
+            // G-buffer reproduce Lit's product of all channels mapped to Occlusion.
+            int mask = 0;
+            for (int channel = 0; channel < 4; channel++){
+                if (MaterialPbr::getVertexColorTarget(material.pbr->vertexColor, channel) == VertexColorTarget::OCCLUSION)
+                    mask |= 1 << channel;
+            }
+            mat.texCoordSets.w = (float)mask;
+        }
+        // Upload the stochastic and UV/channel vectors only to variants declaring them.
         unsigned int gbufferMaterialSize = sizeof(Vector4) * 2;
         if (mesh.submeshes[i].sizeFSGBufferMaterial > gbufferMaterialSize)
             gbufferMaterialSize = std::min((unsigned int)sizeof(fs_gbuffer_material_t), mesh.submeshes[i].sizeFSGBufferMaterial);
