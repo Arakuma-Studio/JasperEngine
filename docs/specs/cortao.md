@@ -139,6 +139,29 @@ This comparison used 120 valid frames after 90 warm-up frames per condition, rev
 the order on the second run. The GPU reported 210 MHz core and 405 MHz memory in
 these captures. Measure again on the target device and scene.
 
+**Frame cost.** On the same perspective rails, record 120 valid frames after 90
+warm-up frames per condition. The pairs below give the first run and a second run
+in reverse order. GPU time covers the whole frame. For CPU time, sum submissions
+for AO and its depth or G-buffer input in each frame before taking the 95th
+percentile. Memory counts the resources attributed to SSAO and CORTAO in the
+editor. With SSR on, the shared G-buffer is charged to SSR.
+
+| Method | GPU p95 at 720p (ms) | GPU p95 at 1080p (ms) | CPU p95 at 1080p (ms) | AO at 1080p (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Off | 0.521 / 0.528 | 0.745 / 0.745 | 0 / 0 | 0 |
+| Classic | 2.108 / 2.117 | 4.197 / 4.207 | 0.510 / 0.454 | 47.46 |
+| Medium | 2.431 / 2.420 | 4.756 / 4.765 | 0.471 / 0.454 | 35.63 |
+| Medium at half resolution | 1.568 / 1.571 | 2.782 / 2.767 | 0.502 / 0.478 | 33.16 |
+| Classic with SSR | 2.360 / 2.353 | 4.737 / 4.768 | 0.479 / 0.464 | 31.64 |
+| Medium with SSR | 2.631 / 2.623 | 5.022 / 5.053 | 0.447 / 0.451 | 11.90 |
+
+Full-resolution Medium used less memory and more GPU time than Classic in these
+views. Half resolution saved GPU time in both runs. Check thin rails and moving
+silhouettes before using it. The card stayed at low clocks during this workload
+(210–300 MHz core, median memory clock 405 MHz, driver 595.112.07). These times
+describe this scene at those clocks. They do not predict performance on a phone,
+in WebGL2 or under a heavier GPU load.
+
 ### Measured outside the engine
 
 **Verified in isolated software tests.** A scratch C++ ray caster supplied matched depth, normals
