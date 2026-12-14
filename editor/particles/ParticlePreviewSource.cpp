@@ -71,7 +71,7 @@ bool ParticlePreviewSource::fromSubtree(Scene* scene, Entity root, std::vector<P
         const ParticleSystemComponent& particles = scene->getComponent<ParticleSystemComponent>(entity);
         ParticlePreviewSystem system;
         std::vector<particles::Diagnostic> diagnostics;
-        if (!ParticleEffectEdit::read(particles, system.document, &diagnostics)){
+        if (!ParticleEffectEdit::read(scene, entity, system.document, &diagnostics)){
             error = "the effect of \"" + scene->getEntityName(entity) + "\" cannot be read: " + particles::ParticleEffectCodec::format(diagnostics);
             return false;
         }
