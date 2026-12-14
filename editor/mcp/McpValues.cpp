@@ -431,6 +431,10 @@ long long integralValue(const Json& value) {
 
 using EnumOptions = McpValues::EnumOptions;
 
+bool namedRotation(const YAML::Node& value) {
+    return value.IsMap() && value.size() == 4 && value["x"] && value["y"] && value["z"] && value["w"];
+}
+
 // The paths below `prefix` where a component's encoding holds a rotation in another form than its
 // components by name (four numbers, a read {quat, euler})
 void customUnnamedRotations(const reflect::StructDesc& desc, const YAML::Node& node, const std::string& prefix,
@@ -441,8 +445,13 @@ void customUnnamedRotations(const reflect::StructDesc& desc, const YAML::Node& n
         if (!value) continue;
         const std::string path = prefix + field.name;
         if (field.kind == reflect::Kind::Quat) {
-            const bool named = value.IsMap() && value.size() == 4 && value["x"] && value["y"] && value["z"] && value["w"];
-            if (!named) out.push_back(path);
+            if (!namedRotation(value)) out.push_back(path);
+        } else if (field.kind == reflect::Kind::Array && !field.structDesc && field.elementOps &&
+                   field.elementOps->kind == reflect::Kind::Quat && value.IsSequence()) {
+            // a list of rotations (a Rotate Tracks' values): its four numbers would read as identities
+            for (size_t i = 0; i < value.size(); i++) {
+                if (!namedRotation(value[i])) out.push_back(path + "[" + std::to_string(i) + "]");
+            }
         } else if (field.kind == reflect::Kind::Struct && field.structDesc) {
             customUnnamedRotations(*field.structDesc, value, path + ".", out);
         } else if (field.kind == reflect::Kind::Array && field.structDesc && value.IsSequence()) {
@@ -451,6 +460,46 @@ void customUnnamedRotations(const reflect::StructDesc& desc, const YAML::Node& n
             }
         }
     }
+}
+
+// The elements of a component's lists of rotations given in the tools' form, by name: in a list
+// whose elements are properties ("values[2]") each as that property takes it ([x, y, z, w] of unit
+// length or {euler}), in another (a Rotate Tracks' tangents: derivatives, no rotations) four numbers
+// [x, y, z, w] exactly. The rest stays for customUnnamedRotations to refuse
+bool nameListedRotations(const reflect::StructDesc& desc, YAML::Node node, const std::string& prefix, std::string& error) {
+    if (!node.IsMap()) return true;
+    for (const reflect::FieldDesc& field : desc.fields) {
+        YAML::Node list = node[field.yamlKey];
+        if (!list || !list.IsSequence()) continue;
+        const std::string path = prefix + field.name;
+        if (field.kind == reflect::Kind::Array && field.structDesc) {
+            for (size_t i = 0; i < list.size(); i++) {
+                if (!nameListedRotations(*field.structDesc, list[i], path + "[" + std::to_string(i) + "].", error)) return false;
+            }
+            continue;
+        }
+        if (field.kind != reflect::Kind::Array || !field.elementOps || field.elementOps->kind != reflect::Kind::Quat) continue;
+        for (size_t i = 0; i < list.size(); i++) {
+            YAML::Node element = list[i];
+            if (namedRotation(element)) continue;
+            Quaternion rotation;
+            if (field.flags & reflect::ListElements) {
+                std::string why;
+                if (!McpValues::parseQuaternion(McpValues::yamlToJson(element), rotation, &why)) {
+                    error = path + "[" + std::to_string(i) + "]: " + why;
+                    return false;
+                }
+            } else {
+                float xyzw[4];
+                bool numbers = element.IsSequence() && element.size() == 4;
+                for (size_t k = 0; numbers && k < 4; k++) numbers = element[k].IsScalar() && YAML::convert<float>::decode(element[k], xyzw[k]);
+                if (!numbers) continue;
+                rotation = Quaternion(xyzw[3], xyzw[0], xyzw[1], xyzw[2]);
+            }
+            element = Stream::encodeQuaternion(rotation);
+        }
+    }
+    return true;
 }
 
 // The options of a component enum: its table's MCP tokens and labels, in the Inspector's order,
@@ -5191,6 +5240,11 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                 // the scene encoding names a rotation's components: another form there would be read as
                 // nothing (four numbers were [w, x, y, z] once, the tools' order is [x, y, z, w])
                 if (const reflect::ComponentDesc* desc = reflect::find(component)) {
+                    std::string listError;
+                    if (!nameListedRotations(desc->body, value, "", listError)) {
+                        error = componentLabel + "." + listError + " on " + label;
+                        return false;
+                    }
                     std::vector<std::string> unnamed;
                     customUnnamedRotations(desc->body, value, "", unnamed);
                     if (!unnamed.empty()) {

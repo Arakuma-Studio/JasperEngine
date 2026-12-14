@@ -30,6 +30,7 @@ namespace jasperengine {
         bool extraInPixels = false;   // extraInsets in view pixels instead of canvas units
     };
 
+    // Screen.cpp's sameResult compares every member (a structured binding of all of them)
     struct SafeAreaResult {
         Rect safeArea;                // canvas, extras included
         Rect deviceSafeArea;          // canvas, without extras
@@ -39,7 +40,10 @@ namespace jasperengine {
         Rect safeAreaPixels;          // view pixels, extras included
         std::vector<Rect> cutouts;    // canvas, clipped to it
         bool deviceRectEmpty = false; // the platform insets left nothing: the whole screen is used
-        bool extrasTooLarge = false;  // the extras left less than 1x1: a 1x1 rect is kept
+        bool extrasTooLarge = false;  // the extras left less than 1 on an axis (one of the two below)
+        // the extras left less than 1 of a device safe area of 1 or more on that axis: 1 is kept there
+        bool extrasTooWide = false;
+        bool extrasTooTall = false;
     };
 
     // Unity's Screen: the display the game runs on. Orientation (Screen.orientation,

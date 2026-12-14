@@ -3725,6 +3725,17 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (audio.truePeakCeilingDbtp != defaults.truePeakCeilingDbtp) audioNode["truePeakCeilingDbtp"] = audio.truePeakCeilingDbtp;
         if (audio.outputStage != defaults.outputStage) audioNode["outputStage"] = audio.outputStage;
         if (audio.iosSessionCategory != defaults.iosSessionCategory) audioNode["iosSessionCategory"] = audio.iosSessionCategory;
+        // Import Defaults: only the platforms that set a value, only the values set
+        YAML::Node importDefaults(YAML::NodeType::Map);
+        for (size_t p = 0; p < kAudioPlatformCount; p++) {
+            YAML::Node platform(YAML::NodeType::Map);
+            for (const auto& [key, text] : audioCookEntries(audio.importDefaults[p])) {
+                if (key == "quality" || key == "sample_rate") platform[audioCookCamelKey(key)] = std::atoi(text.c_str());
+                else platform[audioCookCamelKey(key)] = text;
+            }
+            if (platform.size()) importDefaults[audioPlatformName((AudioPlatform)p)] = platform;
+        }
+        if (importDefaults.size()) audioNode["importDefaults"] = importDefaults;
         if (audioNode.size()) root["audio"] = audioNode;
     }
 
@@ -4996,6 +5007,21 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             if (audioNode["truePeakCeilingDbtp"]) audio.truePeakCeilingDbtp = YamlNumbers::as<float>(audioNode["truePeakCeilingDbtp"]);
             if (audioNode["outputStage"]) audio.outputStage = audioNode["outputStage"].as<std::string>();
             if (audioNode["iosSessionCategory"]) audio.iosSessionCategory = audioNode["iosSessionCategory"].as<std::string>();
+            // a value that does not read keeps the built-in default, reported (a later editor's value)
+            if (audioNode["importDefaults"] && audioNode["importDefaults"].IsMap()) {
+                for (const auto& platformEntry : audioNode["importDefaults"]) {
+                    AudioPlatform platform;
+                    if (!audioPlatformFromName(platformEntry.first.as<std::string>(""), platform) || !platformEntry.second.IsMap()) continue;
+                    for (const std::string& key : audioCookKeys()) {
+                        const YAML::Node value = platformEntry.second[audioCookCamelKey(key)];
+                        std::string reason;
+                        if (value && (!value.IsScalar() || !setAudioCookValue(audio.importDefaults[(size_t)platform], key, value.Scalar(), reason))) {
+                            Log::warn("project.yaml audio.importDefaults.%s.%s: %s", audioPlatformName(platform), audioCookCamelKey(key).c_str(),
+                                      reason.empty() ? "not a scalar" : reason.c_str());
+                        }
+                    }
+                }
+            }
         }
         // also without a node: a project opened after another one does not keep its mixer
         project->setAudioSettings(audio);

@@ -60,10 +60,7 @@ class Ui(ui_input.Ui):
 
 
 async def editor_shot(ed: Editor, name: str):
-    r = await ed.call_raw("screenshot", {"view": "editor", "max_width": 1600})
-    ed.check(not r.is_error and r.images, f"no editor screenshot: {r.text[:300]}")
-    SHOT_DIR.mkdir(parents=True, exist_ok=True)
-    (SHOT_DIR / f"{name}.png").write_bytes(pngdiff.encode(pngdiff.decode(r.images[0][0])))
+    await ed.screenshot("editor", SHOT_DIR / f"{name}.png", max_width=1600)
 
 
 # The ImGui labels of the light's Shadows rows (editor/window/InspectorShadows.cpp, the float rows
@@ -402,7 +399,9 @@ async def test_screen_ao_inspector_compare_and_inspect(ed: Editor):
     await ed.call("set_main_camera", scene=sid, entity="Eye")
     await ed.call("set_scene_camera", scene=sid, position=[2, 1.8, 3], target=[0, 0.4, 0], display={"show_grid_3d": False})
     await ed.call("select_entities", scene=sid, entities=[])
-    await ed.call("set_scene_settings", scene=sid, settings={"light_state": "off", "ssao_bias": 0.063})
+    # Only the relative sizes of the raw and resolved passes matter here.
+    await ed.call("set_scene_settings", scene=sid,
+                  settings={"light_state": "off", "ssao_bias": 0.063, "post_processing.render_scale": 0.5})
     ui = ui_input.for_editor(ed)
     await ui.focus_window("scene", scene=sid)
     await ui.focus_window("inspector")

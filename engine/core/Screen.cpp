@@ -197,16 +197,23 @@ namespace {
         return a.getX() == b.getX() && a.getY() == b.getY() && a.getWidth() == b.getWidth() && a.getHeight() == b.getHeight();
     }
 
-    bool sameResult(const SafeAreaResult& a, const SafeAreaResult& b){
-        if (!sameRect(a.safeArea, b.safeArea) || !sameRect(a.deviceSafeArea, b.deviceSafeArea) ||
-            !sameRect(a.safeAreaPixels, b.safeAreaPixels) || a.extraInsets != b.extraInsets ||
-            a.cutouts.size() != b.cutouts.size()){
-            return false;
-        }
-        for (size_t i = 0; i < a.cutouts.size(); i++){
-            if (!sameRect(a.cutouts[i], b.cutouts[i])) return false;
+    bool sameCutoutRects(const std::vector<Rect>& a, const std::vector<Rect>& b){
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); i++){
+            if (!sameRect(a[i], b[i])) return false;
         }
         return true;
+    }
+
+    // every member: the bindings name all of SafeAreaResult's, so a member added to it does not
+    // compile here until it is compared (#1150: the insets were left out, and a resize that kept the
+    // rectangle kept the old insets)
+    bool sameResult(const SafeAreaResult& a, const SafeAreaResult& b){
+        const auto& [safeA, deviceA, insetsA, deviceInsetsA, extraA, pixelsA, cutoutsA, emptyA, largeA, wideA, tallA] = a;
+        const auto& [safeB, deviceB, insetsB, deviceInsetsB, extraB, pixelsB, cutoutsB, emptyB, largeB, wideB, tallB] = b;
+        return sameRect(safeA, safeB) && sameRect(deviceA, deviceB) && insetsA == insetsB && deviceInsetsA == deviceInsetsB &&
+               extraA == extraB && sameRect(pixelsA, pixelsB) && sameCutoutRects(cutoutsA, cutoutsB) && emptyA == emptyB &&
+               largeA == largeB && wideA == wideB && tallA == tallB;
     }
 
     // [left, top, right, bottom] edges of a rectangle
@@ -273,19 +280,21 @@ SafeAreaResult Screen::computeSafeArea(const SafeAreaInput& input){
         extras = EdgeInsets(extras.left * kx, extras.top * ky, extras.right * kx, extras.bottom * ky);
     }
     Edges safe{device.left + extras.left, device.top + extras.top, device.right - extras.right, device.bottom - extras.bottom};
-    // less than 1x1 left: 1x1, centred on what remains
+    // less than 1x1 left: 1x1, centred on what remains. It is the extras' doing only where the device
+    // safe area alone had 1 or more (no view yet, or a view off the canvas, has nothing to blame them for)
     if (safe.width() < 1.0f){
-        result.extrasTooLarge = true;
+        result.extrasTooWide = device.width() >= 1.0f;
         const float centre = (safe.left + safe.right) * 0.5f;
         safe.left = centre - 0.5f;
         safe.right = centre + 0.5f;
     }
     if (safe.height() < 1.0f){
-        result.extrasTooLarge = true;
+        result.extrasTooTall = device.height() >= 1.0f;
         const float centre = (safe.top + safe.bottom) * 0.5f;
         safe.top = centre - 0.5f;
         safe.bottom = centre + 0.5f;
     }
+    result.extrasTooLarge = result.extrasTooWide || result.extrasTooTall;
 
     result.deviceSafeArea = roundedRect(device.rect());
     result.safeArea = roundedRect(safe.rect());
@@ -374,7 +383,9 @@ void Screen::updateSafeArea(){
     }
     if (result.extrasTooLarge && !warnedExtraInsets){
         warnedExtraInsets = true;
-        Log::warn("Screen.setExtraInsets: the extra insets are larger than the safe area; Screen.safeArea is 1x1");
+        Log::warn("Screen.setExtraInsets: the extra insets are larger than the safe area's %s; Screen.safeArea is %gx%g",
+                  result.extrasTooWide && result.extrasTooTall ? "width and height" : result.extrasTooWide ? "width" : "height",
+                  result.safeArea.getWidth(), result.safeArea.getHeight());
     }
     const bool baseline = !safeAreaComputed;
     if (!baseline && sameResult(result, safeArea)) return;
