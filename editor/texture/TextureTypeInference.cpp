@@ -214,6 +214,11 @@ std::vector<TextureSlot> TextureTypeInference::classify(const DepEdge& edge, con
         slots.push_back(TextureSlot::SourceFile);
         return slots;
     }
+    if (edge.kind == DepEdgeKind::TitleArtOutput){
+        // the .titleart makes this PNG (S80 Outputs): no use of it. What shows the bake shows the
+        // title (referenceEdges brings those references along)
+        return slots;
+    }
     if (edge.kind == DepEdgeKind::Other && context.referrerPath && lowerExtensionOf(context.referrerPath(edge.referrer)) == ".tileset"){
         // a tileset's image (S50): its tiles draw as sprites do, so it imports as a sprite sheet
         // does (no mips; point filtering in Pixel Art Mode)
@@ -440,7 +445,19 @@ bool TextureTypeInference::isSuperseded(const TextureImportSettings& stored, con
 
 std::vector<DepEdge> TextureTypeInference::referenceEdges(Project& project, const std::string& projectRelative){
     const AssetDatabase::Resolution resolution = project.getAssetDatabase().lookupPath(projectRelative);
-    return project.getAssetIndex().referencesTo(resolution.found() ? resolution.guid : Guid(), projectRelative, false, 4096);
+    const AssetIndex& index = project.getAssetIndex();
+    std::vector<DepEdge> edges = index.referencesTo(resolution.found() ? resolution.guid : Guid(), projectRelative, false, 4096);
+    // a title's bake is drawn, through its cook, by whatever shows the title: a Title Art Renderer
+    // of a scene or prefab, a .vfx layer (S81 R7; a script cannot set a title, R67). Their edges
+    // into the .titleart stand for uses of this PNG (fromEdges).
+    const size_t direct = edges.size();
+    for (size_t i = 0; i < direct; i++){
+        if (edges[i].kind != DepEdgeKind::TitleArtOutput)
+            continue;
+        for (DepEdge& shown : index.referencesTo(edges[i].referrer, index.referrerPath(edges[i].referrer), false, 64))
+            edges.push_back(std::move(shown));
+    }
+    return edges;
 }
 
 TextureInference TextureTypeInference::infer(Project& project, const std::string& projectRelative){
@@ -524,6 +541,11 @@ TextureInference TextureTypeInference::fromEdges(const Project& project, const s
     std::vector<TextureReferenceUse> uses;
     // a cube face of six files is a 2D texture; one file in a cube slot is a cross
     for (const DepEdge& edge : edges){
+        // an edge into the title that bakes this PNG (referenceEdges): it shows the bake
+        if (lowerExtensionOf(edge.targetPath) == ".titleart"){
+            uses.push_back({TextureSlot::Color, describe(edge, project) + " (shows " + edge.targetPath + ")"});
+            continue;
+        }
         for (TextureSlot slot : classify(edge, context))
             uses.push_back({slot, describe(edge, project)});
         const FieldLocatorParts parts = parseFieldLocator(edge.field);

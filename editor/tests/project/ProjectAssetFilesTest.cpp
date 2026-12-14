@@ -3,7 +3,8 @@
 
 // What the project writes and lists for its asset files, on a headless project: a .material's text
 // keeps the identity and the line endings of the file it replaces, even one the asset database
-// has not seen yet (BF23), and export's texture list leaves out sources that were never in it.
+// has not seen yet (BF23), export's texture list leaves out sources that were never in it, and a
+// Title Art bake only the UI reads ships as its PNG, uncooked.
 
 #include <gtest/gtest.h>
 
@@ -15,6 +16,8 @@
 #include "texture/Material.h"
 #include "texture/TextureCookQueue.h"
 #include "texture/TextureExport.h"
+#include "texture/CookedTextures.h"
+#include "util/PngWriter.h"
 
 #include "support/PosixCompat.h"
 
@@ -147,6 +150,63 @@ TEST(ProjectTextureSources, CooksTiffAndPsbAndRefusesTheirSourceReaders) {
     EXPECT_NE(error.find("photo.tif"), std::string::npos) << error;
     EXPECT_NE(error.find("menu.html"), std::string::npos) << "names the reader: " << error;
     fs::remove(assets / "menu.html");
+    h.project->refreshAssetDatabase(true);
+    h.project->getAssetIndex().waitUntilReady();
+}
+
+// A Title Art bake that only HTML or Lua UI reads (the arcade port's 13 titles): the .titleart's
+// output edge says it makes the PNG, which is no use of it, so the export ships the PNG the UI
+// reads and cooks nothing. A title a scene shows draws its bake through the cook (S81 R7): kept.
+TEST(ProjectTextureSources, ATitleBakeOnlyTheUiReadsShipsUncooked) {
+    AssetFilesProject& h = assetFilesProject();
+    ASSERT_TRUE(h.ready);
+    const fs::path assets = h.project->getAssetsPath();
+    fs::create_directories(assets / "titles");
+    std::ofstream(assets / "titles" / "h.titleart") << "{\"outputs\": [{\"id\": \"main\", \"content\": \"all\"}]}\n";
+    const unsigned char pixels[4 * 4 * 4] = {200, 40, 40, 255};
+    ASSERT_TRUE(writePng(assets / "titles" / "h.titleart.png", 4, 4, 4, pixels, 4 * 4));
+    std::ofstream(assets / "titles.html") << "<html><body><img src=\"titles/h.titleart.png\"/></body></html>\n";
+    h.project->refreshAssetDatabase(true);
+    h.project->getAssetIndex().waitUntilReady();
+
+    const std::string png = "titles/h.titleart.png";
+    auto exportOf = [&](const char* folder) {
+        std::map<std::string, TextureCookInputs> all;
+        std::string error;
+        EXPECT_TRUE(TextureExport::gather(*h.project, all, error)) << error;
+        std::map<std::string, TextureCookInputs> inputs;
+        if (all.count(png)) inputs.emplace(png, all.at(png));
+        const fs::path out = h.root / folder / "assets";
+        const TextureExportResult result = TextureExport::cookForExport(*h.project, inputs, {TextureFamily::Mobile}, out, 1, nullptr, nullptr);
+        EXPECT_TRUE(result.ok) << result.error;
+        const std::string index = projectAssetFilesReadBytes(out / CookedTextures::kCookedDir / textureFamilyName(TextureFamily::Mobile) / "index.json");
+        return std::make_pair(inputs.count(png) ? inputs.at(png).inference : TextureInference(), index);
+    };
+    {
+        const auto [inference, index] = exportOf("export-ui");
+        EXPECT_TRUE(inference.sourceOnly) << inference.reason;
+        EXPECT_TRUE(inference.readsSource);
+        EXPECT_EQ(inference.type, TextureImportType::UI) << inference.reason;
+        EXPECT_EQ(index.find(png), std::string::npos) << "no cook of a PNG only the UI reads: " << index;
+    }
+    // a scene's Title Art Renderer shows it: its bake draws through the cook
+    std::ofstream(assets / "Show.scene") << "id: 9\nname: Show\nscene: {}\nsceneType: scene_2d\nmainCamera: 0\nentities:\n"
+                                            "  - type: Entity\n    entity: 1001\n    name: Logo\n    components:\n"
+                                            "      titleart:\n        enabled: true\n        title: titles/h.titleart\n";
+    h.project->refreshAssetDatabase(true);
+    h.project->getAssetIndex().waitUntilReady();
+    {
+        const auto [inference, index] = exportOf("export-shown");
+        EXPECT_FALSE(inference.sourceOnly) << inference.reason;
+        bool shows = false;
+        for (const TextureReferenceUse& use : inference.uses)
+            shows = shows || (use.slot == TextureSlot::Color && use.where.find("Show.scene") != std::string::npos && use.where.find("h.titleart") != std::string::npos);
+        EXPECT_TRUE(shows) << "the renderer's use names the scene and the title";
+        EXPECT_NE(index.find(png), std::string::npos) << "a shown title's bake is cooked: " << index;
+    }
+    fs::remove(assets / "Show.scene");
+    fs::remove(assets / "titles.html");
+    fs::remove_all(assets / "titles");
     h.project->refreshAssetDatabase(true);
     h.project->getAssetIndex().waitUntilReady();
 }
