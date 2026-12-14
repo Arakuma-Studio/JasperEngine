@@ -520,10 +520,11 @@ TEST_F(VertexColorEditing, SceneAoChecksCancellationAndMaskBeforeCommitting) {
     const Entity mesh = addBox();
     auto& masks = scene()->getComponent<MeshComponent>(mesh).submeshes[0].material.pbr.edit().vertexColor;
     masks.use = VertexColorUse::MASKS;
-    masks.a = VertexColorTarget::OCCLUSION;
-    for (bool cancelling : {true, false}) {
+    auto check = [&](bool cancelling, bool dryRun) {
+        masks.a = VertexColorTarget::OCCLUSION;
         std::atomic<bool> cancel{false};
         vce::EditRequest request;
+        request.dryRun = dryRun;
         request.targets = {{mesh, firstKey(mesh)}};
         vc::Op ao;
         ao.type = vc::OpType::BakeAO;
@@ -537,9 +538,40 @@ TEST_F(VertexColorEditing, SceneAoChecksCancellationAndMaskBeforeCommitting) {
         });
         EXPECT_FALSE(result.ok);
         EXPECT_NE(result.error.find(cancelling ? "cancelled" : "Occlusion"), std::string::npos) << result.error;
+        EXPECT_TRUE(result.targets.empty());
         EXPECT_EQ(colorsOf(mesh), nullptr);
         EXPECT_EQ(steps(), 0u);
+    };
+    for (bool dryRun : {false, true}) {
+        check(true, dryRun);
+        check(false, dryRun);
     }
+}
+
+TEST_F(VertexColorEditing, SceneAoPreviewRejectsRepaintedTargets) {
+    const Entity mesh = addBox();
+    ASSERT_TRUE(edit(mesh, {fillAll(kRed)}).ok);
+    const uint64_t red = hashOf(mesh);
+    const size_t before = steps();
+    vce::EditRequest request;
+    request.targets = {{mesh, firstKey(mesh)}};
+    request.dryRun = true;
+    vc::Op ao;
+    ao.type = vc::OpType::BakeAO;
+    ao.channels = vc::CHANNEL_A;
+    ao.sceneScope = true;
+    request.ops = {ao};
+
+    const auto result = finishBakeAfter(request, [&]() {
+        ASSERT_TRUE(edit(mesh, {fillAll(kBlue)}).ok);
+    });
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.error.find("vertex colors"), std::string::npos) << result.error;
+    EXPECT_TRUE(result.targets.empty());
+    EXPECT_NE(hashOf(mesh), red);
+    EXPECT_EQ(steps(), before + 1);
+    ASSERT_TRUE(history->undo());
+    EXPECT_EQ(hashOf(mesh), red);
 }
 
 TEST_F(VertexColorEditing, SceneAoRejectsChangedCastersAndReceiversBeforeAnyWrite) {
