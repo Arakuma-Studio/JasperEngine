@@ -65,8 +65,9 @@ namespace jasperengine::editor {
         // What the references of `projectRelative` (and its file name) say
         // (main thread: the index's overlay of unsaved documents)
         static TextureInference infer(Project& project, const std::string& projectRelative);
-        // the same in two steps: the edges into it (main thread), then their reading (any
-        // thread: it reads referrer files and shader manifests)
+        // the same in two steps: the edges into it, and into a title that bakes it (what shows the
+        // title shows its bake; main thread), then their reading (any thread: it reads referrer
+        // files and shader manifests)
         static std::vector<DepEdge> referenceEdges(Project& project, const std::string& projectRelative);
         static TextureInference fromEdges(const Project& project, const std::string& projectRelative, const std::vector<DepEdge>& edges);
 
