@@ -147,6 +147,33 @@ TEST(CompatUrl, MissingLocalFileIsKeptAndReported){
     EXPECT_EQ(quiet.size(), 0u);
 }
 
+// An exported game ships a bitmap font as <name>.jfont in place of its .bitmapfont or .fnt, and the
+// font loader reads it: a @font-face naming the source exists there (a ported game's exported
+// player exited 3 under --fail-on-error on "font ... not found" while it drew the text). A font
+// with neither file is still reported.
+TEST(CompatUrl, ACookedBitmapFontCountsAsTheSourceItReplaces){
+    static const std::set<std::string> shipped = {"ui/hud.css", "Fonts/Nova.bitmapfont.jfont", "Fonts/Grid.fnt.jfont"};
+    FileAccess access;
+    access.exists = [](const std::string& path){ return shipped.count(path) > 0; };
+    const UrlResolver resolver(access);
+    SourceFiles files;
+    const uint32_t file = files.add("ui/hud.css", "@font-face { font-family: Nova; src: url(/Fonts/Nova.bitmapfont); }");
+
+    DiagnosticSink sink(files);
+    const ResolvedUrl font = resolver.resolve("/Fonts/Nova.bitmapfont", "ui/hud.css", "font", SourceRef{file, 40, 22}, &sink);
+    EXPECT_TRUE(font.exists);
+    EXPECT_EQ(font.emitted, "asset://Fonts/Nova.bitmapfont");   // the loader takes the source's name
+    const ResolvedUrl relative = resolver.resolve("../Fonts/Grid.fnt", "ui/hud.css", "font", SourceRef{file, 40, 22}, &sink);
+    EXPECT_TRUE(relative.exists);
+    EXPECT_EQ(sink.size(), 0u);
+
+    DiagnosticSink missing(files);
+    const ResolvedUrl gone = resolver.resolve("/Fonts/Gone.bitmapfont", "ui/hud.css", "font", SourceRef{file, 40, 22}, &missing);
+    EXPECT_FALSE(gone.exists);
+    ASSERT_EQ(missing.size(), 1u);
+    EXPECT_EQ(missing.diagnostics()[0].code, codes::FileNotFound);
+}
+
 TEST(CompatUrl, RemoteThroughTheManifest){
     const ImportManifest manifest = manifestWithPhoto();
     const UrlResolver resolver(project(), &manifest);

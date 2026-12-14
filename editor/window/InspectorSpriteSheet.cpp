@@ -127,27 +127,32 @@ void editor::InspectorWindow::drawSheetFramePicker(ComponentType cpType, ScenePr
     }
 }
 
-void editor::InspectorWindow::drawSpriteNativeSize(ComponentType cpType, SceneProject* sceneProject, Entity entity) {
-    const SpriteComponent& sprite = sceneProject->scene->getComponent<SpriteComponent>(entity);
-    bool native = sprite.width == 0 && sprite.height == 0;
+void editor::InspectorWindow::drawSpriteNativeSize(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities) {
+    // #1006: Unity's Simple sprite (width and height 0, each texture and frame at its own size)
+    bool native = !entities.empty();
+    for (Entity entity : entities) native = native && sceneProject->scene->getComponent<SpriteComponent>(entity).isNativeSize();
     beginTable(cpType, getLabelSize("Texture Scale"), "sprite_native_size");
     propertyHeader("Native Size");
     if (ImGui::Checkbox("##native_size", &native)) {
-        unsigned int w = 0, h = 0;
-        if (!native && sprite.sheetData && !sprite.sheetData->frames.empty()) {
-            const SpriteFrame& f = sprite.sheetData->frames[static_cast<size_t>(std::clamp(sprite.frame, 0, sprite.sheetData->frameCount() - 1))];
-            w = static_cast<unsigned int>(std::max(1.0f, f.sourceSize.x));
-            h = static_cast<unsigned int>(std::max(1.0f, f.sourceSize.y));
-        } else if (!native) {
-            w = h = 1;
-        }
         auto* multi = new MultiPropertyCmd();
-        multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, "width", w);
-        multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, "height", h);
+        for (Entity entity : entities) {
+            unsigned int w = 0, h = 0;
+            if (!native) {
+                // off: the size it draws at now, its own from here on
+                const Vector2 drawn = MeshSystem::spriteDrawnPixels(sceneProject->scene->getComponent<SpriteComponent>(entity),
+                                                                    sceneProject->scene->findComponent<MeshComponent>(entity));
+                w = std::max(1u, static_cast<unsigned int>(drawn.x));
+                h = std::max(1u, static_cast<unsigned int>(drawn.y));
+            }
+            multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, "width", w);
+            multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, "height", h);
+        }
         multi->setNoMerge();
         CommandHandle::get(sceneProject->id)->addCommand(multi);
     }
-    ImGui::SetItemTooltip("Width and Height 0: each frame at its own size (Sliced draws the sprite at Width x Height)");
+    UIProbe::item("inspector.sprite.nativeSize");
+    ImGui::SetItemTooltip("Width and Height 0: each texture and frame at its own size (Unity's Simple sprite; Sliced draws at Width x Height). "
+                          "Off keeps the size drawn now.");
     endTable();
 }
 

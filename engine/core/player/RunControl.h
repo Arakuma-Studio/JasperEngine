@@ -68,7 +68,8 @@ namespace jasperengine::player {
         // Engine::runFrame, before the draw: the frame draws into the engine's composite
         // framebuffer, so its pixels can be read after it
         static bool wantsOffscreenFrame();
-        // a screenshot is still to be written (the run draws offscreen from its first frame)
+        // a capture is still to come: a screenshot to write, a timed one, an input script's shot step
+        // or a game test's capture (the run draws offscreen from its first frame)
         static bool wantsScreenshot();
         // after the frame drew and committed: readSignalled is the engine's ready state, reader
         // reads the composite (null when the frame was not offscreen). From the ready frame it
