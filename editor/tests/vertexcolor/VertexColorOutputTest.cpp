@@ -641,7 +641,8 @@ TEST_F(VertexColorOutput, TextureAORechecksMaterialAndRejectsUnsafeOrOccupiedPat
     vce::TextureAORequest request;
     request.key = firstKey(floor);
     std::string error;
-    for (const char* path : {"../escape.png", "/escape.png", ".hidden/ao.png", "a/../ao.png", "ao.bin", "C:/ao.png"}) {
+    for (const char* path : {"../escape.png", "/escape.png", ".hidden/ao.png", "a/../ao.png", "ao.bin", "C:/ao.png",
+                             "build/ao.png", "models/node_modules/ao.png", "Island.terrainworld/textures/ao.png"}) {
         request.path = path;
         EXPECT_FALSE(vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error)) << path;
     }
@@ -670,6 +671,23 @@ TEST_F(VertexColorOutput, TextureAORechecksMaterialAndRejectsUnsafeOrOccupiedPat
     ASSERT_TRUE(assetio::readFile(file, actual));
     EXPECT_EQ(actual, "existing");
     EXPECT_TRUE(material.occlusionTexture.empty());
+}
+
+TEST_F(VertexColorOutput, TextureAORefusesAnOutputFolderThatBecameANestedProject) {
+    const Entity floor = addGrid("Floor", 1);
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.path = "sample/textures/Floor.png";
+    std::string error;
+    const auto output = vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error);
+    ASSERT_NE(output, nullptr) << error;
+    const fs::path sample = project->getAssetsPath() / "sample";
+    ASSERT_TRUE(io::writeFileAtomic(sample / "project.yaml", "name: Sample\n").ok());
+    EXPECT_FALSE(vce::commitTextureAOOutput(project.get(), sceneId, floor, request, *output, "ao", error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_FALSE(fs::exists(sample / "textures"));
+    EXPECT_TRUE(scene()->getComponent<MeshComponent>(floor).submeshes[0].material.occlusionTexture.empty());
+    EXPECT_EQ(steps(), 0u);
 }
 
 TEST_F(VertexColorOutput, TextureAOCancellationAndCompetingCreatorLeaveNoPartialOutput) {

@@ -61,6 +61,16 @@ namespace {
             error = "Choose a writable folder inside assets without symbolic links.";
             return false;
         }
+        // A direct import can reach a file that the next project scan skips, or
+        // descend into another project's assets. Check every containing folder.
+        fs::path directory = project.getAssetsPath();
+        for (const fs::path& part : relative.parent_path()) {
+            directory /= part;
+            if (project.isNonAssetDir(directory) || AssetTypes::isFolderAsset(FileUtils::pathToUtf8(part))) {
+                error = "Choose a texture folder outside excluded folders, nested projects and terrain worlds.";
+                return false;
+            }
+        }
         for (const fs::path& target : {output.file, AssetTypes::metaPathFor(output.file)}) {
             if (const std::string refusal = safewrite::scopesRefusal(target); !refusal.empty()) {
                 error = refusal;
