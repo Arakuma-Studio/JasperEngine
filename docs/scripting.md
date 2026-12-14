@@ -521,6 +521,11 @@ scene.ssaoIntensity = 1.0
 scene.ssaoEnabled = true
 ```
 
+When switching AO in an exported game, spell out each property name as above.
+The exporter scans scripts for those names to include the required shaders. Building
+a name at runtime, as in `scene["ssao" .. suffix]`, can leave a stripped player
+without the variant you need.
+
 By default the effect is off, the method is `SSAOMethod.CLASSIC` and `SSAOCombine.MULTIPLY`
 multiplies screen, material and vertex visibility. Both methods use the radius in world units
 and the intensity. Only Classic uses `scene.ssaoBias`. Switching methods keeps its value.
@@ -532,7 +537,7 @@ CORTAO switches default to `false`.
 
 | Scene property | Effect |
 |---|---|
-| `scene.ssaoBentNormals` | Steer ambient lighting towards unoccluded directions. |
+| `scene.ssaoBentNormals` | Sample diffuse environment light towards unoccluded directions. |
 | `scene.ssaoTemporal` | Reuse samples from previous frames to reduce noise. |
 | `scene.ssaoHalfResolution` | Evaluate at half width and height. |
 | `scene.ssaoDepthPyramid` | Use coarser depth levels for samples farther from the pixel. |
