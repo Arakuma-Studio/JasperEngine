@@ -128,6 +128,14 @@ async def test_set_model_loads_the_fbx(ed: Editor):
     r = await ed.call("set_model", scene=S["scene"], create={"name": "Rig"}, path=S["fbx"])
     S["rig"] = find_key(r["model"], "id", "entity_id")
     ed.check_eq(r["file"], S["fbx"], "the model keeps its .fbx path")
+
+    # set_model answers once its own load is done; the reload the FBX's import queued runs on a later
+    # frame, and get_model_info says loading until then (as test_tools_answer_during_import)
+    async def rig_loaded():
+        info = await ed.call("get_model_info", scene=S["scene"], entity=S["rig"])
+        return info if not info["loading"] else None
+
+    r = await wait_until(ed, "the set model to finish loading", rig_loaded)
     ed.check(not r["loading"], "loaded")
     ed.check(len(r["meshes"]) >= 1, f"{r!r}")
     ed.check_eq(r["bone_count"], 2, f"{r!r}")

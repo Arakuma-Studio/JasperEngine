@@ -171,3 +171,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends zstd && rm -rf 
     && printf '#include <X11/Xlib.h>\n#include <string>\nint main() { std::string s = XDisplayName(""); return s.empty(); }\n' > /tmp/probe.cpp \
     && "$dir/bin/clang++" --sysroot="$dir/sysroot" -fuse-ld=lld -std=c++20 -O2 /tmp/probe.cpp -lX11 -o /tmp/probe \
     && DISPLAY=:9 /tmp/probe && rm /tmp/probe /tmp/probe.cpp && "$dir/bin/clang++" --version
+
+# ccache 4.14.3 (matching tools/ci/ccache_windows.sh): Ubuntu 22.04's apt ccache 4.5.1 lacks modern
+# remote HTTP storage tuning and zstd improvements. Installed in /usr/local/bin ahead of /usr/bin.
+# A layer of its own, last, so earlier layers keep their build cache.
+ARG CCACHE_VERSION=4.14.3
+ARG CCACHE_SHA256=e4583fd653b794a480b9915358679a75cdd7a7010dd865eaf4cbdc61e665a3f0
+RUN wget --tries=5 --waitretry=10 --timeout=60 --retry-connrefused --retry-on-http-error=429,500,502,503,504 -q \
+        -O /tmp/ccache.tar.gz \
+        "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/ccache-${CCACHE_VERSION}-linux-x86_64-musl-static.tar.gz" \
+    && echo "${CCACHE_SHA256}  /tmp/ccache.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/ccache.tar.gz -C /tmp \
+    && install -m 0755 "/tmp/ccache-${CCACHE_VERSION}-linux-x86_64-musl-static/ccache" /usr/local/bin/ccache \
+    && rm -rf /tmp/ccache.tar.gz "/tmp/ccache-${CCACHE_VERSION}-linux-x86_64-musl-static" \
+    && ccache --version | grep -q "ccache version ${CCACHE_VERSION}"
