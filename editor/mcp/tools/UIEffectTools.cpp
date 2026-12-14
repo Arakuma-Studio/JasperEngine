@@ -248,7 +248,7 @@ void setUiEffectTimeTool(const CallPtr& call) {
         double x = 0, y = 0;
         std::string error;
         Json found;
-        if (!htmlui_mcp::elementCenter(call->ctx(), args.value("entity", Json()), selector, x, y, error, &found)) {
+        if (!htmlui_mcp::elementCenter(call->ctx(), args.value("entity", Json()), selector, x, y, error, &found, false)) {
             call->fail(error + ".");
             return;
         }

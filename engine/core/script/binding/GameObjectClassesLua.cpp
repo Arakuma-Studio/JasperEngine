@@ -2919,7 +2919,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setTexture", 
             luabridge::overload<const std::string&>(&Mesh::setTexture),
             luabridge::overload<const std::string&,TextureData>(&Mesh::setTexture),
-            luabridge::overload<Framebuffer*>(&Mesh::setTexture))
+            luabridge::overload<Framebuffer*>(&Mesh::setTexture),
+            luabridge::overload<const Texture&>(&Mesh::setTexture))
+        .addFunction("getTexture", &Mesh::getTexture)
         // the normal map (tangent-space, OpenGL green up; answers Light 2Ds with height > 0) of
         // submesh 0 or of a submesh; "" removes it
         .addFunction("setNormalTexture",
@@ -3942,6 +3944,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setSize", &Sprite::setSize)
         .addProperty("width", &Sprite::getWidth, &Sprite::setWidth)
         .addProperty("height", &Sprite::getHeight, &Sprite::setHeight)
+        // #1006: width and height 0, following each texture and frame (Unity's Simple sprite)
+        .addProperty("nativeSize", &Sprite::isNativeSize, &Sprite::setNativeSize)
         // Unity's Flip Y (the image upside down, whatever the camera), Flip X and SpriteRenderer.size
         // (world units; an axis at 0 follows width/height)
         .addProperty("flipY", &Sprite::isFlipY, &Sprite::setFlipY)
@@ -4559,7 +4563,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setTexture", 
             luabridge::overload<const std::string&>(&Image::setTexture),
             luabridge::overload<const std::string&,TextureData>(&Image::setTexture),
-            luabridge::overload<Framebuffer*>(&Image::setTexture))
+            luabridge::overload<Framebuffer*>(&Image::setTexture),
+            luabridge::overload<const Texture&>(&Image::setTexture))
+        .addFunction("getTexture", &Image::getTexture)
         .addProperty("textureScaleFactor", &Image::getTextureScaleFactor, &Image::setTextureScaleFactor)
         .addProperty("color", &Image::getColor, (void(Image::*)(Vector4))&Image::setColor)
         .addFunction("setColor", 

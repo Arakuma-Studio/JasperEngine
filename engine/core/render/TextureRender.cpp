@@ -84,8 +84,13 @@ bool TextureRender::createDynamicColorTexture(const std::string& label, int widt
         backend.createDynamicColorTexture(label, width, height);
 }
 
-bool TextureRender::createDynamicMapTexture(const std::string& label, int width, int height, ColorFormat colorFormat){
-    return Engine::isViewLoaded() && backend.createDynamicMapTexture(label, width, height, colorFormat);
+bool TextureRender::createDynamicMapTexture(const std::string& label, int width, int height, ColorFormat colorFormat,
+                                            TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV){
+    if (!Engine::isViewLoaded() || !backend.createDynamicMapTexture(label, width, height, colorFormat, minFilter, magFilter, wrapU, wrapV))
+        return false;
+    // in place of what was there (a file's mip chain): level 0 only from now on
+    levelCount = 1;
+    return true;
 }
 
 bool TextureRender::isDynamicMap() const{

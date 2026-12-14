@@ -465,6 +465,9 @@ int TextureDataPool::levelDropFor(const std::string& id, const CookedTextureEntr
 
 void TextureDataPool::prepareLevels(std::array<TextureData,6>& data, size_t numFaces, const std::string& path, bool fixAlphaBorder){
     TextureProcessing processing = TextureProcessing::defaultFor(data[0], fixAlphaBorder, numFaces == 6);
+    // import settings that keep the pixels readable (Read/Write, a CPU slot): flagged as a cook of
+    // them is (TextureCooker), so the editor's Play and a game agree on what Lua may read and write
+    bool cpuReadable = false;
     {
         std::lock_guard<std::mutex> lock(poolProviderMutex);
         TextureProcessing configured;
@@ -472,6 +475,7 @@ void TextureDataPool::prepareLevels(std::array<TextureData,6>& data, size_t numF
             configured.alphaIsTransparency = configured.alphaIsTransparency || fixAlphaBorder;
             configured.cube = numFaces == 6;
             processing = configured;
+            cpuReadable = configured.keepSourceChannels;
         }
     }
     if (Engine::getTextureStrategy() == TextureStrategy::FIT)
@@ -537,7 +541,8 @@ void TextureDataPool::prepareLevels(std::array<TextureData,6>& data, size_t numF
     out.setLogicalSize(prepared.logicalWidth, prepared.logicalHeight);
     uint32_t flags = (prepared.hasAlpha ? TEXTURE_FLAG_ALPHA : 0) | (numFaces == 6 ? TEXTURE_FLAG_CUBE : 0) |
                      (prepared.layout == PreparedTexture::Layout::RG8 ? TEXTURE_FLAG_NORMAL_RG : 0) |
-                     (prepared.layout == PreparedTexture::Layout::RGBAF ? TEXTURE_FLAG_DISPLAY_ENCODED : 0);
+                     (prepared.layout == PreparedTexture::Layout::RGBAF ? TEXTURE_FLAG_DISPLAY_ENCODED : 0) |
+                     (cpuReadable ? TEXTURE_FLAG_CPU_READABLE : 0);
     out.setFlags(flags);
     out.setDroppedLevels(0, out.getLevels().empty() ? 1 : (int)out.getLevels().size());
     if (cpuCopy)

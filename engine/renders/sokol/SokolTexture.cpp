@@ -751,7 +751,8 @@ bool SokolTexture::createDynamicColorTexture(const std::string& label, int width
     return image.id != SG_INVALID_ID && sampler.id != SG_INVALID_ID && view.id != SG_INVALID_ID;
 }
 
-bool SokolTexture::createDynamicMapTexture(const std::string& label, int width, int height, ColorFormat colorFormat){
+bool SokolTexture::createDynamicMapTexture(const std::string& label, int width, int height, ColorFormat colorFormat,
+                                           TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV){
     destroyTexture();
     stampContext();
     if (width <= 0 || height <= 0){
@@ -795,11 +796,12 @@ bool SokolTexture::createDynamicMapTexture(const std::string& label, int width, 
     imageDesc.pixel_format = pixelFormat;
     imageDesc.label = label.c_str();
 
+    // (no mipmap filter: the image has level 0 only)
     sg_sampler_desc samplerDesc = {};
-    samplerDesc.min_filter = SG_FILTER_LINEAR;
-    samplerDesc.mag_filter = SG_FILTER_LINEAR;
-    samplerDesc.wrap_u = SG_WRAP_CLAMP_TO_EDGE;
-    samplerDesc.wrap_v = SG_WRAP_CLAMP_TO_EDGE;
+    samplerDesc.min_filter = getFilter(minFilter);
+    samplerDesc.mag_filter = getFilter(magFilter);
+    samplerDesc.wrap_u = getWrap(wrapU);
+    samplerDesc.wrap_v = getWrap(wrapV);
 
     if (Engine::isAsyncThread()){
         image = SokolCmdQueue::add_command_make_image(imageDesc);
@@ -1075,6 +1077,7 @@ void SokolTexture::destroyTexture(){
         sampler.id = SG_INVALID_ID;
         view.id = SG_INVALID_ID;
         streamBytes = 0;
+        dynamicMap = false;
         aliasImage = false;
         return;
     }
@@ -1112,6 +1115,9 @@ void SokolTexture::destroyTexture(){
     sampler.id = SG_INVALID_ID;
     view.id = SG_INVALID_ID;
     streamBytes = 0;
+    // an image made again in its place (a stale pool entry rebuilt from new pixels) is immutable
+    // until a creator says otherwise: updateTexture must not take it for a stream image
+    dynamicMap = false;
     aliasImage = false;
 }
 
