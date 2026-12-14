@@ -1610,6 +1610,8 @@ void editor::Exporter::runExport() {
     if (!writeEffectLicense()) return;
     if (config.mode == ExportMode::SourceCode) {
         if (isCancelled()) { setError("Build cancelled"); return; }
+        // Xcode enumerates the cooked resource folders, including the staged notices.
+        if (!writeAppleProjectSettings()) return;
         if (!collectSourceResourcePack()) return;
     }
 
@@ -5924,7 +5926,6 @@ bool editor::Exporter::copyEngine() {
             return false;
         }
         if (!writeAndroidProjectSettings()) return false;
-        if (!writeAppleProjectSettings()) return false;
     }
 
     // The SDK "shaders" dir holds only stub headers (getBase64Shader returning
@@ -7455,7 +7456,7 @@ bool editor::Exporter::addXcodeProjectContent(std::string& xcodeProject) {
         const char* type;
     };
     const std::vector<Item> items = {{"content/scenes", "scenes", "folder"}, {"content/prefabs", "prefabs", "folder"},
-                                     {"content/game.json", "game.json", "text.json"}};
+                                     {"content/licenses", "licenses", "folder"}, {"content/game.json", "game.json", "text.json"}};
     std::string fileReferences, buildFiles;
     std::vector<std::string> groupEntries;
     std::map<std::string, std::vector<std::string>> resources;
@@ -8823,6 +8824,10 @@ const char* editor::Exporter::dynamicLightingLicensePath() {
     return "licenses/dynamiclighting-LICENSE.txt";
 }
 
+const char* editor::Exporter::cortaoLicensePath() {
+    return "licenses/CORTAO-LICENSE.txt";
+}
+
 const char* editor::Exporter::vfxLicensePath() {
     return "licenses/vfx-lab-LICENSE.txt";
 }
@@ -8936,12 +8941,44 @@ bool editor::Exporter::writeEffectLicense() {
         setError("The Dynamic Lighting notice: " + error);
         return false;
     }
+    // The occluder table is in the renderer independently of the selected shader keys.
+    if (!writeNotice(true, config.targetDir, cortaoLicensePath(), shaderlib / "LICENSE.CORTAO.txt", error)) {
+        setError("The CORTAO notice: " + error);
+        return false;
+    }
+    // Standalone builds package project/content. Gradle and Web merge it with assets and
+    // lua, as does an unprotected Android Compile build. A single bundle has no notices.
+    const bool sourceExport = config.mode == ExportMode::SourceCode;
+    if ((sourceExport || (androidCompile && !protection)) && (!bundleCook || !bundleCook->bundleOnly)) {
+        const fs::path root = getExportProjectRoot();
+        for (const char* tree : {"assets", "lua"}) {
+            const fs::path path = root / tree / cortaoLicensePath();
+            std::error_code ec;
+            const bool conflict = fs::exists(path.parent_path(), ec) &&
+                                  (!fs::is_directory(path.parent_path(), ec) || fs::exists(path, ec));
+            if (ec) {
+                setError("Failed to inspect " + path.string() + ": " + ec.message());
+                return false;
+            }
+            if (conflict) {
+                setError(std::string("The build reserves ") + cortaoLicensePath() +
+                         " for the CORTAO notice. Rename the conflicting file or folder in " + tree + ".");
+                return false;
+            }
+        }
+        // Android Compile stages the root notice itself in stageAndroidCompileContent.
+        if (sourceExport && !writeNotice(true, root / "content", cortaoLicensePath(), config.targetDir / cortaoLicensePath(), error)) {
+            setError("The CORTAO notice: " + error);
+            return false;
+        }
+    }
     return writeAudioCredits();
 }
 
 bool editor::Exporter::copyLicenses() {
-    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(), dynamicLightingLicensePath(), vfxLicensePath(), "licenses/THIRD-PARTY-AUDIO.txt",
-                                 "licenses/THIRD-PARTY-FONTS.txt"}) {
+    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(),
+                                 dynamicLightingLicensePath(), cortaoLicensePath(), vfxLicensePath(),
+                                 "licenses/THIRD-PARTY-AUDIO.txt", "licenses/THIRD-PARTY-FONTS.txt"}) {
         const fs::path source = config.targetDir / relative;
         const fs::path target = config.destinationDir / relative;
         std::error_code ec;

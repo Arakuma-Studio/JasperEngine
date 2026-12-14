@@ -1001,8 +1001,8 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
                 std::string("The ") + DeviceNames::tierLabel(tier) + " tier's overrides on " + DeviceNames::groupLabel(group) +
                 " (docs/device-tiers.md): an object of cells merged in, null inherits the project's value; caps lower, never raise "
                 "(render_scale, msaa_samples, shadow_quality, shadow_distance, lit_quality, target_frame_rate, max_pixel_lights, "
-                "particle_budget, cavity_samples 4/8/16, max_decals), texture_quality drops at least, bloom/ssao/volumetrics false turns them off, lod_bias and "
-                "shadow_lod_bias multiply.",
+                "particle_budget, cavity_samples 4/8/16, max_decals, ssao_quality low/medium/high for CORTAO), texture_quality drops at least, "
+                "bloom/ssao/volumetrics false turns them off, lod_bias and shadow_lod_bias multiply.",
                 [group, tier](const DeviceSettings& d) { return deviceTierJson(d.tier(group, tier)); },
                 [group, tier](DeviceSettings& d, const Json& v, std::string& e) { return mergeDeviceTier(d.tier(group, tier), v, e); }));
         }
@@ -5608,7 +5608,7 @@ bool deviceRowPlacement(const std::string& key, SettingRow& row) {
         row.page = "Quality";
         row.section = "Device Tiers";
         row.label = std::string(DeviceNames::tierLabel(tier)) + " (" + groupLabel(rest.substr(0, dot)) + ")";
-        row.keywords = "device tier gpu low medium high ultra render scale msaa shadows lod bias texture bloom ssao volumetrics frame rate lights particles";
+        row.keywords = "device tier gpu low medium high ultra render scale msaa shadows lod bias texture bloom ssao cortao ambient occlusion volumetrics frame rate lights particles";
         return true;
     }
     if (key.rfind(thermal, 0) == 0) {

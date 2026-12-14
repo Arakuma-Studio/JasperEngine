@@ -72,7 +72,8 @@ namespace jasperengine::editor::lightbake {
             uint32_t layerBit = 1u;
         };
 
-        void build(const LightBakeInput& input);
+        // An AO tree answers occluded() only. It needs no per-vertex shading data or surfaces.
+        void build(const LightBakeInput& input, bool occlusionOnly = false);
 
         // anything accepted in (0, 1] along origin + t * delta (a shadow ray)
         bool occluded(const Vector3& origin, const Vector3& delta) const;
@@ -106,6 +107,10 @@ namespace jasperengine::editor::lightbake {
             float cutoff = 0.5f;
             float baseAlpha = 1.0f;
             const LightBakeAlphaTexture* texture = nullptr;
+            std::shared_ptr<const LightBakeAOOpacity> opacity;
+            uint32_t firstTriangle = 0;
+            TextureWrap wrapU = TextureWrap::REPEAT;
+            TextureWrap wrapV = TextureWrap::REPEAT;
             float uvScale[2] = {1.0f, 1.0f};
             float uvOffset[2] = {0.0f, 0.0f};
         };

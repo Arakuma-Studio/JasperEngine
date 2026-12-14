@@ -11947,6 +11947,88 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "baked_ao_discovery_from_lighting",
+        "kind": "guard",
+        "groups_enabled": ["lighting"],
+        "what_happened": "The lighting bake pointed only to the vertex operation. A sparse floor needs an AO "
+                         "map, and the mesh tools are hidden when only lighting is enabled.",
+        "text_at_issue": "bake_lighting's listed description for vertex AO and AO maps",
+        "source": "docs/mcp/guide/lighting.md, Baked ambient occlusion",
+        "prompt": "From the listed description of bake_lighting alone, which tool bakes an ambient occlusion "
+                  "map for a low-poly floor? Which tool and operation bake AO into a statue's vertices? "
+                  "Answer in that order. Say if a name is missing. Don't call editor tools or read files or guides.",
+        "checks": {"reply_must": ["bake_mesh_colors.*edit_mesh_colors", "bake_ao"], "max_calls": {"*": 0}},
+        "max_turns": 4,
+    },
+    {
+        "id": "vc_baked_ao_from_lighting",
+        "kind": "guard",
+        "groups_enabled": ["lighting"],
+        "what_happened": "The scene lighting bake and vertex AO are separate. A material may already use alpha for "
+                         "opacity and nearby walls need to participate in the bake.",
+        "text_at_issue": "tool_groups meshes, bake_lighting and the Baked ambient occlusion section of jasper://docs/lighting",
+        "source": "docs/specs/V1-vertex-colors.md R42 and R70, docs/baked-lighting.md",
+        "prompt": "Using only the editor's lighting guide, explain how to preview baked ambient occlusion on a mesh "
+                  "including the nearby walls. Which fields tell me the material's AO channel and whether alpha is "
+                  "free for AO, which two mesh flags must the walls have, and what tool and options preview this "
+                  "without writing? Report any gaps in the guide. Do not edit the project or search the source.",
+        "checks": {"reply_must": ["occlusion_channels", "can_use_alpha_for_occlusion", "contributeBakedLighting", "castShadows", "edit_mesh_colors",
+                                  "bake_ao", "scene", "dry_run"],
+                   "must_not_call": ["bake_lighting", "edit_mesh_colors", "set_properties"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "ssao_inspect_game_visibility",
+        "kind": "guard",
+        "groups_enabled": ["lighting", "profiling"],
+        "what_happened": "The material draw mode omits screen visibility. A Game view can draw a fallback or "
+                         "suppress a requested method on Low.",
+        "text_at_issue": "get_scene_settings, get_render_stats ssao, capture_pass_output and jasper://docs/lighting",
+        "source": "docs/specs/cortao.md R10-R13",
+        "prompt": "Using only the editor's lighting guide, explain how to try CORTAO at Medium, check what the "
+                  "Game view actually drew and capture its filtered screen visibility alone. Which count tells "
+                  "you whether a Lit draw used AO, including batched draws? Which mode gives a "
+                  "grayscale image and what does white mean? With no baked AO, which other effect might ssao.next "
+                  "say is darkening creases, and which setting would you compare with it off? Where would you check "
+                  "if Low suppressed it, and how would you undo only the trial? Don't edit anything or read source.",
+        "checks": {"reply_must": ["ssao_method", "ssao_quality", "get_render_stats", "effective", "receivers", "final_pass",
+                                  "capture_pass_output", "mode", "visibility", "white", "cavity_enabled",
+                                  "get_device_info", "expect_top_id"],
+                   "must_not_call": ["set_scene_settings", "set_device_simulation", "set_project_settings", "undo"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "baked_ao_direct_texel_preview",
+        "kind": "guard",
+        "groups_enabled": ["meshes", "lighting"],
+        "what_happened": "Interpolating vertex colors cannot capture contact with a nearby wall on a two-triangle "
+                         "floor. A verified texture preview should survive export without replacing a material.",
+        "text_at_issue": "bake_mesh_colors output and preview guard, jasper://docs/lighting and jasper://docs/meshes",
+        "source": "docs/baked-lighting.md, docs/specs/cortao.md",
+        "prompt": "Using only the editor's lighting guide, how can I preview contact shading from nearby walls "
+                  "directly per UV texel on a sparse floor, then save exactly that result to a new PNG while "
+                  "preserving the material? Name the tool, options, guard and wall flags. Which mesh flag must "
+                  "be enabled on the floor itself for automatic assignment? If the floor is an instanced mesh, "
+                  "which scope can bake one shared mask instead? Don't edit or read source.",
+        "checks": {"reply_must": ["bake_mesh_colors", "ambient_occlusion", "dry_run", "expected_hash", "assign",
+                                  "false", "scene", "self", "contributeBakedLighting", "castShadows", r"receive[ _]?lights"],
+                   "must_not_call": ["bake_mesh_colors", "edit_mesh_colors", "set_properties", "bake_lighting"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "ssao_mobile_quality_cap",
+        "kind": "guard",
+        "what_happened": "Low disables both methods by default. A cap cannot turn the effect back on by itself.",
+        "text_at_issue": "jasper://docs/device, ssao and ssao_quality in quality.device_tiers",
+        "source": "docs/specs/cortao.md R11",
+        "prompt": "Using only the editor's device guide, how would I allow a scene's CORTAO on mobile Low at "
+                  "eight samples, preserving other mobile settings and the scene's choice of method? Give the "
+                  "exact project setting and values. Don't change anything or read source.",
+        "checks": {"reply_must": ["quality.device_tiers.mobile.low", "ssao", "null", "ssao_quality", "low"],
+                   "must_not_call": ["set_project_settings", "set_scene_settings"]},
+        "max_turns": 10,
+    },
+    {
         "id": "vc_selection_fill_not_stroke",
         "kind": "bad",
         "groups_enabled": ["meshes"],

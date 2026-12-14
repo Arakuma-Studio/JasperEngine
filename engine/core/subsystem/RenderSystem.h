@@ -9,6 +9,7 @@
 #include <functional>
 #include <optional>
 #include "render/RenderCost.h"
+#include "render/CortaoRenderer.h"
 #include "render/ViewDrawMode.h"
 #include <string>
 #include <vector>
@@ -190,7 +191,7 @@ namespace jasperengine{
 
 	// u_fs_litFrame (shaderlib/includes/lit_frame.glsl): what the built-in Lit's lit variants
 	// read of the camera pass, filled with the frame block (RenderSystem::updatePassFrame). A
-	// variant declares a prefix of it (2 to 6 vectors, by fog, shadows, SSAO and IBL).
+	// variant declares a prefix of it (2 to 7 vectors, by fog, shadows, SSAO and IBL).
 	typedef struct lit_frame_t {
 		Vector4 cameraPosition_fogEnd;     // xyz camera world position, w fog linear end
 		Vector4 ambient_fogType;           // rgb scene ambient, w fog type
@@ -198,6 +199,7 @@ namespace jasperengine{
 		Vector4 cameraForward_pcf;         // xyz camera world forward, w 3D shadow PCF tap radius
 		Vector4 viewport_ssao_envRotation; // xy 1 / viewport size, z SSAO flags (1 debug, 2 Y flip), w environment rotation
 		Vector4 environmentColor;          // rgb environment colour (linear)
+		Vector4 ssaoViewport;              // xy viewport origin, z Minimum, w 0 Classic, -1 scalar CORTAO, +1 bent
 	} lit_frame_t;
 
 	// u_fs_litFrame of a variant with the post-processing colour: its parameters first, then the
@@ -333,7 +335,7 @@ namespace jasperengine{
 		Vector4 params;             // x = roughness, y = metallic, z = reflection source code / 255, w = alpha cutout
 		Vector4 baseColorFactor;
 		Vector4 stochastic;         // Stochastic Tiling ('Sto' variants; padding in 'Uv2' ones): cell size, blend sharpness, contrast, rotation
-		Vector4 texCoordSets;       // 'Uv2' variants only: the UV set (0, 1) of x base colour, y metallic-roughness, z occlusion
+		Vector4 texCoordSets;       // 'Uv2' or 'Vao': xyz UV sets (base, metallic-roughness, occlusion), w AO channel mask
 	} fs_gbuffer_material_t;
 
 	typedef struct fs_ssao_t {
@@ -1649,8 +1651,9 @@ namespace jasperengine{
 			// lighting and shadow maps of the view camera
 			CameraShadows shadows;
 
-			unsigned int ssaoWidth = 0;
-			unsigned int ssaoHeight = 0;
+			SSAOFrameStats ssaoStats;
+			bool ssaoBypass = false;
+			std::unique_ptr<CortaoView> cortao;
 			Framebuffer ssaoDepthFramebuffer; // color = packed depth, depth = z-test
 			Framebuffer ssaoFramebuffer;      // raw AO
 			Framebuffer ssaoBlurFramebuffer;  // blurred AO (sampled by meshes)
@@ -2265,6 +2268,10 @@ namespace jasperengine{
 		// SSAO: per-frame fullscreen passes for the main camera. The depth pre-pass
 		// renders camera-space packed depth, then the ssao + blur fullscreen passes
 		// produce an AO texture sampled by lit meshes (USE_SSAO).
+		std::unique_ptr<CortaoRenderer> cortaoRenderer;
+#ifdef JASPERENGINE_EDITOR
+		uint64_t lastClassicSSAODraw = 0;
+#endif
 		bool ssaoLoaded;
 		CameraRender ssaoPassRender;      // drives the offscreen SSAO passes
 		ObjectRender ssaoRender;          // fullscreen ssao.frag draw
@@ -2282,6 +2289,9 @@ namespace jasperengine{
 		// pre-pass with the 'Cvn' programs' normals attachment)
 		bool cavityNormalPrograms = false;   // the meshes load 'Cvn' depth programs (MeshShaderEnvironment::cavityNormals)
 		bool cavityNormalsPending = false;   // since that switched on, until every loaded mesh has them
+		bool cavityNormalsFailed = false;    // ordinary depth until a new request or shader invalidation
+		bool cortaoNormalsRequested = false;
+		ShaderKey failedNormalsShader;
 		std::shared_ptr<ShaderRender> cavityShader;
 		uint64_t cavityProperties = 0;       // of cavityShader ('Scr', 'Wld')
 		ObjectRender cavityRender;
@@ -2304,6 +2314,7 @@ namespace jasperengine{
 		// the camera pass's depth pre-passes write Cavity's normals (their targets have the second
 		// attachment), and the depth and normals the last of them drew (null: none this pass)
 		bool passPrepassNormals = false;
+		uint32_t unavailableDepthDraws = 0; // visible submeshes missing a depth pipeline
 		TextureRender* passNormalsDepth = nullptr;
 		TextureRender* passNormalsTexture = nullptr;
 
@@ -2634,6 +2645,7 @@ namespace jasperengine{
 		PostLutUpload postTailUpload;
 		PostLutUpload postGradeUpload;
 		bool postProcessKeepsOriginal = false; // a pass after the first reads the original scene
+		bool postProcessNeedsSSAO = false;
 		bool postProcessNeedsDepth;            // a pass samples the depth texture
 		bool postProcessNeedsGBuffer;          // a pass samples the G-buffer (needs SSR)
 		CameraRender postProcessPassRender;    // drives the offscreen post passes
@@ -2661,10 +2673,8 @@ namespace jasperengine{
 		uint32_t sceneDepthIdleUpdates = 0;
 		uint32_t sceneColorIdleUpdates = 0;
 		bool sceneColorReaders = false;        // the colour readers kept (sceneColorRedirectAllowed's)
-		// the loaded opaque meshes whose depth the SSR G-buffer does not hold as the depth
-		// pre-pass draws it (a library @depth program or depth fork moving or clipping them,
-		// the opaque submeshes of a split mesh): a pass reading the scene depth with one of
-		// them visible makes its own pre-pass instead of taking the G-buffer's
+		// A visible mesh whose depth differs due to displacement, clipping,
+		// stencil or split queues requires a separate scene depth prepass.
 		std::unordered_set<Entity> gbufferDepthMismatch;
 		// which submeshes a drawMesh / drawMeshDepth call draws: a split mesh
 		// (MeshComponent::splitQueues) draws its opaque ones in the opaque queue and the
@@ -3956,21 +3966,19 @@ namespace jasperengine{
 		// SSAO
 		void loadSSAO();
 		void destroySSAO();
+		void destroyClassicSSAO();
+		void destroyCortao();
 		bool ensureSSAOFramebuffers(unsigned int width, unsigned int height);
-		void createSSAODepthFramebuffer(unsigned int width, unsigned int height);
-		// sharedDepth != null reuses an existing packed-depth texture (the SSR G-buffer),
-		// skipping the SSAO depth pre-pass; null runs the pre-pass
-		// fixedResolution: the color pass it feeds renders at the scene's fixed size
-		// returns the packed depth it read (null when it did not run)
-		// perCameraTransform: as renderOpaqueDepth's
-		TextureRender* renderSSAO(CameraComponent& camera, bool fixedResolution, TextureRender* sharedDepth = nullptr,
-		                          Transform* perCameraTransform = nullptr);
+		bool ensureSSAODepth(unsigned int width, unsigned int height);
+		bool renderClassicSSAO(CameraComponent& camera, TextureRender* depthTexture, bool useGBufferNormal);
+		// Returns the scalar visibility for user post effects. Lit reads the view texture,
+		// which can also carry a bent direction. Both consumers fall back to white.
+		TextureRender* renderSSAO(CameraComponent& camera, TextureRender* depth, bool useGBufferNormal, bool scalarPost);
 
 		// SSR
 		void loadSSR();
 		void destroySSR();
 		bool ensureSSRFramebuffers(unsigned int width, unsigned int height);
-		void renderDepthPrePass(CameraComponent& camera, Transform* perCameraTransform); // shared depth for SSAO/SSR
 		// the opaque meshes' packed depth (PIP_DEPTH) of a camera into target: the SSAO,
 		// post-process and scene depth pre-passes. perCameraTransform: the camera's, when the
 		// pass makes its own per-object matrices (renderCameraPass's perCameraMVP), else null
@@ -3986,6 +3994,7 @@ namespace jasperengine{
 		void destroyCavity();
 		// every loaded mesh draws with the depth programs cavityNormalPrograms asks for
 		bool cavityNormalProgramsReady();
+		bool fallBackFromDepthNormals(uint64_t properties, std::optional<uint16_t> failedShaderId = {});
 		// the multiply over the opaque scene, inside the colour pass (depth: the packed depth
 		// normals came with; normalsFine: the G-buffer's second half, else unused); false when
 		// it drew nothing (its variant still waits)
@@ -4097,7 +4106,7 @@ namespace jasperengine{
 		void fillSceneInputs(const CameraComponent& camera, const Rect& viewport, unsigned int targetHeight, bool flipped, unsigned int copyWidth, unsigned int copyHeight);
 		// G-buffer geometry pass for SSR: MRT packed depth + view-space normal/roughness/metallic
 		bool ensureGBufferFramebuffer(unsigned int width, unsigned int height);
-		void renderGBufferPass(CameraComponent& camera);
+		void renderGBufferPass(CameraComponent& camera, Transform* perCameraTransform);
 		// the SSR G-buffer: a mesh's draw record, when it draws (visible, loaded, a submesh to draw)
 		bool collectGBufferDraw(Entity entity, MeshComponent& mesh, Transform& transform, CameraComponent& camera, GBufferDraw& record);
 		void drawMeshGBuffer(GBufferDraw& record, const float cameraFar, const Plane frustumPlanes[6], vs_gbuffer_t vsGBufferParams, const Vector3& eye);
@@ -4193,7 +4202,7 @@ namespace jasperengine{
 		// runs the chain from ping-pong buffer 0 into destination (swapchain when null)
 		// the chain into the destination (null: the swapchain, or with keepResult its last
 		// output is returned, the uber pass's source)
-		TextureRender* renderPostProcess(FramebufferRender* destination, bool keepResult = false);
+		TextureRender* renderPostProcess(FramebufferRender* destination, bool keepResult, TextureRender* depth, TextureRender* visibility);
 		// a full-size or scaled target of the user chain, not the one it reads (input) nor the
 		// original scene while kept
 		Framebuffer* postProcessOutput(unsigned int width, unsigned int height, TextureRender* input);
@@ -5099,6 +5108,11 @@ namespace jasperengine{
 
 		// the detail levels the main view (draw()) drew in its last frame
 		LodFrameStats getLodStats() const;
+
+		// SystemRender::FRAME_STATS_FRAME selects the primary view. Comparison is
+		// transient, local to the view and independent of the authored scene.
+		SSAOFrameStats getViewSSAOStats(uint32_t viewId) const;
+		void setViewSSAOBypass(uint32_t viewId, bool bypass);
 	
 #ifdef JASPERENGINE_EDITOR
 		// Editor gizmos and icons that live in the scene they annotate. Only the passes

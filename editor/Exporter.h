@@ -869,6 +869,8 @@ namespace jasperengine::editor {
         static const char* openEngineLicensePath();
         // licenses/dynamiclighting-LICENSE.txt: every game links the light effects and presets (S105 R88)
         static const char* dynamicLightingLicensePath();
+        // Every player links the CORTAO lookup table, even when it ships no AO shaders.
+        static const char* cortaoLicensePath();
         // licenses/vfx-lab-LICENSE.txt when the export holds material ported from VFX.LAB (VFX
         // AC44): a Visual Effect program (a library:vfx_* custom shader or the vfx_screen pass) or
         // the library:halftone pass among the shaders, or a built-in pattern or sprite image

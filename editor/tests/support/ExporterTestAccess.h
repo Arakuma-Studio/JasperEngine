@@ -91,6 +91,20 @@ namespace jasperengine::editor {
         }
         static const char* vfxLicensePath() { return Exporter::vfxLicensePath(); }
 
+        // The notice step without optional shaders. Only Desktop also copies to a loose game folder.
+        static bool exportLicenses(Exporter& exporter, Project& project, const std::filesystem::path& targetDir,
+                                   const std::filesystem::path& destinationDir, std::string& error, ExportMode mode, bool androidCompile = false) {
+            exporter.project = &project;
+            exporter.settings = &project;
+            exporter.config.mode = mode;
+            exporter.androidCompile = androidCompile;
+            exporter.config.targetDir = targetDir;
+            exporter.config.destinationDir = destinationDir;
+            const bool ok = exporter.writeEffectLicense() && (mode != ExportMode::Desktop || exporter.copyLicenses());
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
         // the shared compile tree (S33 R8) of a Desktop build of `project` compiling `modules` (S102 D7)
         static std::filesystem::path sharedBuildCacheDir(Exporter& exporter, Project* project, const std::vector<std::string>& modules) {
             exporter.project = project;
