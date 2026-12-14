@@ -260,6 +260,8 @@ std::string androidBackupRulesAttributes(bool allowBackup, unsigned int targetSd
     return attributes;
 }
 
+const char* const kAndroidNetworkSecurityConfig = "game_network_security_config";
+
 bool writeAndroidManifest(const AndroidPackage& package, const std::string& templateText, std::string& manifest, std::string& error) {
     manifest = templateText;
     for (const char* marker : {"{{VERSION_CODE}}", "{{VERSION_NAME}}", "{{MIN_SDK}}", "{{TARGET_SDK}}", "{{LABEL}}", "{{PERMISSIONS}}",
@@ -271,14 +273,14 @@ bool writeAndroidManifest(const AndroidPackage& package, const std::string& temp
         }
     }
     std::string permissions;
-    for (const std::string& permission : package.settings.permissions) {
-        const char* name = Exporter::androidPermissionName(permission);
-        if (name) permissions += std::string("    <uses-permission android:name=\"android.permission.") + name + "\" />\n";
-    }
-    // Project Settings > Native Plugins > Android: the permissions by full name, and the raw XML
-    // (code-free: a fragment with tools: merge rules makes the build compile, Exporter NativeNeeds)
-    for (const std::string& permission : package.settings.extraPermissions) {
-        if (permission.find_first_not_of(" \t") == std::string::npos) continue;
+    std::set<std::string> declared;
+    // Project Settings > Native Plugins > Android: the permissions by full name after the package's,
+    // each once, and the raw XML (code-free: a fragment with tools: merge rules makes the build
+    // compile, Exporter NativeNeeds)
+    std::vector<std::string> names = package.permissions;
+    names.insert(names.end(), package.settings.extraPermissions.begin(), package.settings.extraPermissions.end());
+    for (const std::string& permission : names) {
+        if (permission.find_first_not_of(" \t") == std::string::npos || !declared.insert(permission).second) continue;
         permissions += "    <uses-permission android:name=\"" + Exporter::escapeXml(permission) + "\" />\n";
     }
     const std::pair<const char*, const std::string*> fragments[] = {{"android.manifest_xml", &package.settings.manifestXml},
@@ -320,11 +322,6 @@ bool writeAndroidManifest(const AndroidPackage& package, const std::string& temp
     replaceAll(manifest, "{{MIN_SDK}}", std::to_string(package.settings.minSdk));
     replaceAll(manifest, "{{TARGET_SDK}}", std::to_string(package.settings.targetSdk));
     replaceAll(manifest, "{{LABEL}}", Exporter::escapeXml(package.label));
-    // a Development Build's player opens the remote console's loopback listener, which Android
-    // allows only with INTERNET (a normal permission: nothing is asked); a release package keeps
-    // exactly the project's (docs/specs/console-variables-and-remote-console.md R22)
-    if (package.debug && permissions.find("android.permission.INTERNET\"") == std::string::npos)
-        permissions += "    <uses-permission android:name=\"android.permission.INTERNET\" />\n";
     replaceAll(manifest, "{{PERMISSIONS}}", permissions);
     replaceAll(manifest, "{{ALLOW_BACKUP}}", package.settings.allowBackup ? "true" : "false");
     // (a runtime of an older editor has no marker, and no rule files)
@@ -351,6 +348,12 @@ bool writeAndroidManifest(const AndroidPackage& package, const std::string& temp
     const size_t application = manifest.find("<application");
     if (application != std::string::npos && manifest.find("android:appCategory") == std::string::npos)
         manifest.insert(application + std::string("<application").size(), "\n        android:appCategory=\"game\"");
+    // plain http:// as the Gradle project declares it (localhost always): without a config a target
+    // API 28+ app may send none, localhost included. Written here, not in the template, so a runtime
+    // of an older editor gets it too
+    if (application != std::string::npos && manifest.find("android:networkSecurityConfig") == std::string::npos)
+        manifest.insert(application + std::string("<application").size(),
+                        std::string("\n        android:networkSecurityConfig=\"@xml/") + kAndroidNetworkSecurityConfig + "\"");
     return true;
 }
 
@@ -461,19 +464,24 @@ bool buildAndroidPackage(const AndroidPackage& package, CommandRunner& runner, c
         return false;
     }
 
-    // 2. the icons: every density, round and adaptive, compiled into flat files of their own
+    // 2. the icons (every density, round and adaptive) and the network security config the manifest
+    // names, compiled into flat files of their own
     const AndroidProjectSettings& settings = package.settings;
     std::vector<std::string> flats;
     {
         AndroidIcons icons;
         if (!writeAndroidLauncherIcons(settings, package.projectPath, package.workDir / "res", "ic_launcher_game", icons, error)) return false;
-        if (!icons.files.empty()) {
-            const fs::path flatZip = package.workDir / "icons-flat.zip";
-            if (!run(runner, {tools.aapt2.path.string(), "compile", "--dir", (package.workDir / "res").string(), "-o", flatZip.string()},
-                     package.workDir, error))
-                return false;
-            flats.push_back(flatZip.string());
+        const fs::path securityConfig = package.workDir / "res" / "xml" / (std::string(kAndroidNetworkSecurityConfig) + ".xml");
+        fs::create_directories(securityConfig.parent_path(), ec);
+        if (!io::writeFileAtomic(securityConfig, Exporter::androidNetworkSecurityConfig(package.allowInsecureHttp)).ok()) {
+            error = "cannot write " + securityConfig.string();
+            return false;
         }
+        const fs::path flatZip = package.workDir / "res-flat-game.zip";
+        if (!run(runner, {tools.aapt2.path.string(), "compile", "--dir", (package.workDir / "res").string(), "-o", flatZip.string()},
+                 package.workDir, error))
+            return false;
+        flats.push_back(flatZip.string());
     }
     if (cancelled()) {
         error = "Build cancelled";

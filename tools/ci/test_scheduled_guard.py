@@ -197,10 +197,12 @@ class WiringTest(unittest.TestCase):
     # workflow: (the guard's job, its window)
     WORKFLOWS = {"nightly.yml": ("decide", 20), "mcp-timings-refit.yml": ("scheduled", 20),
                  "images.yml": ("scheduled", 120)}
+    # ci.yml's 4h advisory catch-up schedule is self-guarded by plan_lanes.py (--previous-runs: no-op when main did not move)
+    SELF_GUARDED = {"ci.yml"}
 
     def test_every_scheduled_workflow_has_the_guard(self):
         scheduled = {p.name for p in (ROOT / ".github/workflows").glob("*.yml") if "\n  schedule:\n" in p.read_text()}
-        self.assertEqual(scheduled, set(self.WORKFLOWS))
+        self.assertEqual(scheduled - self.SELF_GUARDED, set(self.WORKFLOWS))
 
     def test_the_guard_runs_on_a_schedule_with_actions_read(self):
         for workflow, (guard, hours) in self.WORKFLOWS.items():

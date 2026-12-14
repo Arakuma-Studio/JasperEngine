@@ -42,8 +42,10 @@ namespace jasperengine::vertexcolor::detail {
     JASPERENGINE_API bool readSubmeshIndices(const MeshComponent& mesh, const Submesh& submesh, uint32_t vertexCount, std::vector<uint32_t>& out);
 
     // `elements` floats of an attribute at a vertex, normalized and half values decoded; false
-    // past the buffer's end or for a type it cannot read
-    JASPERENGINE_API bool readAttribute(const AttributeSource& source, uint32_t vertex, unsigned int elements, float* out);
+    // past the buffer's end or for a type it cannot read. By default invalid floats
+    // become zero. A validator can preserve them to diagnose malformed geometry.
+    JASPERENGINE_API bool readAttribute(const AttributeSource& source, uint32_t vertex, unsigned int elements, float* out,
+                                       bool preserveNonFinite = false);
 
     // what identifies the geometry of a submesh as loaded now: changes when its buffers, their
     // bytes' source or its index range change (a model reload, a primitive rebuilt); not when a

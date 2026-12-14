@@ -2040,10 +2040,14 @@ bool UISystem::fitTextAutoSize(TextComponent& text, const RectTransformComponent
         text.autoFontSize = 0;
         return changed && text.loaded && effectiveFontSize(text) != text.atlasFontSize;
     }
+    // the text createOrUpdateText draws (Edit mode's localized message, D-15)
+    const std::string& drawn = text.localizedPreview.empty() ? text.text : text.localizedPreview;
     const unsigned int fitted = TextAlignment::fitSize(text.fontSizeMin, text.fontSizeMax, [&](unsigned int size){
         float width = 0.0f, height = 0.0f;
-        text.stbtext->measure(text.text, size, layout.width, text.fixedWidth, text.multiline, width, height);
-        return (!text.fixedWidth || width <= (float)layout.width) && (!text.fixedHeight || height <= (float)layout.height);
+        bool brokeWord = false;
+        text.stbtext->measure(drawn, size, layout.width, text.fixedWidth, text.multiline, width, height, &brokeWord);
+        // TMP Auto Size: a word broken between its letters does not fit (only Min's size breaks it)
+        return !brokeWord && (!text.fixedWidth || width <= (float)layout.width) && (!text.fixedHeight || height <= (float)layout.height);
     });
     text.autoFontSize = fitted;
     return fitted != text.atlasFontSize;
@@ -2056,13 +2060,15 @@ unsigned int UISystem::fitBitmapTextAutoSize(const TextComponent& text, const Re
     const unsigned int maxScale = std::max(text.fontSizeMax / native, 1u);
     const unsigned int minScale = std::clamp((std::max(text.fontSizeMin, 1u) + native - 1) / native, 1u, maxScale);
     const bool wrap = text.fixedWidth && text.multiline;
+    const std::string& drawn = text.localizedPreview.empty() ? text.text : text.localizedPreview;
     const unsigned int k = TextAlignment::fitSize(minScale, maxScale, [&](unsigned int scale){
         const float unit = getBitmapTextUnit((int)scale);
         // as BitmapText::createText lays it out
         const int widthPx = (int)std::floor((float)layout.width / unit + 1e-4f);
         int width = 0, height = 0;
-        pixelart::BitmapText::measure(font, text.text, wrap, widthPx, width, height);
-        return (!text.fixedWidth || std::ceil((float)width * unit - 1e-4f) <= (float)layout.width) &&
+        bool brokeWord = false;
+        pixelart::BitmapText::measure(font, drawn, wrap, widthPx, width, height, &brokeWord);
+        return !brokeWord && (!text.fixedWidth || std::ceil((float)width * unit - 1e-4f) <= (float)layout.width) &&
                (!text.fixedHeight || std::ceil((float)height * unit - 1e-4f) <= (float)layout.height);
     });
     return k * native;

@@ -287,6 +287,12 @@ bool QualityResolver::ssao(bool enabled){
     return enabled && !resolvedCell(DeviceOverride::SSAO).has_value();
 }
 
+int QualityResolver::ssaoQuality(int requested){
+    const int quality = std::clamp(requested, 0, 2);
+    const auto& cap = resolvedCell(DeviceOverride::SSAOQuality);
+    return cap && *cap < (float)quality ? (int)std::max(0.0f, *cap) : quality;
+}
+
 int QualityResolver::cavityWorldSamples(int samples){
     const auto& c = resolvedCell(DeviceOverride::Cavity);
     return c ? std::min(samples, (int)*c) : samples;

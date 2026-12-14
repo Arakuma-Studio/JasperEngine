@@ -1,8 +1,8 @@
 // The built-in Lit shader's per-camera block (fragment stage, lit variants): the members of
-// the engine frame block Lit reads, packed into at most 6 vectors (no matrices, time or
+// the engine frame block Lit reads, packed into at most 7 vectors (no matrices, time or
 // main light). A variant declares the prefix it reads, so a draw uploads only that:
-// 2 vectors (camera position, ambient), 3 with fog, 4 with shadows, 5 with SSAO, 6 with
-// IBL; the engine uploads the reflected size. Filled with the frame block by
+// 2 vectors (camera position, ambient), 3 with fog, 4 with shadows, 6 with IBL, 7 with
+// SSAO. The engine uploads the reflected size. Filled with the frame block by
 // RenderSystem::updatePassFrame (lit_frame_t in RenderSystem.h). Engine-internal: library
 // shaders use includes/frame.glsl. A variant with the post-processing colour (USE_POST_COLOR)
 // has its four vectors before the prefix (lit_frame_block_t).
@@ -32,9 +32,10 @@ uniform u_fs_litFrame {
     #endif
     #if defined(USE_SSAO) || defined(USE_IBL)
         vec4 viewport_ssao_envRotation; // xy 1 / viewport size, z SSAO flags (1 debug view, 2 Y flip), w environment rotation (radians)
-    #endif
-    #if defined(USE_IBL)
         vec4 environmentColor;      // rgb environment colour (linear)
+    #endif
+    #ifdef USE_SSAO
+        vec4 ssaoViewport;          // xy colour viewport origin, z Minimum, w 0 Classic, -1 scalar CORTAO, +1 bent
     #endif
 } litFrame;
 

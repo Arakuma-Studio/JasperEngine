@@ -24,6 +24,13 @@
 # Run from the repository root after ccache-restore. Writes save=true|false to $GITHUB_OUTPUT.
 set -euo pipefail
 
+stop_proxy() {
+    if [[ -n "${JASPER_CCACHE_PROXY_PID:-}" ]]; then
+        kill "$JASPER_CCACHE_PROXY_PID" 2> /dev/null || true
+    fi
+}
+trap stop_proxy EXIT
+
 DIR=build/.cache/ccache
 # (macOS and Windows: the volume's own directory; Linux binds it at DIR, which its image mounts)
 [[ "${JASPER_CCACHE_VOLUME:-}" == 1 && "$RUNNER_OS" != Linux ]] && DIR="$CCACHE_DIR"
@@ -98,10 +105,19 @@ run_ccache --show-stats --verbose || { echo "ccache-save: ccache did not run; no
 du -sh "$DIR"
 
 whole=""   # the job's status when a volume it ended without success is kept whole (above)
-if [[ "$kept" == true && "${JASPER_CCACHE_VOLUME:-}" == 1 && -n "${JOB_STATUS:-}" && "$JOB_STATUS" != success ]]; then
-    whole="$JOB_STATUS"
-    echo "ccache-save: the job's status is $JOB_STATUS: the volume keeps what it restored and what the run added, cut to $JASPER_CCACHE_CAP at most"
+if [[ "${JASPER_CCACHE_VOLUME:-}" == 1 ]]; then
+    # Namespace cache volumes have 20 GiB and hold multiple recent commits' working sets (plus
+    # editor-tests objects when a merge_group builds with EDITOR_TESTS_BUILD=0). Never run
+    # --evict-older-than on a volume: only prune by LRU when over the volume cap below.
+    if [[ "$kept" == true && -n "${JOB_STATUS:-}" && "$JOB_STATUS" != success ]]; then
+        whole="$JOB_STATUS"
+        echo "ccache-save: the job's status is $JOB_STATUS: the volume keeps what it restored and what the run added, cut to $JASPER_CCACHE_CAP at most"
+    else
+        echo "ccache-save: Namespace volume keeps multi-commit cache, cap $JASPER_CCACHE_CAP:"
+        du -sh "$DIR"
+    fi
 else
+    # Actions-cache entry: evict unused entries so the uploaded archive stays small.
     # (one second more: an entry touched in the restore's second stays)
     age=$(( $(date +%s) - JASPER_CCACHE_START + 1 ))
     run_ccache --evict-older-than "${age}s" > /dev/null || { echo "ccache-save: eviction failed; nothing saved"; out false; exit 0; }
@@ -124,19 +140,23 @@ if [[ "$save" == true ]]; then
         run_ccache --cleanup > /dev/null \
             || { echo "ccache-save: the cut to $JASPER_CCACHE_CAP failed; nothing saved"; out false; exit 0; }
     fi
-    # zstd level 9 instead of the level 1 a build writes: 14 % smaller (a linux entry's 296 MB: 255 MB,
-    # 23 s on 2 CPUs; level 19, 22 % in 277 s), room in the repository's budget for every lane's entry
-    # (docs/testing.md "CI"). After the cut: ccache 4.5 gives each rewritten file a new mtime,
-    # which would lose the order the cut evicts by. A hit decompresses at the same speed
-    run_ccache --recompress "$RECOMPRESS_LEVEL" > /dev/null \
-        || { echo "ccache-save: recompressing failed; nothing saved"; out false; exit 0; }
-    run_ccache --zero-stats > /dev/null \
-        || { echo "ccache-save: zeroing the statistics failed; nothing saved"; out false; exit 0; }
-    du -sh "$DIR"
     if [[ "${JASPER_CCACHE_VOLUME:-}" == 1 ]]; then
+        # Skip --recompress 9 on Namespace volumes (20 GiB NVMe): saves 15-30s on every merge_group/push.
+        run_ccache --zero-stats > /dev/null \
+            || { echo "ccache-save: zeroing the statistics failed; nothing saved"; out false; exit 0; }
+        du -sh "$DIR"
         echo "ccache-save: kept on the Namespace cache volume, which Namespace commits as the job ends"
         save=false
     else
+        # zstd level 9 instead of the level 1 a build writes: 14 % smaller (a linux entry's 296 MB: 255 MB,
+        # 23 s on 2 CPUs; level 19, 22 % in 277 s), room in the repository's budget for every lane's entry
+        # (docs/testing.md "CI"). After the cut: ccache 4.5 gives each rewritten file a new mtime,
+        # which would lose the order the cut evicts by. A hit decompresses at the same speed
+        run_ccache --recompress "$RECOMPRESS_LEVEL" > /dev/null \
+            || { echo "ccache-save: recompressing failed; nothing saved"; out false; exit 0; }
+        run_ccache --zero-stats > /dev/null \
+            || { echo "ccache-save: zeroing the statistics failed; nothing saved"; out false; exit 0; }
+        du -sh "$DIR"
         echo "ccache-save: saving"
     fi
 fi
