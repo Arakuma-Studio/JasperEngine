@@ -150,32 +150,30 @@ The reference measurements above describe the initial prototype. The contracts b
 
 ### Rendering and platform
 
-- **R1.** Keep `ssaoEnabled`, Classic key zero, `USE_SSAO` (mesh property `Sao`, bit 21),
-  `currentSSAOTexture` and its `(V,V,V,1)` output. Choose a producer before opaque colour
-  shading at [renderCameraPass](../../engine/core/subsystem/RenderSystem.cpp#L22749).
+- **R1.** Keep `ssaoEnabled`, Classic key zero and `USE_SSAO` (mesh property `Sao`, bit 21).
+  Choose a producer before opaque colour shading in
+  [renderCameraPass](../../engine/core/subsystem/RenderSystem.cpp). Lit reads visibility from
+  R. A custom post pass always receives `(V,V,V,1)`, even with bent normals enabled.
   Nonparticipating cameras bind white. Count actual draws separately from requested settings.
-- **R2.** Resolve colour dimensions, viewport origin and GL flip consistently for AO, Lit,
-  SSR and custom passes. [lightingViewportInfo](../../engine/core/subsystem/RenderSystem.cpp#L2068)
-  and `renderSSAO` use view or fixed dimensions. The
-  [colour viewport](../../engine/core/subsystem/RenderSystem.cpp#L22784) also considers render
-  scale, RTT and letterboxing. At 0.85 scale, dividing by the unscaled width could map
-  the centre to 0.425. The expected coordinate is 0.5. Reproduce this risk before
-  changing any shared Classic mapping.
+- **R2.** Resolve dimensions, viewport origin and GL flip consistently for AO, Lit,
+  SSR and custom passes. Derive `ssaoViewport` from the colour pass after resolving
+  render scale, fixed resolution, render-to-texture and letterboxing. At 0.85 scale
+  the centre must still sample 0.5. Dividing by the unscaled width would give 0.425.
 - **R3.** Require depth and normals for the same visible geometry, view and dimensions.
-  Reuse [Cavity's matching logic](../../engine/core/subsystem/RenderSystem.cpp#L22653)
+  Reuse [Cavity's matching logic](../../engine/core/subsystem/RenderSystem.cpp)
   even when no user shader requests scene depth. Use valid SSR attachments 0 (depth),
   1.rg and 3.gb (view-space `octDecode16`) when no visible G-buffer mismatch exists.
   Otherwise share one opaque depth prepass with the `Cvn` normal attachment. Decode its
   [world-space normals](../../engine/shaderlib/includes/depth_normals.glsl), transform
   by `mat3(view)` and check alpha validity. Rebuild missing normals from the nearer
-  valid neighbour on each axis using [cavity.frag](../../engine/shaderlib/cavity.frag#L68).
+  valid neighbour on each axis using [cavity.frag](../../engine/shaderlib/cavity.frag).
   Skip unusable occluders and emit white for invalid receivers. Measure a separate normal
   preparation draw if a per-tap fallback becomes expensive.
-- **R4.** Share `Cvn` program readiness, prepass demand and release with Cavity. Today
-  [updateCavity and releaseCavityTargets](../../engine/core/subsystem/RenderSystem.cpp#L13550)
-  own them. A method switch may change depth programs once. A quality switch must leave
+- **R4.** Share `Cvn` program readiness, prepass demand and release with Cavity through
+  [updateCavity and releaseCavityTargets](../../engine/core/subsystem/RenderSystem.cpp).
+  A method switch may change depth programs once. A quality switch must leave
   mesh programs alone. Never enable Cavity shading just to request normals. Coordinate
-  allocation with the depth readers in [renderPostProcess](../../engine/core/subsystem/RenderSystem.cpp#L15554).
+  allocation with the depth readers in [renderPostProcess](../../engine/core/subsystem/RenderSystem.cpp).
   A created framebuffer can contain a previous frame. Track which pass wrote it this frame.
 - **R5.** Use fullscreen triangles through sokol on GL 4.1, GLES3/WebGL2, D3D11, Metal and
   Vulkan. Cover Windows, Linux, macOS, Android, iOS and HTML5. Use explicit `textureLod`,
@@ -191,25 +189,22 @@ The reference measurements above describe the initial prototype. The contracts b
 
 ### Performance
 
-- **R7.** Budget the prototype at full *internal* resolution. One evaluation plus a single
-  25-tap filter or two five-tap passes. Count geometry and input preparation separately.
-  Use an R8 nearest raw target, optional R8 intermediate and RGBA8 linear-filtered final,
-  unblended and depthless. At 1920×1080 these total 9.89 or 11.87 MiB per view, plus
-  a 36 KiB table per shared owner. A new RGBA8 normal attachment adds 7.91 MiB. Include
-  geometry depth, Z and alignment separately in hardware measurements. Use the
-  [dynamic pipeline pattern](../../engine/core/subsystem/RenderSystemLighting.cpp#L745).
-  [PIP_EFFECT](../../engine/renders/sokol/SokolObject.cpp#L1109) assumes RGBA8 and depth.
-  Avoid calling [ensureSSAOFramebuffers](../../engine/core/subsystem/RenderSystem.cpp#L13323)
-  just for depth because it also allocates the Classic outputs.
+- **R7.** At full internal resolution the scalar path uses one evaluation and two
+  five-tap filters. The [targets](../../engine/core/render/CortaoRenderer.cpp) are
+  unblended and depthless. Two R8 intermediates and one RGBA8 output total 11.87 MiB
+  per 1920×1080 view. A scene shares a 36 KiB table across views. Each full-size RGBA8
+  attachment, including prepass normals, costs another 7.91 MiB before alignment.
+  Bent normals expand both R8 intermediates to RGBA8. Temporal filtering needs two
+  colour histories and one packed depth history. Count geometry depth and Z separately.
+  Asking for packed depth alone must never allocate Classic's raw and filtered outputs.
 - **R8.** Proposed promotion gate at 1280×720 on a mid-tier mobile device and a WebGL2
   laptop, and at 1920×1080 on desktop. Compare against Classic on the same captured path
   with SSR on and off, fixed exposure, fixed scale and warmed shaders. Target no increase
   over Classic in full-frame p95 at a preset that cuts reference RMSE by at least 20% in
   the rails and angled scenes. Budget zero steady-state CPU allocations and at most
   0.1 ms additional CPU submission time per view at p95. Report absolute times and device
-  details. Hardware results are still needed to evaluate these proposed thresholds. Ten
-  filter taps across two passes and 25 in one pass refer to spatial locations. A tap can
-  fetch depth, normal and visibility separately.
+  details. A filter tap can fetch depth, normal and visibility separately. Measure
+  the whole chain on each class of device before considering a default change.
 
 ### Artist workflow
 
@@ -240,15 +235,15 @@ Classic if its steadier result suits the shot better.
 | Depth Pyramid | Pick a coarser depth sample for distant taps | `ssao_depth_pyramid = false` |
 | In Use | Show view, method, resolution and measured activity, or a specific reason | Read-only, from the last matching frame |
 
-- **R10.** Give the artist a momentary **Hold to compare** that bypasses screen AO in
+- **R10.** Give the artist a momentary **Hold to Compare** that bypasses screen AO in
   that view using neutral white for every consumer. Release, lost focus or a view change
   restores it. Label this a look comparison since it need not save GPU time. **Inspect AO**
   opens the matching raw or resolved pass in the existing Frame Debugger. Neither action
   dirties the scene or records undo. Keep `ssao_debug` compatible. It shows the filtered
   texture on receiving Lit surfaces and is unsaved, though the existing property command
-  can dirty the scene. The [Material draw mode](../../editor/render/SceneDrawModes.cpp#L65)
+  can dirty the scene. The [Material draw mode](../../editor/render/SceneDrawModes.cpp)
   shows material AO. SSR's Occlusion preview combines occlusion sources.
-- **R11.** Explain [Low tier suppression](../../engine/core/device/DeviceSettings.cpp#L235)
+- **R11.** Explain [Low tier suppression](../../engine/core/device/DeviceSettings.cpp)
   inline, for example “Game · Off on Low · Check Game → Device”. Differentiate an
   unavailable frame from a valid white mask. Only claim “No Lit receiver” if counted.
   If active Cavity valleys also darken a crease, suggest comparing with that effect off.
@@ -257,13 +252,13 @@ Classic if its steadier result suits the shot better.
 ### Agent workflow and data
 
 - **R12.** Extend the existing scene settings, Lua and CLI. Keep AO at scene scope. Use
-  [Catalog.h](../../editor/Catalog.h#L899) for get/default/set, enum options in
-  `editor/mcp/McpValues.cpp` and [SceneTools.cpp](../../editor/mcp/tools/SceneTools.cpp#L1108)
+  [Catalog.h](../../editor/Catalog.h) for get/default/set, enum options in
+  `editor/mcp/McpValues.cpp` and [SceneTools.cpp](../../editor/mcp/tools/SceneTools.cpp)
   for validation and readback. Expose options and applicability through `detail`. Validate
   the whole AO edit before one `MultiPropertyCmd`. Reject bad enum names and nonfinite
   parameters with the offending key and valid choices. Require positive CORTAO radius and
-  exponent. Preserve existing Classic values outside slider ranges.
-- **R13.** Add `ssao` to [get_render_stats](../../editor/mcp/tools/ProfilerTools.cpp#L352)
+  intensity. Preserve existing Classic values outside slider ranges.
+- **R13.** Add `ssao` to [get_render_stats](../../editor/mcp/tools/ProfilerTools.cpp)
   using the view-tag lookup used by LOD. Feed the Inspector from that same snapshot.
   Include frame, camera, requested method, effective method, sample count, actual draws,
   dimensions, normal source, raw and final pass labels, and a reason when suppressed,
@@ -271,18 +266,19 @@ Classic if its steadier result suits the shot better.
   a ready buffer from an actual Lit draw consuming it. No new MCP tool.
 - **R14.** Bind `scene.ssaoMethod = SSAOMethod.CORTAO` and
   `scene.ssaoQuality = SSAOQuality.MEDIUM` beside
-  [scene.ssaoEnabled](../../engine/core/script/binding/CoreClassesLua.cpp#L4995).
+  [scene.ssaoEnabled](../../engine/core/script/binding/CoreClassesLua.cpp).
   Preserve the existing properties. Register enums, Lua conversions and API metadata.
   CLI `call` shares the registry. Use a single live editor session or `batch` for a trial.
 - **R15.** Add optional `ssaoMethod` and `ssaoQuality` with explicit missing-field resets
   to Classic and Medium on load, including Play restore. Keep the four existing saved
-  keys unchanged in [Stream.cpp](../../editor/Stream.cpp#L5875), leave debug unsaved,
-  register enum keys in `editor/StreamSchema.cpp` and preserve unknown values. No YAML
-  version bump. The [cooked settings](../../engine/core/serialization/SceneSettingsCodec.cpp#L198)
+  keys unchanged in [Stream.cpp](../../editor/Stream.cpp). Keep Debug View in the temporary
+  Play snapshot only. Register enum keys in `editor/StreamSchema.cpp` and preserve unknown
+  values without a YAML version bump.
+  The [cooked settings](../../engine/core/serialization/SceneSettingsCodec.cpp)
   are positional. Append bounded enums after the last tail with an `atEnd()` guard on read.
-  Never insert between Bias and SSR. Follow the [cooked layout convention](../../engine/core/serialization/CookedScene.h#L42)
-  for the next free format and content minor (1.16 at the studied commit). Leave the
-  prefab GUID floor at 1.15. Check player metadata and both export modes.
+  Never insert between Bias and SSR. The [cooked layout](../../engine/core/serialization/CookedScene.h)
+  uses format and content minor 1.16 for this tail. Leave the prefab GUID floor at 1.15.
+  Check player metadata and both export modes.
 
 ## 6. Design decisions
 
@@ -303,7 +299,7 @@ Classic if its steadier result suits the shot better.
    Use the reference inward offset with backface threshold 0.5 and boost 0. Guard the
    tangent basis and sphere-map south pole.
 3. For each disk, look up the mask using its tangent-space direction and apparent radius.
-   Use [createTexture3D](../../engine/renders/sokol/SokolTexture.cpp#L613), linear RGBA8,
+   Use [createTexture3D](../../engine/renders/sokol/SokolTexture.cpp), linear RGBA8,
    nearest sampling and clamp. Store low and high bytes in R and G, round after multiplying
    by 255, then combine with shifts. OR all masks to count each blocked direction once.
    Use explicit integer population count by shifts and masks on ES 300. Apply the existing
