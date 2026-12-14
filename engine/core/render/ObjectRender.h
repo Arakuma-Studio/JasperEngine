@@ -156,6 +156,11 @@ namespace jasperengine {
         // the draws that waited so far (render thread): a pass whose result is kept for later
         // frames (a cached shadow slot, a probe capture) is drawn again when it grew meanwhile
         static uint32_t getWaitingDrawCount();
+        // Mark the next draw of this beginDraw for a render-thread counter. Count
+        // successful submissions before merging, including an instancing run's
+        // repeats. Read the difference after ending the batch for the pass.
+        void tagSubmission();
+        static uint32_t getTaggedSubmissionCount();
         // while watching (a capture frame, from its draw on): the draws left out because their object
         // was made for the window only (its PIP_DEFAULT or PIP_DEFAULT_NODEPTH pipeline, none for the
         // offscreen target drawn into), counted and the first three named; a capture with any lacks
