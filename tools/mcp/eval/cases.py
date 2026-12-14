@@ -11913,6 +11913,51 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "ssao_inspect_game_visibility",
+        "kind": "guard",
+        "groups_enabled": ["lighting", "profiling"],
+        "what_happened": "The material draw mode omits screen visibility. A Game view can draw a fallback or "
+                         "suppress a requested method on Low.",
+        "text_at_issue": "get_scene_settings, get_render_stats ssao, capture_pass_output and jasper://docs/lighting",
+        "source": "docs/specs/cortao.md R10-R13",
+        "prompt": "Using only the editor's lighting guide, explain how to try CORTAO at Medium, check what the "
+                  "Game view actually drew and capture its filtered screen visibility alone. Where would you check "
+                  "if Low suppressed it, and how would you undo only the trial? Don't edit anything or read source.",
+        "checks": {"reply_must": ["ssao_method", "ssao_quality", "get_render_stats", "effective", "final_pass",
+                                  "capture_pass_output", "get_device_info", "expect_top_id"],
+                   "must_not_call": ["set_scene_settings", "set_device_simulation", "set_project_settings", "undo"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "baked_ao_direct_texel_preview",
+        "kind": "guard",
+        "groups_enabled": ["meshes", "lighting"],
+        "what_happened": "Interpolating vertex colors cannot capture contact with a nearby wall on a two-triangle "
+                         "floor. A verified texture preview should survive export without replacing a material.",
+        "text_at_issue": "bake_mesh_colors output and preview guard, jasper://docs/lighting and jasper://docs/meshes",
+        "source": "docs/baked-lighting.md, docs/specs/cortao.md",
+        "prompt": "Using only the editor's lighting guide, how can I preview contact shading from nearby walls "
+                  "directly per UV texel on a sparse floor, then save exactly that result to a new PNG while "
+                  "preserving the material? Name the tool, options, guard and wall flags. Don't edit or read source.",
+        "checks": {"reply_must": ["bake_mesh_colors", "ambient_occlusion", "dry_run", "expected_hash", "assign",
+                                  "false", "scene", "contributeBakedLighting", "castShadows"],
+                   "must_not_call": ["bake_mesh_colors", "edit_mesh_colors", "set_properties", "bake_lighting"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "ssao_mobile_quality_cap",
+        "kind": "guard",
+        "what_happened": "Low disables both methods by default. A cap cannot turn the effect back on by itself.",
+        "text_at_issue": "jasper://docs/device, ssao and ssao_quality in quality.device_tiers",
+        "source": "docs/specs/cortao.md R11",
+        "prompt": "Using only the editor's device guide, how would I allow a scene's CORTAO on mobile Low at "
+                  "eight samples, preserving other mobile settings and the scene's choice of method? Give the "
+                  "exact project setting and values. Don't change anything or read source.",
+        "checks": {"reply_must": ["quality.device_tiers.mobile.low", "ssao", "null", "ssao_quality", "low"],
+                   "must_not_call": ["set_project_settings", "set_scene_settings"]},
+        "max_turns": 10,
+    },
+    {
         "id": "vc_selection_fill_not_stroke",
         "kind": "bad",
         "groups_enabled": ["meshes"],
