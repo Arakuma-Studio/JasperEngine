@@ -111,6 +111,11 @@ namespace jasperengine {
         // the "user" constant of the mask (the user's rotation lock is kept, as Unity's Auto Rotation
         // Behavior: User). A set Android cannot express gives FULL_USER and sets *unsupported.
         JASPERENGINE_API int androidRequestedOrientation(ScreenOrientation requested, uint8_t allowedMask, bool* unsupported = nullptr);
+        // The warning for a request Android cannot express (it names the set and what is used
+        // instead), "" when it can
+        JASPERENGINE_API std::string androidOrientationWarning(ScreenOrientation requested, uint8_t allowedMask);
+        // The orientations of a mask with Unity's names: "Portrait, PortraitUpsideDown and LandscapeRight"
+        JASPERENGINE_API std::string orientationSetText(uint8_t mask);
         // android:screenOrientation of a constant ("portrait", "userLandscape", "fullUser" ...)
         JASPERENGINE_API const char* androidManifestOrientation(int activityInfoOrientation);
         // The interface orientation of a display rotation (Display.getRotation in degrees):

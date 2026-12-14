@@ -790,6 +790,25 @@ std::string StreamLoad::currentEntityPath() {
 
 // ---- encoding ----
 
+YAML::Node StreamSave::standIn(const EntityRegistry* registry, Entity entity, ComponentType type, const std::string& field) {
+    const PreservedStore* store = findPreservedStore(registry);
+    const PreservedEntity* preserved = store ? store->find(entity) : nullptr;
+    const std::string name = Catalog::getComponentName(type, true);
+    const PreservedFieldGroup* group = preserved ? preserved->group(name) : nullptr;
+    if (!group)
+        return YAML::Node();
+    for (const auto& [key, held] : group->fields) {
+        if (key != field || !held.substitution)
+            continue;
+        // the test applyToComponents makes: a changed live value retires the stand-in
+        const YAML::Node live = Stream::encodeComponentsLive(entity, registry, Catalog::componentTypeToSignature(registry, type));
+        if (dumpOrEmpty(live[name][field]) != held.liveAtLoad)
+            return YAML::Node();
+        return held.authored;
+    }
+    return YAML::Node();
+}
+
 void StreamSave::applyToComponents(const EntityRegistry* registry, Entity entity, YAML::Node& compNode, bool wholeEntity) {
     PreservedStore* store = findPreservedStore(registry);
     PreservedEntity* preserved = store ? store->find(entity) : nullptr;

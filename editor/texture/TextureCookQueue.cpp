@@ -303,6 +303,7 @@ void TextureCookQueue::attach(Project* newProject){
         CookedTextures::setProvider(nullptr, "");
         CookedTextures::setCpuReadHandler(nullptr);
         TextureDataPool::setProcessingProvider(nullptr);
+        TextureDataPool::setPendingReplacementCounter(nullptr);
         SetAssetMetaCmd::removeWriteListener(this);
         cache.saveSources();
         cache.close();
@@ -334,6 +335,9 @@ void TextureCookQueue::attach(Project* newProject){
     });
     TextureDataPool::setProcessingProvider([this](const std::string& path, TextureProcessing& out){
         return processingFor(CookedTextures::normalize(path), out);
+    });
+    TextureDataPool::setPendingReplacementCounter([this](std::string* describe){
+        return pendingShownReplacements(describe);
     });
     SetAssetMetaCmd::addWriteListener(this, [this](Project* writer, const fs::path& asset, const std::string& key){
         if (writer != project || key.rfind("import", 0) != 0)
@@ -700,8 +704,14 @@ bool TextureCookQueue::update(){
         inbox.swap(loaderInbox);
     }
     const TextureFamily view = getViewFamily();
-    for (const std::string& path : inbox)
+    for (const std::string& path : inbox){
         request(path, view, Loaded);
+        // shown raw until its cook swaps in: a capture waits for it (pendingShownReplacements)
+        std::lock_guard<std::mutex> lock(mutex);
+        auto it = entries.find({path, (int)view});
+        if (it != entries.end() && (it->second.queued || it->second.job))
+            it->second.shownRaw = true;
+    }
     if (!scanned && project->getAssetIndex().isOpen() && project->getAssetIndex().isReady())
         scanProject();
 
@@ -718,6 +728,41 @@ bool TextureCookQueue::update(){
 void TextureCookQueue::scanProject(){
     scanned = true;
     requestAll({TextureFamily::Desktop}, Background);
+}
+
+size_t TextureCookQueue::pendingShownReplacements(std::string* describe) const{
+    std::lock_guard<std::mutex> lock(mutex);
+    // nothing queued, cooking, waiting to re-read or swapping: one compare
+    if (loaderInbox.empty() && swaps.empty() && running.empty() && rereads.empty() && progressDone >= progressTotal)
+        return 0;
+    size_t count = 0;
+    std::vector<std::string> names;
+    auto add = [&](const std::string& assetPath, const char* what){
+        count++;
+        if (describe && names.size() < 8)
+            names.push_back(assetPath + " (" + what + ")");
+    };
+    for (const std::string& assetPath : loaderInbox)
+        add(assetPath, "loaded raw, its cook not queued yet");
+    for (const auto& [key, entry] : entries){
+        if (entry.shownRaw && (entry.queued || entry.job))
+            add(key.first, entry.job ? "cooking" : "queued to cook");
+    }
+    for (const auto& [key, due] : rereads){
+        auto it = entries.find(key);
+        if (it != entries.end() && it->second.shownRaw)
+            add(key.first, "cooking again in a moment");
+    }
+    for (const std::shared_ptr<SwapIn>& swap : swaps)
+        add(swap->assetPath, "cooked, swapping in");
+    if (describe && count > 0){
+        *describe = std::to_string(count) + " texture cook(s) to show: ";
+        for (size_t i = 0; i < names.size(); i++)
+            *describe += (i ? ", " : "") + names[i];
+        if (count > names.size())
+            *describe += " and " + std::to_string(count - names.size()) + " more";
+    }
+    return count;
 }
 
 bool TextureCookQueue::isBusy() const{
@@ -1004,6 +1049,10 @@ void TextureCookQueue::collectJobs(){
                     state.error = job->result.error;
                     state.plan = job->result.plan;
                 }
+                // a shown texture's cook ended: its swap (started below) counts from now, and a
+                // failed, cancelled or vanished cook leaves the raw image as it is; only a re-read
+                // keeps it pending (pendingShownReplacements)
+                entry.shownRaw = entry.shownRaw && reread;
             }
         }
         if (planned)
