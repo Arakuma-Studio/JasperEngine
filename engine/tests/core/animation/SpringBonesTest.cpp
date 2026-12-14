@@ -159,12 +159,10 @@ TEST(SpringBones, SubStepsMatchAcrossFrameRates){
         const SpringBonePose pose = straightPose(4);
         sim.setAnimated(pose);
         sim.advance(0.0f, loose(), {}, 1.0f, Vector3(0, 0, 0));
-        double time = 0.0;
         const int frames = (int)std::lround(2.0 * fps);
         for (int i = 0; i < frames; i++){
             sim.setAnimated(pose);
             sim.advance(1.0f / fps, loose(), {}, 1.0f, i == 0 ? Vector3(0, 0, 2) : Vector3(0, 0, 0));
-            time += 1.0 / fps;
         }
         return sim.display;
     };

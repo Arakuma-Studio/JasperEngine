@@ -131,7 +131,9 @@ Each issue is **kept** (preserved) or **dropped**:
   whose value does not read (an unknown enum name, text where a number goes): the field shows
   its default and the original text is written back for as long as you do not change that
   field. A component that cannot be read at all is kept but not loaded (a Transform gets a
-  default so the hierarchy stays). Duplicate, copy/paste, undo and prefab Apply carry kept data
+  default so the hierarchy stays). An inline particle effect that does not read is such a field:
+  the Inspector, the particle tools and every other edit of the effect refuse it rather than
+  start from the default effect, so only replacing the effect whole changes it. Duplicate, copy/paste, undo and prefab Apply carry kept data
   along.
 - **Dropped, lost by the next save:** a GameObject `type` other than `Entity`, an unknown key
   nested inside a component (`submeshes[0].glint`), an unknown component in a prefab override,
