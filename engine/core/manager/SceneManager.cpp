@@ -45,7 +45,10 @@ std::string SceneManager::buildProfileName;
 std::vector<uint32_t> SceneManager::buildProfileScenes;
 bool SceneManager::buildProfileScenesSet = false;
 std::optional<uint32_t> SceneManager::pendingId;
-std::map<uint32_t, Scene*> SceneManager::scenePtrs;
+std::map<uint32_t, Scene*>& SceneManager::scenePtrs() {
+    static auto* value = new std::map<uint32_t, Scene*>();
+    return *value;
+}
 bool SceneManager::factoryRunning = false;
 std::vector<Scene*> SceneManager::unloadingScenes;
 
@@ -71,7 +74,10 @@ std::vector<std::pair<uint32_t, double>> SceneManager::additiveLoading;
 Scene* SceneManager::persistentScene = nullptr;
 std::function<Scene*()> SceneManager::persistentCreate;
 std::function<void(Scene*)> SceneManager::persistentDestroy;
-std::vector<SceneManager::PendingMove> SceneManager::pendingMoves;
+std::vector<SceneManager::PendingMove>& SceneManager::pendingMoves() {
+    static auto* value = new std::vector<SceneManager::PendingMove>();
+    return *value;
+}
 bool SceneManager::flushingMoves = false;
 int SceneManager::startingScenes = 0;
 
@@ -1026,7 +1032,7 @@ std::string SceneManager::getSceneName(uint32_t id) {
 
 std::string SceneManager::getSceneNameOf(const Scene* scene) {
     if (!scene) return "";
-    for (const auto& [id, ptr] : scenePtrs) {
+    for (const auto& [id, ptr] : scenePtrs()) {
         if (ptr == scene) return getSceneName(id);
     }
     return "";
@@ -1034,7 +1040,7 @@ std::string SceneManager::getSceneNameOf(const Scene* scene) {
 
 uint32_t SceneManager::getSceneIdOf(const Scene* scene) {
     if (!scene) return 0;
-    for (const auto& [id, ptr] : scenePtrs) {
+    for (const auto& [id, ptr] : scenePtrs()) {
         if (ptr == scene) return id;
     }
     return 0;
@@ -1068,7 +1074,7 @@ void SceneManager::clearAll() {
     entries.clear();
     currentId = 0;
     pendingId.reset();
-    scenePtrs.clear();
+    scenePtrs().clear();
 
     loadingSceneId = 0;
     loadingDelay = 0.0f;
@@ -1089,31 +1095,31 @@ void SceneManager::clearAll() {
 
 void SceneManager::setScenePtr(uint32_t id, Scene* scene) {
     if (scene) {
-        scenePtrs[id] = scene;
+        scenePtrs()[id] = scene;
     } else {
-        scenePtrs.erase(id);
+        scenePtrs().erase(id);
     }
 }
 
 Scene* SceneManager::getScenePtr(uint32_t id) {
-    auto it = scenePtrs.find(id);
-    return (it != scenePtrs.end()) ? it->second : nullptr;
+    auto it = scenePtrs().find(id);
+    return (it != scenePtrs().end()) ? it->second : nullptr;
 }
 
 void SceneManager::removeScenePtr(uint32_t id) {
-    scenePtrs.erase(id);
+    scenePtrs().erase(id);
 }
 
 void SceneManager::forgetScenePtr(const Scene* scene) {
-    for (auto it = scenePtrs.begin(); it != scenePtrs.end();) {
-        it = it->second == scene ? scenePtrs.erase(it) : std::next(it);
+    for (auto it = scenePtrs().begin(); it != scenePtrs().end();) {
+        it = it->second == scene ? scenePtrs().erase(it) : std::next(it);
     }
 }
 
 std::vector<Scene*> SceneManager::getScenePtrs() {
     std::vector<Scene*> scenes;
-    scenes.reserve(scenePtrs.size());
-    for (const auto& pair : scenePtrs) {
+    scenes.reserve(scenePtrs().size());
+    for (const auto& pair : scenePtrs()) {
         scenes.push_back(pair.second);
     }
     return scenes;
@@ -1195,9 +1201,9 @@ void SceneManager::raisePersistentScene() {
 void SceneManager::destroyPersistentScene() {
     Scene* scene = persistentScene;
     // moves to or from it end here
-    pendingMoves.erase(std::remove_if(pendingMoves.begin(), pendingMoves.end(), [scene](const PendingMove& move) {
+    pendingMoves().erase(std::remove_if(pendingMoves().begin(), pendingMoves().end(), [scene](const PendingMove& move) {
         return scene && (move.to == scene || move.from == scene);
-    }), pendingMoves.end());
+    }), pendingMoves().end());
     if (!scene) {
         return;
     }
@@ -1239,11 +1245,11 @@ bool SceneManager::queueMove(Scene* from, Entity root, Scene* to, const char* ca
     }
 
     // a move of it queued before is replaced
-    pendingMoves.erase(std::remove_if(pendingMoves.begin(), pendingMoves.end(), [from, root](const PendingMove& move) {
+    pendingMoves().erase(std::remove_if(pendingMoves().begin(), pendingMoves().end(), [from, root](const PendingMove& move) {
         return move.from == from && move.root == root;
-    }), pendingMoves.end());
+    }), pendingMoves().end());
     if (to != from) {
-        pendingMoves.push_back({from, root, to});
+        pendingMoves().push_back({from, root, to});
     }
     return true;
 }
@@ -1259,9 +1265,9 @@ bool SceneManager::dontDestroyOnLoad(Scene* scene, Entity root) {
     }
     if (persistentScene && scene == persistentScene) {
         // a move out of it asked for this frame is called off: it stays
-        pendingMoves.erase(std::remove_if(pendingMoves.begin(), pendingMoves.end(), [scene, root](const PendingMove& move) {
+        pendingMoves().erase(std::remove_if(pendingMoves().begin(), pendingMoves().end(), [scene, root](const PendingMove& move) {
             return move.from == scene && move.root == root;
-        }), pendingMoves.end());
+        }), pendingMoves().end());
         return true;
     }
     if (isPersistent(scene, root)) {
@@ -1283,14 +1289,14 @@ bool SceneManager::isPersistent(Scene* scene, Entity entity) {
     }
     if (persistentScene && scene == persistentScene) {
         // ...unless its root is about to move out (moveGameObjectToScene)
-        for (const PendingMove& move : pendingMoves) {
+        for (const PendingMove& move : pendingMoves()) {
             if (move.from == scene && isInHierarchyOf(scene, entity, move.root)) {
                 return false;
             }
         }
         return true;
     }
-    for (const PendingMove& move : pendingMoves) {
+    for (const PendingMove& move : pendingMoves()) {
         if (move.to == persistentScene && move.from == scene && isInHierarchyOf(scene, entity, move.root)) {
             return true;
         }
@@ -1307,12 +1313,12 @@ bool SceneManager::moveGameObjectToScene(Scene* from, Entity root, Scene* to) {
 }
 
 void SceneManager::flushPersistentMoves() {
-    if (flushingMoves || pendingMoves.empty()) {
+    if (flushingMoves || pendingMoves().empty()) {
         return;
     }
     flushingMoves = true;
     std::vector<PendingMove> moves;
-    moves.swap(pendingMoves);
+    moves.swap(pendingMoves());
     for (const PendingMove& move : moves) {
         // destroyed meanwhile: the destroy wins
         if (!move.from || !move.to || move.from == move.to || !move.from->isEntityCreated(move.root)) {
@@ -1340,16 +1346,16 @@ void SceneManager::flushPersistentMoves() {
 
 bool SceneManager::hasPendingMoves(Scene* scene) {
     if (!scene) {
-        return !pendingMoves.empty();
+        return !pendingMoves().empty();
     }
-    return std::any_of(pendingMoves.begin(), pendingMoves.end(), [scene](const PendingMove& move) {
+    return std::any_of(pendingMoves().begin(), pendingMoves().end(), [scene](const PendingMove& move) {
         return move.from == scene || move.to == scene;
     });
 }
 
 std::vector<std::pair<Scene*, Entity>> SceneManager::getPendingPersistentRoots() {
     std::vector<std::pair<Scene*, Entity>> roots;
-    for (const PendingMove& move : pendingMoves) {
+    for (const PendingMove& move : pendingMoves()) {
         if (persistentScene && move.to == persistentScene) {
             roots.push_back({move.from, move.root});
         }
@@ -1361,9 +1367,9 @@ void SceneManager::forgetPendingMoves(Scene* scene) {
     if (!scene) {
         return;
     }
-    pendingMoves.erase(std::remove_if(pendingMoves.begin(), pendingMoves.end(), [scene](const PendingMove& move) {
+    pendingMoves().erase(std::remove_if(pendingMoves().begin(), pendingMoves().end(), [scene](const PendingMove& move) {
         return move.from == scene || move.to == scene;
-    }), pendingMoves.end());
+    }), pendingMoves().end());
     // deleted by someone else (its factory's owner): never reached again
     if (scene == persistentScene) {
         persistentScene = nullptr;

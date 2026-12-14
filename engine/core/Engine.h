@@ -356,8 +356,10 @@ namespace jasperengine {
         friend struct EngineTestAccess;
 
         //-----JasperEngine config-----
-        static std::vector<Scene*> scenes;
-        static std::unordered_set<Scene*> oneTimeScenes;
+        // The scene lists and their mutex are never destroyed: a game's global Scene, made before
+        // this class's statics, leaves them in the exit handlers (Scene::~Scene)
+        static std::vector<Scene*>& sceneList();
+        static std::unordered_set<Scene*>& oneTimeScenes();
 
         static Scene* mainScene;
         
@@ -520,7 +522,7 @@ namespace jasperengine {
         // it, so it can still touch scenes/oneTimeScenes while a worker thread is inside
         // executeSceneOnce(). This mutex is what actually guards those two containers.
         // Never block on drawSemaphore while holding it.
-        static std::mutex sceneListMutex;
+        static std::mutex& sceneListMutex();
 
         static Framebuffer* framebuffer;
         // stacked scenes draw here so the frame keeps a single swapchain pass, and so does the
