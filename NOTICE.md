@@ -605,6 +605,21 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## Screen Space Ambient Occlusion
+
+[CORTAO 1.0.3](https://github.com/theagentd/CORTAO/tree/420b168d88dd6f9276077ba62f3711cac9d7b46c),
+MIT, Copyright (c) 2026 Daniel Isheden. The full notice is in
+[`engine/shaderlib/LICENSE.CORTAO.txt`](engine/shaderlib/LICENSE.CORTAO.txt).
+Every player links the occluder table, including builds that omit the CORTAO shaders.
+Games and downloadable player and engine library archives carry `licenses/CORTAO-LICENSE.txt`.
+
+- `engine/shaderlib/cortao.frag` adapts the sampling spiral, projection and radius calculations,
+  slope correction, circular occluder masks and bent directions from `src/CORTAOParameters.h`
+  and `src/shaders/CORTAOMainPass.h` to a fragment shader with JasperEngine's depth and normal inputs.
+- `tools/gen_cortao_lut.py` converts `tables/occluder/24x24x16x16_R16_UINT.bin` from that
+  revision to `engine/core/render/CortaoLut.h`. It preserves all 9,216 little-endian 16-ray
+  masks in table order. The GPU texture stores each mask's low byte in red and high byte in green.
+
 ## Visual Effects
 
 Ported or copied, each file keeping the original notice next to ours (the JSON and `.vfx` data, which

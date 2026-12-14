@@ -32,11 +32,13 @@
 #include "Export.h"
 
 // The engine build this library is made for: the editor's version string (git describe:
-// version tag, commit, dirty flag). The engine's TU gets it from CMake, the editor from
-// EditorVersion.h, the generated script sources from the editor that writes them.
+// version tag, commit, dirty flag). The engine's and editor's fingerprint TUs get
+// JASPERENGINE_ABI_VERSION from CMake; generated script sources get it from the editor
+// that writes them. (EditorVersion.h exposes a runtime function so version bumps do not
+// invalidate editor TU caches, so ToolchainFingerprint.h must not expand it in constexpr.)
 #ifndef JASPERENGINE_ABI_VERSION
-#  ifdef JASPERENGINE_EDITOR_VERSION
-#    define JASPERENGINE_ABI_VERSION JASPERENGINE_EDITOR_VERSION
+#  ifdef JASPERENGINE_EDITOR_VERSION_LITERAL
+#    define JASPERENGINE_ABI_VERSION JASPERENGINE_EDITOR_VERSION_LITERAL
 #  else
 #    define JASPERENGINE_ABI_VERSION "unknown"
 #  endif

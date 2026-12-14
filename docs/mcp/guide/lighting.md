@@ -1,4 +1,4 @@
-# Lighting: tiles, capsule and contact shadows, OIT, hair, area lights, IES profiles, sky, light effects
+# Lighting, ambient occlusion (Classic, CORTAO, baked AO), tiles, capsule and contact shadows, OIT, hair, area lights, IES profiles, sky and light effects
 
 For agents: what to set and how to check it. The full reference is `docs/rendering/lighting.md`.
 
@@ -71,6 +71,106 @@ For agents: what to set and how to check it. The full reference is `docs/renderi
   turns GPU timing on).
 - A capsule character's moves leave `get_shadow_stats` `passes` at 0 with `capsules_only`.
 - Look at it: `screenshot`.
+
+## Screen space ambient occlusion (SSAO)
+
+For moving contacts, use `ssao_*` scene settings outside `post_processing`. Both methods
+use visible depth and shade indirect light on Lit surfaces. For offscreen walls, bake AO.
+
+1. Read `get_scene_settings` with explicit `names` and `detail:true` for defaults, options
+   and `applies_when`. To try CORTAO in one undo step, call `set_scene_settings` in edit
+   mode. Keep the existing `ssao_radius` (world units) and `ssao_intensity` if positive.
+   Otherwise include positive values in the same call.
+
+   ```json
+   {"settings":{"ssao_enabled":true,"ssao_method":"cortao","ssao_quality":"medium"}}
+   ```
+
+2. Take a `screenshot` of `view:"game"`, then read `get_render_stats {view:"game"}` in
+   `profiling`. Check `ssao.valid`, `active` and `receivers`. Each Lit submesh submitted with
+   AO counts, even within a batch. Rejected draws do not count.
+   Compare `requested` with `effective` and `requested_quality` with `quality` and
+   `samples`. If inactive, read `reason`. For `tier_disabled`, check `get_device_info`
+   (Low turns off both methods by default). Simulation applies in Play. Restore the
+   original `simulation` after a device trial.
+3. If AO drew, inspect screen visibility alone with `capture_pass_output` in the same `view`,
+   `pass` set to the returned `ssao.final_pass` and `mode:"visibility"`. White is open
+   and black is fully occluded.
+   Compare `ssao.raw_pass` before filtering. The Scene draw mode `ambient_occlusion`
+   shows material AO.
+4. To revert a trial that made an undo step, pass the edit's `undo.id` to `undo` as
+   `expect_top_id` in the same scene.
+
+If a baked crease gets too dark, set `ssao_combine:"minimum"` (default `"multiply"`).
+If `ssao.next` mentions Cavity, compare with `post_processing.cavity_enabled` off.
+`ssao_bias` applies only to `"classic"` (default method). With CORTAO, `ssao_quality`
+low/medium/high requests 8/12/16 samples. Try `ssao_temporal` for shimmer,
+`ssao_half_resolution` to reduce the pixel count, `ssao_depth_pyramid` for a wide radius
+and `ssao_bent_normals` for directional sky lighting.
+
+## Baked ambient occlusion
+
+For static contacts from any camera, enable `meshes` with `tool_groups` in edit mode.
+Use `scope:"self"` for the target alone or `"scene"` to include static meshes with both
+`contributeBakedLighting` and `castShadows` enabled. Set `distance` in world units.
+Repeat after moving a wall. `bake_lighting` and its clear mode leave both AO outputs alone.
+
+For a receiver with Instanced Mesh enabled, use `scope:"self"` for a shared vertex mask
+or AO texture. Use separate meshes for distinct world contacts. In `"scene"` scope,
+visible instances with both flags enabled can cast AO on other receivers.
+
+To check for duplicate AO, read `vertex_colors[].occlusion_channels` in `get_entity`.
+On that target's `mesh`, read `submeshes[0].material` with `get_entity` (replace 0 with
+`mesh_submesh`) and check `occlusionTexture`. Lit multiplies the map and vertex mask
+before applying `ssao_combine`. Avoid baking the same contact into both.
+
+### Vertex colors
+
+1. Read `get_entity` in edit mode. Each `vertex_colors` target lists the Lit mask in
+   `occlusion_channels`. For one channel, use it. If several are mapped, check which to
+   replace. For an empty string, A is available for automatic setup only when
+   `can_use_alpha_for_occlusion` is true. Otherwise check the material and existing paint.
+   A preview needs no material changes. To set up A for display, use `set_properties`
+   on the target's `mesh` with these `values`, replacing 0 with `mesh_submesh`. RGB keeps its tint.
+
+   ```json
+   {"mesh":{"submeshes[0].material.pbr.vertexColor.use":"masks","submeshes[0].material.pbr.vertexColor.a":"occlusion"}}
+   ```
+
+2. Preview the mapped channel with `edit_mesh_colors` on the original entity. Use the
+   target's `index` and replace `a` with its channel. Inspect `targets[].stats.after` before
+   applying the same call without `dry_run`.
+
+   ```json
+   {"entity":"Floor","targets":[0],"dry_run":true,"ops":[{"op":"bake_ao","channels":"a","scope":"scene","distance":1,"rays":64,"seed":0}]}
+   ```
+
+3. Check `sample_mesh_colors` stats. A value of 1 is open, 0 fully occluded. For a visual check,
+   set `set_scene_camera` display to `{"draw_mode":"vertex_color","vertex_color_channel":"a"}`
+   for channel A, take a Scene screenshot and restore the previous display.
+
+### AO texture
+
+For a sparse floor, trace per UV texel with `bake_mesh_colors`. Pick one
+`vertex_colors` target by `index` from `get_entity`. Use UV0 or UV1 with non-overlapping
+charts inside 0..1. If a built-in primitive uses generated UV1, keep its
+`contributeBakedLighting` on to retain that UV set. Preview without writing a file
+or changing the material.
+
+```json
+{"entity":"Floor","target":0,"output":"ambient_occlusion","uv_set":0,"size":512,"padding":4,"scope":"scene","distance":1,"rays":64,"seed":0,"dry_run":true,"wait":true}
+```
+
+1. Check the image, `covered` texels and `stats` (visibility before padding). If all white,
+   check the nearby meshes' flags and `distance`.
+2. Keep the same bake settings and repeat with `dry_run:false`, `expected_hash` set to the
+   preview's `hash` and a new project-relative `.png` `path` inside the assets folder (e.g.
+   `"assets/textures/FloorAO.png"` if the folder is `assets/`). Set `assign:false` to keep
+   the material unchanged. A hash mismatch needs a fresh preview.
+3. Default assignment needs `receiveLights: true` on the target mesh, local built-in Lit, an empty
+   occlusion slot, Stochastic Tiling off and full texture rectangles on all instances.
+   With UV0, also use untransformed UVs and disable Hex Tiling. Check `assigned` in the result.
+   Undoing assignment leaves the PNG.
 
 ## Baked lighting
 

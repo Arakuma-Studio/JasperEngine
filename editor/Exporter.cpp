@@ -733,15 +733,6 @@ namespace {
         plist.insert(dictEnd, text);
     }
 
-    // App Transport Security from Project Settings > Player > Allow Insecure HTTP. Apple ignores
-    // NSAllowsArbitraryLoads when NSAllowsLocalNetworking is there too, so only one is written:
-    // arbitrary loads (any http://, localhost included) or local networking alone.
-    void writeAppTransportSecurity(std::string& plist, bool allowInsecureHttp) {
-        replacePlistDictValue(plist, "NSAppTransportSecurity", allowInsecureHttp
-            ? "\t\t<key>NSAllowsArbitraryLoads</key>\n\t\t<true/>\n"
-            : "\t\t<key>NSAllowsLocalNetworking</key>\n\t\t<true/>\n");
-    }
-
     std::array<int, 4> parseWindowsVersion(const std::string& value) {
         std::array<int, 4> parts{1, 0, 0, 0};
         size_t start = 0;
@@ -1610,6 +1601,8 @@ void editor::Exporter::runExport() {
     if (!writeEffectLicense()) return;
     if (config.mode == ExportMode::SourceCode) {
         if (isCancelled()) { setError("Build cancelled"); return; }
+        // Xcode enumerates the cooked resource folders, including the staged notices.
+        if (!writeAppleProjectSettings()) return;
         if (!collectSourceResourcePack()) return;
     }
 
@@ -5924,7 +5917,6 @@ bool editor::Exporter::copyEngine() {
             return false;
         }
         if (!writeAndroidProjectSettings()) return false;
-        if (!writeAppleProjectSettings()) return false;
     }
 
     // The SDK "shaders" dir holds only stub headers (getBase64Shader returning
@@ -6472,12 +6464,12 @@ std::string editor::Exporter::scriptVideoUrlFile(const std::filesystem::path& ro
 
 // The first scene or prefab file of the project with a Video Player whose url is an http(s) URL
 // (the scene files' text: unloaded scenes count too); "" when there is none
-std::string editor::Exporter::videoUrlScene() const {
+std::string editor::Exporter::videoUrlScene(const Project& project) {
     std::vector<fs::path> files;
-    for (const SceneProject& sceneProject : project->getScenes())
+    for (const SceneProject& sceneProject : project.getScenes())
         files.push_back(sceneProject.filepath);
     std::error_code ec;
-    for (watch::LinkedDirectoryIterator it(project->getAssetsPath(), fs::directory_options::none, ec), end; !ec && it != end; it.increment(ec)) {
+    for (watch::LinkedDirectoryIterator it(project.getAssetsPath(), fs::directory_options::none, ec), end; !ec && it != end; it.increment(ec)) {
         if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
         if (it->is_regular_file(ec) && Util::isPrefabFile(it->path().string()))
             files.push_back(it->path());
@@ -6491,6 +6483,73 @@ std::string editor::Exporter::videoUrlScene() const {
             return FileUtils::pathToUtf8(file.filename());
     }
     return "";
+}
+
+std::vector<std::string> editor::Exporter::androidManifestPermissions(const Project& project, const AndroidProjectSettings& android,
+                                                                      bool development, const fs::path& codeRoot,
+                                                                      const std::vector<fs::path>& codeDirs, bool report) {
+    // INTERNET: Internet Access "require", the permission ticked, or Http in the shipped code
+    // (Lua, HTML UI Lua, C++ scripts)
+    bool internet = android.permissions.count("internet") > 0 || android.internetAccess == AndroidInternetAccess::Require;
+    // a Development Build's player opens the remote console's loopback listener, which Android allows
+    // only with INTERNET (a normal permission: nothing is asked)
+    // (docs/specs/console-variables-and-remote-console.md R22)
+    if (!internet && development) {
+        internet = true;
+        if (report) Out::info("Android: added INTERNET (a Development Build's remote console listens on 127.0.0.1)");
+    }
+    if (!internet) {
+        std::vector<fs::path> shipped;
+        for (const fs::path& dir : codeDirs) ExportFeatureScan::collect(codeRoot, dir, shipped);
+        const std::vector<ExportFeatureScan::Use> uses = ExportFeatureScan::scanFiles(codeRoot, shipped, {ExportFeatureScan::http()});
+        if (!uses.empty()) {
+            internet = true;
+            if (report) {
+                Out::info("Android: added INTERNET (Http used in %s%s)", uses[0].file.c_str(),
+                          uses[0].files > 1 ? (" and " + std::to_string(uses[0].files - 1) + " more").c_str() : "");
+            }
+        } else if (const std::string video = videoUrlScene(project); !video.empty()) {
+            // a Video Player playing an http(s) URL (its media cache downloads it)
+            internet = true;
+            if (report) Out::info("Android: added INTERNET (a Video Player plays a URL in %s)", video.c_str());
+        } else if (const std::string script = scriptVideoUrlFile(codeRoot, shipped); !script.empty()) {
+            // a script setting a Video Player's url, or an HTML <video> of an http(s) URL
+            internet = true;
+            if (report) Out::info("Android: added INTERNET (a video URL may be played from %s)", script.c_str());
+        } else if (report) {
+            // a native plugin's own networking is invisible to the scan
+            std::error_code pluginError;
+            if (fs::is_directory(project.getProjectPath() / "plugins" / "native", pluginError)) {
+                Out::warning("project.yaml:1: warning: Android export without the INTERNET permission: no Lua or C++ uses Http, "
+                             "but the project has native plugins (plugins/native). If they use the network, set "
+                             "Project Settings > Android > Internet Access to Require (android.internet_access: require)");
+            }
+        }
+    }
+
+    // what the scripts' platform services need, on top of the chosen permissions
+    std::set<std::string> permissions = android.permissions;
+    const ScriptServiceUse serviceUse = scanScriptServiceUse(webSourceRoots(&project));
+    if (serviceUse.vibrate && permissions.insert("vibrate").second && report) {
+        Out::info("Android: added the VIBRATE permission (System.vibrate in %s)", serviceUse.vibrateFile.filename().string().c_str());
+    }
+    // with INTERNET, ACCESS_NETWORK_STATE is declared anyway (below)
+    if (serviceUse.reachability && !internet && permissions.insert("access_network_state").second && report) {
+        Out::info("Android: added the ACCESS_NETWORK_STATE permission (System.getInternetReachability in %s)",
+                  serviceUse.reachabilityFile.filename().string().c_str());
+    }
+    std::vector<std::string> names;
+    if (internet) {
+        names.push_back("android.permission.INTERNET");
+        // a normal permission (no prompt): lets Http tell "offline" from a DNS failure
+        names.push_back("android.permission.ACCESS_NETWORK_STATE");
+    }
+    for (const std::string& permission : permissions) {
+        // declared above, once
+        if (permission == "internet" || (internet && permission == "access_network_state")) continue;
+        if (const char* manifestName = androidPermissionManifestName(permission)) names.push_back(std::string("android.permission.") + manifestName);
+    }
+    return names;
 }
 
 bool editor::Exporter::writeAndroidProjectSettings() {
@@ -6625,81 +6684,18 @@ bool editor::Exporter::writeAndroidProjectSettings() {
         }
     }
 
-    // INTERNET: Internet Access "require", the permission ticked, or Http in the exported code
-    // (Lua, HTML UI Lua, C++ scripts)
-    const bool internetTicked = android.permissions.count("internet") > 0;
-    bool internet = internetTicked || android.internetAccess == AndroidInternetAccess::Require;
-    // a Development Build's player opens the remote console's loopback listener, which Android allows
-    // only with INTERNET (a normal permission: nothing is asked); as the prebuilt packager does
-    // (docs/specs/console-variables-and-remote-console.md R22)
-    if (!internet && (config.developmentBuild || config.buildType == "Debug")) {
-        internet = true;
-        Out::info("Android: added INTERNET (a Development Build's remote console listens on 127.0.0.1)");
-    }
-    if (!internet) {
-        // what the build packs and compiles: the Lua and asset trees (HTML UI documents) and the
-        // C++ scripts, as they are in the export folder (a file an earlier export left there
-        // ships too); not the generated sources, which call Http themselves
-        const fs::path exportRoot = getExportProjectRoot();
-        std::vector<fs::path> shipped;
-        ExportFeatureScan::collect(exportRoot, exportRoot / "lua", shipped);
-        ExportFeatureScan::collect(exportRoot, exportRoot / "assets", shipped);
-        ExportFeatureScan::collect(exportRoot, exportRoot / "scripts", shipped);
-        const std::vector<ExportFeatureScan::Use> uses = ExportFeatureScan::scanFiles(exportRoot, shipped, {ExportFeatureScan::http()});
-        if (!uses.empty()) {
-            internet = true;
-            Out::info("Android: added INTERNET (Http used in %s%s)", uses[0].file.c_str(),
-                      uses[0].files > 1 ? (" and " + std::to_string(uses[0].files - 1) + " more").c_str() : "");
-        } else if (const std::string video = videoUrlScene(); !video.empty()) {
-            // a Video Player playing an http(s) URL (its media cache downloads it)
-            internet = true;
-            Out::info("Android: added INTERNET (a Video Player plays a URL in %s)", video.c_str());
-        } else if (const std::string script = scriptVideoUrlFile(exportRoot, shipped); !script.empty()) {
-            // a script setting a Video Player's url, or an HTML <video> of an http(s) URL
-            internet = true;
-            Out::info("Android: added INTERNET (a video URL may be played from %s)", script.c_str());
-        } else {
-            // a native plugin's own networking is invisible to the scan
-            std::error_code pluginError;
-            if (fs::is_directory(project->getProjectPath() / "plugins" / "native", pluginError)) {
-                Out::warning("project.yaml:1: warning: Android export without the INTERNET permission: no Lua or C++ uses Http, "
-                             "but the project has native plugins (plugins/native). If they use the network, set "
-                             "Project Settings > Android > Internet Access to Require (android.internet_access: require)");
-            }
-        }
-    }
-
     std::string manifest;
     manifest += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
     manifest += nativeExport.needsToolsNamespace
         ? "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n    xmlns:tools=\"http://schemas.android.com/tools\">\n\n"
         : "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n\n";
     bool wrotePermission = false;
-    // what the scripts' platform services need, on top of the chosen permissions
-    std::set<std::string> permissions = android.permissions;
-    const ScriptServiceUse serviceUse = scanScriptServiceUse(webSourceRoots(project));
-    if (serviceUse.vibrate && permissions.insert("vibrate").second) {
-        Out::info("Android: added the VIBRATE permission (System.vibrate in %s)", serviceUse.vibrateFile.filename().string().c_str());
-    }
-    // with INTERNET, ACCESS_NETWORK_STATE is written anyway (below)
-    if (serviceUse.reachability && !internet && permissions.insert("access_network_state").second) {
-        Out::info("Android: added the ACCESS_NETWORK_STATE permission (System.getInternetReachability in %s)",
-                  serviceUse.reachabilityFile.filename().string().c_str());
-    }
-    if (internet) {
-        manifest += "    <uses-permission android:name=\"android.permission.INTERNET\" />\n";
-        // a normal permission (no prompt): lets Http tell "offline" from a DNS failure
-        manifest += "    <uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\" />\n";
-        wrotePermission = true;
-    }
-    for (const std::string& permission : permissions) {
-        // written above, once
-        if (permission == "internet" || (internet && permission == "access_network_state")) continue;
-        const char* manifestName = androidPermissionManifestName(permission);
-        if (!manifestName) continue;
-        manifest += "    <uses-permission android:name=\"android.permission.";
-        manifest += manifestName;
-        manifest += "\" />\n";
+    // what the build packs and compiles, as it is in the export folder (a file an earlier export
+    // left there ships too); not the generated sources, which call Http themselves
+    const fs::path exportRoot = getExportProjectRoot();
+    for (const std::string& permission : androidManifestPermissions(*project, android, config.developmentBuild || config.buildType == "Debug",
+                                                                    exportRoot, {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"})) {
+        manifest += "    <uses-permission android:name=\"" + permission + "\" />\n";
         wrotePermission = true;
     }
     // Project Settings > Native Plugins > Android: permissions by full name, then raw XML
@@ -6760,18 +6756,7 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     // The cleartext policy Http enforces itself (player.allow_insecure_http), declared to Android
     // too: localhost / 127.0.0.1 always, other hosts only when insecure HTTP is allowed
     {
-        const bool cleartext = settings->getApplicationSettings().allowInsecureHttp;
-        std::string config;
-        config += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
-        config += "<!-- Written by the export from Project Settings > Player > Allow Insecure HTTP -->\n";
-        config += "<network-security-config>\n";
-        config += std::string("    <base-config cleartextTrafficPermitted=\"") + (cleartext ? "true" : "false") + "\"/>\n";
-        config += "    <domain-config cleartextTrafficPermitted=\"true\">\n";
-        config += "        <domain includeSubdomains=\"false\">localhost</domain>\n";
-        config += "        <domain includeSubdomains=\"false\">127.0.0.1</domain>\n";
-        config += "        <domain includeSubdomains=\"false\">::1</domain>\n";
-        config += "    </domain-config>\n";
-        config += "</network-security-config>\n";
+        const std::string config = androidNetworkSecurityConfig(settings->getApplicationSettings().allowInsecureHttp);
         const fs::path xmlDir = androidAppDir / "src" / "main" / "res" / "xml";
         std::error_code xmlError;
         fs::create_directories(xmlDir, xmlError);
@@ -7451,7 +7436,7 @@ bool editor::Exporter::addXcodeProjectContent(std::string& xcodeProject) {
         const char* type;
     };
     const std::vector<Item> items = {{"content/scenes", "scenes", "folder"}, {"content/prefabs", "prefabs", "folder"},
-                                     {"content/game.json", "game.json", "text.json"}};
+                                     {"content/licenses", "licenses", "folder"}, {"content/game.json", "game.json", "text.json"}};
     std::string fileReferences, buildFiles;
     std::vector<std::string> groupEntries;
     std::map<std::string, std::vector<std::string>> resources;
@@ -8284,6 +8269,8 @@ bool editor::Exporter::addNativeToIosPlayer(const fs::path& projectDir) {
         return false;
     }
     if (!plist.empty()) {
+        // App Transport Security (Player > Allow Insecure HTTP), then the entries, as the source export writes them
+        writeAppTransportSecurity(plist, settings->getApplicationSettings().allowInsecureHttp);
         writeNativePlistEntries(plist, ios.plistEntries, ios.plistXml);
         if (FileUtils::writeFile(plistFile, plist) == FileUtils::WriteResult::Failed) {
             setError("Cannot write " + plistFile.string());
@@ -8819,6 +8806,10 @@ const char* editor::Exporter::dynamicLightingLicensePath() {
     return "licenses/dynamiclighting-LICENSE.txt";
 }
 
+const char* editor::Exporter::cortaoLicensePath() {
+    return "licenses/CORTAO-LICENSE.txt";
+}
+
 const char* editor::Exporter::vfxLicensePath() {
     return "licenses/vfx-lab-LICENSE.txt";
 }
@@ -8932,12 +8923,44 @@ bool editor::Exporter::writeEffectLicense() {
         setError("The Dynamic Lighting notice: " + error);
         return false;
     }
+    // The occluder table is in the renderer independently of the selected shader keys.
+    if (!writeNotice(true, config.targetDir, cortaoLicensePath(), shaderlib / "LICENSE.CORTAO.txt", error)) {
+        setError("The CORTAO notice: " + error);
+        return false;
+    }
+    // Standalone builds package project/content. Gradle and Web merge it with assets and
+    // lua, as does an unprotected Android Compile build. A single bundle has no notices.
+    const bool sourceExport = config.mode == ExportMode::SourceCode;
+    if ((sourceExport || (androidCompile && !protection)) && (!bundleCook || !bundleCook->bundleOnly)) {
+        const fs::path root = getExportProjectRoot();
+        for (const char* tree : {"assets", "lua"}) {
+            const fs::path path = root / tree / cortaoLicensePath();
+            std::error_code ec;
+            const bool conflict = fs::exists(path.parent_path(), ec) &&
+                                  (!fs::is_directory(path.parent_path(), ec) || fs::exists(path, ec));
+            if (ec) {
+                setError("Failed to inspect " + path.string() + ": " + ec.message());
+                return false;
+            }
+            if (conflict) {
+                setError(std::string("The build reserves ") + cortaoLicensePath() +
+                         " for the CORTAO notice. Rename the conflicting file or folder in " + tree + ".");
+                return false;
+            }
+        }
+        // Android Compile stages the root notice itself in stageAndroidCompileContent.
+        if (sourceExport && !writeNotice(true, root / "content", cortaoLicensePath(), config.targetDir / cortaoLicensePath(), error)) {
+            setError("The CORTAO notice: " + error);
+            return false;
+        }
+    }
     return writeAudioCredits();
 }
 
 bool editor::Exporter::copyLicenses() {
-    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(), dynamicLightingLicensePath(), vfxLicensePath(), "licenses/THIRD-PARTY-AUDIO.txt",
-                                 "licenses/THIRD-PARTY-FONTS.txt"}) {
+    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(),
+                                 dynamicLightingLicensePath(), cortaoLicensePath(), vfxLicensePath(),
+                                 "licenses/THIRD-PARTY-AUDIO.txt", "licenses/THIRD-PARTY-FONTS.txt"}) {
         const fs::path source = config.targetDir / relative;
         const fs::path target = config.destinationDir / relative;
         std::error_code ec;
@@ -8997,6 +9020,29 @@ std::string editor::Exporter::getCMakeGraphicBackend(::jasperengine::ShaderBacke
 
 const char* editor::Exporter::androidPermissionName(const std::string& key) {
     return androidPermissionManifestName(key);
+}
+
+// Apple ignores NSAllowsArbitraryLoads when NSAllowsLocalNetworking is there too, so only one is
+// written: arbitrary loads (any http://, localhost included) or local networking alone
+void editor::Exporter::writeAppTransportSecurity(std::string& plist, bool allowInsecureHttp) {
+    replacePlistDictValue(plist, "NSAppTransportSecurity", allowInsecureHttp
+        ? "\t\t<key>NSAllowsArbitraryLoads</key>\n\t\t<true/>\n"
+        : "\t\t<key>NSAllowsLocalNetworking</key>\n\t\t<true/>\n");
+}
+
+std::string editor::Exporter::androidNetworkSecurityConfig(bool allowInsecureHttp) {
+    std::string config;
+    config += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
+    config += "<!-- Written by the export from Project Settings > Player > Allow Insecure HTTP -->\n";
+    config += "<network-security-config>\n";
+    config += std::string("    <base-config cleartextTrafficPermitted=\"") + (allowInsecureHttp ? "true" : "false") + "\"/>\n";
+    config += "    <domain-config cleartextTrafficPermitted=\"true\">\n";
+    config += "        <domain includeSubdomains=\"false\">localhost</domain>\n";
+    config += "        <domain includeSubdomains=\"false\">127.0.0.1</domain>\n";
+    config += "        <domain includeSubdomains=\"false\">::1</domain>\n";
+    config += "    </domain-config>\n";
+    config += "</network-security-config>\n";
+    return config;
 }
 
 std::string editor::Exporter::escapeXml(const std::string& value) {
@@ -9254,7 +9300,7 @@ std::string editor::Exporter::webTreeRefusal(const std::vector<fs::path>& roots)
 #endif
 }
 
-std::vector<fs::path> editor::Exporter::webSourceRoots(Project* project) {
+std::vector<fs::path> editor::Exporter::webSourceRoots(const Project* project) {
     std::vector<fs::path> roots = {project->getAssetsPath(), project->getLuaPath()};
     for (const fs::path& dir : project->getBuildScriptDirs()) {
         roots.push_back(dir.is_absolute() ? dir : (project->getProjectPath() / dir).lexically_normal());

@@ -214,7 +214,10 @@ namespace jasperengine{
         // the Frame Debugger's preview of one attachment of a pass (one-shot: the next frame's
         // matching pass is copied into the preview texture, or refused with a reason)
         static void requestPassPreview(const PassPreviewRequest& request);
+        static bool isPassPreviewRequested();
         static void cancelPassPreview();
+        // A shared preview consumer only cancels its own pending selection.
+        static void cancelPassPreview(const PassPreviewRequest& expected);
         static PassPreviewResult getPassPreview();
         static TextureRender* getPassPreviewTexture();
         static FramebufferRender* getPassPreviewTarget();

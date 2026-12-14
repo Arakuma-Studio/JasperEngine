@@ -3383,6 +3383,31 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addVariable("HIGH", LitQuality::HIGH)
         .endNamespace();
 
+    // Choose the screen space ambient occlusion algorithm with Scene.ssaoMethod.
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("SSAOMethod")
+        .addVariable("CLASSIC", SSAOMethod::CLASSIC)
+        .addVariable("CORTAO", SSAOMethod::CORTAO)
+        .endNamespace();
+
+    // CORTAO geometry samples per pixel for Scene.ssaoQuality.
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("SSAOQuality")
+        // 8 samples
+        .addVariable("LOW", SSAOQuality::LOW)
+        // 12 samples
+        .addVariable("MEDIUM", SSAOQuality::MEDIUM)
+        // 16 samples
+        .addVariable("HIGH", SSAOQuality::HIGH)
+        .endNamespace();
+
+    // How Scene.ssaoCombine merges screen, material and vertex occlusion.
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("SSAOCombine")
+        .addVariable("MULTIPLY", SSAOCombine::MULTIPLY)
+        .addVariable("MINIMUM", SSAOCombine::MINIMUM)
+        .endNamespace();
+
     // Environment Lighting > Source (Scene.ambientMode)
     luabridge::getGlobalNamespace(L)
         .beginNamespace("AmbientMode")
@@ -4994,9 +5019,27 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addProperty("physics3DSleepThreshold", &Scene::getPhysics3DSleepThreshold, &Scene::setPhysics3DSleepThreshold)
         .addProperty("physics3DSpeculativeDistance", &Scene::getPhysics3DSpeculativeDistance, &Scene::setPhysics3DSpeculativeDistance)
         .addProperty("physics3DCollisionSteps", &Scene::getPhysics3DCollisionSteps, &Scene::setPhysics3DCollisionSteps)
+        // Request screen space ambient occlusion. The device tier can disable it.
         .addProperty("ssaoEnabled", &Scene::isSSAOEnabled, &Scene::setSSAOEnabled)
+        // Screen space method. Defaults to SSAOMethod.CLASSIC. Set ssaoEnabled separately.
+        .addProperty("ssaoMethod", &Scene::getSSAOMethod, &Scene::setSSAOMethod)
+        // Requested CORTAO quality. Defaults to SSAOQuality.MEDIUM. The device tier can cap it.
+        .addProperty("ssaoQuality", &Scene::getSSAOQuality, &Scene::setSSAOQuality)
+        // Multiply visibility by default. SSAOCombine.MINIMUM keeps the darkest of overlapping AO sources.
+        .addProperty("ssaoCombine", &Scene::getSSAOCombine, &Scene::setSSAOCombine)
+        // Use CORTAO bent normals for directional ambient lighting.
+        .addProperty("ssaoBentNormals", &Scene::isSSAOBentNormals, &Scene::setSSAOBentNormals)
+        // Accumulate CORTAO across frames to reduce noise.
+        .addProperty("ssaoTemporal", &Scene::isSSAOTemporal, &Scene::setSSAOTemporal)
+        // Evaluate CORTAO at half width and height.
+        .addProperty("ssaoHalfResolution", &Scene::isSSAOHalfResolution, &Scene::setSSAOHalfResolution)
+        // Sample coarser depth levels for distant CORTAO taps.
+        .addProperty("ssaoDepthPyramid", &Scene::isSSAODepthPyramid, &Scene::setSSAODepthPyramid)
+        // Occlusion radius in world units for either method.
         .addProperty("ssaoRadius", &Scene::getSSAORadius, &Scene::setSSAORadius)
+        // Strength of the screen space occlusion for either method.
         .addProperty("ssaoIntensity", &Scene::getSSAOIntensity, &Scene::setSSAOIntensity)
+        // Classic only. Switching to CORTAO preserves this setting.
         .addProperty("ssaoBias", &Scene::getSSAOBias, &Scene::setSSAOBias)
         .addProperty("meshLodEnabled", &Scene::isMeshLodEnabled, &Scene::setMeshLodEnabled)
         .addProperty("meshLodThreshold", &Scene::getMeshLodThreshold, &Scene::setMeshLodThreshold)
@@ -5050,6 +5093,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
                 return PostProcessingSettings(resolve->resolved);
             return PostProcessingSettings(self->getPostProcessing());
         })
+        // Preview filtered visibility on Lit surfaces. The scene file omits this preview.
         .addProperty("ssaoDebug", &Scene::isSSAODebug, &Scene::setSSAODebug)
         .addProperty("ssrEnabled", &Scene::isSSREnabled, &Scene::setSSREnabled)
         .addProperty("ssrMaxDistance", &Scene::getSSRMaxDistance, &Scene::setSSRMaxDistance)

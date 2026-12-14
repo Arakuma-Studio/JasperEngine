@@ -224,7 +224,7 @@ class NightlyGraphTest(unittest.TestCase):
             self.assertNotIn("smoke", re.search(r"\n    needs: (.*)\n", job(self.nightly, name) + "\n    needs: \n").group(1), name)
         report = job(self.nightly, "report")
         self.assertRegex(report, r"\n    needs: \[[^\]]*\bsmoke\]")
-        self.assertIn('."windows-engine", .smoke)', report)
+        self.assertIn('."windows-engine", .smoke, .parity)', report)
 
     def test_the_artifacts_it_fetches_are_the_release_builds(self):
         release = (ROOT / ".github/workflows/build-release.yml").read_text()

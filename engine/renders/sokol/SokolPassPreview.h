@@ -28,7 +28,7 @@ namespace jasperengine{
     class SokolPassPreview{
     public:
         static void request(const PassPreviewRequest& request);
-        static void cancel();
+        static void cancel(const PassPreviewRequest* expected = nullptr);
         static bool isRequested();
         static PassPreviewResult result();
         // the preview target's colour (the editor shows it, MCP reads it back); null before the first

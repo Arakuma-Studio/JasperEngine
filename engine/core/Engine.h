@@ -748,8 +748,10 @@ namespace jasperengine {
         // What a capture of loaded content waits for (a screenshot, a game test's capture, a
         // recording's frame): no shader or pipeline being made, no texture loading, and no shown
         // texture with a replacement pending (TextureDataPool::getPendingReplacementCount: the
-        // editor's texture cooks, #1001). Not the game's own readiness (areScenesLoaded), which
-        // starts on the images shown now.
+        // editor's texture cooks, #1001), and no shown image replaced by a load in this frame or
+        // the one before (TextureDataPool::getLoadReplacedFrame: the frame may still draw its old
+        // pixels). Not the
+        // game's own readiness (areScenesLoaded), which starts on the images shown now.
         static bool isSettledForCapture();
         // what keeps areScenesLoaded() false, for a person: the shaders still building, each
         // scene's objects not loaded yet (a few, then how many more), its HTML UI documents
