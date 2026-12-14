@@ -226,6 +226,19 @@ namespace jasperengine{
         // the inline frame whose rect a legacy sprite shows, whoever set it (setFrame, a clip, a
         // sprite animation): the first of equal rects; -1 when the rect is none of its frames
         static int shownInlineFrame(const SpriteComponent& sprite, const MeshComponent& mesh);
+        // #1006: the size a sprite draws at in pixels, built or not: width and height, an axis at 0
+        // its native size (the frame shown of its sheet, else of its texture, the file's header
+        // read when the texture is not loaded yet); 0 on an axis with nothing to measure
+        static Vector2 spriteDrawnPixels(const SpriteComponent& sprite, const MeshComponent* mesh);
+        // the same in world units, as the quad (its Size, else the pixels over its Pixels Per Unit)
+        static Vector2 spriteDrawnWorldSize(const SpriteComponent& sprite, const MeshComponent* mesh);
+        // the quad's local bounds around its pivot in world units, unflipped; false with nothing drawn
+        static bool spriteLocalBounds(const SpriteComponent& sprite, const MeshComponent* mesh, Vector2& minOut, Vector2& maxOut);
+        // the same three for a GameObject's Sprite and its mesh (callers need no component header);
+        // (0, 0) and false without a Sprite
+        static Vector2 spriteDrawnPixels(EntityRegistry* registry, Entity entity);
+        static Vector2 spriteDrawnWorldSize(EntityRegistry* registry, Entity entity);
+        static bool spriteLocalBounds(EntityRegistry* registry, Entity entity, Vector2& minOut, Vector2& maxOut);
         // What a Terrain needs of its height and blend maps, whatever a file said: a save and the
         // generated code hold them too (the editor applies them on load and before a save)
         static void applyTerrainMapSettings(TerrainComponent& terrain);
@@ -270,7 +283,7 @@ namespace jasperengine{
         static void restorePbrExtensions(const MaterialPbrExtensions& saved, OutOfLineValue<MaterialPbrExtensions>& loaded);
         // true when a frame of another size needs the sprite rebuilt for its texture scale factor
         static bool changesSpriteInset(const SpriteComponent& sprite, const Rect& oldRect, const Rect& newRect);
-        // true when a sprite sized by its frame (#549, SpriteComponent::isAutoSized) shows a frame of
+        // true when a legacy sprite with a native axis (#549: width or height 0) shows a frame of
         // another size (a normalized rect)
         static bool changesSpriteAutoSize(const SpriteComponent& sprite, const MeshComponent& mesh, const Rect& newRect);
         // The handedness (tangent w) of the flat 2D meshes (sprite, sprite grid, MeshPolygon,

@@ -35,6 +35,8 @@ namespace {
         int shots = 0;
         bool shotFailed = false;
         bool heldForShot = false;       // the game waits for the shot's frame (it is drawn offscreen from the next one)
+        bool hasShots = false;          // the script has a shot step
+        bool ended = false;             // the replay finished (or failed)
     };
 
     State& state(){
@@ -66,6 +68,7 @@ namespace {
 
     void finished(input::Replay& replay){
         State& s = state();
+        s.ended = true;
         const input::ReplayReport& report = replay.report();
         if (report.failed) {
             failed(static_cast<int64_t>(report.failedEvent), replay.errorText());
@@ -120,6 +123,8 @@ void engineStarted(LaunchOptions& options){
     // the file's frame rate unless --fixed-fps is given
     if (options.fixedFps <= 0.0)
         options.fixedFps = s.script->header.fixedFps;
+    for (const input::ScriptAction& action : s.script->actions)
+        s.hasShots = s.hasShots || action.type == input::ActionType::Shot;
     if (s.script->header.kind == input::ScriptKind::Recording && s.script->header.hasSeed)
         input::setPendingLuaSeed(s.script->header.seed);
     Log::print("[input] begin %s", dump({{"file", s.options.inputScript},
@@ -153,6 +158,11 @@ void ready(){
 
 bool wantsOffscreenFrame(){
     return !state().pendingShot.empty();
+}
+
+bool wantsShots(){
+    const State& s = state();
+    return s.active && s.hasShots && !s.ended;
 }
 
 void frameDrawn(const FrameReader& reader){

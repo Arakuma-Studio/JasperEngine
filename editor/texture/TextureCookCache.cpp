@@ -185,13 +185,31 @@ bool TextureCookCache::isOpen() const{
     return opened;
 }
 
-bool TextureCookCache::sourceHash(const fs::path& absolute, std::string& sha256, TextureSourceAnalysis& analysis,
-                                  const std::function<bool(TextureSourceAnalysis&)>& analyze, const std::string& variant){
+TextureSourceStamp TextureSourceStamp::of(const fs::path& absolute){
+    TextureSourceStamp stamp;
     std::error_code ec;
-    const uint64_t size = (uint64_t)fs::file_size(absolute, ec);
+    stamp.size = (uint64_t)fs::file_size(absolute, ec);
     if (ec)
+        return TextureSourceStamp();
+    stamp.mtime = fileTime(absolute);
+    stamp.valid = true;
+    return stamp;
+}
+
+bool TextureSourceStamp::changedSince(const TextureSourceStamp& read) const{
+    return valid && read.valid && (size != read.size || mtime != read.mtime);
+}
+
+bool TextureCookCache::sourceHash(const fs::path& absolute, std::string& sha256, TextureSourceAnalysis& analysis,
+                                  const std::function<bool(TextureSourceAnalysis&)>& analyze, const std::string& variant,
+                                  TextureSourceStamp* read){
+    const TextureSourceStamp stamp = TextureSourceStamp::of(absolute);
+    if (read)
+        *read = stamp;
+    if (!stamp.valid)
         return false;
-    const int64_t mtime = fileTime(absolute);
+    const uint64_t size = stamp.size;
+    const int64_t mtime = stamp.mtime;
     std::string key = absolute.lexically_normal().generic_string();
     if (!variant.empty())
         key += "#" + variant;

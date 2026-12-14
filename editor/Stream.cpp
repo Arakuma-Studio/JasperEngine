@@ -1574,7 +1574,10 @@ YAML::Node editor::Stream::encodeTexture(const Texture& texture, bool embedData)
     if ((texture.empty() && !hasTexturePath(texture)) || texture.isFramebuffer())
         return node;
 
-    const bool isCube = texture.isCubeMap() || (texture.getNumFaces() == 6);
+    // a cube with an empty face is not a cube map yet (Texture::setCubePath): its faces are kept as one
+    bool hasOtherFace = false;
+    for (size_t f = 1; f < 6; f++) hasOtherFace = hasOtherFace || !texture.getPath(f).empty();
+    const bool isCube = texture.isCubeMap() || (texture.getNumFaces() == 6) || hasOtherFace;
     node["textureType"] = isCube ? "CUBE" : "2D";
 
     // Source selection: prefer filesystem paths; fall back to id only when there is no path.
@@ -1602,10 +1605,8 @@ YAML::Node editor::Stream::encodeTexture(const Texture& texture, bool embedData)
         }
     } else {
         bool hasAnyNonZeroFace = false;
-        bool hasAnyEmptyFace = false;
         for (int f = 1; f < 6; f++) {
             if (!texture.getPath((size_t)f).empty()) hasAnyNonZeroFace = true;
-            if (texture.getPath((size_t)f).empty()) hasAnyEmptyFace = true;
         }
 
         const bool singleFileCube = !texture.getPath(0).empty() && !hasAnyNonZeroFace;
@@ -1631,7 +1632,6 @@ YAML::Node editor::Stream::encodeTexture(const Texture& texture, bool embedData)
                 for (int f = 0; f < 6; f++) guidsNode.push_back(texture.getPathGuid((size_t)f).str());
                 node["guids"] = guidsNode;
             }
-            node["hasEmptyFaces"] = hasAnyEmptyFace;
         }
     }
 
@@ -2472,6 +2472,8 @@ YAML::Node editor::Stream::encodeSceneDisplaySettings(const SceneDisplaySettings
         sceneNode["drawMode"] = drawModeKey(ds.drawMode);
     if (ds.vertexColorChannel != ViewVertexColorChannel::RGB)
         sceneNode["vertexColorChannel"] = vertexColorChannelKey(ds.vertexColorChannel);
+    if (ds.renderCostMetric != RenderCostMetric::Draws)
+        sceneNode["renderCostMetric"] = renderCostMetricKey(ds.renderCostMetric);
     if (ds.showStats)
         sceneNode["showStats"] = ds.showStats;
     if (ds.frameChecks)
@@ -2535,6 +2537,9 @@ void editor::Stream::decodeSceneDisplaySettings(const YAML::Node& node, SceneDis
     ds.vertexColorChannel = ViewVertexColorChannel::RGB;
     if (node["vertexColorChannel"] && node["vertexColorChannel"].IsScalar())
         vertexColorChannelFromKey(node["vertexColorChannel"].as<std::string>(), ds.vertexColorChannel);
+    ds.renderCostMetric = RenderCostMetric::Draws;
+    if (node["renderCostMetric"] && node["renderCostMetric"].IsScalar())
+        renderCostMetricFromKey(node["renderCostMetric"].as<std::string>().c_str(), ds.renderCostMetric);
     ds.showStats = node["showStats"] ? YamlNumbers::as<bool>(node["showStats"]) : false;
     ds.frameChecks = node["frameChecks"] ? YamlNumbers::as<bool>(node["frameChecks"]) : false;
     ds.fieldGizmos = node["fieldGizmos"] ? YamlNumbers::as<bool>(node["fieldGizmos"]) : false;
@@ -3622,6 +3627,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (threadingNode.size()) root["threading"] = threadingNode;
         // only when set: an old project.yaml stays as it was
         if (project->getParticleWorldBudget() != 0) root["particleWorldBudget"] = project->getParticleWorldBudget();
+        if (project->getMaxDecals() != Project::defaultMaxDecals) root["maxDecals"] = project->getMaxDecals();
         {
             const ParticleQaSettings& qa = project->getParticleQaSettings();
             const ParticleQaSettings defaults;
@@ -4892,6 +4898,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         project->setThreadingSettings(threading);
         // missing: 0, the platform's default
         project->setParticleWorldBudget(node["particleWorldBudget"] ? std::min(YamlNumbers::as<unsigned int>(node["particleWorldBudget"]), Project::maxParticleWorldBudget) : 0u);
+        // missing: the default pool (setMaxDecals clamps to 1..4096)
+        project->setMaxDecals(node["maxDecals"] ? YamlNumbers::as<unsigned int>(node["maxDecals"]) : Project::defaultMaxDecals);
         ParticleQaSettings particleQa;
         if (node["particleQa"] && node["particleQa"].IsMap()) {
             const YAML::Node qaNode = node["particleQa"];

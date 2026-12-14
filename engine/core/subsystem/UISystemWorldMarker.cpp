@@ -39,14 +39,14 @@ namespace {
 
     // another scene is read only while the engine runs it: a level unloaded under a HUD's marker
     // (a ping spawned into it) is a pointer that is only compared, never followed
-    bool readable(Scene* own, Scene* other){
+    bool sceneReadable(Scene* own, Scene* other){
         return other && (other == own || Engine::isSceneRunning(other));
     }
 
     bool resolveMarker(Scene* own, const WorldMarkerComponent& marker, MarkerWorld& world){
         Scene* targetScene = marker.target != NULL_ENTITY ? (marker.targetScene ? marker.targetScene : own) : nullptr;
         if (marker.target != NULL_ENTITY){
-            if (!readable(own, targetScene) || !targetScene->isEntityCreated(marker.target) ||
+            if (!sceneReadable(own, targetScene) || !targetScene->isEntityCreated(marker.target) ||
                 !targetScene->isEntityActiveInHierarchy(marker.target) || !targetScene->findComponent<Transform>(marker.target))
                 return false;
             world.point = computeWorldPose(*targetScene, marker.target).position + marker.worldOffset;
@@ -60,13 +60,13 @@ namespace {
         }else{
             world.cameraScene = targetScene ? targetScene : (marker.cameraScene ? marker.cameraScene : Engine::getMainScene());
             if (!world.cameraScene) world.cameraScene = own;
-            if (!readable(own, world.cameraScene))
+            if (!sceneReadable(own, world.cameraScene))
                 return false;
             world.camera = world.cameraScene->getCamera();
         }
         world.scene = targetScene ? targetScene : world.cameraScene;
         Scene* cameraScene = world.cameraScene;
-        return readable(own, cameraScene) && world.camera != NULL_ENTITY && cameraScene->isEntityCreated(world.camera) &&
+        return sceneReadable(own, cameraScene) && world.camera != NULL_ENTITY && cameraScene->isEntityCreated(world.camera) &&
                cameraScene->findComponent<CameraComponent>(world.camera) && cameraScene->findComponent<Transform>(world.camera);
     }
 

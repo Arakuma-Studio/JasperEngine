@@ -86,12 +86,28 @@ bool ObjectRender::isReady() const{
     return backend.isReady();
 }
 
+bool ObjectRender::isViewDrawn() const{
+    return backend.isViewDrawn();
+}
+
 bool ObjectRender::isDrawWaiting() const{
     return backend.isDrawWaiting();
 }
 
 uint32_t ObjectRender::getWaitingDrawCount(){
     return SokolObject::getWaitingDrawCount();
+}
+
+void ObjectRender::watchWindowOnlyDraws(bool watch){
+    SokolObject::watchWindowOnlyDraws(watch);
+}
+
+uint32_t ObjectRender::getWindowOnlyDrawCount(){
+    return SokolObject::getWindowOnlyDrawCount();
+}
+
+const std::string& ObjectRender::describeWindowOnlyDraws(){
+    return SokolObject::describeWindowOnlyDraws();
 }
 
 bool ObjectRender::prewarmWith(ShaderRender* shader){

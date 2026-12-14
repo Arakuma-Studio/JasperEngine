@@ -44,8 +44,8 @@ namespace jasperengine {
 
     // Unity's Screen: the display the game runs on. Orientation (Screen.orientation,
     // Screen.autorotateTo*), screen sleep (Screen.sleepTimeout), dpi, refresh rate and the
-    // safe area (Screen.safeArea, the notch and rounded corners). The pixel size stays
-    // System::getScreenWidth/Height and the canvas Engine::getCanvasWidth/Height.
+    // safe area (Screen.safeArea, the notch and rounded corners), the size in pixels
+    // (Screen.width / height); the canvas stays Engine::getCanvasWidth/Height.
     // Main thread. State is global and kept across scene loads; initialize() sets the project's
     // values (the generated main of an export, editor Play start).
     class JASPERENGINE_API Screen {
@@ -112,6 +112,11 @@ namespace jasperengine {
         static float getDpi();
         // Hz
         static float getRefreshRate();
+        // Unity's Screen.width / height: the pixels of the view the engine draws into
+        // (System::getScreenWidth/Height, the space of safeAreaPixels), read now: they change with
+        // a resize or a rotation. 0 before the platform has a view (Android before its window)
+        static int getWidth();
+        static int getHeight();
 
         // Sends the orientation policy and screen sleep to the platform again (the view was
         // created; the editor's Play started)

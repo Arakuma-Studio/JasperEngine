@@ -86,7 +86,13 @@ something missing.
   save; one that only Build Settings or the warm-up list still names is
   left out with `W-SHADER-FORK-MISSING`. Stop adds the variants of what scripts made during Play
   (also in scenes a load replaced) to the warm-up list (`ShaderWarmup.json`), so the build ships
-  them; it writes no scene file. In the editor a build first waits, up to 60 s, for the scenes it
+  them; it writes no scene file. With **Runtime Shader Compilation** off, a Compile build or a source
+  export whose scripts can make or change what an object draws with (the Strip Engine Code reasons
+  below) warns `W-SCRIPT-SHADER-VARIANTS`, naming up to three places: such an object's variant ships
+  only when its scenes, Build Settings > Shaders or the warm-up list name it, else the game logs
+  "Missing shader" and does not draw it. Turn the setting on, add the variant under Shaders, or play
+  the scene that makes it and stop. The build cannot tell which variant a script makes, so the warning
+  stays while such scripts ship with the setting off. A prebuilt build keeps the compiler for them. In the editor a build first waits, up to 60 s, for the scenes it
   draws to load (their objects name the variants they load with), then warns naming what is still
   loading. The command line's `build` and `export` draw nothing and do not wait: an open scene's
   variants come from its content, as a closed scene's do, which names the same set.
@@ -195,7 +201,10 @@ jasperengine-editor players remove <id>
 An engine checkout builds its own runtimes: `tools/build.sh players` (Linux; `PLAYER_PLATFORM=web`
 and `PLAYER_PLATFORM=android` for those), into `build/players/`, or into the directory
 `PLAYERS_OUT` names (inside the checkout or outside it); point the editor at them with
-`JASPER_PLAYERS_DIR=build/players` or `--players-dir`. Windows runtimes are built on Windows with
+`JASPER_PLAYERS_DIR=build/players` or `--players-dir`. Such a directory holds each runtime as `<dir>/<id>/`
+(not the cache's `<version>/<id>/`): a `--players-dir` without the build's runtime fails the build, naming what it
+holds; a `JASPER_PLAYERS_DIR` without it is one place among the others, and the build warns `W-PLAYERS-DIR` with
+the runtime it used. Windows runtimes are built on Windows with
 Visual Studio (`tools/ci/players-windows.sh <backend> development`), macOS and iOS ones on a Mac with
 Xcode (`tools/ci/players-apple.sh <macos-metal|macos-glcore|ios> development`); a computer that cannot
 build a platform's runtime still writes its source project (`jasperengine-editor export --platform

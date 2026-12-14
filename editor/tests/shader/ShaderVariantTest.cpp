@@ -26,6 +26,7 @@
 
 #include <set>
 #include <string>
+#include <vector>
 
 namespace ShaderVariantTest_cpp {
 
@@ -226,6 +227,87 @@ TEST_F(ShaderVariantTest, S52VariantsCompileForEveryBackend){
             }
         }
     }
+}
+
+// what a stage binds, to name the difference when a view variant's bindings differ from its base's
+std::string describeBindings(const ShaderData& data){
+    std::string out;
+    for (const ShaderStage& stage : data.stages){
+        out += (stage.type == ShaderStageType::VERTEX) ? "  vs:" : "  fs:";
+        for (const ShaderAttr& attr : stage.attributes)
+            out += " attr " + attr.name + "@" + std::to_string(attr.location);
+        for (const ShaderUniformBlock& block : stage.uniformblocks)
+            out += " ub " + block.name + "@" + std::to_string(block.slot) + "/" + std::to_string(block.binding) + "(" + std::to_string(block.sizeBytes) + ")";
+        for (const ShaderTexture& texture : stage.textures)
+            out += " tex " + texture.name + "@" + std::to_string(texture.slot);
+        for (const ShaderSampler& sampler : stage.samplers)
+            out += " smp " + sampler.name + "@" + std::to_string(sampler.slot);
+        for (const ShaderTextureSamplerPair& pair : stage.textureSamplerPairs)
+            out += " pair " + pair.name + "@" + std::to_string(pair.slot);
+        out += "\n";
+    }
+    return out;
+}
+
+// scene-rendering-controls R29, D8: the material channel Draw Modes' view of a variant ('Mcv', the
+// channel in 56-59) compiles on every backend with its base's bindings (RenderSystem draws it on the
+// base's pipeline bindings); the built-in Lit writes the channel, a library shader the stand-in
+TEST_F(ShaderVariantTest, MaterialChannelViewKeepsTheBaseBindings){
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
+    EXPECT_EQ(ShaderPool::getMaterialChannelViewProperties(8), shaderPropertyBit(63) | (uint64_t(8) << 56));
+    EXPECT_EQ(ShaderPool::getMaterialChannel(ShaderPool::getMaterialChannelViewProperties(7)), 7);
+    EXPECT_EQ(ShaderPool::getMaterialChannel(ShaderPool::getVertexColorViewProperties(4)), -1) << "the Vertex Color view is not one";
+    EXPECT_EQ(ShaderPool::getShaderPropertyName(ShaderType::MESH, 63, true), "Mcv");
+
+    const std::string library = "library:sprite";
+    const CustomShaderSources sources = ShaderVariantCompiler::resolveCustomShaderSources(library,
+        [](const std::string&, std::string&){ return false; }, ShaderType::MESH);
+    ASSERT_TRUE(sources.valid) << sources.error;
+    const uint16_t libraryId = ShaderPool::registerCustomShader(library);
+    EXPECT_TRUE(ShaderVariantCompiler::hasMaterialChannelHook(nullptr)) << "mesh.frag carries the hook";
+    EXPECT_FALSE(ShaderVariantCompiler::hasMaterialChannelHook(&sources)) << "a library shader draws the stand-in";
+    CustomShaderSources fork;
+    fork.valid = true;
+    fork.fragFile = "shaders/myLit.frag";
+    fork.files[fork.fragFile] = ShaderVariantCompiler::getLibrarySources().at("mesh.frag");
+    EXPECT_TRUE(ShaderVariantCompiler::hasMaterialChannelHook(&fork)) << "a fork of mesh.frag keeps it";
+
+    // lit: uv1, pixel lights, normals, a normal map and tangents; unlit: a sprite (uv1, vertex colour 4)
+    const uint64_t lit = shaderPropertyBit(1) | shaderPropertyBit(3) | shaderPropertyBit(6) | shaderPropertyBit(7) | shaderPropertyBit(8);
+    const uint64_t unlit = shaderPropertyBit(0) | shaderPropertyBit(1) | shaderPropertyBit(10);
+    // (the channels that read most: Normals the normal map, Mipmaps the derivatives and textureSize,
+    // Unlit the emission; the stand-in is one for every channel)
+    struct Base { uint64_t properties; uint16_t id; const CustomShaderSources* sources; std::vector<int> channels; };
+    const Base bases[] = {{lit, 0, nullptr, {2, 7}}, {unlit, 0, nullptr, {0, 7}}, {unlit, libraryId, &sources, {1}}};
+    for (ShaderBackend backend : ShaderPool::getShaderBackends()){
+        for (const Base& base : bases){
+            ShaderData baseData;
+            std::string error, log;
+            ASSERT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::MESH, base.properties, base.id), backend, base.sources,
+                                                       baseData, &error, &log)) << error << "\n" << log;
+            for (int channel : base.channels){
+                const uint64_t properties = base.properties | ShaderPool::getMaterialChannelViewProperties(channel);
+                const std::string name = ShaderPool::getShaderStr(ShaderType::MESH, properties, 0) + (base.id ? " " + library : std::string()) +
+                                         " (" + ShaderPool::getShaderLangStr(backend) + ")";
+                ShaderData view;
+                ASSERT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::MESH, properties, base.id), backend, base.sources,
+                                                           view, &error, &log)) << name << ": " << error << "\n" << log;
+                EXPECT_TRUE(RenderSystem::sameLodFadeBindings(baseData, view)) << name << " binds other slots than its base\nbase:\n"
+                                                                                << describeBindings(baseData) << "view:\n" << describeBindings(view);
+                EXPECT_EQ(ShaderVariantCompiler::checkResourceBudget(view), "") << name;
+            }
+        }
+    }
+
+    // the stand-in only where the hook is missing (the preprocessed source spells its colour out)
+    std::string vertex, fragment, error;
+    const uint64_t view = ShaderPool::getMaterialChannelViewProperties(1);
+    ASSERT_TRUE(ShaderVariantCompiler::preprocess(ShaderPool::getShaderKey(ShaderType::MESH, lit | view, 0), ShaderBackend::GLCore, nullptr,
+                                                  vertex, fragment, &error)) << error;
+    EXPECT_EQ(fragment.find("0.25, 0.28, 0.33"), std::string::npos) << "the built-in Lit writes the channel";
+    ASSERT_TRUE(ShaderVariantCompiler::preprocess(ShaderPool::getShaderKey(ShaderType::MESH, unlit | view, libraryId), ShaderBackend::GLCore, &sources,
+                                                  vertex, fragment, &error)) << error;
+    EXPECT_NE(fragment.find("0.25, 0.28, 0.33"), std::string::npos) << "library:sprite draws the stand-in";
 }
 
 }  // namespace ShaderVariantTest_cpp

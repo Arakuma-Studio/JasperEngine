@@ -1072,6 +1072,7 @@ void editor::SceneRender::update(std::vector<Entity> selEntities, std::vector<En
     scene->getSystem<RenderSystem>()->setDisableFaceCulling(displaySettings.disableFaceCulling && !isPlaying);
     // the Draw Mode the same way (spec S54 R11)
     scene->getSystem<RenderSystem>()->setDrawMode(isPlaying ? ViewDrawMode::SHADED : renderedDrawMode(displaySettings.drawMode), displaySettings.vertexColorChannel);
+    scene->getSystem<RenderSystem>()->setRenderCostMetric(displaySettings.renderCostMetric);
     // the Baked Shadow Mask mode shows the selected light's coverage alone when the selection is one
     // BAKED light, else every light's (S105 R69)
     Entity bakedViewLight = NULL_ENTITY;
@@ -1615,8 +1616,8 @@ void editor::SceneRender::mouseClickEvent(float x, float y, std::vector<Entity> 
                 objectMatrixOffset[entity] = gizmoMatrix.inverse() * transform.modelMatrix;
             }
             if (signature.test(target->getComponentId<SpriteComponent>())){
-                SpriteComponent& sprite = target->getComponent<SpriteComponent>(entity);
-                objectSizeOffset[entity] = Vector2(sprite.width, sprite.height);
+                // a native axis from its frame (#1006): resizing makes the size the sprite's own
+                objectSizeOffset[entity] = MeshSystem::spriteDrawnPixels(target, entity);
             }
             if (signature.test(target->getComponentId<TilemapComponent>())){
                 TilemapComponent& tilemap = target->getComponent<TilemapComponent>(entity);

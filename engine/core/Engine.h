@@ -407,6 +407,8 @@ namespace jasperengine {
         static int maxFixedStepsPerFrame;
         static uint64_t droppedFixedSteps;
         static bool reportedDroppedFixedSteps;
+        // getScriptFixedDeltatime warned in this Play (or this run of a game)
+        static bool reportedScriptFixedDeltatime;
         static float framerate;
         static double framePeriod;
         static double frameCpuTime;
@@ -454,6 +456,10 @@ namespace jasperengine {
         static bool releasingScenesGpu;
         // pauseGameEvents: the editor's Pause (and edit mode), which stops the scheduler's game clocks
         static bool gameEventsPaused;
+        // the frame that runs has counted itself (gameFrames++): false from a frame's start to its count
+        static bool gameFrameCounted;
+        // update-only frames call onDraw too (a replay's Fast Forward: replay-transport-and-benchmark.md R10)
+        static bool drawEventsWithoutDraw;
         // setGameTimeHeld: the editor's paused Play
         static bool gameTimeHeld;
 
@@ -527,6 +533,12 @@ namespace jasperengine {
         static bool userCaptureFrame;
         // that frame: the composite, or the host's own target (the editor's Game view)
         static bool readUserReportFrame(std::vector<uint8_t>& rgba, int& width, int& height, std::string& error);
+        // the last capture frame's draws left out (their objects made for the window only): its
+        // readers fail with it, so no capture misses objects silently (#1091); empty when none
+        static std::string captureDropError;
+        // an update has run since the frames began drawing into the composite (a frame on the window
+        // ends the stretch): until then a capture frame lacks what loaded for the window
+        static bool compositeUpdated;
 
         static bool transformCoordPos(float& x, float& y);
         // ui-multitouch D6: a pointer ends without a click in the documents and the component
@@ -621,6 +633,14 @@ namespace jasperengine {
         // also ends a game time hold: edit mode and Play's start and stop hold no game time
         static void pauseGameEvents(bool pause);
         static bool areGameEventsPaused();
+        // Whether the running frame has counted itself yet (getTotalGameFrames includes it): a
+        // callback before the count (the input latch's actions and buttons, a scene load at the
+        // frame's start) belongs to the frame about to be counted. True between frames.
+        static bool isGameFrameCounted();
+        // Update-only frames (systemUpdate) still call onDraw while on: a replay's Fast Forward and
+        // its speeds above 1x skip the GPU work, never a callback a script can see (R10)
+        static void setDrawEventsWithoutDraw(bool on);
+        static bool getDrawEventsWithoutDraw();
         // The editor's paused Play, after pauseGameEvents(true): its frames still update the scenes
         // (an edit meanwhile shows) and draw, with a game delta of 0, and Time.time, Time.frameCount
         // and Time.fixedTime hold, so nothing that runs on game time advances and nothing jumps on
@@ -894,6 +914,10 @@ namespace jasperengine {
         // measured frame time (capped by maxDeltatime).
         static void setFixedDeltatime(double seconds);
         static double getFixedDeltatime();
+        // Engine.fixedDeltatime as Lua reads it: the same value, and on the first read of a Play (of a
+        // game's run) one warning that it is not the fixed step. Ports read it as Unity's
+        // Time.fixedDeltaTime and their motion stands still where nothing sets it: in every game (#1033)
+        static double getScriptFixedDeltatime();
 
         // The shader clock (frame.time.x of shaders, the waves of library:water): latched once a
         // frame (at the top of systemDraw for a game, by the editor's loop for it), so every fixed

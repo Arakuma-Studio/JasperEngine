@@ -23,6 +23,9 @@
 //     @texture draws the material's base colour texture (#47); ToonAlphaClipAndNormalMap:
 //     library:toon's ALPHA_CLIP and NORMAL_MAP (#98); LitTilingAndOffset: the built-in Lit's
 //     Tiling and Offset (#592).
+//   DrawOrderGpu: exactly coplanar surfaces show the same one whatever the order their GPU
+//     objects were made in (#1001: the opaque sort keyed them by address), equal materials the
+//     later one, and the order follows a material changed at run time.
 // Pixels are read where a world point lands (glcore and Vulkan alike).
 
 #include "Engine.h"
@@ -34,6 +37,7 @@
 #include "object/Mesh.h"
 #include "object/Model.h"
 #include "object/Primitive.h"
+#include "pool/TexturePool.h"
 #include "shader/ShaderGlobals.h"
 #include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
@@ -50,6 +54,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -1007,6 +1012,141 @@ TEST_F(ShaderVariantGpu, LitTilingLeavesTheSecondUvSet){
     ASSERT_TRUE(settle());
     left = at(Vector3(-1.5f, 0.0f, 0.0f));
     EXPECT_GT(left.g, 200) << "the first UV set was not moved";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // #1001: exactly coplanar surfaces of different materials draw in an order of their content
+    // (shader, textures, colour), the same in every run: the opaque sort keyed them by the heap
+    // addresses of their GPU objects, so which one showed changed from one Play session to the next
+    class DrawOrderGpu : public DrawMaterialsScene {
+    protected:
+        std::vector<std::unique_ptr<Primitive>> made;
+
+        Primitive& plane(float x, float z, unsigned int tiles){
+            made.push_back(std::make_unique<Primitive>(&scene));
+            Primitive& surface = *made.back();
+            surface.createPlane(2.0f, 2.0f, tiles);
+            surface.setPosition(x, 0.0f, z);
+            surface.setReceiveLights(false);
+            return surface;
+        }
+
+        static void paint(Primitive& surface, const Texture& texture){
+            Material material = surface.getMaterial();
+            material.baseColorTexture = texture;
+            surface.setMaterial(material);
+        }
+
+        static Vector3 pairAt(int set){ return Vector3(-6.0f + (float)(set % 4) * 4.0f, 0.0f, -6.0f + (float)(set / 4) * 4.0f); }
+        static Vector3 tripleAt(int set){ return Vector3(-6.0f + (float)set * 4.0f, 0.0f, 10.0f); }
+
+        // Draws 16 coplanar pairs and 4 coplanar triples, each surface with a texture of its own,
+        // and answers which surface of each set shows (its index in the set). `swapped` makes
+        // every surface in the reverse order, after unrelated allocations: other addresses, and
+        // another submission order, for the same content
+        std::vector<int> drawCoplanarSets(bool swapped){
+            std::vector<std::unique_ptr<std::vector<uint8_t>>> unrelated;
+            for (int i = 0; swapped && i < 97; i++)
+                unrelated.push_back(std::make_unique<std::vector<uint8_t>>(32 + (size_t)i * 24));
+            struct Surface { Vector3 at; std::string id; uint8_t r, g, b; };
+            std::vector<Surface> surfaces;
+            for (int set = 0; set < 16; set++){
+                const uint8_t shade = (uint8_t)(set * 8);
+                surfaces.push_back({pairAt(set), "p1001-pair" + std::to_string(set) + "a", 220, shade, 0});
+                surfaces.push_back({pairAt(set), "p1001-pair" + std::to_string(set) + "b", 0, shade, 220});
+            }
+            for (int set = 0; set < 4; set++){
+                surfaces.push_back({tripleAt(set), "p1001-triple" + std::to_string(set) + "a", 220, 0, 0});
+                surfaces.push_back({tripleAt(set), "p1001-triple" + std::to_string(set) + "b", 0, 220, 0});
+                surfaces.push_back({tripleAt(set), "p1001-triple" + std::to_string(set) + "c", 0, 0, 220});
+            }
+            for (size_t n = 0; n < surfaces.size(); n++){
+                const Surface& next = surfaces[swapped ? surfaces.size() - 1 - n : n];
+                paint(plane(next.at.x, next.at.z, 1), solidTexture(next.id, next.r, next.g, next.b));
+            }
+            EXPECT_TRUE(settle());
+            std::vector<int> shown;
+            for (int set = 0; set < 16; set++){
+                const DrawPixel pixel = at(pairAt(set));
+                shown.push_back(pixel.r > pixel.b ? 0 : 1);
+            }
+            for (int set = 0; set < 4; set++){
+                const DrawPixel pixel = at(tripleAt(set));
+                shown.push_back(pixel.r >= pixel.g && pixel.r >= pixel.b ? 0 : (pixel.g >= pixel.b ? 1 : 2));
+            }
+            // the next run makes its GPU textures again (at other addresses)
+            made.clear();
+            EXPECT_TRUE(settle());
+            TexturePool::clearUnused();
+            return shown;
+        }
+    };
+
+}
+
+TEST_F(DrawOrderGpu, CoplanarSurfacesShowTheSameWhateverTheAllocationOrder){
+    JASPER_REQUIRE_GPU();
+    camera.setPosition(0.0f, 40.0f, 0.01f);
+    const std::vector<int> first = drawCoplanarSets(false);
+    const std::vector<int> second = drawCoplanarSets(true);
+    ASSERT_EQ(first.size(), 20u);
+    EXPECT_EQ(first, second) << "a coplanar set showed another surface when its GPU objects were made in another order";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// Equal materials: no content tells the surfaces apart, the submission order decides, and the
+// later one shows (the depth test passes on equal depth). The two planes take the same halves
+// texture with another tiling: u 0.375 is red on one, green on the other
+TEST_F(DrawOrderGpu, EqualMaterialsShowTheLaterSurface){
+    JASPER_REQUIRE_GPU();
+    camera.setPosition(0.0f, 12.0f, 0.01f);
+    for (int run = 0; run < 2; run++){
+        std::vector<std::unique_ptr<std::vector<uint8_t>>> unrelated;
+        for (int i = 0; run == 1 && i < 97; i++)
+            unrelated.push_back(std::make_unique<std::vector<uint8_t>>(32 + (size_t)i * 24));
+        paint(plane(0.0f, 0.0f, 1), halvesTexture());
+        paint(plane(0.0f, 0.0f, 2), halvesTexture());
+        ASSERT_TRUE(settle());
+        const DrawPixel pixel = at(Vector3(-0.25f, 0.0f, 0.0f));
+        EXPECT_GT(pixel.g, 200) << "run " << run << ": the plane made first shows";
+        EXPECT_LT(pixel.r, 40) << "run " << run;
+        made.clear();
+        ASSERT_TRUE(settle());
+        TexturePool::clearUnused();
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The order follows the material as it is now: two coplanar surfaces that trade textures at run
+// time (a material swap, as Lua's setMaterial) trade places too, so the same texture shows
+TEST_F(DrawOrderGpu, TradedTexturesKeepWhichTextureShows){
+    JASPER_REQUIRE_GPU();
+    camera.setPosition(0.0f, 40.0f, 0.01f);
+    std::vector<Primitive*> red, blue;
+    for (int set = 0; set < 16; set++){
+        const Vector3 where = pairAt(set);
+        red.push_back(&plane(where.x, where.z, 1));
+        paint(*red.back(), solidTexture("p1001-trade" + std::to_string(set) + "a", 220, 0, 0));
+        blue.push_back(&plane(where.x, where.z, 1));
+        paint(*blue.back(), solidTexture("p1001-trade" + std::to_string(set) + "b", 0, 0, 220));
+    }
+    ASSERT_TRUE(settle());
+    std::vector<bool> redShows;
+    for (int set = 0; set < 16; set++){
+        const DrawPixel pixel = at(pairAt(set));
+        redShows.push_back(pixel.r > pixel.b);
+    }
+    for (int set = 0; set < 16; set++){
+        paint(*red[set], solidTexture("p1001-trade" + std::to_string(set) + "b", 0, 0, 220));
+        paint(*blue[set], solidTexture("p1001-trade" + std::to_string(set) + "a", 220, 0, 0));
+    }
+    ASSERT_TRUE(settle());
+    for (int set = 0; set < 16; set++){
+        const DrawPixel pixel = at(pairAt(set));
+        EXPECT_EQ(pixel.r > pixel.b, redShows[set]) << "set " << set << ": the order kept the textures' old places";
+    }
     EXPECT_NO_ENGINE_ERRORS();
 }
 

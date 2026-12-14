@@ -97,6 +97,12 @@ bool InputRecordingInspector::draw(const std::vector<fs::path>& selection) {
         inspectorRow("Events", std::to_string(s.events));
         for (const auto& [type, count] : s.eventsByType) inspectorRow(("    " + type).c_str(), std::to_string(count));
         inspectorRow("Checkpoints", std::to_string(s.checkpoints) + (s.probes ? " (" + std::to_string(s.probes) + " probes)" : std::string()));
+        // the moments InputRecording.marker named while recording: Run To goes there
+        if (s.markerCount > 0) {
+            inspectorRow("Markers", std::to_string(s.markerCount));
+            for (const input::Marker& m : s.markers) inspectorRow(("    " + m.name).c_str(), "frame " + std::to_string(m.frame));
+            if (s.markerCount > s.markers.size()) inspectorRow("    ...", std::to_string(s.markerCount - s.markers.size()) + " more");
+        }
         if (!s.platform.empty()) inspectorRow("Platform", s.platform);
         if (s.hasSeed) inspectorRow("Seed", std::to_string(s.seed));
         inspectorRow("Truncated", s.truncated ? "Yes (the recording reached its size cap)" : "No");

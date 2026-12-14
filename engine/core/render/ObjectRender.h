@@ -149,9 +149,19 @@ namespace jasperengine {
         // the last beginDraw was false because a pipeline (or its shader) is still being created
         // or warmed (spec S32), not because it failed or is gone: draw nothing and wait, no reload
         bool isDrawWaiting() const;
+        // the last beginDraw drew with the view variant it was given (false: none, or the shaded
+        // pipeline in its place because the variant could not be made)
+        bool isViewDrawn() const;
         // the draws that waited so far (render thread): a pass whose result is kept for later
         // frames (a cached shadow slot, a probe capture) is drawn again when it grew meanwhile
         static uint32_t getWaitingDrawCount();
+        // while watching (a capture frame, from its draw on): the draws left out because their object
+        // was made for the window only (its PIP_DEFAULT or PIP_DEFAULT_NODEPTH pipeline, none for the
+        // offscreen target drawn into), counted and the first three named; a capture with any lacks
+        // them (#1091). Watching again starts the count at 0
+        static void watchWindowOnlyDraws(bool watch);
+        static uint32_t getWindowOnlyDrawCount();
+        static const std::string& describeWindowOnlyDraws();
         // spec S32: makes the pipelines it will have on another variant of its shader (its
         // description, created where the backend creates them) and their GL warm draws with its
         // bindings; true once they are ready (or none is needed). An object drawing a stand-in or

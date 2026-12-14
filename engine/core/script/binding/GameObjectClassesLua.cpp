@@ -201,7 +201,13 @@ namespace{
 // GameObject's destruction makes each call log an engine error (or throw after logging): all are
 // refused here, before the call, with an error a pcall catches and nothing logged
 bool jasperengine::luabridgeRefuseSelf(lua_State* L, const EntityHandle* handle){
-    if (handle->existsInLoadedScene() || runningEntityHandleProbe(L))
+    if (handle->existsInLoadedScene())
+        return false;
+    // its GameObject moved to another scene (moveGameObjectToScene, DontDestroyOnLoad): the handle
+    // follows it. The handle is Lua's object, never a const one (LuaBridge's const is Lua-side)
+    if (EntityHandle::hasMoveRecords() && const_cast<EntityHandle*>(handle)->followMove() && handle->existsInLoadedScene())
+        return false;
+    if (runningEntityHandleProbe(L))
         return false;
     const lua_Integer entity = static_cast<lua_Integer>(handle->getEntity());
     if (!handle->hasLoadedScene())
@@ -2532,10 +2538,14 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("up",  &Camera::getUp, (void(Camera::*)(Vector3))&Camera::setUp)
         .addFunction("setUp", (void(Camera::*)(const float, const float, const float))&Camera::setUp)
         .addFunction("getUp", &Camera::getUp)
+        // the local +Z axis: it points BACK, out of the view
         .addFunction("getDirection", &Camera::getDirection)
         .addFunction("getRight", &Camera::getRight)
         .addFunction("getWorldTarget", &Camera::getWorldTarget)
+        // the view's +Z axis in the world: it points BACK, towards the eye; the view direction is getWorldForward()
         .addFunction("getWorldDirection", &Camera::getWorldDirection)
+        // the way the camera looks (Unity's transform.forward): -getWorldDirection()
+        .addFunction("getWorldForward", &Camera::getWorldForward)
         .addFunction("getWorldUp", &Camera::getWorldUp)
         .addFunction("getWorldRight", &Camera::getWorldRight)
         .addFunction("getViewMatrix", &Camera::getViewMatrix)
@@ -2551,6 +2561,12 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("slideForward", &Camera::slideForward)
         .addFunction("slideUp", &Camera::slideUp)
         .addProperty("renderToTexture", &Camera::isRenderToTexture, &Camera::setRenderToTexture)
+        // a render-to-texture camera's Update Mode (CameraUpdateMode.*), its Interval in seconds,
+        // Render Shadows, and render(): renders it next frame whatever the mode
+        .addProperty("updateMode", &Camera::getUpdateMode, &Camera::setUpdateMode)
+        .addProperty("updateInterval", &Camera::getUpdateInterval, &Camera::setUpdateInterval)
+        .addProperty("renderShadows", &Camera::isRenderShadows, &Camera::setRenderShadows)
+        .addFunction("render", &Camera::render)
         .addFunction("getFramebuffer", &Camera::getFramebuffer)
         .addFunction("setFramebufferSize", &Camera::setFramebufferSize)
         .addFunction("setFramebufferFilter", &Camera::setFramebufferFilter)
@@ -2565,6 +2581,14 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("getDistanceFromTarget", &Camera::getDistanceFromTarget)
         .addFunction("updateCamera", &Camera::updateCamera)
         .endClass();
+
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("CameraUpdateMode")
+        .addVariable("EVERY_FRAME", CameraUpdateMode::EVERY_FRAME)
+        .addVariable("WHEN_VISIBLE", CameraUpdateMode::WHEN_VISIBLE)
+        .addVariable("INTERVAL", CameraUpdateMode::INTERVAL)
+        .addVariable("VIA_SCRIPTING", CameraUpdateMode::VIA_SCRIPTING)
+        .endNamespace();
 
 
     luabridge::getGlobalNamespace(L)
@@ -2880,7 +2904,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setTexture", 
             luabridge::overload<const std::string&>(&Mesh::setTexture),
             luabridge::overload<const std::string&,TextureData>(&Mesh::setTexture),
-            luabridge::overload<Framebuffer*>(&Mesh::setTexture))
+            luabridge::overload<Framebuffer*>(&Mesh::setTexture),
+            luabridge::overload<const Texture&>(&Mesh::setTexture))
+        .addFunction("getTexture", &Mesh::getTexture)
         // the normal map (tangent-space, OpenGL green up; answers Light 2Ds with height > 0) of
         // submesh 0 or of a submesh; "" removes it
         .addFunction("setNormalTexture",
@@ -3902,6 +3928,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setSize", &Sprite::setSize)
         .addProperty("width", &Sprite::getWidth, &Sprite::setWidth)
         .addProperty("height", &Sprite::getHeight, &Sprite::setHeight)
+        // #1006: width and height 0, following each texture and frame (Unity's Simple sprite)
+        .addProperty("nativeSize", &Sprite::isNativeSize, &Sprite::setNativeSize)
         // Unity's Flip Y (the image upside down, whatever the camera), Flip X and SpriteRenderer.size
         // (world units; an axis at 0 follows width/height)
         .addProperty("flipY", &Sprite::isFlipY, &Sprite::setFlipY)
@@ -4512,7 +4540,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("setTexture", 
             luabridge::overload<const std::string&>(&Image::setTexture),
             luabridge::overload<const std::string&,TextureData>(&Image::setTexture),
-            luabridge::overload<Framebuffer*>(&Image::setTexture))
+            luabridge::overload<Framebuffer*>(&Image::setTexture),
+            luabridge::overload<const Texture&>(&Image::setTexture))
+        .addFunction("getTexture", &Image::getTexture)
         .addProperty("textureScaleFactor", &Image::getTextureScaleFactor, &Image::setTextureScaleFactor)
         .addProperty("color", &Image::getColor, (void(Image::*)(Vector4))&Image::setColor)
         .addFunction("setColor", 
@@ -6310,6 +6340,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("relativeVelocity", &ContactPoint2D::getRelativeVelocity)
         .addProperty("thisCollider", &ContactPoint2D::getThisCollider)
         .addProperty("otherCollider", &ContactPoint2D::getOtherCollider)
+        // docs/specs/physics-gameplay-volumes.md R24: nil without one
+        .addProperty("thisMaterial", [] (const ContactPoint2D* self) -> std::optional<PhysicsMaterial> { return luaMaterialResult(self->getThisMaterial()); })
+        .addProperty("otherMaterial", [] (const ContactPoint2D* self) -> std::optional<PhysicsMaterial> { return luaMaterialResult(self->getOtherMaterial()); })
         .endClass();
 
     luabridge::getGlobalNamespace(L)
@@ -6323,6 +6356,7 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("thisRigidbody", [] (const Collision2D* self) -> std::optional<Rigidbody2D> { return self->thisCollider.hasRigidbody() ? std::optional<Rigidbody2D>(self->getThisRigidbody()) : std::nullopt; })
         .addProperty("relativeVelocity", &Collision2D::getRelativeVelocity)
         .addProperty("enabled", &Collision2D::isEnabled)
+        .addProperty("otherMaterial", [] (const Collision2D* self) -> std::optional<PhysicsMaterial> { return luaMaterialResult(self->getOtherMaterial()); })
         .addProperty("contactCount", &Collision2D::getContactCount)
         .addFunction("getContact", &luaGetContact<Collision2D>)
         .addProperty("contacts", [] (const Collision2D* self, lua_State* L) -> luabridge::LuaRef { return luaContactsTable(self, L); })
@@ -6695,6 +6729,11 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("numContactPoints", &Contact3D::getNumContactPoints)
         // delivered after the step (setters do nothing then)
         .addProperty("snapshot", &Contact3D::isSnapshot)
+        // docs/specs/physics-gameplay-volumes.md R24: each side's part and physics material there
+        .addFunction("getPart1", &Contact3D::getPart1)
+        .addFunction("getPart2", &Contact3D::getPart2)
+        .addFunction("getMaterial1", [] (const Contact3D* self) -> std::optional<PhysicsMaterial> { return luaMaterialResult(self->getMaterial1()); })
+        .addFunction("getMaterial2", [] (const Contact3D* self) -> std::optional<PhysicsMaterial> { return luaMaterialResult(self->getMaterial2()); })
         .endClass();
 
     // physics-contacts: what onCollisionEnter / onTriggerEnter... get
@@ -6721,6 +6760,11 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("impulse", &ContactPoint::getImpulse)
         .addProperty("thisCollider", &ContactPoint::getThisCollider)
         .addProperty("otherCollider", &ContactPoint::getOtherCollider)
+        // docs/specs/physics-gameplay-volumes.md R24: the parts touching here and their materials
+        .addProperty("thisPart", [] (const ContactPoint* self) { return self->thisPart; })
+        .addProperty("otherPart", [] (const ContactPoint* self) { return self->otherPart; })
+        .addProperty("thisMaterial", [] (const ContactPoint* self) -> std::optional<PhysicsMaterial> { return luaMaterialResult(self->getThisMaterial()); })
+        .addProperty("otherMaterial", [] (const ContactPoint* self) -> std::optional<PhysicsMaterial> { return luaMaterialResult(self->getOtherMaterial()); })
         .endClass();
 
     luabridge::getGlobalNamespace(L)
@@ -6732,6 +6776,8 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("thisRigidbody", [] (const Collision* self) -> std::optional<Rigidbody> { return self->thisCollider.hasRigidbody() ? std::optional<Rigidbody>(self->getThisRigidbody()) : std::nullopt; })
         .addProperty("impulse", &Collision::getImpulse)
         .addProperty("relativeVelocity", &Collision::getRelativeVelocity)
+        .addProperty("otherPart", [] (const Collision* self) { return self->otherPart; })
+        .addProperty("otherMaterial", [] (const Collision* self) -> std::optional<PhysicsMaterial> { return luaMaterialResult(self->getOtherMaterial()); })
         .addProperty("contactCount", &Collision::getContactCount)
         .addFunction("getContact", &luaGetContact<Collision>)
         .addProperty("contacts", [] (const Collision* self, lua_State* L) -> luabridge::LuaRef { return luaContactsTable(self, L); })

@@ -310,6 +310,7 @@ static std::vector<editor::EnumEntry>& entriesTransparencyMode = *editor::Inspec
 static std::vector<editor::EnumEntry>& entriesCapsuleCastShadows = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCapsuleCastShadows);
 static std::vector<editor::EnumEntry>& entriesCapsuleDirection = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCapsuleDirection);
 // render-target framebuffers have no mipmaps, so only the non-mipmap filters apply
+static std::vector<editor::EnumEntry>& entriesCameraUpdateMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCameraUpdateMode);
 static std::vector<editor::EnumEntry>& entriesTextureFilter = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kTextureFilter, editor::reflect::enums::bit((int)TextureFilter::NEAREST) | editor::reflect::enums::bit((int)TextureFilter::LINEAR));
 // full filter set for a texture's minification (mipmap variants trigger mipmap generation)
 static std::vector<editor::EnumEntry>& entriesTextureMinFilter = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kTextureFilter);
@@ -1464,12 +1465,22 @@ editor::Command* textureAssignmentCmd(editor::Project* project, editor::ScenePro
     const bool spriteTexture = cpType == ComponentType::MeshComponent && id == "submeshes[0].material.baseColorTexture";
     const bool sprite = spriteTexture && sceneProject->scene->findComponent<SpriteComponent>(entity);
     const bool tilemap = spriteTexture && sceneProject->scene->findComponent<TilemapComponent>(entity);
-    if (!defaults.pixelsPerUnit || (!sprite && !tilemap))
+    // #1006: a Sprite's first image, its size and pivot never set, makes it native and From Frame
+    const editor::pixelart::FirstSpriteImage first = sprite ? editor::pixelart::firstSpriteImage(sceneProject->scene, entity, texture.getPath())
+                                                            : editor::pixelart::FirstSpriteImage();
+    if ((!defaults.pixelsPerUnit || (!sprite && !tilemap)) && !first.native)
         return new editor::PropertyCmd<Texture>(project, sceneProject->id, entity, cpType, id, texture, onValueChanged);
     auto* multi = new editor::MultiPropertyCmd();
     multi->addPropertyCmd<Texture>(project, sceneProject->id, entity, cpType, id, texture, onValueChanged);
-    multi->addPropertyCmd<float>(project, sceneProject->id, entity, sprite ? ComponentType::SpriteComponent : ComponentType::TilemapComponent,
-                                 "pixelsPerUnit", (float)*defaults.pixelsPerUnit);
+    if (defaults.pixelsPerUnit && (sprite || tilemap))
+        multi->addPropertyCmd<float>(project, sceneProject->id, entity, sprite ? ComponentType::SpriteComponent : ComponentType::TilemapComponent,
+                                     "pixelsPerUnit", (float)*defaults.pixelsPerUnit);
+    if (first.native) {
+        multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, ComponentType::SpriteComponent, "width", 0u);
+        multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, ComponentType::SpriteComponent, "height", 0u);
+    }
+    if (first.framePivot)
+        multi->addPropertyCmd<PivotPreset>(project, sceneProject->id, entity, ComponentType::SpriteComponent, "pivotPreset", PivotPreset::FRAME);
     return multi;
 }
 
@@ -4351,7 +4362,22 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             }
             if (assign){
                 for (Entity& entity : entities){
-                    cmd = new PropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, id, assigned, settings.onValueChanged);
+                    // #1020: a Sprite's first image given as its sheet makes it native and From Frame
+                    // (pixelart::firstSpriteImage, as a first texture does)
+                    const editor::pixelart::FirstSpriteImage first = cpType == ComponentType::SpriteComponent && id == "sheet"
+                        ? editor::pixelart::firstSpriteImage(sceneProject->scene, entity, assigned.path)
+                        : editor::pixelart::FirstSpriteImage();
+                    if (first.native) {
+                        auto* multi = new editor::MultiPropertyCmd();
+                        multi->addPropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, id, assigned, settings.onValueChanged);
+                        multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, "width", 0u);
+                        multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, "height", 0u);
+                        if (first.framePivot)
+                            multi->addPropertyCmd<PivotPreset>(project, sceneProject->id, entity, cpType, "pivotPreset", PivotPreset::FRAME);
+                        cmd = multi;
+                    } else {
+                        cmd = new PropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, id, assigned, settings.onValueChanged);
+                    }
                     CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
                     finishProperty = true;
                 }
@@ -10002,12 +10028,11 @@ void editor::InspectorWindow::drawSpriteComponent(ComponentType cpType, ScenePro
     settingsPixelRotation.enumEntries = enumEntries(reflect::enums::kPixelRotation);
     settingsPixelRotation.help = "Under a Pixel Perfect Camera: the camera's rotation policy, 90 Degree Steps or Rotate On Grid.";
 
-    const bool singleSheetSprite = entities.size() == 1 && !sceneProject->scene->getComponent<SpriteComponent>(entities[0]).sheet.empty();
     beginTable(cpType, getLabelSize("Pixels Per Unit"));
     propertyRow(RowPropertyType::Asset, cpType, "sheet", "Sprite", sceneProject, entities, settingsSheet);
     propertyRow(RowPropertyType::Enum, cpType, "drawMode", "Draw Mode", sceneProject, entities, settingsDrawMode);
     endTable();
-    if (singleSheetSprite) drawSpriteNativeSize(cpType, sceneProject, entities[0]);
+    drawSpriteNativeSize(cpType, sceneProject, entities);
     beginTable(cpType, getLabelSize("Pixels Per Unit"), "sprite_size");
     propertyRow(RowPropertyType::UInt, cpType, "width", "Width", sceneProject, entities, settingsInt);
     propertyRow(RowPropertyType::UInt, cpType, "height", "Height", sceneProject, entities, settingsInt);
@@ -10148,7 +10173,8 @@ void editor::InspectorWindow::drawSpriteComponent(ComponentType cpType, ScenePro
                                 && appliedRect.getWidth() == normalizedFrameRect.getWidth()
                                 && appliedRect.getHeight() == normalizedFrameRect.getHeight();
                     }
-                        bool isSizedToFrame = canResizeToFrame && sprite.width == frameWidth && sprite.height == frameHeight;
+                        // (a Native Size sprite takes each frame's size by itself, #1006)
+                        bool isSizedToFrame = canResizeToFrame && (sprite.isNativeSize() || (sprite.width == frameWidth && sprite.height == frameHeight));
 
                     float trailingWidth = arrowButtonSize.x
                             + ImGui::GetStyle().ItemSpacing.x + applyButtonSize.x
@@ -10414,10 +10440,44 @@ void editor::InspectorWindow::drawCameraComponent(ComponentType cpType, ScenePro
         filterSettings.enumEntries = &entriesTextureFilter;
 
         separatorText("Render Target");
-        beginTable(cpType, getLabelSize("Height"), "camera_framebuffer");
+        beginTable(cpType, std::max(getLabelSize("Render Shadows"), getLabelSize("Update Mode")), "camera_framebuffer");
         propertyRow(RowPropertyType::UInt, cpType, "framebufferWidth", "Width", sceneProject, entities, sizeSettings);
         propertyRow(RowPropertyType::UInt, cpType, "framebufferHeight", "Height", sceneProject, entities, sizeSettings);
         propertyRow(RowPropertyType::Enum, cpType, "framebufferFilter", "Filter", sceneProject, entities, filterSettings);
+
+        // scene-rendering-controls R24: when it renders, and whether its image has shadows
+        RowSettings updateSettings;
+        updateSettings.enumEntries = &entriesCameraUpdateMode;
+        updateSettings.help = "Every Frame renders each frame. When Visible renders when something drawn last frame showed its texture, "
+                              "or one showing it comes into view (frustum, not occlusion). Interval renders every Interval seconds of "
+                              "real time. Via Scripting renders only after camera:render(). A skipped frame keeps the last image.";
+        propertyRow(RowPropertyType::Enum, cpType, "updateMode", "Update Mode", sceneProject, entities, updateSettings);
+        if (camera.updateMode == CameraUpdateMode::INTERVAL){
+            RowSettings intervalSettings;
+            intervalSettings.indent = true;
+            intervalSettings.stepSize = 0.05f;
+            intervalSettings.format = "%.2f s";
+            intervalSettings.help = "Seconds between renders, unscaled: it keeps going at edit time and at time scale 0.";
+            propertyRow(RowPropertyType::FloatPositive, cpType, "updateInterval", "Interval", sceneProject, entities, intervalSettings);
+        }
+        RowSettings shadowSettings;
+        shadowSettings.help = "Off: its image shows no shadows and it makes no shadow map of its own.";
+        propertyRow(RowPropertyType::Bool, cpType, "renderShadows", "Render Shadows", sceneProject, entities, shadowSettings);
+
+        // what its Update Mode did in the last frame
+        if (entities.size() == 1 && camera.updateMode == CameraUpdateMode::WHEN_VISIBLE){
+            if (std::shared_ptr<RenderSystem> render = scene->getSystem<RenderSystem>()){
+                for (const RenderSystem::RenderTextureCameraStats& row : render->getRenderTextureCameraStats()){
+                    if (row.entity != entities[0] || !row.skipReason || std::strcmp(row.skipReason, "no_consumer") != 0)
+                        continue;
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(1);
+                    // (greyed; its ### id stays the same for find_ui_item and the UI probe)
+                    ImGui::Selectable("Skipped last frame: nothing visible shows this texture###camera_skipped_no_consumer", false,
+                                      ImGuiSelectableFlags_Disabled);
+                }
+            }
+        }
         endTable();
     }
 }

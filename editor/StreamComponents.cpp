@@ -465,10 +465,10 @@ void editor::Stream::decodeSortingFields(const YAML::Node& node, int32_t& sortin
 YAML::Node editor::Stream::encodeSpriteComponent(const SpriteComponent& sprite) {
     YAML::Node node;
     node["enabled"] = YamlNumbers::text(sprite.enabled);
-    // #549: a size taken from the frame shown stays 0, so the sprite follows its frames once loaded
-    const bool sizedByFrame = sprite.isAutoSized();
-    node["width"] = YamlNumbers::integerText(sizedByFrame ? 0u : sprite.width);
-    node["height"] = YamlNumbers::integerText(sizedByFrame ? 0u : sprite.height);
+    // #549, #1006: an axis at 0 saves 0 (the native size, taken again from the frame once loaded);
+    // a size set by hand saves as it is, even when it equals the native one
+    node["width"] = YamlNumbers::integerText(sprite.width);
+    node["height"] = YamlNumbers::integerText(sprite.height);
     node["automaticFlipY"] = YamlNumbers::text(sprite.automaticFlipY);
     node["flipY"] = YamlNumbers::text(sprite.flipY);
     // S94: written only when set (a scene of before is unchanged)
@@ -714,6 +714,8 @@ YAML::Node editor::Stream::encodeTerrainSurfaceLayer(const TerrainSurfaceLayer& 
     if (layer.hexTiling) node["hexTiling"] = true;
     if (layer.hexRotation != TerrainSurfaceLayer().hexRotation) node["hexRotation"] = YamlNumbers::text(finiteOr(layer.hexRotation, 1.0f));
     if (layer.cliffProjection != TerrainCliffProjection::AUTO) node["cliffProjection"] = std::string(StreamSchema::terrainCliffProjection().toString(layer.cliffProjection));
+    // docs/specs/physics-gameplay-volumes.md R20: written only when set
+    if (!layer.physicsMaterial.empty()) node["physicsMaterial"] = layer.physicsMaterial;
     return node;
 }
 
@@ -741,6 +743,7 @@ TerrainSurfaceLayer editor::Stream::decodeTerrainSurfaceLayer(const YAML::Node& 
     if (node["hexTiling"]) layer.hexTiling = YamlNumbers::as<bool>(node["hexTiling"]);
     layer.hexRotation = std::clamp(decodeFinite(node["hexRotation"], layer.hexRotation), 0.0f, 1.0f);
     if (node["cliffProjection"]) layer.cliffProjection = decodeEnum(node, "cliffProjection", StreamSchema::terrainCliffProjection());
+    if (node["physicsMaterial"] && node["physicsMaterial"].IsScalar()) layer.physicsMaterial = node["physicsMaterial"].as<std::string>();
     return layer;
 }
 
@@ -1774,6 +1777,14 @@ YAML::Node editor::Stream::encodeRigidbodyComponent(const RigidbodyComponent& bo
         if (!collider.material.empty()) {
             shapeNode["material"] = collider.material;
         }
+        // docs/specs/physics-gameplay-volumes.md R19: written only when set
+        if (!collider.physicsMaterials.empty()) {
+            YAML::Node partsNode = YAML::Node(YAML::NodeType::Sequence);
+            for (const std::string& path : collider.physicsMaterials) {
+                partsNode.push_back(path);
+            }
+            shapeNode["physicsMaterials"] = partsNode;
+        }
         if (collider.receiver != NULL_ENTITY) {
             shapeNode["receiver"] = collider.receiver;
         }
@@ -1912,6 +1923,11 @@ RigidbodyComponent editor::Stream::decodeRigidbodyComponent(const YAML::Node& no
             if (shapeNode["samplesSize"]) collider.samplesSize = YamlNumbers::as<unsigned int>(shapeNode["samplesSize"]);
             if (shapeNode["isTrigger"]) collider.isTrigger = YamlNumbers::as<bool>(shapeNode["isTrigger"]);
             if (shapeNode["material"]) collider.material = shapeNode["material"].as<std::string>();
+            if (shapeNode["physicsMaterials"] && shapeNode["physicsMaterials"].IsSequence()) {
+                for (const YAML::Node& path : shapeNode["physicsMaterials"]) {
+                    collider.physicsMaterials.push_back(path.IsScalar() ? path.as<std::string>() : std::string());
+                }
+            }
             if (shapeNode["receiver"]) collider.receiver = YamlNumbers::as<Entity>(shapeNode["receiver"]);
 
             if (shapeNode["vertices"]) {
@@ -2444,6 +2460,9 @@ YAML::Node editor::Stream::encodeCharacterController2DComponent(const CharacterC
     node["movingPlatforms"] = controller.movingPlatforms;
     node["categoryBits"] = controller.categoryBits;
     node["maskBits"] = controller.maskBits;
+    // docs/specs/physics-gameplay-volumes.md R16: written only when set, so old files stay as they were
+    if (controller.affectedByEffectors) node["affectedByEffectors"] = true;
+    if (controller.mass != CharacterController2DComponent().mass) node["mass"] = controller.mass;
     return node;
 }
 
@@ -2466,6 +2485,8 @@ CharacterController2DComponent editor::Stream::decodeCharacterController2DCompon
     if (node["movingPlatforms"]) controller.movingPlatforms = YamlNumbers::as<bool>(node["movingPlatforms"]);
     if (node["categoryBits"]) controller.categoryBits = YamlNumbers::as<uint16_t>(node["categoryBits"]);
     if (node["maskBits"]) controller.maskBits = YamlNumbers::as<uint16_t>(node["maskBits"]);
+    if (node["affectedByEffectors"]) controller.affectedByEffectors = YamlNumbers::as<bool>(node["affectedByEffectors"]);
+    if (node["mass"]) controller.mass = YamlNumbers::as<float>(node["mass"]);
     return controller;
 }
 
@@ -2561,6 +2582,8 @@ YAML::Node editor::Stream::encodeCharacterControllerComponent(const CharacterCon
     node["enhancedEdgeRemoval"] = controller.enhancedEdgeRemoval;
     node["categoryBits"] = controller.categoryBits;
     node["maskBits"] = controller.maskBits;
+    // docs/specs/physics-gameplay-volumes.md R16: written only when set
+    if (controller.affectedByEffectors) node["affectedByEffectors"] = true;
     return node;
 }
 
@@ -2589,6 +2612,7 @@ CharacterControllerComponent editor::Stream::decodeCharacterControllerComponent(
     if (node["enhancedEdgeRemoval"]) controller.enhancedEdgeRemoval = YamlNumbers::as<bool>(node["enhancedEdgeRemoval"]);
     if (node["categoryBits"]) controller.categoryBits = YamlNumbers::as<uint16_t>(node["categoryBits"]);
     if (node["maskBits"]) controller.maskBits = YamlNumbers::as<uint16_t>(node["maskBits"]);
+    if (node["affectedByEffectors"]) controller.affectedByEffectors = YamlNumbers::as<bool>(node["affectedByEffectors"]);
     return controller;
 }
 

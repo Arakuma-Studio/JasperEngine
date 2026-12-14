@@ -9,10 +9,12 @@
 #include "Log.h"
 #include "SokolAsyncCreate.h"
 #include "SokolCmdQueue.h"
+#include "SokolPassRecorder.h"
 #include "SokolPipelineCache.h"
 #include "SokolShader.h"
 #include "SokolSystem.h"
 #include "Engine.h"
+#include "render/DrawSource.h"
 #include "render/RenderContext.h"
 #include "render/SystemRender.h"
 #include "render/ViewDrawMode.h"
@@ -86,6 +88,12 @@ namespace {
     // draws that waited for a pipeline being created or warmed (spec S32), ever: a pass whose
     // result is kept (a cached shadow slot, a probe capture) draws again when it grew meanwhile
     uint32_t waitingDraws = 0;
+
+    // a capture frame's draws left out because the object was made for the window only: it has its
+    // swapchain pipeline and none for the offscreen target (SokolObject::watchWindowOnlyDraws)
+    bool watchingWindowOnly = false;
+    uint32_t windowOnlyDraws = 0;
+    std::string windowOnlyFirst;
 
     void destroyPipeline(sg_pipeline pipeline){
         if (pipeline.id == SG_INVALID_ID)
@@ -866,12 +874,50 @@ bool SokolObject::prewarmWith(ShaderRender* shader){
     return ready;
 }
 
+bool SokolObject::isViewDrawn() const{
+    return viewDrawn;
+}
+
 bool SokolObject::isDrawWaiting() const{
     return drawWaiting;
 }
 
 uint32_t SokolObject::getWaitingDrawCount(){
     return waitingDraws;
+}
+
+void SokolObject::noteWindowOnlyDraw(PipelineType pipType) const{
+    PipelineType window;
+    if (pipType == PIP_RTT)
+        window = PIP_DEFAULT;
+    else if (pipType == PIP_RTT_NODEPTH)
+        window = PIP_DEFAULT_NODEPTH;
+    else
+        return;
+    if (pipelines[pipelineIndex(window)].id == SG_INVALID_ID)
+        return;
+    windowOnlyDraws++;
+    if (windowOnlyDraws <= 3){
+        if (!windowOnlyFirst.empty())
+            windowOnlyFirst += ", ";
+        windowOnlyFirst += std::string(pipType == PIP_RTT ? "PIP_RTT" : "PIP_RTT_NODEPTH") + " of shader " + std::to_string(shader.id);
+    }
+}
+
+void SokolObject::watchWindowOnlyDraws(bool watch){
+    watchingWindowOnly = watch;
+    if (watch){
+        windowOnlyDraws = 0;
+        windowOnlyFirst.clear();
+    }
+}
+
+uint32_t SokolObject::getWindowOnlyDrawCount(){
+    return windowOnlyDraws;
+}
+
+const std::string& SokolObject::describeWindowOnlyDraws(){
+    return windowOnlyFirst;
 }
 
 uint32_t SokolObject::getPipelineId(PipelineType pipType) const{
@@ -1490,6 +1536,7 @@ bool SokolObject::beginDraw(PipelineType pipType, bool disableFaceCulling, bool 
     RenderBackendTime::Scope backendTime;   // (tests: the backend's share of a frame)
     sg_pipeline selectedPipeline = pipelineOf(pipType);
     drawWaiting = false;
+    viewDrawn = false;
 
     // Deferred resource creation can leave an allocated handle in FAILED state.
     // Never apply it: doing so would turn one creation error into a cascade of
@@ -1499,6 +1546,8 @@ bool SokolObject::beginDraw(PipelineType pipType, bool disableFaceCulling, bool 
         sg_query_pipeline_state(selectedPipeline) != SG_RESOURCESTATE_VALID){
         drawWaiting = selectedPipeline.id != SG_INVALID_ID && sg_query_pipeline_state(selectedPipeline) == SG_RESOURCESTATE_ALLOC;
         waitingDraws += drawWaiting ? 1 : 0;
+        if (watchingWindowOnly && selectedPipeline.id == SG_INVALID_ID)
+            noteWindowOnlyDraw(pipType);
         return false;
     }
     // A pipeline outlives the shader it was built on when the shader goes before the objects
@@ -1529,6 +1578,7 @@ bool SokolObject::beginDraw(PipelineType pipType, bool disableFaceCulling, bool 
         waitingDraws += drawWaiting ? 1 : 0;
         return false;
     }
+    viewDrawn = viewShader != nullptr;
 
     {
         const int index = pipelineIndex(pipType);
@@ -1692,6 +1742,8 @@ namespace {
         uint32_t variantPipeline = SG_INVALID_ID;  // its pipeline of this draw's type
         int objectSlot = -1;
         float lodFade = 0.0f;
+        // the GameObject it draws for (render/DrawSource.h), back in place when it is submitted
+        DrawSource source;
 
         void reset(SokolObject* drawing, sg_pipeline drawPipeline){
             object = drawing;
@@ -2013,6 +2065,9 @@ bool SokolDrawBatch::holdDraw(SokolObject* object, unsigned int base, unsigned i
     draw.variant = object->nextBatchVariant;
     draw.objectSlot = object->nextBatchObjectSlot;
     draw.lodFade = object->nextBatchLodFade;
+#if JASPERENGINE_PROFILER
+    draw.source = drawsource::current;
+#endif
     object->nextBatchVariant = nullptr;
     draw.variantPipeline = (draw.variant && draw.pipelineIndex >= 0 && draw.pipelineIndex < SokolObject::PIPELINE_TYPES)
         ? draw.variant->pipelines[draw.pipelineIndex].id : (uint32_t)SG_INVALID_ID;
@@ -2077,6 +2132,8 @@ void SokolDrawBatch::flush(){
     state.headOpen = false;
     HeldDraw& head = state.head;
     const uint32_t count = state.heldInstances;
+    // the batch is its first object's (docs/specs/profiler-attribution.md R5)
+    const DrawSourceScope source(head.source);
     if (count == 1){
         drawHeld(head);
         return;
@@ -2123,8 +2180,13 @@ void SokolDrawBatch::flush(){
         SokolSystem::countSkippedDraw();
         return;
     }
-    if (!bindAndDraw(bindings, (int)head.base, (int)head.count, (int)count))
+    if (drawsource::recording)
+        SokolPassRecorder::annotateNextInstances((uint16_t)std::min<uint32_t>(count, UINT16_MAX));
+    if (!bindAndDraw(bindings, (int)head.base, (int)head.count, (int)count)){
+        if (drawsource::recording)
+            SokolPassRecorder::annotateNextInstances(0);
         return;
+    }
     Engine::addDrawStats(count, trianglesOf(head.primitive, head.count) * count, (uint64_t)head.count * count);
     state.frame.instancedDraws++;
     state.frame.batchedInstances += count;

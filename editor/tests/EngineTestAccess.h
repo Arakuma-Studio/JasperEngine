@@ -16,5 +16,8 @@ namespace jasperengine {
         }
         static void updateGamepadNavigation() { Engine::updateGamepadNavigation(); }
         static bool cursorMove(float x, float y) { return Engine::dispatchCursorPointer(Engine::CURSOR_MOVE, x, y); }
+        // the gamepad cursor's press and release (its A button)
+        static bool cursorDown(float x, float y) { return Engine::dispatchCursorPointer(Engine::CURSOR_DOWN, x, y); }
+        static bool cursorUp(float x, float y) { return Engine::dispatchCursorPointer(Engine::CURSOR_UP, x, y); }
     };
 }
