@@ -201,6 +201,7 @@ TEST(StreamSchema, PreservesFutureSSAONamesUntilEachSettingIsEdited) {
     EXPECT_EQ(edited["ssaoMethod"].as<std::string>(), "future");
     EXPECT_EQ(edited["ssaoQuality"].as<std::string>(), "low");
     EXPECT_EQ(edited["ssaoCombine"].as<std::string>(), "weighted");
+    EXPECT_EQ(edited["ssaoDepthPyramid"].as<std::string>(), "auto");
 }
 
 TEST(StreamSchema, UnknownEnumOutsideAComponentIsDropped) {
