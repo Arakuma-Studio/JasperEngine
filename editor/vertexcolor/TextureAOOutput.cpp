@@ -12,7 +12,6 @@
 #include "command/CommandHandle.h"
 #include "command/type/MultiPropertyCmd.h"
 #include "io/AtomicFile.h"
-#include "material/MaterialChange.h"
 #include "math/Rect.h"
 #include "subsystem/VertexColorScene.h"
 #include "texture/MaterialPbr.h"
@@ -151,19 +150,22 @@ bool commitTextureAOOutput(Project* project, uint32_t sceneId, Entity entity, co
     const Guid guid = Guid::parse(AssetDatabase::generateGuid());
     auto change = std::make_unique<MultiPropertyCmd>();
     if (output.material) {
-        Material after = *now->material;
-        after.occlusionTexture = Texture(request.path);
-        after.occlusionTexture.setPathGuid(0, guid);
-        after.occlusionTexture.setWrapU(TextureWrap::CLAMP_TO_EDGE);
-        after.occlusionTexture.setWrapV(TextureWrap::CLAMP_TO_EDGE);
-        after.occlusionTexCoord = request.uvSet;
+        Texture texture(request.path);
+        texture.setPathGuid(0, guid);
+        texture.setWrapU(TextureWrap::CLAMP_TO_EDGE);
+        texture.setWrapV(TextureWrap::CLAMP_TO_EDGE);
         auto redraw = [project, sceneId]() {
             if (SceneProject* scene = detail::sceneProjectOf(project, sceneId)) scene->needUpdateRender = true;
         };
-        if (!addMaterialChangeCommands(*change, project, sceneId, output.meshEntity, output.submesh, *now->material, after, redraw)) {
-            error = "Could not assign Occlusion Texture. Select the mesh again or export without assignment.";
-            return false;
+        // The map and its UV set share a model override. Writing the whole material
+        // would also keep every unrelated field across a model reimport or undo.
+        const std::string prefix = "submeshes[" + std::to_string(output.submesh) + "].material.";
+        if (now->material->occlusionTexCoord != request.uvSet) {
+            change->addPropertyCmd<int>(project, sceneId, output.meshEntity, ComponentType::MeshComponent,
+                                        prefix + "occlusionTexCoord", request.uvSet);
         }
+        change->addPropertyCmd<Texture>(project, sceneId, output.meshEntity, ComponentType::MeshComponent,
+                                        prefix + "occlusionTexture", texture, redraw);
     }
 
     // Only the pinned assets root is trusted. Stage both files there, then publish
