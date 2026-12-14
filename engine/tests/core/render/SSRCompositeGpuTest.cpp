@@ -444,6 +444,63 @@ TEST_F(SSRCompositeGpu, CortaoCombinesMaterialAndScreenVisibilityInTheSwap){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// With SSR off, only Lit can combine the two visibilities. Red is entirely ambient
+// and blue entirely direct, so the same contact pixels exercise both lighting paths.
+TEST_F(SSRCompositeGpu, CortaoCombinesMaterialAndScreenVisibilityInLit){
+    JASPER_REQUIRE_GPU();
+    scene.setSSREnabled(false);
+    scene.setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
+    build(0.9f);
+    sun.setColor(0.0f, 0.0f, 1.0f);
+    scene.setGlobalIllumination(0.6f, Vector3(1.0f, 0.0f, 0.0f));
+    static std::vector<uint8_t> pixels;
+    setFloorMaterial([](Material& m){
+        m.metallicFactor = 0.0f;
+        m.occlusionTexture = Texture("lit-cortao-occlusion", ssrImage(pixels, 4, 4, {0x808080FFu}));
+    });
+    const auto material = shot(VIEW_OFF);
+    ASSERT_FALSE(material.empty());
+
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    scene.setSSAOEnabled(true);
+    scene.setSSAORadius(1.0f);
+    scene.setSSAOIntensity(2.0f);
+    scene.setSSAODebug(true);
+    const auto screen = shot(VIEW_OFF);
+    scene.setSSAODebug(false);
+    scene.setSSAOCombine(SSAOCombine::MULTIPLY);
+    const auto product = shot(VIEW_OFF);
+    scene.setSSAOCombine(SSAOCombine::MINIMUM);
+    const auto minimum = shot(VIEW_OFF);
+    const auto stats = scene.getSystem<RenderSystem>()->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME);
+    ASSERT_TRUE(stats.active) << stats.reason;
+    EXPECT_STREQ(stats.effective, "cortao");
+    EXPECT_STREQ(stats.normalSource, "prepass");
+    ASSERT_EQ(screen.size(), material.size());
+    ASSERT_EQ(product.size(), material.size());
+    ASSERT_EQ(minimum.size(), material.size());
+
+    int overlap = 0, worstProduct = 0, worstMinimum = 0, worstDirect = 0;
+    for (size_t i = 0; i < material.size(); i += 4){
+        // Exclude the white box, black background and fully open or blocked pixels.
+        if (material[i + 1] != 0 || material[i] < 60 || material[i + 2] < 40 || screen[i] < 40 || screen[i] > 220)
+            continue;
+        ++overlap;
+        // The baseline already contains the map's 128/255 visibility. Apply the
+        // ratio in linear light, accounting for Lit's 2.2 output gamma (srgb.glsl).
+        const int expectedProduct = (int)std::lround(material[i] * std::pow(screen[i] / 255.0, 1.0 / 2.2));
+        const int expectedMinimum = (int)std::lround(material[i] * std::pow(std::min(1.0, screen[i] / 128.0), 1.0 / 2.2));
+        worstProduct = std::max(worstProduct, std::abs(product[i] - expectedProduct));
+        worstMinimum = std::max(worstMinimum, std::abs(minimum[i] - expectedMinimum));
+        worstDirect = std::max({worstDirect, std::abs(product[i + 2] - material[i + 2]), std::abs(minimum[i + 2] - material[i + 2])});
+    }
+    EXPECT_GT(overlap, 20) << "expected partial contact occlusion at the foot of the box";
+    EXPECT_LE(ssrMeasured("Lit Multiply", worstProduct), 2);
+    EXPECT_LE(ssrMeasured("Lit Minimum", worstMinimum), 2);
+    EXPECT_LE(ssrMeasured("Lit direct light", worstDirect), 1);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 TEST_F(SSRCompositeGpu, FogAttenuatesTheSwap){
     JASPER_REQUIRE_GPU();
     build();
