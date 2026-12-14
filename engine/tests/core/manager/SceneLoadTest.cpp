@@ -657,7 +657,7 @@ TEST_F(SceneLoad, ABuildStoppedByASwitchEndsOnlyItsOwnProgress){
     auto open = [gates](bool Gates::*gate){
         {
             std::lock_guard<std::mutex> lock(gates->mutex);
-            gates->*gate = true;
+            (*gates).*gate = true;
         }
         gates->changed.notify_all();
     };
