@@ -67,6 +67,7 @@ const std::vector<std::string>& StreamSchema::knownRootKeys(RootKind kind) {
             // content-bundles R48: the scene's String Tables
             "stringTables", "stringTablesGuid"}},
         {RootKind::SceneSettings, {"ambientEquatorColor", "ambientGroundColor", "ambientLight2DColor", "ambientLight2DIntensity", "ambientLight2DWithoutLights", "ambientMode", "ambientSkyColor", "backgroundColor", "capsuleShadowIntensity", "capsuleShadowSoftness", "capsuleShadowsEnabled", "defaultLinesShader", "defaultLinesShaderUniforms", "defaultMeshShader", "defaultMeshShaderUniforms", "defaultPointsShader", "defaultPointsShaderUniforms", "defaultSkyShader", "defaultSkyShaderUniforms", "defaultUIShader", "defaultUIShaderUniforms", "depthPrepassEnabled", "enableUIEvents", "fixedResolutionEnabled", "fixedResolutionFilter", "fixedResolutionHeight", "fixedResolutionWidth", "globalIlluminationColor", "globalIlluminationIntensity", "gravity2D", "gravity3D", "htmlUiMsaaSamples", "htmlUiRenderMode", "light2DSteps", "lightState", "litQuality", "maxLightsPerObject", "maxPlanarReflections", "meshLodCrossFade", "meshLodCrossFadeDuration", "meshLodEnabled", "meshLodThreshold", "physicalLightEV100", "physicsInterpolation", "planarReflectionClipOffset", "planarReflectionFarClip", "planarReflectionLayers", "planarReflectionResolution", "planarReflectionShadows", "postProcess", "postProcessing", "sceneColorScale", "shadow2DQuality", "shadowCascadeBlend", "shadowDistance", "shadowFadeFraction", "shadowQuality", "ssaoBias", "ssaoEnabled", "ssaoIntensity", "ssaoRadius", "ssrBlur", "ssrEnabled", "ssrIntensity", "ssrMaxDistance", "ssrMaxSteps", "ssrThickness", "waterWakeArea", "waterWakeFade", "waterWakeResolution",
+            "ssaoMethod", "ssaoQuality", "ssaoCombine", "ssaoBentNormals", "ssaoTemporal", "ssaoHalfResolution", "ssaoDepthPyramid",
             // upstream's scene settings (SYNC#4): written away from their defaults
             "canvasScaler", "physics2DSubSteps",
             // S95: the scene's Fixed Timestep override
@@ -549,6 +550,31 @@ const EnumTable<AmbientMode>& StreamSchema::ambientMode() {
         {AmbientMode::COLOR, "color"},
         {AmbientMode::GRADIENT, "gradient"},
     }, AmbientMode::COLOR);
+    return table;
+}
+
+const EnumTable<SSAOMethod>& StreamSchema::ssaoMethod() {
+    static const EnumTable<SSAOMethod>& table = *new EnumTable<SSAOMethod>("SSAOMethod", {
+        {SSAOMethod::CLASSIC, "classic"},
+        {SSAOMethod::CORTAO, "cortao"},
+    }, SSAOMethod::CLASSIC);
+    return table;
+}
+
+const EnumTable<SSAOQuality>& StreamSchema::ssaoQuality() {
+    static const EnumTable<SSAOQuality>& table = *new EnumTable<SSAOQuality>("SSAOQuality", {
+        {SSAOQuality::LOW, "low"},
+        {SSAOQuality::MEDIUM, "medium"},
+        {SSAOQuality::HIGH, "high"},
+    }, SSAOQuality::MEDIUM);
+    return table;
+}
+
+const EnumTable<SSAOCombine>& StreamSchema::ssaoCombine() {
+    static const EnumTable<SSAOCombine>& table = *new EnumTable<SSAOCombine>("SSAOCombine", {
+        {SSAOCombine::MULTIPLY, "multiply"},
+        {SSAOCombine::MINIMUM, "minimum"},
+    }, SSAOCombine::MULTIPLY);
     return table;
 }
 

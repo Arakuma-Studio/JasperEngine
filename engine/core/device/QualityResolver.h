@@ -102,6 +102,8 @@ namespace jasperengine {
         // Spring Bones run (the tier's Spring Bones cell is not Off)
         static bool springBones();
         static bool ssao(bool enabled);
+        // CORTAO only (0 Low .. 2 High). The SSAO switch still controls both methods.
+        static int ssaoQuality(int requested);
         // Cavity's World samples (S100) after the tier's cap: the tier never turns Cavity off
         static int cavityWorldSamples(int samples);
         static AtmosphereQuality volumetrics(AtmosphereQuality quality);
