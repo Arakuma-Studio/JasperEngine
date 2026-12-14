@@ -3616,6 +3616,9 @@ void Engine::systemShutdown(){
     SceneManager::destroyPersistentScene();
     // and the game's own scenes: a relaunch in the same process (Android) starts from nothing
     player::endGame();
+    // and the HTML UI of every scene still alive (a native game's static Scene, which the exit handlers
+    // destroy after statics the HTML UI layer made later): the last context releases RmlUi here (#1072)
+    UIDocumentSystem::destroyAllContexts();
     // what the game's parses released goes with them (a relaunch in the same process starts from nothing)
     ModelCpuData::clear();
     // the recipes of generated pixels (a view loss keeps them; a relaunch in the same process

@@ -163,8 +163,9 @@ Vector3 PoseBlendBone::blendPosition(const Vector3& current, const Vector3& pose
 }
 
 PoseBuildCache& PoseBuildCache::shared(){
-    static PoseBuildCache cache;
-    return cache;
+    // leaked (#1072): every Scene's destroy() prunes it, a game's static one's in the exit handlers too
+    static auto* cache = new PoseBuildCache();
+    return *cache;
 }
 
 std::shared_ptr<const PoseAnimationBuild> PoseBuildCache::build(const PoseAnimationData& data, const PoseRig& rig, std::string* error){

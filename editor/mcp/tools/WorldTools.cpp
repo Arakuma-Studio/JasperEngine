@@ -6521,7 +6521,7 @@ Json modelInfoJson(const Target& target, Entity entity) {
     Json morphs = Json::array();
     for (const auto& item : model.morphNameMapping) morphs.push_back(item.first);
     return Json{{"model", entityJson(target, entity)}, {"file", McpValues::assetPathToJson(target.project, model.filename)},
-                {"loading", ModelLoadCmd::isLoadPending(target.sceneId(), entity)}, {"meshes", meshes},
+                {"loading", McpValues::isModelLoading(target.project, target.sceneId(), entity)}, {"meshes", meshes},
                 {"bones", bones}, {"bone_count", model.bonesNameMapping.size()}, {"animations", animations}, {"morph_targets", morphs},
                 {"skeleton", model.skeleton != NULL_ENTITY && scene->isEntityCreated(model.skeleton) ? entityJson(target, model.skeleton) : Json(nullptr)}};
 }

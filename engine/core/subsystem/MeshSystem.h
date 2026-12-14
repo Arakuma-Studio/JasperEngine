@@ -171,7 +171,8 @@ namespace jasperengine{
         Matrix4 getGLTFNodeMatrix(int nodeIndex, ModelComponent& model);
         Matrix4 getGLTFMeshGlobalMatrix(int nodeIndex, ModelComponent& model, std::map<int, int>& nodesParent);
         Matrix4 getGLTFInverseBindMatrix(const ModelComponent& model, int skinIndex, size_t jointIndex);
-        bool buildGLTFNodeHierarchy(Entity entity, ModelComponent& model, const std::map<int, int>& nodesParent);
+        bool buildGLTFNodeHierarchy(Entity entity, ModelComponent& model, const std::map<int, int>& nodesParent,
+                                    int collapsedRoot);
         // Children left without a node stay in the scene, dropped from the mapping
         void remapMeshNodesByName(ModelComponent& model, const std::vector<int>& meshNodes);
         // A reload keeping a scene's GameObjects pairs its node and bone ones with the file's nodes
@@ -360,6 +361,27 @@ namespace jasperengine{
         std::map<int, Entity> getModelNodeDefaultParents(Entity modelEntity, const ModelComponent& model) const;
         // The glTF node name, empty when the file has none or the model is not loaded
         static std::string getModelNodeName(const ModelComponent& model, int nodeIdx);
+        // Collapse Single Root (spec S94 F51): the scene's one root node an FBX import marks (the
+        // scene's extras) as the model's own GameObject: its transform is the model entity's, its
+        // children hang from the model entity. -1 without the marker, or when the node cannot be
+        // the model's (not the scene's only root, or a joint of a skin).
+        static constexpr const char* GLTF_COLLAPSED_ROOT_KEY = "jasperengineModelRoot";
+        static int getCollapsedRootNode(const tinygltf::Model& gltf);
+        // The one rule of a model's root values (spec S94 F51), for a new model and for a placed one
+        // whose import collapsed its root: each of the GameObject's position, rotation and scale
+        // still at its default (zero, identity, one) takes the root's value; one the scene set keeps
+        // its own (a Unity instance stores only what it overrides). Returns the fields taken.
+        // release is its reverse, for a root that becomes a GameObject of its own again: a field
+        // holding the root's value goes back to its default. Returns the fields given back.
+        static constexpr uint8_t ROOT_POSITION = 1;
+        static constexpr uint8_t ROOT_ROTATION = 2;
+        static constexpr uint8_t ROOT_SCALE = 4;
+        static uint8_t takeRootTransform(Transform& transform, const Matrix4& root);
+        static uint8_t releaseRootTransform(Transform& transform, const Matrix4& root);
+        // What the rule does, or did, to a placed GameObject's Transform, without changing it: the
+        // fields it takes (collapsing) or gives back, counting a field that already holds the root's
+        // value as moved. False without a Transform.
+        static bool previewRootTransform(Scene* scene, Entity entity, const Matrix4& root, bool collapsing, uint8_t& moved);
         // What a model's submesh was built from (Submesh::sourcePrimitive): the primitive of its
         // node's mesh, or an OBJ's .mtl material, its material's name, and an FBX import's material
         // slot (-1 without). The loads list them last first (submesh i of n is primitive n-1-i; an
