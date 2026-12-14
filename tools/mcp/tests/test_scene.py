@@ -381,7 +381,25 @@ entities:
         colliders:
           - type: box
             rotation: {TURN_STORED}
+  - type: Entity
+    entity: 1002
+    name: Track
+    components:
+      transform:
+        position: [0, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+      keyframetracks:
+        times: [0, 1]
+      rotatetracks:
+        values: [{TURN_STORED}, [1, 0, 0, 0]]
 """
+IDENTITY_NAMED = {"x": 0, "y": 0, "z": 0, "w": 1}
+
+
+def as_named(rotation):
+    """A rotation a tool returned ({quat, euler}, or by name) by name"""
+    return dict(zip("xyzw", rotation["quat"])) if isinstance(rotation, dict) and "quat" in rotation else rotation
 
 
 def near(got, want, at=1e-5):
@@ -434,3 +452,23 @@ async def test_rotation_one_convention(ed: Editor):
     ed.check(near(saved["transform"]["rotation"], TURN_NAMED), f"saved by name: {saved['transform']}")
     ed.check("            rotation: {x: 0.1215465, y: -0.8648481, z: -0.0677909, w: 0.4823573}\n" in text,
              f"the untouched collider's exact text, by name:\n{text}")
+
+    # E1211: a Rotate Tracks' values read in the file's order too; one key alone takes the tools'
+    # [x, y, z, w], the whole list rotations by name (four numbers there would read as identities), and
+    # what the tool wrote comes back the same after a save in format 13 and a load
+    keys = [as_named(v) for v in await value(ed, sid, "Track", "rotatetracks", "values")]
+    ed.check(near(keys[0], TURN_NAMED) and near(keys[1], IDENTITY_NAMED), f"the track's [w, x, y, z] read in that order: {keys}")
+    await ed.call("set_properties", scene=sid, entity="Track", values={"rotatetracks": {"values[1]": TURN}})
+    await ed.check_error("set_properties", scene=sid, entity="Track",
+                         values={"rotatetracks": {"values": [TURN, TURN]}}, contains="by name")
+    await ed.call("save_scene", scene=sid)
+    text = (ed.project / "scenes/OldTurn.scene").read_text(encoding="utf-8")
+    track = next(e for e in yaml.safe_load(text)["entities"] if e["name"] == "Track")["components"]["rotatetracks"]
+    ed.check(all(near(v, TURN_NAMED) for v in track["values"]) and len(track["values"]) == 2, f"saved by name: {track}")
+    (ed.project / "scenes/TrackCopy.scene").write_text(text.replace("id: 57901", "id: 57902", 1).replace("name: OldTurn", "name: TrackCopy", 1),
+                                                     encoding="utf-8")
+    copy = (await ed.call("open_scene", scene="scenes/TrackCopy.scene"))["scene"]["id"]
+    keys = [as_named(v) for v in await value(ed, copy, "Track", "rotatetracks", "values")]
+    ed.check(len(keys) == 2 and all(near(k, TURN_NAMED) for k in keys), f"read back as written: {keys}")
+    report = await ed.call("get_load_report", scene=copy)
+    ed.check(not report.get("issues"), f"loaded with nothing to report: {report}")

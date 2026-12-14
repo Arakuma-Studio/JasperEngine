@@ -530,8 +530,9 @@ void saveSceneTool(const CallPtr& call) {
             for (const SceneProject& scene : project->getScenes()) {
                 if (scene.scene || scene.filepath.empty()) continue;
                 try {
-                    const YAML::Node root = YAML::LoadFile(FileUtils::pathToUtf8(project->getProjectPath() / scene.filepath));
-                    if (StreamMigrations::readVersion(DocumentKind::Scene, root) < StreamMigrations::currentVersion(DocumentKind::Scene)) {
+                    // older, or repaired at the current version
+                    YAML::Node root = YAML::LoadFile(FileUtils::pathToUtf8(project->getProjectPath() / scene.filepath));
+                    if (StreamMigrations::migrate(DocumentKind::Scene, root).migrated()) {
                         closedOlder.push_back(scene.filepath);
                     }
                 } catch (const std::exception&) {
@@ -578,7 +579,7 @@ void saveSceneTool(const CallPtr& call) {
                 continue;
             }
             const bool readOlder = migrated && !project->isPrefabStage(scene->id) &&
-                                   scene->loadReport.versionRead < scene->loadReport.versionCurrent;
+                                   (scene->loadReport.versionRead < scene->loadReport.versionCurrent || scene->loadReport.repaired);
             if (!project->hasSceneUnsavedChanges(scene->id) && !readOlder) continue;
             const uint32_t id = scene->id;
             const std::string name = scene->name;

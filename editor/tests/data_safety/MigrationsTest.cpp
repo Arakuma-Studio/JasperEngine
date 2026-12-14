@@ -14,6 +14,7 @@
 #include "component/Joint3DComponent.h"
 #include "component/RectTransformComponent.h"
 #include "component/RigidbodyComponent.h"
+#include "component/RotateTracksComponent.h"
 #include "component/RotationTweenComponent.h"
 #include "component/Transform.h"
 #include "util/Prefab.h"
@@ -22,6 +23,7 @@
 
 #include <algorithm>
 #include <string>
+#include <vector>
 
 namespace MigrationsTest_cpp {
 
@@ -212,6 +214,121 @@ TEST(Migrations, FourNumbersInACurrentFileAreRefused) {
     }
     EXPECT_EQ(keptLevel, LogLevel::Warn);
     EXPECT_EQ(droppedLevel, LogLevel::Error);
+}
+
+namespace {
+    // the Rotate Tracks of migrations/scene-v12-rotation-tracks.scene (and its v13 and prefab twins)
+    // component by component (Quaternion == is exact): a non-unit value and zero or non-unit tangents
+    // (derivatives) come through as written, never normalised
+    const Quaternion kMigrationsDoubleYaw(1.847759f, 0.0f, 0.7653668f, 0.0f);
+    const Quaternion kMigrationsZero(0.0f, 0.0f, 0.0f, 0.0f);
+
+    void expectMigrationsTracks(const RotateTracksComponent& tracks) {
+        EXPECT_EQ(tracks.values, (std::vector<Quaternion>{kMigrationsTurn, kMigrationsDoubleYaw}));
+        EXPECT_EQ(tracks.inTangents, (std::vector<Quaternion>{kMigrationsZero, Quaternion(2.5f, -1.25f, 0.5f, 3.0f)}));
+        EXPECT_EQ(tracks.outTangents, (std::vector<Quaternion>{Quaternion(-0.75f, 0.125f, 4.0f, -2.0f), kMigrationsZero}));
+    }
+
+    void expectMigrationsTracks(const DecodedScene& decoded) {
+        ASSERT_TRUE(decoded.scene && decoded.scene->scene);
+        const Entity clip = migrationsEntityNamed(*decoded.scene, "Clip");
+        ASSERT_NE(clip, NULL_ENTITY);
+        ASSERT_TRUE(decoded.scene->scene->findComponent<RotateTracksComponent>(clip));
+        expectMigrationsTracks(decoded.scene->scene->getComponent<RotateTracksComponent>(clip));
+    }
+}
+
+// E1211: a scene of format 12 reads a Rotate Tracks' values and tangents as the [w, x, y, z] they
+// were written in, with nothing dropped (so its save is not refused), and saves them by name. Red
+// before: every key was dropped to an identity, one load issue each
+TEST(Migrations, RotationTracksReadInTheirOrderAndSavedByName) {
+    DecodedScene decoded = decodeSceneFile(fixture("migrations/scene-v12-rotation-tracks.scene"));
+    EXPECT_EQ(decoded.report.versionRead, 12);
+    EXPECT_EQ(decoded.report.dropped(), 0u) << decoded.report.issues.size();
+    EXPECT_EQ(decoded.report.preserved(), 0u);
+    EXPECT_FALSE(decoded.report.repaired);
+    expectMigrationsTracks(decoded);
+
+    const std::string saved = encodeSceneText(decoded);
+    EXPECT_NE(saved.find("{x: 0.1215465, y: -0.8648481, z: -0.0677909, w: 0.4823573}"), std::string::npos) << saved;
+    EXPECT_EQ(saved.find("[0.4823573, 0.1215465"), std::string::npos) << "no rotation left as four numbers";
+    EXPECT_NE(saved.find("{x: 0, y: 0, z: 0, w: 0}"), std::string::npos) << "a zero tangent stays zero";
+    EXPECT_NE(saved.find("{x: -1.25, y: 0.5, z: 3, w: 2.5}"), std::string::npos) << saved;
+
+    DecodedScene again = decodeSceneText(saved, "scene-v12-rotation-tracks.scene");
+    EXPECT_EQ(again.report.versionRead, StreamMigrations::currentVersion(DocumentKind::Scene));
+    EXPECT_TRUE(again.report.empty());
+    expectMigrationsTracks(again);
+    EXPECT_EQ(encodeSceneText(again), saved);
+}
+
+// E1211: a scene the shipped 12 -> 13 step stamped 13 with its tracks as four numbers (merge-scene,
+// Convert to Sprite Sheet) loads them in that order, reports it once as a migration (an info, which
+// save_scene migrated writes again), and after one save reads with nothing to repair
+TEST(Migrations, RotationTracksLeftByANightlyAreRepaired) {
+    DecodedScene decoded = decodeSceneFile(fixture("migrations/scene-v13-rotation-tracks.scene"));
+    EXPECT_EQ(decoded.report.versionRead, 13);
+    EXPECT_EQ(decoded.report.dropped(), 0u) << decoded.report.issues.size();
+    EXPECT_EQ(decoded.report.preserved(), 0u);
+    ASSERT_EQ(decoded.report.infos(), 1u);
+    EXPECT_EQ(decoded.report.issues[0].kind, LoadIssueKind::Migrated);
+    EXPECT_NE(decoded.report.issues[0].message.find("Rotate Tracks: 6 key values"), std::string::npos) << decoded.report.issues[0].message;
+    EXPECT_TRUE(decoded.report.repaired);
+    EXPECT_FALSE(decoded.scene->isModified);
+    expectMigrationsTracks(decoded);
+
+    const std::string saved = encodeSceneText(decoded);
+    EXPECT_EQ(saved.find("[0.4823573, 0.1215465"), std::string::npos) << saved;
+    DecodedScene again = decodeSceneText(saved, "scene-v13-rotation-tracks.scene");
+    EXPECT_TRUE(again.report.issues.empty()) << again.report.issues.size();
+    EXPECT_FALSE(again.report.repaired);
+    expectMigrationsTracks(again);
+}
+
+// What the decoder does with a track value it cannot read (here three numbers): that key alone is an
+// identity, the track and its other keys stay, and the dropped issue names the file and line, the
+// GameObject, the key and the form a rotation takes
+TEST(Migrations, UnreadableTrackValueIsReported) {
+    std::string text = readText(fixture("migrations/scene-v13-rotation-tracks.scene"));
+    const std::string valuesLine = "\n        values: [[0.4823573, 0.1215465, -0.8648481, -0.0677909], [1.847759, 0, 0.7653668, 0]]\n";
+    const size_t at = text.find(valuesLine);
+    ASSERT_NE(at, std::string::npos) << text;
+    text.replace(at, valuesLine.size(), "\n        values: [{x: 0.1215465, y: -0.8648481, z: -0.0677909, w: 0.4823573}, [1, 2, 3]]\n");
+
+    DecodedScene decoded = decodeSceneText(text, "hand.scene");
+    const Entity clip = migrationsEntityNamed(*decoded.scene, "Clip");
+    ASSERT_NE(clip, NULL_ENTITY);
+    const RotateTracksComponent& tracks = decoded.scene->scene->getComponent<RotateTracksComponent>(clip);
+    EXPECT_EQ(tracks.values, (std::vector<Quaternion>{kMigrationsTurn, Quaternion::IDENTITY}));
+    EXPECT_EQ(tracks.outTangents, (std::vector<Quaternion>{Quaternion(-0.75f, 0.125f, 4.0f, -2.0f), kMigrationsZero})) << "the other lists repaired";
+
+    const LoadIssue* issue = nullptr;
+    for (const LoadIssue& candidate : decoded.report.issues) {
+        if (candidate.component == "rotatetracks" && candidate.field == "values[1]") issue = &candidate;
+    }
+    ASSERT_NE(issue, nullptr) << decoded.report.issues.size();
+    EXPECT_EQ(decoded.report.dropped(), 1u);
+    EXPECT_EQ(issue->fate, LoadIssueFate::Dropped);
+    EXPECT_EQ(issue->line, static_cast<int>(std::count(text.begin(), text.begin() + static_cast<std::ptrdiff_t>(at) + 1, '\n')) + 1);
+    const std::string line = issue->consoleLine();
+    for (const std::string& part : {std::string("hand.scene:") + std::to_string(issue->line), std::string("rotatetracks.values[1]"),
+                                    std::string("{x: , y: , z: , w: }"), std::string("(in Clip)")}) {
+        EXPECT_NE(line.find(part), std::string::npos) << part << " in " << line;
+    }
+}
+
+// E1211: a prefab of version 11 reads its tracks in their order with nothing dropped
+TEST(Migrations, PrefabRotationTracksRead) {
+    LoadReport report;
+    Prefab prefab;
+    {
+        ScopedLoadReport scope(report);
+        prefab.loadRegistry(DocumentFiles::read(fixture("migrations/prefab-v11-rotation-tracks.prefab"), DocumentKind::Prefab).root, "Clip");
+    }
+    EXPECT_EQ(report.dropped(), 0u) << report.issues.size();
+    ASSERT_TRUE(prefab.registry);
+    ASSERT_TRUE(prefab.registry->findComponent<RotateTracksComponent>(1001));
+    expectMigrationsTracks(prefab.registry->getComponent<RotateTracksComponent>(1001));
 }
 
 // A prefab of version 2 (before the root-GameObject layout) loads its rotations as the [w, x, y, z]
