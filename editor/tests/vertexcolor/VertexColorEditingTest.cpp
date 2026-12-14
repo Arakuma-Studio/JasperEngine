@@ -10,6 +10,7 @@
 #include "VertexColorTestScene.h"
 
 #include "EditorHost.h"
+#include "command/UndoOrigin.h"
 #include "command/type/PropertyCmd.h"
 #include "texture/Material.h"
 #include "texture/MaterialPbr.h"
@@ -22,6 +23,7 @@
 #include <atomic>
 #include <chrono>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <limits>
@@ -45,6 +47,39 @@ namespace vertex_color_editing_test {
 
     class VertexColorEditing : public VertexColorSceneTest {
     protected:
+        // Run an editor change after the worker finishes, before the queued publication.
+        vce::EditResult finishBakeAfter(vce::EditRequest request, const std::function<void()>& change, const UndoOrigin& origin = {}) {
+            struct Queue : EditorHost {
+                std::promise<std::function<void()>> next;
+                void enqueueMainThreadTask(std::function<void()> task) override { next.set_value(std::move(task)); }
+            } host;
+            auto commit = host.next.get_future();
+            vce::EditResult started, result;
+            int calls = 0;
+            request.done = [&](const vce::EditResult& completed) {
+                result = completed;
+                ++calls;
+            };
+            EditorHost* previous = &getEditorHost();
+            setEditorHost(&host);
+            {
+                UndoOriginScope attribution(origin);
+                started = vce::applyEdit(project.get(), sceneId, request);
+            }
+            if (started.async) {
+                jobs::pump(100.0);
+                commit.wait();
+            }
+            setEditorHost(previous);
+            EXPECT_TRUE(started.async) << started.error;
+            if (!started.async) return started;
+            EXPECT_EQ(calls, 0);
+            change();
+            commit.get()();
+            EXPECT_EQ(calls, 1);
+            return result;
+        }
+
         // the faces left of x = 0 set to `value`: a hard edge along x = 0
         vc::Op leftFaces(Entity entity, const Vector4& value) {
             const std::shared_ptr<const vc::MeshView> mesh = vce::meshView(project.get(), sceneId, entity, firstKey(entity));
@@ -218,21 +253,12 @@ TEST_F(VertexColorEditing, SceneAoUsesNearbyStaticCastersInWorldSpace) {
 }
 
 TEST_F(VertexColorEditing, SceneAoChecksCancellationAndMaskBeforeCommitting) {
-    // Hold the worker's result until the next editor frame. Cancel and Undo can both
-    // arrive after sampling finished but before that frame.
-    struct Queue : EditorHost {
-        std::promise<std::function<void()>> next;
-        void enqueueMainThreadTask(std::function<void()> task) override { next.set_value(std::move(task)); }
-    };
     const Entity mesh = addBox();
     auto& masks = scene()->getComponent<MeshComponent>(mesh).submeshes[0].material.pbr.edit().vertexColor;
     masks.use = VertexColorUse::MASKS;
     masks.a = VertexColorTarget::OCCLUSION;
     for (bool cancelling : {true, false}) {
-        Queue host;
-        auto commit = host.next.get_future();
         std::atomic<bool> cancel{false};
-        vce::EditResult result;
         vce::EditRequest request;
         request.targets = {{mesh, firstKey(mesh)}};
         vc::Op ao;
@@ -241,24 +267,92 @@ TEST_F(VertexColorEditing, SceneAoChecksCancellationAndMaskBeforeCommitting) {
         ao.sceneScope = true;
         request.ops = {ao};
         request.cancel = &cancel;
-        request.done = [&](const vce::EditResult& completed) { result = completed; };
-        EditorHost* previous = &getEditorHost();
-        setEditorHost(&host);
-        const auto started = vce::applyEdit(project.get(), sceneId, request);
-        if (started.async) {
-            jobs::pump(100.0);
-            commit.wait();
-        }
-        setEditorHost(previous);
-        ASSERT_TRUE(started.async) << started.error;
-        if (cancelling) cancel = true;
-        else masks.a = VertexColorTarget::OPACITY;
-        commit.get()();
+        const auto result = finishBakeAfter(request, [&]() {
+            if (cancelling) cancel = true;
+            else masks.a = VertexColorTarget::OPACITY;
+        });
         EXPECT_FALSE(result.ok);
         EXPECT_NE(result.error.find(cancelling ? "cancelled" : "Occlusion"), std::string::npos) << result.error;
         EXPECT_EQ(colorsOf(mesh), nullptr);
         EXPECT_EQ(steps(), 0u);
     }
+}
+
+TEST_F(VertexColorEditing, SceneAoRejectsChangedCastersAndReceiversBeforeAnyWrite) {
+    const Entity floor = addGrid("Floor", 4);
+    const Entity second = addGrid("Second", 2);
+    const Entity box = addBox();
+    scene()->getComponent<Transform>(box).position = Vector3(0, 0.75f, 0);
+    MeshComponent& caster = scene()->getComponent<MeshComponent>(box);
+    caster.contributeBakedLighting = true;
+    vc::Op ao;
+    ao.type = vc::OpType::BakeAO;
+    ao.channels = vc::CHANNEL_A;
+    ao.sceneScope = true;
+    vce::EditRequest request;
+    request.targets = {{floor, firstKey(floor)}, {second, firstKey(second)}};
+    request.ops = {ao};
+
+    auto reject = [&](const std::function<void()>& change) {
+        const auto result = finishBakeAfter(request, change);
+        EXPECT_FALSE(result.ok);
+        EXPECT_NE(result.error.find("changed"), std::string::npos) << result.error;
+        EXPECT_TRUE(result.targets.empty());
+        EXPECT_EQ(colorsOf(floor), nullptr);
+        EXPECT_EQ(colorsOf(second), nullptr);
+        EXPECT_EQ(steps(), 0u);
+        EXPECT_FALSE(fs::exists(project->getAssetsPath() / "VertexColors"));
+    };
+    reject([&]() {
+        auto& transform = scene()->getComponent<Transform>(box);
+        transform.position.y += 1;
+        transform.needUpdate = true;
+    });
+    caster.submeshes[0].material.alphaMode = MaterialAlphaMode::MASK;
+    reject([&]() { caster.submeshes[0].material.baseColorFactor.w = 0.0f; });
+    caster.castShadows = false;
+    request.dryRun = true;
+    reject([&]() { caster.castShadows = true; });
+    request.dryRun = false;
+    request.ops[0].sceneScope = false;
+    request.ops[0].type = vc::OpType::BakeThickness;
+    reject([&]() {
+        auto& transform = scene()->getComponent<Transform>(second);
+        transform.scale.y = 2.0f;
+        transform.needUpdate = true;
+    });
+    reject([&]() { Primitive(scene(), second).createGrid(2.0f, 2.0f, 6); });
+    reject([&]() { sceneProject->playState = ScenePlayState::PLAYING; });
+    sceneProject->playState = ScenePlayState::STOPPED;
+}
+
+TEST_F(VertexColorEditing, SceneAoKeepsTheAgentUndoOriginAcrossFrames) {
+    const Entity floor = addGrid("Floor", 4);
+    const Entity box = addBox();
+    scene()->getComponent<Transform>(box).position = Vector3(0, 0.75f, 0);
+    scene()->getComponent<MeshComponent>(box).contributeBakedLighting = true;
+    vc::Op ao;
+    ao.type = vc::OpType::BakeAO;
+    ao.channels = vc::CHANNEL_A;
+    ao.sceneScope = true;
+    vce::EditRequest request;
+    request.targets = {{floor, firstKey(floor)}};
+    request.ops = {ao};
+    UndoOrigin origin;
+    origin.kind = UndoOriginKind::Agent;
+    origin.call = 73;
+    origin.tool = "edit_mesh_colors";
+    const auto result = finishBakeAfter(request, [&]() { scene()->setEntityName(box, "Post"); }, origin);
+    ASSERT_TRUE(result.ok) << result.error;
+    ASSERT_NE(colorsOf(floor), nullptr);
+    ASSERT_EQ(steps(), 1u);
+    ASSERT_NE(history->top(), nullptr);
+    EXPECT_EQ(history->top()->info.origin.kind, origin.kind);
+    EXPECT_EQ(history->top()->info.origin.call, origin.call);
+    EXPECT_EQ(history->top()->info.origin.tool, origin.tool);
+    EXPECT_EQ(UndoOriginScope::current().kind, UndoOriginKind::User);
+    ASSERT_TRUE(history->undo());
+    EXPECT_EQ(colorsOf(floor), nullptr);
 }
 
 TEST_F(VertexColorEditing, TextureAoTracesAtTexelCentresInWorldSpaceWithoutPainting) {

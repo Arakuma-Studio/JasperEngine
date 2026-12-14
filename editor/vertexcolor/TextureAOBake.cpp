@@ -189,7 +189,7 @@ namespace {
                 input->contributors.front().submeshes.front().indices.empty()) {
                 return fail("Choose a loaded triangle mesh with readable positions and indices.");
             }
-            if (request.done) revision = LightBakeCollector::occluderHash(*scene, target, input.get());
+            if (request.done) revision = LightBakeCollector::occluderHash(*scene, &target, input.get());
             return !cancelled();
         }
 
@@ -410,7 +410,7 @@ namespace {
                     return;
                 }
                 lightingtransform::updateWorldValues(*scene);
-                if (revision != LightBakeCollector::occluderHash(*scene, target)) {
+                if (revision != LightBakeCollector::occluderHash(*scene, &target)) {
                     fail("The geometry, transforms or occluders changed during texture AO. Preview again.");
                     return;
                 }
