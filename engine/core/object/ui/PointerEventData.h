@@ -24,13 +24,15 @@ namespace jasperengine {
         int button = 0;                       // Input.MOUSE_BUTTON_LEFT/RIGHT/MIDDLE (a finger: left)
         bool isTouch = false;
 
-        // canvas px, the space of Input.getMousePosition and Touch.position (y down)
+        // canvas px, the space of Input.getMousePosition, Touch.position and Engine.canvasWidth
+        // (y down), also on a canvas a Canvas Scaler scales
         Vector2 position = Vector2(0, 0);
         Vector2 delta = Vector2(0, 0);        // since this pointer's last event
         Vector2 pressPosition = Vector2(0, 0);
         // the receiving element's local units (what the legacy x, y callbacks get)
         Vector2 localPosition = Vector2(0, 0);
-        // the scene's UI units (equal to canvas px without a canvas scaler)
+        // the scene's UI units, the space of the elements' positions (equal to canvas px without
+        // a Canvas Scaler)
         Vector2 uiPosition = Vector2(0, 0);
         Vector2 uiDelta = Vector2(0, 0);
         Vector2 scrollDelta = Vector2(0, 0);  // onScroll: the wheel offsets

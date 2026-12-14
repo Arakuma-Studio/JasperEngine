@@ -137,6 +137,8 @@ namespace {
     int luaMixerTransitionToSnapshots(lua_State* L){
         luaL_checktype(L, 1, LUA_TTABLE);
         luaL_checktype(L, 2, LUA_TTABLE);
+        // (before the vectors: luaL_optnumber raises, and luaL_error longjmps over their destructors)
+        const float seconds = (float)luaL_optnumber(L, 3, 0.0);
         std::vector<std::string> names;
         std::vector<float> weights;
         const int count = (int)lua_rawlen(L, 1);
@@ -148,7 +150,6 @@ namespace {
             weights.push_back(lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : 0.0f);
             lua_pop(L, 1);
         }
-        const float seconds = (float)luaL_optnumber(L, 3, 0.0);
         lua_pushboolean(L, AudioMixer::transitionToSnapshots(names, weights, seconds, luaOptUnscaled(L, 4)));
         return 1;
     }

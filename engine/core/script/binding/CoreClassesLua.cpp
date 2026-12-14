@@ -1413,6 +1413,8 @@ namespace{
                 Entity entity = NULL_ENTITY;
                 if (!luaMeshRaycastEntity(L, -1, entity)){
                     lua_pop(L, 1);
+                    // (its buffer first: luaL_error longjmps over the vector's destructor)
+                    std::vector<Entity>().swap(entities);
                     return luaL_error(L, "%s: entities[%d] is not an entity", function, (int)i);
                 }
                 entities.push_back(entity);
