@@ -312,9 +312,14 @@ class Changes:
 CMAKE_SOURCE_LINE_RE = re.compile(
     r'^\s*"?(?:\$\{[A-Za-z0-9_]+\}/)?[A-Za-z0-9_./-]+\.(?:cpp|cc|cxx|c|h|hh|hpp|hxx|inl|ipp|mm|m)"?\s*(?:#.*)?$'
 )
+# A variable a source-list command may fill: CMAKE_* and the engine's JASPERENGINE_* settings (flags, the
+# PCH header, the manifest, ...) change how everything builds even when a line names a file, so of those
+# only the engine's own source lists (JASPERENGINE_SRCS, JASPERENGINE_EDITOR_SOURCES, ...) count
+_CMAKE_SOURCE_VAR = (r"(?:JASPERENGINE_(?:[A-Za-z0-9_]*_)?(?:SRCS|SOURCES)\b|"
+                     r"(?!CMAKE_|JASPERENGINE_)[A-Za-z_][A-Za-z0-9_]*\b)")
 CMAKE_SOURCE_CMD_RE = re.compile(
-    r"^\s*(?:set\s*\(\s*(?!CMAKE_|JASPERENGINE_)[A-Za-z_][A-Za-z0-9_]*\b|"
-    r"list\s*\(\s*APPEND\b|"
+    rf"^\s*(?:set\s*\(\s*{_CMAKE_SOURCE_VAR}|"
+    rf"list\s*\(\s*APPEND\s+{_CMAKE_SOURCE_VAR}|"
     r"target_sources\s*\(|"
     r"add_library\s*\(|"
     r"add_executable\s*\()",
@@ -322,16 +327,41 @@ CMAKE_SOURCE_CMD_RE = re.compile(
 )
 
 
+def _cmake_code_lines(text: str) -> list[str]:
+    """Each line of a CMake file without its comments and its quoted arguments' contents (which may span
+    lines), so a "(" or "#" in a string ("#pragma once\\n") neither opens a command nor ends the line."""
+    out: list[str] = []
+    quoted = False
+    for line in text.splitlines():
+        code: list[str] = []
+        escaped = False
+        for ch in line:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                quoted = not quoted
+            elif quoted:
+                pass
+            elif ch == "#":
+                break
+            else:
+                code.append(ch)
+        out.append("".join(code))
+    return out
+
+
 def _cmake_enclosing_cmds(text: str) -> list[str]:
     """Maps each 0-based line index of a CMake file to the opening line of its enclosing command."""
     lines = text.splitlines()
+    codes = _cmake_code_lines(text)
     out: list[str] = []
     start, depth = 0, 0
     for i, line in enumerate(lines):
         if depth == 0:
             start = i
-        code = line.split("#", 1)[0]
-        depth = max(0, depth + code.count("(") - code.count(")"))
+        depth = max(0, depth + codes[i].count("(") - codes[i].count(")"))
         if depth == 0:
             out += [lines[start]] * (i + 1 - start)
     if len(out) < len(lines):
@@ -341,8 +371,9 @@ def _cmake_enclosing_cmds(text: str) -> list[str]:
 
 def cmake_source_list_only(root: Path, base: str, path: str) -> bool:
     """True when the diff of a CMake file against base only adds/removes source or header paths inside
-    set(<VAR> ...), list(APPEND ...), target_sources(...), add_library(...) or add_executable(...),
-    or edits comments/blank lines. Fails open (False) whenever the diff or either version cannot be read."""
+    set(<VAR> ...), list(APPEND <VAR> ...) (<VAR>: _CMAKE_SOURCE_VAR), target_sources(...), add_library(...)
+    or add_executable(...), or edits comments/blank lines. Fails open (False) whenever the diff or either
+    version cannot be read."""
     if not (path.endswith("CMakeLists.txt") or path.endswith(".cmake")):
         return False
     r = subprocess.run(["git", "diff", "-U0", "--no-renames", base, "--", path], cwd=str(root),

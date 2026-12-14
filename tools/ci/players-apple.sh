@@ -9,7 +9,8 @@
 #   macos-<backend>  a universal (arm64 + x86_64) Release jasperengine-player.app, Ninja, its symbols split
 #                    into symbols/<exe>.dSYM by the link (JASPERENGINE_SPLIT_SYMBOLS), then ad-hoc signed
 #                    (the split strips the binary, which voids the linker's signature; arm64 runs nothing
-#                    unsigned); trees build/players-build/macos-universal-<backend>-<flavour>[-<variant>]
+#                    unsigned); trees build/players-build/macos-universal-<backend>-<flavour>[-<variant>], each deleted
+#                    once packaged
 #   ios              tools/players/ios_player.sh: the xcframework (iphoneos arm64, iphonesimulator) and
 #                    the Xcode template; trees build/players-build/ios-<flavour>[-<variant>]
 # Each is packaged by tools/players/package_player.py into build/players/<id>/ and
@@ -48,6 +49,8 @@ build_macos() {
             codesign --verify --verbose=2 "$tree/jasperengine-player.app"
             codesign --verify --strict --verbose=2 "$tree/jasperengine-player.app" \
                 || echo "::warning::codesign --verify --strict rejects $tree/jasperengine-player.app"
+            # (the disk left for packaging, which copies the unstripped library a few times over)
+            df -h .
             "$PY" tools/players/package_player.py --platform macos --arch universal --backend "$backend" --flavour "$flavour" \
                 --variant "$variant" --build "$tree" --symbols "$tree/symbols" --out build/players --zip build/players/archives \
                 ${PLAYER_VERSION_ARGS[@]+"${PLAYER_VERSION_ARGS[@]}"}
@@ -56,6 +59,9 @@ build_macos() {
                     --variant "$variant" --build "$tree" --out build/enginelibs --zip build/enginelibs/archives \
                     ${PLAYER_VERSION_ARGS[@]+"${PLAYER_VERSION_ARGS[@]}"}
             fi
+            # packaged: the tree (both slices' objects with debug information) only fills the disk; seven variants'
+            # trees filled the runner's, and lipo died of ENOSPC in the last one's engine library (nightly 49204245298)
+            rm -rf "$tree"
         done
     done
     ls -la build/players/archives
