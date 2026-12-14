@@ -2550,6 +2550,41 @@ TEST_F(CortaoGpu, LetterboxingAndCameraTexturesUseTheirOwnCoordinates){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+TEST_F(CortaoGpu, GBufferExcludesMeshesShowingTheCamerasOwnTexture){
+    JASPER_REQUIRE_GPU();
+    orthoView(320, 180);
+    camera.setRenderToTexture(true);
+    camera.setFramebufferSize(320, 180);
+    scene.setSSREnabled(true);
+    scene.setSSRMaxSteps(8);
+    scene.setSSRIntensity(0.0f);
+    Primitive floor(&scene), screen(&scene);
+    floor.createPlane(4.0f, 4.0f);
+    floor.setMaterial(CavityShowcase::litMaterial(0.7f, 0.7f, 0.7f));
+    screen.createWall(2.4f, 0.5f);
+    screen.setPosition(0.0f, 0.25f, 0.0f);
+    Material panel = cavityUnlit(0.0f, 1.0f, 0.0f);
+    panel.alphaMode = MaterialAlphaMode::ALPHA_OPAQUE;
+    screen.setMaterial(panel);
+    ASSERT_TRUE(ready());
+    ASSERT_STREQ(ao().normalSource, "gbuffer");
+    Framebuffer* target = camera.getFramebuffer();
+    ASSERT_NE(target, nullptr);
+    const CavityFrame solid = cavityReadTarget(*target);
+    ASSERT_TRUE(solid.valid());
+    // Two pixels in front of the screen, the floor receives its contact shadow.
+    ASSERT_LT(row(solid, 160, 92), 220.0);
+
+    panel.baseColorTexture.setFramebuffer(target);
+    screen.setMaterial(panel);
+    ASSERT_TRUE(ready());
+    ASSERT_STREQ(ao().normalSource, "gbuffer");
+    const CavityFrame own = cavityReadTarget(*target);
+    ASSERT_TRUE(own.valid());
+    EXPECT_GE(row(own, 160, 92), 254.0) << "the excluded screen still occludes the floor";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // The alpha byte is an offset in the original depth image, even at the third reduction. Make
 // geometry reach the odd right and top edges so a floor-sized level cannot drop those texels.
 TEST_F(CortaoGpu, PyramidPreservesTheClosestSurfaceAndItsNormalAddress){
