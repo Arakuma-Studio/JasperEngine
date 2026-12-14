@@ -18,7 +18,7 @@ uniform u_fs_cortao {
     mat4 view;
     vec4 params;     // world radius, intensity, G-buffer normals, orthographic
     vec4 dimensions; // xy full resolution, zw estimator resolution
-    vec4 options;    // vertical pass, bent normals, jitter phase (0..15), temporal
+    vec4 options;    // vertical pass, bent normals
 } cortao;
 
 ivec2 cortaoFlip(ivec2 pixel, int height){

@@ -115,10 +115,9 @@ vec3 cortaoPattern(ivec2 pixel, bool ortho){
     }
     vec2 tile = mod(key, 4.0);
     float index = tile.x + tile.y * 4.0;
-    vec3 phase = vec3(7.0, 5.0, 3.0) * index + 0.5;
-    if (cortao.options.w > 0.5)
-        phase += vec3(9.0, 5.0, 7.0) * cortao.options.z;
-    return fract(phase / 16.0);
+    // Reprojection already combines different samples as the camera moves.
+    // Rotating the tile over time adds noise even when nothing is moving.
+    return fract((vec3(7.0, 5.0, 3.0) * index + 0.5) / 16.0);
 }
 
 void main(){

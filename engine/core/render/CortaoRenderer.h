@@ -36,7 +36,7 @@ namespace jasperengine {
         uint64_t draw;
     };
 
-    // Attachments, jitter sequence and reprojection state belong to the view.
+    // Attachments and reprojection state belong to the view.
     // The editor can draw two different cameras of the same scene in one frame.
     struct CortaoView {
         struct Target {
@@ -53,7 +53,6 @@ namespace jasperengine {
         Target pyramid[3];
         Target history[2], historyDepth;
         int read = 0;
-        unsigned int phase = 0;
         bool valid = false;
         Entity camera = NULL_ENTITY;
         uint64_t frame = 0;

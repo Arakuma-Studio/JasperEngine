@@ -246,9 +246,6 @@ TextureRender* CortaoRenderer::draw(std::unique_ptr<CortaoView>& state, const Co
         if (reuse)
             previousFromCurrent = view.projection * motion * invProjection;
     }
-    if (!reuse)
-        view.phase = 0;
-
     TextureRender* levels[3] = {};
     if (inputs.depthPyramid){
         static const char* const labels[] = {"ssao cortao depth 2", "ssao cortao depth 4", "ssao cortao depth 8"};
@@ -267,7 +264,7 @@ TextureRender* CortaoRenderer::draw(std::unique_ptr<CortaoView>& state, const Co
         inputs.projection, invProjection, inputs.view,
         Vector4(inputs.radius, inputs.intensity, inputs.gbuffer ? 1.0f : 0.0f, inputs.orthographic ? 1.0f : 0.0f),
         Vector4((float)width, (float)height, (float)rawWidth, (float)rawHeight),
-        Vector4(0.0f, inputs.bentNormals ? 1.0f : 0.0f, (float)view.phase, inputs.temporal ? 1.0f : 0.0f)
+        Vector4(0.0f, inputs.bentNormals ? 1.0f : 0.0f, 0.0f, 0.0f)
     };
     if (!estimator.run(pass, view.raw, "ssao cortao", stats,
             {inputs.depth, inputs.normal, inputs.fine, &lut, levels[0], levels[1], levels[2]}, &surface, sizeof(surface)))
@@ -312,7 +309,6 @@ TextureRender* CortaoRenderer::draw(std::unique_ptr<CortaoView>& state, const Co
         view.gbuffer = inputs.gbuffer;
         view.halfResolution = inputs.halfResolution;
         view.estimator = key;
-        view.phase = (view.phase + 1) % 16;
     }
 
     // Built-in Lit can use GBA for the bent direction. A custom post-process

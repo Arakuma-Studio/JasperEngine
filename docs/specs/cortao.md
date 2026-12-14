@@ -394,7 +394,8 @@ path. Screen-space methods still miss occluders outside the image or behind near
 surfaces.
 
 - **Sampling and history.** An orthographic pan translates the four-pixel sampling tile
-  with the world in whole texels. Temporal mode cycles 16 phases. The
+  with the world in whole texels. The sampling pattern stays fixed while the
+  camera is still, including with temporal filtering enabled. The
   [resolver](../../engine/shaderlib/cortao_temporal.frag) reprojects the current surface,
   checks each of four history taps against saved depth and clamps accepted values
   to a 3×3 neighborhood. Camera cuts, changes of projection, resolution, settings

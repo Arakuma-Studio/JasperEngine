@@ -2834,6 +2834,30 @@ TEST_F(CortaoGpu, PyramidPreservesTheClosestSurfaceAndItsNormalAddress){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+TEST_F(CortaoGpu, TemporalFilteringKeepsAStillViewStill){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    scene.setSSAOTemporal(true);
+    for (bool perspective : {false, true}){
+        if (perspective)
+            camera.setType(CameraType::CAMERA_PERSPECTIVE);
+        ASSERT_TRUE(ready());
+        ASSERT_TRUE(ao().historyValid);
+        const CavityFrame still = cavityReadTarget();
+        ASSERT_TRUE(still.valid());
+        ASSERT_LT(row(still, 160, 92), 250.0);
+        for (int i = 0; i < 3; ++i){
+            GpuEnvironment::drawFrames(1);
+            ASSERT_TRUE(ao().historyValid);
+            const CavityFrame next = cavityReadTarget();
+            ASSERT_TRUE(next.valid());
+            EXPECT_EQ(cavityDifferenceOf(still, next).maxDiff, 0) << "perspective " << perspective;
+        }
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 TEST_F(CortaoGpu, TemporalHistoryAccumulatesButDoesNotFollowTheOldCameraOrOccluder){
     JASPER_REQUIRE_GPU();
     Mesh step(&scene);
@@ -2852,6 +2876,11 @@ TEST_F(CortaoGpu, TemporalHistoryAccumulatesButDoesNotFollowTheOldCameraOrOcclud
     ASSERT_TRUE(ao().temporal);
     EXPECT_TRUE(ao().historyValid);
     EXPECT_EQ(ao().draws, 5u);
+    // A subpixel pan gives the history and the current frame distinct samples.
+    camera.setPosition(0.0f, 2.4f, 2.405f);
+    camera.setTarget(0.0f, 0.0f, 0.005f);
+    GpuEnvironment::drawFrames(1);
+    ASSERT_TRUE(ao().historyValid);
     const PassList list = SystemRender::getPassList(VIEW, false);
     const CavityFrame history = rgbaOf(pass(list, "ssao cortao history"));
     ASSERT_TRUE(history.valid());
