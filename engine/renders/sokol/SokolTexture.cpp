@@ -62,6 +62,9 @@ VkResult createSokolImage(VkDevice device, const VkImageCreateInfo* createInfo,
 using namespace jasperengine;
 
 namespace {
+    // SokolTexture::getRepeatedUpdateCount
+    uint64_t sokolTextureRepeatedUpdates = 0;
+
     // The sampler of every float data texture (createDynamicTexture: bones, lattice records),
     // which only texelFetch reads: one for all of them, not one each (a skinned mesh has a
     // bones texture: 10,000 of them would each hold a sampler). Destroyed with its last holder.
@@ -643,6 +646,7 @@ bool SokolTexture::createTexture3D(
         image = sg_make_image(imageDesc);
         sampler = sg_make_sampler(samplerDesc);
     }
+    trackImage(image, imageDesc, false, false);
     createTextureView(label.c_str());
     return image.id != SG_INVALID_ID && sampler.id != SG_INVALID_ID && view.id != SG_INVALID_ID;
 }
@@ -841,7 +845,21 @@ bool SokolTexture::updateTexture(const void* data, size_t size){
         SokolCmdQueue::add_command_update_image(image, imageData);
         return true;
     }
-    return SokolSystem::updateImage(image, imageData);
+    if (!SokolSystem::updateImage(image, imageData))
+        return false;
+    const uint64_t frame = SystemRender::getFrameCount();
+    if (frame == lastUpdateFrame)
+        sokolTextureRepeatedUpdates++;
+    lastUpdateFrame = frame;
+    return true;
+}
+
+bool SokolTexture::isUpdatedThisFrame() const{
+    return lastUpdateFrame == SystemRender::getFrameCount();
+}
+
+uint64_t SokolTexture::getRepeatedUpdateCount(){
+    return sokolTextureRepeatedUpdates;
 }
 
 bool SokolTexture::createTextureCubeWithMips(
@@ -1070,6 +1088,7 @@ bool SokolTexture::createImageAliasView(uint32_t imageId, int mipLevel, const ch
 }
 
 void SokolTexture::destroyTexture(){
+    lastUpdateFrame = UINT64_MAX;
     // one of a lost context went with it (its ids may be other objects' now): only forgotten
     if (!isCurrent()){
         sharedSampler.reset();

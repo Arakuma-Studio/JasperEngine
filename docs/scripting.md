@@ -505,6 +505,45 @@ print(mesh.currentLod)
 A fading object draws twice for the fade's duration; with `scene.crossFade` off no fade shader
 is built or shipped.
 
+## Screen space ambient occlusion from Lua
+
+Select a method and enable the effect separately. For a scene that already has
+[baked ambient occlusion](baked-lighting.md#baked-ambient-occlusion), use
+`SSAOCombine.MINIMUM` to keep the darkest visibility where the sources overlap.
+
+```lua
+local scene = self.scene
+scene.ssaoMethod = SSAOMethod.CORTAO
+scene.ssaoQuality = SSAOQuality.MEDIUM
+scene.ssaoCombine = SSAOCombine.MINIMUM
+scene.ssaoRadius = 0.5
+scene.ssaoIntensity = 1.0
+scene.ssaoEnabled = true
+```
+
+When switching AO in an exported game, spell out each property name as above.
+The exporter scans scripts for those names to include the required shaders. Building
+a name at runtime, as in `scene["ssao" .. suffix]`, can leave a stripped player
+without the variant you need.
+
+By default the effect is off, the method is `SSAOMethod.CLASSIC` and `SSAOCombine.MULTIPLY`
+multiplies screen, material and vertex visibility. Both methods use the radius in world units
+and the intensity. Only Classic uses `scene.ssaoBias`. Switching methods keeps its value.
+
+Use positive radius and intensity values for CORTAO. Choose `SSAOQuality.LOW` (8 samples),
+`SSAOQuality.MEDIUM` (12, default) or `SSAOQuality.HIGH` (16). The properties report the
+requested settings. A device tier can cap quality or disable the effect. Four optional
+CORTAO switches default to `false`.
+
+| Scene property | Effect |
+|---|---|
+| `scene.ssaoBentNormals` | Sample diffuse environment light towards unoccluded directions. |
+| `scene.ssaoTemporal` | Reuse samples from previous frames to reduce noise. |
+| `scene.ssaoHalfResolution` | Evaluate at half width and height. |
+| `scene.ssaoDepthPyramid` | Use coarser depth levels for samples farther from the pixel. |
+
+Set `scene.ssaoDebug` to `true` to preview filtered visibility on Lit surfaces. The preview is temporary.
+
 ## Device tiers: Device
 
 `Device` is the device the game runs on (`docs/device-tiers.md`):

@@ -12,7 +12,20 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <memory>
 #include <numeric>
+
+namespace jasperengine::editor {
+
+    std::function<bool(const Vector3&, const Vector3&, float)> LightBaker::occlusionTest(const LightBakeInput& input){
+        auto occluders = std::make_shared<lightbake::Occluders>();
+        occluders->build(input, true);
+        return [occluders](const Vector3& origin, const Vector3& direction, float distance){
+            return occluders->occluded(origin, direction * distance);
+        };
+    }
+
+}
 
 namespace jasperengine::editor::lightbake {
 
@@ -48,7 +61,7 @@ namespace jasperengine::editor::lightbake {
 
     }
 
-    void Occluders::build(const LightBakeInput& input){
+    void Occluders::build(const LightBakeInput& input, bool occlusionOnly){
         PickGeometry geometry;
         groupAlbedo.clear();
         surfaces.clear();
@@ -76,73 +89,103 @@ namespace jasperengine::editor::lightbake {
                     any = any || (submesh.occludes && submesh.alphaMode == wanted && !submesh.indices.empty());
                 }
                 if (!any) continue;
-                const uint32_t base = (uint32_t)geometry.positions.size();
-                float normals[9];
-                normalMatrix(contributor.worldTransform, normals);
-                for (size_t k = 0; k < contributor.positions.size(); k++){
-                    geometry.positions.push_back(transformPoint(contributor.worldTransform, contributor.positions[k]));
-                    vertexNormals.push_back(k < contributor.normals.size() ? normalizeOr(applyNormalMatrix(normals, contributor.normals[k]), Vector3(0.0f, 0.0f, 0.0f))
-                                                                           : Vector3(0.0f, 0.0f, 0.0f));
-                    vertexUvs.push_back(k < contributor.uvs.size() ? contributor.uvs[k] : Vector2(0.0f, 0.0f));
-                    vertexLightmapUvs.push_back(k < contributor.lightmapUVs.size() ? contributor.lightmapUVs[k] : Vector2(0.0f, 0.0f));
-                    vertexHasLightmapUv.push_back(k < contributor.lightmapUVs.size() ? 1 : 0);
-                }
-                for (uint32_t si = 0; si < (uint32_t)contributor.submeshes.size(); si++){
-                    const LightBakeSubmesh& submesh = contributor.submeshes[si];
-                    if (!submesh.occludes || submesh.alphaMode != wanted || submesh.indices.empty()) continue;
-                    geometry.submeshFirstTriangle.push_back(geometry.getTriangleCount());
-                    groupAlbedo.push_back(submesh.albedoLuminance);
-                    Surface surface;
-                    surface.contributor = ci;
-                    surface.submesh = si;
-                    surface.firstTriangle = geometry.getTriangleCount();
-                    surface.albedo = submesh.albedo;
-                    surface.emission = submesh.emission;
-                    surface.metallic = submesh.metallic;
-                    surface.roughness = submesh.roughness;
-                    surface.colorTexture = submesh.colorTexture.get();
-                    if (submesh.colorTexture) colorTextures.push_back(submesh.colorTexture);
-                    surface.emissionTexture = submesh.emissionTexture.get();
-                    if (submesh.emissionTexture) colorTextures.push_back(submesh.emissionTexture);
-                    surface.emitsFromBack = submesh.emitsFromBack;
-                    surface.uvScale[0] = submesh.uvScale.x;
-                    surface.uvScale[1] = submesh.uvScale.y;
-                    surface.uvOffset[0] = submesh.uvOffset.x;
-                    surface.uvOffset[1] = submesh.uvOffset.y;
-                    surface.renderInProbes = contributor.renderInProbes;
-                    surface.layerBit = contributor.layerBit;
-                    anyEmission = anyEmission || submesh.emission.x > 0.0f || submesh.emission.y > 0.0f || submesh.emission.z > 0.0f;
-                    surfaces.push_back(surface);
-                    if (pass == 1){
-                        AlphaGroup group;
-                        group.cutoff = submesh.alphaCutoff;
-                        group.baseAlpha = submesh.baseAlpha;
-                        group.texture = submesh.alphaTexture.get();
-                        if (submesh.alphaTexture) textures.push_back(submesh.alphaTexture);
-                        group.uvScale[0] = submesh.uvScale.x;
-                        group.uvScale[1] = submesh.uvScale.y;
-                        group.uvOffset[0] = submesh.uvOffset.x;
-                        group.uvOffset[1] = submesh.uvOffset.y;
-                        alphaGroups.push_back(group);
+                auto append = [&](const LightBakeAOInstance* instance){
+                    const float* world = instance ? instance->worldTransform : contributor.worldTransform;
+                    const uint32_t base = (uint32_t)geometry.positions.size();
+                    float normals[9] = {};
+                    if (!occlusionOnly) normalMatrix(world, normals);
+                    for (size_t k = 0; k < contributor.positions.size(); k++){
+                        geometry.positions.push_back(transformPoint(world, contributor.positions[k]));
+                        if (occlusionOnly) continue;
+                        vertexNormals.push_back(k < contributor.normals.size() ? normalizeOr(applyNormalMatrix(normals, contributor.normals[k]), Vector3(0.0f, 0.0f, 0.0f))
+                                                                               : Vector3(0.0f, 0.0f, 0.0f));
+                        vertexUvs.push_back(k < contributor.uvs.size() ? contributor.uvs[k] : Vector2(0.0f, 0.0f));
+                        vertexLightmapUvs.push_back(k < contributor.lightmapUVs.size() ? contributor.lightmapUVs[k] : Vector2(0.0f, 0.0f));
+                        vertexHasLightmapUv.push_back(k < contributor.lightmapUVs.size() ? 1 : 0);
                     }
-                    for (size_t k = 0; k + 2 < submesh.indices.size(); k += 3){
-                        for (int c = 0; c < 3; c++){
-                            geometry.indices.push_back(base + submesh.indices[k + c]);
-                            triangleCorners.push_back(base + submesh.indices[k + c]);
+                    for (uint32_t si = 0; si < (uint32_t)contributor.submeshes.size(); si++){
+                        const LightBakeSubmesh& submesh = contributor.submeshes[si];
+                        if (!submesh.occludes || submesh.alphaMode != wanted || submesh.indices.empty()) continue;
+                        geometry.submeshFirstTriangle.push_back(geometry.getTriangleCount());
+                        if (!occlusionOnly){
+                            groupAlbedo.push_back(submesh.albedoLuminance);
+                            Surface surface;
+                            surface.contributor = ci;
+                            surface.submesh = si;
+                            surface.firstTriangle = geometry.getTriangleCount();
+                            surface.albedo = submesh.albedo;
+                            surface.emission = submesh.emission;
+                            surface.metallic = submesh.metallic;
+                            surface.roughness = submesh.roughness;
+                            surface.colorTexture = submesh.colorTexture.get();
+                            if (submesh.colorTexture) colorTextures.push_back(submesh.colorTexture);
+                            surface.emissionTexture = submesh.emissionTexture.get();
+                            if (submesh.emissionTexture) colorTextures.push_back(submesh.emissionTexture);
+                            surface.emitsFromBack = submesh.emitsFromBack;
+                            surface.uvScale[0] = submesh.uvScale.x;
+                            surface.uvScale[1] = submesh.uvScale.y;
+                            surface.uvOffset[0] = submesh.uvOffset.x;
+                            surface.uvOffset[1] = submesh.uvOffset.y;
+                            surface.renderInProbes = contributor.renderInProbes;
+                            surface.layerBit = contributor.layerBit;
+                            anyEmission = anyEmission || submesh.emission.x > 0.0f || submesh.emission.y > 0.0f || submesh.emission.z > 0.0f;
+                            surfaces.push_back(surface);
                         }
                         if (pass == 1){
-                            AlphaTriangle triangle;
-                            triangle.group = (uint32_t)alphaGroups.size() - 1;
-                            for (int c = 0; c < 3; c++){
-                                const uint32_t index = submesh.indices[k + c];
-                                if (index < contributor.uvs.size()){
-                                    triangle.uv[c][0] = contributor.uvs[index].x;
-                                    triangle.uv[c][1] = contributor.uvs[index].y;
+                            AlphaGroup group;
+                            group.cutoff = submesh.alphaCutoff;
+                            group.baseAlpha = submesh.baseAlpha;
+                            group.texture = submesh.alphaTexture.get();
+                            if (submesh.opacity && submesh.opacity->channels > 0 && submesh.opacity->channels <= 4 &&
+                                    submesh.opacity->values.size() == submesh.indices.size() * submesh.opacity->channels){
+                                group.opacity = submesh.opacity;
+                                group.firstTriangle = geometry.getTriangleCount();
+                            }
+                            group.wrapU = submesh.alphaWrapU;
+                            group.wrapV = submesh.alphaWrapV;
+                            if (submesh.alphaTexture) textures.push_back(submesh.alphaTexture);
+                            group.uvScale[0] = submesh.uvScale.x;
+                            group.uvScale[1] = submesh.uvScale.y;
+                            group.uvOffset[0] = submesh.uvOffset.x;
+                            group.uvOffset[1] = submesh.uvOffset.y;
+                            if (instance){
+                                // The instance frame follows the material transform on
+                                // UV0, and applies directly to the untouched UV1.
+                                for (int c = 0; c < 2; ++c){
+                                    group.uvScale[c] *= instance->uvScale[c];
+                                    group.uvOffset[c] = group.uvOffset[c] * instance->uvScale[c] + instance->uvOffset[c];
+                                }
+                                for (int c = 0; c < 4; ++c){
+                                    if (submesh.opacityChannels & (1u << c)) group.baseAlpha *= instance->color[c];
                                 }
                             }
-                            alphaTriangles.push_back(triangle);
+                            alphaGroups.push_back(group);
+                        }
+                        const auto& alphaUVs = submesh.alphaUsesUV1 ? contributor.lightmapUVs : contributor.uvs;
+                        for (size_t k = 0; k + 2 < submesh.indices.size(); k += 3){
+                            for (int c = 0; c < 3; c++){
+                                geometry.indices.push_back(base + submesh.indices[k + c]);
+                                if (!occlusionOnly) triangleCorners.push_back(base + submesh.indices[k + c]);
+                            }
+                            if (pass == 1){
+                                AlphaTriangle triangle;
+                                triangle.group = (uint32_t)alphaGroups.size() - 1;
+                                for (int c = 0; c < 3; c++){
+                                    const uint32_t index = submesh.indices[k + c];
+                                    if (index < alphaUVs.size()){
+                                        triangle.uv[c][0] = alphaUVs[index].x;
+                                        triangle.uv[c][1] = alphaUVs[index].y;
+                                    }
+                                }
+                                alphaTriangles.push_back(triangle);
+                            }
                         }
                     }
+                };
+                if (contributor.aoInstances.empty()){
+                    append(nullptr);
+                }else{
+                    for (const auto& instance : contributor.aoInstances) append(&instance);
                 }
             }
         }
@@ -160,15 +203,30 @@ namespace jasperengine::editor::lightbake {
         const AlphaTriangle& t = alphaTriangles[triangle - firstAlphaTriangle];
         const AlphaGroup& group = alphaGroups[t.group];
         float alpha = group.baseAlpha;
+        const float w = 1.0f - u - v;
+        if (group.opacity){
+            // Lit interpolates the channels before multiplying them. The
+            // difference form keeps a constant exactly on the cutoff.
+            const size_t stride = group.opacity->channels;
+            const float* values = group.opacity->values.data() + (size_t)(triangle - group.firstTriangle) * 3 * stride;
+            for (size_t c = 0; c < stride; ++c){
+                alpha *= values[c] + u * (values[stride + c] - values[c]) + v * (values[2 * stride + c] - values[c]);
+            }
+        }
         if (group.texture && group.texture->width > 0 && group.texture->height > 0 &&
                 group.texture->alpha.size() >= (size_t)group.texture->width * (size_t)group.texture->height){
-            const float w = 1.0f - u - v;
             float s = w * t.uv[0][0] + u * t.uv[1][0] + v * t.uv[2][0];
             float r = w * t.uv[0][1] + u * t.uv[1][1] + v * t.uv[2][1];
             s = s * group.uvScale[0] + group.uvOffset[0];
             r = r * group.uvScale[1] + group.uvOffset[1];
-            s -= std::floor(s);
-            r -= std::floor(r);
+            auto wrap = [](float uv, TextureWrap mode){
+                if (!std::isfinite(uv)) return 0.0f;
+                if (mode == TextureWrap::REPEAT) return uv - std::floor(uv);
+                if (mode == TextureWrap::MIRRORED_REPEAT) return 1.0f - std::fabs(1.0f - std::fmod(std::fabs(uv), 2.0f));
+                return std::clamp(uv, 0.0f, 1.0f);
+            };
+            s = wrap(s, group.wrapU);
+            r = wrap(r, group.wrapV);
             const int x = std::min((int)(s * (float)group.texture->width), group.texture->width - 1);
             const int y = std::min((int)(r * (float)group.texture->height), group.texture->height - 1);
             alpha *= (float)group.texture->alpha[(size_t)y * (size_t)group.texture->width + (size_t)x] / 255.0f;

@@ -428,6 +428,27 @@ namespace jasperengine{
         void setSSAOEnabled(bool ssaoEnabled);
         bool isSSAOEnabled() const;
 
+        void setSSAOMethod(SSAOMethod method);
+        SSAOMethod getSSAOMethod() const;
+
+        void setSSAOQuality(SSAOQuality quality);
+        SSAOQuality getSSAOQuality() const;
+
+        void setSSAOCombine(SSAOCombine combine);
+        SSAOCombine getSSAOCombine() const;
+
+        void setSSAOBentNormals(bool enabled);
+        bool isSSAOBentNormals() const;
+
+        void setSSAOTemporal(bool enabled);
+        bool isSSAOTemporal() const;
+
+        void setSSAOHalfResolution(bool enabled);
+        bool isSSAOHalfResolution() const;
+
+        void setSSAODepthPyramid(bool enabled);
+        bool isSSAODepthPyramid() const;
+
         void setSSAORadius(float radius);
         float getSSAORadius() const;
 

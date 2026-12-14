@@ -32,7 +32,10 @@ using namespace jasperengine;
 
 namespace {
 
+#ifdef JASPERENGINE_PHYSICS_2D
+    // the 2D effectors' angles only (a 3D-only player has no user of it)
     constexpr float VOLUME_DEGREES_TO_RADIANS = 0.017453292519943295f;
+#endif
 
     // a GameObject's world pose up to date (its Transform may have been written since the last frame)
     const Transform* physicsVolumeTransform(Scene* scene, PhysicsSystem* physics, Entity entity){
