@@ -674,6 +674,43 @@ TEST_F(CharacterControllerTest, MoveKinematicStopsUnderACeilingAndPushesLikeMove
     }
 }
 
+// A move on a delta shorter than Jolt's CharacterVirtual minimum (mMinTimeRemaining, 1e-4 s: a
+// slow-motion time scale or a Hit-Stop frame) goes as far as the same motion on a longer delta: N
+// moves of motion m on a 50 us delta end where one move of N x m on N x 50 us does
+TEST_F(CharacterControllerTest, MoveOnADeltaShorterThanJoltsMinimum){
+    floor();
+    const Entity shortSteps = controller(Vector3(0.0f, 0.0f, 0.0f));
+    const Entity oneStep = controller(Vector3(0.0f, 0.0f, 5.0f));
+    CharacterController shortController(scene.get(), shortSteps);
+    CharacterController oneController(scene.get(), oneStep);
+    steps(30);
+    ASSERT_TRUE(shortController.isGrounded());
+    ASSERT_TRUE(oneController.isGrounded());
+    const Vector3 shortStart = position(shortSteps);
+    const Vector3 oneStart = position(oneStep);
+
+    constexpr int MOVES = 20;
+    constexpr float SHORT_DT = 5.0e-5f;
+    const Vector3 motion(0.01f, 0.0f, 0.0f);
+    // moveDelta() is the fixed step inside the fixed phase
+    resolveTransforms();
+    Input::beginFixedStep();
+    Engine::setUpdateTime(SHORT_DT);
+    for (int i = 0; i < MOVES; i++)
+        shortController.move(motion);
+    Engine::setUpdateTime(SHORT_DT * MOVES);
+    oneController.move(motion * (float)MOVES);
+    Engine::setUpdateTime(CHARACTER_CONTROLLER_DT);
+    Input::endFixedStep();
+    resolveTransforms();
+
+    const Vector3 shortMoved = position(shortSteps) - shortStart;
+    const Vector3 oneMoved = position(oneStep) - oneStart;
+    EXPECT_NEAR(oneMoved.x, 0.2f, 2.0e-3f) << "the reference move";
+    EXPECT_NEAR(shortMoved.x, oneMoved.x, 2.0e-3f) << "the short-delta moves were lost";
+    EXPECT_NEAR(shortMoved.y, oneMoved.y, 2.0e-3f);
+}
+
 TEST_F(CharacterControllerTest, AMoveAfterMoveKinematicStartsFromItsEnd){
     // falling with simpleMove, then held up by a path (a ladder): the next simpleMove falls from
     // rest, not at the speed of the fall before, and lands grounded on the floor, not through it
