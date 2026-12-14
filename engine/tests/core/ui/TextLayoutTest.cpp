@@ -5,6 +5,7 @@
 // and Justified, the vertical offsets, and the auto-size fit against a brute-force one over the
 // built-in fonts' real layout (STBText::measure).
 
+#include "buffer/InterleavedBuffer.h"
 #include "util/STBText.h"
 #include "util/StringUtils.h"
 #include "util/TextAlignment.h"
@@ -148,6 +149,46 @@ TEST(TextLayout, AutoSizeFitsFixedBox){
     font.measure("HELLO", 40, 0, false, false, large, h);
     EXPECT_NEAR(large, 2.0f * small, 2.0f);
     EXPECT_GT(small, 0.0f);
+}
+
+// #1139: measureBox is the box createText gives at another raster scale and SDF padding, whatever
+// scale the font was loaded at: what a save writes for a Text sized to its content does not depend
+// on the scale the view draws it at
+TEST(TextLayout, MeasureBoxIsCreateTextsBoxAtThatScale){
+    const unsigned int fontSize = 70;
+    STBText loaded;
+    ASSERT_NE(loaded.load("", {}, fontSize), nullptr) << "the built-in fonts";
+    for (const std::string& text : {std::string("MAPA DEL MUNDO"), std::string("Wj, ay!"), std::string()}){
+        for (float raster : {1.0f, 27.0f / 70.0f, 48.0f / 70.0f}){
+            for (int sdf : {0, 8}){
+                SCOPED_TRACE(text + " raster " + std::to_string(raster) + " sdf " + std::to_string(sdf));
+                STBText drawn;
+                STBTextOptions options;
+                options.rasterScale = raster;
+                options.sdfPadding = sdf;
+                drawn.setOptions(options);
+                ASSERT_NE(drawn.load("", {}, fontSize), nullptr);
+                InterleavedBuffer buffer;
+                buffer.addAttribute(AttributeType::POSITION, 3);
+                buffer.addAttribute(AttributeType::TEXCOORD1, 2);
+                std::vector<uint16_t> indices;
+                std::vector<Vector2> positions;
+                std::vector<CharExtent> extents;
+                unsigned int width = 0, height = 0;
+                drawn.createText(text, &buffer, indices, positions, extents, width, height, false, false, false, false);
+
+                unsigned int measuredWidth = 1, measuredHeight = 1;
+                loaded.measureBox(text, fontSize, raster, sdf, measuredWidth, measuredHeight, false, false, false);
+                EXPECT_EQ(measuredWidth, width);
+                EXPECT_EQ(measuredHeight, height);
+                // a fixed size stays
+                unsigned int fixedWidth = 123, fixedHeight = 45;
+                loaded.measureBox(text, fontSize, raster, sdf, fixedWidth, fixedHeight, true, true, false);
+                EXPECT_EQ(fixedWidth, 123u);
+                EXPECT_EQ(fixedHeight, 45u);
+            }
+        }
+    }
 }
 
 }  // namespace ui_TextLayoutTest_cpp
