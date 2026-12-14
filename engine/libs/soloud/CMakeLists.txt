@@ -68,6 +68,14 @@
 # with mTailSeconds 0 pays one compare in each of the two end tests in the call where it ends, a multiply by
 # 1 when its volume changes, one compare a mix while it is held, one a comparison of the sort past
 # mMaxActiveVoices, and nothing per block it plays; an inaudible-ticked voice ends at its end as upstream.
+# stb_vorbis reads a codebook with no entries (src/audiosource/wav/stb_vorbis.c start_decoder, two
+# `JasperEngine patch` lines): setup_malloc returns NULL for 0 bytes, which start_decoder took for out of memory,
+# so a file with such a book did not open; OptiVorbis 0.3.2 writes one for every book its packets never use, and
+# FFmpeg plays those files. A book with no entries is accepted only while no packet decodes with it: one that
+# does still fails (codebook_decode_scalar_raw finds no codeword and returns -1; its callers end the packet).
+# This departs from upstream on purpose: nothings/stb PR #1990 (the same change, by OptiVorbis's author) was
+# closed unmerged, and stb's dev branch treats a book with no entries as a malformed file. Whoever updates
+# stb_vorbis re-applies these two lines or drops them knowingly (SoloudOggCodebooks tests fail without them).
 
 include_directories ("${CMAKE_CURRENT_SOURCE_DIR}/include")
 

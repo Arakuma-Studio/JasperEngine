@@ -225,6 +225,212 @@ TEST(SoloudOggStream, StreamsFromAFileAndFromMemory) {
     }
 }
 
+// ---- stb_vorbis: codebooks with no entries (Ogg Vorbis that OptiVorbis 0.3.2 writes) -------------
+
+namespace {
+
+    // Vorbis's bit order: the least significant bit of each byte first
+    struct OggBitReader {
+        const std::vector<unsigned char>& bytes;
+        size_t pos = 0;
+        uint32_t read(int n) {
+            uint32_t v = 0;
+            for (int i = 0; i < n; i++, pos++) v |= (uint32_t)((bytes[pos >> 3] >> (pos & 7)) & 1u) << i;
+            return v;
+        }
+    };
+
+    struct OggBitWriter {
+        std::vector<unsigned char> out;
+        size_t pos = 0;
+        void write(uint32_t v, int n) {
+            for (int i = 0; i < n; i++, pos++) {
+                if ((pos & 7) == 0) out.push_back(0);
+                out.back() |= (unsigned char)(((v >> i) & 1u) << (pos & 7));
+            }
+        }
+    };
+
+    int oggIlog(uint32_t v) {
+        int n = 0;
+        for (; v; v >>= 1) n++;
+        return n;
+    }
+
+    // the largest r with r^dims <= entries (Vorbis I 9.2.3, lookup1_values)
+    uint32_t oggLookup1(uint32_t entries, uint32_t dims) {
+        uint32_t r = 0;
+        for (;;) {
+            uint64_t p = 1;
+            for (uint32_t d = 0; d < dims && p <= entries; d++) p *= r + 1;
+            if (p > entries) return r;
+            r++;
+        }
+    }
+
+    // reads past one codebook of a setup header (Vorbis I 3.2.1)
+    void oggSkipCodebook(OggBitReader& r) {
+        r.read(24);
+        const uint32_t dims = r.read(16), entries = r.read(24);
+        if (!r.read(1)) {
+            const bool sparse = r.read(1);
+            for (uint32_t e = 0; e < entries; e++)
+                if (!sparse || r.read(1)) r.read(5);
+        } else {
+            r.read(5);
+            for (uint32_t e = 0; e < entries;) e += r.read(oggIlog(entries - e));
+        }
+        const uint32_t lookup = r.read(4);
+        if (lookup == 1 || lookup == 2) {
+            r.read(32);
+            r.read(32);
+            const int bits = (int)r.read(4) + 1;
+            r.read(1);
+            const uint32_t values = lookup == 1 ? oggLookup1(entries, dims) : entries * dims;
+            for (uint32_t v = 0; v < values; v++) r.read(bits);
+        }
+    }
+
+    // an Ogg page's CRC (polynomial 0x04c11db7, no reflection), its own CRC field read as zero
+    uint32_t oggCrc(const unsigned char* page, size_t size) {
+        uint32_t crc = 0;
+        for (size_t at = 0; at < size; at++) {
+            const unsigned char byte = at >= 22 && at < 26 ? 0 : page[at];
+            crc ^= (uint32_t)byte << 24;
+            for (int i = 0; i < 8; i++) crc = (crc & 0x80000000u) ? (crc << 1) ^ 0x04c11db7u : crc << 1;
+        }
+        return crc;
+    }
+
+    // An Ogg Vorbis file whose comment and setup headers fill its second page, with its setup's codebooks
+    // rewritten: `codebook(i, dims, writer)` writes book i's replacement (false keeps the original), and
+    // `appended` writes books after the last. Floors and residues keep their book numbers.
+    std::vector<unsigned char> oggWithCodebooks(const std::vector<unsigned char>& file,
+                                                const std::function<bool(uint32_t, uint32_t, OggBitWriter&)>& codebook, int appendedCount,
+                                                const std::function<void(OggBitWriter&)>& appended) {
+        auto pageEnd = [&file](size_t at) {
+            size_t body = 0;
+            for (unsigned i = 0; i < file[at + 26]; i++) body += file[at + 27 + i];
+            return at + 27 + file[at + 26] + body;
+        };
+        const size_t second = pageEnd(0), third = pageEnd(second);
+        std::vector<std::vector<unsigned char>> packets(1);
+        size_t at = second + 27 + file[second + 26];
+        for (unsigned i = 0; i < file[second + 26]; i++) {
+            const unsigned lace = file[second + 27 + i];
+            packets.back().insert(packets.back().end(), file.begin() + (std::ptrdiff_t)at, file.begin() + (std::ptrdiff_t)(at + lace));
+            at += lace;
+            if (lace < 255) packets.emplace_back();
+        }
+        packets.pop_back();
+        EXPECT_EQ(packets.size(), 2u) << "the fixture's second page holds the comment and setup headers";
+        const std::vector<unsigned char> setupBody(packets[1].begin() + 7, packets[1].end());
+        OggBitReader r{setupBody};
+        OggBitWriter w;
+        const uint32_t count = r.read(8) + 1;
+        w.write(count + (uint32_t)appendedCount - 1, 8);
+        for (uint32_t i = 0; i < count; i++) {
+            const size_t from = r.pos;
+            OggBitReader peek{setupBody, from + 24};
+            const uint32_t dims = peek.read(16);
+            oggSkipCodebook(r);
+            if (codebook(i, dims, w)) continue;
+            OggBitReader copy{setupBody, from};
+            for (size_t bit = from; bit < r.pos; bit++) w.write(copy.read(1), 1);
+        }
+        appended(w);
+        for (size_t bit = r.pos; bit < setupBody.size() * 8; bit++) w.write(r.read(1), 1);
+        std::vector<unsigned char> setup(packets[1].begin(), packets[1].begin() + 7);
+        setup.insert(setup.end(), w.out.begin(), w.out.end());
+
+        std::vector<unsigned char> lacing;
+        for (const std::vector<unsigned char>* packet : {&packets[0], &setup}) {
+            for (size_t left = packet->size(); ; left -= 255) {
+                lacing.push_back((unsigned char)std::min<size_t>(left, 255));
+                if (left < 255) break;
+            }
+        }
+        EXPECT_LE(lacing.size(), 255u);
+        std::vector<unsigned char> page(file.begin() + (std::ptrdiff_t)second, file.begin() + (std::ptrdiff_t)second + 26);
+        page.push_back((unsigned char)lacing.size());
+        page.insert(page.end(), lacing.begin(), lacing.end());
+        page.insert(page.end(), packets[0].begin(), packets[0].end());
+        page.insert(page.end(), setup.begin(), setup.end());
+        const uint32_t crc = oggCrc(page.data(), page.size());
+        for (int i = 0; i < 4; i++) page[22 + (size_t)i] = (unsigned char)(crc >> (8 * i));
+
+        std::vector<unsigned char> out(file.begin(), file.begin() + (std::ptrdiff_t)second);
+        out.insert(out.end(), page.begin(), page.end());
+        out.insert(out.end(), file.begin() + (std::ptrdiff_t)third, file.end());
+        return out;
+    }
+
+    // a codebook of `entries` (0 or 1) and no lookup: ordered writes the lengths as runs (one entry: a 1-bit word)
+    void oggWriteSmallCodebook(OggBitWriter& w, uint32_t dims, uint32_t entries, bool ordered) {
+        w.write(0x564342, 24);
+        w.write(dims, 16);
+        w.write(entries, 24);
+        w.write(ordered ? 1 : 0, 1);
+        if (ordered) {
+            w.write(0, 5);                                      // the first length is 1
+            if (entries) w.write(entries, oggIlog(entries));    // that many entries of it
+        } else {
+            w.write(0, 1);                                      // not sparse: a 5-bit length per entry (none)
+        }
+        w.write(0, 4);                                          // no lookup
+    }
+
+}
+
+TEST(SoloudOggCodebooks, BooksWithNoEntriesDecodeAsTheFileWithout) {
+    // OptiVorbis 0.3.2 trims every codebook to its last used entry, so a book nothing uses has none:
+    // setup_malloc(0) is NULL, which start_decoder read as out of memory, and the whole file was refused
+    // ("only Ogg Vorbis is supported"). Here the fixture's setup gains a zero-entry book of each layout
+    // and a one-entry ordered book, none of them used: the file decodes bit for bit as before.
+    const std::vector<unsigned char> original = patchReadBytes(patchFixture("spaceEngineLow_003.ogg"));
+    const std::vector<unsigned char> withBooks = oggWithCodebooks(
+        original, [](uint32_t, uint32_t, OggBitWriter&) { return false; }, 3, [](OggBitWriter& w) {
+            oggWriteSmallCodebook(w, 1, 0, false);
+            oggWriteSmallCodebook(w, 1, 0, true);
+            oggWriteSmallCodebook(w, 1, 1, true);
+        });
+    ASSERT_NE(withBooks, original);
+
+    SoLoud::Wav reference, rebuilt;
+    ASSERT_EQ(reference.loadMem(original.data(), (unsigned int)original.size(), true, false), SoLoud::SO_NO_ERROR);
+    ASSERT_EQ(rebuilt.loadMem(withBooks.data(), (unsigned int)withBooks.size(), true, false), SoLoud::SO_NO_ERROR)
+        << "a setup header with books of no entries opens";
+    ASSERT_EQ(rebuilt.mSampleCount, reference.mSampleCount);
+    ASSERT_EQ(rebuilt.mChannels, reference.mChannels);
+    EXPECT_EQ(std::memcmp(rebuilt.mData, reference.mData, sizeof(float) * reference.mSampleCount * reference.mChannels), 0)
+        << "the same samples as the file without the unused books";
+
+    SoLoud::WavStream stream;
+    ASSERT_EQ(stream.loadMem(withBooks.data(), (unsigned int)withBooks.size(), true, false), SoLoud::SO_NO_ERROR);
+    NullSoloud streamed, whole;
+    streamed.play(stream);
+    whole.play(reference);
+    EXPECT_LT(worstDifference(streamed.mix(kPatchRate), 0, whole.mix(kPatchRate), 0, kPatchRate), 1e-6f) << "streamed too";
+}
+
+TEST(SoloudOggCodebooks, AStreamThatDecodesWithABookOfNoEntriesStillFails) {
+    // A book of no entries is valid only while nothing decodes a value with it. Every book of the fixture
+    // emptied: the floors and residues decode with them, which must fail cleanly (no read through the
+    // missing codewords), not play as if it were a valid file.
+    const std::vector<unsigned char> original = patchReadBytes(patchFixture("spaceEngineLow_003.ogg"));
+    const std::vector<unsigned char> emptied = oggWithCodebooks(
+        original, [](uint32_t, uint32_t dims, OggBitWriter& w) {
+            oggWriteSmallCodebook(w, dims, 0, false);
+            return true;
+        }, 0, [](OggBitWriter&) {});
+    SoLoud::Wav wav;
+    if (wav.loadMem(emptied.data(), (unsigned int)emptied.size(), true, false) == SoLoud::SO_NO_ERROR) {
+        float loudest = 0.0f;
+        for (unsigned int i = 0; i < wav.mSampleCount * wav.mChannels; i++) loudest = std::max(loudest, std::fabs(wav.mData[i]));
+        EXPECT_EQ(loudest, 0.0f) << "no packet decodes: the clip is silence, not noise";
+    }
+}
+
 // ---- S-2: a stream's seek (every loop wrap) lands on its frame ----------------------------------
 
 TEST(SoloudStreamSeek, WavFlacAndMp3LoopsWrapToTheirLoopPoint) {

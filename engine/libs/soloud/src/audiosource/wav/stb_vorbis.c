@@ -3743,7 +3743,11 @@ static int start_decoder(vorb *f)
       else
          lengths = c->codeword_lengths = (uint8 *) setup_malloc(f, c->entries);
 
-      if (!lengths) return error(f, VORBIS_outofmem);
+      // JasperEngine patch: a codebook may have no entries (Vorbis I 3.2.1: legal while no packet decodes
+      // a value with it; OptiVorbis 0.3.2 writes them for books nothing uses). setup_malloc returns NULL for
+      // 0 bytes, which read as out of memory and refused the whole file. A packet that does use such a book
+      // still fails: codebook_decode_scalar_raw finds no codeword in it.
+      if (!lengths && c->entries) return error(f, VORBIS_outofmem);
 
       if (ordered) {
          int current_entry = 0;
@@ -3802,7 +3806,8 @@ static int start_decoder(vorb *f)
       CHECK(f);
       if (!c->sparse) {
          c->codewords = (uint32 *) setup_malloc(f, sizeof(c->codewords[0]) * c->entries);
-         if (!c->codewords)                  return error(f, VORBIS_outofmem);
+         // JasperEngine patch: no codewords for a codebook with no entries (see the lengths above)
+         if (!c->codewords && c->entries)    return error(f, VORBIS_outofmem);
       } else {
          unsigned int size;
          if (c->sorted_entries) {
