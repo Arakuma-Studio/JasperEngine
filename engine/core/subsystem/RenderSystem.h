@@ -2314,6 +2314,7 @@ namespace jasperengine{
 		// the camera pass's depth pre-passes write Cavity's normals (their targets have the second
 		// attachment), and the depth and normals the last of them drew (null: none this pass)
 		bool passPrepassNormals = false;
+		uint32_t unavailableDepthDraws = 0; // visible submeshes missing a depth pipeline
 		TextureRender* passNormalsDepth = nullptr;
 		TextureRender* passNormalsTexture = nullptr;
 
