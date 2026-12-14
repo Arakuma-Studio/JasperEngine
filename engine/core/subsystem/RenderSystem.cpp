@@ -22695,8 +22695,6 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
 
     Framebuffer* target = targetFramebuffer();
     const Rect viewRect = targetViewRect();
-    const unsigned int cameraWidth = pass.renderToTexture ? camera.framebuffer->getWidth() : (unsigned int)viewRect.getWidth();
-    const unsigned int cameraHeight = pass.renderToTexture ? camera.framebuffer->getHeight() : (unsigned int)viewRect.getHeight();
 
     // The uber pass (shader library phase 4): the post-processed camera (as the post-process
     // chain: the main camera of the base layer, or a main camera drawing into a texture; the
@@ -22779,8 +22777,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         rv().ssr.stats.valid = false;
     if (isMainCamera && passWorld && scene->isSSREnabled() && (target || pass.renderToTexture || useFixedRes || useUber || swapchainRedirect)){
         loadSSR();
-        unsigned int sw = cameraWidth;
-        unsigned int sh = cameraHeight;
+        unsigned int sw = (unsigned int)viewRect.getWidth();
+        unsigned int sh = (unsigned int)viewRect.getHeight();
         if (useUber){
             // SSR composites into the uber pass's source, at the render scale
             sw = uberSceneWidth;
@@ -22871,8 +22869,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             loadBlit();
         }
 
-        unsigned int pw = useSSR ? rv().ssrWidth : cameraWidth;
-        unsigned int ph = useSSR ? rv().ssrHeight : cameraHeight;
+        unsigned int pw = useSSR ? rv().ssrWidth : (unsigned int)viewRect.getWidth();
+        unsigned int ph = useSSR ? rv().ssrHeight : (unsigned int)viewRect.getHeight();
         if (useUber){
             // the chain runs before the uber pass, at the render scale, into its source
             pw = uberSceneWidth;
