@@ -10,8 +10,11 @@
 
 #include "Out.h"
 #include "Project.h"
+#include "Scene.h"
+#include "device/DeviceSettings.h"
 #include "pool/ShaderPool.h"
 #include "render/SceneRender.h"
+#include "render/SSAOVariants.h"
 #include "shader/ShaderBuildTypes.h"
 
 #include "support/EditorTestSupport.h"
@@ -128,6 +131,114 @@ TEST_F(ProjectShaderList, AScriptNamingATransitionAddsItsProgram) {
     keys.clear();
     project.collectBuildShaderKeys(keys);
     EXPECT_EQ(project.finishBuildShaderKeys(keys, {}, {}).count(transition), 1u) << "the script names one: its program ships";
+}
+
+TEST_F(ProjectShaderList, PlayRecordsTheCurrentCortaoPassesWithoutASavedSceneEdit) {
+    SceneProject* open = project.getScene(project.getSelectedSceneId());
+    ASSERT_NE(open, nullptr);
+    ASSERT_NE(open->scene, nullptr);
+    open->scene->setSSAOEnabled(true);
+    open->scene->setSSAOMethod(SSAOMethod::CORTAO);
+    open->scene->setSSAODepthPyramid(true);
+    open->scene->setSSAOTemporal(true);
+    std::set<ShaderKey> play;
+    project.collectSceneShaderKeys(open, play, true);
+    EXPECT_TRUE(play.count(ShaderPool::getShaderKey(ShaderType::SSAO, ssao::estimatorKey(0, true, false))));
+    EXPECT_TRUE(play.count(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::REDUCE)));
+    EXPECT_TRUE(play.count(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::HISTORY)));
+    EXPECT_FALSE(play.count(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::PUBLISH)));
+}
+
+TEST_F(ProjectShaderList, ClosedCortaoSceneRebuildsItsKeysWhenTierCapsChange) {
+    std::string scene = sceneText(12, "Closed");
+    scene.insert(scene.find("entities:"), "  ssaoEnabled: true\n  ssaoMethod: cortao\n  ssaoQuality: high\n  ssaoBentNormals: true\n");
+    projectShaderListWriteText(dir.path() / "Closed.scene", scene);
+    const SceneProject* closed = closedScene();
+    ASSERT_NE(closed, nullptr);
+    ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
+    ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 0u);
+    for (int quality = 0; quality <= 2; ++quality) {
+        EXPECT_TRUE(closed->shaderKeys.count(ShaderPool::getShaderKey(ShaderType::SSAO, ssao::estimatorKey(quality, false, true))));
+        EXPECT_FALSE(closed->shaderKeys.count(ShaderPool::getShaderKey(ShaderType::SSAO, ssao::estimatorKey(quality, false, false))));
+    }
+    const ShaderKey publish = ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::PUBLISH);
+    EXPECT_TRUE(closed->shaderKeys.count(publish));
+    EXPECT_FALSE(closed->shaderKeys.count(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::REDUCE)));
+
+    const DeviceSettings original = project.getDeviceSettings();
+    DeviceSettings capped = original;
+    capped.tier(DevicePlatformGroup::Web, DeviceTier::High).set(DeviceOverride::SSAOQuality, 0.0f);
+    project.setDeviceSettings(capped);
+    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
+    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 0u);
+    project.setDeviceSettings(original);
+    EXPECT_EQ(closed->scene, nullptr);
+    Exporter exporter;
+    EXPECT_TRUE(ExporterTestAccess::resolveShaderKeys(exporter, &project).count(publish));
+}
+
+TEST_F(ProjectShaderList, LuaAndCppCanSwitchEveryCortaoProgramWithRuntimeCompilationOff) {
+    project.setRuntimeShadersEnabled(false);
+    const SceneProject* closed = closedScene();
+    ASSERT_NE(closed, nullptr);
+    const ShaderKey classic = ShaderPool::getShaderKey(ShaderType::SSAO, 0);
+    ASSERT_TRUE(project.refreshClosedSceneShaderKeys().complete());
+    EXPECT_FALSE(closed->shaderKeys.count(classic));
+
+    std::set<ShaderKey> required{classic};
+    for (int quality = 0; quality <= 2; ++quality) {
+        for (bool pyramid : {false, true}) {
+            for (bool bent : {false, true}) {
+                required.insert(ShaderPool::getShaderKey(ShaderType::SSAO, ssao::estimatorKey(quality, pyramid, bent)));
+            }
+        }
+    }
+    for (uint64_t pass : std::set<uint64_t>{0, ssao::FILTER, ssao::REDUCE, ssao::TEMPORAL, ssao::HISTORY, ssao::PUBLISH}) {
+        required.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, pass));
+    }
+    const struct { const char* file; const char* code; } scripts[] = {
+        {"game.lua", "scene.ssaoEnabled = true\nscene.ssaoMethod = SSAOMethod.CORTAO\nscene.ssaoQuality = SSAOQuality.HIGH\n"
+                     "scene.ssaoBentNormals = true\nscene.ssaoDepthPyramid = true\nscene.ssaoTemporal = true\n"},
+        {"game.cpp", "void enable(Scene& scene) { scene.setSSAOEnabled(true); scene.setSSAOMethod(SSAOMethod::CORTAO); "
+                     "scene.setSSAOQuality(SSAOQuality::HIGH); scene.setSSAOBentNormals(true); "
+                     "scene.setSSAODepthPyramid(true); scene.setSSAOTemporal(true); }\n"}
+    };
+    for (const auto& script : scripts) {
+        SCOPED_TRACE(script.file);
+        const fs::path file = dir.path() / "scripts" / script.file;
+        projectShaderListWriteText(file, script.code);
+        ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
+        ASSERT_EQ(closed->scene, nullptr);
+        Exporter exporter;
+        const auto shipped = ExporterTestAccess::resolveShaderKeys(exporter, &project);
+        EXPECT_EQ(shipped, project.collectStandaloneShaderKeys());
+        for (ShaderKey key : required) {
+            EXPECT_TRUE(closed->shaderKeys.count(key)) << ShaderPool::getShaderKeyText(key);
+            EXPECT_TRUE(shipped.count(key)) << ShaderPool::getShaderKeyText(key);
+        }
+        ASSERT_TRUE(fs::remove(file));
+        ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
+        EXPECT_FALSE(closed->shaderKeys.count(classic)) << "the saved scene never enabled AO";
+    }
+}
+
+TEST_F(ProjectShaderList, ExternalLuaSwitchesOnlyTheNamedCortaoOptions) {
+    jasperengine::test::TestTempDir scripts("external-ao");
+    project.setLuaDir(scripts.path());
+    projectShaderListWriteText(scripts / "game.lua", "scene.ssaoMethod = SSAOMethod.CORTAO\nscene.ssaoBentNormals = true\n");
+    ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
+    const SceneProject* closed = closedScene();
+    ASSERT_NE(closed, nullptr);
+    EXPECT_FALSE(closed->shaderKeys.count(ShaderPool::getShaderKey(ShaderType::SSAO, 0)));
+    projectShaderListWriteText(scripts / "start.lua", "scene.ssaoEnabled = true\n");
+    ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
+    for (bool bent : {false, true}) {
+        EXPECT_TRUE(closed->shaderKeys.count(ShaderPool::getShaderKey(ShaderType::SSAO, ssao::estimatorKey(1, false, bent))));
+        EXPECT_FALSE(closed->shaderKeys.count(ShaderPool::getShaderKey(ShaderType::SSAO, ssao::estimatorKey(2, false, bent))));
+        EXPECT_FALSE(closed->shaderKeys.count(ShaderPool::getShaderKey(ShaderType::SSAO, ssao::estimatorKey(1, true, bent))));
+    }
+    EXPECT_FALSE(closed->shaderKeys.count(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::TEMPORAL)));
+    project.setLuaDir("scripts");
 }
 
 TEST_F(ProjectShaderList, ALimitLeavesTheRestPending) {

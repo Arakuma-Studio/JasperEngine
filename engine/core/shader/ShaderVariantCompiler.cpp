@@ -11,6 +11,7 @@
 #include "lattice/LatticeTypes.h"
 #include "animation/VertexAnimation.h"
 #include "shader/ShaderManifest.h"
+#include "render/SSAOVariants.h"
 #include "render/ViewDrawMode.h"
 #include "texture/MaterialPbr.h"
 
@@ -516,7 +517,7 @@ void addGBufferMeshPropertyDefinitions(std::vector<shadercompiler::define_t>& de
     if (prop & shaderPropertyBit(9))  defs.push_back({"HAS_TERRAIN_PBR", "1"});               // 'Tpb'
     if (prop & shaderPropertyBit(10)) defs.push_back({"USE_STOCHASTIC_TILING", "1"});         // 'Sto'
     if ((prop & shaderPropertyBit(11)) && !(prop & shaderPropertyBit(6))) defs.push_back({"HAS_LATTICE", "1"}); // 'Ltc' (never on a terrain)
-    if (prop & shaderPropertyBit(12)) defs.push_back({"HAS_VERTEX_COLOR_VEC3", "1"});         // 'Vc3' (a lattice mask's)
+    if (prop & shaderPropertyBit(12)) defs.push_back({"HAS_VERTEX_COLOR_VEC3", "1"});         // 'Vc3'
     if (prop & shaderPropertyBit(13)) defs.push_back({"HAS_VERTEX_COLOR_VEC4", "1"});         // 'Vc4'
     if (vat) defs.push_back({"HAS_VAT", "1"});                                                  // 'Vat', 'Vab'
     if (vat && (prop & shaderPropertyBit(15))) defs.push_back({"HAS_VAT_BONES", "1"});          // 'Vab'
@@ -535,6 +536,7 @@ void addGBufferMeshPropertyDefinitions(std::vector<shadercompiler::define_t>& de
     if (prop & ShaderPool::getFoliageProperties(ShaderType::GBUFFER, false, false, true)) defs.push_back({"USE_FOLIAGE_DITHER", "1"});
     if (prop & ShaderPool::getGBufferVoxelProperty()) defs.push_back({"HAS_VOXEL", "1"});                       // 'Vox'
     if (prop & ShaderPool::getGBufferTextureRectProperty()) defs.push_back({"HAS_TEXTURERECT", "1"});           // 'Trt' (#592)
+    if (prop & ShaderPool::getGBufferVertexOcclusionProperty()) defs.push_back({"GBUFFER_VERTEX_OCCLUSION", "1"}); // 'Vao'
 }
 
 void addUIPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, const uint64_t prop) {
@@ -671,7 +673,7 @@ void addSkyPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, cons
 }
 
 // Entry points and #defines of a built-in variant
-bool setupShaderArgs(shadercompiler::args_t& args, ShaderType shaderType, uint64_t properties) {
+bool setupShaderArgs(shadercompiler::args_t& args, ShaderType shaderType, uint64_t properties, std::string& error) {
     if (shaderType == ShaderType::MESH){
         args.vert_file = "mesh.vert";
         args.frag_file = "mesh.frag";
@@ -706,10 +708,33 @@ bool setupShaderArgs(shadercompiler::args_t& args, ShaderType shaderType, uint64
         addSkyPropertyDefinitions(args.defines, properties);
     }else if (shaderType == ShaderType::SSAO){
         args.vert_file = "fullscreen.vert";
-        args.frag_file = "ssao.frag";
+        if (properties == 0){
+            args.frag_file = "ssao.frag";
+            args.defines.push_back({"SSAO_KERNEL_SIZE", std::to_string(SSAO_KERNEL_SIZE)});
+        }else{
+            const int samples = ssao::sampleCount(properties);
+            if (!samples){
+                error = "Use ssao for Classic or select one of C08, C12 and C16 with optional Pyr and Bnt";
+                return false;
+            }
+            args.frag_file = "cortao.frag";
+            args.defines.push_back({"CORTAO_SAMPLES", std::to_string(samples)});
+            if (properties & ssao::PYRAMID) args.defines.push_back({"CORTAO_PYRAMID", "1"});
+            if (properties & ssao::BENT) args.defines.push_back({"CORTAO_BENT", "1"});
+        }
     }else if (shaderType == ShaderType::SSAO_BLUR){
         args.vert_file = "fullscreen.vert";
-        args.frag_file = "ssao_blur.frag";
+        switch (properties){
+            case 0:              args.frag_file = "ssao_blur.frag"; break;
+            case ssao::FILTER:   args.frag_file = "cortao_filter.frag"; break;
+            case ssao::REDUCE:   args.frag_file = "cortao_reduce.frag"; break;
+            case ssao::TEMPORAL: args.frag_file = "cortao_temporal.frag"; break;
+            case ssao::PUBLISH:  args.frag_file = "cortao_publish.frag"; break;
+            case ssao::HISTORY:  args.frag_file = "cortao_history.frag"; break;
+            default:
+                error = "Use ssaoblur for Classic or select one of Flt, Rdc, Tmp, Pub and His";
+                return false;
+        }
     }else if (shaderType == ShaderType::SSR){
         args.vert_file = "fullscreen.vert";
         args.frag_file = "ssr.frag";
@@ -861,6 +886,7 @@ bool setupShaderArgs(shadercompiler::args_t& args, ShaderType shaderType, uint64
         if (properties & (1 << 1)) args.defines.push_back({"PREVIEW_CUBE", "1"});    // 'Cub'
         if (properties & (1 << 2)) args.defines.push_back({"PREVIEW_3D", "1"});      // 'Tx3'
     }else{
+        error = "Unknown shader type";
         return false;
     }
 
@@ -906,9 +932,6 @@ bool setupShaderArgs(shadercompiler::args_t& args, ShaderType shaderType, uint64
         // suppresses the terrain texture-coordinate varyings in the shared includes
         // (the G-buffer fragment does not consume them); mirrors depth.vert
         args.defines.push_back({"DEPTH_SHADER", "1"});
-    }
-    if (shaderType == ShaderType::SSAO){
-        args.defines.push_back({"SSAO_KERNEL_SIZE", "32"});
     }
     if (shaderType == ShaderType::SSR){
         args.defines.push_back({"SSR_MAX_STEPS", "128"});
@@ -1026,7 +1049,9 @@ uint64_t ShaderVariantCompiler::getLibraryHash(){
             std::to_string(SPOT_MASK_ATLAS_TILES) + "," + std::to_string(LATTICE_MAX_PER_MESH) + "," +
             std::to_string(LATTICE_TEXTURE_WIDTH) + "," + std::to_string(LATTICE_RECORD_HEADER) + "," +
             std::to_string(MAX_POINT_SHADOW_LIGHTS) + "," + std::to_string(SHADOW_CUBE_FACES) + "," +
-            std::to_string(vat::VAT_MAX_CLIPS));
+            std::to_string(vat::VAT_MAX_CLIPS) + "," + std::to_string(SSAO_KERNEL_SIZE));
+        for (int quality = 0; quality < 3; ++quality)
+            appendSignaturePart(input, "cortaoSamples", std::to_string(ssao::sampleCount(ssao::estimatorKey(quality, false, false))));
 
         const auto& sources = getLibrarySources();
         std::vector<std::string> names;
@@ -1518,10 +1543,8 @@ bool prepareVariantArgs(ShaderKey key, ShaderBackend backend, const CustomShader
 
     // Built-in entry-point files + property #defines (the variant system is identical
     // for forked shaders)
-    if (!setupShaderArgs(args, shaderType, properties)){
-        error = "Unknown shader type";
+    if (!setupShaderArgs(args, shaderType, properties, error))
         return false;
-    }
 
     if (args.lang == shadercompiler::LANG_GLSL &&
             (shaderType == ShaderType::MESH || shaderType == ShaderType::DEPTH ||

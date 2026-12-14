@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include "App.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderListCache.h"
 #include "util/FileUtils.h"
@@ -39,10 +40,19 @@ namespace {
         entry.context = "ctx";
         entry.keys.insert(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, 0x41)));
         entry.keys.insert(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::SKYBOX, 0x1)));
+        entry.keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO, 0x1a)); // C12PyrBnt
+        entry.keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, 4)); // Tmp
         entry.prefabs = {"prefabs/A.prefab", "prefabs/B.prefab"};
         return entry;
     }
 
+}
+
+// Mesh, G-buffer and composite programs compiled before the AO changes can have the same basenames.
+TEST(ShaderListCache, AmbientOcclusionUsesFreshCompiledShaders) {
+    const std::string name = editor::App::getUserShaderCacheDir().filename().string();
+    ASSERT_EQ(name.rfind('v', 0), 0u) << name;
+    EXPECT_GE(std::stoi(name.substr(1)), 82) << name;
 }
 
 TEST(ShaderListCache, KeepsEntriesBetweenSessions) {
@@ -99,7 +109,8 @@ TEST(ShaderListCache, AnUnusableFileIsAnEmptyCache) {
     };
 
     for (const std::string& text : {std::string("version: [not yaml\n"), std::string("version: 999\nscenes: {}\n"),
-                                    std::string("scenes: {}\n"), std::string("version: 1\nscenes:\n  a: {sha1: x}\n")}) {
+                                    std::string("scenes: {}\n"), std::string("version: 1\nscenes: {}\n"),
+                                    std::string("version: 2\nscenes:\n  a: {sha1: x}\n")}) {
         write(text);
         ShaderListCache read;
         read.store("scenes/Earlier.scene", sampleEntry());
