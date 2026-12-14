@@ -295,9 +295,14 @@ namespace jasperengine::launchlua {
         }
         if (!scene) scene = Engine::getScene();
         if (!hasGravity) gravity = sceneGravity(scene, is2D);
-        if (!(radius >= 0.0f) || !std::isfinite(radius)) return luaL_error(L, "%s: options.radius must be 0 or more", function);
-        if (!(trajectory.timeStep > 0.0f)) return luaL_error(L, "%s: options.timeStep must be positive", function);
-        if (!(trajectory.maxTime > 0.0f)) return luaL_error(L, "%s: options.maxTime must be positive", function);
+        const char* invalid = !(radius >= 0.0f) || !std::isfinite(radius) ? "options.radius must be 0 or more"
+                            : !(trajectory.timeStep > 0.0f) ? "options.timeStep must be positive"
+                            : !(trajectory.maxTime > 0.0f) ? "options.maxTime must be positive" : nullptr;
+        if (invalid){
+            // the ignore list's buffer first: luaL_error longjmps over its destructor (Lua is built as C)
+            std::vector<Entity>().swap(ignore);
+            return luaL_error(L, "%s: %s", function, invalid);
+        }
 
         std::vector<Vector3> points;
         float hitTime = 0.0f;
