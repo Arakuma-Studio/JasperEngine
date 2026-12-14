@@ -501,6 +501,58 @@ TEST_F(SSRCompositeGpu, CortaoCombinesMaterialAndScreenVisibilityInLit){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+TEST_F(SSRCompositeGpu, CortaoOccludesOnlyTheEnvironmentOfCoatAndSheen){
+    JASPER_REQUIRE_GPU();
+    scene.setSSREnabled(false);
+    scene.setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
+    build(0.65f);
+    sun.setColor(0.0f, 0.0f, 1.0f);
+    scene.setGlobalIllumination(0.6f, Vector3(1.0f, 0.0f, 0.0f));
+    scene.setSSAOMethod(SSAOMethod::CORTAO);
+    scene.setSSAORadius(1.0f);
+    scene.setSSAOIntensity(2.0f);
+    for (bool coat : {false, true}){
+        SCOPED_TRACE(coat ? "clearcoat" : "sheen");
+        setFloorMaterial([coat](Material& m){
+            m.metallicFactor = 0.0f;
+            m.baseColorFactor = Vector4(0.08f, 0.08f, 0.08f, 1.0f);
+            auto& pbr = m.pbr.edit();
+            pbr.sheen.enabled = !coat;
+            pbr.sheen.color = Vector3(1.0f, 1.0f, 1.0f);
+            pbr.sheen.roughness = 0.5f;
+            pbr.clearcoat.enabled = coat;
+            pbr.clearcoat.factor = 1.0f;
+            pbr.clearcoat.roughness = 0.4f;
+        });
+        scene.setSSAOEnabled(false);
+        const auto open = shot(VIEW_OFF);
+        scene.setSSAOEnabled(true);
+        scene.setSSAOBentNormals(coat);
+        scene.setSSAODebug(true);
+        const auto mask = shot(VIEW_OFF);
+        scene.setSSAODebug(false);
+        const auto shaded = shot(VIEW_OFF);
+        ASSERT_FALSE(open.empty());
+        ASSERT_EQ(open.size(), mask.size());
+        ASSERT_EQ(open.size(), shaded.size());
+        ASSERT_STREQ(scene.getSystem<RenderSystem>()->getViewSSAOStats(SystemRender::FRAME_STATS_FRAME).effective, "cortao");
+        int samples = 0, ambientError = 0, directError = 0;
+        for (size_t i = 0; i < open.size(); i += 4){
+            // Only the floor receives red ambient and blue direct light, with no green.
+            if (open[i + 1] || open[i] < 30 || open[i + 2] < 10 || mask[i] < 40 || mask[i] > 220)
+                continue;
+            ++samples;
+            const int expected = (int)std::lround(open[i] * std::pow(mask[i] / 255.0, 1.0 / 2.2));
+            ambientError = std::max(ambientError, std::abs(shaded[i] - expected));
+            directError = std::max(directError, std::abs(shaded[i + 2] - open[i + 2]));
+        }
+        EXPECT_GT(samples, 20);
+        EXPECT_LE(ambientError, 2);
+        EXPECT_LE(directError, 1);
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 TEST_F(SSRCompositeGpu, FogAttenuatesTheSwap){
     JASPER_REQUIRE_GPU();
     build();

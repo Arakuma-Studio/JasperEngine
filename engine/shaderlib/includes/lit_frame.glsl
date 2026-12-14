@@ -35,7 +35,7 @@ uniform u_fs_litFrame {
         vec4 environmentColor;      // rgb environment colour (linear)
     #endif
     #ifdef USE_SSAO
-        vec4 ssaoViewport;          // xy colour viewport origin, z Minimum, w world-space bent normals in GBA
+        vec4 ssaoViewport;          // xy colour viewport origin, z Minimum, w 0 Classic, -1 scalar CORTAO, +1 bent
     #endif
 } litFrame;
 

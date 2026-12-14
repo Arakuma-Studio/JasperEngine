@@ -736,6 +736,18 @@ void main() {
             float visibility = litFrame.ssaoViewport.z > 0.5 ? min(viewOcclusion, screenAO) : viewOcclusion * screenAO;
             f_diffuse *= visibility;
             f_specular *= visibility;
+            // At this point the coat and sheen hold only their environment terms.
+            // CORTAO attenuates these too, before adding direct highlights below.
+            #if defined(PBR_SHEEN) || defined(PBR_CLEARCOAT)
+                if (litFrame.ssaoViewport.w != 0.0){
+                    #ifdef PBR_SHEEN
+                        pbrExtSheenLight *= visibility;
+                    #endif
+                    #ifdef PBR_CLEARCOAT
+                        pbrExtClearcoatLight *= visibility;
+                    #endif
+                }
+            #endif
         #else
             #if defined(HAS_UV_SET1) || defined(HAS_UV_SET2)
                 float ao = getOcclusionTexture().r;

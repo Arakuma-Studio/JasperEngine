@@ -23091,8 +23091,11 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             lit.viewport_ssao_envRotation.z += ps().fs_lighting.viewportInfo.z;
             const float row = Engine::isOpenGL() ? sceneInputViewport.getY() :
                 (float)sceneInputTargetHeight - sceneInputViewport.getY() - sceneInputViewport.getHeight();
+            // Preserve Classic's coat and sheen response, including when it stands in
+            // for a pending CORTAO program. Only positive values carry a bent direction.
+            const float direction = stats.bentNormals ? 1.0f : (rv().cortao ? -1.0f : 0.0f);
             lit.ssaoViewport = Vector4(sceneInputViewport.getX(), row,
-                scene->getSSAOCombine() == SSAOCombine::MINIMUM ? 1.0f : 0.0f, stats.bentNormals ? 1.0f : 0.0f);
+                scene->getSSAOCombine() == SSAOCombine::MINIMUM ? 1.0f : 0.0f, direction);
             for (auto& block : passLitFrameBlocks)
                 block.lit = lit;
         }else{

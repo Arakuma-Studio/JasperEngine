@@ -199,7 +199,7 @@ namespace jasperengine{
 		Vector4 cameraForward_pcf;         // xyz camera world forward, w 3D shadow PCF tap radius
 		Vector4 viewport_ssao_envRotation; // xy 1 / viewport size, z SSAO flags (1 debug, 2 Y flip), w environment rotation
 		Vector4 environmentColor;          // rgb environment colour (linear)
-		Vector4 ssaoViewport;              // xy viewport origin, z Minimum, w world-space bent normals in GBA
+		Vector4 ssaoViewport;              // xy viewport origin, z Minimum, w 0 Classic, -1 scalar CORTAO, +1 bent
 	} lit_frame_t;
 
 	// u_fs_litFrame of a variant with the post-processing colour: its parameters first, then the
