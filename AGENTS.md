@@ -80,6 +80,7 @@ Run the generator and commit its output:
 | `engine/core/htmlui/effects/BuiltinEffectManifests.gen.cpp` | `tools/htmlui/gen_effect_manifests.py` |
 | `engine/core/render/BlueNoise64.h` | `tools/gen_blue_noise.py` |
 | `engine/core/render/CortaoLut.h` | `python3 -I tools/gen_cortao_lut.py --source <CORTAO checkout at the pinned commit>` |
+| `engine/tests/core/fixtures/vfx_looks/*.settings` | `JASPER_TEST_UPDATE_FIXTURES=1 UNIT_SUITE=editor UNIT_TEST_ARGS=--gtest_filter=PostProcessingPresets.LookFixturesAreTheShippedLooks tools/build.sh unit-tests` after changing the shipped Looks or the cooked scene settings record |
 | `tools/ci/unit-timings.json` | `python3 -I tools/ci/unit_split.py timings --out tools/ci/unit-timings.json --key core\|htmlui <whole runs' XML>` |
 | `editor/resources/vfx/patterns/`, `editor/resources/vfx/sprites/` | `python3 -I tools/vfx/gen_patterns.py` |
 | `editor/resources/vfx/thumbnails/*.png` | `tools/with-xvfb.sh jasperengine-editor vfx-library bake-thumbnails` |
