@@ -331,8 +331,9 @@ function Occlusion:init()
     s.ssaoTemporal = true
     s.ssaoHalfResolution = true
     s.ssaoDepthPyramid = true
+    s.ssaoDebug = true
     s.ssaoEnabled = true
-    assert(s.ssaoEnabled and s.ssaoMethod == SSAOMethod.CORTAO and s.ssaoQuality == SSAOQuality.HIGH)
+    assert(s.ssaoEnabled and s.ssaoDebug and s.ssaoMethod == SSAOMethod.CORTAO and s.ssaoQuality == SSAOQuality.HIGH)
     assert(s.ssaoCombine == SSAOCombine.MINIMUM and s.ssaoBentNormals and s.ssaoTemporal)
     assert(s.ssaoHalfResolution and s.ssaoDepthPyramid)
     print("CORTAO settings applied")
@@ -352,6 +353,6 @@ return Occlusion
 
     expected = {"ssao_enabled": False, "ssao_method": "classic", "ssao_quality": "medium", "ssao_combine": "multiply",
                 "ssao_bent_normals": False, "ssao_temporal": False, "ssao_half_resolution": False,
-                "ssao_depth_pyramid": False, "ssao_bias": 0.0625}
+                "ssao_depth_pyramid": False, "ssao_debug": False, "ssao_bias": 0.0625}
     restored = await ed.call("get_scene_settings", scene=scene, names=list(expected))
     ed.check_eq(restored["settings"], expected, "Stop restores the authored AO settings")

@@ -7992,6 +7992,7 @@ bool editor::Project::restorePlaySnapshot(SceneProject* sceneProject) {
         return false;
     }
     Stream::decodeScene(sceneProject->scene, sceneProject->playStateSnapshot["scene"]);
+    sceneProject->scene->setSSAODebug(sceneProject->playStateSnapshot["editSSAODebug"].as<bool>(false));
 
     // entities are still live, so the decode also removes components added during play
     auto entitiesNode = sceneProject->playStateSnapshot["entities"];

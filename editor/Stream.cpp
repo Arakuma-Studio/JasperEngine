@@ -5190,7 +5190,11 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
 
 YAML::Node editor::Stream::encodePlaySnapshot(const Project* project, const SceneProject* sceneProject) {
     reflect::PlaySnapshotEncodeScope snapshot;
-    return encodeSceneProject(project, sceneProject);
+    YAML::Node root = encodeSceneProject(project, sceneProject);
+    // Debug View belongs to the editor session. It can change from Lua in Play,
+    // so keep the original alongside the snapshot and out of the scene file.
+    root["editSSAODebug"] = sceneProject->scene->isSSAODebug();
+    return root;
 }
 
 YAML::Node editor::Stream::encodeSceneProject(const Project* project, const SceneProject* sceneProject) {

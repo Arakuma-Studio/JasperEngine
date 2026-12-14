@@ -118,7 +118,9 @@ TEST(StreamLightingTest, SSAORestoresClassicFromPlaySnapshot) {
     scene.setSSAORadius(0.25f);
     scene.setSSAOIntensity(1.0f);
     scene.setSSAOBias(0.0f);
+    scene.setSSAODebug(false);
     ASSERT_TRUE(project.restorePlaySnapshot(&owner));
+    EXPECT_TRUE(scene.isSSAODebug());
     EXPECT_EQ(scene.getSSAOMethod(), SSAOMethod::CLASSIC);
     EXPECT_EQ(scene.getSSAOQuality(), SSAOQuality::MEDIUM);
     EXPECT_EQ(scene.getSSAOCombine(), SSAOCombine::MULTIPLY);
