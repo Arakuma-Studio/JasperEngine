@@ -11,6 +11,7 @@
 #include "asset/AssetTypes.h"
 #include "command/CommandHandle.h"
 #include "command/type/MultiPropertyCmd.h"
+#include "component/InstancedMeshComponent.h"
 #include "io/AtomicFile.h"
 #include "math/Rect.h"
 #include "subsystem/VertexColorScene.h"
@@ -125,6 +126,7 @@ std::shared_ptr<TextureAOOutput> prepareTextureAOOutput(Project* project, uint32
         if (target.key != request.key) continue;
         Rect drawn;
         const Material* material = litPaintMaterial(scene, target.meshEntity, target.submesh, &drawn);
+        const auto* instances = scene->findComponent<InstancedMeshComponent>(target.meshEntity);
         if (!material) {
             error = "AO assignment requires built-in Lit. Use Lit or export without assignment.";
         } else if (material->name.isSet() || project->isMaterialFileLinked(sceneId, target.meshEntity, target.submesh)) {
@@ -136,6 +138,10 @@ std::shared_ptr<TextureAOOutput> prepareTextureAOOutput(Project* project, uint32
             error = "Stochastic Tiling moves the AO samples. Turn it off or export without assignment.";
         } else if (request.uvSet == 0 && (drawn != Rect(0, 0, 1, 1) || material->pbr->hex.enabled)) {
             error = "UV0 is transformed or tiled. Use UV1, reset the texture transform and Hex Tiling, or export without assignment.";
+        } else if (instances && std::any_of(instances->instances.begin(), instances->instances.end(), [](const InstanceData& instance) {
+            return Rect(0, 0, 1, 1) != instance.textureRect;
+        })) {
+            error = "An instance texture rectangle transforms both UV sets. Reset the instance rectangles or export without assignment.";
         } else {
             output->meshEntity = target.meshEntity;
             output->submesh = target.submesh;

@@ -14,6 +14,7 @@
 #include "asset/AssetTypes.h"
 #include "command/type/ModelLoadCmd.h"
 #include "command/type/PropertyCmd.h"
+#include "component/InstancedMeshComponent.h"
 #include "component/ModelComponent.h"
 #include "io/AtomicFile.h"
 #include "model/GltfDocument.h"
@@ -633,6 +634,29 @@ TEST_F(VertexColorOutput, TextureAOProtectsLinkedPackedAndTransformedMaterialsBu
     EXPECT_EQ(steps(), count);
     EXPECT_TRUE(fs::exists(file));
     EXPECT_FALSE(project->getAssetDatabase().getAssetGuid(file).isNull());
+}
+
+TEST_F(VertexColorOutput, TextureAORejectsInstanceFramesOnBothUvSets) {
+    auto grid = std::make_unique<Primitive>(scene());
+    scene()->getComponent<MeshComponent>(grid->getEntity()).contributeBakedLighting = true;
+    grid->createGrid(2.0f, 2.0f, 1);
+    const Entity floor = track(std::move(grid), "Floor");
+    InstancedMeshComponent instances;
+    instances.instances.resize(2);
+    scene()->addComponent<InstancedMeshComponent>(floor, instances);
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.path = "FloorAO.png";
+    std::string error;
+    ASSERT_TRUE(vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error)) << error;
+    scene()->getComponent<InstancedMeshComponent>(floor).instances[1].textureRect = Rect(0, 0, 0.5f, 1);
+    for (int uvSet : {0, 1}) {
+        request.uvSet = uvSet;
+        EXPECT_FALSE(vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error));
+        EXPECT_NE(error.find("instance"), std::string::npos) << error;
+    }
+    request.assign = false;
+    EXPECT_TRUE(vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error)) << error;
 }
 
 TEST_F(VertexColorOutput, TextureAORechecksMaterialAndRejectsUnsafeOrOccupiedPaths) {
