@@ -138,8 +138,9 @@ TEST_F(VertexColorVariants, VertexOcclusionReachesTheGBufferOnEveryBackend) {
             const bool compact = (key.properties & ShaderPool::getFoliageProperties(ShaderType::GBUFFER, true, false, false)) != 0;
             EXPECT_EQ(data.getAttrIndexByName("i_color") >= 0, vertexOcclusion && !compact && (key.properties & shaderPropertyBit(7)));
             EXPECT_EQ(data.getAttrIndexByName("i_packed3") >= 0, compact);
-            if (compact && vertexOcclusion)
+            if (compact && vertexOcclusion) {
                 EXPECT_GE(data.getAttrIndexByName("i_packed2"), 0);
+            }
             EXPECT_EQ(data.getTextureIndexByName("u_occlusionTexture").first >= 0, (key.properties & shaderPropertyBit(16)) != 0);
             if (vertexOcclusion)
                 expectOcclusionBlock(data, "u_fs_gbufferMaterial", "texCoordSets", 48);
