@@ -64,6 +64,13 @@ set(CMAKE_STRIP "${JASPER_LINUX_TOOLCHAIN_DIR}/bin/llvm-strip" CACHE FILEPATH "T
 set(CMAKE_NM "${JASPER_LINUX_TOOLCHAIN_DIR}/bin/llvm-nm" CACHE FILEPATH "The pinned toolchain's nm")
 set(CMAKE_READELF "${JASPER_LINUX_TOOLCHAIN_DIR}/bin/llvm-readelf" CACHE FILEPATH "The pinned toolchain's readelf")
 set(CMAKE_SYSROOT "${JASPER_LINUX_TOOLCHAIN_DIR}/sysroot")
+# GCC 11's installation (libstdc++, crt objects) from sysroot/usr, not through the merged-/usr link sysroot/lib:
+# from there Clang writes depfile paths like sysroot/lib/gcc/x86_64-linux-gnu/11/../../../../include/c++/11/vector,
+# which Ninja shortens by text to sysroot/include/..., a path that does not exist, so every unit including a
+# libstdc++ header was rebuilt by every build (#1131). The same files either way.
+foreach(jasperLinuxToolchainLang C CXX ASM)
+    set(CMAKE_${jasperLinuxToolchainLang}_COMPILER_EXTERNAL_TOOLCHAIN "${CMAKE_SYSROOT}/usr")
+endforeach()
 # lld, which the driver finds beside clang; Clang's ThinLTO needs it (engine/CMakeLists.txt's release link)
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-fuse-ld=lld")
 set(CMAKE_SHARED_LINKER_FLAGS_INIT "-fuse-ld=lld")

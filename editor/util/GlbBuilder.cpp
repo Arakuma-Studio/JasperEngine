@@ -6,6 +6,7 @@
 #include "util/FileUtils.h"
 #include "util/Util.h"
 #include "Engine.h"
+#include "subsystem/MeshSystem.h"
 
 #include "stb_image.h"
 #include "stb_image_write.h"
@@ -229,6 +230,7 @@ GlbBuilder::GlbBuilder(const ufbx_scene* scene, const fs::path& fbxPath, const f
 }
 
 bool GlbBuilder::build(std::string& error) {
+    planRoot();
     for (const ufbx_mesh* mesh : scene->meshes) {
         buildGeometry(mesh);
     }
@@ -246,7 +248,16 @@ bool GlbBuilder::build(std::string& error) {
     }
 
     tinygltf::Scene root;
-    root.nodes.push_back(static_cast<int>(scene->root_node->typed_id));
+    if (dropRoot) {
+        for (const ufbx_node* top : scene->root_node->children) {
+            root.nodes.push_back(nodeIndex(top));
+        }
+        if (collapsedNode) {
+            root.extras = tinygltf::Value(tinygltf::Value::Object{{MeshSystem::GLTF_COLLAPSED_ROOT_KEY, tinygltf::Value(true)}});
+        }
+    } else {
+        root.nodes.push_back(nodeIndex(scene->root_node));
+    }
     model.scenes.push_back(root);
     model.defaultScene = 0;
     return true;
@@ -291,6 +302,80 @@ std::vector<GlbBuilder::TextureLookup> GlbBuilder::getTextureLookups() const {
 
 const std::vector<std::string>& GlbBuilder::getWarnings() const {
     return warnings;
+}
+
+const std::vector<std::string>& GlbBuilder::getNotes() const {
+    return notes;
+}
+
+void GlbBuilder::planRoot() {
+    if (!options.collapseSingleRoot || !scene->root_node) {
+        return;
+    }
+    // buildGeometry's skins: a joint's top node is the last below the root (or below `stop`), and
+    // the joints of one skin under several top nodes join at the node above them, as a joint
+    auto skinsFit = [this](const ufbx_node* stop) {
+        for (const ufbx_mesh* mesh : scene->meshes) {
+            const ufbx_skin_deformer* skin = nullptr;
+            for (const ufbx_skin_deformer* deformer : mesh->skin_deformers) {
+                if (deformer->clusters.count > 0 && deformer->weights.count > 0) {
+                    skin = deformer;
+                    break;
+                }
+            }
+            if (!skin) {
+                continue;
+            }
+            std::set<const ufbx_node*> tops;
+            for (const ufbx_skin_cluster* cluster : skin->clusters) {
+                const ufbx_node* top = cluster->bone_node;
+                if (!top) {
+                    continue;
+                }
+                if (top == stop) {
+                    return false;
+                }
+                while (top->parent && !top->parent->is_root && top->parent != stop) {
+                    top = top->parent;
+                }
+                tops.insert(top);
+            }
+            if (tops.size() > 1) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!skinsFit(nullptr)) {
+        notes.push_back("Collapse Single Root kept RootNode: a skin's bones sit under several top nodes, which RootNode joins");
+        return;
+    }
+    dropRoot = true;
+    if (scene->root_node->children.count != 1) {
+        return;
+    }
+    const ufbx_node* top = scene->root_node->children.data[0];
+    if (skinsFit(top)) {
+        collapsedNode = top;
+    } else {
+        notes.push_back("Collapse Single Root kept '" + toString(top->name) +
+                        "' as a GameObject of its own: it is a bone, or the node that joins a skin's bones");
+    }
+}
+
+int GlbBuilder::nodeIndex(uint32_t typedId) const {
+    if (!dropRoot) {
+        return static_cast<int>(typedId);
+    }
+    const uint32_t root = scene->root_node->typed_id;
+    if (typedId == root) {
+        return -1;
+    }
+    return static_cast<int>(typedId > root ? typedId - 1 : typedId);
+}
+
+int GlbBuilder::nodeIndex(const ufbx_node* node) const {
+    return nodeIndex(node->typed_id);
 }
 
 void GlbBuilder::warn(const std::string& message) {
@@ -885,7 +970,7 @@ void GlbBuilder::buildGeometry(const ufbx_mesh* mesh) {
         const size_t clusterJoints = jointNodes.size();
         for (size_t j = 0; j < clusterJoints; j++) {
             const ufbx_node* top = scene->nodes.data[jointNodes[j]];
-            for (const ufbx_node* node = top->parent; node && !node->is_root; node = node->parent) {
+            for (const ufbx_node* node = top->parent; node && !node->is_root && node != collapsedNode; node = node->parent) {
                 addAncestor(node);
                 top = node;
             }
@@ -1076,7 +1161,9 @@ void GlbBuilder::buildGeometry(const ufbx_mesh* mesh) {
     if (skin && !jointNodes.empty()) {
         tinygltf::Skin skinOut;
         skinOut.name = toString(skin->name).empty() ? meshName + "Skin" : toString(skin->name);
-        skinOut.joints.assign(jointNodes.begin(), jointNodes.end());
+        for (uint32_t joint : jointNodes) {
+            skinOut.joints.push_back(nodeIndex(joint));
+        }
         skinOut.inverseBindMatrices = addFloatAccessor(inverseBinds, TINYGLTF_TYPE_MAT4, 0, false);
         model.skins.push_back(skinOut);
         geometry.skin = static_cast<int>(model.skins.size()) - 1;
@@ -1135,6 +1222,9 @@ int GlbBuilder::meshFor(const ufbx_node* node) {
 void GlbBuilder::buildNodes() {
     std::set<std::string> usedNames;
     for (const ufbx_node* node : scene->nodes) {
+        if (nodeIndex(node) < 0) {
+            continue;
+        }
         tinygltf::Node out;
 
         // Unique names: re-imports match moved parts by name
@@ -1163,7 +1253,7 @@ void GlbBuilder::buildNodes() {
             out.scale = {s.x, s.y, s.z};
         }
         for (const ufbx_node* child : node->children) {
-            out.children.push_back(static_cast<int>(child->typed_id));
+            out.children.push_back(nodeIndex(child));
         }
 
         if (node->mesh) {
@@ -1239,10 +1329,11 @@ std::vector<uint32_t> GlbBuilder::smoothingGroupsOf(const ufbx_mesh* mesh) const
 void GlbBuilder::applyRestPose(const ufbx_baked_anim* baked) {
     // the first key is the take's start (the bake trims it to 0); untouched nodes keep their values
     for (const ufbx_baked_node& track : baked->nodes) {
-        if (track.typed_id >= model.nodes.size()) {
+        const int index = nodeIndex(track.typed_id);
+        if (index < 0 || static_cast<size_t>(index) >= model.nodes.size()) {
             continue;
         }
-        tinygltf::Node& node = model.nodes[track.typed_id];
+        tinygltf::Node& node = model.nodes[static_cast<size_t>(index)];
         if (track.translation_keys.count > 0) {
             const ufbx_vec3& t = track.translation_keys.data[0].value;
             node.translation = (t.x != 0.0 || t.y != 0.0 || t.z != 0.0) ? std::vector<double>{t.x, t.y, t.z} : std::vector<double>();
@@ -1285,8 +1376,12 @@ void GlbBuilder::buildAnimations() {
         std::unique_ptr<ufbx_baked_anim, decltype(&ufbx_free_baked_anim)> bakedGuard(baked, &ufbx_free_baked_anim);
 
         tinygltf::Animation animation;
-        auto addChannel = [&](uint32_t node, const char* path, const std::vector<float>& times,
+        auto addChannel = [&](uint32_t typedId, const char* path, const std::vector<float>& times,
                               const std::vector<float>& values, int type) {
+            const int node = nodeIndex(typedId);
+            if (node < 0) {
+                return;
+            }
             tinygltf::AnimationSampler sampler;
             sampler.input = addFloatAccessor(times, TINYGLTF_TYPE_SCALAR, 0, true);
             sampler.output = addFloatAccessor(values, type, 0, false);
@@ -1294,7 +1389,7 @@ void GlbBuilder::buildAnimations() {
 
             tinygltf::AnimationChannel channel;
             channel.sampler = static_cast<int>(animation.samplers.size()) - 1;
-            channel.target_node = static_cast<int>(node);
+            channel.target_node = node;
             channel.target_path = path;
             animation.channels.push_back(channel);
         };

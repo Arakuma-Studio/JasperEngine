@@ -1465,12 +1465,22 @@ editor::Command* textureAssignmentCmd(editor::Project* project, editor::ScenePro
     const bool spriteTexture = cpType == ComponentType::MeshComponent && id == "submeshes[0].material.baseColorTexture";
     const bool sprite = spriteTexture && sceneProject->scene->findComponent<SpriteComponent>(entity);
     const bool tilemap = spriteTexture && sceneProject->scene->findComponent<TilemapComponent>(entity);
-    if (!defaults.pixelsPerUnit || (!sprite && !tilemap))
+    // #1006: a Sprite's first image, its size and pivot never set, makes it native and From Frame
+    const editor::pixelart::FirstSpriteImage first = sprite ? editor::pixelart::firstSpriteImage(sceneProject->scene, entity, texture.getPath())
+                                                            : editor::pixelart::FirstSpriteImage();
+    if ((!defaults.pixelsPerUnit || (!sprite && !tilemap)) && !first.native)
         return new editor::PropertyCmd<Texture>(project, sceneProject->id, entity, cpType, id, texture, onValueChanged);
     auto* multi = new editor::MultiPropertyCmd();
     multi->addPropertyCmd<Texture>(project, sceneProject->id, entity, cpType, id, texture, onValueChanged);
-    multi->addPropertyCmd<float>(project, sceneProject->id, entity, sprite ? ComponentType::SpriteComponent : ComponentType::TilemapComponent,
-                                 "pixelsPerUnit", (float)*defaults.pixelsPerUnit);
+    if (defaults.pixelsPerUnit && (sprite || tilemap))
+        multi->addPropertyCmd<float>(project, sceneProject->id, entity, sprite ? ComponentType::SpriteComponent : ComponentType::TilemapComponent,
+                                     "pixelsPerUnit", (float)*defaults.pixelsPerUnit);
+    if (first.native) {
+        multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, ComponentType::SpriteComponent, "width", 0u);
+        multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, ComponentType::SpriteComponent, "height", 0u);
+    }
+    if (first.framePivot)
+        multi->addPropertyCmd<PivotPreset>(project, sceneProject->id, entity, ComponentType::SpriteComponent, "pivotPreset", PivotPreset::FRAME);
     return multi;
 }
 
@@ -4352,7 +4362,22 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             }
             if (assign){
                 for (Entity& entity : entities){
-                    cmd = new PropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, id, assigned, settings.onValueChanged);
+                    // #1020: a Sprite's first image given as its sheet makes it native and From Frame
+                    // (pixelart::firstSpriteImage, as a first texture does)
+                    const editor::pixelart::FirstSpriteImage first = cpType == ComponentType::SpriteComponent && id == "sheet"
+                        ? editor::pixelart::firstSpriteImage(sceneProject->scene, entity, assigned.path)
+                        : editor::pixelart::FirstSpriteImage();
+                    if (first.native) {
+                        auto* multi = new editor::MultiPropertyCmd();
+                        multi->addPropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, id, assigned, settings.onValueChanged);
+                        multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, "width", 0u);
+                        multi->addPropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, "height", 0u);
+                        if (first.framePivot)
+                            multi->addPropertyCmd<PivotPreset>(project, sceneProject->id, entity, cpType, "pivotPreset", PivotPreset::FRAME);
+                        cmd = multi;
+                    } else {
+                        cmd = new PropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, id, assigned, settings.onValueChanged);
+                    }
                     CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
                     finishProperty = true;
                 }
@@ -10003,12 +10028,11 @@ void editor::InspectorWindow::drawSpriteComponent(ComponentType cpType, ScenePro
     settingsPixelRotation.enumEntries = enumEntries(reflect::enums::kPixelRotation);
     settingsPixelRotation.help = "Under a Pixel Perfect Camera: the camera's rotation policy, 90 Degree Steps or Rotate On Grid.";
 
-    const bool singleSheetSprite = entities.size() == 1 && !sceneProject->scene->getComponent<SpriteComponent>(entities[0]).sheet.empty();
     beginTable(cpType, getLabelSize("Pixels Per Unit"));
     propertyRow(RowPropertyType::Asset, cpType, "sheet", "Sprite", sceneProject, entities, settingsSheet);
     propertyRow(RowPropertyType::Enum, cpType, "drawMode", "Draw Mode", sceneProject, entities, settingsDrawMode);
     endTable();
-    if (singleSheetSprite) drawSpriteNativeSize(cpType, sceneProject, entities[0]);
+    drawSpriteNativeSize(cpType, sceneProject, entities);
     beginTable(cpType, getLabelSize("Pixels Per Unit"), "sprite_size");
     propertyRow(RowPropertyType::UInt, cpType, "width", "Width", sceneProject, entities, settingsInt);
     propertyRow(RowPropertyType::UInt, cpType, "height", "Height", sceneProject, entities, settingsInt);
@@ -10149,7 +10173,8 @@ void editor::InspectorWindow::drawSpriteComponent(ComponentType cpType, ScenePro
                                 && appliedRect.getWidth() == normalizedFrameRect.getWidth()
                                 && appliedRect.getHeight() == normalizedFrameRect.getHeight();
                     }
-                        bool isSizedToFrame = canResizeToFrame && sprite.width == frameWidth && sprite.height == frameHeight;
+                        // (a Native Size sprite takes each frame's size by itself, #1006)
+                        bool isSizedToFrame = canResizeToFrame && (sprite.isNativeSize() || (sprite.width == frameWidth && sprite.height == frameHeight));
 
                     float trailingWidth = arrowButtonSize.x
                             + ImGui::GetStyle().ItemSpacing.x + applyButtonSize.x

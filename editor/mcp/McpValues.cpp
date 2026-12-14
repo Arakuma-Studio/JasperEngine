@@ -4607,6 +4607,33 @@ static bool withAnchorWrites(Scene* scene, Entity entity, std::vector<McpValues:
 // write of Mixed on a light that cannot be Mixed, or of Discoball on a Spot light, is refused; a type
 // change that leaves either invalid resets it in the same command, as the Inspector's Type row does.
 // A call that writes none of the three leaves an odd value a file holds as it is.
+// #1006, #1020: a Sprite's first image, a texture or a sheet (pixelart::firstSpriteImage), makes it
+// native and From Frame in the same step, unless these values set its width, height, size or pivot
+// themselves (theirs stand)
+static void withFirstSpriteImageWrites(Scene* scene, Entity entity, std::vector<McpValues::Change>& changes) {
+    if (!scene->findComponent<SpriteComponent>(entity)) return;
+    std::string image;
+    for (const McpValues::Change& change : changes) {
+        if (change.op != "set") continue;
+        if (change.component == ComponentType::SpriteComponent &&
+            (change.property == "width" || change.property == "height" || change.property == "size" || change.property == "pivotPreset")) {
+            return;
+        }
+        // its texture, or its sheet (#1020: a plain texture, a Sprite Mode, an atlas, an .aseprite)
+        if ((change.component == ComponentType::MeshComponent && change.property == "submeshes[0].material.baseColorTexture") ||
+            (change.component == ComponentType::SpriteComponent && change.property == "sheet")) {
+            if (change.value.is_string()) image = change.value.get<std::string>();
+            else if (change.value.is_object() && change.value.contains("path") && change.value["path"].is_string()) image = change.value["path"].get<std::string>();
+        }
+    }
+    const editor::pixelart::FirstSpriteImage first = editor::pixelart::firstSpriteImage(scene, entity, image);
+    if (first.native) {
+        changes.push_back({ComponentType::SpriteComponent, "width", "set", Json(0), -1});
+        changes.push_back({ComponentType::SpriteComponent, "height", "set", Json(0), -1});
+    }
+    if (first.framePivot) changes.push_back({ComponentType::SpriteComponent, "pivotPreset", "set", Json("frame"), -1});
+}
+
 static bool withLightModeWrites(Scene* scene, Entity entity, std::vector<McpValues::Change>& changes, std::string& error) {
     const LightComponent* light = scene->findComponent<LightComponent>(entity);
     if (!light) return true;
@@ -4781,6 +4808,7 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
             error += " (" + label + ")";
             return false;
         }
+        withFirstSpriteImageWrites(scene->scene, entity, changes);
         // an entry's layer is one of the player's layers after this edit (anim layers spec 10)
         if (const AnimationPlayerComponent* player = scene->scene->findComponent<AnimationPlayerComponent>(entity)) {
             int layers = (int)anim::playerLayers(*player).size();
@@ -5214,6 +5242,14 @@ Json McpValues::meshBoundsJson(Scene* scene, Entity entity) {
                     {"min", toJson(b.getMinimum())}, {"max", toJson(b.getMaximum())}};
     };
     return Json{{"local", box(local)}, {"world", box(world)}};
+}
+
+bool McpValues::isModelLoading(Project* project, uint32_t sceneId, Entity entity) {
+    if (ModelLoadCmd::isLoadPending(sceneId, entity)) return true;
+    SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
+    const ModelComponent* model = sceneProject && sceneProject->scene && sceneProject->scene->isEntityCreated(entity)
+        ? sceneProject->scene->findComponent<ModelComponent>(entity) : nullptr;
+    return model && !model->filename.empty() && project->isModelReloadPending(model->filename);
 }
 
 void McpStepsCmd::refresh() {

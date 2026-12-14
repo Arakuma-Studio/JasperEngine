@@ -612,8 +612,8 @@ bool editor::CreateEntityCmd::execute(){
         scene->getComponent<MeshComponent>(entity).receiveLights = false;
 
         SpriteComponent& sprite = scene->getComponent<SpriteComponent>(entity);
-        sprite.width = 100;
-        sprite.height = 100;
+        sprite.width = NEW_SPRITE_SIZE;
+        sprite.height = NEW_SPRITE_SIZE;
         if (type == EntityCreationType::SPRITE_BATCH)
             scene->addComponent<SpriteBatchComponent>(entity, {});
 

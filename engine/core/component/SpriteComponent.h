@@ -88,13 +88,17 @@ namespace jasperengine{
         // component checkbox: its system skips a disabled component
         bool enabled = true;
 
+        // the size set by hand, in pixels; an axis at 0 is the native size's (the frame shown,
+        // #549, #1006): it follows each texture and frame the sprite is given, as Unity's Simple
+        // draw mode draws the sprite's rect. Readers of the drawn size use spritePixelSize
         unsigned int width = 0;
         unsigned int height = 0;
-        // runtime (#549): the size a legacy sprite at 0 x 0 took from the frame it shows (0: none).
-        // While width and height are still these they follow each frame and save as 0
+        // runtime: the native size MeshSystem last took from the frame shown (0: not yet); the
+        // texture it took it from is autoTexture (at the end)
         unsigned int autoWidth = 0;
         unsigned int autoHeight = 0;
-        bool isAutoSized() const { return sheet.empty() && autoWidth != 0 && width == autoWidth && height == autoHeight; }
+        // both axes native: Unity's Simple sprite (the Inspector's Native Size)
+        bool isNativeSize() const { return width == 0 && height == 0; }
 
         // the image's orientation: set from its camera while automaticFlipY (true on a world
         // camera, false on a UI one), else as stored
@@ -176,11 +180,16 @@ namespace jasperengine{
         size_t tagStep = 0;
         double tagElapsedMs = 0.0;
         float tagSpeed = 1.0f;
+        // runtime (#1006): a 32-bit hash of the texture id the native size was taken from, so
+        // another texture is measured again (in the tail padding after tagSpeed: no size cost)
+        uint32_t autoTexture = 0;
     };
 
     // the texels per world unit a pixelsPerUnit of a sprite or a tilemap stands for (0: the
     // project's), always positive
     JASPERENGINE_API float resolvePixelsPerUnit(float pixelsPerUnit);
+    // the size it draws at in pixels: width and height, an axis at 0 the native size last built
+    JASPERENGINE_API Vector2 spritePixelSize(const SpriteComponent& sprite);
     // the sprite's quad in world units (its Size, else its pixel size over its Pixels Per Unit):
     // what bounds, colliders fitted to it and world-size readers use
     JASPERENGINE_API Vector2 spriteWorldSize(const SpriteComponent& sprite);
