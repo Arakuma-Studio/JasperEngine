@@ -8574,8 +8574,9 @@ namespace {
             } else {
                 status = reason == "fallback" ? "Classic fallback" : "Classic";
             }
-            status += " · " + std::to_string(stats.width) + " x " + std::to_string(stats.height)
-                + " · " + std::to_string(stats.draws) + (stats.draws == 1 ? " AO draw" : " AO draws");
+            status += " · " + std::to_string(stats.samples) + " samples · "
+                + std::to_string(stats.width) + " x " + std::to_string(stats.height)
+                + " · " + std::to_string(stats.draws) + (stats.draws == 1 ? " draw" : " draws");
             if (reason == "no_lit_receiver") status += "\nNo Lit receiver in this frame.";
             if (std::string_view(stats.effective) == "cortao" && std::string_view(stats.quality) != stats.requestedQuality)
                 status += "\nQuality capped by the device tier.";
@@ -8590,7 +8591,9 @@ namespace {
             ImGui::Text("Frame %llu · Camera %u", (unsigned long long)stats.frame, (unsigned int)stats.camera);
             if (stats.draws > 0) {
                 ImGui::Text("Requested %s · In use %s", stats.requested, stats.effective);
-                ImGui::Text("%u samples · %s normals", stats.samples, stats.normalSource);
+                const std::string_view normals = stats.normalSource;
+                ImGui::TextUnformatted(normals == "gbuffer" ? "Normals from the G-buffer" :
+                    normals == "prepass" ? "Normals from the depth prepass" : "Normals reconstructed from depth");
                 ImGui::Text("Output %u x %u · %u Lit receivers", stats.outputWidth, stats.outputHeight, stats.receivers);
                 ImGui::Text("%s > %s", stats.rawPass, stats.finalPass);
                 if (stats.temporal) ImGui::TextUnformatted(stats.historyValid ? "Using history" : "Starting fresh history");
@@ -8747,15 +8750,8 @@ void editor::InspectorWindow::drawSceneSSAOPreview(SceneProject& host, const Sce
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Open the resolved screen AO in Frame Debugger. Compare it with the raw samples there.");
     inspectorSSAOStatus(stats);
-    if (tag == SystemRender::FRAME_STATS_FRAME && stats.active && stats.receivers && renderer) {
-        const auto cavity = renderer->getCavityStatus();
-        if (cavity.active) {
-            const auto& post = renderer->postSettings();
-            if ((cavity.type != CavityType::WORLD && post.cavityScreenValley > 0.0f) ||
-                (cavity.type != CavityType::SCREEN && post.cavityWorldValley > 0.0f))
-                textfit::wrappedDisabled("Cavity also darkens creases. Try comparing with Cavity off.");
-        }
-    }
+    if (stats.cavityValleys)
+        textfit::wrappedDisabled("Cavity also darkens creases. Try comparing with Cavity off.");
 }
 
 void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){

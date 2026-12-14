@@ -398,6 +398,8 @@ void addSSAOStats(const CallPtr& call, uint32_t tag, Json& data, std::string& te
         ssao["next"] = "Check get_device_info for the active tier and simulation.";
     else if (ssao["reason"] == "invalid_parameters")
         ssao["next"] = "Set ssao_radius and ssao_intensity to positive values with set_scene_settings.";
+    else if (stats.cavityValleys)
+        ssao["next"] = "Cavity also darkens creases. Compare with post_processing.cavity_enabled off.";
     if (stats.enabled){
         text += std::string(", SSAO ") + stats.requested;
         if (std::strcmp(stats.requested, stats.effective) != 0)

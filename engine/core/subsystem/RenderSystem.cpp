@@ -24374,6 +24374,14 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     }
     if (ownsSSAO && rv().ssaoStats.active && !rv().ssaoStats.receivers && !*rv().ssaoStats.reason)
         rv().ssaoStats.reason = "no_lit_receiver";
+    // The Scene and Game cameras can use different post settings. Keep the
+    // overlap hint with the frame that actually received both effects.
+    if (ownsSSAO && useCavity && rv().ssaoStats.active && rv().ssaoStats.receivers){
+        const auto& post = postSettings();
+        rv().ssaoStats.cavityValleys = !post.cavityDebug &&
+            ((post.cavityType != CavityType::WORLD && post.cavityScreenValley > 0.0f) ||
+             (post.cavityType != CavityType::SCREEN && post.cavityWorldValley > 0.0f));
+    }
     if (useSSAO)
         ps().fs_lighting.viewportInfo = lightingViewportInfo(camera);
     rv().currentSSAOTexture = nullptr;

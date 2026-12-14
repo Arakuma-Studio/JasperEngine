@@ -217,6 +217,28 @@ async def test_ssao_view_passes(ed: Editor):
         ed.check_eq(game_ao["draws"], sum(draws.values()), "the AO count includes only submitted AO draws")
         shot = await ed.call_raw("capture_pass_output", {"view": "game", "pass": game_ao["final_pass"], "mode": "r", "max_width": 128})
         ed.check(not shot.is_error and shot.images, f"capture filtered visibility without a debug setting: {shot.text}")
+        gray = await ed.call_raw("capture_pass_output", {"view": "game", "pass": game_ao["final_pass"],
+                                                         "mode": "visibility", "max_width": 128})
+        ed.check(not gray.is_error and gray.images, f"capture grayscale AO: {gray.text}")
+        width, height, channels, raw = decode_png(shot.images[0][0])
+        w, h, stride, rows = decode_png(gray.images[0][0])
+        ed.check_eq((w, h), (width, height))
+        ed.check(stride >= 3 and all(row[0::stride] == row[1::stride] == row[2::stride] == source[0::channels]
+                                     for row, source in zip(rows, raw)), "visibility shows the red plane as grayscale")
+        ed.check("Cavity" not in game_ao.get("next", ""), "no duplicate crease hint with Cavity off")
+        crease = await ed.call("set_scene_settings", scene=scene, settings={"post_processing": {
+            "cavity_enabled": True, "cavity_type": "screen", "cavity_screen_valley": 1.0}})
+        try:
+            await ed.screenshot("game", scene=scene, max_width=128)
+            for _ in range(60):
+                drawn = (await ed.call("get_render_stats", view="game"))["ssao"]
+                if "post_processing.cavity_enabled" in drawn.get("next", ""):
+                    break
+                await ed.call("wait", frames=3)
+            else:
+                ed.fail(f"Game should explain overlapping Cavity and screen AO: {drawn}")
+        finally:
+            await ed.call("undo", scene=scene, expect_top_id=crease["undo"]["id"])
         # The red plane is already unlit. Removing the last receiver leaves a
         # valid filter result, which does not mean any Lit draw used it.
         unlit = await ed.call("set_properties", scene=scene, entity="Caster", values={"mesh": {"receiveLights": False}})

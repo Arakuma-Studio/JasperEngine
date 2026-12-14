@@ -22,6 +22,7 @@ namespace jasperengine {
         bool historyValid = false;
         bool halfResolution = false;
         bool depthPyramid = false;
+        bool cavityValleys = false;
         uint64_t frame = 0;
         Entity camera = NULL_ENTITY;
         uint32_t width = 0, height = 0;

@@ -101,6 +101,7 @@ use visible depth and shade indirect light on Lit surfaces. For offscreen walls,
    `expect_top_id` in the same scene.
 
 If a baked crease gets too dark, set `ssao_combine:"minimum"` (default `"multiply"`).
+If `ssao.next` mentions Cavity, compare with `post_processing.cavity_enabled` off.
 `ssao_bias` applies only to `"classic"` (default method). With CORTAO, `ssao_quality`
 low/medium/high requests 8/12/16 samples. Try `ssao_temporal` for shimmer,
 `ssao_half_resolution` to reduce the pixel count, `ssao_depth_pyramid` for a wide radius

@@ -117,8 +117,8 @@ value, 0.6. Use it when both sources capture the same crease.
 If the crease stays too dark, check the material for duplicate masks and compare with
 the **Cavity** post-processing effect off.
 
-- **In Use** reports what the selected view drew, including its quality, size and draw
-  count, or explains why AO is inactive. Hover for the camera, frame, sample count and
+- **In Use** reports what the selected view drew, including its quality, samples, size and draw
+  count, or explains why AO is inactive. Hover for the camera, frame, source of normals and
   number of Lit submesh submissions using AO before batching. If Game differs from Scene, check the simulated
   [Device Tier](../device-tiers.md#game-view-device-simulation). Low disables both
   methods by default and Medium caps CORTAO at 12 samples.
