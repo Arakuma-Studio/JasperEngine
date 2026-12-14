@@ -52,7 +52,7 @@ vec4 sampleSource(vec2 uv){
 
 void main(){
     vec2 uv = v_texcoord;
-    // GL's offscreen targets are rendered flipped (the source and this target alike)
+    // The preview presents row zero at the top, even for native bottom-up sources.
     if (preview.params.z > 0.5)
         uv.y = 1.0 - uv.y;
     vec4 texel = sampleSource(uv);

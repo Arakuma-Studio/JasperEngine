@@ -2094,6 +2094,62 @@ TEST_F(CortaoGpu, PerspectiveVisibility){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+TEST_F(CortaoGpu, PassPreviewFollowsTheOffCentreCreaseInTheGameView){
+    JASPER_REQUIRE_GPU();
+    Mesh step(&scene);
+    stepView(step);
+    step.setPosition(0.0f, 0.0f, 0.4f);
+    ASSERT_TRUE(ready());
+    int x = 0, y = 0;
+    ASSERT_TRUE(project(Vector3(0.0f, 0.0f, 0.4f), x, y));
+    for (SSAOMethod method : {SSAOMethod::CORTAO, SSAOMethod::CLASSIC}){
+        scene.setSSAOMethod(method);
+        const char* name = method == SSAOMethod::CORTAO ? "cortao" : "classic";
+        SCOPED_TRACE(name);
+        ASSERT_TRUE(GpuEnvironment::runFrames([&](){
+            const SSAOFrameStats stats = ao();
+            return stats.active && stats.receivers && std::string_view(stats.effective) == name;
+        }));
+        PassPreviewRequest request;
+        request.viewTag = VIEW;
+        request.label = ao().finalPass;
+        request.mode = 3; // Inspect AO and capture_pass_output mode r share this texture
+        // The first request builds the preview pipeline asynchronously on Vulkan.
+        // Read a fresh capture once that pipeline is idle.
+        for (int i = 0; i < 2; ++i){
+            const uint64_t before = SystemRender::getPassPreview().serial;
+            SystemRender::requestPassPreview(request);
+            const bool completed = GpuEnvironment::runFrames([&](){
+                return SystemRender::getPassPreview().matches(request, before);
+            });
+            SystemRender::cancelPassPreview(request);
+            ASSERT_TRUE(completed);
+        }
+        const PassPreviewResult result = SystemRender::getPassPreview();
+        ASSERT_TRUE(result.ready) << result.reason;
+        const CavityFrame game = cavityReadTarget();
+        ASSERT_TRUE(game.valid());
+        ASSERT_EQ(result.width, game.width);
+        ASSERT_EQ(result.height, game.height);
+        CavityFrame preview{result.width, result.height, {}};
+        TextureRender* texture = SystemRender::getPassPreviewTexture();
+        ASSERT_NE(texture, nullptr);
+        ASSERT_TRUE(readTexture(*texture, preview.width, preview.height, preview.rgba));
+        // Compare only Lit pixels around the crease. The opposite row is open.
+        int aligned = 0, inverted = 0;
+        for (int j = y - 10; j <= y + 10; ++j){
+            for (int i = x - 20; i <= x + 20; ++i){
+                const int visibility = game.at(i, j)[0];
+                aligned += std::abs(visibility - preview.at(i, j)[0]);
+                inverted += std::abs(visibility - preview.at(i, game.height - 1 - j)[0]);
+            }
+        }
+        EXPECT_LE(aligned, 21 * 41) << "preview differs from Lit debug visibility";
+        EXPECT_LT(aligned, inverted) << "the preview must distinguish the crease from its mirror";
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 TEST_F(CortaoGpu, SixteenRayVisibilityTracksTheAnalyticCornerDuringAPan){
     JASPER_REQUIRE_GPU();
     Mesh step(&scene);

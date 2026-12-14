@@ -165,7 +165,11 @@ namespace {
         params.params[0] = (float)std::clamp(request.mode, 0, 5);
         const int slices = type == SG_IMAGETYPE_3D ? std::max(sg_query_image_num_slices(image) >> attachment->mip, 1) : 1;
         params.params[1] = type == SG_IMAGETYPE_3D ? ((float)attachment->slice + 0.5f) / (float)slices : (float)attachment->slice;
-        params.params[2] = 0.0f;
+        // Classic and CORTAO keep the depth buffer's native row order through every
+        // pass. ImGui and PNG readback both present row zero at the top. Ordinary
+        // offscreen colour already gets that orientation from the camera projection.
+        const bool ao = request.label == "ssao" || request.label.rfind("ssao ", 0) == 0;
+        params.params[2] = ao && !sg_query_features().origin_top_left ? 1.0f : 0.0f;
         const bool linear = request.farPlane > request.nearPlane && request.nearPlane > 0.0f;
         params.params[3] = linear ? 1.0f : 0.0f;
         params.range[0] = request.nearPlane;
