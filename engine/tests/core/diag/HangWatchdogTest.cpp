@@ -541,6 +541,9 @@ TEST(HangWatchdog, SuspendedMainThreadResumesOnTheDeadlineUnderLoad) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
     std::atomic<bool> done{false};
     std::string failure;
+    // read before the capture thread exists: it can suspend this thread before the loop starts
+    auto last = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::duration suspended{};
     std::thread capture([&] {
         char stack[8192];
         const char* why = nullptr;
@@ -548,8 +551,6 @@ TEST(HangWatchdog, SuspendedMainThreadResumesOnTheDeadlineUnderLoad) {
         failure = why ? why : "";
         done.store(true);
     });
-    auto last = std::chrono::steady_clock::now();
-    std::chrono::steady_clock::duration suspended{};
     while (!done.load(std::memory_order_acquire)) {
         const auto now = std::chrono::steady_clock::now();
         suspended = std::max(suspended, now - last);
