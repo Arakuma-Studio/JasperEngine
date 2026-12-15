@@ -19,6 +19,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xcode_sync_gameplay as gameplay  # noqa: E402
+import xcode_sync_sources as xs  # noqa: E402
 
 base = gameplay.base
 
@@ -171,22 +172,22 @@ def add_file(lines, relative, sibling_relative):
     sibling_ref = next((m.group(1) for m in map(reference.match, lines) if m), None)
     if sibling_ref is None:
         raise SystemExit("the sibling %s is not in the Xcode project" % sibling_relative)
-    base.insert_after_line(lines, "%s /* %s */ = {isa = PBXFileReference;" % (sibling_ref, sibling), [
+    xs.insert_beside(lines, "%s /* %s */ = {isa = PBXFileReference;" % (sibling_ref, sibling), [
         "\t\t%s /* %s */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = %s; path = %s; sourceTree = \"<group>\"; };"
         % (ref, name, gameplay.file_type(name), group_path)])
     child = "%s /* %s */," % (sibling_ref, sibling)
     for i in [i for i, line in enumerate(lines) if line.strip() == child][::-1]:
-        lines.insert(i + 1, "\t\t\t\t%s /* %s */," % (ref, name))
+        xs.insert_entry(lines, i, "\t\t\t\t%s /* %s */," % (ref, name))
     phase = "Headers" if name.endswith(".h") else "Sources"
     build_file = re.compile(r"^\t\t([0-9A-F]{24}) /\* " + re.escape(sibling) + " in " + phase + r" \*/ = \{isa = PBXBuildFile;")
     builds = [m.group(1) for m in map(build_file.match, lines) if m]
     for index, sibling_build in enumerate(builds):
         build = base.object_id("%s%d" % (phase, index + 1), path)
-        base.insert_after_line(lines, "%s /* %s in %s */ = {isa = PBXBuildFile;" % (sibling_build, sibling, phase), [
+        xs.insert_beside(lines, "%s /* %s in %s */ = {isa = PBXBuildFile;" % (sibling_build, sibling, phase), [
             "\t\t%s /* %s in %s */ = {isa = PBXBuildFile; fileRef = %s /* %s */; };" % (build, name, phase, ref, name)])
         entry = "%s /* %s in %s */," % (sibling_build, sibling, phase)
         for i in [i for i, line in enumerate(lines) if line.strip() == entry][::-1]:
-            lines.insert(i + 1, "\t\t\t\t%s /* %s in %s */," % (build, name, phase))
+            xs.insert_entry(lines, i, "\t\t\t\t%s /* %s in %s */," % (build, name, phase))
 
 
 if __name__ == "__main__":
