@@ -5124,6 +5124,8 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                      change.property == "stencil" ||
                      endsWith(change.property, ".stencil") || endsWith(change.property, "material.extraPass") ||
                      isPlayerWrapProperty(component, change.property) || isPlayerLayerBlendProperty(component, change.property) ||
+                     // Removed Parts (#1061): the list and its reload are one command (ModelLoadCmd::setRemovedParts)
+                     (component == ComponentType::ModelComponent && change.property == "removedParts") ||
                      findScriptPropertyNamed(scene->scene, entity, component, change.property) != nullptr);
                 // A script property is always a typed command of its own (a list, a prefab: their
                 // Catalog type is Custom). Never the component's YAML: its path "scripts[N].<name>"
