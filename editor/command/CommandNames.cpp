@@ -95,6 +95,11 @@ std::string editor::CommandNames::property(const std::string& propertyName){
         segment = propertyName;
     }
 
+    // Keep the Scene Inspector's acronym in Undo and Redo.
+    if (segment.compare(0, 5, "ssao_") == 0){
+        segment.replace(0, 4, "SSAO");
+    }
+
     std::string label;
     bool wordStart = true;
     for (size_t i = 0; i < segment.size(); i++){

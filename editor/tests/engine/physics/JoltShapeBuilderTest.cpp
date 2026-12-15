@@ -7,8 +7,11 @@
 #include <gtest/gtest.h>
 
 #include "PhysicsTestScene.h"
+#include "component/ModelComponent.h"
 #include "component/TerrainComponent.h"
 #include "math/Ray.h"
+#include "physics/ColliderMeshSource.h"
+#include "physics/JoltShapeBuilder.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/PhysicsSystem.h"
 
@@ -17,6 +20,7 @@
 #endif
 
 #include <cstdio>
+#include <string>
 
 namespace JoltShapeBuilderTest_cpp {
 
@@ -355,6 +359,107 @@ TEST(ScenePhysics, HeightfieldMatchesTerrainSurface) {
         EXPECT_NEAR(hit.point.y, world.y, 2e-3f) << "mirrored point " << i;
     }
     std::printf("[scene-physics] heightfield max error %.6f m\n", maxError);
+}
+
+// A model of three mesh nodes (the Dou port's iceberg FBX, #1041): the physics reads every node of
+// a model source, so a new hull or mesh collider's default source skips the switched-off variants
+namespace {
+
+    struct VariantModel {
+        Entity model = NULL_ENTITY;
+        Entity nodes[3] = {NULL_ENTITY, NULL_ENTITY, NULL_ENTITY};
+        Entity group = NULL_ENTITY;   // the third node's parent
+    };
+
+    // a 1 m cube at x = -3, a 2 m cube at x = 3 and, under a group, a 2 m cube at z = 6
+    VariantModel variantModel(TestScene& t) {
+        VariantModel v;
+        v.model = t.entity();
+        t.scene.addComponent<MeshComponent>(v.model, {});
+        v.nodes[0] = t.box(Vector3(1, 1, 1), Vector3(-3, 0, 0), v.model);
+        v.nodes[1] = t.box(Vector3(2, 2, 2), Vector3(3, 0, 0), v.model);
+        v.group = t.entity(Vector3(0, 0, 0), v.model);
+        v.nodes[2] = t.box(Vector3(2, 2, 2), Vector3(0, 0, 6), v.group);
+        ModelComponent model;
+        for (int i = 0; i < 3; i++) model.meshNodesMapping[i + 1] = v.nodes[i];
+        t.scene.addComponent<ModelComponent>(v.model, model);
+        t.resolve();
+        return v;
+    }
+
+}
+
+// One active node of three (one off itself, one under an off parent): the collider takes that
+// node, and its hull and mass are the 1 m cube's alone
+TEST(ColliderMeshSource, OneActiveNodeIsTheSource) {
+    TestScene t;
+    const VariantModel v = variantModel(t);
+    t.scene.setEntityActive(v.nodes[1], false);
+    t.scene.setEntityActive(v.group, false);
+
+    const jasperengine::editor::ColliderMeshSource picked = jasperengine::editor::defaultColliderMeshSource(&t.scene, v.model);
+    EXPECT_EQ(picked.source, v.nodes[0]);
+    EXPECT_EQ(picked.meshes, 3u);
+    EXPECT_EQ(picked.inactive, 2u);
+    const std::string hint = jasperengine::editor::colliderMeshSourceHint(&t.scene, v.model, picked, "source");
+    EXPECT_NE(hint.find("2 inactive mesh node(s)"), std::string::npos) << hint;
+    EXPECT_NE(hint.find("set source"), std::string::npos) << hint;
+
+    std::vector<Vector3> points;
+    ASSERT_TRUE(JoltShapeBuilder::appendHullPoints(&t.scene, v.model, picked.source, points));
+    ASSERT_FALSE(points.empty());
+    Vector3 lo = points[0], hi = points[0];
+    for (const Vector3& p : points) {
+        lo = Vector3(std::fmin(lo.x, p.x), std::fmin(lo.y, p.y), std::fmin(lo.z, p.z));
+        hi = Vector3(std::fmax(hi.x, p.x), std::fmax(hi.y, p.y), std::fmax(hi.z, p.z));
+    }
+    EXPECT_NEAR(lo.x, -3.5f, 1e-4f);
+    EXPECT_NEAR(hi.x, -2.5f, 1e-4f);
+    EXPECT_NEAR(hi.z, 0.5f, 1e-4f);
+
+    Collider3D& hull = t.collider(v.model, Collider3DType::CONVEX_HULL, BodyType::DYNAMIC);
+    hull.source = Collider3DSource::ENTITY_MESH;
+    hull.sourceEntity = picked.source;
+    PhysicsSystem::MassInfo3D info;
+    ASSERT_TRUE(t.scene.getSystem<PhysicsSystem>()->computeMassProperties3D(v.model, t.scene.getComponent<RigidbodyComponent>(v.model), info));
+    EXPECT_NEAR(info.mass, 1000.0f, 20.0f);   // 1 m3 at the default 1000 kg/m3
+}
+
+// Two active of three: no single node stands for the model, so it stays the source and the hint
+// counts the inactive one; with none off, or all off, the model stays the source too
+TEST(ColliderMeshSource, SeveralActiveNodesKeepTheModel) {
+    TestScene t;
+    const VariantModel v = variantModel(t);
+
+    jasperengine::editor::ColliderMeshSource picked = jasperengine::editor::defaultColliderMeshSource(&t.scene, v.model);
+    EXPECT_EQ(picked.source, v.model);
+    EXPECT_EQ(picked.inactive, 0u);
+    EXPECT_EQ(jasperengine::editor::colliderMeshSourceHint(&t.scene, v.model, picked, "source"), "");
+
+    t.scene.setEntityActive(v.nodes[1], false);
+    picked = jasperengine::editor::defaultColliderMeshSource(&t.scene, v.model);
+    EXPECT_EQ(picked.source, v.model);
+    EXPECT_EQ(picked.meshes, 3u);
+    EXPECT_EQ(picked.inactive, 1u);
+    const std::string hint = jasperengine::editor::colliderMeshSourceHint(&t.scene, v.model, picked, "source");
+    EXPECT_NE(hint.find("1 inactive mesh node(s)"), std::string::npos) << hint;
+    EXPECT_NE(hint.find("set source"), std::string::npos) << hint;
+
+    t.scene.setEntityActive(v.nodes[0], false);
+    t.scene.setEntityActive(v.group, false);
+    picked = jasperengine::editor::defaultColliderMeshSource(&t.scene, v.model);
+    EXPECT_EQ(picked.source, v.model);
+    EXPECT_EQ(picked.inactive, 3u);
+    EXPECT_NE(jasperengine::editor::colliderMeshSourceHint(&t.scene, v.model, picked, "source"), "");
+
+    // a model off as a whole (a pooled object) counts its nodes as they are
+    t.scene.setEntityActive(v.nodes[0], true);
+    t.scene.setEntityActive(v.nodes[1], true);
+    t.scene.setEntityActive(v.group, true);
+    t.scene.setEntityActive(v.model, false);
+    picked = jasperengine::editor::defaultColliderMeshSource(&t.scene, v.model);
+    EXPECT_EQ(picked.source, v.model);
+    EXPECT_EQ(picked.inactive, 0u);
 }
 
 #endif

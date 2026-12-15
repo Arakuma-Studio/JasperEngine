@@ -82,6 +82,59 @@ async def test_scene_settings(ed: Editor):
                 "an invalid field rolls back the complete settings edit")
 
 
+async def test_ssao_scene_settings(ed: Editor):
+    sid = await scene(ed, "ScreenAO")
+    flags = ("ssao_bent_normals", "ssao_temporal", "ssao_half_resolution", "ssao_depth_pyramid")
+    defaults = {"ssao_enabled": False, "ssao_method": "classic", "ssao_quality": "medium", "ssao_combine": "multiply",
+                "ssao_radius": 0.5, "ssao_intensity": 1, "ssao_bias": 0.025, "ssao_debug": False,
+                **dict.fromkeys(flags, False)}
+    info = await ed.call("get_scene_settings", scene=sid, detail=True)
+    schema = info["schema"]
+    ed.check_eq({key: info["settings"][key] for key in defaults}, defaults, "a new scene keeps Classic defaults")
+    ed.check_eq({key: schema[key]["default"] for key in defaults}, defaults)
+    ed.check_eq(schema["ssao_bias"]["applies_when"], {"ssao_method": "classic"})
+    for key in ("ssao_quality", *flags):
+        ed.check_eq(schema[key]["applies_when"], {"ssao_method": "cortao"})
+    for key, choices in (("ssao_method", ["classic", "cortao"]), ("ssao_quality", ["low", "medium", "high"]),
+                         ("ssao_combine", ["multiply", "minimum"])):
+        ed.check_eq(schema[key]["options"], choices)
+        error = await ed.check_error("set_scene_settings", scene=sid, settings={key: "invalid"}, contains=key)
+        ed.check(all(choice in error for choice in choices), f"{key} suggests the valid choices: {error}")
+
+    async def read():
+        return (await ed.call("get_scene_settings", scene=sid, names=list(defaults)))["settings"]
+
+    # A legacy value outside the slider must survive a rejected switch. Include a
+    # preview without an undo step and an unrelated field in the same failed edit.
+    legacy = {"ssao_radius": 0, "ssao_intensity": 7.5, "ssao_bias": 0.2}
+    await ed.call("set_scene_settings", scene=sid, settings=legacy)
+    invalid = {"ssao_method": "cortao", "ssao_enabled": True, "ssao_intensity": -1,
+               "shadows_debug_view": "cascades", "background_color": [0.2, 0.3, 0.4, 1]}
+    error = await ed.check_error("set_scene_settings", scene=sid, settings=invalid, contains="ssao_radius")
+    ed.check_in("ssao_intensity", error, "identify the invalid retained and newly supplied values in one response")
+    names = ["shadows_debug_view", "background_color"]
+    ed.check_eq((await ed.call("get_scene_settings", scene=sid, names=names))["settings"],
+                {key: info["settings"][key] for key in names}, "an invalid AO edit changes neither scene nor debug view")
+    for key in ("ssao_radius", "ssao_bias", "ssao_intensity"):
+        error = await ed.check_error("set_scene_settings", scene=sid, settings={key: 1e100}, contains=key)
+        ed.check("finite" in error, f"reject a number that overflows the engine float: {error}")
+    await ed.check_error("set_scene_settings", scene=sid, settings={"ssao_temporal": "yes"}, contains="ssao_temporal")
+    ed.check_eq(await read(), {**defaults, **legacy})
+
+    trial = {"ssao_enabled": True, "ssao_method": "cortao", "ssao_quality": "high", "ssao_combine": "minimum",
+             "ssao_radius": 0.8, "ssao_debug": True, **dict.fromkeys(flags, True)}
+    result = await ed.call("set_scene_settings", scene=sid, settings=trial)
+    ed.check_eq(result["settings"], trial, "fix the radius and switch in one edit")
+    await ed.check_error("set_scene_settings", scene=sid, settings={"ssao_intensity": -1}, contains="ssao_intensity")
+    ed.check_eq(await read(), {**defaults, **legacy, **trial})
+    await ed.call("undo", scene=sid, expect_top_id=result["undo"]["id"])
+    ed.check_eq(await read(), {**defaults, **legacy}, "one undo restores Classic and all hidden settings")
+    await ed.call("redo", scene=sid)
+    back = {"ssao_method": "classic", "ssao_intensity": 0, "ssao_enabled": False, "ssao_debug": False}
+    await ed.call("set_scene_settings", scene=sid, settings=back)
+    ed.check_eq(await read(), {**defaults, **legacy, **trial, **back}, "switching back retains CORTAO-only settings")
+
+
 async def test_entity_refs_and_errors(ed: Editor):
     sid = await scene(ed, "Addressing")
     first = await create(ed, sid, "Twin")
@@ -381,7 +434,28 @@ entities:
         colliders:
           - type: box
             rotation: {TURN_STORED}
+  - type: Entity
+    entity: 1002
+    name: Track
+    components:
+      transform:
+        position: [0, 0, 0]
+        rotation: [1, 0, 0, 0]
+        scale: [1, 1, 1]
+      keyframetracks:
+        times: [0, 1]
+      rotatetracks:
+        values: [{TURN_STORED}, [1, 0, 0, 0]]
 """
+IDENTITY_NAMED = {"x": 0, "y": 0, "z": 0, "w": 1}
+IDENTITY = [0, 0, 0, 1]
+YAW = [0, 0.3826834, 0, 0.9238795]   # [x, y, z, w]
+TANGENT = [-1.25, 0.5, 3, 2.5]       # a derivative: not of unit length
+
+
+def as_named(rotation):
+    """A rotation a tool returned ({quat, euler}, or by name) by name"""
+    return dict(zip("xyzw", rotation["quat"])) if isinstance(rotation, dict) and "quat" in rotation else rotation
 
 
 def near(got, want, at=1e-5):
@@ -434,3 +508,34 @@ async def test_rotation_one_convention(ed: Editor):
     ed.check(near(saved["transform"]["rotation"], TURN_NAMED), f"saved by name: {saved['transform']}")
     ed.check("            rotation: {x: 0.1215465, y: -0.8648481, z: -0.0677909, w: 0.4823573}\n" in text,
              f"the untouched collider's exact text, by name:\n{text}")
+
+    # E1211: a Rotate Tracks' values read in the file's order too. A whole list in the tools' [x, y, z, w]
+    # stores what the keys set one by one store (red before: identities); its tangents (derivatives)
+    # keep each component, a zero or non-unit one too; what the tools wrote comes back the same after
+    # a save in format 13 and a load
+    keys = [as_named(v) for v in await value(ed, sid, "Track", "rotatetracks", "values")]
+    ed.check(near(keys[0], TURN_NAMED) and near(keys[1], IDENTITY_NAMED), f"the track's [w, x, y, z] read in that order: {keys}")
+    await ed.call("set_properties", scene=sid, entity="Track", values={"rotatetracks": {"values[0]": YAW, "values[1]": TURN}})
+    one_by_one = [as_named(v) for v in await value(ed, sid, "Track", "rotatetracks", "values")]
+    await ed.call("set_properties", scene=sid, entity="Track", values={"rotatetracks": {"values": [IDENTITY, IDENTITY]}})
+    await ed.call("set_properties", scene=sid, entity="Track",
+                  values={"rotatetracks": {"values": [YAW, TURN], "inTangents": [TANGENT, [0, 0, 0, 0]]}})
+    whole = [as_named(v) for v in await value(ed, sid, "Track", "rotatetracks", "values")]
+    ed.check(len(whole) == 2 and all(near(a, b, 1e-7) for a, b in zip(whole, one_by_one)) and near(whole[1], TURN_NAMED),
+             f"a whole list stores what one key at a time stores: {whole} / {one_by_one}")
+    await ed.check_error("set_properties", scene=sid, entity="Track",
+                         values={"rotatetracks": {"values": [TURN, [0, 0, 0, 2]]}}, contains="unit")
+    await ed.call("save_scene", scene=sid)
+    text = (ed.project / "scenes/OldTurn.scene").read_text(encoding="utf-8")
+    track = next(e for e in yaml.safe_load(text)["entities"] if e["name"] == "Track")["components"]["rotatetracks"]
+    ed.check(len(track["values"]) == 2 and all(near(v, w) for v, w in zip(track["values"], whole)), f"saved by name: {track}")
+    ed.check(track["inTangents"] == [dict(zip("xyzw", TANGENT)), {"x": 0, "y": 0, "z": 0, "w": 0}], f"tangents exactly: {track}")
+    (ed.project / "scenes/TrackCopy.scene").write_text(text.replace("id: 57901", "id: 57902", 1).replace("name: OldTurn", "name: TrackCopy", 1),
+                                                     encoding="utf-8")
+    copy = (await ed.call("open_scene", scene="scenes/TrackCopy.scene"))["scene"]["id"]
+    keys = [as_named(v) for v in await value(ed, copy, "Track", "rotatetracks", "values")]
+    ed.check(len(keys) == 2 and all(near(k, w) for k, w in zip(keys, whole)), f"read back as written: {keys}")
+    tangents = await value(ed, copy, "Track", "rotatetracks", "inTangents")
+    ed.check(tangents == track["inTangents"], f"tangents read back exactly: {tangents}")
+    report = await ed.call("get_load_report", scene=copy)
+    ed.check(not report.get("issues"), f"loaded with nothing to report: {report}")

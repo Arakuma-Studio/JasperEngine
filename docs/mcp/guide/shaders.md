@@ -814,5 +814,8 @@ exact one replaces it once it is ready. A pipeline being created is not drawn fo
 - The warm-up list (`ShaderWarmup.json` next to `project.yaml`): turn on Record During Play, play
   the scenes, stop. Exports then build those variants and the game creates them before its first
   scene. `run_command` `assets.clearShaderWarmup` empties it.
+- With `graphics.runtime_shaders` off a build ships only precompiled variants: a game that logs
+  "Missing shader" for an object a script made needs its variant recorded (play the scene that makes
+  it, stop), added with `edit_build_shaders`, or the setting on.
 - Lua: `ShaderPool.getPendingShaderCount()`, `ShaderPool.getPendingPipelineCount()`,
   `ShaderPool.isGpuCreationIdle()`, `ShaderWarmup.isDone()`, `ShaderWarmup.getProgress()`.

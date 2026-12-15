@@ -285,6 +285,9 @@ bool templates::saveProjectAsTemplate(const fs::path& project, const fs::path& u
             if (it->is_directory(ec)) it.disable_recursion_pending();
             continue;
         }
+        // the open editor's save in flight (io/AtomicFile.h): no file of the template, and gone
+        // before its copy
+        if (io::isTemporarySiblingName(FileUtils::pathToUtf8(it->path().filename()))) continue;
         if (it->is_symlink(ec)) {
             if (it->is_directory(ec)) it.disable_recursion_pending();
             continue;

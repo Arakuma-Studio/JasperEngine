@@ -266,6 +266,19 @@ namespace jasperengine::editor{
         uint64_t benchmarkLastFrame = 0;
         uint64_t benchmarkGpuCollected = 0;
         int benchmarkDrainFrames = 0;
+        // --input <recording> (replay-transport-and-benchmark.md R12-R14): the recording replayed unpaced
+        // at its fixed delta after the warm-up, each replay frame timed; --compare <result.json>
+        std::string benchmarkInputArg;
+        std::filesystem::path benchmarkInputPath;
+        std::string benchmarkInputText;
+        bool benchmarkFramesGiven = false;
+        bool benchmarkReplayGate = false;           // the warm-up drew: the replay may start
+        int64_t benchmarkTimedFrames = 0;           // replay frames timed so far
+        std::chrono::steady_clock::time_point benchmarkTimedAt{};
+        std::vector<std::pair<uint32_t, double>> benchmarkReplayMs;   // replay frame, ms
+        std::filesystem::path benchmarkCompare;
+        std::string benchmarkCompareText;
+        bool startBenchmarkReplay();
         std::chrono::steady_clock::time_point continuousFramesUntil{};
         void collectBenchmarkGpuFrame();
 

@@ -1,6 +1,6 @@
 formatVersion: 13
-guid: c9179aa75f1556798b5ad701686dcd5d
-id: 1994217701
+guid: d97115ebd52271dec15eb6565cf87a20
+id: 3702693515
 name: Main
 scene:
   backgroundColor: [0.25, 0.45, 0.65, 1]
@@ -277,13 +277,13 @@ entities:
               emissiveTexCoord: 0
               normalTexCoord: 0
               name: assets/materials/Ground.material
-              nameGuid: 658cd1096792d5174567b82f6eb9c183
+              nameGuid: 40da35ee70e21642cc17f7eb2ff45d36
             textureRect: [0, 0, 1, 1]
             primitiveType: triangles
             vertexCount: 6
             faceCulling: true
             textureShadow: false
-            overrideFields: 34359709695
+            overrideFields: 171798663167
             hasTexCoord1: true
             hasTexCoord2: false
             hasNormalMap: false

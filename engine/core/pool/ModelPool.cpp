@@ -12,10 +12,12 @@
 
 using namespace jasperengine;
 
-// A game's loading thread (Engine.startAsyncThread) loads models next to the main thread
+// A game's loading thread (Engine.startAsyncThread) loads models next to the main thread. Leaked,
+// as the map: a game's global Model, loaded after this was made, removes its model in the exit
+// handlers (MeshSystem::destroyModel)
 static std::recursive_mutex& getPoolMutex(){
-    static std::recursive_mutex mutex;
-    return mutex;
+    static auto* mutex = new std::recursive_mutex();
+    return *mutex;
 }
 
 models_t& ModelPool::getMap(){

@@ -7,22 +7,27 @@
 # list: their table is their decoder (docs/specs/S08-reflection.md).
 # A key a decoder reads but the table lacks would make a valid file report "unknown field"
 # (noise in the load report, and Dropped for nested structures, which gates saves).
+# And every key the matching encoder (encodeTexture for decodeTexture, ...) writes on the node it
+# returns must be read by that decoder: a key written and never read is lost on the next load, or
+# reported as unknown there (#1018: a cube texture's hasEmptyFaces made every save of a Skybox with
+# its own faces ask for allow_data_loss). A key old files carry and nothing writes any more is
+# listed in the table, not read.
 #
 #   python3 tools/check_stream_keys.py            exit 1 and a list when a key is missing
 #   python3 tools/check_stream_keys.py --print    the keys each decoder reads, as C++ initializers
 #
 # A decoder's keys: every node["literal"] on its YAML parameter, the literals passed to a
-# lambda of its body that indexes that parameter (given("renderMode")), and the keys of the
-# helpers it hands the parameter to (decodeComponentShaderLibrary(node, ...)).
+# lambda of its body that indexes that parameter with its first argument (given("renderMode"),
+# boolean("enabled", fallback)), and the keys of the helpers it hands the parameter to
+# (decodeComponentShaderLibrary(node, ...)). An encoder's keys: every node["literal"] = ... on the
+# variable it returns.
 
 import os
 import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SOURCES = [os.path.join(ROOT, "editor", name) for name in ("Stream.cpp", "StreamComponents.cpp", "StreamPrefab.cpp", "StreamNavigation.cpp", "StreamUpstream.cpp")]
-SCHEMA = os.path.join(ROOT, "editor", "StreamSchema.cpp")
-REFLECT = os.path.join(ROOT, "editor", "reflect", "components")
+SOURCE_NAMES = ("Stream.cpp", "StreamComponents.cpp", "StreamPrefab.cpp", "StreamNavigation.cpp", "StreamUpstream.cpp")
 
 # Nested structures with a decoder of their own, checked inside components (knownNestedKeys)
 NESTED = {
@@ -48,32 +53,53 @@ SETTINGS = {
 }
 
 
+def body_at(text, start):
+    """The braced block opening at text[start]"""
+    depth = 0
+    for index in range(start, len(text)):
+        if text[index] == "{":
+            depth += 1
+        elif text[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:index + 1]
+    return text[start:]
+
+
 def functions(text):
     """name -> (parameter name, body) for each `... decodeX(const YAML::Node& param, ...) {` definition"""
     found = {}
     pattern = re.compile(r"^[^\n;]*?\b(?:editor::)?(?:Stream::)?(decode\w+)\(\s*const YAML::Node&\s*(\w+)[^)]*\)\s*\{", re.M)
     for match in pattern.finditer(text):
-        name, param = match.group(1), match.group(2)
-        start = match.end() - 1
-        depth = 0
-        for index in range(start, len(text)):
-            if text[index] == "{":
-                depth += 1
-            elif text[index] == "}":
-                depth -= 1
-                if depth == 0:
-                    found.setdefault(name, (param, text[start:index + 1]))
-                    break
+        found.setdefault(match.group(1), (match.group(2), body_at(text, match.end() - 1)))
     return found
+
+
+def encoders(text):
+    """name -> body for each `YAML::Node ... encodeX(...) {` definition"""
+    found = {}
+    pattern = re.compile(r"^YAML::Node\s+(?:editor::)?(?:Stream::)?(encode\w+)\([^;{]*?\)\s*\{", re.M)
+    for match in pattern.finditer(text):
+        found.setdefault(match.group(1), body_at(text, match.end() - 1))
+    return found
+
+
+def written_keys(body):
+    """The keys an encoder assigns on the node it returns"""
+    keys = set()
+    for returned in set(re.findall(r"\breturn\s+(\w+)\s*;", body)):
+        keys |= set(re.findall(r"\b" + re.escape(returned) + r'\["([A-Za-z0-9_]+)"\]\s*=(?!=)', body))
+    return keys
 
 
 def direct_keys(param, body):
     keys = set(re.findall(r"\b" + re.escape(param) + r'\["([A-Za-z0-9_]+)"\]', body))
     # lambdas indexing the parameter with their argument: given("key")
-    for lam in re.finditer(r"auto\s+(\w+)\s*=\s*\[[^\]]*\]\s*\(\s*const char\s*\*\s*(\w+)\s*\)\s*\{(.*?)\n\s*\};", body, re.S):
+    # (and with more arguments after the key: boolean("enabled", defaults.enabled))
+    for lam in re.finditer(r"auto\s+(\w+)\s*=\s*\[[^\]]*\]\s*\(\s*const char\s*\*\s*(\w+)\s*(?:,[^)]*)?\)\s*\{(.*?)\n\s*\};", body, re.S):
         lname, arg, lbody = lam.groups()
         if re.search(r"\b" + re.escape(param) + r"\[\s*" + re.escape(arg) + r"\s*\]", lbody):
-            keys |= set(re.findall(r"\b" + re.escape(lname) + r'\("([A-Za-z0-9_]+)"\)', body))
+            keys |= set(re.findall(r"\b" + re.escape(lname) + r'\("([A-Za-z0-9_]+)"\s*[,)]', body))
     return keys
 
 
@@ -98,14 +124,14 @@ def decoder_keys(decoders):
     return {name: keys_of(name) for name in decoders}
 
 
-def component_tables():
+def component_tables(reflect):
     """ComponentType -> (decoder name, known keys) of each component with a codec of its own, from
     its ComponentDesc (.codec and .extraKeys) in editor/reflect/components"""
     found = {}
-    for name in sorted(os.listdir(REFLECT)):
+    for name in sorted(os.listdir(reflect)):
         if not name.endswith(".cpp"):
             continue
-        text = open(os.path.join(REFLECT, name), encoding="utf-8").read()
+        text = open(os.path.join(reflect, name), encoding="utf-8").read()
         arrays = {m.group(1): set(re.findall(r'"([^"]+)"', m.group(2)))
                   for m in re.finditer(r"constexpr const char\*\s+(\w+)\[\]\s*=\s*\{([^}]*)\}", text)}
         for block in re.finditer(r"const ComponentDesc k\w+Desc\{(.*?)\n\};", text, re.S):
@@ -126,11 +152,14 @@ def schema_tables(text):
     return tables
 
 
-def main():
-    text = "\n".join(open(path, encoding="utf-8").read() for path in SOURCES)
+def main(root=ROOT, argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    sources = [os.path.join(root, "editor", name) for name in SOURCE_NAMES]
+    text = "\n".join(open(path, encoding="utf-8").read() for path in sources if os.path.exists(path))
     decoders = functions(text)
     keys = decoder_keys(decoders)
-    components = component_tables()
+    written = encoders(text)
+    components = component_tables(os.path.join(root, "editor", "reflect", "components"))
     if not components:
         print("check_stream_keys: no component with a codec of its own in editor/reflect/components", file=sys.stderr)
         return 2
@@ -144,14 +173,14 @@ def main():
         if decoder in keys:
             wanted[kind] = keys[decoder]
 
-    if "--print" in sys.argv:
+    if "--print" in argv:
         for name in sorted(wanted):
             prefix = "NestedKind" if name in NESTED.values() else "ComponentType"
             listed = ", ".join('"%s"' % key for key in sorted(wanted[name]))
             print("        {%s::%s, {%s}}," % (prefix, name, listed))
         return 0
 
-    tables = schema_tables(open(SCHEMA, encoding="utf-8").read())
+    tables = schema_tables(open(os.path.join(root, "editor", "StreamSchema.cpp"), encoding="utf-8").read())
     for component, (_, known) in components.items():
         tables[component] = known
     for decoder, (name, known) in SETTINGS.items():
@@ -167,11 +196,24 @@ def main():
         missing = sorted(wanted[name] - table)
         if missing:
             problems.append("%s: read by its decoder but not in the table: %s" % (name, ", ".join(missing)))
+    pairs = {decoder: kind for decoder, kind in NESTED.items()}
+    pairs.update({decoder: component for component, (decoder, _) in components.items()})
+    for decoder, name in sorted(pairs.items()):
+        encoder = "encode" + decoder[len("decode"):]
+        if decoder not in keys:
+            continue
+        if encoder not in written:
+            problems.append("%s: no encoder %s beside %s" % (name, encoder, decoder))
+            continue
+        unread = sorted(written_keys(written[encoder]) - keys[decoder])
+        if unread:
+            problems.append("%s: written by %s but never read by %s: %s" % (name, encoder, decoder, ", ".join(unread)))
     for problem in problems:
         print("check_stream_keys: " + problem, file=sys.stderr)
     if problems:
-        print("Add the keys to the component's extraKeys (editor/reflect/components) or to knownNestedKeys "
-              "(editor/StreamSchema.cpp).", file=sys.stderr)
+        print("Add the keys a decoder reads to the component's extraKeys (editor/reflect/components) or to knownNestedKeys "
+              "(editor/StreamSchema.cpp); read a key its encoder writes, or stop writing it (a key old files carry stays "
+              "in the table).", file=sys.stderr)
         return 1
     print("check_stream_keys: %d tables cover every key their decoders read" % len(wanted))
     return 0

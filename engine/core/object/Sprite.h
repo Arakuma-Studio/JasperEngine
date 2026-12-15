@@ -54,8 +54,14 @@ namespace jasperengine{
         void setWidth(unsigned int width);
         void setHeight(unsigned int height);
 
+        // the size drawn, in pixels: an axis set to 0 reads the native size it took
         unsigned int getWidth() const;
         unsigned int getHeight() const;
+
+        // #1006: Unity's Simple sprite: width and height 0, the size of each texture and frame it
+        // is given; false keeps the size drawn now as its width and height
+        void setNativeSize(bool nativeSize);
+        bool isNativeSize() const;
 
         // Unity's Flip Y (#371): the image upside down against its camera's orientation
         // (SpriteComponent::mirrorY)

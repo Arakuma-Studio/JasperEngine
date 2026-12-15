@@ -66,6 +66,7 @@ namespace jasperengine{
 	class VehicleSystem;
 	class WaterSystem;
 	class PhysicsQueryDebug;
+	class PhysicsVolumes;
 	struct WaterSample;
 	class JoltPairFilter3D;
 	class ContactRecorder3D;
@@ -94,6 +95,7 @@ namespace jasperengine{
 		friend class CharacterController2DSystem;
 		friend class CharacterControllerSystem;
 		friend class WaterSystem;
+		friend class PhysicsVolumes;
 
 	private:
 		Vector2 gravity2D;
@@ -101,6 +103,8 @@ namespace jasperengine{
 
 		// the Water Volumes and the Buoyancies floating in them (S22 P3)
 		std::unique_ptr<WaterSystem> water;
+		// the Launch Pads and the Area and Surface Effectors (docs/specs/physics-gameplay-volumes.md)
+		std::unique_ptr<PhysicsVolumes> volumes;
 
 		bool interpolation;
 
@@ -822,6 +826,10 @@ namespace jasperengine{
 		PhysicsQueryDebug& getQueryDebug();
 		const PhysicsQueryDebug* findQueryDebug() const { return queryDebug.get(); }
 
+		// the Launch Pads and effectors of the scene (readouts: what acts on what)
+		PhysicsVolumes& getVolumes() { return *volumes; }
+		const PhysicsVolumes& getVolumes() const { return *volumes; }
+
 		// Told by ScriptMessages: a script defining contact messages appeared or went
 		static void onScriptReceiversChanged(Scene* scene, Entity entity);
 		void markListenerMasksDirty() { listenerMasksDirty = true; }
@@ -1021,6 +1029,11 @@ namespace jasperengine{
 		void onComponentAdded(Entity entity, ComponentId componentId) override;
 		void onComponentRemoved(Entity entity, ComponentId componentId) override;
 		void onEntityLayerChanged(Entity entity) override;
+		// Bodies that just went out of the simulation (their GameObject inactive in the hierarchy,
+		// a 3D Rigidbody disabled) leave the world now, not at the next step's sync, so a query
+		// later in the same frame misses them whatever the frame's fixed steps (#1055). The step's
+		// sync brings them back. Inside a step it leaves them to the next one.
+		void takeOutOfWorld(const Entity* entities, size_t count);
 	};
 
 }

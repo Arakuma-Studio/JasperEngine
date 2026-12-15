@@ -10,7 +10,7 @@
 #include "io/AssetIOService.h"
 #include "thread/ResourceProgress.h"
 
-#include "io/File.h"
+#include "io/ContentFiles.h"
 #include "io/ResourcePack.h"
 #include "audio/AudioFileCheck.h"
 #include "component/AudioSourceComponent.h"
@@ -203,6 +203,13 @@ void SoundPool::holdLoads(bool hold){
     loadsHeld = hold;
 }
 
+jobs::TaskRef SoundPool::pendingLoadHandle(const std::string& filename, AudioLoadType requested){
+    const std::string id = key(filename, resolveLoadType(filename, requested));
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    auto it = pendingBuilds.find(id);
+    return it == pendingBuilds.end() ? jobs::TaskRef() : jobs::TaskRef(it->second);
+}
+
 AudioLoadState SoundPool::getLoadState(const std::string& filename, AudioLoadType requested){
     const std::string id = key(filename, resolveLoadType(filename, requested));
     if (get(id)) return AudioLoadState::Loaded;
@@ -355,10 +362,19 @@ std::shared_ptr<SoLoud::AudioSource> SoundPool::decode(const std::string& id, co
 }
 
 SoundLoadResult SoundPool::loadClip(const std::string& filename, AudioLoadType requested){
-    // a game's import settings, before its first clip (the editor registers a project's itself)
+    // a game's import settings, before its first clip and again after a mount (the editor
+    // registers a project's itself)
 #if JASPERENGINE_SOUND_LAYER
-    static std::once_flag importsLoaded;
-    std::call_once(importsLoaded, [](){ AudioImportTable::load(AudioImportTable::FILE_NAME); });
+    static std::mutex importsMutex;
+    static std::atomic<uint64_t> importsLoadedAt{0};   // the content generation + 1, 0: never
+    const uint64_t wanted = ContentFiles::generation() + 1;
+    if (importsLoadedAt.load(std::memory_order_acquire) != wanted) {
+        std::lock_guard<std::mutex> lock(importsMutex);
+        if (importsLoadedAt.load(std::memory_order_acquire) != wanted) {
+            AudioImportTable::load(AudioImportTable::FILE_NAME);
+            importsLoadedAt.store(wanted, std::memory_order_release);
+        }
+    }
 #endif
     const AudioLoadType loadType = resolveLoadType(filename, requested);
     const std::string id = key(filename, loadType);
@@ -474,7 +490,10 @@ bool SoundPool::collect(PendingBuilds::iterator it, std::string& error){
     const std::string id = it->first;
     std::shared_ptr<SoLoud::AudioSource> sample;
     try {
-        sample = it->second.get();
+        // taken out of the task, not copied: the worker that ran it lets go of the task a moment
+        // after it reads finished, and a copy left in it would be a second holder of a Loaded clip
+        // (unload() would keep it, the budget would pass it over)
+        sample = std::move(it->second.get());
     } catch (const std::exception& e) {
         error = e.what();
     }
@@ -707,16 +726,18 @@ std::unordered_map<std::string, uint64_t>& SoundPool::fileSizes(){
 uint64_t SoundPool::fileSize(const std::string& filename){
     {
         std::lock_guard<std::mutex> lock(sizeMutex());
+        // the sizes of what was mounted before (a pack mounted since may hold another file)
+        static uint64_t sizesGeneration = 0;
+        if (sizesGeneration != ContentFiles::generation()) {
+            sizesGeneration = ContentFiles::generation();
+            fileSizes().clear();
+        }
         auto it = fileSizes().find(filename);
         if (it != fileSizes().end()) return it->second;
     }
+    // the packed entry's or the file's (0: neither is there)
     uint64_t size = 0;
-    if (!ResourcePack::size(filename, size)) {
-        File file;
-        if (file.open(filename.c_str()) == FileErrors::FILEDATA_OK && file.getFilePtr()) {
-            size = file.length();
-        }
-    }
+    if (!ContentFiles::size(filename, size)) size = 0;
     std::lock_guard<std::mutex> lock(sizeMutex());
     fileSizes()[filename] = size;
     return size;

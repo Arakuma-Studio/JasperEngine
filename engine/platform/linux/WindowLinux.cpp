@@ -29,6 +29,8 @@ namespace {
     Window gWindow = 0;
     Colormap gColormap = 0;
     bool gOwnsWindow = false;
+    // System.quit before create(): no window to close yet (JasperEngineLinux::init ends the run)
+    bool gQuitBeforeWindow = false;
 
     Atom gWmProtocols = None;
     Atom gWmDeleteWindow = None;
@@ -248,6 +250,7 @@ void WindowLinux::destroy() {
     gWindow = 0;
     gColormap = 0;
     gOwnsWindow = gOwnsDisplay = false;
+    gQuitBeforeWindow = false;
     gResizeCallback = nullptr;
     gWidth = gHeight = 0;
     gRelativeMouse = false;
@@ -379,7 +382,10 @@ void WindowLinux::setTitle(const std::string& title) {
 }
 
 void WindowLinux::quit() {
-    if (!gDisplay || !gWindow) return;
+    if (!gDisplay || !gWindow) {
+        gQuitBeforeWindow = true;
+        return;
+    }
     XEvent event{};
     event.type = ClientMessage;
     event.xclient.window = gWindow;
@@ -389,6 +395,10 @@ void WindowLinux::quit() {
     event.xclient.data.l[1] = CurrentTime;
     XSendEvent(gDisplay, gWindow, False, NoEventMask, &event);
     XFlush(gDisplay);
+}
+
+bool WindowLinux::quitPending() {
+    return gQuitBeforeWindow;
 }
 
 bool WindowLinux::isCloseEvent(const XEvent& event) {

@@ -10,6 +10,7 @@
 // Sort Priority and distance, under a UI hierarchy right after it in the effect's order.
 
 #include "RenderSystem.h"
+#include "render/DrawSource.h"
 #include "component/Transform.h"
 
 #include "Engine.h"
@@ -872,6 +873,8 @@ void RenderSystem::queueParticleTree(Entity entity, ParticleSystemComponent& par
 
 void RenderSystem::drawParticles(Entity entity, ParticleSystemComponent& particles, Transform& transform, CameraComponent& camera, Transform& camTransform, PipelineType pipType,
                                  const particles::EmitterRuntime* only, particles::ParticleRenderData* onlyRender){
+    // the draws below are this GameObject's in the draw list (docs/specs/profiler-attribution.md R5)
+    const DrawSourceScope drawSource(scene, entity);
     if (!particles.state || !particles.state->effect)
         return;
     particles::ParticleSystemState& state = *particles.state;

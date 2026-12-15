@@ -46,6 +46,9 @@ namespace jasperengine::input {
     inline constexpr size_t SCRIPT_MAX_EVENTS = 2000000u;
     // the frames a file's `wait {until}` waits at most when it gives none (R4)
     inline constexpr int WAIT_UNTIL_DEFAULT_FRAMES = 600;
+    // a recording's markers (replay-transport-and-benchmark.md R1): at most this many, names this long
+    inline constexpr size_t SCRIPT_MAX_MARKERS = 1000;
+    inline constexpr size_t MARKER_MAX_NAME = 64;
 
     enum class ScriptKind : uint8_t { Recording, Script };
 
@@ -66,6 +69,14 @@ namespace jasperengine::input {
         bool operator==(const Checkpoint& other) const;
     };
 
+    // A named moment of a recording (replay-transport-and-benchmark.md R1): reached once `frame`
+    // update frames ran, as a checkpoint's frame counts
+    struct Marker {
+        uint32_t frame = 0;
+        std::string name;
+        bool operator==(const Marker& other) const = default;
+    };
+
     struct ScriptHeader {
         ScriptKind kind = ScriptKind::Script;
         bool fromPlayStart = false;     // start: "play" (else "now")
@@ -83,6 +94,7 @@ namespace jasperengine::input {
         std::vector<Checkpoint> checkpoints;
         bool truncated = false;
         uint32_t frames = 0;            // recordings: update frames from start to stop (0: unknown, to the last event)
+        std::vector<Marker> markers;    // recordings: frames non-decreasing
         ScriptJson extra = ScriptJson::object();   // unknown keys, kept by tools that rewrite a file (R1)
     };
 
@@ -190,6 +202,13 @@ namespace jasperengine::input {
     // `events`, points with 4 decimals. False when an action is a composite's step (a drag's
     // move): only what a recording holds can be written.
     JASPERENGINE_API bool writeScript(const ParsedScript& script, std::string& out, std::string& error);
+    // the first marker named `name` reached after `afterFrame`, else the first of that name (a run to it
+    // restarts); nullptr when the recording has none of that name
+    // afterFrame -1: before any frame (a replay about to start: a marker at frame 0 is the next one)
+    JASPERENGINE_API const Marker* findMarker(const ScriptHeader& header, std::string_view name, int64_t afterFrame);
+    // a marker's name: 1 to MARKER_MAX_NAME characters (UTF-8 code points), not digits alone (those
+    // are a frame number where a frame or a marker is asked for); "" when good, else the rule broken
+    JASPERENGINE_API std::string markerNameProblem(std::string_view name);
 
     // Input a run holds down, released at its end, at stop and on error. The editor shares one
     // across its send_input calls (a key held by one call is released by a later one).
@@ -236,6 +255,9 @@ namespace jasperengine::input {
         std::function<std::string(bool lost)> appViewLost;
         // app orientation; null: refused (a simulated device turns, in the editor)
         std::function<std::string(const std::string& orientation)> appOrientation;
+        // after each frame's update and its checkpoint, with the frames run so far (the editor's
+        // replay transport pauses there: replay-transport-and-benchmark.md R5, R6); null: nothing
+        std::function<void(uint64_t framesRun)> frameDone;
     };
 
     struct PlayOptions {
@@ -315,6 +337,8 @@ namespace jasperengine::input {
 
     private:
         bool runAction(const ScriptAction& action, std::string& error);
+        // a recording's checkpoint due at `frame` (frames run): compared once, the first difference kept
+        void compareCheckpointAt(uint64_t frame);
         // the point in the engine's coordinates (the events'), or in the canvas
         bool resolve(const ScriptAction& action, const ScriptPoint& point, Vector2& out, std::string& error, bool engineSpace = true);
         Vector2 currentPointer();

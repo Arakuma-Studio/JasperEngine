@@ -42,14 +42,19 @@ async def setup(ed: Editor) -> dict:
     if S:
         return S
     ed.require_tools(*TOOLS)
+    # the project is open once a call is answered; the fixture has no .gitignore, so it gets the
+    # editor's *.je-tmp line: "git add -A" must not stat an atomic write's temp as it is renamed away
+    await ed.call("editor_status")
     git(ed, "init", "-q")
     git(ed, "config", "user.name", "Agent")
     git(ed, "config", "user.email", "agent@example.com")
     git(ed, "config", "commit.gpgsign", "false")
     ignore = ed.project / ".gitignore"
-    if ".jasperengine" not in (ignore.read_text() if ignore.exists() else ""):
+    lines = ignore.read_text().splitlines() if ignore.exists() else []
+    missing = [line for line in (".jasperengine/", "*.je-tmp") if line not in lines]
+    if missing:
         with ignore.open("a") as f:
-            f.write("\n.jasperengine/\n")
+            f.write("\n" + "\n".join(missing) + "\n")
     (ed.project / "notes.txt").write_text("unchanged\n")
     git(ed, "add", "-A")
     git(ed, "commit", "-q", "-m", "initial")

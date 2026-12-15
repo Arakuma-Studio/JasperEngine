@@ -26,6 +26,7 @@ namespace {
 
     const char* const kDeviceShadowNames[] = {"Low", "Medium", "High", "Ultra"};
     const char* const kDeviceLitNames[] = {"Standard", "High"};
+    const char* const kDeviceSSAOQualityNames[] = {"Low", "Medium", "High"};
     const char* const kDeviceOffNames[] = {"Off"};
 
     using OverrideKind = DeviceOverrideInfo::Kind;
@@ -45,7 +46,8 @@ namespace {
         {"texture_quality", "Texture Quality", "Top mips of streamable textures dropped, at least (0 full .. 3 an eighth).",
             OverrideKind::AtLeast, true, 0.0f, 3.0f, false, nullptr, 0},
         {"bloom", "Bloom", "Off turns bloom off on this tier.", OverrideKind::Off, true, 0.0f, 0.0f, true, kDeviceOffNames, 1},
-        {"ssao", "SSAO", "Off turns screen-space ambient occlusion off on this tier.", OverrideKind::Off, true, 0.0f, 0.0f, true, kDeviceOffNames, 1},
+        {"ssao", "SSAO", "Off disables both Classic and CORTAO screen-space ambient occlusion on this tier.",
+            OverrideKind::Off, true, 0.0f, 0.0f, true, kDeviceOffNames, 1},
         {"volumetrics", "Volumetrics", "Off turns volumetric fog and clouds off on this tier.", OverrideKind::Off, true, 0.0f, 0.0f, true, kDeviceOffNames, 1},
         {"target_frame_rate", "Target Frame Rate", "Frames per second at most (the platform's default rate counts as above it).",
             OverrideKind::Cap, true, 1.0f, 1000.0f, false, nullptr, 0},
@@ -57,6 +59,11 @@ namespace {
             OverrideKind::Multiplier, false, 0.25f, 1.0f, false, nullptr, 0},
         {"spring_bones", "Spring Bones", "Off turns Spring Bones off on this tier: hair, tails and cloth chains show the animation alone.",
             OverrideKind::Off, true, 0.0f, 0.0f, false, kDeviceOffNames, 1},
+        {"max_decals", "Max Decals", "Runtime decals (Decals.spawn) alive in a scene at most: a full pool recycles its oldest one.",
+            OverrideKind::Cap, true, 1.0f, 4096.0f, false, nullptr, 0},
+        {"ssao_quality", "CORTAO Quality", "Caps CORTAO at Low (8 samples), Medium (12) or High (16). "
+            "Classic is unchanged. SSAO Off disables both methods.",
+            OverrideKind::Cap, true, 0.0f, 2.0f, true, kDeviceSSAOQualityNames, 3},
     };
 
     template<size_t N>
@@ -238,10 +245,13 @@ DeviceSettings::DeviceSettings(){
         low.set(DeviceOverride::LodBias, 0.5f);
         low.set(DeviceOverride::Volumetrics, 0.0f);
         low.set(DeviceOverride::SSAO, 0.0f);
+        low.set(DeviceOverride::SSAOQuality, 0.0f);
         low.set(DeviceOverride::Cavity, 4.0f);
         low.set(DeviceOverride::SimulationDistance, 0.6f);
+        low.set(DeviceOverride::MaxDecals, 64.0f);
         DeviceTierOverrides& medium = tiers[group][(size_t)DeviceTier::Medium];
         medium.set(DeviceOverride::RenderScale, 0.85f);
+        medium.set(DeviceOverride::SSAOQuality, 1.0f);
         medium.set(DeviceOverride::Cavity, 8.0f);
         medium.set(DeviceOverride::SimulationDistance, 0.8f);
     }

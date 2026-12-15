@@ -29,6 +29,9 @@
 
 #include <sys/stat.h>
 #include "support/PosixCompat.h"
+#if defined(__linux__)
+    #include <sys/prctl.h>
+#endif
 #ifdef _WIN32
     #ifndef NOMINMAX
         #define NOMINMAX
@@ -164,6 +167,10 @@ TEST(SafeWrite, ReadOnlyFilesAreRefused) {
         EXPECT_FALSE(sw::writeFileBeneath(d.root, d.root / "ro.txt", "new", error));
         if (dropped) {
             ASSERT_EQ(::setresuid(0, 0, 0), 0) << std::strerror(errno);
+            // a changed user leaves the process not dumpable, which keeps root without
+            // CAP_SYS_PTRACE (a container) from tracing it: LeakSanitizer's check at exit could
+            // not suspend the threads ("LeakSanitizer has encountered a fatal error")
+            ASSERT_EQ(::prctl(PR_SET_DUMPABLE, 1, 0, 0, 0), 0) << std::strerror(errno);
         }
     }
 #else

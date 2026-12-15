@@ -35,7 +35,7 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
     at::GradleTools tools;
     at::Inputs inputs;
     const bool development = config.buildType == "Debug" || config.developmentBuild;
-    if (!at::templateTools(engineDir, own.targetSdk, versions, &tools, error) || !at::projectInputs(*project, *settings, development, versions, inputs, error)) {
+    if (!at::templateTools(engineDir, own.targetSdk, versions, &tools, error) || !at::projectInputs(*project, *settings, development, versions, inputs, error, true)) {
         setError(error);
         return false;
     }

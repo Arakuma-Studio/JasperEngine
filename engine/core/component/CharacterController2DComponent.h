@@ -33,6 +33,10 @@ namespace jasperengine{
         bool movingPlatforms = true;
         uint16_t categoryBits = 1;
         uint16_t maskBits = 0xFFFF;
+        // docs/specs/physics-gameplay-volumes.md R16, R17: Area and Surface Effectors push it; an
+        // Area Effector's force moves it by force / mass
+        bool affectedByEffectors = false;
+        float mass = 70.0f;                 // kg
 
         // ---- runtime state (not saved): the last move and the last step
         bool isGrounded = false;
@@ -42,6 +46,10 @@ namespace jasperengine{
         Vector2 groundNormal;
         Entity groundEntity = NULL_ENTITY;
         Vector2 groundVelocity;             // points / s
+        // R17: points / s given by effectors and launch pads, moved by after each world step
+        Vector2 externalVelocity;
+        bool isLaunched = false;
+        bool effected = false;
         // its GameObject has a Rigidbody 2D as well: it does nothing (logged once)
         bool refusedWithRigidbody = false;
     };
