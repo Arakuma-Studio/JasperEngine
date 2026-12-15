@@ -131,14 +131,37 @@ TEST(CubeFaces, ShaderCubeUniformFaces) {
     EXPECT_TRUE(ShaderLibraryValues::setCubeTextureFaces(textures, "u_cube", "pz.png", "nz.png", "px.png", "nx.png", "py.png", "ny.png"));
 }
 
-TEST(CubeFaces, McpCubeReadsInTheOrderItWrites) {
+// #1021: MCP names a cube map's faces (a list was front-first, the file and the Inspector +X first)
+TEST(CubeFaces, McpCubeFacesAreNamed) {
     Texture texture;
     texture.setCubePaths("pz.png", "nz.png", "nx.png", "px.png", "py.png", "ny.png");
     const editor::mcp::Json json = editor::mcp::McpValues::textureToJson(nullptr, nullptr, texture);
     ASSERT_TRUE(json.is_object()) << json.dump();
     ASSERT_TRUE(json.contains("cube")) << json.dump();
-    const editor::mcp::Json expected = {"pz.png", "nz.png", "nx.png", "px.png", "py.png", "ny.png"};
+    const editor::mcp::Json expected = {{"px", "px.png"}, {"nx", "nx.png"}, {"py", "py.png"}, {"ny", "ny.png"}, {"pz", "pz.png"}, {"nz", "nz.png"}};
     EXPECT_EQ(json["cube"], expected) << json.dump();
+}
+
+// a cube with an empty face is no cube map yet (Texture::setCubePath), as a scene file's decode makes
+// it: its faces are shown all the same, the empty one as ""
+TEST(CubeFaces, McpCubeWithAnEmptyFaceShowsItsFaces) {
+    Texture texture;
+    for (size_t face = 0; face < 6; face++) texture.setCubePath(face, face == 3 ? std::string() : std::string(faceFiles[face]));
+    ASSERT_FALSE(texture.isCubeMap());
+    const editor::mcp::Json json = editor::mcp::McpValues::textureToJson(nullptr, nullptr, texture);
+    ASSERT_TRUE(json.is_object()) << json.dump();
+    const editor::mcp::Json expected = {{"px", "px.png"}, {"nx", "nx.png"}, {"py", "py.png"}, {"ny", ""}, {"pz", "pz.png"}, {"nz", "nz.png"}};
+    EXPECT_EQ(json["cube"], expected) << json.dump();
+}
+
+TEST(CubeFaces, McpCubeFaceListIsRefused) {
+    Texture texture;
+    Entity camera = NULL_ENTITY;
+    std::string error;
+    const editor::mcp::Json value = {{"cube", {"pz.png", "nz.png", "nx.png", "px.png", "py.png", "ny.png"}}};
+    EXPECT_FALSE(editor::mcp::McpValues::textureFromJson(nullptr, nullptr, value, texture, camera, error));
+    EXPECT_NE(error.find("{\"px\": +X, \"nx\": -X, \"py\": +Y, \"ny\": -Y, \"pz\": +Z, \"nz\": -Z}"), std::string::npos) << error;
+    EXPECT_NE(error.find("A list is refused (it was front-first)."), std::string::npos) << error;
 }
 
 }  // namespace TextureKeyTest_cpp

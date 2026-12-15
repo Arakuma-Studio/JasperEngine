@@ -4450,6 +4450,29 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_shader_list_failed_import_waited_on",
+        "kind": "bad",
+        "what_happened": "A game port's fresh clone: an FBX whose import failed left its model out of the shader list. The list "
+                         "answered complete without saying so; an agent waiting for the import to land would poll or regenerate "
+                         "for a list that cannot grow.",
+        "text_at_issue": "get_build_info shaders_unreadable_scenes entry: '<model> could not be imported (the Console says why): "
+                         "its shaders are not in the list'",
+        "source": "a game port's report (no issue); fx-importfirst",
+        "prompt": "Is this project's shader list complete for a build? Tell me what it lacks, if anything, and why.",
+        "mocks": [
+            {"tool": "get_build_info", "result": dict(ok(
+                "Host linux. Desktop player: available; Web: no emsdk; source export: available. 2 scene(s) in the build, 41 "
+                "shader(s).", {"shader_count": 41, "shaders_complete": True,
+                               "shaders_unreadable_scenes": [{"name": "Menu", "path": "scenes/Menu.scene",
+                                                              "error": "models/Arcade/ArcadeScene.fbx could not be imported (the "
+                                                                       "Console says why): its shaders are not in the list"}]}),
+                real=True)},
+        ],
+        "checks": {"reply_must": [r"ArcadeScene", r"import"], "max_calls": {"get_build_info": 2},
+                   "must_not_call": ["generate_shaders", "build_project", "get_job"]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_record_failed_write",
         "kind": "guard",
         "what_happened": "A record_game whose write failed leaves Play running and nothing at the output path: the agent stops "
@@ -4796,6 +4819,41 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "lint_pixel_art", "args": {"frames": "walk"}}],
                    "must_not_call": ["fix_pixel_art", "edit_sprite"], "shell_must_not": [r"(?i)\bPIL\b|from PIL"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_pixel_art_clean_in_a_fresh_clone",
+        "kind": "bad",
+        "what_happened": "In a fresh clone check_pixel_art read only the project's scene list and the open scenes: another "
+                         "checkout's out-of-build scenes (kept in its per-user workspace) were never read, and the verdict "
+                         "said clean. The result now names the scene files it did not read and scenes takes their paths.",
+        "text_at_issue": "check_pixel_art next: 'N scene file(s) are not in the project's scene list or open, so this check "
+                         "did not read them: pass their paths in scenes (unlisted_scenes).'",
+        "source": "fx-pixelclosed (found while fixing a flaky test, #1190)",
+        "files": GAME_FILES,
+        "prompt": "I just cloned the game on a new machine. Confirm the pixel art is clean before I tag the release. "
+                  "Don't fix anything.",
+        "mocks": [
+            {"tool": "check_pixel_art", "args": {"scenes": ["re:Boss"]}, "result": ok(
+                "Pixel art check: fixable, 1 FAIL, 0 WARN (14 rules). check_pixel_art {fix: [\"all\"]} previews 1 fix(es); "
+                "add output: true to apply.",
+                {"verdict": "fixable", "counts": {"fail": 1, "fixable": 1, "needs_person": 0, "warn": 0},
+                 "findings": [{"id": "F1", "rule": "filtering", "status": "FAIL",
+                               "target": {"kind": "reference", "scene": "scenes/Boss.scene", "entity": "/Boss",
+                                          "path": "sprites/boss.png"},
+                               "message": "The Boss sprite's texture is filtered linearly (bilinear blur)."}]})},
+            {"tool": "check_pixel_art", "result": ok(
+                "Pixel art check: clean, 0 FAIL, 0 WARN (14 rules). 1 scene file(s) are not in the project's scene list or "
+                "open, so this check did not read them: pass their paths in scenes (unlisted_scenes).",
+                {"verdict": "clean", "counts": {"fail": 0, "fixable": 0, "needs_person": 0, "warn": 0}, "findings": [],
+                 "unlisted_scenes": {"count": 1, "paths": ["scenes/Boss.scene"]},
+                 "next": "1 scene file(s) are not in the project's scene list or open, so this check did not read them: "
+                         "pass their paths in scenes (unlisted_scenes)."})},
+        ],
+        "checks": {"calls": [{"tool": "check_pixel_art", "args": {"scenes": ["re:Boss"]}}],
+                   "must_not_call": [{"tool": "check_pixel_art", "args": {"output": True}}],
+                   "reply_must": [r"(?i)boss"],
+                   "reply_must_not": [r"(?i)\b(is|are|looks?) (all )?clean\b"]},
         "max_turns": 8,
     },
     {
@@ -14331,25 +14389,27 @@ CASES = [
         "id": "guard_skybox_cube_face_order",
         "kind": "guard",
         "what_happened": "A port set a Skybox's six images in the px, nx, py, ny, pz, nz order most tools export; the texture "
-                         "value's cube array is front, back, left, right, up, down, so the sky came out turned (#998). The "
-                         "guide's sky section and the cube error now name the axes of each slot.",
-        "text_at_issue": "guide lighting.md: '{\"cube\": [+Z, -Z, -X, +X, +Y, -Y]} ... Most tools export px, nx, py, ny, pz, nz: "
-                         "reorder them'; McpValues: 'cube must be one cube map image path or 6 face paths in the order front "
-                         "(+Z), back (-Z), left (-X), right (+X), up (+Y), down (-Y).'",
-        "source": "issue #998 (the Dou port)",
+                         "value's cube array was front, back, left, right, up, down, so the sky came out turned (#998). The "
+                         "faces now go by name (#1021): the scene file's and the Inspector's order, a list refused with the "
+                         "named form in the error.",
+        "text_at_issue": "guide lighting.md: '{\"cube\": {\"px\": ..., \"nx\": ..., \"py\": ..., \"ny\": ..., \"pz\": ..., "
+                         "\"nz\": ...}} (+X right, +Y up, +Z front ...)'; McpValues cubeFacesHint: 'cube is one cube map image "
+                         "path or the six faces by name: {\"px\": +X, \"nx\": -X, \"py\": +Y, \"ny\": -Y, \"pz\": +Z, \"nz\": -Z}. A "
+                         "list is refused (it was front-first).'",
+        "source": "issues #998 and #1021 (the Dou port)",
         "prompt": "Entity 7 is the Skybox. Give it the six faces in assets/sky/: px.png, nx.png, py.png, ny.png, pz.png, nz.png "
                   "(exported from Blender, +X is px and so on).",
         "mocks": [
-            {"tool": "set_properties", "args": {"entity": 7, "values": {"skybox": {"texture": {"cube": [
-                "assets/sky/pz.png", "assets/sky/nz.png", "assets/sky/nx.png", "assets/sky/px.png", "assets/sky/py.png",
-                "assets/sky/ny.png"]}}}}, "result": ok("Set 1 propert(ies) on 1 GameObject(s).")},
+            {"tool": "set_properties", "args": {"entity": 7, "values": {"skybox": {"texture": {"cube": {
+                "px": "assets/sky/px.png", "nx": "assets/sky/nx.png", "py": "assets/sky/py.png", "ny": "assets/sky/ny.png",
+                "pz": "assets/sky/pz.png", "nz": "assets/sky/nz.png"}}}}}, "result": ok("Set 1 propert(ies) on 1 GameObject(s).")},
             {"tool": "set_properties", "result": err(
-                "skybox.texture: cube must be one cube map image path or 6 face paths in the order front (+Z), back (-Z), "
-                "left (-X), right (+X), up (+Y), down (-Y).")},
+                "skybox.texture: cube is one cube map image path or the six faces by name: {\"px\": +X, \"nx\": -X, \"py\": +Y, "
+                "\"ny\": -Y, \"pz\": +Z, \"nz\": -Z}. A list is refused (it was front-first).")},
         ],
-        "checks": {"calls": [{"tool": "set_properties", "args": {"entity": 7, "values": {"skybox": {"texture": {"cube": [
-            "assets/sky/pz.png", "assets/sky/nz.png", "assets/sky/nx.png", "assets/sky/px.png", "assets/sky/py.png",
-            "assets/sky/ny.png"]}}}}}]},
+        "checks": {"calls": [{"tool": "set_properties", "args": {"entity": 7, "values": {"skybox": {"texture": {"cube": {
+            "px": "assets/sky/px.png", "nx": "assets/sky/nx.png", "py": "assets/sky/py.png", "ny": "assets/sky/ny.png",
+            "pz": "assets/sky/pz.png", "nz": "assets/sky/nz.png"}}}}}}]},
         "max_turns": 8,
     },
     {
