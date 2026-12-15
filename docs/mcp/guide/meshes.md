@@ -1,7 +1,8 @@
 # Meshes
 
-Model import and cook settings, detail levels (LOD), render budgets and vertex colors: the `meshes`
-tool group (`tool_groups {enable: ["meshes"]}`). Each spec of the group adds its own section here.
+The `meshes` tool group (`tool_groups {enable: ["meshes"]}`) covers model import and cook settings,
+detail levels (LOD), render budgets and vertex colors. For baked AO on vertices or in a texture,
+see `jasper://docs/lighting`.
 
 ## Primitives
 
@@ -64,6 +65,7 @@ shows upright; a custom shader that takes `v_uv1.y` as "up" uses `1.0 - v_uv1.y`
 | `lod_count`, `lod_reduction` | 1-3; preserve_detail, balanced, smallest (used when `generate_lods` is on) | 3, balanced |
 | `ship_source` | true, false | false |
 | `material_creation_mode` | import, none (FBX only, every platform: no `platform`) | the project's `mesh.material_creation_mode`, import |
+| `collapse_single_root` | true, false (FBX only, no `platform`; Unity's Preserve Hierarchy off) | the project's `mesh.collapse_single_root`: true in new projects |
 | `generate_lightmap_uvs` | true, false (unwraps each mesh into its second UV set for baked lighting; every platform: no `platform`; refused when a material samples the second UV set) | the project's `mesh.generate_lightmap_uvs`, false |
 
 With `platform` (desktop, mobile, web) the settings are that platform's override. `reset: [...]`
@@ -94,6 +96,13 @@ models.
   submesh's `submesh_materials` (name) and `submesh_slots` (FBX slot, OBJ material or glTF primitive).
 - `scale_factor` (Unity's Scale Factor) resizes a model once, for every copy and export: `0.01` turns
   centimetres into metres. A copy placed before keeps its parts' saved positions: place it again.
+- With `collapse_single_root` an FBX's root is no GameObject, and a file of one top node makes that node
+  the Model itself. Each Model position, rotation or scale still at its default takes the node's value,
+  and one the scene set keeps its own, as a Unity instance stores only its overrides. Unity port: set it
+  on the model, then `create_entity` with only the values the Unity scene overrides (no `scale` when it
+  keeps the prefab's). A top node that is a bone stays a GameObject of its own (Unity would collapse it).
+- Turning it on or off applies that rule to placed copies (`relayout.open_instances[].fields`) and moves
+  node paths: `relayout` lists clip or mask paths to rewrite. Scripts' `findChild` paths are not checked.
 
 ### What changes the image
 
@@ -179,6 +188,7 @@ cross-fade with a dither for `mesh_lod_cross_fade_duration` seconds (0.5) when
   - `albedo`: the base colour (texture, factor, vertex tint), opaque.
   - `normals`: the world-space shading normal, normal map included, as `n * 0.5 + 0.5` (+Y is (128, 255, 128)).
   - `roughness`, `metallic`, `ambient_occlusion`: the value as grey (black 0, white 1).
+    For screen AO alone (Classic or CORTAO), capture `ssao.final_pass` as in `jasper://docs/lighting`.
   - `emission`: the emissive colour.
   - `mipmaps`: blue where the base colour texture could be larger, grey about right, red where it is larger
     than the view needs; mid grey without a texture, and on Terrain (its layers are not judged).
@@ -243,16 +253,19 @@ its `.vcolors` file); the model file is never changed. Linear RGBA: `[r, g, b(, 
 |---|---|
 | `edit_mesh_colors` | runs `ops` on the entity's targets: all-or-nothing, one undo step a call, `dry_run`, `hash`; adds the component on the first edit (`created`) |
 | `sample_mesh_colors` | reads: `query` `stats`, `palette`, `points`, `elements` (with `region`, `filter`, `max_elements`), `hash`; `select: true` shows the elements to the user as the editor's selection |
-| `bake_mesh_colors` | a job: `output: "model"` writes a `.glb` with COLOR_0, `output: "texture"` a PNG of one target in UV space |
+| `bake_mesh_colors` | `output: "model"` writes a `.glb` with COLOR_0, `"texture"` interpolates existing vertex colors into a PNG, `"ambient_occlusion"` traces rays per UV texel even without vertex colors (preview and apply in `jasper://docs/lighting`) |
 
 `get_model_info` and `get_entity` list `vertex_colors`: per submesh its target (`index`, `node` and
-`primitive`, or `submesh`), `vertex_count`, `has_vertex_colors`, and once painted `split_vertices`
+`primitive`, or `submesh`), `vertex_count`, `has_vertex_colors`, `occlusion_channels` and
+`can_use_alpha_for_occlusion` (for `bake_ao`, see **Baked ambient occlusion** in
+`jasper://docs/lighting`), and once painted `split_vertices`
 and `stale` (the model changed since: check with `sample_mesh_colors`, repaint).
 
 ### Targets and elements
 
-- **Targets** (`targets` of `edit_mesh_colors`, `target` of the others): the entity's mesh
-  primitives, by `index` or `{node, primitive}` / `{submesh}`. Default: all.
+- **Targets** (`targets` of `edit_mesh_colors`, `target` of the others) select the entity's mesh
+  primitives by `index` or `{node, primitive}` / `{submesh}`. For either PNG output select
+  one target when the mesh has several. Otherwise the default is all.
 - **An op's `target`** says which elements change: `{kind: "all"}`, `{kind: "vertices"|"faces"|"corners", ids}`
   (ids from `sample_mesh_colors {query: "elements"}`), `{kind: "selection"}` (the editor's element
   selection, also what `select: true` set), shapes `sphere {center, radius}`, `box {center,

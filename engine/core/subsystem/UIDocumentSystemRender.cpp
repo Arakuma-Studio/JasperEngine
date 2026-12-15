@@ -16,6 +16,7 @@
 #include "htmlui/HtmlUIContext.h"
 #include "htmlui/RmlFontEngine.h"
 #include "htmlui/RmlRenderer.h"
+#include "htmlui/compat/runtime/HtmlImageElement.h"
 #include "math/Matrix4.h"
 #include "render/SystemRender.h"
 
@@ -61,6 +62,11 @@ namespace jasperengine{
 
     struct HtmlUIRenderState {
         HtmlUIRenderStats stats;   // the last renderOffscreen, summed over the scene's contexts
+        // #1078: the screen context's frame, put off by renderOffscreen to renderDeferred (the
+        // sokol frame and the view rect it was asked for)
+        bool screenDeferred = false;
+        uint64_t deferredFrame = 0;
+        Rect deferredRect;
 
         // a context's part: the frame counters when it rendered in this sokol frame, the
         // geometry counts and its target always
@@ -95,9 +101,14 @@ void UIDocumentSystem::setHtmlUiRenderOptions(int glyphAtlasMiB, bool sdfPrimiti
     }
 }
 
-void UIDocumentSystem::renderOffscreen(const Rect& viewRect){
+void UIDocumentSystem::renderOffscreen(const Rect& viewRect, bool deferScreen){
     if (!renderState)
         renderState = std::make_shared<HtmlUIRenderState>();
+    const uint64_t frame = SystemRender::getFrameCount();
+    // a second call in the frame keeps the first one's view rect (as HtmlUIContext::render does)
+    if (renderState->screenDeferred && renderState->deferredFrame == frame)
+        return;
+    renderState->screenDeferred = false;
     renderState->stats = HtmlUIRenderStats();
 
     // S92 R17-R19: the scene's MSAA count for its screen context; a texture-mode document's own,
@@ -116,10 +127,35 @@ void UIDocumentSystem::renderOffscreen(const Rect& viewRect){
     HtmlUIContext* screen = getContext();
     if (screen){
         screen->setSampleCountOverride(sceneSamples);
-        screen->render(viewRect);
-        renderState->add(screen);
+        // #1078: an <img> of the screen documents shows a camera's target: drawn after the cameras
+        // that render into targets (renderDeferred), so it shows their image of this frame. Texture
+        // and World Space documents stay here, before every camera: a camera may show them
+        if (deferScreen && htmlui::compat::HtmlImageElement::contextShowsTarget(screen->getRmlContext())){
+            renderState->screenDeferred = true;
+            renderState->deferredFrame = frame;
+            renderState->deferredRect = viewRect;
+        }else{
+            screen->render(viewRect);
+            renderState->add(screen);
+        }
     }
     textureRenderOffscreen(); for (HtmlUIContext* texture : getTextureContexts()) renderState->add(texture);
+}
+
+void UIDocumentSystem::renderDeferred(){
+    if (!renderState || !renderState->screenDeferred)
+        return;
+    renderState->screenDeferred = false;
+    if (renderState->deferredFrame != SystemRender::getFrameCount())
+        return;
+    if (HtmlUIContext* screen = getContext()){
+        screen->render(renderState->deferredRect);
+        renderState->add(screen);
+    }
+}
+
+bool UIDocumentSystem::isScreenRenderDeferred() const{
+    return renderState && renderState->screenDeferred;
 }
 
 const HtmlUIRenderStats& UIDocumentSystem::getRenderStats() const{

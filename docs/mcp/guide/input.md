@@ -419,3 +419,17 @@ text, for `UserSettings`), `Input.importBindings(json)`. Runtime state: Play sto
   `--input-strict` (a divergence fails), `--input-allow-real`. They log `[input] begin`, `[input]
   shot`, `[input] diverged`, `[input] done`, `[input] failed` lines and exit 0, 10 (failed) or 11
   (diverged with `--input-strict`).
+- Get to the moment in a recording: `play {action: "start", input: "<file>", pause_at: 1830}` (a frame,
+  or a marker's name) runs the replay there without drawing and replies paused, with `paused {frame,
+  reason, marker, diverged_probes}` and `next`. Look (`get_entity`, `screenshot`, `eval_lua`), then
+  `play {action: "resume"}`, `step`, or `resume {pause_at: <point>}`. A point behind the replay
+  restarts it from Play's start on the same Play Data and runs there.
+- A replay pauses at its first checkpoint that differs (`pause_on_divergence`, default true with
+  `input`): a running `wait` ends with `reason: "replay_paused"` and `replay_paused`, and
+  `get_play_state` `input.replaying.paused` says where. Inspect before resuming: past the first
+  difference every checkpoint differs. `pause_on_divergence: false` runs it to the end.
+- Markers: `InputRecording.marker("boss_start")` while a recording records names that moment
+  (`markers` in the file, `input.replaying.markers`); `pause_at: "boss_start"` runs to it.
+- Performance: a replay test case can fix budgets (`Test.case{replay = "Input/boss.input.json", perf =
+  {p95Ms = 16.6}}`, `jasper://docs/testing`); `jasperengine-editor benchmark --input <file>` times every
+  replayed frame by segment (docs/profiling.md).

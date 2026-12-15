@@ -48,13 +48,30 @@ fresh analysis. A null key resets it; a default key is not written.
 | `force_to_mono` | `off`, `on`, `auto` (mono when `stereo.side_mid_db` <= -18) | `off` |
 | `music` | `{bpm: 20-400, beats_per_bar: 1-16, first_beat_ms: >= 0}`, beat 1 from the file's start | none |
 | `load_type` | `auto` (1 MiB and more streams), `decompress_on_load`, `compressed_in_memory`, `streaming`; an Audio Source's own Load Type other than Auto wins | `auto` |
+| `compression_format` | `original` (ships as it is), `vorbis` (re-encoded as Ogg Vorbis at the same path, any source format) | the project's default, else `original` |
+| `quality` | 0-100: libvorbis's quality x 100, not Unity's scale | 40 |
+| `sample_rate_setting` | `preserve`, `optimize`, `override` (takes `sample_rate`); never raises a rate | `preserve` |
+| `sample_rate` | 8000, 11025, 22050, 44100, 48000, 96000, 192000; read only under `override` | 22050 |
+| `platforms` | `{desktop\|mobile\|web: {override: true, <the four keys above>}}`: a platform's values win with `override` | none |
 
 The engine plays these in Play and in every export: a looping voice wraps at the loop region, and fades
 never shape a wrap. Settings that do not fit the file are refused, naming the frames. A clip without
 settings plays bit for bit as its file. A level change is `gain_db`; do not rewrite the file.
 `force_to_mono` plays a stereo clip as the mean of its channels, so a positional voice pans whole; the reply's
 `resolved` gives `force_mono` and `channels`. An export ships a PCM or float WAV mono at half the bytes; Ogg,
-MP3 and FLAC ship as they are and save no memory.
+MP3 and FLAC fold at run time unless their `compression_format` is `vorbis`.
+
+The four cook keys change only exports: Play plays the source, and the source is never written. A clip
+that sets none takes `audio.defaults.<desktop|mobile|web>.<key>` (`set_project_settings`); the reply's
+`resolved.cook` gives each platform's result. `vorbis` decodes the clip as the game does, folds it to mono
+under `force_to_mono`, and ships the original bytes when the Ogg is not smaller (and stereo or mono only).
+The cooked clip has the source's frames, or `round(frames x new rate / rate)`, and its trims, fades and loop
+are resolved again from their milliseconds. `optimize` takes the lowest rate whose lost content (above 0.45
+of it) stays 60 dB under the clip's strongest third-octave band at its loudest moment; music never goes
+below 22050 Hz. A source export cooks only the clips every platform cooks alike. Each export's Build Report
+gives `audio_cook` rows: `before_bytes`, `after_bytes`, `kept` (why the original shipped), and
+`load_before`/`load_after`: a smaller file can move Load Type `auto` from streaming to decompressed (set
+`load_type` to keep it). The bytes are the same on every Linux editor; across operating systems they may differ.
 
 `provenance` keys: `licence` (an SPDX id, or `generated`, `unknown`, `proprietary`), `licence_url`,
 `author`, `attribution`, `source`, `url`. `labels` replaces the clip's asset labels.

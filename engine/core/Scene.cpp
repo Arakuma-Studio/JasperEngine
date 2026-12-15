@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "manager/ObjectManager.h"
+#include "manager/SceneManager.h"
 #include "component/ButtonComponent.h"
 #include "component/Transform.h"
 #include "component/InputFieldComponent.h"
@@ -185,6 +186,14 @@ void Scene::init(){
 }
 
 Scene::~Scene(){
+    // a scene deleted while the Engine still lists it (a view's scene, a layer the editor drew
+    // through) would stay there: what walks the list reads freed memory, and a new Scene made at
+    // the same address would count as running (isSceneRunning compares pointers). Only then: a
+    // loading thread deleting a scene it never listed takes no frame semaphore
+    if (Engine::isSceneRunning(this))
+        Engine::removeScene(this);
+    // and by its id in SceneManager (an editor Play scene, a game's created scene)
+    SceneManager::forgetScenePtr(this);
     {
         LiveSceneRegistry& live = liveSceneRegistry();
         std::unique_lock<std::mutex> lock(live.mutex);
@@ -725,8 +734,68 @@ bool Scene::isSSAOEnabled() const{
     return settings.ssaoEnabled;
 }
 
+void Scene::setSSAOMethod(SSAOMethod method){
+    if (method == SSAOMethod::CLASSIC || method == SSAOMethod::CORTAO)
+        settings.ssaoMethod = method;
+}
+
+SSAOMethod Scene::getSSAOMethod() const{
+    return settings.ssaoMethod;
+}
+
+void Scene::setSSAOQuality(SSAOQuality quality){
+    if (quality >= SSAOQuality::LOW && quality <= SSAOQuality::HIGH)
+        settings.ssaoQuality = quality;
+}
+
+SSAOQuality Scene::getSSAOQuality() const{
+    return settings.ssaoQuality;
+}
+
+void Scene::setSSAOCombine(SSAOCombine combine){
+    if (combine == SSAOCombine::MULTIPLY || combine == SSAOCombine::MINIMUM)
+        settings.ssaoCombine = combine;
+}
+
+SSAOCombine Scene::getSSAOCombine() const{
+    return settings.ssaoCombine;
+}
+
+void Scene::setSSAOBentNormals(bool enabled){
+    settings.ssaoBentNormals = enabled;
+}
+
+bool Scene::isSSAOBentNormals() const{
+    return settings.ssaoBentNormals;
+}
+
+void Scene::setSSAOTemporal(bool enabled){
+    settings.ssaoTemporal = enabled;
+}
+
+bool Scene::isSSAOTemporal() const{
+    return settings.ssaoTemporal;
+}
+
+void Scene::setSSAOHalfResolution(bool enabled){
+    settings.ssaoHalfResolution = enabled;
+}
+
+bool Scene::isSSAOHalfResolution() const{
+    return settings.ssaoHalfResolution;
+}
+
+void Scene::setSSAODepthPyramid(bool enabled){
+    settings.ssaoDepthPyramid = enabled;
+}
+
+bool Scene::isSSAODepthPyramid() const{
+    return settings.ssaoDepthPyramid;
+}
+
 void Scene::setSSAORadius(float radius){
-    settings.ssaoRadius = radius;
+    if (std::isfinite(radius))
+        settings.ssaoRadius = radius;
 }
 
 float Scene::getSSAORadius() const{
@@ -734,7 +803,8 @@ float Scene::getSSAORadius() const{
 }
 
 void Scene::setSSAOIntensity(float intensity){
-    settings.ssaoIntensity = intensity;
+    if (std::isfinite(intensity))
+        settings.ssaoIntensity = intensity;
 }
 
 float Scene::getSSAOIntensity() const{
@@ -742,7 +812,8 @@ float Scene::getSSAOIntensity() const{
 }
 
 void Scene::setSSAOBias(float bias){
-    settings.ssaoBias = bias;
+    if (std::isfinite(bias))
+        settings.ssaoBias = bias;
 }
 
 float Scene::getSSAOBias() const{
@@ -1844,12 +1915,17 @@ void Scene::updateCameraSize(){
 
     // and the default camera the display falls back to while the scene's camera is off
     const Entity fallback = (defaultCamera != NULL_ENTITY && defaultCamera != camera && isEntityCreated(defaultCamera)) ? defaultCamera : NULL_ENTITY;
+    // none before load() picks one, nor once its GameObject is destroyed: nothing to size (the
+    // display falls back to the default camera, drawsWorldThrough)
+    const Entity own = (camera != NULL_ENTITY && isEntityCreated(camera)) ? camera : NULL_ENTITY;
     if (isUIScaled()){
-        getSystem<RenderSystem>()->updateCameraSizeForCanvas(getCamera(), canvasScale.uiWidth, canvasScale.uiHeight);
+        if (own != NULL_ENTITY)
+            getSystem<RenderSystem>()->updateCameraSizeForCanvas(own, canvasScale.uiWidth, canvasScale.uiHeight);
         if (fallback != NULL_ENTITY)
             getSystem<RenderSystem>()->updateCameraSizeForCanvas(fallback, canvasScale.uiWidth, canvasScale.uiHeight);
     }else{
-        getSystem<RenderSystem>()->updateCameraSize(getCamera());
+        if (own != NULL_ENTITY)
+            getSystem<RenderSystem>()->updateCameraSize(own);
         if (fallback != NULL_ENTITY)
             getSystem<RenderSystem>()->updateCameraSize(fallback);
     }

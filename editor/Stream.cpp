@@ -1574,7 +1574,10 @@ YAML::Node editor::Stream::encodeTexture(const Texture& texture, bool embedData)
     if ((texture.empty() && !hasTexturePath(texture)) || texture.isFramebuffer())
         return node;
 
-    const bool isCube = texture.isCubeMap() || (texture.getNumFaces() == 6);
+    // a cube with an empty face is not a cube map yet (Texture::setCubePath): its faces are kept as one
+    bool hasOtherFace = false;
+    for (size_t f = 1; f < 6; f++) hasOtherFace = hasOtherFace || !texture.getPath(f).empty();
+    const bool isCube = texture.isCubeMap() || (texture.getNumFaces() == 6) || hasOtherFace;
     node["textureType"] = isCube ? "CUBE" : "2D";
 
     // Source selection: prefer filesystem paths; fall back to id only when there is no path.
@@ -1602,10 +1605,8 @@ YAML::Node editor::Stream::encodeTexture(const Texture& texture, bool embedData)
         }
     } else {
         bool hasAnyNonZeroFace = false;
-        bool hasAnyEmptyFace = false;
         for (int f = 1; f < 6; f++) {
             if (!texture.getPath((size_t)f).empty()) hasAnyNonZeroFace = true;
-            if (texture.getPath((size_t)f).empty()) hasAnyEmptyFace = true;
         }
 
         const bool singleFileCube = !texture.getPath(0).empty() && !hasAnyNonZeroFace;
@@ -1631,7 +1632,6 @@ YAML::Node editor::Stream::encodeTexture(const Texture& texture, bool embedData)
                 for (int f = 0; f < 6; f++) guidsNode.push_back(texture.getPathGuid((size_t)f).str());
                 node["guids"] = guidsNode;
             }
-            node["hasEmptyFaces"] = hasAnyEmptyFace;
         }
     }
 
@@ -2472,6 +2472,8 @@ YAML::Node editor::Stream::encodeSceneDisplaySettings(const SceneDisplaySettings
         sceneNode["drawMode"] = drawModeKey(ds.drawMode);
     if (ds.vertexColorChannel != ViewVertexColorChannel::RGB)
         sceneNode["vertexColorChannel"] = vertexColorChannelKey(ds.vertexColorChannel);
+    if (ds.renderCostMetric != RenderCostMetric::Draws)
+        sceneNode["renderCostMetric"] = renderCostMetricKey(ds.renderCostMetric);
     if (ds.showStats)
         sceneNode["showStats"] = ds.showStats;
     if (ds.frameChecks)
@@ -2535,6 +2537,9 @@ void editor::Stream::decodeSceneDisplaySettings(const YAML::Node& node, SceneDis
     ds.vertexColorChannel = ViewVertexColorChannel::RGB;
     if (node["vertexColorChannel"] && node["vertexColorChannel"].IsScalar())
         vertexColorChannelFromKey(node["vertexColorChannel"].as<std::string>(), ds.vertexColorChannel);
+    ds.renderCostMetric = RenderCostMetric::Draws;
+    if (node["renderCostMetric"] && node["renderCostMetric"].IsScalar())
+        renderCostMetricFromKey(node["renderCostMetric"].as<std::string>().c_str(), ds.renderCostMetric);
     ds.showStats = node["showStats"] ? YamlNumbers::as<bool>(node["showStats"]) : false;
     ds.frameChecks = node["frameChecks"] ? YamlNumbers::as<bool>(node["frameChecks"]) : false;
     ds.fieldGizmos = node["fieldGizmos"] ? YamlNumbers::as<bool>(node["fieldGizmos"]) : false;
@@ -3720,6 +3725,17 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (audio.truePeakCeilingDbtp != defaults.truePeakCeilingDbtp) audioNode["truePeakCeilingDbtp"] = audio.truePeakCeilingDbtp;
         if (audio.outputStage != defaults.outputStage) audioNode["outputStage"] = audio.outputStage;
         if (audio.iosSessionCategory != defaults.iosSessionCategory) audioNode["iosSessionCategory"] = audio.iosSessionCategory;
+        // Import Defaults: only the platforms that set a value, only the values set
+        YAML::Node importDefaults(YAML::NodeType::Map);
+        for (size_t p = 0; p < kAudioPlatformCount; p++) {
+            YAML::Node platform(YAML::NodeType::Map);
+            for (const auto& [key, text] : audioCookEntries(audio.importDefaults[p])) {
+                if (key == "quality" || key == "sample_rate") platform[audioCookCamelKey(key)] = std::atoi(text.c_str());
+                else platform[audioCookCamelKey(key)] = text;
+            }
+            if (platform.size()) importDefaults[audioPlatformName((AudioPlatform)p)] = platform;
+        }
+        if (importDefaults.size()) audioNode["importDefaults"] = importDefaults;
         if (audioNode.size()) root["audio"] = audioNode;
     }
 
@@ -4991,6 +5007,21 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             if (audioNode["truePeakCeilingDbtp"]) audio.truePeakCeilingDbtp = YamlNumbers::as<float>(audioNode["truePeakCeilingDbtp"]);
             if (audioNode["outputStage"]) audio.outputStage = audioNode["outputStage"].as<std::string>();
             if (audioNode["iosSessionCategory"]) audio.iosSessionCategory = audioNode["iosSessionCategory"].as<std::string>();
+            // a value that does not read keeps the built-in default, reported (a later editor's value)
+            if (audioNode["importDefaults"] && audioNode["importDefaults"].IsMap()) {
+                for (const auto& platformEntry : audioNode["importDefaults"]) {
+                    AudioPlatform platform;
+                    if (!audioPlatformFromName(platformEntry.first.as<std::string>(""), platform) || !platformEntry.second.IsMap()) continue;
+                    for (const std::string& key : audioCookKeys()) {
+                        const YAML::Node value = platformEntry.second[audioCookCamelKey(key)];
+                        std::string reason;
+                        if (value && (!value.IsScalar() || !setAudioCookValue(audio.importDefaults[(size_t)platform], key, value.Scalar(), reason))) {
+                            Log::warn("project.yaml audio.importDefaults.%s.%s: %s", audioPlatformName(platform), audioCookCamelKey(key).c_str(),
+                                      reason.empty() ? "not a scalar" : reason.c_str());
+                        }
+                    }
+                }
+            }
         }
         // also without a node: a project opened after another one does not keep its mixer
         project->setAudioSettings(audio);
@@ -5185,7 +5216,11 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
 
 YAML::Node editor::Stream::encodePlaySnapshot(const Project* project, const SceneProject* sceneProject) {
     reflect::PlaySnapshotEncodeScope snapshot;
-    return encodeSceneProject(project, sceneProject);
+    YAML::Node root = encodeSceneProject(project, sceneProject);
+    // Debug View belongs to the editor session. It can change from Lua in Play,
+    // so keep the original alongside the snapshot and out of the scene file.
+    root["editSSAODebug"] = sceneProject->scene->isSSAODebug();
+    return root;
 }
 
 YAML::Node editor::Stream::encodeSceneProject(const Project* project, const SceneProject* sceneProject) {
@@ -5871,6 +5906,20 @@ YAML::Node editor::Stream::encodeScene(Scene* scene) {
     sceneNode["ssaoRadius"] = scene->getSSAORadius();
     sceneNode["ssaoIntensity"] = scene->getSSAOIntensity();
     sceneNode["ssaoBias"] = scene->getSSAOBias();
+    // Older scenes keep exactly their four keys. Remember inactive choices on a method switch.
+    {
+        const SceneSettings defaults;
+        if (scene->getSSAOMethod() != defaults.ssaoMethod)
+            sceneNode["ssaoMethod"] = StreamSchema::ssaoMethod().toString(scene->getSSAOMethod());
+        if (scene->getSSAOQuality() != defaults.ssaoQuality)
+            sceneNode["ssaoQuality"] = StreamSchema::ssaoQuality().toString(scene->getSSAOQuality());
+        if (scene->getSSAOCombine() != defaults.ssaoCombine)
+            sceneNode["ssaoCombine"] = StreamSchema::ssaoCombine().toString(scene->getSSAOCombine());
+        if (scene->isSSAOBentNormals()) sceneNode["ssaoBentNormals"] = true;
+        if (scene->isSSAOTemporal()) sceneNode["ssaoTemporal"] = true;
+        if (scene->isSSAOHalfResolution()) sceneNode["ssaoHalfResolution"] = true;
+        if (scene->isSSAODepthPyramid()) sceneNode["ssaoDepthPyramid"] = true;
+    }
     sceneNode["ssrEnabled"] = scene->isSSREnabled();
     sceneNode["ssrMaxDistance"] = scene->getSSRMaxDistance();
     sceneNode["ssrThickness"] = scene->getSSRThickness();
@@ -6094,17 +6143,27 @@ Scene* editor::Stream::decodeScene(Scene* scene, const YAML::Node& node) {
         scene->setShadow2DQuality(decodeEnum(node, "shadow2DQuality", StreamSchema::shadowQuality()));
     }
 
-    if (node["ssaoEnabled"]) {
-        scene->setSSAOEnabled(YamlNumbers::as<bool>(node["ssaoEnabled"]));
-    }
-    if (node["ssaoRadius"]) {
-        scene->setSSAORadius(YamlNumbers::as<float>(node["ssaoRadius"]));
-    }
-    if (node["ssaoIntensity"]) {
-        scene->setSSAOIntensity(YamlNumbers::as<float>(node["ssaoIntensity"]));
-    }
-    if (node["ssaoBias"]) {
-        scene->setSSAOBias(YamlNumbers::as<float>(node["ssaoBias"]));
+    // Play restore decodes into the live scene. Omitted options must clear runtime overrides.
+    {
+        const SceneSettings defaults;
+        auto toggle = [](const YAML::Node& field) {
+            if (!field) return false;
+            bool enabled = false;
+            if (YAML::convert<bool>::decode(field, enabled)) return enabled;
+            StreamLoad::invalidValue(field, "a boolean");
+            return false;
+        };
+        scene->setSSAOEnabled(toggle(node["ssaoEnabled"]));
+        scene->setSSAORadius(decodeFinite(node["ssaoRadius"], defaults.ssaoRadius));
+        scene->setSSAOIntensity(decodeFinite(node["ssaoIntensity"], defaults.ssaoIntensity));
+        scene->setSSAOBias(decodeFinite(node["ssaoBias"], defaults.ssaoBias));
+        scene->setSSAOMethod(node["ssaoMethod"] ? decodeEnum(node, "ssaoMethod", StreamSchema::ssaoMethod()) : defaults.ssaoMethod);
+        scene->setSSAOQuality(node["ssaoQuality"] ? decodeEnum(node, "ssaoQuality", StreamSchema::ssaoQuality()) : defaults.ssaoQuality);
+        scene->setSSAOCombine(node["ssaoCombine"] ? decodeEnum(node, "ssaoCombine", StreamSchema::ssaoCombine()) : defaults.ssaoCombine);
+        scene->setSSAOBentNormals(toggle(node["ssaoBentNormals"]));
+        scene->setSSAOTemporal(toggle(node["ssaoTemporal"]));
+        scene->setSSAOHalfResolution(toggle(node["ssaoHalfResolution"]));
+        scene->setSSAODepthPyramid(toggle(node["ssaoDepthPyramid"]));
     }
     if (node["ssrEnabled"]) {
         scene->setSSREnabled(YamlNumbers::as<bool>(node["ssrEnabled"]));

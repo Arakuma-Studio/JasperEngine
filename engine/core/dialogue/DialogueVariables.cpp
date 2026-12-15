@@ -34,9 +34,11 @@ namespace {
         int notifying = 0;
     };
 
+    // leaked, as the programs' cache: a game's global Scene's runners remove their listeners
+    // in the exit handlers
     Store& store() {
-        static Store instance;
-        return instance;
+        static auto* instance = new Store();
+        return *instance;
     }
 
     Json toJsonValue(const Value& value) {

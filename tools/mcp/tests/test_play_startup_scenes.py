@@ -477,3 +477,70 @@ async def test_prefab_instance_saved_landscape_stays_stretched_in_portrait(ed: E
     finally:
         await ed.call("configure_game_view", resolution="free")
         await ed.call("set_project_settings", values={"graphics.ui_scale": {"mode": "follow_game_canvas"}})
+
+
+KEEPER_SCRIPT = """local Keeper = {}
+function Keeper:init()
+    DontDestroyOnLoad(self.gameObject)
+    -- the canvas the persistent scene lays its first update out in (an edit pending at the move converts there)
+    local c = SceneManager.persistentScene:getCanvasScaler().canvasSize
+    keeperInitUi = {c.x, c.y}
+end
+return Keeper
+"""
+
+PERSISTED_SIZE = """local s = SceneManager.persistentScene
+local r = RectTransform(s, s:findEntity('KeeperCopy'))
+local c = s:getCanvasScaler().canvasSize
+return {ui = {c.x, c.y}, keeper = {r.width, r.height, r.anchorOffsetRight, r.anchorOffsetBottom}, init_ui = keeperInitUi}
+"""
+
+
+async def test_persisted_instance_root_stays_stretched(ed: Editor):
+    # #1100: a stretched prefab instance root (custom anchors) of a child UI scene that its script moves
+    # into the persistent scene at init, in a real-time Play. Its saved size (another UI size than the
+    # Play's) was turned into anchor offsets at the persistent scene's first layout (#997's bake), and the
+    # root stayed at its saved width for the session
+    await ed.call("set_project_settings", values={
+        "graphics.canvas_width": 2784, "graphics.canvas_height": 1566, "graphics.scaling_mode": "fit_width",
+        "graphics.ui_scale": {"mode": "scale_with_screen_size", "reference": [2784, 1566], "match_mode": "expand"}})
+    try:
+        hud = (await ed.call("create_scene", name="KeepHud", type="UI", path="scenes/KeepHud"))["scene"]["id"]
+        main = (await ed.call("create_scene", name="KeepMain", type="3D", path="scenes/KeepMain"))["scene"]["id"]
+        camera = (await ed.call("create_entity", scene=main, type="camera", name="Main Camera", position=[0, 2, 8]))["entity_id"]
+        await ed.call("set_main_camera", scene=main, entity=camera)
+        await ed.call("set_child_scene", scene=main, child=hud, start_active=True)
+        await ed.call("save_scene", scene=main)
+
+        await ed.call("configure_game_view", resolution="2400x1080")
+        await ed.call("screenshot", view="game", scene=hud, max_width=64)
+        await ed.call("create_ui", scene=hud, root={"type": "image", "name": "Keeper", "color": [0, 0, 0, 0.5]})
+        await ed.call("eval_lua", scene=hud, allow_edit_mode=True, code=(
+            "local r = RectTransform(scene, scene:findEntity('Keeper')) r:setAnchorPoints(0, 0, 1, 1) "
+            "r:setAnchorOffsets(0, 0, 0, 0) return 1"))
+        await ed.call("create_script", scene=hud, kind="lua", name="Keeper", content=KEEPER_SCRIPT, entity="Keeper")
+        await ed.call("create_prefab", scene=hud, entity="Keeper", path="prefabs/Keeper.prefab")
+        await ed.call("delete_entities", scene=hud, entity="Keeper")
+        await ed.call("instantiate_prefab", scene=hud, prefab="prefabs/Keeper.prefab", name="KeeperCopy")
+        await ed.call("screenshot", view="game", scene=hud, max_width=64)
+        await ed.call("save_scene", scene=hud)
+        saved = stored_rect((ed.project / "scenes" / "KeepHud.scene").read_text(encoding="utf-8"), "KeeperCopy")
+        ed.check(round(saved["width"]) == 3480, f"the precondition: saved at another UI width than the Play's: {saved}")
+        await ed.call("close_scene", scene=hud)
+
+        # real time: no fixed frame rate, no pause
+        await ed.call("configure_game_view", resolution="1920x1080")
+        await ed.call("play", action="start", scene=main)
+        try:
+            await ed.call("wait", frames=30)
+            got = (await ed.call("eval_lua", code=PERSISTED_SIZE))["values"][0]
+        finally:
+            await ed.call("play", action="stop")
+        ed.check(abs(got["keeper"][0] - got["ui"][0]) <= 1 and abs(got["keeper"][1] - got["ui"][1]) <= 1
+                 and got["keeper"][2] == 0 and got["keeper"][3] == 0,
+                 f"the persistent root covers the UI with offsets 0: {got}")
+        ed.check(abs(got["init_ui"][0] - got["ui"][0]) <= 1 and abs(got["init_ui"][1] - got["ui"][1]) <= 1,
+                 f"the persistent scene is made with the Play's canvas: {got}")
+    finally:
+        await ed.call("configure_game_view", resolution="free")
+        await ed.call("set_project_settings", values={"graphics.ui_scale": {"mode": "follow_game_canvas"}})

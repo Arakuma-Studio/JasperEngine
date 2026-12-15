@@ -2989,6 +2989,15 @@ void ProjectSettingsWindow::drawMeshSettings() {
                            "and a lone mesh is never merged into the Model's own. New projects start with it on; models already "
                            "placed keep theirs.");
         }
+        if (settingsui::beginRow("mesh.collapse_single_root")) {
+            const ModelProjectSettings defaults;
+            if (projectBeginSettingsRow("Collapse Single Root", m.collapseSingleRoot != defaults.collapseSingleRoot))
+                m.collapseSingleRoot = defaults.collapseSingleRoot;
+            ImGui::Checkbox("##MeshCollapseSingleRoot", &m.collapseSingleRoot);
+            endSettingsRow("FBX models that do not set their own (Model Importer > Scene). Unity's Preserve Hierarchy off: a file "
+                           "with one top node imports it as the model's own GameObject, so the model's Transform replaces the "
+                           "node's. New projects start with it on. A change reimports those FBX.");
+        }
         if (settingsui::beginRow("mesh.generate_lightmap_uvs")) {
             const ModelProjectSettings defaults;
             if (projectBeginSettingsRow("Generate Lightmap UVs", m.generateLightmapUVs != defaults.generateLightmapUVs))
@@ -3063,6 +3072,7 @@ namespace {
             case DeviceOverride::LodBias: return 0.75f;
             case DeviceOverride::ShadowLodBias: return 0.75f;
             case DeviceOverride::LitQuality: return 0.0f;
+            case DeviceOverride::SSAOQuality: return 1.0f;
             case DeviceOverride::TextureQuality: return 1.0f;
             case DeviceOverride::TargetFrameRate: return 30.0f;
             case DeviceOverride::MaxPixelLights: return 4.0f;
@@ -3117,6 +3127,7 @@ namespace {
                 break;
             }
             case DeviceOverride::ShadowQuality:
+            case DeviceOverride::SSAOQuality:
             case DeviceOverride::LitQuality: {
                 int index = std::clamp((int)value, 0, info.nameCount - 1);
                 if (ImGui::Combo("##Cell", &index, info.names, info.nameCount)) value = (float)index;
@@ -3256,9 +3267,8 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
             ImGui::EndTable();
         }
     }
-    for (int f = 0; f < DEVICE_OVERRIDE_COUNT; f++) {
-        const DeviceOverride field = (DeviceOverride)f;
-        if (!beginTierRow()) continue;
+    auto drawTierRow = [&](DeviceOverride field) {
+        if (!beginTierRow()) return;
         bool changed = false;
         for (int t = 0; t < DEVICE_TIER_COUNT; t++)
             changed = changed || d.tiers[g][t].get(field) != defaults.tiers[g][t].get(field);
@@ -3267,7 +3277,7 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
             for (int t = 0; t < DEVICE_TIER_COUNT; t++)
                 d.tiers[g][t].set(field, defaults.tiers[g][t].get(field));
         }
-        ImGui::PushID(f);
+        ImGui::PushID((int)field);
         if (tierTable("##DeviceTierRow")) {
             for (int t = 0; t < DEVICE_TIER_COUNT; t++) {
                 ImGui::TableNextColumn();
@@ -3280,6 +3290,13 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
             ImGui::EndTable();
         }
         ImGui::PopID();
+    };
+    // Keep the cap next to its switch without changing the saved field numbers.
+    for (int f = 0; f < DEVICE_OVERRIDE_COUNT; f++) {
+        const DeviceOverride field = (DeviceOverride)f;
+        if (field == DeviceOverride::SSAOQuality) continue;
+        drawTierRow(field);
+        if (field == DeviceOverride::SSAO) drawTierRow(DeviceOverride::SSAOQuality);
     }
 }
 
@@ -3712,6 +3729,60 @@ void ProjectSettingsWindow::drawAudioSettings() {
             }
 
             ImGui::EndTable();
+        }
+
+        // how each platform's exports cook the clips that do not say (a clip's Inspector overrides it)
+        if (settingsFoldout("Import Defaults", ImGuiTreeNodeFlags_DefaultOpen)) {
+            drawSectionNote("How exports for each platform ship the clips whose import settings do not say. Original ships the file "
+                            "as it is; Vorbis re-encodes it as Ogg Vorbis at the same path, and ships the original when that is not "
+                            "smaller. Play always plays the source.");
+            if (beginSettingsTable("##AudioImportDefaultsTable")) {
+                for (size_t p = 0; p < kAudioPlatformCount; p++) {
+                    AudioCookValues& values = m_audioSettings.importDefaults[p];
+                    const std::string platform = audioPlatformName((AudioPlatform)p);
+                    const std::string label = audioPlatformLabel((AudioPlatform)p);
+                    const std::string key = "audio.defaults." + platform + ".";
+                    if (settingsui::beginRow((key + "compression_format").c_str())) {
+                        const char* names[] = {"Built-in (Original)", "Original", "Vorbis"};
+                        int index = values.compression ? (int)*values.compression + 1 : 0;
+                        drawComboSetting(("Compression Format (" + label + ")").c_str(), ("##AudioCompression" + platform).c_str(), names, 3, index, 0,
+                                         "Original ships the file as it is; Vorbis re-encodes it (never bigger).");
+                        values.compression = index == 0 ? std::optional<AudioCompression>() : std::optional<AudioCompression>((AudioCompression)(index - 1));
+                    }
+                    if (settingsui::beginRow((key + "quality").c_str())) {
+                        if (projectBeginSettingsRow(("Quality (" + label + ")").c_str(), values.quality.has_value())) values.quality.reset();
+                        int quality = values.quality.value_or(AUDIO_QUALITY_DEFAULT);
+                        ImGui::SetNextItemWidth(-helpMarkerWidth());
+                        if (ImGui::SliderInt(("##AudioQuality" + platform).c_str(), &quality, 0, 100)) values.quality = quality;
+                        endSettingsRow("Vorbis quality: libvorbis's quality x 100 (not Unity's scale). Built-in 40; a typical source Ogg is about 50.");
+                    }
+                    if (settingsui::beginRow((key + "sample_rate_setting").c_str())) {
+                        const char* names[] = {"Built-in (Preserve Sample Rate)", "Preserve Sample Rate", "Optimize Sample Rate", "Override Sample Rate"};
+                        int index = values.sampleRateSetting ? (int)*values.sampleRateSetting + 1 : 0;
+                        drawComboSetting(("Sample Rate Setting (" + label + ")").c_str(), ("##AudioRateSetting" + platform).c_str(), names, 4, index, 0,
+                                         "Optimize takes the lowest rate whose lost content stays 60 dB under the clip's strongest band "
+                                         "(music: 22050 Hz at least); Override takes Sample Rate. Never raises a rate.");
+                        values.sampleRateSetting =
+                            index == 0 ? std::optional<SampleRateSetting>() : std::optional<SampleRateSetting>((SampleRateSetting)(index - 1));
+                    }
+                    if (settingsui::beginRow((key + "sample_rate").c_str())) {
+                        const std::vector<unsigned int>& rates = audioSampleRates();
+                        std::vector<std::string> texts = {"Built-in (" + std::to_string(AUDIO_SAMPLE_RATE_DEFAULT) + " Hz)"};
+                        for (unsigned int rate : rates) texts.push_back(std::to_string(rate) + " Hz");
+                        std::vector<const char*> names;
+                        for (const std::string& text : texts) names.push_back(text.c_str());
+                        int index = 0;
+                        if (values.sampleRate) index = (int)(std::find(rates.begin(), rates.end(), *values.sampleRate) - rates.begin()) + 1;
+                        // only Override Sample Rate takes it (Unity shows it only then)
+                        ImGui::BeginDisabled(values.sampleRateSetting != SampleRateSetting::Override);
+                        drawComboSetting(("Sample Rate (" + label + ")").c_str(), ("##AudioSampleRate" + platform).c_str(), names.data(), (int)names.size(),
+                                         index, 0, "The rate Override Sample Rate takes; unused by Preserve and Optimize.");
+                        ImGui::EndDisabled();
+                        values.sampleRate = index == 0 ? std::optional<unsigned int>() : std::optional<unsigned int>(rates[(size_t)index - 1]);
+                    }
+                }
+                ImGui::EndTable();
+            }
         }
 
         ImGui::Spacing();

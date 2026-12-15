@@ -75,6 +75,10 @@ namespace jasperengine::profiler {
     // the calling thread's events (false: the ring had no room, nothing was recorded)
     JASPERENGINE_API bool beginScope(uint32_t nameId);
     JASPERENGINE_API void endScope();
+    // GC Alloc (docs/specs/profiler-attribution.md R1): `bytes` the scripting heap grew by on the
+    // calling thread, a new block or not. The caller checks isEnabled(); the bytes go to the
+    // innermost scope open on the thread when it allocated, and to its frame.
+    JASPERENGINE_API void noteAlloc(size_t bytes, bool newBlock);
 
     class Scope {
     public:
@@ -123,6 +127,8 @@ namespace jasperengine::profiler {
     // ("je-worker-3") read as "Job Worker #3"; a thread that never names itself is
     // "Thread <os id>".
     JASPERENGINE_API void setThreadName(const char* name);
+    // the calling thread's name as timelines show it ("Main Thread", "Asset Reader #1")
+    JASPERENGINE_API std::string currentThreadName();
     // The ring of each thread from now: 256 KiB to 8 MiB (16 bytes an event; default 1 MiB).
     JASPERENGINE_API void setRingBytes(size_t bytes);
     // Full detail of at most `frames` (≤ 300) newest frames within `bytes` (default 64 MiB).
@@ -177,6 +183,8 @@ namespace jasperengine::profiler {
         uint32_t nameId = 0;
         uint16_t depth = 0;
         uint16_t flags = 0;         // INTERVAL_*
+        uint32_t allocBytes = 0;    // GC Alloc made in the scope itself (not its children)
+        uint32_t allocCount = 0;
     };
     static constexpr uint16_t INTERVAL_CONTINUED = 1u << 0;  // began in an earlier frame (split)
     static constexpr uint16_t INTERVAL_CONTINUES = 1u << 1;  // goes on in the next frame (split)
@@ -210,6 +218,8 @@ namespace jasperengine::profiler {
         double categoryMs[CATEGORY_COUNT] = {};   // main-thread self time per category
         uint32_t events = 0;
         uint32_t dropped = 0;       // events lost to a full ring
+        uint64_t gcAllocBytes = 0;  // GC Alloc of the main thread's frame (in scopes or not)
+        uint32_t gcAllocCount = 0;
         bool partial = false;       // the first frame after the profiler started
         bool hasDetail = false;     // the timelines are still kept
         std::vector<ThreadTimeline> threads;
@@ -246,6 +256,10 @@ namespace jasperengine::profiler {
         double selfMs = 0.0;
         uint32_t calls = 0;
         std::string path;           // "Frame/Draw/Shadows": unique per row
+        uint64_t allocBytes = 0;    // GC Alloc with the children's, as totalMs
+        uint32_t allocCount = 0;
+        uint64_t selfAllocBytes = 0;
+        uint32_t selfAllocCount = 0;
     };
     // the names of a frame's intervals (a loaded capture has its own; null: the live names)
     using NameLookup = std::function<std::string(uint32_t nameId)>;
@@ -259,6 +273,10 @@ namespace jasperengine::profiler {
         double selfMs = 0.0;
         uint32_t calls = 0;
         std::vector<std::pair<uint32_t, double>> perThread;   // thread id, total ms
+        uint64_t allocBytes = 0;    // GC Alloc of the outermost calls, with their children's
+        uint32_t allocCount = 0;
+        uint64_t selfAllocBytes = 0;
+        uint32_t selfAllocCount = 0;
     };
     // every name over every thread, by total time
     JASPERENGINE_API std::vector<FlatRow> buildFlat(const Frame& frame, const NameLookup& lookup = nullptr);

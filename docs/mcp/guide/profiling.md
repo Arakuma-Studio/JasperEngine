@@ -10,10 +10,10 @@ tool is callable by name without it.
 
 | Tool | What it answers |
 |---|---|
-| `get_render_stats` | the last frame of a view: draws, instances, triangles, passes, pipelines and bindings applied, uniform and upload bytes, alive resources, pipeline cache, `cpu_ms`, `fps`, `gpu {available, reason, frame_ms, semantics}`, `batching` (Dynamic Batching, below) (also `jasper://stats`); `samples: N` reads the next N frames too and adds `samples` (min, avg, max of the draws, main draws, instanced draws, triangles and `cpu_ms`): one frame swings after a camera move |
-| `get_frame_times` | the always-on history of 600 frames: median/p95/p99/max of `frame_ms`, `cpu_ms`, `gpu_ms`, `fps`; spikes over `min_frame_ms` with `spike_interval_frames`; the newest frames; monitor series |
-| `capture_profile` | records N frames (views redraw meanwhile), then: `capture_id`, summaries, per-category ms, `worst_frame`, `overhead_note`, `path` when `save_path` is given |
-| `get_cpu_profile` | one frame of a capture (or of the live recording): the scope tree of a thread, flat rows over every thread, or each thread's busy % |
+| `get_render_stats` | the last frame of a view: draws, instances, triangles, passes, pipelines and bindings applied, uniform and upload bytes, alive resources, pipeline cache, `cpu_ms`, `fps`, `gpu {available, reason, frame_ms, semantics}`, `batching` (Dynamic Batching, below) (also `jasper://stats`); `samples: N` reads the next N frames too and adds `samples` (min, avg, max of the draws, main draws, instanced draws, triangles and `cpu_ms`): one frame swings after a camera move; `top_objects: N` (with `sort` draws, triangles or shadow_draws) the GameObjects that cost the most (below) |
+| `get_frame_times` | the always-on history of 600 frames: median/p95/p99/max of `frame_ms`, `cpu_ms`, `gpu_ms`, `fps`; spikes over `min_frame_ms` with `spike_interval_frames`; the newest frames; monitor series; `asset_loads: true` each spike's asset reads and the late loads (below) |
+| `capture_profile` | records N frames (views redraw meanwhile), then: `capture_id`, summaries, per-category ms, `worst_frame`, `overhead_note`, `path` when `save_path` is given; `load` times a scene load or Play's startup instead (below) |
+| `get_cpu_profile` | one frame of a capture (or of the live recording): the scope tree of a thread, flat rows over every thread, or each thread's busy %; rows carry `alloc_bytes`/`alloc_count` (Lua GC Alloc), `sort: alloc` and `frame: worst_alloc` find the garbage |
 | `get_gpu_passes` | the ordered passes of a view's frame: targets, load/store actions, draws, triangles, `cpu_ms`, `gpu_ms`; with `capture_id`, per-label GPU ms over the capture |
 | `capture_pass_output` | an image of what one pass wrote (colour, alpha, depth, one channel) |
 | `get_vram_report` | the estimated bytes of every GPU image and buffer by category or owner, the largest ones, the peak, the driver's own figure where it reports one |
@@ -40,9 +40,45 @@ frame arrive (a few frames late) and lists every pass with `gpu_ms`. Over many f
 pass label. A game script that checks its own GPU budget sets `Profiler.gpuTiming = true` and reads
 `Profiler.frameStats().gpuPasses` (`jasper://docs/lua-api`, 2.14).
 
+**Which Lua function makes garbage (GC spikes)?** `capture_profile frames=120 deep_lua=true`, then
+`get_cpu_profile capture_id=<id> frame=worst_alloc view=flat sort=alloc`. Rows count the Lua
+memory each scope allocated (`alloc_bytes`, new blocks in `alloc_count`); with `deep_lua` a
+callback is its own row (`Lua <file>:<line>`), and `next` names the top one. Without `deep_lua`
+`next` says to recapture with it. Lua reads its frame's bytes from
+`Profiler.frameStats().gcAllocBytes` while the profiler records.
+
+**Which GameObjects cost the draws?** `get_render_stats top_objects=10 sort=draws|triangles|shadow_draws`
+records one frame's draws and replies `top_objects {rows [{kind, entity, name, objects, scene,
+draws, shadow_draws, triangles, model}], unattributed, totals}`: the rows plus `unattributed`
+(sky, post-processing, UI, overlays) add up to `totals`. A draw that merged objects (Dynamic
+Batching, GPU Instancing) is a `kind: "batch"` row named by its first object, with `objects` the
+count it merged: its cost is theirs together. `draws` leaves the shadow maps' out
+(`shadow_draws`). `next` names the top one and `inspect_models` / `set_model_import_settings` for
+its model. For a picture, `set_scene_camera display={draw_mode: "render_cost",
+render_cost_metric: "draws"|"triangles"|"shadow_draws"}` and a Scene view screenshot (unbatched
+figures, as every analysis Draw Mode).
+
+**Does a spike load an asset?** In Play, `get_frame_times asset_loads=true min_frame_ms=<ms>`:
+each spike gets `loads [{path, ms, blocked_ms, late, repeat}]`, and `late_loads` lists the
+reads made during gameplay outside a load the game asked for. The call also records reads for
+10 minutes from now: with nothing recorded yet, reproduce the hitch and call again. `next`
+names the worst late read: reference the asset from the scene (it loads with it and with
+`SceneManager.preloadScene`) or preload it from Lua before it is needed.
+
+**Where does a load's time go?** In Play, `capture_profile load={scene: "<name>"}` loads it and
+waits; `load={startup: true}` reads the Play session's start. The reply: `total_ms` (to loaded),
+`first_frame_ms` (to the first frame drawn after), `settled_ms` (to nothing left uploading),
+`main_stall_ms`, `pending_at_first_frame`, `phases [{name, start_ms, ms, main_thread}]`,
+`top_assets [{path, main_ms, background_ms, bytes, reads}]` and `next`. Lua:
+`Profiler.lastLoadTiming()`. (`get_load_report` is something else: unreadable scene data.)
+
 **What did a pass draw?** `capture_pass_output pass=<index or label> attachment=color0|depth
-mode=color|depth|alpha|r|g|b`. Depth is normalised to the range it holds. Swapchain passes and
+mode=color|depth|alpha|r|g|b|visibility`. Depth is normalised to the range it holds. Swapchain passes and
 MSAA depth without a resolve image reply `preview_unavailable` with the reason.
+
+**Which AO ran?** Read `get_render_stats` for that view. In `ssao`, check `effective`,
+`samples` and `receivers`. Capture `final_pass` in the same view with `mode:"visibility"` for
+grayscale screen AO (`jasper://docs/lighting`).
 
 **Where does the VRAM go?** `get_vram_report` (by category), `group_by=owner` (by asset or
 subsystem), `filter=shadow`. Bytes are estimates from sizes, formats, mips, slices and samples

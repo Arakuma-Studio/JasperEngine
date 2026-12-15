@@ -11,6 +11,15 @@
         balanced by the suites' recorded seconds in JSON's entry for the binary (jasperengine-<key>-tests),
         else by test count (single tests when there are fewer suites than shards; every shard runs them
         all when there are fewer tests), so no shard runs nothing
+    python3 tools/ci/unit_split.py run --binary BIN --result-prefix PREFIX [--parallel N] [--shards M]
+            [--timings JSON] [--min-tests K] [--max-skipped S] [--allow-skip-reason R ...]
+            [--xvfb] [--lp-threads T] [--isolate-perf FILTER] [--timeout S] [--wrapper CMD]
+            [-- TEST_ARGS...]
+        runs BIN across M shards (default N) with up to N concurrent processes on one machine, each
+        writing PREFIX-<k>.xml (or PREFIX.xml when one shard and no isolated perf phase); with
+        --isolate-perf, tests matching those patterns run sequentially in one process (PREFIX-perf.xml)
+        after the parallel shards finish so wall-clock budgets see no CPU contention; gates all XMLs
+        together through tools/ci/gtest-gate.py
     python3 tools/ci/unit_split.py timings --out JSON --key KEY XML [XML...]
         JSON's entry KEY (the others kept): each suite's seconds in googletest XML results of whole runs,
         the mean over the runs it ran in (tools/ci/unit-timings.json, AGENTS.md "Generated files")
@@ -37,15 +46,22 @@ recorded suites' mean seconds a test: every job lists the same tests, so it land
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
+import fnmatch
 import json
 import os
 import re
+import shlex
+import signal
 import subprocess
 import sys
 import tarfile
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO_ROOT = HERE.parents[1]
 
 OUTPUT_RE = re.compile(r"(?:^|\s)-o\s+(\S+\.o)(?=\s|$)")
 SUITE_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_/]*)\.(?:\s+#.*)?$")
@@ -182,9 +198,242 @@ def shard_filter(suites: dict[str, list[str]], base: str | None, k: int, n: int,
 
 
 def timings_key(binary: str) -> str:
-    """The timings entry of a test binary: jasperengine-core-tests -> core."""
-    m = re.fullmatch(r"jasperengine-(.+)-tests", Path(binary).name)
-    return m.group(1) if m else Path(binary).name
+    """The timings entry of a test binary: jasperengine-core-tests(.exe) -> core."""
+    name = Path(binary).name
+    if name.lower().endswith(".exe"):
+        name = name[:-4]
+    m = re.fullmatch(r"jasperengine-(.+)-tests", name)
+    return m.group(1) if m else name
+
+
+def split_perf_suites(suites: dict[str, list[str]], perf_patterns: list[str]) -> tuple[dict[str, list[str]], list[str]]:
+    """Splits listed suites into (non_perf_suites, runnable_perf_test_names). Disabled tests stay out
+    of runnable_perf_test_names and stay in non_perf_suites only when they do not match perf_patterns."""
+    if not perf_patterns:
+        return suites, []
+    non_perf: dict[str, list[str]] = {}
+    perf_tests: list[str] = []
+    for s, tests in suites.items():
+        keep = []
+        for t in tests:
+            full = f"{s}.{t}"
+            if any(fnmatch.fnmatchcase(full, p) for p in perf_patterns):
+                if not s.startswith("DISABLED_") and not t.startswith("DISABLED_"):
+                    perf_tests.append(full)
+            else:
+                keep.append(t)
+        if keep:
+            non_perf[s] = keep
+    return non_perf, perf_tests
+
+
+def runnable_count(suites: dict[str, list[str]]) -> int:
+    return sum(
+        1
+        for s, tests in suites.items()
+        if not s.startswith("DISABLED_")
+        for t in tests
+        if not t.startswith("DISABLED_")
+    )
+
+
+def build_run_plan(
+    suites: dict[str, list[str]],
+    base: str | None,
+    shards: int,
+    result_prefix: str,
+    seconds: dict[str, float] | None = None,
+    isolate_perf: str | None = None,
+) -> tuple[list[tuple[str, str, Path]], tuple[str, str, Path] | None]:
+    """Builds (parallel_jobs, perf_job) where each job is (label, gtest_filter, xml_path).
+    Shrinks shard count to min(shards, parallel_runnable) so small filters never duplicate tests."""
+    perf_patterns = [p for p in (isolate_perf or "").split(":") if p]
+    parallel_suites, perf_tests = split_perf_suites(suites, perf_patterns)
+    parallel_total = runnable_count(parallel_suites)
+    if parallel_total + len(perf_tests) == 0:
+        raise ValueError(f"the filter {base or '*'} selects no test")
+
+    parallel_jobs: list[tuple[str, str, Path]] = []
+    if parallel_total > 0:
+        if perf_tests:
+            pos, _, neg = (base or "*").partition("-")
+            neg_parts = [p for p in neg.split(":") if p] + perf_patterns
+            parallel_base: str | None = f"{pos or '*'}-{':'.join(neg_parts)}"
+        else:
+            parallel_base = base
+        num_shards = min(max(1, shards), parallel_total)
+        if num_shards == 1 and not perf_tests:
+            parallel_jobs.append(("1/1", parallel_base or "*", Path(f"{result_prefix}.xml")))
+        else:
+            for k in range(1, num_shards + 1):
+                flt = shard_filter(parallel_suites, parallel_base, k, num_shards, seconds)
+                parallel_jobs.append((f"{k}/{num_shards}", flt, Path(f"{result_prefix}-{k}.xml")))
+
+    perf_job: tuple[str, str, Path] | None = None
+    if perf_tests:
+        perf_job = ("perf", ":".join(sorted(perf_tests)), Path(f"{result_prefix}-perf.xml"))
+    return parallel_jobs, perf_job
+
+
+def _terminate_proc(proc: subprocess.Popen) -> None:
+    if os.name == "nt":
+        proc.kill()
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def _exec_one(
+    cmd: list[str],
+    env: dict[str, str],
+    timeout: float | None,
+) -> tuple[int, str, float, bool]:
+    """Runs one gtest shard capturing merged output; returns (returncode, output, elapsed_s, timed_out)."""
+    start = time.monotonic()
+    popen_kwargs: dict = {
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.STDOUT,
+        "text": True,
+        "errors": "replace",
+        "env": env,
+    }
+    if os.name != "nt":
+        popen_kwargs["start_new_session"] = True
+    proc = subprocess.Popen(cmd, **popen_kwargs)
+    timed_out = False
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        _terminate_proc(proc)
+        out, _ = proc.communicate()
+    elapsed = time.monotonic() - start
+    rc = 124 if timed_out else proc.returncode
+    return rc, out or "", elapsed, timed_out
+
+
+def run_parallel_gtest(
+    binary: str,
+    result_prefix: str,
+    test_args: list[str],
+    *,
+    parallel: int = 1,
+    shards: int | None = None,
+    timings_path: Path | None = None,
+    min_tests: int = 1,
+    max_skipped: int = 0,
+    allow_skip_reasons: list[str] = (),
+    xvfb: bool = False,
+    xvfb_script: str | None = None,
+    lp_threads: int | None = None,
+    isolate_perf: str | None = None,
+    timeout: float | None = None,
+    wrapper: list[str] = (),
+) -> int:
+    if parallel < 1:
+        raise ValueError(f"--parallel must be >= 1 (got {parallel})")
+    n_shards = parallel if shards is None else shards
+    if n_shards < 1:
+        raise ValueError(f"--shards must be >= 1 (got {n_shards})")
+
+    rest, base = split_filter(test_args)
+    list_cmd = [*wrapper, binary, "--gtest_list_tests"] + ([f"--gtest_filter={base}"] if base is not None else [])
+    r = subprocess.run(list_cmd, capture_output=True, text=True, errors="replace")
+    if r.returncode != 0:
+        print(f"unit_split: {' '.join(list_cmd)} failed ({r.returncode}): {r.stderr.strip()[-2000:]}", file=sys.stderr)
+        return 1
+
+    suites = parse_listing(r.stdout)
+    timings = load_timings(timings_path, timings_key(binary))
+    try:
+        parallel_jobs, perf_job = build_run_plan(
+            suites, base, n_shards, result_prefix, timings, isolate_perf=isolate_perf
+        )
+    except ValueError as e:
+        print(f"unit_split: no test to run: {e}", file=sys.stderr)
+        return 1
+
+    all_xmls = [j[2] for j in parallel_jobs] + ([perf_job[2]] if perf_job else [])
+    for xml_path in all_xmls:
+        xml_path.parent.mkdir(parents=True, exist_ok=True)
+        if xml_path.exists():
+            xml_path.unlink()
+
+    prefix_cmd: list[str] = []
+    if xvfb:
+        prefix_cmd.append(xvfb_script or str(REPO_ROOT / "tools/with-xvfb.sh"))
+    prefix_cmd.extend(wrapper)
+
+    def make_cmd(flt: str, xml_path: Path) -> list[str]:
+        return [*prefix_cmd, binary, f"--gtest_output=xml:{xml_path}", *rest, f"--gtest_filter={flt}"]
+
+    overall_rc = 0
+    if parallel_jobs:
+        workers = min(parallel, len(parallel_jobs))
+        worker_env = dict(os.environ)
+        if workers > 1 and lp_threads is not None and lp_threads > 0:
+            worker_env["LP_NUM_THREADS"] = str(lp_threads)
+        results: list[tuple[str, int, str, float, bool]] = []
+        if workers == 1:
+            for label, flt, xml_path in parallel_jobs:
+                rc, out, elapsed, timed_out = _exec_one(make_cmd(flt, xml_path), worker_env, timeout)
+                results.append((label, rc, out, elapsed, timed_out))
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                futs = [
+                    (label, pool.submit(_exec_one, make_cmd(flt, xml_path), worker_env, timeout))
+                    for label, flt, xml_path in parallel_jobs
+                ]
+                for label, fut in futs:
+                    rc, out, elapsed, timed_out = fut.result()
+                    results.append((label, rc, out, elapsed, timed_out))
+        for label, rc, out, elapsed, timed_out in results:
+            print(f"=== unit_split shard {label} ({elapsed:.1f}s, exit {rc}) ===", flush=True)
+            if out:
+                sys.stdout.write(out)
+                if not out.endswith("\n"):
+                    sys.stdout.write("\n")
+                sys.stdout.flush()
+            if timed_out:
+                print(f"unit_split: shard {label} stopped after {timeout} s", file=sys.stderr, flush=True)
+            if rc != 0:
+                overall_rc = 1
+
+    if perf_job is not None:
+        label, flt, xml_path = perf_job
+        # Isolated perf phase: full CPU without LP_NUM_THREADS throttling from parallel workers.
+        perf_env = dict(os.environ)
+        rc, out, elapsed, timed_out = _exec_one(make_cmd(flt, xml_path), perf_env, timeout)
+        print(f"=== unit_split {label} ({elapsed:.1f}s, exit {rc}) ===", flush=True)
+        if out:
+            sys.stdout.write(out)
+            if not out.endswith("\n"):
+                sys.stdout.write("\n")
+            sys.stdout.flush()
+        if timed_out:
+            print(f"unit_split: {label} stopped after {timeout} s", file=sys.stderr, flush=True)
+        if rc != 0:
+            overall_rc = 1
+
+    gate_cmd = [sys.executable, "-I", str(HERE / "gtest-gate.py")]
+    for xml_path in all_xmls:
+        gate_cmd.extend(["--xml", str(xml_path)])
+    gate_cmd.extend(["--min-tests", str(max(1, min_tests)), "--max-skipped", str(max_skipped)])
+    for reason in allow_skip_reasons:
+        gate_cmd.extend(["--allow-skip-reason", reason])
+    gate_rc = subprocess.run(gate_cmd).returncode
+    if gate_rc != 0:
+        overall_rc = 1
+    return overall_rc
 
 
 def load_timings(path: Path | None, key: str) -> dict[str, float] | None:
@@ -297,6 +546,22 @@ def main(argv: list[str]) -> int:
     a.add_argument("--shard", required=True)
     a.add_argument("--timings", type=Path, help="recorded seconds per suite (tools/ci/unit-timings.json)")
     a.add_argument("test_args", nargs="*")
+    rn = sub.add_parser("run")
+    rn.add_argument("--binary", required=True)
+    rn.add_argument("--result-prefix", required=True)
+    rn.add_argument("--parallel", type=int, default=1)
+    rn.add_argument("--shards", type=int, default=None)
+    rn.add_argument("--timings", type=Path, default=None)
+    rn.add_argument("--min-tests", type=int, default=1)
+    rn.add_argument("--max-skipped", type=int, default=0)
+    rn.add_argument("--allow-skip-reason", action="append", default=[])
+    rn.add_argument("--xvfb", action="store_true")
+    rn.add_argument("--xvfb-script", default=None)
+    rn.add_argument("--lp-threads", type=int, default=None)
+    rn.add_argument("--isolate-perf", default=None)
+    rn.add_argument("--timeout", type=float, default=None)
+    rn.add_argument("--wrapper", default="")
+    rn.add_argument("test_args", nargs="*")
     tm = sub.add_parser("timings")
     tm.add_argument("--out", type=Path, required=True)
     tm.add_argument("--key", required=True, help="the binary's entry: core for jasperengine-core-tests")
@@ -358,6 +623,25 @@ def main(argv: list[str]) -> int:
                 return 1
             print(" ".join(rest + [f"--gtest_filter={flt}"]))
             return 0
+        if args.cmd == "run":
+            wrapper = shlex.split(args.wrapper) if args.wrapper else []
+            return run_parallel_gtest(
+                args.binary,
+                args.result_prefix,
+                args.test_args,
+                parallel=args.parallel,
+                shards=args.shards,
+                timings_path=args.timings,
+                min_tests=args.min_tests,
+                max_skipped=args.max_skipped,
+                allow_skip_reasons=args.allow_skip_reason,
+                xvfb=args.xvfb,
+                xvfb_script=args.xvfb_script,
+                lp_threads=args.lp_threads,
+                isolate_perf=args.isolate_perf,
+                timeout=args.timeout,
+                wrapper=wrapper,
+            )
         if args.cmd == "timings":
             doc = json.loads(args.out.read_text(encoding="utf-8")) if args.out.is_file() else {}
             doc[args.key] = mean_seconds([run_seconds(x) for x in args.xml])

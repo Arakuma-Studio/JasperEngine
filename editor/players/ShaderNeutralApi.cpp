@@ -21,7 +21,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"Plane", 0xdc3127fcu},
         {"AABB", 0xd4223d35u},
         {"OBB", 0xbf5e79a2u},
-        {"RayReturn", 0xa1f1ddc8u},
+        {"RayReturn", 0xf23b0ea9u},
         {"Ray", 0x3727652du},
         {"Angle", 0x213e3b03u},
         {"Base64", 0xb1bee96du},
@@ -56,7 +56,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"ControllerStateInfo", 0x4c569349u},
         // (spatial-queries' overlap*NonAlloc reviewed: GameObject ids into a table, nothing drawn;
         // raycastXY: numbers into a table)
-        {"Physics2D", 0x8b36388bu},
+        {"Physics2D", 0x0cb83107u},
         {"PhysicsSystem", 0x20f6cb78u},
         // S96: movePosition / moveRotation, attachToParentBody / attachedRigidbody, a joint's
         // gameObject and destroy (bodies and joints draw nothing); the numeric getters, setters and
@@ -67,11 +67,11 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"Joint2D", 0x85abe0c4u},
         {"Joint3D", 0x8c95c8b0u},
         {"Contact2D", 0x9896e5eau},
-        {"Contact3D", 0x1ed07a59u},
+        {"Contact3D", 0x1f37020du},
         {"Manifold2D", 0x44d54ffau},
         {"CollideShapeResult3D", 0x5fa5c569u},
-        {"CharacterController", 0x2db0f562u},
-        {"CharacterController2D", 0x1552b032u},
+        {"CharacterController", 0xf75ba330u},
+        {"CharacterController2D", 0xb6eb9cf4u},
         {"ControllerColliderHit", 0x8de113a0u},
         // S96: what the queries return (a collider's GameObject, body, index, tag and trigger flag)
         {"Collider", 0x0940b3f2u},
@@ -210,8 +210,7 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "onKeyDown", "onKeyUp", "onCharInput", "onGamepadConnect", "onGamepadDisconnect",
             "onGamepadButtonDown", "onGamepadButtonUp", "onGamepadAxisMove"}},
         // loading, the camera, background colour, gravity, systems without drawing, ECS queries,
-        // and the switches the collector cooks every state of (light capacity, shadow and lit
-        // quality)
+        // and the switches the collector cooks every state of
         {"Scene", {
             "load", "destroy", "draw", "update", "updateCameraSize", "setCamera", "setBackgroundColor",
             "getGlobalIlluminationColorLinear", "getAmbientLight2DColorLinear", "setGravity2D",
@@ -221,6 +220,10 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "setPositions", "setRotations", "setScales", "getPositions", "camera", "backgroundColor",
             "gravity2D", "gravity3D", "physicsInterpolation", "rebuildPhysics", "fixedTimestep", "enableUIEvents", "maxLightsPerObject",
             "shadowQuality", "litQuality", "effectiveShadowTier",
+            // ShaderVariantCollector includes AO's passes, depth variants and Lit receivers.
+            // The remaining controls change uniforms or render targets only.
+            "ssaoEnabled", "ssaoMethod", "ssaoQuality", "ssaoCombine", "ssaoBentNormals", "ssaoDepthPyramid",
+            "ssaoTemporal", "ssaoHalfResolution", "ssaoRadius", "ssaoIntensity", "ssaoBias", "ssaoDebug",
             // (Environment Lighting's source and gradient bind other textures and SH, never another variant)
             "ambientMode", "ambientSkyColor", "ambientEquatorColor", "ambientGroundColor",
             // the game-time clock shaders read (a value, never a variant) and a component lookup
@@ -261,7 +264,7 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
         {"Camera", {
             "activate", "setOrtho", "setPerspective", "setType", "setTarget", "disableTarget",
             "isUsingTarget", "useTarget", "setUp", "getUp", "getDirection", "getRight", "getWorldTarget",
-            "getWorldDirection", "getWorldUp", "getWorldRight", "getViewMatrix", "getProjectionMatrix",
+            "getWorldDirection", "getWorldForward", "getWorldUp", "getWorldRight", "getViewMatrix", "getProjectionMatrix",
             "getViewProjectionMatrix", "rotateView", "rotatePosition", "elevateView", "elevatePosition",
             "walkForward", "zoom", "slide", "slideForward", "slideUp", "screenToRay", "worldToScreenPoint", "screenToWorldPoint",
             "getDistanceFromTarget", "updateCamera", "autoResize", "nearClip", "farClip", "leftClip",

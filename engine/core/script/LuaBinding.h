@@ -108,6 +108,8 @@ namespace jasperengine {
         static void registerGameplayClasses(lua_State *L);
         // S96: Physics / Physics2D shape queries, RaycastHit fields (PhysicsQueriesLua.cpp)
         static void registerPhysicsQueryClasses(lua_State *L);
+        // Launch Pads, effectors and the controllers' effector fields (PhysicsVolumesLua.cpp)
+        static void registerPhysicsVolumeClasses(lua_State *L);
         // spatial queries beside S96's: the NonAlloc overlaps, Physics.debugDrawQueries, MeshRaycast
         // overlaps (PhysicsQueryLua.cpp)
         static void registerSpatialQueryClasses(lua_State *L);
@@ -350,9 +352,10 @@ namespace jasperengine {
         static void clearLoadedProjectModules();
         // Project Settings > Scripting > Shared Script Modules (#565). Off (the default): every
         // attached instance runs its file's chunk and gets a class of its own, and require() of
-        // that file runs it once more. On: a file runs once; its module is every attached
-        // instance's class and what require() returns, whatever spelling names the file. Set
-        // before a run's first script (Play start, a game's start).
+        // that file runs it once more (a warning, once per run and file, says so when both
+        // exist). On: a file runs once; its module is every attached instance's class and what
+        // require() returns, whatever spelling names the file. Set before a run's first script
+        // (Play start, a game's start).
         static void setSharedScriptModules(bool shared);
         static bool sharedScriptModules();
         // The shared module of a script file (`path` relative to the Lua root, as a Script
@@ -366,7 +369,8 @@ namespace jasperengine {
         // The editor's Plays share one Lua state. At a Play's start the globals the last Play
         // set, changed or removed go back to what they were before it (unless edit mode changed
         // them since) and the globals are noted; at its stop what the Play changed is recorded
-        // (it stays readable until the next start) and the Lua garbage is collected
+        // (it stays readable until the next start), the project modules are cleared
+        // (clearLoadedProjectModules) and the Lua garbage is collected
         static void beginPlaySession();
         static void endPlaySession();
 

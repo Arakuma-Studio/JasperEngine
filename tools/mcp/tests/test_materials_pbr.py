@@ -673,13 +673,13 @@ async def lobes_off(ed: Editor, entity_ids, lobes) -> None:
 async def studio_sky(ed: Editor):
     """a 6-face studio environment on the scene's sky (a sky with a cubemap gives image based
     lighting): grey with a softbox on each face"""
-    faces = []
+    faces = {}
     for name in ("px", "nx", "py", "ny", "pz", "nz"):
         def pixel(x, y, name=name):
             # every face alike (whichever way the faces are ordered): grey with a softbox
             v = 255 if 18 <= x < 46 and 18 <= y < 46 else 110
             return (v, v, v, 255)
-        faces.append(write_project_png(ed, f"textures/studio_{name}.png", png(64, 64, pixel)))
+        faces[name] = write_project_png(ed, f"textures/studio_{name}.png", png(64, 64, pixel))
     for sky in await entities_with(ed, "SkyboxComponent"):
         await ed.call("set_properties", entity=sky, values={"skybox": {"texture": {"cube": faces}}})
 

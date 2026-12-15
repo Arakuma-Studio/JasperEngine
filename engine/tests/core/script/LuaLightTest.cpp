@@ -158,4 +158,53 @@ TEST(LuaLightTest, EffectAndBakeStateRoundTrip){
     luabridge::setGlobal(L, luabridge::LuaRef(L), "bulb");
 }
 
+TEST(LuaLightTest, SceneAmbientOcclusionRoundTrips){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    Scene scene;
+    luabridge::setGlobal(L, &scene, "aoScene");
+    EXPECT_EQ(runLightLua(L,
+        "local s = aoScene\n"
+        "assert(SSAOMethod.CLASSIC == 0 and SSAOMethod.CORTAO == 1)\n"
+        "assert(SSAOQuality.LOW == 0 and SSAOQuality.MEDIUM == 1 and SSAOQuality.HIGH == 2)\n"
+        "assert(SSAOCombine.MULTIPLY == 0 and SSAOCombine.MINIMUM == 1)\n"
+        "assert(s.ssaoEnabled == false and s.ssaoMethod == SSAOMethod.CLASSIC)\n"
+        "assert(s.ssaoQuality == SSAOQuality.MEDIUM and s.ssaoCombine == SSAOCombine.MULTIPLY)\n"
+        "assert(s.ssaoBentNormals == false and s.ssaoTemporal == false)\n"
+        "assert(s.ssaoHalfResolution == false and s.ssaoDepthPyramid == false)\n"
+        "s.ssaoRadius = 0.75\n"
+        "s.ssaoIntensity = 1.25\n"
+        "s.ssaoBias = 0.125\n"
+        "s.ssaoMethod = SSAOMethod.CORTAO\n"
+        "assert(s.ssaoEnabled == false)\n"
+        "s.ssaoEnabled = true\n"
+        "s.ssaoQuality = SSAOQuality.LOW\n"
+        "s.ssaoCombine = SSAOCombine.MINIMUM\n"
+        "s.ssaoBentNormals = true\n"
+        "s.ssaoHalfResolution = true\n"
+        "assert(s.ssaoBentNormals and not s.ssaoTemporal and s.ssaoHalfResolution and not s.ssaoDepthPyramid)\n"
+        "s.ssaoTemporal = true\n"
+        "s.ssaoDepthPyramid = true\n"
+        "s.ssaoHalfResolution = false\n"
+        "assert(s.ssaoBentNormals and s.ssaoTemporal and not s.ssaoHalfResolution and s.ssaoDepthPyramid)\n"
+        "assert(not pcall(function() s.ssaoMethod = 'classic' end))\n"
+        "s.ssaoMethod = 7\n"
+        "s.ssaoQuality = 7\n"
+        "s.ssaoCombine = 7\n"
+        "assert(s.ssaoMethod == SSAOMethod.CORTAO and s.ssaoQuality == SSAOQuality.LOW)\n"
+        "assert(s.ssaoCombine == SSAOCombine.MINIMUM)\n"
+        "s.ssaoQuality = SSAOQuality.HIGH\n"
+        "s.ssaoMethod = SSAOMethod.CLASSIC\n"
+        "assert(s.ssaoMethod == SSAOMethod.CLASSIC and s.ssaoEnabled and s.ssaoQuality == SSAOQuality.HIGH)\n"
+        "s.ssaoDebug = true\n"
+        "assert(s.ssaoDebug)\n"
+        "assert(s.ssaoRadius == 0.75 and s.ssaoIntensity == 1.25 and s.ssaoBias == 0.125)\n"), "");
+    EXPECT_TRUE(scene.isSSAOEnabled());
+    EXPECT_TRUE(scene.isSSAODebug());
+    EXPECT_FLOAT_EQ(scene.getSSAORadius(), 0.75f);
+    EXPECT_FLOAT_EQ(scene.getSSAOIntensity(), 1.25f);
+    EXPECT_FLOAT_EQ(scene.getSSAOBias(), 0.125f);
+    luabridge::setGlobal(L, luabridge::LuaRef(L), "aoScene");
+}
+
 }  // namespace LuaLightTest_cpp

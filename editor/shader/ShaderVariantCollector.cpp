@@ -43,6 +43,7 @@
 #include "component/CameraComponent.h"
 #include "render/LightingTiers.h"
 #include "render/PostProcessingResolve.h"
+#include "render/SSAOVariants.h"
 #include "device/QualityResolver.h"
 #include "component/SkyboxComponent.h"
 #include "component/SpriteBatchComponent.h"
@@ -83,6 +84,10 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <vector>
 #include <unordered_set>
 
 using namespace jasperengine;
@@ -334,7 +339,7 @@ namespace {
         environment.iesProfiles = (facts & FACT_IES_PROFILES) != 0;
         environment.lightPatterns = (facts & FACT_LIGHT_PATTERNS) != 0;
         environment.bakedDepthTiles = (facts & FACT_BAKED_DEPTH_TILES) != 0;
-        // S100: Cavity's depth programs with normals ('Cvn'; collectSceneUnderTier adds a script's switch)
+        // collectSceneUnderTier adds 'Cvn' for CORTAO and for scripted Cavity switches.
         environment.cavityNormals = PostProcessingScene::passSettings(scene).cavityEnabled;
         return environment;
     }
@@ -554,6 +559,30 @@ namespace {
         return buffers;
     }
 
+    // The FBX models the probes met without their import since the last takeModelsAwaitingImport
+    struct ImportWaits {
+        std::mutex mutex;
+        size_t pending = 0;
+        std::set<std::string> notImported;
+    };
+
+    ImportWaits& importWaits(){
+        static ImportWaits* waits = new ImportWaits();
+        return *waits;
+    }
+
+    // The import gate (the editor's) queues a pending one; a source that is there without its import
+    // and no import to come failed; a source that is gone is the load's to report
+    void noteMissingImport(const std::string& filename){
+        const bool pending = MeshSystem::isModelImportPending(filename);
+        std::error_code ec;
+        const bool sourceThere = !pending && std::filesystem::is_regular_file(FileData::getSystemPath(filename), ec);
+        ImportWaits& waits = importWaits();
+        std::lock_guard<std::mutex> lock(waits.mutex);
+        if (pending) waits.pending++;
+        else if (sourceThere) waits.notImported.insert(filename);
+    }
+
     // What a model file loads into its meshes: the submeshes of the GameObject's own mesh and
     // of each node's, attribute flags scanned (RenderSystem::scanSubmeshAttributes)
     struct ModelProbe {
@@ -593,6 +622,17 @@ namespace {
         std::error_code sizeError;
         const std::filesystem::file_time_type writeTime = std::filesystem::last_write_time(path, timeError);
         const uintmax_t size = std::filesystem::file_size(path, sizeError);
+
+        // An FBX not imported yet (a fresh clone's first open) has nothing to read: a load would only
+        // log that its import is missing, at every read, and its variants would be missing from the
+        // list without a word. It is counted as waiting (the gate queues its import) or, its import
+        // failed, as left out; the import queue says why. A read once the import is there probes it.
+        if (timeError && editor::FbxImporter::isFbxFile(filename)){
+            noteMissingImport(filename);
+            static ModelProbe notImported;
+            notImported = ModelProbe();
+            return notImported;
+        }
 
         const std::string key = MeshSystem::getModelFilenameKey(filename) + (mergeStaticMeshes ? "|merged" : "") + (placed ? "|placed" : "");
         auto cached = modelProbes().find(key);
@@ -1694,6 +1734,34 @@ void editor::ShaderVariantCollector::addDirectionalOnlyTwins(std::set<ShaderKey>
     keys.insert(twins.begin(), twins.end());
 }
 
+size_t editor::ShaderVariantCollector::takeModelsAwaitingImport(std::vector<std::string>* notImported){
+    ImportWaits& waits = importWaits();
+    std::lock_guard<std::mutex> lock(waits.mutex);
+    const size_t pending = waits.pending;
+    if (notImported) notImported->assign(waits.notImported.begin(), waits.notImported.end());
+    waits.pending = 0;
+    waits.notImported.clear();
+    return pending;
+}
+
+bool editor::ShaderVariantCollector::waitsForModelImports(Scene* scene){
+    if (!scene || !scene->isComponentRegistered<ModelComponent>()){
+        return false;
+    }
+    auto models = scene->getComponentArray<ModelComponent>();
+    for (size_t i = 0; i < models->size(); i++){
+        const std::string filename = models->getComponentFromIndex(i).filename.str();
+        if (filename.empty() || !editor::FbxImporter::isFbxFile(filename)){
+            continue;
+        }
+        std::error_code ec;
+        if (!std::filesystem::exists(MeshSystem::getImportedModelPath(filename), ec) && MeshSystem::isModelImportPending(filename)){
+            return true;
+        }
+    }
+    return false;
+}
+
 void editor::ShaderVariantCollector::addBuildRequiredKeys(std::set<ShaderKey>& keys){
     keys.insert(ShaderPool::getShaderKey(ShaderType::HTMLUI_POST, ShaderPool::getHtmlUIPostProperties(HtmlUIPostVariant::PASSTHROUGH)));
 }
@@ -1715,13 +1783,47 @@ void editor::ShaderVariantCollector::addFluidKeys(std::set<ShaderKey>& keys){
     keys.insert(ShaderPool::getShaderKey(ShaderType::FLUID, 3u));
 }
 
+void editor::ShaderVariantCollector::addSSAOKeys(const Scene& scene, std::set<ShaderKey>& keys, const ScriptedSSAO& scriptedSSAO){
+    if (!QualityResolver::ssao(scene.isSSAOEnabled() || scriptedSSAO.enabled))
+        return;
+
+    // Classic also draws while CORTAO is unavailable.
+    keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO, 0));
+    keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, 0));
+    if (scene.getSSAOMethod() != SSAOMethod::CORTAO && !scriptedSSAO.method)
+        return;
+
+    const SSAOQuality requested = scriptedSSAO.quality ? SSAOQuality::HIGH : scene.getSSAOQuality();
+    const int maximum = QualityResolver::ssaoQuality(static_cast<int>(requested));
+    for (bool pyramid : {false, true}){
+        if (!scriptedSSAO.depthPyramid && pyramid != scene.isSSAODepthPyramid())
+            continue;
+        for (bool bent : {false, true}){
+            if (!scriptedSSAO.bentNormals && bent != scene.isSSAOBentNormals())
+                continue;
+            for (int quality = 0; quality <= maximum; ++quality)
+                keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO, ssao::estimatorKey(quality, pyramid, bent)));
+        }
+    }
+    keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::FILTER));
+    if (scene.isSSAODepthPyramid() || scriptedSSAO.depthPyramid)
+        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::REDUCE));
+    if (scene.isSSAOBentNormals() || scriptedSSAO.bentNormals)
+        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::PUBLISH));
+    if (scene.isSSAOTemporal() || scriptedSSAO.temporal){
+        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::TEMPORAL));
+        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::HISTORY));
+    }
+}
+
 void editor::ShaderVariantCollector::collectScene(Scene* scene, const ShaderVariantContent& sceneContent,
                                                   const std::vector<ShaderVariantContent>& prefabContents,
                                                   std::set<ShaderKey>& keys, const fs::path& projectRoot,
                                                   bool allLightCapacities, bool scriptsSetPostProcessing,
                                                   const std::vector<std::string>& scriptPostProcessingFields,
                                                   bool scriptsSetShadowQuality, bool scriptsSetLitQuality,
-                                                  PbrTier mobilePbrTier, uint32_t terrainTiers, bool scriptsSetLight2D, bool scriptsAddOutlines){
+                                                  PbrTier mobilePbrTier, uint32_t terrainTiers, bool scriptsSetLight2D, bool scriptsAddOutlines,
+                                                  const ScriptedSSAO& scriptedSSAO){
     if (!scene || !sceneContent.registry){
         return;
     }
@@ -1737,7 +1839,7 @@ void editor::ShaderVariantCollector::collectScene(Scene* scene, const ShaderVari
     auto collectUnderTier = [&](){
         const PostProcessingTiers tiers = RenderSystem::getPostProcessingTiers(passSettings);
         const std::string signature = std::to_string(tiers.uberFeatures) + (tiers.uber ? "u" : "") + (tiers.tailColor ? "t" : "") +
-            (QualityResolver::ssao(true) ? "s" : "") + (QualityResolver::bloom(true) ? "b" : "") +
+            (QualityResolver::ssao(scene->isSSAOEnabled() || scriptedSSAO.enabled) ? "s" : "") + (QualityResolver::bloom(true) ? "b" : "") +
             std::to_string((int)QualityResolver::litQuality(LitQuality::HIGH)) +
             std::to_string((int)QualityResolver::shadowTier(ShadowTier::ULTRA)) +
             std::to_string(QualityResolver::maxPixelLights(scene->getMaxLightsPerObject())) +
@@ -1746,10 +1848,13 @@ void editor::ShaderVariantCollector::collectScene(Scene* scene, const ShaderVari
             return;
         collectSceneUnderTier(scene, sceneContent, prefabContents, keys, projectRoot, scriptsSetPostProcessing, scriptPostProcessingFields,
                               allLightCapacities, scriptsSetShadowQuality, scriptsSetLitQuality, mobilePbrTier, terrainTiers, scriptsSetLight2D,
-                              scriptsAddOutlines);
+                              scriptsAddOutlines, scriptedSSAO);
     };
     QualityResolver::setTier(std::nullopt);
     QualityResolver::forceThermalResponse(ThermalState::Nominal);
+    // Collect the uncapped count and every lower cap before deduplicating tiers. Only AO
+    // on/off affects the mesh signature, so a sample cap alone never rescans a scene.
+    addSSAOKeys(*scene, keys, scriptedSSAO);
     collectUnderTier();
     for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++){
         QualityResolver::setPlatformGroup((DevicePlatformGroup)g);
@@ -1775,7 +1880,8 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
                                                            const std::vector<std::string>& scriptPostProcessingFields,
                                                            bool allLightCapacities, bool scriptsSetShadowQuality,
                                                            bool scriptsSetLitQuality, PbrTier mobilePbrTier, uint32_t terrainTiers,
-                                                           bool scriptsSetLight2D, bool scriptsAddOutlines){
+                                                           bool scriptsSetLight2D, bool scriptsAddOutlines,
+                                                           const ScriptedSSAO& scriptedSSAO){
     const std::vector<bool> postColor = postColorStates(scene, scriptsSetPostProcessing);
 
     // S105: the scene's bake (its receivers and depth tiles decide variants of their own)
@@ -1819,9 +1925,23 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
             environments.push_back(other);
         }
     }
-    if (scriptsSwitchCavity){
+    // Switching AO also changes Lit's 'Sao' variant and which meshes need depth.
+    if (scriptedSSAO.enabled && QualityResolver::ssao(true)){
         const size_t own = environments.size();
         for (size_t e = 0; e < own; e++){
+            MeshShaderEnvironment other = environments[e];
+            other.ssao = !other.ssao;
+            environments.push_back(other);
+        }
+    }
+    // If the device rejects 'Cvn', Classic fallback needs ordinary depth even with
+    // Cavity always on. Resolve both environments since the vertex inputs can differ.
+    const bool cortao = scene->getSSAOMethod() == SSAOMethod::CORTAO || scriptedSSAO.method;
+    if (scriptsSwitchCavity || cortao){
+        const size_t own = environments.size();
+        for (size_t e = 0; e < own; e++){
+            if (!scriptsSwitchCavity && !environments[e].ssao)
+                continue;
             MeshShaderEnvironment other = environments[e];
             other.cavityNormals = !other.cavityNormals;
             environments.push_back(other);
@@ -1838,10 +1958,6 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
     }
 
     // Scene passes
-    if (scene->isSSAOEnabled()){
-        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO, 0));
-        keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, 0));
-    }
     // S57's passes: the contact shadows' mask, the OIT resolve
     if (allFacts & FACT_CONTACT_LIGHT){
         keys.insert(ShaderPool::getShaderKey(ShaderType::LIGHTING_PASS, 0));

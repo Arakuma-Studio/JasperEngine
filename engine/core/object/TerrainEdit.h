@@ -135,6 +135,12 @@ namespace jasperengine {
         // before the next physics step (physics/JoltTerrainRefresh)
         bool collisionDirty = false;
         float collisionMinX = 0.0f, collisionMinZ = 0.0f, collisionMaxX = 0.0f, collisionMaxZ = 0.0f;
+        // docs/specs/physics-gameplay-volumes.md R21: the terrain-local rectangle whose blend weights
+        // changed while a layer has a physics material: its heightfield squares take their layer again
+        bool materialsDirty = false;
+        float materialMinX = 0.0f, materialMinZ = 0.0f, materialMaxX = 0.0f, materialMaxZ = 0.0f;
+        // steps spent waiting for the blend maps' pixels
+        int materialsWaitSteps = 0;
 
         // DC9: an image goes up at most once a frame, and a map bigger than the frame's budget at
         // most every ceil(bytes / budget) frames; the last edit always goes
@@ -186,6 +192,11 @@ namespace jasperengine {
     // rebuilding (R23), its image follows, and subscribers hear of it (R42). For a terrain sharing
     // the file of the one written (R41), this is all it needs.
     JASPERENGINE_API void noteTerrainMapEdited(const Scene* scene, Entity entity, TerrainComponent& terrain, terraincore::MapId map, terraincore::TexelRect rect);
+
+    // A surface layer's physics material changed: the terrain's heightfield colliders take their
+    // squares' layers again before the next step, built again when a layer gained, lost or
+    // changed its material (docs/specs/physics-gameplay-volumes.md R21)
+    JASPERENGINE_API void markTerrainLayerMaterials(TerrainComponent& terrain);
 
     // Between these the surface revision is held to its stroke rate, and it always advances after the
     // last end (R23)

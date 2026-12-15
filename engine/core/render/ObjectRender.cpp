@@ -98,6 +98,26 @@ uint32_t ObjectRender::getWaitingDrawCount(){
     return SokolObject::getWaitingDrawCount();
 }
 
+void ObjectRender::tagSubmission(){
+    backend.tagSubmission();
+}
+
+uint32_t ObjectRender::getTaggedSubmissionCount(){
+    return SokolObject::getTaggedSubmissionCount();
+}
+
+void ObjectRender::watchWindowOnlyDraws(bool watch){
+    SokolObject::watchWindowOnlyDraws(watch);
+}
+
+uint32_t ObjectRender::getWindowOnlyDrawCount(){
+    return SokolObject::getWindowOnlyDrawCount();
+}
+
+const std::string& ObjectRender::describeWindowOnlyDraws(){
+    return SokolObject::describeWindowOnlyDraws();
+}
+
 bool ObjectRender::prewarmWith(ShaderRender* shader){
     return backend.prewarmWith(shader);
 }
@@ -168,10 +188,10 @@ void ObjectRender::applyUniformBlock(int slot, unsigned int count, void* data){
     backend.applyUniformBlock(slot, count, data);
 }
 
-void ObjectRender::draw(unsigned int baseElement, unsigned int vertexCount, unsigned int instanceCount){
+bool ObjectRender::draw(unsigned int baseElement, unsigned int vertexCount, unsigned int instanceCount){
     // a draw skipped for want of uniform or descriptor buffer space is not counted
     if (!backend.draw(baseElement, vertexCount, instanceCount))
-        return;
+        return false;
 
     uint64_t triangles = 0;
     if (primitiveType == PrimitiveType::TRIANGLES)
@@ -180,6 +200,7 @@ void ObjectRender::draw(unsigned int baseElement, unsigned int vertexCount, unsi
         triangles = vertexCount - 2;
     const uint64_t instances = instanceCount > 0 ? instanceCount : 1;
     Engine::addDrawStats(instanceCount, triangles * instances, (uint64_t)vertexCount * instances);
+    return true;
 }
 
 void ObjectRender::addBatchInstanceAttributes(const int* locations, int count, BatchLayout layout){

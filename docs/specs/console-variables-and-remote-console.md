@@ -90,9 +90,10 @@ an Android device or emulator, an iOS Simulator or a browser, from the Console w
   (`webDevelopmentReporter`). Any local process can send a matching `Origin` header.
 - **Console window.** The device strip shows device, phase, URL, Stop, Screenshot
   (`editor/window/ConsoleWindow.cpp` `showDeviceStrip`); no command field.
-- **Android packages.** The prebuilt manifest's permissions are the project's
-  (`editor/platform/AndroidPackager.cpp` `writeAndroidManifest`); without `INTERNET` an app cannot open
-  a TCP socket, even on loopback.
+- **Android packages.** Every route's manifest declares the permissions
+  `Exporter::androidManifestPermissions` works out (`editor/Exporter.cpp`): the project's, and what its
+  code, its settings and a Development Build need; without `INTERNET` an app cannot open a TCP socket,
+  even on loopback.
 
 ## 4. Reference
 
@@ -251,8 +252,8 @@ section 3.
   not a Run Device kind.
 - **R22 Android permission.** A Development Build's Android package declares `INTERNET` (a normal
   permission: no prompt) so the player can open its loopback listener, on both routes: the prebuilt
-  packager and the Android Studio project the compiled route writes; release packages keep exactly
-  the project's permissions.
+  packager, the Android Compile template and the Android Studio project the compiled route writes;
+  a release package declares `INTERNET` only when the project or its code needs it.
 
 ### Functional: the Console window
 

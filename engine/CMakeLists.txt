@@ -1129,7 +1129,7 @@ include_directories(SYSTEM libs/bcdec)
 # EXPORTED_FUNCTIONS. A release build's own backtraces give module offsets, which its split
 # symbols resolve.
 set(jasperengineShippedGame OFF)
-if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND NOT JASPERENGINE_TESTS AND NOT JASPERENGINE_SHARED
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND NOT JASPERENGINE_TESTS AND NOT JASPERENGINE_HTMLUI_TESTS AND NOT JASPERENGINE_SHARED
    AND "${JASPERENGINE_SANITIZE}" STREQUAL "" AND NOT EMSCRIPTEN AND CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$")
     set(jasperengineShippedGame ON)
 endif()
@@ -2009,6 +2009,9 @@ set(JASPERENGINE_SRCS
     core/physics/ConvexDecomposition.cpp
     core/physics/JoltShapeBuilder.cpp
     core/physics/JoltTerrainRefresh.cpp
+    core/physics/LaunchSolver.cpp
+    core/physics/PhysicsSurfaces.cpp
+    core/physics/PhysicsVolumes.cpp
     core/physics/PhysicsDebugLines.cpp
     core/physics/PhysicsMaterial.cpp
     core/physics/PhysicsQueries2D.cpp
@@ -2032,6 +2035,7 @@ set(JASPERENGINE_SRCS
     core/render/AtmosphereQuality.cpp
     core/render/BufferRender.cpp
     core/render/CameraRender.cpp
+    core/render/CortaoRenderer.cpp
     core/render/DynamicResolutionController.cpp
     core/render/CpuSkin.cpp
     core/render/FramebufferRender.cpp
@@ -2040,6 +2044,7 @@ set(JASPERENGINE_SRCS
     core/render/LineRibbonBuilder.cpp
     core/render/LodFade.cpp
     core/render/ObjectRender.cpp
+    core/render/RenderCost.cpp
     core/render/ShaderRender.cpp
     core/render/SSRProbeSlots.cpp
     core/render/SystemRender.cpp
@@ -2102,6 +2107,8 @@ set(JASPERENGINE_SRCS
     core/script/binding/DebugClassesLua.cpp
     core/script/binding/GameplayClassesLua.cpp
     core/script/binding/PhysicsQueriesLua.cpp
+    core/script/binding/PhysicsLaunchLua.cpp
+    core/script/binding/PhysicsVolumesLua.cpp
     core/script/binding/SplineClassesLua.cpp
     core/script/binding/TerrainClassesLua.cpp
     core/script/binding/VertexColorClassesLua.cpp
@@ -2252,6 +2259,7 @@ set(JASPERENGINE_SRCS
     core/profiler/EngineProfiling.cpp
     core/profiler/FrameTimes.cpp
     core/profiler/GpuMemory.cpp
+    core/profiler/LoadTiming.cpp
     core/profiler/PerfSampler.cpp
     core/profiler/Profiler.cpp
     core/profiler/ThreadCpuClock.cpp
@@ -2436,7 +2444,7 @@ if(JASPERENGINE_REMOTE_CONSOLE)
     list(APPEND JASPERENGINE_SRCS core/debug/RemoteConsole.cpp)
 endif()
 if(JASPERENGINE_TEST_RUNNER)
-    list(APPEND JASPERENGINE_SRCS core/test/TestOptions.cpp core/test/TestResults.cpp core/test/TestRunner.cpp core/test/TestScan.cpp
+    list(APPEND JASPERENGINE_SRCS core/test/ReplayTimings.cpp core/test/TestOptions.cpp core/test/TestResults.cpp core/test/TestRunner.cpp core/test/TestScan.cpp
                                   core/player/PlayerTests.cpp)
 endif()
 # Navigation (S19): navmeshes, crowds, grids, the NavigationSystem and its Lua objects

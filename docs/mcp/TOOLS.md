@@ -566,7 +566,7 @@ What the scene's renderer applies now: tail_color, uber, uber_features, render_s
 
 Group: `core`. Hints: read-only, idempotent
 
-Scene settings (Inspector > Scene: lighting, shadows, gravity, LOD, SSAO, SSR, default shaders, post_process, post_processing...): the fields away from their defaults; detail adds type, default, options, help.
+Inspector > Scene settings include lighting, shadows, gravity, LOD, SSAO (Classic/CORTAO), SSR, shaders, post_process and post_processing overrides. detail adds types, defaults and applicable options.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1487,25 +1487,27 @@ GameObjects of the running game (id, name, path), runtime-spawned ones included 
 
 Group: `core`
 
-start: saves only your scenes, builds C++, waits; returns state + problems (isError: build/script errors). stop: restores edit state. step: `frames` frames while paused. Script errors stop play.
-Clock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause (runs only in wait / send_input / step), render.
+start: saves only your scenes, builds C++; returns state + problems (isError: build/script errors). stop: restores edit state. step: `frames` while paused.
+Clock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause (runs in wait/send_input/step), render.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `action` | `"start"` \| `"stop"` \| `"restart"` \| `"pause"` \| `"resume"` \| `"step"` \| `"set"` | yes |  |
 | `auto_pause` | boolean |  |  |
-| `data` | string |  | start: project, clean or a Tests/Data snapshot. |
-| `fixed_fps` | integer (0..1000) |  | 0 = real time. Default: `0`. |
+| `data` | string |  | start: project, clean or a snapshot. |
+| `fixed_fps` | integer (0..1000) |  | 0 = real time. |
 | `force` | boolean |  |  |
-| `frames` | integer (1..600) |  | Default: `1`. |
+| `frames` | integer (1..600) |  |  |
 | `input` | string |  | start: replay a .input.json. |
-| `keep_changes` | `"none"` \| `"all"` |  | stop: keep all or none of the play edits (else get_play_changes). |
+| `keep_changes` | `"none"` \| `"all"` |  | stop: keep all or no play edits. |
 | `max_width` | integer (0..4096) |  | Default: `768`. |
 | `owner` | string |  | start: claim the session (others need it, or force). |
+| `pause_at` | integer or string |  | Pause at a frame or marker. |
+| `pause_on_divergence` | boolean |  |  |
 | `render` | boolean |  |  |
-| `scene` | integer or string |  | start: default the start scene. |
+| `scene` | integer or string |  | start: default start scene. |
 | `screenshot` | boolean or `"game"` \| `"scene"` \| `"editor"` |  | Also an image (true: game). |
-| `time_scale` | number (0..100) |  | Default: `1`. |
+| `time_scale` | number (0..100) |  |  |
 | `timeout_seconds` | number (1..3600) |  | start/stop: then a job. Default: `120`. |
 | `wait` | boolean |  | start; false: a job. Default: `true`. |
 
@@ -1610,6 +1612,7 @@ Read (no args) or set the Game view toolbar (editor preferences; no undo): aspec
 | `network` | `"online"` \| `"offline"` |  |  |
 | `orientation` | `"portrait"` \| `"portrait_upside_down"` \| `"landscape_left"` \| `"landscape_right"` |  |  |
 | `physics_debug` | boolean |  |  |
+| `physics_debug_color` | `"body_type"` \| `"physics_material"` |  |  |
 | `physics_debug_contacts` | boolean |  |  |
 | `physics_debug_queries` | boolean |  |  |
 | `pixel_scale` | integer (0..8) |  | Pixel Perfect scale; 0 auto. |
@@ -2100,14 +2103,14 @@ Finds sounds by words, type, character or similarity in the project and the buil
 
 Group: `audio` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Sets how clips play and where they came from, in their .meta: gain, trims, click-safe fades, loop region, load type (streaming...), type, licence and labels (jasper://docs/sound lists the keys). A null key resets it. All paths or none, one undo step. Replies with the settings resolved to frames and a fresh analysis, as the clip now plays.
+Sets how clips play, ship and where they came from, in their .meta: gain, trims, click-safe fades, loop region, load type, export compression, type, licence and labels (jasper://docs/sound). A null key resets it. All paths or none, one undo step.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `labels` | array of string |  | S25 labels to set: replaces the clips' labels. |
 | `paths` | array of string | yes | Sound files inside the assets folder. |
 | `provenance` | object |  | Provenance keys: licence, licence_url, author, attribution, source, url. |
-| `settings` | object |  | Import settings keys: type, gain_db, trim_head_ms, trim_tail_ms, fade_in_ms, fade_out_ms, loop_start_ms, loop_end_ms, force_to_mono, music, load_type. |
+| `settings` | object |  | Keys: type, gain_db, trim_head_ms, trim_tail_ms, fade_in_ms, fade_out_ms, loop_start_ms, loop_end_ms, force_to_mono, music, load_type, compression_format, quality, sample_rate_setting, sample_rate, platforms. |
 
 
 ## Audio captures
@@ -4173,28 +4176,33 @@ Edit-time physics placement (the scene's own physics never runs): drop, separate
 
 Group: `physics` (listed once `tool_groups` enables it, callable either way). Hints: read-only, idempotent
 
-The running game's colliders (Play only): ray/sphere/box/capsule/point cast, cast_all, overlap or check; verify compares an overlap with a brute-force sweep. 2D in points. drawn: mesh/tree bounds, edit mode too.
+The running game's colliders (Play only): ray/sphere/box/capsule/point cast, cast_all, overlap or check; verify compares an overlap with a brute-force sweep. 2D in points. drawn: mesh/tree bounds, edit mode too. trajectory: a launch arc (to + speed or flight_time, or a Launch Pad entity), edit mode too.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `angle` | number |  |  |
+| `arc` | `"low"` \| `"high"` |  |  |
 | `dimension` | `"2d"` \| `"3d"` \| `"drawn"` |  |  |
 | `direction` | array of number |  |  |
 | `draw` | boolean |  |  |
+| `entity` | integer or string |  |  |
+| `flight_time` | number |  |  |
 | `half_extents` | array[3] of number |  |  |
 | `hit_from_inside` | boolean |  |  |
 | `ignore` | array of integer or string |  |  |
 | `layer_mask` |  |  |  |
 | `max_distance` | number |  |  |
-| `mode` | `"cast"` \| `"cast_all"` \| `"overlap"` \| `"check"` \| `"verify"` |  | Default: `"cast"`. |
+| `mode` | `"cast"` \| `"cast_all"` \| `"overlap"` \| `"check"` \| `"verify"` \| `"trajectory"` |  | Default: `"cast"`. |
 | `origin` | array of number |  |  |
 | `point_a` | array of number |  |  |
 | `point_b` | array of number |  |  |
 | `radius` | number |  |  |
 | `rotation` | array[4] of number or object {euler} |  |  |
 | `scene` | integer or string |  |  |
-| `shape` | `"ray"` \| `"sphere"` \| `"box"` \| `"capsule"` \| `"point"` | yes |  |
+| `shape` | `"ray"` \| `"sphere"` \| `"box"` \| `"capsule"` \| `"point"` |  |  |
 | `size` | array[2] of number |  |  |
+| `speed` | number |  |  |
+| `to` | array of number |  |  |
 | `triggers` | `"use_global"` \| `"ignore"` \| `"collide"` |  |  |
 
 
@@ -4586,7 +4594,7 @@ A built-in light look (candle, fire, strobe, fluorescent, rotor, disco...): an a
 
 Group: `lighting` (listed once `tool_groups` enables it, callable either way). Hints: destructive
 
-Bake Mixed lights' shadows, Baked Indirect, light probes and Baked Reflection Probes as a job (edit mode): dirty redoes what is stale (else full), reflection_probes only the probes, clear removes the bake. settings are written first (one undo step). wait:false: a job_id for get_job. Colour, intensity and effects need no bake. Guide: jasper://docs/lighting.
+Bake Mixed shadows, Baked Indirect and probes (Edit only). dirty updates stale data, full rebuilds, reflection_probes captures only, clear deletes. Settings undo as one. wait:false gives job_id for get_job. Colour, intensity and effects need no bake. Vertex AO uses edit_mesh_colors with bake_ao. AO maps use bake_mesh_colors. jasper://docs/lighting.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -4624,31 +4632,32 @@ The scene's bake (when, quality, settings, memory against budgets, indirect, pro
 
 Group: `profiling` (listed once `tool_groups` enables it, callable either way). Hints: read-only
 
-An image of what one pass of the frame wrote (get_gpu_passes lists them): pass index or label (+occurrence), an attachment, mode color|alpha|depth (min-max normalised)|r|g|b. MSAA colour reads its resolve image; swapchain and MSAA depth passes reply preview_unavailable with the reason.
+Capture a pass from get_gpu_passes by index or label. Use visibility for grayscale screen AO. Depth is min-max normalised. MSAA colour uses its resolve image. Swapchain and MSAA depth previews are unavailable.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `attachment` | `"color0"` \| `"color1"` \| `"color2"` \| `"color3"` \| `"depth"` |  | Default color0 (depth when none). |
 | `max_width` | integer (16..1024) |  | Default: `512`. |
-| `mode` | `"color"` \| `"alpha"` \| `"depth"` \| `"r"` \| `"g"` \| `"b"` |  | Default color (depth for depth). |
+| `mode` | `"color"` \| `"alpha"` \| `"depth"` \| `"r"` \| `"g"` \| `"b"` \| `"visibility"` |  | Default color (depth for depth). |
 | `occurrence` | integer (0..4096) |  | With a label: which of its passes. Default: `0`. |
 | `pass` | integer or string | yes | Index or label. |
-| `view` | string or integer |  | game\|scene\|tag. Omitted: the engine's frame (game while playing, else scene). |
+| `view` | string or integer |  | game\|scene\|tag. Omit for the engine's frame. |
 
 
 ### `capture_profile`
 
 *Capture Profile*
 
-Group: `profiling` (listed once `tool_groups` enables it, callable either way). Hints: read-only
+Group: `profiling` (listed once `tool_groups` enables it, callable either way)
 
-Records `frames` frames (views redraw meanwhile), then replies: capture_id, frame/cpu/gpu ms summaries, per-category ms, worst_frame, overhead_note (recorded times include the profiler's cost), `path` when save_path is given (.jetrace.json: Perfetto/chrome://tracing). The frame after arming is skipped. gpu: time passes too.
+Records `frames` frames (views redraw meanwhile), then replies: capture_id, frame/cpu/gpu ms summaries, per-category ms, worst_frame, overhead_note (recorded times include the profiler's cost), `path` when save_path is given (.jetrace.json: Perfetto/chrome://tracing). The frame after arming is skipped. gpu: time passes too. load: time a scene load or Play's startup instead (in Play).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `deep_lua` | boolean |  | A scope per Lua callback. |
 | `frames` | integer (1..600) |  | Default: `120`. |
 | `gpu` | boolean |  | Default: `true`. |
+| `load` | object {scene, startup} |  |  |
 | `save_path` | string |  | Project-relative or absolute. |
 
 
@@ -4658,14 +4667,15 @@ Records `frames` frames (views redraw meanwhile), then replies: capture_id, fram
 
 Group: `profiling` (listed once `tool_groups` enables it, callable either way). Hints: read-only, idempotent
 
-CPU scopes of one frame of a capture (or of the live recording): tree rows {name,depth,total_ms,self_ms,calls} of a thread (default main), flat rows with per-thread totals, or per-thread busy %. Job workers are 'Job Worker #n'.
+CPU scopes of one frame of a capture (or of the live recording): a thread's tree (default main), flat rows with per-thread totals, or per-thread busy %; rows carry Lua GC Alloc. Job workers are 'Job Worker #n'.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `capture_id` | integer |  |  |
 | `filter` | string |  | Name substring. |
-| `frame` | integer or string |  | Index, latest, worst or median. |
+| `frame` | integer or string |  | Index, latest, worst, median or worst_alloc. |
 | `max_rows` | integer (1..1000) |  | Default: `64`. |
+| `sort` | `"time"` \| `"alloc"` |  |  |
 | `thread` | integer or string |  | Name or id. |
 | `view` | `"tree"` \| `"flat"` \| `"threads"` |  | Default: `"tree"`. |
 
@@ -4680,6 +4690,7 @@ Frame-time history (always on, 600 frames; the editor only counts frames it draw
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `asset_loads` | boolean |  | Spikes' asset reads, late loads. |
 | `frames` | integer (0..600) |  | Default: `20`. |
 | `min_frame_ms` | number |  | Spike threshold. |
 | `monitors` | array of string |  | Monitor names. |
@@ -4699,7 +4710,7 @@ The ordered sokol passes of a view's frame: targets, actions, draws, triangles, 
 | `capture_id` | integer |  |  |
 | `include_draws` | boolean |  |  |
 | `max_draws` | integer (1..5000) |  | Default: `200`. |
-| `view` | string or integer |  | game\|scene\|tag. Omitted: the engine's frame (game while playing, else scene). |
+| `view` | string or integer |  | game\|scene\|tag. Omit for the engine's frame. |
 
 
 ### `get_render_stats`
@@ -4714,7 +4725,9 @@ A view's last drawn frame: draws, instances, triangles, vertices, passes, pipeli
 |---|---|---|---|
 | `batch_breaks` | integer (0..100) |  | Lists the first N draws that did not batch and why. |
 | `samples` | integer (1..120) |  |  |
-| `view` | string or integer |  | game\|scene\|tag. Omitted: the engine's frame (game while playing, else scene). |
+| `sort` | `"draws"` \| `"triangles"` \| `"shadow_draws"` |  |  |
+| `top_objects` | integer (0..100) |  | The N costliest GameObjects. |
+| `view` | string or integer |  | game\|scene\|tag. Omit for the engine's frame. |
 
 
 ### `get_vram_report`
@@ -4760,17 +4773,24 @@ Contact sheet of a mesh's detail levels (LOD 0 first) with each level's triangle
 
 Group: `meshes` (listed once `tool_groups` enables it, callable either way)
 
-Write painted vertex colors to a file, as a job: model is a .glb with COLOR_0 (replace_in_scene swaps the Model to it and drops the component), texture a PNG of one target in UV space. Paint with edit_mesh_colors first.
+Export edit_mesh_colors paint as model (.glb) or texture (.png, 1024). ambient_occlusion traces per texel (512, max 4096) and assigns a new .png. Scene adds baked shadow casters. Preview via dry_run, then pass its hash as expected_hash.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
+| `assign` | boolean |  | Default: `true`. |
+| `distance` | number |  | World units. Default: `1`. |
+| `dry_run` | boolean |  |  |
 | `entity` | integer or string | yes |  |
-| `output` | `"model"` \| `"texture"` | yes |  |
+| `expected_hash` | string |  |  |
+| `output` | `"model"` \| `"texture"` \| `"ambient_occlusion"` | yes |  |
 | `padding` | integer (0..64) |  | Default: `4`. |
-| `path` | string | yes | Project-relative. |
+| `path` | string |  | Project-relative. |
+| `rays` | integer (1..4096) |  | Default: `64`. |
 | `replace_in_scene` | boolean |  |  |
 | `scene` | integer or string |  |  |
-| `size` | integer (16..8192) |  | Default: `1024`. |
+| `scope` | `"self"` \| `"scene"` |  | Default: `"self"`. |
+| `seed` | integer (0..4294967295) |  | Default: `0`. |
+| `size` | integer (16..8192) |  |  |
 | `split_hard_edges` | boolean |  | Default: `true`. |
 | `srgb` | boolean |  | Default: `true`. |
 | `target` | integer or object |  |  |

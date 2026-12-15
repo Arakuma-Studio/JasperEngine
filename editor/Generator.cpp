@@ -1750,7 +1750,7 @@ void editor::Generator::writeAgentsFile(const fs::path& projectPath, const fs::p
     const std::string internal = relativeInternalPath.generic_string();
     std::string agentsContent;
     agentsContent += "# JasperEngine Project Context\n\n";
-    agentsContent += "Made with JasperEngine Editor version `" JASPERENGINE_EDITOR_VERSION "`.\n\n";
+    agentsContent += std::string("Made with JasperEngine Editor version `") + JASPERENGINE_EDITOR_VERSION + "`.\n\n";
     agentsContent += "## Working with the editor (MCP)\n\n";
     agentsContent += "Edit scenes, prefabs, UI and project settings, and playtest, with the editor's MCP tools, never by hand-editing "
                      "`*.scene`, `*.prefab` or `project.yaml` (the open editor overwrites them). Server: `jasperengine-editor mcp "

@@ -8,6 +8,7 @@
 #include "io/AssetIOService.h"
 #include "jobs/JobSystem.h"
 #include "jobs/detail/TimedWait.h"
+#include "profiler/LoadTiming.h"
 
 #include "AllocationCounter.h"
 #include "JobsTestUtil.h"
@@ -116,6 +117,31 @@ namespace{
     };
     INSTANTIATE_TEST_SUITE_P(Readers, AssetIO, ::testing::Values(0, 1, 2),
         [](const ::testing::TestParamInfo<int>& info){ return "readers" + std::to_string(info.param); });
+}
+
+// docs/specs/profiler-attribution.md AC11: while load timing records, a queued read is one asset
+// read (on a reader, a waiter or inline), not a second one for the Data::open inside it
+TEST_P(AssetIO, ReadIsRecordedOnceForLoadTiming){
+    loadtiming::resetForTest();
+    loadtiming::leaseRecording(30.0);
+    AssetIOService::ReadRequest request;
+    request.path = dir.write("timed.txt", "twelve bytes");
+    Task<std::string> task = service->submitRead(request, [](std::vector<uint8_t>&& bytes){ return assetIOServiceAsString(bytes); });
+    finish(task);
+    EXPECT_EQ(task.get(), "twelve bytes");
+    const std::vector<loadtiming::AssetRead> reads = loadtiming::reads();
+    size_t matching = 0;
+    for (const loadtiming::AssetRead& read : reads){
+        if (read.path != request.path)
+            continue;
+        matching++;
+        EXPECT_TRUE(read.async);
+        EXPECT_EQ(read.bytes, 12u);
+        EXPECT_GE(read.ms, 0.0);
+        EXPECT_EQ(read.repeat, 1u);
+    }
+    EXPECT_EQ(matching, 1u);
+    loadtiming::resetForTest();
 }
 
 TEST_P(AssetIO, ReadsFileBytesIntoDecodeJob){
