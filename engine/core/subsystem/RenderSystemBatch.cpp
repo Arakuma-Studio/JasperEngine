@@ -1435,7 +1435,7 @@ void RenderSystem::refreshSubmeshTextures(Submesh& submesh, bool receiveLights, 
         ShaderData& shaderData = submesh.shader.get()->shaderData;
         const TextureBindMark bindMark = markTextureBinding();
         if (loadPBRTextures(submesh.material, shaderData, submesh.render, receiveLights, drawnBaseColor(submesh)) &&
-                loadPbrExtTextures(submesh, shaderData, submesh.render) &&
+                loadPbrExtTextures(submesh, submesh.pbrMaps, shaderData, submesh.render) &&
                 bindShaderTextures(libraryBindings, submesh.render, drawnShaderTextures(submesh))){
             submesh.needUpdateTexture = false;
             submesh.needRebindTexture = false;
