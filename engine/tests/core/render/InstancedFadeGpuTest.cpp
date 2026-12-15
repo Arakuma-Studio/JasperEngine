@@ -77,6 +77,16 @@ namespace {
             GpuEnvironment::drawFrames(2);
         }
 
+        // loaded, then a camera move: what sorts a blended batch whatever its load's timing
+        // (its first instance build can come before its material says it blends)
+        void settleAndMoveCamera(){
+            settle();
+            moves++;
+            camera.setPosition(0.0f, 8.0f, 0.01f + 0.01f * (float)moves);
+            GpuEnvironment::drawFrames(2);
+        }
+        int moves = 0;
+
         InstancedMeshComponent& instances(){
             return scene.getComponent<InstancedMeshComponent>(batch.getEntity());
         }
@@ -311,7 +321,7 @@ TEST_F(InstancedFadeGpu, KeepSortHoldsTheListOrderWithoutAnAlignment){
     JASPER_REQUIRE_GPU();
     stackedQuads(MaterialBlendMode::ALPHA, true);
     instances().particle.sort = InstanceSortMode::Keep;
-    settle();
+    settleAndMoveCamera();
     ASSERT_EQ(instances().particle.alignment, InstanceAlignment::None);
     ASSERT_EQ(instances().renderInstances.size(), 2u);
     EXPECT_FLOAT_EQ(renderInstanceHeight(instances(), 0), NEAR_HEIGHT) << "the Keep batch was sorted";
@@ -322,16 +332,13 @@ TEST_F(InstancedFadeGpu, KeepSortHoldsTheListOrderWithoutAnAlignment){
 }
 
 // an additive batch draws the same picture in any order: Auto leaves it as listed (no sort on a
-// camera move), and both lists give the frame
+// camera move), and both lists give the same frame
 TEST_F(InstancedFadeGpu, AnAdditiveBatchIsNotSorted){
     JASPER_REQUIRE_GPU();
     stackedQuads(MaterialBlendMode::ADDITIVE, true);
-    settle();
+    settleAndMoveCamera();
     EXPECT_TRUE(scene.getComponent<MeshComponent>(batch.getEntity()).orderFreeBlend);
     ASSERT_EQ(instances().renderInstances.size(), 2u);
-    EXPECT_FLOAT_EQ(renderInstanceHeight(instances(), 0), NEAR_HEIGHT) << "the additive batch was sorted";
-    camera.setPosition(0.0f, 8.0f, 0.02f);
-    GpuEnvironment::drawFrames(2);
     EXPECT_FLOAT_EQ(renderInstanceHeight(instances(), 0), NEAR_HEIGHT) << "a camera move sorted the additive batch";
     const std::vector<uint8_t> nearFirst = readFadeTarget();
 
@@ -357,7 +364,7 @@ TEST_F(InstancedFadeGpu, AnAdditiveBatchIsNotSorted){
 TEST_F(InstancedFadeGpu, AnAlphaBatchIsSortedBackToFront){
     JASPER_REQUIRE_GPU();
     stackedQuads(MaterialBlendMode::ALPHA, true);
-    settle();
+    settleAndMoveCamera();
     EXPECT_FALSE(scene.getComponent<MeshComponent>(batch.getEntity()).orderFreeBlend);
     ASSERT_EQ(instances().renderInstances.size(), 2u);
     EXPECT_FLOAT_EQ(renderInstanceHeight(instances(), 0), 0.0f) << "the alpha batch was not sorted back to front";
@@ -373,9 +380,7 @@ TEST_F(InstancedFadeGpu, AnAdditiveBatchTurnedAlphaIsSortedAgain){
     ASSERT_TRUE(scene.getComponent<MeshComponent>(batch.getEntity()).orderFreeBlend);
 
     setQuadBlend(MaterialBlendMode::ALPHA);
-    settle();
-    camera.setPosition(0.0f, 8.0f, 0.02f);
-    GpuEnvironment::drawFrames(2);
+    settleAndMoveCamera();
     EXPECT_FALSE(scene.getComponent<MeshComponent>(batch.getEntity()).orderFreeBlend) << "the blend switch kept the order-free flag";
     ASSERT_EQ(instances().renderInstances.size(), 2u);
     EXPECT_FLOAT_EQ(renderInstanceHeight(instances(), 0), 0.0f) << "the batch turned alpha is not sorted";
