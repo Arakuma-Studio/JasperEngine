@@ -294,6 +294,14 @@ struct PlayToolsState {
     // play {input}: what the start's result warns of (scene_override)
     Json replayWarnings = Json::array();
     bool clockOwnedByTests = false;
+    // Where the last send_input ended (its session, total game frames and game time), until the
+    // first Game view screenshot after it (w3::takeInputDriftNext) or a wait / step (serial 0: none)
+    struct InputEnd {
+        uint64_t serial = 0;
+        uint64_t frame = 0;
+        double gameTime = 0.0;
+    } inputEnd;
+    uint64_t holdHintSerial = 0;    // the session whose screenshot hint already gave the auto_pause route
 };
 
 PlayToolsState& state() {
@@ -816,6 +824,17 @@ static Json httpJson() {
             {"cancelled", stats.cancelled}, {"offline", Http::isOfflineSimulated()}, {"last_failures", failures}};
 }
 
+// The accelerometer (send_input accelerometer, the Game view's Tilt), 4 decimals
+static Json accelerationJson() {
+    auto vec = [](const Vector3& v) {
+        auto r = [](float f) { return std::round(f * 10000.0) / 10000.0; };
+        return Json::array({r(v.x), r(v.y), r(v.z)});
+    };
+    return {{"value", vec(Input::peekAcceleration())}, {"device", vec(Input::getDeviceAcceleration())},
+            {"has", Input::hasAccelerometer()}, {"active", Input::isAccelerometerActive()},
+            {"compensate", Input::getCompensateSensors()}};
+}
+
 // The platform side of the running game: lifecycle, frame pacing, orientation, the simulated
 // device and language, and what the game asked the system for (URLs, vibrations)
 Json platformJson() {
@@ -844,7 +863,10 @@ Json platformJson() {
         {"haptics", Platform::getHapticCount()},
         // send_input app view_lost / view_restored of this Play
         {"lifecycle", {{"view_lost", Platform::getViewLostCount()}, {"view_restored", Platform::getViewRestoredCount()},
-                       {"view", Platform::isViewLostSimulated() ? "lost" : "loaded"}}}
+                       {"view", Platform::isViewLostSimulated() ? "lost" : "loaded"}}},
+        // Input.acceleration as the game reads it (read here without starting the sensor) and as
+        // the device gives it; active: the game reads it
+        {"acceleration", accelerationJson()}
     };
     if (Platform::getOpenedUrlCount() > (int)urls.size()) out["opened_url_count"] = Platform::getOpenedUrlCount();
     return out;
@@ -862,6 +884,25 @@ Json safeAreaJson() {
             {"insets", {r(insets.left), r(insets.top), r(insets.right), r(insets.bottom)}},
             {"extra", {r(extra.left), r(extra.top), r(extra.right), r(extra.bottom)}},
             {"device", simulation.device ? Json(simulation.device->id) : Json()}};
+}
+
+std::string takeInputDriftNext(McpContext& ctx) {
+    observeSession(ctx);
+    PlayToolsState& s = state();
+    const PlayToolsState::InputEnd end = s.inputEnd;
+    if (end.serial == 0 || !s.current.active) return {};
+    s.inputEnd = {};
+    const uint64_t frames = Engine::getTotalGameFrames() - std::min(Engine::getTotalGameFrames(), end.frame);
+    if (end.serial != s.current.serial || s.time.autoPause || frames == 0) return {};
+    const std::string seconds = Json(round3(std::max(0.0, Engine::getTotalGameTime() - end.gameTime))).dump();
+    const std::string ran = std::to_string(frames) + " frame(s) (" + seconds + " s of game time) ran between the end of send_input "
+                            "and this image";
+    // the route once a session: an agent that read it needs only the measure after that
+    if (s.holdHintSerial == s.current.serial) return ran + ".";
+    s.holdHintSerial = s.current.serial;
+    return ran + ": the game runs in real time between calls. To catch a short effect, hold it between calls: play {action: "
+           "\"set\", auto_pause: true, fixed_fps: 60}, then send_input with frames_after (the frames to show after the input) "
+           "and screenshot; wait {frames} steps on.";
 }
 
 Json playStateJson(McpContext& ctx) {
@@ -2378,6 +2419,7 @@ void playTool(const CallPtr& call) {
     }
 
     // step: n frames, each a single update of the paused game
+    state().inputEnd = {};
     const int frames = std::clamp(args.value("frames", 1), 1, 600);
     auto done = std::make_shared<int>(0);
     auto finish = [call, done, cursor](const std::string& note) {
@@ -3790,6 +3832,7 @@ void finishInputRun(const std::shared_ptr<InputRun>& run) {
     } else {
         text = "Sent " + std::to_string(run->stepsTotal()) + " input step(s) over " + std::to_string(run->frames()) + " frame(s).";
         if (Engine::isSimulationHeld()) text += " Held again (auto_pause).";
+        state().inputEnd = {state().current.serial, Engine::getTotalGameFrames(), Engine::getTotalGameTime()};
     }
     if (!state().held->empty()) text += " Still held: " + heldInputJson().dump() + " (released at stop or with release_all).";
     for (const Json& target : data.value("targets", Json::array())) {
@@ -3818,7 +3861,11 @@ void sendInputTool(const CallPtr& call) {
     const uint32_t playId = project->getPlaySessionSceneId();
     SceneProject* sp = playId != NULL_PROJECT_SCENE ? project->getScene(playId) : nullptr;
     if (!sp || sp->playState != ScenePlayState::PLAYING) {
-        call->fail(sp ? "The game is " + McpRefs::playStateName(sp->playState) + "; input only reaches a playing game (resume it)."
+        call->fail(sp ? "The game is " + McpRefs::playStateName(sp->playState) + "; input only reaches a playing game (resume it)." +
+                            (sp->playState == ScenePlayState::PAUSED
+                                 ? " To hold the game between calls and still send input, use play {action: \"set\", auto_pause: "
+                                   "true} instead of pause: send_input runs it and it holds again after."
+                                 : "")
                       : "Nothing is playing: start the game with play {action: \"start\"} first.",
                    w3::playStateJson(ctx));
         return;
@@ -3829,6 +3876,7 @@ void sendInputTool(const CallPtr& call) {
         call->fail(hasEvents ? "Pass events or file, not both." : "Pass events (an array of input events) or file (a script .input.json).");
         return;
     }
+    state().inputEnd = {};
     std::shared_ptr<InputRun> run = hasEvents ? buildInputRun(call, args["events"], "events") : buildFileInputRun(call, file);
     if (!run) return;
     ensureMonitor(ctx);
@@ -3884,6 +3932,8 @@ void waitTool(const CallPtr& call) {
         return;
     }
     observeSession(ctx);
+    // the game runs on purpose now: a screenshot after it is not the one right after an input
+    state().inputEnd = {};
     const double seconds = std::clamp(args.value("seconds", 0.0), 0.0, 600.0);
     const double gameSeconds = std::clamp(args.value("game_seconds", 0.0), 0.0, 3600.0);
     const int frames = std::clamp(args.value("frames", 0), 0, 1000000);
@@ -4332,9 +4382,8 @@ void registerPlayTools(McpRegistry& registry) {
         tool.title = "Play Mode";
         tool.description =
             "start: saves only your scenes, builds C++; returns state + problems (isError: "
-            "build/script errors). stop: restores edit state. step: `frames` while paused."
-            "\nClock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause (runs in "
-            "wait/send_input/step), render.";
+            "build/script errors).\nClock (any action; set = only it; kept): time_scale, fixed_fps, auto_pause "
+            "(holds the game between calls for short effects; send_input/wait/step run it), render.";
         tool.inputSchema = object({
             {"action", stringEnum("", {"start", "stop", "restart", "pause", "resume", "step", "set"})},
             {"scene", sceneRef("start: default start scene.")},
@@ -4544,18 +4593,18 @@ void registerPlayTools(McpRegistry& registry) {
         tool.name = "send_input";
         tool.title = "Send Input";
         tool.description =
-            "Input into the running game. events in order, {type, ...} (first action: default):\nkey: key "
+            "Input into the running game. events in order, {type, ...} (first action default):\nkey: key "
             "(space, a, f1), action press|down|up, hold_frames (2; 0: same frame), hold_ms, mods "
-            "[shift,ctrl,alt,super]\ntext: text, per_unit (per UTF-16 unit); ime: text, cursor; ime_commit: text; ime_cancel\n"
-            "mouse_leave, mouse_enter\nmouse: action click|double_click|down|up|move|drag|scroll, x, y (default: "
-            "pointer), button left|right|middle, to [x,y] + steps (drag), dx, dy (scroll; move w/o x, y)\ntouch: action "
-            "tap|start|move|end|cancel|swipe, pointer, x, y, to\ntarget/to_target: UI Document CSS selector"
+            "[shift,ctrl,alt,super]\ntext: text, per_unit (UTF-16 units); ime: text, cursor; ime_commit: text; ime_cancel\n"
+            "mouse_leave, mouse_enter\nmouse: action click|double_click|down|up|move|drag|scroll, x, y (default "
+            "pointer), button left|right|middle, to [x,y], steps (drag), dx, dy (scroll; move w/o x, y)\ntouch: action "
+            "tap|start|move|end|cancel|swipe, pointer, x, y, to\ntarget/to_target: UI CSS selector"
             "\ngamepad: gamepad (0), button (a, dpad_up) + action, or axis (left_x..right_trigger) + "
             "value, x, y/target: warp cursor, or action connect|disconnect\ninput_action: name Map/Action, action press|down|up|value, value\naction|axis|axis_delta: name + "
             "phase (press|down|up)|value|delta\napp: action pause|resume|focus_lost|focus_gained|low_memory|hide|show|view_lost|view_restored|orientation "
-            "(+orientation)|back\nwait: frames, ms, or until (Lua; frames caps)\nshot: name. release_all.\n"
+            "(+orientation)|back\naccelerometer: x, y, z (g)\nwait: frames, ms, or until (Lua; frames caps)\nshot: name. release_all.\n"
             "space: canvas px, normalized/safe_area 0..1, view = Game view px. "
-            "down holds until up/release_all.";
+            "down holds until up.";
         tool.inputSchema = object({
             {"events", Json{{"type", "array"}, {"minItems", 1}, {"maxItems", 500}, {"items", eventItem}}},
             {"file", string("Script .input.json.")},

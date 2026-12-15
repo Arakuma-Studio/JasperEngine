@@ -152,6 +152,18 @@ namespace jasperengine::editor::platform {
     // a target API level below kGooglePlayMinTargetSdk (W-ANDROID-TARGET-SDK), a 32-bit ABI without
     // its 64-bit pair (W-ANDROID-64-BIT). Both build routes warn, Play does the refusing
     std::vector<BuildWarning> googlePlayWarnings(const AndroidProjectSettings& settings);
+    // The documented limits of a native debug symbols upload, in bytes: 800 MB (Play Console Help,
+    // support.google.com/googleplay/android-developer/answer/9848633) and 1.6 GB
+    // (developer.android.com/build/include-native-symbols). Neither source says compressed or uncompressed, so the
+    // build warns past either reading; whether Play refuses such a bundle is not known
+    constexpr uint64_t kPlaySymbolsLimitCompressed = 800'000'000;
+    constexpr uint64_t kPlaySymbolsLimitUncompressed = 1'600'000'000;
+    // W-ANDROID-SYMBOLS-SIZE for an App Bundle whose native debug symbols (BUNDLE-METADATA/
+    // com.android.tools.build.debugsymbols/) are over kPlaySymbolsLimitCompressed compressed in the bundle or over
+    // kPlaySymbolsLimitUncompressed uncompressed; none when within both. A warning: the build goes on
+    std::vector<BuildWarning> bundleSymbolsSizeWarnings(uint64_t compressed, uint64_t uncompressed);
+    // those of each App Bundle (.aab) a build made (an APK carries no debug symbols)
+    std::vector<BuildWarning> bundleSymbolsSizeWarnings(const std::vector<std::filesystem::path>& packages);
     // the bytes of each ABI's native libraries in a player runtime's android/ (lib/<abi>/*.so):
     // what an APK of that ABI carries, stored (Build Settings shows the package sizes from it)
     std::vector<std::pair<std::string, uint64_t>> androidLibrarySizes(const std::filesystem::path& runtimeAndroidDir,

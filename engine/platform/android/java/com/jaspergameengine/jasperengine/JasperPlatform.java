@@ -75,10 +75,19 @@ public final class JasperPlatform {
 		OrientationEventListener orientation;
 		DisplayManager displays;
 		DisplayManager.DisplayListener display;
+		// the rotation read again after a display change (see onDisplayChanged)
+		Handler handler;
+		Runnable reread;
+		int rereadsLeft;
 		// a PowerManager.OnThermalStatusChangedListener (API 29), and the PowerManager it was added to
 		PowerManager power;
 		Object thermal;
 	}
+
+	// after a display change the rotation is read every ROTATION_REREAD_MS for ROTATION_REREADS
+	// reads (2 s): the activity's view of the display follows the display's own change
+	private static final int ROTATION_REREAD_MS = 100;
+	private static final int ROTATION_REREADS = 20;
 
 	// each live activity's (the UI thread's: the lifecycle calls)
 	private static final Map<Activity, Listeners> listeners = new IdentityHashMap<>();
@@ -166,7 +175,7 @@ public final class JasperPlatform {
 	public static void onCreate(final Activity activity) {
 		final Listeners own = new Listeners();
 		listeners.put(activity, own);
-		updateDisplayRotation(activity);
+		updateDisplayRotation(activity, "create");
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
 			try {
 				Thermal.register(activity, own);
@@ -188,6 +197,8 @@ public final class JasperPlatform {
 			own.safeAreaGlobal = new ViewTreeObserver.OnGlobalLayoutListener() {
 				@Override
 				public void onGlobalLayout() {
+					// a rotation re-lays the window out once the activity has the new turn
+					updateDisplayRotation(activity, "layout");
 					updateSafeAreaInfo(activity);
 				}
 			};
@@ -202,11 +213,27 @@ public final class JasperPlatform {
 		DisplayManager displays = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
 		if (displays != null) {
 			own.displays = displays;
+			own.handler = new Handler(Looper.getMainLooper());
+			own.reread = new Runnable() {
+				@Override public void run() {
+					updateDisplayRotation(activity, "reread");
+					if (--own.rereadsLeft > 0) own.handler.postDelayed(this, ROTATION_REREAD_MS);
+				}
+			};
 			own.display = new DisplayManager.DisplayListener() {
 				@Override public void onDisplayAdded(int displayId) {}
 				@Override public void onDisplayRemoved(int displayId) {}
 				@Override public void onDisplayChanged(int displayId) {
-					updateDisplayRotation(activity);
+					updateDisplayRotation(activity, "display change");
+					// The activity's Display reports the rotation "corresponding to the activity"
+					// (Display.getRotation), which can reach the activity after this callback: here it
+					// may still be the previous turn. It is read again in onConfigurationChanged (a
+					// quarter turn) and on every layout pass, and, as the fallback for a half turn on a
+					// window that gets neither a configuration change nor a layout pass (a display with
+					// no cutout), every ROTATION_REREAD_MS for 2 s after the change
+					own.rereadsLeft = ROTATION_REREADS;
+					own.handler.removeCallbacks(own.reread);
+					own.handler.postDelayed(own.reread, ROTATION_REREAD_MS);
 					// the cutout moves with a rotation: read again once the window has its new insets
 					View decor = activity.getWindow().getDecorView();
 					if (decor != null) {
@@ -222,8 +249,14 @@ public final class JasperPlatform {
 		}
 	}
 
+	// a quarter turn is a configuration change (configChanges keeps the activity): its view of the
+	// display has the new rotation here
+	public static void onConfigurationChanged(Activity activity) {
+		updateDisplayRotation(activity, "configuration change");
+	}
+
 	public static void onResume(Activity activity) {
-		updateDisplayRotation(activity);
+		updateDisplayRotation(activity, "resume");
 		Listeners own = listeners.get(activity);
 		if (own != null && own.orientation != null && own.orientation.canDetectOrientation()) {
 			own.orientation.enable();
@@ -255,6 +288,9 @@ public final class JasperPlatform {
 		}
 		if (own.displays != null && own.display != null) {
 			own.displays.unregisterDisplayListener(own.display);
+		}
+		if (own.handler != null && own.reread != null) {
+			own.handler.removeCallbacks(own.reread);
 		}
 	}
 
@@ -304,13 +340,19 @@ public final class JasperPlatform {
 		return activity.getWindowManager().getDefaultDisplay();
 	}
 
-	private static void updateDisplayRotation(Activity activity) {
+	// `source` names which read delivered a change (a debug line: which of the rereads a device needs)
+	private static void updateDisplayRotation(Activity activity, String source) {
 		try {
+			int rotation;
 			switch (display(activity).getRotation()) {
-				case Surface.ROTATION_90: displayRotation = 90; break;
-				case Surface.ROTATION_180: displayRotation = 180; break;
-				case Surface.ROTATION_270: displayRotation = 270; break;
-				default: displayRotation = 0; break;
+				case Surface.ROTATION_90: rotation = 90; break;
+				case Surface.ROTATION_180: rotation = 180; break;
+				case Surface.ROTATION_270: rotation = 270; break;
+				default: rotation = 0; break;
+			}
+			if (rotation != displayRotation) {
+				Log.d(TAG, "display rotation " + rotation + " read in " + source);
+				displayRotation = rotation;
 			}
 		} catch (RuntimeException e) {
 			Log.e(TAG, "Failed to read the display rotation", e);

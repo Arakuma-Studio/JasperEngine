@@ -5,12 +5,11 @@
 
 #include "bundle/LuaBytecode.h"
 #include "io/AtomicFile.h"
+#include "io/watch/SharedFileReader.h"
 #include "script/LuaReload.h"
 #include "util/FileUtils.h"
 
 #include <algorithm>
-#include <fstream>
-#include <iterator>
 
 namespace jasperengine::editor {
 
@@ -79,9 +78,10 @@ bool compileLuaTree(const std::filesystem::path& luaDir, bool stripLineNumbers, 
     const lua_bytecode::DebugInfo mode = stripLineNumbers ? lua_bytecode::DebugInfo::StripAll : lua_bytecode::DebugInfo::KeepLineNumbers;
     for (const fs::path& file : files) {
         const std::string relative = FileUtils::pathToGenericUtf8(file.lexically_relative(luaDir));
-        std::ifstream in(file, std::ios::binary);
-        const std::string source = in ? std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()) : std::string();
-        if (!in || in.bad()) {
+        // read and closed before the bytecode replaces it: Windows refuses to replace a file this
+        // process still holds open for reading (a sharing violation)
+        std::string source;
+        if (!SharedFileReader::readAll(file, source)) {
             error = "cannot read " + relative;
             return false;
         }

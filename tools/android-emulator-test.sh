@@ -521,10 +521,9 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             fi
             taskrelaunched=""
             # each mode in turn on the instance the previous one left; the run lines must alternate
-            # (started, ended, started...): clear-task adds one ended and one started to the lines before
-            # it, the yielding modes none (what came before counts as it came: the system may make the
-            # activity again on its own after the cold start, e.g. a configuration change at boot)
+            # (started, ended, started...): one more started a mode
             relaunches=0
+            # the run lines of a logcat, and whether two runs overlapped (the --quit-relaunch check too)
             run_lines() { grep -E "I/JasperEngine: engine run (started|ended)" "$1" | sed -E "s/.*engine run (started|ended).*/\1/" | tr "\n" " " || true; }
             two_at_once() { [[ " $1" == *" started started "* || " $1" == *" ended ended "* || " $1" == " ended "* ]]; }
             # turns the line really reports on the plain cold start first (a game whose orientation is
@@ -594,7 +593,11 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 waits="$(grep -c "I/JasperEngine: MainActivity .* it starts once that one is destroyed (no native side until then)" "$DIR/logcat.txt" || true)"
                 # (the ready line comes once a process: a new engine run makes a new view, its Graphics: line)
                 readies="$(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true)"
-                expected_runs="$(run_lines "$DIR/logcat.txt")"
+                # the runs so far: the system may have relaunched the activity before (a configuration change
+                # it does not handle, e.g. Config changes=80000000 right after boot), a run each time; this mode
+                # checks its own runs only, and a relaunch during it still fails
+                expected_runs="$(grep -E "I/JasperEngine: engine run (started|ended)" "$DIR/logcat.txt" | sed -E "s/.*engine run (started|ended).*/\1/" | tr "\n" " ")"
+                [[ "$expected_runs" == *"started " ]] || expected_runs+="started "
                 pid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
                 relaunches=$((relaunches + 1))
                 case "$mode" in
@@ -639,7 +642,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 after="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
                 # the histories of the tasks (other lines name records too: an orientation request, a finished one)
                 instances="$(grep -E "^ *\* Hist +#[0-9]+: ActivityRecord\{[0-9a-f]+ u[0-9]+ $PACKAGE/[^ ]*MainActivity " "$DIR/activities-$mode.txt" | wc -l | tr -d " ")"
-                runs="$(run_lines "$DIR/logcat.txt")"
+                runs="$(grep -E "I/JasperEngine: engine run (started|ended)" "$DIR/logcat.txt" | sed -E "s/.*engine run (started|ended).*/\1/" | tr "\n" " ")"
                 if [[ -n "$crashes" ]]; then
                     taskrelaunched="CRASH        after the $mode relaunch"
                 elif [[ -z "$after" || "$after" != "$pid" ]]; then

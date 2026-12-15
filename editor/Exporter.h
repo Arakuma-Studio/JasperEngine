@@ -283,6 +283,9 @@ namespace jasperengine::editor {
         // a failed build's errors (the first BuildErrorLog::kMaxKept, unique) and how many there were
         std::vector<BuildDiagnostic> errors;
         size_t errorCount = 0;
+        // the log of an attempt the export gave up and retried ends at this log id (the prebuilt engine library its
+        // configure refused, then the engine built from source): its errors are not the build's; 0 none
+        uint64_t abandonedLogId = 0;
     };
 
     // The Emscripten SDK a Web build uses. No emcmake wrapper (emcmake.bat would run through

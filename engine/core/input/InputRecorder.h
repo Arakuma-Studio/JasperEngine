@@ -37,6 +37,7 @@ namespace jasperengine::input {
         Pause, Resume, FocusLost, FocusGained, LowMemory, Orientation, Hide, Show,
         Forced,     // an action the interpreter forced (input_action, action, axis): code is its ActionType
         Back,       // Engine::systemBack from a source no other record carries: code is its BackSource
+        Acceleration,   // an accelerometer sample: x, y and value are its x, y, z (g, device frame)
     };
 
     // One event at an entry point. Points are engine (view) pixels at the site; the recorder keeps
@@ -76,6 +77,13 @@ namespace jasperengine::input {
     inline RecordedEvent axisRecord(int gamepad, int axis, float value){
         RecordedEvent e = RecordedEvent::of(RecordKind::GamepadAxis, axis, static_cast<int16_t>(gamepad));
         e.value = value;
+        return e;
+    }
+
+    // a frame keeps its last sample, and a sample that does not change the value is not kept
+    inline RecordedEvent accelerationRecord(float x, float y, float z){
+        RecordedEvent e = RecordedEvent::of(RecordKind::Acceleration, 0, 0, x, y);
+        e.value = z;
         return e;
     }
 

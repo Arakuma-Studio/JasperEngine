@@ -2855,6 +2855,14 @@ OVERRIDES.update({
     ('Audio', 'getMusicPosition'): {
         'doc': ['Where the music is on its beat grid (bar and beat 1-based, 0 before the first beat); nil without music or tempo.'],
         'overloads': [([], 'MusicPosition?')]},
+    ('Audio', 'getMusicSmoothTime'): {
+        'doc': ['getMusicTime moving smoothly between the device\'s mix callbacks, for visuals only (never schedule from it):',
+                'up to one device block behind what was mixed, not latency-compensated (AudioSystem.getOutputLatency).',
+                'Equal to getMusicTime on the deterministic and null drivers.'],
+        'overloads': [([], 'number')]},
+    ('Audio', 'getMusicSmoothPosition'): {
+        'doc': ['getMusicPosition moving smoothly between the device\'s mix callbacks, for a beat animation: as getMusicSmoothTime.'],
+        'overloads': [([], 'MusicPosition?')]},
     # docs/specs/ambience-zones.md R14
     ('Audio', 'setAmbience'): {
         'doc': ['Plays these Sound Events (a path or GUID, a list of them; {} is silence) as the ambience in place of the',
@@ -3081,6 +3089,8 @@ PROPERTY_OVERRIDES = {
     ('Device', 'gpuQuirks'): ('string[]', True),
     # Wear on Skeleton: a GameObject or its id; nil when the model wears its own skeleton
     ('Model', 'rootBoneSource'): ('GameObject|nil', False),
+    # Removed Parts (#1061): the node paths the next load leaves out (a copy)
+    ('Model', 'removedParts'): ('string[]', True),
     # the Particle System module views (binding/stubs/ParticleSystemModules.lua, from
     # tools/gen_particle_stubs.py): live views, not copies
     **{('ParticleSystem', _m): ('ParticleSystem' + _m[0].upper() + _m[1:] + 'Module', False) for _m in (

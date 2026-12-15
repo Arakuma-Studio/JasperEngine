@@ -173,6 +173,7 @@ namespace jasperengine::editor {
         std::vector<std::string> m_excludedFolders;
         char m_excludedFolderInput[256] = {0};
         int m_androidPackageFormatIndex = 0;   // apk, aab
+        int m_androidDebugSymbolsIndex = 0;    // androidDebugSymbols: full, symbol_table, none
         fs::path m_androidKeystorePath;
         char m_androidKeystoreAliasBuffer[128] = {0};
         char m_androidDebugPackageSuffixBuffer[64] = {0};

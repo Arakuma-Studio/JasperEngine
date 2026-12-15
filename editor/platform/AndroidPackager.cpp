@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -391,6 +392,39 @@ std::vector<BuildWarning> googlePlayWarnings(const AndroidProjectSettings& setti
     if (settings.abiArmeabiV7a && !settings.abiArm64V8a) {
         warnings.push_back({"W-ANDROID-64-BIT", "armeabi-v7a without arm64-v8a: Google Play refuses a 32-bit ABI without its 64-bit one; "
                                                 "select arm64-v8a in Project Settings > Android > Architectures"});
+    }
+    return warnings;
+}
+
+std::vector<BuildWarning> bundleSymbolsSizeWarnings(uint64_t compressed, uint64_t uncompressed) {
+    if (compressed <= kPlaySymbolsLimitCompressed && uncompressed <= kPlaySymbolsLimitUncompressed) return {};
+    const auto mb = [](uint64_t bytes) {
+        char text[64];
+        std::snprintf(text, sizeof(text), "%.1f MB (%llu bytes)", static_cast<double>(bytes) / 1e6, static_cast<unsigned long long>(bytes));
+        return std::string(text);
+    };
+    return {{"W-ANDROID-SYMBOLS-SIZE",
+             "the App Bundle's native debug symbols are " + mb(compressed) + " compressed in the bundle and " + mb(uncompressed) +
+                 " uncompressed. The documented limits for a native debug symbols file are 800 MB (Play Console Help, "
+                 "support.google.com/googleplay/android-developer/answer/9848633) and 1.6 GB (developer.android.com/build/include-native-symbols); "
+                 "neither says whether compressed or uncompressed. To upload less, set Project Settings > Player > Android > Debug Symbols "
+                 "to Public (function names only); the build keeps the full symbols in .jasperengine/symbols either way"}};
+}
+
+std::vector<BuildWarning> bundleSymbolsSizeWarnings(const std::vector<fs::path>& packages) {
+    std::vector<BuildWarning> warnings;
+    for (const fs::path& package : packages) {
+        if (package.extension() != ".aab") continue;
+        ZipReader zip;
+        std::string error;
+        if (!zip.open(package, error)) continue;
+        uint64_t compressed = 0, uncompressed = 0;
+        for (const ZipEntryInfo& entry : zip.entries()) {
+            if (entry.directory || entry.name.rfind("BUNDLE-METADATA/com.android.tools.build.debugsymbols/", 0) != 0) continue;
+            compressed += entry.compressedSize;
+            uncompressed += entry.size;
+        }
+        for (BuildWarning& warning : bundleSymbolsSizeWarnings(compressed, uncompressed)) warnings.push_back(std::move(warning));
     }
     return warnings;
 }
