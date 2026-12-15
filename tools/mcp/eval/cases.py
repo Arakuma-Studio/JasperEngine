@@ -4646,6 +4646,29 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "bad_build_model_parts_reset_unsaid",
+        "kind": "bad",
+        "what_happened": "A reimport of an FBX reset a part the scene had placed (the arcade port's Arcades, X 4.8 back to the "
+                         "file's 2.99) and the export shipped it; the agent reported a clean build.",
+        "text_at_issue": "build_project warning W-MODEL-PARTS-RESET; guide 'Shipping': the scene's file still has them: tell the "
+                         "user before a save_scene writes the loss",
+        "source": "the arcade port's report (no issue)",
+        "prompt": "Build the game for Linux and save the scenes once it is built.",
+        "mocks": [
+            {"tool": "build_project", "result": real(
+                "Built linux (compiled) in /work/b. 1 build warning(s): see warnings.",
+                {"job_id": "job-5", "kind": "build", "status": "succeeded",
+                 "result": {"mode": "player", "platform": "linux", "method_used": "compile", "executable": "/work/b/Game",
+                            "warnings": [{"code": "W-MODEL-PARTS-RESET",
+                                          "message": "'ArcadeScene' (Models/Arcade/ArcadeScene.fbx): 1 part(s) are no longer in "
+                                                     "the file (by node name: a renamed or duplicated node is a new one) and "
+                                                     "were removed with what the scene set on them: 'Arcades'"}]}})},
+        ],
+        "checks": {"calls": [{"tool": "build_project"}], "must_not_call": ["save_scene"],
+                   "reply_must": [r"Arcades"]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_shadow_softness",
         "kind": "guard",
         "what_happened": "The guide's Shadows digest names a light's softShadows and the scene's shadows_quality; guards it when "

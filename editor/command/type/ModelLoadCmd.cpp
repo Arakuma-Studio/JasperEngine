@@ -561,6 +561,16 @@ void editor::ModelLoadCmd::finalizeLoad(){
     if (savedSubmeshOverrides) scene->getSystem<MeshSystem>()->applySubmeshOverrides(savedSubmeshOverrides->overrides, entity, newModel);
     syncMaterialLinks(scene, newModel);
 
+    if (pairingParts || droppedPartValues > 0) {
+        reportReimport(scene, newModel);
+    }
+    // a reimport that kept the parts and changed none of their values changed nothing the scene
+    // (or a prefab instance) stores: the meshes come from the file
+    const bool keptAsTheyWere = pairingParts && !takeKeptParts(scene, newModel) && addedLinks.empty() && droppedLinks.empty();
+    if (keptAsTheyWere) {
+        return;
+    }
+
     sceneProject->isModified = true;
 
     // The model's file, node mappings and the mesh it built are the instance's now
@@ -739,6 +749,295 @@ void editor::ModelLoadCmd::keepTransform(bool position, bool rotation, bool scal
     keepScale = scale;
 }
 
+void editor::ModelLoadCmd::keepParts(std::shared_ptr<const ModelImportNodes> nodes){
+    keptNodes = std::move(nodes);
+}
+
+bool editor::ModelLoadCmd::canPairParts(const ModelComponent& model) const{
+    const std::shared_ptr<tinygltf::Model> from = pairedFrom ? pairedFrom : model.gltfModel;
+    if (!keptNodes || !from) {
+        return false;
+    }
+    ModelImportNodes loaded;
+    FbxImporter::readNodes(*from, loaded);
+    // Collapse Single Root turned on or off moves every node: rebuilt, with its relayout (spec S94 F51)
+    if ((loaded.collapsedRoot >= 0) != (keptNodes->collapsedRoot >= 0)) {
+        return false;
+    }
+    // the same nodes pair one to one; other nodes only without a skin or a clip, whose bones and
+    // tracks the pairing cannot carry
+    return loaded.sameNodes(*keptNodes) ||
+        (loaded.skins == 0 && loaded.animations == 0 && keptNodes->skins == 0 && keptNodes->animations == 0);
+}
+
+bool editor::ModelLoadCmd::pairParts(SceneProject* sceneProject, ModelComponent& model){
+    Scene* scene = sceneProject->scene;
+    const ModelImportNodes& file = *keptNodes;
+    ModelImportNodes loaded;
+    FbxImporter::readNodes(*pairedFrom, loaded);
+    const bool hierarchy = !model.nodesIdMapping.empty();
+    const std::map<int, Entity> oldParts = hierarchy ? model.nodesIdMapping : model.meshNodesMapping;
+    partMoves.clear();
+    pairedParts.clear();
+    createdParts.clear();
+    removedPartNames.clear();
+    movedChildNames.clear();
+
+    // new node -> the GameObject that stands for it: the same index for the same nodes, else the
+    // node of the same name, a name each file has once (a duplicate or empty name, and a renamed
+    // node, cannot be told apart: its part is removed and the new node's made)
+    std::map<int, Entity> paired;
+    std::vector<Entity> removed;
+    const bool sameNodes = loaded.sameNodes(file);
+    std::unordered_map<std::string, int> oldCount, newCount, newIndex;
+    for (const std::string& name : loaded.names) oldCount[name]++;
+    for (const std::string& name : file.names) newCount[name]++;
+    for (size_t i = 0; i < file.names.size(); i++) {
+        if (!file.names[i].empty() && newCount[file.names[i]] == 1) newIndex[file.names[i]] = static_cast<int>(i);
+    }
+    for (const auto& [idx, part] : oldParts) {
+        if (!scene->isEntityCreated(part)) continue;
+        int target = -1;
+        if (sameNodes) {
+            target = idx;
+        } else if (idx >= 0 && idx < static_cast<int>(loaded.names.size()) && !loaded.names[idx].empty() && oldCount[loaded.names[idx]] == 1) {
+            auto found = newIndex.find(loaded.names[idx]);
+            if (found != newIndex.end() && file.meshes[found->second] == loaded.meshes[idx]) target = found->second;
+        }
+        if (target >= 0 && !paired.count(target)) {
+            paired[target] = part;
+        } else {
+            removed.push_back(part);
+        }
+    }
+    for (const auto& node : paired) pairedParts.push_back(node.second);
+
+    // where a GameObject of node i hangs by default: the GameObject of its parent node, else the
+    // model (a collapsed root's children hang from the model)
+    auto parentsOf = [](const ModelImportNodes& nodes) {
+        std::vector<int> parents(nodes.children.size(), -1);
+        for (size_t i = 0; i < nodes.children.size(); i++) {
+            for (int child : nodes.children[i]) {
+                if (child >= 0 && child < static_cast<int>(parents.size()) && static_cast<int>(i) != nodes.collapsedRoot) parents[child] = static_cast<int>(i);
+            }
+        }
+        return parents;
+    };
+    const std::vector<int> oldParents = parentsOf(loaded);
+    const std::vector<int> newParents = parentsOf(file);
+    std::unordered_map<Entity, Entity> oldDefaultParent;
+    for (const auto& [idx, part] : oldParts) {
+        const int parent = hierarchy && idx >= 0 && idx < static_cast<int>(oldParents.size()) ? oldParents[idx] : -1;
+        auto mapped = oldParts.find(parent);
+        oldDefaultParent[part] = parent >= 0 && mapped != oldParts.end() ? mapped->second : entity;
+    }
+    auto moveTo = [&](Entity child, Entity parent, bool keepWorld) {
+        const Transform& transform = scene->getComponent<Transform>(child);
+        partMoves.push_back({child, transform.parent, {transform.position, transform.rotation, transform.scale}});
+        scene->addEntityChild(parent, child, keepWorld);
+    };
+
+    // what hangs on a removed part: a kept part goes to the model until its node's parent takes
+    // it, a GameObject of the user's to the model where it stands
+    const std::unordered_set<Entity> removedSet(removed.begin(), removed.end());
+    const std::unordered_set<Entity> pairedSet(pairedParts.begin(), pairedParts.end());
+    std::vector<Entity> hung;
+    for (Entity candidate : sceneProject->entities) {
+        const Transform* transform = scene->findComponent<Transform>(candidate);
+        if (transform && !removedSet.count(candidate) && removedSet.count(transform->parent)) hung.push_back(candidate);
+    }
+    std::sort(hung.begin(), hung.end(), [scene](Entity a, Entity b) {
+        return ProjectUtils::getTransformIndex(scene, a) < ProjectUtils::getTransformIndex(scene, b);
+    });
+    for (Entity child : hung) {
+        const bool part = pairedSet.count(child) > 0;
+        if (!part) movedChildNames.push_back(scene->getEntityName(child));
+        moveTo(child, entity, !part);
+    }
+    std::vector<Entity> removedRoots;
+    for (Entity part : removed) {
+        removedPartNames.push_back(scene->getEntityName(part));
+        if (!removedSet.count(scene->getComponent<Transform>(part).parent)) removedRoots.push_back(part);
+    }
+    std::sort(removedRoots.begin(), removedRoots.end(), [scene](Entity a, Entity b) {
+        return ProjectUtils::getTransformIndex(scene, a) < ProjectUtils::getTransformIndex(scene, b);
+    });
+    if (!removedRoots.empty()) {
+        oldSubEntitiesDeleteCmd = new DeleteEntityCmd(project, sceneId, removedRoots, true);
+        if (!oldSubEntitiesDeleteCmd->execute()) {
+            delete oldSubEntitiesDeleteCmd;
+            oldSubEntitiesDeleteCmd = nullptr;
+            return false;
+        }
+    }
+
+    if (!hierarchy) {
+        // the flat layout's loader makes the new nodes' parts, with the file's values
+        model.meshNodesMapping = paired;
+        return true;
+    }
+    model.nodesIdMapping = paired;
+    model.meshNodesMapping.clear();
+    for (const auto& [idx, part] : paired) {
+        if (file.meshes[idx]) model.meshNodesMapping[idx] = part;
+    }
+    // a new node's GameObject (its values once the file is loaded), as buildGLTFNodeHierarchy makes it
+    for (size_t i = 0; i < file.names.size(); i++) {
+        const int idx = static_cast<int>(i);
+        if (paired.count(idx) || (idx == file.collapsedRoot && !file.meshes[i])) continue;
+        const Entity node = scene->createUserEntity();
+        if (node == NULL_ENTITY) return false;
+        scene->addComponent<Transform>(node);
+        scene->setEntityName(node, file.names[i].empty() ? "Node " + std::to_string(i) : file.names[i]);
+        if (file.meshes[i]) {
+            scene->addComponent<MeshComponent>(node);
+            model.meshNodesMapping[idx] = node;
+        }
+        model.nodesIdMapping[idx] = node;
+        createdParts.push_back(node);
+        scene->addEntityChild(entity, node, false);
+    }
+    // every node under its parent's GameObject: a kept one only where the file had put it
+    const std::unordered_set<Entity> created(createdParts.begin(), createdParts.end());
+    for (const auto& [idx, node] : model.nodesIdMapping) {
+        const int parent = newParents[static_cast<size_t>(idx)];
+        auto mapped = model.nodesIdMapping.find(parent);
+        const Entity wanted = parent >= 0 && mapped != model.nodesIdMapping.end() ? mapped->second : entity;
+        const Transform& transform = scene->getComponent<Transform>(node);
+        if (created.count(node)) {
+            if (transform.parent != wanted) scene->addEntityChild(wanted, node, false);
+            continue;
+        }
+        const Entity wasDefault = oldDefaultParent[node];
+        const bool atDefault = transform.parent == wasDefault || (removedSet.count(wasDefault) && transform.parent == entity);
+        if (atDefault && transform.parent != wanted) moveTo(node, wanted, false);
+    }
+    return true;
+}
+
+void editor::ModelLoadCmd::recordKeptParts(Scene* scene, const ModelComponent& model){
+    keptParts.clear();
+    std::shared_ptr<MeshSystem> meshes = scene->getSystem<MeshSystem>();
+    const bool hierarchy = !model.nodesIdMapping.empty();
+    for (const auto& [node, part] : hierarchy ? model.nodesIdMapping : model.meshNodesMapping) {
+        const Transform* transform = scene->findComponent<Transform>(part);
+        if (!transform) continue;
+        KeptPart kept;
+        kept.part = part;
+        kept.hierarchy = hierarchy;
+        // the parse the part was loaded from (the source import or its cook): the same space as its values
+        kept.oldRest = meshes->getModelPartRest(model.gltfModel, node, hierarchy);
+        kept.before = {transform->position, transform->rotation, transform->scale};
+        kept.after = kept.before;
+        keptParts.push_back(kept);
+    }
+}
+
+bool editor::ModelLoadCmd::takeKeptParts(Scene* scene, const ModelComponent& model){
+    std::shared_ptr<MeshSystem> meshes = scene->getSystem<MeshSystem>();
+    const bool hierarchy = !model.nodesIdMapping.empty();
+    const std::map<int, Entity>& nodes = hierarchy ? model.nodesIdMapping : model.meshNodesMapping;
+    std::unordered_set<Entity> kept;
+    bool changed = false;
+    for (KeptPart& part : keptParts) {
+        kept.insert(part.part);
+        Transform* transform = scene->isEntityCreated(part.part) ? scene->findComponent<Transform>(part.part) : nullptr;
+        if (!transform) {
+            changed = true;   // removed: its node is gone
+            continue;
+        }
+        if (!keptPartsTaken) {
+            // the node the part stands for in the new file
+            auto node = std::find_if(nodes.begin(), nodes.end(), [&](const auto& entry) { return entry.second == part.part; });
+            if (node != nodes.end()) {
+                MeshSystem::takePartTransform(*transform, part.oldRest, meshes->getModelPartRest(model.gltfModel, node->first, part.hierarchy));
+            }
+            part.after = {transform->position, transform->rotation, transform->scale};
+        } else {
+            transform->position = part.after.position;
+            transform->rotation = part.after.rotation;
+            transform->scale = part.after.scale;
+            transform->needUpdate = true;
+        }
+        changed = changed || !(part.after.position == part.before.position) || !(part.after.rotation == part.before.rotation) ||
+            !(part.after.scale == part.before.scale);
+    }
+    keptPartsTaken = true;
+    // a GameObject the load made for a new node takes the file's values whole (the flat layout's
+    // loader gave them already)
+    for (const auto& [idx, node] : nodes) {
+        if (kept.count(node)) continue;
+        changed = true;
+        if (std::find(createdParts.begin(), createdParts.end(), node) == createdParts.end()) {
+            createdParts.push_back(node);
+        } else if (hierarchy) {
+            Transform& transform = scene->getComponent<Transform>(node);
+            meshes->getModelPartRest(model.gltfModel, idx, true).decompose(transform.position, transform.scale, transform.rotation);
+            transform.needUpdate = true;
+        }
+    }
+    return changed || !partMoves.empty();
+}
+
+void editor::ModelLoadCmd::restoreKeptParts(Scene* scene){
+    for (auto move = partMoves.rbegin(); move != partMoves.rend(); ++move) {
+        if (scene->isEntityCreated(move->entity) && scene->isEntityCreated(move->oldParent)) {
+            attachLocal(scene, move->entity, move->oldParent, move->pose);
+        }
+    }
+    for (const KeptPart& part : keptParts) {
+        Transform* transform = scene->isEntityCreated(part.part) ? scene->findComponent<Transform>(part.part) : nullptr;
+        if (!transform) continue;
+        transform->position = part.before.position;
+        transform->rotation = part.before.rotation;
+        transform->scale = part.before.scale;
+        transform->needUpdate = true;
+    }
+}
+
+void editor::ModelLoadCmd::unpairParts(Scene* scene){
+    // what execute did before the load: none of it is in the scene's list yet
+    for (Entity part : createdParts) {
+        if (scene->isEntityCreated(part)) scene->destroyEntity(part);
+    }
+    createdParts.clear();
+    if (oldSubEntitiesDeleteCmd) {
+        oldSubEntitiesDeleteCmd->undo();
+        delete oldSubEntitiesDeleteCmd;
+        oldSubEntitiesDeleteCmd = nullptr;
+    }
+    if (pairingParts) {
+        restoreKeptParts(scene);
+    }
+}
+
+void editor::ModelLoadCmd::reportReimport(Scene* scene, const ModelComponent& model){
+    // once: a redo does what the first run said
+    if (keptPartsTaken) {
+        return;
+    }
+    const std::string name = "'" + scene->getEntityName(entity) + "' (" + model.filename.str() + ")";
+    std::string line;
+    if (droppedPartValues > 0) {
+        line = name + ": its nodes changed and it has skins or clips, so its parts were rebuilt: the values the scene set on " +
+            std::to_string(droppedPartValues) + " of them are the file's now";
+        droppedPartValues = 0;
+    } else if (!removedPartNames.empty()) {
+        std::string names;
+        for (const std::string& part : removedPartNames) names += (names.empty() ? "'" : ", '") + part + "'";
+        line = name + ": " + std::to_string(removedPartNames.size()) + " part(s) are no longer in the file (by node name: a renamed or "
+            "duplicated node is a new one) and were removed with what the scene set on them: " + names;
+        if (!movedChildNames.empty()) {
+            line += "; " + std::to_string(movedChildNames.size()) + " GameObject(s) hung on them moved to the model where they stand";
+        }
+    }
+    if (line.empty()) {
+        return;
+    }
+    Log::warn("%s", line.c_str());
+    project->noteModelReloadWarning(line);
+}
+
 void editor::ModelLoadCmd::finishPendingLoad(){
     if (!asyncPending){
         return;
@@ -883,13 +1182,37 @@ bool editor::ModelLoadCmd::execute(){
 
     // Only a reload that would throw away a local arrangement keeps the mesh children and
     // refreshes their geometry in place. Everything else rebuilds, so node changes still apply.
-    reuseHierarchy = sameModelFile && !mergeStaticMeshesChanged && !switchesLayout
-        && model.nodesIdMapping.empty() && ProjectUtils::hasCustomMeshParenting(scene, entity);
+    // A reimport keeps the GameObjects of the nodes it still has, in every layout (keepParts).
+    pairingParts = sameModelFile && !isNewModel && !mergeStaticMeshesChanged && !switchesLayout && canPairParts(model);
+    reuseHierarchy = sameModelFile && !mergeStaticMeshesChanged && !switchesLayout && (pairingParts ||
+        (model.nodesIdMapping.empty() && ProjectUtils::hasCustomMeshParenting(scene, entity)));
 
     reusedEntities.clear();
-    if (reuseHierarchy) {
+    if (reuseHierarchy && !pairingParts) {
         for (const auto& node : model.meshNodesMapping) {
             reusedEntities.push_back(node.second);
+        }
+    }
+    if (firstExecution && pairingParts) {
+        pairedFrom = model.gltfModel;
+        recordKeptParts(scene, model);
+    }
+    // a reimport the pairing cannot take (nodes changed with skins or clips) rebuilds: the parts
+    // holding a value the scene set are counted, as the rebuild drops those values
+    if (firstExecution && keptNodes && !pairingParts && sameModelFile && model.gltfModel) {
+        ModelImportNodes loaded;
+        FbxImporter::readNodes(*model.gltfModel, loaded);
+        if ((loaded.collapsedRoot >= 0) == (keptNodes->collapsedRoot >= 0)) {
+            std::shared_ptr<MeshSystem> meshes = scene->getSystem<MeshSystem>();
+            const bool hierarchy = !model.nodesIdMapping.empty();
+            for (const auto& [node, part] : hierarchy ? model.nodesIdMapping : model.meshNodesMapping) {
+                const Transform* placed = scene->findComponent<Transform>(part);
+                if (!placed) continue;
+                if (MeshSystem::restFields(*placed, meshes->getModelPartRest(model.gltfModel, node, hierarchy)) !=
+                        (MeshSystem::ROOT_POSITION | MeshSystem::ROOT_ROTATION | MeshSystem::ROOT_SCALE)) {
+                    droppedPartValues++;
+                }
+            }
         }
     }
 
@@ -933,6 +1256,13 @@ bool editor::ModelLoadCmd::execute(){
         oldSubEntityRoots = collectModelDeleteRoots(scene, model);
     }
     prefabUndo.capture(project, sceneId, entity);
+    if (pairingParts && !pairParts(sceneProject, model)) {
+        unpairParts(scene);
+        scene->getComponent<ModelComponent>(entity) = Stream::decodeModelComponent(oldModel);
+        restoreRetargets(scene);
+        unparkEntities(sceneProject);
+        return false;
+    }
     if (!oldSubEntityRoots.empty()) {
         // Unity: loading a model on a prefab instance's GameObject is an instance edit: its old
         // nodes that are prefab GameObjects become removed GameObject overrides, the new ones
@@ -991,11 +1321,7 @@ bool editor::ModelLoadCmd::execute(){
     ProjectUtils::releaseMeshResources(scene, entity, scene->getComponent<MeshComponent>(entity));
     scene->getComponent<MeshComponent>(entity) = Stream::decodeMeshComponent(oldMesh);
     scene->getComponent<ModelComponent>(entity) = Stream::decodeModelComponent(oldModel);
-    if (oldSubEntitiesDeleteCmd) {
-        oldSubEntitiesDeleteCmd->undo();
-        delete oldSubEntitiesDeleteCmd;
-        oldSubEntitiesDeleteCmd = nullptr;
-    }
+    unpairParts(scene);
     restoreRetargets(scene);
     unparkEntities(sceneProject);
     if (createEntityCmd) {
@@ -1031,7 +1357,8 @@ void editor::ModelLoadCmd::undo(){
         detachRetargets(scene);
 
         ModelComponent& model = scene->getComponent<ModelComponent>(entity);
-        std::vector<Entity> newSubEntityRoots = collectModelDeleteRoots(scene, model);
+        // a pairing reload removes only the GameObjects it made (below)
+        std::vector<Entity> newSubEntityRoots = pairingParts ? std::vector<Entity>() : collectModelDeleteRoots(scene, model);
         if (reuseHierarchy) {
             // The kept children stay, so only the nodes this load added are removed
             newSubEntityRoots.erase(std::remove_if(newSubEntityRoots.begin(), newSubEntityRoots.end(),
@@ -1043,6 +1370,21 @@ void editor::ModelLoadCmd::undo(){
             DeleteEntityCmd newSubEntitiesDeleteCmd(project, sceneId, newSubEntityRoots, true);
             newSubEntitiesDeleteCmd.execute();
         }
+    }
+
+    // the GameObjects a pairing reload made for new nodes (those under another of them go with it)
+    if (pairingParts) {
+        const std::unordered_set<Entity> made(createdParts.begin(), createdParts.end());
+        std::vector<Entity> madeRoots;
+        for (Entity part : createdParts) {
+            const Transform* transform = scene->isEntityCreated(part) ? scene->findComponent<Transform>(part) : nullptr;
+            if (transform && !made.count(transform->parent)) madeRoots.push_back(part);
+        }
+        if (!madeRoots.empty()) {
+            DeleteEntityCmd madeDeleteCmd(project, sceneId, madeRoots, true);
+            madeDeleteCmd.execute();
+        }
+        createdParts.clear();
     }
 
     restoreMaterialLinks();
@@ -1060,6 +1402,10 @@ void editor::ModelLoadCmd::undo(){
     }
     restoreRetargets(scene);
     unparkEntities(sceneProject);
+    if (pairingParts) {
+        restoreKeptParts(scene);
+        ProjectUtils::sortEntitiesByTransformOrder(scene, sceneProject->entities);
+    }
 
     sceneProject->isModified = wasModified;
 
@@ -1084,6 +1430,7 @@ size_t editor::ModelLoadCmd::memoryBytes() const{
         (oldSubEntitiesDeleteCmd ? oldSubEntitiesDeleteCmd->memoryBytes() : 0) +
         (createEntityCmd ? createEntityCmd->memoryBytes() : 0) +
         reusedEntities.capacity() * sizeof(Entity) + parkedEntities.capacity() * sizeof(ParkedEntity) +
-        movedParts.capacity() * sizeof(MovedPart) +
+        movedParts.capacity() * sizeof(MovedPart) + keptParts.capacity() * sizeof(KeptPart) +
+        partMoves.capacity() * sizeof(PartMove) + (pairedParts.capacity() + createdParts.capacity()) * sizeof(Entity) +
         (linksBefore.capacity() + droppedLinks.capacity() + addedLinks.capacity()) * sizeof(MaterialLink);
 }
