@@ -14308,6 +14308,7 @@ RenderSystem::SceneInputDetails RenderSystem::getSceneInputDetails(){
     for (const auto& entry : secondaryViews)
         usage.targets += (uint32_t)entry.second->sceneInputTargets.size();
 #endif
+    usage.targetsCreated = sceneInputStats.targetsCreated;
     usage.depthPrograms = sceneDepthPrograms;
     usage.colorRedirect = sceneColorRedirect;
     return usage;
