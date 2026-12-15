@@ -3,6 +3,7 @@
 
 #include "preset/Preset.h"
 #include "Stream.h"
+#include "audio/AudioCookSettings.h"
 #include "util/BuildGlob.h"
 #include "export/SizeBudget.h"
 #include "pixelart/PixelColor.h"
