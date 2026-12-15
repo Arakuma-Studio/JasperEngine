@@ -4,6 +4,7 @@
 #include "Generator.h"
 #include "RepositoryUrl.h"
 #include "io/watch/FileWatcher.h"
+#include "io/watch/SharedFileReader.h"
 #include "script/DataAsset.h"
 #include "object/FluidSimulation.h"
 #include "component/PrefabComponent.h"
@@ -2005,9 +2006,9 @@ void writeLuaRc(const fs::path& projectPath, const std::string& library, const s
         return;
     }
 
-    std::ifstream input(file, std::ios::binary);
-    std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-    if (!input && !input.eof()) {
+    // read and closed before the merge replaces it (Windows refuses to replace a file still open)
+    std::string text;
+    if (!SharedFileReader::readAll(file, text)) {
         Out::warning("Could not read .luarc.json; leaving it unchanged.");
         return;
     }
