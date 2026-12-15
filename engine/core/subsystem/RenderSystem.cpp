@@ -9296,6 +9296,11 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     }
     attempt.succeeded = true;
     mesh.orderFreeBlend = orderFreeBlend;
+    // its instances were listed before this load said it blends: sorted once now, not at the
+    // camera's next move
+    if (instmesh && instanceSortMode(*instmesh, mesh) == InstanceSortMode::ByDistance){
+        instmesh->needUpdateInstances = true;
+    }
 
     // what its shaders read of the scene (phase 3): the camera passes drawing it make them
     uint32_t sceneInputs = 0;

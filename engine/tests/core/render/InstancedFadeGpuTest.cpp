@@ -13,7 +13,8 @@
 //   instances inside it, and the fade cuts and shrinks under SSR too (its G-buffer has it).
 // - an Instanced Mesh's own sort (particle.sort, set by code) holds whatever its alignment; a
 //   batch whose blend commutes (additive, multiply, writing no depth) is not sorted by its Auto
-//   sort, and is sorted again once its material blends with alpha.
+//   sort, and is sorted again once its material blends with alpha;
+// - a blended batch listed before its load said it blends was not sorted until the camera moved.
 // glcore and Vulkan.
 
 #include "Engine.h"
@@ -384,6 +385,19 @@ TEST_F(InstancedFadeGpu, AnAdditiveBatchTurnedAlphaIsSortedAgain){
     EXPECT_FALSE(scene.getComponent<MeshComponent>(batch.getEntity()).orderFreeBlend) << "the blend switch kept the order-free flag";
     ASSERT_EQ(instances().renderInstances.size(), 2u);
     EXPECT_FLOAT_EQ(renderInstanceHeight(instances(), 0), 0.0f) << "the batch turned alpha is not sorted";
+    const std::vector<int> pixel = centrePixel();
+    EXPECT_GT(pixel[0], pixel[1]) << "the near quad does not draw over the far one";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// a blended batch is sorted by its load, with no camera move: it was listed before its load said
+// it blends, and kept that order (the far quad over the near one) until the camera moved
+TEST_F(InstancedFadeGpu, AnAlphaBatchIsSortedByItsLoad){
+    JASPER_REQUIRE_GPU();
+    stackedQuads(MaterialBlendMode::ALPHA, true);
+    settle();
+    ASSERT_EQ(instances().renderInstances.size(), 2u);
+    EXPECT_FLOAT_EQ(renderInstanceHeight(instances(), 0), 0.0f) << "the loaded alpha batch keeps its list order";
     const std::vector<int> pixel = centrePixel();
     EXPECT_GT(pixel[0], pixel[1]) << "the near quad does not draw over the far one";
     EXPECT_NO_ENGINE_ERRORS();
