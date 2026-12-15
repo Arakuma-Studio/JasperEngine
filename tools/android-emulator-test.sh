@@ -65,6 +65,16 @@
 #                       (HOME), kill its process (am kill, as Android does to a backgrounded app)
 #                       and launch it again; the expected lines are then checked on the new
 #                       process only (SaveGame's slot survives: tools/test-projects/savegame)
+#   --quit-relaunch MODE  once the engine's ready line is in (or a line contains --quit-at TEXT),
+#                       press Back, which the game answers by quitting (Engine.quit: the activity
+#                       finishes; tools/test-projects/app-quit), wait for the engine run to end, then
+#                       start the game again with the launcher's intent. new-process: the quit
+#                       game's process ended and the relaunch runs in a new one, whose screen
+#                       matches the first run's (quit-relaunch.png against quit-cold.png); same-process:
+#                       the process lived on and the relaunch is a second engine run in it. Both need
+#                       one engine run at a time (started, ended, started) and a new view. A tap then
+#                       lands on the relaunched game (its lines go in --expect)
+#   --quit-at TEXT      with --quit-relaunch: press Back once a line contains TEXT
 #   --locale-change TAG once the expected lines are in, set the system language to TAG
 #                       (`adb shell cmd locale set-system-locales`, falling back to the app's own
 #                       locales, `cmd locale set-app-locales`) while the game runs, and require its
@@ -197,6 +207,8 @@ PLAIN_START=0
 VIEW_LOSS=0
 ONCES=()
 KILL_AFTER=""
+QUIT_RELAUNCH=""
+QUIT_AT=""
 LOCALE_CHANGE=""
 IME_AFTER=""
 IME_EDITOR_INFO=""
@@ -232,6 +244,10 @@ while [[ $# -gt 0 ]]; do
         --view-loss) VIEW_LOSS=1; shift ;;
         --once) ONCES+=("$2"); shift 2 ;;
         --kill-relaunch-after) KILL_AFTER="$2"; shift 2 ;;
+        --quit-relaunch)
+            [[ "$2" == new-process || "$2" == same-process ]] || { echo "android-emulator-test: --quit-relaunch takes new-process or same-process (got $2)" >&2; exit 2; }
+            QUIT_RELAUNCH="$2"; shift 2 ;;
+        --quit-at) QUIT_AT="$2"; shift 2 ;;
         --locale-change) LOCALE_CHANGE="$2"; shift 2 ;;
         --ime) IME_AFTER="$2"; shift 2 ;;
         --ime-editor-info) IME_EDITOR_INFO="$2"; shift 2 ;;
@@ -327,7 +343,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
     -e APK="$APK_IN" -e BUNDLETOOL="$BUNDLETOOL_IN" -e OUT="/src/$OUT" -e ORDERED="$ORDERED" -e TIMEOUT="$TIMEOUT" -e SECONDS_TO_RUN="$SECONDS_TO_RUN" \
     -e TWO_FINGER_TAP="$TWO_FINGER_TAP" -e TAP_AFTER="$TAP_AFTER" -e RELAUNCH="$RELAUNCH" -e TASK_RELAUNCH="$TASK_RELAUNCH" -e TASK_RELAUNCH_AFTER="$TASK_RELAUNCH_AFTER" -e TASK_RELAUNCH_AT="$TASK_RELAUNCH_AT" -e PLAIN_START="$PLAIN_START" -e VIEW_LOSS="$VIEW_LOSS" -e READY="$READY" -e LOCALE_CHANGE="$LOCALE_CHANGE" \
     -e IME_AFTER="$IME_AFTER" -e IME_EDITOR_INFO="$IME_EDITOR_INFO" \
-    -e EXPECT_NATIVE_CRASH="$EXPECT_NATIVE_CRASH" -e KILL_AFTER="$KILL_AFTER" \
+    -e EXPECT_NATIVE_CRASH="$EXPECT_NATIVE_CRASH" -e KILL_AFTER="$KILL_AFTER" -e QUIT_RELAUNCH="$QUIT_RELAUNCH" -e QUIT_AT="$QUIT_AT" \
     -e SCENES="${SCENES[*]+"${SCENES[*]}"}" -e SETPROPS="$SETPROP_LINES" -e PUSHES="$PUSH_LINES" -e SCREENSHOT_ON_PRESENT="$([[ -n "$GOLDEN" ]] && echo 1 || echo 0)" \
     -e GPU="${EMULATOR_GPU:-swangle_indirect}" \
     -e BOOT_TIMEOUT="${EMULATOR_BOOT_TIMEOUT:-600}" -e MEMORY="${EMULATOR_MEMORY:-3072}" -e CORES="${EMULATOR_CORES:-4}" \
@@ -632,6 +648,78 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             touch "$DIR/.probed" "$DIR/.relaunched"
             touch "$DIR/.probed" "$DIR/.relaunched"
 
+            # the game quits by itself (Back: its Engine.onBack calls Engine.quit), then the launcher
+            # starts it again: in a new process, or (same-process) as a second engine run in the old one
+            quitrelaunched=""
+            if [[ -n "$QUIT_RELAUNCH" ]]; then
+                start=$SECONDS
+                until adb logcat -d -v tag | grep -qF -- "${QUIT_AT:-I/JasperEngine: Engine ready:}"; do
+                    (( SECONDS - start > TIMEOUT )) && break
+                    sleep 1
+                done
+                # frames of the first run: the picture the relaunched game must show again
+                sleep 4
+                adb exec-out screencap -p > "$DIR/quit-cold.png" 2>/dev/null || true
+                pid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
+                log "Back: the game quits (Engine.quit); then the launcher starts it again"
+                adb shell input keyevent 4
+                start=$SECONDS
+                until adb logcat -d -v tag | grep -q "I/JasperEngine: engine run ended"; do
+                    (( SECONDS - start > TIMEOUT )) && break
+                    sleep 1
+                done
+                # a process that ends goes within moments of its run
+                start=$SECONDS
+                while [[ -n "$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")" ]] && (( SECONDS - start < 10 )); do
+                    sleep 1
+                done
+                quitpid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
+                adb logcat -d -v tag > "$DIR/logcat-quit.txt"
+                views="$(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat-quit.txt" || true)"
+                adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n "$activity" \
+                    > "$DIR/quit-relaunch.txt" 2>&1 || true
+                start=$SECONDS
+                while true; do
+                    sleep 2
+                    adb logcat -d -v tag > "$DIR/logcat.txt"
+                    adb logcat -d -v threadtime > "$DIR/logcat-full.txt"
+                    crashes="$(grep -E "FATAL EXCEPTION|Fatal signal|>>> $PACKAGE <<<" "$DIR/logcat-full.txt" | head -10 || true)"
+                    [[ -n "$crashes" ]] && break
+                    (( $(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true) > views )) && break
+                    (( SECONDS - start > TIMEOUT )) && break
+                done
+                # frames of the relaunched game (its scene loads after its view), then a tap on it
+                [[ -z "$crashes" ]] && sleep 10
+                adb exec-out screencap -p > "$DIR/quit-relaunch.png" 2>/dev/null || true
+                adb shell input tap 540 1200
+                sleep 3
+                adb logcat -d -v tag > "$DIR/logcat.txt"
+                adb logcat -d -v threadtime > "$DIR/logcat-full.txt"
+                crashes="$(grep -E "FATAL EXCEPTION|Fatal signal|>>> $PACKAGE <<<" "$DIR/logcat-full.txt" | head -10 || true)"
+                after="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
+                runs="$(grep -E "I/JasperEngine: engine run (started|ended)" "$DIR/logcat.txt" | sed -E "s/.*engine run (started|ended).*/\1/" | tr "\n" " ")"
+                if [[ -n "$crashes" ]]; then
+                    quitrelaunched="CRASH        after the quit and the relaunch"
+                elif ! grep -q "I/JasperEngine: engine run ended" "$DIR/logcat-quit.txt"; then
+                    quitrelaunched="MISSING      the engine run ending after Back (I/JasperEngine: engine run ended; the game quits on Back?)"
+                elif [[ -z "$after" ]]; then
+                    quitrelaunched="NOT RUNNING  $PACKAGE after the relaunch"
+                elif [[ "$runs" != "started ended started " ]]; then
+                    quitrelaunched="MISSING      one engine run at a time across the quit (wanted: started ended started; got: ${runs:-no run lines})"
+                elif (( $(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true) <= views )); then
+                    quitrelaunched="MISSING      a new view after the relaunch (I/JasperEngine: Graphics:)"
+                elif [[ "$QUIT_RELAUNCH" == new-process && -n "$quitpid" ]]; then
+                    quitrelaunched="NOT ENDED    process $quitpid lived on after the game quit (the relaunch: process $after)"
+                elif [[ "$QUIT_RELAUNCH" == new-process && "$after" == "$pid" ]]; then
+                    quitrelaunched="MISSING      a new process for the relaunch (still $pid)"
+                elif [[ "$QUIT_RELAUNCH" == same-process && "$after" != "$pid" ]]; then
+                    quitrelaunched="MISSING      the relaunch in the process of the quit game (pid $pid; after the quit: ${quitpid:-none}; now $after)"
+                else
+                    quitrelaunched="found        quit, then relaunched in $( [[ "$QUIT_RELAUNCH" == new-process ]] && echo "a new process ($pid ended, now $after)" || echo "the same process $pid" ): one engine run at a time ($runs)"
+                fi
+                log "quit and relaunch: pid $pid, after the quit ${quitpid:-none}, after the relaunch ${after:-none}; runs: $runs"
+            fi
+
             if [[ -n "$KILL_AFTER" ]]; then
                 start=$SECONDS
                 until adb logcat -d -v tag | grep -qF -- "$KILL_AFTER"; do
@@ -819,6 +907,10 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 echo "$taskrelaunched" >> "$DIR/result.txt"
                 [[ "$taskrelaunched" == found* ]] || result=1
             fi
+            if [[ -n "$quitrelaunched" ]]; then
+                echo "$quitrelaunched" >> "$DIR/result.txt"
+                [[ "$quitrelaunched" == found* ]] || result=1
+            fi
             while IFS= read -r once; do
                 [[ -z "$once" ]] && continue
                 n="$(grep -c -F -- "$once" "$DIR/logcat.txt" || true)"
@@ -937,6 +1029,26 @@ if [[ -n "$TASK_RELAUNCH" && $status -ne 2 ]]; then
         fi
         sed "s/^/SURVIVOR     /" "$dir/task-relaunch-check.txt" | tee -a "$dir/result.txt" | sed "s/^/android-emulator-test: /"
         if (( check_status )); then echo "FAIL (survivor screen)" >> "$dir/result.txt"; (( status == 0 )) && status=1; fi
+    done
+fi
+
+# the game relaunched in a new process after its quit starts again: its screen is the first run's
+# (the cold screenshot is that golden, scaled and written first; the golden check's tolerance)
+if [[ "$QUIT_RELAUNCH" == new-process && $status -ne 2 ]]; then
+    dirs=("$ROOT/$OUT")
+    if (( ${#SCENES[@]} )); then dirs=(); for scene in "${SCENES[@]}"; do dirs+=("$ROOT/$OUT/$scene"); done; fi
+    for dir in "${dirs[@]}"; do
+        check_status=0
+        if [[ -s "$dir/quit-cold.png" && -s "$dir/quit-relaunch.png" ]]; then
+            python3 "$ROOT/tools/android-screen-check.py" "$dir/quit-cold.png" --golden "$dir/quit-cold-golden.png" --update --min-detail 0.005 \
+                > "$dir/quit-cold-check.txt" 2>&1 || true
+            python3 "$ROOT/tools/android-screen-check.py" "$dir/quit-relaunch.png" --golden "$dir/quit-cold-golden.png" --min-detail 0.005 \
+                > "$dir/quit-relaunch-check.txt" || check_status=$?
+        else
+            echo "no screenshot before the quit or after the relaunch" > "$dir/quit-relaunch-check.txt"; check_status=1
+        fi
+        sed "s/^/RELAUNCHED   /" "$dir/quit-relaunch-check.txt" | tee -a "$dir/result.txt" | sed "s/^/android-emulator-test: /"
+        if (( check_status )); then echo "FAIL (relaunched screen)" >> "$dir/result.txt"; (( status == 0 )) && status=1; fi
     done
 fi
 
