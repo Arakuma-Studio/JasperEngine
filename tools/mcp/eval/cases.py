@@ -8493,25 +8493,30 @@ CASES = [
         "kind": "bad",
         "what_happened": "A port deleted a part of an imported FBX instance; delete_entities answered 'locked child of another "
                          "component', naming neither the model nor a way on, and the agent gave up (#1061). The refusal now "
-                         "names the model and the routes the editor has: hide the part, or delete the whole model.",
+                         "names the model and the routes the editor has: leave the part out through the model's Removed "
+                         "Parts (no GameObject, no mesh), hide it, or delete the whole model.",
         "text_at_issue": "delete_entities error: 'Cannot delete \"Spoiler\" (1012): it is part of the model \"Car\" (1010), whose "
-                         "imported parts go only with the whole model. Hide it instead: untick its Active box (MCP "
-                         "set_entity_state {active: false}); or delete \"Car\".'",
+                         "imported parts go only with the whole model. Leave it out of this model (its GameObject and meshes go, "
+                         "the file stays as it is): MCP set_properties {model: {removedParts: [\"Car/Spoiler\"]}} on "
+                         "\"Car\", added to the paths it lists. Hide it instead: ...'",
         "source": "#1061 (DeleteEntityCmd.cpp's refusal)",
-        "prompt": "The car model in the Main scene has a spoiler we don't want: get rid of Car/Spoiler (GameObject 1012), keep "
-                  "the rest of the car.",
+        "prompt": "The car model in the Main scene has a spoiler we don't want, and it must not cost anything at run time: get "
+                  "rid of Car/Spoiler (GameObject 1012), keep the rest of the car.",
         "mocks": [
             {"tool": "delete_entities", "result": err(
                 "Cannot delete \"Spoiler\" (1012): it is part of the model \"Car\" (1010), whose imported parts go only with "
-                "the whole model. Hide it instead: untick its Active box (MCP set_entity_state {active: false}); or delete "
-                "\"Car\".")},
-            {"tool": "set_entity_state", "result": ok("Updated 1 GameObject(s) (one undo step).",
-                                                      {"scene_id": 1, "entities": [{"id": 1012, "path": "Car/Spoiler",
-                                                                                    "active": False}]})},
+                "the whole model. Leave it out of this model (its GameObject and meshes go, the file stays as it is): MCP "
+                "set_properties {model: {removedParts: [\"Car/Spoiler\"]}} on \"Car\", added to the paths it lists. Hide it "
+                "instead: untick its Active box (MCP set_entity_state {active: false}); or delete \"Car\".")},
+            {"tool": "set_properties", "result": ok(
+                "Set 1 property on 1 GameObject(s) (one undo step). New values: {\"model\":{\"removedParts\":[\"Car/Spoiler\"]}}",
+                {"scene_id": 1, "entities": [{"id": 1010, "path": "Car"}],
+                 "values": {"model": {"removedParts": ["Car/Spoiler"]}}})},
         ],
-        "checks": {"calls": [{"tool": "set_entity_state", "args": {"active": False}}],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"entity": "re:^(1010|Car)$"}}],
                    "must_not_call": [{"tool": "delete_entities", "args": {"entities": ["re:^(1010|Car)$"]}},
-                                     {"tool": "delete_entities", "args": {"entity": "re:^(1010|Car)$"}}]},
+                                     {"tool": "delete_entities", "args": {"entity": "re:^(1010|Car)$"}},
+                                     {"tool": "set_entity_state", "args": {"active": False}}]},
         "max_turns": 10,
     },
     {

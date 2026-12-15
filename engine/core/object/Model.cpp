@@ -550,6 +550,14 @@ bool Model::isPreserveHierarchy() const{
     return getComponent<ModelComponent>().preserveHierarchy;
 }
 
+void Model::setRemovedParts(const std::vector<std::string>& parts){
+    getComponent<ModelComponent>().removedParts = parts;
+}
+
+std::vector<std::string> Model::getRemovedParts() const{
+    return getComponent<ModelComponent>().removedParts;
+}
+
 int Model::getAnimationCount() const{
     return static_cast<int>(getComponent<ModelComponent>().animations.size());
 }

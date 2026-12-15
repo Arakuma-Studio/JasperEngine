@@ -299,6 +299,13 @@ namespace jasperengine::editor{
         // file. Null when `property` is not one of them.
         static bool isLoadOption(const std::string& property);
         static Command* setLoadOption(Project* project, uint32_t sceneId, Entity entity, const std::string& property, bool value);
+        // Removed Parts (#1061): the Model's removedParts set to `parts`, with the reload that applies
+        // it in the same undo step (the other parts keep their GameObjects and what the scene set on
+        // them; a part taken off the list comes back with the file's values). Null with `error` (the
+        // reason and what to do) when the list cannot apply: a prefab instance, a merged or baked
+        // model, a kept skin's bone, the last mesh, a part the model's own clips animate
+        static Command* setRemovedParts(Project* project, uint32_t sceneId, Entity entity, const std::vector<std::string>& parts,
+                                        std::string& error);
     };
 
 }

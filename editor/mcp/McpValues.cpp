@@ -3364,6 +3364,21 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
         error = "The scene is not loaded.";
         return nullptr;
     }
+    // Removed Parts (#1061): the list and the reload that applies it, one step
+    if (component == ComponentType::ModelComponent && propertyName == "removedParts") {
+        std::vector<std::string> parts;
+        bool strings = value.is_array();
+        for (size_t i = 0; strings && i < value.size(); i++) {
+            strings = value[i].is_string();
+            if (strings) parts.push_back(value[i].get<std::string>());
+        }
+        if (!strings) {
+            error = "removedParts is a list of node paths relative to the model (strings, as get_model_info's nodes name them), "
+                    "e.g. [\"Car/Spoiler\"]; [] brings every part back.";
+            return nullptr;
+        }
+        return ModelLoadCmd::setRemovedParts(project, sceneId, entity, parts, error);
+    }
     if (component == ComponentType::LatticeComponent &&
         (propertyName == "resolutionX" || propertyName == "resolutionY" || propertyName == "resolutionZ")) {
         // alone it would leave the offsets laid out for the old grid

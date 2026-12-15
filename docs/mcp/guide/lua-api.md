@@ -2802,7 +2802,9 @@ intervalMs, loop)`, plus Action: `start()`, `pause()`, `stop()`, `isRunning()`,
 `findAnimation(name)`, `playAnimation(indexOrName [, fadeTime])`, `stopAnimations(fadeTime)`,
 `getBone(indexOrName)`, `getMorphWeight(indexOrName)`, `setMorphWeight(indexOrName, w)`,
 `resetToBindPose()`, `enabled` (rw), `filename` (ro, the file it loaded), `preserveHierarchy` (rw: set it
-before `loadModel` to give every node of the file its own GameObject), `getAnimationCount()`,
+before `loadModel` to give every node of the file its own GameObject), `removedParts` (rw, a table of node paths
+such as `{"Car/Spoiler"}`: set it before `loadModel` and those nodes and everything under them get no GameObject and
+no mesh; the file is still read whole), `getAnimationCount()`,
 `getPoseAnimator()` (the model's PoseAnimator, added when missing),
 `getHumanoidInfo()` (`{humanoid, animationType ("generic"/"humanoid"), humanScale, missing = {slot names},
 extraMapped, error?}`: its Avatar; nil without bones), `rootBoneSource` (rw: the GameObject, set as a GameObject or its id, whose
