@@ -788,3 +788,7 @@ Decisions taken while implementing (branch `gaps/camera-shake`, both phases):
     TouchArea + 1, and the on-screen controls test no longer requires TouchArea to be last. The
     shake/follow line of the agent guide is under "Feature guides". The stochastic-tiling re-save
     failure seen on the earlier main (acba2fadf) passes on this merge.
+22. **Deviation: Camera Follow obstacle avoidance.** The non-goal "collision or occlusion avoidance"
+    is reversed for the Camera Follow by `docs/specs/indicators-camera-avoidance-stick-response.md`
+    (Avoid Obstacles, Radius, Layers, Min Distance, Recover Time), at the owner's request. Blending,
+    priorities, composer framing and spline dollies stay non-goals.

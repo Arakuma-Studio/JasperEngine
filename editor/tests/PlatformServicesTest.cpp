@@ -29,8 +29,10 @@
 #include "support/SystemTestAccess.h"
 
 #include <filesystem>
+#include <functional>
 
 #include <chrono>
+#include <cstdarg>
 #include <cmath>
 #include <cstdio>
 #include <thread>
@@ -92,6 +94,20 @@ namespace {
         }
         void setKeepScreenOn(bool keepOn) override { keepScreenOn.push_back(keepOn); }
         void applyFramePacing(const FramePacing& pacing) override { pacings.push_back(pacing); }
+        void platformLog(const int type, const char* fmt, va_list args) override {
+            if (type != D_LOG_WARN) return;
+            char text[1024];
+            std::vsnprintf(text, sizeof(text), fmt, args);
+            warnings.push_back(text);
+        }
+        std::vector<std::string> warnings;
+        // the warnings containing `needle` (the engine's logger delivers on its own thread)
+        size_t warningCount(const std::string& needle) {
+            ::jasperengine::Logger::flush();
+            size_t n = 0;
+            for (const std::string& w : warnings) if (w.find(needle) != std::string::npos) n++;
+            return n;
+        }
 
     protected:
         bool platformOpenURL(const std::string& url) override {
@@ -265,7 +281,15 @@ TEST(PlatformRules, AndroidRequestedOrientationOfEveryMask) {
         else expectedUnsupported = true;
         EXPECT_EQ(value, expected) << "mask " << (int)mask;
         EXPECT_EQ(unsupported, expectedUnsupported) << "mask " << (int)mask;
+        EXPECT_EQ(!PlatformRules::androidOrientationWarning(AUTO, mask).empty(), expectedUnsupported) << "mask " << (int)mask;
     }
+    // #1103: the warning names the set and what Android uses instead
+    EXPECT_EQ(PlatformRules::androidOrientationWarning(AUTO, platformServicesBits({P, PU, LR})),
+              "Android cannot auto-rotate within exactly Portrait, PortraitUpsideDown and LandscapeRight "
+              "(Screen.autorotateTo*): it allows all four orientations (fullUser)");
+    EXPECT_EQ(PlatformRules::androidOrientationWarning(LR, platformServicesBits({P, PU, LR})), "");
+    EXPECT_EQ(PlatformRules::orientationSetText(platformServicesBits({LL})), "LandscapeLeft");
+    EXPECT_EQ(PlatformRules::orientationSetText(platformServicesBits({P, LR})), "Portrait and LandscapeRight");
     EXPECT_STREQ(PlatformRules::androidManifestOrientation(PlatformRules::ANDROID_USER_LANDSCAPE), "userLandscape");
     EXPECT_STREQ(PlatformRules::androidManifestOrientation(PlatformRules::ANDROID_FULL_USER), "fullUser");
     EXPECT_STREQ(PlatformRules::androidManifestOrientation(PlatformRules::ANDROID_REVERSE_PORTRAIT), "reversePortrait");
@@ -771,39 +795,66 @@ TEST_F(PlatformServicesTest, OpenUrlRefusesUnsafeUrls) {
 
 TEST_F(PlatformServicesTest, ScreenAutorotateRules) {
     Screen::initialize(AUTO, platformServicesBits({P, LL, LR}), true);
-    ASSERT_FALSE(system.policies.empty());
+    ASSERT_EQ(system.policies.size(), 1u);
     EXPECT_EQ(system.policies.back(), std::make_pair(AUTO, platformServicesBits({P, LL, LR})));
     // Keep Screen On is a phone and tablet setting (Unity): a desktop starts at the system's
     EXPECT_FALSE(Screen::isMobileSleepPolicy());
     EXPECT_EQ(system.keepScreenOn.back(), false);
     EXPECT_EQ(Screen::getSleepTimeout(), SleepTimeout::SystemSetting);
+    // the Player settings are applied at once: the first frame has nothing left to ask
+    Screen::applyPendingOrientation();
+    EXPECT_EQ(system.policies.size(), 1u);
 
-    // applied right away while auto-rotating
+    // recorded (the getter reads it at once), applied once by the frame
     system.policies.clear();
     Screen::setAutorotate(P, false);
+    EXPECT_FALSE(Screen::getAutorotate(P));
+    EXPECT_TRUE(system.policies.empty());
+    Screen::applyPendingOrientation();
     ASSERT_EQ(system.policies.size(), 1u);
     EXPECT_EQ(system.policies.back().second, platformServicesBits({LL, LR}));
-    EXPECT_FALSE(Screen::getAutorotate(P));
+    // nothing changed: nothing asked
+    Screen::applyPendingOrientation();
+    Screen::setAutorotate(LL, true);
+    Screen::setAutorotate(P, true);
+    Screen::setAutorotate(P, false);
+    Screen::applyPendingOrientation();
+    EXPECT_EQ(system.policies.size(), 1u);
 
-    // the last one cannot be turned off
+    // every one off: the getters read what was set until the frame ends; then the last applied
+    // set is kept, with a warning, and nothing is asked
+    system.policies.clear();
     Screen::setAutorotate(LL, false);
     Screen::setAutorotate(LR, false);
+    EXPECT_FALSE(Screen::getAutorotate(LR));
+    EXPECT_EQ(Screen::getAllowedMask(), 0);
+    Screen::applyPendingOrientation();
+    EXPECT_TRUE(system.policies.empty());
+    EXPECT_EQ(Screen::getAllowedMask(), platformServicesBits({LL, LR}));
     EXPECT_TRUE(Screen::getAutorotate(LR));
-    EXPECT_EQ(Screen::getAllowedMask(), platformServicesBits({LR}));
+    EXPECT_EQ(system.warningCount("every orientation was turned off; auto-rotation keeps LandscapeLeft and LandscapeRight"), 1u);
+    Screen::setAutorotate(LL, false);
+    Screen::applyPendingOrientation();
+    ASSERT_EQ(system.policies.size(), 1u);
+    EXPECT_EQ(system.policies.back().second, platformServicesBits({LR}));
 
     // a fixed request: autorotateTo* is stored, not applied (Unity)
     Screen::setOrientation(LL);
+    Screen::applyPendingOrientation();
     EXPECT_EQ(system.policies.back(), std::make_pair(LL, platformServicesBits({LR})));
     system.policies.clear();
     Screen::setAutorotate(P, true);
+    Screen::applyPendingOrientation();
     EXPECT_TRUE(system.policies.empty());
     EXPECT_EQ(Screen::getRequestedOrientation(), LL);
     // back to auto-rotation: the stored set
     Screen::setOrientation(AUTO);
+    Screen::applyPendingOrientation();
     EXPECT_EQ(system.policies.back(), std::make_pair(AUTO, platformServicesBits({P, LR})));
     // outside the enum: ignored
     system.policies.clear();
     Screen::setOrientation((ScreenOrientation)9);
+    Screen::applyPendingOrientation();
     EXPECT_TRUE(system.policies.empty());
 
     // a fixed default is always allowed
@@ -814,6 +865,106 @@ TEST_F(PlatformServicesTest, ScreenAutorotateRules) {
     // a script keeps it on everywhere
     Screen::setSleepTimeout(SleepTimeout::NeverSleep);
     EXPECT_EQ(system.keepScreenOn.back(), true);
+}
+
+// #1103: the four setters are set one by one; the platform is asked once, with the final set, in
+// either order (each set in between is one Android cannot express, or none)
+TEST_F(PlatformServicesTest, ScreenAutorotateSwapAsksThePlatformOnce) {
+    const uint8_t portraits = platformServicesBits({P, PU});
+    const uint8_t landscapes = platformServicesBits({LL, LR});
+    struct Swap { const char* name; uint8_t from; uint8_t to; bool enableFirst; };
+    const Swap swaps[] = {
+        {"to portrait, enable first", landscapes, portraits, true},
+        {"to portrait, disable first", landscapes, portraits, false},
+        {"to landscape, enable first", portraits, landscapes, true},
+        {"to landscape, disable first", portraits, landscapes, false},
+    };
+    for (const Swap& swap : swaps) {
+        SCOPED_TRACE(swap.name);
+        Screen::initialize(AUTO, swap.from, false);
+        ::jasperengine::Logger::flush();
+        system.policies.clear();
+        system.warnings.clear();
+        for (int step = 0; step < 2; step++) {
+            const bool enable = (step == 0) == swap.enableFirst;
+            for (ScreenOrientation o : {P, PU, LL, LR}) {
+                const uint8_t bit = PlatformRules::orientationBit(o);
+                if (enable && (swap.to & bit)) Screen::setAutorotate(o, true);
+                if (!enable && (swap.from & bit)) Screen::setAutorotate(o, false);
+            }
+        }
+        EXPECT_EQ(Screen::getAllowedMask(), swap.to);
+        EXPECT_TRUE(system.policies.empty());
+        Screen::applyPendingOrientation();
+        ASSERT_EQ(system.policies.size(), 1u);
+        EXPECT_EQ(system.policies.back(), std::make_pair(AUTO, swap.to));
+        EXPECT_EQ(Screen::getAllowedMask(), swap.to);
+        EXPECT_EQ(PlatformRules::androidOrientationWarning(AUTO, swap.to), "");
+        EXPECT_EQ(system.warningCount("Screen.autorotateTo"), 0u);
+        Screen::applyPendingOrientation();
+        EXPECT_EQ(system.policies.size(), 1u);
+    }
+
+    // a final set Android cannot express is asked once (the Android player warns once for it)
+    Screen::initialize(AUTO, landscapes, false);
+    system.policies.clear();
+    Screen::setAutorotate(P, true);
+    Screen::setAutorotate(PU, true);
+    Screen::setAutorotate(LL, false);
+    Screen::applyPendingOrientation();
+    ASSERT_EQ(system.policies.size(), 1u);
+    EXPECT_EQ(system.policies.back(), std::make_pair(AUTO, platformServicesBits({P, PU, LR})));
+    EXPECT_FALSE(PlatformRules::androidOrientationWarning(AUTO, system.policies.back().second).empty());
+
+    // Screen.orientation in the same frame: the final values, whatever the order; a fixed
+    // orientation replaced by AutoRotation in the frame is never asked for
+    system.policies.clear();
+    Screen::setOrientation(LL);
+    Screen::setAutorotate(PU, false);
+    Screen::setOrientation(AUTO);
+    Screen::applyPendingOrientation();
+    ASSERT_EQ(system.policies.size(), 1u);
+    EXPECT_EQ(system.policies.back(), std::make_pair(AUTO, platformServicesBits({P, LR})));
+}
+
+// #1103: what a script sets in a frame is applied at that frame's end; what is set between frames
+// (an input callback, the console) at the next frame's start, before its update
+TEST_F(PlatformServicesTest, ScreenOrientationIsAppliedAtTheFrameBoundaries) {
+    Screen::initialize(AUTO, platformServicesBits({LL, LR}), false);
+    system.policies.clear();
+    Engine::pauseGameEvents(false);
+    size_t askedAtUpdate = 99;
+    bool setInUpdate = true;
+    Engine::onUpdate.add("PlatformServicesTest", std::function<void()>([&]() {
+        if (setInUpdate) {
+            Screen::setAutorotate(P, true);
+            Screen::setAutorotate(PU, true);
+            Screen::setAutorotate(LL, false);
+            Screen::setAutorotate(LR, false);
+            setInUpdate = false;
+        }
+        askedAtUpdate = system.policies.size();
+    }));
+    Engine::systemUpdate();
+    EXPECT_EQ(askedAtUpdate, 0u) << "nothing is asked while the frame's scripts run";
+    EXPECT_EQ(system.policies.size(), 1u) << "the frame that set it applies it";
+    if (!system.policies.empty()) {
+        EXPECT_EQ(system.policies.back(), std::make_pair(AUTO, platformServicesBits({P, PU})));
+    }
+
+    // between frames
+    Screen::setOrientation(LL);
+    Engine::systemUpdate();
+    EXPECT_EQ(askedAtUpdate, 2u) << "applied before the next frame's update";
+    if (!system.policies.empty()) {
+        EXPECT_EQ(system.policies.back().first, LL);
+    }
+    // frames with nothing set ask nothing
+    Engine::systemUpdate();
+    Engine::systemUpdate();
+    EXPECT_EQ(system.policies.size(), 2u);
+    Engine::onUpdate.remove("PlatformServicesTest");
+    Engine::pauseGameEvents(true);
 }
 
 TEST_F(PlatformServicesTest, ScreenSleepTimeoutAndOrientationOfTheSize) {

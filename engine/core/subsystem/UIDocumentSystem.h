@@ -22,6 +22,7 @@
 #include "htmlui/UIWorldRaycast.h"
 #include "System.h"
 #include "htmlui/HtmlUIRenderStats.h"
+#include "object/ui/UIWorldAnchor.h"
 
 #include <cstdint>
 #include <memory>
@@ -94,7 +95,14 @@ namespace jasperengine{
         void onComponentRemoved(Entity entity, ComponentId componentId) override;  // unload that document
 
         // RenderSystem hooks; one-line delegations to the context
-        void renderOffscreen(const Rect& viewRect);                 // context->render(viewRect)
+        void renderOffscreen(const Rect& viewRect, bool deferScreen = false);   // context->render(viewRect)
+        // #1078: with deferScreen, a screen document whose <img> shows a render target
+        // (UIElement::setTexture) is drawn by renderDeferred instead, which RenderSystem calls after
+        // the cameras that render into targets and before any pass composites the documents; a
+        // frame without such an <img> draws as before. renderDeferred does nothing when nothing
+        // waits (or what waits was another frame's)
+        void renderDeferred();
+        bool isScreenRenderDeferred() const;
         // the screen documents filling the pass's viewport: the camera pass of a Screen Space -
         // Camera scene, or the pass that writes the main camera's output (S92 R13: the uber pass,
         // a blit) of a Screen Space - Overlay one; msaaSamples as below. viewCanvasWidth and
@@ -120,6 +128,10 @@ namespace jasperengine{
         // the scene of an RmlUi context a document system made (nullptr: none): the elements
         // that need their scene (<particle-system>) find it this way
         static Scene* sceneOfContext(const Rml::Context* context);
+        // Engine::systemShutdown: every scene still alive (a game's static Scene) lets go of its contexts
+        // and documents (destroy()) while the HTML UI layer exists, so the exit handlers that destroy
+        // it later find nothing of that layer to tear down
+        static void destroyAllContexts();
         // runtime entities a document made (a <particle-system>'s prefab): the editor does
         // not list them (nor their children) with what the game made
         void addRuntimeEntity(Entity entity);
@@ -343,12 +355,28 @@ namespace jasperengine{
         // into a texture or the world. A new anchor of the element replaces its old one.
         bool setWorldAnchor(Entity entity, const UIElement& element, Scene* targetScene, Entity target, Vector3 offset, Entity camera,
                             std::string& error);
+        // with options (indicators-camera-avoidance-stick-response R2-R4): clamp to the safe area's
+        // edge (less margin) instead of hiding; each frame the element gets data-offscreen,
+        // data-occluded and data-in-range (written on change) and --anchor-angle, --anchor-distance
+        // (written when their quantised value changes: 0.5 degree, 0.1 unit); occlusion is a 3D
+        // raycast from the camera, at most OCCLUSION_TESTS_PER_FRAME a frame round robin
+        bool setWorldAnchor(Entity entity, const UIElement& element, Scene* targetScene, Entity target, Vector3 offset, Entity camera,
+                            const UIWorldAnchorOptions& options, std::string& error);
         // false when it had none; left, top and visibility keep the last values written
         bool clearWorldAnchor(const UIElement& element);
         size_t getWorldAnchorCount(Entity entity) const;
+        // the state of the element's anchor at the last update; false without an anchor
+        bool getWorldAnchorState(const UIElement& element, UIWorldAnchorState& out) const;
+        // every live anchor of the document `entity`: its element, target scene and entity (NULL_ENTITY:
+        // a point), offset (the point), options and state (inspect_ui)
+        void forEachWorldAnchor(Entity entity, const std::function<void(const UIElement&, Scene*, Entity, const Vector3&,
+                                                                        const UIWorldAnchorOptions&, const UIWorldAnchorState&)>& visit) const;
         // late: Engine::runFrame after the late transform pass (the context is laid out again
         // when an element moved); nothing to do without anchors
         void updateWorldAnchors(bool late);
+        static constexpr size_t OCCLUSION_TESTS_PER_FRAME = 4;
+        // the occlusion raycasts the last update made (the budget's test)
+        size_t getOcclusionTestsLastUpdate() const { return occlusionTests; }
 
         // --- p2-html (UIDocumentSystemCompat.cpp, phase-2 §3.12, hooks H1b/H4) ---
         // the compile of an .html document (the compat layer's RML, source map, diagnostics);
@@ -423,14 +451,38 @@ namespace jasperengine{
             Entity target = NULL_ENTITY;
             Vector3 offset;
             Entity camera = NULL_ENTITY;
+            UIWorldAnchorOptions options;
+            UIWorldAnchorState state;
             float left = 0.0f;
             float top = 0.0f;
             bool written = false;
             bool hidden = false;
+            // what the attributes and custom properties hold (-1: never written)
+            int8_t offscreenAttribute = -1, occludedAttribute = -1, inRangeAttribute = -1;
+            int32_t angleStep = INT32_MIN;      // --anchor-angle in 0.5 degree steps
+            int32_t distanceStep = INT32_MIN;   // --anchor-distance in 0.1 unit steps
+            bool testOcclusion = false;         // this update's budget includes it
+            bool writesState = true;            // set with options: data-* and the custom properties
         };
         std::vector<WorldAnchor> worldAnchors;
-        // the canvas point of an anchor this frame; false when it is not to be shown
-        bool resolveWorldAnchor(const WorldAnchor& anchor, Vector3& canvasPoint) const;
+        // the round robin of the occlusion tests, and how many the last update made
+        size_t occlusionCursor = 0;
+        size_t occlusionTests = 0;
+        // where an anchor's point is this frame: in the camera's view space, on the canvas, the
+        // camera's distance to it, whether the projection is orthographic and the camera's world
+        // position; false when it is not to be shown (a target gone or inactive, no camera, a
+        // stopped scene)
+        struct AnchorView {
+            Vector3 eye;
+            Vector3 canvas;
+            Vector3 world;
+            Vector3 cameraPosition;
+            Vector3 rayOrigin;
+            float distance = 0.0f;
+            bool orthographic = false;
+        };
+        bool resolveWorldAnchor(const WorldAnchor& anchor, AnchorView& view) const;
+        bool testAnchorOcclusion(const WorldAnchor& anchor, const AnchorView& view);
 
         // safe-area spec 6.4: env(safe-area-inset-*) reads the --jasper-safe-area-inset-* custom
         // properties set on each document root; what each document got last

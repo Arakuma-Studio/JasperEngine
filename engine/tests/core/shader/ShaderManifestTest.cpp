@@ -590,6 +590,18 @@ TEST(ShaderManifest, VertexHookReadsFallbackInput){
         EXPECT_FALSE(hookWarning("library:" + name, " reads its ")) << name;
 }
 
+TEST(ShaderManifest, BuiltinLitAndItsVariantsNeverReadProjectFiles){
+    unsigned int reads = 0;
+    ShaderManifests::setForkReader([&reads](const std::string&, std::string&){
+        ++reads;
+        return false;
+    });
+    EXPECT_EQ(ShaderManifests::get(ShaderReference::BUILTIN_LIT), nullptr);
+    EXPECT_EQ(ShaderManifests::get("builtin:lit#PBR_CLEARCOAT"), nullptr);
+    ShaderManifests::setForkReader(nullptr);
+    EXPECT_EQ(reads, 0u);
+}
+
 // A fork named relative to the assets directory ("shaders/mask" for assets/shaders/mask.frag, as
 // the editor finds it: Project::findShaderFile) reads in a game, whose export ships the fork's files
 // once, at their project-relative path (S98 REQ-11): its manifest and sources are read below the

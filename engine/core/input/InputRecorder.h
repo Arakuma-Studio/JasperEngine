@@ -148,6 +148,11 @@ namespace jasperengine::input {
         static size_t events();
         static bool truncated();
 
+        // InputRecording.marker(name) (replay-transport-and-benchmark.md R3): a named moment of the
+        // recording that runs, at the frames run when the current frame ends; false + error when none
+        // runs, for a bad name and past SCRIPT_MAX_MARKERS
+        static bool marker(const std::string& name, std::string& error);
+
         // InputRecording.checkpoint(name, value): the latest value of each name (at most 64), sampled
         // by recordings' checkpoints and compared by replays'
         static bool checkpointValue(const std::string& name, const ScriptJson& value, std::string& error);

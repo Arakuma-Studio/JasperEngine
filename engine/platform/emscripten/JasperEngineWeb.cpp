@@ -1185,6 +1185,8 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
     }
 
     jasperengine::Engine::systemDraw();
+    // the browser presents the canvas when this animation frame returns
+    jasperengine::Engine::systemFramePresented();
 
     if (syncWaitTime > 0) {
 		syncWaitTime -= (int)(jasperengine::Engine::getDeltatime()*1000);

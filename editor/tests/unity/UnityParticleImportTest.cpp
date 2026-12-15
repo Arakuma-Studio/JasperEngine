@@ -20,6 +20,7 @@
 #include "Stream.h"
 #include "particles/EmitterRuntime.h"
 #include "particles/ParticleCompiler.h"
+#include "particles/ParticleEffectCodec.h"
 #include "unity/UnityParticleImport.h"
 #include "util/Prefab.h"
 #include "cli/CommandLine.h"
@@ -30,6 +31,7 @@
 #include <atomic>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <random>
 #include <sstream>
 
@@ -49,12 +51,13 @@ namespace {
     // an empty engine project folder, removed at the end
     struct UnityParticleImportTempProject {
         fs::path root;
-        UnityParticleImportTempProject() {
+        // assetsDir: project.yaml's (empty: the assets are the project folder)
+        explicit UnityParticleImportTempProject(const std::string& assetsDir = std::string()) {
             static std::atomic<int> counter{0};
             std::random_device rd;
             root = fs::temp_directory_path() / ("jasper-unity-import-" + std::to_string(rd()) + "-" + std::to_string(counter++));
             fs::create_directories(root);
-            std::ofstream(root / "project.yaml") << "name: test\n";
+            std::ofstream(root / "project.yaml") << "name: test\n" << (assetsDir.empty() ? std::string() : "assetsDir: " + assetsDir + "\n");
         }
         ~UnityParticleImportTempProject() {
             std::error_code ec;
@@ -394,6 +397,33 @@ TEST(UnityParticleImportTest, MaterialsAndTextures) {
     EXPECT_TRUE(alpha8);
 }
 
+// #1003: in a project whose assets folder is "assets", the default dest assets/fx: the effect names
+// its texture relative to the assets folder, where the runtime reads it (it named it "assets/fx/...",
+// which a game reads as assets/assets/fx/... and fails); a dest outside the assets folder is refused
+TEST(UnityParticleImportTest, TexturesAreNamedRelativeToTheAssetsFolder) {
+    UnityParticleImportTempProject project("assets");
+    const unity::ImportResult result = importFile(project, "Assets/Fx/Flame.prefab");
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_EQ(result.prefabs[0].rfind("assets/fx/", 0), 0u) << result.prefabs[0];
+    const YAML::Node prefab = YAML::LoadFile((project.root / result.prefabs[0]).string());
+    const RendererModule fire = unityParticleImportSystemOf(findMember(prefab["members"], "Flame")).renderer;
+    EXPECT_EQ(fire.texture, "fx/textures/flame.png");
+    EXPECT_TRUE(fs::is_regular_file(project.root / "assets" / fire.texture)) << "the runtime reads it from the assets folder";
+    bool reported = false;
+    for (const ImportJson& texture : result.report["textures"]) reported = reported || texture.value("file", std::string()) == "assets/fx/textures/flame.png";
+    for (const ImportJson& material : result.report["materials"]) reported = reported || material.value("texture", std::string()) == "assets/fx/textures/flame.png";
+    EXPECT_TRUE(reported) << "the report names it project-relative: " << result.report.dump();
+
+    unity::ImportOptions outside;
+    outside.file = UNITY / "Assets/Fx/Flame.prefab";
+    outside.engineProject = project.root;
+    outside.dest = "other/fx";
+    const unity::ImportResult refused = unity::importParticles(outside);
+    EXPECT_FALSE(refused.ok);
+    EXPECT_NE(refused.error.find("outside the project's assets folder (assets)"), std::string::npos) << refused.error;
+    EXPECT_FALSE(fs::exists(project.root / "other"));
+}
+
 TEST(UnityParticleImportTest, ShapeAxes) {
     UnityParticleImportTempProject project;
     const unity::ImportResult result = importFile(project, "Assets/Fx/Shapes.prefab");
@@ -622,6 +652,75 @@ TEST(UnityParticleImportTest, NestedPrefabInstances) {
     EXPECT_FLOAT_EQ(ps.main.startSpeed.constant, 9.0f) << "Rig's modification of its nested instance";
     EXPECT_FLOAT_EQ(ps.emission.rateOverTime.constant, 33.0f) << "the scene's modification of the nested object";
     EXPECT_EQ(childNames(findMember(members, "NestedFlame")), std::vector<std::string>({"Smoke"}));
+}
+
+// #1102: what the importer writes reads. Every system of every fixture, read back through the
+// codec as a scene load reads it, has no error; a Unity value the format does not take is
+// changed only when it plays the same (a Start Lifetime under 0.001 s: ShortLife's Random
+// Between Two Constants 0.0001 to 2, which wrote an effect that did not load), and otherwise
+// said in the system's notes with the GameObject (ShortLife/Huge's Max Particle Size 20)
+TEST(UnityParticleImportTest, WhatItWritesReads) {
+    size_t imported = 0;
+    std::vector<std::string> unreadable;
+    for (const fs::directory_entry& entry : fs::recursive_directory_iterator(UNITY / "Assets")) {
+        const std::string ext = entry.path().extension().string();
+        if (ext != ".prefab" && ext != ".unity") continue;
+        const std::string name = entry.path().filename().string();
+        UnityParticleImportTempProject project;
+        const unity::ImportResult result = importFile(project, fs::relative(entry.path(), UNITY));
+        if (name == "Broken.prefab") {
+            EXPECT_FALSE(result.ok) << "malformed";
+            continue;
+        }
+        ASSERT_TRUE(result.ok) << name << ": " << result.error;
+        imported++;
+        std::function<void(const YAML::Node&)> check = [&](const YAML::Node& members) {
+            for (const YAML::Node& member : members) {
+                const YAML::Node system = component(member, ComponentType::ParticleSystemComponent);
+                if (system && system["inlineEffect"]) {
+                    ParticleEffectDocument read;
+                    std::vector<Diagnostic> diagnostics;
+                    if (!ParticleEffectCodec::read(system["inlineEffect"].as<std::string>(), read, diagnostics)) {
+                        unreadable.push_back(member["name"].as<std::string>() + ": " + ParticleEffectCodec::format(diagnostics));
+                    }
+                }
+                if (member["children"]) check(member["children"]);
+            }
+        };
+        for (const std::string& prefab : result.prefabs) check(YAML::LoadFile((project.root / prefab).string())["members"]);
+    }
+    EXPECT_GE(imported, 7u) << "Flame, Shapes, Materials, Rig (its nested Flame), ShortLife, Level, Nested";
+    ASSERT_EQ(unreadable.size(), 1u) << ::testing::PrintToString(unreadable);
+    EXPECT_EQ(unreadable[0].rfind("Huge: error: renderer.maxScreenSize: must be within 0 and 10; found 20", 0), 0u) << unreadable[0];
+
+    UnityParticleImportTempProject project;
+    const unity::ImportResult result = importFile(project, "Assets/Fx/ShortLife.prefab");
+    ASSERT_TRUE(result.ok) << result.error;
+    const YAML::Node members = YAML::LoadFile((project.root / result.prefabs[0]).string())["members"];
+    // read from the prefab's text as written, without the codec's own raise
+    const YAML::Node root = component(findMember(members, "ShortLife"), ComponentType::ParticleSystemComponent);
+    ASSERT_TRUE(root && root["inlineEffect"]);
+    ParticleEffectDocument written;
+    std::vector<Diagnostic> diagnostics;
+    ASSERT_TRUE(ParticleEffectCodec::read(root["inlineEffect"].as<std::string>(), written, diagnostics)) << ParticleEffectCodec::format(diagnostics);
+    EXPECT_TRUE(diagnostics.empty()) << "written raised, so it reads without a warning: " << ParticleEffectCodec::format(diagnostics);
+    EXPECT_EQ(written.main.startLifetime.mode, CurveMode::TwoConstants);
+    EXPECT_FLOAT_EQ(written.main.startLifetime.constant, 0.001f);
+    EXPECT_FLOAT_EQ(written.main.startLifetime.constantMax, 2.0f);
+    const ImportJson* shortLife = systemReport(result.report, "ShortLife");
+    ASSERT_NE(shortLife, nullptr) << result.report.dump(2);
+    EXPECT_TRUE(hasNote(*shortLife, "start-lifetime-raised")) << shortLife->dump(2);
+    EXPECT_FALSE(hasNote(*shortLife, "effect-unreadable")) << shortLife->dump(2);
+    const ImportJson* huge = systemReport(result.report, "ShortLife/Huge");
+    ASSERT_NE(huge, nullptr) << result.report.dump(2);
+    bool said = false;
+    for (const ImportJson& note : (*huge)["notes"]) {
+        if (note["code"] != "effect-unreadable") continue;
+        said = true;
+        const std::string message = note["message"].get<std::string>();
+        EXPECT_EQ(message.rfind("ShortLife/Huge: renderer.maxScreenSize: must be within 0 and 10; found 20", 0), 0u) << message;
+    }
+    EXPECT_TRUE(said) << huge->dump(2);
 }
 
 TEST(UnityParticleImportTest, MalformedFileFailsCleanly) {

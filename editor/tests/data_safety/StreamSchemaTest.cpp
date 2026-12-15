@@ -8,6 +8,7 @@
 #include "support/EditorTestSupport.h"
 #include "component/ScriptComponent.h"
 #include "component/FogComponent.h"
+#include "component/SkyboxComponent.h"
 
 #include "Stream.h"
 #include "StreamPreserved.h"
@@ -16,7 +17,9 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <set>
+#include <string>
 
 namespace StreamSchemaTest_cpp {
 
@@ -65,6 +68,71 @@ TEST(StreamSchema, EncoderKeysAreKnown) {
     }
 }
 
+namespace {
+
+    std::string reportedIssues(const LoadReport& report) {
+        std::string issues;
+        for (const LoadIssue& issue : report.issues) {
+            if (issue.fate != LoadIssueFate::Info) issues += "\n  " + issue.consoleLine();
+        }
+        return issues;
+    }
+
+}
+
+// #1018: a Skybox's cube of six faces, saved with the hasEmptyFaces the editor wrote beside them
+// (derived from the faces: one of paths[1..5] empty), loads whole, so saving it needs no
+// allow_data_loss; the re-save keeps every face, an empty one included, and no longer writes it
+TEST(StreamSchema, CubeTextureFacesResaveWithoutLoss) {
+    ensureEngine();
+    struct Case {
+        std::array<std::string, 6> paths;
+        const char* hasEmptyFaces;
+    };
+    const Case cases[] = {
+        {{"sky/px.png", "sky/nx.png", "", "sky/py.png", "sky/pz.png", "sky/nz.png"}, "true"},
+        {{"sky/px.png", "sky/nx.png", "sky/ny.png", "sky/py.png", "sky/pz.png", "sky/nz.png"}, "false"},
+        // faces 0, 2 and 5: the empty ones stay where they are (a cube with an empty face is no cube
+        // map yet, Texture::setCubePath; it saved as a 2D texture of face 0, the other faces lost)
+        {{"sky/px.png", "", "sky/py.png", "", "", "sky/nz.png"}, "true"},
+    };
+    for (const Case& sky : cases) {
+        std::string paths;
+        for (const std::string& path : sky.paths) paths += (paths.empty() ? "" : ", ") + std::string("\"") + path + "\"";
+        const std::string text =
+            "formatVersion: 1\nid: 2026121200\nname: Sky\nscene:\n  backgroundColor: [0, 0, 0, 1]\nsceneType: scene_3d\nmainCamera: 0\n"
+            "entities:\n  - type: Entity\n    entity: 1001\n    name: Sky\n    components:\n      transform:\n        position: [0, 0, 0]\n"
+            "      skybox:\n        useDefaultTexture: false\n        texture:\n          textureType: CUBE\n          cubeMode: faces\n"
+            "          source: paths\n          paths: [" + paths + "]\n          hasEmptyFaces: " + sky.hasEmptyFaces + "\n";
+        DecodedScene decoded = decodeSceneText(text, "Sky.scene");
+        EXPECT_EQ(decoded.report.dropped(), 0u) << sky.hasEmptyFaces << reportedIssues(decoded.report);
+        EXPECT_EQ(reportedIssues(decoded.report), "") << sky.hasEmptyFaces;
+
+        const std::string saved = encodeSceneText(decoded);
+        EXPECT_EQ(saved.find("hasEmptyFaces"), std::string::npos) << saved;
+        DecodedScene again = decodeSceneText(saved, "Sky.scene");
+        EXPECT_EQ(again.report.dropped(), 0u) << reportedIssues(again.report);
+        auto skies = again.scene->scene->getComponentArray<SkyboxComponent>();
+        ASSERT_EQ(skies->size(), 1u);
+        for (size_t face = 0; face < 6; face++) {
+            EXPECT_EQ(skies->getComponentFromIndex(0).texture.getPath(face), sky.paths[face]) << "face " << face;
+        }
+        EXPECT_EQ(encodeSceneText(again), saved);
+    }
+
+    // and a 2D texture stays one
+    const std::string flat =
+        "formatVersion: 1\nid: 2026121201\nname: Flat\nscene:\n  backgroundColor: [0, 0, 0, 1]\nsceneType: scene_3d\nmainCamera: 0\n"
+        "entities:\n  - type: Entity\n    entity: 1001\n    name: Sky\n    components:\n      transform:\n        position: [0, 0, 0]\n"
+        "      skybox:\n        useDefaultTexture: false\n        texture:\n          textureType: 2D\n          source: path\n"
+        "          path: sky/flat.png\n";
+    DecodedScene decoded = decodeSceneText(flat, "Flat.scene");
+    const std::string saved = encodeSceneText(decoded);
+    EXPECT_NE(saved.find("textureType: 2D"), std::string::npos) << saved;
+    EXPECT_EQ(saved.find("CUBE"), std::string::npos) << saved;
+    EXPECT_EQ(encodeSceneText(decodeSceneText(saved, "Flat.scene")), saved);
+}
+
 TEST(StreamSchema, EveryComponentHasATable) {
     for (int typeIndex = (int)ComponentType::Transform; typeIndex <= (int)LAST_COMPONENT_TYPE; typeIndex++) {
         EXPECT_FALSE(StreamSchema::knownFieldKeys((ComponentType)typeIndex).empty()) << Catalog::getComponentName((ComponentType)typeIndex, true);
@@ -85,6 +153,9 @@ TEST(StreamSchema, EnumNamesReadBack) {
         EXPECT_EQ(table.fromString("certainly-not-a-name"), table.fallback()) << table.typeName();
     };
     check(StreamSchema::lightType());
+    check(StreamSchema::ssaoMethod());
+    check(StreamSchema::ssaoQuality());
+    check(StreamSchema::ssaoCombine());
     check(StreamSchema::easeType());
     check(StreamSchema::materialBlendMode());
     check(StreamSchema::textureFilter());
@@ -100,6 +171,37 @@ TEST(StreamSchema, EnumNamesReadBack) {
     EXPECT_EQ(StreamSchema::scriptType().fromString("script_lua"), ScriptType::LUA);
     EXPECT_EQ(StreamSchema::easeType().fromString("quad-in"), EaseType::QUAD_IN);
     EXPECT_EQ(Stream::stringToEaseType("quad-in"), EaseType::QUAD_IN);
+}
+
+TEST(StreamSchema, PreservesFutureSSAONamesUntilEachSettingIsEdited) {
+    DecodedScene decoded = decodeSceneText(
+        "formatVersion: 1\nid: 9107\nname: Lighting\nscene:\n  ssaoMethod: future\n  ssaoQuality: cinematic\n"
+        "  ssaoCombine: weighted\n  ssaoTemporal: true\n  ssaoDepthPyramid: auto\nsceneType: scene_3d\nmainCamera: 0\nentities: []\n");
+    EXPECT_EQ(decoded.report.dropped(), 0u) << reportedIssues(decoded.report);
+    EXPECT_EQ(decoded.report.preserved(), 4u) << reportedIssues(decoded.report);
+    for (const LoadIssue& issue : decoded.report.issues) {
+        if (issue.fate != LoadIssueFate::Preserved) continue;
+        EXPECT_EQ(issue.kind, issue.field == "ssaoDepthPyramid" ? LoadIssueKind::InvalidValue : LoadIssueKind::UnknownEnumValue)
+            << issue.consoleLine();
+    }
+    Scene& scene = *decoded.scene->scene;
+    EXPECT_EQ(scene.getSSAOMethod(), SSAOMethod::CLASSIC);
+    EXPECT_EQ(scene.getSSAOQuality(), SSAOQuality::MEDIUM);
+    EXPECT_EQ(scene.getSSAOCombine(), SSAOCombine::MULTIPLY);
+    EXPECT_TRUE(scene.isSSAOTemporal());
+    EXPECT_FALSE(scene.isSSAODepthPyramid());
+    const YAML::Node saved = encodeScene(decoded)["scene"];
+    EXPECT_EQ(saved["ssaoMethod"].as<std::string>(), "future");
+    EXPECT_EQ(saved["ssaoQuality"].as<std::string>(), "cinematic");
+    EXPECT_EQ(saved["ssaoCombine"].as<std::string>(), "weighted");
+    EXPECT_EQ(saved["ssaoDepthPyramid"].as<std::string>(), "auto");
+
+    scene.setSSAOQuality(SSAOQuality::LOW);
+    const YAML::Node edited = encodeScene(decoded)["scene"];
+    EXPECT_EQ(edited["ssaoMethod"].as<std::string>(), "future");
+    EXPECT_EQ(edited["ssaoQuality"].as<std::string>(), "low");
+    EXPECT_EQ(edited["ssaoCombine"].as<std::string>(), "weighted");
+    EXPECT_EQ(edited["ssaoDepthPyramid"].as<std::string>(), "auto");
 }
 
 TEST(StreamSchema, UnknownEnumOutsideAComponentIsDropped) {

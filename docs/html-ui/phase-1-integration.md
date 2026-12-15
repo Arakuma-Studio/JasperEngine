@@ -3261,3 +3261,22 @@ How the unbuildable targets are kept correct:
   `HtmlUIRenderStats.geometryLive`, the live texture count and the pipeline cache size to
   their initial values (the pipeline cache may keep pipelines; its size must not grow after
   the first cycle).
+
+## Deviations
+
+- **A press follows the drawn order across scenes (#1009).** §3.6.1 kept the component UI's
+  "all-scenes behaviour" and §3.15 item 1 put every scene's screen documents before any component
+  UI. Both let a press reach UI drawn under what the player sees: a lower scene's document took
+  the presses of an upper scene's component button drawn over it, and every scene's component
+  UI got the press, bottom layer first, so a hidden button under a modal fired. A press now walks
+  the screen-space UI in the order it is drawn, top first (`Engine.cpp` `dispatchPress`): the
+  documents drawn over every scene (the debug overlay's, Screen Space - Overlay (Above Layers)),
+  then each scene from the top layer down, its screen documents, then its component UI. The
+  first that takes it stops the walk. What takes it in a scene's component UI is what already
+  blocked the press inside that scene and from the game (`UISystem::raycastHit`: an Image,
+  transparent or not, that is visible, active, not ignoring events and in no Canvas Group that
+  stops raycasts). The component UI of the scenes under it hears a press elsewhere
+  (`UISystem::eventOnPointerDownCovered`: the focus and a selection go, nothing is pressed); a
+  press a document took still reaches no component UI. Mouse and gamepad cursor moves walk the
+  component UI top first too: under the scene the pointer is over, an element gets no hover.
+  The world documents, releases, keys, text and the gamepad's navigation are unchanged.

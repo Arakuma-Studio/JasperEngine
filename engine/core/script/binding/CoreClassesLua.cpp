@@ -46,6 +46,8 @@
 #include <cstring>
 #include <set>
 #include <stdexcept>
+#include <string>
+#include <vector>
 #include "System.h"
 #include "render/SystemRender.h"
 #include "player/RunControl.h"
@@ -73,6 +75,7 @@
 #include "subsystem/MeshSystem.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
+#include "render/PostProcessingResolve.h"
 #include "subsystem/UISystem.h"
 #include "pool/ShaderPool.h"
 #include "render/ObjectRender.h"
@@ -80,6 +83,8 @@
 #include "shader/ShaderWarmup.h"
 #include "shader/ShaderManifest.h"
 #include "texture/Framebuffer.h"
+#include "texture/Texture.h"
+#include "math/Vector4.h"
 #include "shader/ShaderUniforms.h"
 #include "shader/ShaderGlobals.h"
 #include "util/Color.h"
@@ -1408,6 +1413,8 @@ namespace{
                 Entity entity = NULL_ENTITY;
                 if (!luaMeshRaycastEntity(L, -1, entity)){
                     lua_pop(L, 1);
+                    // (its buffer first: luaL_error longjmps over the vector's destructor)
+                    std::vector<Entity>().swap(entities);
                     return luaL_error(L, "%s: entities[%d] is not an entity", function, (int)i);
                 }
                 entities.push_back(entity);
@@ -1595,6 +1602,7 @@ namespace {
         integer("luaMemoryBytes", s.luaMemoryBytes);
         integer("audioVoices", s.audioVoices);
         integer("audioVoicesMax", s.audioVoicesMax);
+        integer("audioVoiceTails", s.audioVoiceTails);
         integer("bodies2D", s.bodies2D);
         integer("bodies3D", s.bodies3D);
         integer("entities", s.entities);
@@ -1648,7 +1656,15 @@ namespace {
                 break;
             if (std::strcmp(name, "self") == 0 && lua_istable(L, -1))
                 self = lua_topointer(L, -1);
+            // A parameter always has its name, unless the chunk shipped without local names
+            // (protected content, engine/libs/lua/PATCHES.md 4), where every one reads
+            // "(temporary)": a method's self is then its first parameter
+            const bool unnamedFirstParameter = i == 1 && name[0] == '(' && lua_getinfo(L, "u", &ar) && ar.nparams > 0;
+            if (unnamedFirstParameter && lua_istable(L, -1))
+                self = lua_topointer(L, -1);
             lua_pop(L, 1);
+            if (unnamedFirstParameter)
+                break;
             if (self || std::strcmp(name, "self") == 0)
                 break;
         }
@@ -2538,6 +2554,216 @@ void jasperengine::luabridgePointerToken(const Scene* scene, luabridge::detail::
 void jasperengine::luabridgePointerToken(const EntityRegistry*, luabridge::detail::PointerToken&){
 }
 
+namespace {
+    // Texture pixel calls (docs/specs/texture-pixel-writes.md). Arguments are checked before any
+    // C++ object with a destructor exists (luaL_check* raise); the work runs in helpers that copy
+    // their error into a fixed buffer, raised once they returned (Lua is built as C: luaL_error
+    // longjmps past destructors)
+    using TexturePixelErrorText = char[768];
+
+    void texturePixelError(TexturePixelErrorText& error, const char* function, const std::string& reason){
+        std::snprintf(error, sizeof(TexturePixelErrorText), "Texture:%s: %s", function, reason.c_str());
+    }
+
+    Texture* texturePixelSelf(lua_State* L, const char* function){
+        auto self = luabridge::get<Texture*>(L, 1);
+        if (!self || !*self)
+            luaL_error(L, "Texture:%s: call it with ':' on a Texture", function);
+        return *self;
+    }
+
+    // a Vector4 at `index`, or r, g, b [, a] numbers from there (alpha 1)
+    Vector4 texturePixelColor(lua_State* L, int index, const char* function){
+        if (lua_type(L, index) == LUA_TNUMBER){
+            return Vector4((float)luaL_checknumber(L, index), (float)luaL_checknumber(L, index + 1),
+                           (float)luaL_checknumber(L, index + 2), (float)luaL_optnumber(L, index + 3, 1.0));
+        }
+        if (!luabridge::isInstance<Vector4>(L, index))
+            luaL_error(L, "Texture:%s: the colour is a Vector4 or r, g, b [, a] numbers", function);
+        return luabridge::Stack<Vector4>::get(L, index).value();
+    }
+
+    // reused between calls: a bulk call allocates nothing once they have grown
+    std::vector<float>& texturePixelValues(){
+        static thread_local std::vector<float> values;
+        return values;
+    }
+
+    bool texturePixelCreateRun(lua_State* L, int width, int height, const char* id, TexturePixelErrorText& error){
+        Texture texture;
+        std::string reason;
+        if (!texture.createPixels(width, height, id ? id : "", &reason)){
+            std::snprintf(error, sizeof(TexturePixelErrorText), "Texture.create: %s", reason.c_str());
+            return false;
+        }
+        if (!luabridge::push(L, texture)){
+            std::snprintf(error, sizeof(TexturePixelErrorText), "Texture.create: the texture could not be handed to Lua");
+            return false;
+        }
+        return true;
+    }
+
+    // Texture.create(width, height [, id]) -> Texture
+    int texturePixelCreate(lua_State* L){
+        const int width = (int)luaL_checkinteger(L, 1);
+        const int height = (int)luaL_checkinteger(L, 2);
+        const char* id = luaL_optstring(L, 3, nullptr);
+        TexturePixelErrorText error;
+        if (!texturePixelCreateRun(L, width, height, id, error))
+            return luaL_error(L, "%s", error);
+        return 1;
+    }
+
+    bool texturePixelSetRun(Texture* texture, int x, int y, const Vector4& color, TexturePixelErrorText& error){
+        std::string reason;
+        if (texture->setPixel(x, y, color, &reason))
+            return true;
+        texturePixelError(error, "setPixel", reason);
+        return false;
+    }
+
+    // texture:setPixel(x, y, color) or (x, y, r, g, b [, a])
+    int texturePixelSet(lua_State* L){
+        Texture* texture = texturePixelSelf(L, "setPixel");
+        const int x = (int)luaL_checkinteger(L, 2);
+        const int y = (int)luaL_checkinteger(L, 3);
+        const Vector4 color = texturePixelColor(L, 4, "setPixel");
+        TexturePixelErrorText error;
+        if (!texturePixelSetRun(texture, x, y, color, error))
+            return luaL_error(L, "%s", error);
+        return 0;
+    }
+
+    bool texturePixelGetRun(Texture* texture, int x, int y, Vector4& color, const char* function, TexturePixelErrorText& error){
+        std::string reason;
+        if (texture->getPixel(x, y, color, &reason))
+            return true;
+        texturePixelError(error, function, reason);
+        return false;
+    }
+
+    // texture:getPixel(x, y) -> Vector4
+    int texturePixelGet(lua_State* L){
+        Texture* texture = texturePixelSelf(L, "getPixel");
+        const int x = (int)luaL_checkinteger(L, 2);
+        const int y = (int)luaL_checkinteger(L, 3);
+        Vector4 color;
+        TexturePixelErrorText error;
+        if (!texturePixelGetRun(texture, x, y, color, "getPixel", error))
+            return luaL_error(L, "%s", error);
+        if (!luabridge::push(L, color))
+            lua_pushnil(L);
+        return 1;
+    }
+
+    // texture:getPixelRGBA(x, y) -> r, g, b, a (no garbage)
+    int texturePixelGetRGBA(lua_State* L){
+        Texture* texture = texturePixelSelf(L, "getPixelRGBA");
+        const int x = (int)luaL_checkinteger(L, 2);
+        const int y = (int)luaL_checkinteger(L, 3);
+        Vector4 color;
+        TexturePixelErrorText error;
+        if (!texturePixelGetRun(texture, x, y, color, "getPixelRGBA", error))
+            return luaL_error(L, "%s", error);
+        lua_pushnumber(L, color.x);
+        lua_pushnumber(L, color.y);
+        lua_pushnumber(L, color.z);
+        lua_pushnumber(L, color.w);
+        return 4;
+    }
+
+    bool texturePixelSetManyRun(lua_State* L, Texture* texture, int x, int y, int width, int height, TexturePixelErrorText& error){
+        std::vector<float>& values = texturePixelValues();
+        const size_t count = (size_t)lua_rawlen(L, 6);
+        values.resize(count);
+        for (size_t i = 0; i < count; i++){
+            lua_rawgeti(L, 6, (lua_Integer)i + 1);
+            int isNumber = 0;
+            const lua_Number value = lua_tonumberx(L, -1, &isNumber);
+            lua_pop(L, 1);
+            if (!isNumber){
+                texturePixelError(error, "setPixels", "values[" + std::to_string(i + 1) + "] is not a number");
+                return false;
+            }
+            values[i] = (float)value;
+        }
+        std::string reason;
+        if (texture->setPixels(x, y, width, height, values, &reason))
+            return true;
+        texturePixelError(error, "setPixels", reason);
+        return false;
+    }
+
+    // texture:setPixels(x, y, w, h, values): r, g, b, a a texel, rows from the bottom up
+    int texturePixelSetMany(lua_State* L){
+        Texture* texture = texturePixelSelf(L, "setPixels");
+        const int x = (int)luaL_checkinteger(L, 2);
+        const int y = (int)luaL_checkinteger(L, 3);
+        const int width = (int)luaL_checkinteger(L, 4);
+        const int height = (int)luaL_checkinteger(L, 5);
+        luaL_checktype(L, 6, LUA_TTABLE);
+        TexturePixelErrorText error;
+        if (!texturePixelSetManyRun(L, texture, x, y, width, height, error))
+            return luaL_error(L, "%s", error);
+        return 0;
+    }
+
+    bool texturePixelGetManyRun(Texture* texture, int x, int y, int width, int height, TexturePixelErrorText& error){
+        std::string reason;
+        if (texture->getPixels(x, y, width, height, texturePixelValues(), &reason))
+            return true;
+        texturePixelError(error, "getPixels", reason);
+        return false;
+    }
+
+    // texture:getPixels(x, y, w, h [, out]) -> the values, in `out` when given
+    int texturePixelGetMany(lua_State* L){
+        Texture* texture = texturePixelSelf(L, "getPixels");
+        const int x = (int)luaL_checkinteger(L, 2);
+        const int y = (int)luaL_checkinteger(L, 3);
+        const int width = (int)luaL_checkinteger(L, 4);
+        const int height = (int)luaL_checkinteger(L, 5);
+        const bool out = !lua_isnoneornil(L, 6);
+        if (out)
+            luaL_checktype(L, 6, LUA_TTABLE);
+        TexturePixelErrorText error;
+        if (!texturePixelGetManyRun(texture, x, y, width, height, error))
+            return luaL_error(L, "%s", error);
+        const std::vector<float>& values = texturePixelValues();
+        if (out)
+            lua_pushvalue(L, 6);
+        else
+            lua_createtable(L, (int)values.size(), 0);
+        for (size_t i = 0; i < values.size(); i++){
+            lua_pushnumber(L, values[i]);
+            lua_rawseti(L, -2, (lua_Integer)i + 1);
+        }
+        return 1;
+    }
+
+    bool texturePixelFillRun(Texture* texture, int x, int y, int width, int height, const Vector4& color, TexturePixelErrorText& error){
+        std::string reason;
+        if (texture->fillRect(x, y, width, height, color, &reason))
+            return true;
+        texturePixelError(error, "fillRect", reason);
+        return false;
+    }
+
+    // texture:fillRect(x, y, w, h, color) or (x, y, w, h, r, g, b [, a]), clipped to the texture
+    int texturePixelFill(lua_State* L){
+        Texture* texture = texturePixelSelf(L, "fillRect");
+        const int x = (int)luaL_checkinteger(L, 2);
+        const int y = (int)luaL_checkinteger(L, 3);
+        const int width = (int)luaL_checkinteger(L, 4);
+        const int height = (int)luaL_checkinteger(L, 5);
+        const Vector4 color = texturePixelColor(L, 6, "fillRect");
+        TexturePixelErrorText error;
+        if (!texturePixelFillRun(texture, x, y, width, height, color, error))
+            return luaL_error(L, "%s", error);
+        return 0;
+    }
+}
+
 void LuaBinding::registerCoreClasses(lua_State *L){
 #ifndef DISABLE_LUA_BINDINGS
 
@@ -3157,6 +3383,31 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addVariable("HIGH", LitQuality::HIGH)
         .endNamespace();
 
+    // Choose the screen space ambient occlusion algorithm with Scene.ssaoMethod.
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("SSAOMethod")
+        .addVariable("CLASSIC", SSAOMethod::CLASSIC)
+        .addVariable("CORTAO", SSAOMethod::CORTAO)
+        .endNamespace();
+
+    // CORTAO geometry samples per pixel for Scene.ssaoQuality.
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("SSAOQuality")
+        // 8 samples
+        .addVariable("LOW", SSAOQuality::LOW)
+        // 12 samples
+        .addVariable("MEDIUM", SSAOQuality::MEDIUM)
+        // 16 samples
+        .addVariable("HIGH", SSAOQuality::HIGH)
+        .endNamespace();
+
+    // How Scene.ssaoCombine merges screen, material and vertex occlusion.
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("SSAOCombine")
+        .addVariable("MULTIPLY", SSAOCombine::MULTIPLY)
+        .addVariable("MINIMUM", SSAOCombine::MINIMUM)
+        .endNamespace();
+
     // Environment Lighting > Source (Scene.ambientMode)
     luabridge::getGlobalNamespace(L)
         .beginNamespace("AmbientMode")
@@ -3620,7 +3871,9 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticProperty("maxDeltatime", &Engine::getMaxDeltatime, &Engine::setMaxDeltatime)
         .addStaticProperty("systemTime", &Engine::getSystemTime)
         .addStaticProperty("timeScale", &Engine::getTimeScale, &Engine::setTimeScale)
-        .addStaticProperty("fixedDeltatime", &Engine::getFixedDeltatime, &Engine::setFixedDeltatime)
+        // the capture frame time (Time.captureDeltaTime), 0 in a game: NOT the fixed step (Time.fixedDeltaTime).
+        // A read warns once per Play
+        .addStaticProperty("fixedDeltatime", &Engine::getScriptFixedDeltatime, &Engine::setFixedDeltatime)
         .addStaticProperty("gameTime", &Engine::getGameTime)
         // a shipped game run with --headless, and the end of a run with its exit code (S30 R19)
         .addStaticFunction("isHeadless", &Engine::isHeadless)
@@ -4222,7 +4475,9 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addFunction("setPath", &Texture::setPath)
         .addFunction("setData", &Texture::setData)
         .addFunction("setId", &Texture::setId)
+        // one face by index: 0 +X (right), 1 -X (left), 2 +Y (up), 3 -Y (down), 4 +Z (front), 5 -Z (back)
         .addFunction("setCubePath", &Texture::setCubePath)
+        // six faces in the order front (+Z), back (-Z), left (-X), right (+X), up (+Y), down (-Y)
         .addFunction("setCubePaths", &Texture::setCubePaths)
         .addFunction("setFramebuffer", &Texture::setFramebuffer)
         .addFunction("load", &Texture::load)
@@ -4264,6 +4519,17 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addProperty("wrapV", &Texture::getWrapV, &Texture::setWrapV)
         .addProperty("svgScale", &Texture::getSvgScale, &Texture::setSvgScale)
         .addProperty("alphaBorder", &Texture::getAlphaBorder, &Texture::setAlphaBorder)
+        // pixel writes (docs/specs/texture-pixel-writes.md)
+        .addStaticFunction("create", &texturePixelCreate)
+        .addFunction("setPixel", &texturePixelSet)
+        .addFunction("getPixel", &texturePixelGet)
+        .addFunction("getPixelRGBA", &texturePixelGetRGBA)
+        .addFunction("setPixels", &texturePixelSetMany)
+        .addFunction("getPixels", &texturePixelGetMany)
+        .addFunction("fillRect", &texturePixelFill)
+        .addFunction("apply", &Texture::apply)
+        // (a getter takes a const Texture; asking may load a file texture's pixels)
+        .addProperty("writable", +[](const Texture* self) -> bool { return const_cast<Texture*>(self)->isWritable(); })
         .endClass();
 
     luabridge::getGlobalNamespace(L)
@@ -4371,7 +4637,8 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addFunction("setShaderTexture", +[](MaterialPass* self, const std::string& name, const std::string& path) {
             ShaderLibraryValues::setTexture(self->shaderTextures, name, path);
         })
-        // a cube map (a @texture ... cube uniform): one image of the six faces, or six images
+        // a cube map (a @texture ... cube uniform): one image of the six faces, or six images in the
+        // order front (+Z), back (-Z), left (-X), right (+X), up (+Y), down (-Y)
         .addFunction("setShaderCubeTexture",
             luabridge::overload<MaterialPass*, const std::string&, const std::string&>(+[](MaterialPass* self, const std::string& name, const std::string& path) {
                 ShaderLibraryValues::setCubeTexture(self->shaderTextures, name, path);
@@ -4555,7 +4822,8 @@ void LuaBinding::registerCoreClasses(lua_State *L){
             luabridge::overload<Material*, const std::string&, const Texture&>(+[](Material* self, const std::string& name, const Texture& texture) {
                 ShaderLibraryValues::setTexture(self->shaderTextures, name, texture);
             }))
-        // a cube map (a @texture ... cube uniform): one image of the six faces, or six images
+        // a cube map (a @texture ... cube uniform): one image of the six faces, or six images in the
+        // order front (+Z), back (-Z), left (-X), right (+X), up (+Y), down (-Y)
         .addFunction("setShaderCubeTexture",
             luabridge::overload<Material*, const std::string&, const std::string&>(+[](Material* self, const std::string& name, const std::string& path) {
                 ShaderLibraryValues::setCubeTexture(self->shaderTextures, name, path);
@@ -4751,9 +5019,27 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addProperty("physics3DSleepThreshold", &Scene::getPhysics3DSleepThreshold, &Scene::setPhysics3DSleepThreshold)
         .addProperty("physics3DSpeculativeDistance", &Scene::getPhysics3DSpeculativeDistance, &Scene::setPhysics3DSpeculativeDistance)
         .addProperty("physics3DCollisionSteps", &Scene::getPhysics3DCollisionSteps, &Scene::setPhysics3DCollisionSteps)
+        // Request screen space ambient occlusion. The device tier can disable it.
         .addProperty("ssaoEnabled", &Scene::isSSAOEnabled, &Scene::setSSAOEnabled)
+        // Screen space method. Defaults to SSAOMethod.CLASSIC. Set ssaoEnabled separately.
+        .addProperty("ssaoMethod", &Scene::getSSAOMethod, &Scene::setSSAOMethod)
+        // Requested CORTAO quality. Defaults to SSAOQuality.MEDIUM. The device tier can cap it.
+        .addProperty("ssaoQuality", &Scene::getSSAOQuality, &Scene::setSSAOQuality)
+        // Multiply visibility by default. SSAOCombine.MINIMUM keeps the darkest of overlapping AO sources.
+        .addProperty("ssaoCombine", &Scene::getSSAOCombine, &Scene::setSSAOCombine)
+        // Use CORTAO bent normals for directional ambient lighting.
+        .addProperty("ssaoBentNormals", &Scene::isSSAOBentNormals, &Scene::setSSAOBentNormals)
+        // Accumulate CORTAO across frames to reduce noise.
+        .addProperty("ssaoTemporal", &Scene::isSSAOTemporal, &Scene::setSSAOTemporal)
+        // Evaluate CORTAO at half width and height.
+        .addProperty("ssaoHalfResolution", &Scene::isSSAOHalfResolution, &Scene::setSSAOHalfResolution)
+        // Sample coarser depth levels for distant CORTAO taps.
+        .addProperty("ssaoDepthPyramid", &Scene::isSSAODepthPyramid, &Scene::setSSAODepthPyramid)
+        // Occlusion radius in world units for either method.
         .addProperty("ssaoRadius", &Scene::getSSAORadius, &Scene::setSSAORadius)
+        // Strength of the screen space occlusion for either method.
         .addProperty("ssaoIntensity", &Scene::getSSAOIntensity, &Scene::setSSAOIntensity)
+        // Classic only. Switching to CORTAO preserves this setting.
         .addProperty("ssaoBias", &Scene::getSSAOBias, &Scene::setSSAOBias)
         .addProperty("meshLodEnabled", &Scene::isMeshLodEnabled, &Scene::setMeshLodEnabled)
         .addProperty("meshLodThreshold", &Scene::getMeshLodThreshold, &Scene::setMeshLodThreshold)
@@ -4799,6 +5085,15 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addProperty("waterWakeFade", &Scene::getWaterWakeFade, &Scene::setWaterWakeFade)
         // a copy (edit it and assign it back, which applies it)
         .addProperty("postProcessing", [] (const Scene* self) { return PostProcessingSettings(self->getPostProcessing()); }, &Scene::setPostProcessing)
+        // read-only: what the renderer's last resolve gave the passes (the Post-processing Volumes
+        // at the main camera), the scene's own settings when none ran (a copy; scene-rendering-controls R13)
+        .addProperty("resolvedPostProcessing", [] (const Scene* self) {
+            std::shared_ptr<RenderSystem> render = const_cast<Scene*>(self)->findSystem<RenderSystem>();
+            if (const PostProcessingResolve* resolve = render ? render->getPostProcessingResolve() : nullptr)
+                return PostProcessingSettings(resolve->resolved);
+            return PostProcessingSettings(self->getPostProcessing());
+        })
+        // Preview filtered visibility on Lit surfaces. The scene file omits this preview.
         .addProperty("ssaoDebug", &Scene::isSSAODebug, &Scene::setSSAODebug)
         .addProperty("ssrEnabled", &Scene::isSSREnabled, &Scene::setSSREnabled)
         .addProperty("ssrMaxDistance", &Scene::getSSRMaxDistance, &Scene::setSSRMaxDistance)
@@ -5533,6 +5828,9 @@ void LuaBinding::registerCoreClasses(lua_State *L){
             [] () { return Screen::getAutorotate(ScreenOrientation::LandscapeRight); },
             [] (bool allowed) { Screen::setAutorotate(ScreenOrientation::LandscapeRight, allowed); })
         .addStaticProperty("sleepTimeout", &Screen::getSleepTimeout, &Screen::setSleepTimeout)
+        // Unity's Screen.width / height: the view's pixels, read now (the canvas is Engine.canvasWidth)
+        .addStaticProperty("width", &Screen::getWidth)
+        .addStaticProperty("height", &Screen::getHeight)
         .addStaticProperty("dpi", &Screen::getDpi)
         .addStaticProperty("refreshRate", &Screen::getRefreshRate)
         .addStaticProperty("safeArea", &Screen::getSafeArea)

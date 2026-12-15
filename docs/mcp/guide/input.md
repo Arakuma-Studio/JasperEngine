@@ -31,7 +31,8 @@ its release inside one window are **both** seen: `getKeyDown` and `getKeyUp` are
 `getKey` is false. A tap is never lost, however short. Key repeat is never a press.
 
 A paused game (or one held by `auto_pause`) latches nothing: the events wait for the next
-frame that runs, so `play step` sees what `send_input` sent while paused.
+frame that runs. `send_input` refuses a game paused with `play pause`; under `auto_pause` it
+runs the game for its own frames and the game holds again after.
 
 **Fixed steps.** Inside `onFixedUpdate` the edges are those of the fixed window: each one is
 seen by exactly one fixed step, the first one at or after its frame. A frame with 0 steps
@@ -157,6 +158,10 @@ gamepads too (platform-services.md, Hidden windows).
   input, freeze the game between calls (`play {action: "set", auto_pause: true}`) and send it
   with `frames_after: 0`: the last frame that ran is then the one the input landed in (with
   the default `frames_after: 1` one more frame runs, and its window is empty).
+- To see a short effect an input starts (a 0.3 s flash, a popup scale-in): hold the game
+  between calls, `play {action: "set", auto_pause: true, fixed_fps: 60}`, then `send_input`
+  with `frames_after` K and `screenshot`: the image is K frames after the input, the same on
+  every run; `wait {frames}` steps on. Without the hold the game runs in real time between calls.
 - To count edges from a script, keep counters in a Lua script and read them with `eval_lua`.
 - `send_input {type:"text", text:"a😀b"}` delivers the string at once (a paste or an IME commit);
   with `per_unit: true` each UTF-16 unit is its own character event, as Windows (`WM_CHAR`) and
@@ -190,6 +195,18 @@ InputActions.getMap("Menu"):enable()                               -- an exclusi
 - **Composites.** `dpad2d` (parts up, down, left, right: W/A/S/D gives (0, 1) for W, diagonals
   normalized) and `axis1d` (negative, positive). A part may be a list (`"positive": [{"path":
   "keyboard/right"}, {"path": "keyboard/d"}]`: any of them; none reads 0).
+- **Stick processors.** A gamepad axis or stick binding (or a virtual one) may have `deadzoneMax`
+  (Unity's Stick Deadzone max: a magnitude at or past it reads 1; default 1), `responseCurve`
+  (`"linear"`, `"quadratic"`, `"cubic"`, `"smooth"`, or an exponent 0.1-10: applied to the magnitude
+  past the deadzones, the direction kept) and `lookAcceleration {threshold 0.9, rampTime 0.5,
+  maxMultiplier 2}` (held at or past the threshold the value is multiplied by a factor growing to the
+  maximum over `rampTime` unscaled seconds; under it the factor is 1 at once; it adds past a VECTOR2's
+  length clamp). Order: inner deadzone, outer, curve, acceleration, scale, invert. Unset: nothing
+  changes. `edit_input_actions` `set` takes `deadzone_max`, `response_curve`, `look_acceleration
+  {threshold, ramp_time, max_multiplier}` (null resets); Window > Input Actions has them under
+  Processors. `get_input_state` lists each binding read that frame with `raw` and `processed` (and
+  `multiplier`): send a stick value with `send_input` and compare. With a fixed delta (input scripts,
+  `--fixed-fps`) the same frames give the same values.
 - **Input Manager smoothing.** A binding's `smoothing {gravity, sensitivity, dead, snap}` (Unity's
   Key or Mouse Button entries): its value moves to the target at `sensitivity`/s, back at
   `gravity`/s (0: at once), reads 0 under `dead`, `snap` jumps through 0. Unscaled time.
@@ -214,7 +231,10 @@ InputActions.getMap("Menu"):enable()                               -- an exclusi
 - **Rebinding.** `InputActions.startRebind("Gameplay/Jump", bindingId, {groups = {"Gamepad"},
   exclude = {"mouse/delta*"}, cancel = "keyboard/escape", timeout = 5}, function(r) ... end)`
   takes the next key, button or axis past 0.5 (maps are suspended meanwhile) as an override;
-  `getConflicts`, `saveOverrides` (UserSettings, per asset), `resetOverrides`.
+  `getConflicts`, `saveOverrides` (UserSettings, per asset), `resetOverrides`. A settings screen's
+  sensitivity and invert look: `InputActions.setBindingProcessorOverride(bindingId, {scale = 1.5,
+  invertY = true})` (`scale` and `invert` replace the asset's, `invertX`/`invertY` flip one component),
+  `getBindingProcessorOverride`, `removeBindingProcessorOverride`; saved and reset with the paths.
   `binding:getDisplayName()` gives "Space", "Ctrl+S", "Left Stick", "Cross" on a PlayStation pad.
 
 ## Input scheme
@@ -438,3 +458,17 @@ text, for `UserSettings`), `Input.importBindings(json)`. Runtime state: Play sto
   `--input-strict` (a divergence fails), `--input-allow-real`. They log `[input] begin`, `[input]
   shot`, `[input] diverged`, `[input] done`, `[input] failed` lines and exit 0, 10 (failed) or 11
   (diverged with `--input-strict`).
+- Get to the moment in a recording: `play {action: "start", input: "<file>", pause_at: 1830}` (a frame,
+  or a marker's name) runs the replay there without drawing and replies paused, with `paused {frame,
+  reason, marker, diverged_probes}` and `next`. Look (`get_entity`, `screenshot`, `eval_lua`), then
+  `play {action: "resume"}`, `step`, or `resume {pause_at: <point>}`. A point behind the replay
+  restarts it from Play's start on the same Play Data and runs there.
+- A replay pauses at its first checkpoint that differs (`pause_on_divergence`, default true with
+  `input`): a running `wait` ends with `reason: "replay_paused"` and `replay_paused`, and
+  `get_play_state` `input.replaying.paused` says where. Inspect before resuming: past the first
+  difference every checkpoint differs. `pause_on_divergence: false` runs it to the end.
+- Markers: `InputRecording.marker("boss_start")` while a recording records names that moment
+  (`markers` in the file, `input.replaying.markers`); `pause_at: "boss_start"` runs to it.
+- Performance: a replay test case can fix budgets (`Test.case{replay = "Input/boss.input.json", perf =
+  {p95Ms = 16.6}}`, `jasper://docs/testing`); `jasperengine-editor benchmark --input <file>` times every
+  replayed frame by segment (docs/profiling.md).

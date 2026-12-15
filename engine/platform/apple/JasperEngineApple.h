@@ -43,6 +43,7 @@ public:
     virtual std::string getUserDataPath() override;
     virtual std::string getCachePath() override;
     virtual std::string getCrashReportPath() override;
+    virtual void excludeFromBackup(const std::string& folder) override;
     virtual std::string getLuaPath() override;
     virtual std::string getShaderPath() override;
 

@@ -37,6 +37,47 @@ namespace {
         return generation;
     }
 
+    // A reload's callback generations: what the new code makes from the compile on is a
+    // generation of its own (under newKey), dropped again when the reload fails; the old one
+    // (oldKey) is retired when it succeeds. The keys are equal unless a copy of the path is
+    // reloaded (lua_reload::CopyReload).
+    struct GenerationSwap {
+        std::shared_ptr<lua_reload::ChunkGeneration> oldGeneration;
+        std::shared_ptr<lua_reload::ChunkGeneration> previous;   // what newKey held before
+        std::shared_ptr<lua_reload::ChunkGeneration> fresh;
+        std::string newKey;
+        bool retire = true;
+    };
+
+    GenerationSwap beginGenerationSwap(const std::string& oldKey, const std::string& newKey, bool retire){
+        GenerationSwap swap;
+        swap.retire = retire;
+        swap.oldGeneration = generationOf(oldKey);
+        // not retiring the same key: the new code's callbacks join the old generation
+        if (!retire && oldKey == newKey) return swap;
+        std::shared_ptr<lua_reload::ChunkGeneration>& slot = generations()[newKey];
+        swap.previous = slot;
+        swap.fresh = std::make_shared<lua_reload::ChunkGeneration>();
+        slot = swap.fresh;
+        swap.newKey = newKey;
+        return swap;
+    }
+
+    void failGenerationSwap(const GenerationSwap& swap){
+        if (!swap.fresh) return;
+        swap.fresh->dropped = true;
+        if (swap.previous) generations()[swap.newKey] = swap.previous;
+        else generations().erase(swap.newKey);
+    }
+
+    // the old code's anonymous callbacks and timers counted, then dropped
+    int finishGenerationSwap(const GenerationSwap& swap){
+        if (!swap.retire) return 0;
+        const int live = swap.oldGeneration->live.load(std::memory_order_relaxed);
+        swap.oldGeneration->dropped = true;
+        return live;
+    }
+
     // Pushes the instance -> registrations table (made on first use)
     void pushRegistrationTable(lua_State* L){
         if (lua_getfield(L, LUA_REGISTRYINDEX, REGISTRATIONS_KEY) == LUA_TTABLE) return;
@@ -217,6 +258,10 @@ std::shared_ptr<lua_reload::CallbackRecord> lua_reload::callbackRecordForFunctio
     lua_Debug ar{};
     lua_pushvalue(L, -1);
     if (!lua_getinfo(L, ">S", &ar) || !ar.source || ar.source[0] != '@') return nullptr;
+    // a copy among several of a path (content bundles) has a generation of its own
+    std::string copy;
+    if (LuaBinding::getLuaFunctionCopy(L, -1, nullptr, &copy) && !copy.empty())
+        return std::make_shared<CallbackRecord>(generationOf(generationKey(ar.source, copy)));
     return std::make_shared<CallbackRecord>(generationOf(ar.source));
 }
 
@@ -226,6 +271,15 @@ void lua_reload::clearGenerations(){
 
 std::string lua_reload::chunkName(std::string_view path){
     return "@" + std::string(path);
+}
+
+std::string lua_reload::generationKey(std::string_view source, std::string_view copy){
+    std::string key(source);
+    if (!copy.empty()) {
+        key += '\n';
+        key += copy;
+    }
+    return key;
 }
 
 void lua_reload::recordRegistration(lua_State* L, int selfIndex, int eventIndex, const char* method, const char* tag, bool guarded){
@@ -353,7 +407,8 @@ namespace {
 }
 
 lua_reload::Report lua_reload::reloadScript(lua_State* L, const std::string& path, std::string_view code,
-                                            const std::vector<ScriptInstanceRef>& instances, const std::vector<ScriptProperty>& newProps){
+                                            const std::vector<ScriptInstanceRef>& instances, const std::vector<ScriptProperty>& newProps,
+                                            const CopyReload* copy){
     Report report;
     report.path = path;
     if (!L) {
@@ -363,9 +418,15 @@ lua_reload::Report lua_reload::reloadScript(lua_State* L, const std::string& pat
     }
     const int base = lua_gettop(L);
     const std::string source = chunkName(path);
-    // Shared Script Modules (#565): the instances share one module, patched in place below
-    const int sharedModule = LuaBinding::pushSharedScriptModule(L, path) && lua_istable(L, -1) ? lua_gettop(L) : 0;
-    if (!sharedModule) lua_settop(L, base);
+    // Shared Script Modules (#565): the instances share one module, patched in place below. A
+    // copy's reload (content views) moves its instances to the new copy's module: the one a view
+    // made already, else the new code's own (views still on the old copy keep the old module)
+    const bool sharedCopy = copy && LuaBinding::sharedScriptModules();
+    int sharedModule = 0;
+    if (copy ? LuaBinding::pushSharedScriptModuleCopy(L, copy->newCopy) : LuaBinding::pushSharedScriptModule(L, path)) {
+        if (lua_istable(L, -1)) sharedModule = lua_gettop(L);
+        else lua_settop(L, base);
+    }
 
     // 1. compile
     if (luaL_loadbuffer(L, code.data(), code.size(), source.c_str()) != LUA_OK) {
@@ -374,15 +435,16 @@ lua_reload::Report lua_reload::reloadScript(lua_State* L, const std::string& pat
         return report;
     }
     const int chunk = lua_gettop(L);
+    if (copy && copy->compiled) copy->compiled(L, chunk);
 
     // what the new code makes from here on is a generation of its own; on failure it is the
     // one dropped and the old one stays current
-    std::shared_ptr<ChunkGeneration>& current = generationOf(source);
-    const std::shared_ptr<ChunkGeneration> oldGeneration = current;
-    current = std::make_shared<ChunkGeneration>();
+    const GenerationSwap generation = beginGenerationSwap(copy ? generationKey(source, copy->oldCopy) : source,
+                                                          copy ? generationKey(source, copy->newCopy) : source,
+                                                          !copy || copy->retireOld);
 
     // 2. one module table per instance (as at creation); the first run is the probe
-    const size_t runs = sharedModule ? 1 : std::max<size_t>(instances.size(), 1);
+    const size_t runs = (sharedModule || sharedCopy) ? 1 : std::max<size_t>(instances.size(), 1);
     for (size_t i = 0; i < runs; i++) {
         lua_pushvalue(L, chunk);
         if (LuaBinding::pcallWithTraceback(L, 0, 1) != LUA_OK) {
@@ -403,22 +465,28 @@ lua_reload::Report lua_reload::reloadScript(lua_State* L, const std::string& pat
         }
     }
     if (report.keptOld) {
-        current->dropped = true;
-        current = oldGeneration;
+        failGenerationSwap(generation);
         lua_settop(L, base);
         return report;
     }
     const int firstModule = chunk + 1;
 
     // 3. the swap. The old code's anonymous callbacks and timers are counted, then dropped.
-    report.droppedCallbacks = oldGeneration->live.load(std::memory_order_relaxed);
-    oldGeneration->dropped = true;
-    LuaBinding::setScriptChunk(L, path, chunk);
+    report.droppedCallbacks = finishGenerationSwap(generation);
+    if (copy && copy->install) copy->install(L, chunk);
+    else LuaBinding::setScriptChunk(L, path, chunk);
     if (sharedModule) {
         // the module's own keys are not the script's properties: not reported
         std::vector<std::string> added;
         std::vector<std::string> removed;
         patchModuleTable(L, sharedModule, firstModule, added, removed);
+    } else if (sharedCopy) {
+        // the new copy's module from now on; its instances keep their engine members to themselves
+        lua_pushstring(L, "__scriptInstanceClass");
+        lua_pushboolean(L, 1);
+        lua_rawset(L, firstModule);
+        LuaBinding::setSharedScriptModuleCopy(L, copy->newCopy, firstModule);
+        sharedModule = firstModule;
     }
 
     std::set<std::string> missingWarned;
@@ -580,7 +648,7 @@ bool lua_reload::isModuleLoaded(lua_State* L, const std::string& moduleName){
 }
 
 lua_reload::Report lua_reload::reloadModule(lua_State* L, const std::string& moduleName, const std::string& path, std::string_view code,
-                                            bool retireOldCallbacks){
+                                            bool retireOldCallbacks, const CopyReload* copy){
     Report report;
     report.path = path;
     if (!L) {
@@ -605,31 +673,26 @@ lua_reload::Report lua_reload::reloadModule(lua_State* L, const std::string& mod
         lua_settop(L, base);
         return report;
     }
+    if (copy && copy->compiled) copy->compiled(L, lua_gettop(L));
     // as for a script: what the new code makes is a generation of its own. The old one's
     // callbacks stop once the new code ran, or its top level (run again) would start a second
     // copy of what it starts beside the first
-    std::shared_ptr<ChunkGeneration>& current = generationOf(source);
-    const std::shared_ptr<ChunkGeneration> oldGeneration = current;
-    if (retireOldCallbacks) current = std::make_shared<ChunkGeneration>();
+    const GenerationSwap generation = beginGenerationSwap(copy ? generationKey(source, copy->oldCopy) : source,
+                                                          copy ? generationKey(source, copy->newCopy) : source,
+                                                          retireOldCallbacks && (!copy || copy->retireOld));
 
     // require's arguments: the module name and where it was found
     lua_pushstring(L, moduleName.c_str());
     lua_pushstring(L, path.c_str());
     if (LuaBinding::pcallWithTraceback(L, 2, 1) != LUA_OK) {
         fail(report, L, "error while loading");
-        if (retireOldCallbacks) {
-            current->dropped = true;
-            current = oldGeneration;
-        }
+        failGenerationSwap(generation);
         lua_settop(L, base);
         return report;
     }
     const int fresh = lua_gettop(L);
     report.instances = 1;
-    if (retireOldCallbacks) {
-        report.droppedCallbacks = oldGeneration->live.load(std::memory_order_relaxed);
-        oldGeneration->dropped = true;
-    }
+    report.droppedCallbacks = finishGenerationSwap(generation);
 
     if (!lua_istable(L, fresh) || !lua_istable(L, old)) {
         // require stores true for a module returning nothing

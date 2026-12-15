@@ -8,6 +8,7 @@
 #include "util/NearestName.h"
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <memory>
 
@@ -55,10 +56,9 @@ void PreservedStore::componentRemoved(Entity entity, ComponentId componentId) {
         return group.hasComponentId && group.componentId == componentId;
     }), groups.end());
     // a stand-in Transform goes with the live one
-    auto& components = it->second.components;
-    components.erase(std::remove_if(components.begin(), components.end(), [componentId](const auto& entry) {
+    it->second.components.remove_if([componentId](const auto& entry) {
         return entry.second.shadow && entry.second.componentId == componentId;
-    }), components.end());
+    });
     prune(entity);
 }
 
@@ -92,10 +92,9 @@ void PreservedStore::resetComponent(Entity entity, const std::string& component)
     groups.erase(std::remove_if(groups.begin(), groups.end(), [&component](const PreservedFieldGroup& group) {
         return group.component == component;
     }), groups.end());
-    auto& components = it->second.components;
-    components.erase(std::remove_if(components.begin(), components.end(), [&component](const auto& entry) {
+    it->second.components.remove_if([&component](const auto& entry) {
         return entry.first == component;
-    }), components.end());
+    });
     prune(entity);
 }
 
@@ -191,14 +190,16 @@ void PreservedStore::restorePreservedComponent(Entity entity, const std::string&
     auto& components = entry(entity).components;
     PreservedComponent preserved;
     preserved.authored = YAML::Clone(authored);
-    components.emplace(components.begin() + (ptrdiff_t)std::min(index, components.size()), component, std::move(preserved));
+    components.emplace(std::next(components.begin(), (ptrdiff_t)std::min(index, components.size())), component, std::move(preserved));
 }
 
 size_t PreservedStore::preservedComponentIndex(Entity entity, const std::string& component) const {
     if (const PreservedEntity* preserved = find(entity)) {
-        for (size_t i = 0; i < preserved->components.size(); i++) {
-            if (preserved->components[i].first == component)
+        size_t i = 0;
+        for (const auto& entry : preserved->components) {
+            if (entry.first == component)
                 return i;
+            ++i;
         }
     }
     return 0;
@@ -488,7 +489,8 @@ void StreamLoad::decodeComponent(ComponentType type, Entity entity, EntityRegist
         return;
     }
 
-    std::vector<std::pair<std::string, PreservedField>> fields;
+    PreservedFieldGroup group;
+    auto& fields = group.fields;
     // the component as the editor encodes it now (only when a stand-in needs it)
     YAML::Node live;
     bool liveEncoded = false;
@@ -530,11 +532,9 @@ void StreamLoad::decodeComponent(ComponentType type, Entity entity, EntityRegist
     }
 
     if (!fields.empty()) {
-        PreservedFieldGroup group;
         group.component = name;
         group.hasComponentId = true;
         group.componentId = Catalog::getComponentId(registry, type);
-        group.fields = std::move(fields);
         store.entry(entity).fieldGroups.push_back(std::move(group));
     }
 }
@@ -652,7 +652,9 @@ namespace {
 
     // A value the decoder replaced by its default: kept as a stand-in when it is a key of a
     // component's (or block's) top level, reported dropped otherwise
-    void valueNotRead(const YAML::Node& value, LoadIssueKind kind, const std::string& message, const std::string& suggestion) {
+    // withValue false: the issue leaves the authored text out (a whole document in one scalar)
+    void valueNotRead(const YAML::Node& value, LoadIssueKind kind, const std::string& message, const std::string& suggestion,
+            bool withValue = true) {
         Frame* frame = currentFrame;
         if (!frame) {
             // outside any component or block (workspace state, an editor camera): nothing keeps it
@@ -660,6 +662,7 @@ namespace {
                 return;
             LoadIssue issue = makeIssue(kind, LoadIssueFate::Dropped, currentRegistry, currentEntity, "", "", message, value);
             issue.suggestion = suggestion;
+            if (!withValue) issue.value.clear();
             recordLoadIssue(std::move(issue));
             return;
         }
@@ -668,6 +671,7 @@ namespace {
         LoadIssue issue = makeIssue(kind, topLevel ? LoadIssueFate::Preserved : LoadIssueFate::Dropped, frame->registry, frame->entity,
                 frame->component, path, message, value);
         issue.suggestion = suggestion;
+        if (!withValue) issue.value.clear();
         if (topLevel) {
             // recorded when the component (or block) has decoded, with its live value
             for (const auto& pending : frame->substitutions) {
@@ -693,6 +697,12 @@ void StreamLoad::unreadableValue(const YAML::Node& value, const std::string& rea
     if (!value)
         return;
     valueNotRead(value, LoadIssueKind::InvalidValue, invalidMessage(reason), std::string());
+}
+
+void StreamLoad::unreadableDocument(const YAML::Node& value, const std::string& reason) {
+    if (!value)
+        return;
+    valueNotRead(value, LoadIssueKind::InvalidValue, invalidMessage(reason), std::string(), false);
 }
 
 void StreamLoad::fallbackValue(const YAML::Node& value, const std::string& message) {
@@ -774,7 +784,30 @@ std::string StreamLoad::entityPath(const EntityRegistry* registry, Entity entity
     return path;
 }
 
+std::string StreamLoad::currentEntityPath() {
+    return currentRegistry && currentEntity != NULL_ENTITY ? entityPath(currentRegistry, currentEntity) : std::string();
+}
+
 // ---- encoding ----
+
+YAML::Node StreamSave::standIn(const EntityRegistry* registry, Entity entity, ComponentType type, const std::string& field) {
+    const PreservedStore* store = findPreservedStore(registry);
+    const PreservedEntity* preserved = store ? store->find(entity) : nullptr;
+    const std::string name = Catalog::getComponentName(type, true);
+    const PreservedFieldGroup* group = preserved ? preserved->group(name) : nullptr;
+    if (!group)
+        return YAML::Node();
+    for (const auto& [key, held] : group->fields) {
+        if (key != field || !held.substitution)
+            continue;
+        // the test applyToComponents makes: a changed live value retires the stand-in
+        const YAML::Node live = Stream::encodeComponentsLive(entity, registry, Catalog::componentTypeToSignature(registry, type));
+        if (dumpOrEmpty(live[name][field]) != held.liveAtLoad)
+            return YAML::Node();
+        return held.authored;
+    }
+    return YAML::Node();
+}
 
 void StreamSave::applyToComponents(const EntityRegistry* registry, Entity entity, YAML::Node& compNode, bool wholeEntity) {
     PreservedStore* store = findPreservedStore(registry);

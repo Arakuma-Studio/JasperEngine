@@ -90,6 +90,31 @@ TEST(GeneratorCMake, AbiMacrosWhateverTheLibraryDirectory) {
     EXPECT_NE(cmake.find("\\\\.dll\\\\.a$"), std::string::npos) << cmake;
 }
 
+// The C++ script entry points are exported from the Play library only (the editor finds them by
+// name): a game's executable has no export its loader needs (engine/platform/release-exports.txt has
+// no windows line), and a release build that exported them failed its symbol check (content bundles R60)
+TEST(GeneratorCMake, ScriptEntryPointsAreExportedOnlyFromThePlayLibrary) {
+    TestTempDir dir("generator-cmake-script-exports");
+    const fs::path project = dir.path();
+    fs::create_directories(project / ".jasperengine" / "generated");
+    Generator generator;
+    generator.configure("test", {}, project, project / ".jasperengine", project / "assets", project / "lua", {}, 20, true, WindowSettings());
+    const std::string source = generatorCMakeRead(project / ".jasperengine" / "scene_scripts.cpp");
+    ASSERT_NE(source.find("PROJECT_API initScripts("), std::string::npos) << source;
+
+    const size_t exported = source.find("#define PROJECT_API __declspec(dllexport)");
+    ASSERT_NE(exported, std::string::npos) << source;
+    EXPECT_EQ(source.find("__declspec(dllexport)", exported + 1 + std::string("#define PROJECT_API ").size()), std::string::npos)
+        << "one definition exports";
+    const size_t condition = source.rfind("#if ", exported);
+    ASSERT_NE(condition, std::string::npos);
+    const std::string line = source.substr(condition, source.find('\n', condition) - condition);
+    EXPECT_EQ(line, "#if defined(_MSC_VER) && defined(JASPERENGINE_EDITOR_PLUGIN)");
+    // and the Play library's build is the one that defines it
+    const std::string cmake = generatorCMakeRead(project / "CMakeLists.txt");
+    EXPECT_NE(cmake.find("if(JASPERENGINE_EDITOR_PLUGIN)\n    add_compile_definitions(JASPERENGINE_EDITOR_PLUGIN)\nendif()"), std::string::npos);
+}
+
 TEST(GeneratorCMake, PhysicsLibrariesImportedFromTheEngineLibrary) {
     const std::string cmake = generatedCMake("physics", "Game");
     const size_t at = cmake.find("add_compile_definitions(JASPERENGINE_PHYSICS_2D JASPERENGINE_PHYSICS_3D");

@@ -686,12 +686,14 @@ void JasperEngineAndroid::setKeepScreenOn(bool keepOn){
 }
 
 void JasperEngineAndroid::applyOrientationPolicy(jasperengine::ScreenOrientation requested, uint8_t allowedMask){
-    bool unsupported = false;
-    const int orientation = jasperengine::PlatformRules::androidRequestedOrientation(requested, allowedMask, &unsupported);
-    static bool warned = false;
-    if (unsupported && !warned){
-        warned = true;
-        jasperengine::Log::warn("Android cannot restrict auto-rotation to this set of Screen.autorotateTo* orientations; all four are allowed");
+    const int orientation = jasperengine::PlatformRules::androidRequestedOrientation(requested, allowedMask);
+    // Screen asks once a frame with the final set: a set Android cannot express is the game's,
+    // said once per set
+    static uint8_t warnedMask = 0;
+    const std::string warning = jasperengine::PlatformRules::androidOrientationWarning(requested, allowedMask);
+    if (!warning.empty() && warnedMask != allowedMask){
+        warnedMask = allowedMask;
+        jasperengine::Log::warn("%s", warning.c_str());
     }
     JniData& jniData = NativeEngine::getInstance()->getJniData();
     JNIEnv* env = platformEnv(jniData.platformSetOrientationPolicy);

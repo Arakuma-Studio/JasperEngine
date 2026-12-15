@@ -7,11 +7,21 @@
 #include <thread>
 
 #include "player/RunControl.h"
+#include "player/InputScriptRun.h"
+#include "input/InputScriptSwitch.h"
 #include "debug/ConsoleCommands.h"
 #include "io/AtomicFile.h"
+#include "object/Camera.h"
+#include "object/Primitive.h"
+#include "subsystem/RenderSystem.h"
 #include "Engine.h"
 #include "Log.h"
+#include "Scene.h"
+#include "TestRunnerConfig.h"
+#include "GpuEnvironment.h"
 #include "TempDir.h"
+
+#include "stb_image.h"
 
 #include <fstream>
 #include <string>
@@ -21,6 +31,7 @@ namespace RunControlTest_cpp {
 
 using namespace jasperengine;
 using namespace jasperengine::player;
+using jasperengine::test::GpuEnvironment;
 
 namespace {
 
@@ -139,6 +150,42 @@ TEST_F(RunControlFixture, ScreenshotDefaultsToTheLastFrame) {
     }
     EXPECT_EQ(reads, 1);
     EXPECT_TRUE(dir.exists("last.png"));
+}
+
+// --screenshot-at (#989): the player's own frames at wall-clock times since launch, whatever the
+// window (none headless): every time passed is written from the next offscreen frame, a later one
+// waits for its time, and the run draws offscreen while one is pending
+TEST_F(RunControlFixture, TimedScreenshotsAreThePlayersFramesAtTheirTimes) {
+    test::TempDir dir;
+    LaunchOptions options;
+    options.headless = true;
+    options.screenshotsAt = {0.0, 0.0, 0.05, 1000.0};
+    options.screenshotDir = dir.path();
+    configureIdle(options);
+    EXPECT_TRUE(RunControl::isActive());
+    EXPECT_TRUE(RunControl::wantsScreenshot()) << "drawn offscreen from the first frame";
+    // a frame drawn on screen (no reader) writes nothing: the next offscreen one does
+    RunControl::frameDrawn(false, FrameReader());
+    EXPECT_FALSE(dir.exists("at-0.png"));
+    int reads = 0;
+    ASSERT_TRUE(RunControl::wantsOffscreenFrame());
+    RunControl::frameDrawn(false, fakeFrame(&reads));
+    EXPECT_EQ(reads, 1) << "one read for every shot due";
+    EXPECT_TRUE(dir.exists("at-0.png"));
+    EXPECT_TRUE(dir.exists("at-1.png"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    ASSERT_TRUE(RunControl::wantsOffscreenFrame());
+    RunControl::frameDrawn(false, fakeFrame(&reads));
+    const std::string png = dir.read("at-2.png");
+    ASSERT_GT(png.size(), 8u);
+    EXPECT_EQ(png.substr(1, 3), "PNG");
+    EXPECT_FALSE(RunControl::wantsOffscreenFrame()) << "1000 s is not due";
+    EXPECT_TRUE(RunControl::wantsScreenshot()) << "still pending";
+    RunControl::frameDrawn(false, fakeFrame(&reads));
+    EXPECT_FALSE(dir.exists("at-3.png"));
+    EXPECT_EQ(reads, 2) << "no read while nothing is due";
+    // a run stopped before a shot is not a failed run: the caller reports the missing shot
+    EXPECT_EQ(RunControl::finish(), EXIT_OK);
 }
 
 namespace {
@@ -338,6 +385,181 @@ TEST_F(RunControlFixture, FailedCommandLogsAnError) {
         refusal = refusal || entry.message == commandsOffRefusal();
     EXPECT_TRUE(refusal);
     console::reset();
+}
+
+
+#if JASPERENGINE_INPUT_SCRIPTS_ENABLED
+namespace {
+    std::string inputFile(const std::string& events) {
+        return R"({"format": "jasperengine-input", "version": 1, "kind": "script", "events": )" + events + "}";
+    }
+
+    // pixels of a colour in an RGBA image: its channel above 170, the other two under 90
+    size_t countDominant(const unsigned char* rgba, int width, int height, int channel) {
+        size_t count = 0;
+        for (int i = 0; i < width * height; i++) {
+            const unsigned char* p = rgba + static_cast<size_t>(i) * 4;
+            bool others = true;
+            for (int c = 0; c < 3; c++) {
+                if (c != channel) others = others && p[c] < 90;
+            }
+            count += (p[channel] > 170 && others) ? 1 : 0;
+        }
+        return count;
+    }
+}
+
+// #1091: a shot step and a game test's capture hold the game for their frame, which runs no update,
+// so a run that can take one draws offscreen from its first frame (as a --screenshot run does); a
+// run that captures nothing draws on the window as before, with no composite
+TEST_F(RunControlFixture, RunsThatCaptureDrawOffscreenFromTheFirstFrame) {
+    EXPECT_FALSE(RunControl::wantsScreenshot()) << "no run";
+    jasperengine::test::TempDir dir;
+    LaunchOptions options;
+    options.inputScript = dir.write("keys.input.json", inputFile(R"([{"type": "key", "key": "space"}])")).string();
+    configureIdle(options);
+    LaunchOptions started = options;
+    InputScriptRun::engineStarted(started);
+    EXPECT_TRUE(RunControl::isActive());
+    EXPECT_FALSE(RunControl::wantsScreenshot()) << "a script without a shot step draws on the window";
+
+    options.inputScript = dir.write("shots.input.json", inputFile(R"([{"type": "wait", "frames": 3}, {"type": "shot", "name": "a"}])")).string();
+    configureIdle(options);
+    started = options;
+    InputScriptRun::engineStarted(started);
+    EXPECT_TRUE(RunControl::wantsScreenshot()) << "a script with a shot step draws offscreen from the first frame";
+
+#if JASPERENGINE_TEST_RUNNER
+    LaunchOptions tests;
+    tests.runTests = true;
+    tests.afterReady = true;
+    configureIdle(tests);
+    EXPECT_TRUE(RunControl::wantsScreenshot()) << "a game test's capture holds the game too";
+#endif
+}
+#endif
+
+namespace {
+
+    // a scene seen from above and in front, with an unlit plane (red r, green g) at x
+    struct PlaneScene {
+        Scene scene;
+        Camera camera{&scene};
+        Primitive plane{&scene};
+
+        PlaneScene(float x, float r, float g) {
+            camera.setType(CameraType::CAMERA_PERSPECTIVE);
+            camera.setPosition(0.0f, 3.0f, 5.0f);
+            camera.setTarget(0.0f, 0.0f, 0.0f);
+            camera.activate();
+            plane.createPlane(2.0f, 2.0f);
+            plane.setPosition(x, 0.0f, 0.0f);
+            plane.setColor(r, g, 0.0f);
+            plane.setReceiveLights(false);
+        }
+
+        bool loaded() { return scene.getSystem<RenderSystem>()->isAllLoaded(); }
+    };
+
+    // the player as it draws: no engine target (the window), back to the GPU suites' one after
+    struct PlayerFrames {
+        Framebuffer* target = Engine::getFramebuffer();
+        std::vector<Scene*> scenes;
+        PlayerFrames() { Engine::setFramebuffer(nullptr); }
+        ~PlayerFrames() {
+            RunControl::reset();
+            Engine::setSimulationHeld(false);
+            Engine::setFixedDeltatime(0.0);
+            for (Scene* scene : scenes) Engine::removeScene(scene);
+            Engine::setFramebuffer(target);
+        }
+    };
+
+}
+
+#if JASPERENGINE_INPUT_SCRIPTS_ENABLED
+// #1091: a shot step with no --screenshot has every object of the frame, a scene layer added at run
+// time and a main scene with no offscreen pass of its own among them. Before, its frame was the
+// run's first drawn offscreen and held (no update): what had loaded for the window drew nothing in it
+TEST(RunControlGpu, AnInputShotHasEveryScene) {
+    JASPER_REQUIRE_GPU();
+    PlaneScene base(-1.5f, 1.0f, 0.0f);
+    PlaneScene layer(1.5f, 0.0f, 1.0f);
+    base.scene.setBackgroundColor(0.1f, 0.1f, 0.4f, 1.0f);
+    jasperengine::test::TempDir dir;
+    PlayerFrames frames;
+    frames.scenes = {&layer.scene, &base.scene};
+    Engine::setScene(&base.scene);
+
+    LaunchOptions options;
+    options.inputScript = dir.write("shots.input.json", inputFile(R"([{"type": "wait", "frames": 60}, {"type": "shot", "name": "layer"}])")).string();
+    options.inputShots = dir.str() + "/shots/";
+    options.quitAfterInput = true;
+    RunControl::configure(options);
+    RunControl::engineStarted();
+    // the game adds the layer once it runs
+    GpuEnvironment::drawFrames(3);
+    Engine::addSceneLayer(&layer.scene);
+
+    bool shotSeen = false, loadedAtShot = false;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    while (!RunControl::quitRequested() && std::chrono::steady_clock::now() < until) {
+        if (!shotSeen && RunControl::wantsOffscreenFrame()) {
+            shotSeen = true;
+            loadedAtShot = base.loaded() && layer.loaded();
+        }
+        Engine::systemDraw();
+    }
+    ASSERT_TRUE(RunControl::quitRequested()) << "the script never ended";
+    EXPECT_TRUE(shotSeen);
+    EXPECT_TRUE(loadedAtShot) << "both scenes were loaded when the shot was taken";
+    EXPECT_EQ(RunControl::finish(), EXIT_OK) << "the shot failed (see the log)";
+    EXPECT_FALSE(RunControl::wantsScreenshot()) << "the script ended: no capture to come";
+
+    const std::string png = dir.read("shots/layer.png");
+    ASSERT_FALSE(png.empty()) << "no shot written";
+    int width = 0, height = 0, channels = 0;
+    unsigned char* pixels = stbi_load_from_memory(reinterpret_cast<const unsigned char*>(png.data()), static_cast<int>(png.size()),
+                                                  &width, &height, &channels, 4);
+    ASSERT_NE(pixels, nullptr);
+    const size_t red = countDominant(pixels, width, height, 0);
+    const size_t green = countDominant(pixels, width, height, 1);
+    stbi_image_free(pixels);
+    EXPECT_GT(red, 500u) << "the main scene's plane is in the shot";
+    EXPECT_GT(green, 500u) << "the layer's plane is in the shot";
+}
+#endif
+
+// #1091: a capture whose frame is the first drawn offscreen and held (it runs no update) cannot draw
+// what loaded for the window: it fails saying what is left out, never a picture without it. A
+// --screenshot announced while the game is held, after frames drawn on the window, makes that frame
+TEST(RunControlGpu, ACaptureMissingObjectsFails) {
+    JASPER_REQUIRE_GPU();
+    PlaneScene base(0.0f, 1.0f, 0.0f);
+    jasperengine::test::TempDir dir;
+    PlayerFrames frames;
+    frames.scenes = {&base.scene};
+    Engine::setScene(&base.scene);
+    PlaneScene* current = &base;
+    ASSERT_TRUE(GpuEnvironment::runFrames([current]() { return current->loaded(); })) << "the scene never loaded";
+
+    Engine::setSimulationHeld(true);
+    LaunchOptions options;
+    options.screenshot = dir.path() / "held.png";
+    options.screenshotFrame = 1;
+    RunControl::configure(options);
+    const uint64_t logged = Log::getLastId();
+    // the capture waits for what is being made (on the wall clock): until it fails or is written
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (!RunControl::quitRequested() && !dir.exists("held.png") && std::chrono::steady_clock::now() < until)
+        Engine::systemDraw();
+    ASSERT_TRUE(RunControl::quitRequested() || dir.exists("held.png")) << "the capture never came";
+    EXPECT_FALSE(dir.exists("held.png")) << "the screenshot was written without the plane";
+    EXPECT_EQ(RunControl::finish(), EXIT_SCREENSHOT_FAILED);
+    bool named = false;
+    for (const LogEntry& entry : Log::getEntries(0, logLevelBit(LogLevel::Error), logged))
+        named = named || (entry.message.rfind("Screenshot ", 0) == 0 && entry.message.find("left out") != std::string::npos);
+    EXPECT_TRUE(named) << "the screenshot's error says what is left out";
 }
 
 }  // namespace RunControlTest_cpp

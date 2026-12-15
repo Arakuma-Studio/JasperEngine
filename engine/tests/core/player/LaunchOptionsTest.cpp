@@ -69,7 +69,7 @@ TEST(LaunchOptions, EveryFlag) {
                                       "--fixed-fps=60", "--screenshot", shot, "--screenshot-frame", "100",
                                       "--resolution", "1280x720", "--scene", "Main", "--silent-audio",
                                       "--content", dir.str(), "--log-level", "debug", "--verify-content",
-                                      "--fail-on-error", "--profile", "--profile-frames", "10"});
+                                      "--fail-on-error", "--profile", "--profile-frames", "10", "--allow-unsigned-bundles"});
     EXPECT_TRUE(options.headless);
     EXPECT_TRUE(options.afterReady);
     EXPECT_DOUBLE_EQ(options.readyTimeout, 30.5);
@@ -85,6 +85,7 @@ TEST(LaunchOptions, EveryFlag) {
     EXPECT_EQ(options.logLevel, "debug");
     EXPECT_TRUE(options.verifyContent);
     EXPECT_TRUE(options.failOnError);
+    EXPECT_TRUE(options.allowUnsignedBundles);
 }
 
 TEST(LaunchOptions, DoubleDashGoesToTheScripts) {
@@ -265,6 +266,24 @@ TEST(LaunchOptions, PerfSummary) {
     EXPECT_TRUE(RunControl::wantsReadySignal());
     EXPECT_FALSE(RunControl::isActive()) << "no frame option: the run is not counted";
     RunControl::reset();
+}
+
+// --screenshot-at with --screenshot-dir (#989): comma-separated and repeatable, kept in time order;
+// each needs the other, and the refusals name the fix
+TEST(LaunchOptions, TimedScreenshots) {
+    test::TempDir dir;
+    const std::string folder = dir.path().string();
+    const LaunchOptions options = ok({"--screenshot-at", "4.5,0.5", "--screenshot-at=2", "--screenshot-dir", folder});
+    EXPECT_EQ(options.screenshotsAt, (std::vector<double>{0.5, 2.0, 4.5}));
+    EXPECT_EQ(options.screenshotDir.string(), folder);
+    EXPECT_NE(refused({"--screenshot-at", "2"}).find("needs --screenshot-dir"), std::string::npos);
+    EXPECT_NE(refused({"--screenshot-dir", folder}).find("needs --screenshot-at"), std::string::npos);
+    EXPECT_NE(refused({"--screenshot-at", "2,x", "--screenshot-dir", folder}).find("--screenshot-at 2,4.5"), std::string::npos);
+    EXPECT_NE(refused({"--screenshot-at", "-1", "--screenshot-dir", folder}).find("from 0"), std::string::npos);
+    EXPECT_NE(refused({"--screenshot-at", "2,", "--screenshot-dir", folder}).find("comma-separated"), std::string::npos);
+    EXPECT_NE(refused({"--screenshot-at", "1", "--screenshot-dir", (dir.path() / "missing").string()}).find("does not exist"),
+              std::string::npos);
+    EXPECT_NE(refused({"--help"}).find("--screenshot-at S"), std::string::npos);
 }
 
 // R30: the web page fetches an --input-script given as a URL or a page path before the start

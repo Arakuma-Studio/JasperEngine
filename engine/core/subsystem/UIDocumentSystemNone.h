@@ -38,7 +38,9 @@ namespace jasperengine{
         void draw() override {}
 
         void updateWorldAnchors(bool) {}
-        void renderOffscreen(const Rect&) {}
+        void renderOffscreen(const Rect&, bool = false) {}
+        void renderDeferred() {}
+        bool isScreenRenderDeferred() const { return false; }
         void drawComposite(PipelineType, bool, int = 1, float = 0.0f, float = 0.0f) {}
         void drawComposite(CameraComponent&, Transform&, PipelineType, bool, int = 1, bool = false, float = 0.0f, float = 0.0f) {}
         bool isAllLoaded() const { return true; }
@@ -48,6 +50,8 @@ namespace jasperengine{
         static void setPreferredSampleCount(int) {}
         static void setHtmlUiRenderOptions(int, bool, bool) {}
         static void setHtmlUiImageCacheMiB(int) {}
+        // no scene holds a context to let go of at engine shutdown
+        static void destroyAllContexts() {}
 
         bool eventOnPointerDown(int, int, float, float, int, bool, bool = true) { return false; }
         bool eventOnPointerUp(int, int, float, float, int, bool, bool = true) { return false; }

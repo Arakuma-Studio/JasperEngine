@@ -15,6 +15,7 @@
 
 #include "Stream.h"
 #include "animation/PreviewOwner.h"
+#include "pose/ModelRig.h"
 #include "pose/PoseEditSession.h"
 #include "tiny_gltf.h"
 #include "util/ProjectUtils.h"
@@ -29,6 +30,7 @@
 #include "Backend.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -532,6 +534,17 @@ void editor::ModelLoadCmd::finalizeLoad(){
         restoreMorphWeights(scene, newModel);
     }
 
+    relayoutRoot(scene, newModel);
+
+    // the values a creation gave win over the file's root, whenever the load ends
+    if (isNewModel && (keepPosition || keepRotation || keepScale)){
+        Transform& transform = scene->getComponent<Transform>(entity);
+        if (keepPosition) transform.position = keptPosition;
+        if (keepRotation) transform.rotation = keptRotation;
+        if (keepScale) transform.scale = keptScale;
+        transform.needUpdate = true;
+    }
+
     // a drop rests the loaded model on the surface it was dropped on
     if (hasDropSurface && isNewModel){
         Transform& transform = scene->getComponent<Transform>(entity);
@@ -671,6 +684,61 @@ void editor::ModelLoadCmd::setAsyncPending(bool pending){
     }
 }
 
+namespace {
+    std::string rootFieldNames(uint8_t fields){
+        std::string out;
+        if (fields & MeshSystem::ROOT_POSITION) out += "position";
+        if (fields & MeshSystem::ROOT_ROTATION) out += std::string(out.empty() ? "" : ", ") + "rotation";
+        if (fields & MeshSystem::ROOT_SCALE) out += std::string(out.empty() ? "" : ", ") + "scale";
+        return out;
+    }
+}
+
+void editor::ModelLoadCmd::relayoutRoot(Scene* scene, const ModelComponent& model){
+    const std::shared_ptr<tinygltf::Model> from = relayoutFrom;
+    relayoutFrom.reset();
+    if (!from || !model.gltfModel || from == model.gltfModel){
+        return;
+    }
+    const int before = MeshSystem::getCollapsedRootNode(*from);
+    const int after = MeshSystem::getCollapsedRootNode(*model.gltfModel);
+    if ((before >= 0) == (after >= 0)){
+        return;
+    }
+    // the root's own values: the new file's collapsed node, or the old file's, a GameObject again
+    const tinygltf::Model& file = after >= 0 ? *model.gltfModel : *from;
+    const int node = after >= 0 ? after : before;
+    Vector3 position, scale;
+    Quaternion rotation;
+    pose::gltfNodeLocal(file, node, position, rotation, scale);
+    Transform& transform = scene->getComponent<Transform>(entity);
+    const Matrix4 root = Matrix4::composeTRS(position, rotation, scale);
+    const uint8_t moved = after >= 0 ? MeshSystem::takeRootTransform(transform, root) : MeshSystem::releaseRootTransform(transform, root);
+    const uint8_t kept = static_cast<uint8_t>((MeshSystem::ROOT_POSITION | MeshSystem::ROOT_ROTATION | MeshSystem::ROOT_SCALE) & ~moved);
+    const std::string name = file.nodes[static_cast<size_t>(node)].name;
+    std::string line = "'" + scene->getEntityName(entity) + "' (" + model.filename + "): Collapse Single Root " + (after >= 0 ? "on" : "off");
+    if (moved) line += after >= 0 ? "; " + rootFieldNames(moved) + " taken from '" + name + "'" : "; " + rootFieldNames(moved) + " given back to '" + name + "'";
+    if (kept) line += "; " + rootFieldNames(kept) + " kept (the scene's)";
+    if (after >= 0) {
+        // what the node has that the instance did not take
+        auto vec = [](const Vector3& v){
+            char text[96];
+            std::snprintf(text, sizeof(text), "(%g, %g, %g)", v.x, v.y, v.z);
+            return std::string(text);
+        };
+        if ((kept & MeshSystem::ROOT_POSITION) && !(position == Vector3::ZERO)) line += "; '" + name + "''s position " + vec(position) + " not taken";
+        if ((kept & MeshSystem::ROOT_ROTATION) && !(rotation == Quaternion::IDENTITY)) line += "; '" + name + "''s rotation not taken";
+        if ((kept & MeshSystem::ROOT_SCALE) && !(scale == Vector3::UNIT_SCALE)) line += "; '" + name + "''s scale " + vec(scale) + " not taken";
+    }
+    Log::print("%s", line.c_str());
+}
+
+void editor::ModelLoadCmd::keepTransform(bool position, bool rotation, bool scale){
+    keepPosition = position;
+    keepRotation = rotation;
+    keepScale = scale;
+}
+
 void editor::ModelLoadCmd::finishPendingLoad(){
     if (!asyncPending){
         return;
@@ -782,6 +850,9 @@ bool editor::ModelLoadCmd::execute(){
     }
 
     isNewModel = model.filename.empty();
+    keptPosition = transform.position;
+    keptRotation = transform.rotation;
+    keptScale = transform.scale;
 
     // Save old component state
     const bool firstExecution = !oldModel.IsMap();
@@ -800,6 +871,7 @@ bool editor::ModelLoadCmd::execute(){
     const bool mergeStaticMeshesChanged = model.mergeStaticMeshes != requestedMergeStaticMeshes;
 
     const bool sameModelFile = MeshSystem::getModelFilenameKey(model.filename) == MeshSystem::getModelFilenameKey(modelPath);
+    relayoutFrom = (sameModelFile && !isNewModel) ? model.gltfModel : nullptr;
 
     // A model on or under an Animation Player loads in the node-hierarchy layout (animation clips
     // spec 9.R3): one in another layout is rebuilt by this reload, the one step that switches it

@@ -13,6 +13,9 @@
 #include "Jolt/Physics/Body/Body.h"
 #include "Jolt/Physics/Collision/ContactListener.h"
 
+#include "ecs/Entity.h"
+#include "physics/PhysicsMaterial.h"
+
 #include <cstdint>
 #include <memory>
 
@@ -44,6 +47,12 @@ namespace jasperengine{
         float combinedRestitution = 0.0f;
         bool sensor = false;
         float approachSpeed = 0.0f;
+        // docs/specs/physics-gameplay-volumes.md R24: the bodies' GameObjects and the parts of
+        // their colliders touching (-1: the collider's own surface)
+        Entity entity1 = NULL_ENTITY;
+        Entity entity2 = NULL_ENTITY;
+        int part1 = -1;
+        int part2 = -1;
     };
 
     // A 3D contact manifold of the global events (onContactAdded3D...). Delivered after the
@@ -109,6 +118,14 @@ namespace jasperengine{
         // How fast the bodies came together along the normal before the solver, units a second:
         // max(0, (v1 - v2) . n), at the manifold's centre
         float getApproachSpeed() const;
+
+        // The physics material of each side where it touches: the part's (a Mesh Collider's slot,
+        // a terrain layer), else its collider's, else its body's; empty when none
+        // (docs/specs/physics-gameplay-volumes.md R24). Main thread.
+        int getPart1() const;
+        int getPart2() const;
+        PhysicsMaterial getMaterial1() const;
+        PhysicsMaterial getMaterial2() const;
     };
 }
 
