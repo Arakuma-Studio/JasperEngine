@@ -5,7 +5,8 @@
 // R13, R16, R19): a closed scene's file is decoded once while it is unchanged (the cache, R16); a
 // layer scene without a camera drawn under a Pixel Perfect Camera is a pixel-art scene (R9); a later
 // spec's drawables (S52's Sprite Batch) come in through registerDrawableCollector; the window's
-// Project scope reads scene files the build list does not name; a fix planned before an edit is
+// Project scope reads scene files the build list does not name, `scenes` takes one by its path, and
+// a check without scenes lists the ones it did not read (a fresh clone); a fix planned before an edit is
 // refused as stale rather than overwriting it (R13); a sprite whose quad no frame has built yet still
 // counts as a reference of its texture and as a drawable of the check (#365); a Sprite's first image
 // through set_properties makes it native and From Frame (#1006, the S42 R7 assignment). Runs a
@@ -242,7 +243,9 @@ TEST(PixelArtInput, CollectorsAddALaterSpecsDrawables) {
 TEST(PixelArtInput, ProjectScopeReadsUnlistedSceneFiles) {
     ASSERT_TRUE(pixelArtInputHeadless().ready);
     const uint32_t id = pixelArtInputNewScene("Listed");
-    pixelArtInputSprite(id, "Hero", Vector3(4, 4, 0));
+    // a pixel-art scene whose sprite is off whole pixels: an off_grid finding names its scene
+    px::PixelArtMode::setupNewScene(*pixelArtInputProject(), id);
+    pixelArtInputSprite(id, "Hero", Vector3(4.0037f, 4.0f, 0.0f));
     const fs::path listed = saveAndClose(id, "Listed.scene");
     // a scene file the project does not list (copied in by hand)
     const fs::path unlisted = pixelArtInputHeadless().dir / "scenes" / "Unlisted.scene";
@@ -260,6 +263,37 @@ TEST(PixelArtInput, ProjectScopeReadsUnlistedSceneFiles) {
     EXPECT_TRUE(sceneNamed(everything, "scenes/Listed.scene"));
     for (const px::PixelArtDrawable& d : found->drawables)
         EXPECT_EQ(d.scene, "scenes/Unlisted.scene");
+
+    // a call without scenes names what it did not read (another checkout's out-of-build scene, in
+    // a fresh clone); the listed and open ones are not in that list
+    const std::vector<std::string>& skipped = build.unlistedScenes;
+    EXPECT_NE(std::find(skipped.begin(), skipped.end(), "scenes/Unlisted.scene"), skipped.end());
+    EXPECT_EQ(std::find(skipped.begin(), skipped.end(), "scenes/Listed.scene"), skipped.end());
+    EXPECT_TRUE(everything.unlistedScenes.empty()) << "the Project scope reads them all";
+    // ... and `scenes` takes one by its path: read from its file, its findings name it
+    for (const std::string& ref : {std::string("scenes/Unlisted.scene"), std::string("scenes/Unlisted")}){
+        errors.clear();
+        px::Scope named;
+        named.scenes = {ref};
+        const px::PixelArtCheckInput one = px::inputFromProject(*pixelArtInputProject(), named, errors);
+        EXPECT_TRUE(errors.empty()) << ref << ": " << (errors.empty() ? std::string() : errors.front().message);
+        const px::PixelArtScene* read = sceneNamed(one, "scenes/Unlisted.scene");
+        ASSERT_TRUE(read) << ref;
+        ASSERT_FALSE(read->drawables.empty());
+        EXPECT_EQ(read->drawables.front().entity, "/Hero");
+        EXPECT_TRUE(one.unlistedScenes.empty());
+        bool named_finding = false;
+        for (const px::Finding& finding : px::run(one, {"off_grid"}).findings)
+            named_finding = named_finding || finding.target.value("scene", std::string()) == "scenes/Unlisted.scene";
+        EXPECT_TRUE(named_finding) << ref << ": a finding of the unlisted scene carries its path";
+    }
+    // a path that is no scene file stays an error
+    errors.clear();
+    px::Scope missing;
+    missing.scenes = {"scenes/Nope.scene"};
+    px::inputFromProject(*pixelArtInputProject(), missing, errors);
+    ASSERT_EQ(errors.size(), 1u);
+    EXPECT_EQ(errors.front().kind, "not_found");
 }
 
 TEST(PixelArtFix, AFixPlannedBeforeAnEditIsRefused) {

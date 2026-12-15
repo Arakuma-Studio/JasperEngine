@@ -84,6 +84,10 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <vector>
 #include <unordered_set>
 
 using namespace jasperengine;
@@ -555,6 +559,30 @@ namespace {
         return buffers;
     }
 
+    // The FBX models the probes met without their import since the last takeModelsAwaitingImport
+    struct ImportWaits {
+        std::mutex mutex;
+        size_t pending = 0;
+        std::set<std::string> notImported;
+    };
+
+    ImportWaits& importWaits(){
+        static ImportWaits* waits = new ImportWaits();
+        return *waits;
+    }
+
+    // The import gate (the editor's) queues a pending one; a source that is there without its import
+    // and no import to come failed; a source that is gone is the load's to report
+    void noteMissingImport(const std::string& filename){
+        const bool pending = MeshSystem::isModelImportPending(filename);
+        std::error_code ec;
+        const bool sourceThere = !pending && std::filesystem::is_regular_file(FileData::getSystemPath(filename), ec);
+        ImportWaits& waits = importWaits();
+        std::lock_guard<std::mutex> lock(waits.mutex);
+        if (pending) waits.pending++;
+        else if (sourceThere) waits.notImported.insert(filename);
+    }
+
     // What a model file loads into its meshes: the submeshes of the GameObject's own mesh and
     // of each node's, attribute flags scanned (RenderSystem::scanSubmeshAttributes)
     struct ModelProbe {
@@ -594,6 +622,17 @@ namespace {
         std::error_code sizeError;
         const std::filesystem::file_time_type writeTime = std::filesystem::last_write_time(path, timeError);
         const uintmax_t size = std::filesystem::file_size(path, sizeError);
+
+        // An FBX not imported yet (a fresh clone's first open) has nothing to read: a load would only
+        // log that its import is missing, at every read, and its variants would be missing from the
+        // list without a word. It is counted as waiting (the gate queues its import) or, its import
+        // failed, as left out; the import queue says why. A read once the import is there probes it.
+        if (timeError && editor::FbxImporter::isFbxFile(filename)){
+            noteMissingImport(filename);
+            static ModelProbe notImported;
+            notImported = ModelProbe();
+            return notImported;
+        }
 
         const std::string key = MeshSystem::getModelFilenameKey(filename) + (mergeStaticMeshes ? "|merged" : "") + (placed ? "|placed" : "");
         auto cached = modelProbes().find(key);
@@ -1693,6 +1732,34 @@ void editor::ShaderVariantCollector::addDirectionalOnlyTwins(std::set<ShaderKey>
         }
     }
     keys.insert(twins.begin(), twins.end());
+}
+
+size_t editor::ShaderVariantCollector::takeModelsAwaitingImport(std::vector<std::string>* notImported){
+    ImportWaits& waits = importWaits();
+    std::lock_guard<std::mutex> lock(waits.mutex);
+    const size_t pending = waits.pending;
+    if (notImported) notImported->assign(waits.notImported.begin(), waits.notImported.end());
+    waits.pending = 0;
+    waits.notImported.clear();
+    return pending;
+}
+
+bool editor::ShaderVariantCollector::waitsForModelImports(Scene* scene){
+    if (!scene || !scene->isComponentRegistered<ModelComponent>()){
+        return false;
+    }
+    auto models = scene->getComponentArray<ModelComponent>();
+    for (size_t i = 0; i < models->size(); i++){
+        const std::string filename = models->getComponentFromIndex(i).filename.str();
+        if (filename.empty() || !editor::FbxImporter::isFbxFile(filename)){
+            continue;
+        }
+        std::error_code ec;
+        if (!std::filesystem::exists(MeshSystem::getImportedModelPath(filename), ec) && MeshSystem::isModelImportPending(filename)){
+            return true;
+        }
+    }
+    return false;
 }
 
 void editor::ShaderVariantCollector::addBuildRequiredKeys(std::set<ShaderKey>& keys){
