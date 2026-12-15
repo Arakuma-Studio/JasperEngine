@@ -15,6 +15,8 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "htmlui"))
 import xcode_sync_compat as base  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import xcode_sync_sources as xs  # noqa: E402
 
 PICKING = os.path.join(base.ROOT, "engine", "core", "picking")
 CORE_GROUP = "7162FC2A25962A0E0075B97D"
@@ -50,34 +52,34 @@ def main():
             "\t\t};",
         ]
         index = next(i for i, line in enumerate(lines) if base.HTMLUI_GROUP in line)
-        lines[index:index] = block
+        xs.insert_entry(lines, index, "\n".join(block))
         span = base.group_block_end(lines, CORE_GROUP)
         if span is None:
             raise SystemExit("the core group was not found")
-        lines.insert(span[1], "\t\t\t\t%s /* picking */," % GROUP)
+        xs.insert_entry(lines, span[1], "\t\t\t\t%s /* picking */," % GROUP)
 
     for name in missing:
         path = "picking/" + name
         ref = base.object_id("ref", path)
         is_header = name.endswith(".h")
         file_type = "sourcecode.c.h" if is_header else "sourcecode.cpp.cpp"
-        base.insert_after_line(lines, base.FILE_REF_ANCHOR, [
+        xs.insert_beside(lines, base.FILE_REF_ANCHOR, [
             "\t\t%s /* %s */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = %s; path = %s; sourceTree = \"<group>\"; };"
             % (ref, name, file_type, name)])
         span = base.group_block_end(lines, GROUP)
-        lines.insert(span[1], "\t\t\t\t%s /* %s */," % (ref, name))
+        xs.insert_entry(lines, span[1], "\t\t\t\t%s /* %s */," % (ref, name))
         if is_header:
             build = base.object_id("hdr", path)
-            base.insert_after_line(lines, base.BUILD_FILE_ANCHOR, [
+            xs.insert_beside(lines, base.BUILD_FILE_ANCHOR, [
                 "\t\t%s /* %s in Headers */ = {isa = PBXBuildFile; fileRef = %s /* %s */; };" % (build, name, ref, name)])
-            base.insert_after_line(lines, base.HEADERS_ANCHOR, ["\t\t\t\t%s /* %s in Headers */," % (build, name)])
+            xs.insert_beside(lines, base.HEADERS_ANCHOR, ["\t\t\t\t%s /* %s in Headers */," % (build, name)])
         else:
             for index, anchor in enumerate(base.SOURCES_ANCHORS):
                 build = base.object_id("src%d" % (index + 1), path)
-                base.insert_after_line(lines, base.BUILD_FILE_ANCHOR, [
+                xs.insert_beside(lines, base.BUILD_FILE_ANCHOR, [
                     "\t\t%s /* %s in Sources */ = {isa = PBXBuildFile; fileRef = %s /* %s */; settings = {COMPILER_FLAGS = \"-ffp-contract=off\"; }; };"
                     % (build, name, ref, name)])
-                base.insert_after_line(lines, anchor, ["\t\t\t\t%s /* %s in Sources */," % (build, name)])
+                xs.insert_beside(lines, anchor, ["\t\t\t\t%s /* %s in Sources */," % (build, name)])
 
     with open(base.PROJECT, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))

@@ -20,6 +20,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import xcode_sync_sources as xs  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PROJECT = os.path.join(ROOT, "engine", "workspaces", "xcode", "JasperEngine.xcodeproj", "project.pbxproj")
 SOURCES_CMAKE = os.path.join(ROOT, "engine", "core", "particles", "ParticleSources.cmake")
@@ -63,14 +66,6 @@ def object_id(kind, path):
     return "50525443" + hashlib.sha1((kind + ":" + path).encode()).hexdigest()[:16].upper()
 
 
-def insert_after_line(lines, anchor, new_lines):
-    for i, line in enumerate(lines):
-        if anchor in line:
-            lines[i + 1:i + 1] = new_lines
-            return
-    raise SystemExit("anchor not found in project.pbxproj: " + anchor)
-
-
 def group_span(lines, group_id):
     # indexes of a group's "children = (" line and of its closing ");"
     for i, line in enumerate(lines):
@@ -106,9 +101,9 @@ def ensure_group(lines, directory):
             block = ["\t\t%s /* %s */ = {" % (gid, part), "\t\t\tisa = PBXGroup;", "\t\t\tchildren = (", "\t\t\t);",
                      "\t\t\tpath = %s;" % part, "\t\t\tsourceTree = \"<group>\";", "\t\t};"]
             index = next(i for i, line in enumerate(lines) if line.strip().startswith(CORE_GROUP + " /* core */ = {"))
-            lines[index:index] = block
+            xs.insert_entry(lines, index, "\n".join(block))
             span = group_span(lines, parent)
-            lines.insert(span[1], "\t\t\t\t%s /* %s */," % (gid, part))
+            xs.insert_entry(lines, span[1], "\t\t\t\t%s /* %s */," % (gid, part))
         parent = gid
     return parent
 
@@ -126,7 +121,7 @@ def move_particle_system(lines):
                 span = group_span(lines, action)
                 break
     for line in moved:
-        lines.insert(group_span(lines, target)[1], line)
+        xs.insert_entry(lines, group_span(lines, target)[1], line)
     return bool(moved)
 
 
@@ -136,23 +131,23 @@ def add_file(lines, path, contracted):
     ref = object_id("ref", path)
     is_header = name.endswith(".h")
     file_type = "sourcecode.c.h" if is_header else "sourcecode.cpp.cpp"
-    insert_after_line(lines, FILE_REF_ANCHOR, [
+    xs.insert_beside(lines, FILE_REF_ANCHOR, [
         "\t\t%s /* %s */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = %s; path = %s; sourceTree = \"<group>\"; };"
         % (ref, name, file_type, name)])
     span = group_span(lines, gid)
-    lines.insert(span[1], "\t\t\t\t%s /* %s */," % (ref, name))
+    xs.insert_entry(lines, span[1], "\t\t\t\t%s /* %s */," % (ref, name))
     if is_header:
         build = object_id("hdr", path)
-        insert_after_line(lines, BUILD_FILE_ANCHOR, [
+        xs.insert_beside(lines, BUILD_FILE_ANCHOR, [
             "\t\t%s /* %s in Headers */ = {isa = PBXBuildFile; fileRef = %s /* %s */; };" % (build, name, ref, name)])
-        insert_after_line(lines, HEADERS_ANCHOR, ["\t\t\t\t%s /* %s in Headers */," % (build, name)])
+        xs.insert_beside(lines, HEADERS_ANCHOR, ["\t\t\t\t%s /* %s in Headers */," % (build, name)])
         return
     settings = ' settings = {COMPILER_FLAGS = "-ffp-contract=off"; };' if path in contracted else ""
     for index, anchor in enumerate(SOURCES_ANCHORS):
         build = object_id("src%d" % (index + 1), path)
-        insert_after_line(lines, BUILD_FILE_ANCHOR, [
+        xs.insert_beside(lines, BUILD_FILE_ANCHOR, [
             "\t\t%s /* %s in Sources */ = {isa = PBXBuildFile; fileRef = %s /* %s */;%s };" % (build, name, ref, name, settings)])
-        insert_after_line(lines, anchor, ["\t\t\t\t%s /* %s in Sources */," % (build, name)])
+        xs.insert_beside(lines, anchor, ["\t\t\t\t%s /* %s in Sources */," % (build, name)])
 
 
 def main():

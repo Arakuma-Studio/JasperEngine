@@ -31,6 +31,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import xcode_sync_sources as xs  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CMAKE = os.path.join(ROOT, "engine", "CMakeLists.txt")
 PROJECT = os.path.join(ROOT, "engine", "workspaces", "xcode", "JasperEngine.xcodeproj", "project.pbxproj")
@@ -254,9 +257,8 @@ def group_for_directory(lines, objects, group_dirs, directory):
         "\t\t\tsourceTree = \"<group>\";",
         "\t\t};",
     ]
-    # before the parent group's definition (inside the PBXGroup section)
-    at = objects[parent]["line"]
-    lines[at:at] = block
+    # into the PBXGroup section, where its key picks (xcode_sync_sources.py's rule)
+    xs.insert_entry(lines, objects[parent]["line"], "\n".join(block))
     reparse(lines, objects)
     add_child(lines, objects, parent, gid, name)
     group_dirs[gid] = target
@@ -274,18 +276,18 @@ def add_child(lines, objects, gid, child, comment, key="children"):
         if lines[k].strip() == key + " = (":
             for e in range(k, obj["end"] + 1):
                 if lines[e].strip() == ");":
-                    lines.insert(e, "\t\t\t\t%s /* %s */," % (child, comment))
+                    xs.insert_entry(lines, e, "%s /* %s */," % (child, comment))
                     reparse(lines, objects)
                     return
     raise SystemExit("no %s list in %s" % (key, gid))
 
 
 def insert_object(lines, objects, isa, line):
-    """a one-line object at the end of its isa section"""
+    """a one-line object into its isa section, where its key picks (xcode_sync_sources.py's rule)"""
     end_marker = "/* End %s section */" % isa
     for i, text in enumerate(lines):
         if text == end_marker:
-            lines.insert(i, line)
+            xs.insert_entry(lines, i, line)
             reparse(lines, objects)
             return
     raise SystemExit("no %s section" % isa)
