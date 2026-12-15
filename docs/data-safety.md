@@ -87,7 +87,11 @@ the generated code and `SceneManager.loadScene("Level1")`).
   version 12 hold four numbers `[w, x, y, z]`: they are read in that order and written named by
   the next save. Four numbers in a newer file are not read (their order is ambiguous): the load
   report names the file, line and key, and the value is kept as written at a component's top level
-  or dropped below it (the save is then refused, as for any dropped value). Lua's and C++'s
+  or dropped below it (the save is then refused, as for any dropped value). The one exception: a
+  Rotate Tracks' `values`, `inTangents` and `outTangents` of a scene 13 / prefab 12 file, which
+  nightlies of 2026-12-11 to 13 could write as four numbers (merge-scene, Convert to Sprite Sheet),
+  are read as `[w, x, y, z]`; the load report lists that as a migration, and `save_scene all
+  migrated` writes the file again. Lua's and C++'s
   `Quaternion(w, x, y, z)` and the cooked scenes keep the w-first order on purpose.
 - **Every failed save says why**, in an alert and in the Console, whatever the route.
 

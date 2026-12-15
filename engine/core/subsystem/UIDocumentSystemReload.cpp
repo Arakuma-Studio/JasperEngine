@@ -259,8 +259,10 @@ HtmlUIReloadState::~HtmlUIReloadState(){
 }
 
 std::vector<HtmlUIReloadState*>& HtmlUIReloadState::all(){
-    static std::vector<HtmlUIReloadState*> states;
-    return states;
+    // leaked: the first document of a game's global Scene makes it, and that scene's
+    // ~UIDocumentSystem leaves it in the exit handlers, after it would have been destroyed
+    static auto* states = new std::vector<HtmlUIReloadState*>();
+    return *states;
 }
 
 HtmlUIReloadState::Stamp HtmlUIReloadState::stampOf(const std::string& path){

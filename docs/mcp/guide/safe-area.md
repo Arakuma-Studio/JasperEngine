@@ -77,8 +77,8 @@ Screen.clearExtraInsets()
 
 Extras add to the device insets per edge, everywhere: `Screen.safeArea`, the Safe Area component,
 HTML `env()`. Pixel extras are kept in pixels and converted again on every canvas change; canvas
-extras stay in canvas units. Negative values count as 0; extras larger than the safe area leave a
-1x1 rectangle (a warning once). They persist across scene loads; the editor's Play stop clears them.
+extras stay in canvas units. Negative values count as 0; extras larger than the safe area leave it
+1 wide or high on that axis (a warning once, naming the axis and the size). They persist across scene loads; the editor's Play stop clears them.
 
 ## Reacting to changes
 

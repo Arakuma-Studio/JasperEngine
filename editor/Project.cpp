@@ -8745,6 +8745,8 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
             for (fs::directory_iterator it(from, copyEc), end; !copyEc && it != end; it.increment(copyEc)) {
                 const fs::path entry = it->path().lexically_normal();
                 if (entry == internalBuild || entry == externalBuild || entry == trash || entry == oldLock) continue;
+                // a save in flight (io/AtomicFile.h) is renamed over its file a moment later
+                if (io::isTemporarySiblingName(FileUtils::pathToUtf8(entry.filename()))) continue;
                 const fs::path target = to / entry.filename();
                 std::error_code entryEc;
                 if (fs::is_directory(fs::symlink_status(entry, entryEc)) && !watch::isLink(entry)) {
@@ -9277,6 +9279,7 @@ bool editor::Project::saveSceneFile(SceneProject* sceneProject, const std::files
         // the file is in the current format now: nothing left for save_scene migrated to upgrade
         sceneProject->loadReport.versionRead = StreamMigrations::currentVersion(DocumentKind::Scene);
         sceneProject->loadReport.versionCurrent = sceneProject->loadReport.versionRead;
+        sceneProject->loadReport.repaired = false;
         // the file has these changes now: the backup protects nothing more (R16)
         deleteSceneBackup(*sceneProject, previousPath);
 
