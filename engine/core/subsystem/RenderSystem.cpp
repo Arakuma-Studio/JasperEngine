@@ -14324,6 +14324,7 @@ RenderSystem::SceneInputDetails RenderSystem::getSceneInputDetails(){
     for (const auto& entry : secondaryViews)
         usage.targets += (uint32_t)entry.second->sceneInputTargets.size();
 #endif
+    usage.targetsCreated = sceneInputStats.targetsCreated;
     usage.depthPrograms = sceneDepthPrograms;
     usage.colorRedirect = sceneColorRedirect;
     return usage;
@@ -22960,11 +22961,16 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         return SystemRender::getUniformSkippedDraws() + SystemRender::getDescriptorSkippedDraws() +
                ObjectRender::getWaitingDrawCount() + unavailableDepthDraws + batcher.getStats().runsSkipped;
     };
+    // A render-to-texture scene camera shares its view with the display's UI-only pass (the
+    // default camera, drawsWorldThrough). Only the camera that draws the view's world may release
+    // its effects' targets or reset their stats, else that pass frees what the world pass just drew
+    // and makes it again next frame (#1197).
+    const bool ownsView = isMainCamera && (passWorld || !primaryPass || pass.entity == scene->getFrameCamera());
     bool gbufferComplete = true;
     bool useSSR = false;
     FramebufferRender* ssrDestination = nullptr;
     // the view's SSR stats are this frame's: none until its G-buffer pass runs (get_render_stats)
-    if (isMainCamera)
+    if (ownsView)
         rv().ssr.stats.valid = false;
     if (isMainCamera && passWorld && scene->isSSREnabled() && (target || pass.renderToTexture || useFixedRes || useUber || swapchainRedirect)){
         loadSSR();
@@ -22999,7 +23005,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     TextureRender* ssrReflection = nullptr;
     // the SSR targets of a view that draws no SSR go (SSR off; a pass without SSR's conditions),
     // a layer scene's too
-    if (isMainCamera && !useSSR)
+    if (ownsView && !useSSR)
         releaseSSRTargets();
 
     // Reuse packed opaque depth from the G-buffer only when the visible geometry
@@ -23070,7 +23076,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     passPrepassNormals = !gbufferMatches && (useCavity || (useCortao && prepassNormalsReady));
     passNormalsDepth = nullptr;
     passNormalsTexture = nullptr;
-    if (cavityHeld && isMainCamera && !passPrepassNormals)
+    if (cavityHeld && ownsView && !passPrepassNormals)
         releaseCavityTargets(rv());
 
     // what the uber pass reads: the scene colour pass or SSR write it (the fixed-resolution
@@ -23169,10 +23175,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // image or a letterboxed view can all differ from the window and from one another.
     TextureRender* postDepth = nullptr;
     TextureRender* postVisibility = nullptr;
-    // A render-to-texture main camera can also have a UI-only display pass.
-    // Only the camera that owns this view may invalidate its history and stats.
-    const bool ownsSSAO = isMainCamera && (passWorld || !primaryPass || pass.entity == scene->getFrameCamera());
-    if (ownsSSAO){
+    // (the display's UI-only pass leaves the world pass's AO history and stats: ownsView)
+    if (ownsView){
         SSAOFrameStats& stats = rv().ssaoStats;
         stats = {};
         stats.valid = true;
@@ -24465,7 +24469,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
 
     // what the frame's own view drew of Cavity (get_post_processing_status; destroyCavity left
     // the default while it is off)
-    if (cavityHeld && isMainCamera && &rv() == &primaryView){
+    if (cavityHeld && ownsView && &rv() == &primaryView){
         cavityStatus = CavityStatus();
         if (useCavity){
             const PostProcessingSettings& settings = postSettings();
@@ -24528,7 +24532,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     if (usePostProcess){
         chainResult = renderPostProcess(postDestination, uberReadsChain, postDepth, postVisibility);
     }
-    if (ownsSSAO && rv().ssaoStats.active){
+    if (ownsView && rv().ssaoStats.active){
         SSAOFrameStats& stats = rv().ssaoStats;
         stats.receivers = ObjectRender::getTaggedSubmissionCount() - receiversBefore;
         if (!stats.receivers && !*stats.reason)
@@ -24536,7 +24540,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     }
     // The Scene and Game cameras can use different post settings. Keep the
     // overlap hint with the frame that actually received both effects.
-    if (ownsSSAO && useCavity && rv().ssaoStats.active && rv().ssaoStats.receivers){
+    if (ownsView && useCavity && rv().ssaoStats.active && rv().ssaoStats.receivers){
         const auto& post = postSettings();
         rv().ssaoStats.cavityValleys = !post.cavityDebug &&
             ((post.cavityType != CavityType::WORLD && post.cavityScreenValley > 0.0f) ||

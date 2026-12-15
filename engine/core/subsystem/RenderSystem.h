@@ -5029,6 +5029,7 @@ namespace jasperengine{
 			uint32_t colorCopies = 0;      // last frame: colour copies
 			uint32_t colorRecopies = 0;    // last frame: of them, taken again for readers over other readers
 			uint32_t targets = 0;          // depth and copy targets alive (the editor's views included)
+			uint32_t targetsCreated = 0;   // depth and copy targets made since the scene started (reuse keeps it)
 			bool depthPrograms = false;    // every mesh keeps a depth program for the scene depth
 			bool colorRedirect = false;    // the exported scene camera draws offscreen for the copy now
 		};
