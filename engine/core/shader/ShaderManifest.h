@@ -340,7 +340,9 @@ namespace jasperengine{
         bool litStochasticParams = false;
         std::vector<ShaderManifestDiagnostic> diagnostics;
 
-        // Adds the directives at the top of one source (up to its first line of code)
+        // Adds the directives at the top of one source (up to its first line of code; blank,
+        // comment, #version, #extension and precision lines come before it), and warns of a
+        // directive below that line, which is not read
         void parse(const std::string& source, const std::string& file);
         // Errors a valid manifest of a library shader must not have (missing @shader/@name)
         void checkComplete(const std::string& file, bool library);
