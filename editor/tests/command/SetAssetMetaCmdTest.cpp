@@ -397,7 +397,7 @@ TEST(TextureMetaOnOpen, SpriteShaderTexturesInferByTheirManifest){
     const std::map<std::string, std::string> before = metaOnOpenFiles(dir.path());
     // the shader is a .vert/.frag pair: its manifest is read by the reference, never asked of a lone
     // .vert (nightly-20261215 logged "has no manifest" for each pair, from the inference's worker)
-    const uint64_t logBefore = Log::getLastId();
+    const uint64_t logBefore = jasperengine::Log::getLastId();
     uint64_t since = Out::lastLogId();
     std::unique_ptr<Project> project = metaOnOpenOpen(dir.path());
     ASSERT_TRUE(project);
@@ -441,7 +441,7 @@ TEST(TextureMetaOnOpen, SpriteShaderTexturesInferByTheirManifest){
     EXPECT_EQ(metaOnOpenChanged(first, metaOnOpenFiles(dir.path())), std::vector<std::string>()) << "files the reopen wrote";
     EXPECT_EQ(metaOnOpenLines(since), std::vector<std::string>());
     // both opens: no shader asked for a manifest it has not
-    for (const LogEntry& entry : Log::getEntries(0, logLevelBit(LogLevel::Error), logBefore)){
+    for (const jasperengine::LogEntry& entry : jasperengine::Log::getEntries(0, jasperengine::logLevelBit(jasperengine::LogLevel::Error), logBefore)){
         EXPECT_EQ(entry.message.find("has no manifest to read"), std::string::npos) << entry.message;
     }
 }
