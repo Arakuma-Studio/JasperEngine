@@ -7,24 +7,44 @@
 // assets/ and lua/ (S98 D1). The web pages a compiled and a prebuilt game load in.
 
 #include "Exporter.h"
+#include "Project.h"
+#include "pool/ShaderPool.h"
+#include "util/ShaderHeaderBuilder.h"
+
+#include "support/EditorTestSupport.h"
+#include "support/ExporterTestAccess.h"
+#include "support/TestTempDir.h"
 
 #include <gtest/gtest.h>
 
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <string>
+#include <vector>
 
 namespace ExportTemplateTest_cpp {
 
 namespace fs = std::filesystem;
 using namespace jasperengine;
+using namespace jasperengine::editor;
+using jasperengine::test::TestTempDir;
 
 namespace {
 
     std::string repoText(const char* relative) {
         std::ifstream in(fs::path(JASPER_TEST_REPO_DIR) / relative, std::ios::binary);
         return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+
+    // the names of the files in `dir` with that extension
+    std::set<std::string> filesWith(const fs::path& dir, const std::string& extension) {
+        std::set<std::string> names;
+        std::error_code ec;
+        for (const fs::directory_entry& entry : fs::directory_iterator(dir, ec))
+            if (entry.path().extension() == extension) names.insert(entry.path().filename().string());
+        return names;
     }
 
     // the standalone block of the engine's CMakeLists.txt: what an exported project compiles
@@ -78,6 +98,51 @@ TEST(ExportTemplate, WebPagesShowTheGamesIconWhileLoading) {
                                                                  false, true, true, 960, 540, false);
     EXPECT_NE(composed.find("<link rel=\"icon\" href=\"favicon.png\">"), std::string::npos);
     EXPECT_NE(composed.find("#loading { display: none !important; }"), std::string::npos) << composed;
+}
+
+// An Android Compile build ships its shaders as the prebuilt player's .sdat files, at the assets'
+// shaders/ (shader://), and its library embeds none (a library's read-only data is stored
+// uncompressed in the package, once per ABI). The tree holds one export's shaders whichever came
+// first: an Android build after a Header build gets the empty header, a Header build after it its
+// full header and none of the files (red before: every compile build embedded them, and the
+// Android build's header kept them).
+TEST(ExportTemplate, AndroidCompileShipsItsShadersAsFiles) {
+    TestTempDir dir("compile-shaders");
+    TestTempDir::write(dir / "game/project.yaml", "name: CompileShaders\nassetsDir: assets\nluaDir: scripts\n");
+    TestTempDir::write(dir / "game/assets/readme.txt", "assets");
+    Project project;
+    project.setSkipProjectLock(true);
+    editor::test::useProjectPaths(&project);
+    ASSERT_TRUE(project.loadProject(dir / "game", false));
+    const fs::path tree = dir / "tree";
+    const fs::path header = tree / "shaders/glsl300es.h";
+    const fs::path assets = tree / "project/assets/shaders";
+    const std::set<ShaderKey> keys = {ShaderPool::getShaderKey(ShaderType::MESH, 0)};
+    std::string error;
+    ASSERT_TRUE(ShaderHeaderBuilder::writeShaderHeader(dir / "empty/glsl300es.h", "glsl300es", {}, error)) << error;
+    const std::string emptyHeader = TestTempDir::read(dir / "empty/glsl300es.h");
+
+    auto build = [&](bool android) {
+        Exporter exporter;
+        std::string buildError;
+        EXPECT_TRUE(ExporterTestAccess::buildShaders(exporter, &project, tree, {ShaderBackend::GLES3}, keys, android, buildError)) << buildError;
+    };
+
+    // an earlier Header build's tree (the web's, or a compile build before this one)
+    build(false);
+    ASSERT_NE(TestTempDir::read(header), emptyHeader) << "a Header build embeds its shaders";
+    EXPECT_TRUE(filesWith(assets, ".sdat").empty());
+
+    build(true);
+    EXPECT_EQ(TestTempDir::read(header), emptyHeader) << "the Android build's library embeds no shader";
+    const std::set<std::string> built = filesWith(tree / "shaders", ".sdat");
+    ASSERT_FALSE(built.empty()) << "the Android build makes the .sdat files";
+    EXPECT_EQ(filesWith(assets, ".sdat"), built) << "at the assets' shaders/, where shader:// reads them";
+
+    build(false);
+    EXPECT_NE(TestTempDir::read(header), emptyHeader) << "a Header build after it embeds them again";
+    EXPECT_TRUE(filesWith(tree / "shaders", ".sdat").empty());
+    EXPECT_TRUE(filesWith(assets, ".sdat").empty()) << "and ships none of the Android build's files";
 }
 
 }  // namespace ExportTemplateTest_cpp
