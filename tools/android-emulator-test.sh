@@ -637,6 +637,9 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                     taskrelaunched="MISSING      a new view of the survivor after the $mode relaunch (I/JasperEngine: Graphics:)"
                 elif [[ "$mode" == clear-task ]] && (( $(grep -c "I/JasperEngine: MainActivity .* it starts once that one is destroyed (no native side until then)" "$DIR/logcat.txt" || true) <= waits )); then
                     taskrelaunched="MISSING      the new instance waiting with no native side after the $mode relaunch"
+                elif [[ "$mode" == clear-task ]] && grep -q "I/JasperEngine: \[android\] lifecycle " "$DIR/logcat.txt" &&
+                     ! grep "I/JasperEngine: \[android\] lifecycle " "$DIR/logcat.txt" | tail -1 | grep -q "audio paused 0"; then
+                    taskrelaunched="MISSING      the audio of the survivor playing after the $mode relaunch (last: $(grep "I/JasperEngine: \[android\] lifecycle " "$DIR/logcat.txt" | tail -1 | sed -E "s/.*\] lifecycle //"))"
                 elif [[ "$mode" != clear-task ]] && (( $(grep -c "I/JasperEngine: MainActivity .* it yields to it (no native side)" "$DIR/logcat.txt" || true) <= yields )); then
                     taskrelaunched="MISSING      the new instance yielding with no native side after the $mode relaunch"
                 elif [[ "$mode" == stack ]] && (( $(grep -c "I/JasperEngine: the second MainActivity.s intent goes to the running game.*jasperengine-test://relaunch" "$DIR/logcat.txt" || true) < 1 )); then

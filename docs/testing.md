@@ -395,7 +395,8 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   stacked start's intent. `--task-relaunch-at TEXT` waits for a game state first (a focused field the
   keyboard then types into). The run needs one MainActivity left, the same process, the cold start's
   rotation turns reporting a rotation on the survivor too and its screen (after clear-task, the cold
-  start's first scene); the nightly's
+  start's first scene, and its audio not paused by the old run's pause: the last `[android] lifecycle`
+  line); the nightly's
   Android emulator check (tools/ci/enginelib_link.py) runs all three.
 - `--notify-leave` leaves the game by a tap on another app's notification (shade pulled, the
   notification found with `uiautomator dump`) and back through the launcher: while the other app is in

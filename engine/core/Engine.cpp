@@ -2466,6 +2466,10 @@ void Engine::systemInit(int argc, char* argv[], System* system, bool startProjec
     lastTime = 0;
     updateTimeCount = 0;
     viewLoaded = false;
+    // a run before this one in the process (Android: an activity made again) may have ended paused:
+    // the mixer's platform pause is the process's, and this run's resume would find nothing to undo
+    if (paused)
+        AudioSystem::setPlatformPaused(false);
     paused = false;
     osPaused = false;
     focusGainWhilePaused = false;

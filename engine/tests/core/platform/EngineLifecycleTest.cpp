@@ -17,6 +17,7 @@
 #include "script/ScriptBase.h"
 #include "script/ScriptMessages.h"
 #include "script/ScriptRuntime.h"
+#include "support/JobsTestSystem.h"
 #include "support/JobsTestUtil.h"
 
 #include "lua.hpp"
@@ -375,6 +376,21 @@ namespace {
     }
 
 
+    // The first run ends paused (Android: CLEAR_TASK, the old activity paused and destroyed); the second
+    // run in the same process starts unpaused, focused, and with its audio playing: the mixer's platform
+    // pause is a process static the first run's pause set. Exit 0 when so; 2: not set up; 3: the
+    // mixer stayed paused; 4: the engine stayed paused or unfocused.
+    void secondRunAfterAPausedRun(){
+        Engine::systemPause();
+        if (!Engine::isPaused() || !AudioMixer::isPlatformPaused())
+            std::_Exit(2);
+        char name[] = "core-tests";
+        char* argv[] = {name, nullptr};
+        Engine::systemInit(1, argv, new testsupport::JobsTestSystem(), false);
+        if (AudioMixer::isPlatformPaused())
+            std::_Exit(3);
+        std::_Exit(!Engine::isPaused() && Engine::isFocused() ? 0 : 4);
+    }
 }
 
 // A second engine run in the same process runs its Lua scripts' init (the first run's instance states
@@ -382,6 +398,13 @@ namespace {
 TEST(EngineLifecycle, SecondRunInitsItsLuaScripts){
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     EXPECT_EXIT(runLuaScriptInTwoRuns(), ::testing::ExitedWithCode(0), "");
+}
+
+// A second engine run after a first one that ended paused plays its audio (Android's CLEAR_TASK
+// relaunch came back silent)
+TEST(EngineLifecycle, SecondRunAfterAPausedRunIsNotPaused){
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(secondRunAfterAPausedRun(), ::testing::ExitedWithCode(0), "");
 }
 
 // Android runs the engine again in the same process when its activity is made again (a relaunch):
