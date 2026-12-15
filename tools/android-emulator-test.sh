@@ -521,9 +521,12 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             fi
             taskrelaunched=""
             # each mode in turn on the instance the previous one left; the run lines must alternate
-            # (started, ended, started...): one more started a mode
+            # (started, ended, started...): clear-task adds one ended and one started to the lines before
+            # it, the yielding modes none (what came before counts as it came: the system may make the
+            # activity again on its own after the cold start, e.g. a configuration change at boot)
             relaunches=0
-            expected_runs="started "
+            run_lines() { grep -E "I/JasperEngine: engine run (started|ended)" "$1" | sed -E "s/.*engine run (started|ended).*/\1/" | tr "\n" " " || true; }
+            two_at_once() { [[ " $1" == *" started started "* || " $1" == *" ended ended "* || " $1" == " ended "* ]]; }
             # turns the line really reports on the plain cold start first (a game whose orientation is
             # fixed allows none; then the survivor check would prove nothing): from rotation 0, turns
             # until one is reported, then back to 0. The survivor replays the same turns and must report
@@ -591,6 +594,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 waits="$(grep -c "I/JasperEngine: MainActivity .* it starts once that one is destroyed (no native side until then)" "$DIR/logcat.txt" || true)"
                 # (the ready line comes once a process: a new engine run makes a new view, its Graphics: line)
                 readies="$(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true)"
+                expected_runs="$(run_lines "$DIR/logcat.txt")"
                 pid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
                 relaunches=$((relaunches + 1))
                 case "$mode" in
@@ -635,12 +639,12 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 after="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
                 # the histories of the tasks (other lines name records too: an orientation request, a finished one)
                 instances="$(grep -E "^ *\* Hist +#[0-9]+: ActivityRecord\{[0-9a-f]+ u[0-9]+ $PACKAGE/[^ ]*MainActivity " "$DIR/activities-$mode.txt" | wc -l | tr -d " ")"
-                runs="$(grep -E "I/JasperEngine: engine run (started|ended)" "$DIR/logcat.txt" | sed -E "s/.*engine run (started|ended).*/\1/" | tr "\n" " ")"
+                runs="$(run_lines "$DIR/logcat.txt")"
                 if [[ -n "$crashes" ]]; then
                     taskrelaunched="CRASH        after the $mode relaunch"
                 elif [[ -z "$after" || "$after" != "$pid" ]]; then
                     taskrelaunched="NOT RUNNING  $PACKAGE in process $pid after the $mode relaunch (now: ${after:-none})"
-                elif [[ "$runs" != "$expected_runs" ]]; then
+                elif [[ "$runs" != "$expected_runs" ]] || two_at_once "$runs"; then
                     taskrelaunched="MISSING      one engine run at a time after the $mode relaunch (wanted: $expected_runs; got: ${runs:-no run lines})"
                 elif [[ "$mode" == clear-task ]] && (( $(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true) <= readies )); then
                     taskrelaunched="MISSING      a new view of the survivor after the $mode relaunch (I/JasperEngine: Graphics:)"
@@ -676,6 +680,8 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 sleep 4
                 adb exec-out screencap -p > "$DIR/quit-cold.png" 2>/dev/null || true
                 pid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
+                adb logcat -d -v tag > "$DIR/logcat.txt"
+                runs_before_quit="$(run_lines "$DIR/logcat.txt")"
                 log "Back: the game quits (Engine.quit); then the launcher starts it again"
                 adb shell input keyevent 4
                 start=$SECONDS
@@ -730,7 +736,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 adb logcat -d -v threadtime > "$DIR/logcat-full.txt"
                 crashes="$(grep -E "FATAL EXCEPTION|Fatal signal|>>> $PACKAGE <<<" "$DIR/logcat-full.txt" | head -10 || true)"
                 after="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
-                runs="$(grep -E "I/JasperEngine: engine run (started|ended)" "$DIR/logcat.txt" | sed -E "s/.*engine run (started|ended).*/\1/" | tr "\n" " ")"
+                runs="$(run_lines "$DIR/logcat.txt")"
                 if [[ -n "$crashes" ]]; then
                     quitrelaunched="CRASH        after the quit and the relaunch"
                 elif [[ "$READY" == 1 ]] && (( ready_before_quit < 1 )); then
@@ -739,8 +745,8 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                     quitrelaunched="MISSING      the engine run ending after Back (I/JasperEngine: engine run ended; the game quits on Back?)"
                 elif [[ -z "$after" ]]; then
                     quitrelaunched="NOT RUNNING  $PACKAGE after the relaunch"
-                elif [[ "$runs" != "started ended started " ]]; then
-                    quitrelaunched="MISSING      one engine run at a time across the quit (wanted: started ended started; got: ${runs:-no run lines})"
+                elif [[ "$runs" != "${runs_before_quit}ended started " ]] || two_at_once "$runs"; then
+                    quitrelaunched="MISSING      one engine run at a time across the quit (wanted: ${runs_before_quit}ended started; got: ${runs:-no run lines})"
                 elif (( $(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true) <= views )); then
                     quitrelaunched="MISSING      a new view after the relaunch (I/JasperEngine: Graphics:)"
                 elif [[ "$QUIT_RELAUNCH" == new-process && -n "$quitpid" ]]; then
