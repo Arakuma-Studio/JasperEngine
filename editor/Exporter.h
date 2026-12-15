@@ -499,6 +499,7 @@ namespace jasperengine::editor {
         // report the build finished, the fallback does once its own steps are done (the content
         // manifest, the executable a caller reads at once)
         bool holdFinish = false;
+        // the build tree's symbols/ (an Android Compile build's androidSymbolsDir), under .jasperengine/symbols
         bool keepBuildSymbols(const fs::path& executable);
         // R60 of docs/specs/content-bundles.md: a release build's binaries carry no symbols (R62: a
         // Development Build is not checked); a finding fails the build naming the file, what it
@@ -512,6 +513,9 @@ namespace jasperengine::editor {
         // per ABI: the stripped libraries the package carries, and a release bundle's debug metadata
         std::map<std::string, std::vector<fs::path>> androidLibraries;
         std::map<std::string, fs::path> androidDebugMetadata;
+        // each ABI's unstripped library (<abi>/), whichever engine library it linked: not buildTreeDir(),
+        // which names the prebuilt engine library's tree
+        fs::path androidSymbolsDir() const { return config.targetDir / "build" / "symbols"; }
         std::vector<std::string> androidAbis;
         // per ABI, its engine library archive or the shared tree (S102 R5)
         std::vector<AndroidAbiEngineLibrary> androidEngineLibraries;

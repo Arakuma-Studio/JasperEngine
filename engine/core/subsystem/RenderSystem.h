@@ -3208,8 +3208,15 @@ namespace jasperengine{
 		// LightComponent::resolvedColor and resolvedIntensity of every light (photometric units,
 		// colour temperature, the scene's EV100), where they changed
 		void resolveLights();
-		// the extension maps the submesh's variant binds (Submesh::pbrMaps), false while one loads
-		bool loadPbrExtTextures(Submesh& submesh, ShaderData& shaderData, ObjectRender& render);
+		// the extension maps a variant of the submesh binds (Submesh::pbrMaps for the loaded one),
+		// false while one loads
+		bool loadPbrExtTextures(Submesh& submesh, const PbrMap* maps, ShaderData& shaderData, ObjectRender& render);
+		// the textures and samplers a load binds to a submesh's colour render for a variant (its
+		// shader's data, its property bits), false while one of them loads. loadMesh binds with it,
+		// and meshVariantShadersReady into a scratch object, so the warm draw of a variant switch
+		// has the bindings the reloaded object's first draw has (spec S32 R4)
+		bool bindSubmeshTextures(MeshComponent& mesh, Submesh& submesh, ShaderData& shaderData, ObjectRender& render,
+		                         ShaderLibraryBindings& libraryBindings, const PbrMap* pbrMaps, uint64_t meshProperties);
 		// u_fs_pbrParams of a lit variant: the material's prefix, the emissive factor times
 		// Material::emissiveStrength
 		static void applyLitMaterialBlock(ObjectRender& render, int slot, const Material& material, unsigned int size);

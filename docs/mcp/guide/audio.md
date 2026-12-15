@@ -96,6 +96,7 @@ Every effect also has `wet` (0..1, default 1; 0 = dry) and `bypass`. Values are 
 | `flanger` | `delay` s (0.005, 0.001..0.1), `frequency` Hz (10, 0.01..100) | |
 | `lofi` | `sampleRate` Hz (8000, 100..22000), `bitDepth` (8, 0.5..16) | |
 | `bassboost` | `boost` (4, 0..10) | |
+| `pitchshift` | `pitch` (1, 0.5..2) | Unity's Pitch Shifter: a deeper or higher voice at the same speed (an Audio Source's `pitch` changes both). Delays the group ~15-25 ms (`latency_ms`); at `pitch` 1 or `wet` 0 it is off: no cost, no delay. Clean on one voice; music and chords warble, most at 0.5 |
 | `duck` | `sidechainGroup` (a group name), `level` (0.5, 0..1), `attack` s (0.1), `release` s (0.5) | lowers this group while the side-chain group plays (dialogue over music) |
 | `limiter` | `threshold` dB (-1, -30..0), `release` s (0.1, 0.001..2), `lookahead` ms (0, 0..5), `truePeak` 0/1 (0) | peak limiter: a good last effect on Master. `lookahead` delays the group by that much so that the gain is down when a peak arrives; with `truePeak` 1 and at least 1.5 ms it holds `threshold` + 0.1 dB in true peak up to 24 dB over. Either one makes the file `version` 2. `audio_mixer get` gives `latency_ms` per group |
 
@@ -189,10 +190,11 @@ silent switch and stops the player's music), `ambient`, `solo_ambient`, `playbac
   500}}]}}}`. Types and parameters are those of 4 but `duck` and `limiter`. They run on the
   source's voices (its clip, one-shots, its event's voices) before its group. A change of the list
   (add, remove, reorder, type) is heard from the next `play()`, values (`params`, `wet`, `bypass`)
-  at once. With no effect on (none, all bypassed, a low-pass at 22000 Hz) the voice costs nothing
-  more. An echo's delay longer than the one its voice started with is cut to it. When the sound ends
-  by itself, an echo or reverb rings out to its end (at most 10 s), from where the sound ended;
-  `isPlaying` is already false, `stop()` cuts it.
+  at once. With no effect on (none, all bypassed, a low-pass at 22000 Hz, a pitch shifter at 1) the
+  voice costs nothing more. An echo's delay longer than the one its voice started with is cut to it.
+  When the sound ends by itself, an echo or reverb rings out to its end (at most 10 s), and a pitch
+  shifter plays what it still holds, from where the sound ended; `isPlaying` is already false,
+  `stop()` cuts it.
 
 ```lua
 local src = AudioSource(self.scene, self.entity)

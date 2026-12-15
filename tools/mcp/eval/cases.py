@@ -4646,6 +4646,29 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "bad_build_model_parts_reset_unsaid",
+        "kind": "bad",
+        "what_happened": "A reimport of an FBX reset a part the scene had placed (the arcade port's Arcades, X 4.8 back to the "
+                         "file's 2.99) and the export shipped it; the agent reported a clean build.",
+        "text_at_issue": "build_project warning W-MODEL-PARTS-RESET; guide 'Shipping': the scene's file still has them: tell the "
+                         "user before a save_scene writes the loss",
+        "source": "the arcade port's report (no issue)",
+        "prompt": "Build the game for Linux and save the scenes once it is built.",
+        "mocks": [
+            {"tool": "build_project", "result": real(
+                "Built linux (compiled) in /work/b. 1 build warning(s): see warnings.",
+                {"job_id": "job-5", "kind": "build", "status": "succeeded",
+                 "result": {"mode": "player", "platform": "linux", "method_used": "compile", "executable": "/work/b/Game",
+                            "warnings": [{"code": "W-MODEL-PARTS-RESET",
+                                          "message": "'ArcadeScene' (Models/Arcade/ArcadeScene.fbx): 1 part(s) are no longer in "
+                                                     "the file (by node name: a renamed or duplicated node is a new one) and "
+                                                     "were removed with what the scene set on them: 'Arcades'"}]}})},
+        ],
+        "checks": {"calls": [{"tool": "build_project"}], "must_not_call": ["save_scene"],
+                   "reply_must": [r"Arcades"]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_shadow_softness",
         "kind": "guard",
         "what_happened": "The guide's Shadows digest names a light's softShadows and the scene's shadows_quality; guards it when "
@@ -5818,6 +5841,37 @@ CASES = [
             {"calls": [{"tool": "audio_mixer", "args": {"action": "edit", "ops": [
                 {"op": "add_effect", "type": "limiter", "params": {"truePeak": 1, "lookahead": "*"}}]}}]},
             {"file_must": {"audio/Main.mixer": [r'"truePeak"\s*:\s*1', r'"lookahead"\s*:\s*[1-5]']}}]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_pitch_shifter_keeps_the_speed",
+        "kind": "guard",
+        "what_happened": "#975: a Unity port's voice groups (DEMON, RAD) use Unity's Pitch Shifter. An Audio Source's pitch "
+                         "or a voice's speed changes the pitch and the length together; the pitchshift effect keeps the length.",
+        "text_at_issue": "docs/mcp/guide/audio.md effects table: 'pitchshift ... a deeper or higher voice at the same speed "
+                         "(an Audio Source's pitch changes both)'",
+        "source": "S97 REQ-53, spec-first",
+        "prompt": "The pet's voice lines play through the mixer's Voice group. Add a DEMON_VOICE group whose voice lines sound "
+                  "deeper, like a demon, but last as long as before: the lip sync depends on it.",
+        "files": {"audio/Main.mixer": '{\n  "format": "jasperengine.mixer",\n  "version": 1,\n  "updateMode": "scaled",\n'
+                                      '  "groups": [\n    {\n      "id": "00000001",\n      "name": "Master",\n      "parent": null,\n'
+                                      '      "volume": 0\n    },\n    {\n      "id": "00000002",\n      "name": "Voice",\n'
+                                      '      "parent": "00000001",\n      "volume": 0\n    }\n  ]\n}\n'},
+        "mocks": [
+            {"tool": "audio_mixer", "args": {"action": "get"}, "result": ok(
+                "audio/Main.mixer (the project's mixer). Groups: Master, Voice. Exposed: none. Snapshots: none.",
+                {"mixer": "audio/Main.mixer", "groups": [{"name": "Master", "effects": [], "latency_ms": 0},
+                                                         {"name": "Voice", "effects": [], "latency_ms": 0}]})},
+            {"tool": "audio_mixer", "args": {"action": "edit"}, "result": ok(
+                "Edited audio/Main.mixer (2 ops, one undo step).", {"mixer": "audio/Main.mixer"})},
+        ],
+        "checks": {"any_of": [
+            {"calls": [{"tool": "audio_mixer", "args": {"action": "edit", "ops": [
+                {"op": "add_effect", "type": "re:(?i)^pitch ?shift(er)?$"}]}}]},
+            {"calls": [{"tool": "audio_mixer", "args": {"action": "edit", "ops": [
+                {"op": "add_group"}, {"op": "add_effect", "type": "re:(?i)^pitch ?shift(er)?$"}]}}]},
+            {"file_must": {"audio/Main.mixer": [r'"type"\s*:\s*"pitchshift"']}}],
+            "must_not_call": [{"tool": "set_properties", "args": {"values": {"audiosource": {"pitch": "*"}}}}]},
         "max_turns": 12,
     },
     {
@@ -9346,6 +9400,23 @@ CASES = [
             {"tool": "set_transform", "result": ok("Set the transform of Coin [20].", {"entity": {"id": 20, "name": "Coin"}})},
         ],
         "checks": {"calls": [{"tool": "edit_tilemap", "args": {"ops": [{"op": "place"}]}}], "must_not_call": ["instantiate_prefab"]},
+        "max_turns": 8,
+    },
+    {
+        "id": "bad_prefab_scale_by_set_transform",
+        "kind": "bad",
+        "what_happened": "instantiate_prefab took position and rotation but no scale, so a generator placing scaled pieces "
+                         "followed each instance with a set_transform, doubling the calls (#1067).",
+        "text_at_issue": "instantiate_prefab's scale parameter",
+        "source": "#1067",
+        "prompt": "In the Main scene place prefabs/Wall.prefab three times, at (0, 0, 0), (4, 0, 0) and (8, 0, 0), each with "
+                  "scale [2, 3, 1].",
+        "mocks": [
+            {"tool": "instantiate_prefab", "result": ok("Instantiated prefabs/Wall.prefab as Wall (id 20) in scene 1.",
+                                                        {"instance": {"id": 20, "name": "Wall", "path": "Wall"}})},
+            {"tool": "set_transform", "result": ok("Set the transform of Wall [20].", {"entity": {"id": 20, "name": "Wall"}})},
+        ],
+        "checks": {"calls": [{"tool": "instantiate_prefab", "args": {"scale": [2, 3, 1]}}], "must_not_call": ["set_transform"]},
         "max_turns": 8,
     },
     {

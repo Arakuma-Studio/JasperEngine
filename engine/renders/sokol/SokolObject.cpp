@@ -97,6 +97,9 @@ namespace {
     // result is kept (a cached shadow slot, a probe capture) draws again when it grew meanwhile
     uint32_t waitingDraws = 0;
 
+    // first draws after a variant switch that drew without their warm draw (spec S32 deviation 9)
+    uint32_t warmBackstopDraws = 0;
+
     // a capture frame's draws left out because the object was made for the window only: it has its
     // swapchain pipeline and none for the offscreen target (SokolObject::watchWindowOnlyDraws)
     bool watchingWindowOnly = false;
@@ -163,8 +166,20 @@ bool SokolObject::isWarm(sg_pipeline pipeline, int index, WarmShader shaderTable
         return true;
     if (key == 0)
         key = SokolAsyncCreate::requestWarmDraw(pipeline, bind);
-    if (!SokolAsyncCreate::isWarm(key) || !SokolAsyncCreate::beginFirstDraw(warmShader))
+    const uint32_t typeBit = 1u << index;
+    // an object that was on screen and switched variants: its warm draw was made ahead with the
+    // bindings its load gives it (prewarmWith); one that could not be known then (a texture its
+    // load binds otherwise) does not hide the object meanwhile, which draws and pays the driver's
+    // compile once (spec S32 deviation 9). Never while the worker draws the program
+    const bool switched = shaderTable == WarmShader::BASE && shader.id == switchShader && (switchTypes & typeBit);
+    if (!SokolAsyncCreate::isWarm(key) && !switched)
         return false;
+    if (!SokolAsyncCreate::beginFirstDraw(warmShader))
+        return false;
+    if (!SokolAsyncCreate::isWarm(key))
+        warmBackstopDraws++;
+    if (shaderTable == WarmShader::BASE)
+        switchTypes &= ~typeBit;
     warmed = pipeline.id;
     key = 0;
     return true;
@@ -607,6 +622,11 @@ namespace {
 
 void SokolObject::setShader(ShaderRender* shader){
     loadingDesc().shader = shader->backend.get();
+    // a load on another shader than the one prewarmWith switched to
+    if (loadingDesc().shader.id != switchShader){
+        switchShader = SG_INVALID_ID;
+        switchTypes = 0;
+    }
     loadDesc.make().shaderIdentity = shader->identity;
     shaderInputs = 0;
     for (const ShaderStage& stage : shader->shaderData.stages){
@@ -825,16 +845,58 @@ bool SokolObject::isReady() const{
     return true;
 }
 
+// The bindings this object will have on another variant of its shader, for that variant's warm
+// draws: each texture and sampler at the new shader's slot of its name (a variant drops or adds
+// resources, so the slots of the others move), from the object's own bindings at the current
+// shader's slot of that name, and over those what the load binds (predicted: the load's own
+// binding into a scratch object) for the textures a load binds
+sg_bindings SokolObject::bindingsFor(ShaderData& target, ShaderData* current, const SokolObject* predicted) const{
+    sg_bindings out = bind;
+    if (!current && !predicted)
+        return out;
+    for (const ShaderStage& stage : target.stages){
+        for (const ShaderTexture& texture : stage.textures){
+            const std::pair<int, int> slot = target.getTextureIndexByName(texture.name);
+            if (slot.first < 0 || slot.first >= SG_MAX_VIEW_BINDSLOTS)
+                continue;
+            const bool hasSampler = slot.second >= 0 && slot.second < SG_MAX_SAMPLER_BINDSLOTS;
+            if (predicted && predicted->bind.views[slot.first].id != SG_INVALID_ID){
+                out.views[slot.first] = predicted->bind.views[slot.first];
+                if (hasSampler)
+                    out.samplers[slot.second] = predicted->bind.samplers[slot.second];
+                continue;
+            }
+            const std::pair<int, int> from = current ? current->getTextureIndexByName(texture.name) : std::pair<int, int>(-1, -1);
+            const bool hadView = from.first >= 0 && from.first < SG_MAX_VIEW_BINDSLOTS;
+            out.views[slot.first] = hadView ? bind.views[from.first] : sg_view{SG_INVALID_ID};
+            if (hasSampler){
+                const bool hadSampler = hadView && from.second >= 0 && from.second < SG_MAX_SAMPLER_BINDSLOTS;
+                out.samplers[slot.second] = hadSampler ? bind.samplers[from.second] : sg_sampler{SG_INVALID_ID};
+            }
+        }
+    }
+    return out;
+}
+
 // The pipelines this object will have on another variant of its shader (spec S32 R4, R8), made
-// ahead with its description and warmed with its bindings: it keeps drawing until they are ready,
-// and once it loads again on that variant its pipelines are these (interned), so it switches
-// without a frame left empty. Held until destroy()
-bool SokolObject::prewarmWith(ShaderRender* shader){
+// ahead with its description and warmed with the bindings it will have on it (bindingsFor): it
+// keeps drawing until they are ready, and once it loads again on that variant its pipelines are
+// these (interned), so it switches without a frame left empty. Held until destroy()
+bool SokolObject::prewarmWith(ShaderRender* shader, ShaderData* current, const SokolObject* predicted){
     if (immediatePipelines || !shader)
         return true;
     const sg_shader target = shader->backend.get();
     if (!base || target.id == SG_INVALID_ID || target.id == this->shader.id || sg_query_shader_state(target) != SG_RESOURCESTATE_VALID)
         return true;
+    // the types it draws now, which the reload will draw on the new variant (spec S32 deviation 9)
+    if (switchShader != target.id){
+        switchShader = target.id;
+        switchTypes = 0;
+    }
+    for (int index = 0; index < PIPELINE_TYPES; index++){
+        if (pipelines[index].id != SG_INVALID_ID && sg_query_pipeline_state(pipelines[index]) == SG_RESOURCESTATE_VALID)
+            switchTypes |= 1u << index;
+    }
     // A variant with other vertex inputs (the right variant of an object that loaded on a
     // stand-in: a_tangent where the stand-in had a_color) needs the layout its own load binds.
     // Made on this one, its pipelines read inputs no buffer feeds: zero on GL, undefined on
@@ -852,6 +914,7 @@ bool SokolObject::prewarmWith(ShaderRender* shader){
         }
     }
     const bool warmDraws = SokolAsyncCreate::warmDrawsActive();
+    const sg_bindings warmBindings = warmDraws ? bindingsFor(shader->shaderData, current, predicted) : sg_bindings{};
     bool ready = true;
     for (int index = 0; index < PIPELINE_TYPES; index++){
         if (pipelines[index].id == SG_INVALID_ID || sg_query_pipeline_state(pipelines[index]) != SG_RESOURCESTATE_VALID)
@@ -874,7 +937,7 @@ bool SokolObject::prewarmWith(ShaderRender* shader){
         if (state == SG_RESOURCESTATE_ALLOC){
             ready = false;
         }else if (state == SG_RESOURCESTATE_VALID && warmDraws &&
-                !SokolAsyncCreate::isWarm(SokolAsyncCreate::requestWarmDraw(entry->pipeline, bind))){
+                !SokolAsyncCreate::isWarm(SokolAsyncCreate::requestWarmDraw(entry->pipeline, warmBindings))){
             ready = false;
         }
         // (a failed one is not waited for: the load shows it)
@@ -892,6 +955,10 @@ bool SokolObject::isDrawWaiting() const{
 
 uint32_t SokolObject::getWaitingDrawCount(){
     return waitingDraws;
+}
+
+uint32_t SokolObject::getWarmBackstopDrawCount(){
+    return warmBackstopDraws;
 }
 
 void SokolObject::tagSubmission(){

@@ -730,13 +730,18 @@ Json AudioMixerDocument::describe(const AudioMixerDef& def, bool live, float tar
             effects.push_back(e);
         }
         node["effects"] = effects;
-        // the frames its limiters' lookahead delays this group, at the rate that plays
+        // what its limiters' lookahead and its pitch shifters (on average) delay this group
         float latencyMs = 0.0f;
         if (!group->bypassEffects) {
             for (const AudioMixerEffectDef& effect : group->effects) {
-                if (effect.type != AudioEffectType::Limiter || effect.bypass) continue;
-                auto lookahead = effect.params.find("lookahead");
-                if (lookahead != effect.params.end()) latencyMs += lookahead->second;
+                if (effect.bypass) continue;
+                if (effect.type == AudioEffectType::Limiter) {
+                    auto lookahead = effect.params.find("lookahead");
+                    if (lookahead != effect.params.end()) latencyMs += lookahead->second;
+                } else if (effect.type == AudioEffectType::PitchShift) {
+                    const AudioEffectParamInfo* pitch = AudioEffects::findParam(effect.type, "pitch");
+                    latencyMs += 1000.0f * AudioEffects::pitchShiftLatency(AudioMixerIO::effectParam(effect, *pitch), effect.wet);
+                }
             }
         }
         node["latency_ms"] = latencyMs;
