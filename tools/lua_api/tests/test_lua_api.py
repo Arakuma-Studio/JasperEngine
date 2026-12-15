@@ -209,7 +209,7 @@ class LuaApiJson(unittest.TestCase):
         # the music (S39 R19): every name on the soundlayer class
         audio = {m['name'] for m in classes['Audio']['methods'] + classes['Audio']['properties']}
         for name in ('playMusic', 'stopMusic', 'advanceMusic', 'playStinger', 'getMusic', 'getMusicTime', 'getMusicPosition',
-                     'onMusicBeat', 'onMusicSection'):
+                     'getMusicSmoothTime', 'getMusicSmoothPosition', 'onMusicBeat', 'onMusicSection'):
             self.assertIn(name, audio)
             self.assertTrue(set(member('Audio', name)['modules']) <= {'soundlayer'}, name)
         for c in classes.values():

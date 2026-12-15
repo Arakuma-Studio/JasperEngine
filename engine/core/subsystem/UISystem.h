@@ -135,6 +135,13 @@ namespace jasperengine{
         // are the device's, not data (the panel drives those fields at run time)
         bool neutralSafeArea = false;
         bool storedLayoutMoved = false;
+        // the Canvas Scaler factor the stored layout's Texts are measured at (0 = the view's), and the
+        // view's sizes of the Texts sized to their content a pushed stored layout measured again
+        float storedTextScale = 0.0f;
+        struct ViewTextSize { Entity entity; unsigned int width; unsigned int height; unsigned long buildCount; };
+        std::vector<ViewTextSize> viewTextSizes;
+        bool applyStoredTextSizes();
+        void restoreViewTextSizes();
         bool hasInsetSafeAreaPanel();
         void relayoutForReference();
 
@@ -391,6 +398,8 @@ namespace jasperengine{
         // the atlas a text needs now: its raster scale (Canvas Scaler) and, with an outline or a
         // shadow, an SDF padding
         STBTextOptions getTextOptions(const TextComponent& text) const;
+        // the same at another Canvas Scaler factor
+        STBTextOptions getTextOptions(const TextComponent& text, float canvasScale) const;
         std::string getFontId(const TextComponent& text) const;
         std::string getFontId(const TextComponent& text, const STBTextOptions& options) const;
         // An anchored element's offset is measured in its nearest layout parent's space,
@@ -414,8 +423,10 @@ namespace jasperengine{
         // canvas), when the view lays it out at another (the Game view's game canvas); 0 = the
         // view's. While a stored layout is pushed (nested pushes count once) the scene is laid
         // out at it, so what is written, copied or read as the scene's values does not depend
-        // on the view; the pop lays it out at the view's again. Main thread only.
-        void setStoredReferenceSize(float width, float height);
+        // on the view; the pop lays it out at the view's again. textScale: the Canvas Scaler
+        // factor there, which a Text sized to its content (no anchors) is measured at while the
+        // stored layout is pushed (#1139; 0 = the view's). Main thread only.
+        void setStoredReferenceSize(float width, float height, float textScale = 0.0f);
         void pushStoredLayout();
         void popStoredLayout();
         // the stored reference differs from the view's: a pushed stored layout moves things
