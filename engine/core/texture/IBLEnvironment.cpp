@@ -416,8 +416,9 @@ bool IBLEnvironment::generate(const std::string& label, std::array<TextureData,6
     }
     if (!unreadable.empty()){
         Log::error("Cannot generate IBL environment of %s: %s %s no pixels the CPU can read (a GPU-only cook without its CPU copy). "
-                   "A face a scene's Skybox or Reflection Probe references is cooked with that copy: let the faces cook again or export again; "
-                   "for faces only a script assigns, set Read/Write on them",
+                   "A face a scene's Skybox or Reflection Probe references is cooked with that copy: reimport the faces (Reimport in the "
+                   "Project window, reimport_textures) or export again; for faces only a script assigns, turn on Read/Write in their "
+                   "import settings",
                    label.c_str(), unreadable.c_str(), unreadable.find(',') == std::string::npos ? "holds" : "hold");
         return false;
     }
