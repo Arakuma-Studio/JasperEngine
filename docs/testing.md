@@ -390,7 +390,8 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   is ready: `am start -W -f 0x10008000` (NEW_TASK | CLEAR_TASK, a launcher's relaunch) or
   `-f 0x18000000` (NEW_TASK | MULTIPLE_TASK, a second instance while the first is not finishing). The
   run needs one engine run at a time (AndroidMain.cpp's `engine run started` / `ended` lines
-  alternate), one MainActivity left, a rotation reaching it and a screen that is not blank; the
+  alternate), one MainActivity left, the cold start's rotation turns reported as often on it (values not
+  checked) and a screen that is not blank; the
   nightly's Android emulator check (tools/ci/enginelib_link.py) runs both.
 - `--expect` matches a `logcat -v tag` line: `W/JasperEngine: [render] text` checks the priority,
   the tag and the text. `--ordered` requires the order given, `--forbid` fails on a line,
