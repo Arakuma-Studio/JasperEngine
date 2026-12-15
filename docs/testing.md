@@ -400,7 +400,8 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   Android emulator check (tools/ci/enginelib_link.py) runs all three.
 - `--notify-leave` leaves the game by a tap on another app's notification (its own opening Settings,
   else the system's keyboard-layout one, which opens Settings: shade pulled, the notification found
-  with `uiautomator dump`) and back through the launcher: while the other app is in
+  with `uiautomator dump`; when no tap opens it, a simulated notification click: the shade down, `am
+  start` of the other app, the shade collapsed, SystemUI's order, said in the result) and back through the launcher: while the other app is in
   front the engine's last `[android] lifecycle` line must say it is paused with its audio and the
   scripts must hear no resume; back, one resume. The round trip's lifecycle lines go in
   notify-leave.txt, the system's activity and focus events in notify-events.txt. It needs a system image

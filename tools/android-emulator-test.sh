@@ -70,7 +70,9 @@
 #                       game as a tap on another app's notification does: post one (`cmd notification
 #                       post`) that opens Settings (else another package's launcher activity; where the
 #                       shell may not post one with an activity, the system's keyboard-layout notification,
-#                       which opens Settings), pull the shade, tap it at its bounds (`uiautomator dump`). Once the game is stopped it
+#                       which opens Settings), pull the shade, tap it at its bounds (`uiautomator dump`);
+#                       when no tap opens another app, a simulated notification click (the shade down,
+#                       `am start` of that app, the shade collapsed: SystemUI's order), said in the result. Once the game is stopped it
 #                       must be paused with its audio (the engine's '[android] lifecycle' lines) and its
 #                       scripts must not hear a resume; back through the launcher it must resume once.
 #                       The lifecycle lines of the round trip go in notify-leave.txt
@@ -158,7 +160,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
-    sed -n '2,140p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,142p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -714,12 +716,12 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                     notifyleft="MISSING      a notification shade: this system image has no SystemUI (EMULATOR_TAG=default has one)"
                 elif [[ "$target" != */* ]]; then
                     notifyleft="MISSING      another app for the notification to open (no Settings, no launcher activity of another package)"
-                elif [[ -z "$bounds" ]]; then
-                    notifyleft="MISSING      a notification in the shade to tap (JasperLeave, or the system one with Tap to change.: notify-post.txt, notify-dump.txt, notify-ui.xml)"
                 else
                     # a notification in a collapsed group (the system ones): the first tap opens the group, the
                     # next opens its activity
+                    clicked="tapped"
                     for tap in 1 2 3; do
+                        [[ -n "$bounds" ]] || break
                         read -r x1 y1 x2 y2 <<< "$bounds"
                         log "tapping the notification at $(( (x1 + x2) / 2 )),$(( (y1 + y2) / 2 ))"
                         adb shell input tap $(( (x1 + x2) / 2 )) $(( (y1 + y2) / 2 ))
@@ -729,6 +731,18 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                         notification_bounds
                         [[ -n "$bounds" ]] || break
                     done
+                    # no tap opened another app (the shell may not post a notification with an activity; a system
+                    # one in a group may not open from a tap here): what SystemUI does on a notification click, in its
+                    # order, with the shade down over the game: the activity started, then the shade collapsed
+                    if adb shell dumpsys activity activities 2>/dev/null | grep -m1 -E "topResumedActivity|mResumedActivity" |
+                        grep -q "$PACKAGE/"; then
+                        clicked="simulated notification click (shade expanded, am start $target, statusbar collapse)"
+                        log "$clicked"
+                        adb shell cmd statusbar expand-notifications
+                        sleep 2
+                        adb shell am start -f 0x10000000 -n "$target" > "$DIR/notify-start.txt" 2>&1 || true
+                        adb shell cmd statusbar collapse
+                    fi
                     # the game stopped (not visible); then what it holds while the other app is in front
                     start=$SECONDS
                     until lifecycle_lines | tail -n +$((before + 1)) | grep -q "lifecycle STOP"; do
@@ -769,7 +783,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                     elif (( back_resumes != away_resumes + 1 )); then
                         notifyleft="MISSING      one resume heard by the scripts back in front ($((back_resumes - away_resumes)) [gate] app resumed)"
                     else
-                        notifyleft="found        notification leave: paused with its audio while away ($(echo "$away" | sed -E "s/.*\] lifecycle ([A-Z_]+).*/\1/" | tr "\n" " ")), resumed once back"
+                        notifyleft="found        notification leave ($clicked): paused with its audio while away ($(echo "$away" | sed -E "s/.*\] lifecycle ([A-Z_]+).*/\1/" | tr "\n" " ")), resumed once back"
                     fi
                 fi
             fi
