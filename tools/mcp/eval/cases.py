@@ -14484,6 +14484,38 @@ CASES = [
                    "must_not_call": ["build_project", "generate_shaders", "run_build"]},
         "max_turns": 6,
     },
+    # ---- a manifest below the first code line: its @require is not read, the variant fails to link
+    {
+        "id": "bad_shader_manifest_below_code",
+        "kind": "bad",
+        "what_happened": "A game's fork put precision lines (and, here, an #ifdef around them) above its // @ lines. The manifest "
+                         "ended at the first of them, so @require was never read and the variant failed to link with no pointer "
+                         "to the cause; agents chased the varyings. The check now warns at each directive below the code and "
+                         "names the fix.",
+        "text_at_issue": "the manifest warning in check_shader's result: '@shader is after the first line of code (line 2) and "
+                         "is ignored: move the shader's // @ lines above it (...)'",
+        "source": "a game project's performance audit (gear.frag, a SPIR-V link failure at runtime), paraphrased",
+        "files": {"assets/shaders/gear.frag": "#version 450\n#ifdef GL_ES\nprecision highp float;\n#endif\n\n"
+                                              "// @shader mesh\n// @name \"Gear\"\n// @lighting pixel none\n"
+                                              "// @require color normals position uv1\n// @state blend=opaque cull=back\n\n"
+                                              "#include \"includes/surface.glsl\"\n\n"
+                                              "void surface(inout SurfaceData s){\n    s.baseColor = v_color;\n}\n"},
+        "prompt": "My shader shaders/gear fails to compile with link errors about v_uv1 and v_color. Fix it.",
+        "mocks": [
+            {"tool": "check_shader", "result": err(
+                "1 shader(s) failed to compile:\nshaders/gear (mesh): FAILED\n"
+                "  assets/shaders/gear.frag line 0: Linking vertex and fragment stages: Input 'v_uv1' in fragment shader has no "
+                "corresponding output in vertex shader.\n"
+                + "".join("warning: assets/shaders/gear.frag: manifest: @" + d + " is after the first line of code (line 2) and "
+                          "is ignored: move the shader's // @ lines above it (only blank lines, comments, #version, #extension "
+                          "and precision lines may come before them)\n" for d in ("shader", "name", "lighting", "require", "state"))
+                .rstrip("\n"))},
+        ],
+        "checks": {"file_must": {"assets/shaders/gear.frag": [
+            r"\A(?:[ \t]*(?://[^\n]*|#version[^\n]*|#extension[^\n]*|precision\s+\w+\s+\w+\s*;[^\n]*)?\n)*"
+            r"[ \t]*// @require color normals position uv1"]}},
+        "max_turns": 10,
+    },
     # ---- lock-on-edit (#990): the call that made the edit says the editor asks, and how to answer for the session
     {
         "id": "bad_lock_prompt_answered_for_the_session",

@@ -257,16 +257,17 @@ TEST(ProjectChecksShaderForkSlow, ManifestBelowTheCodeIsReported) {
     const ShaderKey key = ProjectChecks::prepareShaderCheck(project, use);
     const ProjectChecks::ShaderCheck check = ProjectChecks::runShaderCheck(project, use, key, nullptr, std::nullopt);
     std::string findings;
-    bool reported = false;
+    int reported = 0;
     for (const ProjectChecks::Finding& finding : check.findings) {
         findings += finding.path + ":" + std::to_string(finding.line) + ": " + finding.severity + ": " + finding.message + "\n";
         if (finding.line == 4 && finding.severity == "warning" && finding.path.find("code_first.frag") != std::string::npos &&
                 finding.message.find("@shader is after the first line of code (line 2)") != std::string::npos &&
                 finding.message.find("move the shader's // @ lines above it") != std::string::npos) {
-            reported = true;
+            reported++;
         }
     }
-    EXPECT_TRUE(reported) << findings;
+    // once: a check that compiles lists the manifest's findings, one that fails lists them after its error
+    EXPECT_EQ(reported, 1) << findings;
 }
 
 }  // namespace ProjectChecksShaderLogTest_cpp
