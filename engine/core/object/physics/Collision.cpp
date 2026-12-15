@@ -7,6 +7,7 @@
 #include "object/GameObject.h"
 #include "registry/TagManager.h"
 #include "Log.h"
+#include "physics/PhysicsSurfaces.h"
 #ifdef JASPERENGINE_PHYSICS_3D
 #include "Rigidbody.h"
 #include "component/RigidbodyComponent.h"
@@ -124,6 +125,18 @@ Entity ColliderRef::getReceiver() const {
     }
 #endif
     return NULL_ENTITY;
+}
+
+PhysicsMaterial ContactPoint::getThisMaterial() const {
+    return PhysicsSurfaces::materialOf3D(thisCollider.scene, thisCollider.entity, thisCollider.index, thisPart);
+}
+
+PhysicsMaterial ContactPoint::getOtherMaterial() const {
+    return PhysicsSurfaces::materialOf3D(otherCollider.scene, otherCollider.entity, otherCollider.index, otherPart);
+}
+
+PhysicsMaterial Collision::getOtherMaterial() const {
+    return PhysicsSurfaces::materialOf3D(otherCollider.scene, otherCollider.entity, otherCollider.index, otherPart);
 }
 
 GameObject Collision::getGameObject() const {

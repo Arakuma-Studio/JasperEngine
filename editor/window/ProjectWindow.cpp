@@ -74,6 +74,8 @@
 #include "command/type/GraphEditCmd.h"
 #include "command/type/FogProfileAssetCmd.h"
 #include "render/FogProfile.h"
+#include "command/type/PostProcessingProfileAssetCmd.h"
+#include "render/PostProcessingProfile.h"
 #include "noise/TerrainPresets.h"
 #include "camera/ShakePreset.h"
 #include "camera/ShakePresets.h"
@@ -3937,11 +3939,18 @@ void editor::ProjectWindow::importExternalPaths(const std::vector<std::string>& 
     std::vector<std::string> validPaths;
     std::vector<fs::path> videos;
     std::vector<fs::path> unityAssets;
+    size_t metasSkipped = 0;
 
     for (const auto& sourcePath : sourcePaths) {
         fs::path source = fs::path(sourcePath).lexically_normal();
 
         std::error_code ec;
+        // a .meta comes with its asset (a Unity one too: the copy keeps its GUID), never as a file of
+        // its own (#1019); the metas inside a dropped folder are sorted the same way (AssetOps::copy)
+        if (fs::is_regular_file(source, ec) && AssetTypes::isMetaFile(source)) {
+            metasSkipped++;
+            continue;
+        }
         // a Unity .anim / .controller / .mask: the engine reads JSON, so the import is offered
         if (fs::is_regular_file(source, ec) && unity::isUnityAnimationAsset(source)) {
             unityAssets.push_back(source);
@@ -3962,6 +3971,10 @@ void editor::ProjectWindow::importExternalPaths(const std::vector<std::string>& 
         }
 
         validPaths.push_back(sourcePath);
+    }
+
+    if (metasSkipped > 0) {
+        Out::info("Skipped %d .meta file(s): a .meta comes with its asset", (int)metasSkipped);
     }
 
     if (!videos.empty()) {
@@ -5419,6 +5432,32 @@ void editor::ProjectWindow::assetsCreateFogProfile(const fs::path& directory) {
     selectCreated(directory, created.filename().string(), true);
 }
 
+void editor::ProjectWindow::assetsCreatePostProcessingProfile(const fs::path& directory) {
+    if (!fs::is_directory(directory)) {
+        Backend::getApp().registerAlert("Create", "The folder " + FileUtils::pathToUtf8(directory) + " is gone.");
+        return;
+    }
+    if (!project->isInsideAssetsPath(directory)) {
+        Backend::getApp().registerAlert("Create Post-processing Profile",
+                                        "A Post-processing Profile goes in the assets folder, where Post-processing Volumes can link it.");
+        return;
+    }
+    focusProjectPanel(this);
+    std::error_code ec;
+    std::string folder = FileUtils::pathToGenericUtf8(fs::relative(directory, project->getAssetsPath(), ec));
+    if (folder == ".") folder.clear();
+    PostProcessingProfileData data;
+    data.name = "New Post-processing Profile";
+    const std::string path = PostProcessingProfileAssetCmd::freePath(*project, folder, data.name);
+    project->getProjectCommandHistory()->addCommandNoMerge(PostProcessingProfileAssetCmd::create(project, path, data));
+    const fs::path created = project->getAssetsPath() / FileUtils::pathFromUtf8(path);
+    if (!fs::exists(created, ec)) {
+        Backend::getApp().registerAlert("Create Post-processing Profile", "Could not write " + path + " (the Console has why).");
+        return;
+    }
+    selectCreated(directory, created.filename().string(), true);
+}
+
 void editor::ProjectWindow::assetsCreateTitleArt(const fs::path& directory) {
     if (!fs::is_directory(directory)) {
         Backend::getApp().registerAlert("Create", "The folder " + FileUtils::pathToUtf8(directory) + " is gone.");
@@ -6271,6 +6310,7 @@ void editor::ProjectWindow::createAsset(AssetCreateKind kind, const fs::path& di
         case AssetCreateKind::PhysicsMaterial2D: assetsCreatePhysicsMaterial(true, directory); break;
         case AssetCreateKind::ShakePreset: assetsCreateShakePreset(directory); break;
         case AssetCreateKind::FogProfile: assetsCreateFogProfile(directory); break;
+        case AssetCreateKind::PostProcessingProfile: assetsCreatePostProcessingProfile(directory); break;
         case AssetCreateKind::TitleArt: assetsCreateTitleArt(directory); break;
         case AssetCreateKind::VisualEffect: assetsCreateVisualEffect(directory); break;
         case AssetCreateKind::ProceduralMaterial: assetsCreateProceduralMaterial(directory); break;

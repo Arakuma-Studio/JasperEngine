@@ -1524,10 +1524,15 @@ bool editor::AssetDatabase::writeIdentity(const Entry& entry, bool yieldToFile, 
         const bool reproducible = text.empty() && entry.formerGuids.empty() &&
                                   entry.guid == Guid::parse(legacyGuid(entry.path));
         const assetio::Durability durability = reproducible ? assetio::Durability::Cache : assetio::Durability::Document;
+        const std::string bytes = meta.serialize();
+        // the identity it already holds: the meta stays as it is
+        if (parsed && bytes == text) {
+            return true;
+        }
         std::string error;
         bool superseded = false;
-        const bool ok = read.exists ? assetio::rewriteFile(metaPath, meta.serialize(), durability, read, &superseded, &error)
-                                    : assetio::createFile(metaPath, meta.serialize(), durability, &superseded, &error);
+        const bool ok = read.exists ? assetio::rewriteFile(metaPath, bytes, durability, read, &superseded, &error)
+                                    : assetio::createFile(metaPath, bytes, durability, &superseded, &error);
         if (superseded) {
             continue;
         }
@@ -3005,6 +3010,20 @@ editor::AssetDatabase::Resolution editor::AssetDatabase::resolve(const Guid& gui
 editor::AssetDatabase::Resolution editor::AssetDatabase::resolveInAssetsDir(const std::string& hint) const {
     std::lock_guard<std::recursive_mutex> lock(mutex);
     return hint.empty() || assetsDir.empty() ? Resolution() : lookupPath((assetsDir / FileUtils::pathFromUtf8(hint)).generic_string());
+}
+
+editor::AssetDatabase::Resolution editor::AssetDatabase::resolveDoubledAssetsDir(const std::string& path, AssetType expected) const {
+    std::lock_guard<std::recursive_mutex> lock(mutex);
+    std::string dir = assetsDir.lexically_normal().generic_string();
+    while (!dir.empty() && dir.back() == '/') dir.pop_back();
+    if (dir.empty() || dir == "." || path.compare(0, dir.size() * 2 + 2, dir + "/" + dir + "/") != 0 || lookupPath(path).found()) {
+        return Resolution();
+    }
+    Resolution found = lookupPath(path.substr(dir.size() + 1));
+    if (found.found() && expected != AssetType::Unknown && found.type != expected && found.type != AssetType::SubAsset) {
+        return Resolution();
+    }
+    return found;
 }
 
 std::vector<editor::AssetDatabase::OrphanMeta> editor::AssetDatabase::getOrphanMetas() const {

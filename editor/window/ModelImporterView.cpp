@@ -750,6 +750,16 @@ bool ModelImporterView::draw(const std::vector<fs::path>& selection, const std::
     // the FBX import's, one value for every platform (S98 REQ-35): the Default tab only
     if (tab == 0){
         const bool fbx = std::all_of(assetPaths.begin(), assetPaths.end(), [](const std::string& path){ return FbxImporter::isFbxFile(path); });
+        section("Scene", [&]{
+            ImGui::BeginDisabled(!fbx);
+            // unset: the project's (Project Settings > Mesh)
+            form.boolField("Collapse Single Root", "collapseSingleRoot",
+                           settings.collapseSingleRoot.value_or(project->getModelSettings().collapseSingleRoot),
+                           fbx ? "Unity's Preserve Hierarchy off: a file with one top node imports it as the model's own GameObject, "
+                           "so the model's Transform replaces that node's (a transform taken from a Unity scene places it). Off keeps "
+                           "the node, and the file's root, as GameObjects under the model." : "Applies to FBX models.");
+            ImGui::EndDisabled();
+        });
         section("Materials", [&]{
             ImGui::BeginDisabled(!fbx);
             // unset: the project's (Project Settings > Mesh)

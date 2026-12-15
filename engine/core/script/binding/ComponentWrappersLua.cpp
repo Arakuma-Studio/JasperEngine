@@ -61,6 +61,7 @@
 #include "object/environment/Fog.h"
 #include "object/environment/FogZone.h"
 #include "object/environment/LocalVolumetricFog.h"
+#include "object/environment/PostProcessingVolume.h"
 #include "object/environment/ReflectionProbe.h"
 #include "object/environment/Skybox.h"
 #include "object/environment/VolumetricClouds.h"
@@ -94,6 +95,7 @@
 #include "object/ui/RectTransform.h"
 #include "object/ui/Scrollbar.h"
 #include "object/ui/Text.h"
+#include "object/ui/WorldMarker.h"
 #include "action/Action.h"
 #include "action/AlphaTween.h"
 #include "action/Animation.h"
@@ -202,6 +204,7 @@
 #include "component/PolygonComponent.h"
 #include "component/PoseAnimatorComponent.h"
 #include "component/PositionTweenComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/ProgressbarComponent.h"
 #include "component/RectTransformComponent.h"
 #include "component/ReflectionProbeComponent.h"
@@ -239,6 +242,7 @@
 #include "component/WaterExcluderComponent.h"
 #include "component/WaterVolumeComponent.h"
 #include "component/WaterWakeComponent.h"
+#include "component/WorldMarkerComponent.h"
 
 #include <algorithm>
 #include <cctype>
@@ -338,6 +342,7 @@ const std::vector<LuaBinding::LuaWrapperType>& LuaBinding::getWrapperTypes() {
         JASPER_COMPONENT_WRAPPER(Fog, FogComponent),
         JASPER_COMPONENT_WRAPPER(FogZone, FogZoneComponent),
         JASPER_COMPONENT_WRAPPER(LocalVolumetricFog, LocalVolumetricFogComponent),
+        JASPER_COMPONENT_WRAPPER(PostProcessingVolume, PostProcessingVolumeComponent),
         JASPER_COMPONENT_WRAPPER(VolumetricClouds, VolumetricCloudsComponent),
         JASPER_COMPONENT_WRAPPER(Skybox, SkyboxComponent),
         JASPER_COMPONENT_WRAPPER(ReflectionProbe, ReflectionProbeComponent),
@@ -361,6 +366,7 @@ const std::vector<LuaBinding::LuaWrapperType>& LuaBinding::getWrapperTypes() {
         JASPER_ADDING_WRAPPER(OnScreenStick, OnScreenStickComponent),
         JASPER_ADDING_WRAPPER(OnScreenButton, OnScreenButtonComponent),
         JASPER_ADDING_WRAPPER(TouchArea, TouchAreaComponent),
+        JASPER_ADDING_WRAPPER(WorldMarker, WorldMarkerComponent),
 #if JASPERENGINE_HTMLUI
         JASPER_COMPONENT_WRAPPER(UIDocument, UIDocumentComponent),
 #endif

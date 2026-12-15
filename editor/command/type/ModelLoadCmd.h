@@ -23,12 +23,18 @@
 #include <memory>
 #include <utility>
 
+namespace tinygltf{
+    class Model;
+}
+
 namespace jasperengine{
     struct ModelComponent;
     enum class LodFadeMode;
 }
 
 namespace jasperengine::editor{
+
+    struct ModelImportNodes;
 
     class ModelLoadCmd: public Command{
 
@@ -62,6 +68,18 @@ namespace jasperengine::editor{
         bool reuseHierarchy = false;
         bool asyncPending = false;
         bool hasDropSurface = false;
+        // the Transform values a creation gave (create_entity), which a first load keeps over the
+        // file's scene root (taken when the load starts: an async load ends after the creation's steps)
+        bool keepPosition = false;
+        bool keepRotation = false;
+        bool keepScale = false;
+        Vector3 keptPosition;
+        Quaternion keptRotation;
+        Vector3 keptScale;
+        // the parse a reload of the same file starts from: a Collapse Single Root change between it
+        // and the new one gives the model's own Transform the root's values or takes them back
+        // (MeshSystem::takeRootTransform / releaseRootTransform, spec S94 F51)
+        std::shared_ptr<tinygltf::Model> relayoutFrom;
         Vector3 dropNormal = Vector3(0, 1, 0);
         bool dropAlign = false;
         Vector3 dropPoint;
@@ -98,6 +116,50 @@ namespace jasperengine::editor{
         };
         std::vector<ParkedEntity> parkedEntities;
         std::vector<MovedPart> movedParts;
+        // A reimport (keepParts): the model's GameObjects stand for the new import's nodes of the
+        // same name and reload in place, as reopening the scene does, so everything the scene set
+        // on them stays. A part's position, rotation or scale still at the old file's value
+        // (oldRest, read from the parse the part was loaded from) takes the new file's once the
+        // load ends (MeshSystem::takePartTransform); a redo puts `after` back, an undo `before`.
+        // A node the new file adds gets a GameObject; a part whose node is gone is removed (what
+        // the user hung on it moves to the model), and the Console says which.
+        struct KeptPart {
+            Entity part = NULL_ENTITY;
+            bool hierarchy = false;
+            Matrix4 oldRest;
+            LocalPose before;
+            LocalPose after;
+        };
+        std::shared_ptr<const ModelImportNodes> keptNodes;
+        // the parse the parts were loaded from, taken on the first run (an undo leaves the model without one)
+        std::shared_ptr<tinygltf::Model> pairedFrom;
+        // decided by each run: the reload pairs the parts (else it rebuilds them)
+        bool pairingParts = false;
+        bool keptPartsTaken = false;
+        std::vector<KeptPart> keptParts;
+        // the parent changes the pairing made, undone in reverse
+        struct PartMove {
+            Entity entity = NULL_ENTITY;
+            Entity oldParent = NULL_ENTITY;
+            LocalPose pose;
+        };
+        std::vector<PartMove> partMoves;
+        std::vector<Entity> pairedParts;
+        std::vector<Entity> createdParts;
+        std::vector<std::string> removedPartNames;
+        std::vector<std::string> movedChildNames;
+        // a reimport that rebuilds the parts (nodes changed on a model with skins or clips): how
+        // many held a value the scene set, which the rebuild drops (said once, and in an export's report)
+        int droppedPartValues = 0;
+        bool canPairParts(const ModelComponent& model) const;
+        bool pairParts(SceneProject* sceneProject, ModelComponent& model);
+        void recordKeptParts(Scene* scene, const ModelComponent& model);
+        // whether the load changed what the scene stores of the parts
+        bool takeKeptParts(Scene* scene, const ModelComponent& model);
+        void restoreKeptParts(Scene* scene);
+        // a run that fails before its load ends: the pairing taken back
+        void unpairParts(Scene* scene);
+        void reportReimport(Scene* scene, const ModelComponent& model);
         // An action of the user's (a track of an entity Animation, a tween) whose target is a model
         // node: kept out of the rebuild's delete (an action is a virtual child of its target) and
         // pointed at the rebuilt node of the same glTF node; undo gives it its old target back
@@ -173,6 +235,10 @@ namespace jasperengine::editor{
         static Entity findModelNode(const ModelComponent& model, const NodeRef& ref);
         static void attachLocal(Scene* scene, Entity child, Entity parent, const LocalPose& pose);
 
+        // a Collapse Single Root change of this reload: the root values the instance takes or gives back
+
+        void relayoutRoot(Scene* scene, const ModelComponent& model);
+
         void recordArrangement(SceneProject* sceneProject, const ModelComponent& model);
         void restoreArrangement(SceneProject* sceneProject, const ModelComponent& model);
         void recordRetargets(Scene* scene, const ModelComponent& model);
@@ -203,6 +269,13 @@ namespace jasperengine::editor{
         // a Scene view drop: once loaded, the model's bottom rests on the surface at its position
         // (normal), its up axis turned onto the normal when align (S26 R16)
         void setDropSurface(const Vector3& normal, bool align);
+        // A new model keeps these Transform values of its GameObject: the file's scene root (a
+        // collapsed root's own values, spec S94 F51) fills only the others
+        void keepTransform(bool position, bool rotation, bool scale);
+        // A reimport of the loaded file (Project::reloadModelFile), `nodes` the new import's: the
+        // model's GameObjects are kept by node name (KeptPart), and the scene stays saved when
+        // nothing it stores changed
+        void keepParts(std::shared_ptr<const ModelImportNodes> nodes);
         // Terrain object placement: created quiet, under `parent`, with a local transform
         ModelLoadCmd(Project* project, uint32_t sceneId, const std::string& entityName, Entity parent, const Vector3& position, const Quaternion& rotation, const Vector3& scale, const std::string& modelPath);
         ~ModelLoadCmd() override;

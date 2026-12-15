@@ -56,6 +56,18 @@ using namespace jasperengine::editor;
 
 namespace {
 
+    // The Lua registry's taken reference slots: a released one (luaL_unref) holds the number of the
+    // next free one
+    int canvasGroupRegistryRefs(lua_State* L){
+        int count = 0;
+        lua_pushnil(L);
+        while (lua_next(L, LUA_REGISTRYINDEX) != 0){
+            if (lua_type(L, -2) == LUA_TNUMBER && lua_type(L, -1) != LUA_TNUMBER) count++;
+            lua_pop(L, 1);
+        }
+        return count;
+    }
+
     // A UI hierarchy built by hand: every element a RectTransform at a world rect
     class CanvasGroupTest : public ::testing::Test {
     protected:
@@ -873,6 +885,15 @@ TEST_F(CanvasGroupTest, LuaApi){
     EXPECT_DOUBLE_EQ(luaNumber("done"), 1.0);
     EXPECT_FLOAT_EQ(group(panel).alpha, 0.0f);
     EXPECT_NE(lua("CanvasGroup(scene, panelEntity):fadeTo(1, 1, 5)"), "") << "options must be a table";
+    // refused options hold no registry reference: luaL_error longjmps over C++ destructors (Lua is
+    // built as C), and a LuaRef alive at the raise kept its slot for good
+    ASSERT_EQ(lua("refusing = CanvasGroup(scene, panelEntity)"), "");
+    const int refsBefore = canvasGroupRegistryRefs(L);
+    EXPECT_EQ(lua("for i = 1, 20 do "
+                  "assert(not pcall(function() refusing:fadeTo(1, 1, 'not a table ' .. i) end)); "
+                  "assert(not pcall(function() refusing:fadeOut(1, {onComplete = 'not a function ' .. i}) end)) end"), "");
+    EXPECT_EQ(canvasGroupRegistryRefs(L), refsBefore) << "a refused fade left registry references taken";
+    lua("refusing = nil");
 
     // CanvasGroup(scene): a new stretched container with a group
     ASSERT_EQ(lua("made = CanvasGroup(scene); made.entityOwned = false; madeEntity = made.entity"), "");

@@ -2,7 +2,9 @@
 a prebuilt Linux player. The shipped source sidecar lists the languages that ship; with
 localization.languages [en, de], ja is dropped from the build (its set absent, the shipped table
 without it, the project's sidecar unchanged) with W-TITLE-LANGUAGE-DROPPED, and the player run with
-LANGUAGE=de shows the German bake.
+LANGUAGE=de shows the German bake. A second title's bake that only an HTML UI document shows ships as
+its PNG with no cook (the producer edge is no use of it), while the bake the Title Art Renderer shows
+is cooked, and the player draws both.
 
 Set JASPER_SLOW_BUILD=1 to run it (the run builds its prebuilt runtime once).
 """
@@ -24,6 +26,12 @@ EDITOR = {"create": True, "name": "Title Export Languages", "env": build_cache.p
 TIMEOUT = 1800
 
 DOC = "assets/titles/lang.titleart"
+MENU = "assets/titles/menu.titleart"
+# the menu bake, small in a corner: it stays out of the centred German comparison's 1 %
+MENU_HTML = """<html><body style="margin: 0;">
+<img src="../titles/menu.titleart.png" style="position: absolute; right: 0; bottom: 0; width: 32px; height: 16px;"/>
+</body></html>
+"""
 # the build ships the bakes cooked (je-cooked/, a lossy block format), so edges vary a little from the
 # PNG (measured: at most 11/255 on 4 % of the pixels); the golden tests' tolerance covers that
 TOLERANCE = 24
@@ -76,7 +84,19 @@ async def test_languages_ship_and_the_player_shows_german(ed: Editor):
     await ed.call("add_component", scene=sid, entity="Logo", component="titleart")
     await ed.call("set_properties", scene=sid, entity="Logo", values={"titleart": {"title": DOC}})
     await ed.call("create_script", kind="lua", name="Shows", content=SHOWS, entity="Logo", scene=sid)
+    # a title only the HTML UI shows: its bake ships as the PNG the document reads, uncooked
+    await ed.call("edit_title", path=MENU, create={"text": "MENU", "canvas": [128, 64]}, bake="never")
+    await ed.call("export_title", path=MENU)
+    await ed.call("write_file", path="assets/ui/menu.html", content=MENU_HTML)
+    await ed.call("sync_files", paths=["assets/ui/menu.html", MENU + ".png"], full=False)
+    menu = await ed.call("create_entity", scene=sid, type="ui_document", name="Menu")
+    await ed.call("set_properties", scene=sid, entity=menu["entity_id"], values={"uidocument": {"filename": "assets/ui/menu.html"}})
     saved = await ed.call("save_scene", scene=sid)
+    await ed.call("tool_groups", enable=["assets_pipeline"])
+    shown = (await ed.call("get_texture_import_settings", path=DOC + ".png"))["inferred"]
+    ed.check(not shown["source_only"] and "(shows " + DOC + ")" in shown["reason"], f"the renderer's title is a use of its bake: {shown}")
+    ui_only = (await ed.call("get_texture_import_settings", path=MENU + ".png"))["inferred"]
+    ed.check(ui_only["source_only"] and ui_only["type"] == "ui", f"the HTML UI's title bake is read as its PNG: {ui_only}")
     await ed.call("edit_build_scenes", action="add", scene=saved["scene"]["path"])
     await ed.call("edit_build_scenes", action="set_start", scene=saved["scene"]["path"])
     await ed.call("set_project_settings", values={"localization.languages": ["en", "de"]})
@@ -100,6 +120,11 @@ async def test_languages_ship_and_the_player_shows_german(ed: Editor):
     # the set's image ships cooked (je-cooked/), its sidecar beside the document; the player run below draws it
     ed.check("lang.titleart.de.bake.json" in files, f"the German set ships: {sorted(files)}")
     ed.check(not any(".ja." in f for f in files), f"the Japanese set is left out: {sorted(files)}")
+    # the shown bake is cooked; the HTML UI's ships as its PNG and nothing cooks it
+    cooked = "".join(p.read_text() for p in out.rglob("je-cooked/*/index.json"))
+    ed.check("titles/lang.titleart.png" in cooked, "the renderer's bake is cooked")
+    ed.check("titles/menu.titleart.png" not in cooked, f"no cook of the bake only the HTML UI reads: {cooked[:1500]}")
+    ed.check("menu.titleart.png" in files, f"the HTML UI's bake ships as its PNG: {sorted(files)}")
     manifest = next(out.rglob("content-manifest.json")).read_text()
     ed.check("lang.titleart.ja" not in manifest, "the build's manifest names no Japanese file")
     project_table = json.loads(source.read_text())["languages"]
@@ -130,3 +155,7 @@ async def test_languages_ship_and_the_player_shows_german(ed: Editor):
     english = pngdiff.decode((ed.project / "assets/titles/lang.titleart.png").read_bytes())
     wrong, _, _ = pngdiff.centre_match(capture, english, TOLERANCE)
     ed.check(wrong > MAX_FRACTION, f"the comparison tells the languages apart: the English bake differs by {wrong:.4f}")
+    # the HTML UI draws the menu bake from its PNG in the bottom-right corner (on black)
+    width, height, rgba = capture
+    corner = [max(rgba[4 * (y * width + x):4 * (y * width + x) + 3]) for y in range(height - 16, height) for x in range(width - 32, width)]
+    ed.check(max(corner) > 64, f"the HTML UI shows the menu bake: brightest corner channel {max(corner)}")

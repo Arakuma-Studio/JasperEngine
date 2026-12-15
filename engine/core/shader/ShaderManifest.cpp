@@ -2281,7 +2281,9 @@ bool ShaderLibraryValues::isFeatureEnabled(const std::vector<std::string>& featu
 
 std::shared_ptr<const ShaderManifest> ShaderManifests::get(const std::string& reference){
     const std::string base = ShaderReference::getBase(reference);
-    if (base.empty())
+    // Both the empty reference and explicit built-in variants use engine sources
+    // without a manifest. Only the shader compiler resolves their defines.
+    if (base.empty() || ShaderReference::isBuiltin(base))
         return nullptr;
 
     ManifestCache& c = cache();

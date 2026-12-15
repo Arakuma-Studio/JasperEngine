@@ -8,7 +8,10 @@
 // GPU tests' goldens. glcore (glGetTexImage), gles3/WebGL2 (a framebuffer and glReadPixels),
 // Vulkan (a staging copy; colour attachments carry TRANSFER_SRC), D3D11 (a staging texture) and
 // Metal (a blit on sokol's queue, installed by the Apple platforms, which compile Objective-C).
-// Main thread only, after the frame that drew the target was committed.
+// Main thread only, outside a pass. In the middle of a frame it first submits what the frame
+// recorded (sg_flush): Metal would otherwise wait forever behind the frame's enqueued command
+// buffer, Vulkan would read the target as it was before the frame. Not after a swapchain pass of
+// the frame (that submission presents): read before it or after the commit.
 
 #include "Export.h"
 #include "render/TextureRender.h"

@@ -46,6 +46,7 @@ SITES = {
     ("window/dialog/ExportWindowShipping.cpp", "Keystore Passwords##ExportKeystore"): "not driven: needs a signing keystore and the Android SDK",
     ("window/dialog/ExportWindowShipping.cpp", "Certificate Password##ExportSigning"): "not driven: needs a Windows player runtime and a code-signing certificate",
     ("window/dialog/ExportWindowShipping.cpp", "Upload to Steam##PublishUpload"): "not driven: needs a release folder and SteamCMD",
+    ("window/dialog/BundlesPane.cpp", "Create Bundle Signing Key##CreateBundleKey"): "not driven: here; test_build_profiles' test_build_settings_bundles_pane answers it (refused inside the project, then the key is made)",
     ("window/dialog/ExportWindow.cpp", "Build Settings##ExportModal"): "test_em1_build_settings, test_export_completes",
     ("window/dialog/ExportWindow.cpp", "Directory Not Empty##ExportOverwrite"): "test_export_asks_before_overwriting",
     ("window/dialog/ExportWindow.cpp", "Add Shader##AddShaderModal"): "test_add_shader_nested",
@@ -222,8 +223,8 @@ async def test_sites_table_is_complete(ed: Editor):
     # Create Tilemap and Choose Tileset, and the Tile Rules window's four: 107; the Lighting window's Clear
     # Baked Data? (an ImGui modal before, which the lint refused): 108; the Loading progress, a status bar
     # segment now (owner decision 2026-12-05): 107; Build Settings > Windows > Code Signing's Certificate
-    # Password: 108
-    ed.check_eq(sum(found.values()), 108, "the 108 sites")
+    # Password: 108; the Bundles pane's Create Bundle Signing Key (content bundles R27): 109
+    ed.check_eq(sum(found.values()), 109, "the 109 sites")
     for site, how in SITES.items():
         if not how.startswith("not driven"):
             for name in how.split(", "):

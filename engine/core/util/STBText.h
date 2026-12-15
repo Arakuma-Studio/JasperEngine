@@ -104,8 +104,10 @@ namespace jasperengine {
         void measureAdvances(const std::vector<uint32_t>& codepoints, size_t offset, size_t length, std::vector<float>& advances);
         //shapes a candidate line alone and returns the width it really takes
         float shapeLineInto(const std::vector<uint32_t>& codepoints, size_t offset, size_t length, unsigned int line, std::vector<ShapedGlyph>& lineGlyphs);
-        //splits on newlines, wraps to width, and shapes each resulting line
-        unsigned int shapeLines(const std::vector<uint32_t>& codepoints, unsigned int width, bool fixedWidth, bool multiline, std::vector<ShapedGlyph>& shaped);
+        //splits on newlines, wraps to width, and shapes each resulting line; brokeWord (optional)
+        //is set when a word wider than the width had to be broken between its letters
+        unsigned int shapeLines(const std::vector<uint32_t>& codepoints, unsigned int width, bool fixedWidth, bool multiline, std::vector<ShapedGlyph>& shaped,
+                                bool* brokeWord = nullptr);
 
         void resetAtlas(unsigned int width, unsigned int height);
         bool growAtlas();
@@ -148,12 +150,19 @@ namespace jasperengine {
                         std::vector<CharExtent>& charExtents,
                         unsigned int& width, unsigned int& height, bool fixedWidth, bool fixedHeight, bool multiline, bool invert,
                         std::vector<TextGlyphInfo>* glyphInfo = nullptr);
+        // the box createText gives the text when its glyphs are laid out at another raster scale and SDF
+        // padding (getTextOptions at another canvas scale), without a raster or an atlas: what a save
+        // writes for a Text sized to its content, whatever scale the view draws it at (#1139). Only the
+        // sizes that are not fixed change; the font's own scale stays as loaded.
+        void measureBox(const std::string& text, unsigned int fontSize, float rasterScale, int sdfPadding,
+                        unsigned int& width, unsigned int& height, bool fixedWidth, bool fixedHeight, bool multiline);
 
         // S93 Auto Size: the size of the text laid out at another font size, without a glyph
         // raster or an atlas: its widest line's advances and its lines' height (text pixels);
-        // width wraps it as createText does
+        // width wraps it as createText does, at the scale its unit (em or pixel height) gives;
+        // brokeWord (optional): a word did not fit a line and was broken between its letters
         void measure(const std::string& text, unsigned int fontSize, unsigned int width, bool fixedWidth, bool multiline,
-                     float& outWidth, float& outHeight);
+                     float& outWidth, float& outHeight, bool* brokeWord = nullptr);
 
         TextureData* getTextureData();
         

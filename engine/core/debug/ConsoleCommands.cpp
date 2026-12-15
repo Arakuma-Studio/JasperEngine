@@ -280,16 +280,6 @@ namespace {
         return transform ? transform->parent : NULL_ENTITY;
     }
 
-    bool matchesPath(Scene* scene, Entity entity, const std::vector<std::string>& path, bool fromRoot){
-        Entity current = entity;
-        for (size_t i = path.size(); i-- > 0;){
-            if (current == NULL_ENTITY || !scene->isEntityCreated(current) || scene->getEntityNameRef(current) != path[i])
-                return false;
-            current = parentOf(scene, current);
-        }
-        return !fromRoot || current == NULL_ENTITY;
-    }
-
     std::string pathOf(Scene* scene, Entity entity){
         std::string path;
         for (Entity at = entity; at != NULL_ENTITY && scene->isEntityCreated(at); at = parentOf(scene, at))
@@ -313,24 +303,15 @@ namespace {
             }
             return false;
         }
-        const bool fromRoot = !text.empty() && text[0] == '/';
-        std::vector<std::string> path;
-        size_t start = fromRoot ? 1 : 0;
-        while (start <= text.size()){
-            const size_t slash = text.find('/', start);
-            path.push_back(text.substr(start, slash == std::string::npos ? std::string::npos : slash - start));
-            if (slash == std::string::npos)
-                break;
-            start = slash + 1;
-        }
-        if (path.empty() || path.back().empty())
+        const std::string name = text.substr(text.rfind('/') + 1);
+        if (name.empty())
             return false;
         for (Scene* scene : Engine::getSceneLayers()){
             if (!scene)
                 continue;
             for (Entity entity : scene->getEntityList()){
-                if (scene->isEntityCreated(entity) && scene->getEntityNameRef(entity) == path.back() &&
-                        scene->isEntityActiveInHierarchy(entity) && matchesPath(scene, entity, path, fromRoot)){
+                if (scene->isEntityCreated(entity) && scene->getEntityNameRef(entity) == name &&
+                        scene->isEntityActiveInHierarchy(entity) && scene->matchesEntityPath(entity, text)){
                     sceneOut = scene;
                     entityOut = entity;
                     return true;

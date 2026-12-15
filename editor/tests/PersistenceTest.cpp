@@ -590,6 +590,115 @@ TEST_F(PersistenceTest, MoveGameObjectToScene) {
     EXPECT_NE(takeLog().find("destroyManager"), std::string::npos);
 }
 
+// #1082: wrappers made before moveGameObjectToScene follow the moved root and its children wherever
+// they are kept (a nested table, a closure, a component wrapper, a script's old self.gameObject),
+// with new ids where the destination had the old ones taken, as a member call's object and as an
+// argument; one destroyed later says so; the records go with the destroy and the destination's unload
+TEST_F(PersistenceTest, WrappersMadeBeforeAMoveFollowTheObjects) {
+    writeScript("Holder",
+        "local M = {}\n"
+        "function M:init() holderRef = self; self.parts = { own = self.gameObject }; oldHolderObject = self.gameObject end\n"
+        "return M\n");
+    Scene* level = newScene();
+    const Entity root = entity(level, "Root");
+    const Entity kid = entity(level, "Kid", root);
+    level->addComponent<CameraComponent>(kid, {});
+    addScript(level, root, "Holder");
+    Engine::setScene(level);
+    LuaBinding::initializeLuaScripts(level);
+    Scene* other = newScene();
+    // the destination has the moved GameObjects' ids taken: they get new ones
+    entity(other, "FillerA");
+    entity(other, "FillerB");
+    Engine::addSceneLayer(other);
+    setScene("levelScene", level);
+    setScene("otherScene", other);
+    lua("held = { root = GameObject(levelScene, " + std::to_string(root) + "), kids = { GameObject(levelScene, " +
+        std::to_string(kid) + ") } }\n"
+        "held.camera = held.kids[1]:getComponent('Camera')\n"
+        "local kept = held.kids[1]\n"
+        "keptName = function() return kept.name end");
+
+    EXPECT_EQ(lua("return SceneManager.moveGameObjectToScene(held.root, otherScene)"), "true");
+    frame();
+    ASSERT_EQ(level->findEntity("Root"), NULL_ENTITY);
+    const Entity movedRoot = other->findEntity("Root");
+    const Entity movedKid = other->findEntity("Kid");
+    ASSERT_NE(movedKid, NULL_ENTITY);
+    EXPECT_NE(movedKid, kid) << "the destination had the old id taken";
+    EXPECT_EQ(EntityHandle::getMoveRecordCount(), 2u);
+
+    EXPECT_EQ(lua("return held.root.name .. '/' .. held.kids[1].name .. '/' .. keptName()"), "Root/Kid/Kid");
+    EXPECT_EQ(lua("return held.kids[1].exists and held.kids[1].entity == " + std::to_string(movedKid) +
+                  " and held.root.entity == " + std::to_string(movedRoot)), "true");
+    EXPECT_EQ(luaScene("held.kids[1].scene"), other);
+    EXPECT_EQ(lua("return held.camera.yfov > 0 and held.camera.entity == " + std::to_string(movedKid)), "true") << "a component wrapper";
+    EXPECT_EQ(lua("return held.root.childCount"), "1");
+    EXPECT_EQ(lua("return oldHolderObject.name .. ' ' .. tostring(oldHolderObject.entity == holderRef.gameObject.entity) .. "
+                  "' ' .. tostring(holderRef.parts.own.entity == " + std::to_string(movedRoot) + ")"), "Root true true")
+        << "the script's self.gameObject from before the move";
+    lua("held.kids[1]:setActive(false)");
+    EXPECT_FALSE(other->isEntityActive(movedKid));
+
+    // destroyed after the move (the wrapper as an argument): it says so, and its record goes
+    lua("GameObject.destroy(held.kids[1])");
+    frame();
+    EXPECT_EQ(other->findEntity("Kid"), NULL_ENTITY) << "the argument followed the move";
+    EXPECT_NE(luaError("return held.kids[1].name").find("it was destroyed"), std::string::npos);
+    EXPECT_NE(luaError("return held.camera.yfov").find("it was destroyed"), std::string::npos);
+    EXPECT_EQ(lua("return held.kids[1].exists"), "false");
+    EXPECT_EQ(lua("return held.root.name"), "Root");
+    EXPECT_EQ(EntityHandle::getMoveRecordCount(), 1u);
+
+    // the destination unloads: the records leading into it go
+    ScriptRuntime::unloadScenes({other});
+    EXPECT_EQ(EntityHandle::getMoveRecordCount(), 0u);
+    EXPECT_NE(luaError("return held.root.name").find("its scene was unloaded"), std::string::npos);
+
+    lua("held = nil; keptName = nil; holderRef = nil; oldHolderObject = nil; levelScene = nil; otherScene = nil");
+    Engine::removeAllScenes();
+}
+
+// #1082: DontDestroyOnLoad, then the level is unloaded and deleted: a wrapper made in the level before
+// the move still finds the persistent GameObject; destroyed, it says so and no record is left
+TEST_F(PersistenceTest, WrappersFollowAPersistentObjectAfterTheLevelIsGone) {
+    Scene* level = newScene();
+    const Entity root = entity(level, "Keeper");
+    const Entity part = entity(level, "Part", root);
+    Engine::setScene(level);
+    setScene("levelScene", level);
+    lua("kept = { GameObject(levelScene, " + std::to_string(root) + "), { GameObject(levelScene, " + std::to_string(part) + ") } }");
+    ASSERT_TRUE(SceneManager::dontDestroyOnLoad(level, root));
+    frame();
+    Scene* persistent = SceneManager::getPersistentScene();
+    ASSERT_NE(persistent, nullptr);
+    ASSERT_EQ(persistentNamed("Part").size(), 1u);
+
+    // the level goes: unloaded, then deleted (an exported game's load)
+    lua("levelScene = nil");
+    Engine::removeScene(level);
+    ScriptRuntime::unloadScenes({level});
+    LuaBinding::cleanupLuaScripts(level);
+    scenes.erase(std::remove_if(scenes.begin(), scenes.end(), [level](const std::unique_ptr<Scene>& scene) {
+        return scene.get() == level;
+    }), scenes.end());
+    EXPECT_EQ(EntityHandle::getMoveRecordCount(), 2u) << "records out of a deleted scene stay while their GameObjects live";
+
+    EXPECT_EQ(lua("return kept[2][1].name .. '/' .. kept[1].name"), "Part/Keeper");
+    EXPECT_EQ(luaScene("kept[2][1].scene"), persistent);
+    EXPECT_EQ(lua("return GameObject.isPersistent(kept[1])"), "true") << "as an argument";
+
+    lua("GameObject.destroy(kept[1])");
+    frame();
+    EXPECT_TRUE(persistentNamed("Keeper").empty());
+    EXPECT_NE(luaError("return kept[2][1].name").find("it was destroyed"), std::string::npos);
+    EXPECT_EQ(lua("return kept[1].exists"), "false");
+    EXPECT_EQ(EntityHandle::getMoveRecordCount(), 0u);
+
+    lua("kept = nil");
+    Engine::removeAllScenes();
+}
+
 // 9. quit: onApplicationQuit, onDisable, onDestroy for persistent scripts; then the scene goes
 TEST_F(PersistenceTest, QuitRunsCallbacksAndDeletesScene) {
     writeManager();

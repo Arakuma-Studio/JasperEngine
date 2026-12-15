@@ -35,6 +35,7 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -71,6 +72,7 @@ namespace {
         void TearDown() override{
             remote::stop();
             remote::setQueueWaitForTests(0);
+            remote::setQueuedHookForTests(nullptr);
             console::reset();
         }
         int counted = 0;
@@ -80,10 +82,12 @@ namespace {
     using ClientSocket = SOCKET;
     const ClientSocket NO_CLIENT = INVALID_SOCKET;
     void closeClient(ClientSocket s){ closesocket(s); }
+    void shutdownClientSend(ClientSocket s){ ::shutdown(s, SD_SEND); }
 #else
     using ClientSocket = int;
     const ClientSocket NO_CLIENT = -1;
     void closeClient(ClientSocket s){ close(s); }
+    void shutdownClientSend(ClientSocket s){ ::shutdown(s, SHUT_WR); }
 #endif
 
     // a client of the listener: one line out, one line in
@@ -103,6 +107,8 @@ namespace {
             const std::string data = line + "\n";
             ::send(socket, data.data(), static_cast<int>(data.size()), 0);
         }
+        // a half-close: the server reads the end of the stream after what was sent
+        void shutdownSend(){ shutdownClientSend(socket); }
         // the next line, "" at the end of the stream
         std::string receive(){
             while (buffer.find('\n') == std::string::npos){
@@ -135,6 +141,29 @@ namespace {
     }
 
     const std::string token = "0123456789abcdef0123456789abcdef";
+
+    // set by waitForClientClose: the server's socket for a queued line read the end of the stream
+    std::atomic<bool> serverSawClientClose{false};
+
+    // (the queued hook: listener thread, lock held) the main thread can take the line only once the
+    // server's socket reports the client's close, as on a slow loopback (macOS) it may not yet. The
+    // listener has read the whole line, so the socket holds nothing more: readable means the end of
+    // the stream. Bounded by the test's 5 s deadline
+    void waitForClientClose(uintptr_t client){
+        const auto server = static_cast<ClientSocket>(client);
+        fd_set set;
+        FD_ZERO(&set);
+        FD_SET(server, &set);
+        timeval timeout{};
+        timeout.tv_sec = 5;
+#if defined(_WIN32)
+        const int ready = ::select(0, &set, nullptr, nullptr, &timeout);
+#else
+        const int ready = ::select(server + 1, &set, nullptr, nullptr, &timeout);
+#endif
+        char byte = 0;
+        serverSawClientClose = ready > 0 && ::recv(server, &byte, 1, MSG_PEEK) == 0;
+    }
 
 }
 
@@ -250,21 +279,29 @@ TEST_F(RemoteConsole, HeldMainThreadOrGoneClientDropsTheLine){
     remote::serviceRequests();
     EXPECT_EQ(counted, 0) << "a line reported as not run never runs";
 
-    // a client that sends and goes: its line is withdrawn before the main thread takes it
+    // a client that sends and goes: its line is dropped, never run, while the main thread keeps
+    // servicing every frame (it may take the line before the listener looks at the client)
     remote::setQueueWaitForTests(5000);
+    const int dropped = remote::goneClientLinesForTests();
+    serverSawClientClose = false;
+    remote::setQueuedHookForTests(waitForClientClose);
     {
         Client gone;
         ASSERT_TRUE(gone.connectTo(port));
         gone.send(nlohmann::json({{"token", token}}).dump());
         gone.receive();
         gone.send(nlohmann::json({{"id", 10}, {"command", "count"}}).dump());
+        gone.shutdownSend();
     }
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (remote::pending() && std::chrono::steady_clock::now() < until)
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    EXPECT_FALSE(remote::pending()) << "the gone client's line left the queue";
-    remote::serviceRequests();
-    EXPECT_EQ(counted, 0);
+    while (remote::goneClientLinesForTests() == dropped && counted == 0 && std::chrono::steady_clock::now() < until){
+        remote::serviceRequests();
+        std::this_thread::yield();
+    }
+    EXPECT_TRUE(serverSawClientClose.load()) << "the server's socket never read the client's close within 5 s";
+    EXPECT_EQ(remote::goneClientLinesForTests(), dropped + 1) << "the gone client's line was dropped";
+    EXPECT_FALSE(remote::pending());
+    EXPECT_EQ(counted, 0) << "a line whose client went never runs";
 }
 
 // review finding 6: a client that never says its token cannot hold the listener past the handshake

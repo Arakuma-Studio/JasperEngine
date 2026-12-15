@@ -10,9 +10,13 @@
 #include "VertexColorTestScene.h"
 
 #include "Catalog.h"
+#include "asset/AssetFileWrite.h"
+#include "asset/AssetTypes.h"
 #include "command/type/ModelLoadCmd.h"
 #include "command/type/PropertyCmd.h"
+#include "component/InstancedMeshComponent.h"
 #include "component/ModelComponent.h"
+#include "io/AtomicFile.h"
 #include "model/GltfDocument.h"
 #include "model/ModelCookCache.h"
 #include "model/ModelCooker.h"
@@ -22,14 +26,21 @@
 #include "subsystem/MeshSystem.h"
 #include "support/ModelFixtures.h"
 #include "support/TextureCorpus.h"
+#include "component/LatticeModifierComponent.h"
 #include "texture/MaterialPbr.h"
+#include "texture/TextureImportSettings.h"
+#include "vertexcolor/TextureAOOutput.h"
 #include "vertexcolor/VertexColorEditorInternal.h"
 #include "vertexcolor/VertexColorFile.h"
 #include "vertexcolor/VertexColorInspector.h"
 
+#include <array>
+#include <cmath>
 #include <fstream>
 #include <map>
+#include <random>
 #include <set>
+#include <string_view>
 
 namespace VertexColorOutputTest_cpp {
 
@@ -62,6 +73,86 @@ namespace vertex_color_output_test {
         return build.glb();
     }
 
+    // 4 x 4 flat quads, each with vertices of its own and its UVs inside its own cell of a 4 x 4
+    // atlas, so the corners the quads share are UV seams; the triangles shuffled and the first one
+    // twice (a duplicate triangle). `height` moves every vertex up.
+    std::vector<uint8_t> atlasQuadModel(float height = 0.0f) {
+        editor::test::GltfBuild build;
+        std::vector<float> positions, normals, uvs;
+        std::vector<std::array<uint32_t, 3>> triangles;
+        for (int j = 0; j < 4; j++) {
+            for (int i = 0; i < 4; i++) {
+                const int cell = 15 - (i + j * 4);
+                const uint32_t base = (uint32_t)(positions.size() / 3);
+                for (int dj = 0; dj < 2; dj++) {
+                    for (int di = 0; di < 2; di++) {
+                        positions.insert(positions.end(), {(float)(i + di) / 4.0f, height, (float)(j + dj) / 4.0f});
+                        normals.insert(normals.end(), {0.0f, 1.0f, 0.0f});
+                        uvs.insert(uvs.end(), {((float)(cell % 4) + 0.25f + 0.5f * (float)di) / 4.0f, ((float)(cell / 4) + 0.25f + 0.5f * (float)dj) / 4.0f});
+                    }
+                }
+                triangles.push_back({base, base + 2, base + 1});
+                triangles.push_back({base + 1, base + 2, base + 3});
+            }
+        }
+        std::mt19937 random(5u);
+        std::shuffle(triangles.begin(), triangles.end(), random);
+        triangles.push_back(triangles.front());
+        std::vector<uint32_t> indices;
+        for (const auto& t : triangles) indices.insert(indices.end(), t.begin(), t.end());
+        nlohmann::ordered_json primitive = {{"attributes", nlohmann::ordered_json::object()}};
+        primitive["attributes"]["POSITION"] = build.addFloats(positions, 3, gltf::ARRAY_BUFFER, true);
+        primitive["attributes"]["NORMAL"] = build.addFloats(normals, 3, gltf::ARRAY_BUFFER);
+        primitive["attributes"]["TEXCOORD_0"] = build.addFloats(uvs, 2, gltf::ARRAY_BUFFER);
+        primitive["indices"] = build.addIndices(indices, gltf::UNSIGNED_SHORT);
+        build.json["meshes"].push_back({{"name", "Tiles"}, {"primitives", nlohmann::ordered_json::array({primitive})}});
+        build.json["nodes"] = nlohmann::ordered_json::array({{{"name", "Tiles"}, {"mesh", 0}}});
+        build.json["scenes"] = nlohmann::ordered_json::array({{{"nodes", {0}}}});
+        build.json["scene"] = 0;
+        return build.glb();
+    }
+
+    // the atlas: a 16-pixel square of its own color per cell
+    Vector4 atlasCellColor(int cell) {
+        return Vector4((float)(cell % 4) / 3.0f, (float)(cell / 4) / 3.0f, cell % 2 ? 1.0f : 0.25f, 1.0f);
+    }
+
+    Vector4 atlasColorAt(float u, float v) {
+        return atlasCellColor((int)std::floor(v * 4.0f) * 4 + (int)std::floor(u * 4.0f));
+    }
+
+    vc::Op atlasOp() {
+        auto image = std::make_shared<vc::Image>();
+        image->width = image->height = 64;
+        image->wrap = false;
+        for (int y = 0; y < 64; y++)
+            for (int x = 0; x < 64; x++) image->pixels.push_back(atlasCellColor((y / 16) * 4 + x / 16));
+        vc::Op op;
+        op.type = vc::OpType::FromTexture;
+        op.image = image;
+        return op;
+    }
+
+    // a vertex by where it is and its UV (the file's and the painted mesh's share these values)
+    using VcCornerKey = std::array<long, 5>;
+    VcCornerKey cornerKey(const Vector3& p, const Vector2& uv) {
+        auto q = [](float x) { return std::lround((double)x * 1e4); };
+        return {q(p.x), q(p.y), q(p.z), q(uv.x), q(uv.y)};
+    }
+
+    // the file primitive's POSITION and TEXCOORD_0 as keys, per vertex
+    std::vector<VcCornerKey> fileKeys(const GltfDocument& doc, const GltfDocument::Json& primitive) {
+        std::vector<float> positions, uvs;
+        int components = 0;
+        std::string error;
+        EXPECT_TRUE(doc.readAccessorFloats(primitive["attributes"]["POSITION"].get<size_t>(), positions, components, error)) << error;
+        EXPECT_TRUE(doc.readAccessorFloats(primitive["attributes"]["TEXCOORD_0"].get<size_t>(), uvs, components, error)) << error;
+        std::vector<VcCornerKey> keys;
+        for (size_t v = 0; v < positions.size() / 3; v++)
+            keys.push_back(cornerKey(Vector3(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]), Vector2(uvs[v * 2], uvs[v * 2 + 1])));
+        return keys;
+    }
+
     class VertexColorOutput : public VertexColorSceneTest {
     protected:
         // a model in the assets (the cook tests' by default), on a Model of the scene
@@ -74,6 +165,30 @@ namespace vertex_color_output_test {
             model.filename.set(file, project->getAssetDatabase().getAssetGuid(path));
             model.mergeStaticMeshes = merged;
             EXPECT_TRUE(scene()->getSystem<MeshSystem>()->loadGLTF(entity, path.string()));
+            return entity;
+        }
+
+        // a model in the assets whose GameObject draws it as the default import made it (Optimize
+        // Mesh Everything, Weld Vertices, Lossless): what the editor shows until a painted model's
+        // cook in the file's order loads. The Model still names the source.
+        Entity addCookedModel(const std::string& file, const std::vector<uint8_t>& bytes) {
+            const fs::path path = project->getAssetsPath() / file;
+            std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), (std::streamsize)bytes.size());
+            project->onAssetFilesChanged(project->getAssetDatabase().importAssets(path));
+            ModelCookRequest request;
+            request.source = path;
+            request.assetPath = file;
+            request.settings.optimizeMesh = OptimizeMesh::Everything;
+            request.settings.meshCompression = MeshCompression::Lossless;
+            std::vector<uint8_t> glb;
+            ModelCookRecord record;
+            std::string error;
+            EXPECT_TRUE(ModelCooker::cookToMemory(request, glb, record, error)) << error;
+            const fs::path cooked = dir.path() / ("cooked " + file);
+            std::ofstream(cooked, std::ios::binary).write(reinterpret_cast<const char*>(glb.data()), (std::streamsize)glb.size());
+            const Entity entity = track(std::make_unique<Model>(scene()), "Tiles");
+            EXPECT_TRUE(scene()->getSystem<MeshSystem>()->loadGLTF(entity, cooked.string()));
+            scene()->getComponent<ModelComponent>(entity).filename.set(file, project->getAssetDatabase().getAssetGuid(path));
             return entity;
         }
 
@@ -405,6 +520,187 @@ TEST_F(VertexColorOutput, ExportAsModelWritesEachMergedSubmeshIntoItsPrimitive) 
     for (size_t i = 0; i < 3; i++) EXPECT_EQ(reloaded[i].vertexCount, targets[i].vertexCount) << "the same merged submeshes";
 }
 
+// R9, R61: a model painted as its import made it (Optimize Mesh reorders its triangles and
+// vertices; a painted model is cooked again in the file's order, and a bake can come before that
+// cook loads) is written in the file's own order, each vertex and corner with the value painted
+// at its place, across UV seams and a duplicate triangle
+TEST_F(VertexColorOutput, ExportAsModelMapsAReorderedImportBackToTheFile) {
+    const Entity tiles = addCookedModel("tiles.glb", atlasQuadModel());
+    const vc::TargetKey key = firstKey(tiles);
+    const std::shared_ptr<const vc::MeshView> view = vc::sceneMeshView(scene(), tiles, key);
+    ASSERT_NE(view, nullptr);
+    std::string error;
+    GltfDocument source;
+    ASSERT_TRUE(source.load(project->getAssetsPath() / "tiles.glb", error)) << error;
+    const std::vector<uint32_t> fileOrder = indicesOf(source, 0, 0);
+    ASSERT_NE(view->indices, fileOrder) << "the import reordered the triangles (else this tests nothing)";
+    ASSERT_EQ(view->vertexCount(), positionsOf(source, 0, 0).size() / 3) << "and welded nothing";
+    ASSERT_TRUE(edit(tiles, {atlasOp()}).ok);
+
+    // without the split: one value per file vertex, its atlas cell's
+    vce::ExportModelOptions options;
+    options.path = "tiles plain.glb";
+    options.splitHardEdges = false;
+    ASSERT_TRUE(vce::exportAsModel(project.get(), sceneId, tiles, options, &error)) << error;
+    GltfDocument plain;
+    ASSERT_TRUE(plain.load(project->getAssetsPath() / options.path, error)) << error;
+    {
+        const GltfDocument::Json& primitive = plain.json()["meshes"][0]["primitives"][0];
+        std::vector<float> colors, uvs;
+        std::vector<uint32_t> indices;
+        colorsIn(plain, primitive, colors, indices);
+        EXPECT_EQ(indices, fileOrder) << "the file's own order";
+        int components = 0;
+        ASSERT_TRUE(plain.readAccessorFloats(primitive["attributes"]["TEXCOORD_0"].get<size_t>(), uvs, components, error)) << error;
+        ASSERT_EQ(colors.size() / 4, uvs.size() / 2);
+        for (size_t v = 0; v < uvs.size() / 2; v++) {
+            const Vector4 expected = atlasColorAt(uvs[v * 2], uvs[v * 2 + 1]);
+            EXPECT_NEAR(colors[v * 4], expected.x, 3e-3f) << "vertex " << v;
+            EXPECT_NEAR(colors[v * 4 + 1], expected.y, 3e-3f) << "vertex " << v;
+            EXPECT_NEAR(colors[v * 4 + 2], expected.z, 3e-3f) << "vertex " << v;
+        }
+    }
+
+    // with hard edges split: each corner of the file holds the corner painted at its place (one face
+    // green, not one of the duplicate pair)
+    std::map<std::array<uint32_t, 3>, std::vector<uint32_t>> copies;
+    for (uint32_t t = 0; t < view->triangleCount(); t++) {
+        std::array<uint32_t, 3> corners = {view->indices[t * 3], view->indices[t * 3 + 1], view->indices[t * 3 + 2]};
+        std::sort(corners.begin(), corners.end());
+        copies[corners].push_back(t);
+    }
+    std::vector<uint32_t> twins;
+    uint32_t single = 0;
+    for (const auto& [corners, list] : copies) {
+        if (list.size() == 2) twins = list;
+        if (list.size() == 1) single = list[0];
+    }
+    ASSERT_EQ(twins.size(), 2u) << "the duplicate triangle is in the import";
+    vc::Op faces;
+    faces.type = vc::OpType::Set;
+    faces.target.kind = vc::TargetKind::Faces;
+    faces.target.ids = {single};
+    faces.value = kGreen;
+    const vce::EditResult hard = edit(tiles, {faces});
+    ASSERT_TRUE(hard.ok) << hard.error;
+    ASSERT_GT(hard.targets[0].splitVertices, 0u);
+    const vc::TargetData* data = vce::targetData(project.get(), sceneId, tiles, key);
+    ASSERT_NE(data, nullptr);
+    std::map<std::array<VcCornerKey, 3>, std::map<VcCornerKey, Vector4>> painted;
+    for (uint32_t t = 0; t < view->triangleCount(); t++) {
+        std::array<VcCornerKey, 3> keys;
+        for (uint32_t k = 0; k < 3; k++) keys[k] = cornerKey(view->positions[view->indices[t * 3 + k]], view->uv0[view->indices[t * 3 + k]]);
+        std::map<VcCornerKey, Vector4> values;
+        for (uint32_t k = 0; k < 3; k++) values[keys[k]] = data->cornerValue(t * 3 + k, view->indices);
+        std::sort(keys.begin(), keys.end());
+        painted[keys] = values;
+    }
+    options.path = "tiles split.glb";
+    options.splitHardEdges = true;
+    ASSERT_TRUE(vce::exportAsModel(project.get(), sceneId, tiles, options, &error)) << error;
+    GltfDocument split;
+    ASSERT_TRUE(split.load(project->getAssetsPath() / options.path, error)) << error;
+    const GltfDocument::Json& primitive = split.json()["meshes"][0]["primitives"][0];
+    std::vector<float> colors;
+    std::vector<uint32_t> indices;
+    colorsIn(split, primitive, colors, indices);
+    const std::vector<VcCornerKey> keys = fileKeys(split, primitive);
+    ASSERT_EQ(keys.size(), colors.size() / 4);
+    EXPECT_GT(keys.size(), positionsOf(source, 0, 0).size() / 3) << "hard edges split in the file";
+    ASSERT_EQ(indices.size(), fileOrder.size());
+    size_t green = 0;
+    for (size_t t = 0; t < indices.size() / 3; t++) {
+        std::array<VcCornerKey, 3> triangle = {keys[indices[t * 3]], keys[indices[t * 3 + 1]], keys[indices[t * 3 + 2]]};
+        std::sort(triangle.begin(), triangle.end());
+        const auto found = painted.find(triangle);
+        ASSERT_NE(found, painted.end()) << "triangle " << t << " is a painted triangle";
+        for (uint32_t k = 0; k < 3; k++) {
+            const uint32_t v = indices[t * 3 + k];
+            const Vector4 expected = found->second.at(keys[v]);
+            EXPECT_NEAR(colors[v * 4], expected.x, 3e-3f) << "triangle " << t << " corner " << k;
+            EXPECT_NEAR(colors[v * 4 + 1], expected.y, 3e-3f) << "triangle " << t << " corner " << k;
+            EXPECT_NEAR(colors[v * 4 + 2], expected.z, 3e-3f) << "triangle " << t << " corner " << k;
+            if (expected == kGreen) green++;
+        }
+    }
+    EXPECT_EQ(green, 3u) << "the green face's three corners";
+
+    // the two copies of the duplicate triangle painted apart: which file copy is which cannot be
+    // told, so the bake stops rather than guess
+    faces.target.ids = {twins[0]};
+    ASSERT_TRUE(edit(tiles, {faces}).ok);
+    options.path = "tiles twins.glb";
+    EXPECT_FALSE(vce::exportAsModel(project.get(), sceneId, tiles, options, &error));
+    EXPECT_NE(error.find("match several painted triangles of different colors"), std::string::npos) << error;
+}
+
+// R61: the import welds equal vertices of the file (Weld Vertices): each file vertex takes the value
+// of the vertex it was merged into
+TEST_F(VertexColorOutput, ExportAsModelGivesWeldedVerticesTheirMergedValue) {
+    editor::test::GltfBuild build;
+    editor::test::GridOptions grid;
+    grid.quads = 6;
+    grid.welded = false;
+    // (the primitive first: adding its accessors moves build.json's members)
+    const nlohmann::ordered_json gridPrimitive = editor::test::addGridPrimitive(build, grid);
+    build.json["meshes"].push_back({{"name", "Grid"}, {"primitives", nlohmann::ordered_json::array({gridPrimitive})}});
+    build.json["nodes"] = nlohmann::ordered_json::array({{{"name", "Grid"}, {"mesh", 0}}});
+    build.json["scenes"] = nlohmann::ordered_json::array({{{"nodes", {0}}}});
+    build.json["scene"] = 0;
+    const Entity tiles = addCookedModel("grid.glb", build.glb());
+    const vc::TargetKey key = firstKey(tiles);
+    const std::shared_ptr<const vc::MeshView> view = vc::sceneMeshView(scene(), tiles, key);
+    ASSERT_NE(view, nullptr);
+    std::string error;
+    GltfDocument source;
+    ASSERT_TRUE(source.load(project->getAssetsPath() / "grid.glb", error)) << error;
+    ASSERT_LT(view->vertexCount(), positionsOf(source, 0, 0).size() / 3) << "the import welded the file's vertices";
+    ASSERT_TRUE(edit(tiles, {atlasOp()}).ok);
+    const vc::TargetData* data = vce::targetData(project.get(), sceneId, tiles, key);
+    ASSERT_NE(data, nullptr);
+    std::map<VcCornerKey, Vector4> painted;
+    for (uint32_t v = 0; v < view->vertexCount(); v++) painted[cornerKey(view->positions[v], view->uv0[v])] = data->base[v];
+
+    vce::ExportModelOptions options;
+    options.path = "grid painted.glb";
+    options.splitHardEdges = false;
+    ASSERT_TRUE(vce::exportAsModel(project.get(), sceneId, tiles, options, &error)) << error;
+    GltfDocument doc;
+    ASSERT_TRUE(doc.load(project->getAssetsPath() / options.path, error)) << error;
+    const GltfDocument::Json& primitive = doc.json()["meshes"][0]["primitives"][0];
+    std::vector<float> colors;
+    std::vector<uint32_t> indices;
+    colorsIn(doc, primitive, colors, indices);
+    const std::vector<VcCornerKey> keys = fileKeys(doc, primitive);
+    ASSERT_EQ(keys.size(), positionsOf(source, 0, 0).size() / 3) << "the file's vertices, not the welded ones";
+    ASSERT_EQ(colors.size() / 4, keys.size());
+    for (size_t v = 0; v < keys.size(); v++) {
+        const auto found = painted.find(keys[v]);
+        ASSERT_NE(found, painted.end()) << "vertex " << v;
+        EXPECT_NEAR(colors[v * 4], found->second.x, 3e-3f) << "vertex " << v;
+        EXPECT_NEAR(colors[v * 4 + 1], found->second.y, 3e-3f) << "vertex " << v;
+        EXPECT_NEAR(colors[v * 4 + 2], found->second.z, 3e-3f) << "vertex " << v;
+    }
+}
+
+// R61: a file whose triangles are not the painted ones in another order stops the bake, saying what
+// differs and what to do (never two equal counts as a mismatch)
+TEST_F(VertexColorOutput, ExportAsModelRefusesAFileThatNoLongerMatchesItsPaint) {
+    const Entity tiles = addCookedModel("moved.glb", atlasQuadModel());
+    ASSERT_TRUE(edit(tiles, {atlasOp()}).ok);
+    const std::vector<uint8_t> moved = atlasQuadModel(0.5f);
+    std::ofstream(project->getAssetsPath() / "moved.glb", std::ios::binary).write(reinterpret_cast<const char*>(moved.data()), (std::streamsize)moved.size());
+    vce::ExportModelOptions options;
+    options.path = "moved painted.glb";
+    std::string error;
+    EXPECT_FALSE(vce::exportAsModel(project.get(), sceneId, tiles, options, &error));
+    EXPECT_NE(error.find("does not map back to the file's node 0 primitive 0"), std::string::npos) << error;
+    EXPECT_NE(error.find("match no painted triangle"), std::string::npos) << error;
+    EXPECT_NE(error.find("read_console shows vertex_colors_remapped"), std::string::npos) << error;
+    EXPECT_EQ(error.find("vertices and"), std::string::npos) << "no count pairs: " << error;
+    EXPECT_FALSE(fs::exists(project->getAssetsPath() / options.path));
+}
+
 // ---- Bake to Texture (R62)
 
 TEST_F(VertexColorOutput, BakeToTextureRasterizesInUvSpace) {
@@ -463,7 +759,387 @@ TEST_F(VertexColorOutput, BakeToTextureRasterizesInUvSpace) {
     }
 }
 
+TEST_F(VertexColorOutput, TextureAOImportsLinearRedAndUndoesOnlyTheBinding) {
+    auto grid = std::make_unique<Primitive>(scene());
+    scene()->getComponent<MeshComponent>(grid->getEntity()).contributeBakedLighting = true;
+    grid->createGrid(2.0f, 2.0f, 1);
+    const Entity floor = track(std::move(grid), "Floor");
+    Material& material = scene()->getComponent<MeshComponent>(floor).submeshes[0].material;
+    material.uvTransform.edit().scale = Vector2(2, 2);  // UV1 is independent of the primary tiling
+    material.roughnessFactor = 0.25f;
+    const Material before = material;
+    const size_t count = steps();
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.path = "textures/Floor AO.png";
+    request.uvSet = 1;
+    request.size = 32;
+    request.rays = 1;
+    const fs::path file = project->getAssetsPath() / request.path;
+    sceneProject->needUpdateRender = false;
+    const auto result = vce::bakeTextureAO(project.get(), sceneId, floor, request);
+    ASSERT_TRUE(result.ok) << result.error;
+    ASSERT_TRUE(result.assigned);
+    EXPECT_TRUE(sceneProject->needUpdateRender);
+    EXPECT_EQ(steps(), count + 1);
+    EXPECT_EQ(material.occlusionTexCoord, 1);
+    EXPECT_EQ(material.occlusionTexture.getPath(), request.path);
+    EXPECT_EQ(material.occlusionTexture.getWrapU(), TextureWrap::CLAMP_TO_EDGE);
+    EXPECT_EQ(material.occlusionTexture.getWrapV(), TextureWrap::CLAMP_TO_EDGE);
+    EXPECT_EQ(material.uvTransform.get(), before.uvTransform.get());
+    EXPECT_EQ(material.roughnessFactor, before.roughnessFactor);
+    const Guid guid = project->getAssetDatabase().getAssetGuid(file);
+    EXPECT_FALSE(guid.isNull());
+    EXPECT_EQ(material.occlusionTexture.getPathGuid(), guid);
+    TextureImportSettings settings;
+    ASSERT_TRUE(TextureImportSettings::load(file.string(), settings));
+    const auto resolved = settings.resolve(TextureFamily::Desktop, TextureProjectSettings());
+    EXPECT_EQ(resolved.type, TextureImportType::SingleChannel);
+    EXPECT_EQ(resolved.channel, TextureChannel::R);
+    EXPECT_FALSE(resolved.srgb);
+    EXPECT_EQ(resolved.quality, TextureCookQuality::None);
+    ASSERT_NE(result.pixels, nullptr);
+    int width = 0, height = 0, channels = 0;
+    unsigned char* pixels = stbi_load(file.string().c_str(), &width, &height, &channels, 1);
+    ASSERT_NE(pixels, nullptr);
+    EXPECT_EQ(channels, 1);
+    EXPECT_EQ(width, request.size);
+    EXPECT_EQ(height, request.size);
+    EXPECT_EQ(std::vector<uint8_t>(pixels, pixels + width * height), *result.pixels);
+    stbi_image_free(pixels);
+
+    sceneProject->needUpdateRender = false;
+    ASSERT_TRUE(history->undo());
+    EXPECT_TRUE(sceneProject->needUpdateRender);
+    EXPECT_EQ(material, before);
+    EXPECT_TRUE(fs::exists(file));
+    EXPECT_TRUE(fs::exists(AssetTypes::metaPathFor(file)));
+    sceneProject->needUpdateRender = false;
+    ASSERT_TRUE(history->redo());
+    EXPECT_TRUE(sceneProject->needUpdateRender);
+    EXPECT_EQ(material.occlusionTexCoord, 1);
+    EXPECT_EQ(material.occlusionTexture.getPathGuid(), guid);
+}
+
+TEST_F(VertexColorOutput, TextureAOUv1KeepsOnlyTheOcclusionOverrideAcrossModelReloadAndUndo) {
+    editor::test::GltfBuild build;
+    editor::test::GridOptions grid;
+    grid.quads = 1;
+    auto primitive = editor::test::addGridPrimitive(build, grid);
+    primitive["attributes"]["TEXCOORD_1"] = primitive["attributes"]["TEXCOORD_0"].get<size_t>();
+    primitive["material"] = 0;
+    build.json["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"] = 0.25f;
+    build.json["meshes"].push_back({{"primitives", {primitive}}});
+    build.json["nodes"].push_back({{"mesh", 0}});
+    build.json["scenes"].push_back({{"nodes", {0}}});
+    build.json["scene"] = 0;
+    const Entity floor = addModel("Floor.glb", build.glb());
+    auto part = [&]() -> Submesh& { return scene()->getComponent<MeshComponent>(floor).submeshes[0]; };
+    ASSERT_EQ(part().material.roughnessFactor, 0.25f);
+    part().material.metallicFactor = 0.375f;
+    part().overrideFields = SubmeshOverride_MetallicFactor;
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.path = "FloorAO.png";
+    request.uvSet = 1;
+    request.size = 16;
+    request.rays = 1;
+    const auto result = vce::bakeTextureAO(project.get(), sceneId, floor, request);
+    ASSERT_TRUE(result.assigned) << result.error;
+    const uint64_t expected = SubmeshOverride_MetallicFactor | SubmeshOverride_OcclusionTexture;
+    EXPECT_EQ(part().overrideFields, expected);
+
+    // A reimport updates unedited fields even when the new map changed the UV set.
+    build.json["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"] = 0.75f;
+    const auto bytes = build.glb();
+    const fs::path file = project->getAssetsPath() / "Floor.glb";
+    ASSERT_TRUE(io::writeFileAtomic(file, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size())).ok());
+    MeshSystem::adoptModelReload(MeshSystem::parseModelForReload(file.string()));
+    const auto meshes = scene()->getSystem<MeshSystem>();
+    ASSERT_TRUE(meshes->reloadModelFile(file.string()));
+    ASSERT_TRUE(meshes->createOrUpdateModel(floor, scene()->getComponent<ModelComponent>(floor),
+                                          scene()->getComponent<MeshComponent>(floor)));
+    EXPECT_EQ(part().material.roughnessFactor, 0.75f);
+    EXPECT_EQ(part().material.metallicFactor, 0.375f);
+    EXPECT_EQ(part().material.occlusionTexture.getPath(), request.path);
+    EXPECT_EQ(part().material.occlusionTexCoord, 1);
+    ASSERT_TRUE(history->undo());
+    EXPECT_EQ(part().overrideFields, (uint64_t)SubmeshOverride_MetallicFactor);
+    EXPECT_TRUE(part().material.occlusionTexture.empty());
+    EXPECT_EQ(part().material.occlusionTexCoord, 0);
+    EXPECT_EQ(part().material.roughnessFactor, 0.75f);
+    ASSERT_TRUE(history->redo());
+    EXPECT_EQ(part().overrideFields, expected);
+    EXPECT_EQ(part().material.occlusionTexture.getPath(), request.path);
+    EXPECT_EQ(part().material.occlusionTexCoord, 1);
+    EXPECT_EQ(part().material.roughnessFactor, 0.75f);
+}
+
+TEST_F(VertexColorOutput, TextureAOProtectsLinkedPackedAndTransformedMaterialsButAllowsExport) {
+    const Entity floor = addGrid("Floor", 1);
+    auto& part = scene()->getComponent<MeshComponent>(floor).submeshes[0];
+    Material& material = part.material;
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.path = "textures/Export.png";
+    request.size = 16;
+    request.rays = 1;
+    const fs::path file = project->getAssetsPath() / request.path;
+    const size_t count = steps();
+    auto refused = [&]() {
+        std::string error;
+        EXPECT_FALSE(vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error));
+        EXPECT_FALSE(error.empty());
+        EXPECT_FALSE(fs::exists(file));
+        EXPECT_FALSE(fs::exists(AssetTypes::metaPathFor(file)));
+    };
+    project->linkMaterialFile(sceneId, floor, 0, "assets/Floor.material");
+    refused();
+    project->unlinkMaterialFile(sceneId, floor, 0);
+    material.name = "assets/Floor.material";
+    refused();
+    material.name.clear();
+    material.lighting = MaterialLighting::NONE;
+    refused();
+    material.lighting = MaterialLighting::AUTO;
+    material.stochasticTiling = true;
+    refused();
+    material.stochasticTiling = false;
+    material.pbr.edit().hex.enabled = true;
+    refused();
+    material.pbr.edit().hex.enabled = false;
+    part.textureRect = Rect(0, 0, 0.5f, 1);
+    refused();
+    part.textureRect = Rect(0, 0, 1, 1);
+    material.occlusionTexture = material.metallicRoughnessTexture = Texture("packed.png");
+    refused();
+    const Material before = material;
+    request.assign = false;
+    const auto result = vce::bakeTextureAO(project.get(), sceneId, floor, request);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_FALSE(result.assigned);
+    EXPECT_EQ(material, before);
+    EXPECT_EQ(steps(), count);
+    EXPECT_TRUE(fs::exists(file));
+    EXPECT_FALSE(project->getAssetDatabase().getAssetGuid(file).isNull());
+}
+
+TEST_F(VertexColorOutput, TextureAORequiresReceiveLightsAtAssignmentButStillExports) {
+    const Entity floor = addGrid("Floor", 1);
+    auto& mesh = scene()->getComponent<MeshComponent>(floor);
+    const size_t count = steps();
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.path = "FloorAO.png";
+    request.size = 16;
+    request.rays = 1;
+    const fs::path file = project->getAssetsPath() / request.path;
+    std::string error;
+    const auto pending = vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error);
+    ASSERT_TRUE(pending) << error;
+
+    // The mesh flag can change during tracing without changing the material.
+    mesh.receiveLights = false;
+    ASSERT_FALSE(vce::commitTextureAOOutput(project.get(), sceneId, floor, request, *pending, "ao", error));
+    EXPECT_NE(error.find("Receive Lights"), std::string::npos) << error;
+    const auto refused = vce::bakeTextureAO(project.get(), sceneId, floor, request);
+    EXPECT_FALSE(refused.ok);
+    EXPECT_NE(refused.error.find("Receive Lights"), std::string::npos) << refused.error;
+    EXPECT_FALSE(fs::exists(file));
+    EXPECT_FALSE(fs::exists(AssetTypes::metaPathFor(file)));
+
+    request.dryRun = true;
+    const auto preview = vce::bakeTextureAO(project.get(), sceneId, floor, request);
+    ASSERT_TRUE(preview.ok) << preview.error;
+    request.dryRun = false;
+    request.assign = false;
+    request.expectedHash = preview.hash;
+    const auto exported = vce::bakeTextureAO(project.get(), sceneId, floor, request);
+    ASSERT_TRUE(exported.ok) << exported.error;
+    EXPECT_FALSE(exported.assigned);
+    EXPECT_TRUE(fs::exists(file));
+    const auto& after = scene()->getComponent<MeshComponent>(floor);
+    EXPECT_TRUE(after.submeshes[0].material.occlusionTexture.empty());
+    EXPECT_FALSE(after.receiveLights);
+    EXPECT_EQ(steps(), count);
+}
+
+TEST_F(VertexColorOutput, TextureAORejectsInstanceFramesOnBothUvSets) {
+    auto grid = std::make_unique<Primitive>(scene());
+    scene()->getComponent<MeshComponent>(grid->getEntity()).contributeBakedLighting = true;
+    grid->createGrid(2.0f, 2.0f, 1);
+    const Entity floor = track(std::move(grid), "Floor");
+    InstancedMeshComponent instances;
+    instances.instances.resize(2);
+    scene()->addComponent<InstancedMeshComponent>(floor, instances);
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.path = "FloorAO.png";
+    std::string error;
+    ASSERT_TRUE(vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error)) << error;
+    scene()->getComponent<InstancedMeshComponent>(floor).instances[1].textureRect = Rect(0, 0, 0.5f, 1);
+    for (int uvSet : {0, 1}) {
+        request.uvSet = uvSet;
+        EXPECT_FALSE(vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error));
+        EXPECT_NE(error.find("instance"), std::string::npos) << error;
+    }
+    request.assign = false;
+    EXPECT_TRUE(vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error)) << error;
+}
+
+TEST_F(VertexColorOutput, TextureAORechecksMaterialAndRejectsUnsafeOrOccupiedPaths) {
+    const Entity floor = addGrid("Floor", 1);
+    Material& material = scene()->getComponent<MeshComponent>(floor).submeshes[0].material;
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    std::string error;
+    for (const char* path : {"../escape.png", "/escape.png", ".hidden/ao.png", "a/../ao.png", "ao.bin", "C:/ao.png",
+                             "build/ao.png", "models/node_modules/ao.png", "Island.terrainworld/textures/ao.png"}) {
+        request.path = path;
+        EXPECT_FALSE(vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error)) << path;
+    }
+#ifndef _WIN32
+    fs::create_directory(dir.path() / "sibling");
+    fs::create_directory_symlink(dir.path() / "sibling", project->getAssetsPath() / "outside");
+    request.path = "outside/ao.png";
+    EXPECT_FALSE(vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error));
+#endif
+    request.path = "textures/Floor.png";
+    const fs::path file = project->getAssetsPath() / request.path;
+    const fs::path meta = AssetTypes::metaPathFor(file);
+    const auto output = vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error);
+    ASSERT_NE(output, nullptr) << error;
+    EXPECT_FALSE(fs::exists(file));
+    material.roughnessFactor = 0.375f;
+    EXPECT_FALSE(vce::commitTextureAOOutput(project.get(), sceneId, floor, request, *output, "ao", error));
+    EXPECT_FALSE(fs::exists(file));
+    EXPECT_FALSE(fs::exists(meta));
+    ASSERT_TRUE(io::writeFileAtomic(meta, "reserved").ok());
+    EXPECT_FALSE(vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error));
+    EXPECT_TRUE(fs::remove(meta));
+    ASSERT_TRUE(io::writeFileAtomic(file, "existing").ok());
+    EXPECT_FALSE(vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error));
+    std::string actual;
+    ASSERT_TRUE(assetio::readFile(file, actual));
+    EXPECT_EQ(actual, "existing");
+    EXPECT_TRUE(material.occlusionTexture.empty());
+}
+
+TEST_F(VertexColorOutput, TextureAORefusesAnOutputFolderThatBecameANestedProject) {
+    const Entity floor = addGrid("Floor", 1);
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.path = "sample/textures/Floor.png";
+    std::string error;
+    const auto output = vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error);
+    ASSERT_NE(output, nullptr) << error;
+    const fs::path sample = project->getAssetsPath() / "sample";
+    ASSERT_TRUE(io::writeFileAtomic(sample / "project.yaml", "name: Sample\n").ok());
+    EXPECT_FALSE(vce::commitTextureAOOutput(project.get(), sceneId, floor, request, *output, "ao", error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_FALSE(fs::exists(sample / "textures"));
+    EXPECT_TRUE(scene()->getComponent<MeshComponent>(floor).submeshes[0].material.occlusionTexture.empty());
+    EXPECT_EQ(steps(), 0u);
+}
+
+TEST_F(VertexColorOutput, TextureAOCancellationAndCompetingCreatorLeaveNoPartialOutput) {
+    const Entity floor = addGrid("Floor", 1);
+    vce::TextureAORequest request;
+    request.key = firstKey(floor);
+    request.path = "new-folder/Floor.png";
+    const fs::path file = project->getAssetsPath() / request.path;
+    const fs::path meta = AssetTypes::metaPathFor(file);
+    const size_t count = steps();
+    std::string error;
+    const auto output = vce::prepareTextureAOOutput(project.get(), sceneId, floor, request, error);
+    ASSERT_NE(output, nullptr) << error;
+    EXPECT_FALSE(fs::exists(file.parent_path()));
+    request.cancelled = [] { return true; };
+    EXPECT_FALSE(vce::commitTextureAOOutput(project.get(), sceneId, floor, request, *output, "ao", error));
+    EXPECT_FALSE(fs::exists(file.parent_path()));
+
+    // Introduce another creator after validation but before the atomic publish.
+    bool created = false;
+    request.cancelled = [&] {
+        if (!created) created = io::writeFileAtomic(file, "someone else").ok();
+        return false;
+    };
+    EXPECT_FALSE(vce::commitTextureAOOutput(project.get(), sceneId, floor, request, *output, "ao", error));
+    ASSERT_TRUE(created);
+    EXPECT_FALSE(fs::exists(meta));
+    std::string actual;
+    ASSERT_TRUE(assetio::readFile(file, actual));
+    EXPECT_EQ(actual, "someone else");
+    EXPECT_EQ(steps(), count);
+    EXPECT_TRUE(scene()->getComponent<MeshComponent>(floor).submeshes[0].material.occlusionTexture.empty());
+}
+
 // ---- materials (R72, R73, Table 2)
+
+TEST_F(VertexColorOutput, LightingSetupProtectsExistingColorsAndMaterialBindings) {
+    const Entity clean = addBox("Clean");
+    const Entity painted = addBox("Painted");
+    ASSERT_TRUE(edit(painted, {fillAll(Vector4(1, 0, 0, 0.3f))}).ok);
+    const uint64_t before = hashOf(painted);
+    const size_t count = steps();
+    auto info = [&](Entity entity) {
+        const auto targets = vce::listTargets(project.get(), sceneId, entity);
+        EXPECT_EQ(targets.size(), 1u);
+        return targets.empty() ? vce::TargetInfo() : targets.front();
+    };
+    EXPECT_TRUE(info(clean).canUseAlphaForOcclusion(scene()));
+    EXPECT_FALSE(info(painted).canUseAlphaForOcclusion(scene()));
+    auto& buffer = scene()->getComponent<MeshComponent>(clean).buffer;
+    auto* color = buffer.getAttribute(AttributeType::COLOR);
+    ASSERT_NE(color, nullptr);
+    ASSERT_GT(buffer.getCount(), 0u);
+    buffer.setVector4(buffer.getCount() - 1, color, Vector4(1, 1, 1, 0.4f));
+    EXPECT_FALSE(info(clean).canUseAlphaForOcclusion(scene()));
+    EXPECT_FALSE(vce::useAlphaForOcclusion(project.get(), sceneId, {clean}));
+    buffer.setVector4(buffer.getCount() - 1, color, Vector4(1, 1, 1, 1));
+    EXPECT_FALSE(vce::useAlphaForOcclusion(project.get(), sceneId, {clean, painted}));
+    EXPECT_EQ(steps(), count);
+    EXPECT_EQ(hashOf(painted), before);
+    EXPECT_EQ(info(clean).occlusionChannels, 0);
+
+    Material& material = scene()->getComponent<MeshComponent>(painted).submeshes[0].material;
+    auto& channels = material.pbr.edit().vertexColor;
+    channels.use = VertexColorUse::MASKS;
+    channels.r = VertexColorTarget::ROUGHNESS_MULTIPLY;
+    channels.b = VertexColorTarget::OCCLUSION;
+    EXPECT_EQ(info(painted).occlusionChannels, vc::CHANNEL_B);
+    ASSERT_TRUE(vce::useAlphaForOcclusion(project.get(), sceneId, {clean, painted}));
+    EXPECT_EQ(steps(), count + 1);
+    EXPECT_EQ(info(clean).occlusionChannels, vc::CHANNEL_A);
+    EXPECT_EQ(info(painted).occlusionChannels, vc::CHANNEL_B);
+    EXPECT_EQ(channels.r, VertexColorTarget::ROUGHNESS_MULTIPLY);
+    EXPECT_EQ(hashOf(painted), before);
+    ASSERT_TRUE(history->undo());
+    EXPECT_TRUE(info(clean).canUseAlphaForOcclusion(scene()));
+    EXPECT_EQ(info(painted).occlusionChannels, vc::CHANNEL_B);
+
+    material.lighting = MaterialLighting::NONE;
+    EXPECT_EQ(info(painted).occlusionChannels, 0);
+    material.lighting = MaterialLighting::AUTO;
+    material.shader = "library:vertex_blend";
+    EXPECT_EQ(info(painted).occlusionChannels, 0);
+    auto& cleanMesh = scene()->getComponent<MeshComponent>(clean);
+    cleanMesh.customShader = "library:vertex_blend";
+    EXPECT_FALSE(info(clean).canUseAlphaForOcclusion(scene()));
+    cleanMesh.customShader = "";
+    scene()->setDefaultCustomShader(ShaderType::MESH, "library:vertex_blend");
+    EXPECT_FALSE(info(clean).canUseAlphaForOcclusion(scene()));
+    scene()->setDefaultCustomShader(ShaderType::MESH, "");
+    LatticeModifierComponent lattice;
+    lattice.bindings.emplace_back().mask = LatticeMaskChannel::INVERTED_ALPHA;
+    scene()->addComponent<LatticeModifierComponent>(clean, lattice);
+    EXPECT_FALSE(info(clean).canUseAlphaForOcclusion(scene()));
+    scene()->removeComponent<LatticeModifierComponent>(clean);
+    EXPECT_TRUE(info(clean).canUseAlphaForOcclusion(scene()));
+    project->linkMaterialFile(sceneId, clean, 0, "materials/shared.material");
+    EXPECT_FALSE(info(clean).canUseAlphaForOcclusion(scene()));
+    EXPECT_FALSE(vce::useAlphaForOcclusion(project.get(), sceneId, {clean}));
+}
 
 TEST_F(VertexColorOutput, MaterialWarningsNameTheIgnoredChannelsAndTheFix) {
     const Entity box = addBox();

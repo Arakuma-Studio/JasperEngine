@@ -123,6 +123,7 @@ void reload::reloadTextures(Context& ctx, const std::vector<fs::path>& files) {
                     TextureDataPool::replace(id, data);
                     // stale, rebuilt in place by the next getRender() with the new pixels
                     TexturePool::invalidate(id);
+                    TextureDataPool::noteLoadReplacedImage();
                 }
                 if (terrainLayers) terrainLayersRead(*project, relative, true);
                 for (SceneProject* sceneProject : project->getScenesAndPrefabStages()) sceneProject->needUpdateRender = true;

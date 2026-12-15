@@ -31,6 +31,7 @@
 #include "component/LightComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/FogZoneComponent.h"
+#include "component/PostProcessingVolumeComponent.h"
 #include "component/DecalProjectorComponent.h"
 #include "object/DecalProjector.h"
 #include "component/LevelComponent.h"
@@ -54,6 +55,7 @@
 #include "component/RotateTracksComponent.h"
 #include "component/RotationTweenComponent.h"
 #include "component/SafeAreaComponent.h"
+#include "component/WorldMarkerComponent.h"
 #include "component/TitleArtRendererComponent.h"
 #include "component/VisualEffectComponent.h"
 #include "subsystem/TitleArtSystem.h"
@@ -539,6 +541,45 @@ bool editor::CreateEntityCmd::execute(){
         layout.usingAnchors = true;
         scene->addComponent<RectTransformComponent>(entity, layout);
         scene->addComponent<CanvasGroupComponent>(entity, {});
+    }else if (type == EntityCreationType::WORLD_MARKER){
+
+        // a 48 px marker centred on its target (its pivot), with a Canvas Group for the distance
+        // fade and an Arrow above it that turns toward the target while clamped
+        scene->addComponent<Transform>(entity, {});
+        scene->addComponent<RectTransformComponent>(entity, {});
+        scene->addComponent<UIComponent>(entity, {});
+        scene->addComponent<ImageComponent>(entity, {});
+        scene->addComponent<CanvasGroupComponent>(entity, {});
+        scene->addComponent<WorldMarkerComponent>(entity, {});
+        RectTransformComponent& layout = scene->getComponent<RectTransformComponent>(entity);
+        layout.width = 48;
+        layout.height = 48;
+        layout.pivot = Vector2(0.5f, 0.5f);
+        layout.ignoreScissor = true;
+
+        const Entity arrow = scene->createEntity();
+        scene->addComponent<Transform>(arrow, {});
+        scene->addComponent<RectTransformComponent>(arrow, {});
+        scene->addComponent<UIComponent>(arrow, {});
+        scene->addComponent<ImageComponent>(arrow, {});
+        scene->addEntityChild(entity, arrow, false);
+        RectTransformComponent& arrowLayout = scene->getComponent<RectTransformComponent>(arrow);
+        arrowLayout.width = 24;
+        arrowLayout.height = 24;
+        arrowLayout.ignoreScissor = true;
+        // above the marker on the screen, turning about the marker's centre (its pivot there). A UI
+        // camera's layout is y down; a 2D or 3D scene's camera draws its UI y up, so there "above" is +y
+        if (sceneProject->sceneType == SceneType::SCENE_UI){
+            arrowLayout.pivot = Vector2(0.5f, 1.5f);
+            scene->getComponent<Transform>(arrow).position = Vector3(12.0f, -12.0f, 0.0f);
+        }else{
+            arrowLayout.pivot = Vector2(0.5f, -1.0f);
+            scene->getComponent<Transform>(arrow).position = Vector3(12.0f, 48.0f, 0.0f);
+        }
+        scene->setEntityName(arrow, "Arrow");
+        registerChildEntity(arrow, entity);
+        scene->getComponent<WorldMarkerComponent>(entity).arrow = arrow;
+
     }else if (type == EntityCreationType::SAFE_AREA){
 
         scene->addComponent<Transform>(entity, {});
@@ -571,8 +612,8 @@ bool editor::CreateEntityCmd::execute(){
         scene->getComponent<MeshComponent>(entity).receiveLights = false;
 
         SpriteComponent& sprite = scene->getComponent<SpriteComponent>(entity);
-        sprite.width = 100;
-        sprite.height = 100;
+        sprite.width = NEW_SPRITE_SIZE;
+        sprite.height = NEW_SPRITE_SIZE;
         if (type == EntityCreationType::SPRITE_BATCH)
             scene->addComponent<SpriteBatchComponent>(entity, {});
 
@@ -734,6 +775,11 @@ bool editor::CreateEntityCmd::execute(){
 
         scene->addComponent<Transform>(entity, {});
         scene->addComponent<FogZoneComponent>(entity, {});
+
+    }else if (type == EntityCreationType::POST_PROCESSING_VOLUME){
+
+        scene->addComponent<Transform>(entity, {});
+        scene->addComponent<PostProcessingVolumeComponent>(entity, {});
 
     }else if (type == EntityCreationType::LEVEL){
 

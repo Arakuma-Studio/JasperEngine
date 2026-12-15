@@ -436,6 +436,30 @@ Each requirement names the ledger items it closes.
   - A later write of either through `set_properties` reloads the model in the same undo step.
   - In Auto, a model that has (or has under an ancestor) an Animator or an Animation Player gets no
     per-clip animation objects.
+- **F51 Collapse Single Root (#992, the Dou port).** Unity reuses an FBX's single top node as the
+  model prefab's root, so an instance's Transform replaces that node's own; with several top nodes a
+  root named after the file holds them (`ModelImporter.preserveHierarchy` off, Unity's default).
+  - Model import setting `collapseSingleRoot` (FBX only, one value for every platform; MCP
+    `collapse_single_root`; Model Importer > Scene). Absent: Project Settings > Mesh
+    `mesh.collapse_single_root`, on for new projects and off when the key is missing, so an older
+    project imports byte for byte as before.
+  - On, the FBX root (`RootNode`) is not written: the top nodes are the glTF scene's roots. A single
+    one gets the scene extra `jasperengineModelRoot`: the loader gives its transform to the Model
+    entity (the new-load rule: a field still at its default takes it; `create_entity`'s transform
+    replaces it), hangs its children from the Model, and its own mesh, if any, goes where the layout
+    puts a lone mesh (the Model's Mesh, or a GameObject of its name at identity). Its transform
+    tracks drive the Model. Thumbnails and copies a system places bake the whole file as before.
+  - A top node that is a skin's bone (or the node that joins a skin's bones) keeps its GameObject,
+    with an import note. The unit and axis conversion are on the nodes and in the vertices, never
+    on `RootNode` (ufbx `MODIFY_GEOMETRY`), so nothing is lost.
+  - One rule for a new Model and for one placed before the setting changed
+    (`MeshSystem::takeRootTransform`): each of its position, rotation and scale still at its default
+    takes the collapsed node's value, one the scene set keeps its own (Unity's overrides). Turned off,
+    a field holding the node's value goes back to its default (`releaseRootTransform`), so one undo
+    restores the old layout. The rule reads values, not prefab override records.
+  - A reimport that moves node paths reports, in the Console (one line per placed copy: the fields taken
+    and kept) and in `set_model_import_settings`' `relayout`, the copies and the clip and mask paths
+    that no longer resolve, each with its new path. Files are not rewritten.
 
 ### Functional — PSD layers, 2D skinning, TIFF (P8)
 
@@ -730,6 +754,7 @@ fails without the change. Where a red control cannot be built, the PR says so.
 | AC50 | MCP text | `tool_budget.py --check tools/mcp/budget.json` passes, `docs/mcp/TOOLS.md` is regenerated, and every new eval case fails without its text |
 | AC51 | Data | All migration tests pass. `tools/test-projects/upgrade-from-main` loads with no new warnings. A copy of ARCADE's scenes M and K loads on a scratch editor with no manifest errors (F14) |
 | AC52 | Evidence | Screenshots from a scratch editor of: outline modes, gradient ambient, text alignment, Flip X, Sprite Skin and PSD import |
+| AC53 | F51 | `FbxImportTest.CollapseSingleRoot*` (one offset root, several roots, a bone root, the option off byte for byte), `ModelHierarchyTest.CollapsedRoot*` (an instance at T draws at T in every layout, the option off keeps today's hierarchy, the rig poses the same), `ModelCookTest.CookKeepsCollapsedRootMarker`, `ModelImportSettingsTest`, `test_fbx.py::test_collapse_single_root`. Red: the mesh draws at T times the node's offset |
 
 ## 8. Dependencies & conflicts
 
@@ -819,6 +844,11 @@ and its filtered suites only (owner's rule, BRIEF "Testing rules").
 
 ## Deviations
 
+- **F51 naming.** The setting is "Collapse Single Root", not Unity's "Preserve Hierarchy" with its
+  sense inverted: `ModelComponent::preserveHierarchy` (F44) already took that name for "every node its
+  own GameObject", which is Unity's layout either way. A single top node that is a bone keeps its
+  GameObject (Unity would collapse it). glTF files are not changed: their top nodes are already the
+  scene's roots, and a lone root under Preserve Hierarchy stays a GameObject under the Model.
 - **Coordinator decisions.**
   - R57 (HTML UI under an orthographic camera) moved to S92 with U27 and U34: it lives in the HTML UI
     composite code S92 rewrites. AC28's HTML UI screenshot under an Orthographic Size camera therefore

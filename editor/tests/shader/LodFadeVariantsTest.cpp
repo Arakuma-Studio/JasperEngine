@@ -15,6 +15,7 @@
 #include "component/MeshComponent.h"
 #include "object/Primitive.h"
 #include "pool/ShaderPool.h"
+#include "shader/ShaderData.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "subsystem/RenderSystem.h"
 
@@ -56,6 +57,34 @@ TEST(LodFadeVariants, CompileForEveryBackendWithTheBaseBindings){
             EXPECT_TRUE(RenderSystem::sameLodFadeBindings(baseData, fadeData)) << name << " binds other slots than its base";
         }
     }
+}
+
+// A variant binds as its base when it has the same blocks, textures and samplers at the same slots;
+// its texture-sampler pairs are its own GL sampler names (SokolShader binds textures and samplers by
+// slot), so the same pairs in another order bind the same, a pair missing or different does not
+// (scene-rendering-controls D8: the material channel view samples maps in another order)
+TEST(LodFadeVariants, SamplerPairsCompareAsASet){
+    auto pair = [](const char* texture, const char* sampler, unsigned int slot){
+        ShaderTextureSamplerPair p;
+        p.name = std::string(texture) + "_" + sampler;
+        p.textureName = texture;
+        p.samplerName = sampler;
+        p.slot = slot;
+        return p;
+    };
+    ShaderData base;
+    base.stages.resize(1);
+    base.stages[0].type = ShaderStageType::FRAGMENT;
+    base.stages[0].textureSamplerPairs = {pair("u_baseColorTexture", "u_baseColor_smp", 0), pair("u_occlusionTexture", "u_occlusion_smp", 1)};
+    ShaderData reordered = base;
+    reordered.stages[0].textureSamplerPairs = {pair("u_occlusionTexture", "u_occlusion_smp", 0), pair("u_baseColorTexture", "u_baseColor_smp", 1)};
+    EXPECT_TRUE(RenderSystem::sameLodFadeBindings(base, reordered)) << "the same pairs in another order";
+    ShaderData other = base;
+    other.stages[0].textureSamplerPairs = {pair("u_baseColorTexture", "u_baseColor_smp", 0), pair("u_emissiveTexture", "u_emissive_smp", 1)};
+    EXPECT_FALSE(RenderSystem::sameLodFadeBindings(base, other)) << "another pair";
+    ShaderData fewer = base;
+    fewer.stages[0].textureSamplerPairs.pop_back();
+    EXPECT_FALSE(RenderSystem::sameLodFadeBindings(base, fewer)) << "a pair missing";
 }
 
 namespace {

@@ -31,7 +31,7 @@ namespace jasperengine::editor::cook {
         uint32_t startScene = 0;
         // the name when the project has none (Exporter::getAppName)
         std::string fallbackName;
-        // the prefabs SceneCooker::cookProject (or cookPrefabs) wrote, by PrefabManager id
+        // the prefabs SceneCooker::cookProject (or cookPrefabs) wrote, in the order a game registers them
         std::vector<CookedPrefabInfo> prefabs;
         // a Build Profile's settings snapshot (Project::makeSettingsSnapshot) the settings come
         // from, and the scenes it ships (its Scene List and the scenes they involve); null: the
