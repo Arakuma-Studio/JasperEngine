@@ -37,7 +37,7 @@
 #                       allows). Repeatable: the modes run in turn in one launch. Each then needs one
 #                       engine run at a time ('engine run started',
 #                       'engine run ended', 'engine run started' in that order, AndroidMain.cpp), a new
-#                       ready line, one MainActivity left (dumpsys), the process still running, the
+#                       view (the engine's 'Graphics:' line: the ready line comes once a process), one MainActivity left (dumpsys), the process still running, the
 #                       turns that reported a rotation on the cold start reporting as many lines on it
 #                       ('[android] display rotation'; their values are not checked) and a screenshot that is
 #                       not blank (task-relaunch.png, tools/android-screen-check.py); --two-finger-tap
@@ -487,7 +487,8 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 done
                 sleep "$TASK_RELAUNCH_AFTER"
                 adb logcat -d -v tag > "$DIR/logcat.txt"
-                readies="$(grep -c "I/JasperEngine: Engine ready:" "$DIR/logcat.txt" || true)"
+                # (the ready line comes once a process: a new engine run makes a new view, its Graphics: line)
+                readies="$(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true)"
                 pid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
                 activity="$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$PACKAGE" | tail -1 | tr -d "\r")"
                 if [[ "$mode" == clear-task ]]; then flags=0x10008000; else flags=0x18000000; fi
@@ -502,11 +503,11 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                     adb logcat -d -v threadtime > "$DIR/logcat-full.txt"
                     crashes="$(grep -E "FATAL EXCEPTION|Fatal signal|>>> $PACKAGE <<<" "$DIR/logcat-full.txt" | head -10 || true)"
                     [[ -n "$crashes" ]] && break
-                    (( $(grep -c "I/JasperEngine: Engine ready:" "$DIR/logcat.txt" || true) > readies )) && break
+                    (( $(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true) > readies )) && break
                     (( SECONDS - start > TIMEOUT )) && break
                 done
-                # frames of the survivor, then the turns of the cold start
-                [[ -z "$crashes" ]] && sleep 5
+                # frames of the survivor (its scene loads after its view), then the turns of the cold start
+                [[ -z "$crashes" ]] && sleep 10
                 adb exec-out screencap -p > "$DIR/task-relaunch.png" 2>/dev/null || true
                 # the turns of the cold start, replayed on the survivor
                 survivor_lines="$(replay_turns "$turns_seen")"
@@ -523,8 +524,8 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                     taskrelaunched="NOT RUNNING  $PACKAGE in process $pid after the $mode relaunch (now: ${after:-none})"
                 elif [[ "$runs" != "$expected_runs" ]]; then
                     taskrelaunched="MISSING      one engine run at a time after the $mode relaunch (wanted: $expected_runs; got: ${runs:-no run lines})"
-                elif (( $(grep -c "I/JasperEngine: Engine ready:" "$DIR/logcat.txt" || true) <= readies )); then
-                    taskrelaunched="MISSING      a ready line of the survivor after the $mode relaunch"
+                elif (( $(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true) <= readies )); then
+                    taskrelaunched="MISSING      a new view of the survivor after the $mode relaunch (I/JasperEngine: Graphics:)"
                 elif [[ "$instances" != 1 ]]; then
                     taskrelaunched="MISSING      one MainActivity after the $mode relaunch ($instances in activities-$mode.txt)"
                 elif (( survivor_lines != cold_lines )); then
