@@ -2020,6 +2020,19 @@ TEST_F(CavityGpu, DrawnAndOneShotScenesKeepTheirTargetsAndADeletedLayerIsForgott
     }
     GpuEnvironment::drawFrames((int)RenderSystem::UNDRAWN_RELEASE_FRAMES + 5);
     EXPECT_EQ(targetsAlive(), 1u);
+
+    // a main scene taken out by setScene(nullptr), deleted, then another main scene set: the
+    // engine's stale main scene pointer is not parked (the frames after would tick freed memory)
+    {
+        auto gone = std::make_unique<Scene>();
+        Engine::setScene(gone.get());
+        GpuEnvironment::drawFrames(2);
+        Engine::setScene(nullptr);
+        gone.reset();
+    }
+    Engine::setScene(&scene);
+    GpuEnvironment::drawFrames((int)RenderSystem::UNDRAWN_RELEASE_FRAMES + 5);
+    EXPECT_EQ(targetsAlive(), 1u);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

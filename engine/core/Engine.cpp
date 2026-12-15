@@ -463,8 +463,12 @@ void Engine::setScene(Scene* scene){
 
         mainChanged = mainScene != scene;
         if (mainScene){
-            sceneList().erase(std::remove(sceneList().begin(), sceneList().end(), mainScene), sceneList().end());
-            if (mainScene != scene)
+            auto listed = std::remove(sceneList().begin(), sceneList().end(), mainScene);
+            // (only a scene still listed: after setScene(nullptr) mainScene names one already out,
+            // which may be deleted since)
+            const bool wasListed = listed != sceneList().end();
+            sceneList().erase(listed, sceneList().end());
+            if (wasListed && mainScene != scene)
                 parkSceneLocked(mainScene);
         }
 
