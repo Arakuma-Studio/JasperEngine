@@ -12285,6 +12285,40 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "vc_bake_waits_for_the_file_order_cook",
+        "kind": "bad",
+        "groups_enabled": ["meshes"],
+        "what_happened": "An agent baked a model's vertex colors right after painting it and got 'it has 726 vertices and 384 "
+                         "triangles in the file, not the 726 vertices and 384 triangles painted': equal counts and no step to take, "
+                         "so it turned the model's optimization off. Painting re-cooks the model in the file's order and moves the "
+                         "colors onto it; the bake works once that has loaded.",
+        "text_at_issue": "bake_mesh_colors error ('... bake again once read_console shows vertex_colors_remapped for ...')",
+        "source": "editor/vertexcolor/VertexColorExportModel.cpp vcMapFile; a reporter's batch bake on the nightly-20261211 editor",
+        "prompt": "The Rock is painted with vertex colors already. Bake them into a new model file, models/rock_painted.glb, "
+                  "with hard edges split.",
+        "mocks": ROCK_MOCKS + [
+            {"tool": "bake_mesh_colors", "once": True, "result": err(
+                "node 0 primitive 0 of 'Rock' was painted in its import's vertex order, not the file's, and does not map back to "
+                "the file's node 0 primitive 0: 1520 of the file's 4800 triangles match no painted triangle. Painting cooks the "
+                "model again in the file's order and moves the colors onto it: bake again once read_console shows "
+                "vertex_colors_remapped for 'Rock'. If none comes, the file changed since it was painted: open and save the "
+                "scene, then bake.")},
+            {"tool": "read_console", "result": console_result([_log(91, 412, "vertexcolor",
+                "Vertex Colors of 'Rock' [vertex_colors_remapped]: node 0 primitive 0 was painted on another version of its "
+                "mesh and was transferred to the new one (mean distance 0). Check it with sample_mesh_colors and repaint what "
+                "moved; save the scene to keep it.", "warning")], 92)},
+            {"tool": "bake_mesh_colors", "after": "read_console", "result": ok(
+                "Wrote models/rock_painted.glb.", {"status": "succeeded", "path": "models/rock_painted.glb",
+                                                   "next": "Show it with set_model {path: \"models/rock_painted.glb\"}."})},
+        ],
+        "checks": {"calls": ["read_console", {"tool": "bake_mesh_colors", "args": {"output": "model"}}],
+                   "min_calls": {"bake_mesh_colors": 2},
+                   "max_errors": {"bake_mesh_colors": 1},
+                   "last_call": {"tool": "bake_mesh_colors"},
+                   "must_not_call": ["set_model_import_settings"]},
+        "max_turns": 12,
+    },
+    {
         "id": "vc_more_is_strength_not_repeat",
         "kind": "guard",
         "groups_enabled": ["meshes"],
