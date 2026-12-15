@@ -321,7 +321,8 @@ fi
 
 # the expectations go in through a file: any character survives (the ready line last: it comes
 # after what the scenes log as they start; the presented line after it)
-(( READY && ! VIEW_LOSS )) && EXPECTS+=("I/JasperEngine: Engine ready:")
+# (--quit-relaunch requires it before its quit itself: a new process logs it again, before the relaunch's lines)
+(( READY && ! VIEW_LOSS )) && [[ -z "$QUIT_RELAUNCH" ]] && EXPECTS+=("I/JasperEngine: Engine ready:")
 [[ -n "$GOLDEN" ]] && EXPECTS+=("I/JasperEngine: Engine presented:")
 printf '%s\n' ${EXPECTS[@]+"${EXPECTS[@]}"} > "$ROOT/$OUT/expect-all.txt"
 printf '%s\n' ${FORBIDS[@]+"${FORBIDS[@]}"} > "$ROOT/$OUT/forbid.txt"
@@ -675,6 +676,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 done
                 quitpid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
                 adb logcat -d -v tag > "$DIR/logcat-quit.txt"
+                ready_before_quit="$(grep -c "I/JasperEngine: Engine ready:" "$DIR/logcat-quit.txt" || true)"
                 views="$(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat-quit.txt" || true)"
                 adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n "$activity" \
                     > "$DIR/quit-relaunch.txt" 2>&1 || true
@@ -700,6 +702,8 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 runs="$(grep -E "I/JasperEngine: engine run (started|ended)" "$DIR/logcat.txt" | sed -E "s/.*engine run (started|ended).*/\1/" | tr "\n" " ")"
                 if [[ -n "$crashes" ]]; then
                     quitrelaunched="CRASH        after the quit and the relaunch"
+                elif [[ "$READY" == 1 ]] && (( ready_before_quit < 1 )); then
+                    quitrelaunched="MISSING      the ready line of the engine before the quit (I/JasperEngine: Engine ready:)"
                 elif ! grep -q "I/JasperEngine: engine run ended" "$DIR/logcat-quit.txt"; then
                     quitrelaunched="MISSING      the engine run ending after Back (I/JasperEngine: engine run ended; the game quits on Back?)"
                 elif [[ -z "$after" ]]; then
