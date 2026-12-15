@@ -80,6 +80,40 @@ local held = fingerId and Input.getTouchById(fingerId)   -- never index Input.to
   the simulated mouse); the fingers-down list and the UI still get every finger.
   `Input.touchSupported` is `System.isTouchDevice()`.
 
+## Accelerometer
+
+`Input.acceleration` is Unity's: a Vector3 in g, x right, y up, z toward you, reading along gravity
+at rest (face up `(0, 0, -1)`, upright in portrait `(0, -1, 0)`; tilting the right edge down gives
+x > 0). `Input.compensateSensors` (default true, as Unity) turns it with `Screen.orientation`, so x
+stays the screen's right in landscape; false gives the device's own frame.
+
+- **The first read reads `(0, 0, 0)`.** Reading starts the sensor (nothing runs before); the first
+  sample comes a few frames later on a device. Calibrate once `Input.accelerationEventCount > 0`,
+  never in `init` or on the first frame:
+
+```lua
+local Tilt = { properties = {} }
+-- (onUpdate registered in Tilt:init())
+function Tilt:onUpdate()
+    local a = Input.acceleration
+    if not self.baseline then
+        if Input.accelerationEventCount > 0 then self.baseline = a.x end
+        return
+    end
+    self:move((a.x - self.baseline) * self.speed)
+end
+```
+
+- `Input.hasAccelerometer`: false on desktops, in the editor without a simulated device, and on the
+  web until the first sample (iOS Safari asks the player at the first tap after the read; https
+  only). Then `acceleration` stays `(0, 0, 0)`: offer touch or keys instead.
+- The sensor runs at 60 Hz while the game reads it; it stops 3 s after the last read, while the app
+  is paused and when Play stops. `accelerationEventCount` counts this frame's samples.
+- Editor: Game view Device menu > **Tilt...** (a simulated device lies face up until moved).
+  Agents: `send_input {type: "accelerometer", x, y, z}` (g, the device's frame; it stays until the
+  next one, works without a device) and `get_play_state` `platform.acceleration` (`value` as the
+  game reads it, `device`, `has`, `active`). Recordings keep the samples and replay them.
+
 ## Pointer lock
 
 `Engine.mouseMode = MouseMode.CAPTURED` locks the pointer for mouse-look. Desktop players lock

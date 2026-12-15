@@ -63,6 +63,8 @@ LIBRARIES = [
 # AudioToolbox: miniaudio's Core Audio backend)
 APP_TARGETS = ["JasperEngine iOS", "JasperEngine macOS"]
 APP_FRAMEWORKS = ["AVFoundation", "AudioToolbox", "CoreMedia", "CoreVideo"]
+# and the ones only one app target needs (CoreMotion: Input.acceleration on iOS)
+TARGET_FRAMEWORKS = {"JasperEngine iOS": ["CoreMotion"]}
 # the group of the project's system framework references (GameController.framework is in it)
 FRAMEWORK_GROUP_ANCHOR = "GameController.framework"
 
@@ -301,7 +303,7 @@ def missing_frameworks(objects):
         if len(phases) != 1:
             raise SystemExit("expected one Frameworks phase in %s, found %d" % (target.get("comment"), len(phases)))
         linked = {objects.get(objects.get(b, {}).get("fileRef"), {}).get("comment") for b in objects[phases[0]]["files"]}
-        for framework in APP_FRAMEWORKS:
+        for framework in APP_FRAMEWORKS + TARGET_FRAMEWORKS.get(target.get("comment"), []):
             if framework + ".framework" not in linked:
                 result.append((framework, target.get("comment"), phases[0]))
     return result
@@ -338,7 +340,8 @@ def main():
     frameworks = missing_frameworks(objects)
     if not missing and not frameworks:
         print("Xcode project lists every engine source of engine/CMakeLists.txt (and of the LIBRARIES), "
-              "and the app targets link " + ", ".join(APP_FRAMEWORKS))
+              "and the app targets link " + ", ".join(APP_FRAMEWORKS) + " (and their own: " +
+              ", ".join("%s %s" % (t, "/".join(f)) for t, f in TARGET_FRAMEWORKS.items()) + ")")
         return 0
     if check:
         print("missing from the Xcode project (run python3 tools/xcode_sync_engine.py):")

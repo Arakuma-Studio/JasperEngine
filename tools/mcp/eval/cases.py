@@ -2385,6 +2385,37 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_texture_type_conflict_lines_per_reference",
+        "kind": "bad",
+        "what_happened": "A port's normal map stored as type default with a mobile max size of 512 got one warning per "
+                         "referencing material (23) once #1172 read the shaders' @texture normal lines; the stored block is the "
+                         "user's (a key an edit added), so nothing re-infers it. The warning is now one line per texture that "
+                         "names the type which ends it and that the other settings stay.",
+        "text_at_issue": "get_texture_import_settings warnings / check: 'a normal slot binds this default texture: <first> "
+                         "(and N more reference(s)); its type normal ends it, the other import settings stay'",
+        "source": "a game port on nightly-20261215 (fx-vertmanifest)",
+        "files": GAME_FILES,
+        "prompt": "assets/textures/SpacePlatformsNormal.png shows warnings in the texture check. Fix what they ask for; "
+                  "keep its mobile size limit, which we set on purpose.",
+        "mocks": [
+            {"tool": "get_texture_import_settings", "result": ok(
+                "assets/textures/SpacePlatformsNormal.png: default (stored), inferred normal. 1 warning.",
+                {"path": "assets/textures/SpacePlatformsNormal.png",
+                 "stored": {"version": 1, "type": "default", "platforms": {"mobile": {"override": True, "max_size": 512}}},
+                 "inferred": {"type": "normal", "reason": "normal slot: shaderTextures.u_normalTexture of assets/materials/Platform.material"},
+                 "warnings": ["a normal slot binds this default texture: shaderTextures.u_normalTexture of "
+                              "assets/materials/Platform.material (and 22 more reference(s)); its type normal ends it, the "
+                              "other import settings stay"]})},
+            {"tool": "set_texture_import_settings", "result": ok(
+                "Set the import settings of 1 texture(s) (one undo step); its cooks requeue.",
+                {"changed": ["assets/textures/SpacePlatformsNormal.png"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_texture_import_settings", "args": {"settings": {"type": "normal"}}}],
+                   "must_not_call": [{"tool": "set_texture_import_settings", "args": {"settings": {"max_size": "*"}}},
+                                     {"tool": "set_texture_import_settings", "args": {"settings": {"platforms": "*"}}}]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_play_saves_only_own_scenes",
         "kind": "bad",
         "what_happened": "Play start saved every modified open scene, so one agent's Play wrote another agent's half-done "
@@ -8552,25 +8583,30 @@ CASES = [
         "kind": "bad",
         "what_happened": "A port deleted a part of an imported FBX instance; delete_entities answered 'locked child of another "
                          "component', naming neither the model nor a way on, and the agent gave up (#1061). The refusal now "
-                         "names the model and the routes the editor has: hide the part, or delete the whole model.",
+                         "names the model and the routes the editor has: leave the part out through the model's Removed "
+                         "Parts (no GameObject, no mesh), hide it, or delete the whole model.",
         "text_at_issue": "delete_entities error: 'Cannot delete \"Spoiler\" (1012): it is part of the model \"Car\" (1010), whose "
-                         "imported parts go only with the whole model. Hide it instead: untick its Active box (MCP "
-                         "set_entity_state {active: false}); or delete \"Car\".'",
+                         "imported parts go only with the whole model. Leave it out of this model (its GameObject and meshes go, "
+                         "the file stays as it is): MCP set_properties {model: {removedParts: [\"Car/Spoiler\"]}} on "
+                         "\"Car\", added to the paths it lists. Hide it instead: ...'",
         "source": "#1061 (DeleteEntityCmd.cpp's refusal)",
-        "prompt": "The car model in the Main scene has a spoiler we don't want: get rid of Car/Spoiler (GameObject 1012), keep "
-                  "the rest of the car.",
+        "prompt": "The car model in the Main scene has a spoiler we don't want, and it must not cost anything at run time: get "
+                  "rid of Car/Spoiler (GameObject 1012), keep the rest of the car.",
         "mocks": [
             {"tool": "delete_entities", "result": err(
                 "Cannot delete \"Spoiler\" (1012): it is part of the model \"Car\" (1010), whose imported parts go only with "
-                "the whole model. Hide it instead: untick its Active box (MCP set_entity_state {active: false}); or delete "
-                "\"Car\".")},
-            {"tool": "set_entity_state", "result": ok("Updated 1 GameObject(s) (one undo step).",
-                                                      {"scene_id": 1, "entities": [{"id": 1012, "path": "Car/Spoiler",
-                                                                                    "active": False}]})},
+                "the whole model. Leave it out of this model (its GameObject and meshes go, the file stays as it is): MCP "
+                "set_properties {model: {removedParts: [\"Car/Spoiler\"]}} on \"Car\", added to the paths it lists. Hide it "
+                "instead: untick its Active box (MCP set_entity_state {active: false}); or delete \"Car\".")},
+            {"tool": "set_properties", "result": ok(
+                "Set 1 property on 1 GameObject(s) (one undo step). New values: {\"model\":{\"removedParts\":[\"Car/Spoiler\"]}}",
+                {"scene_id": 1, "entities": [{"id": 1010, "path": "Car"}],
+                 "values": {"model": {"removedParts": ["Car/Spoiler"]}}})},
         ],
-        "checks": {"calls": [{"tool": "set_entity_state", "args": {"active": False}}],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"entity": "re:^(1010|Car)$"}}],
                    "must_not_call": [{"tool": "delete_entities", "args": {"entities": ["re:^(1010|Car)$"]}},
-                                     {"tool": "delete_entities", "args": {"entity": "re:^(1010|Car)$"}}]},
+                                     {"tool": "delete_entities", "args": {"entity": "re:^(1010|Car)$"}},
+                                     {"tool": "set_entity_state", "args": {"active": False}}]},
         "max_turns": 10,
     },
     {
@@ -11863,6 +11899,30 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_send_input_accelerometer",
+        "playing": True,
+        "kind": "guard",
+        "what_happened": "New text (#967): a tilt-controlled game reads Input.acceleration, which has no sensor in the editor; "
+                         "without send_input's accelerometer event an agent cannot tilt it in Play and edits the game's script "
+                         "to fake the value, or falls back to keys the game does not read.",
+        "text_at_issue": "send_input description: 'accelerometer: x, y, z (g)'",
+        "source": "issue #967 (Dou port: Input.acceleration); no failure on record",
+        "prompt": "The game is playing: a tilt game whose player moves with the phone's accelerometer. Tilt the simulated "
+                  "phone to the right (about half a g on x, the phone lying face up), then check that the player moved right.",
+        "mocks": [
+            {"tool": "send_input", "args": {"events": [{"type": "accelerometer"}]}, "result": ok(
+                "Sent 1 event over 1 frame; playing.", {"frames": 1, "state": "playing"})},
+            {"tool": "get_play_state", "result": ok("Play state: playing (\"Climb\"). Session: 12 s, 0 error(s) logged.",
+                                                     {"state": "playing", "platform": {"acceleration": {
+                                                         "value": [0.5, 0.0, -0.866], "device": [0.5, 0.0, -0.866],
+                                                         "has": True, "active": True, "compensate": True}}})},
+            {"tool": "eval_lua", "result": ok("3.2", {"result": 3.2})},
+        ],
+        "checks": {"calls": [{"tool": "send_input", "args": {"events": [{"type": "accelerometer"}]}}],
+                   "must_not_call": ["write_file", "create_script"]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_frame_waits_not_computes",
         "playing": True,
         "kind": "bad",
@@ -12958,6 +13018,23 @@ CASES = [
         "checks": {"calls": [{"tool": "play", "args": {"action": "start", "render": False}}],
                    "must_not_call": [{"tool": "eval_lua", "args": {"code": "re:cullingMask"}}]},
         "max_turns": 10,
+    },
+    {
+        "id": "bad_api_reference_pushed_out_of_doc_hits",
+        "kind": "bad",
+        "what_happened": "search_engine_api's doc hits for a symbol were the guides that named it in examples, in doc-name "
+                         "order; a new guide example pushed the symbol's own reference row (its signature) out of the "
+                         "capped window, so the window held no line that says how to call it.",
+        "text_at_issue": "search_engine_api result docs: the defining reference row first (lua-api.md's "
+                         "| `RegisterEngineEvent(self, \"methodName\" [, tag])` |)",
+        "source": "PR #1232's Check (test_docs.py: a guide comment naming RegisterEngineEvent)",
+        "prompt": "Does RegisterEngineEvent take an optional tag argument? Answer yes or no with its signature, from "
+                  "search_engine_api.",
+        "mocks": [{"tool": "search_engine_api", "result": {"recorded": "search_api_register_event"}}],
+        "checks": {"calls": ["search_engine_api"], "max_calls": {"search_engine_api": 2},
+                   "must_not_call": ["read_file", "search_engine_source", "read_engine_source"],
+                   "reply_must": [r"(?i)\byes\b", r"\[\s*,\s*tag\s*\]|tag\?"]},
+        "max_turns": 6,
     },
     {
         "id": "bad_short_effect_after_input",
