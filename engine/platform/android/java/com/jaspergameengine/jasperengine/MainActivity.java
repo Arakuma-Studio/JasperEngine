@@ -20,6 +20,8 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import com.google.androidgamesdk.GameActivity;
 import com.jaspergameengine.bridge.JasperNative;
 
+import java.util.ArrayList;
+
 public class MainActivity extends GameActivity {
 
 	// Load our native library:
@@ -29,6 +31,23 @@ public class MainActivity extends GameActivity {
 
 	private UserSettings userSettings;
 	private ClipboardManager clipboard;
+
+	// One engine run in the process (AndroidMain.cpp, EngineRunGuard). Each instance starts a
+	// native thread, and a relaunch with CLEAR_TASK (or an intent that stacks a second instance)
+	// creates the new one before the old one's run has ended in its onDestroy. The new one then
+	// starts no engine (deferred) and recreates itself once that run has ended: its replacement
+	// starts the run. Main thread only.
+	private static final ArrayList<MainActivity> live = new ArrayList<>();
+	// the instance whose native thread may run the engine; null once its run has ended
+	private static MainActivity engineOwner;
+	// decided in onCreate before GameActivity starts the native thread, which reads it
+	// (isEngineDeferred) before it starts anything
+	private volatile boolean engineDeferred;
+
+	// AndroidMain.cpp, on this instance's native thread
+	public boolean isEngineDeferred() {
+		return engineDeferred;
+	}
 
 	private native void onBackPressedNative();
 	private static native boolean routeFieldKeyNative(View.OnKeyListener field, View view, int keyCode, KeyEvent event,
@@ -49,6 +68,9 @@ public class MainActivity extends GameActivity {
 			super.setOnKeyListener(field == null ? null : new View.OnKeyListener() {
 				@Override
 				public boolean onKey(View view, int keyCode, KeyEvent event) {
+					// a deferred instance's text input is the other instance's (GameTextInput is one per
+					// process) and may be freed by its destroy: never touched
+					if (engineDeferred) return false;
 					return routeFieldKeyNative(field, view, keyCode, event, event.getAction(), event.getRepeatCount());
 				}
 			});
@@ -64,7 +86,7 @@ public class MainActivity extends GameActivity {
 	@Override
 	public void onSoftwareKeyboardVisibilityChanged(boolean visible) {
 		super.onSoftwareKeyboardVisibilityChanged(visible);
-		imeVisibilityNative(visible);
+		if (!engineDeferred) imeVisibilityNative(visible);
 	}
 
 	// A prebuilt player's Project Settings (docs/specs/S30-shipping.md R13): <meta-data> of the
@@ -106,6 +128,19 @@ public class MainActivity extends GameActivity {
 
 	@Override
 	protected void onCreate(Bundle savedInstanceState) {
+		// before super.onCreate: GameActivity starts this instance's native thread there
+		engineDeferred = engineOwner != null;
+		if (engineDeferred) {
+			Log.i("JasperEngine", "a second MainActivity while the engine runs in another: it starts once that one is destroyed");
+			// an instance stacked on a running one (a deep link, another app's intent): the running one
+			// goes, so its run ends; one being finished (CLEAR_TASK) is already going
+			for (MainActivity other : live) {
+				if (!other.isFinishing()) other.finish();
+			}
+		} else {
+			engineOwner = this;
+		}
+		live.add(this);
 		if (metaFlag("jasperengine.keepScreenOn", false)) getWindow().addFlags(LayoutParams.FLAG_KEEP_SCREEN_ON);
 		// When true, the app will fit inside any system UI windows.
 		// When false, we render behind any system UI windows.
@@ -120,11 +155,14 @@ public class MainActivity extends GameActivity {
 		getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
 			@Override
 			public void handleOnBackPressed() {
+				if (engineDeferred) return;
 				if (!JasperNative.dispatchBackPressed()) onBackPressedNative();
 			}
 		});
 
 		super.onCreate(savedInstanceState);
+		// a deferred instance serves no engine: no listeners, no native plugins (they get its replacement)
+		if (engineDeferred) return;
 
 		// display rotation and device orientation listeners (Screen.orientation, Input.deviceOrientation)
 		JasperPlatform.onCreate(this);
@@ -138,35 +176,59 @@ public class MainActivity extends GameActivity {
 	@Override
 	protected void onStart() {
 		super.onStart();
-		JasperNative.dispatchStart();
+		if (!engineDeferred) JasperNative.dispatchStart();
 	}
 
 	@Override
 	protected void onResume() {
 		super.onResume();
 		hideSystemUI();
+		if (engineDeferred) return;
 		JasperPlatform.onResume(this);
 		JasperNative.dispatchResume();
 	}
 
 	@Override
 	protected void onPause() {
-		JasperPlatform.onPause(this);
+		if (!engineDeferred) JasperPlatform.onPause(this);
 		super.onPause();
-		JasperNative.dispatchPause();
+		if (!engineDeferred) JasperNative.dispatchPause();
 	}
 
 	@Override
 	protected void onStop() {
 		super.onStop();
-		JasperNative.dispatchStop();
+		if (!engineDeferred) JasperNative.dispatchStop();
 	}
 
 	@Override
 	protected void onDestroy() {
-		JasperNative.dispatchDestroy(this);
-		JasperPlatform.onDestroy(this);
+		if (!engineDeferred) {
+			JasperNative.dispatchDestroy(this);
+			JasperPlatform.onDestroy(this);
+		}
+		// GameActivity's native onDestroy waits until this instance's native thread has returned:
+		// after it, the engine run of the owner has ended (AndroidMain.cpp)
 		super.onDestroy();
+		live.remove(this);
+		if (engineOwner == this) {
+			engineOwner = null;
+			startDeferredInstance();
+		}
+	}
+
+	// The newest deferred instance that is not going recreates itself and its replacement starts
+	// the run (a recreate destroys first, then creates); older deferred ones were finished when it
+	// came. No instance is recreated while a run may still be live.
+	private static void startDeferredInstance() {
+		for (int i = live.size() - 1; i >= 0; i--) {
+			MainActivity next = live.get(i);
+			if (next.engineDeferred && !next.isFinishing() && !next.isDestroyed()) {
+				Log.i("JasperEngine", "the engine's MainActivity is destroyed: the waiting one starts it");
+				next.recreate();
+				return;
+			}
+		}
 	}
 
 	// deprecated in ComponentActivity, still what most SDKs need forwarded

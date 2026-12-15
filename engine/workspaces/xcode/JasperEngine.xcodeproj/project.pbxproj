@@ -5582,6 +5582,7 @@
 		4A534E47AAA35BD9C68F09AA /* CortaoRenderer.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E477D003EAE48213669 /* CortaoRenderer.h */; };
 		4A534E47C664B4A029A8456B /* SSAOFrameStats.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E479D8008E25DD594A9 /* SSAOFrameStats.h */; };
 		4A534E47868FAC88E48F174F /* SSAOVariants.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4724A7466E456E017C /* SSAOVariants.h */; };
+		4A534E473F54284881A17136 /* EngineRunGuard.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47F9B2CF8BCF9403A6 /* EngineRunGuard.h */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -10583,6 +10584,7 @@
 		4A534E477D003EAE48213669 /* CortaoRenderer.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CortaoRenderer.h; sourceTree = "<group>"; };
 		4A534E479D8008E25DD594A9 /* SSAOFrameStats.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SSAOFrameStats.h; sourceTree = "<group>"; };
 		4A534E4724A7466E456E017C /* SSAOVariants.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SSAOVariants.h; sourceTree = "<group>"; };
+		4A534E47F9B2CF8BCF9403A6 /* EngineRunGuard.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = EngineRunGuard.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -13048,6 +13050,7 @@
 				4A534E4786A2C526F4E5A5F7 /* DecalGeometry.h */,
 				4A534E47212FB4A74DF6EE3B /* OffscreenIndicator.cpp */,
 				4A534E470E1030FCAAD74665 /* OffscreenIndicator.h */,
+				4A534E47F9B2CF8BCF9403A6 /* EngineRunGuard.h */,
 			);
 			path = util;
 			sourceTree = "<group>";
@@ -18639,6 +18642,7 @@
 				4A534E47AAA35BD9C68F09AA /* CortaoRenderer.h in Headers */,
 				4A534E47C664B4A029A8456B /* SSAOFrameStats.h in Headers */,
 				4A534E47868FAC88E48F174F /* SSAOVariants.h in Headers */,
+				4A534E473F54284881A17136 /* EngineRunGuard.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
