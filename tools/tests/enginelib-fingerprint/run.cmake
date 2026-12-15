@@ -1,7 +1,8 @@
 # The R7 fingerprint's pure helpers (engine/cmake/JasperEngineLibrary.cmake;
 # docs/specs/S102-prebuilt-engine-library.md): the generator expressions reduced to the values the
 # compiler sees, the options left out (debug information, LTO, warnings), the first differing input
-# a mismatch names, and the Apple slices a game of a universal archive fits. The configure-level cases
+# a mismatch names, the Apple slices a game of a universal archive fits and the Android API levels an
+# archive links into. The configure-level cases
 # (a tampered header or definition failing a game's configure) need an engine tree: the
 # prebuilt-enginelib checks run them.
 #
@@ -102,6 +103,44 @@ expect("a fitting game's other difference" "${difference}" "this build defines A
 set(gnu "toolchain GNU 11.4.0\ncxx-define A=1\n")
 jasperengine_enginelib_fit_architectures(fitted "${gnu}" "${gnu}")
 expect("no Apple slices: unchanged" "${fitted}" "${gnu}")
+
+# Android: an archive of android-N links into a game whose minSdk is N or higher (the NDK runs code built
+# for an API level on every higher one), with the same ABI, STL and NDK; 64-bit ABIs only (red before:
+# the official android-21 archive refused every game of minSdk 24, which then built the engine from source)
+set(archive "toolchain Clang 19.0.1\ntoolchain-ndk 28.2.13676358\ntoolchain-target arm64-v8a android-21 c++_shared\ntoolchain-processor aarch64\nformat 1\n")
+foreach(level 21 24 35)
+    string(REPLACE "android-21" "android-${level}" build "${archive}")
+    jasperengine_enginelib_fit_architectures(fitted "${archive}" "${build}")
+    expect("an android-21 archive in a minSdk ${level} game" "${fitted}" "${archive}")
+endforeach()
+string(REPLACE "arm64-v8a android-21" "x86_64 android-21" x64 "${archive}")
+string(REPLACE "arm64-v8a android-21" "x86_64 android-30" build "${archive}")
+jasperengine_enginelib_fit_architectures(fitted "${x64}" "${build}")
+expect("an x86_64 android-21 archive in a minSdk 30 game" "${fitted}" "${x64}")
+string(REPLACE "android-21" "android-24" newer "${archive}")
+set(build "${archive}")
+jasperengine_enginelib_fit_architectures(fitted "${newer}" "${build}")
+expect("an android-24 archive does not fit a minSdk 21 game" "${fitted}" "${build}")
+jasperengine_enginelib_first_difference(difference "${newer}" "${fitted}")
+expect("the lower game's mismatch" "${difference}"
+    "this game's minSdk is 21 and the archive is built for android-24: it links only into a game whose minSdk is 24 or higher (Project Settings > Android > Min SDK)")
+foreach(line "toolchain-target x86_64 android-24 c++_shared" "toolchain-target arm64-v8a android-24 c++_static")
+    string(REPLACE "toolchain-target arm64-v8a android-21 c++_shared" "${line}" build "${archive}")
+    jasperengine_enginelib_fit_architectures(fitted "${archive}" "${build}")
+    expect("'${line}' does not fit an arm64-v8a c++_shared archive" "${fitted}" "${build}")
+endforeach()
+string(REPLACE "android-21" "android-24" build "${archive}")
+string(REPLACE "28.2.13676358" "28.0.13004108" build "${build}")
+jasperengine_enginelib_fit_architectures(fitted "${archive}" "${build}")
+jasperengine_enginelib_first_difference(difference "${archive}" "${fitted}")
+expect("another NDK still mismatches" "${difference}" "this build has 'toolchain-ndk 28.0.13004108' where the archive has 'toolchain-ndk 28.2.13676358'")
+string(REPLACE "arm64-v8a android-21" "armeabi-v7a android-21" v7 "${archive}")
+string(REPLACE "arm64-v8a android-21" "armeabi-v7a android-24" build "${archive}")
+jasperengine_enginelib_fit_architectures(fitted "${v7}" "${build}")
+expect("a 32-bit archive fits only its own level" "${fitted}" "${build}")
+jasperengine_enginelib_first_difference(difference "${v7}" "${fitted}")
+expect("the 32-bit mismatch" "${difference}"
+    "this game's minSdk is 24 and the armeabi-v7a archive is built for android-21: a 32-bit archive links only into a game of its own level (Project Settings > Android > Min SDK 21)")
 
 if(failures GREATER 0)
     message(FATAL_ERROR "${failures} enginelib fingerprint check(s) failed")

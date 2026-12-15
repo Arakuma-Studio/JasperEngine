@@ -1080,29 +1080,36 @@ uint32_t RenderSystem::pixelsWhite[64];
 uint32_t RenderSystem::pixelsBlack[64];
 uint32_t RenderSystem::pixelsTransparent[64];
 
-TextureRender RenderSystem::emptyWhite;
-TextureRender RenderSystem::emptyArrayWhite;
-TextureRender RenderSystem::emptyBlack;
-TextureRender RenderSystem::emptyTransparent;
-TextureRender RenderSystem::emptyCubeBlack;
-TextureRender RenderSystem::emptyCubeWhite;
-TextureRender RenderSystem::emptyNormal;
-TextureRender RenderSystem::emptyShadowDepth;
-TextureRender RenderSystem::emptyShadowDepthRaw;
+TextureRender& RenderSystem::emptyWhite = *new TextureRender();
+TextureRender& RenderSystem::emptyArrayWhite = *new TextureRender();
+TextureRender& RenderSystem::emptyBlack = *new TextureRender();
+TextureRender& RenderSystem::emptyTransparent = *new TextureRender();
+TextureRender& RenderSystem::emptyCubeBlack = *new TextureRender();
+TextureRender& RenderSystem::emptyCubeWhite = *new TextureRender();
+TextureRender& RenderSystem::emptyNormal = *new TextureRender();
+TextureRender& RenderSystem::emptyShadowDepth = *new TextureRender();
+TextureRender& RenderSystem::emptyShadowDepthRaw = *new TextureRender();
 uint32_t RenderSystem::pixelsGray[64];
 uint32_t RenderSystem::pixelsFlatNormal[64];
-TextureRender RenderSystem::emptyGray;
-TextureRender RenderSystem::emptyFlatNormal;
+TextureRender& RenderSystem::emptyGray = *new TextureRender();
+TextureRender& RenderSystem::emptyFlatNormal = *new TextureRender();
 uint32_t RenderSystem::pixelsRipples[DEFAULT_PATTERN_SIZE * DEFAULT_PATTERN_SIZE];
 uint32_t RenderSystem::pixelsNoise[DEFAULT_PATTERN_SIZE * DEFAULT_PATTERN_SIZE];
-TextureRender RenderSystem::defaultRipples;
-TextureRender RenderSystem::defaultNoise;
+TextureRender& RenderSystem::defaultRipples = *new TextureRender();
+TextureRender& RenderSystem::defaultNoise = *new TextureRender();
 uint32_t RenderSystem::pixelsParticle[DEFAULT_PARTICLE_SIZE * DEFAULT_PARTICLE_SIZE];
-TextureRender RenderSystem::defaultParticle;
-TextureRender RenderSystem::defaultRampGrey;
-TextureRender RenderSystem::emptyCubeGray;
-std::vector<RenderSystem::ZeroVertexBuffer> RenderSystem::zeroVertexBuffers;
-std::mutex RenderSystem::zeroVertexBuffersMutex;
+TextureRender& RenderSystem::defaultParticle = *new TextureRender();
+TextureRender& RenderSystem::defaultRampGrey = *new TextureRender();
+TextureRender& RenderSystem::emptyCubeGray = *new TextureRender();
+std::vector<RenderSystem::ZeroVertexBuffer>& RenderSystem::zeroVertexBuffers(){
+    static auto* value = new std::vector<RenderSystem::ZeroVertexBuffer>();
+    return *value;
+}
+
+std::mutex& RenderSystem::zeroVertexBuffersMutex(){
+    static auto* value = new std::mutex();
+    return *value;
+}
 
 bool RenderSystem::emptyTexturesCreated = false;
 int RenderSystem::emptyTextureUsers = 0;
@@ -1729,19 +1736,19 @@ void RenderSystem::destroyEmptyTextures(){
     }
     // the zero vertex buffers go with them: the same RenderSystems' bindings hold their handles
     {
-        std::lock_guard<std::mutex> lock(zeroVertexBuffersMutex);
-        for (ZeroVertexBuffer& zeros : zeroVertexBuffers){
+        std::lock_guard<std::mutex> lock(zeroVertexBuffersMutex());
+        for (ZeroVertexBuffer& zeros : zeroVertexBuffers()){
             zeros.render.destroyBuffer();
         }
-        zeroVertexBuffers.clear();
+        zeroVertexBuffers().clear();
     }
     emptyTexturesCreated = false;
 }
 
 bool RenderSystem::getZeroVertexBuffer(unsigned int size, BufferRender& buffer){
-    std::lock_guard<std::mutex> lock(zeroVertexBuffersMutex);
+    std::lock_guard<std::mutex> lock(zeroVertexBuffersMutex());
     ZeroVertexBuffer* best = nullptr;
-    for (ZeroVertexBuffer& zeros : zeroVertexBuffers){
+    for (ZeroVertexBuffer& zeros : zeroVertexBuffers()){
         if (zeros.size >= size && zeros.render.isCreated() && (!best || zeros.size < best->size))
             best = &zeros;
     }
@@ -1762,7 +1769,7 @@ bool RenderSystem::getZeroVertexBuffer(unsigned int size, BufferRender& buffer){
         Log::error("Cannot create a buffer of zero vertex inputs (%u bytes); resource pool may be exhausted", bucket);
         return false;
     }
-    zeroVertexBuffers.push_back(zeros);
+    zeroVertexBuffers().push_back(zeros);
     buffer = zeros.render;
     return true;
 }

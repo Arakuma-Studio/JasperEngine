@@ -17,6 +17,7 @@
 #include "object/TerrainEdit.h"
 #include "object/physics/Contact3D.h"
 #include "object/physics/Rigidbody.h"
+#include "physics/JoltSurfaceMaterial.h"
 #include "physics/PhysicsMaterial.h"
 #include "physics/PhysicsSurfaces.h"
 #include "pool/PhysicsMaterialPool.h"
@@ -265,6 +266,30 @@ TEST_F(PhysicsMaterialPartsTest, MeshColliderSlotsReportTheirMaterial){
     EXPECT_EQ(part, -1);
     EXPECT_EQ(materialUnder(2.0f, 2.0f, &part).getPath(), rubber);
     EXPECT_EQ(part, 1);
+}
+
+// Every unit that reads a hit, a contact or a shape's part list tells our surfaces from Jolt's own.
+// By the address of their name that failed wherever two units or modules hold two copies of the
+// text (AddressSanitizer, MSVC without /GF, a DLL): rays reported no part and the collider's
+// material. A surface whose name sits elsewhere is still ours; Jolt's are not
+TEST_F(PhysicsMaterialPartsTest, ASurfaceIsKnownByItsNameWhereverItsTextLives){
+    class NameElsewhere : public JoltSurfaceMaterial{
+    public:
+        std::string name = JoltSurfaceMaterial::typeName;
+        const char* GetDebugName() const override { return name.c_str(); }
+    };
+    NameElsewhere elsewhere;
+    EXPECT_EQ(JoltSurfaceMaterial::of(&elsewhere), &elsewhere) << "the same name at another address";
+
+    const Entity floor = twoSlotFloor({"", rubber});
+    step();
+    const Collider3D& collider = scene->getComponent<RigidbodyComponent>(floor).colliders[0];
+    ASSERT_EQ(collider.partSurfaces.size(), 2u);
+    ASSERT_NE(collider.partSurfaces[1].GetPtr(), nullptr);
+    EXPECT_EQ(JoltSurfaceMaterial::of(collider.partSurfaces[1].GetPtr()), collider.partSurfaces[1].GetPtr()) << "made in the engine, read here";
+    ASSERT_NE(JPH::PhysicsMaterial::sDefault.GetPtr(), nullptr);
+    EXPECT_EQ(JoltSurfaceMaterial::of(JPH::PhysicsMaterial::sDefault.GetPtr()), nullptr) << "Jolt's own";
+    EXPECT_EQ(JoltSurfaceMaterial::of(nullptr), nullptr);
 }
 
 // Jolt's MeshShape holds 32 materials. 40 slots on two materials: they share entries, each slot

@@ -14331,25 +14331,27 @@ CASES = [
         "id": "guard_skybox_cube_face_order",
         "kind": "guard",
         "what_happened": "A port set a Skybox's six images in the px, nx, py, ny, pz, nz order most tools export; the texture "
-                         "value's cube array is front, back, left, right, up, down, so the sky came out turned (#998). The "
-                         "guide's sky section and the cube error now name the axes of each slot.",
-        "text_at_issue": "guide lighting.md: '{\"cube\": [+Z, -Z, -X, +X, +Y, -Y]} ... Most tools export px, nx, py, ny, pz, nz: "
-                         "reorder them'; McpValues: 'cube must be one cube map image path or 6 face paths in the order front "
-                         "(+Z), back (-Z), left (-X), right (+X), up (+Y), down (-Y).'",
-        "source": "issue #998 (the Dou port)",
+                         "value's cube array was front, back, left, right, up, down, so the sky came out turned (#998). The "
+                         "faces now go by name (#1021): the scene file's and the Inspector's order, a list refused with the "
+                         "named form in the error.",
+        "text_at_issue": "guide lighting.md: '{\"cube\": {\"px\": ..., \"nx\": ..., \"py\": ..., \"ny\": ..., \"pz\": ..., "
+                         "\"nz\": ...}} (+X right, +Y up, +Z front ...)'; McpValues cubeFacesHint: 'cube is one cube map image "
+                         "path or the six faces by name: {\"px\": +X, \"nx\": -X, \"py\": +Y, \"ny\": -Y, \"pz\": +Z, \"nz\": -Z}. A "
+                         "list is refused (it was front-first).'",
+        "source": "issues #998 and #1021 (the Dou port)",
         "prompt": "Entity 7 is the Skybox. Give it the six faces in assets/sky/: px.png, nx.png, py.png, ny.png, pz.png, nz.png "
                   "(exported from Blender, +X is px and so on).",
         "mocks": [
-            {"tool": "set_properties", "args": {"entity": 7, "values": {"skybox": {"texture": {"cube": [
-                "assets/sky/pz.png", "assets/sky/nz.png", "assets/sky/nx.png", "assets/sky/px.png", "assets/sky/py.png",
-                "assets/sky/ny.png"]}}}}, "result": ok("Set 1 propert(ies) on 1 GameObject(s).")},
+            {"tool": "set_properties", "args": {"entity": 7, "values": {"skybox": {"texture": {"cube": {
+                "px": "assets/sky/px.png", "nx": "assets/sky/nx.png", "py": "assets/sky/py.png", "ny": "assets/sky/ny.png",
+                "pz": "assets/sky/pz.png", "nz": "assets/sky/nz.png"}}}}}, "result": ok("Set 1 propert(ies) on 1 GameObject(s).")},
             {"tool": "set_properties", "result": err(
-                "skybox.texture: cube must be one cube map image path or 6 face paths in the order front (+Z), back (-Z), "
-                "left (-X), right (+X), up (+Y), down (-Y).")},
+                "skybox.texture: cube is one cube map image path or the six faces by name: {\"px\": +X, \"nx\": -X, \"py\": +Y, "
+                "\"ny\": -Y, \"pz\": +Z, \"nz\": -Z}. A list is refused (it was front-first).")},
         ],
-        "checks": {"calls": [{"tool": "set_properties", "args": {"entity": 7, "values": {"skybox": {"texture": {"cube": [
-            "assets/sky/pz.png", "assets/sky/nz.png", "assets/sky/nx.png", "assets/sky/px.png", "assets/sky/py.png",
-            "assets/sky/ny.png"]}}}}}]},
+        "checks": {"calls": [{"tool": "set_properties", "args": {"entity": 7, "values": {"skybox": {"texture": {"cube": {
+            "px": "assets/sky/px.png", "nx": "assets/sky/nx.png", "py": "assets/sky/py.png", "ny": "assets/sky/ny.png",
+            "pz": "assets/sky/pz.png", "nz": "assets/sky/nz.png"}}}}}}]},
         "max_turns": 8,
     },
     {

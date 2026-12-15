@@ -89,7 +89,9 @@ namespace jasperengine {
         static std::vector<SceneEntry> entries;
         static uint32_t currentId;
         static std::optional<uint32_t> pendingId;
-        static std::map<uint32_t, Scene*> scenePtrs;
+        // never destroyed, as pendingMoves(): a game's global Scene, made before SceneManager's
+        // statics, forgets itself here in the exit handlers (Scene::~Scene)
+        static std::map<uint32_t, Scene*>& scenePtrs();
         // a load factory is building its scenes (and running their scripts' init)
         static bool factoryRunning;
         // the scenes the running load replaced (getUnloadingScenes)
@@ -131,7 +133,7 @@ namespace jasperengine {
         static Scene* persistentScene;
         static std::function<Scene*()> persistentCreate;
         static std::function<void(Scene*)> persistentDestroy;
-        static std::vector<PendingMove> pendingMoves;
+        static std::vector<PendingMove>& pendingMoves();
         static bool flushingMoves;
         static int startingScenes;
 
