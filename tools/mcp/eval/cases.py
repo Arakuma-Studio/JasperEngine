@@ -9372,6 +9372,23 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_prefab_scale_by_set_transform",
+        "kind": "bad",
+        "what_happened": "instantiate_prefab took position and rotation but no scale, so a generator placing scaled pieces "
+                         "followed each instance with a set_transform, doubling the calls (#1067).",
+        "text_at_issue": "instantiate_prefab's scale parameter",
+        "source": "#1067",
+        "prompt": "In the Main scene place prefabs/Wall.prefab three times, at (0, 0, 0), (4, 0, 0) and (8, 0, 0), each with "
+                  "scale [2, 3, 1].",
+        "mocks": [
+            {"tool": "instantiate_prefab", "result": ok("Instantiated prefabs/Wall.prefab as Wall (id 20) in scene 1.",
+                                                        {"instance": {"id": 20, "name": "Wall", "path": "Wall"}})},
+            {"tool": "set_transform", "result": ok("Set the transform of Wall [20].", {"entity": {"id": 20, "name": "Wall"}})},
+        ],
+        "checks": {"calls": [{"tool": "instantiate_prefab", "args": {"scale": [2, 3, 1]}}], "must_not_call": ["set_transform"]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_place_reference_by_name",
         "kind": "guard",
         "what_happened": "A place op's value on a reference property names another object of the same call by its `name`, "
