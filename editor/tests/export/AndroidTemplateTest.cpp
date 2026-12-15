@@ -284,7 +284,6 @@ TEST(AndroidTemplate, DebugPackageSuffixSetting) {
     EXPECT_EQ(project->getAndroidProjectSettings().debugPackageSuffix, ".dbg");
 }
 
-<<<<<<< HEAD
 // Player > Android > End Process On Quit (android.endProcessOnQuit): on in old projects and by default
 // (nothing written), off through set_project_settings, kept by project.yaml, one undo step; the
 // jasperengine.endProcessOnQuit meta-data MainActivity reads, on every route: the prebuilt player's
@@ -348,7 +347,8 @@ TEST(AndroidTemplate, EndProcessOnQuitSetting) {
     const std::string gradle = TestTempDir::read(workspace / "app" / "build.gradle");
     EXPECT_NE(gradle.find("manifestPlaceholders = [endProcessOnQuit: System.getenv(\"JASPERENGINE_ANDROID_END_PROCESS_ON_QUIT\") ?: \"true\"]"),
               std::string::npos) << gradle;
-=======
+}
+
 // Project Settings > Android > Debug Symbols (android.debugSymbols): an old project without the key is full and writes
 // nothing; an unknown word loads as full with a warning naming it; the settings row takes the three levels; one undo step;
 // the Android Studio export builds its release bundle at the level (red before: no setting)
@@ -395,7 +395,6 @@ TEST(AndroidTemplate, DebugSymbolsSetting) {
     EXPECT_EQ(project->getAndroidProjectSettings().debugSymbols, "none");
     command.undo();
     EXPECT_EQ(project->getAndroidProjectSettings().debugSymbols, "symbol_table");
->>>>>>> origin/main
 }
 
 }  // namespace android_template_test
