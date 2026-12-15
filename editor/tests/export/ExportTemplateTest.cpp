@@ -11,7 +11,6 @@
 #include "pool/ShaderPool.h"
 #include "util/ShaderHeaderBuilder.h"
 
-#include "support/EditorTestSupport.h"
 #include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
 
@@ -112,7 +111,6 @@ TEST(ExportTemplate, AndroidCompileShipsItsShadersAsFiles) {
     TestTempDir::write(dir / "game/assets/readme.txt", "assets");
     Project project;
     project.setSkipProjectLock(true);
-    editor::test::useProjectPaths(&project);
     ASSERT_TRUE(project.loadProject(dir / "game", false));
     const fs::path tree = dir / "tree";
     const fs::path header = tree / "shaders/glsl300es.h";
