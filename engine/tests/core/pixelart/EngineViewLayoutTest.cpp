@@ -200,8 +200,7 @@ namespace {
 }
 
 // The issue's sizes and an odd one, view = canvas: every screen pixel's edge and centre arrive at
-// that same coordinate, for the mouse and a finger. Main sent 34 rows of 720 to the row above
-// (407 -> 406.99997), 22 of 1080, 74 of 1440, 84 columns of 1366
+// that same coordinate, for the mouse and a finger (main: row 407 of 720 arrived as 406.99997)
 TEST(EngineViewLayoutTest, IntegerPointerArrivesAtItsPixelWhenViewIsCanvas){
     PointerLayout restore;
     const int sizes[][2] = {{1280, 720}, {1920, 1080}, {2560, 1440}, {1366, 768}};
@@ -218,18 +217,23 @@ TEST(EngineViewLayoutTest, IntegerPointerArrivesAtItsPixelWhenViewIsCanvas){
                     Engine::systemTouchStart(7, 0.0f, 0.0f);
                 }
                 const int count = vertical ? size[1] : size[0];
-                int moved = 0;
+                // edges in another pixel (the issue's count), centres in another pixel, any value moved
+                int wrongEdges = 0, wrongCentres = 0, moved = 0;
                 std::string first;
                 for (int step = 0; step < 2 * count; step++){
                     const float at = (float)step * 0.5f;
                     const float got = arriveAt(touch, vertical, at);
+                    if (std::floor(got) != std::floor(at))
+                        (step % 2 == 0 ? wrongEdges : wrongCentres)++;
                     if (got != at){
                         moved++;
                         if (first.empty())
                             first = std::to_string(at) + " arrived at " + std::to_string(got);
                     }
                 }
-                EXPECT_EQ(moved, 0) << "first: " << first;
+                EXPECT_EQ(wrongEdges, 0) << "edges in another pixel";
+                EXPECT_EQ(wrongCentres, 0) << "centres in another pixel";
+                EXPECT_EQ(moved, 0) << "values moved, first: " << first;
                 if (touch)
                     Engine::systemTouchCancel();
             }

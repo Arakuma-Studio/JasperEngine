@@ -326,8 +326,10 @@ TEST_F(PointerTransformTest, IntegerPointerRowsReachTheirPixelOnAnIdentityView){
                 Engine::systemMouseUp(D_MOUSE_BUTTON_LEFT, 1104.0f + offset, 407.0f + offset, 0);
             }
             ASSERT_GE(points.size(), 2u);
-            EXPECT_EQ(points.front(), Rml::Vector2f(1086.0f, 418.0f));
-            EXPECT_EQ(points.back(), Rml::Vector2f(1104.0f, 407.0f));
+            EXPECT_EQ(points.front().x, 1086.0f);
+            EXPECT_EQ(points.front().y, 418.0f);
+            EXPECT_EQ(points.back().x, 1104.0f);
+            EXPECT_EQ(points.back().y, 407.0f);
             EXPECT_EQ(points.back().x - points.front().x, 18.0f);
             EXPECT_EQ(points.back().y - points.front().y, -11.0f);
         }
