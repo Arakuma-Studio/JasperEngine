@@ -308,7 +308,7 @@ bool editor::Exporter::buildAndroidAbi(const std::string& abi, const fs::path& e
                              "llvm-strip --strip-unneeded left them, or the link exported more than platform/android/exports.map keeps; "
                              "or make a Development Build"))
         return false;
-    const fs::path symbols = config.targetDir / "build" / "symbols" / abi;
+    const fs::path symbols = androidSymbolsDir() / abi;
     fs::create_directories(symbols, ec);
     fs::copy_file(library, symbols / library.filename(), fs::copy_options::overwrite_existing, ec);
     if (ec) {
@@ -425,7 +425,7 @@ void editor::Exporter::recordAndroidEngineLibraries() {
 
 bool editor::Exporter::buildAndroidLibraries() {
     std::error_code ec;
-    fs::remove_all(config.targetDir / "build" / "symbols", ec);
+    fs::remove_all(androidSymbolsDir(), ec);
     for (AndroidAbiEngineLibrary& chosen : androidEngineLibraries) {
         if (isCancelled()) {
             setError("Build cancelled");
