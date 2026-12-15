@@ -8,6 +8,7 @@
 #include "asset/AssetIndex.h"
 #include "asset/AssetFileWrite.h"
 #include "shader/ShaderManifest.h"
+#include "util/Util.h"
 
 #include "json.hpp"
 #include "yaml-cpp/yaml.h"
@@ -491,35 +492,46 @@ TextureInference TextureTypeInference::fromEdges(const Project& project, const s
             }
             return {};
         };
-        // the shader of the same material or component: its edge shares the field's prefix
+        // the shader of the same material or component, as its value names it (the reference the
+        // manifest registry takes: a library shader, a fork's base, "vert|frag" or a .frag)
         const std::string prefix = edge.field.substr(0, edge.field.rfind("shaderTextures"));
-        for (const DepEdge& sibling : index.fileEdgesOf(edge.referrer)){
-            if (sibling.kind != DepEdgeKind::MaterialShader && sibling.field != prefix + "customShader" && sibling.field != prefix + "shader")
-                continue;
-            if (sibling.field.compare(0, prefix.size(), prefix) != 0)
-                continue;
-            const std::vector<TextureSlot> slots = slotsOf(ShaderManifests::get(sibling.targetPath));
-            if (!slots.empty())
-                return slots;
-        }
-        // a library shader is no file, so no edge: the material's own shader value names it (a
-        // fork's too, when the index has no edge for it yet)
-        const FieldLocatorParts parts = parseFieldLocator(prefix + "shader");
         const ReferrerFile& file = referrerFile(edge.referrer);
         std::string shader;
-        if (parts.hasEntity && !parts.component.empty()){
-            auto components = file.componentNodes.find(parts.entity);
-            std::string key;
-            try{
-                key = Catalog::getComponentName(Catalog::getComponentType(parts.component), true);
-            }catch (const std::exception&){
-                key.clear();
+        for (const char* key : {"shader", "customShader"}){
+            const FieldLocatorParts parts = parseFieldLocator(prefix + key);
+            if (parts.hasEntity && !parts.component.empty()){
+                auto components = file.componentNodes.find(parts.entity);
+                std::string component;
+                try{
+                    component = Catalog::getComponentName(Catalog::getComponentType(parts.component), true);
+                }catch (const std::exception&){
+                    component.clear();
+                }
+                if (components != file.componentNodes.end() && !component.empty())
+                    shader = scalarAtPath(components->second[component], parts.field);
+            }else if (parts.scope == "material"){
+                // a .material file: the material is the document
+                shader = scalarAtPath(file.root, parts.field);
             }
-            if (components != file.componentNodes.end() && !key.empty())
-                shader = scalarAtPath(components->second[key], parts.field);
-        }else if (parts.scope == "material"){
-            // a .material file: the material is the document
-            shader = scalarAtPath(file.root, parts.field);
+            if (!shader.empty())
+                break;
+        }
+        // else its two file edges (a value the index read before the file changed): one reference
+        // of the pair, never a lone .vert, which no manifest is named by
+        if (shader.empty()){
+            std::string vert, frag;
+            for (const DepEdge& sibling : index.fileEdgesOf(edge.referrer)){
+                if (sibling.kind != DepEdgeKind::MaterialShader && sibling.field != prefix + "customShader" && sibling.field != prefix + "shader")
+                    continue;
+                if (sibling.field.compare(0, prefix.size(), prefix) != 0)
+                    continue;
+                const std::string extension = lowerExtensionOf(sibling.targetPath);
+                if (extension == ".vert" && vert.empty())
+                    vert = sibling.targetPath;
+                else if (extension == ".frag" && frag.empty())
+                    frag = sibling.targetPath;
+            }
+            shader = !vert.empty() && !frag.empty() ? Util::makeCustomShader(vert, frag) : frag;
         }
         if (!shader.empty()){
             const std::vector<TextureSlot> slots = slotsOf(ShaderManifests::get(shader));
