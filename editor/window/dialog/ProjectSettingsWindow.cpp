@@ -7,6 +7,7 @@
 #include "component/TerrainComponent.h"
 #include "ProjectSettingsWindow.h"
 #include "buildprofile/BuildProfile.h"
+#include "bundle/ContentProtection.h"
 #include "localization/StringTableDocument.h"
 #include "window/ProjectWindow.h"
 #include "io/watch/LinkedFolders.h"
@@ -40,6 +41,7 @@
 #include "EditorHost.h"
 #include "command/type/DebugSettingsCmd.h"
 #include "command/type/PhysicsQuerySettingsCmd.h"
+#include "command/type/MaxDecalsSettingsCmd.h"
 #include "command/type/SortingLayersCmd.h"
 #include "component/SortingGroupComponent.h"
 #include "component/MeshComponent.h"
@@ -1159,6 +1161,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_physicsQueries = project->getPhysicsQuerySettings();
     m_physics2DNewScenes = project->getPhysics2DNewSceneSettings();
     m_particleWorldBudget = (int)project->getParticleWorldBudget();
+    m_maxDecals = (int)project->getMaxDecals();
     m_particleQa = project->getParticleQaSettings();
     m_procMatQa = project->getProcMatQaSettings();
     m_vfxQa = project->getVfxQaSettings();
@@ -2203,6 +2206,46 @@ void ProjectSettingsWindow::drawAssetStrippingSettings() {
     globList("player.exclude_from_build", "Exclude From Build", m_assetStripping.exclude, m_excludeInput, sizeof(m_excludeInput),
              "ExcludeFromBuild", "Project-relative globs no build ships, under either mode. Wins over Always Include. Also in the Project "
              "window's context menu.");
+    // content-bundles R50, R55, R58, R64: each change is one step of the project history
+    if (settingsui::beginRow("player.protect_content")) {
+        bool protect = m_project->isProtectContent();
+        if (projectBeginSettingsRow("Protect Content", protect)) protect = false;
+        ImGui::Checkbox("##ProtectContent", &protect);
+        if (protect != m_project->isProtectContent())
+            applySizeBudgetValue(m_project, "player.protect_content", protect, protect ? "Turn On Protect Content" : "Turn Off Protect Content");
+        // R58's text, the one Build Settings shows beside the level (bundle/ContentProtection.h)
+        static const std::string protectHelp = std::string(PROTECT_CONTENT_TEXT) + " Development Builds are never protected. A Build Profile can override it.";
+        endSettingsRow(protectHelp.c_str());
+    }
+    if (settingsui::beginRow("player.strip_lua_line_numbers")) {
+        bool strip = m_project->isStripLuaLineNumbers();
+        if (projectBeginSettingsRow("Strip Lua Line Numbers", strip)) strip = false;
+        ImGui::BeginDisabled(!m_project->isProtectContent());
+        ImGui::Checkbox("##StripLuaLineNumbers", &strip);
+        ImGui::EndDisabled();
+        if (strip != m_project->isStripLuaLineNumbers())
+            applySizeBudgetValue(m_project, "player.strip_lua_line_numbers", strip,
+                                 strip ? "Turn On Strip Lua Line Numbers" : "Turn Off Strip Lua Line Numbers");
+        endSettingsRow("With Protect Content, the Lua bytecode keeps no line numbers either: errors and crash reports no longer "
+                       "name the script's line.");
+    }
+    ImGui::EndTable();
+
+    if (!settingsFoldout("Bundles") || !beginSettingsTable("##PlayerBundlesTable")) return;
+    if (settingsui::beginRow("player.bundles.apply_updates")) {
+        static const char* applyNames[] = {"next_start", "when_mounted"};
+        static const char* applyLabels[] = {"At Next Start", "When Mounted"};
+        const int current = m_project->getBundleApplyUpdates() == "when_mounted" ? 1 : 0;
+        int picked = current;
+        if (projectBeginSettingsRow("Apply Updates", current != 0)) picked = 0;
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        ImGui::Combo("##BundleApplyUpdates", &picked, applyLabels, IM_ARRAYSIZE(applyLabels));
+        if (picked != current) applySizeBudgetValue(m_project, "player.bundles.apply_updates", applyNames[picked], "Set Apply Updates");
+        endSettingsRow("What a bundle mounted while the game runs does to content the game already has. At Next Start: the newer "
+                       "copies, a newer build of a mounted bundle and its settings wait for the next start. When Mounted: the game "
+                       "is brought to them at once, scripts hot reloaded, assets in use replaced when next loaded. A mount can "
+                       "choose for itself (Bundles.mount options.apply).");
+    }
     ImGui::EndTable();
 }
 
@@ -2502,6 +2545,20 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                 "and smaller on screen emit less. 0 keeps the platform's default (262,144 on desktop, 131,072 on the web, 65,536 on mobile).");
         }
 
+        // the runtime decals' pool (Decals.spawn, docs/specs/scene-rendering-controls.md R36, R46)
+        if (settingsui::sectionVisible("Decals")) {
+            ImGui::SeparatorText("Decals");
+            if (settingsui::beginRow("decals.max_decals")) {
+                if (projectBeginSettingsRow("Max Decals", m_maxDecals != (int)Project::defaultMaxDecals))
+                    m_maxDecals = (int)Project::defaultMaxDecals;
+                ImGui::SetNextItemWidth(-1);
+                ImGui::DragInt("##MaxDecals", &m_maxDecals, 1.0f, (int)Project::minMaxDecals, (int)Project::maxMaxDecals);
+                m_maxDecals = std::clamp(m_maxDecals, (int)Project::minMaxDecals, (int)Project::maxMaxDecals);
+                endSettingsRow("The most runtime decals (Decals.spawn) alive at once in a scene, 1 to 4096: a spawn into a full pool "
+                               "recycles the oldest one that is not permanent. A Device Tier's Max Decals caps it (64 on Low by default).");
+            }
+        }
+
         // the thresholds of the particle checks (Particle Effect window, preview_particle_effect)
         if (settingsui::sectionVisible("Particle Checks")) {
             ImGui::SeparatorText("Particle Checks");
@@ -2541,7 +2598,8 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                 ImGui::SetNextItemWidth(-helpMarkerWidth());
                 ImGui::PushID(field.key);
                 if (field.real) {
-                    ImGui::DragFloat("##value", &(m_procMatQa.*field.real), 0.01f, (float)field.minimum, (float)field.maximum);
+                    // (the Validate Albedo range is in sRGB steps of 0 to 255)
+                    ImGui::DragFloat("##value", &(m_procMatQa.*field.real), field.maximum >= 255 ? 1.0f : 0.01f, (float)field.minimum, (float)field.maximum);
                     m_procMatQa.*field.real = std::clamp(m_procMatQa.*field.real, (float)field.minimum, (float)field.maximum);
                 } else {
                     ImGui::DragInt("##value", &(m_procMatQa.*field.whole), 1.0f, (int)field.minimum, (int)field.maximum);
@@ -2942,6 +3000,15 @@ void ProjectSettingsWindow::drawMeshSettings() {
                            "and a lone mesh is never merged into the Model's own. New projects start with it on; models already "
                            "placed keep theirs.");
         }
+        if (settingsui::beginRow("mesh.collapse_single_root")) {
+            const ModelProjectSettings defaults;
+            if (projectBeginSettingsRow("Collapse Single Root", m.collapseSingleRoot != defaults.collapseSingleRoot))
+                m.collapseSingleRoot = defaults.collapseSingleRoot;
+            ImGui::Checkbox("##MeshCollapseSingleRoot", &m.collapseSingleRoot);
+            endSettingsRow("FBX models that do not set their own (Model Importer > Scene). Unity's Preserve Hierarchy off: a file "
+                           "with one top node imports it as the model's own GameObject, so the model's Transform replaces the "
+                           "node's. New projects start with it on. A change reimports those FBX.");
+        }
         if (settingsui::beginRow("mesh.generate_lightmap_uvs")) {
             const ModelProjectSettings defaults;
             if (projectBeginSettingsRow("Generate Lightmap UVs", m.generateLightmapUVs != defaults.generateLightmapUVs))
@@ -3016,12 +3083,14 @@ namespace {
             case DeviceOverride::LodBias: return 0.75f;
             case DeviceOverride::ShadowLodBias: return 0.75f;
             case DeviceOverride::LitQuality: return 0.0f;
+            case DeviceOverride::SSAOQuality: return 1.0f;
             case DeviceOverride::TextureQuality: return 1.0f;
             case DeviceOverride::TargetFrameRate: return 30.0f;
             case DeviceOverride::MaxPixelLights: return 4.0f;
             case DeviceOverride::ParticleBudget: return 16384.0f;
             case DeviceOverride::Cavity: return 8.0f;
             case DeviceOverride::SimulationDistance: return 0.8f;
+            case DeviceOverride::MaxDecals: return 64.0f;
             default: return 0.0f;
         }
     }
@@ -3069,6 +3138,7 @@ namespace {
                 break;
             }
             case DeviceOverride::ShadowQuality:
+            case DeviceOverride::SSAOQuality:
             case DeviceOverride::LitQuality: {
                 int index = std::clamp((int)value, 0, info.nameCount - 1);
                 if (ImGui::Combo("##Cell", &index, info.names, info.nameCount)) value = (float)index;
@@ -3208,9 +3278,8 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
             ImGui::EndTable();
         }
     }
-    for (int f = 0; f < DEVICE_OVERRIDE_COUNT; f++) {
-        const DeviceOverride field = (DeviceOverride)f;
-        if (!beginTierRow()) continue;
+    auto drawTierRow = [&](DeviceOverride field) {
+        if (!beginTierRow()) return;
         bool changed = false;
         for (int t = 0; t < DEVICE_TIER_COUNT; t++)
             changed = changed || d.tiers[g][t].get(field) != defaults.tiers[g][t].get(field);
@@ -3219,7 +3288,7 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
             for (int t = 0; t < DEVICE_TIER_COUNT; t++)
                 d.tiers[g][t].set(field, defaults.tiers[g][t].get(field));
         }
-        ImGui::PushID(f);
+        ImGui::PushID((int)field);
         if (tierTable("##DeviceTierRow")) {
             for (int t = 0; t < DEVICE_TIER_COUNT; t++) {
                 ImGui::TableNextColumn();
@@ -3232,6 +3301,13 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
             ImGui::EndTable();
         }
         ImGui::PopID();
+    };
+    // Keep the cap next to its switch without changing the saved field numbers.
+    for (int f = 0; f < DEVICE_OVERRIDE_COUNT; f++) {
+        const DeviceOverride field = (DeviceOverride)f;
+        if (field == DeviceOverride::SSAOQuality) continue;
+        drawTierRow(field);
+        if (field == DeviceOverride::SSAO) drawTierRow(DeviceOverride::SSAOQuality);
     }
 }
 
@@ -3664,6 +3740,60 @@ void ProjectSettingsWindow::drawAudioSettings() {
             }
 
             ImGui::EndTable();
+        }
+
+        // how each platform's exports cook the clips that do not say (a clip's Inspector overrides it)
+        if (settingsFoldout("Import Defaults", ImGuiTreeNodeFlags_DefaultOpen)) {
+            drawSectionNote("How exports for each platform ship the clips whose import settings do not say. Original ships the file "
+                            "as it is; Vorbis re-encodes it as Ogg Vorbis at the same path, and ships the original when that is not "
+                            "smaller. Play always plays the source.");
+            if (beginSettingsTable("##AudioImportDefaultsTable")) {
+                for (size_t p = 0; p < kAudioPlatformCount; p++) {
+                    AudioCookValues& values = m_audioSettings.importDefaults[p];
+                    const std::string platform = audioPlatformName((AudioPlatform)p);
+                    const std::string label = audioPlatformLabel((AudioPlatform)p);
+                    const std::string key = "audio.defaults." + platform + ".";
+                    if (settingsui::beginRow((key + "compression_format").c_str())) {
+                        const char* names[] = {"Built-in (Original)", "Original", "Vorbis"};
+                        int index = values.compression ? (int)*values.compression + 1 : 0;
+                        drawComboSetting(("Compression Format (" + label + ")").c_str(), ("##AudioCompression" + platform).c_str(), names, 3, index, 0,
+                                         "Original ships the file as it is; Vorbis re-encodes it (never bigger).");
+                        values.compression = index == 0 ? std::optional<AudioCompression>() : std::optional<AudioCompression>((AudioCompression)(index - 1));
+                    }
+                    if (settingsui::beginRow((key + "quality").c_str())) {
+                        if (projectBeginSettingsRow(("Quality (" + label + ")").c_str(), values.quality.has_value())) values.quality.reset();
+                        int quality = values.quality.value_or(AUDIO_QUALITY_DEFAULT);
+                        ImGui::SetNextItemWidth(-helpMarkerWidth());
+                        if (ImGui::SliderInt(("##AudioQuality" + platform).c_str(), &quality, 0, 100)) values.quality = quality;
+                        endSettingsRow("Vorbis quality: libvorbis's quality x 100 (not Unity's scale). Built-in 40; a typical source Ogg is about 50.");
+                    }
+                    if (settingsui::beginRow((key + "sample_rate_setting").c_str())) {
+                        const char* names[] = {"Built-in (Preserve Sample Rate)", "Preserve Sample Rate", "Optimize Sample Rate", "Override Sample Rate"};
+                        int index = values.sampleRateSetting ? (int)*values.sampleRateSetting + 1 : 0;
+                        drawComboSetting(("Sample Rate Setting (" + label + ")").c_str(), ("##AudioRateSetting" + platform).c_str(), names, 4, index, 0,
+                                         "Optimize takes the lowest rate whose lost content stays 60 dB under the clip's strongest band "
+                                         "(music: 22050 Hz at least); Override takes Sample Rate. Never raises a rate.");
+                        values.sampleRateSetting =
+                            index == 0 ? std::optional<SampleRateSetting>() : std::optional<SampleRateSetting>((SampleRateSetting)(index - 1));
+                    }
+                    if (settingsui::beginRow((key + "sample_rate").c_str())) {
+                        const std::vector<unsigned int>& rates = audioSampleRates();
+                        std::vector<std::string> texts = {"Built-in (" + std::to_string(AUDIO_SAMPLE_RATE_DEFAULT) + " Hz)"};
+                        for (unsigned int rate : rates) texts.push_back(std::to_string(rate) + " Hz");
+                        std::vector<const char*> names;
+                        for (const std::string& text : texts) names.push_back(text.c_str());
+                        int index = 0;
+                        if (values.sampleRate) index = (int)(std::find(rates.begin(), rates.end(), *values.sampleRate) - rates.begin()) + 1;
+                        // only Override Sample Rate takes it (Unity shows it only then)
+                        ImGui::BeginDisabled(values.sampleRateSetting != SampleRateSetting::Override);
+                        drawComboSetting(("Sample Rate (" + label + ")").c_str(), ("##AudioSampleRate" + platform).c_str(), names.data(), (int)names.size(),
+                                         index, 0, "The rate Override Sample Rate takes; unused by Preserve and Optimize.");
+                        ImGui::EndDisabled();
+                        values.sampleRate = index == 0 ? std::optional<unsigned int>() : std::optional<unsigned int>(rates[(size_t)index - 1]);
+                    }
+                }
+                ImGui::EndTable();
+            }
         }
 
         ImGui::Spacing();
@@ -5645,6 +5775,42 @@ void ProjectSettingsWindow::drawAndroidSettings() {
         ImGui::EndDisabled();
     }
 
+    if (settingsui::beginRow("android.allowed_signing_certificates")) {
+        // the digest being typed; added once it is one
+        static char certificateInput[96] = "";
+        std::vector<std::string> certificates = m_project->getAndroidProjectSettings().allowedSigningCertificates;
+        if (projectBeginSettingsRow("Allowed Signing Certificates", !certificates.empty())) certificates.clear();
+        int remove = -1;
+        for (size_t i = 0; i < certificates.size(); i++) {
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::TextUnformatted(certificates[i].c_str());
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Remove")) remove = static_cast<int>(i);
+            ImGui::PopID();
+        }
+        if (remove >= 0) certificates.erase(certificates.begin() + remove);
+        ImGui::SetNextItemWidth(-helpMarkerWidth() - ImGui::CalcTextSize("Add").x - ImGui::GetStyle().FramePadding.x * 2.0f -
+                                ImGui::GetStyle().ItemSpacing.x);
+        ImGui::InputTextWithHint("##AllowedCertificate", "SHA-256 digest (64 hex characters)", certificateInput, sizeof(certificateInput));
+        ImGui::SameLine();
+        std::string digest;
+        for (char c : std::string(certificateInput))
+            if (c != ':' && c != ' ') digest.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        const bool valid = digest.size() == 64 && std::all_of(digest.begin(), digest.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
+        ImGui::BeginDisabled(!valid);
+        if (ImGui::Button("Add##AllowedCertificate")) {
+            if (std::find(certificates.begin(), certificates.end(), digest) == certificates.end()) certificates.push_back(digest);
+            certificateInput[0] = '\0';
+        }
+        ImGui::EndDisabled();
+        if (certificates != m_project->getAndroidProjectSettings().allowedSigningCertificates)
+            applySizeBudgetValue(m_project, "android.allowed_signing_certificates", mcp::Json(certificates), "Change Allowed Signing Certificates");
+        endSettingsRow("With Protect Content, an Android build runs only when installed with one of these certificates, so a "
+                       "repackaged APK cannot read its content. The keystore the build signs with is added for you. With Play App "
+                       "Signing, add Google's app signing certificate too (Play Console > Test and release > App integrity), or no "
+                       "player can start the game. Paste the SHA-256 digest; keytool's colons are removed.");
+    }
+
     if (settingsui::beginRow("android.debug_package_suffix")) {
         if (projectBeginSettingsRow("Debug Package Suffix", m_androidDebugPackageSuffixBuffer[0] != '\0')) m_androidDebugPackageSuffixBuffer[0] = '\0';
         ImGui::SetNextItemWidth(-helpMarkerWidth());
@@ -7152,7 +7318,17 @@ bool ProjectSettingsWindow::applySettings() {
         m_project->setDefaultPalette(FileUtils::pathFromUtf8(m_defaultPalette));
     m_project->setPhysics3DWorldSettings(m_physics3DWorld);
     m_project->setParticleWorldBudget((uint32_t)std::clamp(m_particleWorldBudget, 0, (int)Project::maxParticleWorldBudget));
+    // undoable: the pool size applies to the running game at once
+    if (const uint32_t maxDecals = (uint32_t)std::clamp(m_maxDecals, (int)Project::minMaxDecals, (int)Project::maxMaxDecals);
+            maxDecals != m_project->getMaxDecals()) {
+        auto* command = new MaxDecalsSettingsCmd(m_project, m_project->getMaxDecals(), maxDecals);
+        command->setNoMerge();
+        m_project->getProjectCommandHistory()->addCommand(command);
+    }
     m_project->setParticleQaSettings(m_particleQa);
+    // (the Validate Albedo range keeps its minimum under its maximum: dragged past, they swap)
+    if (m_procMatQa.validateAlbedoMin > m_procMatQa.validateAlbedoMax)
+        std::swap(m_procMatQa.validateAlbedoMin, m_procMatQa.validateAlbedoMax);
     m_project->setProcMatQaSettings(m_procMatQa);
     m_project->setVfxQaSettings(m_vfxQa);
     m_project->setVfxReduceFlashing(m_vfxReduceFlashing);

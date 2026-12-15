@@ -66,6 +66,15 @@ TEST_F(ProjectSaveAsTest, SaveAsDropsTheOldProjectsUndoSteps) {
     EXPECT_TRUE(exists("assets/hero 1.png")) << "the original keeps what was done";
 }
 
+// a save in flight (io/AtomicFile.h) is renamed over its file a moment later: never copied
+TEST_F(ProjectSaveAsTest, SaveAsCopiesNoAtomicWriteInFlight) {
+    dir.write("assets/.hero.png.meta.7850-1782.je-tmp", "half a meta");
+    jasperengine::test::TempDir other;
+    ASSERT_TRUE(project->saveProjectToPath(other.path() / "Copy"));
+    EXPECT_TRUE(fs::exists(other.path() / "Copy/assets/hero.png"));
+    EXPECT_FALSE(fs::exists(other.path() / "Copy/assets/.hero.png.meta.7850-1782.je-tmp"));
+}
+
 TEST_F(ProjectSaveAsTest, SaveAsLeavesTheTrashBehind) {
     // written once the project is open: opening a project empties its trash
     dir.write(".trash/old.png", "deleted before");

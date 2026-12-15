@@ -8,6 +8,7 @@
 #include "Log.h"
 #include "io/Data.h"
 #include "io/UserSettings.h"
+#include "pool/SoundPool.h"
 #include "subsystem/AudioSystem.h"
 
 #include "soloud.h"
@@ -1101,10 +1102,17 @@ unsigned int AudioMixer::getGroupLatencyFrames(const std::string& group){
     if (!found || found->bypassEffects) return 0;
     unsigned int frames = 0;
     for (const EffectState& effect : found->effects) {
-        if (effect.type != AudioEffectType::Limiter || effect.bypass) continue;
+        if (effect.bypass) continue;
         const AudioMixerEffectDef* def = effectDef(effect.id);
         if (!def) continue;
-        frames += LimiterFilter::lookaheadFrames(effectAttributes(*def)[LimiterFilter::LOOKAHEAD], state().sampleRate);
+        if (effect.type == AudioEffectType::Limiter) {
+            frames += LimiterFilter::lookaheadFrames(effectAttributes(*def)[LimiterFilter::LOOKAHEAD], state().sampleRate);
+        } else if (effect.type == AudioEffectType::PitchShift) {
+            // its delay moves with its taps: the average
+            const std::vector<float> attrs = effectAttributes(*def);
+            const float seconds = AudioEffects::pitchShiftLatency(attrs[PitchShiftFilter::PITCH], attrs[PitchShiftFilter::WET]);
+            frames += (unsigned int)std::lround((double)seconds * (double)state().sampleRate);
+        }
     }
     return frames;
 }
@@ -1192,6 +1200,9 @@ void AudioMixer::loadRemembered(){
 // ---------------------------------------------------------------- frame
 
 void AudioMixer::update(double scaledDt, double unscaledDt){
+    // the clip loads that ended, before the scenes' audio asks for them: a preload with no source
+    // behind it reaches Loaded or Failed by itself (once a frame; nothing pending reads a counter)
+    SoundPool::collectFinished();
     ensureInitialized();
     State& s = state();
     s.frameUnscaled = unscaledDt;

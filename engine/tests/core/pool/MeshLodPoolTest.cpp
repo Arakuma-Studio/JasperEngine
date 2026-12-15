@@ -299,6 +299,23 @@ TEST(MeshLodPool, PrefilledLevelsNeedNoBuild){
     MeshLodPool::clearUnused();
 }
 
+// Levels a submesh took and let go are nobody's: the worker that built them lets go of its task a
+// moment after it finished, and clearUnused right then still drops them (the SoundPool flake, #1191)
+TEST(MeshLodPool, LevelsTakenFromABuildAreNotHeldByIt){
+    const uint64_t key = MeshLodPool::hash(0, "held-by-its-build", 17);
+    MeshLodPool::build(key, sphere(16, 12, false));
+    // the worker that has not let go yet: a second handle of the build
+    jobs::TaskRef late = MeshLodPool::pendingBuildHandle(key);
+    ASSERT_TRUE(late.isValid());
+    ASSERT_TRUE(MeshLodPool::wait(key));
+    std::shared_ptr<MeshLodData> levels = MeshLodPool::get(key);
+    ASSERT_TRUE(levels);
+    EXPECT_EQ(levels.use_count(), 2) << "the pool's entry and this submesh";
+    levels.reset();
+    MeshLodPool::clearUnused();
+    EXPECT_FALSE(MeshLodPool::has(key)) << "nobody holds them";
+}
+
 namespace {
     // a primitive whose JE_mesh_lods names levels of these indices and errors (uint16 accessors)
     tinygltf::Model bakedModel(const std::vector<std::vector<uint16_t>>& levels, const std::vector<double>& errors, int recipe){

@@ -430,78 +430,41 @@ TEST(AndroidPackage, DebuggableOnlyInDevelopmentBuilds) {
     EXPECT_FALSE(platform::androidRuntimeHasDebuggableMarker(dir.path()));
 }
 
-// The remote console's listener needs INTERNET on Android, even on loopback: a Development Build
-// declares it, once; a release package keeps exactly the project's permissions
-// (docs/specs/console-variables-and-remote-console.md R22, AC12)
-TEST(AndroidPackage, DevelopmentPackageDeclaresInternet) {
+// A package declares the permissions it is given (Exporter::androidManifestPermissions: the ticked ones and what
+// the code, the settings and a Development Build need, as a Gradle project of the game does: #1133), then the
+// native plugins' extra ones, each once. A Development Build's INTERNET (the remote console's listener,
+// docs/specs/console-variables-and-remote-console.md R22) is decided there now, for every route
+// (AndroidProject.DevelopmentManifestDeclaresInternet), not here
+TEST(AndroidPackage, DeclaresItsPermissionsOnce) {
     std::ifstream in(fs::path(JASPER_TEST_REPO_DIR) / "engine/platform/android/player/AndroidManifest.template.xml");
     ASSERT_TRUE(in);
     const std::string templateText((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     platform::AndroidPackage package;
     package.label = "Game";
     package.applicationId = "com.example.game";
-    std::string manifest, error;
-    const std::string internet = "<uses-permission android:name=\"android.permission.INTERNET\" />";
-    package.debug = false;
-    ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
-    EXPECT_EQ(manifest.find("android.permission.INTERNET"), std::string::npos) << manifest;
     package.debug = true;
+    std::string manifest, error;
+    ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
+    EXPECT_EQ(manifest.find("<uses-permission"), std::string::npos) << "only what it is given: " << manifest;
+
+    const std::string internet = "<uses-permission android:name=\"android.permission.INTERNET\" />";
+    const std::string networkState = "<uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\" />";
+    const std::string adId = "<uses-permission android:name=\"com.google.android.gms.permission.AD_ID\" />";
+    package.permissions = {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"};
+    package.settings.extraPermissions = {"android.permission.INTERNET", "com.google.android.gms.permission.AD_ID"};
     ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
     const size_t at = manifest.find(internet);
     ASSERT_NE(at, std::string::npos) << manifest;
-    EXPECT_LT(at, manifest.find("<application"));
-    package.settings.extraPermissions = {"android.permission.INTERNET"};
-    ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
-    EXPECT_EQ(manifest.find(internet, manifest.find(internet) + 1), std::string::npos) << "once: " << manifest;
+    EXPECT_EQ(manifest.find(internet, at + 1), std::string::npos) << "once: " << manifest;
+    EXPECT_LT(at, manifest.find(networkState));
+    EXPECT_LT(manifest.find(networkState), manifest.find(adId));
+    EXPECT_LT(manifest.find(adId), manifest.find("<application"));
 }
 
 // Android 16 (target API 36) ignores the orientation lock of apps on large screens unless they
 // declare a game (red before: no appCategory, so a portrait game rotated on tablets and foldables).
 // The editor adds it, not the runtime's template, so older runtimes get it; a template that already
 // says it keeps one
-// RECORD_AUDIO only for a game that declares microphone use (Player > Microphone Usage Description),
-// once even when the Android permission list has it too (docs/specs/microphone-capture.md R18, AC10)
-TEST(AndroidPackage, AsksForTheMicrophoneOnlyWhenTheGameDeclaresIt) {
-    std::ifstream in(fs::path(JASPER_TEST_REPO_DIR) / "engine/platform/android/player/AndroidManifest.template.xml");
-    ASSERT_TRUE(in);
-    const std::string templateText((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    platform::AndroidPackage package;
-    package.label = "Game";
-    package.applicationId = "com.example.game";
-    std::string manifest, error;
-    const std::string recordAudio = "<uses-permission android:name=\"android.permission.RECORD_AUDIO\" />";
-    ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
-    EXPECT_EQ(manifest.find("RECORD_AUDIO"), std::string::npos) << manifest;
-    package.microphone = true;
-    ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
-    const size_t at = manifest.find(recordAudio);
-    ASSERT_NE(at, std::string::npos) << manifest;
-    EXPECT_LT(at, manifest.find("<application"));
-    package.settings.permissions = {"record_audio"};
-    ASSERT_TRUE(platform::writeAndroidManifest(package, templateText, manifest, error)) << error;
-    EXPECT_EQ(manifest.find(recordAudio, manifest.find(recordAudio) + 1), std::string::npos) << "once: " << manifest;
-}
-
-// a game that declares microphone use builds on a runtime from before the Microphone through Compile,
-// which has it (an older player has no Lua Microphone and its iOS one no session bridge to link)
-TEST(BuildMethod, AMicrophoneGameOnAnOlderRuntimeCompiles) {
-    TestTempDir dir("build-method-microphone");
-    auto project = projectIn(dir.path());
-    PlayerInfo old;
-    old.id = "android-arm64-gles3-release";
-    old.features = {"nativeplugins"};
-    EXPECT_EQ(Exporter::chooseBuildMethod(project.get(), configFor(BuildPlatform::Android), &old).method, BuildMethod::Prebuilt)
-        << "no declaration, no need";
-    project->getApplicationSettings().microphoneUsageDescription = "The pet repeats what you say.";
-    for (const BuildPlatform platform : {BuildPlatform::Android, BuildPlatform::IOS, BuildPlatform::Linux}) {
-        const BuildMethodChoice choice = Exporter::chooseBuildMethod(project.get(), configFor(platform), &old);
-        EXPECT_EQ(choice.method, BuildMethod::Compile) << (int)platform;
-        EXPECT_TRUE(hasReason(choice, "android-arm64-gles3-release player runtime has no Microphone")) << (int)platform;
-    }
-    old.features.push_back("microphone");
-    EXPECT_EQ(Exporter::chooseBuildMethod(project.get(), configFor(BuildPlatform::Android), &old).method, BuildMethod::Prebuilt);
-}
-
 TEST(AndroidPackage, DeclaresAGame) {
     std::ifstream in(fs::path(JASPER_TEST_REPO_DIR) / "engine/platform/android/player/AndroidManifest.template.xml");
     ASSERT_TRUE(in);
@@ -521,6 +484,56 @@ TEST(AndroidPackage, DeclaresAGame) {
     declared.insert(declared.find("<application") + std::string("<application").size(), " android:appCategory=\"game\"");
     ASSERT_TRUE(platform::writeAndroidManifest(package, declared, manifest, error)) << error;
     EXPECT_EQ(manifest.find("appCategory"), manifest.rfind("appCategory")) << manifest;
+}
+
+// content-bundles R32: a game's downloaded bundles (files/bundles) stay out of Android's Auto Backup,
+// whose 25 MB they would exceed (the whole backup is then skipped): the rules of API 23-30 and 31+,
+// each only when the SDK the manifest links against (the target) has its attribute, none when the
+// app is not backed up, and none from a runtime whose template has no marker (it has no rule files)
+TEST(AndroidPackage, KeepsDownloadedBundlesOutOfAutoBackup) {
+    std::ifstream in(fs::path(JASPER_TEST_REPO_DIR) / "engine/platform/android/player/AndroidManifest.template.xml");
+    ASSERT_TRUE(in);
+    const std::string templateText((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    platform::AndroidPackage package;
+    package.label = "Game";
+    package.applicationId = "com.example.game";
+    auto manifestOf = [&](bool allowBackup, unsigned int targetSdk, const std::string& text) {
+        package.settings.allowBackup = allowBackup;
+        package.settings.targetSdk = targetSdk;
+        std::string manifest, error;
+        EXPECT_TRUE(platform::writeAndroidManifest(package, text, manifest, error)) << error;
+        EXPECT_EQ(manifest.find("{{BACKUP_RULES}}"), std::string::npos) << manifest;
+        return manifest;
+    };
+    const char* const older = "android:fullBackupContent=\"@xml/jasperengine_backup_rules\"";
+    const char* const newer = "android:dataExtractionRules=\"@xml/jasperengine_data_extraction_rules\"";
+    const std::string manifest = manifestOf(true, 36, templateText);
+    const size_t application = manifest.find("<application");
+    for (const char* attribute : {older, newer}) {
+        const size_t at = manifest.find(attribute);
+        ASSERT_NE(at, std::string::npos) << manifest;
+        EXPECT_GT(at, application);
+        EXPECT_LT(at, manifest.find('>', application)) << "an attribute of <application>: " << manifest;
+    }
+    const std::string api30 = manifestOf(true, 30, templateText);
+    EXPECT_NE(api30.find(older), std::string::npos) << api30;
+    EXPECT_EQ(api30.find("dataExtractionRules"), std::string::npos) << "android-30's android.jar has no such attribute: " << api30;
+    EXPECT_EQ(manifestOf(true, 22, templateText).find("BackupContent"), std::string::npos);
+    EXPECT_EQ(manifestOf(false, 36, templateText).find("jasperengine_"), std::string::npos) << "no backup, no rules";
+    std::string noMarker = templateText;
+    noMarker.erase(noMarker.find("{{BACKUP_RULES}}"), std::string("{{BACKUP_RULES}}").size());
+    EXPECT_EQ(manifestOf(true, 36, noMarker).find("jasperengine_"), std::string::npos) << "a runtime of an older editor";
+
+    // the rule files the attributes name, among the player's resources, leave out data://bundles/
+    const fs::path xml = fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/androidstudio/app/src/main/res/xml";
+    for (const char* name : {"jasperengine_backup_rules.xml", "jasperengine_data_extraction_rules.xml"}) {
+        const std::string rules = TestTempDir::read(xml / name);
+        EXPECT_NE(rules.find("<exclude domain=\"file\" path=\"bundles/\" />"), std::string::npos) << name << ": " << rules;
+    }
+    // the compile route's app manifest names the same files
+    const std::string workspace = TestTempDir::read(fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/androidstudio/app/src/main/AndroidManifest.xml");
+    EXPECT_NE(workspace.find(older), std::string::npos);
+    EXPECT_NE(workspace.find(newer), std::string::npos);
 }
 
 // native libraries as the Android Gradle plugin packages them: compressed in an APK for devices
@@ -756,6 +769,33 @@ TEST(AndroidSigning, TheDebugKeyByDefaultMadeWhenMissing) {
     ASSERT_TRUE(android.build()) << android.error;
     EXPECT_EQ(android.tools().find("-genkeypair"), std::string::npos) << "the key is kept";
     EXPECT_TRUE(android.warnings.empty());
+}
+
+// plain http:// as the source export's Gradle project declares it (Exporter::androidNetworkSecurityConfig): the package
+// compiles a network security config of its own (localhost always; other hosts per Player > Allow Insecure HTTP, which
+// test_device_run.py's prebuilt test turns on) and its manifest names it, also from an older runtime's template (red
+// before: neither, so a target API 28+ game could send no plain http://, localhost included)
+TEST(AndroidPackage, DeclaresTheExportsCleartextPolicy) {
+    FakeAndroid android;
+    ScopedVariable store("FAKE_STORE", "android"), key("FAKE_KEY", "android"), alias("FAKE_ALIAS", "androiddebugkey");
+    ASSERT_TRUE(android.build()) << android.error;
+    const std::string manifest = TestTempDir::read(android.package.workDir / "AndroidManifest.xml");
+    const std::string attribute = "android:networkSecurityConfig=\"@xml/game_network_security_config\"";
+    const size_t application = manifest.find("<application");
+    const size_t at = manifest.find(attribute);
+    ASSERT_NE(at, std::string::npos) << manifest;
+    EXPECT_GT(at, application);
+    EXPECT_LT(at, manifest.find('>', application)) << "an attribute of <application>: " << manifest;
+    EXPECT_EQ(manifest.find("networkSecurityConfig", at + attribute.size()), std::string::npos) << "once: " << manifest;
+    const fs::path config = android.package.workDir / "res" / "xml" / "game_network_security_config.xml";
+    ASSERT_TRUE(fs::is_regular_file(config));
+    const std::string xml = TestTempDir::read(config);
+    EXPECT_NE(xml.find("<base-config cleartextTrafficPermitted=\"false\"/>"), std::string::npos) << xml;
+    for (const char* host : {"localhost", "127.0.0.1", "::1"}) {
+        EXPECT_NE(xml.find(std::string("<domain includeSubdomains=\"false\">") + host + "</domain>"), std::string::npos) << xml;
+    }
+    // compiled with the package's other resources, though the project has no icon of its own
+    EXPECT_NE(android.tools().find("compile --dir " + (android.package.workDir / "res").string()), std::string::npos) << android.tools();
 }
 
 // what Google Play refuses, said by a release build (red before: both built without a word): a target
@@ -1264,6 +1304,36 @@ TEST(BuildMethod, AndroidPrefabPackagesImportEachModule) {
     EXPECT_NE(TestTempDir::read(fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/androidstudio/app/build.gradle")
                   .find(std::string("\"") + androidnative::pinnedAars()[1].coordinate + "\""), std::string::npos)
         << "the AAR the template pins";
+}
+
+// #971: the frame-pacing AAR has no Java classes, so Swappy loaded SwappyDisplayManager from dex bytes with a class
+// loader that knows no app library folder, and its System.loadLibrary(android.app.lib_name) logged an E line on every
+// launch of every player (prebuilt and compiled share the player's dex). The app's own dex carries the class now:
+// Swappy's activity class loader finds it first. Red before: no such source, no keep rule.
+TEST(AndroidPackage, PlayerDexCarriesSwappysDisplayManager) {
+    const fs::path repo = JASPER_TEST_REPO_DIR;
+    const fs::path dir = repo / "engine/platform/android/java/com/google/androidgamesdk";
+    const std::string source = TestTempDir::read(dir / "SwappyDisplayManager.java");
+    ASSERT_FALSE(source.empty()) << "the class is not in the player's Java sources";
+    // what Swappy 2.0.0's native side calls and registers (SwappyDisplayManager.cpp: <init>(JLandroid/app/Activity;)V,
+    // setPreferredDisplayModeId(I)V, terminate()V; natives (J[J[I)V and (JJJJ)V)
+    for (const char* member : {"package com.google.androidgamesdk;", "public SwappyDisplayManager(long cookie, Activity activity)",
+                               "public void setPreferredDisplayModeId(final int modeId)", "public void terminate()",
+                               "private native void nSetSupportedRefreshPeriods(long cookie,", "long[] refreshPeriods,",
+                               "int[] modeIds);", "private native void nOnRefreshPeriodChanged(long cookie,", "long refreshPeriod,",
+                               "long appOffset,", "long sfOffset);"})
+        EXPECT_NE(source.find(member), std::string::npos) << member;
+    // the copy matches the pinned AAR: a new pin means checking it again against the dex that AAR embeds
+    EXPECT_NE(TestTempDir::read(dir / "README.jasper.md").find(std::string("`") + androidnative::pinnedAars()[1].coordinate + "`"),
+              std::string::npos)
+        << "README.jasper.md names " << androidnative::pinnedAars()[1].coordinate;
+    EXPECT_TRUE(fs::is_regular_file(dir / "LICENSE"));
+    // the player's Gradle project compiles that folder, and R8 keeps a class only native code names
+    EXPECT_NE(TestTempDir::read(repo / "engine/workspaces/androidstudio/app/build.gradle").find("java.srcDirs = [jasperengineRootAbs+'/platform/android/java']"),
+              std::string::npos);
+    EXPECT_NE(TestTempDir::read(repo / "engine/workspaces/androidstudio/app/proguard-rules.pro")
+                  .find("-keep class com.google.androidgamesdk.SwappyDisplayManager {*;}"),
+              std::string::npos);
 }
 
 #ifndef _WIN32

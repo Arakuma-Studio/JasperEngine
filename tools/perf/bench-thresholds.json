@@ -148,7 +148,14 @@
   "je-bench-audio": {
     "meter_file_3min_ms": {"max": 300, "spec": "S38 R16 file mode, a 3-minute stereo file, CPU time"},
     "meter_stream_core_pct": {"max": 1.5, "spec": "S38 R16 stream mode, 48 kHz stereo, of one core"},
-    "limiter_true_peak_core_pct": {"max": 2.5, "spec": "S38 R17 true peak and 1.5 ms lookahead, a stereo bus at 48 kHz (the budget is Android arm64's)"}
+    "limiter_true_peak_core_pct": {"max": 2.5, "spec": "S38 R17 true peak and 1.5 ms lookahead, a stereo bus at 48 kHz (the budget is Android arm64's)"},
+    "pitchshift_075_block_us": {"max": 40, "spec": "S97 REQ-52 the Pitch Shifter at 0.75, a 512-frame stereo block at 48 kHz"},
+    "pitchshift_185_block_us": {"max": 40, "spec": "S97 REQ-52 at 1.85"},
+    "pitchshift_050_block_us": {"max": 40, "spec": "S97 REQ-52 at 0.5"},
+    "pitchshift_200_block_us": {"max": 40, "spec": "S97 REQ-52 at 2.0, the most splices"},
+    "pitchshift_worst_over_reverb": {"max": 1.25, "spec": "S97 REQ-52 the worst pitch against the Reverb effect on the same block (about 1x measured)"},
+    "pitchshift_off_block_us": {"max": 3, "spec": "S97 REQ-50 at pitch 1: a copy into its delay line"},
+    "pitchshift_silence_block_us": {"max": 3, "spec": "S97 REQ-50 on silence: a scan"}
   },
   "je-bench-anim": {
     "crowd200_sampled": {"min": 200, "spec": "R19 every character of AnimBench.Crowd200 evaluated each frame"},

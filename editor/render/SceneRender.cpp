@@ -4,6 +4,9 @@
 #include "animation/SpringBones.h"
 #include "subsystem/TransformPropagation.h"
 #include "render/SceneRender2D.h"
+#include "render/SSAOViews.h"
+#include "render/SystemRender.h"
+#include "object/Camera.h"
 #include "pixelart/PixelPerfectEditor.h"
 #include "pixelart/PixelSnap.h"
 #include "SceneRender.h"
@@ -41,7 +44,9 @@
 #include "profiler/Profile.h"
 
 #include "Backend.h"
+#include "App.h"
 #include "Project.h"
+#include "window/GameWindow.h"
 #include "navigation/NavigationEditor.h"
 #include "imgui.h"
 #include "command/CommandHandle.h"
@@ -1072,6 +1077,7 @@ void editor::SceneRender::update(std::vector<Entity> selEntities, std::vector<En
     scene->getSystem<RenderSystem>()->setDisableFaceCulling(displaySettings.disableFaceCulling && !isPlaying);
     // the Draw Mode the same way (spec S54 R11)
     scene->getSystem<RenderSystem>()->setDrawMode(isPlaying ? ViewDrawMode::SHADED : renderedDrawMode(displaySettings.drawMode), displaySettings.vertexColorChannel);
+    scene->getSystem<RenderSystem>()->setRenderCostMetric(displaySettings.renderCostMetric);
     // the Baked Shadow Mask mode shows the selected light's coverage alone when the selection is one
     // BAKED light, else every light's (S105 R69)
     Entity bakedViewLight = NULL_ENTITY;
@@ -1615,8 +1621,8 @@ void editor::SceneRender::mouseClickEvent(float x, float y, std::vector<Entity> 
                 objectMatrixOffset[entity] = gizmoMatrix.inverse() * transform.modelMatrix;
             }
             if (signature.test(target->getComponentId<SpriteComponent>())){
-                SpriteComponent& sprite = target->getComponent<SpriteComponent>(entity);
-                objectSizeOffset[entity] = Vector2(sprite.width, sprite.height);
+                // a native axis from its frame (#1006): resizing makes the size the sprite's own
+                objectSizeOffset[entity] = MeshSystem::spriteDrawnPixels(target, entity);
             }
             if (signature.test(target->getComponentId<TilemapComponent>())){
                 TilemapComponent& tilemap = target->getComponent<TilemapComponent>(entity);
@@ -3347,6 +3353,61 @@ void editor::SceneRender::endGameViewPass(){
     if (!isPlaying){
         syncSceneCamera();
     }
+}
+
+namespace jasperengine::editor {
+
+    SSAOViews SSAOViews::forScene(const App& app, const SceneProject& host) {
+        const GameWindow* game = app.getGameWindow();
+        const bool editPass = game && game->wantsEditPass(host.id);
+        SSAOViews views;
+        views.sceneVisible = host.isVisible && !(game && game->isMaximizedNow());
+        views.gameVisible = game && game->isVisible() && (editPass || game->hostsScene(host.id));
+        views.primaryGame = (app.getProject() && app.getProject()->isPlaySessionActive()) || (editPass && !views.sceneVisible);
+        return views;
+    }
+
+    const SceneProject& SSAOViews::source(Project& project, const SceneProject& host) {
+        if (project.getPlaySessionSceneId() == host.id) {
+            if (const SceneProject* loaded = project.getReplacingMainScene(host.id)) return *loaded;
+        }
+        return host;
+    }
+
+    uint32_t SSAOViews::tag(bool game) const {
+        if (game == primaryGame) return SystemRender::FRAME_STATS_FRAME;
+        return game ? GAME_VIEW_ID : SCENE_VIEW_ID;
+    }
+
+    SSAOFrameStats SSAOViews::snapshot(const Project& project, const SceneProject& rendered, bool game) const {
+        // A hidden secondary view did not draw. Its old frame can belong to another camera.
+        if (!rendered.scene || (game != primaryGame && !(game ? gameVisible : sceneVisible))) return {};
+
+        const uint32_t playingScene = project.getPlaySessionSceneId();
+        Entity camera = rendered.scene->getCamera();
+        if (game && playingScene == NULL_PROJECT_SCENE) {
+            // getGameCamera would create a UI-only camera in a scene with no display camera.
+            camera = project.getMainCamera(rendered.id);
+        } else if (!game && playingScene != NULL_PROJECT_SCENE) {
+            // A load replacing the played scene mirrors the editor camera in the new scene.
+            // Stopped scenes beside it keep their own active camera, including View Through Camera.
+            if (rendered.sceneViewMirror != NULL_ENTITY) camera = rendered.sceneViewMirror;
+            else if (rendered.id == playingScene && rendered.sceneRender && rendered.sceneRender->getCamera())
+                camera = rendered.sceneRender->getCamera()->getEntity();
+        }
+        const auto renderer = rendered.scene->findSystem<RenderSystem>();
+        if (!renderer) return {};
+        SSAOFrameStats stats = renderer->getViewSSAOStats(tag(game));
+        if (camera == NULL_ENTITY || !rendered.scene->drawsWorldThrough(camera)) {
+            if (stats.camera != camera || stats.active || stats.bypassed || stats.draws) stats = {};
+            stats.reason = "no_camera";
+        } else if (stats.valid && stats.camera != camera) {
+            stats = {};
+            stats.reason = "pending";
+        }
+        return stats;
+    }
+
 }
 
 Scene* editor::SceneRender::gizmoScene() const{

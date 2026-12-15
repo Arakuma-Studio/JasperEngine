@@ -262,6 +262,9 @@ namespace jasperengine::editor {
         static const EnumTable<LightUnit>& lightUnit();
         static const EnumTable<LitQuality>& litQuality();
         static const EnumTable<AmbientMode>& ambientMode();
+        static const EnumTable<SSAOMethod>& ssaoMethod();
+        static const EnumTable<SSAOQuality>& ssaoQuality();
+        static const EnumTable<SSAOCombine>& ssaoCombine();
         static const EnumTable<PbrTier>& pbrTier();
         static const EnumTable<MaterialAlphaMode>& materialAlphaMode();
         static const EnumTable<MaterialBlendMode>& materialBlendMode();

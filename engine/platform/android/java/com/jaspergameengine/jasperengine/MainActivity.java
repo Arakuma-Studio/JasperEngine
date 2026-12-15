@@ -9,6 +9,7 @@ import android.os.Build.VERSION;
 import android.os.Build.VERSION_CODES;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager.LayoutParams;
 import androidx.activity.OnBackPressedCallback;
@@ -30,6 +31,41 @@ public class MainActivity extends GameActivity {
 	private ClipboardManager clipboard;
 
 	private native void onBackPressedNative();
+	private static native boolean routeFieldKeyNative(View.OnKeyListener field, View view, int keyCode, KeyEvent event,
+			int action, int repeatCount);
+	private static native void imeVisibilityNative(boolean visible);
+
+	// GameTextInput's InputConnection listens to the game view's keys from the view's creation and,
+	// once the first text field gave the view focus, takes every key up, Back's too. Its listener
+	// gets keys only while a field has the keyboard, and never Back (AndroidTextInput.h FieldKeyRoute)
+	private class FieldKeySurfaceView extends InputEnabledSurfaceView {
+		FieldKeySurfaceView() {
+			super(MainActivity.this);
+		}
+
+		// (called by the InputConnection the super constructor makes)
+		@Override
+		public void setOnKeyListener(final View.OnKeyListener field) {
+			super.setOnKeyListener(field == null ? null : new View.OnKeyListener() {
+				@Override
+				public boolean onKey(View view, int keyCode, KeyEvent event) {
+					return routeFieldKeyNative(field, view, keyCode, event, event.getAction(), event.getRepeatCount());
+				}
+			});
+		}
+	}
+
+	@Override
+	protected InputEnabledSurfaceView createSurfaceView() {
+		return new FieldKeySurfaceView();
+	}
+
+	// the system hides the keyboard on its own too (Back, the keyboard's hide key)
+	@Override
+	public void onSoftwareKeyboardVisibilityChanged(boolean visible) {
+		super.onSoftwareKeyboardVisibilityChanged(visible);
+		imeVisibilityNative(visible);
+	}
 
 	// A prebuilt player's Project Settings (docs/specs/S30-shipping.md R13): <meta-data> of the
 	// activity its package writes, since its code is not generated per game. A Compile build has

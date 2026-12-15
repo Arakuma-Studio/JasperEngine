@@ -19,6 +19,7 @@
 #include "Log.h"
 #include "Project.h"
 #include "external/IconsFontAwesome6.h"
+#include "io/watch/SharedFileReader.h"
 #include "titleart/TitleArtBaker.h"
 #include "titleart/TitleArtDocument.h"
 #include "titleart/TitleArtRenderHost.h"
@@ -231,10 +232,10 @@ namespace {
     }
 
     void saveOptions(Project* project, const std::string& key, const ta::Json& value) {
-        std::ifstream in(optionsFile(project));
-        std::stringstream buffer;
-        buffer << in.rdbuf();
-        ta::Json all = ta::Json::parse(buffer.str(), nullptr, false);
+        // read and closed before the write replaces it (Windows refuses to replace a file still open)
+        std::string text;
+        SharedFileReader::readAll(optionsFile(project), text);
+        ta::Json all = ta::Json::parse(text, nullptr, false);
         if (!all.is_object()) all = ta::Json::object();
         all[key] = value;
         std::error_code ec;

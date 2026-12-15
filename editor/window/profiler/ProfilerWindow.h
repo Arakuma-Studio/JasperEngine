@@ -28,7 +28,7 @@ namespace jasperengine::editor {
     public:
         static constexpr const char* WINDOW_NAME = "Profiler";
 
-        enum class Module { Cpu, Gpu, Rendering, Memory, Monitors };
+        enum class Module { Cpu, Gpu, Rendering, Memory, Monitors, AssetLoading };
 
         explicit ProfilerWindow(App* app);
 
@@ -75,6 +75,17 @@ namespace jasperengine::editor {
         char memoryFilter[128] = {};
         int memorySortColumn = 6;
         bool memorySortAscending = false;
+        // the Rendering module's Objects table: 0 GameObject, 1 Draw Calls, 2 Shadow Draws, 3 Triangles, 4 Batched
+        int objectsSortColumn = 1;
+        bool objectsSortAscending = false;
+        // Asset Loading: 0 Loads, 1 Asset Reads; the load shown; the tables' sorting
+        int assetView = 0;
+        uint32_t selectedLoad = 0;
+        bool readsFrameOnly = false;
+        int loadAssetsSortColumn = 1;
+        bool loadAssetsSortAscending = false;
+        int readsSortColumn = 0;
+        bool readsSortAscending = false;
 
         std::vector<const profiler::Frame*> frames() const;
         const profiler::Frame* currentFrame(const std::vector<const profiler::Frame*>& list) const;
@@ -86,11 +97,18 @@ namespace jasperengine::editor {
         void drawModules(const std::vector<const profiler::Frame*>& list, float height);
         void drawDetail(const std::vector<const profiler::Frame*>& list);
         void drawCpuHierarchy(const profiler::Frame& frame);
+        void drawCpuFlat(const profiler::Frame& frame);
+        // the GameObjects of the last drawn frame (docs/specs/profiler-attribution.md R19)
+        void drawRenderObjects();
         void drawCpuTimeline(const profiler::Frame& frame);
         void drawGpuDetail(const profiler::Frame& frame);
         void drawRenderingDetail(const profiler::Frame& frame);
         void drawMemoryDetail();
         void drawMonitorsDetail(const std::vector<const profiler::Frame*>& list);
+        // Asset Loading (docs/specs/profiler-attribution.md R22): the timed loads and the asset reads
+        void drawAssetLoadingDetail(const profiler::Frame* frame);
+        void drawLoadsView();
+        void drawAssetReadsView(const profiler::Frame* frame);
         void saveTarget();
         void loadFromDialog();
         void storeSettings();

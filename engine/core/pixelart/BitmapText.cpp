@@ -65,12 +65,19 @@ namespace jasperengine::pixelart {
         measure(font, text, false, 0, width, height);
     }
 
-    void BitmapText::measure(const BitmapFont& font, const std::string& text, bool wrap, int widthPx, int& width, int& height){
+    void BitmapText::measure(const BitmapFont& font, const std::string& text, bool wrap, int widthPx, int& width, int& height,
+                             bool* brokeWord){
         bool invalid = false;
         const std::vector<uint32_t> cp = StringUtils::decodeUtf8ToCodepoints(text, invalid);
         const std::vector<BitmapLine> lines = layoutLines(font, cp, wrap, widthPx);
         width = 0;
+        if (brokeWord)
+            *brokeWord = false;
         for (const BitmapLine& line : lines){
+            // a line that ends neither on a newline nor on a swallowed space: a wrap inside a word
+            const size_t next = line.first + line.count;
+            if (brokeWord && line.count > 0 && next < cp.size() && cp[next] != 10 && cp[next] != 32 && cp[next - 1] != 32)
+                *brokeWord = true;
             int pen = 0, right = line.width;
             for (size_t i = line.first; i < line.first + line.count; i++){
                 if (i > line.first) pen += font.getSpacing() + font.kerning(cp[i - 1], cp[i]);

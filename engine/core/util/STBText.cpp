@@ -99,8 +99,11 @@ float STBText::shapeLineInto(const std::vector<uint32_t>& codepoints, size_t off
     return total;
 }
 
-unsigned int STBText::shapeLines(const std::vector<uint32_t>& codepoints, unsigned int width, bool fixedWidth, bool multiline, std::vector<ShapedGlyph>& shaped){
+unsigned int STBText::shapeLines(const std::vector<uint32_t>& codepoints, unsigned int width, bool fixedWidth, bool multiline, std::vector<ShapedGlyph>& shaped,
+                                 bool* brokeWord){
     unsigned int line = 0;
+    if (brokeWord)
+        *brokeWord = false;
 
     std::vector<float> advances;
     if (multiline && fixedWidth){
@@ -159,6 +162,9 @@ unsigned int STBText::shapeLines(const std::vector<uint32_t>& codepoints, unsign
 
                 shaped.insert(shaped.end(), lineGlyphs.begin(), lineGlyphs.end());
                 line++;
+
+                if (brokeWord && breakAt < end && codepoints[breakAt] != 32 && codepoints[breakAt - 1] != 32)
+                    *brokeWord = true;
 
                 //a break on a space swallows it, like a newline would
                 lineStart = (breakAt < end && codepoints[breakAt] == 32) ? breakAt + 1 : breakAt;
@@ -455,6 +461,76 @@ TextureData* STBText::load(const std::string& fontpath, const std::vector<std::s
     return textureData;
 }
 
+void STBText::measureBox(const std::string& text, unsigned int fontSize, float rasterScale, int sdfPadding,
+                         unsigned int& width, unsigned int& height, bool fixedWidth, bool fixedHeight, bool multiline){
+    if (!fontLoaded || faces.empty() || !(rasterScale > 0.0f))
+        return;
+
+    bool hadInvalid = false;
+    const std::vector<uint32_t> codepoints = StringUtils::decodeUtf8ToCodepoints(text, hadInvalid);
+
+    // as createText lays it out: in raster pixels, each face at the scale addFace gives that raster size
+    const bool scaled = rasterScale != 1.0f;
+    const unsigned int layoutWidth = (scaled && fixedWidth) ? (unsigned int)std::lround((float)width * rasterScale) : width;
+    const std::vector<float> loadedScales = faceScales;
+    const float pixels = (float)fontSize * rasterScale;
+    for (size_t i = 0; i < faces.size(); i++)
+        faceScales[i] = options.emSize ? faces[i]->scaleForEmSize(pixels) : faces[i]->scaleForPixelHeight(pixels);
+    std::vector<ShapedGlyph> shaped;
+    const int lineCount = (int)shapeLines(codepoints, layoutWidth, fixedWidth, multiline, shaped);
+    const std::vector<float> scales = faceScales;
+    faceScales = loadedScales;
+    const int rasterLineHeight = (int)((faces[0]->getAscender() - faces[0]->getDescender() + faces[0]->getLineGap()) * scales[0]);
+
+    // createText's ink box, from the glyphs' bitmap boxes (an SDF glyph's has its padding around it)
+    float offsetX = 0.0f;
+    unsigned int currentLine = 0;
+    int minX0 = 0, maxX1 = 0;
+    for (const ShapedGlyph& glyph : shaped){
+        if (glyph.line != currentLine){
+            currentLine = glyph.line;
+            offsetX = 0.0f;
+        }
+        if (glyph.face >= faces.size())
+            continue;
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        stbtt_GetGlyphBitmapBox(&faces[glyph.face]->getInfo(), glyph.glyphIndex, scales[glyph.face], scales[glyph.face], &x0, &y0, &x1, &y1);
+        if (sdfPadding > 0){
+            if (x0 == x1 || y0 == y1){
+                x0 = 0;
+                x1 = 0;
+            }else{
+                x0 -= sdfPadding;
+                x1 += sdfPadding;
+            }
+        }
+        const float quadX0 = std::floor(offsetX + glyph.xOffset + (float)x0 + 0.5f);
+        const float quadX1 = quadX0 + (float)(x1 - x0);
+        offsetX += glyph.xAdvance;
+
+        const float inkPadding = (float)sdfPadding;
+        if (quadX0 + inkPadding < minX0)
+            minX0 = quadX0 + inkPadding;
+        if (quadX1 - inkPadding > maxX1)
+            maxX1 = quadX1 - inkPadding;
+        if (offsetX > maxX1)
+            maxX1 = offsetX;
+    }
+
+    if (scaled){
+        const float inverse = 1.0f / rasterScale;
+        if (!fixedWidth)
+            width = (unsigned int)std::ceil((float)(maxX1 - minX0) * inverse);
+        if (!fixedHeight)
+            height = (unsigned int)std::lround((float)(lineCount * rasterLineHeight) * inverse);
+    }else{
+        if (!fixedWidth)
+            width = maxX1 - minX0;
+        if (!fixedHeight)
+            height = lineCount * rasterLineHeight;
+    }
+}
+
 void STBText::createText(const std::string& text, Buffer* buffer, std::vector<uint16_t>& indices, std::vector<Vector2>& charPositions,
                          std::vector<CharExtent>& charExtents,
                          unsigned int& width, unsigned int& height, bool fixedWidth, bool fixedHeight, bool multiline, bool invert,
@@ -709,21 +785,25 @@ void STBText::createText(const std::string& text, Buffer* buffer, std::vector<ui
 }
 
 void STBText::measure(const std::string& text, unsigned int fontSize, unsigned int width, bool fixedWidth, bool multiline,
-                      float& outWidth, float& outHeight){
+                      float& outWidth, float& outHeight, bool* brokeWord){
     outWidth = 0.0f;
     outHeight = 0.0f;
+    if (brokeWord)
+        *brokeWord = false;
     if (!fontLoaded || faces.empty())
         return;
 
     bool hadInvalid = false;
     const std::vector<uint32_t> codepoints = StringUtils::decodeUtf8ToCodepoints(text, hadInvalid);
 
-    // the shaping at the other size: each face's scale for it, then the loaded ones back
+    // the shaping at the other size: each face's scale for it in the unit addFace scales by (an em
+    // size measured by the pixel height comes out (ascender - descender) / unitsPerEm too small),
+    // then the loaded ones back
     const std::vector<float> loadedScales = faceScales;
     for (size_t i = 0; i < faces.size(); i++)
-        faceScales[i] = faces[i]->scaleForPixelHeight((float)fontSize);
+        faceScales[i] = options.emSize ? faces[i]->scaleForEmSize((float)fontSize) : faces[i]->scaleForPixelHeight((float)fontSize);
     std::vector<ShapedGlyph> shaped;
-    const unsigned int lines = shapeLines(codepoints, width, fixedWidth, multiline, shaped);
+    const unsigned int lines = shapeLines(codepoints, width, fixedWidth, multiline, shaped, brokeWord);
     const float scale = faceScales[0];
     faceScales = loadedScales;
 

@@ -350,6 +350,35 @@ Java_com_jaspergameengine_jasperengine_MainActivity_onBackPressedNative(JNIEnv* 
     backPressed = true;
 }
 
+// the game view's keys the soft keyboard's InputConnection gets (AndroidTextInput.h)
+static jasperengine::android::FieldKeyRoute fieldKeyRoute;
+
+// MainActivity's surface view, on the UI thread: `field` is GameTextInput's key listener
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_jaspergameengine_jasperengine_MainActivity_routeFieldKeyNative(JNIEnv* env, jclass, jobject field, jobject view,
+                                                                         jint keyCode, jobject event, jint action, jint repeatCount) {
+    const bool consumed = fieldKeyRoute.route(keyCode, action, repeatCount, [&]() {
+        jclass listenerClass = env->GetObjectClass(field);
+        jmethodID onKey = env->GetMethodID(listenerClass, "onKey", "(Landroid/view/View;ILandroid/view/KeyEvent;)Z");
+        env->DeleteLocalRef(listenerClass);
+        if (!onKey)
+            return false;
+        const bool taken = env->CallBooleanMethod(field, onKey, view, keyCode, event) == JNI_TRUE;
+        if (env->ExceptionCheck()) {
+            env->ExceptionDescribe();
+            env->ExceptionClear();
+            return false;
+        }
+        return taken;
+    });
+    return consumed ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_jaspergameengine_jasperengine_MainActivity_imeVisibilityNative(JNIEnv*, jclass, jboolean visible) {
+    fieldKeyRoute.setImeVisible(visible == JNI_TRUE);
+}
+
 // The field's EditorInfo to the IME when it differs from what this activity's IME has (the
 // cache), so moving between fields of one kind keeps the keyboard as it is
 static bool applyImeEditorInfo(GameActivity* activity, jasperengine::android::ImeEditorInfoCache& cache,
@@ -394,6 +423,7 @@ NativeEngine::NativeEngine(struct android_app *app) {
     mEglReleaseSurface = EGL_NO_SURFACE;
     mEglConfig = 0;
     mSurfWidth = mSurfHeight = 0;
+    mViewChangePending = false;
     mDisplayRotation = 0;
     mNaturalPortrait = true;
     mFullscreenGame = true;
@@ -661,6 +691,7 @@ void NativeEngine::showSoftInput(const std::wstring& text, const jasperengine::T
     jasperengine::Engine::resetTextInputState(codepointsToUtf8(codepoints, 0, codepoints.size()), codepoints.size());
     if (restart)
         GameActivity_restartInput(mApp->activity);
+    fieldKeyRoute.setFieldActive(true);
     GameActivity_showSoftInput(mApp->activity, 0);
 }
 
@@ -671,6 +702,7 @@ void NativeEngine::setSoftInputText(const std::wstring& text, int selectionStart
 }
 
 void NativeEngine::hideSoftInput(){
+    fieldKeyRoute.setFieldActive(false);
     GameActivity_hideSoftInput(mApp->activity, 0);
 }
 
@@ -1236,13 +1268,13 @@ bool NativeEngine::prepareToRender() {
             return false;
         }
 
+        mViewChangePending = true;
     }
     if (!mHasGLObjects) {
         jasperengine::Engine::systemViewLoaded();
         mHasGLObjects = true;
+        mViewChangePending = true;
     }
-
-    jasperengine::Engine::systemViewChanged();
 
     // ready to render
     return true;
@@ -1265,9 +1297,10 @@ void NativeEngine::doFrame() {
     // a rotation changes the display rotation; a half turn changes nothing else
     const bool rotated = refreshDisplayRotation();
 
-    if (width != mSurfWidth || height != mSurfHeight) {
+    if (width != mSurfWidth || height != mSurfHeight || mViewChangePending) {
         mSurfWidth = width;
         mSurfHeight = height;
+        mViewChangePending = false;
 
         // the insets that go with the new size, then onCanvasChanged, onOrientationChanged and
         // onSafeAreaChanged

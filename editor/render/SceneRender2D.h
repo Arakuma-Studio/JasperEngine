@@ -33,6 +33,8 @@ namespace jasperengine::editor{
         GizmoLineBatch bodyLines;
         GizmoLineBatch jointLines;
         GizmoLineBatch controllerLines;
+        // Launch Pads and effectors 2D (docs/specs/physics-gameplay-volumes.md R28)
+        GizmoLineBatch physicsVolumeLines;
         GizmoLineBatch light2DLines;
         GizmoLineBatch shadowCaster2DLines;
         GizmoLineBatch linePointLines;

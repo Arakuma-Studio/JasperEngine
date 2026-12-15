@@ -966,6 +966,12 @@ void instantiatePrefabTool(const CallPtr& call) {
         call->fail("rotation: " + (rotationError.empty() ? std::string("a quaternion [x,y,z,w] or {\"euler\": [x,y,z]} in degrees.") : rotationError));
         return;
     }
+    Vector3 scale;
+    const bool hasScale = args.contains("scale") && !args["scale"].is_null();
+    if (hasScale && !McpValues::parseVector3(args["scale"], scale)) {
+        call->fail("scale must be [x,y,z].");
+        return;
+    }
     const std::string name = args.value("name", std::string());
 
     CommandHistory* history = CommandHandle::get(sceneId);
@@ -974,6 +980,7 @@ void instantiatePrefabTool(const CallPtr& call) {
     command->setQuiet(true);
     if (hasPosition) command->setDropPosition(position, false);
     if (hasRotation) command->setDropRotation(rotation);
+    if (hasScale) command->setDropScale(scale);
     // numbered like create_entity's name when a sibling has it: a re-run batch makes "Door 2",
     // never a second "Door" that paths would not tell apart
     if (!name.empty()) command->setRootName(name);
@@ -2091,9 +2098,11 @@ void registerPrefabTools(McpRegistry& registry) {
             {"prefab", prefabRef},
             {"scene", sceneRef()},
             {"parent", entityRef()},
-            {"position", vec3("Local position.")},
+            {"position", vec3("")},
             // the shapes ([x,y,z,w] or {euler}) are the server instructions' value shapes; the handler checks them
             {"rotation", {{"type", {"array", "object"}}}},
+            // [x,y,z], checked by the handler: a vec3 schema would cost the core listing 52 more characters
+            {"scale", {{"type", "array"}}},
             {"name", string("")},
             {"nest_in_parent_prefab", withDefault(boolean(""), false)}
         }, {"prefab"});

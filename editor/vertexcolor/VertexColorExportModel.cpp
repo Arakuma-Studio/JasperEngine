@@ -30,6 +30,7 @@
 #include "io/AtomicFile.h"
 #include "io/watch/FileWatchService.h"
 #include "model/GltfDocument.h"
+#include "model/ModelCookQueue.h"
 #include "subsystem/VertexColorScene.h"
 #include "texture/Material.h"
 #include "util/FbxImporter.h"
@@ -37,7 +38,9 @@
 #include "vertexcolor/VertexColorSplit.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <string_view>
 
@@ -185,8 +188,41 @@ namespace {
         return vcAddAccessor(root, std::move(accessor));
     }
 
-    // the file primitive's triangles are the ones the target was painted on (R9 topology)
-    bool vcFileTopologyMatches(const GltfDocument& doc, const GltfJson& primitive, const vc::TargetData& target, std::string& why) {
+    constexpr uint32_t kVcNone = 0xffffffffu;
+
+    // The painted mesh is the file's primitive as its import made it: Optimize Mesh reorders its
+    // triangles and vertices and Weld Vertices merges equal vertices, so its order can be another
+    // than the file's (a painted model is cooked again in the file's order, but a bake can come
+    // before that cook loads). Empty: the file's own order.
+    struct VcFileMap {
+        std::vector<uint32_t> painted;   // per file vertex: its painted vertex
+        std::vector<uint32_t> file;      // per painted vertex: one of its file vertices
+        bool identity() const { return painted.empty(); }
+    };
+
+    // one attribute of the file primitive as floats, empty when absent or of another count
+    std::vector<float> vcFileStream(const GltfDocument& doc, const GltfJson& primitive, const char* name, size_t count, int components) {
+        size_t accessor = 0;
+        std::vector<float> values;
+        int got = 0;
+        std::string ignored;
+        if (!GltfDocument::getIndex(primitive["attributes"], name, accessor) || !doc.readAccessorFloats(accessor, values, got, ignored) ||
+            got < components || values.size() != count * (size_t)got)
+            return {};
+        if (got == components) return values;
+        std::vector<float> out(count * (size_t)components);
+        for (size_t v = 0; v < count; v++)
+            for (int k = 0; k < components; k++) out[v * (size_t)components + (size_t)k] = values[v * (size_t)got + (size_t)k];
+        return out;
+    }
+
+    // Maps the file primitive's vertices to the painted ones (R9 topology): the same triangles in
+    // the same order is the identity; else each file triangle is found among the painted triangles
+    // (in any order and rotation) by its corners' positions, normals, UVs and colors, within what
+    // Mesh Compression moves them. Every painted triangle is used once and every file vertex becomes
+    // one painted vertex, or the file is not what was painted.
+    bool vcMapFile(const GltfDocument& doc, const GltfJson& primitive, const vc::MeshView& view, const vc::TargetData& target,
+                   const std::function<float()>& scaleOf, VcFileMap& map, std::string& why) {
         size_t position = 0;
         GltfAccessorLayout layout;
         if (!GltfDocument::getIndex(primitive["attributes"], "POSITION", position) || !doc.accessorLayout(position, layout, why)) {
@@ -202,11 +238,169 @@ namespace {
             probe.indices.resize(layout.count);
             for (uint32_t i = 0; i < (uint32_t)layout.count; i++) probe.indices[i] = i;
         }
-        if (!probe.fingerprint().sameTopology(target.fingerprint) || layout.count != target.base.size()) {
-            why = "it has " + std::to_string(layout.count) + " vertices and " + std::to_string(probe.indices.size() / 3) + " triangles in the file, not the " +
-                  std::to_string(target.base.size()) + " vertices and " + std::to_string(target.fingerprint.indexCount / 3) + " triangles painted";
+        if (probe.fingerprint().sameTopology(target.fingerprint) && layout.count == target.base.size()) return true;
+
+        const size_t count = layout.count;
+        const float scale = scaleOf();
+        const std::vector<uint32_t>& fileIndices = probe.indices;
+        if (fileIndices.size() != view.indices.size()) {
+            why = "the file has " + std::to_string(fileIndices.size() / 3) + " triangles, the painted mesh " + std::to_string(view.triangleCount());
             return false;
         }
+        for (uint32_t index : fileIndices) {
+            if (index >= count) {
+                why = "the file's indices reach past its vertices";
+                return false;
+            }
+        }
+        const std::vector<float> positions = vcFileStream(doc, primitive, "POSITION", count, 3);
+        if (positions.empty()) {
+            why = "its POSITION cannot be read";
+            return false;
+        }
+        const uint32_t painted = view.vertexCount();
+        const std::vector<float> normals = view.normals.size() == painted ? vcFileStream(doc, primitive, "NORMAL", count, 3) : std::vector<float>();
+        const std::vector<float> uv0 = view.uv0.size() == painted ? vcFileStream(doc, primitive, "TEXCOORD_0", count, 2) : std::vector<float>();
+        const std::vector<float> uv1 = view.uv1.size() == painted ? vcFileStream(doc, primitive, "TEXCOORD_1", count, 2) : std::vector<float>();
+        std::vector<float> colors = view.assetColors.size() == painted ? vcFileStream(doc, primitive, "COLOR_0", count, 4) : std::vector<float>();
+        if (colors.empty() && view.assetColors.size() == painted) {
+            // a COLOR_0 of three components reads as opaque
+            const std::vector<float> rgb = vcFileStream(doc, primitive, "COLOR_0", count, 3);
+            for (size_t v = 0; v < rgb.size() / 3; v++) colors.insert(colors.end(), {rgb[v * 3], rgb[v * 3 + 1], rgb[v * 3 + 2], 1.0f});
+        }
+
+        // what the lossiest Mesh Compression moves a value by, at most (positions: a share of the
+        // mesh's size, as its exponent is shared)
+        const Vector3 lo = view.bounds.isNull() ? Vector3() : view.bounds.getMinimum();
+        const Vector3 hi = view.bounds.isNull() ? Vector3() : view.bounds.getMaximum();
+        float extent = 0.0f;
+        for (size_t a = 0; a < 3; a++) extent = std::max(extent, std::max(std::fabs(lo[a]), std::fabs(hi[a])));
+        const float reach = std::max(1e-7f, 1e-3f * std::max(extent, (hi - lo).length()));
+        const float normalReach = 0.05f, uvReach = 0.01f, colorReach = 0.01f;
+        // the painted vertices a file vertex can be, with how far they are (each term under 1)
+        std::vector<std::vector<std::pair<uint32_t, float>>> candidates(count);
+        std::vector<uint32_t> nearby;
+        for (size_t v = 0; v < count; v++) {
+            const Vector3 p(positions[v * 3] * scale, positions[v * 3 + 1] * scale, positions[v * 3 + 2] * scale);
+            nearby.clear();
+            view.queryLogical(p, reach, nearby);
+            for (uint32_t logical : nearby) {
+                for (uint32_t m = view.memberStart[logical]; m < view.memberStart[logical + 1]; m++) {
+                    const uint32_t w = view.members[m];
+                    float score = (p - view.positions[w]).squaredLength() / (reach * reach);
+                    bool close = score <= 1.0f;
+                    auto term = [&](float distance, float limit) {
+                        close = close && distance <= limit;
+                        score += (distance * distance) / (limit * limit);
+                    };
+                    if (!normals.empty())
+                        term((Vector3(normals[v * 3], normals[v * 3 + 1], normals[v * 3 + 2]) - view.normals[w]).length(), normalReach);
+                    if (!uv0.empty()) term((Vector2(uv0[v * 2], uv0[v * 2 + 1]) - view.uv0[w]).length(), uvReach);
+                    if (!uv1.empty()) term((Vector2(uv1[v * 2], uv1[v * 2 + 1]) - view.uv1[w]).length(), uvReach);
+                    if (!colors.empty()) {
+                        const Vector4& c = view.assetColors[w];
+                        term(std::max(std::max(std::fabs(colors[v * 4] - c.x), std::fabs(colors[v * 4 + 1] - c.y)),
+                                      std::max(std::fabs(colors[v * 4 + 2] - c.z), std::fabs(colors[v * 4 + 3] - c.w))), colorReach);
+                    }
+                    if (close) candidates[v].push_back({w, score});
+                }
+            }
+        }
+        auto scoreOf = [&](uint32_t v, uint32_t w) {
+            for (const auto& [candidate, score] : candidates[v])
+                if (candidate == w) return score;
+            return -1.0f;
+        };
+
+        // Each file triangle takes the closest unused painted triangle. Twins (duplicate triangles, or
+        // vertices whose compared attributes are equal) score the same: the choice is free when their
+        // painted values are the same, and the bake stops when they are not (it would be a guess).
+        map.painted.assign(count, kVcNone);
+        std::vector<bool> used(view.triangleCount(), false);
+        size_t unmatched = 0, ambiguous = 0, splits = 0;
+        for (size_t t = 0; t < fileIndices.size() / 3; t++) {
+            const uint32_t corners[3] = {fileIndices[t * 3], fileIndices[t * 3 + 1], fileIndices[t * 3 + 2]};
+            uint32_t best = kVcNone, bestVertices[3] = {kVcNone, kVcNone, kVcNone};
+            Vector4 bestValues[3];
+            float bestScore = 0.0f;
+            bool tied = false;
+            for (const auto& [first, firstScore] : candidates[corners[0]]) {
+                for (uint32_t c = view.vertexCornerStart[first]; c < view.vertexCornerStart[first + 1]; c++) {
+                    const uint32_t corner = view.vertexCorners[c];
+                    const uint32_t triangle = corner / 3, k = corner % 3;
+                    // (a triangle reached again through another of its corners is the same one)
+                    if (used[triangle] || triangle == best) continue;
+                    const uint32_t at[3] = {corner, triangle * 3 + (k + 1) % 3, triangle * 3 + (k + 2) % 3};
+                    const uint32_t vertices[3] = {first, view.indices[at[1]], view.indices[at[2]]};
+                    const float second = scoreOf(corners[1], vertices[1]), third = scoreOf(corners[2], vertices[2]);
+                    if (second < 0.0f || third < 0.0f) continue;
+                    // a twin that keeps a file vertex on the painted vertex its other triangles chose wins
+                    float score = firstScore + second + third;
+                    for (int i = 0; i < 3; i++)
+                        if (map.painted[corners[i]] != kVcNone && map.painted[corners[i]] != vertices[i]) score += 1000.0f;
+                    Vector4 values[3];
+                    for (int i = 0; i < 3; i++) values[i] = target.cornerValue(at[i], view.indices);
+                    if (best != kVcNone && std::fabs(score - bestScore) <= 1e-4f) {
+                        for (int i = 0; i < 3; i++) tied = tied || values[i] != bestValues[i];
+                        continue;
+                    }
+                    if (best == kVcNone || score < bestScore) {
+                        best = triangle;
+                        bestScore = score;
+                        tied = false;
+                        for (int i = 0; i < 3; i++) {
+                            bestVertices[i] = vertices[i];
+                            bestValues[i] = values[i];
+                        }
+                    }
+                }
+            }
+            if (best == kVcNone) {
+                unmatched++;
+                continue;
+            }
+            if (tied) ambiguous++;
+            used[best] = true;
+            for (int i = 0; i < 3; i++) {
+                uint32_t& mapped = map.painted[corners[i]];
+                if (mapped == kVcNone) mapped = bestVertices[i];
+                else if (mapped != bestVertices[i]) splits++;
+            }
+        }
+        const std::string triangles = std::to_string(fileIndices.size() / 3);
+        if (unmatched > 0) {
+            why = std::to_string(unmatched) + " of the file's " + triangles + " triangles match no painted triangle";
+            return false;
+        }
+        if (ambiguous > 0) {
+            why = std::to_string(ambiguous) + " of the file's " + triangles + " triangles match several painted triangles of different colors";
+            return false;
+        }
+        if (splits > 0) {
+            why = std::to_string(splits) + " corners of the file put a vertex on two painted vertices";
+            return false;
+        }
+        // a vertex no triangle draws (Optimize Mesh drops it): the painted vertex its attributes
+        // equal, when every such vertex holds the same value
+        size_t undrawn = 0;
+        for (size_t v = 0; v < count; v++) {
+            if (map.painted[v] != kVcNone) continue;
+            bool single = !candidates[v].empty();
+            for (const auto& candidate : candidates[v]) single = single && target.base[candidate.first] == target.base[candidates[v][0].first];
+            if (single) map.painted[v] = candidates[v][0].first;
+            else undrawn++;
+        }
+        if (undrawn > 0) {
+            why = std::to_string(undrawn) + " of the file's vertices that no triangle draws match no single painted vertex";
+            return false;
+        }
+        map.file.assign(painted, kVcNone);
+        for (size_t v = 0; v < count; v++)
+            if (map.file[map.painted[v]] == kVcNone) map.file[map.painted[v]] = (uint32_t)v;
+        // every painted triangle has a file triangle, so a painted vertex without a file vertex is drawn
+        // by none: what it copies is never seen
+        for (uint32_t& v : map.file)
+            if (v == kVcNone) v = 0;
         return true;
     }
 
@@ -277,6 +471,11 @@ namespace {
         vcRemoveExtension(root, "extensionsUsed", "KHR_meshopt_compression");
         vcRemoveExtension(root, "extensionsRequired", "KHR_meshopt_compression");
 
+        // the import's Scale Factor is in the painted positions, not in the file's (read only when the orders differ)
+        auto scaleOf = [&]() {
+            ModelImportSettings settings;
+            return modelSettingsOf(*project, model.filename.path, settings) ? settings.resolve(ModelFamily::Desktop, project->getModelSettings()).scaleFactor : 1.0f;
+        };
         const std::vector<vc::TargetKey> merged = vcMergedFileKeys(root);
         // the meshes several nodes draw: a painted node gets its own copy
         std::map<size_t, int> meshUsers;
@@ -325,18 +524,26 @@ namespace {
                 error = where + " of '" + name + "' was painted on another version of its mesh: open the scene and save it (the colors are transferred), then export.";
                 return false;
             }
-            if (!vcFileTopologyMatches(doc, primitive, target, why)) {
-                error = where + " of '" + name + "' is not the file's " + key.describe() + " (" + why + "): the file changed since it was painted. Open and save the scene, then export.";
+            VcFileMap map;
+            if (!vcMapFile(doc, primitive, *view, target, scaleOf, map, why)) {
+                error = where + " of '" + name + "' was painted in its import's vertex order, not the file's, and does not map back to the file's " +
+                        key.describe() + ": " + why + ". Painting cooks the model again in the file's order and moves the colors onto it: bake again "
+                        "once read_console shows vertex_colors_remapped for '" + name + "'. If none comes, the file changed since it was painted: open "
+                        "and save the scene, then bake.";
                 return false;
             }
 
             const vc::SplitResult split = options.splitHardEdges && target.hasOverrides() ? vc::buildSplit(target, *view, {}) : vc::SplitResult();
             if (split.split) {
+                // the split's vertices copy file vertices (its triangles are the painted mesh's order)
+                std::vector<uint32_t> sourceVertex = split.sourceVertex;
+                if (!map.identity())
+                    for (uint32_t& v : sourceVertex) v = map.file[v];
                 GltfJson attributes = GltfJson::object();
                 for (auto it = primitive["attributes"].begin(); it != primitive["attributes"].end(); ++it) {
                     if (it.key() == "COLOR_0") continue;
                     size_t created = 0;
-                    if (!vcRemapAccessor(doc, root, bin, it.value().get<size_t>(), split.sourceVertex, created, why)) {
+                    if (!vcRemapAccessor(doc, root, bin, it.value().get<size_t>(), sourceVertex, created, why)) {
                         error = where + ": " + why;
                         return false;
                     }
@@ -347,7 +554,7 @@ namespace {
                     for (GltfJson& morph : primitive["targets"]) {
                         for (auto it = morph.begin(); it != morph.end(); ++it) {
                             size_t created = 0;
-                            if (!vcRemapAccessor(doc, root, bin, it.value().get<size_t>(), split.sourceVertex, created, why)) {
+                            if (!vcRemapAccessor(doc, root, bin, it.value().get<size_t>(), sourceVertex, created, why)) {
                                 error = where + ": " + why;
                                 return false;
                             }
@@ -359,7 +566,13 @@ namespace {
                 // levels over the old vertices no longer fit
                 if (primitive.contains("extensions") && primitive["extensions"].is_object()) primitive["extensions"].erase("JE_mesh_lods");
             }
-            primitive["attributes"]["COLOR_0"] = vcColorAccessor(root, bin, split.split ? split.values : target.base, data.format);
+            std::vector<Vector4> fileValues;
+            if (!split.split && !map.identity()) {
+                // a welded vertex's value goes to every file vertex it merged
+                fileValues.reserve(map.painted.size());
+                for (uint32_t v : map.painted) fileValues.push_back(target.base[v]);
+            }
+            primitive["attributes"]["COLOR_0"] = vcColorAccessor(root, bin, split.split ? split.values : map.identity() ? target.base : fileValues, data.format);
         }
 
         // one buffer, in the GLB; images beside the old file stay reachable from the new one

@@ -9,9 +9,12 @@
 #include "Exporter.h"
 
 #include <filesystem>
+#include <fstream>
+#include <map>
 #include <set>
 #include <string>
 #include <system_error>
+#include <vector>
 
 namespace jasperengine::editor {
 
@@ -33,6 +36,21 @@ namespace jasperengine::editor {
             exporter.config.targetDir = targetDir;
             exporter.config.developmentBuild = development;
             const bool ok = exporter.writeAndroidProjectSettings();
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
+        // a prebuilt macOS build's bundle finished in stagingDir (a placeholder player staged there first, as the
+        // runtime's is): bundle is the .app; the export's error on failure
+        static bool finalizeMacOS(Exporter& exporter, Project* project, const std::filesystem::path& stagingDir, std::filesystem::path& bundle,
+                                  std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.stagingDir = stagingDir;
+            bundle = stagingDir / (exporter.getAppName() + ".app");
+            std::filesystem::create_directories(bundle / "Contents" / "MacOS");
+            std::ofstream(bundle / "Contents" / "MacOS" / "jasperengine-player") << "player";
+            const bool ok = exporter.finalizeMacOS();
             error = exporter.getProgress().errorMessage;
             return ok;
         }
@@ -102,6 +120,20 @@ namespace jasperengine::editor {
         }
         static const char* vfxLicensePath() { return Exporter::vfxLicensePath(); }
 
+        // The notice step without optional shaders. Only Desktop also copies to a loose game folder.
+        static bool exportLicenses(Exporter& exporter, Project& project, const std::filesystem::path& targetDir,
+                                   const std::filesystem::path& destinationDir, std::string& error, ExportMode mode, bool androidCompile = false) {
+            exporter.project = &project;
+            exporter.settings = &project;
+            exporter.config.mode = mode;
+            exporter.androidCompile = androidCompile;
+            exporter.config.targetDir = targetDir;
+            exporter.config.destinationDir = destinationDir;
+            const bool ok = exporter.writeEffectLicense() && (mode != ExportMode::Desktop || exporter.copyLicenses());
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
         // the shared compile tree (S33 R8) of a Desktop build of `project` compiling `modules` (S102 D7)
         static std::filesystem::path sharedBuildCacheDir(Exporter& exporter, Project* project, const std::vector<std::string>& modules) {
             exporter.project = project;
@@ -135,6 +167,35 @@ namespace jasperengine::editor {
             exporter.result.engineLibrary = "prebuilt";
             exporter.result.engineLibraryId = id;
             exporter.fallBackFromPrebuiltEngine(reason);
+        }
+
+        // a Compile build's split symbols kept for publish prepare (S30 R23) from targetDir, the build linked on a
+        // prebuilt engine library or in the shared tree; an Android Compile build names its ABIs' packaged libraries
+        // (androidLibraries), else `executable` is the desktop one: whether the export goes on, the kept folder ("" none)
+        static bool keepBuildSymbols(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, bool prebuiltEngine,
+                                     const std::map<std::string, std::vector<std::filesystem::path>>& androidLibraries,
+                                     const std::filesystem::path& executable, std::filesystem::path& kept, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.platform = androidLibraries.empty() ? hostBuildPlatform() : BuildPlatform::Android;
+            exporter.config.targetDir = targetDir;
+            exporter.prebuiltEngine = prebuiltEngine;
+            exporter.androidLibraries = androidLibraries;
+            const bool ok = exporter.keepBuildSymbols(executable);
+            kept = exporter.buildSymbolsDir;
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
+        // a desktop build's check of its binaries (docs/specs/content-bundles.md R60, R62): whether the
+        // export goes on, its error, and what its result says the check found
+        static bool checkReleaseSymbols(Exporter& exporter, const std::vector<std::filesystem::path>& binaries, bool developmentBuild,
+                                        std::string& error, std::string& found) {
+            exporter.config.developmentBuild = developmentBuild;
+            const bool ok = exporter.checkReleaseSymbols(binaries, true, "make a Development Build");
+            error = exporter.getProgress().errorMessage;
+            found = exporter.getResult().symbolCheck;
+            return ok;
         }
     };
 

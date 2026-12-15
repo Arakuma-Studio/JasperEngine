@@ -10,7 +10,9 @@
 #include "InspectorTestCommon.h"
 
 #include "LuaBinding.h"
+#include "object/Camera.h"
 #include "object/GameObject.h"
+#include "object/ui/UIElement.h"
 #include "object/ui/HtmlUIScriptInternal.h"
 #include "object/ui/UIDataModel.h"
 #include "object/ui/UIValue.h"
@@ -391,6 +393,48 @@ TEST_F(InspectorTest, Flags){
 
     const InspectFlags ok = one(scene, entity, "#ok").flags;
     EXPECT_FALSE(ok.overflowX || ok.overflowY || ok.clipped || ok.hidden || ok.transparent || ok.offscreen || ok.zeroSize);
+}
+
+// #1078: an <img> showing a render target says so (inspect_ui's "texture"): its size and whether it
+// shows (live), waits for the camera's first pass (not-drawn), or lost its target (destroyed);
+// other elements and an unbound <img> have none
+TEST_F(InspectorTest, BoundTexture){
+    page("bound", "* { margin: 0; }\n img { width: 64px; height: 32px; }\n", "<img id=\"shot\">\n<img id=\"plain\">\n<div id=\"box\"></div>");
+    SceneFixture fixture;
+    UIDocument document = fixture.addDocument("ui/bound.html");
+    std::unique_ptr<Camera> camera(new Camera(&fixture.getScene()));
+    camera->setRenderToTexture(true);
+    camera->setFramebufferSize(48, 24);
+    ASSERT_TRUE(fixture.waitUntilLoaded());
+    Scene* scene = &fixture.getScene();
+    const Entity entity = document.getEntity();
+    EXPECT_EQ(one(scene, entity, "#shot").texture, nullptr);
+    ASSERT_TRUE(document.getElementById("shot").setTexture(camera->getFramebuffer()));
+    GpuEnvironment::drawFrames(2);
+
+    InspectElement shot = one(scene, entity, "#shot");
+    ASSERT_NE(shot.texture, nullptr);
+    EXPECT_EQ(shot.texture->width, 48);
+    EXPECT_EQ(shot.texture->height, 24);
+    EXPECT_EQ(shot.texture->state, "live");
+    EXPECT_EQ(one(scene, entity, "#plain").texture, nullptr);
+    EXPECT_EQ(one(scene, entity, "#box").texture, nullptr);
+
+    camera->setFramebufferSize(96, 24);
+    shot = one(scene, entity, "#shot");
+    ASSERT_NE(shot.texture, nullptr);
+    EXPECT_EQ(shot.texture->state, "not-drawn");
+    GpuEnvironment::drawFrames(2);
+    shot = one(scene, entity, "#shot");
+    EXPECT_EQ(shot.texture->width, 96);
+    EXPECT_EQ(shot.texture->state, "live");
+
+    camera.reset();
+    shot = one(scene, entity, "#shot");
+    ASSERT_NE(shot.texture, nullptr);
+    EXPECT_EQ(shot.texture->state, "destroyed");
+    ASSERT_TRUE(document.getElementById("shot").setTexture(nullptr));
+    EXPECT_EQ(one(scene, entity, "#shot").texture, nullptr);
 }
 
 // 7. hit test: topmost first, pointer-events: none skipped, empty outside every element

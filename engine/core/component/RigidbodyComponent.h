@@ -65,6 +65,9 @@ namespace jasperengine{
         // runtime: the leaf shape (world-scaled, in the collider's own frame) and its surface
         JPH::ShapeRefC shape = NULL;
         JPH::Ref<JoltSurfaceMaterial> surface;
+        // the surfaces of the parts with a material of their own (a MESH collider's submesh slots,
+        // a HEIGHTFIELD's terrain layers), by part; null where the part takes `surface`
+        std::vector<JPH::Ref<JoltSurfaceMaterial>> partSurfaces;
 #endif
         Vector3 position = Vector3::ZERO;
         Quaternion rotation = Quaternion::IDENTITY;
@@ -98,6 +101,9 @@ namespace jasperengine{
         // a .physicsmaterial asset path ("" = none): friction, bounciness and their combine
         // modes, over the body's material and its legacy friction / restitution
         std::string material;
+        // MESH: a .physicsmaterial per submesh slot (docs/specs/physics-gameplay-volumes.md R19),
+        // slots numbered over the source's mesh nodes in order; "" or past the list: `material`
+        std::vector<std::string> physicsMaterials;
         // also gets this collider's contact callbacks (physics-contacts), none by default
         Entity receiver = NULL_ENTITY;
 

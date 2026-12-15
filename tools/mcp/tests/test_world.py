@@ -209,6 +209,54 @@ async def test_sprite_frames_past_old_capacity(ed: Editor):
     ed.check_eq(len(sprite["frames"]), 200, "every frame is kept")
 
 
+async def test_sprite_first_image_makes_it_native(ed: Editor):
+    """#1006, #1020: a Sprite's first image (a texture or a sheet) makes it native (the image's size, following each texture and
+    frame) with the From Frame pivot; a size or pivot passed with it stands, and resize: true makes a
+    sized one native again; a native sprite's collider fits its image before any frame is drawn"""
+    sid = await scene(ed, "2d", "NativeSprites")
+    small, wide = "assets/native-small.png", "assets/native-wide.png"
+    image_file(ed, small)
+    (ed.project / wide).write_bytes(pngdiff.encode(16, 2, bytes([255, 255, 255, 255]) * 32))
+    made = await ed.call("set_sprite_frames", scene=sid, create={"name": "Native"}, texture=small)
+    ed.check(made["native"] is True and made["size"] == [8, 4] and made["pivot"] == "frame", f"the first image: {made}")
+    native = made["sprite"]["id"]
+    swapped = await ed.call("set_sprite_frames", scene=sid, entity=native, texture=wide)
+    ed.check(swapped["native"] is True and swapped["size"] == [16, 2] and swapped["pivot"] == "frame",
+             f"another image: its size, the pivot kept: {swapped}")
+    fitted = (await ed.call("edit_colliders", scene=sid, entity=native, body_type="static", add=[{"shape": "box"}]))["colliders"][0]
+
+    sized = await ed.call("set_sprite_frames", scene=sid, create={"name": "Sized"}, texture=wide, size=[16, 2], pivot="center")
+    ed.check(sized["native"] is False and sized["size"] == [16, 2] and sized["pivot"] == "center" and "native" in sized.get("next", ""),
+             f"the caller's size and pivot stand, and the result says how to go native: {sized}")
+    reference = (await ed.call("edit_colliders", scene=sid, entity=sized["sprite"]["id"], body_type="static",
+                               add=[{"shape": "box"}]))["colliders"][0]
+    ed.check(all(abs(a - b) < 1e-4 for p, q in zip(fitted["points"], reference["points"]) for a, b in zip(p, q)),
+             f"the native sprite's collider fits its 16 x 2 image: {fitted['points']} against {reference['points']}")
+    again = await ed.call("set_sprite_frames", scene=sid, entity=sized["sprite"]["id"], resize=True)
+    ed.check(again["native"] is True and again["size"] == [16, 2], f"resize: true makes it native: {again}")
+
+    # set_properties and create_entity: the same rule, the values' own size or pivot standing
+    bare = (await ed.call("create_entity", scene=sid, type="sprite", name="Bare"))["entity_id"]
+    await ed.call("set_properties", scene=sid, entity=bare, values={"mesh": {"submeshes[0].material.baseColorTexture": small}})
+    got = (await ed.call("get_entity", scene=sid, entity=bare, components=["sprite"]))["components"]["sprite"]
+    ed.check(got["width"] == 0 and got["height"] == 0 and got["pivotPreset"] == "frame", f"set_properties' first image: {got}")
+    kept = (await ed.call("create_entity", scene=sid, type="sprite", name="Kept",
+                          values={"sprite": {"width": 64, "height": 64}, "mesh": {"submeshes[0].material.baseColorTexture": small}}))["entity_id"]
+    got = (await ed.call("get_entity", scene=sid, entity=kept, components=["sprite"]))["components"]["sprite"]
+    ed.check(got["width"] == 64 and got["pivotPreset"] == "bottom_left", f"create_entity's own size stands: {got}")
+
+    # #1020, the reporter's call: a Sprite made, then a plain texture given as its sheet at 100 pixels per
+    # unit: native, From Frame (the image's centre), drawn at the image's size over the PPU
+    city = (await ed.call("create_entity", scene=sid, type="sprite", name="City"))["entity_id"]
+    await ed.call("set_properties", scene=sid, entity=city, values={"sprite": {"sheet": wide, "pixelsPerUnit": 100}})
+    got = (await ed.call("get_entity", scene=sid, entity=city, components=["sprite"]))["components"]["sprite"]
+    ed.check(got["width"] == 0 and got["height"] == 0 and got["pivotPreset"] == "frame", f"a first sheet makes it native, From Frame: {got}")
+    points = (await ed.call("edit_colliders", scene=sid, entity=city, body_type="static", add=[{"shape": "box"}]))["colliders"][0]["points"]
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    ed.check(abs(min(xs) + 0.08) < 1e-4 and abs(max(xs) - 0.08) < 1e-4 and abs(min(ys) + 0.01) < 1e-4 and abs(max(ys) - 0.01) < 1e-4,
+             f"16 x 2 pixels at 100 per unit around its centre: {points}")
+
+
 async def test_collider_fields_are_checked(ed: Editor):
     """edit_colliders refuses a field its shapes do not take, naming the one they do, instead of
     fitting the box and dropping it (#577: get_entity's width/height/depth/position set nothing)"""
@@ -269,3 +317,24 @@ async def test_unknown_property_names_the_nested_one(ed: Editor):
     ed.check("submeshes[i].material.sortPriority" in msg and "sortingOrder" in msg, f"the keys it meant: {msg}")
     await ed.call("set_properties", scene=sid, entity=entity, values={"mesh": {"submeshes[0].material.sortPriority": 2,
                                                                                 "sortingOrder": 3}})
+
+
+async def test_script_list_names_its_tools(ed: Editor):
+    """script.scripts is set through the script tools: set_properties names them, never "did you mean
+    'scripts'?" for "scripts" (#991), with no script attached yet and with one; a script's own
+    property is still set here"""
+    sid = await scene(ed, "2d", "ScriptRoute")
+    entity = (await ed.call("create_entity", scene=sid, name="Patrol"))["entity_id"]
+    await ed.call("add_component", scene=sid, entity=entity, component="script")
+    entry = {"type": "lua", "path": "scripts/Patrol.lua"}
+    for attached in (False, True):
+        msg = await ed.call("set_properties", scene=sid, entity=entity, values={"script": {"scripts": [entry]}}, expect_error=True)
+        ed.check("did you mean 'scripts'" not in msg and "attach_script" in msg and "set_script_properties" in msg,
+                 f"attached={attached}: {msg}")
+        if not attached:
+            await ed.call("create_script", kind="lua", name="Patrol", scene=sid, entity=entity, content=(
+                'local Patrol = {\n    properties = {\n        { name = "speed", type = "float", default = 3.0 },\n    }\n}\nreturn Patrol\n'))
+    await ed.call("set_properties", scene=sid, entity=entity, values={"script": {"scripts[0].speed": 5}})
+    scripts = (await ed.call("list_scripts", scene=sid, entity=entity))["scripts"]
+    ed.check_eq(len(scripts), 1, f"{scripts}")
+    ed.check_eq(next(p["value"] for p in scripts[0]["properties"] if p["name"] == "speed"), 5, f"{scripts}")

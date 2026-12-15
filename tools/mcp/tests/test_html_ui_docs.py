@@ -420,7 +420,14 @@ async def play_checks(ed: Editor):
     # pointer pass-through: a pointer listener on the HUD document makes its page take the clicks
     status = await text_of(ed, "Menu", "#status")
     await lua(ed, prelude("HUD") + fragment("lua", "menu:contains(target)"))
-    await click(ed, "Menu", "#settings")
+    # a target under it fails, naming the page (#1074: it was clicked silently where the HUD took it)
+    r = await ed.call_raw("send_input", {"events": [{"type": "mouse", "action": "click", "target": "#settings", "document": "Menu"}],
+                                         "frames_after": 3})
+    ed.check(r.is_error and "under the page (<html>) of " in r.text and "hud.html, which takes the pointer" in r.text, f"the listening HUD page covers #settings: {r.text}")
+    centre = await lua(ed, """local r = object('Menu', 'UIDocument'):getElementById('settings'):getBoundingClientRect()
+        return r.x + r.width / 2, r.y + r.height / 2""")
+    await ed.call("send_input", events=[{"type": "mouse", "action": "click", "x": centre[0], "y": centre[1]}], space="canvas",
+                  frames_after=3)
     ed.check_eq(await text_of(ed, "Menu", "#status"), status, "the listening HUD page took the click")
     await click(ed, "HUD", "#heal")
     ed.check_eq(await lua(ed, "return object('HUD', 'UIDocument'):getDataModel('hud').health"), [45],

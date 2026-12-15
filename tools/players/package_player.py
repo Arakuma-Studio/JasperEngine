@@ -15,6 +15,7 @@ has the plain id):
                               and page; a macOS bundle)
     android/ | ios/           the platform template (R13, R14)
     licenses/                 <lib>-LICENSE of every library the player links (engine/notices.json)
+                              and CORTAO-LICENSE.txt for the renderer's embedded lookup table
     symbols/                  the player's debug information (--symbols: the .debug of a stripped
                               Linux player, Android's unstripped libraries); never staged into a build,
                               archived on its own as jasperengine-player-<id>-<version>-symbols.zip
@@ -49,6 +50,8 @@ REPO = Path(__file__).resolve().parents[2]
 WEB_TEMPLATE = REPO / "engine/platform/emscripten/web"
 ANDROID_TEMPLATE = REPO / "engine/platform/android/player"
 VARIANTS = REPO / "engine/player/variants.json"
+CORTAO_LICENSE = REPO / "engine/shaderlib/LICENSE.CORTAO.txt"
+CORTAO_LICENSE_NAME = "CORTAO-LICENSE.txt"
 
 
 def variant_of(name: str) -> dict:
@@ -122,6 +125,9 @@ def notices(features: list[str]) -> tuple[list[str], list[tuple[Path, str]], str
     libraries = module.player_libraries(REPO, features)
     manifest = module.player_manifest(REPO, features)
     text = module.third_party_notices(REPO, features)
+    # The table ships in the player itself, even in variants without runtime shaders.
+    manifest.append((CORTAO_LICENSE, CORTAO_LICENSE_NAME))
+    text += f"CORTAO: occluder lookup table, MIT, Copyright (c) 2026 Daniel Isheden (licenses/{CORTAO_LICENSE_NAME}).\n"
     return libraries, manifest, text
 
 
@@ -282,6 +288,8 @@ def package(args: argparse.Namespace) -> Path:
         if symbols.is_dir():
             symbol_archive = zip_dir / f"jasperengine-player-{runtime_id}-{info['engineVersion']}-symbols.zip"
             with zipfile.ZipFile(symbol_archive, "w", zipfile.ZIP_DEFLATED) as zipped:
+                # Some platforms ship the complete unstripped library here.
+                zipped.write(CORTAO_LICENSE, f"licenses/{CORTAO_LICENSE_NAME}")
                 for path in sorted(symbols.rglob("*")):
                     if path.is_file() and not path.is_symlink():
                         zipped.write(path, path.relative_to(symbols).as_posix())

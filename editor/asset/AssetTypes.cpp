@@ -101,6 +101,8 @@ namespace {
             // Presets (scene-check-presets-build-content R6): one component's values, editor-only; the
             // file holds no GUID, its .meta does
             {{AssetType::Preset, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".preset"}},
+            // Post-processing Profiles (docs/specs/scene-rendering-controls.md R2): the file holds no GUID, its .meta does
+            {{AssetType::PostProcessingProfile, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".postprofile"}},
         };
         return table;
     }

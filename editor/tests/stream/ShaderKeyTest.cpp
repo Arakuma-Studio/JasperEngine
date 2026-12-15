@@ -76,9 +76,9 @@ namespace {
     // S52's pixel-art batching inputs ('Sfx', 'Sfr', 'Spv'), bits 49-51, T5's foliage ('Cin', 'Wnd',
     // 'Dth'), bit 52, T3's terrain holes ('Thl'), bit 53, T4's Terrain World ('Twd'), bit 54, S50's
     // tile frame clamp ('Tcl'), bit 55, S78's Light Steps ('Lst'), bits 56-59, V1's Vertex Color
-    // Draw Mode view ('Vcv', 'Vcs', 'Vk1', 'Vk2'), and bits 60-62, S105's baked lighting field and
-    // light patterns ('Bk1', 'Bk2', 'Lpt')
-    const uint64_t meshValidMask = 0x7FFFFFFFFFFFFFFFULL;
+    // Draw Mode view ('Vcv', 'Vcs', 'Vk1', 'Vk2'), bits 60-62, S105's baked lighting field and
+    // light patterns ('Bk1', 'Bk2', 'Lpt'), and bit 63, the material channel Draw Modes' view ('Mcv')
+    const uint64_t meshValidMask = 0xFFFFFFFFFFFFFFFFULL;
     // every MESH bit but 5: the valid mask before Stochastic Tiling
     const uint64_t meshMaskWithoutBit5 = 0xFFFFFFDFULL;
 
@@ -208,12 +208,15 @@ TEST(ShaderKey, SpecsTakeSixtyFourBitMasks) {
 // ---- (b) normalization
 
 TEST(ShaderKeyNormalize, StripsUnnamedBitsKeepsTheRest) {
-    // MESH: every bit past 62 (S105's 'Lpt') goes; bit 5 (Stochastic Tiling) stays: a stale
-    // 'Pcf' of an old file is cleared where files are read (Stream), not here
+    // MESH: every bit is named since 'Mcv' took 63, so nothing goes; bit 5 (Stochastic Tiling)
+    // stays: a stale 'Pcf' of an old file is cleared where files are read (Stream), not here
     EXPECT_EQ(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, ~0ULL)),
               ShaderPool::getShaderKey(ShaderType::MESH, meshValidMask));
     EXPECT_EQ(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(5) | shaderPropertyBit(63) | 0x41)),
-              ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(5) | 0x41));
+              ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(5) | shaderPropertyBit(63) | 0x41));
+    // DEPTH: a bit past its last name goes
+    EXPECT_EQ(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::DEPTH, shaderPropertyBit(63) | 0x1)),
+              ShaderPool::getShaderKey(ShaderType::DEPTH, 0x1));
     // the high shadow filters ('Shq', S10) only with shadows ('Shw', bit 4)
     const uint64_t shq = ShaderPool::getShadowsHQProperty();
     EXPECT_EQ(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, shq | 0x41)),
@@ -420,8 +423,10 @@ TEST(ShaderKeyNames, ExistingVariantsKeepTheirNames) {
         {ShaderType::MESH, (1u << 3) | (1u << 28) | (1u << 29), "mesh_PucVtlLc4"},
         {ShaderType::MESH, (1u << 3) | (1u << 30), "mesh_PucL16"},
         {ShaderType::MESH, meshMaskWithoutBit5, "mesh_UltUv1Uv2PucShwNorNmpTanVc3Vc4TxrFogSkiMtaMnrMtgTerIstIblMirSaoL2dS2dAmsAopIfdTpbVtlLc4L16Pcl"},
+        // bit 63, the last: the editor's material channel view (scene-rendering-controls D8)
+        {ShaderType::MESH, 0x41 | shaderPropertyBit(63), "mesh_UltNorMcv"},
         // bits past the count add nothing
-        {ShaderType::MESH, 0x41 | shaderPropertyBit(63), "mesh_UltNor"},
+        {ShaderType::DEPTH, shaderPropertyBit(40), "depth"},
         // bits 36-39, S57's lighting: Tiled lights, capsule and contact shadows, Order Independent
         {ShaderType::MESH, 0x41 | shaderPropertyBit(36), "mesh_UltNorTil"},
         {ShaderType::MESH, 0x51 | shaderPropertyBit(37), "mesh_UltShwNorCap"},
@@ -457,7 +462,7 @@ TEST(ShaderKeyNames, ExistingVariantsKeepTheirNames) {
         {ShaderType::VFX_SCREEN, 0xF, "vfxscreen_FlsImpLinTon"},
         // bit 5, a '?' while it was retired, is Stochastic Tiling
         {ShaderType::MESH, 0x41 | (1u << 5), "mesh_UltStoNor"},
-        {ShaderType::MESH, meshValidMask, "mesh_UltUv1Uv2PucShwStoNorNmpTanVc3Vc4TxrFogSkiMtaMnrMtgTerIstIblMirSaoL2dS2dAmsAopIfdTpbVtlLc4L16PclLtcShqVatVabTilCapCtsOitLfdAuiWexWwkDloPxsSfxSfrSpvCinWndDthThlTwdTclLstVcvVcsVk1Vk2Bk1Bk2Lpt"},
+        {ShaderType::MESH, meshValidMask, "mesh_UltUv1Uv2PucShwStoNorNmpTanVc3Vc4TxrFogSkiMtaMnrMtgTerIstIblMirSaoL2dS2dAmsAopIfdTpbVtlLc4L16PclLtcShqVatVabTilCapCtsOitLfdAuiWexWwkDloPxsSfxSfrSpvCinWndDthThlTwdTclLstVcvVcsVk1Vk2Bk1Bk2LptMcv"},
         {ShaderType::DEPTH, 0x3, "depth_TexSki"},
         {ShaderType::DEPTH, 0x3FFF, "depth_TexSkiMtaMnrMtgTerIstAmsIfdNorVc3Vc4Uv1Txr"},
         {ShaderType::DEPTH, 0x7FFF, "depth_TexSkiMtaMnrMtgTerIstAmsIfdNorVc3Vc4Uv1TxrSto"},
@@ -469,6 +474,7 @@ TEST(ShaderKeyNames, ExistingVariantsKeepTheirNames) {
         {ShaderType::SKYBOX, 0, "sky"},
         {ShaderType::SKYBOX, 1, "sky_Pcl"},
         {ShaderType::SSAO, 0, "ssao"},
+        {ShaderType::SSAO_BLUR, 0, "ssaoblur"},
         {ShaderType::SHADOW2D, 0, "shadow2d"},
         {ShaderType::BLIT, 0, "blit"},
         {ShaderType::BLIT, 0x1FFF, "blit_FxaCabPixCrtEdgGrnShpLutVigDthBlmBlrScl"},
@@ -493,6 +499,45 @@ TEST(ShaderKeyNames, ExistingVariantsKeepTheirNames) {
     EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::UI_EFFECT, 1, effect), "uieffect_fx_stripes_Flt");
     EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::UI_EFFECT, 0, effect), "uieffect_fx_stripes");
     EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::UI_EFFECT, 3, effect), "uieffect_fx_stripes_FltStp");
+}
+
+// The build can contain Classic and CORTAO together. Only the renderer can switch the whole
+// chain to Classic because its resource layout differs, so a file cannot stand in for another.
+TEST(ShaderKey, CortaoVariantsKeepDistinctFilesAndRoundTrip) {
+    auto check = [](ShaderType type, uint64_t properties, const std::string& name) {
+        SCOPED_TRACE(name);
+        const ShaderKey key = ShaderPool::getShaderKey(type, properties);
+        EXPECT_EQ(ShaderPool::getShaderStr(type, properties), name);
+        EXPECT_EQ(ShaderPool::normalizeKey(key), key);
+        EXPECT_TRUE(ShaderPool::getFallbackProperties(type, properties).empty());
+        ShaderKey parsed;
+        ASSERT_TRUE(ShaderPool::parseShaderStr(name, parsed));
+        EXPECT_EQ(parsed, key);
+    };
+    const char* counts[] = {"C08", "C12", "C16"};
+    for (int quality = 0; quality < 3; ++quality) {
+        for (uint64_t options : {0u, 8u, 16u, 24u}) {
+            const std::string name = std::string("ssao_") + counts[quality] + (options & 8 ? "Pyr" : "") + (options & 16 ? "Bnt" : "");
+            check(ShaderType::SSAO, shaderPropertyBit(quality) | options, name);
+        }
+    }
+    const char* passes[] = {"Flt", "Rdc", "Tmp", "Pub", "His"};
+    for (int bit = 0; bit < 5; ++bit)
+        check(ShaderType::SSAO_BLUR, shaderPropertyBit(bit), std::string("ssaoblur_") + passes[bit]);
+}
+
+TEST(ShaderKey, GBufferKeepsVertexOcclusionWithoutALattice) {
+    const uint64_t occlusion = shaderPropertyBit(29);
+    for (bool rgba : {false, true}) {
+        const uint64_t properties = ShaderPool::getGBufferMeshProperties(
+            false, true, false, false, false, false, false, false, false, false, false, false, !rgba, rgba);
+        EXPECT_EQ(properties, shaderPropertyBit(1) | shaderPropertyBit(rgba ? 13 : 12));
+        const ShaderKey key = ShaderPool::getShaderKey(ShaderType::GBUFFER, properties | occlusion);
+        EXPECT_EQ(ShaderPool::normalizeKey(key), key);
+        EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::GBUFFER, key.properties), rgba ? "gbuffer_NorVc4Vao" : "gbuffer_NorVc3Vao");
+        for (uint64_t fallback : ShaderPool::getFallbackProperties(ShaderType::GBUFFER, key.properties | shaderPropertyBit(16)))
+            EXPECT_EQ(fallback & key.properties, key.properties);
+    }
 }
 
 // T5 AC44: appended bits; a shader file on disk names these, so nothing may renumber them

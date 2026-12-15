@@ -49,13 +49,6 @@ using namespace jasperengine::test;
 
 namespace {
 
-    constexpr uint32_t PREFAB_ID = 9100;
-    constexpr uint32_t OTHER_PREFAB_ID = 9101;
-    constexpr uint32_t STREAM_PREFAB_ID = 9102;
-    constexpr uint32_t SHORT_PREFAB_ID = 9103;
-    constexpr uint32_t LEGACY_PREFAB_ID = 9104;
-    constexpr uint32_t PARENT_PREFAB_ID = 9105;
-
     // one particle of 20 units at the emitter, alive for a long time, drawn as a square (the old
     // points' look the golden has): an effect that does not loop
     std::string sparkleEffect(const std::string& color){
@@ -112,31 +105,31 @@ namespace {
     protected:
         void SetUp() override{
             InspectorTestBase::SetUp();
-            PrefabManager::registerPrefab(PREFAB_ID, "fx/sparkle.prefab", [](Scene* scene, Entity root){
+            PrefabManager::registerPrefab("fx/sparkle.prefab", [](Scene* scene, Entity root){
                 return makeSparkle(scene, root, "[0, 1, 0, 1]");
             });
-            PrefabManager::registerPrefab(OTHER_PREFAB_ID, "fx/red.prefab", [](Scene* scene, Entity root){
+            PrefabManager::registerPrefab("fx/red.prefab", [](Scene* scene, Entity root){
                 return makeSparkle(scene, root, "[1, 0, 0, 1]");
             });
             // a looping stream: 60 particles a second, each alive for 10 seconds
-            PrefabManager::registerPrefab(STREAM_PREFAB_ID, "fx/stream.prefab", [](Scene* scene, Entity root){
+            PrefabManager::registerPrefab("fx/stream.prefab", [](Scene* scene, Entity root){
                 return makeSystem(scene, root, R"({"version": 1, "duration": 1, "looping": true, "maxParticles": 1000, "modules": [
                     {"type": "main", "startLifetime": 10, "startSpeed": 0, "startSize": 4, "startColor": [1, 1, 1, 1]},
                     {"type": "emission", "rateOverTime": 60},
                     {"type": "renderer"}]})");
             });
             // one particle that lives half a second: done soon after it plays
-            PrefabManager::registerPrefab(SHORT_PREFAB_ID, "fx/short.prefab", [](Scene* scene, Entity root){
+            PrefabManager::registerPrefab("fx/short.prefab", [](Scene* scene, Entity root){
                 return makeSystem(scene, root, R"({"version": 1, "duration": 0.2, "looping": false, "maxParticles": 1, "modules": [
                     {"type": "main", "startLifetime": 0.5, "startSpeed": 0, "startSize": 8, "startColor": [1, 1, 1, 1]},
                     {"type": "emission", "rateOverTime": 0, "bursts": [{"time": 0, "count": 1}]},
                     {"type": "renderer"}]})");
             });
-            PrefabManager::registerPrefab(LEGACY_PREFAB_ID, "fx/legacy.prefab", [](Scene* scene, Entity root){
+            PrefabManager::registerPrefab("fx/legacy.prefab", [](Scene* scene, Entity root){
                 return makeLegacySparkle(scene, root);
             });
             // a parent that draws nothing and spawns one sparkle at birth, from the child's own Renderer
-            PrefabManager::registerPrefab(PARENT_PREFAB_ID, "fx/parent.prefab", [](Scene* scene, Entity root){
+            PrefabManager::registerPrefab("fx/parent.prefab", [](Scene* scene, Entity root){
                 return makeSystem(scene, root, R"({"version": 1, "duration": 1, "looping": false, "maxParticles": 1,
                     "subEmitters": [{"trigger": "birth", "effect": "fx/ui-child.particles", "emitCount": 1}],
                     "modules": [

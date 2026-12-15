@@ -5,6 +5,9 @@
 #include "particles/ParticleEffectCodec.h"
 #include "particles/ParticleModules.h"
 #include "ParticleTestEffects.h"
+#include "serialization/codecs/CustomCodecs.h"
+#include "TestSystem.h"
+#include "support/TestTempDir.h"
 
 #include "AllocationCounter.h"
 
@@ -12,6 +15,9 @@
 
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -127,7 +133,8 @@ TEST(ParticleEffectCodec, Validation){
         {R"({"version": 1, "modules": [{"type": "lasers"}]})", "modules[0].type"},
         {R"({"version": 1, "modules": [{"type": "noise"}, {"type": "noise"}]})", "modules[1].type"},
         {R"({"version": 1, "modules": [{"type": "main", "enabled": false}]})", "main.enabled"},
-        {R"({"version": 1, "modules": [{"type": "main", "startLifetime": 0}]})", "main.startLifetime"},
+        // (a lifetime under the shortest is read raised: StartLifetimeUnderTheShortestReadsRaised)
+        {R"({"version": 1, "modules": [{"type": "main", "startLifetime": 200000}]})", "main.startLifetime"},
         {R"({"version": 1, "modules": [{"type": "main", "startSize": {"mode": "curve"}}]})", "main.startSize.curve"},
         {R"({"version": 1, "modules": [{"type": "main", "startSpeed": {"mode": "sometimes"}}]})", "main.startSpeed.mode"},
         {R"({"version": 1, "modules": [{"type": "main", "startSpeed": {"mode": "curve", "curve": [[0.5, 1], [0.2, 2]]}}]})", "main.startSpeed.curve[1]"},
@@ -162,6 +169,96 @@ TEST(ParticleEffectCodec, Validation){
             found = found || (d.severity == Diagnostic::Severity::Error && d.path == c.path);
         EXPECT_TRUE(found) << c.json << "\nexpected an error at " << c.path << ", got:\n" << ParticleEffectCodec::format(diagnostics);
     }
+}
+
+namespace {
+
+    // the message of the first error at `path`, empty when there is none
+    std::string codecErrorAt(const char* json, const std::string& path){
+        ParticleEffectDocument doc;
+        std::vector<Diagnostic> diagnostics;
+        ParticleEffectCodec::read(json, doc, diagnostics);
+        for (const Diagnostic& d : diagnostics){
+            if (d.severity == Diagnostic::Severity::Error && d.path == path) return d.message;
+        }
+        return std::string();
+    }
+
+}
+
+// #1102: a range message says the rule ("must be within"), the value found and, for a curve
+// value, its mode and the key that leaves the range ("its values are within 0.001 and 100000"
+// read as if being inside it were the fault)
+TEST(ParticleEffectCodec, RangeMessagesSayTheRuleAndWhatWasFound){
+    const std::string constants = codecErrorAt(
+        R"({"version": 1, "modules": [{"type": "main", "startSize": {"mode": "twoConstants", "constant": -1, "constantMax": 2}}]})", "main.startSize");
+    EXPECT_NE(constants.find("must be within 0 and "), std::string::npos) << constants;
+    EXPECT_NE(constants.find("; found Random Between Two Constants -1 to 2"), std::string::npos) << constants;
+
+    const std::string curve = codecErrorAt(
+        R"({"version": 1, "modules": [{"type": "main", "startSize": {"mode": "curve", "curve": [[0, 1, 0, 0], [1, -0.5, 0, 0]]}}]})", "main.startSize");
+    EXPECT_NE(curve.find("must be within 0 and "), std::string::npos) << curve;
+    EXPECT_NE(curve.find("; found Curve -0.5 to 1 (curve[1] gives -0.5)"), std::string::npos) << curve;
+
+    const std::string single = codecErrorAt(R"({"version": 1, "duration": 0})", "duration");
+    EXPECT_EQ(single, "must be within 0.05 and 100000; found 0");
+
+    const std::string keyTime = codecErrorAt(
+        R"({"version": 1, "modules": [{"type": "main", "startColor": {"mode": "gradient", "gradient": {"colorKeys": [[2, 1, 1, 1]]}}}]})",
+        "main.startColor.gradient.colorKeys[0]");
+    EXPECT_EQ(keyTime, "a key time must be within 0 and 1; found 2");
+}
+
+// #1102: Unity stores a Start Lifetime of 0 or 0.0001 (Random Between Two Constants 0.0001 to 2
+// in the effects that failed); a stored effect reads with the shortest the format takes, with
+// one warning saying so, where it used to not read at all (the system then played nothing). A
+// particle that short dies in its first tick either way. An edit is still refused.
+TEST(ParticleEffectCodec, StartLifetimeUnderTheShortestReadsRaised){
+    ParticleEffectDocument doc;
+    std::vector<Diagnostic> diagnostics;
+    ASSERT_TRUE(ParticleEffectCodec::read(
+        R"({"version": 1, "modules": [{"type": "main", "startLifetime": {"mode": "twoConstants", "constant": 0.0001, "constantMax": 2}}]})",
+        doc, diagnostics)) << ParticleEffectCodec::format(diagnostics);
+    EXPECT_EQ(doc.main.startLifetime.mode, CurveMode::TwoConstants);
+    EXPECT_FLOAT_EQ(doc.main.startLifetime.constant, 0.001f);
+    EXPECT_FLOAT_EQ(doc.main.startLifetime.constantMax, 2.0f);
+    ASSERT_EQ(diagnostics.size(), 1u) << ParticleEffectCodec::format(diagnostics);
+    EXPECT_EQ(diagnostics[0].severity, Diagnostic::Severity::Warning);
+    EXPECT_EQ(diagnostics[0].path, "main.startLifetime");
+    EXPECT_EQ(diagnostics[0].code, "start_lifetime_raised");
+    EXPECT_EQ(diagnostics[0].message, "must be within 0.001 and 100000; found Random Between Two Constants 0.0001 to 2; "
+                                      "read as Random Between Two Constants 0.001 to 2");
+
+    diagnostics.clear();
+    ASSERT_TRUE(ParticleEffectCodec::read(R"({"version": 1, "modules": [{"type": "main", "startLifetime": 0}]})", doc, diagnostics))
+        << ParticleEffectCodec::format(diagnostics);
+    EXPECT_FLOAT_EQ(doc.main.startLifetime.constant, 0.001f);
+
+    // a curve: its keys under the shortest are raised, flat; the rest stays
+    diagnostics.clear();
+    ASSERT_TRUE(ParticleEffectCodec::read(
+        R"({"version": 1, "modules": [{"type": "main", "startLifetime": {"mode": "curve", "curve": [[0, 4, 0, 0], [1, 0, 0, 0]], "multiplier": 0.5}}]})",
+        doc, diagnostics)) << ParticleEffectCodec::format(diagnostics);
+    ASSERT_EQ(doc.main.startLifetime.curve.keys.size(), 2u);
+    EXPECT_FLOAT_EQ(doc.main.startLifetime.curve.keys[0].value, 4.0f);
+    EXPECT_GE(doc.main.startLifetime.curve.keys[1].value * doc.main.startLifetime.multiplier, 0.001f);
+    ASSERT_EQ(diagnostics.size(), 1u) << ParticleEffectCodec::format(diagnostics);
+    EXPECT_EQ(diagnostics[0].message, "must be within 0.001 and 100000; found Curve 0 to 2 (curve[1] gives 0); read as Curve 0.001 to 2");
+
+    // an edit gets the rule, not a raised value
+    ParticleEffectDocument edited;
+    const std::string before = ParticleEffectCodec::write(edited);
+    diagnostics.clear();
+    EXPECT_FALSE(ParticleEffectCodec::applyMergePatch(edited, nlohmann::ordered_json::parse(R"({"modules": {"main": {"startLifetime": 0}}})"), diagnostics));
+    EXPECT_EQ(ParticleEffectCodec::write(edited), before);
+    bool refused = false;
+    for (const Diagnostic& d : diagnostics){
+        if (d.severity == Diagnostic::Severity::Error && d.path == "main.startLifetime"){
+            refused = true;
+            EXPECT_EQ(d.message, "must be within 0.001 and 100000; found Constant 0");
+        }
+    }
+    EXPECT_TRUE(refused) << ParticleEffectCodec::format(diagnostics);
 }
 
 TEST(ParticleEffectCodec, UnknownFieldsWarn){
@@ -324,6 +421,47 @@ TEST(ParticleEffectCodec, LimitVelocityForDragWarnsWhenItClamps){
     EXPECT_EQ(warnings(R"("drag": 0.5, "dampen": 0)"), 0u);
     EXPECT_EQ(warnings(R"("drag": 0.5, "limit": 10)"), 0u);
     EXPECT_EQ(warnings(R"("limit": 3, "dampen": 0.5)"), 0u) << "a limit on its own is what it was added for";
+}
+
+// #1003: an effect main's Unity importer wrote into a project whose assets folder is "assets" names
+// its texture "assets/fx/textures/flame.png", which a game reads as assets/assets/fx/...: every load
+// of the document (a .particles file or a scene's inline effect, a cooked scene, an exported one)
+// reads it without the first "assets/" when only that names a file. A path that names a file as it
+// is (a folder really named "assets") is kept.
+TEST(ParticleEffectCodec, AnAssetsFolderTwiceIsReadWithoutIt){
+    test::TestTempDir dir("particles_assets_twice");
+    const std::filesystem::path assets = dir.path() / "assets";
+    std::filesystem::create_directories(assets / "fx" / "textures");
+    std::ofstream(assets / "fx" / "textures" / "flame.png") << "png";
+    std::filesystem::create_directories(assets / "assets" / "kept");
+    std::ofstream(assets / "assets" / "kept" / "smoke.png") << "png";
+    test::TestSystem::get().setAssetPath(assets.string());
+
+    ParticleEffectDocument broken;
+    broken.renderer.texture = "assets/fx/textures/flame.png";
+    broken.renderer.trailTexture = "assets/kept/smoke.png";
+    const std::string text = ParticleEffectCodec::write(broken);
+
+    ParticleEffectDocument read;
+    std::vector<Diagnostic> diagnostics;
+    ASSERT_TRUE(ParticleEffectCodec::read(text, read, diagnostics)) << ParticleEffectCodec::format(diagnostics);
+    EXPECT_EQ(read.renderer.texture, "fx/textures/flame.png") << "a .particles file, an inline effect";
+    EXPECT_EQ(read.renderer.trailTexture, "assets/kept/smoke.png") << "a folder named assets";
+
+    ParticleEffectDocument exported;
+    ASSERT_TRUE(readEffectText(text, exported));
+    EXPECT_EQ(exported.renderer.texture, "fx/textures/flame.png") << "an exported scene's inline effect";
+
+    jasperengine::cook::StringTable strings;
+    jasperengine::cook::Writer w(strings, [](Entity e) { return static_cast<uint32_t>(e); });
+    jasperengine::cook::Codec<ParticleEffectDocument>::write(w, broken);
+    const std::vector<std::string> names = strings.strings();
+    jasperengine::cook::Reader r(std::span<const uint8_t>(w.data().data(), w.data().size()), names, [](uint32_t id) { return static_cast<Entity>(id); });
+    ParticleEffectDocument cooked;
+    jasperengine::cook::Codec<ParticleEffectDocument>::read(r, cooked);
+    EXPECT_EQ(cooked.renderer.texture, "fx/textures/flame.png") << "a cooked scene's inline effect";
+
+    test::TestSystem::get().setAssetPath("");
 }
 
 }  // namespace ParticleEffectCodecTest_cpp

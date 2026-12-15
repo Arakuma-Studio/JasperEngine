@@ -10,7 +10,16 @@
 #include <gtest/gtest.h>
 
 #include "Project.h"
+#include "command/CommandHandle.h"
+#include "command/CommandHistory.h"
+#include "command/type/CreatePrefabCmd.h"
+#include "command/type/DeleteEntityCmd.h"
 #include "command/type/DeleteFileCmd.h"
+#include "command/type/ImportPrefabCmd.h"
+#include "command/type/PropertyCmd.h"
+#include "Stream.h"
+#include "TempDir.h"
+#include "support/EditorTestSupport.h"
 #include "window/HierarchyWindow.h"
 #include "window/GameWindow.h"
 #include "Workspace.h"
@@ -21,6 +30,7 @@
 #include "manager/ObjectManager.h"
 #include "component/Transform.h"
 #include "component/CameraComponent.h"
+#include "component/PrefabComponent.h"
 #include "component/RectTransformComponent.h"
 #include "component/TextComponent.h"
 #include "component/TextEffectComponent.h"
@@ -54,6 +64,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -100,6 +111,25 @@ namespace jasperengine::editor {
             return project.findSceneProjectByScene(scene);
         }
 
+        // a session whose played scene a load has already replaced (retired): the next load builds it anew
+        static void beginRetiredSession(Project& project, uint32_t playedSceneId) {
+            auto session = std::make_shared<Project::PlaySession>();
+            session->mainSceneId = playedSceneId;
+            project.activePlaySession = session;
+        }
+
+        // SceneManager.loadScene of the played scene in Play: what that load replaced is retired
+        // (retireReplacedRuntimeScenes), then the load factory builds the stack; the played scene's copy
+        static SceneProject* loadPlayedAgain(Project& project) {
+            std::shared_ptr<Project::PlaySession> session = project.activePlaySession;
+            session->retiredRuntimeScenes.insert(session->retiredRuntimeScenes.end(), session->runtimeScenes.begin(),
+                                                 session->runtimeScenes.end());
+            session->runtimeScenes.clear();
+            std::vector<size_t> stack;
+            if (!project.buildRuntimeSceneStack(session->mainSceneId, stack) || stack.empty()) return nullptr;
+            return project.runtimeOf(session->runtimeScenes[stack.front()]);
+        }
+
         // persistence: the session's DontDestroyOnLoad scene, the editor's side of a move
         static void markStarted(Project& project) {
             project.activePlaySession->startupSucceeded.store(true);
@@ -115,6 +145,20 @@ namespace jasperengine::editor {
         }
         static uint32_t inspectedScene(Project& project) {
             return project.selectedSceneForProperties;
+        }
+        // a scene of the played stack whose scripts already ran (Play's start, before finalizeStart)
+        static void addStartedScene(Project& project, uint32_t sceneId) {
+            for (Project::PlayRuntimeScene& entry : project.activePlaySession->runtimeScenes) {
+                entry.initialized = true;
+            }
+            Project::PlayRuntimeScene entry;
+            entry.sourceSceneId = sceneId;
+            entry.initialized = true;
+            entry.scriptsRan = true;
+            project.activePlaySession->runtimeScenes.push_back(entry);
+        }
+        static void finalizeStart(Project& project, SceneProject* played) {
+            project.finalizeStart(played, project.activePlaySession->runtimeScenes);
         }
         static void cleanup(Project& project) {
             project.cleanupPlaySession(project.activePlaySession);
@@ -381,6 +425,134 @@ TEST(PlayedScene, NoSceneLeavesTheProjectWhilePlaying) {
     fs::remove_all(dir);
 }
 
+// ---- the played scene loaded again (SceneManager.loadScene of the current scene) -------------
+
+namespace {
+
+    std::vector<std::string> childNames(Scene* scene, Entity parent) {
+        std::vector<std::string> names;
+        auto transforms = scene->getComponentArray<Transform>();
+        for (size_t i = 0; i < transforms->size(); i++) {
+            if (transforms->getComponentFromIndex(i).parent == parent) names.push_back(scene->getEntityName(transforms->getEntity(i)));
+        }
+        std::sort(names.begin(), names.end());
+        return names;
+    }
+
+    Entity childNamed(Scene* scene, Entity parent, const std::string& name) {
+        auto transforms = scene->getComponentArray<Transform>();
+        for (size_t i = 0; i < transforms->size(); i++) {
+            const Entity entity = transforms->getEntity(i);
+            if (transforms->getComponentFromIndex(i).parent == parent && scene->getEntityName(entity) == name) return entity;
+        }
+        return NULL_ENTITY;
+    }
+
+    std::set<Entity> branchOf(Scene* scene, Entity root) {
+        std::set<Entity> branch{root};
+        auto transforms = scene->getComponentArray<Transform>();
+        for (bool grew = true; grew;) {
+            grew = false;
+            for (size_t i = 0; i < transforms->size(); i++) {
+                const Entity entity = transforms->getEntity(i);
+                if (!branch.count(entity) && branch.count(transforms->getComponentFromIndex(i).parent)) {
+                    branch.insert(entity);
+                    grew = true;
+                }
+            }
+        }
+        return branch;
+    }
+
+}
+
+// #1048: the Play snapshot holds every prefab instance's members already, with the scene's overrides
+// and removals; the copy a load of the played scene builds from it has each member once, as at Play
+// start, load after load. One instance under a GameObject (the report's), one at the root.
+TEST(PlayedScene, LoadedAgainHasEachPrefabInstanceMemberOnce) {
+    jasperengine::editor::test::ensureEngine();
+    struct AsyncLoadingRestore { bool was = Engine::isAsyncLoading(); ~AsyncLoadingRestore() { Engine::setAsyncLoading(was); } } asyncRestore;
+    Engine::setAsyncLoading(false);
+    jasperengine::test::TempDir dir;
+    const fs::path root = dir.path() / "project";
+    fs::create_directories(root / ".jasperengine");
+    std::ofstream(root / "project.yaml") << "name: playedreload\n";
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(root, false));
+    std::string error;
+    const uint32_t sceneId = project.createSceneNow("Level", SceneType::SCENE_3D, {}, false, UnsavedChoice::Discard, &error);
+    SceneProject* level = project.getScene(sceneId);
+    ASSERT_NE(level, nullptr) << error;
+    Scene* scene = level->scene;
+    CommandHistory* history = CommandHandle::get(sceneId);
+
+    auto add = [&](const std::string& name, Entity parent) {
+        const Entity entity = scene->createEntity();
+        scene->setEntityName(entity, name);
+        Transform transform;
+        transform.parent = parent;
+        scene->addComponent<Transform>(entity, transform);
+        level->entities.push_back(entity);
+        return entity;
+    };
+    const fs::path prefabPath = "prefabs/Dou.prefab";
+    const Entity rootInstance = add("Dou", NULL_ENTITY);
+    add("Body", rootInstance);
+    add("Shadow", rootInstance);
+    add("Hat", rootInstance);
+    history->addCommandNoMerge(new CreatePrefabCmd(&project, sceneId, prefabPath, Stream::encodeEntity(rootInstance, scene, &project, level)));
+    ASSERT_TRUE(project.isPrefabInstanceRoot(sceneId, rootInstance));
+
+    const Entity player = add("Player", NULL_ENTITY);
+    ImportPrefabCmd* import = new ImportPrefabCmd(&project, sceneId, prefabPath, player);
+    ASSERT_TRUE(history->addCommandNoMerge(import));
+    const Entity nested = import->getRootEntity();
+    ASSERT_NE(nested, NULL_ENTITY);
+    // the scene's override of one member, and a member removed from this instance
+    const Entity shadow = childNamed(scene, nested, "Shadow");
+    ASSERT_NE(shadow, NULL_ENTITY);
+    ASSERT_TRUE(history->addCommandNoMerge(new PropertyCmd<Vector3>(&project, sceneId, shadow, ComponentType::Transform, "position", Vector3(3, 4, 0))));
+    const Entity hat = childNamed(scene, nested, "Hat");
+    ASSERT_NE(hat, NULL_ENTITY);
+    ASSERT_TRUE(history->addCommandNoMerge(new DeleteEntityCmd(&project, sceneId, hat)));
+    ASSERT_EQ(childNames(scene, nested), (std::vector<std::string>{"Body", "Shadow"}));
+    ASSERT_EQ(childNames(scene, rootInstance), (std::vector<std::string>{"Body", "Hat", "Shadow"}));
+
+    // Play start's snapshot (Project::preparePlayStartup), then two loads of the played scene
+    level->playStateSnapshot = Stream::encodePlaySnapshot(nullptr, level);
+    PlaySessionTestAccess::beginRetiredSession(project, sceneId);
+    for (int load = 1; load <= 2; load++) {
+        SceneProject* copy = PlaySessionTestAccess::loadPlayedAgain(project);
+        ASSERT_NE(copy, nullptr) << "load " << load;
+        ASSERT_NE(copy, level);
+        Scene* played = copy->scene;
+        // the same GameObjects with the same ids (the copy's own Scene: a load builds a new one)
+        EXPECT_EQ(childNames(played, nested), (std::vector<std::string>{"Body", "Shadow"})) << "load " << load;
+        EXPECT_EQ(childNames(played, rootInstance), (std::vector<std::string>{"Body", "Hat", "Shadow"})) << "load " << load;
+        EXPECT_EQ(childNames(played, player), childNames(scene, player)) << "load " << load;
+        EXPECT_EQ(branchOf(played, player), branchOf(scene, player)) << "load " << load;
+        EXPECT_EQ(branchOf(played, rootInstance), branchOf(scene, rootInstance)) << "load " << load;
+        EXPECT_EQ(copy->entities.size(), level->entities.size()) << "load " << load;
+        // the scene's override holds
+        const Entity playedShadow = childNamed(played, nested, "Shadow");
+        ASSERT_EQ(playedShadow, shadow) << "load " << load;
+        EXPECT_EQ(played->getComponent<Transform>(playedShadow).position, Vector3(3, 4, 0)) << "load " << load;
+        // the instance roots still name their prefab
+        for (Entity instanceRoot : {nested, rootInstance}) {
+            const PrefabComponent* link = played->findComponent<PrefabComponent>(instanceRoot);
+            ASSERT_NE(link, nullptr) << "load " << load;
+            EXPECT_EQ(fs::path(link->path), prefabPath) << "load " << load;
+        }
+    }
+
+    PlaySessionTestAccess::cleanup(project);
+    level = project.getScene(sceneId);
+    ASSERT_NE(level, nullptr);
+    level->playStateSnapshot = YAML::Node();
+    jasperengine::editor::test::closeProject(project);
+}
+
 // ---- persistence: the DontDestroyOnLoad scene of a Play session ------------------------------
 
 TEST(PersistentPlayScene, HierarchyRowAndSelectionFollowTheMove) {
@@ -446,6 +618,53 @@ TEST(PersistentPlayScene, HierarchyRowAndSelectionFollowTheMove) {
     PlaySessionTestAccess::cleanup(project);
     findScene(project, 910)->scene = nullptr;
     delete played;
+    for (size_t i = 0; i < previousScenes.size(); i++) {
+        if (i == 0) Engine::setScene(previousScenes[i]);
+        else Engine::addSceneLayer(previousScenes[i]);
+    }
+}
+
+// #1081: a DontDestroyOnLoad in the init of the played stack's child scene (a popup singleton in
+// the UI scene) makes the persistent scene before Play's start adds that child as a layer; the
+// start puts the persistent scene back above it (Lua API guide 2.8.1), as an exported game's
+// first load does (PersistenceTest.LayerOrder)
+TEST(PersistentPlayScene, StaysAboveThePlayedStacksChildScenes) {
+    Project project;
+    Scene* played = new Scene();
+    Scene* child = new Scene();
+    addScene(project, 920, "Boot");
+    addScene(project, 921, "BootUI");
+    SceneProject* boot = findScene(project, 920);
+    boot->scene = played;
+    boot->sceneType = SceneType::SCENE_3D;
+    boot->childScenes.push_back(ChildSceneRef{921, true});
+    SceneProject* bootUI = findScene(project, 921);
+    bootUI->scene = child;
+    bootUI->sceneType = SceneType::SCENE_UI;
+    PlaySessionTestAccess::beginSession(project, 920);
+    PlaySessionTestAccess::addStartedScene(project, 921);
+    findScene(project, 920)->playState = ScenePlayState::PLAYING;
+    const std::vector<Scene*> previousScenes = Engine::getSceneLayers();
+    Engine::removeAllScenes();
+    Engine::setScene(played);
+
+    // the child's scripts ran: their DontDestroyOnLoad made the persistent scene
+    SceneManager::setPersistentSceneFactory([&project]() { return PlaySessionTestAccess::createPersistent(project); }, [](Scene*) {});
+    Scene* persistent = SceneManager::ensurePersistentScene();
+    ASSERT_NE(persistent, nullptr);
+
+    PlaySessionTestAccess::finalizeStart(project, findScene(project, 920));
+    EXPECT_EQ(Engine::getSceneLayers(), (std::vector<Scene*>{played, child, persistent}))
+        << "the persistent scene draws above the child scene's UI";
+
+    Engine::removeAllScenes();
+    PlaySessionTestAccess::cleanup(project);
+    SceneManager::setPersistentSceneFactory(nullptr, nullptr);
+    EXPECT_EQ(SceneManager::getPersistentScene(), nullptr);
+    findScene(project, 920)->scene = nullptr;
+    findScene(project, 921)->scene = nullptr;
+    delete played;
+    delete child;
     for (size_t i = 0; i < previousScenes.size(); i++) {
         if (i == 0) Engine::setScene(previousScenes[i]);
         else Engine::addSceneLayer(previousScenes[i]);
@@ -789,7 +1008,7 @@ TEST(PlayPause, HeldFramesKeepTheSmoothStartAndTheFrameAfterIsCapped) {
 // pieces again: on Pause, on each Step and on Resume they were destroyed and made anew, and what the
 // game did to them was gone
 TEST(PlayPause, SplinePrefabPiecesStayAsTheGameLeftThem) {
-    PrefabManager::registerPrefab(953101, "playpause/post.prefab", [](Scene* scene, Entity root){
+    PrefabManager::registerPrefab("playpause/post.prefab", [](Scene* scene, Entity root){
         if (!scene->findComponent<Transform>(root)) scene->addComponent<Transform>(root, Transform());
     });
     Project project;

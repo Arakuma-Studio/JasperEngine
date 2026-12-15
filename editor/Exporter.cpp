@@ -9,7 +9,14 @@
 #include "component/Joint3DComponent.h"
 #include "component/Rigidbody2DComponent.h"
 #include "component/RigidbodyComponent.h"
+#include "component/ScriptComponent.h"
 #include "Exporter.h"
+
+#include "bundle/BundleContentCipher.h"
+#include "bundle/ContentKeyVaultWriter.h"
+#include "bundle/ContentProtection.h"
+#include "bundle/BundleExport.h"
+#include "bundle/LuaApiScan.h"
 #include "test/GameTests.h"
 #include "titleart/TitleArtExport.h"
 #include "titleart/fonts/WebFontDecode.h"
@@ -35,6 +42,9 @@
 #include "audio/AudioImport.h"
 #include "audio/AudioImportRegistry.h"
 #include "audio/MonoWavCook.h"
+#include "audio/AudioCook.h"
+#include "model/ModelCookCache.h"
+#include "audio/AudioImportSettings.h"
 #include "shader/ShaderWarmup.h"
 #include "shader/ShaderVariantCollector.h"
 #include "player/PlayerModules.h"
@@ -728,15 +738,6 @@ namespace {
         plist.insert(dictEnd, text);
     }
 
-    // App Transport Security from Project Settings > Player > Allow Insecure HTTP. Apple ignores
-    // NSAllowsArbitraryLoads when NSAllowsLocalNetworking is there too, so only one is written:
-    // arbitrary loads (any http://, localhost included) or local networking alone.
-    void writeAppTransportSecurity(std::string& plist, bool allowInsecureHttp) {
-        replacePlistDictValue(plist, "NSAppTransportSecurity", allowInsecureHttp
-            ? "\t\t<key>NSAllowsArbitraryLoads</key>\n\t\t<true/>\n"
-            : "\t\t<key>NSAllowsLocalNetworking</key>\n\t\t<true/>\n");
-    }
-
     std::array<int, 4> parseWindowsVersion(const std::string& value) {
         std::array<int, 4> parts{1, 0, 0, 0};
         size_t start = 0;
@@ -1255,6 +1256,11 @@ bool editor::Exporter::prepareNativePlugins() {
     return true;
 }
 
+std::string editor::Exporter::desktopDataIdentifier(const Project& settings, const std::string& projectName) {
+    const std::string identifier = settings.getApplicationIdentifier();
+    return toStorageId(identifier != ApplicationSettings{}.identifier ? identifier : projectName);
+}
+
 bool editor::Exporter::prepareBuildProfileSettings() {
     settingsHolder.reset();
     settings = project;
@@ -1392,6 +1398,10 @@ void editor::Exporter::runExport() {
             project->endGeneratedExport();
         }
     } generatedGuard(project);
+    // an export of this Exporter before (a bundle's) restricts nothing of this one
+    bundleCook.reset();
+    // nor does a protection a player build decided, unless this is that build's compile (R50)
+    if (!holdFinish) protection.reset();
 
     if (project && !checkRootsPinned()) return;
 
@@ -1440,6 +1450,14 @@ void editor::Exporter::runExport() {
     // Build Settings > Development Build, whichever front end exports
     if (project)
         config.developmentBuild = config.developmentBuild || settings->isDevelopmentBuild();
+    // content-bundles R50: protection is a player build's (Build Settings > Build, build_project mode
+    // player); this export would ship the content readable, so it is refused rather than made
+    if (project && !holdFinish && (config.mode == ExportMode::Desktop || config.mode == ExportMode::Web) &&
+        protectionLevel(settings->isProtectContent(), config.developmentBuild || config.buildType == "Debug", BuildMethod::Compile) != ProtectionLevel::None) {
+        setError("This project has Protect Content, which a player build applies: build it from Build Settings > Build (build_project mode "
+                 "player), make a Development Build, or turn Protect Content off (Project Settings > Player > Build)");
+        return;
+    }
     const bool buildMode = !shaderGenerationOnly && config.mode != ExportMode::SourceCode;
 
     // The cooked scenes describe the FBX imports that ship, so none may change mid-export
@@ -1500,7 +1518,30 @@ void editor::Exporter::runExport() {
     // converts none (S98 REQ-32)
     project->importFbxModels();
     if (isCancelled()) { setError("Build cancelled"); return; }
+    // content-bundles R11: a Compile build and a source export ship base and the Include In Build
+    // bundles as a prebuilt build does: each cooked alone for its manifest, in a cache folder of its
+    // own (this export's folders are not touched), then this export restricted to their union.
+    // Without a signing key nothing changes (R7)
+    std::vector<CookedBundle> embedded;
+    uint64_t embeddedStamp = 0;
+    if (bundlekeys::hasSigningKey(project->getProjectPath())) {
+        const fs::path buildTarget = config.targetDir;
+        const ShaderOutputFormat buildShaders = config.shaderOutputFormat;
+        const std::set<ShaderBackend> buildBackends = config.selectedBackends;
+        const fs::path buildContent = contentDir;
+        config.targetDir = project->getProjectInternalPath() / "export" / "bundle-embed";
+        config.shaderOutputFormat = ShaderOutputFormat::Binary;
+        // a manifest names one shader language: the first backend this export builds for
+        config.selectedBackends = {buildBackends.empty() ? ShaderBackend::GLCore : *buildBackends.begin()};
+        const bool prepared = prepareEmbeddedBundles(embedded, embeddedStamp);
+        config.targetDir = buildTarget;
+        config.shaderOutputFormat = buildShaders;
+        config.selectedBackends = buildBackends;
+        contentDir = buildContent;
+        if (!prepared) return;
+    }
     if (!loadAndCookAllScenes()) return;
+    warnScriptShaderVariants();
     if (!checkMissingAssets()) return;
     resolveShaderKeys();
     if (isCancelled()) { setError("Build cancelled"); return; }
@@ -1541,6 +1582,7 @@ void editor::Exporter::runExport() {
     if (!copyCustomShaderSources()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!writeCompiledContent()) return;
+    if (!embedded.empty() && !writeEmbeddedBundles(embedded, embeddedStamp)) return;
     measureBuildContent(getExportProjectRoot() / "content");
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyCppScripts()) return;
@@ -1564,7 +1606,27 @@ void editor::Exporter::runExport() {
     if (!writeEffectLicense()) return;
     if (config.mode == ExportMode::SourceCode) {
         if (isCancelled()) { setError("Build cancelled"); return; }
+        // Xcode enumerates the cooked resource folders, including the staged notices.
+        if (!writeAppleProjectSettings()) return;
         if (!collectSourceResourcePack()) return;
+    }
+
+    // content-bundles R50: a protected web Compile build preloads one encrypted pack instead of its
+    // content trees (engine/CMakeLists.txt: protected/content.jpak); none is left from an earlier build
+    if (buildMode && config.mode == ExportMode::Web) {
+        std::error_code ec;
+        removeAllNoFollow(getExportProjectRoot() / "protected", ec);
+        if (protection) {
+            if (isCancelled()) { setError("Build cancelled"); return; }
+            const fs::path layout = config.targetDir / "web-protected";
+            removeAllNoFollow(layout, ec);
+            contentDir = layout;
+            fs::create_directories(getExportProjectRoot() / "protected", ec);
+            if (!stageProtectedLayout(layout, {"je-cooked/desktop", "je-cooked/mobile", "je-cooked/android_etc2"}) ||
+                !protectCompiledContent(getExportProjectRoot() / "protected" / "content.jpak", true))
+                return;
+            for (const char* tree : {"assets", "lua", "content"}) removeAllNoFollow(getExportProjectRoot() / tree, ec);
+        }
     }
 
     if (buildMode && androidCompile) {
@@ -1594,7 +1656,7 @@ void editor::Exporter::runExport() {
         if (!collected) return;
         if (isCancelled()) { setError("Build cancelled"); return; }
         // the copied executable is final here (nothing when Code Signing is off)
-        if (config.mode == ExportMode::Desktop && hostBuildPlatform() == BuildPlatform::Windows && !signWindowsBuild(config.destinationDir, false)) return;
+        if (config.mode == ExportMode::Desktop && hostBuildPlatform() == BuildPlatform::Windows && !signWindowsBuild(config.destinationDir)) return;
 
         if (config.mode == ExportMode::Web && config.webMultithreaded) {
             // the same project again, with pthreads, in a build tree of its own
@@ -1761,10 +1823,17 @@ void editor::Exporter::resolveShaderKeys() {
             } else {
                 // the list every consumer shares (Project::collectBuildShaderKeys): each scene's saved
                 // keys and, where it is loaded, what its objects were loaded with and what its content needs
-                // now (a save writes no loaded state: Project::collectSavedShaderKeys)
-                project->collectBuildShaderKeys(keys, &deadForks);
+                // now (a save writes no loaded state: Project::collectSavedShaderKeys); the bundles'
+                // scenes alone when the build makes bundles (content-bundles R4)
+                project->collectBuildShaderKeys(keys, &deadForks, bundleCook ? &bundleCook->scenes : nullptr);
             }
-            keys = project->finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks);
+            if (bundleCook && !bundleCook->base && config.shaderKeysOverride.empty()) {
+                // what every build ships, the additions and the warm-up list are base's (R4)
+                ShaderVariantCollector::addDirectionalOnlyTwins(keys);
+                for (ShaderKey key : config.shaderExclusions) keys.erase(ShaderPool::normalizeKey(key));
+            } else {
+                keys = project->finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks);
+            }
             collected.set_value();
         } catch (...) {
             collected.set_exception(std::current_exception());
@@ -1877,7 +1946,7 @@ std::vector<std::string> editor::Exporter::compiledModules() const {
 std::vector<std::string> editor::Exporter::settingsModules(const Project& settings, const Project& project) {
     // what Project Settings allow (the HTML UI, its video, the sound layer and Terrain Worlds have no
     // switch of their own)
-    std::vector<std::string> modules = {"htmlui", "video", "soundlayer", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx"};
+    std::vector<std::string> modules = {"htmlui", "video", "soundlayer", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx", "bundles"};
     if (settings.isRuntimeShadersEnabled()) modules.push_back("runtimeshaders");
     if (project.isPhysics3DEnabled()) modules.push_back("physics3d");
     if (project.isPhysics2DEnabled()) modules.push_back("physics2d");
@@ -2887,8 +2956,12 @@ bool editor::Exporter::loadAndCookAllScenes() {
             std::vector<uint32_t> temporarilyLoaded;
             auto& scenes = project->getScenes();
 
-            // Imports done before this export reload into the open scenes first
+            // Imports done before this export reload into the open scenes first; what the reloads
+            // since the last export dropped of the scenes' values is in the build's report
             bool imported = project->flushFbxReloads(importError);
+            for (const std::string& line : project->takeModelReloadWarnings()) {
+                warn("W-MODEL-PARTS-RESET", line);
+            }
 
             // Load all unloaded scenes (opened=false to avoid UI side-effects)
             for (size_t i = 0; imported && i < scenes.size(); i++) {
@@ -2978,6 +3051,15 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     shippedScenes.insert(involved.begin(), involved.end());
                 }
             }
+            // content-bundles R8, R11: the bundles' scenes, within a profile's list (spec 8: the
+            // profile applies first). No scene id is 0: it keeps the set from meaning "every scene"
+            if (imported && bundleCook) {
+                std::set<uint32_t> bundleScenes;
+                for (uint32_t id : bundleCook->scenes)
+                    if (shippedScenes.empty() || shippedScenes.count(id)) bundleScenes.insert(id);
+                if (bundleScenes.empty()) bundleScenes.insert(0);
+                shippedScenes = std::move(bundleScenes);
+            }
             // R12: nothing a shipped scene uses is excluded (a game would miss it at runtime)
             if (imported && !contentFilter.empty()) {
                 project->getAssetIndex().waitUntilReady();
@@ -2996,7 +3078,8 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 std::string cookError;
                 bool cooked = false;
                 project->withUnsavedPrefabStages([&]() {
-                    cooked = cook::SceneCooker::cookProject(project, cookedFiles, cookedPrefabs, cookError, shippedScenes.empty() ? nullptr : &shippedScenes);
+                    cooked = cook::SceneCooker::cookProject(project, cookedFiles, cookedPrefabs, cookError, shippedScenes.empty() ? nullptr : &shippedScenes,
+                                                            bundleCook ? &bundleCook->prefabGuids : nullptr);
                 });
                 if (!cooked) {
                     importError = "Cooking the scenes: " + cookError;
@@ -3017,6 +3100,26 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     const UIDocumentComponent& document = documents->getComponentFromIndex(d);
                     if (!document.filename.empty()) {
                         htmlUIDocuments.push_back({sceneProject.name, sceneProject.scene->getEntityName(documents->getEntity(d)), document.filename});
+                    }
+                }
+            }
+
+            // content-bundles R9, R21: the C++ script classes of the bundles' scenes, and the
+            // properties those scenes set on each attached Lua script (its pack key: lua/ and its path
+            // from the Lua root), with the kinds the scripts' declarations are read with
+            bundleScriptClasses.clear();
+            bundleSceneProperties.clear();
+            for (const auto& sceneProject : scenes) {
+                if (!bundleCook || !sceneProject.scene || !sceneProject.inBuild || !shipsScene(sceneProject.id)) continue;
+                for (const SceneScriptSource& script : sceneProject.cppScripts)
+                    if (!script.className.empty()) bundleScriptClasses.insert(script.className);
+                auto components = sceneProject.scene->getComponentArray<ScriptComponent>();
+                for (size_t c = 0; c < components->size(); c++) {
+                    for (const ScriptEntry& entry : components->getComponentFromIndex(c).scripts) {
+                        if (entry.type != ScriptType::LUA || entry.path.path.empty()) continue;
+                        const std::string key = "lua/" + FileUtils::pathToGenericUtf8(FileUtils::pathFromUtf8(entry.path.path).lexically_normal());
+                        std::map<std::string, std::string>& assigned = bundleSceneProperties[key];
+                        for (const ScriptProperty& property : entry.properties) assigned.emplace(property.name, scriptPropertyKind(property));
                     }
                 }
             }
@@ -3111,18 +3214,39 @@ bool editor::Exporter::loadAndCookAllScenes() {
             // loaded (a source export keeps every module its settings allow: its user's code may
             // use any)
             moduleUsageKnown = false;
+            scriptShaderNeeds.clear();
             voxelKeptGenerators.clear();
             voxelTerrainBases.clear();
             tileRulesShipped.clear();
             tileRulesKnown = false;
             if (imported) {
                 ModuleScan shipped = ModuleUsageDetector::collect(project);
-                // S34 reads what a Build Profile ships: its scenes, and the scripts and documents it keeps
-                if (buildProfile) {
+                // S34 reads what a Build Profile ships: its scenes, and the scripts and documents it
+                // keeps; and the content of the bundles a build ships, their prefabs among it
+                if (buildProfile || bundleCook) {
                     std::set<std::string> leftOutScenes;
                     for (const SceneProject& scene : scenes)
                         if (!shipsScene(scene.id)) leftOutScenes.insert("scene " + scene.name);
-                    auto excluded = [this](const ModuleSource& source) { return contentFilter.excludes(source.path); };
+                    if (bundleCook) {
+                        // a prefab's content is labelled "prefab <its path>" (ModuleUsageDetector::collect)
+                        for (const ModuleContent& content : shipped.contents) {
+                            if (content.label.rfind("prefab ", 0) != 0) continue;
+                            if (!bundleCook->prefabGuids.count(project->getPrefabGuid(FileUtils::pathFromUtf8(content.label.substr(7)))))
+                                leftOutScenes.insert(content.label);
+                        }
+                    }
+                    auto outsideBundles = [this](const std::string& path) {
+                        return bundleCook && !bundleCook->files.count(FileUtils::pathToGenericUtf8(FileUtils::pathFromUtf8(path).lexically_normal()));
+                    };
+                    auto dropOutside = [&outsideBundles](std::vector<std::string>& paths) {
+                        paths.erase(std::remove_if(paths.begin(), paths.end(), outsideBundles), paths.end());
+                    };
+                    dropOutside(shipped.cueClips);
+                    dropOutside(shipped.dialogues);
+                    dropOutside(shipped.visualEffects);
+                    auto excluded = [this, &outsideBundles](const ModuleSource& source) {
+                        return contentFilter.excludes(source.path) || outsideBundles(source.path);
+                    };
                     shipped.luaScripts.erase(std::remove_if(shipped.luaScripts.begin(), shipped.luaScripts.end(), excluded), shipped.luaScripts.end());
                     shipped.documents.erase(std::remove_if(shipped.documents.begin(), shipped.documents.end(), excluded), shipped.documents.end());
                     shipped.contents.erase(std::remove_if(shipped.contents.begin(), shipped.contents.end(),
@@ -3159,6 +3283,17 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 if (config.mode != ExportMode::SourceCode) {
                     moduleUsage = ModuleUsageDetector::analyze(shipped);
                     moduleUsageKnown = true;
+                }
+                // Runtime Shader Compilation off: what the scripts can ask for besides what the build
+                // cooks (W-SCRIPT-SHADER-VARIANTS). Strip Engine Code off keeps every module without
+                // reading the scripts, so they are read for this alone
+                if (!settings->isRuntimeShadersEnabled()) {
+                    if (moduleUsageKnown && shipped.stripEngineCode) {
+                        scriptShaderNeeds = moduleUsage.evidenceOf("runtimeshaders");
+                    } else {
+                        shipped.stripEngineCode = true;
+                        scriptShaderNeeds = ModuleUsageDetector::analyze(shipped).evidenceOf("runtimeshaders");
+                    }
                 }
             }
 
@@ -3350,6 +3485,19 @@ bool editor::Exporter::copyGenerated() {
     // the C++ scripts' entry points, from the scripts of the scenes as they were cooked
     if (!writeOrFail(generatedDst / "scene_scripts.cpp", Generator::sceneScriptsSource(project->getProjectPath(), buildCppScripts))) return false;
     cppExportedPaths.insert("scene_scripts.cpp");
+    // content-bundles R59: a protected Compile build's own key routine, generated for this build
+    // (its stamp and keys); a build without Protect Content compiles none, from an earlier build or not
+    if (protection && protection->level == ProtectionLevel::Stronger) {
+        jasperengine::bundle::VaultContext context;
+        context.stamp = protection->stamp;
+        context.packKeyId = jasperengine::bundle::ownKeyId(protection->keys.front().key);
+        const vaultwriter::KeyRoutine routine = vaultwriter::generateKeyRoutine(context, protection->keys, protection->certificates);
+        if (!writeOrFail(generatedDst / "content_keys.cpp", vaultwriter::keyRoutineSource(routine))) return false;
+        cppExportedPaths.insert("content_keys.cpp");
+    } else {
+        std::error_code ec;
+        fs::remove(generatedDst / "content_keys.cpp", ec);
+    }
     return true;
 }
 
@@ -3434,7 +3582,22 @@ bool editor::Exporter::writeAssetMap() {
 }
 
 bool editor::Exporter::writeDataAssetIndex() {
-    const DataAsset::Index index = DataAssets::buildIndex(project);
+    DataAsset::Index index = DataAssets::buildIndex(project);
+    // content-bundles R26: a bundle's index lists its own Data Assets, classes and enums (the
+    // player merges the indexes of the bundles it runs)
+    if (bundleCook) {
+        const AssetIndex::Roots roots = project->getAssetRoots();
+        auto shipped = [&](const std::string& root, const std::string& path) {
+            return !strippingPlan.outsideRestriction(root.empty() ? path : root + "/" + path);
+        };
+        for (auto it = index.classes.begin(); it != index.classes.end();) {
+            std::vector<std::string>& assets = it->second.assets;
+            assets.erase(std::remove_if(assets.begin(), assets.end(), [&](const std::string& asset) { return !shipped(roots.assetsDir, asset); }),
+                         assets.end());
+            it = assets.empty() && !shipped(roots.luaDir, it->second.module) ? index.classes.erase(it) : std::next(it);
+        }
+        for (auto it = index.enums.begin(); it != index.enums.end();) it = shipped(roots.luaDir, it->second) ? std::next(it) : index.enums.erase(it);
+    }
     // a class that does not ship leaves its assets without methods or defaults: the game cannot load them
     for (const auto& [name, info] : index.classes) {
         const fs::path module = project->getLuaPath() / FileUtils::pathFromUtf8(info.module);
@@ -3573,6 +3736,15 @@ bool editor::Exporter::writeTitleArtRuntime() {
         editor::getEditorHost().enqueueMainThreadTask([this, &plan, &prebaked, &fonts, &cooked3D, &cook3D, &settingsError, &settingsFailed, &done, first, assetsDst, &platforms, &families]() {
             if (first) {
                 plan = planTitleArtExport(project);
+                // content-bundles R8: the titles of the bundles' scenes and prefabs only
+                if (bundleCook) {
+                    auto outside = [this](const std::string& title) { return strippingPlan.outsideRestriction(title); };
+                    plan.instances.erase(std::remove_if(plan.instances.begin(), plan.instances.end(),
+                                                        [&](const TitleArtShippedInstance& instance) { return outside(instance.title); }),
+                                         plan.instances.end());
+                    for (std::set<std::string>* titles : {&plan.runtimeTitles, &plan.bakedTitles})
+                        for (auto it = titles->begin(); it != titles->end();) it = outside(*it) ? titles->erase(it) : std::next(it);
+                }
                 // the fonts first: the prebakes are keyed by the documents the player reads (relinked to the subsets)
                 fonts = shipTitleArtFonts(project, plan, assetsDst);
             }
@@ -3855,6 +4027,15 @@ bool editor::Exporter::gatherSpriteAtlases(const std::vector<std::string>& platf
         setError("Cannot export: the Sprite Atlas " + gathered.error);
         return false;
     }
+    // content-bundles R8: the sheets and atlases of the bundles' textures only
+    if (bundleCook) {
+        const std::string assetsRoot = project->getAssetRoots().assetsDir;
+        auto outside = [&](const std::string& assetPath) { return strippingPlan.outsideRestriction(assetsRoot.empty() ? assetPath : assetsRoot + "/" + assetPath); };
+        for (auto it = gathered.sheets.begin(); it != gathered.sheets.end();) it = outside(it->first) ? gathered.sheets.erase(it) : std::next(it);
+        gathered.inputs.erase(std::remove_if(gathered.inputs.begin(), gathered.inputs.end(),
+                                             [&](const sprite::AtlasBuildInput& input) { return outside(input.atlasPath); }),
+                              gathered.inputs.end());
+    }
     textureSheetFiles = gathered.sheets;
     // what scripts and UI documents say (a texture a script loads by path ships whatever sprites do)
     std::vector<std::string> codeTexts;
@@ -4017,7 +4198,9 @@ bool editor::Exporter::cookTextures() {
 }
 
 bool editor::Exporter::writeLocalization() {
-    const l10n::CookResult cooked = l10n::cookLocalization(project->getProjectPath(), project->getLocalizationSettings(), getExportProjectRoot() / "assets");
+    // content-bundles R48: a bundle carries its own String Tables and no others
+    const l10n::CookResult cooked = l10n::cookLocalization(project->getProjectPath(), project->getLocalizationSettings(), getExportProjectRoot() / "assets",
+                                                           0, bundleCook ? &bundleCook->stringTables : nullptr);
     for (const std::string& line : cooked.warnings) {
         const size_t colon = line.find(": ");
         warn(colon == std::string::npos ? std::string("W-L10N") : line.substr(0, colon), colon == std::string::npos ? line : line.substr(colon + 2));
@@ -4067,11 +4250,16 @@ bool editor::Exporter::writeVisualEffects() {
 
 bool editor::Exporter::writeAudioImports() {
     std::vector<std::string> problems;
-    const std::map<std::string, ClipImportSettings> clips = AudioImportRegistry::collect(*project, problems);
-    const std::string text = AudioImportRegistry::exportText(clips);
+    std::map<std::string, ClipImportSettings> clips = AudioImportRegistry::collect(*project, problems);
+    // content-bundles R26: a bundle's index lists its own clips (the player merges the indexes)
+    if (bundleCook) {
+        const std::string assetsRoot = project->getAssetRoots().assetsDir;
+        for (auto it = clips.begin(); it != clips.end();)
+            it = strippingPlan.outsideRestriction(assetsRoot.empty() ? it->first : assetsRoot + "/" + it->first) ? clips.erase(it) : std::next(it);
+    }
     for (const std::string& problem : problems) warn("W-AUDIO-IMPORT", "import settings not exported: " + problem);
     // Force To Mono: a shipped PCM or float WAV is rewritten mono from its source (the same bytes every
-    // export); other formats ship as they are and fold at run time
+    // export); other formats fold at run time unless the audio cook re-encodes them below
     cookedAudioSizes.clear();
     for (const auto& [clip, clipSettings] : clips) {
         if (!clipSettings.forceMono) continue;
@@ -4090,6 +4278,8 @@ bool editor::Exporter::writeAudioImports() {
         }
         cookedAudioSizes["assets/" + clip] = {clip, (uint64_t)original.size()};
     }
+    if (!cookAudio(clips)) return false;
+    const std::string text = AudioImportRegistry::exportText(clips);
     // a project without settings writes no file: its build is byte-identical to one without this
     if (text.empty()) return true;
     const fs::path target = getExportProjectRoot() / "assets" / AudioImportTable::FILE_NAME;
@@ -4098,6 +4288,154 @@ bool editor::Exporter::writeAudioImports() {
         setError("Can't write " + target.string() + ": " + written.message);
         return false;
     }
+    return true;
+}
+
+bool editor::Exporter::cookAudio(std::map<std::string, ClipImportSettings>& clips) {
+    audioCookRows.clear();
+    // the platforms whose settings this export ships: a source export serves all three with one tree
+    std::vector<AudioPlatform> platforms;
+    if (config.mode == ExportMode::Desktop) platforms = {AudioPlatform::Desktop};
+    else if (config.mode == ExportMode::Web) platforms = {AudioPlatform::Web};
+    else if (config.mode == ExportMode::Player) {
+        platforms = {config.platform == BuildPlatform::Android || config.platform == BuildPlatform::IOS ? AudioPlatform::Mobile
+                     : config.platform == BuildPlatform::Web ? AudioPlatform::Web : AudioPlatform::Desktop};
+    } else {
+        platforms = {AudioPlatform::Desktop, AudioPlatform::Mobile, AudioPlatform::Web};
+    }
+    const AudioSettings& audio = settings->getAudioSettings();
+    const fs::path assetsOut = getExportProjectRoot() / "assets";
+    const fs::path assetsSource = project->getAssetsPath();
+    std::vector<AudioCookItem> items;
+    std::vector<std::string> mixed;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(assetsOut, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code entryEc;
+        if (it->is_directory(entryEc)) {
+            // the texture and model cooks' outputs hold no clips
+            if (it->path().filename() == CookedTextures::kCookedDir) it.disable_recursion_pending();
+            continue;
+        }
+        std::string extension = it->path().extension().string();
+        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        if (extension != ".wav" && extension != ".ogg" && extension != ".mp3" && extension != ".flac") continue;
+        const std::string clip = FileUtils::pathToGenericUtf8(it->path().lexically_relative(assetsOut));
+        const fs::path source = assetsSource / FileUtils::pathFromUtf8(clip);
+        if (!fs::is_regular_file(source, entryEc)) continue;
+        AudioImportSettings clipSettings;
+        std::string error;
+        // a section that does not read was reported above (W-AUDIO-IMPORT): the clip ships as it is
+        if (!AudioImportSettings::load(source, clipSettings, error)) continue;
+        const ResolvedAudioCook cook = clipSettings.resolveCook(platforms[0], audio.importDefaults[(size_t)platforms[0]]);
+        bool same = true;
+        for (AudioPlatform platform : platforms) same = same && clipSettings.resolveCook(platform, audio.importDefaults[(size_t)platform]) == cook;
+        if (!same) {
+            std::string which;
+            for (AudioPlatform platform : platforms) {
+                const ResolvedAudioCook other = clipSettings.resolveCook(platform, audio.importDefaults[(size_t)platform]);
+                which += std::string(which.empty() ? "" : ", ") + audioPlatformName(platform) + " " +
+                         (other.compression == AudioCompression::Original ? std::string("original") : other.canonical());
+            }
+            mixed.push_back(clip + " (" + which + ")");
+            continue;
+        }
+        if (cook.compression != AudioCompression::Vorbis) continue;
+        AudioCookItem item;
+        item.clip = clip;
+        item.source = source;
+        std::ifstream in(it->path(), std::ios::binary);
+        item.baseline.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        item.options.settings = cook;
+        const auto resolved = clips.find(clip);
+        item.options.forceMono = resolved != clips.end() && resolved->second.forceMono;
+        item.options.music = clipSettings.type == "music";
+        item.options.baselineBytes = (uint64_t)item.baseline.size();
+        Project* owner = project;
+        item.options.fitsRate = [owner, source](unsigned int rate, uint64_t frames) {
+            ClipImportSettings atRate;
+            std::string why;
+            return AudioImportRegistry::resolveAt(*owner, source, frames, rate, atRate, why);
+        };
+        item.timingKey = clipSettings.toJson().dump();
+        items.push_back(std::move(item));
+    }
+    if (!mixed.empty()) {
+        std::sort(mixed.begin(), mixed.end());
+        std::string joinedMixed;
+        for (const std::string& line : mixed) joinedMixed += (joinedMixed.empty() ? "" : "; ") + line;
+        warn("W-AUDIO-COOK-SOURCE", "a source export serves every platform with one file, so these clips ship as they are: their platforms cook "
+                                    "them differently: " + joinedMixed + ". Export for one platform, or give them one setting");
+    }
+    if (items.empty()) return true;
+
+    setProgress("Cooking audio...", 0.4f);
+    ModelCookCache cache;
+    cache.open(project->getProjectInternalPath() / "cache" / "audio" / "v1", AUDIO_COOK_CACHE_BYTES);
+    const auto started = std::chrono::steady_clock::now();
+    AudioCookBatch::run(cache, items, (int)config.buildJobs, [this](int done, int total, const std::string& clip) {
+        setDetail("Cooking audio " + std::to_string(done) + "/" + std::to_string(total) + ": " + clip);
+    }, [this]() { return isCancelled(); });
+    if (isCancelled()) {
+        setError("Build cancelled");
+        return false;
+    }
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+
+    const std::string platformName = platforms.size() == 1 ? audioPlatformName(platforms[0]) : "all";
+    uint64_t before = 0, after = 0;
+    int cooked = 0, kept = 0, hits = 0;
+    for (AudioCookItem& item : items) {
+        const AudioCook::Result& r = item.result;
+        if (!item.error.empty()) warn("W-AUDIO-COOK-CACHE", item.clip + ": the cook cache was not written: " + item.error);
+        if (!r.note.empty()) warn("W-AUDIO-COOK-RATE", item.clip + ": " + r.note);
+        BuildReportAudioCook row;
+        row.path = "assets/" + item.clip;
+        row.platform = platformName;
+        row.beforeBytes = item.baseline.size();
+        row.sourceRate = r.sourceRate;
+        row.sourceChannels = r.sourceChannels;
+        row.cached = item.cacheHit;
+        row.note = r.note;
+        const ClipImportSettings played = clips.count(item.clip) ? clips[item.clip] : ClipImportSettings();
+        auto loadOf = [&played](uint64_t bytes) { return AudioImportSettings::shippedLoadType(played, bytes); };
+        row.loadBefore = loadOf(row.beforeBytes);
+        if (r.cooked) {
+            const fs::path shipped = getExportProjectRoot() / "assets" / FileUtils::pathFromUtf8(item.clip);
+            const io::WriteResult written = io::writeFileAtomic(shipped, r.bytes);
+            if (!written.ok()) {
+                setError("Can't write " + FileUtils::pathToGenericUtf8(shipped) + ": " + written.message);
+                return false;
+            }
+            std::error_code sizeEc;
+            cookedAudioSizes["assets/" + item.clip] = {item.clip, (uint64_t)fs::file_size(item.source, sizeEc)};
+            // the table's frames at the cooked rate: the milliseconds resolve again against the cooked file
+            const auto entry = clips.find(item.clip);
+            if (entry != clips.end() && r.rate != r.sourceRate) {
+                ClipImportSettings atRate;
+                std::string why;
+                if (AudioImportRegistry::resolveAt(*project, item.source, r.frames, r.rate, atRate, why)) entry->second = atRate;
+                else warn("W-AUDIO-COOK-RATE", item.clip + ": its import settings do not fit the cooked file: " + why);
+            }
+            row.afterBytes = r.bytes.size();
+            row.rate = r.rate;
+            row.channels = r.channels;
+            cooked++;
+        } else {
+            row.afterBytes = row.beforeBytes;
+            row.rate = r.sourceRate;
+            row.channels = r.sourceChannels;
+            row.kept = r.kept;
+            kept++;
+        }
+        row.loadAfter = loadOf(row.afterBytes);
+        if (item.cacheHit) hits++;
+        before += row.beforeBytes;
+        after += row.afterBytes;
+        audioCookRows.push_back(std::move(row));
+    }
+    std::sort(audioCookRows.begin(), audioCookRows.end(), [](const BuildReportAudioCook& a, const BuildReportAudioCook& b) { return a.path < b.path; });
+    Out::info("Audio: %d re-encoded as Vorbis, %d kept as they were (not smaller, or not cooked), %d from the cache; %llu -> %llu bytes in %.1f s",
+              cooked, kept, hits, (unsigned long long)before, (unsigned long long)after, seconds);
     return true;
 }
 
@@ -4223,6 +4561,7 @@ void editor::Exporter::measureBuildContent(const fs::path& contentRoot) {
     for (const auto& [file, source] : cookedAudioSizes) cooked[file] = source;
     for (const auto& [file, source] : cookedLightBakeSizes) cooked[file] = source;
     buildReport.lightsWithoutBakedData = lightsWithoutBakedData;
+    buildReport.audioCook = audioCookRows;
     for (const char* tree : {"assets", "lua", "scenes", "prefabs"}) {
         std::error_code ec;
         if (fs::is_directory(contentRoot / tree, ec)) buildReport.addTree(contentRoot / tree, cooked, {}, std::string(tree) + "/");
@@ -4262,7 +4601,7 @@ void editor::Exporter::mapBuildReportAssets() {
         std::map<uint32_t, std::string> sceneFiles;
         for (const SceneProject& scene : project->getScenes())
             if (!scene.filepath.empty()) sceneFiles[scene.id] = FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(scene.filepath));
-        std::map<std::string, std::string> prefabFiles;   // prefabs/<id>.jpfb -> its GUID
+        std::map<std::string, std::string> prefabFiles;   // prefabs/<guid>.jpfb -> its GUID
         for (const cook::CookedPrefabInfo& prefab : cookedPrefabs) prefabFiles[prefab.file] = prefab.guid;
         std::error_code ec;
         for (BuildReportFile& file : buildReport.files) {
@@ -4366,7 +4705,9 @@ bool editor::Exporter::writeBuildReport(const fs::path& outputDir, const std::st
     // S99 R11: the family's Download Budget; a build over it succeeds with the warning
     ModelFamily family;
     const uint64_t budget = BuildReport::budgetFamilyOf(buildReport.platform, family) ? BuildReport::budgetBytesOf(project->getDownloadBudgetMB(family)) : 0;
-    const fs::path file = outputDir / BuildReport::kFileName;
+    // content-bundles R50: a protected build's report (every shipped path) stays in the build cache,
+    // out of the folder that ships
+    const fs::path file = (protection ? config.targetDir : outputDir) / BuildReport::kFileName;
     const std::string text = buildReport.toText();
     io::AtomicWriteOptions options;
     options.durability = io::Durability::Cache;
@@ -4429,6 +4770,9 @@ void editor::Exporter::walkTree(const fs::path& root, const TreeVisitor& visit, 
             const fs::path relPath = relDir / name;
             // Excluded Folders never ship (docs/specs/excluded-folders.md); false out of the project
             if (ExcludedFolders::isExcluded(dir / name)) continue;
+            // the editor's own save in flight (io/AtomicFile.h): renamed over its file a moment
+            // later, so never shipped, and copying it would fail once it is gone
+            if (io::isTemporarySiblingName(FileUtils::pathToUtf8(name))) continue;
             const bool link = watch::isLink(entry);
             const fs::path real = link ? safewrite::resolvedPath(dir / name) : branch.back() / name;
             std::error_code typeError;
@@ -5064,6 +5408,27 @@ bool editor::Exporter::cookDialogue(const fs::path& source, const fs::path& dest
     return true;
 }
 
+void editor::Exporter::warnScriptShaderVariants() {
+    // (a prebuilt player keeps the compiler when scripts can need it: it never comes here)
+    if (scriptShaderNeeds.empty()) return;
+    // once a build, whichever of its steps cooked the scenes again
+    {
+        std::lock_guard<std::mutex> lock(progressMutex);
+        for (const BuildWarning& warning : result.warnings)
+            if (warning.code == "W-SCRIPT-SHADER-VARIANTS") return;
+    }
+    std::string where;
+    for (size_t i = 0; i < scriptShaderNeeds.size() && i < 3; i++)
+        where += (where.empty() ? "" : "; ") + scriptShaderNeeds[i].where + ": " + scriptShaderNeeds[i].what;
+    if (scriptShaderNeeds.size() > 3) where += "; +" + std::to_string(scriptShaderNeeds.size() - 3) + " more";
+    warn("W-SCRIPT-SHADER-VARIANTS",
+         "Runtime Shader Compilation is off and scripts can make objects whose shader variants this build may not carry (" + where +
+         "): such an object is not drawn and the game logs \"Missing shader\". The build carries only the variants its scenes, "
+         "Build Settings > Shaders and the warm-up list (ShaderWarmup.json) name. Turn on Project Settings > Graphics > Runtime "
+         "Shader Compilation, add the variants under Shaders in Build Settings, or play the scenes that make them in the editor "
+         "and stop (Stop records them in the warm-up list).");
+}
+
 bool editor::Exporter::isShippedShaderSource(const fs::path& path, bool runtimeShaders) {
     std::string ext = path.extension().string();
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -5078,6 +5443,8 @@ bool editor::Exporter::planAssetStripping() {
     editor::getEditorHost().enqueueMainThreadTask([this, &planned]() {
         try {
             strippingPlan = AssetStrippingPlan::make(*project);
+            // content-bundles R8, R11: a cook of bundles ships their files only, at every stage
+            if (bundleCook) strippingPlan.restrictTo(bundleCook->label(), bundleCook->files);
             planned.set_value();
         } catch (...) {
             planned.set_exception(std::current_exception());
@@ -5712,7 +6079,6 @@ bool editor::Exporter::copyEngine() {
             return false;
         }
         if (!writeAndroidProjectSettings()) return false;
-        if (!writeAppleProjectSettings()) return false;
     }
 
     // The SDK "shaders" dir holds only stub headers (getBase64Shader returning
@@ -5836,12 +6202,11 @@ bool editor::Exporter::copyEngine() {
         projectSettings += indent + "set(JASPERENGINE_WINDOW_MODE " + std::to_string(static_cast<int>(window.mode)) + ")";
         projectSettings += indent + std::string("set(JASPERENGINE_WINDOW_RESIZABLE ") + (window.resizable ? "ON" : "OFF") + ")";
         projectSettings += indent + "set(JASPERENGINE_WINDOW_TITLE \"" + cmakeTitle + "\")";
-        // Web saves use the identifier, unless it is the default every project shares
-        const std::string identifier = settings->getApplicationIdentifier();
-        const std::string storageId = (identifier != ApplicationSettings{}.identifier) ? identifier : project->getName();
-        projectSettings += indent + "set(JASPERENGINE_STORAGE_ID \"" + toStorageId(storageId) + "\")";
-        // Desktop saves (data://) go to a per-user folder named after it (System::getUserDataPath)
-        projectSettings += indent + "set(JASPERENGINE_APP_IDENTIFIER \"" + toStorageId(storageId) + "\")";
+        // Web saves use the identifier, unless it is the default every project shares; desktop
+        // saves (data://) go to a per-user folder named after it (System::getUserDataPath)
+        const std::string storageId = desktopDataIdentifier(*settings, project->getName());
+        projectSettings += indent + "set(JASPERENGINE_STORAGE_ID \"" + storageId + "\")";
+        projectSettings += indent + "set(JASPERENGINE_APP_IDENTIFIER \"" + storageId + "\")";
         if (iconGenerated) {
             projectSettings += indent + "set(JASPERENGINE_WINDOW_ICON ON)";
         }
@@ -5867,6 +6232,7 @@ bool editor::Exporter::copyEngine() {
         moduleSwitch("JASPERENGINE_DIALOGUE", "dialogue");
         moduleSwitch("JASPERENGINE_INPUT_SCRIPTS", "inputscripts");
         moduleSwitch("JASPERENGINE_VFX", "vfx");
+        moduleSwitch("JASPERENGINE_BUNDLES", "bundles");
         // S81 R51: the sub-options, off when no shipped Realtime title needs them (ModuleUsage)
         {
             const bool titleArt = std::find(modules.begin(), modules.end(), "titleart") != modules.end();
@@ -6260,12 +6626,12 @@ std::string editor::Exporter::scriptVideoUrlFile(const std::filesystem::path& ro
 
 // The first scene or prefab file of the project with a Video Player whose url is an http(s) URL
 // (the scene files' text: unloaded scenes count too); "" when there is none
-std::string editor::Exporter::videoUrlScene() const {
+std::string editor::Exporter::videoUrlScene(const Project& project) {
     std::vector<fs::path> files;
-    for (const SceneProject& sceneProject : project->getScenes())
+    for (const SceneProject& sceneProject : project.getScenes())
         files.push_back(sceneProject.filepath);
     std::error_code ec;
-    for (watch::LinkedDirectoryIterator it(project->getAssetsPath(), fs::directory_options::none, ec), end; !ec && it != end; it.increment(ec)) {
+    for (watch::LinkedDirectoryIterator it(project.getAssetsPath(), fs::directory_options::none, ec), end; !ec && it != end; it.increment(ec)) {
         if (ExcludedFolders::isExcluded(it->path())) { it.disable_recursion_pending(); continue; }
         if (it->is_regular_file(ec) && Util::isPrefabFile(it->path().string()))
             files.push_back(it->path());
@@ -6279,6 +6645,75 @@ std::string editor::Exporter::videoUrlScene() const {
             return FileUtils::pathToUtf8(file.filename());
     }
     return "";
+}
+
+std::vector<std::string> editor::Exporter::androidManifestPermissions(const Project& project, const AndroidProjectSettings& android,
+                                                                      bool development, const fs::path& codeRoot,
+                                                                      const std::vector<fs::path>& codeDirs, bool report) {
+    // INTERNET: Internet Access "require", the permission ticked, or Http in the shipped code
+    // (Lua, HTML UI Lua, C++ scripts)
+    bool internet = android.permissions.count("internet") > 0 || android.internetAccess == AndroidInternetAccess::Require;
+    // a Development Build's player opens the remote console's loopback listener, which Android allows
+    // only with INTERNET (a normal permission: nothing is asked)
+    // (docs/specs/console-variables-and-remote-console.md R22)
+    if (!internet && development) {
+        internet = true;
+        if (report) Out::info("Android: added INTERNET (a Development Build's remote console listens on 127.0.0.1)");
+    }
+    if (!internet) {
+        std::vector<fs::path> shipped;
+        for (const fs::path& dir : codeDirs) ExportFeatureScan::collect(codeRoot, dir, shipped);
+        const std::vector<ExportFeatureScan::Use> uses = ExportFeatureScan::scanFiles(codeRoot, shipped, {ExportFeatureScan::http()});
+        if (!uses.empty()) {
+            internet = true;
+            if (report) {
+                Out::info("Android: added INTERNET (Http used in %s%s)", uses[0].file.c_str(),
+                          uses[0].files > 1 ? (" and " + std::to_string(uses[0].files - 1) + " more").c_str() : "");
+            }
+        } else if (const std::string video = videoUrlScene(project); !video.empty()) {
+            // a Video Player playing an http(s) URL (its media cache downloads it)
+            internet = true;
+            if (report) Out::info("Android: added INTERNET (a Video Player plays a URL in %s)", video.c_str());
+        } else if (const std::string script = scriptVideoUrlFile(codeRoot, shipped); !script.empty()) {
+            // a script setting a Video Player's url, or an HTML <video> of an http(s) URL
+            internet = true;
+            if (report) Out::info("Android: added INTERNET (a video URL may be played from %s)", script.c_str());
+        } else if (report) {
+            // a native plugin's own networking is invisible to the scan
+            std::error_code pluginError;
+            if (fs::is_directory(project.getProjectPath() / "plugins" / "native", pluginError)) {
+                Out::warning("project.yaml:1: warning: Android export without the INTERNET permission: no Lua or C++ uses Http, "
+                             "but the project has native plugins (plugins/native). If they use the network, set "
+                             "Project Settings > Android > Internet Access to Require (android.internet_access: require)");
+            }
+        }
+    }
+
+    // what the scripts' platform services need, on top of the chosen permissions; RECORD_AUDIO only for a
+    // game that declares microphone use (Player > Microphone Usage Description)
+    std::set<std::string> permissions = androidPermissionsWithMicrophone(android.permissions,
+                                                                         !project.getApplicationSettings().microphoneUsageDescription.empty());
+    const ScriptServiceUse serviceUse = scanScriptServiceUse(webSourceRoots(&project));
+    if (serviceUse.vibrate && permissions.insert("vibrate").second && report) {
+        Out::info("Android: added the VIBRATE permission (System.vibrate in %s)", serviceUse.vibrateFile.filename().string().c_str());
+    }
+    // with INTERNET, ACCESS_NETWORK_STATE is declared anyway (below)
+    if (serviceUse.reachability && !internet && permissions.insert("access_network_state").second && report) {
+        Out::info("Android: added the ACCESS_NETWORK_STATE permission (System.getInternetReachability in %s)",
+                  serviceUse.reachabilityFile.filename().string().c_str());
+    }
+    std::vector<std::string> names;
+    if (internet) {
+        names.push_back("android.permission.INTERNET");
+        // a normal permission (no prompt): lets Http tell "offline" from a DNS failure
+        names.push_back("android.permission.ACCESS_NETWORK_STATE");
+    }
+    for (const std::string& permission : permissions) {
+        // declared above, once
+        if (permission == "internet" || (internet && permission == "access_network_state")) continue;
+        if (const char* manifestName = androidPermissionManifestName(permission)) names.push_back(std::string("android.permission.") + manifestName);
+    }
+    return names;
 }
 
 bool editor::Exporter::writeAndroidProjectSettings() {
@@ -6413,82 +6848,19 @@ bool editor::Exporter::writeAndroidProjectSettings() {
         }
     }
 
-    // INTERNET: Internet Access "require", the permission ticked, or Http in the exported code
-    // (Lua, HTML UI Lua, C++ scripts)
-    const bool internetTicked = android.permissions.count("internet") > 0;
-    bool internet = internetTicked || android.internetAccess == AndroidInternetAccess::Require;
-    // a Development Build's player opens the remote console's loopback listener, which Android allows
-    // only with INTERNET (a normal permission: nothing is asked); as the prebuilt packager does
-    // (docs/specs/console-variables-and-remote-console.md R22)
-    if (!internet && (config.developmentBuild || config.buildType == "Debug")) {
-        internet = true;
-        Out::info("Android: added INTERNET (a Development Build's remote console listens on 127.0.0.1)");
-    }
-    if (!internet) {
-        // what the build packs and compiles: the Lua and asset trees (HTML UI documents) and the
-        // C++ scripts, as they are in the export folder (a file an earlier export left there
-        // ships too); not the generated sources, which call Http themselves
-        const fs::path exportRoot = getExportProjectRoot();
-        std::vector<fs::path> shipped;
-        ExportFeatureScan::collect(exportRoot, exportRoot / "lua", shipped);
-        ExportFeatureScan::collect(exportRoot, exportRoot / "assets", shipped);
-        ExportFeatureScan::collect(exportRoot, exportRoot / "scripts", shipped);
-        const std::vector<ExportFeatureScan::Use> uses = ExportFeatureScan::scanFiles(exportRoot, shipped, {ExportFeatureScan::http()});
-        if (!uses.empty()) {
-            internet = true;
-            Out::info("Android: added INTERNET (Http used in %s%s)", uses[0].file.c_str(),
-                      uses[0].files > 1 ? (" and " + std::to_string(uses[0].files - 1) + " more").c_str() : "");
-        } else if (const std::string video = videoUrlScene(); !video.empty()) {
-            // a Video Player playing an http(s) URL (its media cache downloads it)
-            internet = true;
-            Out::info("Android: added INTERNET (a Video Player plays a URL in %s)", video.c_str());
-        } else if (const std::string script = scriptVideoUrlFile(exportRoot, shipped); !script.empty()) {
-            // a script setting a Video Player's url, or an HTML <video> of an http(s) URL
-            internet = true;
-            Out::info("Android: added INTERNET (a video URL may be played from %s)", script.c_str());
-        } else {
-            // a native plugin's own networking is invisible to the scan
-            std::error_code pluginError;
-            if (fs::is_directory(project->getProjectPath() / "plugins" / "native", pluginError)) {
-                Out::warning("project.yaml:1: warning: Android export without the INTERNET permission: no Lua or C++ uses Http, "
-                             "but the project has native plugins (plugins/native). If they use the network, set "
-                             "Project Settings > Android > Internet Access to Require (android.internet_access: require)");
-            }
-        }
-    }
-
     std::string manifest;
     manifest += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
     manifest += nativeExport.needsToolsNamespace
         ? "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n    xmlns:tools=\"http://schemas.android.com/tools\">\n\n"
         : "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n\n";
     bool wrotePermission = false;
-    // what the scripts' platform services need, on top of the chosen permissions
-    std::set<std::string> permissions = androidPermissionsWithMicrophone(android.permissions, !microphoneUsage().empty());
     warnUndeclaredRecordAudio();
-    const ScriptServiceUse serviceUse = scanScriptServiceUse(webSourceRoots(project));
-    if (serviceUse.vibrate && permissions.insert("vibrate").second) {
-        Out::info("Android: added the VIBRATE permission (System.vibrate in %s)", serviceUse.vibrateFile.filename().string().c_str());
-    }
-    // with INTERNET, ACCESS_NETWORK_STATE is written anyway (below)
-    if (serviceUse.reachability && !internet && permissions.insert("access_network_state").second) {
-        Out::info("Android: added the ACCESS_NETWORK_STATE permission (System.getInternetReachability in %s)",
-                  serviceUse.reachabilityFile.filename().string().c_str());
-    }
-    if (internet) {
-        manifest += "    <uses-permission android:name=\"android.permission.INTERNET\" />\n";
-        // a normal permission (no prompt): lets Http tell "offline" from a DNS failure
-        manifest += "    <uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\" />\n";
-        wrotePermission = true;
-    }
-    for (const std::string& permission : permissions) {
-        // written above, once
-        if (permission == "internet" || (internet && permission == "access_network_state")) continue;
-        const char* manifestName = androidPermissionManifestName(permission);
-        if (!manifestName) continue;
-        manifest += "    <uses-permission android:name=\"android.permission.";
-        manifest += manifestName;
-        manifest += "\" />\n";
+    // what the build packs and compiles, as it is in the export folder (a file an earlier export
+    // left there ships too); not the generated sources, which call Http themselves
+    const fs::path exportRoot = getExportProjectRoot();
+    for (const std::string& permission : androidManifestPermissions(*project, android, config.developmentBuild || config.buildType == "Debug",
+                                                                    exportRoot, {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"})) {
+        manifest += "    <uses-permission android:name=\"" + permission + "\" />\n";
         wrotePermission = true;
     }
     // Project Settings > Native Plugins > Android: permissions by full name, then raw XML
@@ -6549,18 +6921,7 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     // The cleartext policy Http enforces itself (player.allow_insecure_http), declared to Android
     // too: localhost / 127.0.0.1 always, other hosts only when insecure HTTP is allowed
     {
-        const bool cleartext = settings->getApplicationSettings().allowInsecureHttp;
-        std::string config;
-        config += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
-        config += "<!-- Written by the export from Project Settings > Player > Allow Insecure HTTP -->\n";
-        config += "<network-security-config>\n";
-        config += std::string("    <base-config cleartextTrafficPermitted=\"") + (cleartext ? "true" : "false") + "\"/>\n";
-        config += "    <domain-config cleartextTrafficPermitted=\"true\">\n";
-        config += "        <domain includeSubdomains=\"false\">localhost</domain>\n";
-        config += "        <domain includeSubdomains=\"false\">127.0.0.1</domain>\n";
-        config += "        <domain includeSubdomains=\"false\">::1</domain>\n";
-        config += "    </domain-config>\n";
-        config += "</network-security-config>\n";
+        const std::string config = androidNetworkSecurityConfig(settings->getApplicationSettings().allowInsecureHttp);
         const fs::path xmlDir = androidAppDir / "src" / "main" / "res" / "xml";
         std::error_code xmlError;
         fs::create_directories(xmlDir, xmlError);
@@ -6992,6 +7353,12 @@ bool editor::Exporter::writeAppleProjectSettings() {
         replaceAll(xcodeProject, "\t\t\t\t\tRMLUI_STATIC_LIB,\n", "\t\t\t\t\t\"JASPERENGINE_INPUT_SCRIPTS=0\",\n\t\t\t\t\tRMLUI_STATIC_LIB,\n");
     }
 
+    // The bundles module (bundle/BundleSwitch.h): its sources compile to nothing without it, and
+    // Monocypher's are not linked
+    if (moduleUsageKnown && !moduleUsage.needs("bundles")) {
+        replaceAll(xcodeProject, "\t\t\t\t\tRMLUI_STATIC_LIB,\n", "\t\t\t\t\t\"JASPERENGINE_BUNDLES=0\",\n\t\t\t\t\tRMLUI_STATIC_LIB,\n");
+    }
+
     // Navigation off (Project Settings > Navigation > Include in Builds): Recast/Detour and the
     // engine's Detour glue stay out, and the engine compiles its navmesh stubs (S19 R42)
     if (!settings->getNavigationSettings().includeInBuilds) {
@@ -7248,7 +7615,7 @@ bool editor::Exporter::addXcodeProjectContent(std::string& xcodeProject) {
         const char* type;
     };
     const std::vector<Item> items = {{"content/scenes", "scenes", "folder"}, {"content/prefabs", "prefabs", "folder"},
-                                     {"content/game.json", "game.json", "text.json"}};
+                                     {"content/licenses", "licenses", "folder"}, {"content/game.json", "game.json", "text.json"}};
     std::string fileReferences, buildFiles;
     std::vector<std::string> groupEntries;
     std::map<std::string, std::vector<std::string>> resources;
@@ -8084,6 +8451,8 @@ bool editor::Exporter::addNativeToIosPlayer(const fs::path& projectDir) {
     }
     if (!plist.empty()) {
         applyMicrophoneUsage(plist, microphoneUsage());
+        // App Transport Security (Player > Allow Insecure HTTP), then the entries, as the source export writes them
+        writeAppTransportSecurity(plist, settings->getApplicationSettings().allowInsecureHttp);
         writeNativePlistEntries(plist, ios.plistEntries, ios.plistXml);
         if (FileUtils::writeFile(plistFile, plist) == FileUtils::WriteResult::Failed) {
             setError("Cannot write " + plistFile.string());
@@ -8408,6 +8777,8 @@ bool editor::Exporter::buildAndSaveShaders() {
     setProgress("Building shaders...", 0.6f);
 
     if (config.selectedShaderKeys.empty()) {
+        // a bundle whose scenes draw nothing ships no shader (base holds what every build ships)
+        if (bundleCook && !bundleCook->base) return true;
         setError("No shaders selected");
         return false;
     }
@@ -8527,7 +8898,8 @@ bool editor::Exporter::buildAndSaveShaders() {
     // the warm-up list of what this export built (spec S32 R11): a file next to the shaders, or an
     // entry ("warmup") of each shader header
     std::string warmupList;
-    if (project && settings->getShaderCreationSettings().includeInBuilds && filteredShaderWarmup(warmupList)) {
+    // (the warm-up list is base's: a bundle's would replace it, newest wins, R4)
+    if (project && settings->getShaderCreationSettings().includeInBuilds && (!bundleCook || bundleCook->base) && filteredShaderWarmup(warmupList)) {
         if (config.shaderOutputFormat == ShaderOutputFormat::Header) {
             const std::string encoded = Base64::encode(reinterpret_cast<const unsigned char*>(warmupList.data()), warmupList.size());
             for (ShaderBackend backend : backends) {
@@ -8614,6 +8986,10 @@ const char* editor::Exporter::openEngineLicensePath() {
 
 const char* editor::Exporter::dynamicLightingLicensePath() {
     return "licenses/dynamiclighting-LICENSE.txt";
+}
+
+const char* editor::Exporter::cortaoLicensePath() {
+    return "licenses/CORTAO-LICENSE.txt";
 }
 
 const char* editor::Exporter::vfxLicensePath() {
@@ -8729,12 +9105,44 @@ bool editor::Exporter::writeEffectLicense() {
         setError("The Dynamic Lighting notice: " + error);
         return false;
     }
+    // The occluder table is in the renderer independently of the selected shader keys.
+    if (!writeNotice(true, config.targetDir, cortaoLicensePath(), shaderlib / "LICENSE.CORTAO.txt", error)) {
+        setError("The CORTAO notice: " + error);
+        return false;
+    }
+    // Standalone builds package project/content. Gradle and Web merge it with assets and
+    // lua, as does an unprotected Android Compile build. A single bundle has no notices.
+    const bool sourceExport = config.mode == ExportMode::SourceCode;
+    if ((sourceExport || (androidCompile && !protection)) && (!bundleCook || !bundleCook->bundleOnly)) {
+        const fs::path root = getExportProjectRoot();
+        for (const char* tree : {"assets", "lua"}) {
+            const fs::path path = root / tree / cortaoLicensePath();
+            std::error_code ec;
+            const bool conflict = fs::exists(path.parent_path(), ec) &&
+                                  (!fs::is_directory(path.parent_path(), ec) || fs::exists(path, ec));
+            if (ec) {
+                setError("Failed to inspect " + path.string() + ": " + ec.message());
+                return false;
+            }
+            if (conflict) {
+                setError(std::string("The build reserves ") + cortaoLicensePath() +
+                         " for the CORTAO notice. Rename the conflicting file or folder in " + tree + ".");
+                return false;
+            }
+        }
+        // Android Compile stages the root notice itself in stageAndroidCompileContent.
+        if (sourceExport && !writeNotice(true, root / "content", cortaoLicensePath(), config.targetDir / cortaoLicensePath(), error)) {
+            setError("The CORTAO notice: " + error);
+            return false;
+        }
+    }
     return writeAudioCredits();
 }
 
 bool editor::Exporter::copyLicenses() {
-    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(), dynamicLightingLicensePath(), vfxLicensePath(), "licenses/THIRD-PARTY-AUDIO.txt",
-                                 "licenses/THIRD-PARTY-FONTS.txt"}) {
+    for (const char* relative : {effectLicensePath(), fluidLicensePath(), postFxLicensePath(), openEngineLicensePath(),
+                                 dynamicLightingLicensePath(), cortaoLicensePath(), vfxLicensePath(),
+                                 "licenses/THIRD-PARTY-AUDIO.txt", "licenses/THIRD-PARTY-FONTS.txt"}) {
         const fs::path source = config.targetDir / relative;
         const fs::path target = config.destinationDir / relative;
         std::error_code ec;
@@ -8794,6 +9202,29 @@ std::string editor::Exporter::getCMakeGraphicBackend(::jasperengine::ShaderBacke
 
 const char* editor::Exporter::androidPermissionName(const std::string& key) {
     return androidPermissionManifestName(key);
+}
+
+// Apple ignores NSAllowsArbitraryLoads when NSAllowsLocalNetworking is there too, so only one is
+// written: arbitrary loads (any http://, localhost included) or local networking alone
+void editor::Exporter::writeAppTransportSecurity(std::string& plist, bool allowInsecureHttp) {
+    replacePlistDictValue(plist, "NSAppTransportSecurity", allowInsecureHttp
+        ? "\t\t<key>NSAllowsArbitraryLoads</key>\n\t\t<true/>\n"
+        : "\t\t<key>NSAllowsLocalNetworking</key>\n\t\t<true/>\n");
+}
+
+std::string editor::Exporter::androidNetworkSecurityConfig(bool allowInsecureHttp) {
+    std::string config;
+    config += "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
+    config += "<!-- Written by the export from Project Settings > Player > Allow Insecure HTTP -->\n";
+    config += "<network-security-config>\n";
+    config += std::string("    <base-config cleartextTrafficPermitted=\"") + (allowInsecureHttp ? "true" : "false") + "\"/>\n";
+    config += "    <domain-config cleartextTrafficPermitted=\"true\">\n";
+    config += "        <domain includeSubdomains=\"false\">localhost</domain>\n";
+    config += "        <domain includeSubdomains=\"false\">127.0.0.1</domain>\n";
+    config += "        <domain includeSubdomains=\"false\">::1</domain>\n";
+    config += "    </domain-config>\n";
+    config += "</network-security-config>\n";
+    return config;
 }
 
 std::string editor::Exporter::escapeXml(const std::string& value) {
@@ -9096,7 +9527,7 @@ std::string editor::Exporter::webTreeRefusal(const std::vector<fs::path>& roots)
 #endif
 }
 
-std::vector<fs::path> editor::Exporter::webSourceRoots(Project* project) {
+std::vector<fs::path> editor::Exporter::webSourceRoots(const Project* project) {
     std::vector<fs::path> roots = {project->getAssetsPath(), project->getLuaPath()};
     for (const fs::path& dir : project->getBuildScriptDirs()) {
         roots.push_back(dir.is_absolute() ? dir : (project->getProjectPath() / dir).lexically_normal());

@@ -10,9 +10,12 @@
 #include "Scene.h"
 #include "component/LineRendererComponent.h"
 #include "component/Transform.h"
+#include "component/RigidbodyComponent.h"
+#include "component/Rigidbody2DComponent.h"
 #include "object/LineRenderer.h"
 #include "physics/PhysicsDebugLines.h"
 #include "physics/PhysicsQueryDebug.h"
+#include "physics/PhysicsSurfaces.h"
 #include "registry/PhysicsLayers.h"
 #include "subsystem/VehicleSystem.h"
 #include "Engine.h"
@@ -22,6 +25,8 @@
 
 #ifdef JASPERENGINE_PHYSICS_3D
 #include "util/JoltPhysicsAux.h"
+#include "physics/JoltSurfaceMaterial.h"
+#include "Jolt/Physics/Collision/Shape/HeightFieldShape.h"
 #endif
 
 using namespace jasperengine;
@@ -36,6 +41,66 @@ namespace {
     const Vector4 colorJoint(1.0f, 0.25f, 1.0f, 1.0f);
     const Vector4 colorJointLimit(1.0f, 0.55f, 1.0f, 1.0f);
     const Vector4 colorContact(1.0f, 0.2f, 0.2f, 1.0f);
+
+#ifdef JASPERENGINE_PHYSICS_3D
+    // R26: the colour of a material surface (a part's own, else what its collider resolved)
+    Vector4 debugSurfaceColor(const JoltSurfaceMaterial* surface){
+        if (!surface || !surface->resolved){
+            return Physics::debugMaterialColor("", false);
+        }
+        return Physics::debugMaterialColor(surface->resolved->getPath(), true);
+    }
+
+    Vector4 debugPartColor3D(const RigidbodyComponent& body, const Collider3D& collider, int part){
+        // a raw mesh is one slot
+        if (part < 0 && collider.type == Collider3DType::MESH && !collider.partSurfaces.empty()){
+            part = 0;
+        }
+        if (part >= 0 && (size_t)part < collider.partSurfaces.size() && collider.partSurfaces[(size_t)part]){
+            return debugSurfaceColor(collider.partSurfaces[(size_t)part].GetPtr());
+        }
+        if (collider.surface){
+            return debugSurfaceColor(collider.surface.GetPtr());
+        }
+        const std::shared_ptr<PhysicsMaterialRuntime> material = PhysicsSurfaces::colliderMaterial3D(body, collider);
+        return Physics::debugMaterialColor(material ? material->getPath() : std::string(), material != nullptr);
+    }
+
+    // a heightfield with layer materials as a grid (at most 64 x 64 squares), each square's lines
+    // in its material's colour
+    void debugHeightfieldMaterials3D(const RigidbodyComponent& body, const PhysicsDebugLines::Pose& pose, LineRenderer& lines){
+        const Matrix4 bodyMatrix = Matrix4::translateMatrix(pose.position) * pose.rotation.getRotationMatrix();
+        for (const Collider3D& collider : body.colliders){
+            if (collider.type != Collider3DType::HEIGHTFIELD || collider.partSurfaces.empty() || !collider.shape ||
+                    collider.shape->GetSubType() != JPH::EShapeSubType::HeightField){
+                continue;
+            }
+            const JPH::HeightFieldShape& shape = static_cast<const JPH::HeightFieldShape&>(*collider.shape);
+            const Matrix4 toWorld = bodyMatrix * (Matrix4::translateMatrix(collider.position * pose.scale) * collider.rotation.getRotationMatrix());
+            const unsigned int samples = shape.GetSampleCount();
+            if (samples < 2){
+                continue;
+            }
+            const unsigned int cells = samples - 1;
+            const unsigned int step = std::max(1u, (cells + 63) / 64);
+            auto at = [&](unsigned int x, unsigned int y){
+                const JPH::Vec3 local = shape.GetPosition(x, y);
+                return toWorld * Vector3(local.GetX(), local.GetY(), local.GetZ());
+            };
+            for (unsigned int y = 0; y + step <= cells; y += step){
+                for (unsigned int x = 0; x + step <= cells; x += step){
+                    if (shape.IsNoCollision(x, y) || shape.IsNoCollision(x + step, y) || shape.IsNoCollision(x, y + step)){
+                        continue;
+                    }
+                    const Vector4 color = debugSurfaceColor(JoltSurfaceMaterial::of(shape.GetMaterial(x, y)));
+                    const Vector3 corner = at(x, y);
+                    lines.addLine(corner, at(x + step, y), color);
+                    lines.addLine(corner, at(x, y + step), color);
+                }
+            }
+        }
+    }
+#endif
 
 #ifdef JASPERENGINE_PHYSICS_2D
     struct Draw2DContext{
@@ -231,6 +296,7 @@ void PhysicsSystem::updateDebugLines(){
 
 #ifdef JASPERENGINE_PHYSICS_3D
     if (on && world3DReady){
+        const bool byMaterial = Physics::getDebugDrawColor() == PhysicsDebugColor::PHYSICS_MATERIAL;
         JPH::BodyInterface& bodyInterface = getBodyInterface3D();
         auto bodies3d = scene->getComponentArray<RigidbodyComponent>();
         for (size_t i = 0; i < bodies3d->size(); i++){
@@ -269,10 +335,19 @@ void PhysicsSystem::updateDebugLines(){
                 color = bodyInterface.IsActive(owner->body) ? colorDynamic : colorSleeping;
             }
             const Vector4 bodyColor = owner->sensor ? colorTrigger : color;
-            PhysicsDebugLines::bodyEdges(scene, entity, *transform, body, pose, debugEdgeCaches3D[entity],
-                [&](const Vector3& a, const Vector3& b, size_t collider){
-                    lines.addLine(a, b, (collider < body.colliders.size() && body.colliders[collider].isTrigger) ? colorTrigger : bodyColor);
-                });
+            if (byMaterial){
+                // R26: a colour per physics material, a Mesh Collider's slots each in theirs
+                PhysicsDebugLines::bodyEdges(scene, entity, *transform, body, pose, debugEdgeCaches3D[entity],
+                    [&](const Vector3& a, const Vector3& b, size_t collider, int part){
+                        lines.addLine(a, b, collider < body.colliders.size() ? debugPartColor3D(body, body.colliders[collider], part) : colorStatic);
+                    });
+                debugHeightfieldMaterials3D(body, pose, lines);
+            }else{
+                PhysicsDebugLines::bodyEdges(scene, entity, *transform, body, pose, debugEdgeCaches3D[entity],
+                    [&](const Vector3& a, const Vector3& b, size_t collider){
+                        lines.addLine(a, b, (collider < body.colliders.size() && body.colliders[collider].isTrigger) ? colorTrigger : bodyColor);
+                    });
+            }
         }
 
         auto poseOf = [&](Entity bodyEntity, PhysicsDebugLines::Pose& pose) -> bool {
@@ -336,7 +411,9 @@ void PhysicsSystem::updateDebugLines(){
         draw.DrawPoint = drawPoint2D;
         draw.DrawString = drawString2D;
         draw.context = &context;
-        draw.drawShapes = true;
+        // R26: by material, the shapes are drawn below in their materials' colours
+        const bool byMaterial2D = Physics::getDebugDrawColor() == PhysicsDebugColor::PHYSICS_MATERIAL;
+        draw.drawShapes = !byMaterial2D;
         draw.drawJoints = true;
         draw.drawJointExtras = false;
         draw.drawAABBs = false;
@@ -344,6 +421,85 @@ void PhysicsSystem::updateDebugLines(){
         draw.drawContacts = Physics::isDebugDrawContacts();
         draw.drawContactNormals = Physics::isDebugDrawContacts();
         b2World_Draw(world2D, &draw);
+        if (byMaterial2D){
+            const float scale = pointsToMeterScale2D;
+            auto toPoints = [scale](b2Vec2 p){ return Vector3(p.x * scale, p.y * scale, 0.0f); };
+            auto drawShape = [&](b2ShapeId shape, const Vector4& color){
+                if (!b2Shape_IsValid(shape)) return;
+                const b2Transform xf = b2Body_GetTransform(b2Shape_GetBody(shape));
+                auto ring = [&](b2Vec2 center, float radius){
+                    const int segments = 20;
+                    for (int i = 0; i < segments; i++){
+                        const float a0 = 2.0f * (float)M_PI * i / segments;
+                        const float a1 = 2.0f * (float)M_PI * (i + 1) / segments;
+                        lines.addLine(toPoints(b2Vec2{center.x + radius * std::cos(a0), center.y + radius * std::sin(a0)}),
+                                      toPoints(b2Vec2{center.x + radius * std::cos(a1), center.y + radius * std::sin(a1)}), color);
+                    }
+                };
+                switch (b2Shape_GetType(shape)){
+                    case b2_polygonShape:{
+                        const b2Polygon polygon = b2Shape_GetPolygon(shape);
+                        for (int i = 0; i < polygon.count; i++){
+                            lines.addLine(toPoints(b2TransformPoint(xf, polygon.vertices[i])),
+                                          toPoints(b2TransformPoint(xf, polygon.vertices[(i + 1) % polygon.count])), color);
+                        }
+                        break;
+                    }
+                    case b2_circleShape:{
+                        const b2Circle circle = b2Shape_GetCircle(shape);
+                        ring(b2TransformPoint(xf, circle.center), circle.radius);
+                        break;
+                    }
+                    case b2_capsuleShape:{
+                        const b2Capsule capsule = b2Shape_GetCapsule(shape);
+                        const b2Vec2 a = b2TransformPoint(xf, capsule.center1);
+                        const b2Vec2 b = b2TransformPoint(xf, capsule.center2);
+                        ring(a, capsule.radius);
+                        ring(b, capsule.radius);
+                        const b2Vec2 side = b2MulSV(capsule.radius, b2LeftPerp(b2Normalize(b2Sub(b, a))));
+                        lines.addLine(toPoints(b2Add(a, side)), toPoints(b2Add(b, side)), color);
+                        lines.addLine(toPoints(b2Sub(a, side)), toPoints(b2Sub(b, side)), color);
+                        break;
+                    }
+                    case b2_segmentShape:{
+                        const b2Segment segment = b2Shape_GetSegment(shape);
+                        lines.addLine(toPoints(b2TransformPoint(xf, segment.point1)), toPoints(b2TransformPoint(xf, segment.point2)), color);
+                        break;
+                    }
+                    case b2_chainSegmentShape:{
+                        const b2ChainSegment segment = b2Shape_GetChainSegment(shape);
+                        lines.addLine(toPoints(b2TransformPoint(xf, segment.segment.point1)),
+                                      toPoints(b2TransformPoint(xf, segment.segment.point2)), color);
+                        break;
+                    }
+                    default:
+                        break;
+                }
+            };
+            auto drawCollider = [&](const Rigidbody2DComponent& body, const Collider2D& collider){
+                const std::shared_ptr<PhysicsMaterialRuntime> material = PhysicsSurfaces::colliderMaterial2D(body, collider);
+                const Vector4 color = Physics::debugMaterialColor(material ? material->getPath() : std::string(), material != nullptr);
+                for (const b2ShapeId& shape : collider.shapes) drawShape(shape, color);
+                if (b2Chain_IsValid(collider.chain)){
+                    const int count = b2Chain_GetSegmentCount(collider.chain);
+                    std::vector<b2ShapeId> segments((size_t)std::max(0, count));
+                    const int returned = count > 0 ? b2Chain_GetSegments(collider.chain, segments.data(), count) : 0;
+                    for (int i = 0; i < returned; i++) drawShape(segments[(size_t)i], color);
+                }
+            };
+            auto bodies2d = scene->getComponentArray<Rigidbody2DComponent>();
+            for (size_t i = 0; i < bodies2d->size(); i++){
+                const Rigidbody2DComponent& body = bodies2d->getComponentFromIndex(i);
+                if (!b2Body_IsValid(body.body)) continue;
+                for (const Collider2D& collider : body.colliders) drawCollider(body, collider);
+                for (const AttachedCollider2D& attached : body.attachedColliders) drawCollider(body, attached.collider);
+                if (body.generated){
+                    for (const auto& [coord, chunk] : body.generated->chunks){
+                        for (const Collider2D& collider : chunk.colliders) drawCollider(body, collider);
+                    }
+                }
+            }
+        }
     }
 #endif
 }

@@ -606,7 +606,24 @@ bool editor::DeleteEntityCmd::execute(){
         }
 
         if (!canDelete){
-             Out::warning("Cannot delete entity '%u'. It is a locked child of another component.", it->entity);
+            // #1061: a model's own GameObjects name their model and what can be done instead
+            Scene* scene = sceneProject->scene;
+            const Entity model = ProjectUtils::getParentModel(scene, it->entity);
+            const bool part = model != NULL_ENTITY && ProjectUtils::getModelBranchOwner(scene, it->entity) == model;
+            const bool ofModel = part || (model != NULL_ENTITY && lockedParent != NULL_ENTITY &&
+                                          (lockedParent == model || scene->isParentOf(model, lockedParent)));
+            const std::string name = scene->getEntityName(it->entity);
+            const std::string modelName = ofModel ? scene->getEntityName(model) : std::string();
+            if (part){
+                Out::warning("Cannot delete \"%s\" (%u): it is part of the model \"%s\" (%u), whose imported parts go only with "
+                             "the whole model. Hide it instead: untick its Active box (MCP set_entity_state {active: false}); "
+                             "or delete \"%s\".", name.c_str(), it->entity, modelName.c_str(), model, modelName.c_str());
+            } else if (ofModel){
+                Out::warning("Cannot delete \"%s\" (%u): it is a node of the model \"%s\" (%u) and goes only with the whole "
+                             "model: delete \"%s\".", name.c_str(), it->entity, modelName.c_str(), model, modelName.c_str());
+            } else {
+                Out::warning("Cannot delete entity '%u'. It is a locked child of another component.", it->entity);
+            }
              it = entities.erase(it);
         } else {
              entitiesToDelete.push_back(it->entity);
