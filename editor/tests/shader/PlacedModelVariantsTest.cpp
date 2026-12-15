@@ -28,12 +28,16 @@
 
 #include "json.hpp"
 #include "support/EditorTestSupport.h"
+#include "support/ModelFixtures.h"
 #include "TestSystem.h"
+#include "LogCapture.h"
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <set>
 #include <string>
@@ -310,6 +314,109 @@ TEST_F(PlacedModel, ProbingAModelOfManyAnimationsTakesNoSystemEntities){
         if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH)
             meshKeys++;
     EXPECT_GT(meshKeys, 0u) << "the model's mesh ships its variants";
+}
+
+namespace {
+
+    // a Model GameObject of `fbx`, and the shaders read 3 times as a scene's list reads them
+    struct UnimportedScene {
+        Scene scene;
+        ShaderVariantContent content;
+        explicit UnimportedScene(const fs::path& fbx){
+            const Entity entity = scene.createEntity();
+            scene.addComponent<Transform>(entity, {});
+            scene.addComponent<MeshComponent>(entity, {});
+            ModelComponent model;
+            model.filename = fbx.string();
+            model.needUpdateModel = false;
+            scene.addComponent<ModelComponent>(entity, model);
+            content.registry = &scene;
+            content.entities = scene.getEntityList();
+        }
+        std::set<ShaderKey> read(){
+            std::set<ShaderKey> keys;
+            for (int read = 0; read < 3; read++){
+                ShaderVariantCollector::collectScene(&scene, content, {}, keys);
+            }
+            return keys;
+        }
+    };
+
+    struct ImportGateScope {
+        explicit ImportGateScope(std::function<bool(const std::string&)> gate){ MeshSystem::setModelImportGate(std::move(gate)); }
+        ~ImportGateScope(){ MeshSystem::setModelImportGate(nullptr); }
+    };
+
+}
+
+TEST_F(PlacedModel, AnFbxWhoseImportIsNotThereYetIsNotRead){
+    // A game port's report (no issue): a fresh clone (no import cache), get_build_info, then Play.
+    // Each read of the scenes' shaders before the first imports landed loaded each FBX's import,
+    // which did not exist yet: "Model file not found" and "Can't load GLTF model" at each read (73
+    // errors for 4 models), and the list it answered complete lacked those models' variants. A read
+    // now loads nothing of it and says why: pending (the gate queued its import: read again once
+    // it lands), not imported (its import failed: left out), or neither (its source is gone).
+    const fs::path dir = fs::temp_directory_path() / "jasperengine-editor-tests-unimported";
+    fs::create_directories(dir);
+    const fs::path fbx = dir / "unimported.fbx";
+    std::ofstream(fbx, std::ios::binary | std::ios::trunc) << "; an FBX whose import has not run yet\n";
+    const fs::path imported(MeshSystem::getImportedModelPath(fbx.string()));
+    std::error_code ec;
+    fs::remove(imported, ec);
+    ShaderVariantCollector::takeModelsAwaitingImport();
+    UnimportedScene placed(fbx);
+
+    jasperengine::test::LogCapture log;
+    std::set<ShaderKey> pendingKeys;
+    {
+        // queued: waits
+        ImportGateScope gate([&](const std::string& filename){ return filename == fbx.string(); });
+        pendingKeys = placed.read();
+        std::vector<std::string> notImported;
+        std::printf("[unimported] errors while reading the shaders 3 times: %zu\n", log.count(D_LOG_ERROR, ""));
+        EXPECT_GT(ShaderVariantCollector::takeModelsAwaitingImport(&notImported), 0u) << "the model waits for its import";
+        EXPECT_TRUE(notImported.empty());
+        EXPECT_TRUE(ShaderVariantCollector::waitsForModelImports(&placed.scene));
+    }
+    EXPECT_EQ(log.count(D_LOG_ERROR, "Model file not found"), 0u) << log.describeErrors();
+    EXPECT_EQ(log.count(D_LOG_ERROR, "Can't load GLTF model"), 0u) << log.describeErrors();
+    {
+        // the import failed (the gate waits no more, the source is there): left out, and named
+        ImportGateScope gate([](const std::string&){ return false; });
+        placed.read();
+        std::vector<std::string> notImported;
+        EXPECT_EQ(ShaderVariantCollector::takeModelsAwaitingImport(&notImported), 0u);
+        EXPECT_EQ(notImported, (std::vector<std::string>{fbx.string()}));
+        EXPECT_FALSE(ShaderVariantCollector::waitsForModelImports(&placed.scene));
+    }
+    {
+        // the import landed: its variants are read
+        editor::test::GltfBuild build;
+        nlohmann::ordered_json primitive = {{"attributes", {{"POSITION", build.addFloats({0, 0, 0, 1, 0, 0, 0, 1, 0}, 3, 34962, true)}}},
+                                            {"indices", build.addIndices({0, 1, 2}, 5123)}};
+        build.json["meshes"].push_back({{"name", "Tri"}, {"primitives", {primitive}}});
+        build.json["nodes"] = nlohmann::ordered_json::array({{{"name", "Tri"}, {"mesh", 0}}});
+        build.json["scenes"] = nlohmann::ordered_json::array({{{"nodes", {0}}}});
+        build.json["scene"] = 0;
+        const std::vector<uint8_t> bytes = build.glb();
+        std::ofstream(imported, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        ImportGateScope gate([](const std::string&){ return false; });
+        const std::set<ShaderKey> landedKeys = placed.read();
+        std::vector<std::string> notImported;
+        EXPECT_EQ(ShaderVariantCollector::takeModelsAwaitingImport(&notImported), 0u);
+        EXPECT_TRUE(notImported.empty());
+        EXPECT_GT(landedKeys.size(), pendingKeys.size()) << "the model's own variants, once it can be read";
+        fs::remove(imported, ec);
+    }
+    {
+        // the source is gone: nothing to wait for and nothing named (the scene's load reports it)
+        fs::remove(fbx, ec);
+        ImportGateScope gate([](const std::string&){ return false; });
+        placed.read();
+        std::vector<std::string> notImported;
+        EXPECT_EQ(ShaderVariantCollector::takeModelsAwaitingImport(&notImported), 0u);
+        EXPECT_TRUE(notImported.empty());
+    }
 }
 
 }  // namespace PlacedModelVariantsTest_cpp

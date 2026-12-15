@@ -86,6 +86,13 @@ namespace jasperengine{
         // one did not join the draw before it (a BatchBreak, 0: it did or it is not a batch draw)
         uint16_t batchItems = 0;
         uint8_t batchBreak = 0;
+        // automatic GPU instancing: the objects its instances are (0: not such a draw)
+        uint16_t instanceItems = 0;
+        // the GameObject it is for (render/DrawSource.h; a batch's first; 0: none) and its scene
+        // (a Scene*, never dereferenced from here), and the triangles it drew
+        uint32_t entity = 0;
+        const void* scene = nullptr;
+        uint32_t triangles = 0;
     };
 
     // the GPU timer of the device (sokol_gpu_timer.h)
@@ -129,16 +136,19 @@ namespace jasperengine{
 
     // a Frame Debugger pass output preview (SystemRender::requestPassPreview, SokolPassPreview)
     struct PassPreviewRequest {
+        static constexpr int VISIBILITY = 6; // red as grayscale, even with packed bent normals
         uint32_t viewTag = 0;
         std::string label;          // the pass's label
         uint32_t occurrence = 0;    // which pass of that label in the view's frame, from 0
         int attachment = 0;         // 0..3 colour, 4 depth
-        int mode = 0;               // 0 colour, 1 alpha, 2 depth, 3 red, 4 green, 5 blue
+        int mode = 0;               // 0 colour, 1 alpha, 2 depth, 3 red, 4 green, 5 blue, 6 visibility
         int maxSize = 1024;         // the preview's longest side
         float nearPlane = 0.0f;     // depth mode: linearised when far > near > 0
         float farPlane = 0.0f;
         float depthMin = 0.0f;      // else this depth range maps to black..white
         float depthMax = 1.0f;
+
+        bool operator==(const PassPreviewRequest&) const = default;
     };
 
     struct PassPreviewResult {
@@ -154,6 +164,12 @@ namespace jasperengine{
         int sourceHeight = 0;
         std::string format;
         bool resolved = false;      // read from the resolve image of an MSAA attachment
+
+        // The live debugger and one-shot captures share a single preview target.
+        // A refusal also completes a request, but only the one it names.
+        bool matches(const PassPreviewRequest& expected, uint64_t afterSerial, uint64_t firstFrame = 0) const {
+            return serial > afterSerial && frame >= firstFrame && (ready || unavailable) && request == expected;
+        }
     };
 
     // the counters of one view's frame

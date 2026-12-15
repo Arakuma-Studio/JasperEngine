@@ -245,6 +245,7 @@ class Shards(unittest.TestCase):
 
     def test_timings_of_a_binary(self):
         self.assertEqual(us.timings_key("build/linux/core-tests/tests/core/jasperengine-core-tests"), "core")
+        self.assertEqual(us.timings_key("build/windows/engine-glcore/tests/core/jasperengine-core-tests.exe"), "core")
         self.assertEqual(us.timings_key("/b/htmlui-tests-glcore/tests/htmlui/jasperengine-htmlui-tests"), "htmlui")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "t.json"
@@ -504,6 +505,203 @@ class Cli(unittest.TestCase):
         # an empty cache (nothing restored) snapshots as nothing
         r = self.run_cli("snapshot", "--ccache", str(self.dir / "none"), "--out", str(before))
         self.assertEqual((r.returncode, json.loads(before.read_text())), (0, {}))
+
+
+class RunParallel(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="unit-split-run-")
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make_fake_gtest(self, tests_by_suite: dict[str, list[str]], *, fail_tests: set[str] = frozenset(),
+                        sleep_test: str | None = None, sleep_s: float = 0.0,
+                        record_log: Path | None = None) -> Path:
+        """Creates an executable python script pretending to be a googletest binary."""
+        script = self.dir / "jasperengine-core-tests"
+        body = f"""#!{sys.executable}
+import fnmatch, json, os, sys, time
+from pathlib import Path
+
+TESTS = {tests_by_suite!r}
+FAILS = {sorted(fail_tests)!r}
+SLEEP_TEST = {sleep_test!r}
+SLEEP_S = {sleep_s!r}
+RECORD = {str(record_log) if record_log else None!r}
+
+def match(name, flt):
+    pos, _, neg = (flt or "*").partition("-")
+    def any_of(ps):
+        return any(fnmatch.fnmatchcase(name, p) for p in ps.split(":") if p)
+    return any_of(pos or "*") and not any_of(neg)
+
+flt = "*"
+xml_out = None
+list_only = False
+for a in sys.argv[1:]:
+    if a == "--gtest_list_tests":
+        list_only = True
+    elif a.startswith("--gtest_filter="):
+        flt = a.split("=", 1)[1]
+    elif a.startswith("--gtest_output=xml:"):
+        xml_out = Path(a.split("xml:", 1)[1])
+
+if list_only:
+    for s, ts in TESTS.items():
+        picked = [t for t in ts if match(f"{{s}}.{{t}}", flt)]
+        if picked:
+            print(f"{{s}}.")
+            for t in picked:
+                print(f"  {{t}}")
+    sys.exit(0)
+
+ran = []
+failed = False
+for s, ts in TESTS.items():
+    for t in ts:
+        full = f"{{s}}.{{t}}"
+        if not match(full, flt):
+            continue
+        if s.startswith("DISABLED_") or t.startswith("DISABLED_"):
+            continue
+        if SLEEP_TEST == full:
+            time.sleep(SLEEP_S)
+        ran.append((s, t))
+        print(f"[ RUN      ] {{full}}", flush=True)
+        if full in FAILS:
+            failed = True
+            print(f"[  FAILED  ] {{full}}", flush=True)
+        else:
+            print(f"[       OK ] {{full}}", flush=True)
+
+if RECORD:
+    with open(RECORD, "a", encoding="utf-8") as f:
+        f.write(json.dumps({{"t": time.monotonic(), "lp": os.environ.get("LP_NUM_THREADS"), "tests": [f"{{s}}.{{t}}" for s, t in ran]}}) + "\\n")
+
+if xml_out:
+    xml_out.parent.mkdir(parents=True, exist_ok=True)
+    suites_xml = []
+    by_s = {{}}
+    for s, t in ran:
+        by_s.setdefault(s, []).append(t)
+    for s, ts in by_s.items():
+        cases = []
+        for t in ts:
+            full = f"{{s}}.{{t}}"
+            if full in FAILS:
+                cases.append(f'<testcase name="{{t}}" status="run" result="completed" time="0.01" classname="{{s}}"><failure message="boom"/></testcase>')
+            else:
+                cases.append(f'<testcase name="{{t}}" status="run" result="completed" time="0.01" classname="{{s}}"/>')
+        suites_xml.append(f'<testsuite name="{{s}}" tests="{{len(ts)}}">' + "".join(cases) + "</testsuite>")
+    xml_out.write_text('<?xml version="1.0"?><testsuites>' + "".join(suites_xml) + "</testsuites>", encoding="utf-8")
+
+sys.exit(1 if failed else 0)
+"""
+        script.write_text(body, encoding="utf-8")
+        script.chmod(script.stat().st_mode | stat.S_IXUSR)
+        return script
+
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable, "-I", str(HERE / "unit_split.py"), *args], capture_output=True, text=True)
+
+    def test_parallel_shards_partition_and_gate_together(self):
+        rec = self.dir / "rec.jsonl"
+        binary = self.make_fake_gtest(
+            {"Alpha": ["One", "Two"], "Beta": ["One", "Two"], "Gamma": ["One"], "Delta": ["One"]},
+            record_log=rec,
+        )
+        prefix = str(self.dir / "res" / "core")
+        r = self.run_cli("run", "--binary", str(binary), "--result-prefix", prefix,
+                         "--parallel", "3", "--lp-threads", "2", "--min-tests", "6")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        records = [json.loads(line) for line in rec.read_text().splitlines()]
+        self.assertEqual(len(records), 3)
+        all_ran = sorted(sum((x["tests"] for x in records), []))
+        self.assertEqual(all_ran, ["Alpha.One", "Alpha.Two", "Beta.One", "Beta.Two", "Delta.One", "Gamma.One"])
+        self.assertTrue(all(x["lp"] == "2" for x in records), records)
+        self.assertIn("6 ran, 0 failed, 0 skipped", r.stdout)
+
+    def test_single_test_filter_shrinks_to_one_xml(self):
+        rec = self.dir / "rec.jsonl"
+        binary = self.make_fake_gtest({"Alpha": ["One", "Two"], "Beta": ["One"]}, record_log=rec)
+        prefix = str(self.dir / "res" / "core")
+        r = self.run_cli("run", "--binary", str(binary), "--result-prefix", prefix,
+                         "--parallel", "4", "--min-tests", "1", "--", "--gtest_filter=Alpha.One")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        records = [json.loads(line) for line in rec.read_text().splitlines()]
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["tests"], ["Alpha.One"])
+        self.assertTrue(Path(f"{prefix}.xml").is_file())
+        self.assertFalse(Path(f"{prefix}-1.xml").exists())
+
+    def test_isolate_perf_runs_sequentially_without_lp_cap(self):
+        rec = self.dir / "rec.jsonl"
+        binary = self.make_fake_gtest(
+            {
+                "Render": ["Draw", "Clear"],
+                "Layout": ["Flex", "Grid"],
+                "EffectPerfTest": ["Steady", "CostTable"],
+                "CompatFocusTest": ["Tab", "PerFrameCost"],
+            },
+            record_log=rec,
+        )
+        prefix = str(self.dir / "res" / "htmlui")
+        r = self.run_cli(
+            "run", "--binary", str(binary), "--result-prefix", prefix,
+            "--parallel", "2", "--lp-threads", "2",
+            "--isolate-perf", "*Perf*.*:CompatFocusTest.PerFrameCost",
+            "--min-tests", "8",
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        records = [json.loads(line) for line in rec.read_text().splitlines()]
+        self.assertEqual(len(records), 3)
+        # Parallel shards ran first with LP_NUM_THREADS=2, perf phase ran last without LP_NUM_THREADS
+        par_tests = sorted(records[0]["tests"] + records[1]["tests"])
+        perf_tests = sorted(records[2]["tests"])
+        self.assertEqual(par_tests, ["CompatFocusTest.Tab", "Layout.Flex", "Layout.Grid", "Render.Clear", "Render.Draw"])
+        self.assertEqual(perf_tests, ["CompatFocusTest.PerFrameCost", "EffectPerfTest.CostTable", "EffectPerfTest.Steady"])
+        self.assertEqual(records[0]["lp"], "2")
+        self.assertEqual(records[1]["lp"], "2")
+        self.assertIsNone(records[2]["lp"])
+        self.assertGreaterEqual(records[2]["t"], max(records[0]["t"], records[1]["t"]))
+        self.assertTrue(Path(f"{prefix}-perf.xml").is_file())
+        self.assertIn("8 ran, 0 failed, 0 skipped", r.stdout)
+
+    def test_isolate_perf_with_narrow_filter_only_runs_matching_perf(self):
+        rec = self.dir / "rec.jsonl"
+        binary = self.make_fake_gtest(
+            {"Render": ["Draw"], "EffectPerfTest": ["Steady", "CostTable"]},
+            record_log=rec,
+        )
+        prefix = str(self.dir / "res" / "htmlui")
+        r = self.run_cli(
+            "run", "--binary", str(binary), "--result-prefix", prefix,
+            "--parallel", "4", "--isolate-perf", "*Perf*.*",
+            "--min-tests", "1", "--", "--gtest_filter=EffectPerfTest.CostTable",
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        records = [json.loads(line) for line in rec.read_text().splitlines()]
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["tests"], ["EffectPerfTest.CostTable"])
+
+    def test_failing_shard_fails_the_run(self):
+        binary = self.make_fake_gtest({"Alpha": ["One"], "Beta": ["Bad"]}, fail_tests={"Beta.Bad"})
+        prefix = str(self.dir / "res" / "core")
+        r = self.run_cli("run", "--binary", str(binary), "--result-prefix", prefix, "--parallel", "2")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("FAILED:   Beta.Bad", r.stdout)
+
+    def test_timeout_stops_shard_and_fails(self):
+        binary = self.make_fake_gtest(
+            {"Fast": ["One"], "Slow": ["Hang"]},
+            sleep_test="Slow.Hang", sleep_s=10.0,
+        )
+        prefix = str(self.dir / "res" / "core")
+        r = self.run_cli("run", "--binary", str(binary), "--result-prefix", prefix,
+                         "--parallel", "2", "--timeout", "0.5")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("stopped after 0.5 s", r.stderr)
 
 
 if __name__ == "__main__":

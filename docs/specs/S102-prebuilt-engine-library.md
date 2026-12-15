@@ -599,7 +599,8 @@ with measurements.
     from the toolchain release and are checked against `tools/toolchains/linux-clang.json`'s sha256 values, as the image
     already checks clangd's.
   - GCC 11 stays in the image as the default compiler. The toolchain is selected by a CMake toolchain file,
-    `engine/cmake/JasperLinuxClang.cmake`, which sets the compiler, `--sysroot`, lld and llvm-ar.
+    `engine/cmake/JasperLinuxClang.cmake`, which sets the compiler, `--sysroot`, GCC's installation in the sysroot's `usr`
+    (`--gcc-toolchain`), lld and llvm-ar.
   - One image keeps one GHCR pull. A separate `linux-clang` image is the alternative if the layer, estimated at 0.5-1 GB
     unpacked, slows the other lanes' pulls.
   - The image's tag changes once, and again with every toolchain revision.
@@ -797,3 +798,13 @@ with measurements.
   unwind cannot describe (42 against 32 here; 12 archive members carry one), so it moves by whole entries with the
   codegen differences `__text`'s 1 % already allows. `tools/ci/enginelib_link.py` passes a section within 1 % or
   4,096 bytes; a section apart by more than both still fails.
+- **(t) R7's Android API level: an archive links into a game of its level or higher (64-bit ABIs).** R7 hashed
+  `toolchain-target <abi> android-<N> <stl>` exactly, so the official android-21 archive refused every game whose minSdk
+  is higher (24 is common: SDKs require it), and those built the whole engine from source. The NDK runs code built for
+  an API level on every higher one; the engine has no `__ANDROID_API__` code of its own, the vendored guards pick paths
+  that still exist at the higher level and change no layout a per-game unit sees, and a real configure of the engine
+  at android-21 and android-24 differs in that line alone. So the game's line becomes the archive's when the ABI and
+  STL are the same, the ABI is arm64-v8a or x86_64 and the game's level is not lower (the NDK stays on its own exact
+  line). 32-bit ABIs stay exact: below API 24 bionic's large-file declarations, which lua, basisu and tinyxml2 compile
+  against, change with the level. Apple's `toolchain-target Darwin|iOS <deployment target>` stays exact: the engine's
+  CMake sets the deployment target itself (12.0, 15.0), so a game's configure never differs there.

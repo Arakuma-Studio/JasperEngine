@@ -68,8 +68,11 @@ namespace jasperengine {
         // RGBA8, linear, clamped, rewritten whole by updateTexture (width * height * 4 bytes)
         // at most once a frame (the post-processing colour LUTs)
         bool createDynamicColorTexture(const std::string& label, int width, int height);
-        // T1 DC9: a terrain map's stream image (SokolTexture::createDynamicMapTexture)
-        bool createDynamicMapTexture(const std::string& label, int width, int height, ColorFormat colorFormat);
+        // T1 DC9: a terrain map's stream image (SokolTexture::createDynamicMapTexture), and a
+        // script's written texture with its own sampler (TexturePool::flushPixelUploads); one level
+        bool createDynamicMapTexture(const std::string& label, int width, int height, ColorFormat colorFormat,
+                                     TextureFilter minFilter = TextureFilter::LINEAR, TextureFilter magFilter = TextureFilter::LINEAR,
+                                     TextureWrap wrapU = TextureWrap::CLAMP_TO_EDGE, TextureWrap wrapV = TextureWrap::CLAMP_TO_EDGE);
         bool isDynamicMap() const;
         // what updateTexture takes per texel of a dynamic map: RED16, R32F, R16F, RED or RGBA
         ColorFormat getUploadFormat() const;
@@ -77,6 +80,10 @@ namespace jasperengine {
         // false when not uploaded: past the frame's stream staging buffer (try again next
         // frame), a wrong size, no data
         bool updateTexture(const void* data, size_t size);
+        // updated already in this frame: a second update waits for the next frame
+        bool isUpdatedThisFrame() const;
+        // updates of a texture in a frame it was updated in already, since the process started (tests)
+        static uint64_t getRepeatedUpdateCount();
 
         // a second view of source's image with a nearest, non-comparison sampler (the raw depths
         // of a shadow atlas); source must outlive it
@@ -117,6 +124,11 @@ namespace jasperengine {
         bool isStale() const { return stale; }
         void noteRebuilt() { revision++; }
         uint32_t getRevision() const { return revision; }
+
+        // what the texture is, by content (a hash of its TexturePool key: the same in every run,
+        // unlike its address), for the draw order of RenderSystem's opaque queue; 0 for one the
+        // pool did not make (a render target's, a fallback)
+        uint32_t identity = 0;
 
     private:
         bool stale = false;

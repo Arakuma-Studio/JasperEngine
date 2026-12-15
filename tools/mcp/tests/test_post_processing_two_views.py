@@ -173,3 +173,67 @@ async def test_two_views_keep_their_targets(ed: Editor):
         await measure(ed, "play mode", ball)
     finally:
         await ed.call("play", action="stop")
+
+
+async def test_ssao_mixed_views_keep_classic_targets(ed: Editor):
+    """A Scene view using CORTAO must leave the Game view's Classic fallback alive across redraws."""
+    scene = (await ed.call("create_scene", name="MixedAO", type="3d"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[0, 1, 5], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 50}})
+    await ed.call("set_scene_camera", scene=scene, position=[0, 1, 5], target=[0, 0, 0])
+    await ed.call("create_entity", scene=scene, type="box", name="Receiver", select=False)
+    caster = (await ed.call("create_entity", scene=scene, type="box", name="Caster", position=[1, 0, 0], select=False))["entity_id"]
+    await ed.call("set_entity_state", scene=scene, entity=caster, layer=8)
+    await ed.call("set_scene_view_filter", scene=scene, visible_layers=0xFFFFFFFF & ~(1 << 8))
+    await ed.call("focus_window", window="game")
+    await ed.call("focus_window", window="scene")
+
+    # Game sees the parameterized depth fork. Scene can still reuse SSR's geometry.
+    # Reject the optional normals variant of that fork while leaving ordinary depth usable.
+    fork = await ed.call("fork_shader", scene=scene, entity=caster, target="depth", name="MixedDepth")
+    path = fork["frag_path"]
+    original = (ed.project / path).read_text()
+    broken = original.replace("void main() {", """#ifdef DEPTH_NORMALS
+#error MixedViewNormalsUnavailable
+#endif
+uniform u_fs_customParams { vec4 resolution; } params;
+void main() {
+    if (params.resolution.x < 0.0) discard;""")
+    ed.check(broken != original, "the depth fork needs an entry point for the injected rejection")
+
+    async def redraw(x, method, source, after=0):
+        # A stopped editor idles. Moving the receiver requests a fresh frame from both views.
+        await ed.call("set_transform", scene=scene, entity="Receiver", position=[x, 0, 0])
+        for _ in range(60):
+            editor = (await ed.call("get_render_stats", view="scene"))["ssao"]
+            game = (await ed.call("get_render_stats", view="game"))["ssao"]
+            if (editor["active"] and game["active"] and min(editor["frame"], game["frame"]) > after
+                    and editor["effective"] == "cortao" and editor["normal_source"] == "gbuffer"
+                    and game["effective"] == method and game["normal_source"] == source):
+                return game
+            await ed.call("wait", frames=2)
+        ed.fail(f"waiting for Scene CORTAO and Game {method}, got {editor} and {game}")
+
+    async def targets():
+        report = await ed.call("get_vram_report", filter="SSAO")
+        return {a["id"] for a in report["allocations"] if a["owner"] == "SSAO" and a["kind"] == "RenderTarget"}
+
+    cursor = (await ed.call("read_console", limit=1))["next_cursor"]
+    await ed.call("write_file", path=path, content=broken)
+    try:
+        await ed.call("set_scene_settings", scene=scene,
+                      settings={"ssr_enabled": True, "ssao_enabled": True, "ssao_method": "cortao"})
+        rejected = await ed.call("wait_for_log", since=cursor, levels=["error"], contains="MixedViewNormalsUnavailable", timeout_ms=30000)
+        ed.check(not rejected["timed_out"], "expected the depth normals rejection")
+        first = await redraw(-0.2, "classic", "reconstructed")
+        ed.check_eq((first["reason"], first["final_pass"]), ("fallback", "ssao blur"))
+        images = await targets()
+        ed.check_eq(len(images), 3, "Game keeps packed depth and both Classic pass outputs")
+        await redraw(-0.4, "classic", "reconstructed", first["frame"])
+        ed.check_eq(await targets(), images, "the Scene view replaced another view's Classic targets")
+    finally:
+        await ed.call("write_file", path=path, content=original)
+
+    recovered = await redraw(-0.6, "cortao", "gbuffer")
+    await redraw(-0.8, "cortao", "gbuffer", recovered["frame"])
+    ed.check_eq(await targets(), set(), "both views recovered but Classic targets survived")

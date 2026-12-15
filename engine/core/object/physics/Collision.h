@@ -12,6 +12,7 @@
 #include "Export.h"
 #include "Entity.h"
 #include "math/Vector3.h"
+#include "physics/PhysicsMaterial.h"
 
 #include <string>
 #include <vector>
@@ -68,6 +69,10 @@ namespace jasperengine {
         Vector3 impulse;
         ColliderRef thisCollider;
         ColliderRef otherCollider;
+        // the parts touching at this point (docs/specs/physics-gameplay-volumes.md R24): a Mesh
+        // Collider's submesh slot, a terrain layer; -1 the collider's own surface
+        int thisPart = -1;
+        int otherPart = -1;
 
         Vector3 getPoint() const { return point; }
         Vector3 getNormal() const { return normal; }
@@ -75,6 +80,9 @@ namespace jasperengine {
         Vector3 getImpulse() const { return impulse; }
         ColliderRef getThisCollider() const { return thisCollider; }
         ColliderRef getOtherCollider() const { return otherCollider; }
+        // the physics material each side has here (its part's, else its collider's or body's)
+        PhysicsMaterial getThisMaterial() const;
+        PhysicsMaterial getOtherMaterial() const;
     };
 
     // Unity Collision, seen from "this" side
@@ -88,12 +96,16 @@ namespace jasperengine {
         Vector3 relativeVelocity;
         // at most 4 per manifold, 8 per collider pair (the deepest)
         std::vector<ContactPoint> contacts;
+        // the other side's part at the deepest point (-1: its collider's own surface)
+        int otherPart = -1;
 
         // the other side (Unity's gameObject, collider, rigidbody, transform)
         bool hasGameObject() const { return otherCollider.hasGameObject(); }
         GameObject getGameObject() const;
         ColliderRef getCollider() const { return otherCollider; }
         ColliderRef getThisCollider() const { return thisCollider; }
+        // the other side's physics material where it touches (docs/specs/physics-gameplay-volumes.md R24)
+        PhysicsMaterial getOtherMaterial() const;
 #ifdef JASPERENGINE_PHYSICS_3D
         Rigidbody getRigidbody() const;
         Rigidbody getThisRigidbody() const;

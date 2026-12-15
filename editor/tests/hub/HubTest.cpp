@@ -409,7 +409,9 @@ TEST(ProjectTemplates, CatalogAndSaveAsTemplate) {
     // a project saved as a template: no editor folders, then made into a new project
     const fs::path project = dir.path() / "Game";
     for (const char* file : {"project.yaml", "Main.scene", "scripts/Rotator.lua", ".jasperengine/user/workspace.yaml", "build/x.o",
-                             "Recordings/Main_001.mp4", ".git/HEAD", ".trash/old.scene"}) {
+                             "Recordings/Main_001.mp4", ".git/HEAD", ".trash/old.scene",
+                             // the open editor's save in flight (io/AtomicFile.h)
+                             "scripts/.Rotator.lua.7850-12.je-tmp"}) {
         fs::create_directories((project / file).parent_path());
         std::ofstream(project / file) << file;
     }
@@ -418,7 +420,9 @@ TEST(ProjectTemplates, CatalogAndSaveAsTemplate) {
     ASSERT_TRUE(templates::saveProjectAsTemplate(project, user, "My Shooter", "Twin-stick", "Main", {0x89, 'P', 'N', 'G'}, id, error)) << error;
     EXPECT_EQ(id, "my-shooter");
     EXPECT_TRUE(fs::exists(user / id / "scripts" / "Rotator.lua"));
-    for (const char* excluded : {".jasperengine", "build", "Recordings", ".git", ".trash"}) EXPECT_FALSE(fs::exists(user / id / excluded)) << excluded;
+    for (const char* excluded : {".jasperengine", "build", "Recordings", ".git", ".trash", "scripts/.Rotator.lua.7850-12.je-tmp"}) {
+        EXPECT_FALSE(fs::exists(user / id / excluded)) << excluded;
+    }
     EXPECT_FALSE(templates::saveProjectAsTemplate(project, user, "My Shooter", "", "", {}, id, error));
     const std::vector<ProjectTemplate> list = templates::all(user);
     const ProjectTemplate* mine = templates::find(list, "my-shooter");

@@ -51,10 +51,11 @@
 # builds only, UNIT_SUITE=core or editor builds and runs one of the two; UNIT_SHARD=K/N runs shard K
 # of N of the tests UNIT_TEST_ARGS selects (whole suites balanced by tools/ci/unit-timings.json,
 # tools/ci/unit_split.py args); UNIT_PROCESSES=N
-# runs each binary's tests in N processes one after another, each a shard of them with its own
-# <result>-<k>.xml (the TSan lane: its runtime keeps the memory of everything a process ran);
-# UNIT_BUILD_PART=K/N compiles only part K of N of the test binary's objects and stops (CI's unit
-# jobs share their parts through ccache, tools/ci/unit_split.py objects); UNIT_CTEST=<label> also runs
+# runs each binary's tests in N processes (each a shard with its own <result>-<k>.xml, for TSan
+# shadow memory); UNIT_PARALLEL=P runs up to P shards concurrently in one container (each under its
+# own Xvfb and LP_NUM_THREADS=2, tools/ci/unit_split.py run); UNIT_BUILD_PART=K/N compiles only part K
+# of N of the test binary's objects and stops (CI's unit jobs share their parts through ccache,
+# tools/ci/unit_split.py objects); UNIT_CTEST=<label> also runs
 # the core tree's CTest tests of that label after its gtests, into <result>-ctest.xml through the same
 # gate (crash: the crash diagnostics' child-process tests, CI's unit (core) job); JASPER_TEST_UPDATE_GOLDEN=1
 # rewrites the core goldens (glcore only) and the reflection snapshot; JASPER_REFLECT_WRITE_FIXTURE=1
@@ -66,7 +67,8 @@
 # tools/check-pollers.py and tools/check_event_clears.py.
 # htmlui-tests: HTMLUI_BACKEND=glcore|vulkan (default glcore), RUN=0 builds only,
 # HTMLUI_TEST_ARGS goes to the test binary (e.g. --gtest_filter=Golden*), HTMLUI_SHARD=K/N runs shard K
-# of N of the tests it selects (as UNIT_SHARD),
+# of N of the tests it selects (as UNIT_SHARD), HTMLUI_PARALLEL=P runs up to P shards concurrently
+# (with perf suites isolated sequentially afterwards, tools/ci/unit_split.py run),
 # JASPER_HTMLUI_UPDATE_GOLDEN=1 rewrites the golden images (glcore only).
 # JASPER_HTMLUI_WRITE_ACTUAL=1 keeps every compared image in the test output directory (both backends).
 # JASPER_HTMLUI_S16_OFF=1 runs the HTML UI tests with S16's batching, SDF primitives and transform-aware
@@ -272,6 +274,12 @@ if [[ ",${SANITIZE:-}," == *,thread,* ]]; then
     TEST_WRAP="setarch x86_64 -R"
     SECURITY_FLAGS=(--security-opt seccomp=unconfined)
 fi
+# When CI runs tools/ci/ccache_remote_proxy.py on host loopback (127.0.0.1), the build container
+# needs host networking to reach the local HTTP->HTTPS keep-alive proxy.
+NETWORK_FLAGS=()
+if [[ "${CCACHE_REMOTE_STORAGE:-}" == *http://127.0.0.1:* ]]; then
+    NETWORK_FLAGS=(--network=host)
+fi
 UNITY_SUFFIX=""
 [[ "${UNITY:-0}" == 1 ]] && UNITY_SUFFIX="-unity"
 # UNITY_BATCH=<n> (with UNITY=1): n sources a unit instead of 16, in a tree of its own (<dir>-unity<n>)
@@ -419,6 +427,7 @@ run() {
     fi
     # (the ${a[@]+...} form: an empty array under set -u fails on bash before 4.4, e.g. macOS)
     docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} ${CPU_FLAGS[@]+"${CPU_FLAGS[@]}"} \
+        ${NETWORK_FLAGS[@]+"${NETWORK_FLAGS[@]}"} \
         --user "$(id -u):$(id -g)" \
         -v "$ROOT:/src" -w /src \
         -v "$MAIN/.git:$MAIN/.git:ro" \
@@ -481,6 +490,13 @@ fi
 DEBUG_INFO="${JASPERENGINE_DEBUG_INFO:-full}"
 [[ "$DEBUG_INFO" =~ ^(full|lines)$ ]] || { echo "build.sh: JASPERENGINE_DEBUG_INFO is full or lines, got '$DEBUG_INFO'" >&2; exit 2; }
 OPTION_FLAGS="$OPTION_FLAGS -DJASPERENGINE_DEBUG_INFO=$DEBUG_INFO"
+# Optional linker override (engine/cmake/JasperLinker.cmake): only for non-shipped linux targets
+# (Emscripten/Android reject it, and shipped Linux GCC Release builds use -flto=auto which ld.lld cannot link).
+LINKER_FLAGS=""
+if [[ "$IMAGE_TARGET" == linux && -n "${JASPERENGINE_LINKER:-}" ]]; then
+    [[ "$JASPERENGINE_LINKER" =~ ^(AUTO|DEFAULT|LLD|MOLD|GOLD)$ ]] || { echo "build.sh: JASPERENGINE_LINKER is AUTO|DEFAULT|LLD|MOLD|GOLD, got '$JASPERENGINE_LINKER'" >&2; exit 2; }
+    LINKER_FLAGS="-DJASPERENGINE_LINKER=$JASPERENGINE_LINKER"
+fi
 VARIANT="$CXX_SUFFIX$VARIANT"
 
 case "$TARGET" in
@@ -503,7 +519,7 @@ linux)
         python3 tools/check-cxx-subset.py
         python3 tools/check-pollers.py
         python3 tools/check_event_clears.py
-        cmake --preset $PRESET -B $OUT/$EDITOR_DIR -DCMAKE_BUILD_TYPE=$BT $OPTION_FLAGS \
+        cmake --preset $PRESET -B $OUT/$EDITOR_DIR -DCMAKE_BUILD_TYPE=$BT $OPTION_FLAGS $LINKER_FLAGS \
             -DJASPERENGINE_WERROR=$WERROR_VALUE \
             -DCMAKE_INSTALL_PREFIX=$OUT/$EDITOR_DIR-install $CCACHE_FLAGS
         cmake --build $OUT/$EDITOR_DIR --target $EDITOR_TARGET $JOBS_FLAG
@@ -736,6 +752,10 @@ unit-tests)
     UNIT_SHARD="${UNIT_SHARD:-}"
     UNIT_PROCESSES="${UNIT_PROCESSES:-1}"
     [[ "$UNIT_PROCESSES" =~ ^[1-9][0-9]*$ ]] || { echo "UNIT_PROCESSES is a positive number" >&2; exit 1; }
+    UNIT_PARALLEL="${UNIT_PARALLEL:-1}"
+    [[ "$UNIT_PARALLEL" =~ ^[1-9][0-9]*$ ]] || { echo "UNIT_PARALLEL is a positive number" >&2; exit 1; }
+    UNIT_LP_THREADS="${UNIT_LP_THREADS:-2}"
+    [[ "$UNIT_LP_THREADS" =~ ^[1-9][0-9]*$ ]] || { echo "UNIT_LP_THREADS is a positive number" >&2; exit 1; }
     UNIT_BUILD_PART="${UNIT_BUILD_PART:-}"
     UNIT_CTEST="${UNIT_CTEST:-}"
     [[ "$UNIT_CTEST" =~ ^[a-z0-9_-]*$ ]] || { echo "UNIT_CTEST is a CTest label (e.g. crash)" >&2; exit 1; }
@@ -779,35 +799,40 @@ unit-tests)
         }
         if [[ $CORE == 1 ]]; then
             cmake --preset $CORE_PRESET -S engine -B $CORE_DIR -DCMAKE_BUILD_TYPE=$BT -DGRAPHIC_BACKEND=$LINUX_BACKEND \
-                $OPTION_FLAGS -DJASPERENGINE_WARNINGS=ON -DJASPERENGINE_WERROR=$WERROR_VALUE $DEV_ENGINE_FLAGS $CCACHE_FLAGS
+                $OPTION_FLAGS $LINKER_FLAGS -DJASPERENGINE_WARNINGS=ON -DJASPERENGINE_WERROR=$WERROR_VALUE $DEV_ENGINE_FLAGS $CCACHE_FLAGS
             build_tests $CORE_DIR jasperengine-core-tests
         fi
         if [[ $EDITOR == 1 ]]; then
-            cmake --preset $EDITOR_PRESET -B $EDITOR_DIR -DCMAKE_BUILD_TYPE=$BT $OPTION_FLAGS \
+            cmake --preset $EDITOR_PRESET -B $EDITOR_DIR -DCMAKE_BUILD_TYPE=$BT $OPTION_FLAGS $LINKER_FLAGS \
                 -DJASPERENGINE_WERROR=$WERROR_VALUE $CCACHE_FLAGS
             build_tests $EDITOR_DIR jasperengine-editor-tests
         fi
         [[ '${RUN:-1}' == 0 || -n '$UNIT_BUILD_PART' ]] && exit 0
         set -f  # a --gtest_filter pattern is not a glob
         status=0
-        # <binary> <result> <min tests> [env...]: its tests, gated; with UNIT_PROCESSES=N in N processes,
-        # each shard k of them in <result>-k.xml with its share of the minimum (the listing runs under
-        # TEST_WRAP too: a TSan binary needs it to start)
+        # <binary> <result> <min tests> [env...]: its tests, gated; with UNIT_PARALLEL>1 or UNIT_PROCESSES>1
+        # runs balanced shards through unit_split.py run (each under its own Xvfb and LP_NUM_THREADS cap
+        # when parallel), writing <result>-<k>.xml and gating all XMLs together
         run_binary() {
-            local binary=\$1 result=\$2 min=\$3 base args out k rc=0
+            local binary=\$1 result=\$2 min=\$3 base out shards rc=0
             shift 3
             base=\$(test_args \$binary) || return 1
-            for ((k = 1; k <= $UNIT_PROCESSES; k++)); do
-                out=$RESULTS/\$result.xml
-                args=\$base
-                if [[ $UNIT_PROCESSES -gt 1 ]]; then
-                    out=$RESULTS/\$result-\$k.xml
-                    args=\$($TEST_WRAP python3 -I tools/ci/unit_split.py args --binary \$binary --shard \$k/$UNIT_PROCESSES -- \$base) || { rc=1; continue; }
-                fi
-                rm -f \$out
-                env \"\$@\" tools/with-xvfb.sh $TEST_WRAP \$binary --gtest_output=xml:\$out \$args || rc=1
-                $GTEST_GATE --xml \$out --min-tests \$(( (min + $UNIT_PROCESSES - 1) / $UNIT_PROCESSES )) --max-skipped 0 || rc=1
-            done
+            if [[ $UNIT_PARALLEL -gt 1 || $UNIT_PROCESSES -gt 1 ]]; then
+                shards=$UNIT_PROCESSES
+                [[ $UNIT_PARALLEL -gt \$shards ]] && shards=$UNIT_PARALLEL
+                env \"\$@\" python3 -I tools/ci/unit_split.py run \
+                    --binary \$binary --result-prefix $RESULTS/\$result \
+                    --parallel $UNIT_PARALLEL --shards \$shards \
+                    --timings tools/ci/unit-timings.json \
+                    --min-tests \$min --max-skipped 0 \
+                    --xvfb --lp-threads $UNIT_LP_THREADS \
+                    --wrapper '$TEST_WRAP' -- \$base || rc=1
+                return \$rc
+            fi
+            out=$RESULTS/\$result.xml
+            rm -f \$out
+            env \"\$@\" tools/with-xvfb.sh $TEST_WRAP \$binary --gtest_output=xml:\$out \$base || rc=1
+            $GTEST_GATE --xml \$out --min-tests \$min --max-skipped 0 || rc=1
             return \$rc
         }
         if [[ $CORE == 1 ]]; then
@@ -835,9 +860,12 @@ htmlui-tests)
     [[ "$HTMLUI_BACKEND" == vulkan ]] && VK_ENV="VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
     HTMLUI_SHARD="${HTMLUI_SHARD:-}"
     [[ -z "$HTMLUI_SHARD" || "$HTMLUI_SHARD" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || { echo "HTMLUI_SHARD is K/N, e.g. 1/2" >&2; exit 1; }
+    HTMLUI_PARALLEL="${HTMLUI_PARALLEL:-1}"
+    [[ "$HTMLUI_PARALLEL" =~ ^[1-9][0-9]*$ ]] || { echo "HTMLUI_PARALLEL is a positive number" >&2; exit 1; }
+    HTMLUI_PERF_FILTER='*Perf*.*:CompatFocusTest.PerFrameCost'
     run bash -euo pipefail -c "
         cmake --preset engine-linux-release -S engine -B $TESTS_DIR -DCMAKE_BUILD_TYPE=$BT \
-            -DJASPERENGINE_HTMLUI_TESTS=ON -DGRAPHIC_BACKEND=$HTMLUI_BACKEND $OPTION_FLAGS $ENGINE_WARNING_FLAGS $DEV_ENGINE_FLAGS $CCACHE_FLAGS
+            -DJASPERENGINE_HTMLUI_TESTS=ON -DGRAPHIC_BACKEND=$HTMLUI_BACKEND $OPTION_FLAGS $LINKER_FLAGS $ENGINE_WARNING_FLAGS $DEV_ENGINE_FLAGS $CCACHE_FLAGS
         cmake --build $TESTS_DIR --target jasperengine-htmlui-tests $JOBS_FLAG
         [[ '${RUN:-1}' == 0 ]] && exit 0
         set -f  # a --gtest_filter pattern is not a glob
@@ -847,10 +875,22 @@ htmlui-tests)
             args=\$($TEST_WRAP python3 -I tools/ci/unit_split.py args --binary \$binary --shard '$HTMLUI_SHARD' \
                 --timings tools/ci/unit-timings.json -- \$args)
         fi
-        rm -f $RESULTS/$RESULT.xml
         status=0
-        env $VK_ENV tools/with-xvfb.sh $TEST_WRAP \$binary --gtest_output=xml:$RESULTS/$RESULT.xml \$args || status=1
-        $GTEST_GATE --xml $RESULTS/$RESULT.xml --max-skipped $HTMLUI_MAX_SKIPPED --allow-skip-reason '$HTMLUI_ALLOWED_SKIP' || status=1
+        if [[ $HTMLUI_PARALLEL -gt 1 ]]; then
+            env $VK_ENV python3 -I tools/ci/unit_split.py run \
+                --binary \$binary --result-prefix $RESULTS/$RESULT \
+                --parallel $HTMLUI_PARALLEL \
+                --timings tools/ci/unit-timings.json \
+                --min-tests 1 --max-skipped $HTMLUI_MAX_SKIPPED \
+                --allow-skip-reason '$HTMLUI_ALLOWED_SKIP' \
+                --xvfb --lp-threads 2 \
+                --isolate-perf '$HTMLUI_PERF_FILTER' \
+                --wrapper '$TEST_WRAP' -- \$args || status=1
+        else
+            rm -f $RESULTS/$RESULT.xml
+            env $VK_ENV tools/with-xvfb.sh $TEST_WRAP \$binary --gtest_output=xml:$RESULTS/$RESULT.xml \$args || status=1
+            $GTEST_GATE --xml $RESULTS/$RESULT.xml --max-skipped $HTMLUI_MAX_SKIPPED --allow-skip-reason '$HTMLUI_ALLOWED_SKIP' || status=1
+        fi
         exit \$status
     "
     ;;
@@ -858,7 +898,7 @@ htmlui-editor-tests)
     BT="${BUILD_TYPE:-Release}"
     run bash -euo pipefail -c "
         cmake --preset linux-release -B $OUT/editor -DCMAKE_BUILD_TYPE=$BT -DJASPERENGINE_HTMLUI_EDITOR_TESTS=ON \
-            $OPTION_FLAGS -DJASPERENGINE_WERROR=$WERROR_VALUE -DCMAKE_INSTALL_PREFIX=$OUT/editor-install $CCACHE_FLAGS
+            $OPTION_FLAGS $LINKER_FLAGS -DJASPERENGINE_WERROR=$WERROR_VALUE -DCMAKE_INSTALL_PREFIX=$OUT/editor-install $CCACHE_FLAGS
         cmake --build $OUT/editor --target jasperengine-editor jasperengine-htmlui-editor-tests $JOBS_FLAG
         [[ '${RUN:-1}' == 0 ]] && exit 0
         set -f  # a --gtest_filter pattern is not a glob

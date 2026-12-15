@@ -510,8 +510,17 @@ async def test_save_all_migrated(ed: Editor):
         found = re.search(rf"^{key}: (\d+)$", path.read_text(), re.M)
         return int(found.group(1)) if found else 0
 
+    # E1211: scenes a nightly of 20261211-13 stamped 13 with their Rotate Tracks as [w, x, y, z] are
+    # repaired when read at 13, and written again by migrated like an older file (red before: refused)
+    tracks_text = (fixtures / "scene-v13-rotation-tracks.scene").read_text()
+    (ed.project / "old" / "OpenTracks.scene").write_text(tracks_text)
+    (ed.project / "old" / "ClosedTracks.scene").write_text(
+        tracks_text.replace("id: 9414", "id: 9415", 1).replace("name: Rotation tracks v13 left by a nightly", "name: ClosedTracks", 1))
+
     opened = (await ed.call("open_scene", scene="old/OpenOld.scene"))["scene"]["id"]
+    await ed.call("open_scene", scene="old/OpenTracks.scene")
     await ed.call("edit_build_scenes", action="add", scene="old/ClosedOld.scene")
+    await ed.call("edit_build_scenes", action="add", scene="old/ClosedTracks.scene")
     ed.check(not (await scene_ids(ed))["ClosedOld"].get("opened"), "ClosedOld is in the project, closed")
     listed = {s["id"]: s for s in (await ed.call("list_scenes"))["scenes"]}
     ed.check(not listed[opened].get("modified"), f"a migrated scene is not modified: {listed[opened]}")
@@ -524,5 +533,10 @@ async def test_save_all_migrated(ed: Editor):
     ed.check(version(ed.project / "old" / "Wheel.prefab", "version") > 3, "and the prefab no scene uses")
     ed.check("old/Wheel.prefab" in saved["prefabs_upgraded"], f"the result lists the prefab: {saved}")
     ed.check(not (await scene_ids(ed))["ClosedOld"].get("opened"), "the closed scene is closed again")
+    for tracks in ("OpenTracks", "ClosedTracks"):
+        text = (ed.project / "old" / f"{tracks}.scene").read_text()
+        ed.check("[0.4823573, 0.1215465" not in text and "w: 0.4823573}" in text,
+                 f"{tracks}: its track values written by name:\n{text}")
+    ed.check(not saved["refused"], f"nothing refused: {saved['refused']}")
     again = await ed.call("save_scene", all=True, migrated=True)
     ed.check_eq((again["saved"], again["prefabs_upgraded"]), ([], []), f"nothing older is left: {again}")

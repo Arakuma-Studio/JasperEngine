@@ -81,6 +81,7 @@ namespace jasperengine::editor {
         TextureSourceAnalysis analysis;
         std::string sourceSha256;
         std::string key;
+        TextureSourceStamp sourceStamp;     // the source before the plan read it
     };
 
     struct TextureCookResult {

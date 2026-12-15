@@ -6,6 +6,7 @@
 #include "Log.h"
 #include "LuaBinding.h"
 #include "asset/AssetMap.h"
+#include "io/ContentFiles.h"
 #include "io/Data.h"
 #include "manager/PrefabAsset.h"
 
@@ -29,6 +30,8 @@ namespace {
         DataAsset::IndexProvider provider;
         DataAsset::Index index;
         bool loaded = false;
+        // the content generation the index file was read at: a mount reads it again
+        uint64_t generation = 0;
     };
 
     IndexState& dataAssetIndexState() {
@@ -499,20 +502,32 @@ void DataAsset::setIndexProvider(IndexProvider provider) {
 
 const DataAsset::Index& DataAsset::index() {
     IndexState& state = dataAssetIndexState();
-    if (state.loaded) return state.index;
+    if (state.loaded && (state.provider || state.generation == ContentFiles::generation())) return state.index;
     state.loaded = true;
+    state.generation = ContentFiles::generation();
     state.index = Index();
     if (state.provider) {
         state.index = state.provider();
         return state.index;
     }
-    Data data;
-    if (data.open(INDEX_FILE) != FileErrors::FILEDATA_OK) return state.index;
-    std::string error;
-    if (!decodeIndex(data.readString(), state.index, &error)) {
-        Log::warn("Data Assets: %s does not read (%s): no data class is known", INDEX_FILE, error.c_str());
-        state.index = Index();
-    }
+    // one copy per mounted bundle, oldest first (content bundles R26): a class takes the newest
+    // copy's module and every copy's assets; an enum the newest copy's file
+    ContentFiles::readIndex(INDEX_FILE, [&state](const std::string& text) {
+        std::string error;
+        Index copy;
+        if (!decodeIndex(text, copy, &error)) {
+            Log::warn("Data Assets: a copy of %s does not read (%s): its data classes are not known", INDEX_FILE, error.c_str());
+            return;
+        }
+        for (auto& [name, info] : copy.classes) {
+            ClassInfo& merged = state.index.classes[name];
+            merged.module = info.module;
+            merged.assets.insert(merged.assets.end(), info.assets.begin(), info.assets.end());
+            std::sort(merged.assets.begin(), merged.assets.end());
+            merged.assets.erase(std::unique(merged.assets.begin(), merged.assets.end()), merged.assets.end());
+        }
+        for (auto& [name, file] : copy.enums) state.index.enums[name] = file;
+    });
     return state.index;
 }
 

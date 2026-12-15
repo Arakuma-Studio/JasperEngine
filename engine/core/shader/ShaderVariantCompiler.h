@@ -100,6 +100,12 @@ namespace jasperengine {
         // a relative path that cannot leave the directory it is resolved against
         static bool isSafeRelativePath(const std::string& path);
 
+        // Whether a mesh shader's fragment stage carries the Lit path's material channel hook
+        // (scene-rendering-controls R29, D8: the marker mesh.frag defines; null sources: the
+        // built-in mesh.frag): one without it draws the material Draw Modes in a stand-in colour.
+        // False in a build without the Draw Modes (JE_VIEW_DRAW_MODES)
+        static bool hasMaterialChannelHook(const CustomShaderSources* customSources);
+
         // Reads a fork's entry points and the project files its includes reach through
         // readProjectFile (project-relative paths), or finds a library shader's in the
         // engine library, as the shaderType the variant is (a library shader's DEPTH

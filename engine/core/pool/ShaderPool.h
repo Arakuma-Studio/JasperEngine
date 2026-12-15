@@ -147,6 +147,8 @@ namespace jasperengine{
         // the shader builder, and the GPU creation idle. What a screenshot waits for (spec S32: a
         // captured frame never shows a stand-in)
         static bool isCreationIdle();
+        // variants the shader builder (the editor's) is still building
+        static size_t getBuilderPendingCount();
 
         // ---- Runtime compilation of variants the build lacks (RuntimeShaderCompiler) ----
         // The build carries the compiler (export setting "Runtime shader compilation")
@@ -191,6 +193,8 @@ namespace jasperengine{
         // GBUFFER 'Trt': its UVs through the submesh's texture rect (a sprite frame, the material's
         // Tiling and Offset), as the colour pass reads its maps
         static uint64_t getGBufferTextureRectProperty();
+        // GBUFFER 'Vao': SSR uses the same vertex colour occlusion as Lit
+        static uint64_t getGBufferVertexOcclusionProperty();
         // S52's pixel-art batching inputs (after 'Pxs'): MESH 'Sfx' (the FX slots, a_spriteFx /
         // i_spriteFx), 'Sfr' (the frame rect, a_frameRect), 'Spv' (the snap pivot, a_snapPivot;
         // DEPTH too); 0 for a type without it
@@ -212,9 +216,16 @@ namespace jasperengine{
         // and their mask
         static uint64_t getVertexColorViewProperties(int channel);
         static uint64_t getVertexColorViewMask();
+        // MESH's material channel Draw Mode bits (scene-rendering-controls R29, D8): bit 63 ('Mcv')
+        // the view, the channel (0 Unlit .. 8 Validate Albedo, materialChannelOf) in bits 56-59,
+        // which the Vertex Color view's are not while 63 is set; the mask of all five, and the
+        // channel of a key with the view (-1 without)
+        static uint64_t getMaterialChannelViewProperties(int channel);
+        static uint64_t getMaterialChannelViewMask();
+        static int getMaterialChannel(uint64_t properties);
         // MESH's baked lighting bits (S105 R57): the 2-bit field at bits 60-61 ('Bk1', 'Bk2': 0
         // none, 1 depth tiles, 2 the shadow masks of a baked receiver, 3 the masks and bounce
-        // light) and bit 62 ('Lpt') for light patterns; their mask. Bit 63 stays free.
+        // light) and bit 62 ('Lpt') for light patterns; their mask.
         enum class BakedLighting { NONE, DEPTH_TILES, MASKS, MASKS_AND_BOUNCE };
         static uint64_t getBakedLightingProperty(BakedLighting field);
         static BakedLighting getBakedLighting(uint64_t properties);
@@ -356,7 +367,7 @@ namespace jasperengine{
                                                bool normals = false, bool vertexColorVec3 = false, bool vertexColorVec4 = false, bool uv1 = false,
                                                bool textureRect = false, bool stochasticTiling = false, bool lattice = false,
                                                bool vat = false, bool vatBones = false);
-        // vertexColorVec3/4: the vertex colour a lattice's mask reads (set only with lattice)
+        // vertexColorVec3/4: the colour read by vertex occlusion, a lattice or foliage wind
         static uint64_t getGBufferMeshProperties(bool baseColorTexture, bool normals, bool skinning, bool morphTarget, bool morphNormal, bool morphTangent, bool terrain, bool instanced, bool metallicRoughnessTexture, bool terrainPBR = false,
                                                  bool stochasticTiling = false, bool lattice = false,
                                                  bool vertexColorVec3 = false, bool vertexColorVec4 = false,

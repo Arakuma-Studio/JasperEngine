@@ -67,6 +67,15 @@ class RelocReach(unittest.TestCase):
         # below the end of .text)
         self.assertIn("its code reaches 0.898 GiB of the 2 GiB relocation reach, 55.1 % headroom", text)
         self.assertIn("(in address order, MiB: .rodata 100, .text 400, .data 500, .bss 20)", text)
+        self.assertNotIn("::warning::", text)
+
+    def test_past_90_percent_of_the_reach_it_warns(self):
+        # 1,900 MiB: it links, 7.2 % headroom; the run shows the crossing coming
+        text = self.run_on(elf([(".text", 1, 0x6, 0, 600 * MIB), (".data", 1, WRITE_ALLOC, 600 * MIB, 1300 * MIB)]))
+        self.assertIn("7.2 % headroom", text)
+        self.assertIn("::warning::jasperengine-editor-tests uses over 1.8 GiB of x86-64's 2 GiB relocation reach", text)
+        self.assertNotIn("::warning::", self.run_on(elf([(".text", 1, 0x6, 0, 600 * MIB),
+                                                         (".data", 1, WRITE_ALLOC, 600 * MIB, 1200 * MIB)])))
 
     def test_past_the_reach_the_headroom_is_negative(self):
         text = self.run_on(elf([(".text", 1, 0x6, 0, 100 * MIB), (".data", 1, WRITE_ALLOC, 100 * MIB, 2200 * MIB)]))
