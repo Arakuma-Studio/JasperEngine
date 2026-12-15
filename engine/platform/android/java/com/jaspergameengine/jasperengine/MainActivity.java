@@ -287,6 +287,7 @@ public class MainActivity extends GameActivity {
 	// called after onCreate() without any of the rest of the activity lifecycle"). Alone in its task
 	// (another task: a NEW_TASK | MULTIPLE_TASK start), the task goes too (finishAndRemoveTask: no empty
 	// entry in Recents)
+	@SuppressWarnings("deprecation")
 	private void yieldTo(MainActivity owner) {
 		Intent intent = getIntent();
 		boolean bareLauncher = intent != null && Intent.ACTION_MAIN.equals(intent.getAction()) && intent.getData() == null
@@ -302,7 +303,10 @@ public class MainActivity extends GameActivity {
 				try {
 					List<ActivityManager.AppTask> tasks = manager.getAppTasks();
 					for (ActivityManager.AppTask task : tasks) {
-						if (task.getTaskInfo() != null && task.getTaskInfo().id == owner.getTaskId()) {
+						ActivityManager.RecentTaskInfo info = task.getTaskInfo();
+						// (RecentTaskInfo.id, taskId from API 29)
+						int taskId = info == null ? -1 : (VERSION.SDK_INT >= VERSION_CODES.Q ? info.taskId : info.id);
+						if (taskId == owner.getTaskId()) {
 							task.moveToFront();
 							break;
 						}
