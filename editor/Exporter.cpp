@@ -1654,7 +1654,7 @@ void editor::Exporter::runExport() {
         if (!collected) return;
         if (isCancelled()) { setError("Build cancelled"); return; }
         // the copied executable is final here (nothing when Code Signing is off)
-        if (config.mode == ExportMode::Desktop && hostBuildPlatform() == BuildPlatform::Windows && !signWindowsBuild(config.destinationDir, false)) return;
+        if (config.mode == ExportMode::Desktop && hostBuildPlatform() == BuildPlatform::Windows && !signWindowsBuild(config.destinationDir)) return;
 
         if (config.mode == ExportMode::Web && config.webMultithreaded) {
             // the same project again, with pthreads, in a build tree of its own
@@ -2954,8 +2954,12 @@ bool editor::Exporter::loadAndCookAllScenes() {
             std::vector<uint32_t> temporarilyLoaded;
             auto& scenes = project->getScenes();
 
-            // Imports done before this export reload into the open scenes first
+            // Imports done before this export reload into the open scenes first; what the reloads
+            // since the last export dropped of the scenes' values is in the build's report
             bool imported = project->flushFbxReloads(importError);
+            for (const std::string& line : project->takeModelReloadWarnings()) {
+                warn("W-MODEL-PARTS-RESET", line);
+            }
 
             // Load all unloaded scenes (opened=false to avoid UI side-effects)
             for (size_t i = 0; imported && i < scenes.size(); i++) {

@@ -78,6 +78,22 @@ async def test_instantiate_name_and_rotation(ed: Editor):
     turned = await value(ed, sid, "Gate", "rotation")
     ed.check(turned_90(turned["quat"]), f"redo keeps the rotation: {turned}")
 
+    # #1067: scale in the same step, so a generator needs no set_transform per instance
+    scaled = (await ed.call("instantiate_prefab", scene=sid, prefab=path, name="Wall", position=[4, 0, 0],
+                            scale=[2, 3, 1]))["instance"]
+    ed.check_eq(await value(ed, sid, scaled["id"], "scale"), [2, 3, 1], "scale applied")
+    ed.check_eq(await value(ed, sid, scaled["id"], "position"), [4, 0, 0], "with its position")
+    await ed.call("undo", scene=sid)
+    ed.check_eq((await ed.call("find_entities", scene=sid, name="Wall*"))["count"], 0, "the scaled instance is one undo step")
+    await ed.call("redo", scene=sid)
+    ed.check_eq(await value(ed, sid, "Wall", "scale"), [2, 3, 1], "redo keeps the scale")
+    await ed.check_error("instantiate_prefab", scene=sid, prefab=path, scale=[2, 3], contains="scale must be [x,y,z]")
+    # it replaces the prefab root's own scale, as rotation replaces its rotation (not multiplied)
+    big = (await ed.call("create_entity", scene=sid, type="empty", name="Big", scale=[2, 2, 2]))["entity_id"]
+    await ed.call("create_prefab", scene=sid, entity=big, path="prefabs/Big.prefab")
+    placed = (await ed.call("instantiate_prefab", scene=sid, prefab="prefabs/Big.prefab", scale=[1, 3, 1]))["instance"]
+    ed.check_eq(await value(ed, sid, placed["id"], "scale"), [1, 3, 1], "the given scale, not times the root's [2,2,2]")
+
 
 async def test_undo_overrides(ed: Editor):
     """S24 R31 / AC14: each value-changing edit of a prefab instance's GameObject records its

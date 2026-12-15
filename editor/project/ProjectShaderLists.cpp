@@ -399,6 +399,7 @@ editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const Sha
             std::string error;
             status.scenesRead++;
             if (!prefabs) prefabs = gatherShaderKeyPrefabs();
+            ShaderVariantCollector::takeModelsAwaitingImport();   // (what earlier reads met)
             if (!readClosedSceneShaderKeys(*item.scene, fresh, prefabsChanged, error, prefabs.get())) {
                 shaderListFailures[item.key] = {item.writeTime, item.size, error};
                 failed.insert(item.key);
@@ -411,12 +412,33 @@ editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const Sha
                 checkAgain = true;
                 prefabs.reset();
             }
+            // a model of it whose first import has not landed (a fresh clone): its variants are not
+            // known yet, so the scene is read again once the import is there (the context stamps
+            // the imports); one whose import failed is left out, and said so
+            std::vector<std::string> notImported;
+            const size_t awaiting = ShaderVariantCollector::takeModelsAwaitingImport(&notImported);
             item.sha1 = fresh.sha1;
+            item.scene->shaderKeys = fresh.keys;
+            if (awaiting > 0) {
+                status.pendingScenes.push_back(item.scene->name);
+                continue;
+            }
+            for (const std::string& model : notImported) {
+                status.unreadableScenes.push_back({item.scene->name, item.key, model + " could not be imported (the Console says why): "
+                                                   "its shaders are not in the list"});
+            }
             fresh.writeTime = item.writeTime;
             fresh.size = item.size;
             fresh.context = context;
-            item.scene->shaderKeys = fresh.keys;
             shaderListCache.store(item.key, std::move(fresh));
+        }
+    }
+
+    // an open scene of the build whose FBX models' first imports have not landed: its keys are read
+    // live, without those models' variants until they do
+    for (SceneProject& sceneProject : scenes) {
+        if (sceneProject.scene && sceneProject.inBuild && ShaderVariantCollector::waitsForModelImports(sceneProject.scene)) {
+            status.pendingScenes.push_back(sceneProject.name);
         }
     }
 

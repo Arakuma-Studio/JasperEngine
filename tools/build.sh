@@ -197,6 +197,8 @@ MAIN="$(cd "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)/
 BUILD_JOBS="${JOBS:-$(python3 -I "$ROOT/tools/ci/build_jobs.py" || true)}"
 JOBS_FLAG=""
 [[ -n "$BUILD_JOBS" ]] && JOBS_FLAG="-j $BUILD_JOBS"
+# say it: an exit 137 mid build reads against this number
+[[ -n "$BUILD_JOBS" && -z "${JOBS:-}" ]] && echo "build.sh: $BUILD_JOBS compiles at once (tools/ci/build_jobs.py)" >&2
 # KEEP_GOING=1: Ninja builds every target it can after a failure (all the errors of one run)
 [[ "${KEEP_GOING:-0}" == 1 ]] && JOBS_FLAG="$JOBS_FLAG -- -k 0"
 

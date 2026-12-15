@@ -1623,6 +1623,7 @@ namespace jasperengine::editor{
         std::set<std::filesystem::path> exportedImports; // FBX an export's scenes use, kept as they are
         std::set<std::filesystem::path> modelReloads; // FBX whose loaded models may be out of date
         std::set<std::filesystem::path> modelLoadRetries; // FBX whose import failed: their waiting loads run
+        std::vector<std::string> modelReloadWarnings;   // noteModelReloadWarning's, not taken yet
         // what waits on the main thread for an FBX's import to end (whenModelImported)
         std::vector<std::pair<std::filesystem::path, std::function<void()>>> modelImportWaiters;
         std::chrono::steady_clock::time_point lastFbxImportCheck;
@@ -2932,6 +2933,10 @@ namespace jasperengine::editor{
         void setFbxImportsPaused(bool paused);
         // For exports: applies the reloads of imports done before, fails while one of their models loads
         bool flushFbxReloads(std::string& error);
+        // What a reimport's reload of a placed model dropped (parts no longer in the file, values the
+        // scene set that a rebuild could not keep): said in the Console, and taken by an export for its report
+        void noteModelReloadWarning(const std::string& line);
+        std::vector<std::string> takeModelReloadWarnings();
         // For exports, with all scenes loaded: makes the imports of their FBX models current or fails
         bool prepareFbxModelsForExport(std::string& error);
         // The .material files submeshes are linked to (project-relative). Their changes on

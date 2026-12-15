@@ -259,6 +259,12 @@ namespace jasperengine{
             sg_pipeline pipeline;
         };
         std::vector<Prewarmed> prewarmed;
+        // the variant prewarmWith last made pipelines on, and their types (bit per index): once the
+        // object loads on it, a first draw of those types whose warm draw is not done draws
+        // anyway (it was on screen; spec S32 deviation 9). Kept through destroy(), as the load
+        // that switches destroys the object first
+        uint32_t switchShader = SG_INVALID_ID;
+        uint32_t switchTypes = 0;
         // per pipeline type, the pipeline confirmed warm and the warm draw asked for, and the same
         // for the LOD fade variants (apart from the base pipelines', which the same object keeps
         // drawing): made on the first draw that needs a warm draw (never where none runs)
@@ -434,7 +440,11 @@ namespace jasperengine{
         // for equal pipelines, and the same in every run (getPipelineId's handle is given as
         // programs finish compiling); 0 when it has none
         uint32_t getPipelineSortKey(PipelineType pipType) const;
-        bool prewarmWith(ShaderRender* shader);
+        bool prewarmWith(ShaderRender* shader, ShaderData* current, const SokolObject* predicted);
+    private:
+        sg_bindings bindingsFor(ShaderData& target, ShaderData* current, const SokolObject* predicted) const;
+    public:
+        static uint32_t getWarmBackstopDrawCount();
         bool isDrawWaiting() const;
         bool isViewDrawn() const;
         static uint32_t getWaitingDrawCount();

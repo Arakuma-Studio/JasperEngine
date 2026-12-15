@@ -294,6 +294,48 @@ TEST_F(PointerTransformTest, ClientCoordinatesIgnoreATransformedParent){
     }
 }
 
+// #1198: the reporter's look gesture on a 1280 x 720 view, canvas and document, no transform: a
+// finger and the mouse from (1086, 418) to (1104, 407) are heard at those pixels, a delta of
+// (18, -11) (main: row 407 arrived as 406.99997, so (18, -12)); at the pixel centres too
+TEST_F(PointerTransformTest, IntegerPointerRowsReachTheirPixelOnAnIdentityView){
+    load("html, body { margin: 0; }\n"
+         "#look { position: absolute; left: 640px; top: 0; width: 640px; height: 720px; touch-action: none; }\n",
+         "<div id='look'></div>");
+    UIElement look = document->getElementById("look");
+    ASSERT_TRUE(look.isValid());
+    ASSERT_EQ(Engine::getCanvasWidth(), 1280);
+    ASSERT_EQ(Engine::getCanvasHeight(), 720);
+    ASSERT_EQ(Engine::getViewRect().getHeight(), 720.0f);
+    std::vector<Rml::Vector2f> points;
+    look.addEventListener("pointerdown", [&](UIEvent& event){ points.emplace_back(event.getClientX(), event.getClientY()); });
+    look.addEventListener("pointermove", [&](UIEvent& event){ points.emplace_back(event.getClientX(), event.getClientY()); });
+
+    for (float offset : {0.0f, 0.5f}){
+        for (bool touch : {true, false}){
+            SCOPED_TRACE(::testing::Message() << (touch ? "touch" : "mouse") << " at +" << offset);
+            points.clear();
+            if (touch){
+                Engine::systemTouchStart(2, 1086.0f + offset, 418.0f + offset);
+                Engine::systemTouchMove(2, 1104.0f + offset, 407.0f + offset);
+                Engine::systemTouchEnd(2, 1104.0f + offset, 407.0f + offset);
+            }else{
+                Engine::systemMouseMove(1086.0f + offset, 418.0f + offset, 0);
+                points.clear();
+                Engine::systemMouseDown(D_MOUSE_BUTTON_LEFT, 1086.0f + offset, 418.0f + offset, 0);
+                Engine::systemMouseMove(1104.0f + offset, 407.0f + offset, 0);
+                Engine::systemMouseUp(D_MOUSE_BUTTON_LEFT, 1104.0f + offset, 407.0f + offset, 0);
+            }
+            ASSERT_GE(points.size(), 2u);
+            EXPECT_EQ(points.front().x, 1086.0f);
+            EXPECT_EQ(points.front().y, 418.0f);
+            EXPECT_EQ(points.back().x, 1104.0f);
+            EXPECT_EQ(points.back().y, 407.0f);
+            EXPECT_EQ(points.back().x - points.front().x, 18.0f);
+            EXPECT_EQ(points.back().y - points.front().y, -11.0f);
+        }
+    }
+}
+
 // On-screen controls in a HUD scaled to half: a touch area's deltas are the document px the finger
 // moved (main: twice them, in the area's own space), so a transform never moves the camera by
 // itself; a stick keeps measuring in its own space, where its base is drawn (half a drawn radius = 0.5).
