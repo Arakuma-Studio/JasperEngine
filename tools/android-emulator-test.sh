@@ -438,6 +438,29 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             # (started, ended, started...): one more started a mode
             relaunches=0
             expected_runs="started "
+            # a turn the line really reports on the plain cold start first (a game whose orientation
+            # is fixed allows none; then the survivor check would prove nothing)
+            turn_seen=""
+            if [[ -n "$TASK_RELAUNCH" ]]; then
+                start=$SECONDS
+                until adb logcat -d -v tag | grep -q "I/JasperEngine: Engine ready:"; do
+                    (( SECONDS - start > TIMEOUT )) && break
+                    sleep 1
+                done
+                sleep 3
+                adb shell settings put system accelerometer_rotation 0
+                for turn in 2 1 3; do
+                    rotations="$(adb logcat -d -v tag | grep -c "I/JasperEngine: \[android\] display rotation" || true)"
+                    adb shell settings put system user_rotation "$turn"
+                    sleep 4
+                    if (( $(adb logcat -d -v tag | grep -c "I/JasperEngine: \[android\] display rotation" || true) > rotations )); then
+                        turn_seen="$turn"; break
+                    fi
+                done
+                adb shell settings put system user_rotation 0
+                sleep 4
+                [[ -n "$turn_seen" ]] || taskrelaunched="MISSING      a rotation reported on the cold start ([android] display rotation; user_rotation 2, 1, 3): the survivor check would prove nothing"
+            fi
             for mode in $TASK_RELAUNCH; do
                 [[ -n "$taskrelaunched" && "$taskrelaunched" != found* ]] && break
                 start=$SECONDS
@@ -465,17 +488,15 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                     (( $(grep -c "I/JasperEngine: Engine ready:" "$DIR/logcat.txt" || true) > readies )) && break
                     (( SECONDS - start > TIMEOUT )) && break
                 done
-                # frames of the survivor, then a half turn (a quarter turn where the game allows no half turn)
+                # frames of the survivor, then the turn the cold start reported
                 [[ -z "$crashes" ]] && sleep 5
                 adb exec-out screencap -p > "$DIR/task-relaunch.png" 2>/dev/null || true
                 rotations="$(grep -c "I/JasperEngine: \[android\] display rotation" "$DIR/logcat.txt" || true)"
-                adb shell settings put system accelerometer_rotation 0
-                for turn in 2 1; do
-                    adb shell settings put system user_rotation "$turn"
-                    sleep 4
-                    adb logcat -d -v tag > "$DIR/logcat.txt"
-                    (( $(grep -c "I/JasperEngine: \[android\] display rotation" "$DIR/logcat.txt" || true) > rotations )) && break
-                done
+                # the turn the cold start reported
+                adb shell settings put system user_rotation "$turn_seen"
+                sleep 4
+                adb logcat -d -v tag > "$DIR/logcat.txt"
+                rotated="$(grep -c "I/JasperEngine: \[android\] display rotation" "$DIR/logcat.txt" || true)"
                 adb shell settings put system user_rotation 0
                 sleep 3
                 adb shell dumpsys activity activities > "$DIR/activities-$mode.txt" 2>&1 || true
@@ -495,7 +516,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                     taskrelaunched="MISSING      a ready line of the survivor after the $mode relaunch"
                 elif [[ "$instances" != 1 ]]; then
                     taskrelaunched="MISSING      one MainActivity after the $mode relaunch ($instances in activities-$mode.txt)"
-                elif (( $(grep -c "I/JasperEngine: \[android\] display rotation" "$DIR/logcat.txt" || true) <= rotations )); then
+                elif (( rotated <= rotations )); then
                     taskrelaunched="MISSING      a rotation reaching the survivor after the $mode relaunch ([android] display rotation)"
                 else
                     taskrelaunched="found        $TASK_RELAUNCH relaunch: one engine run at a time ($runs), one MainActivity, a rotation reached it"
